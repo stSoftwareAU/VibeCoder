@@ -83,7 +83,7 @@ Prompt and documentation change only (no runtime code, no UI files).
   `coding_guidelines_layers_2574_test.ts` (12 passed) all pass under
   `worker/deno/tests/`. `deno fmt --check` and `deno lint` are clean on the
   edited test.
-- `./quality.sh` result is in the section below.
+- `./quality.sh < /dev/null` on the final head: exit 0, "Result: PASSED (with skipped checks)". config integration and checkov were skipped as not applicable on this host; deno tests, lint, type check, fmt, markdownlint, mermaid, semgrep and gitleaks passed.
 
 ## Not checked
 
