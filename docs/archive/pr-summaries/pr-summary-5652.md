@@ -4,8 +4,8 @@
 
 Reworded the lead sentence of the **`timeout` command** bullet under
 **Cross-Platform Bash Compatibility** in `prompts/coding_guidelines/prompt.md`.
-It used to say "Do not rely on an inherited `$TIMEOUT_CMD` or a shared helper
-to choose one", which ruled out a repo's own bounded-run helper and contradicted
+It used to say "Do not rely on an inherited `$TIMEOUT_CMD` or a shared helper to
+choose one", which ruled out a repo's own bounded-run helper and contradicted
 "Call existing code — never copy it" (`prompts/issue/prompt.md:171`). It now
 reads, as the issue proposed: "…installs it as `gtimeout`, and a host may have
 neither. When the repo already has a helper that bounds a command, call it.
@@ -19,8 +19,8 @@ drift-test pin now matches the new sentence. Closes #5652.
 ### Intent and Rationale
 
 - Three fleet PRs in one repo were sent back for picking `timeout`/`gtimeout`
-  inline when the repo already had a bounded-run helper. The bullet was the
-  only place in the guidelines that said not to use a shared helper.
+  inline when the repo already had a bounded-run helper. The bullet was the only
+  place in the guidelines that said not to use a shared helper.
 - The fix only rewords the sentence, with no new rule, gate or check, as the
   issue asked. "Call it" restates the existing "Call existing code" rule at the
   point where the guidelines contradicted it.
@@ -35,8 +35,8 @@ drift-test pin now matches the new sentence. Closes #5652.
 
 ### Undiscoverable Facts
 
-- The three sent-back PRs are in a private fleet repo, and their run
-  transcripts were not read (per the issue's own "Limits of this evidence").
+- The three sent-back PRs are in a private fleet repo, and their run transcripts
+  were not read (per the issue's own "Limits of this evidence").
 
 ## Evidence
 
@@ -56,9 +56,9 @@ Prompt and documentation change only (no runtime code, no UI files).
 - Old-wording sweep: `grep -rn "shared helper to choose\|or a shared helper"`
   outside `docs/archive/` hits only the new `assertFalse` in the test.
 - Issue numbers cited: #3675: Coding guidelines point agents at a
-  check_dependencies() / $TIMEOUT_CMD helper that does not exist. #4688:
-  Rewrite #3084's 'call the existing owner' guidance (the "Call existing code"
-  rule). #5652: this issue.
+  check_dependencies() / $TIMEOUT_CMD helper that does not exist. #4688: Rewrite
+  #3084's 'call the existing owner' guidance (the "Call existing code" rule).
+  #5652: this issue.
 
 ## Test Plan
 
@@ -74,16 +74,21 @@ Prompt and documentation change only (no runtime code, no UI files).
   - Added `assertFalse` that the section no longer contains "shared helper to
     choose one".
   - The `timeout`/`gtimeout`/unbounded-order pin, the snippet pin and the
-    `check_dependencies` absence check are unchanged, as are the other two tests.
-- TDD: before the prompt edit, the edited test failed (`section is missing pin
-  "When the repo already has a helper that bounds a command, call it."`, 2
-  passed, 1 failed). After the edit it passed: 3 passed, 0 failed.
+    `check_dependencies` absence check are unchanged, as are the other two
+    tests.
+- TDD: before the prompt edit, the edited test failed
+  (`section is missing pin
+  "When the repo already has a helper that bounds a command, call it."`,
+  2 passed, 1 failed). After the edit it passed: 3 passed, 0 failed.
 - `coding_guidelines_twin_drift_test.ts` (10 passed),
   `coding_guidelines_v42_test.ts` (1 passed) and
   `coding_guidelines_layers_2574_test.ts` (12 passed) all pass under
   `worker/deno/tests/`. `deno fmt --check` and `deno lint` are clean on the
   edited test.
-- `./quality.sh < /dev/null` on the final head: exit 0, "Result: PASSED (with skipped checks)". config integration and checkov were skipped as not applicable on this host; deno tests, lint, type check, fmt, markdownlint, mermaid, semgrep and gitleaks passed.
+- `./quality.sh < /dev/null` on the final head: exit 0, "Result: PASSED (with
+  skipped checks)". config integration and checkov were skipped as not
+  applicable on this host; deno tests, lint, type check, fmt, markdownlint,
+  mermaid, semgrep and gitleaks passed.
 
 ## Not checked
 
