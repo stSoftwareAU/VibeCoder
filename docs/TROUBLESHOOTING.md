@@ -387,7 +387,12 @@ least 256 MiB) in the worker's own process tree, never an agent CLI itself and
 never the worker, so a quality gate, merge check or other command run outside
 any agent run is covered too. It logs the same `Guest memory critically low`
 line, ending `(Issue #5634)`, or, once per low spell, a line starting
-`Worker memory guard found no process to kill:` when no process qualified. The identity proof is the same as above: a process re-parented away
+`Worker memory guard found no process to kill:` when no process qualified. When no single process reaches 256 MiB but the
+processes it may kill together hold at least 256 MiB (parallel test or compiler
+children of a quality gate), it kills the largest of them anyway, again every 5
+seconds while memory stays low (Issue #5653). The once-per-spell line names the
+tree's total and the largest process outside the tree, so the log tail shows
+where the memory is. The identity proof is the same as above: a process re-parented away
 from the worker (for example a backgrounded job whose shell exited) is still
 never killed. A process running as the separate `agent` account, which the worker
 cannot signal directly, is signalled through `sudo -n -u agent -- kill`.

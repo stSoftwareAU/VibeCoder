@@ -28,6 +28,7 @@ import {
   MEMORY_GUARD_MIN_VICTIM_RSS_KB,
   memoryGuardFloorBytes,
   selectMemoryGuardVictim,
+  summariseMemoryGuardTree,
 } from "../lib/memory_guard.ts";
 import { parseProcessTable } from "../lib/kill_diagnostics.ts";
 import { getStartTime } from "../lib/pid_guard.ts";
@@ -170,6 +171,72 @@ Deno.test("memory_guard #5529 - a tree whose largest member is under 256 MiB cho
     selfPid: 999_999,
   });
   assertEquals(victim, undefined);
+});
+
+/** Eight children of 150-220 MiB under the agent: none reaches 256 MiB. */
+const SPREAD_ROWS = parseProcessTable(`  PID  PPID       RSS     ELAPSED COMMAND
+  100     1   3145728       01:10 /usr/local/bin/claude --model opus
+  101   100      9216       01:09 /bin/bash -c ./quality.sh
+  110   101    153600       01:08 deno test a
+  111   101    194560       01:08 deno test b
+  112   101    163840       01:08 deno test c
+  113   101    225280       01:08 deno test d
+  114   101    184320       01:08 deno test e
+  115   101    174080       01:08 deno test f
+  116   101    204800       01:08 deno test g
+  117   101    215040       01:08 deno test h`);
+
+Deno.test("memory_guard #5653 - spread memory chooses nothing without spreadFallback, the largest row with it", () => {
+  const base = {
+    reading: CRITICAL_READING,
+    rows: SPREAD_ROWS,
+    agentPid: 100,
+    selfPid: 999_999,
+  };
+  assertEquals(selectMemoryGuardVictim(base), undefined);
+  assertEquals(
+    selectMemoryGuardVictim({ ...base, spreadFallback: true })?.pid,
+    113,
+  );
+});
+
+Deno.test("memory_guard #5653 - the spread fallback applies the 256 MiB floor to the eligible total", () => {
+  const rowsOf = (kb: number) =>
+    parseProcessTable(`  PID  PPID       RSS     ELAPSED COMMAND
+  100     1   3145728       01:10 /usr/local/bin/claude --model opus
+  101   100    ${kb}       01:09 deno test a
+  102   100    ${kb}       01:09 deno test b`);
+  const choose = (kb: number) =>
+    selectMemoryGuardVictim({
+      reading: CRITICAL_READING,
+      rows: rowsOf(kb),
+      agentPid: 100,
+      selfPid: 999_999,
+      spreadFallback: true,
+    });
+  assertEquals(MEMORY_GUARD_MIN_VICTIM_RSS_KB, 262144);
+  assertEquals(choose(131072)?.pid, 101); // total exactly 256 MiB, first of the tie
+  assertEquals(choose(131071), undefined); // total 1 KB short
+});
+
+Deno.test("memory_guard #5653 - summariseMemoryGuardTree leaves out the agent, self and excluded pids, and never reports self as outside", () => {
+  const rows = parseProcessTable(`  PID  PPID       RSS     ELAPSED COMMAND
+  100     1   3145728       01:10 /usr/local/bin/claude --model opus
+  101   100    100000       01:09 deno test a
+  102   100    300000       01:09 deno test excluded
+  103   101     50000       01:08 deno test b
+  500     1   9000000       10:00 deno run worker
+  900     1   2000000       04:12 /usr/bin/ld -o /tmp/unrelated
+  901     1   1000000       04:12 /usr/bin/ld -o /tmp/other`);
+  const summary = summariseMemoryGuardTree({
+    rows,
+    agentPid: 100,
+    selfPid: 500,
+    excludePids: [102],
+  });
+  assertEquals(summary.largest?.pid, 101);
+  assertEquals(summary.totalRssKb, 150000);
+  assertEquals(summary.largestOutside?.pid, 900);
 });
 
 Deno.test("memory_guard #5529 - the worker's own pid is never chosen", () => {

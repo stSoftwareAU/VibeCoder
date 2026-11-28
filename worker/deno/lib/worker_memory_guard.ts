@@ -12,7 +12,13 @@
  * WORKER_MEMORY_GUARD_POLL_MS} it reads available memory; below the same floor
  * as the per-run guard it SIGKILLs the largest process (at least 256 MiB) in
  * the worker's own process tree. An agent CLI itself and the worker are never
- * chosen, but processes inside an agent's tree can be. The kill goes through
+ * chosen, but processes inside an agent's tree can be. When the memory is
+ * spread over many processes that are each under 256 MiB (parallel test or
+ * compiler children of a quality gate) but together reach it, the spread
+ * fallback kills the largest of them anyway, again on every tick while memory
+ * stays low (Issue #5653). When nothing can be killed, the once-per-low-spell
+ * line names the tree's total and the largest process outside it, so the log
+ * tail shows where the memory is. The kill goes through
  * {@link killMemoryGuardVictim}, so it is sent only to a pid proven to be the
  * process chosen and still in the worker's tree. A tick never throws, and a
  * failed probe never kills (fail safe).
@@ -26,11 +32,13 @@ import { commandOutputWithTimeout } from "./subprocess_timeout.ts";
 import { asUntrustedUser } from "./untrusted_command_env.ts";
 import {
   formatMemoryGuardKill,
+  formatMemoryGuardProcess,
   isBelowMemoryGuardFloor,
   killMemoryGuardVictim,
   MEMORY_GUARD_MIN_VICTIM_RSS_KB,
   memoryGuardFloorBytes,
   selectMemoryGuardVictim,
+  summariseMemoryGuardTree,
 } from "./memory_guard.ts";
 import {
   type MemoryPressureReading,
@@ -133,12 +141,15 @@ export class WorkerMemoryGuard {
       return;
     }
     const workerPid = this.#workerPid;
+    const rows = parseProcessTable(psText);
+    const excludePids = deps.activeAgentPids();
     const victim = selectMemoryGuardVictim({
       reading,
-      rows: parseProcessTable(psText),
+      rows,
       agentPid: workerPid,
       selfPid: workerPid,
-      excludePids: deps.activeAgentPids(),
+      excludePids,
+      spreadFallback: true,
     });
     const floorBytes = memoryGuardFloorBytes(reading.totalBytes ?? 0);
     if (victim === undefined) {
@@ -146,12 +157,24 @@ export class WorkerMemoryGuard {
       this.#noVictimLogged = true;
       const available = formatBytesShort(reading.availableBytes ?? 0);
       const total = formatBytesShort(reading.totalBytes ?? 0);
+      const { totalRssKb, largestOutside } = summariseMemoryGuardTree({
+        rows,
+        agentPid: workerPid,
+        selfPid: workerPid,
+        excludePids,
+      });
+      const outside = largestOutside === undefined
+        ? "no process runs outside that tree"
+        : `the largest process outside that tree is ${
+          formatMemoryGuardProcess(largestOutside)
+        }`;
       deps.log(
         `${WORKER_MEMORY_GUARD_NO_VICTIM} guest memory critically low ` +
           `(${available} of ${total} available, floor ` +
-          `${formatBytesShort(floorBytes)}), and no process of at least ` +
-          `${MEMORY_GUARD_MIN_VICTIM_RSS_KB / 1024} MiB in the worker's own ` +
-          `tree (Issue #5634)`,
+          `${formatBytesShort(floorBytes)}), and the worker's own tree holds ` +
+          `only ${formatBytesShort(totalRssKb * 1024)} in processes it may ` +
+          `kill, under ${MEMORY_GUARD_MIN_VICTIM_RSS_KB / 1024} MiB; ` +
+          `${outside} (Issue #5653)`,
       );
       return;
     }

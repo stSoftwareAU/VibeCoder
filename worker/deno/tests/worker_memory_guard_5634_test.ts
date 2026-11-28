@@ -146,7 +146,9 @@ Deno.test("worker_memory_guard #5634 - no victim in the worker's tree is logged 
     ps: OUTSIDE_PS,
   });
   const noVictim = () =>
-    h.logs.filter((l) => l.includes("no process of at least 256 MiB"));
+    h.logs.filter((l) =>
+      l.includes("Worker memory guard found no process to kill:")
+    );
   await h.guard.tick();
   await h.guard.tick();
   assertEquals(h.killed, []);
@@ -154,13 +156,92 @@ Deno.test("worker_memory_guard #5634 - no victim in the worker's tree is logged 
   assertEquals(
     noVictim()[0]!,
     "Worker memory guard found no process to kill: guest memory critically " +
-      "low (208 MiB of 16.0 GiB available, floor 492 MiB), and no process " +
-      "of at least 256 MiB in the worker's own tree (Issue #5634)",
+      "low (208 MiB of 16.0 GiB available, floor 492 MiB), and the worker's " +
+      "own tree holds only 0 MiB in processes it may kill, under 256 MiB; " +
+      "the largest process outside that tree is pid=900 rss=3072 MiB " +
+      "/usr/bin/ld -o /tmp/unrelated (Issue #5653)",
   );
-  assert(noVictim()[0]!.includes("(Issue #5634)"));
   await h.guard.tick(); // above the floor: resets the latch
   await h.guard.tick();
   assertEquals(noVictim().length, 2, JSON.stringify(h.logs));
+});
+
+/** Eight 150-220 MiB test children under one gate: none reaches 256 MiB. */
+const SPREAD_PS = `${HEADER}
+  500     1    204800       10:00 deno run worker
+  510   500      9216       05:00 sudo ./quality.sh
+  511   510      4096       04:59 bash ./quality.sh
+  520   511    153600       04:00 deno test --allow-all a_test.ts
+  521   511    194560       04:00 deno test --allow-all b_test.ts
+  522   511    163840       04:00 deno test --allow-all c_test.ts
+  523   511    184320       04:00 deno test --allow-all d_test.ts
+  524   511    174080       04:00 deno test --allow-all e_test.ts
+  525   511    204800       04:00 deno test --allow-all f_test.ts
+  526   511    215040       04:00 deno test --allow-all g_test.ts
+  527   511    225280       04:00 deno test --allow-all h_test.ts
+  600   500   4194304       03:00 /usr/local/bin/claude --model opus`;
+
+Deno.test("worker_memory_guard #5653 - memory spread over children each under 256 MiB still kills the largest, every tick", async () => {
+  const killedSoFar: number[] = [];
+  const h = harness({
+    readings: [LOW],
+    ps: () =>
+      SPREAD_PS.split("\n")
+        .filter((l) =>
+          !killedSoFar.some((pid) => l.trimStart().startsWith(`${pid} `))
+        )
+        .join("\n"),
+  });
+  await h.guard.tick();
+  assertEquals(h.killed, [527]);
+  assertEquals(h.logs.length, 1, JSON.stringify(h.logs));
+  const line = h.logs[0]!;
+  assert(line.includes("Guest memory critically low"), line);
+  assert(line.includes("pid=527"), line);
+  assert(line.includes("rss=220 MiB"), line);
+  assert(line.includes("the largest process the worker started"), line);
+  killedSoFar.push(527);
+  await h.guard.tick();
+  assertEquals(h.killed, [527, 526]);
+});
+
+Deno.test("worker_memory_guard #5653 - under 256 MiB in total, the no-victim line names the tree's total and the largest outside process", async () => {
+  const h = harness({
+    readings: [LOW],
+    ps: `${HEADER}
+  500     1    204800       10:00 deno run worker
+  510   500    102400       05:00 sudo ./quality.sh
+  511   510    102400       04:59 cargo test --release
+  600   500   4194304       03:00 /usr/local/bin/claude --model opus
+  900     1   3145728       04:00 /usr/bin/ld -o /tmp/unrelated`,
+  });
+  await h.guard.tick();
+  assertEquals(h.killed, []);
+  assertEquals(h.logs, [
+    "Worker memory guard found no process to kill: guest memory critically " +
+    "low (208 MiB of 16.0 GiB available, floor 492 MiB), and the worker's " +
+    "own tree holds only 200 MiB in processes it may kill, under 256 MiB; " +
+    "the largest process outside that tree is pid=900 rss=3072 MiB " +
+    "/usr/bin/ld -o /tmp/unrelated (Issue #5653)",
+  ]);
+});
+
+Deno.test("worker_memory_guard #5653 - with nothing outside the worker's tree, the no-victim line says so", async () => {
+  const h = harness({
+    readings: [LOW],
+    ps: `${HEADER}
+  500     1    204800       10:00 deno run worker
+  510   500    102400       05:00 sudo ./quality.sh
+  600   500   4194304       03:00 /usr/local/bin/claude --model opus`,
+  });
+  await h.guard.tick();
+  assertEquals(h.killed, []);
+  assertEquals(h.logs, [
+    "Worker memory guard found no process to kill: guest memory critically " +
+    "low (208 MiB of 16.0 GiB available, floor 492 MiB), and the worker's " +
+    "own tree holds only 100 MiB in processes it may kill, under 256 MiB; " +
+    "no process runs outside that tree (Issue #5653)",
+  ]);
 });
 
 Deno.test("worker_memory_guard #5634 - a process-table failure is logged and kills nothing", async () => {

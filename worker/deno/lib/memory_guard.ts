@@ -43,7 +43,10 @@ export const MEMORY_GUARD_FLOOR_MIN_BYTES = 256 * 1024 * 1024;
 
 /**
  * The smallest process the guard will kill. A tree whose largest member is
- * smaller than this is not what is wedging the guest, so nothing is killed.
+ * smaller than this is not what is wedging the guest, so the per-run guard
+ * kills nothing. The worker-wide guard's spread fallback (Issue #5653) applies
+ * this floor to the tree's total instead: many children each under it can
+ * still wedge the guest together.
  */
 export const MEMORY_GUARD_MIN_VICTIM_RSS_KB = 256 * 1024;
 
@@ -91,6 +94,56 @@ export interface MemoryGuardVictimOptions {
    * empty.
    */
   excludePids?: readonly number[];
+  /**
+   * When no single eligible process reaches {@link MEMORY_GUARD_MIN_VICTIM_RSS_KB}
+   * but the eligible processes together reach it, choose the largest eligible
+   * process anyway (Issue #5653). The worker-wide guard sets it; the per-run
+   * guard does not, because its agent run's own guest memory floor (Issue
+   * #4815) stops the whole agent first. Default false.
+   */
+  spreadFallback?: boolean;
+}
+
+/** What {@link summariseMemoryGuardTree} found in a process table. */
+export interface MemoryGuardTreeSummary {
+  /** The largest-RSS eligible row (the first wins a tie), if any. */
+  largest: ProcessRow | undefined;
+  /** The summed RSS of every eligible row, in KB. */
+  totalRssKb: number;
+  /** The largest-RSS row outside the tree, never the agent or the worker. */
+  largestOutside: ProcessRow | undefined;
+}
+
+/**
+ * Sum up the guard's tree (Issue #5653). A row is eligible when its live
+ * parent chain reaches `agentPid`, and it is not the agent, not `selfPid`
+ * (default `Deno.pid`) and not in `excludePids`, whatever its size.
+ */
+export function summariseMemoryGuardTree(options: {
+  rows: readonly ProcessRow[];
+  agentPid: number;
+  selfPid?: number;
+  excludePids?: readonly number[];
+}): MemoryGuardTreeSummary {
+  const selfPid = options.selfPid ?? Deno.pid;
+  const excluded = new Set(options.excludePids ?? []);
+  const inTree = agentTreeMembership(options.rows, options.agentPid, []);
+  let largest: ProcessRow | undefined;
+  let largestOutside: ProcessRow | undefined;
+  let totalRssKb = 0;
+  for (const row of options.rows) {
+    if (row.pid === options.agentPid || row.pid === selfPid) continue;
+    if (inTree(row)) {
+      if (excluded.has(row.pid)) continue;
+      totalRssKb += row.rssKb;
+      if (largest === undefined || row.rssKb > largest.rssKb) largest = row;
+    } else if (
+      largestOutside === undefined || row.rssKb > largestOutside.rssKb
+    ) {
+      largestOutside = row;
+    }
+  }
+  return { largest, totalRssKb, largestOutside };
 }
 
 /**
@@ -99,7 +152,9 @@ export interface MemoryGuardVictimOptions {
  * Undefined unless the reading is below the floor. Otherwise it is the
  * largest-RSS row whose live parent chain in `rows` reaches the agent, is not
  * the agent itself, is not the worker, is not in `excludePids`, and is at
- * least {@link MEMORY_GUARD_MIN_VICTIM_RSS_KB}.
+ * least {@link MEMORY_GUARD_MIN_VICTIM_RSS_KB}. With `spreadFallback`, when no
+ * such row reaches that size but the eligible rows together do, the largest
+ * eligible row is chosen anyway (Issue #5653).
  *
  * The descendant snapshot (Issue #4382) is deliberately not used here. A
  * snapshot pid with no live chain to the agent may have been reaped and
@@ -110,18 +165,16 @@ export function selectMemoryGuardVictim(
   options: MemoryGuardVictimOptions,
 ): ProcessRow | undefined {
   if (!isBelowMemoryGuardFloor(options.reading)) return undefined;
-  const selfPid = options.selfPid ?? Deno.pid;
-  const excluded = new Set(options.excludePids ?? []);
-  const inTree = agentTreeMembership(options.rows, options.agentPid, []);
-  let victim: ProcessRow | undefined;
-  for (const row of options.rows) {
-    if (row.pid === options.agentPid || row.pid === selfPid) continue;
-    if (excluded.has(row.pid)) continue;
-    if (row.rssKb < MEMORY_GUARD_MIN_VICTIM_RSS_KB) continue;
-    if (!inTree(row)) continue;
-    if (victim === undefined || row.rssKb > victim.rssKb) victim = row;
+  const { largest, totalRssKb } = summariseMemoryGuardTree(options);
+  if (largest === undefined) return undefined;
+  if (largest.rssKb >= MEMORY_GUARD_MIN_VICTIM_RSS_KB) return largest;
+  if (
+    options.spreadFallback === true &&
+    totalRssKb >= MEMORY_GUARD_MIN_VICTIM_RSS_KB
+  ) {
+    return largest;
   }
-  return victim;
+  return undefined;
 }
 
 /** Opens the line {@link formatMemoryGuardKill} builds. */
@@ -146,6 +199,18 @@ export interface MemoryGuardKillOptions {
 }
 
 /**
+ * A process as the guard's lines name it: `pid=<pid> rss=<MiB> MiB <command>`,
+ * the command cut to {@link KILL_LINE_COMMAND_CHARS} characters, ellipsis
+ * included.
+ */
+export function formatMemoryGuardProcess(row: ProcessRow): string {
+  const command = row.command.length > KILL_LINE_COMMAND_CHARS
+    ? `${row.command.slice(0, KILL_LINE_COMMAND_CHARS - 1)}…`
+    : row.command;
+  return `pid=${row.pid} rss=${Math.round(row.rssKb / 1024)} MiB ${command}`;
+}
+
+/**
  * The one-line evidence for a guard kill (Issue #5529). The command is already
  * redacted by `parseProcessTable`; it is cut here to
  * {@link KILL_LINE_COMMAND_CHARS} characters, ellipsis included.
@@ -158,14 +223,10 @@ export function formatMemoryGuardKill(options: MemoryGuardKillOptions): string {
   const total = reading.totalBytes === undefined
     ? "unknown"
     : formatBytesShort(reading.totalBytes);
-  const command = victim.command.length > KILL_LINE_COMMAND_CHARS
-    ? `${victim.command.slice(0, KILL_LINE_COMMAND_CHARS - 1)}…`
-    : victim.command;
-  const rssMib = Math.round(victim.rssKb / 1024);
   const head =
     `${MEMORY_GUARD_KILL_PREFIX}${available} of ${total} available, ` +
-    `floor ${formatBytesShort(floorBytes)}) — killed pid=${victim.pid} ` +
-    `rss=${rssMib} MiB ${command}`;
+    `floor ${formatBytesShort(floorBytes)}) — killed ` +
+    formatMemoryGuardProcess(victim);
   if (options.scope === "worker") {
     return `${head}, the largest process the worker started, so the guest ` +
       `does not wedge (Issue #5634)`;
