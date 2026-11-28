@@ -1255,10 +1255,11 @@ This project uses `set -euo pipefail` and must run on **macOS (bash 3.2)**,
   as an unbound variable error. Use the safe pattern `${arr[@]+"${arr[@]}"}`, or
   guard access with `if [[ ${#arr[@]} -gt 0 ]]; then`.
 - **`timeout` command**: macOS has no native `timeout`; Homebrew coreutils
-  installs it as `gtimeout`. Do not rely on an inherited `$TIMEOUT_CMD` or a
-  shared helper to choose one: a script that bounds a command picks the
-  bounding command itself — `timeout`, else `gtimeout`, else run the command
-  unbounded — so a host with neither still runs it instead of failing:
+  installs it as `gtimeout`, and a host may have neither. When the repo already
+  has a helper that bounds a command, call it. Otherwise do not rely on an
+  inherited `$TIMEOUT_CMD`: the script picks the bounding command itself —
+  `timeout`, else `gtimeout`, else run the command unbounded — so a host with
+  neither still runs it instead of failing:
 
   ```bash
   TIMEOUT_CMD=""
