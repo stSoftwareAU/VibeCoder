@@ -54,7 +54,12 @@ Prompt and documentation change only (no runtime code, no UI files).
 - Applied the changed rule to this PR's own diff: the diff adds no shell code
   that bounds a command, so I found nothing to flag.
 - Old-wording sweep: `grep -rn "shared helper to choose\|or a shared helper"`
-  outside `docs/archive/` hits only the new `assertFalse` in the test.
+  outside `docs/archive/` hits the new `assertFalse` in the test
+  (`worker/deno/tests/timeout_cmd_portability_3675_test.ts:38`) and the dated
+  eval snapshot `evals/capability_security/comparison-20261026.json` (lines
+  45-89). That snapshot is a historical record of the rendered prompt as it was
+  on 2026-10-26, so it still holds the old bullet and is deliberately not
+  rewritten.
 - Issue numbers cited: #3675: Coding guidelines point agents at a
   check_dependencies() / $TIMEOUT_CMD helper that does not exist. #4688: Rewrite
   #3084's 'call the existing owner' guidance (the "Call existing code" rule).
