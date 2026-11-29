@@ -914,9 +914,9 @@ carries no marker.)
 
 A gate reads both blocks before the PR is raised and reports every rule it found
 broken. The first report is given to you once, in this session
-(`summary_rule_gate_retry.ts`); whatever remains is posted as one comment on the
-pull request, which is still raised and armed (Issue #4234). The rules stay
-requirements the run must meet.
+(`summary_rule_gate_retry.ts`); whatever the re-run reports is posted as one
+comment on the pull request, which is still raised and armed (Issue #4234). The
+rules stay requirements the run must meet.
 
 **A violation this diff introduced blocks the PR — you enforce this one, not
 the gate.** A doc comment the change made wrong, a test the summary cites that

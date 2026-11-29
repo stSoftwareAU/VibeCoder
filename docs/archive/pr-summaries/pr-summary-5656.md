@@ -55,17 +55,24 @@ sequenceDiagram
     C2->>PR: reviewer note (2nd run's findings, may be new to the agent)
 ```
 
-Docs updated where they said the comment carries "whatever remains":
-`docs/workflows/issue-processing.md` (two sentences), `DESIGN-PRINCIPLES.md`,
-`docs/SPEC-KIT-COMPARISON.md`, and the header comment of
-`worker/deno/tests/completion_phase_advisory_gates_4234_test.ts`. Doc comments
+Docs updated where they said the comment carries "whatever remains" or "the
+remaining findings": `docs/workflows/issue-processing.md` (five sentences: one
+in "Acceptance-criteria closure before the PR", two in "A summary shortfall
+after the PR is not a failed run", two in "The in-run recovery from a
+summary-rule block"), the runtime prompt `prompts/issue/prompt.md` (one
+sentence), `DESIGN-PRINCIPLES.md`, `docs/SPEC-KIT-COMPARISON.md`, and the header
+comment of `worker/deno/tests/completion_phase_advisory_gates_4234_test.ts`.
+Each now says the comment carries what the re-run reports. Doc comments
 on `PhaseState.completionAdvisoryComment`
 (`worker/deno/lib/issue_worker_types.ts`), on `postCompletionAdvisory` and in
 `reportSummaryRuleBlock` say the same.
 
 A grep for "told about these findings" and "findings remain after the
 in-session" outside `docs/archive/` finds only the new negative assertions in
-the tests.
+the tests. A grep for "whatever remains" in `docs/workflows/issue-processing.md`
+and `prompts/issue/prompt.md` finds nothing. The one left in
+`docs/workflows/pr-feedback.md` describes the PR-feedback drift check, not this
+comment.
 
 Issue numbers this diff adds as provenance: #5656: Reviewer-note comment says
 the run "was told about these findings once" when the completion re-run reported
@@ -88,6 +95,9 @@ them for the first time (two private fleet PRs).
   failed (22 passed, 4 failed). With the fix it passed (26 passed, 0 failed).
 - `deno fmt --check` on the four changed TypeScript files passed. The docs tests
   that reference the edited Markdown files passed (45 passed).
+- After the doc-only rewording of the four remaining "whatever remains"
+  sentences, the 75 test files that reference `issue-processing.md` or
+  `prompts/issue/prompt.md` passed (639 passed, 0 failed).
 - `./quality.sh < /dev/null` on the final code: exit 0, "Result: PASSED (with
   skipped checks)". The gate skipped config integration and checkov itself;
   `deno tests`, lint, type check and fmt passed.

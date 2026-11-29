@@ -1311,8 +1311,8 @@ and assert the required source value in the result (Issue #3851).
 The summary gates that remain — acceptance-criteria closure, independent
 review, reproduction status, the placeholder-token gate and the pre-PR
 verifier — are advice (Issue #4234). The first report is one in-session note.
-Whatever remains is one pull-request comment. None of them fails the run or
-stops the pull request. The
+Whatever the re-run reports is one pull-request comment. None of them fails the
+run or stops the pull request. The
 chokepoint is not always ahead of the PR: the agent raises its own PR from inside
 the execute phase often enough that the completion phase carries a self-healing
 recovery path for exactly that.
@@ -1475,8 +1475,8 @@ A run that satisfies the gate on the re-run raises its PR, or, when the run's
 branch already carried a PR from the execute phase, updates and finalises that
 same PR — no second PR is opened. A **second** block in the same run is not
 recovered again. The pull request is still raised, or the existing one
-finalised, and auto-merge stays armed. Whatever remains is one comment on
-that pull request (Issue #4234). The same finding is not posted twice. A recovery invocation the worker could not launch at all — a rate
+finalised, and auto-merge stays armed. Whatever the re-run reports is one
+comment on that pull request (Issue #4234). The same finding is not posted twice. A recovery invocation the worker could not launch at all — a rate
 limit, a failed spawn — changed nothing on the branch: with no PR the
 original block stands unaltered; with an existing PR, completion re-runs and
 that block finalises the PR as `summary_incomplete` rather than failing the
@@ -1544,8 +1544,8 @@ The summary gates that still run route through it: closure (#518),
 independent review (#663), reproduction status (#521), the placeholder-token
 gate (#3124), the pre-PR verifier (#3395) and unmet
 criteria (#4146). Each is advice: the first report is one in-session note, and
-whatever remains is one pull-request comment (Issue #4234). The automatic
-mutation check that once ran here (Issue #3393) was retired by
+whatever the re-run reports is one pull-request comment (Issue #4234). The
+automatic mutation check that once ran here (Issue #3393) was retired by
 [#5095](https://github.com/stSoftwareAU/VibeCoder/issues/5095), so no mutation
 survivor holds or comments on a pull request; see
 [Diff-scoped mutation check (retired)](../mutation-check.md).
