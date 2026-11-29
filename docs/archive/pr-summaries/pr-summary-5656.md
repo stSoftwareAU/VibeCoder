@@ -1,0 +1,97 @@
+# PR Summary — Issue #5656
+
+## Summary
+
+The `## Notes for the reviewer` comment that `postCompletionAdvisory`
+(`worker/deno/lib/phases/completion_phase.ts`) posts used to open with "The
+implementing run was told about these findings once, in that same session."
+That comment carries what the completion checks' second run reports, and the
+run was only ever given the first run's findings. Both intros (armed, and the
+still-draft variant from #4952) now open with the sentence the issue proposed:
+"These findings are from the completion checks' second run, made after the
+implementing run's one in-session note. That run saw only the first run's
+findings, so a finding listed here may be new to it." The rest of each intro is
+unchanged. The `reportSummaryRuleBlock` log line now reads "Completion-gate
+findings reported on the re-run after the in-session note — the pull request
+will carry them as one comment (Issue #4234)". Closes #5656.
+
+## Spec
+
+### Intent and Rationale
+
+- The old sentence told reviewers, and the review-fleet-prs learning loop, that
+  a run left a finding it had been handed, when the run never saw that finding.
+  The new sentence is true whatever the re-run reports.
+
+### Essential Design Decisions
+
+- No comparison of the two attempts' findings: the issue rules it out, because
+  the verifier words the same defect differently on each pass.
+- Wording only. Nothing changes about when the comment is posted, what it
+  carries, or auto-merge. #4234 still holds: one in-session note, then the PR
+  is raised and armed.
+- When the note was never delivered (`recoverFromSummaryRuleBlock` re-runs
+  completion anyway), the new sentence is still true, because "may be new to it"
+  makes no claim that the run saw anything.
+
+### Undiscoverable Facts
+
+- The evidence (two PRs in a private fleet repo, plus 40 matching log lines
+  over four days on one host) is in that host's logs and is not in this
+  repository.
+
+## Evidence
+
+Backend-only change: a user-visible comment string and a log message. No UI
+file is touched.
+
+```mermaid
+sequenceDiagram
+    participant C1 as Completion (1st run)
+    participant A as Agent (recovery turn)
+    participant C2 as Completion (2nd run)
+    participant PR as Pull request
+    C1->>A: one in-session note (1st run's findings)
+    A->>A: changes the branch
+    C2->>PR: reviewer note (2nd run's findings, may be new to the agent)
+```
+
+Docs updated where they said the comment carries "whatever remains":
+`docs/workflows/issue-processing.md` (two sentences), `DESIGN-PRINCIPLES.md`,
+`docs/SPEC-KIT-COMPARISON.md`, and the header comment of
+`worker/deno/tests/completion_phase_advisory_gates_4234_test.ts`. Doc comments
+on `PhaseState.completionAdvisoryComment`
+(`worker/deno/lib/issue_worker_types.ts`), on `postCompletionAdvisory` and in
+`reportSummaryRuleBlock` say the same.
+
+A grep for "told about these findings" and "findings remain after the
+in-session" outside `docs/archive/` finds only the new negative assertions in
+the tests.
+
+Issue numbers this diff adds as provenance: #5656: Reviewer-note comment says
+the run "was told about these findings once" when the completion re-run
+reported them for the first time (two private fleet PRs).
+
+## Test Plan
+
+- `worker/deno/tests/completion_phase_advisory_gates_4234_test.ts`: the two
+  tests that already assert the comment body (`## Notes for the reviewer`,
+  "auto-merge stays armed") now also assert the new sentence and the absence
+  of "was told about these findings once". No assertion was removed.
+- `worker/deno/tests/completion_draft_ready_4952_test.ts`: the ready and
+  still-draft tests now assert the same pair on each comment. That covers both
+  intro variants. No assertion was removed.
+- Red against base: with only `worker/deno/lib/phases/completion_phase.ts`
+  restored from `origin/main`, `deno task test:unit
+  tests/completion_phase_advisory_gates_4234_test.ts
+  tests/completion_draft_ready_4952_test.ts` failed (22 passed, 4 failed). With
+  the fix it passed (26 passed, 0 failed).
+- `deno fmt --check` on the four changed TypeScript files passed. The docs
+  tests that reference the edited Markdown files passed (45 passed).
+- `./quality.sh`: see the result below.
+
+## Not done
+
+- No live PR was raised to observe the new intro. The issue's verification
+  step ("raise a PR whose re-run reports a new verifier finding") happens on
+  the next fleet run that hits the case.
