@@ -353,8 +353,8 @@ Deno.test("host park - a failed clear after recovery is warned about and not rep
     );
     assertEquals(fact, undefined);
     assertEquals(warnings.length, 1);
-    assert(warnings[0].includes("could not be cleared"));
-    assert(warnings[0].includes("denied"));
+    assert(warnings[0]?.includes("could not be cleared"));
+    assert(warnings[0]?.includes("denied"));
     assertEquals(logs.some((m) => m.includes("host park cleared")), false);
   });
 });
