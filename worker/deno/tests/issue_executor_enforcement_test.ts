@@ -13,6 +13,7 @@ import {
   buildIssueExecutorHookSettings,
   decideIssueEditHook,
   formatIssueEditDenialLog,
+  hasUnfinishedIssueExecutor,
   ISSUE_EXECUTOR_DENIAL_MARKER,
   renderIssueEditHookOutput,
   summariseIssueExecutorSplitRun,
@@ -368,6 +369,32 @@ function splitRunStream(): string {
       }),
     ]),
     assistant([toolUse("t6", "SendMessage", { to: "executor" })]),
+    // The re-task reports back before the run ends, as a finished run's would (Issue #5660).
+    JSON.stringify({
+      type: "user",
+      parent_tool_use_id: null,
+      tool_use_result: {
+        success: true,
+        message: "Resuming agent executor",
+        resumedAgentId: "executor",
+      },
+      message: {
+        content: [{
+          type: "tool_result",
+          tool_use_id: "t6",
+          content: "Resuming agent executor",
+        }],
+      },
+    }),
+    JSON.stringify({
+      type: "system",
+      subtype: "task_notification",
+      task_id: "executor",
+      tool_use_id: "t6",
+      status: "completed",
+      output_file: "",
+      summary: "Re-task applied",
+    }),
     // An executor's own edits, attributed to the Task that started it.
     assistant([toolUse("t7", "Edit", { file_path: "/repo/c.ts" })], "t3"),
     // A sub-agent that is not an executor, dispatched for review work.
@@ -618,4 +645,361 @@ Deno.test("claude invocation - carries --settings only when the split asked for 
     settingsJson: '{"hooks":{}}',
   });
   assertEquals(deepSeek.includes("--settings"), false);
+});
+
+// Issue #5660: a continuation resumes an executor by the agent id its dispatch
+// returned, and that resumed executor runs in the background until it reports.
+
+const EXECUTOR_DISPATCH_ID = "toolu_0154ZGBk2H1dJ83pQ3npJtJv";
+const EXECUTOR_AGENT_ID = "a39e13729e2da952f";
+const RESUME_ID = "toolu_019PXuL9fqoj9ER81QqGfCZm";
+const EXECUTOR_BASH_ID = "toolu_01274QEUDAQuJFBfTT31CLUg";
+const REVIEW_DISPATCH_ID = "toolu_rev";
+const REVIEW_AGENT_ID = "arev000000000000";
+const RESULT_LINE = { type: "result", subtype: "success", result: "done" };
+
+/** Serialise lines to NDJSON, flattening any groups of lines (Issue #5660). */
+function ndjson(
+  ...items: (Record<string, unknown> | Record<string, unknown>[])[]
+): string {
+  return items.flat().map((line) => JSON.stringify(line)).join("\n");
+}
+
+/** Lines 1-4: a foreground dispatch that has returned its agent id (Issue #5660). */
+function dispatchLines(
+  toolUseId: string,
+  subagentType: string,
+  agentId: string,
+): Record<string, unknown>[] {
+  return [
+    {
+      type: "assistant",
+      parent_tool_use_id: null,
+      message: {
+        content: [{
+          type: "tool_use",
+          id: toolUseId,
+          name: "Agent",
+          input: {
+            subagent_type: subagentType,
+            description: "Implement compact_creature API",
+            run_in_background: false,
+            prompt: "Implement it",
+          },
+        }],
+      },
+    },
+    {
+      type: "system",
+      subtype: "task_started",
+      task_id: agentId,
+      tool_use_id: toolUseId,
+      description: "Implement compact_creature API",
+      subagent_type: subagentType,
+      is_backgrounded: false,
+      task_type: "local_agent",
+    },
+    {
+      type: "system",
+      subtype: "task_notification",
+      task_id: agentId,
+      tool_use_id: toolUseId,
+      status: "completed",
+      output_file: `/tmp/${agentId}.output`,
+      summary: "Implement compact_creature API",
+    },
+    {
+      type: "user",
+      parent_tool_use_id: null,
+      message: {
+        content: [{
+          tool_use_id: toolUseId,
+          type: "tool_result",
+          content: [{
+            type: "text",
+            text: `[Subagent hand-back] Implemented. agentId: ${agentId}`,
+          }],
+        }],
+      },
+      tool_use_result: {
+        status: "completed",
+        agentId,
+        agentType: subagentType,
+      },
+    },
+  ];
+}
+
+/** The executor dispatch the observed stream opens with (Issue #5660). */
+function executorDispatch(): Record<string, unknown>[] {
+  return dispatchLines(EXECUTOR_DISPATCH_ID, "executor", EXECUTOR_AGENT_ID);
+}
+
+/** Line 5: the advisor resumes a dispatched agent by its agent id (Issue #5660). */
+function sendMessageLine(
+  toolUseId: string,
+  to: string,
+): Record<string, unknown> {
+  return {
+    type: "assistant",
+    parent_tool_use_id: null,
+    message: {
+      content: [{
+        type: "tool_use",
+        id: toolUseId,
+        name: "SendMessage",
+        input: {
+          to,
+          summary: "Use 1e-6 parity tolerance for f32 fold",
+          message: "Tighten the tolerance and re-run the parity suite.",
+          type: "message",
+          recipient: to,
+          recipient_kind: "agent",
+        },
+      }],
+    },
+  };
+}
+
+/** Line 6: the resumed executor starts in the background (Issue #5660). */
+function resumeStartedLine(
+  toolUseId: string,
+  agentId: string,
+): Record<string, unknown> {
+  return {
+    type: "system",
+    subtype: "task_started",
+    task_id: agentId,
+    tool_use_id: toolUseId,
+    subagent_type: "executor",
+    is_backgrounded: true,
+    task_type: "local_agent",
+  };
+}
+
+/** Line 7: the CLI's success acknowledgement of the resume (Issue #5660). */
+function resumeAckLine(
+  toolUseId: string,
+  agentId: string,
+): Record<string, unknown> {
+  const message = `Resuming agent ${agentId.slice(0, 7)}`;
+  return {
+    type: "user",
+    parent_tool_use_id: null,
+    message: {
+      content: [{
+        tool_use_id: toolUseId,
+        type: "tool_result",
+        content: [{
+          type: "text",
+          text: JSON.stringify({
+            success: true,
+            message,
+            resumedAgentId: agentId,
+          }),
+        }],
+      }],
+    },
+    tool_use_result: { success: true, message, resumedAgentId: agentId },
+  };
+}
+
+/** Line 8: the resumed executor's own report (Issue #5660). */
+function reportLine(
+  toolUseId: string,
+  agentId: string,
+  status: string,
+): Record<string, unknown> {
+  return {
+    type: "system",
+    subtype: "task_notification",
+    task_id: agentId,
+    tool_use_id: toolUseId,
+    status,
+    output_file: `/tmp/${agentId}.output`,
+    summary: "Compact creature API implemented",
+  };
+}
+
+/** A notification from the executor's own Bash task, under its own id (Issue #5660). */
+function executorBashLine(): Record<string, unknown> {
+  return {
+    type: "system",
+    subtype: "task_notification",
+    task_id: "b85kle36b",
+    tool_use_id: EXECUTOR_BASH_ID,
+    status: "completed",
+    output_file: "",
+    summary: "Build and run the parity suite",
+  };
+}
+
+/** The CLI refusing a resume, so no executor started (Issue #5660). */
+function refusedResumeLine(toolUseId: string): Record<string, unknown> {
+  return {
+    type: "user",
+    parent_tool_use_id: null,
+    message: {
+      content: [{
+        tool_use_id: toolUseId,
+        type: "tool_result",
+        is_error: true,
+        content: "No agent found",
+      }],
+    },
+  };
+}
+
+Deno.test("hasUnfinishedIssueExecutor - a resumed executor that has not reported is unfinished (Issue #5660)", () => {
+  const resumed = [
+    ...executorDispatch(),
+    sendMessageLine(RESUME_ID, EXECUTOR_AGENT_ID),
+    resumeStartedLine(RESUME_ID, EXECUTOR_AGENT_ID),
+    resumeAckLine(RESUME_ID, EXECUTOR_AGENT_ID),
+  ];
+  assertEquals(
+    hasUnfinishedIssueExecutor(ndjson(resumed, RESULT_LINE)),
+    true,
+    "the resumed executor is still running when the stream ends",
+  );
+  // Control: the dispatch alone returned, so nothing is outstanding.
+  assertEquals(
+    hasUnfinishedIssueExecutor(ndjson(executorDispatch(), RESULT_LINE)),
+    false,
+  );
+});
+
+Deno.test("hasUnfinishedIssueExecutor - a resumed executor that reports before the stream ends is finished (Issue #5660)", () => {
+  const stream = ndjson(
+    executorDispatch(),
+    sendMessageLine(RESUME_ID, EXECUTOR_AGENT_ID),
+    resumeStartedLine(RESUME_ID, EXECUTOR_AGENT_ID),
+    resumeAckLine(RESUME_ID, EXECUTOR_AGENT_ID),
+    reportLine(RESUME_ID, EXECUTOR_AGENT_ID, "completed"),
+    RESULT_LINE,
+  );
+  assertEquals(hasUnfinishedIssueExecutor(stream), false);
+});
+
+Deno.test("hasUnfinishedIssueExecutor - another task's notification does not finish a resumed executor (Issue #5660)", () => {
+  const stream = ndjson(
+    executorDispatch(),
+    sendMessageLine(RESUME_ID, EXECUTOR_AGENT_ID),
+    resumeStartedLine(RESUME_ID, EXECUTOR_AGENT_ID),
+    resumeAckLine(RESUME_ID, EXECUTOR_AGENT_ID),
+    executorBashLine(),
+    RESULT_LINE,
+  );
+  assertEquals(hasUnfinishedIssueExecutor(stream), true);
+});
+
+Deno.test("hasUnfinishedIssueExecutor - a resumed executor that reports failed is unfinished (Issue #5660)", () => {
+  const stream = ndjson(
+    executorDispatch(),
+    sendMessageLine(RESUME_ID, EXECUTOR_AGENT_ID),
+    resumeStartedLine(RESUME_ID, EXECUTOR_AGENT_ID),
+    resumeAckLine(RESUME_ID, EXECUTOR_AGENT_ID),
+    reportLine(RESUME_ID, EXECUTOR_AGENT_ID, "failed"),
+    RESULT_LINE,
+  );
+  assertEquals(hasUnfinishedIssueExecutor(stream), true);
+});
+
+Deno.test("hasUnfinishedIssueExecutor - a refused resume started no executor and is finished (Issue #5660)", () => {
+  const refused = ndjson(
+    executorDispatch(),
+    sendMessageLine(RESUME_ID, EXECUTOR_AGENT_ID),
+    refusedResumeLine(RESUME_ID),
+    RESULT_LINE,
+  );
+  assertEquals(hasUnfinishedIssueExecutor(refused), false);
+
+  // Control: the same stream with a success acknowledgement is still waiting.
+  const acknowledged = ndjson(
+    executorDispatch(),
+    sendMessageLine(RESUME_ID, EXECUTOR_AGENT_ID),
+    resumeAckLine(RESUME_ID, EXECUTOR_AGENT_ID),
+    RESULT_LINE,
+  );
+  assertEquals(hasUnfinishedIssueExecutor(acknowledged), true);
+});
+
+Deno.test("hasUnfinishedIssueExecutor - a continuation to a non-executor agent is not an executor resume (Issue #5660)", () => {
+  const review = ndjson(
+    dispatchLines(REVIEW_DISPATCH_ID, "spec-reviewer", REVIEW_AGENT_ID),
+    sendMessageLine(RESUME_ID, REVIEW_AGENT_ID),
+    resumeAckLine(RESUME_ID, REVIEW_AGENT_ID),
+    RESULT_LINE,
+  );
+  assertEquals(hasUnfinishedIssueExecutor(review), false);
+});
+
+Deno.test("split run summary - a re-task addressed by agent id counts, one to a non-executor does not (Issue #5660)", () => {
+  const resumed = ndjson(
+    executorDispatch(),
+    sendMessageLine(RESUME_ID, EXECUTOR_AGENT_ID),
+    resumeStartedLine(RESUME_ID, EXECUTOR_AGENT_ID),
+    resumeAckLine(RESUME_ID, EXECUTOR_AGENT_ID),
+    reportLine(RESUME_ID, EXECUTOR_AGENT_ID, "completed"),
+    RESULT_LINE,
+  );
+  const stats = summariseIssueExecutorSplitRun(resumed);
+  assertEquals(stats.executorDispatches, 1);
+  assertEquals(stats.executorRetasks, 1);
+
+  const review = ndjson(
+    dispatchLines(REVIEW_DISPATCH_ID, "spec-reviewer", REVIEW_AGENT_ID),
+    sendMessageLine(RESUME_ID, REVIEW_AGENT_ID),
+    resumeAckLine(RESUME_ID, REVIEW_AGENT_ID),
+    RESULT_LINE,
+  );
+  assertEquals(summariseIssueExecutorSplitRun(review).executorRetasks, 0);
+});
+
+Deno.test({
+  name:
+    "split runner - a resumed executor that has not reported is unfinished (Issue #5660)",
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const resumed = [
+      ...executorDispatch(),
+      sendMessageLine(RESUME_ID, EXECUTOR_AGENT_ID),
+      resumeStartedLine(RESUME_ID, EXECUTOR_AGENT_ID),
+      resumeAckLine(RESUME_ID, EXECUTOR_AGENT_ID),
+    ];
+    const cases = [
+      { completed: false, stream: ndjson(resumed, RESULT_LINE) },
+      {
+        completed: true,
+        stream: ndjson(
+          resumed,
+          reportLine(RESUME_ID, EXECUTOR_AGENT_ID, "completed"),
+          RESULT_LINE,
+        ),
+      },
+    ];
+    for (const { completed, stream } of cases) {
+      const stub = await createAgentStub(
+        `cat <<'STREAM'\n${stream}\nSTREAM\nexit 0\n`,
+      );
+      try {
+        const result = await runClaudeWithTimeout({
+          clock: fakeClock(),
+          prompt: "P",
+          model: "m",
+          agentBinaryPath: stub.path,
+          timeoutSeconds: 30,
+          killAfterSeconds: 2,
+          issueExecutorSplit: true,
+        });
+        assertEquals(result.ok, completed);
+        if (!result.ok) {
+          assert(result.error instanceof UnfinishedIssueExecutorError);
+          assertStringIncludes(result.error.message, "unfinished executor");
+        }
+      } finally {
+        await stub.dispose();
+      }
+    }
+  },
 });
