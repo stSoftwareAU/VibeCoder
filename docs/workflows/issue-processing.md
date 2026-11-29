@@ -1103,7 +1103,7 @@ flowchart TD
     S --> G{"Closure gate<br/>every criterion assessed,<br/>evidence + reasons present?"}
     G -->|yes| PR["PR created"]
     G -->|no| B["In-session note names<br/>each rule broken; once"]
-    B -->|"re-run: leftovers become a PR comment"| PR
+    B -->|"re-run: its findings become a PR comment"| PR
     N["Issue with no criteria"] --> PR
     style P fill:#d4bc7a,stroke:#6b5510,color:#1a1a1a
     style G fill:#b892c8,stroke:#4a2d5a,color:#1a1a1a

@@ -63,25 +63,31 @@ sequenceDiagram
 Docs and doc comments updated where they said the comment carries "whatever
 remains", "what remains", "the remaining findings", "findings that remain" or
 "the rest go into the reviewer note". In `docs/workflows/issue-processing.md`,
-eleven places: "Acceptance-criteria closure before the PR" (the paragraph on
-what the re-run posts), "An unmet criterion does not close the issue" (one
-bullet), "Pre-PR verifier (Issue #3395)", "Independent review on two axes", "A
-summary shortfall after the PR is not a failed run" (the opening paragraph, the
-`summary_incomplete` outcome-table row, the paragraph under it and the flowchart
-node `N`), two sentences in "The in-run recovery from a summary-rule block" (the
-second-block sentence and the one on the advisory gates), and the sentence in
-"Source-declared failure causes (Issue #3738)" that cites the pre-PR verifier
-section. Also the runtime prompt `prompts/issue/prompt.md` (the summary-rule
-gate paragraph, the "Rules" lead-in and the placeholder-token rule),
-`DESIGN-PRINCIPLES.md`, `docs/SPEC-KIT-COMPARISON.md`, the header comment of
-`worker/deno/tests/completion_phase_advisory_gates_4234_test.ts`, and the source
-doc comments in `worker/deno/lib/acceptance_criteria_gate.ts`,
+twelve places: "Acceptance-criteria closure before the PR" (the paragraph on
+what the re-run posts and the flowchart edge into the PR, now "re-run: its
+findings become a PR comment"), "An unmet criterion does not close the issue"
+(one bullet), "Pre-PR verifier (Issue #3395)", "Independent review on two axes",
+"A summary shortfall after the PR is not a failed run" (the opening paragraph,
+the `summary_incomplete` outcome-table row, the paragraph under it and the
+flowchart node `N`), two sentences in "The in-run recovery from a summary-rule
+block" (the second-block sentence and the one on the advisory gates), and the
+sentence in "Source-declared failure causes (Issue #3738)" that cites the pre-PR
+verifier section. Also the runtime prompt `prompts/issue/prompt.md` (the
+summary-rule gate paragraph, the "Rules" lead-in and the placeholder-token
+rule), `DESIGN-PRINCIPLES.md`, `docs/SPEC-KIT-COMPARISON.md`, the header comment
+of `worker/deno/tests/completion_phase_advisory_gates_4234_test.ts`, and the
+source doc comments in `worker/deno/lib/acceptance_criteria_gate.ts`,
 `worker/deno/lib/reproduction_status_gate.ts`,
 `worker/deno/lib/summary_rule_gate_retry.ts` and
 `worker/deno/lib/issue_worker_types.ts` (`summaryRuleBlocks` and
 `completionAdvisoryComment`). Each now says the comment carries what the re-run
 reports. Doc comments on `postCompletionAdvisory` and in
 `reportSummaryRuleBlock` say the same.
+
+A grep for "leftovers? (become|are|go)" over `docs/`, `prompts/`,
+`worker/deno/lib/`, `README.md`, `DESIGN-PRINCIPLES.md` and
+`CODING-STANDARDS.md` finds no hit that describes this comment outside
+`docs/archive/`.
 
 A grep for "told about these findings" and "findings remain after the
 in-session" outside `docs/archive/` finds only the new negative assertions in
