@@ -5,8 +5,8 @@
  * A run that has implemented its issue and passed the repository's own tests
  * raises its pull request with auto-merge armed even when the pre-PR verifier
  * and a summary gate both report findings. The agent hears the findings once,
- * in the same session. Whatever remains is one comment on the pull request.
- * Nothing is withheld, disarmed, or labelled.
+ * in the same session. Whatever the re-run reports is one comment on the
+ * pull request (Issue #5656). Nothing is withheld, disarmed, or labelled.
  */
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";

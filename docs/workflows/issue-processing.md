@@ -1075,14 +1075,15 @@ sends the verdict through `reportSummaryRuleBlock` in
 Since Issue #4234 that is advice, not a stop. The first report in a run is given
 to the agent once, in the same session (the in-run recovery,
 [`summary_rule_gate_retry.ts`](../../worker/deno/lib/summary_rule_gate_retry.ts)),
-naming each rule broken and the required shape. Whatever remains on the re-run
-is posted as one comment on the pull request (the reviewer note). Neither report
-fails the run or stops the pull request: it is still raised and armed. An
-unexplained gap is still a failure to surface, not a pass, and the note names it
-so the reviewer can see it. Issues with **no** acceptance criteria (neither
-list) are outside the gate: it does not apply, so no closure block is required.
-A `missing` entry the run writes for a part it leaves undone still holds the
-issue open (see *At PR creation* below).
+naming each rule broken and the required shape. Whatever the re-run reports is
+posted as one comment on the pull request (the reviewer note); it can include
+findings the agent was never given, and the comment says so (Issue #5656).
+Neither report fails the run or stops the pull request: it is still raised and
+armed. An unexplained gap is still a failure to surface, not a pass, and the
+note names it so the reviewer can see it. Issues with **no** acceptance
+criteria (neither list) are outside the gate: it does not apply, so no closure
+block is required. A `missing` entry the run writes for a part it leaves undone
+still holds the issue open (see *At PR creation* below).
 
 **One shape, both gates.** The remediation comment prints
 [`REVIEW_BLOCK_TEMPLATE`](../../worker/deno/lib/review_block_template.ts) — the
@@ -1339,7 +1340,7 @@ whether or not the run's branch already carries a PR (Issue #3163) — see
 [the in-run recovery](#-the-in-run-recovery-from-a-summary-rule-block) below.
 An existing PR is not finalised, labelled or auto-merged across that turn;
 only a block that survives the recovery (the run's second such block) on an
-existing-PR branch finalises as `summary_incomplete`. The remaining findings
+existing-PR branch finalises as `summary_incomplete`. That re-run's findings
 are one comment on the pull request (Issue #4234). The shortfall is on the
 pull request rather than only in one host's log.
 
