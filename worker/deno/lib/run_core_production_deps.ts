@@ -438,6 +438,11 @@ import {
 } from "./callback_failure_publication.ts";
 import { hasAnyRunCallback, hasCycleCallback } from "./run_callbacks_config.ts";
 import {
+  hostParkDiskFacts,
+  hostParkForCycle,
+  recordHostParkOutcome,
+} from "./host_park_record.ts";
+import {
   buildCycleCallbackContext,
   buildIssueRunCallbackContext,
 } from "./run_callback_context.ts";
@@ -6032,6 +6037,16 @@ export async function createProductionRunCoreDeps(
         config,
         (message) => logger.info(message),
       );
+      // Issue #5658: a host-disk park is a wait, so no run hook fires for it.
+      // Its record is what the cycle hook reads as `hostPark`.
+      if (hasCycleCallback(config.callbacks)) {
+        await recordHostParkOutcome(
+          config.workDir,
+          run,
+          hostParkDiskFacts(hostDisk.status, (t) => hostDisk.floorBytesFor(t)),
+          { logWarn: (message) => logger.warn(message) },
+        );
+      }
       if (!hasAnyRunCallback(config.callbacks)) return;
       const key = `${run.repo}#${run.issueNumber}`;
       const sessionId = releasedSessionIds.get(key);
@@ -6108,13 +6123,22 @@ export async function createProductionRunCoreDeps(
           ),
       );
       if (!hasCycleCallback(config.callbacks)) return;
+      // Issue #5658: the park, for as long as the host stays on its disk floor.
+      const hostPark = await hostParkForCycle(
+        config.workDir,
+        hostParkDiskFacts(hostDisk.status, (t) => hostDisk.floorBytesFor(t)),
+        {
+          log: (message) => logger.info(message),
+          logWarn: (message) => logger.warn(message),
+        },
+      );
       await invokeCycleCallback({
         callbacks: config.callbacks,
         context: buildCycleCallbackContext(cycle, {
           runId: getRunId(),
           host: Deno.hostname(),
           ...(config.workerName ? { workerName: config.workerName } : {}),
-        }),
+        }, hostPark),
         log: bindLogger(logger),
         logError: (message) => logger.error(message),
       });

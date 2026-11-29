@@ -66,6 +66,9 @@ flowchart LR
   waits that keep the work for the next claim, so neither `success` nor
   `failure` runs; only `always` does, with the real `result` and `outcome`. A
   health board fed by `failure` therefore stays green while a host waits.
+  A `host_disk` park is instead reported to `callbacks.cycle` as a `hostPark`
+  object, so a hook can name the cause once the park has lasted longer than it
+  allows (see [a host parked on its disk floor](#a-host-parked-on-its-disk-floor--hostpark)).
 - `always` runs after the applicable outcome hook, in both cases — including
   when that hook exited non-zero, timed out or could not be spawned at all.
 - A hook that is not configured is a no-op, and its absence never skips the
@@ -882,6 +885,46 @@ Other optional facts the run could not supply — no provider, no session — ar
 a launch reported no provider or launches reported several — Issue #5163), so
 `[ -n "$VIBECODER_SESSION_ID" ]` is a truthful test. `result` and `exitCode` are
 unchanged (Issue #1947): hooks keyed on them keep working.
+
+### A host parked on its disk floor — `hostPark`
+
+A `host_disk` park (Issue #5241) fires only `always`, so a `failure`-fed board
+cannot see it. Instead, the `cycle` document (Issue #5658) carries an optional
+`hostPark` object while the park lasts, and the cycle hook gets matching
+environment variables:
+
+```json
+{
+  "hostPark": {
+    "category": "host_disk",
+    "since": "2026-11-28T00:00:00.000Z",
+    "parkedSeconds": 90000,
+    "message": "parked: host disk below floor (52.5 GB free, needs 71.0 GB)"
+  }
+}
+```
+
+- `VIBECODER_HOST_PARK_CATEGORY`, `VIBECODER_HOST_PARK_SINCE`,
+  `VIBECODER_HOST_PARKED_SECONDS` and `VIBECODER_HOST_PARK_MESSAGE` carry the
+  same fields, and are omitted when there is no park.
+- The worker keeps `host-park-record.json` (schema 1) in the work directory, and
+  only when `callbacks.cycle` is configured. A `host_disk` park sets it, keeping
+  the first park's time as `since` and updating the latest free and needed bytes.
+  A run that is not a park (a success or any other failure) removes it, and a
+  `rate_limit` park leaves it unchanged. The end of a scan cycle removes it once
+  the host's free bytes reach the needed bytes.
+- `message`'s free and needed figures come from the host disk monitor reading
+  taken at the most recent `host_disk` park, not a fresh reading; the cycle's
+  current reading decides only whether the park is over. `needs` is the floor
+  when that reading is `low`, otherwise the floor plus the 25 GB ephemeral cargo
+  headroom. The needed figure needs the filesystem size, so a reading without it
+  gives `parked: host disk below floor (52.5 GB free)`; a reading without the
+  free bytes gives `parked: host disk below floor`.
+- **No threshold.** The worker applies no time limit to a park. The hook decides
+  how long a park may last before its board says so. A park never fires
+  `failure` and is never counted as an issue failure.
+- Additive: `hostPark` and the four variables are new fields, so `schemaVersion`
+  stays 2.
 
 ### Lifecycle ledger cross-reference
 
