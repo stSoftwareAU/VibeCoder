@@ -6,14 +6,14 @@ The `## Notes for the reviewer` comment that `postCompletionAdvisory`
 (`worker/deno/lib/phases/completion_phase.ts`) posts used to open with "The
 implementing run was told about these findings once, in that same session." That
 comment carries what the completion checks' second run reports, and the run was
-given at most the first run's findings (none, when the note was not delivered). Both intros (armed, and the
-still-draft variant from #4952) now open with the sentence the issue proposed:
-"These findings are from the completion checks' second run, made after the
-implementing run's one in-session note. That run saw only the first run's
-findings, so a finding listed here may be new to it." The rest of each intro is
-unchanged. The `reportSummaryRuleBlock` log line now reads "Completion-gate
-findings reported on the re-run after the in-session note — the pull request
-will carry them as one comment (Issue #4234)". Closes #5656.
+given at most the first run's findings (none, when the note was not delivered).
+Both intros (armed, and the still-draft variant from #4952) now open with the
+sentence the issue proposed: "These findings are from the completion checks'
+second run, made after the implementing run's one in-session note. That run saw
+only the first run's findings, so a finding listed here may be new to it." The
+rest of each intro is unchanged. The `reportSummaryRuleBlock` log line now reads
+"Completion-gate findings reported on the re-run after the in-session note — the
+pull request will carry them as one comment (Issue #4234)". Closes #5656.
 
 ## Spec
 
