@@ -175,10 +175,14 @@ async function runPass(
     return { kind: "checked", verdicts: result.review.earlierFindings ?? [] };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    input.logger.error(
-      "Babysitter review verifier failed: reviews stay open (Issue #4657)",
-      { repo: input.repo, prNumber: input.prNumber, error: message },
-    );
+    // A spent quota is normal (Issue #5072): one quiet line, not an error.
+    (message.includes(VERIFIER_QUOTA_REASON)
+      ? input.logger.info
+      : input.logger.error).call(
+        input.logger,
+        "Babysitter review verifier failed: reviews stay open (Issue #4657)",
+        { repo: input.repo, prNumber: input.prNumber, error: message },
+      );
     return { kind: "unavailable", reason: `verifier failed: ${message}` };
   }
 }
