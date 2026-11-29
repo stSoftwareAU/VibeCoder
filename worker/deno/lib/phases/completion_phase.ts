@@ -657,7 +657,8 @@ function reportSummaryRuleBlock(
   const verdicts = state.summaryRuleBlocks ?? [];
 
   // Issue #4234: the first report in a run is given to the agent once, in
-  // this session. Whatever remains on the re-run is one pull-request comment.
+  // this session. Whatever the re-run reports is one pull-request comment, and
+  // it may hold findings the agent was never given (Issue #5656).
   // Neither report fails the run or stops the pull request.
   if (verdicts.length > 0) {
     if (!state.completionAdvisoryComment) {
@@ -667,7 +668,8 @@ function reportSummaryRuleBlock(
       ).join("\n\n");
     }
     logger.info(
-      "Completion-gate findings remain after the in-session note — the " +
+      "Completion-gate findings reported on the re-run after the " +
+        "in-session note — the " +
         "pull request will carry them as one comment (Issue #4234)",
       { repo, issueNumber, reason },
     );
@@ -785,11 +787,11 @@ function stillDraftFailure(
 }
 
 /**
- * Post completion-gate findings that survived the in-session note, once
- * (Issue #4234). A failed post is logged and never stops the pull request
- * or its auto-merge. `stillDraft` is set when `gh pr ready` failed, so the
- * pull request is still a draft, or may be one when its `draftStateKnown` is
- * false, and auto-merge is not armed (Issue #4952).
+ * Post the completion-gate findings the re-run reported after the in-session
+ * note, once (Issues #4234, #5656). A failed post is logged and never stops
+ * the pull request or its auto-merge. `stillDraft` is set when `gh pr ready`
+ * failed, so the pull request is still a draft, or may be one when its
+ * `draftStateKnown` is false, and auto-merge is not armed (Issue #4952).
  */
 async function postCompletionAdvisory(
   repo: string,
@@ -807,16 +809,19 @@ async function postCompletionAdvisory(
     .join("\n\n");
   if (findings === "" || prNumber <= 0) return;
   const intro = stillDraft !== null
-    ? "The implementing run was told about these findings once, in that same " +
-      "session. They did not block this pull request, but it " +
+    ? "These findings are from the completion checks' second run, made after " +
+      "the implementing run's one in-session note. That run saw only the " +
+      "first run's findings, so a finding listed here may be new to it. " +
+      "They did not block this pull request, but it " +
       `${
         stillDraft.draftStateKnown ? "is still a draft" : "may still be a draft"
       } ` +
       "because `gh pr ready` failed: auto-merge is not armed, and the next run " +
       "retries marking it ready."
-    : "The implementing run was told about these findings once, in that same " +
-      "session. They did not block this pull request, and auto-merge stays " +
-      "armed.";
+    : "These findings are from the completion checks' second run, made after " +
+      "the implementing run's one in-session note. That run saw only the " +
+      "first run's findings, so a finding listed here may be new to it. " +
+      "They did not block this pull request, and auto-merge stays armed.";
   const body = [
     "## Notes for the reviewer",
     "",

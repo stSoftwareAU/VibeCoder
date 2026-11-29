@@ -9,7 +9,7 @@
  * Nothing is withheld, disarmed, or labelled.
  */
 
-import { assertEquals, assertStringIncludes } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { workOnIssueCompletion } from "../lib/phases/completion_phase.ts";
 import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
 import { createMockDeps } from "../lib/issue_worker_wiring.ts";
@@ -241,6 +241,14 @@ Deno.test(
     assertStringIncludes(onPr[0]!.body, FINDING.problem);
     assertStringIncludes(onPr[0]!.body, "QUALITY_RESULT_PLACEHOLDER");
     assertStringIncludes(onPr[0]!.body, "auto-merge stays armed");
+    assertStringIncludes(
+      onPr[0]!.body,
+      "That run saw only the first run's findings, so a finding listed here may be new to it.",
+    );
+    assert(
+      !onPr[0]!.body.includes("was told about these findings once"),
+      "the intro must not claim the run was given the re-run's findings (Issue #5656)",
+    );
     assertEquals(onPr[0]!.body.includes("failed-once"), false);
     // The claim check is deleted: a stubbed question must not be consulted.
     assertEquals(claimQuestions, 0);
@@ -416,5 +424,13 @@ Deno.test(
     assertEquals(occurrences(body, "QUALITY_RESULT_PLACEHOLDER"), 1);
     assertEquals(occurrences(body, "**Unfilled result placeholder.**"), 1);
     assertStringIncludes(body, "auto-merge stays armed");
+    assertStringIncludes(
+      body,
+      "That run saw only the first run's findings, so a finding listed here may be new to it.",
+    );
+    assert(
+      !body.includes("was told about these findings once"),
+      "the intro must not claim the run was given the re-run's findings (Issue #5656)",
+    );
   },
 );

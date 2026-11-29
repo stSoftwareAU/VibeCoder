@@ -398,8 +398,9 @@ export interface PhaseState {
    */
   summaryRuleBlocks?: SummaryRuleRunVerdict[];
   /**
-   * Completion-gate findings still present after the one in-session note
-   * (Issue #4234). Posted once on the pull request for the reviewer, joined
+   * Completion-gate findings the re-run reported after the one in-session
+   * note (Issue #4234); they may include findings the agent was never given
+   * (Issue #5656). Posted once on the pull request for the reviewer, joined
    * with {@link screenshotAdvisoryComment}. It never fails the run, adds a
    * label, or disarms auto-merge.
    */
