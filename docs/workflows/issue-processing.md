@@ -1879,8 +1879,8 @@ simultaneous cause while selecting the substantive one. These diagnostics also
 stay attached to an existing PR's outcome, even when it keeps its established
 PR-attached outcome kind. Verifier findings are advisory at completion, as
 [Pre-PR verifier (Issue #3395)](#pre-pr-verifier-issue-3395) describes: the
-agent gets one in-session opportunity to address them, and the rest go into the
-PR's reviewer note. A finding cannot declare itself an infrastructure error, and
+agent gets one in-session opportunity to address them, and the PR's reviewer
+note carries what the completion checks' re-run reports. A finding cannot declare itself an infrastructure error, and
 its category annotation is not authority to declare an outage or bypass a gate.
 
 Raw external CLI/tool boundaries may capture the existing host classification

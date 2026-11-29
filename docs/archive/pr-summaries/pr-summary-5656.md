@@ -60,30 +60,43 @@ sequenceDiagram
     C2->>PR: reviewer note (2nd run's findings, may be new to the agent)
 ```
 
-Docs updated where they said the comment carries "whatever remains", "what
-remains" or "the remaining findings": `docs/workflows/issue-processing.md` (one
-in "Acceptance-criteria closure before the PR", the `summary_incomplete`
-outcome-table row and the paragraph under it in "A summary shortfall after the
-PR is not a failed run", two in "The in-run recovery from a summary-rule block",
-the "One note, then the pull request" bullet and the flowchart node `N`), the
-runtime prompt `prompts/issue/prompt.md` (the summary-rule gate paragraph, the
-"Rules" lead-in and the placeholder-token rule), `DESIGN-PRINCIPLES.md`,
-`docs/SPEC-KIT-COMPARISON.md`, and the header comment of
-`worker/deno/tests/completion_phase_advisory_gates_4234_test.ts`. Each now says
-the comment carries what the re-run reports. Doc comments on
-`PhaseState.completionAdvisoryComment`
-(`worker/deno/lib/issue_worker_types.ts`), on `postCompletionAdvisory` and in
+Docs and doc comments updated where they said the comment carries "whatever
+remains", "what remains", "the remaining findings", "findings that remain" or
+"the rest go into the reviewer note". In `docs/workflows/issue-processing.md`,
+eleven places: "Acceptance-criteria closure before the PR" (the paragraph on
+what the re-run posts), "An unmet criterion does not close the issue" (one
+bullet), "Pre-PR verifier (Issue #3395)", "Independent review on two axes", "A
+summary shortfall after the PR is not a failed run" (the opening paragraph, the
+`summary_incomplete` outcome-table row, the paragraph under it and the flowchart
+node `N`), two sentences in "The in-run recovery from a summary-rule block" (the
+second-block sentence and the one on the advisory gates), and the sentence in
+"Source-declared failure causes (Issue #3738)" that cites the pre-PR verifier
+section. Also the runtime prompt `prompts/issue/prompt.md` (the summary-rule
+gate paragraph, the "Rules" lead-in and the placeholder-token rule),
+`DESIGN-PRINCIPLES.md`, `docs/SPEC-KIT-COMPARISON.md`, the header comment of
+`worker/deno/tests/completion_phase_advisory_gates_4234_test.ts`, and the source
+doc comments in `worker/deno/lib/acceptance_criteria_gate.ts`,
+`worker/deno/lib/reproduction_status_gate.ts`,
+`worker/deno/lib/summary_rule_gate_retry.ts` and
+`worker/deno/lib/issue_worker_types.ts` (`summaryRuleBlocks` and
+`completionAdvisoryComment`). Each now says the comment carries what the re-run
+reports. Doc comments on `postCompletionAdvisory` and in
 `reportSummaryRuleBlock` say the same.
 
 A grep for "told about these findings" and "findings remain after the
 in-session" outside `docs/archive/` finds only the new negative assertions in
-the tests. A multi-line grep (`grep -zoP`, since "remaining" and "findings" can
-split across a line break) for "whatever remains", "what remains" and "remaining
-findings" in `docs/workflows/issue-processing.md`, `prompts/issue/prompt.md`,
-`DESIGN-PRINCIPLES.md` and `docs/SPEC-KIT-COMPARISON.md` finds only
-`issue-processing.md:797`, the handover note, which is unrelated. The one left
-in `docs/workflows/pr-feedback.md` describes the PR-feedback drift check, not
-this comment.
+the tests. A grep of the tracked files outside `docs/archive/`
+(`git grep -n -i
+-E "remaining findings|what remains is one|findings that remain|whatever
+remains|the rest go into|remain are one comment"`
+over `docs/`, `prompts/`, `worker/deno/lib/`, `CODING-STANDARDS.md`, `README.md`
+and `DESIGN-PRINCIPLES.md`) finds no hit that describes this comment. The hits
+left are unrelated: `docs/MERGE.md:723` (ruleset findings),
+`docs/workflows/pr-feedback.md:633` (the PR-feedback recovery turn),
+`worker/deno/lib/quality_helpers.ts:378` (baseline findings) and a question
+prompt in `prompts/grill-me/prompt.md`. A multi-line grep (`grep -zoP`, since
+"remaining" and "findings" can split across a line break) in
+`docs/workflows/issue-processing.md` finds only line 797, the handover note.
 
 Issue numbers this diff adds as provenance: #5656: Reviewer-note comment says
 the run "was told about these findings once" when the completion re-run reported

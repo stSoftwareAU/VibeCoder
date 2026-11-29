@@ -377,8 +377,9 @@ export function validateAcceptanceClosure(opts: {
 
 /**
  * Build the issue comment reported when the closure block is missing or
- * malformed (Issue #4234): it is reported once in the session, whatever
- * remains is named in the PR's reviewer note, and the PR is raised anyway.
+ * malformed (Issue #4234): it is reported once in the session, the PR's
+ * reviewer note carries what the completion re-run reports, and the PR is
+ * raised anyway.
  *
  * Names every rule broken and restates the required shape, so the next attempt
  * can fix the summary without re-deriving the format.

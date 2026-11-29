@@ -393,8 +393,8 @@ export interface PhaseState {
    * agent invocation carrying the gate's own remediation comment, then the
    * quality gate and the completion gates again — so a documentation
    * shortfall no longer costs a whole run. A later report does not fail the
-   * run: the pull request is raised and the findings that remain are one
-   * comment for the reviewer (Issue #4234).
+   * run: the pull request is raised and what the completion re-run reports is
+   * one comment for the reviewer (Issue #4234).
    */
   summaryRuleBlocks?: SummaryRuleRunVerdict[];
   /**
