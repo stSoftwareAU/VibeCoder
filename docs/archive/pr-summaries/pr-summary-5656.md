@@ -4,9 +4,9 @@
 
 The `## Notes for the reviewer` comment that `postCompletionAdvisory`
 (`worker/deno/lib/phases/completion_phase.ts`) posts used to open with "The
-implementing run was told about these findings once, in that same session."
-That comment carries what the completion checks' second run reports, and the
-run was only ever given the first run's findings. Both intros (armed, and the
+implementing run was told about these findings once, in that same session." That
+comment carries what the completion checks' second run reports, and the run was
+only ever given the first run's findings. Both intros (armed, and the
 still-draft variant from #4952) now open with the sentence the issue proposed:
 "These findings are from the completion checks' second run, made after the
 implementing run's one in-session note. That run saw only the first run's
@@ -28,22 +28,21 @@ will carry them as one comment (Issue #4234)". Closes #5656.
 - No comparison of the two attempts' findings: the issue rules it out, because
   the verifier words the same defect differently on each pass.
 - Wording only. Nothing changes about when the comment is posted, what it
-  carries, or auto-merge. #4234 still holds: one in-session note, then the PR
-  is raised and armed.
+  carries, or auto-merge. #4234 still holds: one in-session note, then the PR is
+  raised and armed.
 - When the note was never delivered (`recoverFromSummaryRuleBlock` re-runs
   completion anyway), the new sentence is still true, because "may be new to it"
   makes no claim that the run saw anything.
 
 ### Undiscoverable Facts
 
-- The evidence (two PRs in a private fleet repo, plus 40 matching log lines
-  over four days on one host) is in that host's logs and is not in this
-  repository.
+- The evidence (two PRs in a private fleet repo, plus 40 matching log lines over
+  four days on one host) is in that host's logs and is not in this repository.
 
 ## Evidence
 
-Backend-only change: a user-visible comment string and a log message. No UI
-file is touched.
+Backend-only change: a user-visible comment string and a log message. No UI file
+is touched.
 
 ```mermaid
 sequenceDiagram
@@ -69,31 +68,32 @@ in-session" outside `docs/archive/` finds only the new negative assertions in
 the tests.
 
 Issue numbers this diff adds as provenance: #5656: Reviewer-note comment says
-the run "was told about these findings once" when the completion re-run
-reported them for the first time (two private fleet PRs).
+the run "was told about these findings once" when the completion re-run reported
+them for the first time (two private fleet PRs).
 
 ## Test Plan
 
 - `worker/deno/tests/completion_phase_advisory_gates_4234_test.ts`: the two
   tests that already assert the comment body (`## Notes for the reviewer`,
-  "auto-merge stays armed") now also assert the new sentence and the absence
-  of "was told about these findings once". No assertion was removed.
+  "auto-merge stays armed") now also assert the new sentence and the absence of
+  "was told about these findings once". No assertion was removed.
 - `worker/deno/tests/completion_draft_ready_4952_test.ts`: the ready and
   still-draft tests now assert the same pair on each comment. That covers both
   intro variants. No assertion was removed.
 - Red against base: with only `worker/deno/lib/phases/completion_phase.ts`
-  restored from `origin/main`, `deno task test:unit
+  restored from `origin/main`,
+  `deno task test:unit
   tests/completion_phase_advisory_gates_4234_test.ts
-  tests/completion_draft_ready_4952_test.ts` failed (22 passed, 4 failed). With
-  the fix it passed (26 passed, 0 failed).
-- `deno fmt --check` on the four changed TypeScript files passed. The docs
-  tests that reference the edited Markdown files passed (45 passed).
+  tests/completion_draft_ready_4952_test.ts`
+  failed (22 passed, 4 failed). With the fix it passed (26 passed, 0 failed).
+- `deno fmt --check` on the four changed TypeScript files passed. The docs tests
+  that reference the edited Markdown files passed (45 passed).
 - `./quality.sh < /dev/null` on the final code: exit 0, "Result: PASSED (with
   skipped checks)". The gate skipped config integration and checkov itself;
   `deno tests`, lint, type check and fmt passed.
 
 ## Not done
 
-- No live PR was raised to observe the new intro. The issue's verification
-  step ("raise a PR whose re-run reports a new verifier finding") happens on
-  the next fleet run that hits the case.
+- No live PR was raised to observe the new intro. The issue's verification step
+  ("raise a PR whose re-run reports a new verifier finding") happens on the next
+  fleet run that hits the case.
