@@ -30,9 +30,13 @@ will carry them as one comment (Issue #4234)". Closes #5656.
 - Wording only. Nothing changes about when the comment is posted, what it
   carries, or auto-merge. #4234 still holds: one in-session note, then the PR is
   raised and armed.
-- When the note was never delivered (`recoverFromSummaryRuleBlock` re-runs
-  completion anyway), the new sentence is still true, because "may be new to it"
-  makes no claim that the run saw anything.
+- When the note was never delivered (`recoverFromSummaryRuleBlock` logs "The
+  in-session completion note could not be delivered" and calls `rerunCompletion`
+  anyway, `worker/deno/lib/summary_rule_gate_retry.ts`), the intro is only
+  partly true: it still names an in-session note and says the run saw the first
+  run's findings, though none reached it. Only "may be new to it" holds there.
+  The issue lists this under "Limits of this evidence", fixes the sentence
+  verbatim and rules out a new check, so it is recorded under "Not done".
 
 ### Undiscoverable Facts
 
@@ -55,24 +59,29 @@ sequenceDiagram
     C2->>PR: reviewer note (2nd run's findings, may be new to the agent)
 ```
 
-Docs updated where they said the comment carries "whatever remains" or "the
-remaining findings": `docs/workflows/issue-processing.md` (five sentences: one
-in "Acceptance-criteria closure before the PR", two in "A summary shortfall
-after the PR is not a failed run", two in "The in-run recovery from a
-summary-rule block"), the runtime prompt `prompts/issue/prompt.md` (one
-sentence), `DESIGN-PRINCIPLES.md`, `docs/SPEC-KIT-COMPARISON.md`, and the header
-comment of `worker/deno/tests/completion_phase_advisory_gates_4234_test.ts`.
-Each now says the comment carries what the re-run reports. Doc comments on
+Docs updated where they said the comment carries "whatever remains", "what
+remains" or "the remaining findings": `docs/workflows/issue-processing.md` (one
+in "Acceptance-criteria closure before the PR", the `summary_incomplete`
+outcome-table row and the paragraph under it in "A summary shortfall after the
+PR is not a failed run", two in "The in-run recovery from a summary-rule block",
+the "One note, then the pull request" bullet and the flowchart node `N`), the
+runtime prompt `prompts/issue/prompt.md` (the summary-rule gate paragraph, the
+"Rules" lead-in and the placeholder-token rule), `DESIGN-PRINCIPLES.md`,
+`docs/SPEC-KIT-COMPARISON.md`, and the header comment of
+`worker/deno/tests/completion_phase_advisory_gates_4234_test.ts`. Each now says
+the comment carries what the re-run reports. Doc comments on
 `PhaseState.completionAdvisoryComment`
 (`worker/deno/lib/issue_worker_types.ts`), on `postCompletionAdvisory` and in
 `reportSummaryRuleBlock` say the same.
 
 A grep for "told about these findings" and "findings remain after the
 in-session" outside `docs/archive/` finds only the new negative assertions in
-the tests. A grep for "whatever remains" in `docs/workflows/issue-processing.md`
-and `prompts/issue/prompt.md` finds nothing. The one left in
-`docs/workflows/pr-feedback.md` describes the PR-feedback drift check, not this
-comment.
+the tests. A grep for "whatever remains", "what remains" and "remaining
+findings" in `docs/workflows/issue-processing.md`, `prompts/issue/prompt.md`,
+`DESIGN-PRINCIPLES.md` and `docs/SPEC-KIT-COMPARISON.md` finds only
+`issue-processing.md:797`, the handover note, which is unrelated. The one left
+in `docs/workflows/pr-feedback.md` describes the PR-feedback drift check, not
+this comment.
 
 Issue numbers this diff adds as provenance: #5656: Reviewer-note comment says
 the run "was told about these findings once" when the completion re-run reported
@@ -104,6 +113,9 @@ them for the first time (two private fleet PRs).
 
 ## Not done
 
+- When the in-session note was never delivered, the comment's intro still says
+  the run saw the first run's findings. The issue lists it as a limit of its
+  evidence and asks for no check, so the worker does not detect it.
 - No live PR was raised to observe the new intro. The issue's verification step
   ("raise a PR whose re-run reports a new verifier finding") happens on the next
   fleet run that hits the case.

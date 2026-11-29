@@ -1175,7 +1175,8 @@ reads that signal at both ends
   than the issue states. A pending merge check is not unfinished work.
 - **One note, then the pull request.** The unmet criteria reach the in-session
   note (`summary_rule_gate_retry.ts`). The re-run raises the pull request even
-  when a criterion is still unmet, and posts what remains for the reviewer.
+  when a criterion is still unmet, and posts what the re-run reports for the
+  reviewer.
 - **Degraded runs follow the same rule.** A fallback model changes nothing
   here.
 - **Completion marks a draft ready.** Completion rewrites a draft's body, runs
@@ -1331,7 +1332,7 @@ reported as what it is — the work is done, the summary is short:
 | Outcome | When | What follows |
 | --- | --- | --- |
 | `no_pr` | the run failed | failure label, cooldown, failure streak, run-failure issue |
-| `summary_incomplete` | a PR exists and a summary rule is still unmet after the one in-session note (Issue #4234) | PR finalised and armed for auto-merge; the remaining findings are one comment on the PR; issue stays attached to the PR |
+| `summary_incomplete` | a PR exists and the re-run after the one in-session note still reports a summary finding (Issue #4234) | PR finalised and armed for auto-merge; the re-run's findings are one comment on the PR; issue stays attached to the PR |
 | `pr` + `blocked` | a PR exists and a *defect* gate refused | the run still fails, and the release comment names the PR and the finding (Issue #2044) |
 | `no_pr` (`timeout`) | the deadline was exceeded | the timeout cooldown ladder |
 
@@ -1422,7 +1423,7 @@ flowchart TD
     G -->|no| R{"First summary-rule block<br/>of this run?"}
     R -->|yes| RT["One agent invocation carrying<br/>the gate comment, worker-rendered<br/>closure block, commit, quality gate,<br/>completion again (Issues #2189, #2242, #3163)"]
     RT --> G
-    R -->|no| N["Note what remains, then raise<br/>or finalise the PR and arm<br/>auto-merge (Issue #4234)"]
+    R -->|no| N["Note what the re-run reports,<br/>then raise or finalise the PR<br/>and arm auto-merge (Issue #4234)"]
     style SEC fill:#b892c8,stroke:#4a2d5a,color:#1a1a1a
     style WF fill:#b892c8,stroke:#4a2d5a,color:#1a1a1a
     style G fill:#b892c8,stroke:#4a2d5a,color:#1a1a1a
