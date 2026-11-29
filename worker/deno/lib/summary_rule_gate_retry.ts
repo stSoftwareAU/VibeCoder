@@ -20,8 +20,8 @@
  * This module closes that cost model the way the security-fix gate closed its
  * own (Issue #1575): the first block in a run — PR or no PR alike (Issue
  * #3163) — replays the gate's remediation comment into one short agent
- * invocation, re-runs the quality gate, and re-runs completion once. Findings
- * that remain are one comment on the pull request. They do not fail the run
+ * invocation, re-runs the quality gate, and re-runs completion once. What the
+ * re-run reports is one comment on the pull request. It does not fail the run
  * or disarm auto-merge (Issue #4234).
  *
  * Each gate's comment builder prints its own template plus problem lines

@@ -1075,14 +1075,15 @@ sends the verdict through `reportSummaryRuleBlock` in
 Since Issue #4234 that is advice, not a stop. The first report in a run is given
 to the agent once, in the same session (the in-run recovery,
 [`summary_rule_gate_retry.ts`](../../worker/deno/lib/summary_rule_gate_retry.ts)),
-naming each rule broken and the required shape. Whatever remains on the re-run
-is posted as one comment on the pull request (the reviewer note). Neither report
-fails the run or stops the pull request: it is still raised and armed. An
-unexplained gap is still a failure to surface, not a pass, and the note names it
-so the reviewer can see it. Issues with **no** acceptance criteria (neither
-list) are outside the gate: it does not apply, so no closure block is required.
-A `missing` entry the run writes for a part it leaves undone still holds the
-issue open (see *At PR creation* below).
+naming each rule broken and the required shape. Whatever the re-run reports is
+posted as one comment on the pull request (the reviewer note); it can include
+findings the agent was never given, and the comment says so (Issue #5656).
+Neither report fails the run or stops the pull request: it is still raised and
+armed. An unexplained gap is still a failure to surface, not a pass, and the
+note names it so the reviewer can see it. Issues with **no** acceptance
+criteria (neither list) are outside the gate: it does not apply, so no closure
+block is required. A `missing` entry the run writes for a part it leaves undone
+still holds the issue open (see *At PR creation* below).
 
 **One shape, both gates.** The remediation comment prints
 [`REVIEW_BLOCK_TEMPLATE`](../../worker/deno/lib/review_block_template.ts) — the
@@ -1102,7 +1103,7 @@ flowchart TD
     S --> G{"Closure gate<br/>every criterion assessed,<br/>evidence + reasons present?"}
     G -->|yes| PR["PR created"]
     G -->|no| B["In-session note names<br/>each rule broken; once"]
-    B -->|"re-run: leftovers become a PR comment"| PR
+    B -->|"re-run: its findings become a PR comment"| PR
     N["Issue with no criteria"] --> PR
     style P fill:#d4bc7a,stroke:#6b5510,color:#1a1a1a
     style G fill:#b892c8,stroke:#4a2d5a,color:#1a1a1a
@@ -1174,7 +1175,8 @@ reads that signal at both ends
   than the issue states. A pending merge check is not unfinished work.
 - **One note, then the pull request.** The unmet criteria reach the in-session
   note (`summary_rule_gate_retry.ts`). The re-run raises the pull request even
-  when a criterion is still unmet, and posts what remains for the reviewer.
+  when a criterion is still unmet, and posts what the re-run reports for the
+  reviewer.
 - **Degraded runs follow the same rule.** A fallback model changes nothing
   here.
 - **Completion marks a draft ready.** Completion rewrites a draft's body, runs
@@ -1233,16 +1235,16 @@ the workflow audit. See [Extending the worker](../EXTENDING.md).
 
 The pre-PR verifier checks implementation, closure claims and repository-owned
 review checklists. Its findings are advisory at completion (Issue #4234): the
-agent receives one in-session opportunity to address them, and any remaining
-findings are included in the PR's reviewer note. Repository quality checks,
+agent receives one in-session opportunity to address them, and the PR's reviewer
+note carries what the completion checks' re-run reports. Repository quality checks,
 secret scanning, the security-fix gate and the changed-workflow gate remain
 blocking. See [review checklists](../review-checklists.md).
 
 ## 🔍 Independent review on two axes
 
 Independent reviewers still assess correctness and standards. Their completion
-findings are advisory: one in-session correction opportunity, then remaining
-findings appear in the PR's reviewer note (Issue #4234).
+findings are advisory: one in-session correction opportunity, then the PR's
+reviewer note carries what the re-run reports (Issue #4234).
 Rules marked **enforced by review** still belong in the Standards review. A
 workflow rule that is documented but not validated needs a validator and a
 negative test; its documentation alone does not prove enforcement.
@@ -1310,8 +1312,8 @@ and assert the required source value in the result (Issue #3851).
 The summary gates that remain — acceptance-criteria closure, independent
 review, reproduction status, the placeholder-token gate and the pre-PR
 verifier — are advice (Issue #4234). The first report is one in-session note.
-Whatever remains is one pull-request comment. None of them fails the run or
-stops the pull request. The
+Whatever the re-run reports is one pull-request comment. None of them fails the
+run or stops the pull request. The
 chokepoint is not always ahead of the PR: the agent raises its own PR from inside
 the execute phase often enough that the completion phase carries a self-healing
 recovery path for exactly that.
@@ -1330,7 +1332,7 @@ reported as what it is — the work is done, the summary is short:
 | Outcome | When | What follows |
 | --- | --- | --- |
 | `no_pr` | the run failed | failure label, cooldown, failure streak, run-failure issue |
-| `summary_incomplete` | a PR exists and a summary rule is still unmet after the one in-session note (Issue #4234) | PR finalised and armed for auto-merge; the remaining findings are one comment on the PR; issue stays attached to the PR |
+| `summary_incomplete` | a PR exists and the re-run after the one in-session note still reports a summary finding (Issue #4234) | PR finalised and armed for auto-merge; the re-run's findings are one comment on the PR; issue stays attached to the PR |
 | `pr` + `blocked` | a PR exists and a *defect* gate refused | the run still fails, and the release comment names the PR and the finding (Issue #2044) |
 | `no_pr` (`timeout`) | the deadline was exceeded | the timeout cooldown ladder |
 
@@ -1339,7 +1341,7 @@ whether or not the run's branch already carries a PR (Issue #3163) — see
 [the in-run recovery](#-the-in-run-recovery-from-a-summary-rule-block) below.
 An existing PR is not finalised, labelled or auto-merged across that turn;
 only a block that survives the recovery (the run's second such block) on an
-existing-PR branch finalises as `summary_incomplete`. The remaining findings
+existing-PR branch finalises as `summary_incomplete`. That re-run's findings
 are one comment on the pull request (Issue #4234). The shortfall is on the
 pull request rather than only in one host's log.
 
@@ -1421,7 +1423,7 @@ flowchart TD
     G -->|no| R{"First summary-rule block<br/>of this run?"}
     R -->|yes| RT["One agent invocation carrying<br/>the gate comment, worker-rendered<br/>closure block, commit, quality gate,<br/>completion again (Issues #2189, #2242, #3163)"]
     RT --> G
-    R -->|no| N["Note what remains, then raise<br/>or finalise the PR and arm<br/>auto-merge (Issue #4234)"]
+    R -->|no| N["Note what the re-run reports,<br/>then raise or finalise the PR<br/>and arm auto-merge (Issue #4234)"]
     style SEC fill:#b892c8,stroke:#4a2d5a,color:#1a1a1a
     style WF fill:#b892c8,stroke:#4a2d5a,color:#1a1a1a
     style G fill:#b892c8,stroke:#4a2d5a,color:#1a1a1a
@@ -1474,8 +1476,8 @@ A run that satisfies the gate on the re-run raises its PR, or, when the run's
 branch already carried a PR from the execute phase, updates and finalises that
 same PR — no second PR is opened. A **second** block in the same run is not
 recovered again. The pull request is still raised, or the existing one
-finalised, and auto-merge stays armed. Whatever remains is one comment on
-that pull request (Issue #4234). The same finding is not posted twice. A recovery invocation the worker could not launch at all — a rate
+finalised, and auto-merge stays armed. Whatever the re-run reports is one
+comment on that pull request (Issue #4234). The same finding is not posted twice. A recovery invocation the worker could not launch at all — a rate
 limit, a failed spawn — changed nothing on the branch: with no PR the
 original block stands unaltered; with an existing PR, completion re-runs and
 that block finalises the PR as `summary_incomplete` rather than failing the
@@ -1543,8 +1545,8 @@ The summary gates that still run route through it: closure (#518),
 independent review (#663), reproduction status (#521), the placeholder-token
 gate (#3124), the pre-PR verifier (#3395) and unmet
 criteria (#4146). Each is advice: the first report is one in-session note, and
-whatever remains is one pull-request comment (Issue #4234). The automatic
-mutation check that once ran here (Issue #3393) was retired by
+whatever the re-run reports is one pull-request comment (Issue #4234). The
+automatic mutation check that once ran here (Issue #3393) was retired by
 [#5095](https://github.com/stSoftwareAU/VibeCoder/issues/5095), so no mutation
 survivor holds or comments on a pull request; see
 [Diff-scoped mutation check (retired)](../mutation-check.md).
@@ -1877,8 +1879,8 @@ simultaneous cause while selecting the substantive one. These diagnostics also
 stay attached to an existing PR's outcome, even when it keeps its established
 PR-attached outcome kind. Verifier findings are advisory at completion, as
 [Pre-PR verifier (Issue #3395)](#pre-pr-verifier-issue-3395) describes: the
-agent gets one in-session opportunity to address them, and the rest go into the
-PR's reviewer note. A finding cannot declare itself an infrastructure error, and
+agent gets one in-session opportunity to address them, and the PR's reviewer
+note carries what the completion checks' re-run reports. A finding cannot declare itself an infrastructure error, and
 its category annotation is not authority to declare an outage or bypass a gate.
 
 Raw external CLI/tool boundaries may capture the existing host classification

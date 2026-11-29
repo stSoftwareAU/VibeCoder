@@ -479,6 +479,22 @@ Deno.test(
       !comments[1]!.includes("still a draft"),
       "a ready PR is not described as a draft",
     );
+    assertStringIncludes(
+      comments[0]!,
+      "That run saw only the first run's findings, so a finding listed here may be new to it.",
+    );
+    assert(
+      !comments[0]!.includes("was told about these findings once"),
+      "the intro must not claim the run was given the re-run's findings (Issue #5656)",
+    );
+    assertStringIncludes(
+      comments[1]!,
+      "That run saw only the first run's findings, so a finding listed here may be new to it.",
+    );
+    assert(
+      !comments[1]!.includes("was told about these findings once"),
+      "the intro must not claim the run was given the re-run's findings (Issue #5656)",
+    );
   },
 );
 
@@ -514,6 +530,14 @@ Deno.test(
     assert(
       !comments[0]!.includes("auto-merge stays armed"),
       "a still-draft PR is not described as armed",
+    );
+    assertStringIncludes(
+      comments[0]!,
+      "That run saw only the first run's findings, so a finding listed here may be new to it.",
+    );
+    assert(
+      !comments[0]!.includes("was told about these findings once"),
+      "the intro must not claim the run was given the re-run's findings (Issue #5656)",
     );
   },
 );

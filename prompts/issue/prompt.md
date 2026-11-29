@@ -914,9 +914,9 @@ carries no marker.)
 
 A gate reads both blocks before the PR is raised and reports every rule it found
 broken. The first report is given to you once, in this session
-(`summary_rule_gate_retry.ts`); whatever remains is posted as one comment on the
-pull request, which is still raised and armed (Issue #4234). The rules stay
-requirements the run must meet.
+(`summary_rule_gate_retry.ts`); whatever the re-run reports is posted as one
+comment on the pull request, which is still raised and armed (Issue #4234). The
+rules stay requirements the run must meet.
 
 **A violation this diff introduced blocks the PR — you enforce this one, not
 the gate.** A doc comment the change made wrong, a test the summary cites that
@@ -959,8 +959,8 @@ reviewer's verdict on each one — one entry per stated criterion, in this shape
 ```
 
 Rules — the worker checks these before the PR is raised and tells you once in
-this run about any that are broken; the PR is then raised with what remains
-named in the reviewer note (Issue #4234):
+this run about any that are broken; the PR is then raised with what the re-run
+reports named in the reviewer note (Issue #4234):
 
 - **Every stated criterion gets an entry.** A criterion you did not touch is
   `missing`, not omitted. Write `<criterion>` in the issue's own words — the
@@ -1395,7 +1395,8 @@ The file MUST contain:
    identifier with an underscore left as the result after a colon, dash or
    `=` on a line that cites a gate command — for example
    GATE_OUTCOME_PENDING in prose. The gate reports it to you once in this
-   session; what remains is one comment on the pull request (Issue #4234).
+   session; whatever the re-run reports is one comment on the pull request
+   (Issue #4234).
    A token inside backticks
    or a code block is not caught, and it is still never acceptable in
    place of a result. If a gate

@@ -160,8 +160,8 @@ in the PR summary recording the symptom, the status as `verified` / `partial` /
 [`reproduction_status_gate.ts`](../worker/deno/lib/reproduction_status_gate.ts)
 reports at the same chokepoint as the acceptance-criteria gate when the block is
 missing or a `verified` claim is unsupported; the finding goes to the agent once
-in the same session and what remains is one comment on the pull request, which
-is still raised and armed (Issue #4234). See [the reproduction
+in the same session and what the re-run reports is one comment on the pull
+request, which is still raised and armed (Issue #4234). See [the reproduction
 section of the issue-processing
 manual](workflows/issue-processing.md#-reproduction-status-on-a-bug-fix). No new
 label, no new tier, no separate lane.

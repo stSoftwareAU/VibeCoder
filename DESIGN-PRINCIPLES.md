@@ -3369,8 +3369,9 @@ or not the agent already raised the PR itself from inside the execute phase
 (Issue #3163): a PR the agent raised itself is not finalised or auto-merged
 until that turn has run. A block that survives that turn — the run's
 second — does not fail the run (Issue #4234). The pull request is raised or
-finalised and auto-merge stays armed, and whatever remains is one comment
-for the reviewer. A standing Standards violation on the branch's own lines is
+finalised and auto-merge stays armed, and whatever the re-run reports is one
+comment for the reviewer, which may include findings the agent was never given
+(Issue #5656). A standing Standards violation on the branch's own lines is
 a defect in the change, not a documentation shortfall, so that recovery turn
 may fix the code for it, and an existing PR finalised with one still standing
 has it posted on the PR for the next run to fix (Issues #3382, #4291).
