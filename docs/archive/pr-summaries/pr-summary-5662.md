@@ -15,6 +15,7 @@ and INFO log as the #5150 attempt-record skip. A new `isBabysitterHandoff` in
 `worker/deno/lib/babysitter_retry_state.ts` recognises the header: line one is a
 `needs-human-escalation` dedup marker whose key starts `auto-fix-cap:` or
 `babysitter-handoff:`, and line two is exactly `BABYSITTER_HANDOFF_MARKER`.
+
 Closes #5662.
 
 ## Spec
