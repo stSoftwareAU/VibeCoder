@@ -62,8 +62,8 @@ after the PR is not a failed run", two in "The in-run recovery from a
 summary-rule block"), the runtime prompt `prompts/issue/prompt.md` (one
 sentence), `DESIGN-PRINCIPLES.md`, `docs/SPEC-KIT-COMPARISON.md`, and the header
 comment of `worker/deno/tests/completion_phase_advisory_gates_4234_test.ts`.
-Each now says the comment carries what the re-run reports. Doc comments
-on `PhaseState.completionAdvisoryComment`
+Each now says the comment carries what the re-run reports. Doc comments on
+`PhaseState.completionAdvisoryComment`
 (`worker/deno/lib/issue_worker_types.ts`), on `postCompletionAdvisory` and in
 `reportSummaryRuleBlock` say the same.
 
