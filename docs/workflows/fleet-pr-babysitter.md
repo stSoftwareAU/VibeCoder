@@ -769,7 +769,10 @@ and skips its first trip. Green review-feedback and conflict lanes do not
 consume that cap, and non-blocking red-CI incidents do not enter the ladder;
 their safety bound is the paused babysitter incident. No separate escalation
 issue is created. The comment identifies the babysitter handoff, so it does not
-claim ownership of a human `needs-human` label. Explicit human holds stay paused
+claim ownership of a human `needs-human` label. The worker's PR feedback scan
+does not act on a handoff from a fleet account or a GitHub App, so the handoff
+spends no `pr_feedback` run and does not take the place of an outstanding
+`CHANGES_REQUESTED` review (Issue #5662). Explicit human holds stay paused
 until cleared. Waiting paths release the branch lock; the next scan logs the
 cause, next action, and eligible time.
 

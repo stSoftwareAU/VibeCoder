@@ -62,7 +62,10 @@ still governs every sub-agent this section does not describe.
   its diff. Once for the run, not once per executor.
 - **Read each executor's diff before that gate.** \`git diff\` the files it was
   given and check the diff against the task you handed it. Where it does not
-  match, re-task that executor with what is wrong — **at most twice**. On a
+  match, re-task that executor with what is wrong — **at most twice**: send a
+  fresh foreground \`Agent\` dispatch that carries what was wrong, or resume it
+  with \`SendMessage\` and wait for its report before you end the turn, since a
+  resumed executor runs in the background and reports by notification. On a
   third mismatch, write it to the run log (name the executor, its files, and
   how the diff diverged) and proceed to the quality gate instead of re-tasking
   again. An executor that errors, or returns no result, counts as one mismatch

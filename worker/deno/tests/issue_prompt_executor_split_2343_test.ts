@@ -160,6 +160,14 @@ Deno.test("issue prompt - the block dispatches executors and reviewers in the fo
   assertStringIncludes(reviewers, "`run_in_background: false`");
   // Nothing in the block lets any dispatch run in the background.
   assertEquals(block.includes("run_in_background: true"), false);
+  // Issue #5660: a re-task may resume an executor, which runs in the
+  // background, so the re-task sentence must say to wait for its report.
+  const collapsed = block.replace(/\s+/g, " ");
+  assertStringIncludes(
+    collapsed,
+    "re-task that executor with what is wrong — **at most twice**: send a fresh foreground `Agent` dispatch that carries what was wrong, or resume it with `SendMessage` and wait for its report before you end the turn",
+  );
+  assertStringIncludes(collapsed, "a resumed executor runs in the background");
 });
 
 Deno.test("issue prompt - the block dispatches the agent name the executors register under", async () => {

@@ -1,6 +1,7 @@
 /** Durable retry and post-push reconciliation state for the PR babysitter. */
 
 import { atomicWrite } from "./file_utils.ts";
+import { buildDedupMarker } from "./needs_human_escalation.ts";
 import {
   computeFailureSignature,
   type FailureSignatureInput,
@@ -462,6 +463,34 @@ export function isBabysitterAttemptRecord(body: string): boolean {
     marker.replace("vibe-babysitter-attempt", "vibe-ci-fix-attempt"),
   );
   return parsed.length === 1;
+}
+
+/**
+ * True when `body` opens with the babysitter's handoff header (Issue #5662):
+ * line one is a `needs-human-escalation` dedup marker whose key starts
+ * `auto-fix-cap:` or `babysitter-handoff:`, and line two is exactly
+ * `BABYSITTER_HANDOFF_MARKER`. Only the first two lines are inspected (split
+ * with a limit), and no regex runs over the body, so a hostile long line
+ * cannot cause backtracking. A marker quoted elsewhere, or anything extra on
+ * either header line, returns false, so the comment is acted on as before.
+ */
+export function isBabysitterHandoff(body: string): boolean {
+  const [first = "", second = ""] = body.replaceAll("\r\n", "\n").split(
+    "\n",
+    2,
+  );
+  // The dedup prefix is derived from the builder, so the two cannot drift.
+  const prefix = buildDedupMarker("x").slice(0, -"x -->".length);
+  const close = " -->";
+  if (!first.startsWith(prefix) || !first.endsWith(close)) return false;
+  const key = first.slice(prefix.length, first.length - close.length);
+  if (key.includes("-->")) return false;
+  if (
+    !key.startsWith("auto-fix-cap:") && !key.startsWith("babysitter-handoff:")
+  ) {
+    return false;
+  }
+  return second === BABYSITTER_HANDOFF_MARKER;
 }
 
 export function babysitterFailureSignature(

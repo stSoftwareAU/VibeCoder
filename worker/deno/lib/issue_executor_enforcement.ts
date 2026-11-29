@@ -137,6 +137,13 @@ function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
 }
 
+/** Read one field of an unknown value, or undefined when it is not an object. */
+function fieldOf(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)[key]
+    : undefined;
+}
+
 /**
  * Decide whether an advisor edit or non-foreground dispatch must be denied.
  *
@@ -326,20 +333,34 @@ const DISPATCH_TOOLS: readonly string[] = ["Task", "Agent"];
 const CONTINUE_TOOL = "SendMessage";
 
 /**
- * Whether a dispatch/continue tool call is aimed at an executor.
+ * The address a continuation names: `to`, else `recipient`, else `agent_id`.
+ *
+ * @param input - The `SendMessage` input
+ * @returns The non-empty target, or undefined when the call names none
+ */
+function continuationTarget(
+  input: Record<string, unknown> | undefined,
+): string | undefined {
+  if (!input) return undefined;
+  return text(input.to) ?? text(input.recipient) ?? text(input.agent_id);
+}
+
+/**
+ * Whether a dispatch/continue tool call names an executor by name.
  *
  * A dispatch names the sub-agent **type** (`subagent_type`), which is exactly
- * {@link ISSUE_EXECUTOR_AGENT_NAME}. A continuation addresses a running
- * **instance** (`to`), whose name the CLI derives from the type — `executor`,
- * or `executor-2` where several run — so an instance is matched on that
- * prefix rather than on equality alone.
+ * {@link ISSUE_EXECUTOR_AGENT_NAME}. A continuation may name a running
+ * **instance** by its instance name — `executor`, or `executor-2` where several
+ * run — so an instance is matched on that prefix rather than on equality alone.
+ * A continuation addressed by the agent id its dispatch returned is recognised
+ * by {@link ExecutorRoster}, which holds those ids (Issue #5660); this function
+ * matches the name only.
  */
 function namesExecutor(input: Record<string, unknown> | undefined): boolean {
   if (!input) return false;
   const type = text(input.subagent_type) ?? text(input.agent_type);
   if (type !== undefined) return type === ISSUE_EXECUTOR_AGENT_NAME;
-  const target = text(input.to) ?? text(input.recipient) ??
-    text(input.agent_id);
+  const target = continuationTarget(input);
   if (target === undefined) return false;
   const lowered = target.toLowerCase();
   return lowered === ISSUE_EXECUTOR_AGENT_NAME ||
@@ -361,9 +382,99 @@ function resultText(content: unknown): string {
 }
 
 /**
+ * The executor dispatches a split run has made, and the agent ids the CLI gave
+ * them (Issue #5660).
+ *
+ * A continuation can address a running executor by the agent id its dispatch
+ * returned, which the type does not reveal. The stream carries that id on the
+ * dispatch's `task_started` event and on the dispatch's own tool result, so the
+ * roster learns it from the stream. It is the one owner of that recognition,
+ * shared by {@link hasUnfinishedIssueExecutor} and
+ * {@link summariseIssueExecutorSplitRun}, so they cannot disagree on what a
+ * re-task is.
+ */
+class ExecutorRoster {
+  /** `tool_use` ids of the executor dispatches seen so far. */
+  private readonly dispatches = new Set<string>();
+  /** Agent ids the CLI gave those dispatches. */
+  private readonly agentIds = new Set<string>();
+
+  /**
+   * Record an executor dispatch by its `tool_use` id.
+   *
+   * @param toolUseId - The dispatch call's id
+   */
+  recordDispatch(toolUseId: string): void {
+    this.dispatches.add(toolUseId);
+  }
+
+  /**
+   * Learn an agent id from one advisor-level stream event.
+   *
+   * Read from a `task_started` system event for a known dispatch, and from a
+   * user event whose only `tool_result` answers a known dispatch: its
+   * `tool_use_result.agentId`.
+   *
+   * @param event - A parsed stream-json event from the advisor
+   */
+  observe(event: unknown): void {
+    if (fieldOf(event, "type") === "system") {
+      if (fieldOf(event, "subtype") === "task_started") {
+        this.learn(
+          fieldOf(event, "tool_use_id"),
+          fieldOf(event, "task_id"),
+        );
+      }
+      return;
+    }
+    if (fieldOf(event, "type") !== "user") return;
+    const blocks = fieldOf(fieldOf(event, "message"), "content");
+    if (!Array.isArray(blocks)) return;
+    const results = blocks.filter((block) =>
+      fieldOf(block, "type") === "tool_result"
+    );
+    if (results.length !== 1) return;
+    this.learn(
+      fieldOf(results[0], "tool_use_id"),
+      fieldOf(fieldOf(event, "tool_use_result"), "agentId"),
+    );
+  }
+
+  /**
+   * Whether a `tool_use` block is a continuation aimed at an executor: a
+   * `SendMessage` that names an executor, or is addressed to the agent id of one.
+   *
+   * @param block - A content block of an advisor assistant event
+   * @returns `true` for a continuation aimed at an executor
+   */
+  isExecutorContinuation(block: ToolUseBlock | null | undefined): boolean {
+    if (block?.type !== "tool_use" || block.name !== CONTINUE_TOOL) {
+      return false;
+    }
+    if (namesExecutor(block.input)) return true;
+    const target = continuationTarget(block.input);
+    return target !== undefined && this.agentIds.has(target);
+  }
+
+  /** Remember an agent id, if it belongs to a known executor dispatch. */
+  private learn(toolUseId: unknown, agentId: unknown): void {
+    const dispatchId = text(toolUseId);
+    const id = text(agentId);
+    if (
+      dispatchId !== undefined && id !== undefined &&
+      this.dispatches.has(dispatchId)
+    ) {
+      this.agentIds.add(id);
+    }
+  }
+}
+
+/**
  * Require a synchronous result for every advisor executor dispatch before a
  * split invocation can succeed. A launch acknowledgement is not completion.
- * Missing ids and malformed/truncated stream lines fail closed.
+ * A continuation counts as unfinished until its `task_notification` reports
+ * `completed` (Issue #5660). Missing ids and malformed/truncated stream lines
+ * fail closed.
  *
  * @param rawStreamOutput - The invocation's stream-json output
  * @returns Whether executor work is unfinished or cannot be verified
@@ -371,6 +482,8 @@ function resultText(content: unknown): string {
 export function hasUnfinishedIssueExecutor(rawStreamOutput: string): boolean {
   const pending = new Set<string>();
   const background = new Set<string>();
+  const continuations = new Set<string>();
+  const roster = new ExecutorRoster();
   for (const line of rawStreamOutput.split("\n")) {
     if (!line.trim()) continue;
     let event;
@@ -381,6 +494,20 @@ export function hasUnfinishedIssueExecutor(rawStreamOutput: string): boolean {
     }
     if (!event || typeof event !== "object") return true;
     if (event.parent_tool_use_id != null) continue;
+    roster.observe(event);
+    if (event.type === "system") {
+      // A resumed executor reports through a task_notification, and only a
+      // completed one finishes it (Issue #5660).
+      const id = text(event.tool_use_id);
+      if (
+        event.subtype === "task_notification" &&
+        event.status === "completed" && id !== undefined &&
+        continuations.has(id)
+      ) {
+        continuations.delete(id);
+      }
+      continue;
+    }
     const blocks = event.message?.content;
     if (!Array.isArray(blocks)) continue;
     for (const block of blocks) {
@@ -392,7 +519,14 @@ export function hasUnfinishedIssueExecutor(rawStreamOutput: string): boolean {
         const id = text(block.id);
         if (!id) return true;
         pending.add(id);
+        roster.recordDispatch(id);
         if (block.input?.run_in_background !== false) background.add(id);
+      } else if (
+        event.type === "assistant" && roster.isExecutorContinuation(block)
+      ) {
+        const id = text(block.id);
+        if (!id) return true;
+        continuations.add(id);
       } else if (
         event.type === "user" && block?.type === "tool_result" &&
         pending.has(block.tool_use_id)
@@ -409,10 +543,21 @@ export function hasUnfinishedIssueExecutor(rawStreamOutput: string): boolean {
         ) continue;
         if (block.is_error === true) return true;
         pending.delete(block.tool_use_id);
+      } else if (
+        event.type === "user" && block?.type === "tool_result" &&
+        continuations.has(block.tool_use_id)
+      ) {
+        // A refused resume, or one that failed, started no executor, so there
+        // is nothing to wait for. A success acknowledgement is not a report.
+        if (
+          block.is_error === true || event.tool_use_result?.success === false
+        ) {
+          continuations.delete(block.tool_use_id);
+        }
       }
     }
   }
-  return pending.size > 0;
+  return pending.size > 0 || continuations.size > 0;
 }
 
 /**
@@ -426,7 +571,9 @@ export function hasUnfinishedIssueExecutor(rawStreamOutput: string): boolean {
  * A **dispatch** is a `Task`/`Agent` call naming the executor sub-agent; a
  * **re-task** is a `SendMessage` continuation addressed to an executor already
  * running, which is how the advisor hands back a diff that did not match. A
- * fresh dispatch starts a fresh executor and is counted as a dispatch.
+ * re-task is addressed either by name or by the agent id its dispatch returned
+ * (Issue #5660). A fresh dispatch starts a fresh executor and is counted as a
+ * dispatch.
  *
  * A denial is read from the `result` line's `permission_denials` array — the
  * CLI's own record — and, failing that, from the guard's marker in the tool
@@ -448,6 +595,7 @@ export function summariseIssueExecutorSplitRun(
   const denied: string[] = [];
   let executorDispatches = 0;
   let executorRetasks = 0;
+  const roster = new ExecutorRoster();
 
   for (const line of rawStreamOutput.split("\n")) {
     const trimmed = line.trim();
@@ -463,6 +611,7 @@ export function summariseIssueExecutorSplitRun(
     const blocks = Array.isArray(message?.content) ? message.content : [];
     // Null/absent parent = the main thread, i.e. the advisor.
     const fromAdvisor = parsed.parent_tool_use_id == null;
+    if (fromAdvisor) roster.observe(parsed);
 
     if (parsed.type === "assistant" && fromAdvisor) {
       for (const block of blocks as ToolUseBlock[]) {
@@ -475,7 +624,9 @@ export function summariseIssueExecutorSplitRun(
           DISPATCH_TOOLS.includes(name) && namesExecutor(block.input)
         ) {
           executorDispatches++;
-        } else if (name === CONTINUE_TOOL && namesExecutor(block.input)) {
+          const id = text(block.id);
+          if (id !== undefined) roster.recordDispatch(id);
+        } else if (roster.isExecutorContinuation(block)) {
           executorRetasks++;
         }
       }
