@@ -88,7 +88,9 @@ reported them for the first time (two private fleet PRs).
   the fix it passed (26 passed, 0 failed).
 - `deno fmt --check` on the four changed TypeScript files passed. The docs
   tests that reference the edited Markdown files passed (45 passed).
-- `./quality.sh`: see the result below.
+- `./quality.sh < /dev/null` on the final code: exit 0, "Result: PASSED (with
+  skipped checks)". The gate skipped config integration and checkov itself;
+  `deno tests`, lint, type check and fmt passed.
 
 ## Not done
 
