@@ -108,9 +108,12 @@ them for the first time (two private fleet PRs).
   that reference the edited Markdown files passed (45 passed).
 - The docs-only rewording of "whatever remains" sentences in
   `issue-processing.md` and `prompts/issue/prompt.md` was later extended by
-  review-fix pushes. The earlier run of the 75 test files that reference those
-  two files (639 passed, 0 failed) predates those pushes and is not evidence for
-  the current head; it has not been re-run for this documentation fix.
+  review-fix pushes. `deno task test:unit` over the whole unit suite, run from
+  `worker/deno` on the code at 90e4bd9aa (later commits touch only this
+  summary): exit 0 (37067 passed, 0 failed, 5 ignored; 940 passed, 0 failed, 1
+  ignored in the second batch). Earlier babysitter pre-push runs on head
+  06749abbf reported a `deno task test:unit` failure that did not reproduce on
+  this head.
 - `./quality.sh < /dev/null` on the final code: exit 0, "Result: PASSED (with
   skipped checks)". The gate skipped config integration and checkov itself;
   `deno tests`, lint, type check and fmt passed.
