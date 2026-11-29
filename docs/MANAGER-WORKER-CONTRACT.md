@@ -109,14 +109,21 @@ the template carries only a placeholder.
 - The block is `ISSUE_EXECUTOR_SPLIT_INSTRUCTIONS`
   (`worker/deno/lib/issue_executor_split_prompt.ts:31`).
 - The block pins every executor and reviewer dispatch to the foreground
-  (`run_in_background: false`, Issue #4599). The Claude CLI's `Agent` tool can
-  run a sub-agent in the background, which lets the advisor end its turn with an
-  executor still running and reach the PR with no summary. The split-run
-  `PreToolUse` guard also matches `Agent|Task` and denies advisor dispatches
-  unless they explicitly set `run_in_background: false`. After the CLI exits,
-  the runner requires a completed synchronous result for each executor call; an
-  outstanding dispatch, launch acknowledgement or error marks the invocation
-  unfinished and prevents completion and PR creation. The runner returns a typed
+  (`run_in_background: false`, Issue #4599). Its re-task sentence offers a
+  fresh foreground dispatch, or a `SendMessage` resume followed by waiting for
+  that executor's report before the turn ends. The Claude CLI's `Agent` tool
+  can run a sub-agent in the background, which lets the advisor end its turn
+  with an executor still running and reach the PR with no summary. The
+  split-run `PreToolUse` guard also matches `Agent|Task` and denies advisor
+  dispatches unless they explicitly set `run_in_background: false`. After the
+  CLI exits, the runner requires a completed synchronous result for each
+  executor call; an outstanding dispatch, launch acknowledgement or error marks
+  the invocation unfinished and prevents completion and PR creation. A
+  `SendMessage` continuation to an executor, addressed by name or by the agent
+  id its dispatch returned, runs in the background, so it counts as unfinished
+  until the CLI's `task_notification` for that call reports
+  `status: "completed"`. A resume the CLI refused started nothing and is not
+  counted (Issue #5660). The runner returns a typed
   `UnfinishedIssueExecutorError` carrying the invocation result. The execute
   phase preserves the working tree on the issue branch with a handover note
   (`wip: execute stopped with executor work unfinished …`), releases the run as
