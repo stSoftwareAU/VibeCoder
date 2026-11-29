@@ -122,14 +122,18 @@ them for the first time (two private fleet PRs).
 - The docs-only rewording of "whatever remains" sentences in
   `issue-processing.md` and `prompts/issue/prompt.md` was later extended by
   review-fix pushes. `deno task test:unit` over the whole unit suite, run from
-  `worker/deno` on the code at 90e4bd9aa (later commits touch only this
-  summary): exit 0 (37067 passed, 0 failed, 5 ignored; 940 passed, 0 failed, 1
-  ignored in the second batch). Earlier babysitter pre-push runs on head
-  06749abbf reported a `deno task test:unit` failure that did not reproduce on
-  this head.
-- `./quality.sh < /dev/null` on the final code: exit 0, "Result: PASSED (with
-  skipped checks)". The gate skipped config integration and checkov itself;
-  `deno tests`, lint, type check and fmt passed.
+  `worker/deno` on the code at 90e4bd9aa: exit 0 (37067 passed, 0 failed, 5
+  ignored; 940 passed, 0 failed, 1 ignored in the second batch). Later
+  review-fix commits changed only doc comments in `acceptance_criteria_gate.ts`,
+  `reproduction_status_gate.ts`, `summary_rule_gate_retry.ts` and
+  `issue_worker_types.ts`, plus `docs/workflows/issue-processing.md` and this
+  summary; the suite was not re-run on them. Earlier babysitter pre-push runs on
+  head 06749abbf reported a `deno task test:unit` failure that did not reproduce
+  on this head.
+- `./quality.sh < /dev/null` on an earlier head, before the last doc-comment and
+  docs-only review-fix commits: exit 0, "Result: PASSED (with skipped checks)".
+  It was not re-run on the final head. The gate skipped config integration and
+  checkov itself; `deno tests`, lint, type check and fmt passed.
 
 ## Not done
 
