@@ -6,7 +6,7 @@ The `## Notes for the reviewer` comment that `postCompletionAdvisory`
 (`worker/deno/lib/phases/completion_phase.ts`) posts used to open with "The
 implementing run was told about these findings once, in that same session." That
 comment carries what the completion checks' second run reports, and the run was
-only ever given the first run's findings. Both intros (armed, and the
+given at most the first run's findings (none, when the note was not delivered). Both intros (armed, and the
 still-draft variant from #4952) now open with the sentence the issue proposed:
 "These findings are from the completion checks' second run, made after the
 implementing run's one in-session note. That run saw only the first run's
@@ -21,7 +21,8 @@ will carry them as one comment (Issue #4234)". Closes #5656.
 
 - The old sentence told reviewers, and the review-fleet-prs learning loop, that
   a run left a finding it had been handed, when the run never saw that finding.
-  The new sentence is true whatever the re-run reports.
+  The new sentence is true whatever the re-run reports, provided the in-session
+  note was delivered; see the next section for when it was not.
 
 ### Essential Design Decisions
 
@@ -76,7 +77,8 @@ the comment carries what the re-run reports. Doc comments on
 
 A grep for "told about these findings" and "findings remain after the
 in-session" outside `docs/archive/` finds only the new negative assertions in
-the tests. A grep for "whatever remains", "what remains" and "remaining
+the tests. A multi-line grep (`grep -zoP`, since "remaining" and "findings" can
+split across a line break) for "whatever remains", "what remains" and "remaining
 findings" in `docs/workflows/issue-processing.md`, `prompts/issue/prompt.md`,
 `DESIGN-PRINCIPLES.md` and `docs/SPEC-KIT-COMPARISON.md` finds only
 `issue-processing.md:797`, the handover note, which is unrelated. The one left
@@ -104,9 +106,11 @@ them for the first time (two private fleet PRs).
   failed (22 passed, 4 failed). With the fix it passed (26 passed, 0 failed).
 - `deno fmt --check` on the four changed TypeScript files passed. The docs tests
   that reference the edited Markdown files passed (45 passed).
-- After the doc-only rewording of the four remaining "whatever remains"
-  sentences, the 75 test files that reference `issue-processing.md` or
-  `prompts/issue/prompt.md` passed (639 passed, 0 failed).
+- The docs-only rewording of "whatever remains" sentences in
+  `issue-processing.md` and `prompts/issue/prompt.md` was later extended by
+  review-fix pushes. The earlier run of the 75 test files that reference those
+  two files (639 passed, 0 failed) predates those pushes and is not evidence for
+  the current head; it has not been re-run for this documentation fix.
 - `./quality.sh < /dev/null` on the final code: exit 0, "Result: PASSED (with
   skipped checks)". The gate skipped config integration and checkov itself;
   `deno tests`, lint, type check and fmt passed.

@@ -1235,16 +1235,16 @@ the workflow audit. See [Extending the worker](../EXTENDING.md).
 
 The pre-PR verifier checks implementation, closure claims and repository-owned
 review checklists. Its findings are advisory at completion (Issue #4234): the
-agent receives one in-session opportunity to address them, and any remaining
-findings are included in the PR's reviewer note. Repository quality checks,
+agent receives one in-session opportunity to address them, and the PR's reviewer
+note carries what the completion checks' re-run reports. Repository quality checks,
 secret scanning, the security-fix gate and the changed-workflow gate remain
 blocking. See [review checklists](../review-checklists.md).
 
 ## 🔍 Independent review on two axes
 
 Independent reviewers still assess correctness and standards. Their completion
-findings are advisory: one in-session correction opportunity, then remaining
-findings appear in the PR's reviewer note (Issue #4234).
+findings are advisory: one in-session correction opportunity, then the PR's
+reviewer note carries what the re-run reports (Issue #4234).
 Rules marked **enforced by review** still belong in the Standards review. A
 workflow rule that is documented but not validated needs a validator and a
 negative test; its documentation alone does not prove enforcement.
