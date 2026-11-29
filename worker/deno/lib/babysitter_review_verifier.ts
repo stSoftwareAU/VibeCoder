@@ -19,6 +19,7 @@ import {
   type PrePrVerifierDeps,
   type PrePrVerifierResult,
   runPrePrVerifier,
+  VERIFIER_QUOTA_REASON,
 } from "./pre_pr_verifier.ts";
 
 /** Same summary path the worker's review-fix verifier uses (pr_feedback_verifier.ts). */
@@ -153,7 +154,12 @@ async function runPass(
         logger: input.logger,
       }, deps.verifierDeps ?? defaultPrePrVerifierDeps);
     if (result.status === "not_checked") {
-      input.logger.warn(
+      // A spent quota is normal (Issue #5072): one quiet line, not a warning.
+      const log = result.reason.startsWith(VERIFIER_QUOTA_REASON)
+        ? input.logger.info
+        : input.logger.warn;
+      log.call(
+        input.logger,
         "Babysitter review verifier not checked: reviews stay open (Issue #4657)",
         {
           repo: input.repo,

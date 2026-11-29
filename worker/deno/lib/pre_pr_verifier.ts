@@ -742,6 +742,13 @@ function historyRunner(runGit: PrePrVerifierDeps["runGit"]): GitRunner {
 }
 
 /**
+ * The `not_checked` reason when the verifier's provider refused to run for a
+ * spent usage quota. A spent quota is normal (Issue #5072), so a caller can
+ * park on it rather than report an outage.
+ */
+export const VERIFIER_QUOTA_REASON = "the provider's usage quota is spent";
+
+/**
  * Run the verifier. Every failure to run yields `not_checked` with a reason;
  * a change the verifier made to the issue checkout yields a checked review
  * with a synthetic blocking finding.
@@ -1232,6 +1239,18 @@ async function verifyInCheckout(
   const run = asked.value;
   if (run.timedOut) {
     return notChecked("verifier timed out", run);
+  }
+  // The model never ran, so its empty reply is no review to parse.
+  if (run.usageLimit !== undefined) {
+    const reset = run.usageLimit.resetEpochMs;
+    return notChecked(
+      reset === undefined
+        ? VERIFIER_QUOTA_REASON
+        : `${VERIFIER_QUOTA_REASON} (the window reopens ${
+          new Date(reset).toISOString()
+        })`,
+      run,
+    );
   }
   try {
     const parsed = parseReviewReply(run.output ?? "");

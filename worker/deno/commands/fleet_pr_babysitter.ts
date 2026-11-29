@@ -60,6 +60,7 @@ import {
 import {
   defaultPrePrVerifierDeps,
   type PrePrVerifierDeps,
+  VERIFIER_QUOTA_REASON,
 } from "../lib/pre_pr_verifier.ts";
 import { loadCommittedPrSummary } from "../lib/pr_summary_loader.ts";
 import {
@@ -2062,8 +2063,18 @@ export async function finishBabysitterRepair(
   return finish;
 }
 
-/** The infrastructure failure a verifier outage becomes, so the retry backs off. */
-function verifierOutageFailure(outage: string): BabysitterFailure {
+/**
+ * The infrastructure failure a verifier outage becomes, so the retry backs off.
+ * A spent provider quota is a {@link BabysitterParked} instead: normal and
+ * quiet, never a pass failure (Issue #5072). The publication record is kept
+ * either way, so the next scan re-verifies once the quota is back.
+ */
+export function verifierOutageFailure(outage: string): BabysitterFailure {
+  if (outage.includes(VERIFIER_QUOTA_REASON)) {
+    return new BabysitterParked(
+      `the review verifier is parked until the quota is back, so the reviews stay open: ${outage}`,
+    );
+  }
   return new BabysitterFailure(
     `the review verifier was unavailable, so the reviews stay open: ${outage}`,
     "infrastructure",
