@@ -11,11 +11,11 @@ instead.
 
 The scan now skips a top-level comment that opens with the handoff header, when
 its author is a fleet account or a GitHub App. This uses the same author test
-and INFO log as the #5150 attempt-record skip. A new
-`isBabysitterHandoff` in `worker/deno/lib/babysitter_retry_state.ts` recognises
-the header: line one is a `needs-human-escalation` dedup marker whose key starts
-`auto-fix-cap:` or `babysitter-handoff:`, and line two is exactly
-`BABYSITTER_HANDOFF_MARKER`. Closes #5662.
+and INFO log as the #5150 attempt-record skip. A new `isBabysitterHandoff` in
+`worker/deno/lib/babysitter_retry_state.ts` recognises the header: line one is a
+`needs-human-escalation` dedup marker whose key starts `auto-fix-cap:` or
+`babysitter-handoff:`, and line two is exactly `BABYSITTER_HANDOFF_MARKER`.
+Closes #5662.
 
 ## Spec
 
@@ -92,9 +92,9 @@ private fleet PRs).
   - `isBabysitterHandoff` accepts the literal, CRLF and both producer bodies,
     and rejects look-alikes. Two 100,000-character unclosed inputs return
     `false`, an output-only check with no timing assertion.
-- Red against base: run on the unfixed production code, with the recogniser
-  unit test left out because the function did not exist yet, the file gave
-  2 passed, 5 failed. The five failures were the four `null` cases and the
+- Red against base: run on the unfixed production code, with the recogniser unit
+  test left out because the function did not exist yet, the file gave 2 passed,
+  5 failed. The five failures were the four `null` cases and the
   ordinary-comment case. The review case returned the handoff
   (`commentType: "issue"`) instead of the review. After the fix: 8 passed.
 - Regression run of the neighbouring suites:
