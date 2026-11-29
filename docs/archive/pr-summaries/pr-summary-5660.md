@@ -38,15 +38,14 @@ by waiting for that executor's report before the turn ends. Closes #5660.
   notification, leaves it outstanding (fail closed, like a dispatch error).
 - A continuation's success acknowledgement (`Resuming agent …`) is not a report.
   Only a refused or failed resume clears it, because no executor started.
-- A notification clears only the continuation whose `tool_use_id` it carries.
-  An executor's own Bash tasks emit notifications with their own ids, and those
-  do not count.
+- A notification clears only the continuation whose `tool_use_id` it carries. An
+  executor's own Bash tasks emit notifications with their own ids, and those do
+  not count.
 - The prompt keeps both re-task forms. Dropping `SendMessage` would turn every
   re-task into a dispatch and leave `re-tasks issued:` reading 0, the run-stats
   measure `docs/MODEL-AND-CACHING.md` describes. The sentence rewords the
-  existing re-task instruction and adds no rule; it agrees with the
-  dispatch bullet's "Never end a turn while an executor you dispatched has not
-  returned".
+  existing re-task instruction and adds no rule; it agrees with the dispatch
+  bullet's "Never end a turn while an executor you dispatched has not returned".
 
 ### Undiscoverable Facts
 
@@ -57,8 +56,8 @@ by waiting for that executor's report before the turn ends. Closes #5660.
   the ack `{"success":true,"message":"Resuming agent a39e137",…}`, and later a
   `task_notification` with the `SendMessage`'s `tool_use_id` and
   `status: "completed"`. System lines carry no `parent_tool_use_id`. That run's
-  advisor kept working until the notification arrived. The run the issue
-  reports ended its turn first.
+  advisor kept working until the notification arrived. The run the issue reports
+  ended its turn first.
 
 ## Evidence
 
@@ -107,8 +106,8 @@ raised with no summary (a private fleet PR, after #4599).
   - `… another task's notification does not finish a resumed executor`: an
     executor Bash notification with a different `tool_use_id` → `true`.
   - `… a resumed executor that reports failed is unfinished` → `true`.
-  - `… a refused resume started no executor and is finished` → `false`, with
-    the success-ack control → `true`.
+  - `… a refused resume started no executor and is finished` → `false`, with the
+    success-ack control → `true`.
   - `… a continuation to a non-executor agent is not an executor resume`:
     `SendMessage` to a `spec-reviewer`'s agent id → `false`.
   - `split run summary - a re-task addressed by agent id counts, one to a non-executor does not (Issue #5660)`:
@@ -122,7 +121,8 @@ raised with no summary (a private fleet PR, after #4599).
   correctly treats as unfinished. The fixture models a finished run, so I gave
   `t6` a resume ack and a completed `task_notification`. No assertion changed:
   `claude runner - a split run installs the guard and tallies the stream; a
-  key-off run does neither (Issue #2344)` still asserts `ok`, and
+  key-off run does neither (Issue #2344)`
+  still asserts `ok`, and
   `split run summary - counts advisor edits, executor dispatches and re-tasks (Issue #2344)`
   still asserts 1 re-task.
 - `worker/deno/tests/issue_prompt_executor_split_2343_test.ts`: the Issue #4599
@@ -130,9 +130,11 @@ raised with no summary (a private fleet PR, after #4599).
   executor runs in the background". It failed against the unmodified prompt and
   passes now (10 passed). No existing assertion was changed.
 - Red against base: with only `worker/deno/lib/issue_executor_enforcement.ts`
-  restored from the base commit, `deno task test:unit
-  tests/issue_executor_enforcement_test.ts` gave 21 passed, 6 failed (the six
-  `true`/count/runner cases above). With the fix: 27 passed, 0 failed.
+  restored from the base commit,
+  `deno task test:unit
+  tests/issue_executor_enforcement_test.ts` gave 21
+  passed, 6 failed (the six `true`/count/runner cases above). With the fix: 27
+  passed, 0 failed.
 - `worker/deno/tests/manager_worker_contract_3641_test.ts`: 10 passed after the
   doc edit.
 - `./quality.sh < /dev/null` on the final code: exit 0, "Result: PASSED (with
