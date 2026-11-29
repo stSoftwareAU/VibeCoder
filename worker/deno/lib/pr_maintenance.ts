@@ -25,7 +25,10 @@ import type { PrRollup } from "./check_runs_batch.ts";
 import { recordPrRejection } from "./fleet_telemetry.ts";
 import { PRE_PR_VERIFIER_HOLD_MARKER } from "./standing_violation_routing.ts";
 import { hasVisibleText } from "./visible_comment_text.ts";
-import { isBabysitterAttemptRecord } from "./babysitter_retry_state.ts";
+import {
+  isBabysitterAttemptRecord,
+  isBabysitterHandoff,
+} from "./babysitter_retry_state.ts";
 import {
   commentCarriesOpenPreprReview,
   preprReviewIsOpen,
@@ -1428,6 +1431,9 @@ export async function findPrCommentsToFix(
  * - a top-level comment that is exactly the fleet PR babysitter's attempt
  *   record, from a fleet account or a GitHub App, is never actionable
  *   (Issue #5150).
+ * - a top-level comment that opens with the fleet PR babysitter's handoff
+ *   header, from a fleet account or a GitHub App, is never actionable
+ *   (Issue #5662).
  */
 async function findActionableComment(
   repo: string,
@@ -1493,6 +1499,19 @@ async function findActionableComment(
     ) {
       logger.info(
         `Skipping PR comment ${comment.id} on ${repo}#${prNumber} — it is the fleet PR babysitter's attempt record, not feedback to act on`,
+      );
+      continue;
+    }
+    // Issue #5662: the babysitter's handoff pauses its own incident, so it is
+    // not feedback. An outstanding CHANGES_REQUESTED review is still reached
+    // on the review path, and red CI is the stall ladder's to act on.
+    if (
+      commentType === "issue" && isBabysitterHandoff(comment.body) &&
+      (isFleetAuthor(comment.login, [...fleetAuthors]) ||
+        comment.login.endsWith("[bot]"))
+    ) {
+      logger.info(
+        `Skipping PR comment ${comment.id} on ${repo}#${prNumber} — it is the fleet PR babysitter's handoff, not feedback to act on`,
       );
       continue;
     }
