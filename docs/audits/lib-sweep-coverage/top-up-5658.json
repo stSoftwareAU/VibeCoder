@@ -1,0 +1,12 @@
+{
+  "issue": 5658,
+  "chunk": "top-up-5658",
+  "title": "top-up: the host-disk park record",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5658",
+  "definition": "module added so the cycle hook can name a host parked on its disk floor: host_park_record.ts (#5658)",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/host_park_record.ts"
+  ],
+  "sweptAt": "1de51f0be280251c975337f56b587ad49b1f17c1"
+}

@@ -587,7 +587,7 @@ export async function babysitterRtkInstruction(
     "`rtk proxy` when unfiltered output is necessary.";
 }
 
-interface Review {
+export interface Review {
   id: number;
   state: string;
   user: { login: string };
@@ -626,6 +626,55 @@ function legacyAttemptPath(
   reviews: Review[],
 ): string {
   return `${stateDir}/${attemptKey(repo, pr.number, pr.headRefOid, reviews)}`;
+}
+
+/** The repair a PR gets on this pass, with its retry record (Issue #5671). */
+export interface RepairChoice {
+  why: string;
+  reviews: Review[];
+  failureIdentity: string;
+  retry: BabysitterRetryRecord | undefined;
+}
+
+/**
+ * Load the retry record for `why`. A conflicting PR with a change request gets
+ * the review repair; once that review incident is paused at its attempt cap on
+ * this head, the conflict repair runs instead, so the PR is not left
+ * conflicting (Issue #5671).
+ */
+export async function chooseRepair(
+  stateDir: string,
+  repo: string,
+  pr: Pr,
+  why: string,
+  readReviews: () => Promise<Review[]>,
+  now = Date.now(),
+): Promise<RepairChoice> {
+  const load = async (
+    kind: string,
+    reviews: Review[],
+  ): Promise<RepairChoice> => {
+    const failureIdentity = repairFailureIdentity(kind, reviews);
+    const retry = await loadBabysitterRetryState({
+      stateDir,
+      repo,
+      prNumber: pr.number,
+      failureIdentity,
+      head: pr.headRefOid,
+      legacyPath: legacyAttemptPath(stateDir, repo, pr, reviews),
+    });
+    return { why: kind, reviews, failureIdentity, retry };
+  };
+  const choice = await load(
+    why,
+    why === "requested review changes" ? await readReviews() : [],
+  );
+  const paused = choice.retry?.escalation !== undefined &&
+    !babysitterRetryEligible(choice.retry, now, pr.headRefOid);
+  return why === "requested review changes" &&
+      pr.mergeable === "CONFLICTING" && paused
+    ? await load("merge conflict", [])
+    : choice;
 }
 
 interface WorkflowRun {
@@ -1373,7 +1422,13 @@ export function reason(pr: Pr): string | null {
     !Array.isArray(pr.statusCheckRollup) ||
     pr.labels?.some((l) => l.name.toLowerCase() === NEEDS_HUMAN_LABEL)
   ) return null;
-  if (pr.mergeable === "CONFLICTING") return "merge conflict";
+  // A change request outranks the conflict (Issue #5671): the review repair
+  // merges the base too, so the merge and the review fix share one push.
+  if (pr.mergeable === "CONFLICTING") {
+    return pr.reviewDecision === "CHANGES_REQUESTED"
+      ? "requested review changes"
+      : "merge conflict";
+  }
   if (
     pr.statusCheckRollup.some((c) =>
       c.conclusion === "FAILURE" || c.state === "FAILURE" || c.state === "ERROR"
@@ -3174,23 +3229,25 @@ export async function fix(
         "GitHub accepted the branch update but did not confirm it within 40 seconds",
       );
     }
-    const reviews = reason(pr) === "requested review changes"
-      ? await readRequestedReviews(repo, pr.number, gh)
-      : [];
-    if (reason(pr) === "requested review changes" && reviews.length === 0) {
-      throw new Error(
-        "Review decision requires changes but no current requested review was found",
-      );
-    }
-    failureIdentity = repairFailureIdentity(reason(pr)!, reviews);
-    retryRecord = await loadBabysitterRetryState({
+    const choice = await chooseRepair(
       stateDir,
       repo,
-      prNumber: pr.number,
-      failureIdentity,
-      head: pr.headRefOid,
-      legacyPath: legacyAttemptPath(stateDir, repo, pr, reviews),
-    });
+      pr,
+      currentReason!,
+      async () => {
+        const found = await readRequestedReviews(repo, pr.number, gh);
+        if (found.length === 0) {
+          throw new Error(
+            "Review decision requires changes but no current requested review was found",
+          );
+        }
+        return found;
+      },
+    );
+    failureIdentity = choice.failureIdentity;
+    retryRecord = choice.retry;
+    const why = choice.why;
+    const reviews = choice.reviews;
     if (!babysitterRetryEligible(retryRecord, Date.now(), pr.headRefOid)) {
       console.log(
         `${repo}#${pr.number}: deferred (${retryRecord!.blockerClass}: ${
@@ -3379,7 +3436,7 @@ export async function fix(
     const checkBaseline = sync.kind === "merged" ? sync.tree : "HEAD";
     const rtkInstruction = await babysitterRtkInstruction();
     const prompt = buildRepairPrompt(
-      reason(pr)!,
+      why,
       pr.number,
       repo,
       issueNumberFromBranch(pr.headRefName),
@@ -3999,18 +4056,14 @@ export async function pass(
           !why ||
           !eligibleAuthor(pr.author.login, authors, repoFilter !== undefined)
         ) continue;
-        const reviews = why === "requested review changes"
-          ? await readRequestedReviews(repo, pr.number)
-          : [];
-        const identity = repairFailureIdentity(why, reviews);
-        const retry = await loadBabysitterRetryState({
+        const choice = await chooseRepair(
           stateDir,
           repo,
-          prNumber: pr.number,
-          failureIdentity: identity,
-          head: pr.headRefOid,
-          legacyPath: legacyAttemptPath(stateDir, repo, pr, reviews),
-        });
+          pr,
+          why,
+          () => readRequestedReviews(repo, pr.number, gh),
+        );
+        const retry = choice.retry;
         if (!babysitterRetryEligible(retry, Date.now(), pr.headRefOid)) {
           console.log(
             `${repo}#${pr.number}: deferred (${retry!.blockerClass}: ${
@@ -4032,11 +4085,11 @@ export async function pass(
             recordedAt: new Date().toISOString(),
           },
         );
-        console.log(`${repo}#${pr.number}: ${why}`);
+        console.log(`${repo}#${pr.number}: ${choice.why}`);
         if (execute) {
           repairs.push({
             key: `${repo}#${pr.number}`,
-            version: `${pr.headRefOid}:${why}`,
+            version: `${pr.headRefOid}:${choice.why}`,
             run: async () => {
               await recordDiscovery(
                 `${stateDir}/pr-discovery-events.jsonl`,
