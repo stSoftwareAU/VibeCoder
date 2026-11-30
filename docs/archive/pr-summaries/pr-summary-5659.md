@@ -147,7 +147,10 @@ Issue numbers this diff adds as provenance:
 - The undelivered opening joined with the draft outcome has no test of its own.
   The outcome text comes from the same branch the #4952 draft tests already
   cover.
-- `./quality.sh < /dev/null` on the final head: see the result line below.
+- `./quality.sh < /dev/null` on the final code: exit 0, "Result: PASSED (with
+  skipped checks)". The gate itself skipped config integration and checkov. A
+  first run, under a 600-second `timeout`, was cut off after its static stages
+  had passed.
 
 ## Not done
 
