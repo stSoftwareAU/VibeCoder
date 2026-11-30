@@ -161,7 +161,7 @@ Issue numbers this diff adds as provenance:
   failed (`a parked run must write the host park record`,
   `the park must reach the cycle hook before the run succeeds`). The third
   passed there, as expected. All 3 pass with the change.
-- `./quality.sh < /dev/null` on the final code: exit 0. The gate itself skipped
+- `./quality.sh < /dev/null` on the final head: exit 0. The gate itself skipped
   config integration and checkov. The first run failed on two issues, both now
   fixed: the new module was not claimed by a lib-sweep slice, and two
   `possibly undefined` type errors in the new test.
