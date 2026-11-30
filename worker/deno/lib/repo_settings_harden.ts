@@ -834,7 +834,8 @@ function rulesetPutBody(
  * The pull_request rule the approval step adds (Issue #2680): one approval
  * and nothing else. Code-owner review stays off in this rule (see the file
  * header); on VibeCoder GitHub applies the strictest of the branch's rules, so
- * its committed ruleset's `true` still holds. The other flags are GitHub's required fields, set to their permissive values.
+ * its committed ruleset's `true` still holds. The other flags are GitHub's
+ * required fields, set to their permissive values.
  */
 const APPROVAL_PULL_REQUEST_RULE: RulesetRule = {
   type: "pull_request",

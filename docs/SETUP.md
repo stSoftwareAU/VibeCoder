@@ -422,10 +422,10 @@ For each monitored repository, in order:
      `skipped: default-branch-approval: direct-push branch (…)` for the
      owner to decide. Milestone branches never get one;
    - code-owner review is turned **off** in every repository ruleset
-     that requires it, found by each `pull_request` rule's `ruleset_id`,
-     never by name (Issue #2685), and never turned back on, except on
-     VibeCoder, whose committed `infra/rulesets/main.json` requires it and
-     which `repo-settings-harden` skips for that setting (Issue #5676). The fleet
+     that requires it except VibeCoder's (whose committed
+     `infra/rulesets/main.json` requires it, Issue #5676, so harden leaves
+     it alone there), found by each `pull_request` rule's `ruleset_id`,
+     never by name (Issue #2685), and is never turned on. The fleet
      reviewer is a GitHub App, which cannot be a code owner, so its
      approval is the gate; CODEOWNERS only routes review requests (see
      residual risk R14 in [THREAT-MODEL.md](THREAT-MODEL.md)). An

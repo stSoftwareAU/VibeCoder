@@ -1139,8 +1139,9 @@ open. `lib/repo_settings_scanner.ts` reads, read-only, the workflow token
 defaults (`actions/permissions/workflow`), which actions may run and whether SHA
 pinning is enforced (`actions/permissions`), the default branch's pull-request
 rule (`rules/branches/<default>` — the approval count; code-owner review is
-deliberately off on every fleet repository except VibeCoder, and never a finding, see THREAT-MODEL R14), secret
-scanning / push protection (`security_and_analysis`), and private vulnerability
+deliberately off on every fleet repository except VibeCoder, and never a
+finding, see THREAT-MODEL R14), secret scanning / push protection
+(`security_and_analysis`), and private vulnerability
 reporting (`private-vulnerability-reporting`, public repositories only), and the
 presence of a `SECURITY.md` (public repositories only). Each open setting is one
 stable finding (`BP-REPO-DEFAULT-TOKEN-WRITE`,
@@ -1328,12 +1329,11 @@ created if absent. A default branch that takes direct pushes, or has opted out
 `pull_request` rule — it would refuse every push — and the plan reports the
 skip; an unreadable push history is a failed step, never a guess. This closes
 `BP-REPO-RULESET-NO-REVIEW`. Code-owner review is turned **off** in every
-repository ruleset except VibeCoder's, whose committed `infra/rulesets/main.json`
-requires it (Issue #5676). Where it is turned off, the ruleset is found by each
-`pull_request` rule's `ruleset_id`, never by name (Issue #2685), and it is
-never turned on: the fleet
-reviewer is a GitHub App, which cannot be a code owner, so its approval is the
-gate. The reviewer decides whether a PR that removes or loosens tests keeps
+repository ruleset except VibeCoder's, whose committed
+`infra/rulesets/main.json` requires it (Issue #5676). Where it is turned off,
+the ruleset is found by each `pull_request` rule's `ruleset_id`, never by name
+(Issue #2685), and it is never turned on: the fleet reviewer is a GitHub App,
+which cannot be a code owner, so its approval is the gate. The reviewer decides whether a PR that removes or loosens tests keeps
 meaningful regression protection: an unjustified removal is sent back, and only
 an unclear product contract (or an explicit per-repo override) is held for the
 owner (THREAT-MODEL R14). An organisation ruleset that requires it is a failed

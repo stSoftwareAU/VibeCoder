@@ -9,25 +9,30 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 import { assert, assertEquals } from "@std/assert";
-import { keepsCodeOwnerReview } from "../lib/repo_settings_harden.ts";
-
-const repoFile = (path: string) =>
-  Deno.readTextFile(new URL(`../../../${path}`, import.meta.url));
+import {
+  CODE_OWNER_REVIEW_REPOS,
+  keepsCodeOwnerReview,
+} from "../lib/repo_settings_harden.ts";
+import { flat, readRepoDoc, section } from "./support/markdown_docs.ts";
 
 Deno.test("code-owner policy - the best-practice prompt forbids recommending code-owner review", async () => {
-  const prompt = await repoFile("prompts/best_practices/buckets/general.md");
+  const prompt = await readRepoDoc("prompts/best_practices/buckets/general.md");
+  const text = flat(section(prompt, "Branch protection and CODEOWNERS depth"));
   assert(
-    prompt.includes(
+    text.includes(
       "**Never** recommend enabling code-owner review on any other fleet repository",
     ),
     "the Branch protection check must carry the fleet policy",
   );
-  assert(
-    prompt.includes(
-      "`stSoftwareAU/VibeCoder` is the one exception (stSoftwareAU/VibeCoder#5676)",
-    ),
-    "the policy must name VibeCoder as the one exception",
-  );
+  // The prompt calls VibeCoder "the one exception", so the list must hold
+  // exactly one repository, and the prompt must name each one in it.
+  assertEquals(CODE_OWNER_REVIEW_REPOS.length, 1);
+  for (const repo of CODE_OWNER_REVIEW_REPOS) {
+    assert(
+      text.includes(`\`${repo}\` is the one exception (${repo}#5676)`),
+      `the policy must name ${repo} as the one exception`,
+    );
+  }
   // The old guidance promoted a missing CODEOWNERS rule to high severity as
   // if it were a merge gate.
   assert(
@@ -43,7 +48,7 @@ Deno.test("code-owner policy - no scanner files a code-owner finding", async () 
       "worker/deno/setup/repo_settings_audit_close.ts",
     ]
   ) {
-    const source = await repoFile(path);
+    const source = await readRepoDoc(path);
     assertEquals(
       [...source.matchAll(/"BP-REPO-[A-Z-]*CODEOWNER[A-Z-]*"/g)].map((m) =>
         m[0]
@@ -55,13 +60,18 @@ Deno.test("code-owner policy - no scanner files a code-owner finding", async () 
 });
 
 Deno.test("code-owner policy - VibeCoder's own main ruleset requires code-owner review (Issue #5676)", async () => {
-  const ruleset = JSON.parse(await repoFile("infra/rulesets/main.json")) as {
+  const ruleset = JSON.parse(await readRepoDoc("infra/rulesets/main.json")) as {
     rules: Array<{ type: string; parameters?: Record<string, unknown> }>;
   };
   const pr = ruleset.rules.find((r) => r.type === "pull_request");
   assertEquals(pr?.parameters?.require_code_owner_review, true);
 });
 
-Deno.test("code-owner policy - the harden planner exempts VibeCoder, matching its main ruleset (Issue #5676)", () => {
+Deno.test("code-owner policy - the harden planner exempts VibeCoder, whose main ruleset requires code-owner review (Issue #5676)", async () => {
+  const ruleset = JSON.parse(await readRepoDoc("infra/rulesets/main.json")) as {
+    rules: Array<{ type: string; parameters?: Record<string, unknown> }>;
+  };
+  const pr = ruleset.rules.find((r) => r.type === "pull_request");
+  assertEquals(pr?.parameters?.require_code_owner_review, true);
   assertEquals(keepsCodeOwnerReview("stSoftwareAU/VibeCoder"), true);
 });
