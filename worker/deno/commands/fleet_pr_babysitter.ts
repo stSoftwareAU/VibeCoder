@@ -46,6 +46,14 @@ import { hasLivePrClaim } from "../lib/claim_pr_comment.ts";
 import { markCommentProcessed } from "../lib/pr_comments.ts";
 import { createLogger } from "../lib/logger.ts";
 import {
+  type ClaudeCredentialPool,
+  createClaudeCredentialPool,
+} from "../lib/claude_credential_pool.ts";
+import {
+  CLAUDE_PROVIDER_ID,
+  resolveAgentProvider,
+} from "../lib/agent_provider.ts";
+import {
   type ReviewVerificationDeps,
   type ReviewVerificationInput,
   type ReviewVerificationOutcome,
@@ -2224,6 +2232,38 @@ export async function readAgentResponse(exchange: string): Promise<string> {
 }
 
 /** Variables that would hand the verifier a write credential or the App identity. */
+/** The pool operations the review verifier's subscription choice uses. */
+export type VerifierClaudePool = Pick<
+  ClaudeCredentialPool,
+  "candidateCount" | "selectAvailable" | "applySelection"
+>;
+
+/** One pool per credential directory, so a pass reuses fresh budget figures. */
+const verifierClaudePools = new Map<string, ClaudeCredentialPool>();
+
+/**
+ * The host's Claude credential pool, the one the worker ranks
+ * (`~/.vibe-coder/credentials/claude`), so the verifier never falls back to
+ * the host's interactive `claude` login.
+ */
+function verifierClaudePool(
+  options: { home: string; env?: (name: string) => string | undefined },
+): ClaudeCredentialPool {
+  const lookup = options.env ?? ((name: string) => Deno.env.get(name));
+  const env = (name: string) => name === "HOME" ? options.home : lookup(name);
+  const key = `${options.home}\0${env("VIBE_CREDENTIAL_DIR") ?? ""}`;
+  let pool = verifierClaudePools.get(key);
+  if (pool === undefined) {
+    pool = createClaudeCredentialPool({
+      provider: resolveAgentProvider(CLAUDE_PROVIDER_ID),
+      env,
+      log: (message) => console.log(message),
+    });
+    verifierClaudePools.set(key, pool);
+  }
+  return pool;
+}
+
 const VERIFIER_WITHHELD_ENV = [
   "GITHUB_TOKEN",
   "GITHUB_APP_ID",
@@ -2254,8 +2294,23 @@ export async function babysitterVerifierCredentials(
     env?: (name: string) => string | undefined;
     parentEnv?: Record<string, string>;
     fetchFn?: FetchFn;
+    /** The host's Claude subscriptions; production uses the process pool. */
+    claudePool?: VerifierClaudePool;
   },
 ): Promise<VerifierCredentials> {
+  // The subscription with quota left, chosen as the worker and the fleet PR
+  // reviewer choose theirs. Chosen first, so a spent pool mints no token.
+  const subscription: Record<string, string> = {};
+  const pool = options.claudePool ?? verifierClaudePool(options);
+  if (await pool.candidateCount() > 0) {
+    const token = await pool.selectAvailable();
+    if (token === null) {
+      throw new Error(
+        `${VERIFIER_QUOTA_REASON}: no Claude subscription in this host's pool has budget left`,
+      );
+    }
+    pool.applySelection(token, (name, value) => subscription[name] = value);
+  }
   const hostCredentials = await babysitterHostCredentialPaths(
     options.configPath,
     options.home,
@@ -2274,6 +2329,7 @@ export async function babysitterVerifierCredentials(
   const parentEnv = { ...(options.parentEnv ?? Deno.env.toObject()) };
   for (const name of VERIFIER_WITHHELD_ENV) delete parentEnv[name];
   parentEnv.GH_TOKEN = minted.token;
+  Object.assign(parentEnv, subscription);
   // Claude permission rules spell an absolute path with a leading "//".
   const denied = [...protectedPaths, "/proc"].flatMap((path) => [
     `Read(/${path})`,

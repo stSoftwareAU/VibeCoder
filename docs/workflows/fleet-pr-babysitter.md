@@ -217,7 +217,12 @@ credential for the review verifier (Issue #4657), and the container runtime that
 the worker's launch plan selects (docker, podman or Apple `container`) with the
 worker image built. The read-only verifier uses Claude only, regardless of the
 configured agent provider or fallback; it refuses a fallback that cannot enforce
-its isolation. Without them the verifier reports an outage and every review
+its isolation. It runs on the Claude subscription in the worker's credential
+pool (`~/.vibe-coder/credentials/claude`) with the most quota left, ranked as
+the worker ranks it, and never on the host's interactive `claude` login. When
+every subscription in the pool is spent, the verification is parked, not
+failed (Issue #5072). A host with no pool uses the Claude login it has.
+Without them the verifier reports an outage and every review
 stays open. A pass that pushed nothing is retried under infrastructure backoff;
 after a push the kept publication record is retried on the next scan, with no
 backoff. Setup runs the runtime/image preflight and Chromium launch check; it
