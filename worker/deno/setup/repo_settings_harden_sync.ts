@@ -23,8 +23,9 @@
  *    unreviewed. A branch that takes direct pushes gets no pull_request rule
  *    (it would refuse every push); its line says so for the owner to decide;
  *  - code-owner review turned OFF in every repository ruleset that requires
- *    it: the fleet reviewer App cannot be a code owner, so its approval is
- *    the gate and CODEOWNERS only routes review requests;
+ *    it, except on VibeCoder, whose own ruleset requires it (Issue #5676):
+ *    the fleet reviewer App cannot be a code owner, so its approval is the
+ *    gate and CODEOWNERS only routes review requests;
  *  - merge commits allowed, with the default branch kept squash-only, so a
  *    milestone sync PR lands as a merge commit and converges without an
  *    admin bypass (Issue #2690);

@@ -4,8 +4,9 @@
  * surfaces, plans the changes that close each open setting, and applies
  * them only under `--apply`. One approving review on the default branch is
  * part of the default plan (Issue #2680). Code-owner review is never turned
- * on and is turned off wherever a ruleset requires it: the fleet reviewer
- * App cannot be a code owner, and its approval is the gate.
+ * on and is turned off wherever a ruleset requires it, except on VibeCoder
+ * itself, whose own ruleset requires it (Issue #5676): the fleet reviewer
+ * App cannot be a code owner, and its approval is the gate elsewhere.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
@@ -23,6 +24,7 @@ import {
   findFileOnDefaultBranch,
   hardenRepo,
   isSecretScanningSkipped,
+  keepsCodeOwnerReview,
   MILESTONE_REF_PATTERN,
   needsPaidSecretProtection,
   outcomeSkipNotes,
@@ -592,6 +594,47 @@ Deno.test("planRepoSettingsHardening - code-owner review is turned off when any 
   assertEquals(plan.map((s) => s.kind), ["ruleset-reviews"]);
 });
 
+Deno.test("planRepoSettingsHardening - keepCodeOwnerReview leaves code-owner review as the rulesets have it (Issue #5676)", () => {
+  const ownerRequired = {
+    ...HARDENED,
+    rules: [{
+      type: "pull_request",
+      parameters: {
+        require_code_owner_review: true,
+        required_approving_review_count: 1,
+      },
+    }],
+  };
+  const base = { thirdPartyPatterns: ["x/y@*"], defaultBranch: "main" };
+  // Positive control: the fleet default still plans turning it off.
+  assertEquals(
+    planRepoSettingsHardening(ownerRequired, base).map((s) => s.kind),
+    ["ruleset-reviews"],
+  );
+  assertEquals(
+    planRepoSettingsHardening(ownerRequired, {
+      ...base,
+      keepCodeOwnerReview: false,
+    }).map((s) => s.kind),
+    ["ruleset-reviews"],
+  );
+  assertEquals(
+    planRepoSettingsHardening(ownerRequired, {
+      ...base,
+      keepCodeOwnerReview: true,
+    }).map((s) => s.kind),
+    [],
+  );
+});
+
+Deno.test("keepsCodeOwnerReview - only VibeCoder, whatever the case (Issue #5676)", () => {
+  assertEquals(keepsCodeOwnerReview("stSoftwareAU/VibeCoder"), true);
+  assertEquals(keepsCodeOwnerReview("STSOFTWAREAU/vibecoder"), true);
+  assertEquals(keepsCodeOwnerReview("stSoftwareAU/VibeCoder-fork"), false);
+  assertEquals(keepsCodeOwnerReview("other/VibeCoder"), false);
+  assertEquals(keepsCodeOwnerReview("stSoftwareAU/GRQ-AutoTrader"), false);
+});
+
 // ---------------------------------------------------------------------------
 // Milestone branches must be creatable (Issue #3912 follow-up)
 // ---------------------------------------------------------------------------
@@ -903,6 +946,35 @@ Deno.test("hardenRepo - code-owner review is turned off in every ruleset that re
     ["PUT", `repos/${repo}/rulesets/7`, turnedOff(VIBE_RULESET)],
   ]);
   assertEquals(report.results.map((r) => r.status), ["applied"]);
+});
+
+Deno.test("hardenRepo - code-owner review is left on for VibeCoder, whatever the case, and still turned off elsewhere (Issue #5676)", async () => {
+  for (const repo of ["stSoftwareAU/VibeCoder", "stsoftwareau/vibecoder"]) {
+    const { gh, writes } = makeGh(codeOwnerRoutes(repo, [VIBE_RULESET]));
+    const report = await hardenRepo(repo, {
+      apply: true,
+      ghCommandFn: gh,
+      defaultBranchCachePath: BRANCH_CACHE,
+    });
+    assertEquals(writes, [], repo);
+    assertEquals(
+      report.results.filter((r) =>
+        r.step.kind === "ruleset-reviews" ||
+        r.step.title.includes("Stop requiring code-owner review")
+      ),
+      [],
+      repo,
+    );
+  }
+  // Positive control: the same routes under another slug do write.
+  const other = uniqueRepo();
+  const { gh, writes } = makeGh(codeOwnerRoutes(other, [VIBE_RULESET]));
+  await hardenRepo(other, {
+    apply: true,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  assertEquals(writes.map((w) => w.endpoint), [`repos/${other}/rulesets/7`]);
 });
 
 Deno.test("hardenRepo - a ruleset that no longer requires code-owner review is left alone", async () => {

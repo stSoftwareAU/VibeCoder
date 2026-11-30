@@ -152,6 +152,7 @@ flowchart LR
   `repo-settings-harden` would turn the setting straight back off.
   Agent PRs that edit workflows will wait for a human approval; the owner
   accepted that cost.
+- **Status:** delivered by #5676 — `infra/rulesets/main.json` now requires code-owner review, and `repo-settings-harden` no longer turns it off on VibeCoder.
 
 ### Chapter 13 — Workflow execution controls — **ALREADY-COVERED**
 
