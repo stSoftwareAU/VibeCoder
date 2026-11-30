@@ -1078,6 +1078,10 @@ to the agent once, in the same session (the in-run recovery,
 naming each rule broken and the required shape. Whatever the re-run reports is
 posted as one comment on the pull request (the reviewer note); it can include
 findings the agent was never given, and the comment says so (Issue #5656).
+When the note's invocation is refused before it starts (a host-disk or
+cargo-budget park), the agent never saw the first report, so the comment
+carries that first report plus any section only the re-run reported, and its
+intro says the run saw none of them (Issue #5659).
 Neither report fails the run or stops the pull request: it is still raised and
 armed. An unexplained gap is still a failure to surface, not a pass, and the
 note names it so the reviewer can see it. Issues with **no** acceptance
@@ -1477,12 +1481,12 @@ branch already carried a PR from the execute phase, updates and finalises that
 same PR — no second PR is opened. A **second** block in the same run is not
 recovered again. The pull request is still raised, or the existing one
 finalised, and auto-merge stays armed. Whatever the re-run reports is one
-comment on that pull request (Issue #4234). The same finding is not posted twice. A recovery invocation the worker could not launch at all — a rate
-limit, a failed spawn — changed nothing on the branch: with no PR the
-original block stands unaltered; with an existing PR, completion re-runs and
-that block finalises the PR as `summary_incomplete` rather than failing the
-run over a live PR and returning the issue to the claimable pool for a
-sibling host to redo finished work (Issue #1140).
+comment on that pull request (Issue #4234). The same finding is not posted twice. A recovery invocation that could not launch — a rate limit, a failed spawn —
+changed nothing on the branch, and completion re-runs whatever the failure, so
+a second block still raises the pull request or finalises the existing one
+(Issue #1140). One
+refused before it started never delivered the note, so the reviewer comment
+carries the first report (Issue #5659).
 
 **Issue #3163.** Before this, a block on a branch that already carried a
 PR — raised by the agent itself from inside the execute phase — skipped the

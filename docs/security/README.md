@@ -20,6 +20,7 @@ today.
 | **[Agent containment gap analysis](agent-containment-gap-analysis.md)** | Gap analysis of Anthropic's agent containment best practices against the run boundary: sandbox, egress, credentials, permissions, run limits, transcript monitoring and incident response, with seven verdicts and follow-ups #3698–#3703 |
 | **[CodeGuard assessment](codeguard-assessment.md)** | Assessment and attribution of CodeGuard ideas for useful, secure unattended coding, including existing controls and proposed follow-ups |
 | **[Security Constitution gap analysis](security-constitution-gap-analysis.md)** | Row-by-row assessment of KatTraxler/security-constitution (pinned commit) against the coding guidelines, the scan prompt's design lenses and the threat model: 34 verdicts, three ADOPTs bundled in follow-up #4817 |
+| **[GitHub Actions insider-threat hardening gap analysis](github-actions-insider-threat-gap-analysis.md)** | Gap analysis of Socket's "Hardening GitHub Actions Against Insider Threats" (chapters 10–19) against the workflows, rulesets and fleet-wide Actions controls: one verdict per chapter, an owner checklist, and ADOPT follow-ups #5676 and #5677 |
 
 Related index entries outside this directory:
 
