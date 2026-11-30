@@ -27,8 +27,9 @@ actionable, the App's comment is still returned. Closes #5672.
   outstanding `CHANGES_REQUESTED` reviews, then GitHub Apps' top-level comments.
   Inline review comments are unchanged, because the issue covers top-level
   comments only.
-- A GitHub App is detected with `isBotLogin` (`worker/deno/lib/trust_exclusions.ts`),
-  the worker's single bot predicate, not with a new `[bot]` suffix check.
+- A GitHub App is detected with `isBotLogin`
+  (`worker/deno/lib/trust_exclusions.ts`), the worker's single bot predicate,
+  not with a new `[bot]` suffix check.
 - The top-level comments are fetched once per PR and handed to both passes of
   `findActionableComment` through its new optional `pass` parameter. Moving the
   App comments later therefore adds no API read. The fetch stays after the
@@ -58,8 +59,9 @@ passing Dependency Review comment, ahead of the open change request.
 
 ## Test Plan
 
-- New file: `worker/deno/tests/pr_feedback_app_comment_after_review_5672_test.ts`.
-  It drives `findPrCommentsToFix` through a fake `gh`, using the observed
+- New file:
+  `worker/deno/tests/pr_feedback_app_comment_after_review_5672_test.ts`. It
+  drives `findPrCommentsToFix` through a fake `gh`, using the observed
   Dependency Review body. Every case asserts both the returned type and the id.
   - "a passing App comment does not outrank an open change request": the review
     is returned.
@@ -74,9 +76,8 @@ passing Dependency Review comment, ahead of the open change request.
 - Red against the base: with `worker/deno/lib/pr_maintenance.ts` restored from
   the base, the first and fourth cases failed. The first returned type `issue`
   instead of `pr_review`, and the fourth returned the App's comment 504 instead
-  of the person's comment 505. The other
-  four passed, as expected, because they pin behaviour that already held. All
-  six pass at the head.
+  of the person's comment 505. The other four passed, as expected, because they
+  pin behaviour that already held. All six pass at the head.
 - Existing tests: no existing test was edited. These all passed at the head:
   - `worker/deno/tests/pr_feedback_babysitter_handoff_5662_test.ts`
   - `worker/deno/tests/pr_feedback_babysitter_record_5150_test.ts`
