@@ -27,8 +27,8 @@ open. Part of #5658.
   The cycle heartbeat fires on every scan whether or not anything was claimed,
   so it is where a host-level wait belongs. Firing `failure` would count the
   park as an issue failure, which #5241 ruled out.
-- The record is kept on disk because the worker restarts during a long park:
-  the cited log starts at 22:48 on 28 November, but the park began at 02:11. An
+- The record is kept on disk because the worker restarts during a long park: the
+  cited log starts at 22:48 on 28 November, but the park began at 02:11. An
   in-memory start time would reset on every restart and hide how long the host
   had been parked.
 
@@ -51,9 +51,9 @@ open. Part of #5658.
   `worker/deno/lib/heavy_build_gate.ts` now owns that sum, and
   `enforceEphemeralCargoBudget` calls it.
 - The record is a new file (`host-park-record.json`, `schemaVersion` 1). A file
-  that is malformed or carries another version is reported as a warning, read
-  as no record, and overwritten by the next park. The callback contract change
-  is additive, so the callback `schemaVersion` stays 2.
+  that is malformed or carries another version is reported as a warning, read as
+  no record, and overwritten by the next park. The callback contract change is
+  additive, so the callback `schemaVersion` stays 2.
 
 ### Undiscoverable Facts
 
@@ -87,10 +87,10 @@ Production wiring is in `worker/deno/lib/run_core_production_deps.ts`.
 `buildCycleCallbackContext`.
 
 Docs: `docs/CALLBACKS.md` adds a sentence to the parked-run bullet and a new
-subsection, "A host parked on its disk floor — `hostPark`". The `PARK_CATEGORIES`
-and `invokeRunCallbacks` doc comments in `worker/deno/lib/run_callbacks.ts` say
-where a host-disk park is now reported. The new module is claimed in
-`docs/audits/lib-sweep-coverage/top-up-5658.json`.
+subsection, "A host parked on its disk floor — `hostPark`". The
+`PARK_CATEGORIES` and `invokeRunCallbacks` doc comments in
+`worker/deno/lib/run_callbacks.ts` say where a host-disk park is now reported.
+The new module is claimed in `docs/audits/lib-sweep-coverage/top-up-5658.json`.
 
 Owning repository for the rest: `stSoftwareAU/GRQ-VibeCoder`, whose
 `callbacks/cycle.sh` writes the GRQ-health heartbeat. VibeCoder's manifests do
@@ -107,19 +107,23 @@ Issue numbers this diff adds as provenance:
 
 ## Acceptance Criteria
 
-- **missing** — "the health record names that cause, for example `parked: host disk below floor (52.5 GB free, needs 71.0 GB)`, instead of leaving the last unrelated failure on show" — reason: VibeCoder now hands the cycle hook that exact message and the park's duration, but the GRQ-health record is written by `callbacks/cycle.sh` in `stSoftwareAU/GRQ-VibeCoder`, which this repo does not declare, so this run could not change it
+- **missing** — "the health record names that cause, for example
+  `parked: host disk below floor (52.5 GB free, needs 71.0 GB)`, instead of
+  leaving the last unrelated failure on show" — reason: VibeCoder now hands the
+  cycle hook that exact message and the park's duration, but the GRQ-health
+  record is written by `callbacks/cycle.sh` in `stSoftwareAU/GRQ-VibeCoder`,
+  which this repo does not declare, so this run could not change it
 
 ## Test Plan
 
 - New `worker/deno/tests/host_park_record_5658_test.ts` (18 tests), using real
   temporary work directories and an injected clock:
   - `describeHostPark`: the exact message
-    `parked: host disk below floor (52.5 GB free, needs 71.0 GB)`, the
-    free-only and no-figures forms, and that `parkedSeconds` is never negative.
-  - Set and clear with the real file: a `host_disk` park creates the record,
-    and a later park keeps `since` and updates the free bytes. A `rate_limit`
-    park leaves it unchanged. A success clears it, and so does a non-park
-    failure.
+    `parked: host disk below floor (52.5 GB free, needs 71.0 GB)`, the free-only
+    and no-figures forms, and that `parkedSeconds` is never negative.
+  - Set and clear with the real file: a `host_disk` park creates the record, and
+    a later park keeps `since` and updates the free bytes. A `rate_limit` park
+    leaves it unchanged. A success clears it, and so does a non-park failure.
   - `hostParkForCycle`:
     - it reports a park the disk has not recovered from;
     - it clears the record and reports nothing once free reaches needed (the
@@ -153,8 +157,8 @@ Issue numbers this diff adds as provenance:
     cycle hook receives
     `VIBECODER_HOST_PARK_MESSAGE=parked: host disk below floor (52.5 GB free, needs 71.0 GB)`
     and `hostPark`;
-  - a successful run after a park clears the record, so the next cycle hook
-    gets no `hostPark`;
+  - a successful run after a park clears the record, so the next cycle hook gets
+    no `hostPark`;
   - with no `cycle` hook configured, a parked run writes no record.
 
   Run with the base-branch `run_core_production_deps.ts`, the first two tests
