@@ -196,8 +196,8 @@ Issue numbers this diff adds as provenance:
   `run_core_production_deps.ts` (4 failed, 4 passed there); all 8 pass with the
   change.
 - `./quality.sh < /dev/null` on the final head (after the review round): exit 0,
-  "PASSED (with skipped checks)"; config integration and checkov were skipped
-  by the gate itself.
+  "PASSED (with skipped checks)"; config integration and checkov were skipped by
+  the gate itself.
 
 ## Not done
 
