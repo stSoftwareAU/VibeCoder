@@ -109,11 +109,10 @@ Issue numbers this diff cites:
   evidence: `worker/deno/lib/hard_kill_evidence.ts`,
   `worker/deno/lib/hard_kill_guest_facts.ts`,
   `worker/deno/tests/hard_kill_guest_facts_test.ts` — reviewer: partial —
-  reason: the next report can now tell guest clock skew from a frozen guest,
-  but the cause of this wedge is still not found or fixed. That needs the
-  run's worker log, guest probes and launch log, and they are kept only on
-  GRQ-23 in `~/logs/hard-kill-archive/`. This host (`Mac-Ultra-M2`) has no
-  such directory.
+  reason: the next report can now tell guest clock skew from a frozen guest, but
+  the cause of this wedge is still not found or fixed. That needs the run's
+  worker log, guest probes and launch log, and they are kept only on GRQ-23 in
+  `~/logs/hard-kill-archive/`. This host (`Mac-Ultra-M2`) has no such directory.
 
 ## Standards Review
 
@@ -122,8 +121,8 @@ Issue numbers this diff cites:
 - **violation** — TDD: every outcome of an added branch needs a test — evidence:
   `worker/deno/lib/hard_kill_guest_facts.ts:181` — reason: not fixed in this
   diff. No test reaches the host-clock-only result, which a missing or
-  unparsable line timestamp with a valid `lastLogModifiedAt` now gives in
-  place of `unknown`.
+  unparsable line timestamp with a valid `lastLogModifiedAt` now gives in place
+  of `unknown`.
 - **violation** — TDD: every outcome of an added branch needs a test — evidence:
   `worker/deno/lib/hard_kill_guest_facts.ts:205` — reason: not fixed in this
   diff. No test reaches the `modified > captured` fallback in
@@ -139,9 +138,9 @@ Issue numbers this diff cites:
 - **clean** — Australian English spelling; KISS, with no new dependencies or
   abstractions; the persisted-data change is additive (an optional field, an
   old-shape parse test, the record-shape test updated, no version bump);
-  Deno/TypeScript conventions; the parser rejects a malformed value loudly
-  with the field's name; tests use realistic incident values, including both
-  sides of the 60s boundary.
+  Deno/TypeScript conventions; the parser rejects a malformed value loudly with
+  the field's name; tests use realistic incident values, including both sides of
+  the 60s boundary.
 
 ## Test Plan
 
