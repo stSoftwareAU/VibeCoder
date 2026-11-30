@@ -439,6 +439,21 @@ export function parseHardKillEvidence(text: string): HardKillEvidence {
       'hard-kill evidence field "lastLogTimestamp" is not a timestamp',
     );
   }
+  // Optional: evidence written before Issue #5674 lacks it.
+  const lastLogModifiedAt = "lastLogModifiedAt" in raw
+    ? fact(
+      "lastLogModifiedAt",
+      /^(?:unknown|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)$/,
+    )
+    : undefined;
+  if (
+    lastLogModifiedAt !== undefined && lastLogModifiedAt !== "unknown" &&
+    Number.isNaN(Date.parse(lastLogModifiedAt))
+  ) {
+    throw new Error(
+      'hard-kill evidence field "lastLogModifiedAt" has an invalid shape',
+    );
+  }
   return {
     version: HARD_KILL_EVIDENCE_VERSION,
     capturedAt,
@@ -449,6 +464,7 @@ export function parseHardKillEvidence(text: string): HardKillEvidence {
     reason: str(raw, "reason"),
     lastLogLine: str(raw, "lastLogLine"),
     lastLogTimestamp,
+    ...(lastLogModifiedAt === undefined ? {} : { lastLogModifiedAt }),
     lastToolCall: str(raw, "lastToolCall"),
     evidence: {
       workerLogTail: str(evidence, "workerLogTail"),

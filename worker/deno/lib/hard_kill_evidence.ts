@@ -172,6 +172,13 @@ export interface HardKillEvidence {
    * could be read.
    */
   lastLogTimestamp: string;
+  /**
+   * ISO-8601 modified time of the newest worker log, read on the host (the
+   * clock the early silent-guest reap measures silence by, Issue #5161);
+   * "unknown" when no worker log was listed or it has no modified time;
+   * absent from evidence files written before Issue #5674.
+   */
+  lastLogModifiedAt?: string;
   lastToolCall: string;
   evidence: {
     workerLogTail: string;
@@ -412,6 +419,7 @@ export async function captureHardKillEvidence(
     reason: options.reason,
     lastLogLine: notCollected,
     lastLogTimestamp: "unknown",
+    lastLogModifiedAt: "unknown",
     lastToolCall: notCollected,
     evidence: {
       workerLogTail: notCollected,
@@ -455,6 +463,9 @@ export async function captureHardKillEvidence(
       record.lastLogLine = cause;
       return;
     }
+    record.lastLogModifiedAt = newest.mtimeMs > 0
+      ? new Date(newest.mtimeMs).toISOString()
+      : "unknown";
     const read = await bounded(
       seams,
       () => seams.readTail(joinPath(evidenceDir, newest.name), TAIL_READ_BYTES),

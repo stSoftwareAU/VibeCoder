@@ -121,28 +121,89 @@ function formatElapsed(totalSeconds: number): string {
 }
 
 /**
+ * A log write and its file's modified time are milliseconds apart, so a
+ * minute or more between the two silences means the guest clock and the host
+ * clock disagree.
+ */
+const CLOCK_DISAGREEMENT_SECONDS = 60;
+
+/**
  * How long the worker log had been silent before the capture.
  *
- * Elapsed time runs from the last log line's timestamp to the capture time,
- * floored to whole seconds. A timestamp taken from the log file's modified
- * time is marked as such.
+ * Elapsed time runs from the last log line's timestamp (the guest's clock) to
+ * the capture time (the host's clock), floored to whole seconds. A timestamp
+ * taken from the log file's modified time is marked as such. The evidence also
+ * holds the newest worker log's modified time as the host sees it, the clock
+ * the early silent-guest reap measures silence by (Issue #5161). When the two
+ * silences are {@link CLOCK_DISAGREEMENT_SECONDS} or more apart, or the line's
+ * timestamp is later than the capture, the host-clock figure comes first and
+ * the guest's clock is named as the disagreeing one (Issue #5674). Evidence
+ * without the modified time, or with an unusable one, behaves as before. Only
+ * fixed words and digits are returned, never evidence text.
  *
  * @param evidence - The evidence record
- * @returns A duration such as `48m 51s`, or `unknown` when it cannot be
- *   worked out from a UTC timestamp no later than the capture
+ * @returns A duration such as `48m 51s`, the two-clock wording, or `unknown`
+ *   when it cannot be worked out from a UTC timestamp no later than the capture
  */
 export function hardKillSilentFor(evidence: HardKillEvidence): string {
   const raw = scanned(evidence.lastLogTimestamp);
   const note = MTIME_NOTE_RE.exec(raw);
   const stamp = (note ? raw.slice(0, note.index) : raw).replace(" ", "T");
-  if (!UTC_RE.test(stamp)) return "unknown";
-  const last = Date.parse(stamp);
   const captured = Date.parse(scanned(evidence.capturedAt));
-  if (Number.isNaN(last) || Number.isNaN(captured) || last > captured) {
-    return "unknown";
+  const last = UTC_RE.test(stamp) ? Date.parse(stamp) : NaN;
+  const lineKnown = !Number.isNaN(last) && !Number.isNaN(captured) &&
+    last <= captured;
+  if (lineKnown && note) {
+    return `${
+      formatElapsed(Math.floor((captured - last) / 1000))
+    } (from the log file's modified time)`;
   }
-  const elapsed = formatElapsed(Math.floor((captured - last) / 1000));
-  return note ? `${elapsed} (from the log file's modified time)` : elapsed;
+  const lineSeconds = lineKnown ? Math.floor((captured - last) / 1000) : NaN;
+  const hostSeconds = hostSilentSeconds(evidence, captured);
+  if (lineKnown) {
+    if (
+      Number.isNaN(hostSeconds) ||
+      Math.abs(lineSeconds - hostSeconds) < CLOCK_DISAGREEMENT_SECONDS
+    ) {
+      return formatElapsed(lineSeconds);
+    }
+    return `${formatElapsed(hostSeconds)} by ${HOST_CLOCK_WORDS}; ` +
+      `the last line's own timestamp gives ${
+        formatElapsed(lineSeconds)
+      }, so ${CLOCKS_DISAGREED}`;
+  }
+  if (Number.isNaN(hostSeconds)) return "unknown";
+  const later = !Number.isNaN(last) && !Number.isNaN(captured) &&
+    last > captured;
+  return later
+    ? `${formatElapsed(hostSeconds)} by ${HOST_CLOCK_WORDS}; ` +
+      `the last line's own timestamp is later than the capture, so ${CLOCKS_DISAGREED}`
+    : `${formatElapsed(hostSeconds)} by ${HOST_CLOCK_WORDS}`;
+}
+
+/** Fixed words naming the host-clock figure. */
+const HOST_CLOCK_WORDS = "the log file's modified time (host clock)";
+/** Fixed words naming the disagreement. */
+const CLOCKS_DISAGREED = "the guest's clock disagreed with the host's";
+/** The worker log's modified time, strictly the UTC ISO shape. */
+const MODIFIED_AT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+/**
+ * Whole seconds from the worker log's host-side modified time to the capture,
+ * or NaN when the evidence has none, it is malformed, or it is later than the
+ * capture.
+ */
+function hostSilentSeconds(
+  evidence: HardKillEvidence,
+  captured: number,
+): number {
+  const modifiedAt = evidence.lastLogModifiedAt;
+  if (modifiedAt === undefined || Number.isNaN(captured)) return NaN;
+  const text = scanned(modifiedAt);
+  if (!MODIFIED_AT_RE.test(text)) return NaN;
+  const modified = Date.parse(text);
+  if (Number.isNaN(modified) || modified > captured) return NaN;
+  return Math.floor((captured - modified) / 1000);
 }
 
 /**

@@ -261,6 +261,81 @@ Deno.test("hardKillSilentFor says when the time comes from the log file's modifi
   );
 });
 
+/** The real incident's two clocks (Issue #5674). */
+const CLOCKS_CAPTURED = "2026-11-30T07:30:36.743Z";
+const CLOCKS_LINE = "2026-11-30 06:50:08Z";
+const TWO_CLOCK_PREFIX = "the log file's modified time (host clock)";
+
+Deno.test("hardKillSilentFor reports the host-clock figure when the guest clock disagrees (Issue #5674)", () => {
+  assertEquals(
+    hardKillSilentFor(recordWith({
+      capturedAt: CLOCKS_CAPTURED,
+      lastLogTimestamp: CLOCKS_LINE,
+      lastLogModifiedAt: "2026-11-30T07:30:08.000Z",
+    })),
+    "28s by the log file's modified time (host clock); the last line's own timestamp gives 40m 28s, so the guest's clock disagreed with the host's",
+  );
+});
+
+Deno.test("hardKillSilentFor keeps the line figure when the two clocks agree (Issue #5674)", () => {
+  assertEquals(
+    hardKillSilentFor(recordWith({
+      capturedAt: CLOCKS_CAPTURED,
+      lastLogTimestamp: CLOCKS_LINE,
+      lastLogModifiedAt: "2026-11-30T06:50:08.400Z",
+    })),
+    "40m 28s",
+  );
+});
+
+Deno.test("hardKillSilentFor behaves as before for evidence without the modified time (Issue #5674)", () => {
+  assertEquals(
+    hardKillSilentFor(recordWith({
+      capturedAt: CLOCKS_CAPTURED,
+      lastLogTimestamp: CLOCKS_LINE,
+    })),
+    "40m 28s",
+  );
+});
+
+Deno.test("hardKillSilentFor switches wording at a 60 second disagreement (Issue #5674)", () => {
+  assertEquals(
+    hardKillSilentFor(recordWith({
+      capturedAt: CLOCKS_CAPTURED,
+      lastLogTimestamp: CLOCKS_LINE,
+      lastLogModifiedAt: "2026-11-30T06:51:07.000Z",
+    })),
+    "40m 28s",
+  );
+  assertEquals(
+    hardKillSilentFor(recordWith({
+      capturedAt: CLOCKS_CAPTURED,
+      lastLogTimestamp: CLOCKS_LINE,
+      lastLogModifiedAt: "2026-11-30T06:51:08.000Z",
+    })),
+    "39m 28s by the log file's modified time (host clock); the last line's own timestamp gives 40m 28s, so the guest's clock disagreed with the host's",
+  );
+});
+
+Deno.test("hardKillSilentFor names a line timestamp later than the capture (Issue #5674)", () => {
+  assertEquals(
+    hardKillSilentFor(recordWith({
+      capturedAt: CLOCKS_CAPTURED,
+      lastLogTimestamp: "2026-11-30 07:45:00Z",
+      lastLogModifiedAt: "2026-11-30T07:30:08.000Z",
+    })),
+    `28s by ${TWO_CLOCK_PREFIX}; the last line's own timestamp is later than the capture, so the guest's clock disagreed with the host's`,
+  );
+  assertEquals(
+    hardKillSilentFor(recordWith({
+      capturedAt: CLOCKS_CAPTURED,
+      lastLogTimestamp: "2026-11-30 07:45:00Z",
+      lastLogModifiedAt: "unknown",
+    })),
+    "unknown",
+  );
+});
+
 Deno.test("hardKillSilentFor is unknown for a timestamp with no trailing Z", () => {
   assertEquals(
     hardKillSilentFor(recordWith({ lastLogTimestamp: "2026-11-11 16:53:16" })),
