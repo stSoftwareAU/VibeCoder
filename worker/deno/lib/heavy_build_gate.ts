@@ -114,6 +114,14 @@ const GIB = 1_073_741_824;
  */
 export const EPHEMERAL_CARGO_HEADROOM_BYTES = 25 * GIB;
 
+/** The free bytes an ephemeral cargo build needs: the floor plus headroom (Issue #5658). */
+export function cargoBudgetNeededBytes(
+  floorBytes: number,
+  headroomBytes: number = EPHEMERAL_CARGO_HEADROOM_BYTES,
+): number {
+  return floorBytes + headroomBytes;
+}
+
 /**
  * A target directory written to within this window is treated as in use by
  * another slot's build and is never pruned from under it.
@@ -325,7 +333,7 @@ export async function enforceEphemeralCargoBudget(
 ): Promise<CargoBudgetVerdict> {
   const root = input.root ?? EPHEMERAL_CARGO_TARGET_ROOT;
   const headroom = input.headroomBytes ?? EPHEMERAL_CARGO_HEADROOM_BYTES;
-  const needed = input.floorBytes + headroom;
+  const needed = cargoBudgetNeededBytes(input.floorBytes, headroom);
   let terms = `${formatGb(input.hostFreeBytes)} free, floor ` +
     `${formatGb(input.floorBytes)} + headroom ${formatGb(headroom)}`;
   let shortfall = needed - input.hostFreeBytes;
