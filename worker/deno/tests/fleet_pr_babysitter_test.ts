@@ -2907,6 +2907,26 @@ Deno.test("babysitter selects only conflicts and failed CI", () => {
     "failed CI",
   );
   assertEquals(
+    reason({
+      ...pr,
+      mergeable: "CONFLICTING",
+      reviewDecision: "CHANGES_REQUESTED",
+    }),
+    "requested review changes",
+  );
+  assertEquals(
+    reason({ ...pr, mergeable: "CONFLICTING", reviewDecision: "APPROVED" }),
+    "merge conflict",
+  );
+  assertEquals(
+    reason({
+      ...pr,
+      mergeable: "CONFLICTING",
+      statusCheckRollup: [{ conclusion: "FAILURE" }],
+    }),
+    "merge conflict",
+  );
+  assertEquals(
     reason({ ...pr, statusCheckRollup: [{ conclusion: "CANCELLED" }] }),
     null,
   );
