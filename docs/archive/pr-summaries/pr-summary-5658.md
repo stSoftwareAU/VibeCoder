@@ -163,7 +163,7 @@ Issue numbers this diff adds as provenance:
   `worker/deno/tests/run_callbacks_park_5241_test.ts` (a park still fires only
   `always`), `worker/deno/tests/heavy_build_gate_3178_test.ts` and
   `worker/deno/tests/heavy_build_gate_in_flight_4413_test.ts`, run with the new
-  file: 103 passed, 0 failed. No existing test was edited.
+  file: 107 passed, 0 failed. No existing test was edited.
 - New `worker/deno/tests/host_park_production_deps_5658_test.ts` (8 tests)
   drives the real `createProductionRunCoreDeps`. It uses a real
   `HostDiskMonitor` reading 52.5 GiB free against a 46 GiB floor, and real
