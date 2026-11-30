@@ -308,11 +308,15 @@ function provenanceProblems(wf: ReleaseTagWorkflow): string[] {
 function sortKeys(o: Record<string, string> | undefined) {
   const out: Record<string, string> = {};
   const order = ["contents", "id-token", "attestations"];
-  for (const k of Object.keys(o ?? {}).sort()) out[k] = (o ?? {})[k];
+  for (
+    const [k, v] of Object.entries(o ?? {}).sort(([a], [b]) => a < b ? -1 : 1)
+  ) out[k] = v;
   // Compare as an ordered projection of the wanted keys plus any extras.
   const ordered: Record<string, string> = {};
-  for (const k of order) if (k in out) ordered[k] = out[k];
-  for (const k of Object.keys(out)) if (!(k in ordered)) ordered[k] = out[k];
+  for (const k of order) if (out[k] !== undefined) ordered[k] = out[k];
+  for (const k of Object.keys(out)) {
+    if (!(k in ordered)) ordered[k] = out[k] as string;
+  }
   return ordered;
 }
 
@@ -337,7 +341,10 @@ Deno.test("release-tag.yml - provenance: dropping id-token from the job is caugh
     delete tagJob(wf).permissions!["id-token"];
   });
   assertEquals(problems.length, 1);
-  assert(problems[0].includes("exactly contents, id-token and attestations"));
+  assert(
+    problems[0]?.includes("exactly contents, id-token and attestations") ===
+      true,
+  );
 });
 
 Deno.test("release-tag.yml - provenance: id-token at workflow level is caught", async () => {
@@ -345,7 +352,7 @@ Deno.test("release-tag.yml - provenance: id-token at workflow level is caught", 
     wf.permissions!["id-token"] = "write";
   });
   assertEquals(problems.length, 1);
-  assert(problems[0].includes("workflow-level permissions"));
+  assert(problems[0]?.includes("workflow-level permissions") === true);
 });
 
 Deno.test("release-tag.yml - provenance: an attest action on a floating tag is caught", async () => {
@@ -353,7 +360,7 @@ Deno.test("release-tag.yml - provenance: an attest action on a floating tag is c
     attestOf(steps).uses = "actions/attest-build-provenance@v4";
   });
   assertEquals(problems.length, 1);
-  assert(problems[0].includes("40-character SHA"));
+  assert(problems[0]?.includes("40-character SHA") === true);
 });
 
 Deno.test("release-tag.yml - provenance: attesting after the publish is caught", async () => {
@@ -363,7 +370,7 @@ Deno.test("release-tag.yml - provenance: attesting after the publish is caught",
     steps.splice(steps.indexOf(publishOf(steps)) + 1, 0, attest);
   });
   assertEquals(problems.length, 1);
-  assert(problems[0].includes("order mint, attest, publish"));
+  assert(problems[0]?.includes("order mint, attest, publish") === true);
 });
 
 Deno.test("release-tag.yml - provenance: a publish gated on the plan alone is caught", async () => {
@@ -371,7 +378,9 @@ Deno.test("release-tag.yml - provenance: a publish gated on the plan alone is ca
     publishOf(steps).if = "steps.plan.outputs.tag != ''";
   });
   assertEquals(problems.length, 1);
-  assert(problems[0].includes("gated on the mint step's publish output"));
+  assert(
+    problems[0]?.includes("gated on the mint step's publish output") === true,
+  );
 });
 
 Deno.test("release-tag.yml - provenance: attesting a different file is caught", async () => {
@@ -379,7 +388,7 @@ Deno.test("release-tag.yml - provenance: attesting a different file is caught", 
     attestOf(steps).with!["subject-path"] = "${{ runner.temp }}/other.json";
   });
   assertEquals(problems.length, 1);
-  assert(problems[0].includes("attested subject"));
+  assert(problems[0]?.includes("attested subject") === true);
 });
 
 /** Run a git command in `cwd`, returning its trimmed stdout. */
