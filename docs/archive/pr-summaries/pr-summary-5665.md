@@ -43,8 +43,13 @@ The report is also listed in `docs/security/README.md`. Closes #5665.
   verify" section instead.
 - Chapter 11's verdict is OWNER STEP even though bot credentials are assessed:
   replacing `ACTIONS_PUSH` or the worker tokens needs credentials only the owner
-  holds. Every step that uses `ACTIONS_PUSH` is skipped while the repository has
-  no root `Cargo.toml`.
+  holds. In VibeCoder's own workflows every step that uses `ACTIONS_PUSH` is
+  skipped while the repository has no root `Cargo.toml`, but the worker's fleet
+  templates (`workflow_definitions.ts:523`, `:638`) and the `pr-creator-token`
+  best-practice check (`workflow_best_practices.ts:131-142`) put the PAT into
+  fleet repositories. The checklist therefore says to replace it with a GitHub
+  App token and change the worker templates and check before deleting it. The
+  worker files themselves are unchanged in this PR.
 
 ### Undiscoverable Facts
 

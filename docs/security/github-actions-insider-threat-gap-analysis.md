@@ -60,7 +60,7 @@ flowchart LR
 | Ch. | Topic                              | Verdict         | Rests on                                                                 |
 | --- | ---------------------------------- | --------------- | ------------------------------------------------------------------------ |
 | 10  | Account hardening                  | OWNER STEP      | Org 2FA policy: unreadable to the worker                                 |
-| 11  | Token and privilege hygiene        | OWNER STEP      | Org PAT and OAuth policy, deploy keys: unreadable; `cargo-upgrade.yml:56` |
+| 11  | Token and privilege hygiene        | OWNER STEP      | Org PAT and OAuth policy, deploy keys: unreadable; `cargo-upgrade.yml:56`, fleet templates |
 | 12  | Workflow file protection           | ADOPT (#5676)   | `infra/rulesets/main.json`, `.github/CODEOWNERS`, THREAT-MODEL R14       |
 | 13  | Workflow execution controls        | ALREADY-COVERED | No `pull_request_target`/`workflow_run`; audit prompt L116               |
 | 14  | OIDC trusted publishing            | SKIP            | No registry publishing; audit prompt rules 9 and 11                      |
@@ -95,11 +95,20 @@ flowchart LR
     (`repo_settings_harden.ts:1272`, `planFleetAccountWrite`). The fleet
     reviewer already runs as a GitHub App (`pr_reviewer_app`, THREAT-MODEL
     R14). `SECURITY.md:1319` prefers fine-grained tokens over classic ones.
-  - `ACTIONS_PUSH` is an org-level PAT (Issue #1636) used only by
-    `.github/workflows/cargo-upgrade.yml:56` so that the dependency PR
-    triggers downstream workflows. Every step that would use it is skipped
-    while the repository has no root `Cargo.toml`, which it has not today.
-    The secret still exists at organisation level.
+  - `ACTIONS_PUSH` is an org-level PAT (Issue #1636) so that dependency PRs
+    trigger downstream workflows. In VibeCoder's own workflows only
+    `.github/workflows/cargo-upgrade.yml:56` uses it, and every step there is
+    skipped while the repository has no root `Cargo.toml`, which it has not
+    today. It is live fleet-wide, though: the worker supplies the
+    cargo-upgrade and deno-outdated workflow templates to fleet repositories
+    (`worker/deno/lib/workflow_definitions.ts:523` and `:638`, with no
+    `Cargo.toml` skip in the templates), and the high-severity
+    `pr-creator-token` best-practice check tells fleet repositories to
+    authenticate with this PAT (`worker/deno/lib/workflow_best_practices.ts:131-142`,
+    suggested fix at `:187`). Any fleet repository with a Rust or Deno root
+    therefore uses it today. The secret exists at organisation level, so a
+    stolen `ACTIONS_PUSH` reaches every repository that secret is shared with,
+    not only VibeCoder.
   - The VibeCoderST and stservice worker tokens are provisioned on each
     host. Their type and expiry are not recorded anywhere the worker can
     read.
@@ -107,7 +116,10 @@ flowchart LR
     keys cannot be read: `gh api repos/stSoftwareAU/VibeCoder/keys` returns
     404 to the worker's token.
 - **Verdict:** OWNER STEP. Every gap here is an org policy or a credential
-  only the owner holds. See the checklist.
+  only the owner holds. Replacing `ACTIONS_PUSH` also needs a worker change:
+  the templates and the best-practice check above keep recommending it until
+  the owner supplies an App credential, and the worker is then changed to
+  match. See the checklist.
 
 ### Chapter 12 — Workflow file protection — **ADOPT** → #5676
 
@@ -153,7 +165,7 @@ flowchart LR
   `container-build`, `dependency-audit`, `gitleaks`, `security-tabletop`,
   `security-tree-sweep`). None deploys. Starting one already needs write
   access, and the only one with a custom secret, `cargo-upgrade`, skips all
-  its steps (chapter 11). For fleet repositories, the Actions audit flags
+  its steps (chapter 11; fleet copies of that workflow do not). For fleet repositories, the Actions audit flags
   `pull_request_target`, `workflow_run` and comment triggers that run
   untrusted code (`prompts/github_actions_audit/prompt.md:116`).
 - **Verdict:** ALREADY-COVERED. Nothing here deploys, so a release-team
@@ -190,8 +202,8 @@ flowchart LR
   reviewers, self-review blocked, admin bypass off, branch and tag
   restrictions, and wait timers.
 - **VibeCoder today:** no workflow deploys and none uses `environment:`.
-  The only custom secret is `ACTIONS_PUSH` (chapter 11), which is not a
-  deployment secret.
+  The only custom secret in this repository is `ACTIONS_PUSH` (chapter 11),
+  which is not a deployment secret.
 - **Verdict:** SKIP.
 
 ### Chapter 17 — Push protection and secret scanning — **ALREADY-COVERED**
@@ -269,7 +281,12 @@ One line per OWNER STEP item. Apply these after this document merges.
       approval and set a maximum lifetime.
 - [ ] **Ch. 11 — `ACTIONS_PUSH`:** Organisation settings → Secrets and
       variables → Actions → replace this PAT with a short-lived GitHub App
-      token, or delete it while no repository needs it.
+      token. Do not delete it first: the fleet cargo-upgrade and deno-outdated
+      workflows (`workflow_definitions.ts:523`, `:638`) and the
+      `pr-creator-token` check (`workflow_best_practices.ts:131`) depend on
+      it, and without it their PRs fall back to `GITHUB_TOKEN` and get no CI.
+      Once the App credential exists, the worker templates and check are
+      changed to use it, and only then is the PAT deleted.
 - [ ] **Ch. 11 — worker tokens:** confirm the VibeCoderST and stservice
       tokens on each host are fine-grained with an expiry, and rotate any
       classic token.
