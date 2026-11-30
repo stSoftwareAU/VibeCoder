@@ -30,6 +30,10 @@ import { expectedNoPrOutcome, type RunOutcome } from "./run_outcome.ts";
 import { releaseClaim as defaultReleaseClaim } from "./claim_release.ts";
 import { assertWorkerCanApplyLabel } from "./worker_label_guard.ts";
 import { upsertWorkerRecordLine } from "./worker_record_block.ts";
+import {
+  escalateToHuman,
+  type EscalateToHumanDeps,
+} from "./needs_human_escalation.ts";
 import type { GitHubClient, Logger, Result } from "../types.ts";
 
 /** Label applied when the dependency line cannot be written to the body. */
@@ -114,12 +118,32 @@ export interface PriorDeferralLookup {
 export async function hasPriorDeferralOnThread(
   opts: PriorDeferralLookup,
 ): Promise<boolean> {
+  return (await countPriorDeferralsOnThread(opts)) > 0;
+}
+
+/**
+ * How many earlier deferrals on `ref` the thread carries — the
+ * {@link hasPriorDeferralOnThread} read, counted.
+ *
+ * The loop guard needs the count, not just the yes/no, to tell a deferral
+ * that never reached the issue body (Issue #5684: the body edit failed under
+ * an exhausted GraphQL quota, so the gate had nothing to hold on) from a
+ * deferral that did and still came back. The first is re-deferred, up to
+ * {@link MAX_UNRECORDED_DEFERRALS} times; the second is the loop the guard
+ * exists for.
+ *
+ * Falls back to the budgeted prompt blob when the thread cannot be read; a
+ * blob counts each marker occurrence once.
+ */
+export async function countPriorDeferralsOnThread(
+  opts: PriorDeferralLookup,
+): Promise<number> {
   const { ghClient, repo, issueNumber, ref, fallbackComments, logger } = opts;
   try {
     const comments = await ghClient.getIssueComments(repo, issueNumber);
-    return comments.some((c) =>
+    return comments.filter((c) =>
       typeof c.body === "string" && hasPriorDeferral(c.body, ref)
-    );
+    ).length;
   } catch (err) {
     logger.warn(
       "Failed to read the full comment thread for the deferral loop guard " +
@@ -131,9 +155,21 @@ export async function hasPriorDeferralOnThread(
         error: err instanceof Error ? err.message : String(err),
       },
     );
-    return hasPriorDeferral(fallbackComments, ref);
+    if (!fallbackComments) return 0;
+    return fallbackComments.toLowerCase().split(buildDeferralMarker(ref))
+      .length - 1;
   }
 }
+
+/**
+ * How many deferrals on one dependency may be posted while the issue body
+ * still does not declare it (Issue #5684). Each one means the body edit
+ * failed, so the gate never held; past this many the body edit is evidently
+ * failing for a reason a retry will not clear, and the usual repeat handling
+ * (the failure ladder and its cooldown) takes over rather than an agent run
+ * on every scan.
+ */
+export const MAX_UNRECORDED_DEFERRALS = 3;
 
 /** Injectable dependencies for {@link deferBlockedIssue} (testing). */
 export interface DeferBlockedIssueDeps {
@@ -229,7 +265,7 @@ export function buildDeferralComment(
 }
 
 /** True when `body` already declares `dep` in a form the gate reads. */
-function bodyDeclaresDependency(
+export function bodyDeclaresDependency(
   body: string,
   blocked: BlockedOutcome,
 ): boolean {
@@ -382,4 +418,118 @@ export async function deferBlockedIssue(
   });
 
   return { recorded, ref, outcome };
+}
+
+/** Options for {@link handOffDependencyLoop}. */
+export interface DependencyLoopHandoffOptions {
+  ghClient: GitHubClient;
+  repo: string;
+  issueNumber: number;
+  githubUser: string;
+  needsHumanLabel: string;
+  /** `owner/repo#N` of the dependency the issue keeps coming back on. */
+  ref: string;
+  /** How many earlier deferrals on `ref` the thread carries. */
+  priorDeferrals: number;
+  /** Whether the issue body declares the dependency (so the gate could hold). */
+  recordedInBody: boolean;
+  /** Set when the run committed code; names the pushed branch. */
+  committedBranch?: string;
+  logger: Logger;
+  deps?: EscalateToHumanDeps & {
+    releaseClaim?: typeof defaultReleaseClaim;
+  };
+}
+
+/**
+ * Hand a dependency loop to a human (Issue #5684).
+ *
+ * A loop is a run that reports itself blocked on a dependency the thread has
+ * already deferred it on: the gate either held and the issue came back anyway
+ * (the dependency closed and the work still reads as blocked), or the
+ * dependency line could not be written {@link MAX_UNRECORDED_DEFERRALS} times
+ * running. Either way the worker cannot make progress by itself, and retrying
+ * only re-runs an agent that gives the same answer — the owner's rule is that
+ * a dependency loop is detected and labelled `needs-human`.
+ *
+ * The explanation is posted before the label (`commentFirst`), deduplicated
+ * per dependency, and the claim is released with a `no_pr_expected` outcome so
+ * the host's health board does not read a deliberate hand-off as a failure.
+ *
+ * @returns The outcome to report, or `undefined` when no `needs-human` label
+ *   landed — the caller then falls back to its ordinary repeat handling.
+ */
+export async function handOffDependencyLoop(
+  options: DependencyLoopHandoffOptions,
+): Promise<RunOutcome | undefined> {
+  const {
+    ghClient,
+    repo,
+    issueNumber,
+    githubUser,
+    needsHumanLabel,
+    ref,
+    priorDeferrals,
+    recordedInBody,
+    committedBranch,
+    logger,
+    deps,
+  } = options;
+  const why = recordedInBody
+    ? `This issue was deferred on ${ref} ${priorDeferrals} time(s) already, ` +
+      `and the dependency gate let it through again: the run still reports it ` +
+      `blocked on ${ref}. Retrying would only repeat the same answer.`
+    : `This issue was deferred on ${ref} ${priorDeferrals} time(s), but the ` +
+      `\`Depends on ${ref}\` line never reached the issue body, so the ` +
+      `dependency gate had nothing to hold it on and it was picked up again ` +
+      `each time.`;
+  const branchNote = committedBranch
+    ? ` The run's work is on branch \`${committedBranch}\`.`
+    : "";
+  const outcome = await escalateToHuman({
+    ghClient,
+    repo,
+    target: { kind: "issue", number: issueNumber },
+    needsHumanLabel,
+    heading: `Dependency loop — blocked on ${ref}`,
+    reason: why + branchNote,
+    nextStep: `Check whether ${ref} really blocks this issue. If it does, ` +
+      `record \`Depends on ${ref}\` in the issue body and remove ` +
+      `\`${needsHumanLabel}\`; if it no longer does, say what changed in a ` +
+      `comment and remove \`${needsHumanLabel}\`.`,
+    dedupKey: `dependency-loop:${issueNumber}:${ref.toLowerCase()}`,
+    commentFirst: true,
+    githubUser,
+    logger,
+    ...(deps ? { deps } : {}),
+  });
+  if (!outcome.ok || !outcome.value.labelAdded) {
+    logger.warn(
+      "The dependency-loop hand-off added no needs-human label — falling " +
+        "back to the repeat handling",
+      {
+        repo,
+        issueNumber,
+        dependency: ref,
+        error: outcome.ok ? undefined : outcome.error.message,
+      },
+    );
+    return undefined;
+  }
+  const runOutcome = expectedNoPrOutcome(
+    committedBranch ? "declared_handoff" : "handle_no_changes",
+    `dependency loop on ${ref} — handed to a human`,
+  );
+  const releaseClaim = deps?.releaseClaim ?? defaultReleaseClaim;
+  await releaseClaim(ghClient, repo, issueNumber, githubUser, logger, {
+    outcome: runOutcome,
+  });
+  logger.warn("Dependency loop handed to a human (Issue #5684)", {
+    repo,
+    issueNumber,
+    dependency: ref,
+    priorDeferrals,
+    recordedInBody,
+  });
+  return runOutcome;
 }

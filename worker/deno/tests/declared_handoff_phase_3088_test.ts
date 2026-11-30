@@ -97,6 +97,7 @@ function makeClient(
   lookup: "ok" | "throw" | "no-state" = "ok",
   dependencyAuthor = "human",
   dependencyCreatedAt = "",
+  issueBody = "Original body.",
 ): GitHubClient {
   return {
     getIssue: (_repo, number) => {
@@ -107,7 +108,7 @@ function makeClient(
       return Promise.resolve({
         number,
         title: "Example issue",
-        body: "Original body.",
+        body: number === ISSUE ? issueBody : "Original body.",
         labels: ["work-on"],
         author: dependency ? dependencyAuthor : "human",
         assignees: ["testbot"],
@@ -293,10 +294,11 @@ Deno.test(
 );
 
 // (e) A blocked output repeated on a thread that already carries a prior
-// deferral for the same dependency must not defer again; it is retried
-// (Issue #4227).
+// deferral for the same dependency, whose line the body already declares, is
+// a dependency loop: it is handed to a human with `needs-human`, never
+// deferred again and never retried (Issue #5684, superseding #4227 here).
 Deno.test(
-  "declared_handoff_phase - a repeat blocked deferral retries, never a human (Issue #3088, #4227)",
+  "declared_handoff_phase - a repeat blocked deferral is a dependency loop handed to a human (Issue #3088, #5684)",
   async () => {
     const calls = makeCalls();
     const priorComment = comment(
@@ -305,7 +307,18 @@ Deno.test(
       `## Deferred — blocked on ${DEP}\n\n…\n\n${buildDeferralMarker(DEP)}`,
     );
     const deps = createMockDeps({
-      github: { createClient: () => makeClient(calls, [priorComment]) },
+      github: {
+        createClient: () =>
+          makeClient(
+            calls,
+            [priorComment],
+            "OPEN",
+            "ok",
+            "human",
+            "",
+            `Original body.\n\nDepends on ${DEP}`,
+          ),
+      },
     });
 
     const result = await workOnIssueDeclaredHandoff(
@@ -314,9 +327,19 @@ Deno.test(
       deps,
     );
 
-    const retry = assertRetried(result, calls);
-    assert(retry.includes("committed work"));
-    assert(!retry.includes("made no code change"));
+    assertEquals(result.status, "early_exit");
+    assert(
+      (result as { reason: string }).reason.startsWith("dependency loop"),
+    );
+    assert(calls.addLabel.includes("needs-human"));
+    assert(calls.postComment.some((c) => c.includes("Dependency loop")));
+    assert(
+      calls.postComment.some((c) => c.includes("issue-3088-declared-handoff")),
+      "the hand-off names the branch the committed work is on",
+    );
+    assert(!calls.postComment.some((c) => c.includes("## Deferred")));
+    assertEquals(calls.editIssue, 0);
+    assertEquals(calls.closeIssue, 0);
   },
 );
 

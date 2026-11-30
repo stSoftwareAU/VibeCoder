@@ -3121,13 +3121,20 @@ reference in that section naming something other than the issue being worked.
 References quoted inside code fences are ignored, matching
 `extractDependencyReferences`.
 
-**A deferral is never repeated silently.** The deferral comment carries a hidden
-marker naming the dependency, and a run that reports the *same* dependency again
-does not defer a second time — the gate plainly did not hold (the dependency
-closed and the work is still reported blocked, or the record was lost), and
-re-deferring would spend a full agent run on every scan. The repeat returns
-a not-finished failure on the normal retry ladder; it is still never closed
-(Issue #4227). The marker is looked up in the issue's full comment thread (fetched via
+**A dependency loop is handed to a human.** The deferral comment carries a
+hidden marker naming the dependency, and a run that reports the *same*
+dependency again, while the issue body declares it, is a loop: the gate could
+hold and the issue came back anyway, and re-deferring or retrying would spend a
+full agent run to get the same answer. The worker detects that and labels the
+issue `needs-human` with a `## Dependency loop` explanation — the owner's rule,
+and the one exception to "an approved issue is never handed back"
+(Issues #4227, #5684). A repeat whose dependency line never reached the body is not a
+loop: the gate had nothing to hold on (the body edit failed and only the
+`blocked` visibility label landed), so it is deferred again, up to
+`MAX_UNRECORDED_DEFERRALS` (3) times, then handed off as a loop. It is still
+never closed. A blocked declaration is never classified `interrupted` either:
+that check is a wording guess, and a finished answer's `Not done:` line
+matched it, retrying the issue at once and reporting the host as faulty. The marker is looked up in the issue's full comment thread (fetched via
 the GitHub client, every author), not the budgeted prompt comments (20
 comments / 12,000 characters): on a busy issue that budget could drop the
 marker, so the guard never fired and the same dependency was re-deferred on
@@ -3151,6 +3158,9 @@ flowchart TD
     C -- no --> A{"Issue marked analysis-only?"}
     A -- yes --> H["Post the analysis,<br/>close as completed (#4298)"]
     A -- no --> R["Not finished: retry on the failure ladder (#4227)"]
+    D --> L{"Back again on the same<br/>dependency?"}
+    L -- "body declares it,<br/>or 3 unrecorded tries" --> NH["Dependency loop:<br/>needs-human + explanation (#5684)"]
+    L -- "body never got the line" --> D
 ```
 
 ### A time-gated analysis run is parked, not escalated (Issue #2873)

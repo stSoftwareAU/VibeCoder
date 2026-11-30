@@ -47,8 +47,11 @@ import {
   formatDependencyRef,
 } from "../blocked_outcome.ts";
 import {
+  bodyDeclaresDependency,
+  countPriorDeferralsOnThread,
   deferBlockedIssue,
-  hasPriorDeferralOnThread,
+  handOffDependencyLoop,
+  MAX_UNRECORDED_DEFERRALS,
 } from "../blocked_deferral.ts";
 import {
   buildDeferralExhaustedComment,
@@ -366,30 +369,95 @@ export async function handOffDeclaredOutcome(
   }
   // Loop guard: a deferral holds only while the dependency gate skips the
   // issue. Back here on the *same* dependency means it did not hold, and
-  // deferring again would spin a fresh agent run on every scan — so the repeat
-  // is not deferred again: the committed path retries the issue as not
-  // finished, and the no-changes path runs its usual handling (Issue #4227).
-  // Reads the full comment thread rather than the budgeted prompt blob, which
-  // drops the marker on a busy issue (Issue #2936).
+  // deferring again would spin a fresh agent run on every scan. Reads the full
+  // comment thread rather than the budgeted prompt blob, which drops the
+  // marker on a busy issue (Issue #2936).
+  //
+  // Issue #5684: the gate can only hold on a dependency the issue body
+  // declares. When an earlier deferral's body edit failed (an exhausted
+  // GraphQL quota left only the visibility label), the gate never had the line,
+  // so coming back is not a loop — the deferral is retried, up to
+  // MAX_UNRECORDED_DEFERRALS times. A real loop is handed to a human with
+  // `needs-human` (the owner's rule: the worker detects a dependency loop and
+  // labels it), falling back to the repeat handling below only when that
+  // label cannot be applied.
   const blockedClient = blocked ? deps.github.createClient(logger) : undefined;
-  const repeatDeferral = blocked !== undefined &&
-    await hasPriorDeferralOnThread({
+  const blockedRef = blocked ? formatDependencyRef(blocked.dependency) : "";
+  const priorDeferrals = blocked
+    ? await countPriorDeferralsOnThread({
       ghClient: blockedClient!,
       repo,
       issueNumber,
-      ref: formatDependencyRef(blocked.dependency),
+      ref: blockedRef,
       fallbackComments: ctx.issueComments,
       logger,
+    })
+    : 0;
+  let repeatDeferral = priorDeferrals > 0;
+  let recordedInBody = true;
+  if (blocked && repeatDeferral) {
+    try {
+      const current = await blockedClient!.getIssue(repo, issueNumber);
+      recordedInBody = bodyDeclaresDependency(current.body ?? "", blocked);
+    } catch (err) {
+      // Unreadable: assume the gate had the line, which keeps the loop guard
+      // — never an unbounded re-deferral on a guess.
+      logger.warn(
+        "Could not read the issue body for the deferral loop guard — " +
+          "treating the earlier deferral as recorded",
+        {
+          repo,
+          issueNumber,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      );
+    }
+    if (!recordedInBody && priorDeferrals < MAX_UNRECORDED_DEFERRALS) {
+      logger.warn(
+        "An earlier deferral never reached the issue body, so the dependency " +
+          "gate had nothing to hold — deferring again (Issue #5684)",
+        { repo, issueNumber, dependency: blockedRef, priorDeferrals },
+      );
+      repeatDeferral = false;
+    }
+  }
+  if (blocked && repeatDeferral && !selfFiledDependency) {
+    if (committed) {
+      const failed = await pushCommittedBranchForHandoff(state, deps);
+      if (failed) return { blocked, declared: true, result: failed };
+    }
+    const outcome = await handOffDependencyLoop({
+      ghClient: blockedClient!,
+      repo,
+      issueNumber,
+      githubUser,
+      needsHumanLabel: config.needsHumanLabel,
+      ref: blockedRef,
+      priorDeferrals,
+      recordedInBody,
+      ...(committed ? { committedBranch: state.branchName } : {}),
+      logger,
+      deps: { github: { ensureLabelExists: deps.github.ensureLabelExists } },
     });
+    if (outcome) {
+      return {
+        blocked,
+        declared: true,
+        result: {
+          category: "unknown",
+          status: "early_exit",
+          reason: `dependency loop: depends on ${blockedRef} — needs-human`,
+          expectedSkip: true,
+          outcome,
+        },
+      };
+    }
+  }
   if (blocked && repeatDeferral) {
     logger.warn(
-      "Blocked on a dependency already deferred once — not deferring again, " +
+      "Blocked on a dependency already deferred — not deferring again, " +
         fallThrough,
-      {
-        repo,
-        issueNumber,
-        dependency: formatDependencyRef(blocked.dependency),
-      },
+      { repo, issueNumber, dependency: blockedRef },
     );
   }
   if (blocked && !repeatDeferral && !selfFiledDependency) {
