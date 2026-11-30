@@ -100,9 +100,11 @@ exception.
   default branch, and the live ruleset matches after `check-main-ruleset` —
   evidence: `infra/rulesets/main.json`,
   `worker/deno/tests/main_branch_ruleset_test.ts::diffLiveRuleset - the committed main.json requires code-owner review (Issue #5676) and secret-scanning alert resolution (Issue #2169)`
-  — reviewer: partial — reason: the committed file is done. The live ruleset
-  still reads `false` until an admin applies `main.json` after merge, and
-  `check-main-ruleset` can confirm it only then. The test PR for an approval
+  — reviewer: partial — reason: the committed file is done. Run on 2026-11-30,
+  `check-main-ruleset` still reports
+  `rules.pull_request.require_code_owner_review: applied false, committed true`
+  for ruleset 21019403. Applying it needs an admin PUT to production branch
+  protection, which is the owner step after merge. The test PR for an approval
   count of `0` was not run either.
 - **met** — `repo-settings-harden` no longer plans "Stop requiring code-owner
   review" for VibeCoder, with a test that shows it — evidence:
@@ -116,8 +118,9 @@ exception.
   — reviewer: met — reason: the reviewer also flagged `CONTRIBUTING.md` still
   saying "not required"; that was fixed in this diff.
 - **partial** — `gate` is green on the PR — evidence: local `./quality.sh` on
-  the final code head, "Result: PASSED (with skipped checks)" — reviewer:
-  missing — reason: CI not yet verified — remaining: merge-verification-only
+  ea5e596bb, "Result: PASSED (with skipped checks)" — reviewer: missing —
+  reason: no PR is raised yet, so CI has not run; the worker re-runs the gate on
+  this head — remaining: merge-verification-only
 - **unrequested** — the chapter 12 "Status" line and the past-tense Gap bullet
   in `docs/security/github-actions-insider-threat-gap-analysis.md` — reviewer:
   unrequested — reason: the analysis described the pre-#5676 state in the
@@ -162,10 +165,15 @@ exception.
   - `keepsCodeOwnerReview - only VibeCoder, whatever the case (Issue #5676)`:
     these are rejected: a `-fork` suffix, another owner, and another repo.
   - `hardenRepo - code-owner review is left on for VibeCoder, whatever the case, and still turned off elsewhere (Issue #5676)`:
-    VibeCoder gets no writes and no `ruleset-reviews` result. The same routes
-    under another slug write `rulesets/7`.
+    VibeCoder's outcome has no results at all (nothing planned, applied or
+    failed) and no writes. The same routes under another slug give one applied
+    `ruleset-reviews` result and a PUT of `rulesets/7` with code-owner review
+    off.
   - Red before the fix: the file failed to load
     (`does not provide an export named 'keepsCodeOwnerReview'`). Green after it.
+  - Red-checked again at the head: with the `!options.keepCodeOwnerReview` guard
+    removed, the planner test and the `hardenRepo` test fail. With it restored,
+    the whole file passes (119 passed, 0 failed).
 - Existing tests edited in
   `worker/deno/tests/code_owner_review_off_policy_test.ts`:
   - "VibeCoder's own main ruleset leaves code-owner review off" now asserts
@@ -176,8 +184,11 @@ exception.
     protection section. The never-recommend rule and the old negative regex are
     both still asserted.
   - New: "the harden planner exempts VibeCoder, whose main ruleset requires
-    code-owner review (Issue #5676)". It checks `main.json`'s `true` together
-    with `keepsCodeOwnerReview`.
+    code-owner review (Issue #5676)". It reads `main.json`'s pull_request rule
+    and asserts its `true`. It then runs `planRepoSettingsHardening` over that
+    rule: no `ruleset-reviews` step is planned for `stSoftwareAU/VibeCoder`, and
+    one is still planned for another fleet repository. It fails with the
+    `!options.keepCodeOwnerReview` guard removed.
   - The scanner test is unchanged.
   - Red before the `main.json` flip: the two value tests failed with actual
     `false`.
@@ -191,12 +202,13 @@ exception.
 - `worker/deno/tests/idle_task_cross_repo_body_refs_test.ts` caught the bare
   `#5676` in the prompt during the first gate run. That was fixed, and it
   passes.
-- Targeted runs: the harden, setup-harden and scanner tests gave 184 passed, 0
-  failed. The policy, cross-repo refs and harden tests gave 127 passed, 0
-  failed.
-- `./quality.sh` on the final code head (ea5e596bb): "Result: PASSED (with
-  skipped checks)". Config integration was skipped (no `.config.json`), and so
-  was checkov (not installed).
+- Targeted runs at the head: the policy, harden and main-ruleset tests gave 140
+  passed, 0 failed. Earlier, the harden, setup-harden and scanner tests gave 184
+  passed, 0 failed. The policy, cross-repo refs and harden tests gave 127
+  passed, 0 failed.
+- `./quality.sh` on ea5e596bb, before the test tightening in this pass: "Result:
+  PASSED (with skipped checks)". Config integration was skipped (no
+  `.config.json`), and so was checkov (not installed).
 
 Not checked:
 

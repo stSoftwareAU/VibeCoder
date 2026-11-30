@@ -956,25 +956,26 @@ Deno.test("hardenRepo - code-owner review is left on for VibeCoder, whatever the
       ghCommandFn: gh,
       defaultBranchCachePath: BRANCH_CACHE,
     });
+    // Nothing is planned, applied or failed, and nothing is written: the
+    // ruleset's `require_code_owner_review: true` stays as it is.
+    assertEquals(report.results, [], repo);
     assertEquals(writes, [], repo);
-    assertEquals(
-      report.results.filter((r) =>
-        r.step.kind === "ruleset-reviews" ||
-        r.step.title.includes("Stop requiring code-owner review")
-      ),
-      [],
-      repo,
-    );
   }
-  // Positive control: the same routes under another slug do write.
+  // Positive control: the same routes under another slug turn it off.
   const other = uniqueRepo();
   const { gh, writes } = makeGh(codeOwnerRoutes(other, [VIBE_RULESET]));
-  await hardenRepo(other, {
+  const report = await hardenRepo(other, {
     apply: true,
     ghCommandFn: gh,
     defaultBranchCachePath: BRANCH_CACHE,
   });
-  assertEquals(writes.map((w) => w.endpoint), [`repos/${other}/rulesets/7`]);
+  assertEquals(
+    report.results.map((r) => [r.step.kind, r.status]),
+    [["ruleset-reviews", "applied"]],
+  );
+  assertEquals(writes.map((w) => [w.method, w.endpoint, w.body]), [
+    ["PUT", `repos/${other}/rulesets/7`, turnedOff(VIBE_RULESET)],
+  ]);
 });
 
 Deno.test("hardenRepo - a ruleset that no longer requires code-owner review is left alone", async () => {

@@ -12,6 +12,7 @@ import { assert, assertEquals } from "@std/assert";
 import {
   CODE_OWNER_REVIEW_REPOS,
   keepsCodeOwnerReview,
+  planRepoSettingsHardening,
 } from "../lib/repo_settings_harden.ts";
 import { flat, readRepoDoc, section } from "./support/markdown_docs.ts";
 
@@ -73,5 +74,15 @@ Deno.test("code-owner policy - the harden planner exempts VibeCoder, whose main 
   };
   const pr = ruleset.rules.find((r) => r.type === "pull_request");
   assertEquals(pr?.parameters?.require_code_owner_review, true);
-  assertEquals(keepsCodeOwnerReview("stSoftwareAU/VibeCoder"), true);
+  // The planner, fed main.json's own pull_request rule, plans no code-owner
+  // step for VibeCoder, and still plans one for any other repository.
+  const snapshot = { rules: [pr!] };
+  const kinds = (repo: string) =>
+    planRepoSettingsHardening(snapshot, {
+      thirdPartyPatterns: [],
+      defaultBranch: "main",
+      keepCodeOwnerReview: keepsCodeOwnerReview(repo),
+    }).map((s) => s.kind);
+  assert(!kinds("stSoftwareAU/VibeCoder").includes("ruleset-reviews"));
+  assert(kinds("stSoftwareAU/GRQ-AutoTrader").includes("ruleset-reviews"));
 });
