@@ -147,6 +147,13 @@ export interface RepoSettingsSnapshot {
    * planned, and a 404 leaves it absent.
    */
   privateVulnerabilityReporting?: { enabled?: boolean };
+  /**
+   * Immutable releases (`immutable-releases`, Issue #5677). Report-only: the
+   * planner never writes it. `"not-found"` is GitHub's 404, its answer when
+   * the setting is off (and to a token without admin read). Read only on a
+   * repository that has published a release; absent, nothing is planned.
+   */
+  immutableReleases?: { enabled?: boolean } | "not-found";
   /** The default branch's effective rules (`rules/branches/{branch}`). */
   rules?: Array<{
     type?: string;
@@ -210,6 +217,7 @@ export interface HardenStep {
     | "secret-scanning"
     | "codeql-default-setup"
     | "private-vulnerability-reporting"
+    | "immutable-releases"
     | "ruleset-reviews"
     | "default-branch-approval"
     | "default-branch-squash-only"
@@ -565,6 +573,42 @@ function planCodeqlDefaultSetup(
   return [step];
 }
 
+/**
+ * The clobber conflict an operator must resolve before turning immutable
+ * releases on (Issue #5677).
+ */
+export const IMMUTABLE_RELEASES_CLOBBER_NOTE =
+  "Before turning immutable releases on, stop any workflow adding or replacing an asset on a release that is already published, because an immutable release refuses it; VibeCoder's `.github/workflows/release-tag.yml` does that with `gh release upload --clobber` when a release exists without its `tool-versions.json`, so that branch must be resolved first.";
+
+/**
+ * Report-only plan for immutable releases (Issue #5677). Absent or already on
+ * plans nothing; otherwise one held, `skipped` step says what was read and
+ * names the `--clobber` conflict. The step is never sent, dry run or not.
+ */
+export function planImmutableReleasesReport(
+  snapshot: RepoSettingsSnapshot,
+): HardenStep[] {
+  const value = snapshot.immutableReleases;
+  if (value === undefined) return [];
+  if (value !== "not-found" && value.enabled === true) return [];
+  const state = value === "not-found"
+    ? "immutable releases read as off (GitHub answered 404, which it also answers a token without admin read)"
+    : value.enabled === false
+    ? "immutable releases are off"
+    : "the immutable-releases response carried no boolean `enabled`";
+  return [{
+    kind: "immutable-releases",
+    title: "Turn on immutable releases (report-only — not changed)",
+    method: "PUT",
+    endpoint: "immutable-releases",
+    held: {
+      status: "skipped",
+      detail:
+        `${state} — report-only (Issue #5677), never written here. ${IMMUTABLE_RELEASES_CLOBBER_NOTE}`,
+    },
+  }];
+}
+
 /** Plan the writes that close each open setting; empty when hardened. */
 export function planRepoSettingsHardening(
   current: RepoSettingsSnapshot,
@@ -695,6 +739,7 @@ export function planRepoSettingsHardening(
       endpoint: "private-vulnerability-reporting",
     });
   }
+  steps.push(...planImmutableReleasesReport(snapshot));
   // The approval step comes first: when it adds the pull_request rule, the
   // code-owner step below re-reads the live ruleset and finds it there.
   const pullRequestSteps = planDefaultBranchPullRequest(
@@ -1987,6 +2032,33 @@ async function hardenRepoInto(
         "private-vulnerability-reporting",
         `repos/${repo}/private-vulnerability-reporting`,
       );
+    }
+  }
+
+  // Immutable releases (Issue #5677): report-only, read on every visibility
+  // (the setting is not paid) and only on a repository that has published a
+  // release. readSurface is used directly because it maps a 404 to undefined
+  // and the 404 must be kept as "not-found".
+  if (
+    options.onlyKinds === undefined ||
+    options.onlyKinds.includes("immutable-releases")
+  ) {
+    const releasesEndpoint = `repos/${repo}/releases?per_page=1`;
+    const releases = await readSurface<unknown[]>(gh, releasesEndpoint);
+    if (!releases.ok) {
+      results.push(
+        readFailure("immutable-releases", releasesEndpoint, releases.detail),
+      );
+    } else if (Array.isArray(releases.value) && releases.value.length > 0) {
+      const endpoint = `repos/${repo}/immutable-releases`;
+      const setting = await readSurface<{ enabled?: boolean }>(gh, endpoint);
+      if (!setting.ok) {
+        results.push(
+          readFailure("immutable-releases", endpoint, setting.detail),
+        );
+      } else {
+        snapshot.immutableReleases = setting.value ?? "not-found";
+      }
     }
   }
 

@@ -9,6 +9,10 @@
  * between git and the increment script is exercised against a real
  * throwaway repository.
  *
+ * Issue #5677: the manifest is minted, then attested (SLSA build provenance,
+ * with job-scoped `id-token` and `attestations` grants), then published; the
+ * `provenanceProblems` checker pins that order and those grants.
+ *
  * Uses Australian English throughout (behaviour, colour, organisation).
  */
 
@@ -68,10 +72,14 @@ Deno.test("release-tag.yml - fires on a push to main, nothing else", async () =>
   assertEquals(triggers.push?.branches, ["main"]);
 });
 
-Deno.test("release-tag.yml - only the tagging job holds contents: write", async () => {
+Deno.test("release-tag.yml - only the tagging job holds the write grants", async () => {
   const wf = await loadWorkflow();
   assertEquals(wf.permissions, { contents: "read" });
-  assertEquals(tagJob(wf).permissions, { contents: "write" });
+  assertEquals(tagJob(wf).permissions, {
+    contents: "write",
+    "id-token": "write",
+    attestations: "write",
+  });
 });
 
 Deno.test("release-tag.yml - concurrent pushes serialise rather than cancel", async () => {
@@ -146,42 +154,53 @@ Deno.test("release-tag.yml - a created release points at the release notes", asy
   );
 });
 
-/** The step that publishes the tool-version manifest (Issue #688). */
+/** The step that mints the tool-version manifest (Issue #688). */
+function mintStep(steps: Step[]): Step {
+  const mint = steps.find((s) => s.run?.includes("release-manifest"));
+  assert(mint, "the job must mint the release tool-version manifest");
+  return mint;
+}
+
+/** The step that uploads the tool-version manifest (Issue #688). */
 function publishStep(steps: Step[]): Step {
-  const publish = steps.find((s) => s.run?.includes("release-manifest"));
+  const publish = steps.find((s) => s.run?.includes("gh release upload"));
   assert(publish, "the job must publish the release tool-version manifest");
   return publish;
 }
 
 Deno.test("release-tag.yml - the manifest is published for the commit's release tag", async () => {
   const steps = tagJob(await loadWorkflow()).steps ?? [];
+  const mint = mintStep(steps);
   const publish = publishStep(steps);
   // Keyed off the tag itself, not off should_tag: a re-run after a failed
   // publish must still be able to publish for the tag already on the commit.
-  assertEquals(publish.if, "steps.plan.outputs.tag != ''");
-  assertEquals(publish.env?.["TAG"], "${{ steps.plan.outputs.tag }}");
-  assertEquals(publish.env?.["ASSET"], "tool-versions.json");
-  assert(
-    !publish.run?.includes("${{"),
-    "no ${{ }} expansion may appear inside a run: body",
-  );
+  assertEquals(mint.if, "steps.plan.outputs.tag != ''");
+  for (const step of [mint, publish]) {
+    assertEquals(step.env?.["TAG"], "${{ steps.plan.outputs.tag }}");
+    assertEquals(step.env?.["ASSET"], "tool-versions.json");
+    assert(
+      !step.run?.includes("${{"),
+      "no ${{ }} expansion may appear inside a run: body",
+    );
+  }
 });
 
 Deno.test("release-tag.yml - the tag is created before anything is published", async () => {
   const steps = tagJob(await loadWorkflow()).steps ?? [];
   const create = steps.findIndex((s) => s.run?.includes("git/refs"));
-  const publish = steps.indexOf(publishStep(steps));
+  const mint = steps.indexOf(mintStep(steps));
   // The tag stays the workflow's first side effect: publishing the manifest
   // must never gate, delay or roll back the tag a merge has already earned.
-  assert(create < publish, "the tag must be created before the manifest");
+  assert(create < mint, "the tag must be created before the manifest");
 });
 
 Deno.test("release-tag.yml - a release already carrying the asset is left alone", async () => {
-  const publish = publishStep(tagJob(await loadWorkflow()).steps ?? []);
-  const run = publish.run ?? "";
+  const steps = tagJob(await loadWorkflow()).steps ?? [];
+  const mintRun = mintStep(steps).run ?? "";
+  const run = publishStep(steps).run ?? "";
   assert(
-    run.includes("gh release view") && run.includes("assets"),
-    "the publish must check for the asset before minting a new one",
+    mintRun.includes("gh release view") && mintRun.includes("assets"),
+    "the mint must check for the asset before minting a new one",
   );
   assert(
     run.includes("gh release upload") && run.includes("gh release create"),
@@ -200,7 +219,7 @@ Deno.test("release-tag.yml - the manifest generator runs on the pinned toolchain
   assertEquals(setup.with?.["deno-version-file"], ".deno-version");
   assertEquals(setup.if, "steps.plan.outputs.tag != ''");
 
-  const run = publishStep(steps).run ?? "";
+  const run = mintStep(steps).run ?? "";
   assert(
     run.includes("worker/deno/mod.ts release-manifest --release"),
     "the manifest must come from the tested command, not inline shell",
@@ -209,6 +228,158 @@ Deno.test("release-tag.yml - the manifest generator runs on the pinned toolchain
     run.includes("--lock=worker/deno/deno.lock") && run.includes("--frozen"),
     "the generator must run against the frozen dependency lock",
   );
+});
+
+const PUBLISH_GATE = "steps.manifest.outputs.publish == 'true'";
+
+/**
+ * Issue #5677: the invariants of the provenance chain, one message per broken
+ * one. An empty list means the manifest is minted, attested, then published,
+ * on job-scoped grants only.
+ */
+function provenanceProblems(wf: ReleaseTagWorkflow): string[] {
+  const problems: string[] = [];
+  const job = tagJob(wf);
+  const steps = job.steps ?? [];
+
+  const want = {
+    contents: "write",
+    "id-token": "write",
+    attestations: "write",
+  };
+  if (JSON.stringify(sortKeys(job.permissions)) !== JSON.stringify(want)) {
+    problems.push(
+      "the tag job permissions must be exactly contents, id-token and attestations: write",
+    );
+  }
+  const top = wf.permissions ?? {};
+  if ("id-token" in top || "attestations" in top) {
+    problems.push(
+      "workflow-level permissions must not grant id-token or attestations",
+    );
+  }
+
+  const attestIdx = steps.findIndex((s) =>
+    s.uses?.startsWith("actions/attest-build-provenance@")
+  );
+  const mintIdx = steps.findIndex((s) => s.run?.includes("release-manifest"));
+  const publishIdx = steps.findIndex((s) =>
+    s.run?.includes("gh release upload")
+  );
+  if (
+    !/^actions\/attest-build-provenance@[0-9a-f]{40}$/.test(
+      steps[attestIdx]?.uses ?? "",
+    )
+  ) {
+    problems.push(
+      "there must be an actions/attest-build-provenance step pinned to a 40-character SHA",
+    );
+  }
+  const attest = steps[attestIdx];
+  const mint = steps[mintIdx];
+  if (
+    attest?.with?.["subject-path"] !==
+      "${{ runner.temp }}/tool-versions.json" ||
+    mint?.env?.["ASSET"] !== "tool-versions.json" ||
+    !mint?.run?.includes('"${RUNNER_TEMP}/${ASSET}"')
+  ) {
+    problems.push(
+      "the attested subject must be the file the mint step writes (tool-versions.json)",
+    );
+  }
+  if (!(mintIdx >= 0 && mintIdx < attestIdx && attestIdx < publishIdx)) {
+    problems.push("the steps must run in the order mint, attest, publish");
+  }
+  const outputs = mint?.run ?? "";
+  if (
+    attest?.if !== PUBLISH_GATE ||
+    steps[publishIdx]?.if !== PUBLISH_GATE ||
+    mint?.id !== "manifest" ||
+    !outputs.includes('echo "publish=false" >> "${GITHUB_OUTPUT}"') ||
+    !outputs.includes('echo "publish=true" >> "${GITHUB_OUTPUT}"')
+  ) {
+    problems.push(
+      "attest and publish must both be gated on the mint step's publish output",
+    );
+  }
+  return problems;
+}
+
+function sortKeys(o: Record<string, string> | undefined) {
+  const out: Record<string, string> = {};
+  const order = ["contents", "id-token", "attestations"];
+  for (const k of Object.keys(o ?? {}).sort()) out[k] = (o ?? {})[k];
+  // Compare as an ordered projection of the wanted keys plus any extras.
+  const ordered: Record<string, string> = {};
+  for (const k of order) if (k in out) ordered[k] = out[k];
+  for (const k of Object.keys(out)) if (!(k in ordered)) ordered[k] = out[k];
+  return ordered;
+}
+
+Deno.test("release-tag.yml - the manifest is attested before it is published", async () => {
+  assertEquals(provenanceProblems(await loadWorkflow()), []);
+});
+
+async function mutated(
+  mutate: (wf: ReleaseTagWorkflow, steps: Step[]) => void,
+): Promise<string[]> {
+  const wf = structuredClone(await loadWorkflow());
+  mutate(wf, tagJob(wf).steps ?? []);
+  return provenanceProblems(wf);
+}
+
+const attestOf = (steps: Step[]) =>
+  steps.find((s) => s.uses?.startsWith("actions/attest-build-provenance@"))!;
+const publishOf = (steps: Step[]) => publishStep(steps);
+
+Deno.test("release-tag.yml - provenance: dropping id-token from the job is caught", async () => {
+  const problems = await mutated((wf) => {
+    delete tagJob(wf).permissions!["id-token"];
+  });
+  assertEquals(problems.length, 1);
+  assert(problems[0].includes("exactly contents, id-token and attestations"));
+});
+
+Deno.test("release-tag.yml - provenance: id-token at workflow level is caught", async () => {
+  const problems = await mutated((wf) => {
+    wf.permissions!["id-token"] = "write";
+  });
+  assertEquals(problems.length, 1);
+  assert(problems[0].includes("workflow-level permissions"));
+});
+
+Deno.test("release-tag.yml - provenance: an attest action on a floating tag is caught", async () => {
+  const problems = await mutated((_wf, steps) => {
+    attestOf(steps).uses = "actions/attest-build-provenance@v4";
+  });
+  assertEquals(problems.length, 1);
+  assert(problems[0].includes("40-character SHA"));
+});
+
+Deno.test("release-tag.yml - provenance: attesting after the publish is caught", async () => {
+  const problems = await mutated((_wf, steps) => {
+    const attest = attestOf(steps);
+    steps.splice(steps.indexOf(attest), 1);
+    steps.splice(steps.indexOf(publishOf(steps)) + 1, 0, attest);
+  });
+  assertEquals(problems.length, 1);
+  assert(problems[0].includes("order mint, attest, publish"));
+});
+
+Deno.test("release-tag.yml - provenance: a publish gated on the plan alone is caught", async () => {
+  const problems = await mutated((_wf, steps) => {
+    publishOf(steps).if = "steps.plan.outputs.tag != ''";
+  });
+  assertEquals(problems.length, 1);
+  assert(problems[0].includes("gated on the mint step's publish output"));
+});
+
+Deno.test("release-tag.yml - provenance: attesting a different file is caught", async () => {
+  const problems = await mutated((_wf, steps) => {
+    attestOf(steps).with!["subject-path"] = "${{ runner.temp }}/other.json";
+  });
+  assertEquals(problems.length, 1);
+  assert(problems[0].includes("attested subject"));
 });
 
 /** Run a git command in `cwd`, returning its trimmed stdout. */

@@ -236,6 +236,11 @@ export async function runUpgrade(
     );
   }
   const tools: PinnedToolVersions = { ...lookup.value.tools };
+  // Issue #5677: an unverified manifest is a warning, never a refusal.
+  const provenance = lookup.value.provenance;
+  const provenanceWarning = provenance.verified
+    ? ""
+    : `Warning: ${provenance.warning}`;
 
   // The validator config load itself runs, applied before the write: an
   // invalid pin must never reach the file.
@@ -272,7 +277,8 @@ export async function runUpgrade(
     return {
       success: true,
       message: `${configPath} already pins release ${latest} and the ` +
-        `versions it records — left untouched.`,
+        `versions it records — left untouched.` +
+        (provenanceWarning === "" ? "" : `\n${provenanceWarning}`),
       data: outcome,
     };
   }
@@ -280,6 +286,7 @@ export async function runUpgrade(
   const lines = [
     `Upgrading Vibe Coder: ${previousRef || "(unset)"} → ${latest}.`,
     ...(note === "" ? [] : [`  ${note}`]),
+    ...(provenanceWarning === "" ? [] : [provenanceWarning]),
     changeLine("pinned_ref", previousRef, latest),
     ...PINNED_TOOLS.map((tool) =>
       changeLine(
