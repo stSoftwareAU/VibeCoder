@@ -44,6 +44,7 @@ import {
 } from "./token_economizer_run_stats.ts";
 import type { FailureCategory } from "./failure_diagnosis.ts";
 import type { RunOutcome } from "./run_outcome.ts";
+import type { HostParkCycleFact } from "./host_park_record.ts";
 import {
   type CallbackEvent,
   type CallbacksConfig,
@@ -501,6 +502,12 @@ export interface CycleCallbackContext {
   claimsTaken: number;
   endReason: CycleEndReason;
   fleetSummary: CycleFleetSummary;
+  /**
+   * Present while the host is parked on its disk floor (Issue #5658). A park
+   * is a wait, so it reaches no run hook; the hook decides how long is too
+   * long.
+   */
+  hostPark?: HostParkCycleFact;
 }
 
 /**
@@ -789,6 +796,9 @@ export function buildCycleCallbackDocument(
   if (context.workerName !== undefined) {
     document.workerName = context.workerName;
   }
+  if (context.hostPark !== undefined) {
+    document.hostPark = context.hostPark;
+  }
   return document;
 }
 
@@ -922,6 +932,12 @@ export function buildCycleCallbackEnv(
   put(env, "VIBECODER_CLAIMS_ATTEMPTED", context.claimsAttempted);
   put(env, "VIBECODER_CLAIMS_TAKEN", context.claimsTaken);
   put(env, "VIBECODER_CYCLE_END_REASON", context.endReason);
+  if (context.hostPark !== undefined) {
+    put(env, "VIBECODER_HOST_PARK_CATEGORY", context.hostPark.category);
+    put(env, "VIBECODER_HOST_PARK_SINCE", context.hostPark.since);
+    put(env, "VIBECODER_HOST_PARKED_SECONDS", context.hostPark.parkedSeconds);
+    put(env, "VIBECODER_HOST_PARK_MESSAGE", context.hostPark.message);
+  }
   return env;
 }
 
@@ -1063,7 +1079,9 @@ function reportInvocation(
  * Failure categories that are a deliberate wait rather than a failure
  * (Issue #5241): a host-disk park (Issue #5077) and a provider quota, rate or
  * credit stop. Both preserve the work for the next claim, and by owner rule
- * both are normal, so they are never reported to `callbacks.failure`.
+ * both are normal, so they are never reported to `callbacks.failure`. A
+ * host-disk park is reported to the `cycle` hook as `hostPark` instead
+ * (Issue #5658).
  */
 const PARK_CATEGORIES: ReadonlySet<FailureCategory> = new Set([
   "host_disk",
@@ -1088,7 +1106,8 @@ export function isParkedRun(
  *
  * A parked run (Issue #5241) runs `always` only: it is a wait, not a
  * failure, so it never reaches `failure` and the health board stays green.
- * `always` still archives it with its real result and outcome.
+ * A host-disk park is reported to the `cycle` hook as `hostPark` instead
+ * (Issue #5658). `always` still archives it with its real result and outcome.
  *
  * A hook that is not configured is a no-op and produces no record, so the
  * returned array is exactly the hooks that ran, in the order they ran. The

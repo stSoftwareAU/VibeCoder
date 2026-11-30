@@ -16,6 +16,7 @@
  */
 
 import type { FailureCategory } from "./failure_diagnosis.ts";
+import type { HostParkCycleFact } from "./host_park_record.ts";
 import type {
   CallbackRunOutcome,
   CycleCallbackContext,
@@ -397,6 +398,7 @@ export function buildIssueRunCallbackContext(
 export function buildCycleCallbackContext(
   cycle: TerminalScanCycle,
   identity: Pick<CallbackIdentity, "runId" | "host" | "workerName">,
+  hostPark?: HostParkCycleFact,
 ): CycleCallbackContext {
   return {
     runId: identity.runId,
@@ -415,5 +417,6 @@ export function buildCycleCallbackContext(
     claimsTaken: cycle.claimsTaken,
     endReason: cycle.endReason,
     fleetSummary: cycle.fleetSummary,
+    ...(hostPark !== undefined ? { hostPark } : {}),
   };
 }
