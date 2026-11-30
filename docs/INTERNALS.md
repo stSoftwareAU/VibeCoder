@@ -2789,6 +2789,15 @@ feedback:
 | **Issue/discussion comments**      | `repos/{repo}/issues/{pr}/comments` | Same as review comments, and a comment with no visible text once HTML comments are removed (for example a review round's `vibe-review-claim` marker) is never actionable (Issue #4673); the fleet PR babysitter's attempt record (the line "Babysitter repair recorded." and one `vibe-babysitter-attempt` marker), posted by a fleet account or a GitHub App, is not actionable either (Issue #5150); the babysitter's handoff (a `needs-human-escalation` dedup marker line followed by `<!-- vibe-babysitter-handoff -->`), posted by a fleet account or a GitHub App, is not actionable (Issue #5662), so an outstanding `CHANGES_REQUESTED` review is reached in its place.                                                   |
 | **PR reviews** (CHANGES_REQUESTED) | `repos/{repo}/pulls/{pr}/reviews`   | Authorised commenters and `trusted_review_bots` only (Issue #185) — anyone can review a PR, and the body goes straight into the feedback prompt. Only each reviewer's latest review counts, whatever commit it was left on (Issue #2697). |
 
+**Scan order** (Issue #5672) — per PR the scan returns inline review comments,
+then people's top-level comments, then outstanding `CHANGES_REQUESTED` reviews,
+then GitHub Apps' top-level comments (a `[bot]` login such as
+`github-actions[bot]`, or an exact known bot; a login that only starts with a
+bot name, such as `cursorjoe`, stays a person). A passing Dependency Review
+summary would otherwise take the run ahead of an open change request. A person's comment keeps its place
+ahead of the review, and with no actionable review the App's comment is still
+returned.
+
 **Processed-comment tracking** — comments are marked as processed by adding an
 "eyes" (👀) reaction. The discovery query returns every comment with its `eyes`
 count, and the scan resolves the *reactor* before skipping one: only a 👀 from
