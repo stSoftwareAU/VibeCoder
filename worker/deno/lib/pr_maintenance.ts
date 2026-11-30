@@ -42,6 +42,7 @@ import {
 } from "./pr_body.ts";
 import { verifyMergeLanded } from "./merge_landing.ts";
 import { shouldWarnDecision } from "./decision_warn_dedup.ts";
+import { isBotAuthorForMaintenance } from "./trust_exclusions.ts";
 import {
   findRollbackAfterMerge,
   type RollbackRecord,
@@ -1168,8 +1169,9 @@ export function extractIssueFromBranch(branchName: string): string | null {
 /**
  * Scan all open PRs for comments that need to be addressed.
  *
- * Checks review comments, issue comments, and PR reviews with
- * CHANGES_REQUESTED state. Filters by authorisation (authorised commenter
+ * Checks, per PR and in this order: inline review comments, people's top-level
+ * comments, PR reviews with CHANGES_REQUESTED state, then GitHub Apps'
+ * top-level comments (Issue #5672). Filters by authorisation (authorised commenter
  * or thumbs-up reaction) and skips already-processed comments (eyes reaction).
  *
  * @param options - Scan options
@@ -1271,31 +1273,42 @@ export async function findPrCommentsToFix(
         }
       }
 
-      // Check issue comments
-      const issueComment = await findActionableComment(
+      // Issue #5672: a GitHub App's top-level comment (for example a passing
+      // Dependency Review summary) must not take the run slot ahead of an open
+      // change request, so the Apps' pass runs after the review loop below. A
+      // person's comment keeps its place ahead of the review.
+      const issueComments = await fetchPrComments(
         repo,
         prNumber,
         "issue",
-        githubUser,
-        isAuthorisedCommenter,
         ghCommandFn,
-        logger,
-        trustedReviewBots,
-        scanAuthors,
       );
-      if (issueComment) {
-        if (await supersededByFleetPush(issueComment.commentCreatedAt)) {
-          logSuperseded(issueComment.commentId, "issue");
-        } else {
-          return {
-            ok: true,
-            value: {
-              ...issueComment,
-              branchName,
-            },
-          };
+      const scanIssueComments = async (
+        authors: "people" | "apps",
+      ): Promise<Result<PrCommentToFix> | null> => {
+        const comment = await findActionableComment(
+          repo,
+          prNumber,
+          "issue",
+          githubUser,
+          isAuthorisedCommenter,
+          ghCommandFn,
+          logger,
+          trustedReviewBots,
+          scanAuthors,
+          { authors, comments: issueComments },
+        );
+        if (!comment) return null;
+        if (await supersededByFleetPush(comment.commentCreatedAt)) {
+          logSuperseded(comment.commentId, "issue");
+          return null;
         }
-      }
+        return { ok: true, value: { ...comment, branchName } };
+      };
+
+      // Check issue comments written by people
+      const peopleComment = await scanIssueComments("people");
+      if (peopleComment) return peopleComment;
 
       // Check PR reviews (CHANGES_REQUESTED). A reviewer's latest review
       // decides; a moved head does not retire it (Issue #2697). A
@@ -1403,6 +1416,10 @@ export async function findPrCommentsToFix(
           },
         };
       }
+
+      // Check issue comments written by GitHub Apps (Issue #5672)
+      const appComment = await scanIssueComments("apps");
+      if (appComment) return appComment;
     }
   }
 
@@ -1434,6 +1451,9 @@ export async function findPrCommentsToFix(
  * - a top-level comment that opens with the fleet PR babysitter's handoff
  *   header, from a fleet account or a GitHub App, is never actionable
  *   (Issue #5662).
+ * - when `pass` is given, only comments whose author is a person (`people`)
+ *   or a GitHub App (`apps`) are considered, so the caller can scan the two
+ *   on either side of the review loop (Issue #5672).
  */
 async function findActionableComment(
   repo: string,
@@ -1450,8 +1470,13 @@ async function findActionableComment(
    * (the fleet-author consistency guard forbids one).
    */
   fleetAuthors: readonly string[] = [],
+  /**
+   * Restricts the scan to people's or GitHub Apps' comments and supplies the
+   * already-fetched comments, so they are read once per PR (Issue #5672).
+   */
+  pass?: { authors: "people" | "apps"; comments: CommentEntry[] },
 ): Promise<Omit<PrCommentToFix, "branchName"> | null> {
-  const comments = await fetchPrComments(
+  const comments = pass?.comments ?? await fetchPrComments(
     repo,
     prNumber,
     commentType,
@@ -1459,6 +1484,19 @@ async function findActionableComment(
   );
 
   for (const comment of comments) {
+    // Deferred to the other pass, not skipped (Issue #5672). Only what GitHub
+    // attests (`[bot]` suffix or an exact known bot) counts as an App, so a
+    // person such as `cursorjoe` keeps their place ahead of the review.
+    if (
+      pass &&
+      isBotAuthorForMaintenance(comment.login ?? "") !==
+        (pass.authors === "apps")
+    ) {
+      logger.debug(
+        `PR comment ${comment.id} on ${repo}#${prNumber} belongs to the other scan pass (${pass.authors})`,
+      );
+      continue;
+    }
     // Only a fleet-authored, leading hold marker opens this own-comment lane.
     // A quoted marker in agent text is not worker provenance (Issue #3696).
     const isVerifierHold = commentType === "issue" &&
