@@ -402,9 +402,18 @@ export interface PhaseState {
    * note (Issue #4234); they may include findings the agent was never given
    * (Issue #5656). Posted once on the pull request for the reviewer, joined
    * with {@link screenshotAdvisoryComment}. It never fails the run, adds a
-   * label, or disarms auto-merge.
+   * label, or disarms auto-merge. When the note was undelivered
+   * ({@link completionNoteUndelivered}) it holds the first report plus each
+   * section only the re-run reported (Issue #5659).
    */
   completionAdvisoryComment?: string;
+  /**
+   * Set when the one in-session completion note never reached the agent,
+   * because its recovery invocation was refused before it started (a host-disk
+   * or cargo-budget park, Issue #5659). The reviewer comment then carries the
+   * first report, and its intro says the run saw none of it.
+   */
+  completionNoteUndelivered?: boolean;
   /**
    * Screenshot evidence still missing after the one extra turn (Issue #4234).
    * Recorded once, apart from the summary-gate findings, and joined with

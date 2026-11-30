@@ -56,6 +56,7 @@ import {
 } from "../pr_summary_loader.ts";
 import {
   buildPrePrVerifierGateComment,
+  PRE_PR_VERIFIER_COMMENT_HEADING,
   prePrVerifierBlocked,
   prePrVerifierBlockReason,
   type PrePrVerifierResult,
@@ -214,7 +215,10 @@ import {
 } from "../security_fix_discrimination.ts";
 import { recoverFromSecurityGateBlock } from "../security_fix_gate_retry.ts";
 import { runPrePushGateRecoveryTurn } from "../pre_push_gate_retry.ts";
-import { recoverFromSummaryRuleBlock } from "../summary_rule_gate_retry.ts";
+import {
+  recoverFromSummaryRuleBlock,
+  type SummaryRuleRunVerdict,
+} from "../summary_rule_gate_retry.ts";
 import {
   findOwnLineStandingViolations,
   PRE_PR_VERIFIER_HOLD_MARKER,
@@ -658,19 +662,30 @@ function reportSummaryRuleBlock(
 
   // Issue #4234: the first report in a run is given to the agent once, in
   // this session. Whatever the re-run reports is one pull-request comment, and
-  // it may hold findings the agent was never given (Issue #5656).
-  // Neither report fails the run or stops the pull request.
+  // it may hold findings the agent was never given (Issue #5656). When the
+  // note was refused before it started, the comment carries the first report
+  // instead (Issue #5659). Neither report fails the run or stops the pull
+  // request.
   if (verdicts.length > 0) {
     if (!state.completionAdvisoryComment) {
-      const standing = renderStandingViolations(block.standingViolations);
-      state.completionAdvisoryComment = [comment, standing].filter((part) =>
-        part.trim() !== ""
-      ).join("\n\n");
+      const first = verdicts[0];
+      if (state.completionNoteUndelivered && first) {
+        state.completionAdvisoryComment = undeliveredNoteFindings(first, block);
+      } else {
+        const standing = renderStandingViolations(block.standingViolations);
+        state.completionAdvisoryComment = [comment, standing].filter((part) =>
+          part.trim() !== ""
+        ).join("\n\n");
+      }
     }
     logger.info(
-      "Completion-gate findings reported on the re-run after the " +
-        "in-session note — the " +
-        "pull request will carry them as one comment (Issue #4234)",
+      state.completionNoteUndelivered
+        ? "Completion-gate findings reported after an in-session note that " +
+          "was not delivered — the pull request will carry the first " +
+          "report with them as one comment (Issue #5659)"
+        : "Completion-gate findings reported on the re-run after the " +
+          "in-session note — the " +
+          "pull request will carry them as one comment (Issue #4234)",
       { repo, issueNumber, reason },
     );
     return null;
@@ -788,10 +803,13 @@ function stillDraftFailure(
 
 /**
  * Post the completion-gate findings the re-run reported after the in-session
- * note, once (Issues #4234, #5656). A failed post is logged and never stops
- * the pull request or its auto-merge. `stillDraft` is set when `gh pr ready`
- * failed, so the pull request is still a draft, or may be one when its
- * `draftStateKnown` is false, and auto-merge is not armed (Issue #4952).
+ * note, once (Issues #4234, #5656). When the note was refused before it
+ * started and the re-run reported nothing, the first report is posted and the
+ * intro says the run saw none of the findings (Issue #5659). A failed post is
+ * logged and never stops the pull request or its auto-merge. `stillDraft` is
+ * set when `gh pr ready` failed, so the pull request is still a draft, or may
+ * be one when its `draftStateKnown` is false, and auto-merge is not armed
+ * (Issue #4952).
  */
 async function postCompletionAdvisory(
   repo: string,
@@ -800,28 +818,38 @@ async function postCompletionAdvisory(
   deps: WorkerDeps,
   stillDraft: StillDraft | null,
 ): Promise<void> {
+  // Issue #5659: the re-run reported nothing, so the first report is the only
+  // record of the findings the note never carried.
+  const firstReport = state.completionNoteUndelivered &&
+      (state.completionAdvisoryComment ?? "").trim() === ""
+    ? state.summaryRuleBlocks?.[0]
+    : undefined;
+  const completion = firstReport
+    ? undeliveredNoteFindings(firstReport, null)
+    : state.completionAdvisoryComment;
   const findings = [
     state.screenshotAdvisoryComment,
-    state.completionAdvisoryComment,
+    completion,
   ]
     .map((part) => part?.trim() ?? "")
     .filter((part) => part !== "")
     .join("\n\n");
   if (findings === "" || prNumber <= 0) return;
-  const intro = stillDraft !== null
-    ? "These findings are from the completion checks' second run, made after " +
+  const opening = state.completionNoteUndelivered
+    ? "The in-session note carrying the summary gates' findings could not be " +
+      "delivered, so the implementing run saw none of them."
+    : "These findings are from the completion checks' second run, made after " +
       "the implementing run's one in-session note. That run saw only the " +
-      "first run's findings, so a finding listed here may be new to it. " +
-      "They did not block this pull request, but it " +
+      "first run's findings, so a finding listed here may be new to it.";
+  const outcome = stillDraft !== null
+    ? "They did not block this pull request, but it " +
       `${
         stillDraft.draftStateKnown ? "is still a draft" : "may still be a draft"
       } ` +
       "because `gh pr ready` failed: auto-merge is not armed, and the next run " +
       "retries marking it ready."
-    : "These findings are from the completion checks' second run, made after " +
-      "the implementing run's one in-session note. That run saw only the " +
-      "first run's findings, so a finding listed here may be new to it. " +
-      "They did not block this pull request, and auto-merge stays armed.";
+    : "They did not block this pull request, and auto-merge stays armed.";
+  const intro = `${opening} ${outcome}`;
   const body = [
     "## Notes for the reviewer",
     "",
@@ -842,6 +870,41 @@ async function postCompletionAdvisory(
       error: err instanceof Error ? err.message : String(err),
     });
   }
+}
+
+/**
+ * The reviewer comment when the in-session note never reached the agent
+ * (Issue #5659): the first report, which still describes the unchanged
+ * head, plus each section and standing violation only the re-run reported,
+ * so no finding is posted twice. The pre-PR verifier is a model run, so its
+ * re-run section can word the same findings differently; it is matched by its
+ * heading, not its text, and left out when the first report has one.
+ */
+function undeliveredNoteFindings(
+  first: SummaryRuleRunVerdict,
+  rerun: Pick<SummaryRuleBlock, "sections" | "standingViolations"> | null,
+): string {
+  const firstSections: readonly string[] =
+    first.sections && first.sections.length > 0
+      ? first.sections
+      : [first.comment];
+  const isVerifierSection = (section: string) =>
+    section.trimStart().startsWith(PRE_PR_VERIFIER_COMMENT_HEADING);
+  const firstHasVerifier = firstSections.some(isVerifierSection);
+  const added = (rerun?.sections ?? []).filter((section) =>
+    !firstSections.includes(section) &&
+    !(firstHasVerifier && isVerifierSection(section))
+  );
+  const violations: StandingViolation[] = [...(first.standingViolations ?? [])];
+  for (const violation of rerun?.standingViolations ?? []) {
+    if (!violations.some((known) => known.text === violation.text)) {
+      violations.push(violation);
+    }
+  }
+  const findings = [...firstSections, ...added].join("\n\n---\n\n");
+  return [findings, renderStandingViolations(violations)]
+    .filter((part) => part.trim() !== "")
+    .join("\n\n");
 }
 
 /**
