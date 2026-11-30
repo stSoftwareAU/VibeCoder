@@ -81,6 +81,8 @@ import { reviewBlockTemplateLines } from "./review_block_template.ts";
 import { PRE_PR_VERIFIER_COMMENT_HEADING } from "./pre_pr_verifier.ts";
 import type { StandingViolation } from "./standing_violation_routing.ts";
 import type { DegradedShortfall } from "./degraded_delivery.ts";
+import { HostDiskParkError } from "./heavy_build_gate.ts";
+import { protectiveStopOf } from "./protective_stop.ts";
 
 /** One summary-rule gate verdict observed during a single run. */
 export interface SummaryRuleRunVerdict {
@@ -364,10 +366,12 @@ ${
  * criteria (Issue #4146): those get further rounds while each one makes
  * progress, up to `MAX_UNMET_CRITERIA_ROUNDS`.
  *
- * @param blocked - The failure the gate reported, returned unchanged when the
- *   recovery invocation cannot be launched and no PR exists yet. When a PR
- *   already exists, that case instead re-runs completion so the existing-PR
- *   path finalises it rather than abandoning it (Issue #1140).
+ * @param blocked - The failure the gate reported, returned unchanged only when
+ *   no verdict is recorded. A failed recovery invocation re-runs completion so
+ *   the pull request is still raised (Issue #4234). One refused before it
+ *   started marks the note undelivered (Issue #5659). With a PR already open,
+ *   the re-run lets the existing-PR path finalise it rather than abandon it
+ *   (Issue #1140).
  * @param rerunCompletion - Re-runs the completion attempt after the retry.
  */
 export async function recoverFromSummaryRuleBlock(
@@ -420,14 +424,26 @@ export async function recoverFromSummaryRuleBlock(
   );
 
   if (!retryResult.ok) {
-    // The note could not be delivered. The findings stay on the re-run and
-    // go out as the reviewer's comment; the pull request is still raised
-    // (Issue #4234). A quality-gate failure on that re-run still stands.
-    logger.warn(
-      `The in-session completion note could not be delivered — the pull ` +
-        `request is still raised with the findings for the reviewer: ${retryResult.error.message}`,
-      { repo, issueNumber },
-    );
+    // A refusal before the agent started never delivered the note, so the
+    // reviewer comment carries the first report (Issue #5659). The pull
+    // request is raised either way (Issue #4234).
+    const stop = protectiveStopOf(retryResult.error);
+    if (stop instanceof HostDiskParkError && !stop.agentStarted) {
+      state.completionNoteUndelivered = true;
+      logger.warn(
+        `The in-session completion note could not be delivered — its ` +
+          `invocation was refused before it started, so the pull request is ` +
+          `still raised with the first report's findings for the reviewer: ${retryResult.error.message}`,
+        { repo, issueNumber },
+      );
+    } else {
+      logger.warn(
+        `The agent invocation carrying the in-session completion note failed — ` +
+          `the pull request is still raised with the re-run's findings for the ` +
+          `reviewer: ${retryResult.error.message}`,
+        { repo, issueNumber },
+      );
+    }
     return await rerunCompletion();
   }
   recordClaudeRunStats(state, retryResult.value);
