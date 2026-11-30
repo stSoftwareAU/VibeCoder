@@ -281,8 +281,7 @@ Deno.test("supply-chain-gate: a trailing owner/action@version comment passes", (
 for (const quote of ["'", '"']) {
   for (const version of ["v8.1.3", `${PEC}@v8.1.3`]) {
     Deno.test(`supply-chain-gate: quoted pin (${quote}) with ${version} passes and retains version`, async () => {
-      const text =
-        `  - uses: ${quote}${PEC}@${SHA_C}${quote} # ${version}\n`;
+      const text = `  - uses: ${quote}${PEC}@${SHA_C}${quote} # ${version}\n`;
       assertEquals(findUnpinnedUses("wf.yml", text), []);
       const root = await makeTree({ ".github/workflows/ci.yml": text });
       const row = (await buildDependencyInventory(root)).split("\n")
@@ -291,8 +290,7 @@ for (const quote of ["'", '"']) {
     });
   }
   Deno.test(`supply-chain-gate: quoted pin (${quote}) rejects a different action's version`, () => {
-    const text =
-      `  - uses: ${quote}${PEC}@${SHA_C}${quote} # other/thing@v1\n`;
+    const text = `  - uses: ${quote}${PEC}@${SHA_C}${quote} # other/thing@v1\n`;
     assertEquals(rules(findUnpinnedUses("wf.yml", text)), [
       "action-pin-comment",
     ]);
