@@ -2,8 +2,8 @@
 
 ## Summary
 
-When the completion checks report findings, the run gets one in-session note.
-If the host-disk guard refuses that note's agent invocation before the agent
+When the completion checks report findings, the run gets one in-session note. If
+the host-disk guard refuses that note's agent invocation before the agent
 starts, the note never reaches the run. Completion then re-ran and posted only
 the re-run's findings. On the re-run the pre-PR verifier is usually "not
 checked" for the same disk reason, so the first report's verifier findings were
@@ -12,21 +12,21 @@ lost. The comment also said the run had been given the note.
 Now, when the invocation is refused before it starts, the worker records that
 the note was undelivered. The reviewer comment carries the first report, plus
 any section only the re-run reported. Its intro opens with "The in-session note
-carrying the summary gates' findings could not be delivered, so the
-implementing run saw none of them." An invocation that started and then failed
-keeps today's comment. Its log line no longer says the note could not be
-delivered. Closes #5659.
+carrying the summary gates' findings could not be delivered, so the implementing
+run saw none of them." An invocation that started and then failed keeps today's
+comment. Its log line no longer says the note could not be delivered. Closes
+#5659.
 
 ## Spec
 
 ### Intent and Rationale
 
-- On the refused path nothing changes on the branch between the two attempts:
-  no agent turn, no commit and no quality gate. So the first report still
-  describes the head, and it is the record to post.
-- The fix only changes which report is posted and what the intro says. The
-  issue rules out a retry, a wait for disk, a second turn or holding the PR,
-  and none is added.
+- On the refused path nothing changes on the branch between the two attempts: no
+  agent turn, no commit and no quality gate. So the first report still describes
+  the head, and it is the record to post.
+- The fix only changes which report is posted and what the intro says. The issue
+  rules out a retry, a wait for disk, a second turn or holding the PR, and none
+  is added.
 
 ### Essential Design Decisions
 
@@ -37,8 +37,8 @@ delivered. Closes #5659.
   (`worker/deno/lib/claude_runner.ts`), and it covers both the host-disk floor
   and the ephemeral cargo budget. The runner's other refusals before spawn are
   plain `Error`s. They depend on the run's configuration, and the same
-  configuration already let the execute phase start, so they are not treated
-  as undelivered.
+  configuration already let the execute phase start, so they are not treated as
+  undelivered.
 - **No finding posted twice:** `undeliveredNoteFindings` in
   `worker/deno/lib/phases/completion_phase.ts` posts the first report's
   sections. It then adds each re-run section whose text is not already among
@@ -93,27 +93,28 @@ Files changed:
 
 Issue numbers this diff adds as provenance:
 
-- #5659: A refused in-session completion note drops the first report: its
-  pre-PR verifier findings reach neither the run nor the pull request, and the
-  comment still says the run was told (NEAT-AI-core#804 and private fleet PRs)
+- #5659: A refused in-session completion note drops the first report: its pre-PR
+  verifier findings reach neither the run nor the pull request, and the comment
+  still says the run was told (NEAT-AI-core#804 and private fleet PRs)
 
 ## Reproduction
 
 - **symptom** — after a refused note, the reviewer comment carries only the
-  re-run's report: the first report's verifier finding is missing, and the
-  intro says the run had the note.
-- **status** — `verified` — `worker/deno/tests/completion_undelivered_note_5659_test.ts`
-  failed 3 of 3 against the unfixed production code, with no test double
-  changed. Tests (a) and (b) failed with "Expected actual … to contain: 'a
-  stubbed first-report finding that must reach the reviewer'". Test (c) failed
-  on its "no warn says `could not be delivered`" check. All 3 pass after the
-  fix.
-- **regression test** — `worker/deno/tests/completion_undelivered_note_5659_test.ts`
+  re-run's report: the first report's verifier finding is missing, and the intro
+  says the run had the note.
+- **status** — `verified` —
+  `worker/deno/tests/completion_undelivered_note_5659_test.ts` failed 3 of 3
+  against the unfixed production code, with no test double changed. Tests (a)
+  and (b) failed with "Expected actual … to contain: 'a stubbed first-report
+  finding that must reach the reviewer'". Test (c) failed on its "no warn says
+  `could not be delivered`" check. All 3 pass after the fix.
+- **regression test** —
+  `worker/deno/tests/completion_undelivered_note_5659_test.ts`
 
 ## Test Plan
 
-- New `worker/deno/tests/completion_undelivered_note_5659_test.ts`, which
-  drives the real `workOnIssueCompletion`:
+- New `worker/deno/tests/completion_undelivered_note_5659_test.ts`, which drives
+  the real `workOnIssueCompletion`:
   - (a) The invocation is refused before it starts
     (`HostDiskParkError(…, false)`). The first verifier call returns a finding
     and the second is `not_checked`. The summary carries a result placeholder,
@@ -154,6 +155,6 @@ Issue numbers this diff adds as provenance:
 
 ## Not done
 
-- None of the issue's proposed fix is left undone. The review-fleet-prs
-  ledger's tracking of the `undelivered-note-drops-first-report` pattern
-  belongs to that review round, not to this diff.
+- None of the issue's proposed fix is left undone. The review-fleet-prs ledger's
+  tracking of the `undelivered-note-drops-first-report` pattern belongs to that
+  review round, not to this diff.
