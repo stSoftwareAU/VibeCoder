@@ -277,8 +277,7 @@ export async function runUpgrade(
     return {
       success: true,
       message: `${configPath} already pins release ${latest} and the ` +
-        `versions it records — left untouched.` +
-        (provenanceWarning === "" ? "" : `\n${provenanceWarning}`),
+        `versions it records — left untouched.`,
       data: outcome,
     };
   }

@@ -3009,6 +3009,27 @@ Deno.test("hardenRepo - an unreadable releases list fails the immutable-releases
   assert(found[0]?.detail?.includes(`repos/${repo}/releases?per_page=1`));
 });
 
+Deno.test("hardenRepo - an unreadable immutable-releases setting fails the line, naming the endpoint, never skipped (Issue #5677)", async () => {
+  const repo = uniqueRepo();
+  const routes = hardenedRoutes(repo);
+  routes[`repos/${repo}/releases?per_page=1`] = [{ tag_name: "1.0.0" }];
+  routes[`repos/${repo}/immutable-releases`] = new Error(
+    "gh: Server Error (HTTP 500)",
+  );
+  const { gh } = makeGh(routes);
+  const report = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  const found = report.results.filter((r) =>
+    r.step.kind === "immutable-releases"
+  );
+  assertEquals(found.map((r) => r.status), ["failed"]);
+  assert(found[0]?.detail?.includes(`repos/${repo}/immutable-releases`));
+  assert(found[0]?.detail?.includes("HTTP 500"));
+});
+
 Deno.test("hardenRepo - immutable releases already on adds no result (Issue #5677)", async () => {
   const repo = uniqueRepo();
   const routes = hardenedRoutes(repo);

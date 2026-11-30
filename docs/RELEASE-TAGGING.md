@@ -299,14 +299,15 @@ record for `1.0.50` names the same commit and ships the same
 
 - **From `1.0.50` onward, a release reports `immutable: true`.** That is every
   release cut after the setting was turned on.
-- **The provenance attestation covers the asset itself** (Issue #5677): the
-  `tool-versions.json` a release freezes is the file `release-tag.yml`
-  attested before it was published.
 - **The 31 releases published before it report `immutable: false`, and stay
   that way.** The setting applies at publication and is **not retroactive** —
   no re-publish makes an old release immutable. What protects those releases
   now is the tag ruleset below, which covers the whole series regardless of
   when a tag was minted.
+- **The provenance attestation covers the asset itself** (Issue #5677): for a
+  release cut after #5677, the `tool-versions.json` it freezes is the file
+  `release-tag.yml` attested before it was published. Releases from `1.0.50` up
+  to then are immutable but unattested.
 
 ```bash
 # Which side of the boundary a release sits on.

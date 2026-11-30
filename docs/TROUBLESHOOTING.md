@@ -708,7 +708,7 @@ manifest records. To check by hand:
 gh release download <tag> --repo stSoftwareAU/VibeCoder --pattern tool-versions.json
 gh attestation verify tool-versions.json --repo stSoftwareAU/VibeCoder \
   --signer-workflow stSoftwareAU/VibeCoder/.github/workflows/release-tag.yml \
-  --source-ref refs/heads/main
+  --source-ref refs/heads/main --deny-self-hosted-runners
 ```
 
 A pass means the manifest is the one `release-tag.yml` minted; a failure on a

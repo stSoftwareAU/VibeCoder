@@ -35,6 +35,7 @@ interface Step {
   uses?: string;
   run?: string;
   if?: string;
+  "continue-on-error"?: boolean | string;
   with?: Record<string, unknown>;
   env?: Record<string, string>;
 }
@@ -302,6 +303,11 @@ function provenanceProblems(wf: ReleaseTagWorkflow): string[] {
       "attest and publish must both be gated on the mint step's publish output",
     );
   }
+  if (attest?.["continue-on-error"]) {
+    problems.push(
+      "the attest step must not set continue-on-error: a failed attestation has to stop the publish",
+    );
+  }
   return problems;
 }
 
@@ -345,6 +351,14 @@ Deno.test("release-tag.yml - provenance: dropping id-token from the job is caugh
     problems[0]?.includes("exactly contents, id-token and attestations") ===
       true,
   );
+});
+
+Deno.test("release-tag.yml - provenance: continue-on-error on the attest step is caught", async () => {
+  const problems = await mutated((_wf, steps) => {
+    attestOf(steps)["continue-on-error"] = true;
+  });
+  assertEquals(problems.length, 1);
+  assert(problems[0]?.includes("continue-on-error") === true);
 });
 
 Deno.test("release-tag.yml - provenance: id-token at workflow level is caught", async () => {

@@ -375,6 +375,17 @@ Deno.test("releaseToolVersions - a failed attestation is a warning carrying the 
   );
 });
 
+Deno.test("releaseToolVersions - attestation missing (a release minted before #5677) is a warning, not an error", async () => {
+  const value = await lookupWithVerify(ghFailed("gh: Not Found (HTTP 404)"));
+  assertEquals(value.provenance.verified, false);
+  assert(!value.provenance.verified);
+  assertStringIncludes(
+    value.provenance.warning,
+    "has no verified build provenance",
+  );
+  assertStringIncludes(value.provenance.warning, "Not Found (HTTP 404)");
+});
+
 Deno.test("releaseToolVersions - an attestation timeout is a warning", async () => {
   const value = await lookupWithVerify(ghTimedOut());
   assert(!value.provenance.verified);
