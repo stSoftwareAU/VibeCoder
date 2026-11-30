@@ -58,9 +58,8 @@ flowchart LR
   - Fix: each fake now answers not-found for `INTENT.md`, so every test still reaches what it asserts. All six pass.
 - Every existing test file that imports `gate.ts` or `pre_pr_verifier.ts`, every test that reads `pr_review_brief`, and every `review_fleet_prs_*` test passed after the change. The brief/skill/docs executor ran 722 tests with 0 failed.
 - New module registered in the sweep ledger as `docs/audits/lib-sweep-coverage/top-up-5675.json`; `worker/deno/tests/lib_sweep_coverage_test.ts` passes.
-- `./quality.sh` ran once on the head before the ledger entry was added. Every stage passed except the completeness checks and deno tests. Both stages failed on one test only: the lib-sweep coverage check flagged `worker/deno/lib/repo_intent.ts` as unclaimed (parallel pass: 37108 passed, 1 failed). The ledger entry fixes it, and both the test and `deno task check:manifests` were re-run afterwards.
-- Not checked: there was not enough runway to re-run the whole gate after that fix. No live model review of a fixture PR was run; the tests cover the code's side of the contract, and the model's judgement of a contradiction rests on the brief.
-
-<!-- vibe-quality-gate-skipped reason="full gate (about 14 minutes here) ran once and failed only lib_sweep_coverage_test for the new module; fixed with a ledger top-up and that test plus check:manifests re-run, but too little runway was left for a second full run" -->
+- `deno task test:unit` (the whole unit suite; the pre-push gate runs all of it because the diff touches `prompts/`) on the head: 37109 passed, 0 failed, 5 ignored, then 940 passed, 0 failed, 1 ignored in the serial pass. Exit 0. No file from this diff is over the time budget.
+- `./quality.sh < /dev/null` on the head: `Result: PASSED (with skipped checks)`. `config integration` was skipped because there is no `.config.json`, and `checkov` because it is not on PATH; CI's checkov job is authoritative.
+- Not checked: no live model review of a fixture PR was run. The tests cover the code's side of the contract, and the model's judgement of a contradiction rests on the brief.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
