@@ -103,10 +103,45 @@ Issue numbers this diff cites:
 
 ## Acceptance Criteria
 
-- **missing** — "a container wedged and the launcher watchdog reaped it" —
-  reason: the wedge's cause needs this run's worker log, guest probes and launch
-  log, which are kept only on GRQ-23 in `~/logs/hard-kill-archive/`; this run
-  was on another host, so the cause is not diagnosed or fixed here
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **partial** — "a container wedged and the launcher watchdog reaped it" —
+  evidence: `worker/deno/lib/hard_kill_evidence.ts`,
+  `worker/deno/lib/hard_kill_guest_facts.ts`,
+  `worker/deno/tests/hard_kill_guest_facts_test.ts` — reviewer: partial —
+  reason: the next report can now tell guest clock skew from a frozen guest,
+  but the cause of this wedge is still not found or fixed. That needs the
+  run's worker log, guest probes and launch log, and they are kept only on
+  GRQ-23 in `~/logs/hard-kill-archive/`. This host (`Mac-Ultra-M2`) has no
+  such directory.
+
+## Standards Review
+
+<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+- **violation** — TDD: every outcome of an added branch needs a test — evidence:
+  `worker/deno/lib/hard_kill_guest_facts.ts:181` — reason: not fixed in this
+  diff. No test reaches the host-clock-only result, which a missing or
+  unparsable line timestamp with a valid `lastLogModifiedAt` now gives in
+  place of `unknown`.
+- **violation** — TDD: every outcome of an added branch needs a test — evidence:
+  `worker/deno/lib/hard_kill_guest_facts.ts:205` — reason: not fixed in this
+  diff. No test reaches the `modified > captured` fallback in
+  `hostSilentSeconds`.
+- **violation** — DRY: one owner per rule — evidence:
+  `worker/deno/lib/hard_kill_guest_facts.ts:189` and
+  `worker/deno/lib/hard_kill_report.ts:446` — reason: not fixed in this diff.
+  The `lastLogModifiedAt` shape regex is written twice.
+- **violation** — A code change owes a docs change — evidence:
+  `docs/TROUBLESHOOTING.md:242`, `worker/deno/lib/hard_kill_guest_facts.ts:137`
+  — reason: not fixed in this diff. Neither says that a missing line timestamp
+  now gives the host-clock figure instead of `unknown`.
+- **clean** — Australian English spelling; KISS, with no new dependencies or
+  abstractions; the persisted-data change is additive (an optional field, an
+  old-shape parse test, the record-shape test updated, no version bump);
+  Deno/TypeScript conventions; the parser rejects a malformed value loudly
+  with the field's name; tests use realistic incident values, including both
+  sides of the 60s boundary.
 
 ## Test Plan
 
