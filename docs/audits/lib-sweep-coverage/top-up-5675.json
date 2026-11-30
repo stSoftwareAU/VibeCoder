@@ -1,0 +1,12 @@
+{
+  "issue": 5675,
+  "chunk": "top-up-5675",
+  "title": "top-up: repo INTENT.md review intent",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5675",
+  "definition": "module added so the fleet reviewer judges PRs against the base ref's INTENT.md: repo_intent.ts (#5675)",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/repo_intent.ts"
+  ],
+  "sweptAt": "fa10cf6d99070cd9d0ce6cf4d1fd12d18971f93e"
+}
