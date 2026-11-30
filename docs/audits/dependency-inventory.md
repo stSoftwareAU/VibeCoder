@@ -16,8 +16,8 @@ Every third-party action and reusable workflow referenced under `.github/`, keye
 | aquasecurity/trivy-action | v0.36.0 | ed142fd0673e97e23eac54620cfb913e5ce36c25 | .github/workflows/dependency-audit.yml | pinned to commit SHA |
 | denoland/setup-deno | v2.0.5 | 22d081ff2d3a40755e97629de92e3bcbfa7cf2ed | .github/workflows/checkov.yml, .github/workflows/container-build.yml, .github/workflows/dependency-audit.yml, .github/workflows/gitleaks.yml, .github/workflows/markdown-lint.yml, .github/workflows/release-tag.yml, .github/workflows/security-tabletop.yml, .github/workflows/security-tree-sweep.yml, .github/workflows/validate-scripts.yml | pinned to commit SHA |
 | dtolnay/rust-toolchain | v1 | 683b588c487a69d01f6c6ddf40f036ff682cc2c8 | .github/workflows/cargo-audit.yml, .github/workflows/cargo-upgrade.yml | pinned to commit SHA |
-| github/codeql-action/analyze | v4.39.4 | 915412ff23e8b7659517e607487dbeae018f2934 | .github/workflows/security-tree-sweep.yml | pinned to commit SHA |
-| github/codeql-action/init | v4.39.4 | 915412ff23e8b7659517e607487dbeae018f2934 | .github/workflows/security-tree-sweep.yml | pinned to commit SHA |
+| github/codeql-action/analyze | v4.39.5 | 915412ff23e8b7659517e607487dbeae018f2934 | .github/workflows/security-tree-sweep.yml | pinned to commit SHA |
+| github/codeql-action/init | v4.39.5 | 915412ff23e8b7659517e607487dbeae018f2934 | .github/workflows/security-tree-sweep.yml | pinned to commit SHA |
 | peter-evans/create-pull-request | v8.1.3 | 3ffccacd46053766916f087ce41d627c0b8cf2d1 | .github/workflows/cargo-upgrade.yml | pinned to commit SHA |
 
 ## Container base images
