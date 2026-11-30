@@ -62,7 +62,8 @@ const USES_SHA_RE =
 const PIN_COMMENT_RE = /#\s*([\w.\-]+\/[\w.\-]+(?:\/[\w.\-]+)*)@(v?[\w.\-]+)/;
 
 /** Matches a same-line trailing comment on a SHA-pinned `uses:` line. */
-const TRAILING_COMMENT_RE = /@[0-9a-f]{40}\s+(#\s*\S.*?)\s*$/;
+const TRAILING_COMMENT_RE =
+  /uses:\s*(["']?)[\w.\-]+\/[\w.\-]+(?:\/[\w.\-]+)*@[0-9a-f]{40}\1\s+(#\s*\S.*?)\s*$/;
 
 /** Matches a step-level `shell:` key. */
 const SHELL_KEY_RE = /^\s*(- )?shell:\s*(\S+)/;
@@ -200,7 +201,7 @@ export function trailingVersion(
   line: string,
   action: string,
 ): string | undefined {
-  const comment = line.match(TRAILING_COMMENT_RE)?.[1];
+  const comment = line.match(TRAILING_COMMENT_RE)?.[2];
   if (comment === undefined) return undefined;
   const qualified = comment.match(PIN_COMMENT_RE);
   if (qualified) return qualified[1] === action ? qualified[2] : undefined;
