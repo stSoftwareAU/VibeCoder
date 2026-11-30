@@ -44,7 +44,9 @@ the pass pushed nothing, it also ends as an infrastructure failure with
 infrastructure backoff, so the next scan re-runs only the publication and the
 verification, never the agent, and no substantive attempt is spent. After a push
 the outage ends no pass as a failure and sets no backoff: the kept record is
-retried on the next scan. A pass that pushed nothing and left its reviews open
+retried on the next scan. A verifier whose provider refused to run for a spent
+usage quota is parked, not an outage: it is logged as one quiet line, it keeps
+the record and the same backoff, and it never fails the pass (Issue #5072). A pass that pushed nothing and left its reviews open
 is journalled as a failed repair; a pass that pushed is not. Harmless skips,
 such as an unrelated marker-less PR or an already-current description, do not
 block dismissal. GitHub CI then runs the repository's quality and regression
