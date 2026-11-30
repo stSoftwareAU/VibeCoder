@@ -15,7 +15,10 @@ the babysitter merges the PR's latest base into the temporary clone without
 committing, for every kind of repair, so the agent works and runs its checks
 against up-to-date code and the fix and the branch update reach GitHub in **one
 push**. A second push just to update the branch would run the whole CI again and
-roughly double the Actions cost of the repair. In the container, a pre-push gate
+roughly double the Actions cost of the repair. So a conflicting PR with a change
+request gets the review repair, not a conflict-only one: the base merge and the
+review fix share that push (Issue #5671). A conflicting PR with no change
+request gets a conflict-only repair. In the container, a pre-push gate
 runs over the agent's uncommitted changes before its completion line counts, and
 a blocked gate means nothing is committed or pushed (see
 [Container repairs](#container-repairs)). After the repair session reports a
@@ -765,7 +768,10 @@ record keeps the newest five redacted evidence lines, and the babysitter posts
 an auto-fix cap marker for failed CI or a separate babysitter handoff marker
 for other incidents. Further sessions for that incident stop until
 the head or requested findings change, including green review-feedback and
-merge-conflict incidents. A failed handoff is retried without another agent
+merge-conflict incidents. A conflicting PR whose review incident is paused this
+way still gets the conflict-only repair, so it is not left conflicting; a review
+incident that is only cooling down between attempts does not fall back
+(Issue #5671). A failed handoff is retried without another agent
 session. The shared tally also bounds sessions on a different host. A moved
 head retains the attempt history and receives a changed-diagnosis prompt with
 fenced, redacted prior evidence.
