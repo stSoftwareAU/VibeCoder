@@ -30,8 +30,8 @@ actionable, the App's comment is still returned. Closes #5672.
 - A GitHub App is detected with `isBotAuthorForMaintenance`
   (`worker/deno/lib/trust_exclusions.ts`), which counts only what GitHub
   attests: the `[bot]` suffix or an exact known non-suffix bot. `isBotLogin` is
-  not used, because its prefix patterns (`^cursor`, `^snyk`, …) read people
-  such as `cursorjoe` as bots (Issue #1872). That would move a person's comment
+  not used, because its prefix patterns (`^cursor`, `^snyk`, …) read people such
+  as `cursorjoe` as bots (Issue #1872). That would move a person's comment
   behind the review.
 - The top-level comments are fetched once per PR and handed to both passes of
   `findActionableComment` through its new optional `pass` parameter. Moving the
@@ -77,24 +77,24 @@ passing Dependency Review comment, ahead of the open change request.
     comment is returned".
   - "a person whose login starts with a bot prefix keeps their place ahead of
     the review": `cursorjoe`'s comment is returned before the review.
-- The tests assert only the returned type and id, not how often the fake `gh`
-  is called.
+- The tests assert only the returned type and id, not how often the fake `gh` is
+  called.
 - Red against the base: with `worker/deno/lib/pr_maintenance.ts` restored from
   the base, the first and fourth cases failed. The first returned type `issue`
   instead of `pr_review`, and the fourth returned the App's comment 504 instead
   of the person's comment 505. The other five passed, as expected, because they
   pin behaviour that already held (the base had no people/apps split).
-- The bot-prefix case was red-checked against the earlier `isBotLogin` split:
-  it failed there and passes at the head. All seven cases pass at the head.
+- The bot-prefix case was red-checked against the earlier `isBotLogin` split: it
+  failed there and passes at the head. All seven cases pass at the head.
 - Existing tests: no existing test was edited. These all passed at the head:
   - `worker/deno/tests/pr_feedback_babysitter_handoff_5662_test.ts`
   - `worker/deno/tests/pr_feedback_babysitter_record_5150_test.ts`
   - `worker/deno/tests/pr_feedback_marker_only_comment_4673_test.ts`
   - every other test file that calls `findPrCommentsToFix`
-- One targeted run of those files reported 308 passed and 1 failed. The
-  failure was "recheckAgentAuth - an auth failure clears the active provider
-  cache (Issue #4267)" in `worker/deno/tests/run_core_production_deps_test.ts`.
-  It does not involve the scan, and it fails the same way with the previous
+- One targeted run of those files reported 308 passed and 1 failed. The failure
+  was "recheckAgentAuth - an auth failure clears the active provider cache
+  (Issue #4267)" in `worker/deno/tests/run_core_production_deps_test.ts`. It
+  does not involve the scan, and it fails the same way with the previous
   `pr_maintenance.ts` restored.
 - `./quality.sh` passed on the previous head, before the switch to
   `isBotAuthorForMaintenance`. The config integration and checkov stages were
