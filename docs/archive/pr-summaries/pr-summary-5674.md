@@ -118,6 +118,6 @@ Issue numbers this diff cites:
   - The two-clock Silent line appears through `formatHardKillBody`.
 - `worker/deno/tests/container_watchdog_test.ts`: the record-shape test's sorted key list adds `lastLogModifiedAt`. The record gains that key by design; every other key and assertion is unchanged.
 - Targeted run (by the executor): the hard-kill tests in `hard_kill_guest_facts_test.ts`, `hard_kill_evidence_test.ts`, `hard_kill_report_test.ts`, `hard_kill_facts_backfill_4815_test.ts`, `run_core_hard_kill_test.ts` and `run_core_production_deps_hard_kill_test.ts` gave 194 passed, 0 failed. `container_watchdog_test.ts` gave 37 passed, 0 failed.
-- `./quality.sh`: the first run failed only on the `container_watchdog_test.ts` key list, which is fixed above. The result of the re-run on the final head is in the run's final message.
+- `./quality.sh`: the first run failed only on the `container_watchdog_test.ts` key list, which is fixed above. The re-run on the final code head passed: "Result: PASSED (with skipped checks)". It skipped config integration (no `.config.json`) and checkov (not installed).
 
 Not checked: no live hard kill was staged, and the GRQ-23 archive was not read.
