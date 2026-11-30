@@ -110,13 +110,23 @@ Issue numbers this diff adds as provenance:
   re-run's report: the first report's verifier finding is missing, and the intro
   says the run had the note.
 - **status** — `verified` —
-  `worker/deno/tests/completion_undelivered_note_5659_test.ts` failed 3 of 3
-  against the unfixed production code, with no test double changed. Tests (a)
-  and (b) failed with "Expected actual … to contain: 'a stubbed first-report
-  finding that must reach the reviewer'". Test (c) failed on its "no warn says
-  `could not be delivered`" check. Test (d), added for the pre-PR verifier's
-  finding, failed against the branch before the heading match: the comment had 2
-  verifier sections where 1 was expected. All 4 pass after the fix.
+  `worker/deno/tests/completion_undelivered_note_5659_test.ts` failed 5 of 5
+  against the unfixed production files (`completion_phase.ts`,
+  `summary_rule_gate_retry.ts` and `issue_worker_types.ts` from main
+  `4f3f0d873`), with no test double changed:
+  - (a) failed on the missing first-report finding ("Expected actual … to
+    contain: 'a stubbed first-report finding that must reach the reviewer'").
+  - (b) failed because no reviewer comment is posted at all (`onPr.length` 0,
+    expected 1).
+  - (c) failed on its "no warn says `could not be delivered`" check.
+  - (d) failed on the missing first-report finding: only the re-run's reworded
+    one was posted.
+  - (e) failed on the missing undelivered intro; the re-run's comment, which
+    carries the verifier finding, was posted alone.
+
+  All 5 pass after the fix. With `added` in `undeliveredNoteFindings` emptied,
+  or with the re-run's verifier section always left out, (e) fails and the other
+  4 still pass.
 - **regression test** —
   `worker/deno/tests/completion_undelivered_note_5659_test.ts`
 
@@ -150,11 +160,16 @@ Issue numbers this diff adds as provenance:
     defect in other words. The comment carries the first report's finding,
     exactly one "The pre-PR verifier found blocking problems." heading, not the
     reworded finding, and the placeholder section once.
-- After the heading match: the 4 #5659 tests pass, and
+  - (e) The refusal of (a), but the first verifier call is `not_checked` and the
+    re-run's verifier reports a finding, so the re-run has a section the first
+    report lacks. The one comment carries that finding once, the "The pre-PR
+    verifier found blocking problems." heading once, the placeholder section
+    once and the undelivered intro.
+- On the final head: the 5 #5659 tests pass, and
   `completion_phase_advisory_gates_4234_test.ts`,
   `completion_phase_pre_pr_verifier_3395_test.ts`,
   `pre_pr_verifier_3395_test.ts` and `summary_rule_gate_retry_test.ts` pass with
-  them (120 tests, 0 failed).
+  them (125 tests, 0 failed).
 - Before the heading match: 9 files passed, 77 tests, 0 failed. The files are
   `completion_undelivered_note_5659_test.ts`,
   `completion_phase_advisory_gates_4234_test.ts`,

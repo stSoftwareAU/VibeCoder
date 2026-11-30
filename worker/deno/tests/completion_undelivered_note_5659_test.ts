@@ -137,8 +137,8 @@ interface Outcome {
 
 /**
  * Drives the real completion attempt. The first pre-PR verifier call reports
- * {@link FINDING}; the re-run's call returns `rerunVerifier`, not checked by
- * default. The recovery invocation fails with `claudeError` before it returns
+ * {@link FINDING} unless `firstVerifier` says otherwise; the re-run's call
+ * returns `rerunVerifier`, not checked by default. The recovery invocation fails with `claudeError` before it returns
  * a verdict.
  */
 async function runWithRecoveryFailure(
@@ -146,6 +146,7 @@ async function runWithRecoveryFailure(
   claudeError: Error,
   rerunVerifier: PrePrVerifierResult = verifierNotChecked(),
   issueLabels: string[] = ["bug", "work-on"],
+  firstVerifier: PrePrVerifierResult = verifierWithFinding(),
 ): Promise<Outcome> {
   const repoPath = await Deno.makeTempDir();
   const workDir = await Deno.makeTempDir();
@@ -235,7 +236,7 @@ async function runWithRecoveryFailure(
       runPrePrVerifier: () => {
         verifierCalls++;
         return Promise.resolve(
-          verifierCalls === 1 ? verifierWithFinding() : rerunVerifier,
+          verifierCalls === 1 ? firstVerifier : rerunVerifier,
         );
       },
     },
@@ -386,6 +387,37 @@ Deno.test(
     assert(
       !body.includes(REWORDED_FINDING.problem),
       "the re-run's reworded verifier section must not be posted as well",
+    );
+    assertEquals(occurrences(body, "**Unfilled result placeholder.**"), 1);
+    assertStringIncludes(body, UNDELIVERED_INTRO);
+  },
+);
+
+Deno.test(
+  "completion - a note refused before it started and only the re-run's verifier reports: its finding reaches the comment once (Issue #5659)",
+  async () => {
+    const outcome = await runWithRecoveryFailure(
+      SUMMARY_WITH_PLACEHOLDER,
+      new HostDiskParkError(
+        "ephemeral cargo root over budget (stub) — parked",
+        false,
+      ),
+      verifierWithFinding(),
+      ["bug", "work-on"],
+      // The first attempt's verifier could not run, so the first report has
+      // only the placeholder section; the re-run's verifier section is new.
+      verifierNotChecked(),
+    );
+
+    assertEquals(outcome.status, "continue");
+    assertEquals(outcome.verifierCalls, 2);
+    const onPr = outcome.posted.filter((comment) => comment.number === 4412);
+    assertEquals(onPr.length, 1);
+    const body = onPr[0]!.body;
+    assertEquals(occurrences(body, FINDING.problem), 1);
+    assertEquals(
+      occurrences(body, "**The pre-PR verifier found blocking problems.**"),
+      1,
     );
     assertEquals(occurrences(body, "**Unfilled result placeholder.**"), 1);
     assertStringIncludes(body, UNDELIVERED_INTRO);
