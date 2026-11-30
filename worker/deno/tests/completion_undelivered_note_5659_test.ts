@@ -145,6 +145,7 @@ async function runWithRecoveryFailure(
   summary: string,
   claudeError: Error,
   rerunVerifier: PrePrVerifierResult = verifierNotChecked(),
+  issueLabels: string[] = ["bug", "work-on"],
 ): Promise<Outcome> {
   const repoPath = await Deno.makeTempDir();
   const workDir = await Deno.makeTempDir();
@@ -167,7 +168,7 @@ async function runWithRecoveryFailure(
     issueNumber: ISSUE,
     issueTitle: "Deliver the undelivered completion note",
     issueBody: ISSUE_BODY,
-    issueLabels: ["bug", "work-on"],
+    issueLabels,
     issueComments: "",
     githubUser: "testbot",
     config,
@@ -335,6 +336,9 @@ Deno.test(
         "ephemeral cargo root over budget (stub) — parked",
         false,
       ),
+      verifierNotChecked(),
+      // Not a bug: the reproduction-status gate would block the re-run too.
+      ["work-on"],
     );
 
     assertEquals(outcome.status, "continue");

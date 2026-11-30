@@ -135,9 +135,12 @@ Issue numbers this diff adds as provenance:
     - it carries the undelivered intro and "auto-merge stays armed", and not
       "That run saw only the first run's findings" or "was told";
     - a warning says the invocation was "refused before it started".
-  - (b) The same refusal, but with no placeholder, so the re-run reports
-    nothing. The comment still carries the first report's verifier finding and
-    the undelivered intro.
+  - (b) The same refusal, but with no placeholder and an issue not labelled
+    `bug` (so the reproduction-status gate does not block either), so the re-run
+    reports nothing and `postCompletionAdvisory`'s fallback is the only source
+    of the first report's finding. It fails with that fallback removed. The
+    comment still carries the first report's verifier finding and the
+    undelivered intro.
   - (c) An invocation that started and then failed, run twice: once with
     `HostDiskParkError(…, true)` and once with a plain `Error`. The comment
     carries only the re-run's report, without the verifier finding, under
