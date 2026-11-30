@@ -6,35 +6,57 @@ The supply-chain gate read each action's version from a leading
 `# owner/action@vX.Y.Z` comment, which Dependabot never rewrites, so every pin
 bump recorded the old version against the new SHA in
 `docs/audits/dependency-inventory.md` and the gate stayed green. The gate now
-requires and reads the trailing same-line comment (`uses: owner/action@<sha> # vX.Y.Z`)
-that Dependabot does rewrite. A new `action-pin-comment-drift` rule fails when a
-leading comment left above a pin disagrees with it. All 60 SHA pins under
-`.github/workflows/` now use the trailing form, and the inventory is unchanged.
-`.github/dependabot.yml`, `CONTRIBUTING.md`, `docs/SUPPLY-CHAIN-GATE.md` and the
-ci-fix prompt's "Supply-chain gate failures" section now say the same.
+requires and reads the trailing same-line comment
+(`uses: owner/action@<sha> # vX.Y.Z`) that Dependabot does rewrite. A new
+`action-pin-comment-drift` rule fails when a leading comment left above a pin
+disagrees with it. All 60 SHA pins under `.github/workflows/` now use the
+trailing form, and the inventory is unchanged. `.github/dependabot.yml`,
+`CONTRIBUTING.md`, `docs/SUPPLY-CHAIN-GATE.md` and the ci-fix prompt's
+"Supply-chain gate failures" section now say the same.
+
 Closes #5673.
 
 ## Spec
 
 ### Intent and Rationale
 
-- Took fixes 1 and 2 from the issue, plus the `dependabot.yml` wording from fix 3. The trailing comment is the only one a Dependabot bump keeps current, so the gate reads that one. This needs no network and no diff against a base ref, which the worker's shallow checkout may lack.
-- Fix 3's diff-based "SHA changed but comment did not" rule was not built. With the trailing form, Dependabot changes the SHA and the comment together. A stale leading comment, which is what this issue's failures came from, is caught without a diff by `action-pin-comment-drift`.
+- Took fixes 1 and 2 from the issue, plus the `dependabot.yml` wording from
+  fix 3. The trailing comment is the only one a Dependabot bump keeps current,
+  so the gate reads that one. This needs no network and no diff against a base
+  ref, which the worker's shallow checkout may lack.
+- Fix 3's diff-based "SHA changed but comment did not" rule was not built. With
+  the trailing form, Dependabot changes the SHA and the comment together. A
+  stale leading comment, which is what this issue's failures came from, is
+  caught without a diff by `action-pin-comment-drift`.
 
 ### Essential Design Decisions
 
-- `pinCommentVersion` in `worker/deno/lib/supply_chain_gate.ts` owns the inventory's version. It reads only the trailing comment, through `trailingVersion` in `worker/deno/lib/workflow_hygiene_check.ts`, now exported so the gate and the hygiene check read comments the same way. The gate also uses `leadingVersion` from the same file.
-- The trailing comment must start with a version token (`/^v?\d[\w.+-]*$/`, such as `v7.0.1`, `v1` or `8.1.3`). A prose comment, or one naming a different action, does not count as a version comment.
-- A leading comment that agrees with the trailing one is allowed. One that disagrees is a finding, never silently ignored. The comment is searched for in the same three lines above the pin that the hygiene check already uses.
+- `pinCommentVersion` in `worker/deno/lib/supply_chain_gate.ts` owns the
+  inventory's version. It reads only the trailing comment, through
+  `trailingVersion` in `worker/deno/lib/workflow_hygiene_check.ts`, now exported
+  so the gate and the hygiene check read comments the same way. The gate also
+  uses `leadingVersion` from the same file.
+- The trailing comment must start with a version token (`/^v?\d[\w.+-]*$/`, such
+  as `v7.0.1`, `v1` or `8.1.3`). A prose comment, or one naming a different
+  action, does not count as a version comment.
+- A leading comment that agrees with the trailing one is allowed. One that
+  disagrees is a finding, never silently ignored. The comment is searched for in
+  the same three lines above the pin that the hygiene check already uses.
 
 ### Undiscoverable Facts
 
-- Observed on Dependabot's own commit `fd7789782` in PR #5196 (fetched with `gh api`): it rewrote `… # v8.1.1` to `… # v8.1.3` on the `uses:` line and left the leading `# peter-evans/create-pull-request@v8.1.1` above it unchanged. That pair is fixture (a) in the tests.
-- In the commits the issue cites, Dependabot's `d63d9de33` and the hand fix in `ba1ec7d30`, the same codeql-action leading comments stayed at `v4.39.1` after the pin moved to the `v4.39.4` SHA.
+- Observed on Dependabot's own commit `fd7789782` in PR #5196 (fetched with
+  `gh api`): it rewrote `… # v8.1.1` to `… # v8.1.3` on the `uses:` line and
+  left the leading `# peter-evans/create-pull-request@v8.1.1` above it
+  unchanged. That pair is fixture (a) in the tests.
+- In the commits the issue cites, Dependabot's `d63d9de33` and the hand fix in
+  `ba1ec7d30`, the same codeql-action leading comments stayed at `v4.39.1` after
+  the pin moved to the `v4.39.4` SHA.
 
 ## Evidence
 
-Backend/CLI only, with no UI files. Workflow changes only move each version comment onto the `uses:` line; no SHA or version changed.
+Backend/CLI only, with no UI files. Workflow changes only move each version
+comment onto the `uses:` line; no SHA or version changed.
 
 ```mermaid
 flowchart LR
@@ -47,28 +69,63 @@ flowchart LR
     G -->|reads trailing only| I[dependency-inventory.md]
 ```
 
-- Real-tree run of `supply-chain-gate --repo ../..` on the head: "no findings", 15 workflow files and 67 `uses:` references. The regenerated inventory is byte-identical to the committed one.
-- Corpus run of the new `findUnpinnedUses` over the base-branch workflows found 55 `action-pin-comment` findings, exactly the 55 pins that had only a leading comment. There were 0 findings on the 5 pins whose leading and trailing comments agreed, so 0 false positives and 0 false negatives. Over Dependabot's raw `cargo-upgrade.yml` at `fd7789782` it reports one `action-pin-comment-drift` at line 50, naming both `v8.1.1` and `v8.1.3`.
-- Provenance cited in this PR: #5673: Supply-chain gate trusts a leading version comment that Dependabot never updates, so each action bump records the wrong version in the dependency inventory.
+- Real-tree run of `supply-chain-gate --repo ../..` on the head: "no findings",
+  15 workflow files and 67 `uses:` references. The regenerated inventory is
+  byte-identical to the committed one.
+- Corpus run of the new `findUnpinnedUses` over the base-branch workflows found
+  55 `action-pin-comment` findings, exactly the 55 pins that had only a leading
+  comment. There were 0 findings on the 5 pins whose leading and trailing
+  comments agreed, so 0 false positives and 0 false negatives. Over Dependabot's
+  raw `cargo-upgrade.yml` at `fd7789782` it reports one
+  `action-pin-comment-drift` at line 50, naming both `v8.1.1` and `v8.1.3`.
+- Provenance cited in this PR: #5673: Supply-chain gate trusts a leading version
+  comment that Dependabot never updates, so each action bump records the wrong
+  version in the dependency inventory.
 
 ## Test Plan
 
 - `worker/deno/tests/supply_chain_gate_test.ts`. New tests:
-  - `a stale leading comment against a bumped trailing comment is drift, and the inventory reads the trailing version`, using the observed Dependabot shape;
+  - `a stale leading comment against a bumped trailing comment is drift, and the inventory reads the trailing version`,
+    using the observed Dependabot shape;
   - `a leading-only comment no longer satisfies the pin-comment rule`;
   - `a trailing version comment passes and the inventory records it`;
   - `a trailing owner/action@version comment passes`;
   - `agreeing leading and trailing comments pass`;
   - `a trailing comment naming a different action is not a version`;
   - `trailing prose that is not a version is rejected`;
-  - `re-wrapped uses lines read the trailing comment and the three-line leading reach`. This covers a `- if:` line before `uses:`, drift within reach, a leading comment out of reach, and another action's comment above.
+  - `re-wrapped uses lines read the trailing comment and the three-line leading reach`.
+    This covers a `- if:` line before `uses:`, drift within reach, a leading
+    comment out of reach, and another action's comment above.
 - Edited existing tests in the same file:
-  - `CLEAN_WORKFLOW` and `accepts a 40-hex SHA with a version comment` now use trailing comments. The issue makes the leading-only form a finding, so the old fixture would now be refused. Every assertion is kept.
-  - `accepts a version comment up to three lines above` is removed, because the issue makes that behaviour wrong. The re-wrapped test now covers the three-line reach, applied to drift.
-- `worker/deno/tests/ci_fix_prompt_v4_test.ts`: new `ci_fix - an action-pin-comment-drift finding is fixed by deleting the stale leading comment (Issue #5673)`. It failed before the prompt edit and passes after. `renderInventoryStaleFailure` now takes optional annotations, and the Issue #2467 test is unchanged.
-- `worker/deno/tests/workflow_hardening_test.ts`: the setup-deno cache check's regex now allows a trailing `# …` after the exact `actions/cache` SHA. Only the comment is new; the test still requires that exact SHA as the whole ref.
-- Red/green: with the base-branch `supply_chain_gate.ts` and `workflow_hygiene_check.ts` restored and the new tests kept, the run gave "FAILED | 31 passed | 19 failed", including the drift, leading-only, trailing and re-wrapped tests. On the head, `deno test -A tests/supply_chain_gate_test.ts tests/workflow_hygiene_check_test.ts` gave "ok | 76 passed | 0 failed".
-- `./quality.sh < /dev/null` on `c455a1613` gave "Result: PASSED (with skipped checks)". `config integration` was skipped (no `.config.json`) and `checkov` was skipped (not installed).
-- Related rules checked: `CONTRIBUTING.md` "One pinned SHA carries one version comment" (updated). The issue prompt's `action-pins` rule already requires a trailing version comment, so it agrees. The `workflow_hygiene_check.ts` header still says either form is accepted, which stays true for that hygiene check. I applied the new rule to this PR's own diff: none of the workflow files it edits keeps a leading `# owner/action@v…` comment.
+  - `CLEAN_WORKFLOW` and `accepts a 40-hex SHA with a version comment` now use
+    trailing comments. The issue makes the leading-only form a finding, so the
+    old fixture would now be refused. Every assertion is kept.
+  - `accepts a version comment up to three lines above` is removed, because the
+    issue makes that behaviour wrong. The re-wrapped test now covers the
+    three-line reach, applied to drift.
+- `worker/deno/tests/ci_fix_prompt_v4_test.ts`: new
+  `ci_fix - an action-pin-comment-drift finding is fixed by deleting the stale leading comment (Issue #5673)`.
+  It failed before the prompt edit and passes after.
+  `renderInventoryStaleFailure` now takes optional annotations, and the Issue
+  #2467 test is unchanged.
+- `worker/deno/tests/workflow_hardening_test.ts`: the setup-deno cache check's
+  regex now allows a trailing `# …` after the exact `actions/cache` SHA. Only
+  the comment is new; the test still requires that exact SHA as the whole ref.
+- Red/green: with the base-branch `supply_chain_gate.ts` and
+  `workflow_hygiene_check.ts` restored and the new tests kept, the run gave
+  "FAILED | 31 passed | 19 failed", including the drift, leading-only, trailing
+  and re-wrapped tests. On the head,
+  `deno test -A tests/supply_chain_gate_test.ts tests/workflow_hygiene_check_test.ts`
+  gave "ok | 76 passed | 0 failed".
+- `./quality.sh < /dev/null` on `c455a1613` gave "Result: PASSED (with skipped
+  checks)". `config integration` was skipped (no `.config.json`) and `checkov`
+  was skipped (not installed).
+- Related rules checked: `CONTRIBUTING.md` "One pinned SHA carries one version
+  comment" (updated). The issue prompt's `action-pins` rule already requires a
+  trailing version comment, so it agrees. The `workflow_hygiene_check.ts` header
+  still says either form is accepted, which stays true for that hygiene check. I
+  applied the new rule to this PR's own diff: none of the workflow files it
+  edits keeps a leading `# owner/action@v…` comment.
 
-Not checked: the next live Dependabot PR has not run against the new gate. The behaviour rests on the observed `fd7789782` commit.
+Not checked: the next live Dependabot PR has not run against the new gate. The
+behaviour rests on the observed `fd7789782` commit.
