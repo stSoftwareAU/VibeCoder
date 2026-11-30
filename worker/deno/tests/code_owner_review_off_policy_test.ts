@@ -24,7 +24,7 @@ Deno.test("code-owner policy - the best-practice prompt forbids recommending cod
   );
   assert(
     prompt.includes(
-      "`stSoftwareAU/VibeCoder` is the one exception (Issue #5676)",
+      "`stSoftwareAU/VibeCoder` is the one exception (stSoftwareAU/VibeCoder#5676)",
     ),
     "the policy must name VibeCoder as the one exception",
   );

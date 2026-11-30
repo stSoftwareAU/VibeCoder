@@ -204,8 +204,8 @@ Canonical guides — link, do not restate:
     repositories CODEOWNERS only routes review requests. Recommending it
     would undo the setting on the next setup run and the two would
     oscillate.
-    `stSoftwareAU/VibeCoder` is the one exception (Issue #5676): its
-    committed `infra/rulesets/main.json` requires code-owner review, so a
+    `stSoftwareAU/VibeCoder` is the one exception (stSoftwareAU/VibeCoder#5676):
+    its committed `infra/rulesets/main.json` requires code-owner review, so a
     PR there that touches a path in `.github/CODEOWNERS` waits for a human
     code owner. Never recommend turning it off there.
 
