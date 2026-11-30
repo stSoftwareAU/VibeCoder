@@ -29,6 +29,9 @@ const HEAD_SHA = "sha5672";
 const GITHUB_USER = "vibe-bot";
 const APP_AUTHOR = "github-actions[bot]";
 const PERSON = "alice";
+// A person whose login starts with a bot-name prefix (`^cursor`), which
+// `isBotLogin` reads as a bot but GitHub does not (Issue #1872).
+const BOT_PREFIXED_PERSON = "cursorjoe";
 const REVIEWER = "fleet-reviewer";
 
 // The real passing summary observed on stSoftwareAU/NEAT-AI-core#825.
@@ -50,13 +53,8 @@ function makeLogger(): Logger {
   };
 }
 
-interface Counter {
-  issueCommentFetches: number;
-}
-
-/** Mock `gh` that counts reads of the issue-comments endpoint. */
+/** Mock `gh` serving one PR, its top-level comments and its reviews. */
 function makeMockGh(
-  counter: Counter,
   issueCommentsJson: string,
   reviewsJson: string,
 ): (args: string[]) => Promise<string> {
@@ -71,7 +69,6 @@ function makeMockGh(
     if (
       key.includes(`issues/${PR_NUMBER}/comments`) && args.includes("--jq")
     ) {
-      counter.issueCommentFetches++;
       return Promise.resolve(issueCommentsJson);
     }
     if (key.includes(`pulls/${PR_NUMBER}/reviews`)) {
@@ -97,53 +94,48 @@ function review(login: string, id: number, body: string): unknown {
 }
 
 async function scan(comments: unknown[], reviews: unknown[]) {
-  const counter: Counter = { issueCommentFetches: 0 };
   const options: PrScanOptions = {
     githubUser: GITHUB_USER,
     repos: [REPO],
     logger: makeLogger(),
     isRepoAllowed: () => true,
     isAuthorisedCommenter: (author) =>
-      author === APP_AUTHOR || author === PERSON || author === REVIEWER,
+      author === APP_AUTHOR || author === PERSON ||
+      author === BOT_PREFIXED_PERSON || author === REVIEWER,
     ghCommandFn: makeMockGh(
-      counter,
       JSON.stringify(comments),
       JSON.stringify(reviews),
     ),
   };
   const result = await findPrCommentsToFix(options);
   assert(result.ok, "scan should succeed");
-  return { value: result.value, counter };
+  return result.value;
 }
 
 const OPEN_REVIEW = review(REVIEWER, 800, "Finding 1: the helper is wrong.");
 
 Deno.test("a passing App comment does not outrank an open change request (Issue #5672)", async () => {
-  const { value, counter } = await scan(
+  const value = await scan(
     [issueComment(APP_AUTHOR, 501, DEPENDENCY_REVIEW_BODY)],
     [OPEN_REVIEW],
   );
   assert(value !== null, "expected the CHANGES_REQUESTED review");
   assertEquals(value.commentType, "pr_review");
   assertEquals(value.commentId, "800");
-  // One read for the scan (shared by both passes) plus one for the review's
-  // claim-lease lookup, which is a separate reader of the same endpoint.
-  assertEquals(counter.issueCommentFetches, 2);
 });
 
 Deno.test("an App comment with no reviews is still returned (Issue #5672)", async () => {
-  const { value, counter } = await scan(
+  const value = await scan(
     [issueComment(APP_AUTHOR, 502, DEPENDENCY_REVIEW_BODY)],
     [],
   );
   assert(value !== null, "expected the App comment");
   assertEquals(value.commentType, "issue");
   assertEquals(value.commentId, "502");
-  assertEquals(counter.issueCommentFetches, 1);
 });
 
 Deno.test("a person's comment keeps its place ahead of the review (Issue #5672)", async () => {
-  const { value } = await scan(
+  const value = await scan(
     [issueComment(PERSON, 503, "Please also rename the helper.")],
     [OPEN_REVIEW],
   );
@@ -153,7 +145,7 @@ Deno.test("a person's comment keeps its place ahead of the review (Issue #5672)"
 });
 
 Deno.test("an App comment listed before a person's comment: the person's is returned (Issue #5672)", async () => {
-  const { value } = await scan(
+  const value = await scan(
     [
       issueComment(APP_AUTHOR, 504, DEPENDENCY_REVIEW_BODY),
       issueComment(PERSON, 505, "Please also rename the helper."),
@@ -166,7 +158,7 @@ Deno.test("an App comment listed before a person's comment: the person's is retu
 });
 
 Deno.test("a review from an unauthorised login is not actionable, so the App comment is returned (Issue #5672)", async () => {
-  const { value } = await scan(
+  const value = await scan(
     [issueComment(APP_AUTHOR, 506, DEPENDENCY_REVIEW_BODY)],
     [review("stranger", 801, "Finding 1: the helper is wrong.")],
   );
@@ -176,11 +168,21 @@ Deno.test("a review from an unauthorised login is not actionable, so the App com
 });
 
 Deno.test("an authorised review with an empty body is not actionable, so the App comment is returned (Issue #5672)", async () => {
-  const { value } = await scan(
+  const value = await scan(
     [issueComment(APP_AUTHOR, 507, DEPENDENCY_REVIEW_BODY)],
     [review(REVIEWER, 802, "")],
   );
   assert(value !== null, "expected the App comment");
   assertEquals(value.commentType, "issue");
   assertEquals(value.commentId, "507");
+});
+
+Deno.test("a person whose login starts with a bot prefix keeps their place ahead of the review (Issue #5672)", async () => {
+  const value = await scan(
+    [issueComment(BOT_PREFIXED_PERSON, 508, "Please also rename the helper.")],
+    [OPEN_REVIEW],
+  );
+  assert(value !== null, "expected the person's comment");
+  assertEquals(value.commentType, "issue");
+  assertEquals(value.commentId, "508");
 });

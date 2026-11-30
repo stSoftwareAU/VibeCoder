@@ -2791,9 +2791,10 @@ feedback:
 
 **Scan order** (Issue #5672) — per PR the scan returns inline review comments,
 then people's top-level comments, then outstanding `CHANGES_REQUESTED` reviews,
-then GitHub Apps' top-level comments (a bot login such as
-`github-actions[bot]`). A passing Dependency Review summary would otherwise take
-the run ahead of an open change request. A person's comment keeps its place
+then GitHub Apps' top-level comments (a `[bot]` login such as
+`github-actions[bot]`, or an exact known bot; a login that only starts with a
+bot name, such as `cursorjoe`, stays a person). A passing Dependency Review
+summary would otherwise take the run ahead of an open change request. A person's comment keeps its place
 ahead of the review, and with no actionable review the App's comment is still
 returned.
 

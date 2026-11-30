@@ -42,7 +42,7 @@ import {
 } from "./pr_body.ts";
 import { verifyMergeLanded } from "./merge_landing.ts";
 import { shouldWarnDecision } from "./decision_warn_dedup.ts";
-import { isBotLogin } from "./trust_exclusions.ts";
+import { isBotAuthorForMaintenance } from "./trust_exclusions.ts";
 import {
   findRollbackAfterMerge,
   type RollbackRecord,
@@ -1484,10 +1484,13 @@ async function findActionableComment(
   );
 
   for (const comment of comments) {
-    // Deferred to the other pass, not skipped (Issue #5672).
+    // Deferred to the other pass, not skipped (Issue #5672). Only what GitHub
+    // attests (`[bot]` suffix or an exact known bot) counts as an App, so a
+    // person such as `cursorjoe` keeps their place ahead of the review.
     if (
       pass &&
-      isBotLogin(comment.login ?? "") !== (pass.authors === "apps")
+      isBotAuthorForMaintenance(comment.login ?? "") !==
+        (pass.authors === "apps")
     ) {
       logger.debug(
         `PR comment ${comment.id} on ${repo}#${prNumber} belongs to the other scan pass (${pass.authors})`,
