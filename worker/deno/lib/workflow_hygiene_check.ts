@@ -193,8 +193,13 @@ export interface ActionPinComment {
  * A trailing comment written in the fuller `# owner/action@v1.2.3` form is
  * read the same way, and one naming a *different* action is not borrowed —
  * the same rule the leading-comment search applies.
+ *
+ * Shared with the supply-chain gate, so both read version comments one way.
  */
-function trailingVersion(line: string, action: string): string | undefined {
+export function trailingVersion(
+  line: string,
+  action: string,
+): string | undefined {
   const comment = line.match(TRAILING_COMMENT_RE)?.[1];
   if (comment === undefined) return undefined;
   const qualified = comment.match(PIN_COMMENT_RE);
@@ -205,10 +210,10 @@ function trailingVersion(line: string, action: string): string | undefined {
 /**
  * Version a leading `# owner/action@version` comment claims for `action`,
  * searched up to three lines above `index` so an intervening
- * `- name:`/blank line does not hide it.
+ * `- name:`/blank line does not hide it. Shared with the supply-chain gate.
  */
-function leadingVersion(
-  lines: string[],
+export function leadingVersion(
+  lines: readonly string[],
   index: number,
   action: string,
 ): string | undefined {

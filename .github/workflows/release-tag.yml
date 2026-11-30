@@ -49,8 +49,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        # actions/checkout@v7.0.1
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The full tag set is the input to the version selection — a
           # shallow clone would hide the newest release tag and the run
@@ -94,8 +93,7 @@ jobs:
       # it or a previous run did, so a re-run after a failed publish recovers.
       - name: Install Deno (mints the release tool-version manifest)
         if: steps.plan.outputs.tag != ''
-        # denoland/setup-deno@v2.0.5
-        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           # The repo's single source of truth for the toolchain, never a
           # floating range resolved at run time (Issue #4403).
@@ -104,8 +102,7 @@ jobs:
       # Issue #2619: warm the Deno module cache across runs, as the validate job does.
       - name: Cache Deno modules
         if: steps.plan.outputs.tag != ''
-        # actions/cache@v6.1.0
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/deno
           key: deno-${{ runner.os }}-${{ hashFiles('worker/deno/deno.lock') }}

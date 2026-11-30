@@ -49,13 +49,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        # actions/checkout@v7.0.1
-        uses: actions/checkout@${SHA_A}
+        uses: actions/checkout@${SHA_A} # v7.0.1
         with:
           persist-credentials: false
       - name: Install Deno
-        # denoland/setup-deno@v2.0.4
-        uses: denoland/setup-deno@${SHA_B}
+        uses: denoland/setup-deno@${SHA_B} # v2.0.4
       - uses: ./.github/actions/local-thing
       - name: Gate
         run: |
@@ -225,8 +223,7 @@ Deno.test("supply-chain-gate: findUnpinnedUses flags a branch ref and a first-pa
 });
 
 Deno.test("supply-chain-gate: findUnpinnedUses accepts a 40-hex SHA with a version comment", () => {
-  const text =
-    `  # actions/checkout@v7.0.1\n  - uses: actions/checkout@${SHA_A}\n`;
+  const text = `  - uses: actions/checkout@${SHA_A} # v7.0.1\n`;
   assertEquals(findUnpinnedUses("wf.yml", text), []);
 });
 
@@ -237,13 +234,94 @@ Deno.test("supply-chain-gate: findUnpinnedUses requires the version comment besi
   assertEquals(findings[0]!.line, 1);
 });
 
-Deno.test("supply-chain-gate: findUnpinnedUses accepts a version comment up to three lines above", () => {
-  const text = [
-    "  # denoland/setup-deno@v2.0.4",
-    "  - if: steps.detect.outputs.present == 'true'",
-    `    uses: denoland/setup-deno@${SHA_B}`,
+const PEC = "peter-evans/create-pull-request";
+const SHA_C = "3ffccacd46053766916f087ce41d627c0b8cf2d1";
+
+Deno.test("supply-chain-gate: a stale leading comment against a bumped trailing comment is drift, and the inventory reads the trailing version", async () => {
+  const wf = [
+    "    steps:",
+    `      # ${PEC}@v8.1.1`,
+    `      - uses: ${PEC}@${SHA_C} # v8.1.3`,
+    "",
   ].join("\n");
+  const findings = findUnpinnedUses("wf.yml", wf);
+  assertEquals(rules(findings), ["action-pin-comment-drift"]);
+  assertStringIncludes(findings[0]!.message, "v8.1.1");
+  assertStringIncludes(findings[0]!.message, "v8.1.3");
+  const root = await makeTree({ ".github/workflows/cargo-upgrade.yml": wf });
+  const inventory = await buildDependencyInventory(root);
+  const row = inventory.split("\n").find((l) => l.includes(SHA_C)) ?? "";
+  assertStringIncludes(row, "v8.1.3");
+  assert(!row.includes("v8.1.1"), `row must not carry v8.1.1: ${row}`);
+});
+
+Deno.test("supply-chain-gate: a leading-only comment no longer satisfies the pin-comment rule", () => {
+  const text =
+    `  # actions/checkout@v7.0.1\n  - uses: actions/checkout@${SHA_A}\n`;
+  const findings = findUnpinnedUses("wf.yml", text);
+  assertEquals(rules(findings), ["action-pin-comment"]);
+  assertStringIncludes(findings[0]!.message, "Dependabot");
+});
+
+Deno.test("supply-chain-gate: a trailing version comment passes and the inventory records it", async () => {
+  const text = `  - uses: actions/checkout@${SHA_A} # v7.0.1\n`;
   assertEquals(findUnpinnedUses("wf.yml", text), []);
+  const root = await makeTree({ ".github/workflows/ci.yml": text });
+  const row = (await buildDependencyInventory(root)).split("\n")
+    .find((l) => l.includes(SHA_A)) ?? "";
+  assertStringIncludes(row, "v7.0.1");
+});
+
+Deno.test("supply-chain-gate: a trailing owner/action@version comment passes", () => {
+  const text =
+    `  - uses: actions/checkout@${SHA_A} # actions/checkout@v7.0.1\n`;
+  assertEquals(findUnpinnedUses("wf.yml", text), []);
+});
+
+Deno.test("supply-chain-gate: agreeing leading and trailing comments pass", () => {
+  const text =
+    `  # actions/checkout@v7.0.1\n  - uses: actions/checkout@${SHA_A} # v7.0.1\n`;
+  assertEquals(findUnpinnedUses("wf.yml", text), []);
+});
+
+Deno.test("supply-chain-gate: a trailing comment naming a different action is not a version", () => {
+  const text = `  - uses: actions/checkout@${SHA_A} # other/thing@v1\n`;
+  assertEquals(rules(findUnpinnedUses("wf.yml", text)), ["action-pin-comment"]);
+});
+
+Deno.test("supply-chain-gate: trailing prose that is not a version is rejected", () => {
+  const text = `  - uses: actions/checkout@${SHA_A} # keep this pin\n`;
+  assertEquals(rules(findUnpinnedUses("wf.yml", text)), ["action-pin-comment"]);
+});
+
+Deno.test("supply-chain-gate: re-wrapped uses lines read the trailing comment and the three-line leading reach", () => {
+  const uses = `    uses: denoland/setup-deno@${SHA_B} # v2.0.4`;
+  const wrapped = [
+    "  - if: steps.detect.outputs.present == 'true'",
+    uses,
+  ].join("\n");
+  assertEquals(findUnpinnedUses("wf.yml", wrapped), []);
+  const drift = [
+    "  # denoland/setup-deno@v2.0.3",
+    "  - if: steps.detect.outputs.present == 'true'",
+    uses,
+  ].join("\n");
+  assertEquals(rules(findUnpinnedUses("wf.yml", drift)), [
+    "action-pin-comment-drift",
+  ]);
+  const far = [
+    "  # denoland/setup-deno@v2.0.3",
+    "  - name: a",
+    "    id: b",
+    "    if: c",
+    uses,
+  ].join("\n");
+  assertEquals(findUnpinnedUses("wf.yml", far), []);
+  const other = [
+    "  # actions/checkout@v9.9.9",
+    uses,
+  ].join("\n");
+  assertEquals(findUnpinnedUses("wf.yml", other), []);
 });
 
 Deno.test("supply-chain-gate: findUnpinnedUses exempts local ./ actions only", () => {
