@@ -97,6 +97,10 @@ async function upkeep(prs: SearchPr[], dir: string, refusal?: string) {
       if (args[3]?.endsWith("/update-branch") && refusal) {
         return Promise.reject(new Error(refusal));
       }
+      // This repo has no INTENT.md (Issue #5675).
+      if (args[1]?.includes("/contents/INTENT.md")) {
+        return Promise.reject(new Error("gh: Not Found (HTTP 404)"));
+      }
       if (args[1]?.includes("/files")) return Promise.resolve("[]");
       // No PR comments: gh prints an empty JSON list (Issue #4398).
       if (args[1]?.endsWith("/comments")) return Promise.resolve("[]");

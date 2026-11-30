@@ -214,6 +214,14 @@ escalation.
     a finding is common. Many fleet repos are private and VibeCoder is
     public, so the issue never references a private repo directly (see
     [Keeping private repos private](#keeping-private-repos-private)).
+11. **Judge every PR against the repo's `INTENT.md`.** Read it at the base
+    ref only (the PR's own edits to it do not apply). A change that
+    contradicts it is a blocking finding even with green CI and thorough
+    tests. A changed test expectation that alters production behaviour needs
+    the owner's acceptance and the evidence the intent requires, and a
+    production behaviour change the PR does not call out is a finding. An
+    `INTENT.md` that exists but cannot be read is skipped as
+    `intent-unreadable`: retried next pass, never approved.
 
 ## Keeping private repos private
 
@@ -291,7 +299,8 @@ ones behind it.
    again; one whose review failed, or that was `over-limit`, or whose
    checklist file could not be fetched (`checklist-unreadable`, a gh error
    other than not-found, retried rather than reviewed), or whose capability
-   security guidance could not be read (`capability-unreadable`), is reported after the
+   security guidance could not be read (`capability-unreadable`), or whose
+   `INTENT.md` could not be read (`intent-unreadable`), is reported after the
    next interval rather than straight away.
 
 If the gate exits non-zero it could not reach GitHub for an hour; report its
@@ -372,7 +381,8 @@ fields as follows:
   reviewer's reply then carries a `checklist` array with a verdict per item,
   and any `missing` item sends the PR back. When the change uses a
   capability from the trusted VibeCoder guidance, that value also lists
-  those checks, and when the dummy-test scan found a mock-interaction
+  those checks, and when the repo has an `INTENT.md` that value also carries
+  its base-ref section ("Owner's design intent"), and when the dummy-test scan found a mock-interaction
   assertion or a test asserting nothing in view, it lists those too. They are the same checks the pre-PR verifier renders.
   A pull request cannot replace them with a weaker copy. Pass the entry to `post.ts`
   verbatim: its `checklistState` (the load problem and the items owed a

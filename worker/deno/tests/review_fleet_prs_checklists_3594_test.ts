@@ -92,6 +92,10 @@ async function runGate(
         })),
       ));
     }
+    // No INTENT.md in this repo (Issue #5675).
+    if (args[1]?.includes("/contents/INTENT.md")) {
+      return Promise.reject(new Error("gh: Not Found (HTTP 404)"));
+    }
     if (args[1]?.includes("/contents/")) {
       try {
         return Promise.resolve(contentsReply(args[1].split("?ref=")[1]!));
