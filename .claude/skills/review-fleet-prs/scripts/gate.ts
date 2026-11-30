@@ -1727,8 +1727,10 @@ export async function fetchRepoTextAtRef(
   }
   try {
     const body = JSON.parse(raw);
+    const emptyFile = body?.type === "file" && body.size === 0 &&
+      body.encoding === "base64";
     if (
-      typeof body?.content !== "string" || body.content === "" ||
+      typeof body?.content !== "string" || (body.content === "" && !emptyFile) ||
       (body.encoding !== undefined && body.encoding !== "base64")
     ) {
       throw new Error("no base64 content in the response");

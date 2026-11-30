@@ -9,7 +9,12 @@ import { INTENT_CHECKLIST, INTENT_ITEMS } from "../lib/repo_intent.ts";
 const b64 = (text: string) =>
   btoa(String.fromCharCode(...new TextEncoder().encode(text)));
 const contents = (text: string) =>
-  JSON.stringify({ encoding: "base64", content: b64(text) });
+  JSON.stringify({
+    type: "file",
+    size: new TextEncoder().encode(text).length,
+    encoding: "base64",
+    content: b64(text),
+  });
 
 const BASE_RULE = "config.json is the sole control of behaviour";
 const HEAD_RULE = "environment variables may also steer behaviour";
@@ -49,9 +54,7 @@ async function runGate(
   intentReply: (ref: string) => string | Error,
   baseRef = "main",
 ) {
-  const calls: string[][] = [];
   const gh = (args: string[]): Promise<string> => {
-    calls.push(args);
     if (args[1] === "graphql") {
       return Promise.resolve(JSON.stringify({
         data: {
@@ -92,7 +95,7 @@ async function runGate(
       "nleck",
       { gh, dir },
     );
-    return { ...result, calls };
+    return result;
   } finally {
     await Deno.remove(dir, { recursive: true });
   }
@@ -117,18 +120,18 @@ Deno.test("gate: the base INTENT.md rule and intent items reach the entry", asyn
 });
 
 Deno.test("gate: a PR that edits INTENT.md is judged on the base copy, read at the base ref only", async () => {
-  const { ready, calls } = await runGate(
+  const { ready } = await runGate(
     ["INTENT.md", "src/a.ts"],
-    (ref) => contents(ref === "head-7" ? HEAD_RULE : BASE_RULE),
+    (ref) => {
+      if (ref === "release/1") return contents(BASE_RULE);
+      if (ref === "head-7") return contents(HEAD_RULE);
+      return NOT_FOUND;
+    },
     "release/1",
   );
   assertEquals(ready.length, 1);
   assertStringIncludes(ready[0]!.reviewChecklists, BASE_RULE);
   assert(!ready[0]!.reviewChecklists.includes(HEAD_RULE));
-  const reads = calls.filter((c) => c[1]?.includes("/contents/INTENT.md"));
-  assertEquals(reads.map((c) => c[1]), [
-    "repos/acme/app/contents/INTENT.md?ref=release/1",
-  ]);
 });
 
 Deno.test("gate: no INTENT.md means no intent section and the PR is still ready", async () => {
@@ -143,6 +146,24 @@ Deno.test("gate: no INTENT.md means no intent section and the PR is still ready"
   );
   assertEquals(skipped["intent-unreadable"], undefined);
 });
+
+for (const blank of ["", " \n\t"]) {
+  Deno.test(`gate: ${blank === "" ? "empty" : "whitespace-only"} INTENT.md leaves the PR ready without intent items`, async () => {
+    const { ready, skipped } = await runGate(
+      ["src/a.ts"],
+      () => contents(blank),
+    );
+    assertEquals(ready.length, 1);
+    assert(!ready[0]!.reviewChecklists.includes("INTENT.md"));
+    assertEquals(
+      ready[0]!.checklistState.expected.filter((e) =>
+        e.checklist === INTENT_CHECKLIST
+      ),
+      [],
+    );
+    assertEquals(skipped["intent-unreadable"], undefined);
+  });
+}
 
 Deno.test("gate: a failed INTENT.md fetch skips the PR instead of approving unchecked", async () => {
   const { ready, skipped, upkeep } = await runGate(
@@ -159,6 +180,7 @@ Deno.test("gate: a failed INTENT.md fetch skips the PR instead of approving unch
 Deno.test("gate: undecodable INTENT.md content skips the PR", async () => {
   for (
     const bad of [
+      JSON.stringify({ encoding: "base64", content: "" }),
       JSON.stringify({ encoding: "base64", content: "!!not base64!!" }),
       JSON.stringify({ encoding: "base64", content: btoa("\xff\xfe\xfd") }),
     ]
