@@ -913,11 +913,19 @@ environment variables:
   A run that is not a park (a success or any other failure) removes it, and a
   `rate_limit` park leaves it unchanged. The end of a scan cycle removes it once
   the host's free bytes reach the needed bytes.
+- A host the claim-time disk gates hold parks no run, so the cycle sets the
+  record itself. When the disk monitor reads `low` (below the floor), or the
+  cargo claim deferral (Issue #4540) leaves a cloned cargo repository out of
+  the scan for want of the cargo headroom, the cycle writes the record if there
+  is none (for example after a success cleared it, or after the launcher
+  recreated the work volume), keeps an existing record's `since`, refreshes its
+  figures from the cycle's own reading, and reports it as `hostPark`.
 - `message`'s free and needed figures come from the host disk monitor reading
-  taken at the most recent `host_disk` park, not a fresh reading; the cycle's
-  current reading decides only whether the park is over. `needs` is the floor
-  when that reading is `low`, otherwise the floor plus the 25 GB ephemeral cargo
-  headroom. The needed figure needs the filesystem size, so a reading without it
+  taken at the most recent park record write: a `host_disk` run park, or a
+  cycle the disk gates held, which reads the disk afresh. On any other cycle
+  the figures are not fresh, and the cycle's current reading decides only
+  whether the park is over. `needs` is the floor when that reading is `low`,
+  otherwise the floor plus the 25 GB ephemeral cargo headroom. The needed figure needs the filesystem size, so a reading without it
   gives `parked: host disk below floor (52.5 GB free)`; a reading without the
   free bytes gives `parked: host disk below floor`.
 - **No threshold.** The worker applies no time limit to a park. The hook decides

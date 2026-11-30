@@ -586,3 +586,78 @@ Deno.test("host park - buildCycleCallbackContext carries hostPark only when give
   const withPark = buildCycleCallbackContext(cycle, identity, fact);
   assertEquals(withPark.hostPark, fact);
 });
+
+Deno.test("host park - a held host with no record writes one and reports it, keeping its first-seen time (Issue #5658)", async () => {
+  await withWorkDir(async (dir) => {
+    const facts = { freeBytes: 30 * GIB, neededBytes: 46 * GIB };
+    const first = await hostParkForCycle(
+      dir,
+      facts,
+      { now: () => T0, logWarn: unexpectedWarning },
+      true,
+    );
+    assertEquals(first, {
+      category: "host_disk",
+      since: "2026-11-29T01:00:00.000Z",
+      parkedSeconds: 0,
+      message: "parked: host disk below floor (30.0 GB free, needs 46.0 GB)",
+    });
+    assertEquals(await readHostParkRecord(dir), {
+      schemaVersion: 1,
+      category: "host_disk",
+      sinceEpochMs: T0,
+      freeBytes: 30 * GIB,
+      neededBytes: 46 * GIB,
+    });
+
+    // A later held cycle keeps `since` and refreshes the facts.
+    const later = await hostParkForCycle(
+      dir,
+      { freeBytes: 31 * GIB, neededBytes: 46 * GIB },
+      { now: () => T1, logWarn: unexpectedWarning },
+      true,
+    );
+    assertEquals(later?.since, "2026-11-29T01:00:00.000Z");
+    assertEquals(later?.parkedSeconds, 600);
+    assertEquals(
+      later?.message,
+      "parked: host disk below floor (31.0 GB free, needs 46.0 GB)",
+    );
+  });
+});
+
+Deno.test("host park - a held host reports the park even when the record cannot be written (Issue #5658)", async () => {
+  await withWorkDir(async (dir) => {
+    const warnings: string[] = [];
+    const fact = await hostParkForCycle(
+      dir,
+      { freeBytes: 30 * GIB, neededBytes: 46 * GIB },
+      {
+        now: () => T0,
+        logWarn: (message) => warnings.push(message),
+        write: () => Promise.reject(new Error("disk is read-only")),
+      },
+      true,
+    );
+    assertEquals(
+      fact?.message,
+      "parked: host disk below floor (30.0 GB free, needs 46.0 GB)",
+    );
+    assertEquals(warnings.length, 1);
+    assert(warnings[0]!.includes("disk is read-only"));
+    assertEquals(await fileExists(recordPath(dir)), false);
+  });
+});
+
+Deno.test("host park - a host that is not held and has no record reports nothing, however low the disk reads (Issue #5658)", async () => {
+  await withWorkDir(async (dir) => {
+    const fact = await hostParkForCycle(
+      dir,
+      { freeBytes: 30 * GIB, neededBytes: 46 * GIB },
+      { now: () => T0, logWarn: unexpectedWarning },
+      false,
+    );
+    assertEquals(fact, undefined);
+    assertEquals(await fileExists(recordPath(dir)), false);
+  });
+});

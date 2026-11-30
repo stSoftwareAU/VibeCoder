@@ -45,6 +45,14 @@ open. Part of #5658.
   - At the end of each cycle, a free reading at or above the recorded needed
     bytes removes it. That way a host that recovers and then sits idle stops
     reporting a park.
+  - A host the claim-time disk gates hold parks no run (the #226 claim gate
+    drains the pool, and the #4540 cargo deferral leaves cargo repositories out
+    of the scan), so no run writes a record. The cycle therefore also takes the
+    park from its own reading: when the monitor reads `low`, or
+    `cargoClaimDeferredRepos` defers a repository, `hostParkForCycle(…, held)`
+    writes the record if there is none (a success cleared it, or the launcher
+    recreated the work volume), keeps an existing `since`, refreshes the free
+    and needed bytes, and reports it. Review of PR #5668 raised this gap.
 - **Assumption:** "needs" is the floor when the monitor reads `low`, and
   otherwise the floor plus the 25 GB ephemeral cargo headroom. The second case
   matches the issue's example of 46 + 25 = 71 GB. `cargoBudgetNeededBytes` in
@@ -73,7 +81,9 @@ flowchart TD
     P -- yes --> S[write host-park-record.json<br/>keep since, update free/needed]
     P -- "rate_limit park" --> K[leave record unchanged]
     P -- not a park --> C[remove record]
-    Y[Scan cycle ends] --> F{record exists?}
+    Y[Scan cycle ends] --> D{disk gates hold the host?<br/>low, or cargo deferral}
+    D -- yes --> U[write or refresh record<br/>keep since] --> H
+    D -- no --> F{record exists?}
     F -- no --> N[cycle hook: no hostPark]
     F -- yes --> Q{free ≥ needed now?}
     Q -- yes --> C2[remove record; no hostPark]
@@ -83,8 +93,9 @@ flowchart TD
 
 Production wiring is in `worker/deno/lib/run_core_production_deps.ts`.
 `runIssueCallbacks` calls `recordHostParkOutcome` before the run hooks, and
-`runCycleCallback` calls `hostParkForCycle` and passes the result to
-`buildCycleCallbackContext`.
+`runCycleCallback` calls `hostParkForCycle`, passing `hostHeldByDiskGate()`
+(monitor level `low`, or a non-empty `cargoClaimDeferredRepos` result), and
+passes the result to `buildCycleCallbackContext`.
 
 Docs: `docs/CALLBACKS.md` adds a sentence to the parked-run bullet and a new
 subsection, "A host parked on its disk floor — `hostPark`". The
@@ -116,7 +127,7 @@ Issue numbers this diff adds as provenance:
 
 ## Test Plan
 
-- New `worker/deno/tests/host_park_record_5658_test.ts` (18 tests), using real
+- New `worker/deno/tests/host_park_record_5658_test.ts` (21 tests), using real
   temporary work directories and an injected clock:
   - `describeHostPark`: the exact message
     `parked: host disk below floor (52.5 GB free, needs 71.0 GB)`, the free-only
@@ -130,7 +141,11 @@ Issue numbers this diff adds as provenance:
       file is asserted gone);
     - a record without needed bytes is never cleared this way;
     - no record gives nothing;
-    - a failed clear is warned about and not logged as cleared.
+    - a failed clear is warned about and not logged as cleared;
+    - held with no record: it writes one and reports it, a later held cycle
+      keeps `since` and refreshes the figures, a write fault is warned about and
+      the park is still reported, and a low reading that is not held (no record)
+      reports nothing.
   - A malformed JSON file and a `schemaVersion` 2 file are each warned about
     (naming the file) and read as no record. The malformed file is then
     overwritten by a valid park.
@@ -142,14 +157,14 @@ Issue numbers this diff adds as provenance:
     receives no `VIBECODER_HOST_PARK*` variable and no `hostPark` key.
   - `buildCycleCallbackContext` carries `hostPark` only when given.
 - TDD: the test file was written first and failed against the unfixed tree
-  (`Module not found … lib/host_park_record.ts`). Then 18 passed after the
-  change.
+  (`Module not found … lib/host_park_record.ts`). The held-host cycle cases were
+  added in the review round of PR #5668.
 - Regression: `worker/deno/tests/run_callbacks_test.ts`,
   `worker/deno/tests/run_callbacks_park_5241_test.ts` (a park still fires only
   `always`), `worker/deno/tests/heavy_build_gate_3178_test.ts` and
   `worker/deno/tests/heavy_build_gate_in_flight_4413_test.ts`, run with the new
   file: 103 passed, 0 failed. No existing test was edited.
-- New `worker/deno/tests/host_park_production_deps_5658_test.ts` (3 tests)
+- New `worker/deno/tests/host_park_production_deps_5658_test.ts` (8 tests)
   drives the real `createProductionRunCoreDeps`. It uses a real
   `HostDiskMonitor` reading 52.5 GiB free against a 46 GiB floor, and real
   `cycle`, `failure` and `always` shell hooks:
@@ -159,16 +174,30 @@ Issue numbers this diff adds as provenance:
     and `hostPark`;
   - a successful run after a park clears the record, so the next cycle hook gets
     no `hostPark`;
-  - with no `cycle` hook configured, a parked run writes no record.
+  - with no `cycle` hook configured, a parked run writes no record;
+  - a host below its floor with no parked run (30 GiB free) gets
+    `VIBECODER_HOST_PARK_MESSAGE=parked: host disk below floor (30.0 GB free, needs 46.0 GB)`
+    and `hostPark`, and no `failure` hook;
+  - a park and a success clear the record, then the disk falls below the floor:
+    the cycle hook still gets the park;
+  - the record is deleted (volume recreate) while the host stays below its
+    floor: the next cycle reports it again; after recovery to 60 GiB free the
+    cycle reports none;
+  - a cargo deferral (injected `cargoClaimDeferredReposFn`) at 52.5 GiB free
+    gets `… (52.5 GB free, needs 71.0 GB)`;
+  - negative control: above the floor, nothing deferred and no record gives no
+    `hostPark` and writes no record.
 
   Run with the base-branch `run_core_production_deps.ts`, the first two tests
   failed (`a parked run must write the host park record`,
   `the park must reach the cycle hook before the run succeeds`). The third
-  passed there, as expected. All 3 pass with the change.
-- `./quality.sh < /dev/null` on the final head: exit 0. The gate itself skipped
-  config integration and checkov. The first run failed on two issues, both now
-  fixed: the new module was not claimed by a lib-sweep slice, and two
-  `possibly undefined` type errors in the new test.
+  passed there, as expected. The four held-host tests added in review also fail
+  against the base-branch `host_park_record.ts` and
+  `run_core_production_deps.ts` (4 failed, 4 passed there); all 8 pass with the
+  change.
+- `./quality.sh < /dev/null` on the final head (after the review round): exit 0,
+  "PASSED (with skipped checks)"; config integration and checkov were skipped
+  by the gate itself.
 
 ## Not done
 

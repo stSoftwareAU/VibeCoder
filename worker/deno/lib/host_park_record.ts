@@ -5,9 +5,10 @@
  * A host-disk park is a wait, not a failure, so neither `callbacks.success`
  * nor `callbacks.failure` fires for it, and the health board kept showing an
  * unrelated old failure. The park is therefore recorded in the work directory
- * when a run parks, cleared when the run ends any other way, and reported to
- * `callbacks.cycle` as `hostPark` (and the `VIBECODER_HOST_PARK_*` variables)
- * for as long as the host stays parked. The hook decides how long is too long.
+ * when a run parks, or when a cycle finds the claim-time disk gates holding
+ * the host (no run parks then), cleared when a run ends any other way, and
+ * reported to `callbacks.cycle` as `hostPark` (and the
+ * `VIBECODER_HOST_PARK_*` variables) for as long as the host stays parked. The hook decides how long is too long.
  *
  * Australian English spelling used throughout (behaviour, organisation).
  */
@@ -228,6 +229,33 @@ async function clearRecord(
 }
 
 /**
+ * Write the park record, keeping the first-seen time of an existing valid
+ * record and refreshing the disk facts. Throws on a write fault; callers
+ * turn that into a warning.
+ */
+async function upsertRecord(
+  workDir: string,
+  facts: HostParkDiskFacts,
+  deps: HostParkRecordDeps,
+): Promise<HostParkRecord> {
+  const write = deps.write ??
+    ((p: string, text: string) => Deno.writeTextFile(p, text, { mode: 0o600 }));
+  const existing = await readHostParkRecord(workDir, deps);
+  const nowMs = (deps.now ?? Date.now)();
+  const record: HostParkRecord = {
+    schemaVersion: HOST_PARK_RECORD_SCHEMA_VERSION,
+    category: "host_disk",
+    sinceEpochMs: existing?.sinceEpochMs ?? nowMs,
+    ...(facts.freeBytes !== undefined ? { freeBytes: facts.freeBytes } : {}),
+    ...(facts.neededBytes !== undefined
+      ? { neededBytes: facts.neededBytes }
+      : {}),
+  };
+  await write(recordPath(workDir), `${JSON.stringify(record)}\n`);
+  return record;
+}
+
+/**
  * Record, keep or clear the park record for one finished run.
  *
  * A host-disk park writes the record, keeping the first-seen time of an
@@ -243,8 +271,6 @@ export async function recordHostParkOutcome(
 ): Promise<void> {
   const path = recordPath(workDir);
   const warn = deps.logWarn ?? ((m: string) => console.warn(m));
-  const write = deps.write ??
-    ((p: string, text: string) => Deno.writeTextFile(p, text, { mode: 0o600 }));
   const remove = deps.remove ?? ((p: string) => Deno.remove(p));
   try {
     if (!isParkedRun(run)) {
@@ -252,18 +278,7 @@ export async function recordHostParkOutcome(
       return;
     }
     if (run.outcome?.category !== "host_disk") return;
-    const existing = await readHostParkRecord(workDir, deps);
-    const nowMs = (deps.now ?? Date.now)();
-    const record: HostParkRecord = {
-      schemaVersion: HOST_PARK_RECORD_SCHEMA_VERSION,
-      category: "host_disk",
-      sinceEpochMs: existing?.sinceEpochMs ?? nowMs,
-      ...(facts.freeBytes !== undefined ? { freeBytes: facts.freeBytes } : {}),
-      ...(facts.neededBytes !== undefined
-        ? { neededBytes: facts.neededBytes }
-        : {}),
-    };
-    await write(path, `${JSON.stringify(record)}\n`);
+    await upsertRecord(workDir, facts, deps);
   } catch (error) {
     warn(
       `host park record ${path} could not be updated: ${errorMessage(error)}`,
@@ -274,18 +289,47 @@ export async function recordHostParkOutcome(
 /**
  * The park, as the cycle hook should hear it, or undefined when there is none.
  *
- * Once the disk has reached the bytes the park needed, the park is over: the
- * record is cleared and nothing is reported. Otherwise the stored park is
- * described. Never throws.
+ * `held` says the claim-time disk gates are holding this host right now: it is
+ * below its floor, or the scan deferred cargo repositories for want of the
+ * cargo headroom (Issue #4540). No run parks then, so no run writes a record;
+ * the cycle writes one itself, keeping the first-seen time of an existing
+ * record, and reports it. This also covers a record a success cleared or a
+ * volume recreate deleted before the disk fell below the floor.
+ *
+ * Otherwise, once the disk has reached the bytes a stored park needed, the
+ * park is over: the record is cleared and nothing is reported. A stored park
+ * the disk has not recovered from is described. Never throws.
  */
 export async function hostParkForCycle(
   workDir: string,
   facts: HostParkDiskFacts,
   deps: HostParkCycleDeps = {},
+  held = false,
 ): Promise<HostParkCycleFact | undefined> {
+  const nowMs = (deps.now ?? Date.now)();
+  if (held) {
+    try {
+      return describeHostPark(await upsertRecord(workDir, facts, deps), nowMs);
+    } catch (error) {
+      (deps.logWarn ?? ((m: string) => console.warn(m)))(
+        `host park record ${recordPath(workDir)} could not be updated: ${
+          errorMessage(error)
+        }`,
+      );
+      // The park is real even when it could not be stored: report it.
+      return describeHostPark(
+        {
+          schemaVersion: 1,
+          category: "host_disk",
+          sinceEpochMs: nowMs,
+          ...facts,
+        },
+        nowMs,
+      );
+    }
+  }
   const record = await readHostParkRecord(workDir, deps);
   if (record === null) return undefined;
-  const nowMs = (deps.now ?? Date.now)();
   if (
     record.neededBytes !== undefined && facts.freeBytes !== undefined &&
     facts.freeBytes >= record.neededBytes
