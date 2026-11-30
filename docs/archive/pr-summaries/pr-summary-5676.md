@@ -1,13 +1,12 @@
 ## Summary
 
 VibeCoder's default branch now requires code-owner review.
-`infra/rulesets/main.json` sets `require_code_owner_review: true`, so a PR
-that touches `/.github/` or `/infra/rulesets/` waits for an approval from
-@nleck or @Green-Beret. `repo-settings-harden` no longer plans "Stop requiring
-code-owner review" for `stSoftwareAU/VibeCoder`, and still turns it off on
-every other fleet repository. The CODEOWNERS header, THREAT-MODEL R14, the
-best-practice prompt, CONTRIBUTING and the setup and audit docs now describe
-that split.
+`infra/rulesets/main.json` sets `require_code_owner_review: true`, so a PR that
+touches `/.github/` or `/infra/rulesets/` waits for an approval from @nleck or
+@Green-Beret. `repo-settings-harden` no longer plans "Stop requiring code-owner
+review" for `stSoftwareAU/VibeCoder`, and still turns it off on every other
+fleet repository. The CODEOWNERS header, THREAT-MODEL R14, the best-practice
+prompt, CONTRIBUTING and the setup and audit docs now describe that split.
 
 The committed ruleset reaches GitHub only when an admin applies it. Until that
 is done and `check-main-ruleset` shows no drift, the live branch still has
@@ -18,19 +17,18 @@ code-owner review off. Part of #5676.
 ### Intent and Rationale
 
 - A stolen collaborator credential could merge a workflow edit on the fleet
-  reviewer App's approval alone. An App can never be a code owner, so
-  requiring code-owner review puts a human in front of every `/.github/`
-  change.
+  reviewer App's approval alone. An App can never be a code owner, so requiring
+  code-owner review puts a human in front of every `/.github/` change.
 - The issue offered two ways to stop `repo-settings-harden` reverting the
-  setting: exempt VibeCoder, or make it honour `main.json`. Exempting it is
-  the smaller change. The planner already has the repository slug, and it
-  never needs to read the committed ruleset file.
+  setting: exempt VibeCoder, or make it honour `main.json`. Exempting it is the
+  smaller change. The planner already has the repository slug, and it never
+  needs to read the committed ruleset file.
 
 ### Essential Design Decisions
 
 - One owner for the exemption: `CODE_OWNER_REVIEW_REPOS` and
-  `keepsCodeOwnerReview(repo)` in `worker/deno/lib/repo_settings_harden.ts`.
-  The match ignores case, because GitHub slugs do. `hardenRepoInto` passes the
+  `keepsCodeOwnerReview(repo)` in `worker/deno/lib/repo_settings_harden.ts`. The
+  match ignores case, because GitHub slugs do. `hardenRepoInto` passes the
   result as `PlanOptions.keepCodeOwnerReview`. The setup sync
   (`repo_settings_harden_sync.ts`) and the `repo-settings-harden` command both
   plan through `hardenRepo`, so both get the exemption.
@@ -38,23 +36,24 @@ code-owner review off. Part of #5676.
   and every existing caller still has code-owner review turned off. Harden never
   turns code-owner review on anywhere.
 - `required_approving_review_count` stays `0` in `main.json`. The issue asked
-  for this to be checked on a test PR, and that was not done (see
-  Undiscoverable Facts). Assumption: VibeCoder's live `main` also carries the
-  `Review Needed` ruleset, which requires 1 approval, and GitHub applies every
-  rule on the branch. So the branch keeps a one-approval floor, and code-owner
-  review adds its own requirement on top.
+  for this to be checked on a test PR, and that was not done (see Undiscoverable
+  Facts). Assumption: VibeCoder's live `main` also carries the `Review Needed`
+  ruleset, which requires 1 approval, and GitHub applies every rule on the
+  branch. So the branch keeps a one-approval floor, and code-owner review adds
+  its own requirement on top.
 - The best-practice prompt is inlined into issue bodies in other repositories,
   so it cites `stSoftwareAU/VibeCoder#5676` in full rather than a bare `#5676`
   (`idle_task_cross_repo_body_refs_test.ts`).
 
 ### Undiscoverable Facts
 
-- Read on 2026-11-30 with `gh api repos/stSoftwareAU/VibeCoder/rules/branches/main`,
-  VibeCoder's live `main` has two `pull_request` rules: `Review Needed`
-  (ruleset 21066714, 1 approval) and `main` (ruleset 21019403, 0 approvals).
-  Both have `require_code_owner_review: false`.
-- No test PR was opened to confirm that GitHub enforces code-owner approval
-  with a count of `0`. Changing the live ruleset needs an admin token, and
+- Read on 2026-11-30 with
+  `gh api repos/stSoftwareAU/VibeCoder/rules/branches/main`, VibeCoder's live
+  `main` has two `pull_request` rules: `Review Needed` (ruleset 21066714, 1
+  approval) and `main` (ruleset 21019403, 0 approvals). Both have
+  `require_code_owner_review: false`.
+- No test PR was opened to confirm that GitHub enforces code-owner approval with
+  a count of `0`. Changing the live ruleset needs an admin token, and
   `check-main-ruleset` only reads.
 - Owner step: after merge, apply `infra/rulesets/main.json` to ruleset 21019403
   (the `gh api` PUT that `check-main-ruleset` suggests). Then run
@@ -80,11 +79,13 @@ Issue numbers this diff cites:
   (insider-threat chapter 12)
 
 Related existing rules checked for the prompt and policy change:
-- The "off is never a finding" rule in `repo_settings_scanner.ts`: off stays
-  a non-finding.
-- The `code_owner_review_off_policy_test.ts` pins and THREAT-MODEL R14: both
-  now give the same split as the prompt.
-- The cross-repo bare-reference rule in `idle_task_cross_repo_body_refs_test.ts`.
+
+- The "off is never a finding" rule in `repo_settings_scanner.ts`: off stays a
+  non-finding.
+- The `code_owner_review_off_policy_test.ts` pins and THREAT-MODEL R14: both now
+  give the same split as the prompt.
+- The cross-repo bare-reference rule in
+  `idle_task_cross_repo_body_refs_test.ts`.
 
 I applied the new rule to this PR's own diff. Every place that states it (the
 prompt, R14, CODEOWNERS, CONTRIBUTING, SETUP, GITHUB-ACTIONS-AUDIT-SCAN,
@@ -95,49 +96,111 @@ exception.
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — `infra/rulesets/main.json` requires code-owner review on the default branch, and the live ruleset matches after `check-main-ruleset` — evidence: `infra/rulesets/main.json`, `worker/deno/tests/main_branch_ruleset_test.ts::diffLiveRuleset - the committed main.json requires code-owner review (Issue #5676) and secret-scanning alert resolution (Issue #2169)` — reviewer: partial — reason: the committed file is done. The live ruleset still reads `false` until an admin applies `main.json` after merge, and `check-main-ruleset` can confirm it only then. The test PR for an approval count of `0` was not run either.
-- **met** — `repo-settings-harden` no longer plans "Stop requiring code-owner review" for VibeCoder, with a test that shows it — evidence: `worker/deno/tests/repo_settings_harden_test.ts::hardenRepo - code-owner review is left on for VibeCoder, whatever the case, and still turned off elsewhere (Issue #5676)` — reviewer: met
-- **met** — The CODEOWNERS header, `codeowners_test.ts`, THREAT-MODEL R14 and the best-practice prompt agree with the new policy — evidence: `.github/CODEOWNERS`, `docs/THREAT-MODEL.md`, `prompts/best_practices/buckets/general.md`, `worker/deno/tests/code_owner_review_off_policy_test.ts::code-owner policy - the best-practice prompt forbids recommending code-owner review` — reviewer: met — reason: the reviewer also flagged `CONTRIBUTING.md` still saying "not required"; that was fixed in this diff.
-- **partial** — `gate` is green on the PR — evidence: local `./quality.sh` on the final code head, "Result: PASSED (with skipped checks)" — reviewer: missing — reason: CI not yet verified — remaining: merge-verification-only
-- **unrequested** — the chapter 12 "Status" line and the past-tense Gap bullet in `docs/security/github-actions-insider-threat-gap-analysis.md` — reviewer: unrequested — reason: the analysis described the pre-#5676 state in the present tense, which this change makes false; the Status line says the live ruleset follows once an admin applies it
-- **unrequested** — the `repo-settings-harden` row in the `docs/SETUP.md` command table — reviewer: unrequested — reason: it claimed harden requires code-owner review once CODEOWNERS exists; the row now says off, with VibeCoder excepted, which is the behaviour this change sets
+- **partial** — `infra/rulesets/main.json` requires code-owner review on the
+  default branch, and the live ruleset matches after `check-main-ruleset` —
+  evidence: `infra/rulesets/main.json`,
+  `worker/deno/tests/main_branch_ruleset_test.ts::diffLiveRuleset - the committed main.json requires code-owner review (Issue #5676) and secret-scanning alert resolution (Issue #2169)`
+  — reviewer: partial — reason: the committed file is done. The live ruleset
+  still reads `false` until an admin applies `main.json` after merge, and
+  `check-main-ruleset` can confirm it only then. The test PR for an approval
+  count of `0` was not run either.
+- **met** — `repo-settings-harden` no longer plans "Stop requiring code-owner
+  review" for VibeCoder, with a test that shows it — evidence:
+  `worker/deno/tests/repo_settings_harden_test.ts::hardenRepo - code-owner review is left on for VibeCoder, whatever the case, and still turned off elsewhere (Issue #5676)`
+  — reviewer: met
+- **met** — The CODEOWNERS header, `codeowners_test.ts`, THREAT-MODEL R14 and
+  the best-practice prompt agree with the new policy — evidence:
+  `.github/CODEOWNERS`, `docs/THREAT-MODEL.md`,
+  `prompts/best_practices/buckets/general.md`,
+  `worker/deno/tests/code_owner_review_off_policy_test.ts::code-owner policy - the best-practice prompt forbids recommending code-owner review`
+  — reviewer: met — reason: the reviewer also flagged `CONTRIBUTING.md` still
+  saying "not required"; that was fixed in this diff.
+- **partial** — `gate` is green on the PR — evidence: local `./quality.sh` on
+  the final code head, "Result: PASSED (with skipped checks)" — reviewer:
+  missing — reason: CI not yet verified — remaining: merge-verification-only
+- **unrequested** — the chapter 12 "Status" line and the past-tense Gap bullet
+  in `docs/security/github-actions-insider-threat-gap-analysis.md` — reviewer:
+  unrequested — reason: the analysis described the pre-#5676 state in the
+  present tense, which this change makes false; the Status line says the live
+  ruleset follows once an admin applies it
+- **unrequested** — the `repo-settings-harden` row in the `docs/SETUP.md`
+  command table — reviewer: unrequested — reason: it claimed harden requires
+  code-owner review once CODEOWNERS exists; the row now says off, with VibeCoder
+  excepted, which is the behaviour this change sets
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — Documentation-drift tests (section-scoped pins, live values) — evidence: `worker/deno/tests/code_owner_review_off_policy_test.ts:25` — reason: fixed in this diff. The pins now use `readRepoDoc` and `section(…, "Branch protection and CODEOWNERS depth")` with `flat`. The exception sentence is built from `CODE_OWNER_REVIEW_REPOS`.
-- **violation** — A code change owes a docs change (the doc claimed a stale state) — evidence: `docs/security/github-actions-insider-threat-gap-analysis.md:136` — reason: fixed in this diff. The Gap bullet now reads "before #5676", in the past tense, without the stale line numbers.
-- **clean** — Review-enforced rules checked: documentation-drift conditions (after the fix above); dummy and "how" tests; nothing existing only for a test to read; and check where you insert.
+- **violation** — Documentation-drift tests (section-scoped pins, live values) —
+  evidence: `worker/deno/tests/code_owner_review_off_policy_test.ts:25` —
+  reason: fixed in this diff. The pins now use `readRepoDoc` and
+  `section(…, "Branch protection and CODEOWNERS depth")` with `flat`. The
+  exception sentence is built from `CODE_OWNER_REVIEW_REPOS`.
+- **violation** — A code change owes a docs change (the doc claimed a stale
+  state) — evidence:
+  `docs/security/github-actions-insider-threat-gap-analysis.md:136` — reason:
+  fixed in this diff. The Gap bullet now reads "before #5676", in the past
+  tense, without the stale line numbers.
+- **clean** — Review-enforced rules checked: documentation-drift conditions
+  (after the fix above); dummy and "how" tests; nothing existing only for a test
+  to read; and check where you insert.
 - **clean** — Also checked and compliant:
   - named tests exist;
   - no workflow file changed;
-  - each planner outcome (true, false, absent) is tested, and `hardenRepo` is tested in two letter cases with a positive control on another repo;
-  - the new option defaults off, so the existing turn-off tests still reach the step;
+  - each planner outcome (true, false, absent) is tested, and `hardenRepo` is
+    tested in two letter cases with a positive control on another repo;
+  - the new option defaults off, so the existing turn-off tests still reach the
+    step;
   - Australian English, with no swallowed errors.
 
 ## Test Plan
 
 - New tests in `worker/deno/tests/repo_settings_harden_test.ts`:
-  - `planRepoSettingsHardening - keepCodeOwnerReview leaves code-owner review as the rulesets have it (Issue #5676)`: true plans nothing. Absent and false still plan `ruleset-reviews`.
-  - `keepsCodeOwnerReview - only VibeCoder, whatever the case (Issue #5676)`: these are rejected: a `-fork` suffix, another owner, and another repo.
-  - `hardenRepo - code-owner review is left on for VibeCoder, whatever the case, and still turned off elsewhere (Issue #5676)`: VibeCoder gets no writes and no `ruleset-reviews` result. The same routes under another slug write `rulesets/7`.
-  - Red before the fix: the file failed to load (`does not provide an export named 'keepsCodeOwnerReview'`). Green after it.
-- Existing tests edited in `worker/deno/tests/code_owner_review_off_policy_test.ts`:
-  - "VibeCoder's own main ruleset leaves code-owner review off" now asserts `true`. The issue made the old value untrue: "`infra/rulesets/main.json`: `require_code_owner_review: true`".
-  - The prompt test now pins "**Never** recommend enabling code-owner review on any other fleet repository" and the VibeCoder exception inside the Branch protection section. The never-recommend rule and the old negative regex are both still asserted.
-  - New: "the harden planner exempts VibeCoder, whose main ruleset requires code-owner review (Issue #5676)". It checks `main.json`'s `true` together with `keepsCodeOwnerReview`.
+  - `planRepoSettingsHardening - keepCodeOwnerReview leaves code-owner review as the rulesets have it (Issue #5676)`:
+    true plans nothing. Absent and false still plan `ruleset-reviews`.
+  - `keepsCodeOwnerReview - only VibeCoder, whatever the case (Issue #5676)`:
+    these are rejected: a `-fork` suffix, another owner, and another repo.
+  - `hardenRepo - code-owner review is left on for VibeCoder, whatever the case, and still turned off elsewhere (Issue #5676)`:
+    VibeCoder gets no writes and no `ruleset-reviews` result. The same routes
+    under another slug write `rulesets/7`.
+  - Red before the fix: the file failed to load
+    (`does not provide an export named 'keepsCodeOwnerReview'`). Green after it.
+- Existing tests edited in
+  `worker/deno/tests/code_owner_review_off_policy_test.ts`:
+  - "VibeCoder's own main ruleset leaves code-owner review off" now asserts
+    `true`. The issue made the old value untrue: "`infra/rulesets/main.json`:
+    `require_code_owner_review: true`".
+  - The prompt test now pins "**Never** recommend enabling code-owner review on
+    any other fleet repository" and the VibeCoder exception inside the Branch
+    protection section. The never-recommend rule and the old negative regex are
+    both still asserted.
+  - New: "the harden planner exempts VibeCoder, whose main ruleset requires
+    code-owner review (Issue #5676)". It checks `main.json`'s `true` together
+    with `keepsCodeOwnerReview`.
   - The scanner test is unchanged.
-  - Red before the `main.json` flip: the two value tests failed with actual `false`.
+  - Red before the `main.json` flip: the two value tests failed with actual
+    `false`.
 - Existing test edited in `worker/deno/tests/main_branch_ruleset_test.ts`:
-  - The committed-`main.json` test now asserts `true`, for the same issue line. The secret-scanning assertion is unchanged.
-  - The two drift tests set their own differing committed and live values, so they still detect drift.
-- Comment-only edits: `worker/deno/tests/codeowners_test.ts` and `worker/deno/tests/setup_repo_settings_harden_test.ts`. No assertion changed.
-- `worker/deno/tests/idle_task_cross_repo_body_refs_test.ts` caught the bare `#5676` in the prompt during the first gate run. That was fixed, and it passes.
-- Targeted runs: the harden, setup-harden and scanner tests gave 184 passed, 0 failed. The policy, cross-repo refs and harden tests gave 127 passed, 0 failed.
-- `./quality.sh` on the final code head (ea5e596bb): "Result: PASSED (with skipped checks)". Config integration was skipped (no `.config.json`), and so was checkov (not installed).
+  - The committed-`main.json` test now asserts `true`, for the same issue line.
+    The secret-scanning assertion is unchanged.
+  - The two drift tests set their own differing committed and live values, so
+    they still detect drift.
+- Comment-only edits: `worker/deno/tests/codeowners_test.ts` and
+  `worker/deno/tests/setup_repo_settings_harden_test.ts`. No assertion changed.
+- `worker/deno/tests/idle_task_cross_repo_body_refs_test.ts` caught the bare
+  `#5676` in the prompt during the first gate run. That was fixed, and it
+  passes.
+- Targeted runs: the harden, setup-harden and scanner tests gave 184 passed, 0
+  failed. The policy, cross-repo refs and harden tests gave 127 passed, 0
+  failed.
+- `./quality.sh` on the final code head (ea5e596bb): "Result: PASSED (with
+  skipped checks)". Config integration was skipped (no `.config.json`), and so
+  was checkov (not installed).
 
 Not checked:
-- No test PR was opened to confirm code-owner enforcement with an approval count of `0`.
+
+- No test PR was opened to confirm code-owner enforcement with an approval count
+  of `0`.
 - The live ruleset was not changed; that is the owner step above.
 - CI on the PR has not run yet.
