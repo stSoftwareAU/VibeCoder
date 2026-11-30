@@ -189,6 +189,18 @@ clean review and not a finding charged to an unrelated change. A change that
 breaks the bundle is a blocking finding on that file. See
 [Capability-scoped security guidance](CAPABILITY-SECURITY-GUIDANCE.md).
 
+The same brief also carries the owner's design intent when the repo has an
+`INTENT.md`. The gate and the pre-PR verifier read it at the base ref only, so
+a pull request's own edits to it do not apply, and render it into
+`{{REVIEW_CHECKLISTS}}` as "Owner's design intent (INTENT.md)" with the
+checklist `Repo intent (INTENT.md)`. Its two items are owed a verdict like any
+other: the change does not contradict the intent, and every changed test
+expectation that alters existing production behaviour shows the owner's
+acceptance and the evidence `INTENT.md` requires. A file that exists but
+cannot be read is retried (`intent-unreadable` on the gate, not-checked on the
+verifier), never reviewed and never approved. A repo without `INTENT.md`
+is unchanged.
+
 ## Dummy-test scan checks
 
 The deterministic dummy-test scan (`worker/deno/lib/dummy_test_scan.ts`,

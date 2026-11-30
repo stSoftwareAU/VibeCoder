@@ -10,8 +10,17 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
 
 {{REVIEW_CONTEXT}}
 
-1. Read the linked issue and the repo's `AGENTS.md` / `CODING-STANDARDS.md`
-   if they exist.
+1. Read the linked issue and the repo's `AGENTS.md`, `CLAUDE.md` and
+   `CODING-STANDARDS.md` if they exist. Read the repo's `INTENT.md`, and any
+   intent or design-directive file the base ref's `AGENTS.md` or `CLAUDE.md`
+   names, at the base ref, never the change's own copy. The owner's design
+   intent is primary guidance and outranks the linked issue's text. A change
+   that contradicts it is a blocking finding even when CI is green and the
+   tests are thorough; the finding quotes the intent passage and the diff
+   lines that contradict it. When `INTENT.md` exists, step 7 lists it with
+   checklist items owed a verdict. An intent file that exists but cannot be
+   read is an unavailable input: stop without approving (see "A failure to
+   obtain reviewer configuration…" below).
 2. Check that the change does what the issue asks and nothing unrelated. The
    routine dependency refresh the worker commits on every PR (the
    `chore: bump dependencies via bump-deps.sh` commit;
@@ -22,6 +31,9 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    is not unrelated: every PR red on an advisory fixes it itself, even when another
    PR carries the same fix (`prompts/ci_fix/prompt.md`, "Dependency
    audit failures"). Review it for correctness like any other change.
+   A change to existing production behaviour (what running code computes or
+   does for inputs it already handled) that the change's description does not
+   call out plainly as a behaviour change is a blocking finding.
 3. Look for correctness bugs, unhandled edge cases, security problems
    (injection, secrets, unsafe permissions in workflows), race conditions
    and regressions for existing callers.
@@ -119,6 +131,11 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
      functionality, evidence that the behaviour and its callers are gone (`gone`
      coverage of production code) is the relevant proof; never demand a
      fabricated replacement test for it.
+   - When the repo's intent requires the owner's acceptance or recorded
+     evidence for a production behaviour change, an `expected-value` change
+     that alters existing production behaviour is `justified` only when the
+     change shows that acceptance and evidence; the issue asking for it is not
+     enough.
    - For a bug fix, the observed failing regression against unfixed code and
      the passing result after the fix show the replacement catches that bug. A boolean claim, a vacuous
      assertion or the implementer's own assertion is not proof.
@@ -186,7 +203,8 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
 6. {{PREVIOUS_FINDINGS}}
 7. Repo review checklists: {{REVIEW_CHECKLISTS}}
    When that is empty, the repo has no checklist that applies to this
-   change; do nothing more for this step. Otherwise follow it: report every
+   change; do nothing more for this step. The section can also carry the
+   owner's design intent from `INTENT.md`. Otherwise follow it: report every
    listed item in the reply `checklist` array as `met`, `missing` or
    `not applicable` with a short note. Every `missing` item is also a
    blocking **finding**. If the section says the checklist file is

@@ -129,6 +129,10 @@ function makeGh(prs: SearchPr[], store: Row[], failComments = false) {
     if (args[0] === "api" && args[1]?.endsWith("/files")) {
       return Promise.resolve("[]");
     }
+    // These repos have no INTENT.md (Issue #5675).
+    if (args[0] === "api" && args[1]?.includes("/contents/INTENT.md")) {
+      return Promise.reject(new Error("gh: Not Found (HTTP 404)"));
+    }
     if (args[0] === "api" && args[1]?.endsWith("/comments")) {
       if (failComments) {
         return Promise.reject(new Error("gh: HTTP 500: Internal Server Error"));
