@@ -62,12 +62,20 @@ const FINDING: ReviewFinding = {
   fix: "leave it for the reviewer",
 };
 
-function verifierWithFinding(): PrePrVerifierResult {
+/** The same defect as {@link FINDING}, worded differently by a second model run. */
+const REWORDED_FINDING: ReviewFinding = {
+  ...FINDING,
+  problem: "the same stubbed defect, reworded by the re-run's verifier",
+};
+
+function verifierWithFinding(
+  finding: ReviewFinding = FINDING,
+): PrePrVerifierResult {
   return {
     status: "checked",
     review: {
       summary: "one problem",
-      findings: [FINDING],
+      findings: [finding],
       testChanges: "none",
       testChangeNotes: [],
       unrelatedIssues: [],
@@ -129,12 +137,14 @@ interface Outcome {
 
 /**
  * Drives the real completion attempt. The first pre-PR verifier call reports
- * {@link FINDING}; the re-run's call is not checked. The recovery invocation
- * fails with `claudeError` before it returns a verdict.
+ * {@link FINDING}; the re-run's call returns `rerunVerifier`, not checked by
+ * default. The recovery invocation fails with `claudeError` before it returns
+ * a verdict.
  */
 async function runWithRecoveryFailure(
   summary: string,
   claudeError: Error,
+  rerunVerifier: PrePrVerifierResult = verifierNotChecked(),
 ): Promise<Outcome> {
   const repoPath = await Deno.makeTempDir();
   const workDir = await Deno.makeTempDir();
@@ -224,7 +234,7 @@ async function runWithRecoveryFailure(
       runPrePrVerifier: () => {
         verifierCalls++;
         return Promise.resolve(
-          verifierCalls === 1 ? verifierWithFinding() : verifierNotChecked(),
+          verifierCalls === 1 ? verifierWithFinding() : rerunVerifier,
         );
       },
     },
@@ -344,6 +354,37 @@ Deno.test(
       ),
       true,
     );
+  },
+);
+
+Deno.test(
+  "completion - a note refused before it started and the re-run's verifier rewords the same finding: the comment has one verifier section (Issue #5659)",
+  async () => {
+    const outcome = await runWithRecoveryFailure(
+      SUMMARY_WITH_PLACEHOLDER,
+      new HostDiskParkError(
+        "ephemeral cargo root over budget (stub) — parked",
+        false,
+      ),
+      verifierWithFinding(REWORDED_FINDING),
+    );
+
+    assertEquals(outcome.status, "continue");
+    assertEquals(outcome.verifierCalls, 2);
+    const onPr = outcome.posted.filter((comment) => comment.number === 4412);
+    assertEquals(onPr.length, 1);
+    const body = onPr[0]!.body;
+    assertStringIncludes(body, FINDING.problem);
+    assertEquals(
+      occurrences(body, "**The pre-PR verifier found blocking problems.**"),
+      1,
+    );
+    assert(
+      !body.includes(REWORDED_FINDING.problem),
+      "the re-run's reworded verifier section must not be posted as well",
+    );
+    assertEquals(occurrences(body, "**Unfilled result placeholder.**"), 1);
+    assertStringIncludes(body, UNDELIVERED_INTRO);
   },
 );
 

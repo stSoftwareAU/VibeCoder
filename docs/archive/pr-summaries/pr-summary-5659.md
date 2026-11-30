@@ -43,7 +43,13 @@ comment. Its log line no longer says the note could not be delivered. Closes
   `worker/deno/lib/phases/completion_phase.ts` posts the first report's
   sections. It then adds each re-run section whose text is not already among
   them, and each standing violation whose text is new. On an unchanged head,
-  every gate that does not call a model re-renders the same text.
+  every gate that does not call a model re-renders the same text. The pre-PR
+  verifier is the one section that comes from a model run
+  (`deps.claude.runPrePrVerifier`), so if the park has cleared by the re-run it
+  can report the same defects in other words. Its sections are matched by gate,
+  not text: a re-run section that starts with `PRE_PR_VERIFIER_COMMENT_HEADING`
+  is left out when the first report already has one. A re-run verifier section
+  is still added when the first report had none.
 - **Re-run with no findings:** when the re-run reports nothing,
   `postCompletionAdvisory` posts the first report on its own. Without this, a
   first report whose only finding came from the verifier would reach no one.
@@ -83,7 +89,8 @@ Files changed:
 - `worker/deno/lib/issue_worker_types.ts`: adds `PhaseState`'s
   `completionNoteUndelivered`, and documents what `completionAdvisoryComment`
   holds in that case.
-- `worker/deno/lib/phases/completion_phase.ts`: adds `undeliveredNoteFindings`.
+- `worker/deno/lib/phases/completion_phase.ts`: adds `undeliveredNoteFindings`,
+  which matches the pre-PR verifier's sections by their heading.
   `reportSummaryRuleBlock` and `postCompletionAdvisory` both use it, and the
   intro is split into an opening and an outcome.
 - `docs/workflows/issue-processing.md`: the reviewer-note paragraph names the
@@ -107,7 +114,9 @@ Issue numbers this diff adds as provenance:
   against the unfixed production code, with no test double changed. Tests (a)
   and (b) failed with "Expected actual … to contain: 'a stubbed first-report
   finding that must reach the reviewer'". Test (c) failed on its "no warn says
-  `could not be delivered`" check. All 3 pass after the fix.
+  `could not be delivered`" check. Test (d), added for the pre-PR verifier's
+  finding, failed against the branch before the heading match: the comment had 2
+  verifier sections where 1 was expected. All 4 pass after the fix.
 - **regression test** —
   `worker/deno/tests/completion_undelivered_note_5659_test.ts`
 
@@ -134,7 +143,16 @@ Issue numbers this diff adds as provenance:
     carries only the re-run's report, without the verifier finding, under
     today's intro. No warning says "could not be delivered", and one says "The
     agent invocation carrying the in-session completion note failed".
-- Regression: 9 files passed, 77 tests, 0 failed. The files are
+  - (d) The refusal of (a), but the re-run's verifier runs and reports the same
+    defect in other words. The comment carries the first report's finding,
+    exactly one "The pre-PR verifier found blocking problems." heading, not the
+    reworded finding, and the placeholder section once.
+- After the heading match: the 4 #5659 tests pass, and
+  `completion_phase_advisory_gates_4234_test.ts`,
+  `completion_phase_pre_pr_verifier_3395_test.ts`,
+  `pre_pr_verifier_3395_test.ts` and `summary_rule_gate_retry_test.ts` pass with
+  them (120 tests, 0 failed).
+- Before the heading match: 9 files passed, 77 tests, 0 failed. The files are
   `completion_undelivered_note_5659_test.ts`,
   `completion_phase_advisory_gates_4234_test.ts`,
   `completion_draft_ready_4952_test.ts` (its draft intro assertions still pass
@@ -148,10 +166,10 @@ Issue numbers this diff adds as provenance:
 - The undelivered opening joined with the draft outcome has no test of its own.
   The outcome text comes from the same branch the #4952 draft tests already
   cover.
-- `./quality.sh < /dev/null` on the final code: exit 0, "Result: PASSED (with
-  skipped checks)". The gate itself skipped config integration and checkov. A
-  first run, under a 600-second `timeout`, was cut off after its static stages
-  had passed.
+- `./quality.sh < /dev/null` before the heading match: exit 0, "Result: PASSED
+  (with skipped checks)". The gate itself skipped config integration and
+  checkov. A first run, under a 600-second `timeout`, was cut off after its
+  static stages had passed.
 
 ## Not done
 

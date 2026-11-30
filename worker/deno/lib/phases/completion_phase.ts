@@ -56,6 +56,7 @@ import {
 } from "../pr_summary_loader.ts";
 import {
   buildPrePrVerifierGateComment,
+  PRE_PR_VERIFIER_COMMENT_HEADING,
   prePrVerifierBlocked,
   prePrVerifierBlockReason,
   type PrePrVerifierResult,
@@ -875,7 +876,9 @@ async function postCompletionAdvisory(
  * The reviewer comment when the in-session note never reached the agent
  * (Issue #5659): the first report, which still describes the unchanged
  * head, plus each section and standing violation only the re-run reported,
- * so no finding is posted twice.
+ * so no finding is posted twice. The pre-PR verifier is a model run, so its
+ * re-run section can word the same findings differently; it is matched by its
+ * heading, not its text, and left out when the first report has one.
  */
 function undeliveredNoteFindings(
   first: SummaryRuleRunVerdict,
@@ -885,8 +888,12 @@ function undeliveredNoteFindings(
     first.sections && first.sections.length > 0
       ? first.sections
       : [first.comment];
+  const isVerifierSection = (section: string) =>
+    section.trimStart().startsWith(PRE_PR_VERIFIER_COMMENT_HEADING);
+  const firstHasVerifier = firstSections.some(isVerifierSection);
   const added = (rerun?.sections ?? []).filter((section) =>
-    !firstSections.includes(section)
+    !firstSections.includes(section) &&
+    !(firstHasVerifier && isVerifierSection(section))
   );
   const violations: StandingViolation[] = [...(first.standingViolations ?? [])];
   for (const violation of rerun?.standingViolations ?? []) {
