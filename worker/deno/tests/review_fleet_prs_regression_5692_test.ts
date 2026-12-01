@@ -696,7 +696,7 @@ Deno.test("an expected-value note on an unscannable file is not approved", async
     base: { "tests/fee_test.ts": BASE_FEE },
     head: { "tests/fee_test.ts": HEAD_FEE },
     issueCreatedAt: "2026-01-01T00:00:00Z",
-  }, { notes: [feeNote()] });
+  }, { testChanges: "meaningful", notes: [feeNote()] });
   assertFinding(r, "the superseded-contract check could not run");
   assertEquals(r.approved, []);
 });
