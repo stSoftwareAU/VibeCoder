@@ -336,6 +336,38 @@ Deno.test("hardKillSilentFor names a line timestamp later than the capture (Issu
   );
 });
 
+Deno.test("hardKillSilentFor uses the host clock when no log timestamp was read (Issue #5674)", () => {
+  assertEquals(
+    hardKillSilentFor(recordWith({
+      capturedAt: CLOCKS_CAPTURED,
+      lastLogTimestamp: "unknown",
+      lastLogModifiedAt: "2026-11-30T07:30:08.000Z",
+    })),
+    `28s by ${TWO_CLOCK_PREFIX}`,
+  );
+});
+
+Deno.test("hardKillSilentFor rejects a modified time later than capture (Issue #5674)", () => {
+  const fields = {
+    capturedAt: CLOCKS_CAPTURED,
+    lastLogModifiedAt: "2026-11-30T07:30:37.000Z",
+  };
+  assertEquals(
+    hardKillSilentFor(recordWith({
+      ...fields,
+      lastLogTimestamp: CLOCKS_LINE,
+    })),
+    "40m 28s",
+  );
+  assertEquals(
+    hardKillSilentFor(recordWith({
+      ...fields,
+      lastLogTimestamp: "unknown",
+    })),
+    "unknown",
+  );
+});
+
 Deno.test("hardKillSilentFor is unknown for a timestamp with no trailing Z", () => {
   assertEquals(
     hardKillSilentFor(recordWith({ lastLogTimestamp: "2026-11-11 16:53:16" })),
