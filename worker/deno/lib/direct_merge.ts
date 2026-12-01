@@ -17,7 +17,10 @@ import {
   rollupToCombinedStatusResponse,
 } from "./check_runs_batch.ts";
 import { fetchPRBranchStateBatch } from "./pr_branch_state.ts";
-import { decideMilestoneBaseMerge } from "./milestone_children_gate.ts";
+import {
+  decideMilestoneBaseMerge,
+  readCompareBehindBy,
+} from "./milestone_children_gate.ts";
 import {
   forkSyncDowngradeWarning,
   isMergeCommitNotAllowed,
@@ -1095,6 +1098,13 @@ export async function enforcePreMergeRequirements(
  * no head SHA is refused outright, since an unpinnable merge cannot be tied to
  * the verdict that allowed it.
  *
+ * Merge-result freshness (Issue #5693): `--match-head-commit` pins only the
+ * head, so just before the merge the gated head SHA is compared with the base
+ * once more. A head that no longer contains the base tip is a `behind_target`
+ * deferral, and an unreadable comparison refuses the merge (fail closed).
+ * GitHub's merge API takes no expected base, so this narrows the window to one
+ * round trip rather than closing it.
+ *
  * @param repo - Repository in "owner/repo" format
  * @param prNumber - Pull request number
  * @param ghCommandFn - Injectable gh command runner (defaults to runGhCommand)
@@ -1280,6 +1290,38 @@ export async function directMergePr(
       };
     }
     mergeMethod = method.value;
+  }
+
+  // Final freshness recheck (Issue #5693). When the head is level with the base
+  // tip the base is an ancestor of the head, so the squash or merge-commit
+  // result has the same tree as the head CI validated (the commit SHA differs,
+  // the tree does not). The merge API has no expected-base parameter, so this
+  // narrows the window to one round trip rather than closing it.
+  const freshnessBase = gate.value.baseRefName ?? "";
+  if (!freshnessBase) {
+    return {
+      ok: false,
+      error: new Error(
+        `Refusing to direct-merge PR #${prNumber} in ${repo}: the pre-merge gate did not report the base branch, so the head's freshness cannot be confirmed. Failing closed; will retry on the next maintenance scan (Issue #5693).`,
+      ),
+    };
+  }
+  const freshness = await readCompareBehindBy(
+    repo,
+    freshnessBase,
+    headSha,
+    ghCommandFn,
+  );
+  if (!freshness.ok) {
+    return {
+      ok: false,
+      error: new Error(
+        `Refusing to direct-merge PR #${prNumber} in ${repo}: could not confirm head ${headSha} still contains the tip of ${freshnessBase} (${freshness.detail}). Failing closed; will retry on the next maintenance scan (Issue #5693).`,
+      ),
+    };
+  }
+  if (freshness.behindBy > 0) {
+    return { ok: true, value: { merged: false, blocked: "behind_target" } };
   }
 
   try {

@@ -29,7 +29,7 @@ function countingGate(counter: { calls: number }): PreMergeGateFn {
     counter.calls++;
     return Promise.resolve({
       ok: true,
-      value: { allowed: true, headSha: HEAD_SHA },
+      value: { allowed: true, headSha: HEAD_SHA, baseRefName: DEFAULT_BRANCH },
     });
   };
 }
@@ -64,6 +64,8 @@ function ghDefaultBranchPr(
         : Promise.resolve(opts.rules);
     }
     if (joined.includes("/comments")) return Promise.resolve("[]");
+    // Issue #5693: the head is level with the base tip.
+    if (joined.includes("/compare/")) return Promise.resolve("0");
     if (joined.startsWith("api repos/")) {
       return Promise.resolve(DEFAULT_BRANCH);
     }

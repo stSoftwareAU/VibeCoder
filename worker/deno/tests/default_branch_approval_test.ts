@@ -31,7 +31,10 @@ const FLEET = ["VibeCoderST", "stservice"];
 
 /** Gate that always allows — the PRs in these fixtures are green. */
 const allowingGate: PreMergeGateFn = () =>
-  Promise.resolve({ ok: true, value: { allowed: true, headSha: HEAD_SHA } });
+  Promise.resolve({
+    ok: true,
+    value: { allowed: true, headSha: HEAD_SHA, baseRefName: DEFAULT_BRANCH },
+  });
 
 /**
  * `gh` stub for a PR whose base IS the repository default branch. Records
@@ -49,6 +52,8 @@ function ghForDefaultBranchPr(
       return Promise.resolve(base);
     }
     if (joined.includes("/comments")) return Promise.resolve("[]");
+    // Issue #5693: the head is level with the base tip.
+    if (joined.includes("/compare/")) return Promise.resolve("0");
     if (joined.startsWith("api repos/")) return Promise.resolve(DEFAULT_BRANCH);
     if (joined.includes("pr merge")) return Promise.resolve("merged");
     throw new Error(`Unexpected gh command: ${joined}`);

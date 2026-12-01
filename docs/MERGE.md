@@ -639,6 +639,59 @@ still behind (`behind_target`), or while the head moved since the CI read
 synced head — and `directMergePr` passes `--match-head-commit` so GitHub
 rejects the merge if the head moved after the gate read it (Issue #2809).
 
+#### Merge-result freshness (Issue #5693)
+
+Just before `gh pr merge`, `directMergePr` re-reads
+`gh api repos/<repo>/compare/<base>...<gated head SHA> --jq .behind_by`. Behind
+by more than 0 defers the PR as `behind_target` with no merge call. An
+unreadable or empty answer refuses the merge (fail closed) and the next
+maintenance scan retries it. This closes two gaps: the base advancing (for
+example a concurrent merge) between the gate's freshness read and the merge
+call, and the batch branch-state read in `pr_branch_state.ts`, which reads a
+missing comparison as 0 behind.
+
+This proves the exact delivered content was validated. When the gated head is
+level with the base tip, the base is an ancestor of the head. So the tree
+GitHub produces is the head's tree, for squash and for merge-commit alike, and
+that is the tree the required checks ran on. The merge commit SHA differs from
+the head SHA; the tree does not. No extra CI run is needed when nothing changed
+(an unchanged result reuses its evidence). A base that moved sends the PR back
+through branch-update maintenance, a plain merge push (no force-push) that
+re-runs the required checks on the new head.
+
+Paths checked:
+
+- Direct merge (`directMergePr`): CI re-read at merge time, behind check, head
+  pin, and the final base recheck.
+- GitHub auto-merge (`enableAutoMerge` in `pr_auto_merge.ts`): GitHub merges
+  once the required checks pass. Freshness against a moved base is GitHub's own
+  job, and it holds only where the branch rule requires branches to be up to
+  date (strict) or a merge queue is used. A base with no required checks is
+  routed through the gated direct merge (Issue #4375). A merge-queue base is
+  left to the queue (Issue #4424).
+- Milestone rollup into the default branch: the rollup PR is held to the
+  default branch's protection or merge queue. Under the approved-default-branch
+  policy for a base with no required checks, it takes the direct path above,
+  including the final recheck. So the combined milestone result is validated
+  before it reaches the default branch.
+- Milestone sync and repair (`sync/milestone-*`, `milestone-fix/*`): these take
+  the direct path with `--merge`, so the same recheck applies.
+- Retry: every deferral (`behind_target`, `head_moved`, `checks_pending`)
+  re-reads CI and the branch state on the next scan; no stale verdict is
+  cached.
+
+Residual GitHub limitations:
+
+- GitHub's merge API takes an expected head SHA but no expected base. The final
+  recheck narrows the window to one API round trip but cannot close it. Only
+  strict up-to-date protection or a merge queue closes it on GitHub's side.
+- On a base whose required checks are not strict, native auto-merge can land a
+  head that is behind the base. The worker does not change branch protection.
+- Under the approved-default-branch policy, the approval is not tied to the
+  head commit. GitHub's "dismiss stale approvals" is a branch-protection
+  setting, and such a base has none, so an approval given before a repair push
+  still counts.
+
 #### The milestone base is behind the default branch
 
 The same defer-and-retry shape covers the *base* as well as the head

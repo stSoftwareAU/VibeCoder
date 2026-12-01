@@ -265,6 +265,10 @@ function notAheadRouteGh(
           : { ahead_by: 0, files: [] },
       ));
     }
+    // Issue #5693: the head is level with the base tip.
+    if (key.includes("/compare/") && key.includes(".behind_by")) {
+      return Promise.resolve("0\n");
+    }
     if (args[0] === "pr" && args[1] === "view" && key.includes("headRefOid")) {
       return Promise.resolve(JSON.stringify({
         headSha: HEAD_SHA,

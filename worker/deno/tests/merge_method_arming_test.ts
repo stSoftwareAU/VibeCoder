@@ -192,6 +192,8 @@ function fixGh(
         : Promise.resolve("a".repeat(40));
     }
     if (args.includes(".status")) return Promise.resolve(status);
+    // Issue #5693: the head is level with the base tip.
+    if (args.includes(".behind_by")) return Promise.resolve("0");
     return Promise.resolve("");
   };
   return { calls, gh };
@@ -206,10 +208,15 @@ function mergeAttempts(calls: string[][]): string[] {
     );
 }
 
-/** The `gh api` calls that read a comparison between two refs. */
+/**
+ * The `gh api` calls that read the merge-method comparison (the one that
+ * asks for `.merge_base_commit.sha`). It does not count the pre-merge
+ * freshness recheck (`.behind_by`) added by Issue #5693.
+ */
 function compareCalls(calls: string[][]): string[][] {
   return calls.filter((args) =>
-    args[0] === "api" && args[1]?.includes("/compare/")
+    args[0] === "api" && args[1]?.includes("/compare/") &&
+    args.includes(".merge_base_commit.sha")
   );
 }
 
@@ -337,6 +344,8 @@ function allowingGate(
 Deno.test("directMergePr - a milestone sync head merges as a merge commit", async () => {
   const { calls, gh } = recorder((args) => {
     if (args[1] === "view") return "milestone/863";
+    // Issue #5693: the head is level with the base tip.
+    if (args.includes(".behind_by")) return "0";
     if (args[0] === "api") return "main";
     return "";
   });
@@ -344,7 +353,7 @@ Deno.test("directMergePr - a milestone sync head merges as a merge commit", asyn
     "owner/repo",
     11,
     gh,
-    allowingGate(SYNC_HEAD),
+    allowingGate(SYNC_HEAD, true, "milestone/863"),
   );
   assert(result.ok, !result.ok ? result.error.message : "");
   const merge = mergeCall(calls);
@@ -355,6 +364,8 @@ Deno.test("directMergePr - a milestone sync head merges as a merge commit", asyn
 Deno.test("directMergePr - an ordinary head still squashes", async () => {
   const { calls, gh } = recorder((args) => {
     if (args[1] === "view") return "milestone/863";
+    // Issue #5693: the head is level with the base tip.
+    if (args.includes(".behind_by")) return "0";
     if (args[0] === "api") return "main";
     return "";
   });
@@ -362,7 +373,7 @@ Deno.test("directMergePr - an ordinary head still squashes", async () => {
     "owner/repo",
     12,
     gh,
-    allowingGate("issue-1048-fix"),
+    allowingGate("issue-1048-fix", true, "milestone/863"),
   );
   assert(result.ok, !result.ok ? result.error.message : "");
   assert(mergeCall(calls).includes("--squash"));

@@ -97,6 +97,8 @@ function guardMock(onMerge: () => void) {
       return Promise.resolve("milestone/x");
     }
     if (joined.includes("default_branch")) return Promise.resolve("main");
+    // Issue #5693: the head is level with the base tip.
+    if (joined.includes("/compare/")) return Promise.resolve("0");
     if (joined.includes("pr merge")) {
       onMerge();
       return Promise.resolve("Merged");
@@ -191,7 +193,14 @@ Deno.test("direct_merge - directMergePr merges an unverified PR when allowNoChec
       options?.allowNoChecks
         // Issue #3946: an allowed outcome names the SHA its checks were read
         // for, so directMergePr can pin the merge to it.
-        ? { ok: true, value: { allowed: true, headSha: HEAD_SHA } }
+        ? {
+          ok: true,
+          value: {
+            allowed: true,
+            headSha: HEAD_SHA,
+            baseRefName: "milestone/x",
+          },
+        }
         : { ok: true, value: { allowed: false, reason: "no_checks" } },
     );
 
