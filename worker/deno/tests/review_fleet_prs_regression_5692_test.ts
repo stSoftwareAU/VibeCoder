@@ -25,13 +25,14 @@ import {
 const HEAD = "a".repeat(40);
 const MERGE_BASE = "b".repeat(40);
 const BASE_COMMIT = "c0ffee1" + "0".repeat(33);
+const PARENT_COMMIT = "9a9a9a9" + "0".repeat(33);
 const REQUIRED = "The fee for a standard order is five";
 
 interface Commit {
   sha: string;
   date: string;
   file: string;
-  patch?: string;
+  parent?: string;
 }
 
 interface Fx {
@@ -45,6 +46,11 @@ interface Fx {
   compareError?: Error;
   issueCreatedAt?: string;
   commits?: Commit[];
+  // File texts at a base commit's parent, keyed by the parent sha.
+  parentFiles?: Record<string, Record<string, string>>;
+  noMergeBase?: boolean;
+  // Paths whose contents read at the merge base fails (not a 404).
+  baseReadError?: string;
 }
 
 function answer(args: string[], fx: Fx): string {
@@ -71,8 +77,12 @@ function answer(args: string[], fx: Fx): string {
   if (endpoint.startsWith("repos/acme/widgets/compare/")) {
     if (fx.compareError) throw fx.compareError;
     return JSON.stringify({
-      merge_base: MERGE_BASE,
-      files: fx.compareFiles ?? [],
+      merge_base: fx.noMergeBase ? undefined : MERGE_BASE,
+      files: fx.compareFiles ??
+        Object.keys(fx.head ?? {}).map((filename) => ({
+          filename,
+          status: "modified",
+        })),
     });
   }
   const file = /^repos\/acme\/widgets\/contents\/(.+)\?ref=(.+)$/.exec(
@@ -81,7 +91,11 @@ function answer(args: string[], fx: Fx): string {
   if (file) {
     const path = file[1]!.split("/").map(decodeURIComponent).join("/");
     const ref = decodeURIComponent(file[2]!);
-    const text = (ref === MERGE_BASE ? fx.base : fx.head)?.[path];
+    if (ref === MERGE_BASE && path === fx.baseReadError) {
+      throw new Error("gh: HTTP 500 Server Error");
+    }
+    const text =
+      (ref === MERGE_BASE ? fx.base : fx.parentFiles?.[ref] ?? fx.head)?.[path];
     if (text === undefined) throw new Error("gh: Not Found (HTTP 404)");
     return JSON.stringify({
       type: "file",
@@ -92,19 +106,15 @@ function answer(args: string[], fx: Fx): string {
   const list = /^repos\/acme\/widgets\/commits\?(.+)$/.exec(endpoint);
   if (list) {
     const q = new URLSearchParams(list[1]);
-    assertEquals(q.get("sha"), MERGE_BASE);
     const since = q.get("since") ?? "";
     const path = q.get("path");
+    if (q.get("sha") !== MERGE_BASE) return "[]";
+    // Newest first, as GitHub lists them.
     return JSON.stringify(
       (fx.commits ?? []).filter((c) => c.date >= since && c.file === path)
-        .map((c) => ({ sha: c.sha, date: c.date })),
+        .sort((x, y) => y.date.localeCompare(x.date))
+        .map((c) => ({ sha: c.sha, date: c.date, parent: c.parent })),
     );
-  }
-  const one = /^repos\/acme\/widgets\/commits\/([0-9a-f]{40})$/.exec(endpoint);
-  if (one) {
-    const c = (fx.commits ?? []).find((x) => x.sha === one[1]);
-    if (c === undefined) throw new Error("gh: Not Found (HTTP 404)");
-    return JSON.stringify([{ filename: c.file, patch: c.patch }]);
   }
   throw new Error(`unexpected gh call: ${args.join(" ")}`);
 }
@@ -331,9 +341,13 @@ const FEE_COMMIT: Commit = {
   sha: BASE_COMMIT,
   date: "2026-06-01T00:00:00Z",
   file: "tests/fee_test.ts",
-  patch:
-    '@@ -1,2 +1,2 @@\n Deno.test("fee is charged", () => {\n-  assertEquals(fee, 3);\n+  assertEquals(fee, 7);\n',
+  parent: PARENT_COMMIT,
 };
+const PARENT_FEE = `Deno.test("fee is charged", () => {
+  assertEquals(fee, 3);
+});
+`;
+const PARENT_FILES = { [PARENT_COMMIT]: { "tests/fee_test.ts": PARENT_FEE } };
 
 Deno.test("an old issue changes the expected amount despite a newer base contract", async () => {
   const r = await assess({
@@ -341,9 +355,11 @@ Deno.test("an old issue changes the expected amount despite a newer base contrac
     head: { "tests/fee_test.ts": HEAD_FEE },
     issueCreatedAt: "2026-01-01T00:00:00Z",
     commits: [FEE_COMMIT],
+    parentFiles: PARENT_FILES,
   }, { notes: [feeNote()] });
   assertEquals(r.retry, undefined);
-  assertFinding(r, "c0ffee1");
+  assertFinding(r, "oldest c0ffee1");
+  assertFinding(r, "one of 1 base commits since");
   assertFinding(
     r,
     "issue text alone does not authorise replacing a newer contract",
@@ -358,6 +374,7 @@ Deno.test("an authorised contract change passes: the issue is newer than the bas
     head: { "tests/fee_test.ts": HEAD_FEE },
     issueCreatedAt: "2026-07-01T00:00:00Z",
     commits: [FEE_COMMIT],
+    parentFiles: PARENT_FILES,
   }, { notes: [feeNote()] });
   assertEquals(r.findings, []);
   assertEquals(r.retry, undefined);
@@ -369,15 +386,17 @@ Deno.test("a missing issue creation time is a finding, not a pass", async () => 
     base: { "tests/fee_test.ts": BASE_FEE },
     head: { "tests/fee_test.ts": HEAD_FEE },
     commits: [FEE_COMMIT],
+    parentFiles: PARENT_FILES,
   }, { notes: [feeNote()] });
   assertFinding(r, "superseded-contract check could not run");
   assertEquals(r.approved, []);
 });
 
-Deno.test("eleven base changes since the issue fail closed", async () => {
-  const commits = Array.from({ length: 11 }, (_, i) => ({
+Deno.test("one hundred base changes since the issue fail closed", async () => {
+  const commits = Array.from({ length: 100 }, (_, i) => ({
     ...FEE_COMMIT,
     sha: `${i.toString(16).padStart(2, "0")}${"1".repeat(38)}`,
+    date: `2026-06-01T00:00:${String(i % 60).padStart(2, "0")}Z`,
   }));
   const r = await assess({
     base: { "tests/fee_test.ts": BASE_FEE },
@@ -449,6 +468,7 @@ Deno.test("scan: a file absent at the merge base loses nothing; a renamed file r
   );
   assertEquals(r.mergeBase, MERGE_BASE);
   assertEquals([...r.lost.keys()], ["tests/new_fee_test.ts"]);
+  assertEquals(r.basePaths.get("tests/new_fee_test.ts"), "tests/fee_test.ts");
   assertEquals(r.lost.get("tests/new_fee_test.ts"), [
     'Deno.test("charges the express fee", () => {',
     'assertEquals(fee("express"), 9);',
@@ -497,12 +517,13 @@ Deno.test("lostStatements: a reformat is not a loss, a changed value is", () => 
   assertEquals(squash(" a, b\n\tc "), "abc");
 });
 
-Deno.test("lostStatements: duplicates are reported once, in order", () => {
+Deno.test("lostStatements: every base occurrence beyond the head count is lost, in order", () => {
   const base =
     "assertEquals(a, 1);\nassertEquals(b, 2);\nassertEquals(a, 1);\n";
   assertEquals(lostStatements(base, [""]), [
     "assertEquals(a, 1);",
     "assertEquals(b, 2);",
+    "assertEquals(a, 1);",
   ]);
 });
 
@@ -521,4 +542,213 @@ Deno.test("hostile input: squash and lostStatements on long whitespace and comma
   assertEquals(lostStatements("assertEquals(a, 1);", [hostile]), [
     "assertEquals(a, 1);",
   ]);
+});
+
+// ----- new in the multiset design ---------------------------------------------
+
+Deno.test("a commented-out assertion at the head is lost", async () => {
+  const head = `Deno.test("charges the standard fee", () => {
+  // assertEquals(fee("standard"), 5);
+});
+`;
+  const r = await assess({
+    base: { "tests/fee_test.ts": ONE_TEST },
+    head: { "tests/fee_test.ts": head },
+  });
+  assertFinding(r, 'assertEquals(fee("standard"), 5);');
+});
+
+Deno.test("removing one of two identical assertions is lost", () => {
+  const base = "assertEquals(a, 1);\nassertEquals(a, 1);\n";
+  assertEquals(lostStatements(base, ["assertEquals(a, 1);\n"]), [
+    "assertEquals(a, 1);",
+  ]);
+  assertEquals(lostStatements(base, [base]), []);
+});
+
+Deno.test("a declaration wrapped over lines equals the one-line form", () => {
+  const wrapped = 'Deno.test(\n  "x",\n  async () => {\n  });';
+  assertEquals(
+    lostStatements('Deno.test("x", async () => {\n});', [wrapped]),
+    [],
+  );
+});
+
+Deno.test("protectedStatements: new declaration shapes", () => {
+  const text = [
+    "@Test",
+    "public void chargesFee() {",
+    '@test "bats case" {',
+    "test_shell_case() {",
+    "function test_other() {",
+    "Describe 'fee' {",
+    "  It 'charges' {",
+    "    $x | Should -Be 5",
+    "# assert(commented)",
+    "  }",
+  ].join("\n");
+  assertEquals(protectedStatements(text), [
+    "public void chargesFee() {",
+    '@test "bats case" {',
+    "test_shell_case() {",
+    "function test_other() {",
+    "Describe 'fee' {",
+    "It 'charges' {",
+    "$x | Should -Be 5",
+  ]);
+});
+
+Deno.test("hostile input: the new declaration and assertion regexes stay linear", () => {
+  const start = performance.now();
+  const ws = " ".repeat(200_000);
+  protectedStatements(`@test${ws}x`);
+  protectedStatements(`${ws}test_${"a".repeat(200_000)}`);
+  protectedStatements(`function${ws}test_x${ws}(`);
+  protectedStatements(`It${ws}`);
+  protectedStatements(`Should${ws}x`);
+  protectedStatements(`@Test\n${"a ".repeat(100_000)}`);
+  assert(performance.now() - start < 2000, "regexes are not linear");
+});
+
+Deno.test("re-wrapped base change after the issue is still superseded", async () => {
+  const base = `Deno.test("fee is charged", () => {
+  assertEquals(
+    fee,
+    7,
+  );
+});
+`;
+  const parent = `Deno.test("fee is charged", () => {
+  assertEquals(
+    fee,
+    3,
+  );
+});
+`;
+  const r = await assess({
+    base: { "tests/fee_test.ts": base },
+    head: { "tests/fee_test.ts": HEAD_FEE },
+    issueCreatedAt: "2026-01-01T00:00:00Z",
+    commits: [FEE_COMMIT],
+    parentFiles: { [PARENT_COMMIT]: { "tests/fee_test.ts": parent } },
+  }, { notes: [feeNote()] });
+  assertFinding(r, "issue text alone does not authorise");
+  assertEquals(r.approved, []);
+});
+
+Deno.test("a statement already present before the oldest post-issue commit is not superseded", async () => {
+  const r = await assess({
+    base: { "tests/fee_test.ts": BASE_FEE },
+    head: { "tests/fee_test.ts": HEAD_FEE },
+    issueCreatedAt: "2026-01-01T00:00:00Z",
+    commits: [FEE_COMMIT],
+    parentFiles: { [PARENT_COMMIT]: { "tests/fee_test.ts": BASE_FEE } },
+  }, { notes: [feeNote()] });
+  assertEquals(r.findings, []);
+  assertEquals(r.approved.length, 1);
+});
+
+Deno.test("superseded check on a renamed test file uses the base path", async () => {
+  const r = await assess({
+    base: { "tests/old_fee_test.ts": BASE_FEE },
+    head: { "tests/fee_test.ts": HEAD_FEE },
+    compareFiles: [{
+      filename: "tests/fee_test.ts",
+      status: "renamed",
+      previous_filename: "tests/old_fee_test.ts",
+    }],
+    issueCreatedAt: "2026-01-01T00:00:00Z",
+    commits: [{ ...FEE_COMMIT, file: "tests/old_fee_test.ts" }],
+    parentFiles: {
+      [PARENT_COMMIT]: { "tests/old_fee_test.ts": PARENT_FEE },
+    },
+  }, { notes: [feeNote()] });
+  assertFinding(r, "issue text alone does not authorise");
+});
+
+Deno.test("a contents read error at the merge base is a retry", async () => {
+  const r = await assess({
+    base: { "tests/fee_test.ts": TWO_TESTS },
+    head: { "tests/fee_test.ts": ONE_TEST },
+    baseReadError: "tests/fee_test.ts",
+  });
+  assert(r.retry?.includes("HTTP 500"), String(r.retry));
+});
+
+Deno.test("compare with no merge base is a retry", async () => {
+  const r = await assess({ noMergeBase: true });
+  assert(r.retry?.includes("no merge base"), String(r.retry));
+});
+
+Deno.test("an edited file not in the compare list is reported as not scanned", async () => {
+  const r = await assess({
+    compareFiles: [],
+    base: { "tests/fee_test.ts": TWO_TESTS },
+    head: { "tests/fee_test.ts": ONE_TEST },
+  });
+  assertFinding(r, "could not be scanned");
+  assertFinding(r, "not in the compare file list");
+});
+
+Deno.test("an expected-value note on an unscannable file is not approved", async () => {
+  const r = await assess({
+    compareFiles: [],
+    base: { "tests/fee_test.ts": BASE_FEE },
+    head: { "tests/fee_test.ts": HEAD_FEE },
+    issueCreatedAt: "2026-01-01T00:00:00Z",
+  }, { notes: [feeNote()] });
+  assertFinding(r, "the superseded-contract check could not run");
+  assertEquals(r.approved, []);
+});
+
+Deno.test("scan: a file absent at the head, or with nothing recognised, is not scanned", async () => {
+  const r = await scanRemovedProtection(
+    {
+      repo: "acme/widgets",
+      headSha: HEAD,
+      baseRef: "main",
+      testChanges: {
+        removed: [],
+        edited: ["tests/gone_test.ts", "tests/plain_test.ts"],
+      },
+    },
+    fakeGh({
+      base: {
+        "tests/gone_test.ts": ONE_TEST,
+        "tests/plain_test.ts": "x = 1\n",
+      },
+      head: { "tests/plain_test.ts": "x = 2\n" },
+      compareFiles: [
+        { filename: "tests/gone_test.ts", status: "modified" },
+        { filename: "tests/plain_test.ts", status: "modified" },
+      ],
+    }).runGh,
+  );
+  assertEquals(r.notScanned.map((n) => n.reason), [
+    "absent at the head",
+    "no test declarations or assertions recognised in this file",
+  ]);
+});
+
+Deno.test("scan: more edited files than the read cap are reported as not scanned", async () => {
+  const edited = Array.from({ length: 40 }, (_, i) => `tests/f${i}_test.ts`);
+  const table = Object.fromEntries(edited.map((f) => [f, ONE_TEST]));
+  const r = await scanRemovedProtection(
+    {
+      repo: "acme/widgets",
+      headSha: HEAD,
+      baseRef: "main",
+      testChanges: { removed: [], edited },
+    },
+    fakeGh({
+      base: table,
+      head: table,
+      compareFiles: edited.map((filename) => ({
+        filename,
+        status: "modified",
+      })),
+    }).runGh,
+  );
+  assert(r.notScanned.length > 0);
+  assert(r.notScanned.every((n) => n.reason.includes("contents reads")));
 });

@@ -102,6 +102,8 @@ const PR_VIEW = {
 };
 
 interface Fx {
+  // Files the compare answer lists (Issue #5692); default none.
+  compareFiles?: { filename: string; status: string }[];
   pr?: Record<string, unknown>;
   prError?: Error;
   issues?: Record<string, Record<string, unknown> | Error>;
@@ -198,7 +200,10 @@ function answer(args: string[], fx: Fx): string {
     return JSON.stringify(v);
   }
   if (/^repos\/[^/]+\/[^/]+\/compare\//.test(endpoint)) {
-    return JSON.stringify({ merge_base: MERGE_BASE, files: [] });
+    return JSON.stringify({
+      merge_base: MERGE_BASE,
+      files: fx.compareFiles ?? [],
+    });
   }
   const file = /^repos\/([^/]+\/[^/]+)\/contents\/(.+)\?ref=(.+)$/.exec(
     endpoint,
@@ -1885,7 +1890,10 @@ Deno.test("negative: a head commit id that is not 40 hex characters", async () =
 
 Deno.test("negative: a meaningful change with no note at all is sent back, not approved", async () => {
   const pr = { testChanges: { removed: [], edited: ["tests/retry_test.ts"] } };
-  const { result, calls } = await assess([], { pr });
+  const fx = {
+    compareFiles: [{ filename: "tests/retry_test.ts", status: "modified" }],
+  };
+  const { result, calls } = await assess([], { pr, fx });
   assertEquals(result.checked, true);
   assertEquals(result.approved, []);
   assertEquals(result.findings.length, 1);
@@ -1897,7 +1905,7 @@ Deno.test("negative: a meaningful change with no note at all is sent back, not a
     [],
   );
   // Legal: the same change with one valid note.
-  assertApproved((await assess([note()], { pr })).result);
+  assertApproved((await assess([note()], { pr, fx })).result);
 });
 
 Deno.test("negative: a meaningful change whose only note was malformed (no file) has no usable note", async () => {

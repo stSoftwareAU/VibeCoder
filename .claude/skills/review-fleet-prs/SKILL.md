@@ -76,12 +76,17 @@ escalation.
    pre-PR verifier applies the same brief
    (`prompts/pr_review_brief/prompt.md`, step 5).
    Two deterministic checks run whatever the model classified the change as
-   (Issue #5692), in `scripts/regression_scan.ts` and `scripts/test_change_policy.ts`:
-   (a) test declarations or assertions present at the merge base but gone at
-   the head of an edited test file, with no note for that file, are a finding
-   (re-wrapped or moved statements do not count); (b) an `expected-value` note
-   is a finding when the base branch set the replaced expectation after the
-   governing issue was created. The pre-PR verifier does not run them.
+   (Issue #5692), in `scripts/regression_scan.ts` and
+   `scripts/test_change_policy.ts`: (a) each edited test file is compared at
+   the PR head with the merge base; recognised declarations and assertions with
+   fewer copies at the head (counting every changed test file's head, so a
+   re-wrapped or moved statement is not lost, but a commented-out one is) are a
+   finding when the file has no test-change note, and a file that cannot be
+   read or scanned is reported as not scanned, also a finding without a note;
+   (b) for an `expected-value` note whose quote is found in a governing issue
+   and whose file lost statements, it is a finding when a replaced statement
+   was absent before the base commits made since that issue was created, or
+   when that check cannot run. The pre-PR verifier does not run them.
    - An unjustified removal, skip, weakening or lowered threshold, deletion of
      a failing useful test, or a test changed to make the build pass is a
      blocking finding: the PR goes back to the fleet with a request for

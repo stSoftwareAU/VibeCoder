@@ -1470,12 +1470,18 @@ only while no newer trusted contract supersedes it: when the base branch
 changed that expectation after the issue was filed, keep the newer expectation
 or cite a newer governing issue that requires the change. The fleet reviewer
 checks this deterministically, whatever the model classified the test change
-as: (a) every edited test file is compared at the PR head with the merge base,
-and a finding is raised when test declarations or assertions are gone with no
-test-change note for that file (a statement only re-wrapped or moved into
-another changed test file is not gone); (b) an `expected-value` note is a
-finding when the base set the replaced expectation in a commit made after the
-governing issue was created. Identical source lines or call counts are never
+as. (a) Each edited test file is compared at the PR head with the merge base.
+Declarations and assertions it recognises (Deno/JS, Python, Go, Rust,
+Java/Kotlin, bats/shell and Pester shapes) that have fewer copies at the head
+are a finding when the file has no test-change note. The count covers the head
+of every changed test file, so a re-wrapped or moved statement is not lost, but
+a commented-out one is. A file it cannot read or scan (over its read cap,
+unreadable, or with no recognised statements) is reported as not scanned, also
+a finding when the file has no note. (b) For an `expected-value` note whose
+quote is found in a governing issue and whose file lost statements, it is a
+finding when a replaced statement was absent from the file before the base
+commits made since that issue was created (the base set it after the issue);
+when that check cannot run, it is a finding too. Identical source lines or call counts are never
 demanded; a moved or replacement test, and removal of a "how" assertion, stay
 allowed with a note.
 

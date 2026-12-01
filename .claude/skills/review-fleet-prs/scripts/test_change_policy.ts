@@ -39,7 +39,11 @@ import {
   probeContents,
   validBaseRef,
 } from "./gh_contents.ts";
-import { scanRemovedProtection, squash } from "./regression_scan.ts";
+import {
+  protectedStatements,
+  scanRemovedProtection,
+  squash,
+} from "./regression_scan.ts";
 import { MAX_GOVERNING_ISSUES } from "../../../../worker/deno/lib/governing_issue_limits.ts";
 
 const DEFAULT_CONFIG = new URL("../../../../.config.json", import.meta.url);
@@ -1029,6 +1033,7 @@ async function checkSuperseded(
   note: TestChangeNote,
   lost: readonly string[],
   mergeBase: string,
+  basePath: string,
   ctx: Context,
 ): Promise<SupersededOutcome> {
   const quote = normaliseWs(note.requirementQuote ?? "") !== ""
@@ -1051,7 +1056,7 @@ async function checkSuperseded(
   );
   const issueTime = newest.createdAt!;
   const issueRef = `${newest.repo}#${newest.number}`;
-  const encodedPath = note.file.split("/").map((x) => encodeURIComponent(x))
+  const encodedPath = basePath.split("/").map((x) => encodeURIComponent(x))
     .join("/");
   let commits: unknown;
   try {
@@ -1060,9 +1065,9 @@ async function checkSuperseded(
         "api",
         `repos/${ctx.pr.repo}/commits?sha=${mergeBase}&path=${encodedPath}&since=${
           encodeURIComponent(issueTime)
-        }&per_page=11`,
+        }&per_page=100`,
         "--jq",
-        "[.[] | {sha, date: .commit.committer.date}]",
+        "[.[] | {sha, date: .commit.committer.date, parent: .parents[0].sha}]",
       ]),
     );
   } catch (e) {
@@ -1071,7 +1076,7 @@ async function checkSuperseded(
   if (!Array.isArray(commits)) {
     return { problems: [], retry: "base commit list is not a list" };
   }
-  if (commits.length >= 11) {
+  if (commits.length >= 100) {
     return {
       problems: [{
         problem:
@@ -1080,57 +1085,51 @@ async function checkSuperseded(
       }],
     };
   }
+  if (commits.length === 0) return { problems: [] };
+  // The oldest commit since the issue is last: what its parent held predates it.
+  const oldest = asRecord(commits[commits.length - 1]);
+  const sha = typeof oldest?.sha === "string" ? oldest.sha : "";
+  if (!/^[0-9a-f]{40}$/.test(sha)) {
+    return { problems: [], retry: "base commit list has an invalid sha" };
+  }
+  const date = typeof oldest?.date === "string" ? oldest.date : "unknown date";
+  const parent = typeof oldest?.parent === "string" ? oldest.parent : "";
+  let parentText = "";
+  if (/^[0-9a-f]{40}$/.test(parent)) {
+    const probe = await probeContents(
+      ctx.pr.repo,
+      basePath,
+      parent,
+      ctx.runGh,
+    );
+    if (probe.state === "error") {
+      return { problems: [], retry: plain(probe.message) };
+    }
+    if (probe.state === "present") parentText = probe.text;
+    else if (probe.state !== "absent") {
+      return {
+        problems: [{
+          problem:
+            "the superseded-contract check could not run: the file could not be read as text before the first base change since the issue",
+          fix: SUPERSEDED_FIX,
+        }],
+      };
+    }
+  }
+  const before = new Set(protectedStatements(parentText).map(squash));
   const problems: Problem[] = [];
-  const squashedLost = lost.map((x) => ({ text: x, sq: squash(x) }));
-  for (const c of commits) {
-    const r = asRecord(c);
-    const sha = typeof r?.sha === "string" ? r.sha : "";
-    if (!/^[0-9a-f]{40}$/.test(sha)) {
-      return { problems: [], retry: "base commit list has an invalid sha" };
-    }
-    const date = typeof r?.date === "string" ? r.date : "unknown date";
-    let files: unknown;
-    try {
-      files = JSON.parse(
-        await ctx.runGh([
-          "api",
-          `repos/${ctx.pr.repo}/commits/${sha}`,
-          "--jq",
-          "[.files[] | {filename, patch}]",
-        ]),
-      );
-    } catch (e) {
-      return { problems: [], retry: plain(firstLine(e)) };
-    }
-    const entry = (Array.isArray(files) ? files : []).map(asRecord).find((f) =>
-      f?.filename === note.file
-    );
-    if (typeof entry?.patch !== "string") {
-      problems.push({
-        problem: `the superseded-contract check could not run: the change ${
+  for (const statement of lost) {
+    const sq = squash(statement);
+    if (sq === "" || before.has(sq)) continue;
+    problems.push({
+      problem:
+        `the test change replaces an expectation the base branch set after ${issueRef} was filed (${issueTime}), in one of ${commits.length} base commits since (oldest ${
           sha.slice(0, 7)
-        } to this file has no readable patch`,
-        fix: SUPERSEDED_FIX,
-      });
-      continue;
-    }
-    const added = squash(
-      entry.patch.split("\n")
-        .filter((l) => l.startsWith("+") && !l.startsWith("+++"))
-        .map((l) => l.slice(1)).join("\n"),
-    );
-    const hit = squashedLost.find((l) => l.sq !== "" && added.includes(l.sq));
-    if (hit !== undefined) {
-      problems.push({
-        problem:
-          `the test change replaces an expectation the base branch set in ${
-            sha.slice(0, 7)
-          } (${date}) after ${issueRef} was filed (${issueTime}): issue text alone does not authorise replacing a newer contract \u2014 \`${
-            plain(hit.text)
-          }\``,
-        fix: SUPERSEDED_FIX,
-      });
-    }
+        }, ${date}): issue text alone does not authorise replacing a newer contract \u2014 \`${
+          plain(statement)
+        }\``,
+      fix: SUPERSEDED_FIX,
+    });
   }
   return { problems };
 }
@@ -1256,12 +1255,33 @@ export async function assessTestChanges(
     }
     const lost = scan.lost.get(note.file);
     let superseded = false;
+    const unscanned = scan.notScanned.find((n) => n.file === note.file);
+    if (
+      note.kind === "expected-value" && unscanned !== undefined &&
+      note.verdict !== "owner" && !BLOCKED_KINDS.has(note.kind)
+    ) {
+      findings.push({
+        file: note.file,
+        line: note.line,
+        problem: `the superseded-contract check could not run: ${
+          plain(unscanned.reason)
+        }`,
+        fix: SUPERSEDED_FIX,
+      });
+      superseded = true;
+    }
     if (
       note.kind === "expected-value" && lost !== undefined &&
       scan.mergeBase !== undefined && note.verdict !== "owner" &&
       !BLOCKED_KINDS.has(note.kind)
     ) {
-      const s = await checkSuperseded(note, lost, scan.mergeBase, ctx);
+      const s = await checkSuperseded(
+        note,
+        lost,
+        scan.mergeBase,
+        scan.basePaths.get(note.file) ?? note.file,
+        ctx,
+      );
       if (s.retry !== undefined) return retryOf(s.retry);
       for (const p of s.problems) {
         findings.push({
@@ -1271,7 +1291,7 @@ export async function assessTestChanges(
           fix: p.fix,
         });
       }
-      superseded = s.problems.length > 0;
+      superseded = superseded || s.problems.length > 0;
     }
     if (outcome.owner !== undefined) ownerReasons.push(outcome.owner);
     if (outcome.approved !== undefined && !superseded) {

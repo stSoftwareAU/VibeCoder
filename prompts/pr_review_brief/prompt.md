@@ -205,12 +205,17 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    rewrites a base test is meaningful. Issue text alone does not justify an
    `expected-value` change when the base branch changed that expectation after
    the issue was filed; that is unjustified unless a newer governing issue
-   requires it (Issue #5692). The fleet reviewer's code checks this whatever
-   you classified the change as: (a) a finding when an edited test file's
-   declarations or assertions are gone at the head with no `testChangeNotes`
-   entry for that file (a statement only re-wrapped or moved into another
-   changed test file is not gone), and (b) a finding on an `expected-value`
-   note when the base set the replaced expectation after the issue was created.
+   requires it (Issue #5692). The fleet reviewer's code checks, whatever you
+   classified the change as: (a) each edited test file is compared at the head
+   with the merge base, and recognised declarations or assertions with fewer
+   copies at the head (counting every changed test file's head, so a
+   re-wrapped or moved statement is not lost, but a commented-out one is) are a
+   finding when the file has no `testChangeNotes` entry; a file it cannot read
+   or scan is reported as not scanned, also a finding without an entry;
+   (b) for an `expected-value` note whose quote is found in a governing issue
+   and whose file lost statements, a finding when a replaced statement was
+   absent before the base commits made since that issue was created, or when
+   that check cannot run.
    The pre-PR verifier does not run these code checks.
 6. {{PREVIOUS_FINDINGS}}
 7. Repo review checklists: {{REVIEW_CHECKLISTS}}
