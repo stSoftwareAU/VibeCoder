@@ -391,9 +391,9 @@ function lineOfTriggerKey(lines: string[], key: string): number {
     lines.findIndex((line) => /^on:/.test(line)),
     0,
   );
-  const keyRe = new RegExp(`^\\s*${key}:`);
+  const keyPrefix = `${key}:`;
   for (let i = onIndex; i < lines.length; i++) {
-    if (keyRe.test(lines[i] ?? "")) return i + 1;
+    if ((lines[i] ?? "").trimStart().startsWith(keyPrefix)) return i + 1;
   }
   return 1;
 }
