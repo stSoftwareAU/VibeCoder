@@ -105,14 +105,18 @@ Issue numbers cited:
   `worker/deno/tests/merge_result_freshness_5693_test.ts` — reviewer: partial —
   reason: there is no stale-review fixture. The rollup test stubs the gate, so
   it exercises only the base recheck and not an integration check.
-- **met** — Keep sync-back inexpensive: no full CI for each unchanged sync, no
+- **partial** — Keep sync-back inexpensive: no full CI for each unchanged sync, no
   redundant runs on identical validated content/configuration, no unnecessary
   human approval, no force-push. Required full combined-result validation before
   default delivery. Report actual paths checked and residual GitHub limitations.
   — evidence: `docs/MERGE.md` (Paths checked, Residual GitHub limitations),
   `worker/deno/tests/merge_result_freshness_5693_test.ts::freshness
-  - unchanged result merges with the policy's method` — reviewer: met
-- **unrequested** — fixture updates in ten existing test files: their gh fakes
+  - unchanged result merges with the policy's method` — reviewer: partial —
+  reason: full combined-result validation before default delivery does not
+  hold on every path. Native auto-merge on a non-strict base can land a head
+  that is behind the base, and on the approved-default-branch path an approval
+  given before a repair push still counts.
+- **unrequested** — fixture updates in nine existing test files: their gh fakes
   now answer the new compare call with 0, and their gate stubs report a base
   name — reviewer: unrequested — reason: the new call requires them, and no
   assertion in those files was weakened.
@@ -152,12 +156,14 @@ Issue numbers cited:
 
 - New `worker/deno/tests/merge_result_freshness_5693_test.ts` (7 tests). The
   fake repository answers the compare call from a base-advance counter.
-  - Six failed against the unfixed `direct_merge.ts`: target advancing,
-    concurrent merges, unreadable evidence, missing base name, unchanged result
-    and rollup. Each failure was a merge where the test expected a deferral or
-    refusal, or a missing compare call.
-  - "freshness - stale check after repair…" pins the existing #3946 head-pin
-    behaviour and is green on base.
+  - Five fail against the unfixed `direct_merge.ts` (re-checked by restoring
+    it from `0bb07e173`: 2 passed, 5 failed): target advancing, concurrent
+    merges, unreadable evidence, missing base name and rollup. Each failure was
+    a merge where the test expected a deferral or refusal, or a missing compare
+    call.
+  - Two are green on base and pin existing behaviour: "freshness - stale check
+    after repair…" (the #3946 head pin) and "freshness - unchanged result
+    merges with the policy's method".
 - Edited `worker/deno/tests/merge_method_arming_test.ts`: `compareCalls` now
   counts only the merge-method comparison (`.merge_base_commit.sha`).
   - The old meaning, "no `/compare/` call at all", is obsolete because every

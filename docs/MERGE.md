@@ -674,7 +674,11 @@ Paths checked:
   default branch's protection or merge queue. Under the approved-default-branch
   policy for a base with no required checks, it takes the direct path above,
   including the final recheck. So the combined milestone result is validated
-  before it reaches the default branch.
+  before it reaches the default branch on the direct path, and on a native
+  auto-merge base whose required checks are strict or use a merge queue. It
+  does not hold on a non-strict native auto-merge base, or for an approval
+  given before a repair push on the approved-default-branch path (see the
+  residual limitations below).
 - Milestone sync and repair (`sync/milestone-*`, `milestone-fix/*`): these
   take the direct path, so the same recheck applies whichever method lands
   them. A same-repository sync head lands with `--merge`. A milestone-fix head
