@@ -22,12 +22,22 @@ Repair prompts now state that the base's delivered behaviour is the approved
 intent. No proactive scan runs when a fix lands on the default branch, so this
 is Part of #5691.
 
-
 ### Verifier findings addressed (pre-PR)
 
-- **Drops are decided by position.** `drops-delivered-line` now compares the base-tip line numbers the fix added (the `+c` side of merge-base..tip) with the tip line numbers the result removes (the `-a` side of tip..result), so deleting an unrelated copy of a common line is `clear` — `tests/delivered_fix_guard_5691_test.ts::a branch deleting its own copy of a line the fix also added elsewhere is clear`. The pure-deletion and restore tests stay green.
-- **Obsolete values exclude anything the base tip still carries.** A value is obsolete only if no delivered file's tip contains it, so a constant the base moved between files is not owned — `tests/delivered_fix_guard_5691_test.ts::a value the base moved to another file is not obsolete, so a branch using it is clear`.
-- **No dependence on an unquoted `diff --git` header.** Changed paths are listed with `--name-only -z` and each path is diffed separately, so a path git C-quotes (`"`, backslash, control characters) reaches a verdict — `tests/delivered_fix_guard_5691_test.ts::a path git C-quotes reaches a verdict`.
+- **Drops are decided by position.** `drops-delivered-line` now compares the
+  base-tip line numbers the fix added (the `+c` side of merge-base..tip) with
+  the tip line numbers the result removes (the `-a` side of tip..result), so
+  deleting an unrelated copy of a common line is `clear` —
+  `tests/delivered_fix_guard_5691_test.ts::a branch deleting its own copy of a line the fix also added elsewhere is clear`.
+  The pure-deletion and restore tests stay green.
+- **Obsolete values exclude anything the base tip still carries.** A value is
+  obsolete only if no delivered file's tip contains it, so a constant the base
+  moved between files is not owned —
+  `tests/delivered_fix_guard_5691_test.ts::a value the base moved to another file is not obsolete, so a branch using it is clear`.
+- **No dependence on an unquoted `diff --git` header.** Changed paths are listed
+  with `--name-only -z` and each path is diffed separately, so a path git
+  C-quotes (`"`, backslash, control characters) reaches a verdict —
+  `tests/delivered_fix_guard_5691_test.ts::a path git C-quotes reaches a verdict`.
 
 ## Spec
 
