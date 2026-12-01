@@ -249,7 +249,18 @@ Not checked:
 
 ## Verifier follow-up (pre-PR findings)
 
-- A merge-base test-directory file with no recognised declarations or assertions (fixture, helper) now loses nothing and gives no finding; real read failures still fail closed — `tests/review_fleet_prs_regression_5692_test.ts::scan: a file absent at the head is not scanned; a fixture or helper with nothing recognised loses nothing`.
-- Another changed test file is credited only with what it gained over its own merge-base copy, so an identical assertion it already held no longer masks a removal — `lostStatements: another changed file's unchanged identical assertion does not mask a removal`.
-- Statements inside `/* … */` block comments and Python triple-quoted blocks are no longer counted — `lostStatements: an assertion wrapped in a block comment is lost`.
-- Not changed: a changed assertion with no note stays a finding, because the issue's fixtures (a changed expected amount, a weakened assertion under the same test name, repair cannot bypass review) are exactly such changes; counting alone would pass them.
+- A merge-base test-directory file with no recognised declarations or assertions
+  (fixture, helper) now loses nothing and gives no finding; real read failures
+  still fail closed —
+  `tests/review_fleet_prs_regression_5692_test.ts::scan: a file absent at the head is not scanned; a fixture or helper with nothing recognised loses nothing`.
+- Another changed test file is credited only with what it gained over its own
+  merge-base copy, so an identical assertion it already held no longer masks a
+  removal —
+  `lostStatements: another changed file's unchanged identical assertion does not mask a removal`.
+- Statements inside `/* … */` block comments and Python triple-quoted blocks are
+  no longer counted —
+  `lostStatements: an assertion wrapped in a block comment is lost`.
+- Not changed: a changed assertion with no note stays a finding, because the
+  issue's fixtures (a changed expected amount, a weakened assertion under the
+  same test name, repair cannot bypass review) are exactly such changes;
+  counting alone would pass them.
