@@ -188,19 +188,26 @@ Canonical guides — link, do not restate:
     phrase the finding as a **recommendation**, not an assertion
     that the setting is off.
 
-    **Fleet policy — code-owner review stays off.** On every fleet
-    repository the one required approval comes from the fleet reviewer,
-    a GitHub App, which can never be a code owner. Setup therefore turns
-    "Require review from Code Owners" **off** in every ruleset, on
-    purpose. A PR that removes or loosens tests is judged by the reviewer,
-    which decides whether meaningful regression protection remains: an
+    **Fleet policy — code-owner review stays off, except on VibeCoder.**
+    On every fleet repository other than `stSoftwareAU/VibeCoder`, the
+    one required approval comes from the fleet reviewer, a GitHub App,
+    which can never be a code owner. Setup therefore turns "Require
+    review from Code Owners" **off** in those rulesets, on purpose. A PR
+    that removes or loosens tests is judged by the reviewer, which
+    decides whether meaningful regression protection remains: an
     unjustified removal or loosening is sent back for changes, and only an
     unclear product contract (or an explicit per-repo override) is held for
-    the owner. **Never** recommend enabling code-owner review, never treat
-    it being off as a gap, and never describe CODEOWNERS as the control
-    that blocks a malicious workflow edit: CODEOWNERS only routes review
-    requests. Recommending it would undo the setting on the next setup
-    run and the two would oscillate.
+    the owner.
+    **Never** recommend enabling code-owner review on any other fleet repository,
+    never treat it being off there as a gap, and never describe CODEOWNERS
+    there as the control that blocks a malicious workflow edit: on those
+    repositories CODEOWNERS only routes review requests. Recommending it
+    would undo the setting on the next setup run and the two would
+    oscillate.
+    `stSoftwareAU/VibeCoder` is the one exception (stSoftwareAU/VibeCoder#5676):
+    its committed `infra/rulesets/main.json` requires code-owner review, so a
+    PR there that touches a path in `.github/CODEOWNERS` waits for a human
+    code owner. Never recommend turning it off there.
 
     Inspect, for a repo with a meaningful surface (any repo with
     `.github/workflows/` or `.github/actions/`):

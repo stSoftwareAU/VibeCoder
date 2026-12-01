@@ -19,7 +19,10 @@ import type { Logger, Result } from "../types.ts";
 import { runGitCommand } from "./git_timeout.ts";
 import type { GitCommandOptions } from "./git_timeout.ts";
 import { buildBranchDeleteArgs } from "./git_branch_args.ts";
-import { assessRemoteBranchDeletion } from "./remote_branch_delete.ts";
+import {
+  assessBranchStillAtMergedHead,
+  assessRemoteBranchDeletion,
+} from "./remote_branch_delete.ts";
 import type { IssueCache } from "./issue_cache.ts";
 import { fetchMergedPRsByUser, fetchPRsByBranch } from "./issue_query.ts";
 import {
@@ -344,6 +347,35 @@ export async function cleanupMergedPrBranches(
           action: "merged_branch_delete",
           reason: `${repo} branch ${branchName} not deleted: ` +
             assessment.reason,
+          result: "skipped",
+        }, cleanupOptions.workDir);
+        continue;
+      }
+
+      // A merged PR on the name does not make the branch merged: a later run
+      // of the same issue reuses it (GRQ-AutoTrader#6387).
+      const current = await assessBranchStillAtMergedHead(
+        repo,
+        branchName,
+        prNumbers,
+        ghFn,
+      );
+      if (!current.safe) {
+        skippedCount++;
+        if (isCleanupRateLimit(current.reason)) {
+          logCleanupRateLimit(
+            logger,
+            `[branch-cleanup] rate-limit cool-down; stopping sweep with ` +
+              `${repo} and later repos unchanged: ${current.reason}`,
+          );
+          await flushMergedSummary();
+          break reposLoop;
+        }
+        await emitSelfHealEventAuto({
+          module: "branch_cleanup",
+          action: "merged_branch_delete",
+          reason: `${repo} branch ${branchName} not deleted: ` +
+            current.reason,
           result: "skipped",
         }, cleanupOptions.workDir);
         continue;
@@ -703,7 +735,9 @@ export async function cleanupStaleRemoteBranches(
     // cache is absent or the branch is missing from the worker's
     // merged-PR list (preserving the old behaviour for human-merged
     // edge cases).
-    let mergedByBranch: Map<string, number> | null = null;
+    // Every merged PR per name: an issue that needs several PRs reuses its
+    // branch name, and the reused-name guard must see them all (PR #5705).
+    let mergedByBranch: Map<string, number[]> | null = null;
     if (cleanupOptions.cache) {
       try {
         const merged = await fetchMergedPRsByUser(
@@ -713,9 +747,12 @@ export async function cleanupStaleRemoteBranches(
           50,
           ghFn,
         );
-        mergedByBranch = new Map(
-          merged.map((pr) => [pr.headRefName, pr.number]),
-        );
+        mergedByBranch = new Map();
+        for (const pr of merged) {
+          const numbers = mergedByBranch.get(pr.headRefName) ?? [];
+          numbers.push(pr.number);
+          mergedByBranch.set(pr.headRefName, numbers);
+        }
       } catch (error) {
         const message = errorMessage(error);
         if (isCleanupRateLimit(message)) {
@@ -776,10 +813,10 @@ export async function cleanupStaleRemoteBranches(
       }
 
       // Check if there is a merged PR for this branch
-      let mergedPr: string | null = null;
-      const cachedNum = mergedByBranch?.get(branchName);
-      if (cachedNum !== undefined) {
-        mergedPr = String(cachedNum);
+      let mergedPrs: number[] = [];
+      const cachedNums = mergedByBranch?.get(branchName);
+      if (cachedNums !== undefined) {
+        mergedPrs = cachedNums;
       } else if (cleanupOptions.cache) {
         // Issue #1796: per-branch lookup routes through `fetchPRsByBranch`
         // so even the human-merged edge case shares the iteration cache.
@@ -808,9 +845,7 @@ export async function cleanupStaleRemoteBranches(
           // as the uncached path does.
           continue;
         }
-        mergedPr = merged.length > 0 && merged[0]
-          ? String(merged[0].number)
-          : null;
+        mergedPrs = merged.map((pr) => pr.number);
       } else {
         try {
           const output = await ghFn([
@@ -825,9 +860,10 @@ export async function cleanupStaleRemoteBranches(
             "--json",
             "number",
             "--jq",
-            ".[0].number",
+            ".[].number",
           ]);
-          mergedPr = output.trim() || null;
+          mergedPrs = output.split("\n").map((line) => line.trim())
+            .filter((line) => /^\d+$/.test(line)).map(Number);
         } catch (error) {
           const message = errorMessage(error);
           if (isCleanupRateLimit(message)) {
@@ -843,7 +879,36 @@ export async function cleanupStaleRemoteBranches(
         }
       }
 
-      if (mergedPr) {
+      if (mergedPrs.length > 0) {
+        // A merged PR on the name does not make the branch merged: a later
+        // run of the same issue reuses it, and deleting it mid-run fails that
+        // run's PR creation (GRQ-AutoTrader#6387).
+        const current = await assessBranchStillAtMergedHead(
+          repo,
+          branchName,
+          mergedPrs,
+          ghFn,
+        );
+        if (!current.safe) {
+          skippedCount++;
+          if (isCleanupRateLimit(current.reason)) {
+            logCleanupRateLimit(
+              cleanupOptions.logger,
+              `[branch-cleanup] rate-limit cool-down; stopping sweep with ` +
+                `${repo} and later repos unchanged: ${current.reason}`,
+            );
+            await flushStaleSummary();
+            break staleRepos;
+          }
+          await emitSelfHealEventAuto({
+            module: "branch_cleanup",
+            action: "stale_remote_delete",
+            reason: `${repo} branch ${branchName} not deleted: ` +
+              current.reason,
+            result: "skipped",
+          }, cleanupOptions.workDir);
+          continue;
+        }
         let apiDeleted = false;
         try {
           await ghFn([
@@ -875,7 +940,9 @@ export async function cleanupStaleRemoteBranches(
           await emitSelfHealEventAuto({
             module: "branch_cleanup",
             action: "stale_remote_delete",
-            reason: `${repo} branch ${branchName} (merged PR #${mergedPr})`,
+            reason: `${repo} branch ${branchName} (merged PR #${
+              mergedPrs.join(", #")
+            })`,
             result: "failed",
           }, cleanupOptions.workDir);
         }

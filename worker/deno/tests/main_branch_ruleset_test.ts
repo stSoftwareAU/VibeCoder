@@ -292,13 +292,14 @@ Deno.test("diffLiveRuleset - allowed_merge_methods is compared as a set, so orde
   ]);
 });
 
-Deno.test("diffLiveRuleset - the committed main.json leaves code-owner review off and requires secret-scanning alert resolution (Issue #2169)", async () => {
+Deno.test("diffLiveRuleset - the committed main.json requires code-owner review (Issue #5676) and secret-scanning alert resolution (Issue #2169)", async () => {
   const committed = await loadMainBranchRuleset();
-  // Off: the fleet reviewer App cannot be a code owner (THREAT-MODEL R14).
+  // On for VibeCoder's own main: a PR touching a CODEOWNERS path waits for a
+  // human owner (Issue #5676; the reviewer App cannot be one, R14).
   assertEquals(
     pullRequestRule(committed as unknown as LiveRules)
       .require_code_owner_review,
-    false,
+    true,
   );
   assert(
     committed.rules.some((r) =>

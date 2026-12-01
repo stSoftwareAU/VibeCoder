@@ -489,6 +489,14 @@ export const SUBPROCESS_TIMING_TEST_FILES: ReadonlyMap<string, string> =
       "in the sequential run between them",
     ],
     [
+      "tests/git_operations_subprocess_test.ts",
+      "each test spawns a real child `deno test` of the milestone command " +
+      "suite under a clean environment; the pre-push gate's --parallel " +
+      "pass measured both tests over 1s (2.48s total), and an isolated " +
+      "re-run took 1.52s and 1.46s, so the child's start-up is the cost " +
+      "under test and it competes with parallel workers",
+    ],
+    [
       "tests/launcher_signal_readiness_test.ts",
       "spawns run.sh and signals it inside a deliberately narrow readiness " +
       "window (STUB_READY_DELAY); its own doc records a descheduled CI " +
