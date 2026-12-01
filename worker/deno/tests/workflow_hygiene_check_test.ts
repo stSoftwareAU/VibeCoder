@@ -507,3 +507,67 @@ Deno.test("regression (Issue #5716) - the real dependency-audit workflow honours
     [],
   );
 });
+
+Deno.test("scanWorkflowsForHygiene - dependency-audit.yml with a pull_request paths filter is flagged (Issue #5716)", async () => {
+  const tmp = await Deno.makeTempDir();
+  try {
+    await Deno.mkdir(`${tmp}/.github/workflows`, { recursive: true });
+    await Deno.writeTextFile(
+      `${tmp}/.github/workflows/dependency-audit.yml`,
+      [
+        "on:",
+        "  pull_request:",
+        "    paths:",
+        '      - "deno.lock"',
+        "  schedule:",
+        '    - cron: "0 0 * * *"',
+        "jobs:",
+        "  audit:",
+        "    runs-on: ubuntu-latest",
+        "    steps:",
+        "      - run: deno audit",
+        "",
+      ].join("\n"),
+    );
+
+    const result = await scanWorkflowsForHygiene(tmp);
+    const triggers = result.violations.filter((v) =>
+      v.kind === "dependency-audit-trigger"
+    );
+    assertEquals(triggers.length, 1);
+    assertEquals(triggers[0]?.file, DEPENDENCY_AUDIT_WORKFLOW);
+    assertStringIncludes(triggers[0]?.detail ?? "", "`paths:` filter");
+  } finally {
+    await Deno.remove(tmp, { recursive: true });
+  }
+});
+
+Deno.test("scanWorkflowsForHygiene - dependency-audit.yml without a paths filter produces no trigger violation (Issue #5716)", async () => {
+  const tmp = await Deno.makeTempDir();
+  try {
+    await Deno.mkdir(`${tmp}/.github/workflows`, { recursive: true });
+    await Deno.writeTextFile(
+      `${tmp}/.github/workflows/dependency-audit.yml`,
+      [
+        "on:",
+        "  pull_request:",
+        "  schedule:",
+        '    - cron: "0 0 * * *"',
+        "jobs:",
+        "  audit:",
+        "    runs-on: ubuntu-latest",
+        "    steps:",
+        "      - run: deno audit",
+        "",
+      ].join("\n"),
+    );
+
+    const result = await scanWorkflowsForHygiene(tmp);
+    assertEquals(
+      result.violations.filter((v) => v.kind === "dependency-audit-trigger"),
+      [],
+    );
+  } finally {
+    await Deno.remove(tmp, { recursive: true });
+  }
+});

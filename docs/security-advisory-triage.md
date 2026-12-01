@@ -101,6 +101,11 @@ For each advisory, answer all of:
      the fix is a dependency bump being held back by the quarantine window).
      Then add an entry to [SECURITY.md](../SECURITY.md) once the audit concludes
      (precedent:).
+- **No suitable fix** — when no suitable fix exists (no patched release, only
+  one too young for the repository's configured minimum dependency age, or one
+  that is incompatible), record or update the advisory's one tracking issue with
+  the reason, candidate version, publication time and earliest eligibility, and
+  reassess. It does not block a PR solely on that advisory.
 
 ## Emergency dependency override
 

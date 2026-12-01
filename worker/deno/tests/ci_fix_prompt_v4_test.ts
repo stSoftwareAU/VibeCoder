@@ -202,6 +202,15 @@ Deno.test("ci_fix - an advisory-clearing bump is not exempt from the minimum dep
   assertStringIncludes(prompt, "--minimum-dependency-age=0");
   assertStringIncludes(prompt, "edit the repository's");
   assertStringIncludes(prompt, "minimumdependencyage` config or its `exclude`");
+
+  // The too-young rule and the no-suitable-fix path exist only in the new
+  // "Dependency audit failures" wording, not in the superseded paragraph.
+  assertStringIncludes(
+    prompt,
+    "a patched release too young for the repository's configured minimum dependency age is not a suitable fix.",
+  );
+  assertStringIncludes(prompt, "when no suitable fix exists, make no bump");
+  assertStringIncludes(prompt, "only when a trusted maintainer");
 });
 
 Deno.test("ci_fix - an older release outside the window is preferred to a newer in-window one (Issue #4471)", async () => {

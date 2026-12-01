@@ -1,7 +1,7 @@
 /**
  * Quality gate check: GitHub Actions workflow hygiene (Issue #3716).
  *
- * Two invariants, both statically decidable from the workflow text:
+ * Three invariants, all statically decidable from the workflow text:
  *
  * 1. **Every multi-line `run:` block starts with `set -euo pipefail`.**
  *    GitHub runs `run:` steps as `bash -e`, so an unset variable or a
@@ -337,7 +337,7 @@ async function listWorkflowFiles(dir: string): Promise<string[]> {
 }
 
 /**
- * Scan `.github/workflows` under `repoRoot` for both hygiene invariants.
+ * Scan `.github/workflows` under `repoRoot` for every hygiene invariant.
  *
  * @param repoRoot - Absolute repo root (trailing slash optional).
  */
@@ -354,6 +354,11 @@ export async function scanWorkflowsForHygiene(
     const repoRel = absFile.slice(root.length + 1);
     const content = await Deno.readTextFile(absFile);
     violations.push(...scanWorkflowForStrictMode(content, repoRel));
+    if (repoRel === DEPENDENCY_AUDIT_WORKFLOW) {
+      violations.push(
+        ...findDependencyAuditTriggerViolations(content, repoRel),
+      );
+    }
     pins.push(...collectActionPins(content, repoRel));
   }
 

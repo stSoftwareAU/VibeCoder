@@ -97,12 +97,12 @@ Deno.test("Issue #5716 - the superseded 'applied regardless of its publish age' 
 
 /**
  * The CI-fix sentence that points a no-suitable-fix advisory at the canonical
- * section, taken from one document. Extracted by its stable prefix and cut at
- * the anchor's closing backtick, then whitespace-flattened so line wrapping
- * does not count as a difference.
+ * section, taken from one named section of one document. Extracted by its
+ * stable prefix and cut at the anchor's closing backtick, then
+ * whitespace-flattened so line wrapping does not count as a difference.
  */
-function twinnedSentence(doc: string): string {
-  const flatDoc = flatWholeFile(doc);
+function twinnedSentence(doc: string, title: string): string {
+  const flatDoc = flat(section(doc, title));
   const start = flatDoc.indexOf(TWINNED_PREFIX);
   assert(start >= 0, `no sentence starting "${TWINNED_PREFIX}"`);
   const end = flatDoc.indexOf(`${ANCHOR}\`.`, start);
@@ -111,9 +111,13 @@ function twinnedSentence(doc: string): string {
 }
 
 Deno.test("Issue #5716 - the no-suitable-fix sentence is byte-identical in CODING-STANDARDS and the guidelines prompt", async () => {
-  const standards = twinnedSentence(await readRepoDoc("CODING-STANDARDS.md"));
+  const standards = twinnedSentence(
+    await readRepoDoc("CODING-STANDARDS.md"),
+    "PR Summary and Evidence",
+  );
   const guidelines = twinnedSentence(
     await readRepoDoc("prompts/coding_guidelines/prompt.md"),
+    "Blocked on another issue",
   );
   assertEquals(guidelines, standards);
   assertStringIncludes(
