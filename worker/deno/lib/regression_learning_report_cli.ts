@@ -1,4 +1,4 @@
-/** Read-only JSON learning report over fix-PR summaries and host ledgers (Issue #5695). */
+/** Read-only JSON learning report over fix-PR summaries, host ledgers and guidance ledgers (Issue #5695). */
 import { readLifecycleLedger } from "./lifecycle_ledger.ts";
 import { installConsoleRedaction } from "./console_redaction.ts";
 import {

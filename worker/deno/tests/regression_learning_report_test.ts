@@ -934,12 +934,6 @@ Deno.test("a systemic pattern is matched to its tracked guidance and counts revi
     {
       kind: "hit",
       pattern: "state-trust",
-      pr: "Acme/Web#5",
-      at: "2026-10-07T00:00:00Z",
-    },
-    {
-      kind: "hit",
-      pattern: "state-trust",
       pr: "acme/api#9",
       at: "2026-10-08T00:00:00Z",
     },
@@ -970,6 +964,41 @@ Deno.test("a systemic pattern is matched to its tracked guidance and counts revi
     retiredIssues: [],
     reviewHits: 2,
   });
+});
+
+Deno.test("an issue re-tracked to another pattern no longer counts for the old one (Issue #5695)", async () => {
+  const report = await buildRegressionLearningReport({
+    evidence: evidence(),
+    summaries: systemicSummaries(),
+    events: [],
+    guidance: [
+      {
+        kind: "track",
+        issue: 4000,
+        pattern: "state-trust",
+        at: "2026-09-01T00:00:00Z",
+      },
+      {
+        kind: "track",
+        issue: 4000,
+        pattern: "label-drift",
+        at: "2026-09-10T00:00:00Z",
+      },
+    ],
+  });
+  assertEquals(report.systemicPatterns[0]!.guidance, {
+    issues: [],
+    retiredIssues: [],
+    reviewHits: 0,
+  });
+  assertEquals(
+    report.evidenceGaps.filter((gap) =>
+      gap.startsWith("systemic pattern state-trust")
+    ),
+    [
+      "systemic pattern state-trust has no tracked guidance issue; route it through review-fleet-prs step 3",
+    ],
+  );
 });
 
 Deno.test("retired guidance is listed as retired (Issue #5695)", async () => {
@@ -1187,6 +1216,11 @@ Deno.test("a malformed --guidance line is refused naming the file and the line (
       () => regressionLearningReportCli(args),
       Error,
       "line 2",
+    );
+    await assertRejects(
+      () => regressionLearningReportCli(args),
+      Error,
+      "not valid JSON",
     );
   } finally {
     await Deno.remove(root, { recursive: true });

@@ -4,7 +4,8 @@
  * Joins each fix PR's escaped-regression record to the lifecycle ledger and
  * reports counts, cost, repeated fixes and candidate systemic patterns. Each
  * systemic pattern is also joined to the review-learning guidance ledger
- * (`guidance.jsonl`), so its tracked guidance issues and review hits show.
+ * (`guidance.jsonl`) when a guidance ledger is supplied, so its tracked
+ * guidance issues and review hits show.
  * It files nothing and adds no routine gate; the review-fleet-prs learning
  * step decides what to do with the candidates.
  *
@@ -25,7 +26,12 @@ import {
   type EscapedRegressionParse,
   type EscapedRegressionRecord,
 } from "./escaped_regression.ts";
-import type { LedgerRecord } from "../../../.claude/skills/review-fleet-prs/scripts/guidance.ts";
+import {
+  hitPrs,
+  type LedgerRecord,
+  retiredIssues,
+  trackedPatterns,
+} from "../../../.claude/skills/review-fleet-prs/scripts/guidance.ts";
 
 export interface RegressionLearningEvidence {
   start: string;
@@ -167,9 +173,11 @@ async function privateContractKey(
 }
 
 /**
- * The guidance issues tracked for one pattern, which of them are retired, and
- * the distinct PRs (lower-cased refs, counted only) that hit it in the window.
- * Tracking is not windowed; only the review hits are.
+ * The guidance issues whose latest track record names one pattern, which of
+ * them are retired, and the distinct PRs (as recorded, case-sensitive) that hit
+ * it in the window. Tracking is not windowed; only the review hits are. The
+ * rules are guidance.ts's own (`trackedPatterns`, `retiredIssues`, `hitPrs`),
+ * so this report and `due()` agree.
  */
 function guidanceFor(
   guidance: readonly LedgerRecord[],
@@ -177,38 +185,23 @@ function guidanceFor(
   start: number,
   end: number,
 ): { issues: number[]; retiredIssues: number[]; reviewHits: number } {
-  const issues = [
-    ...new Set(
-      guidance.flatMap((record) =>
-        record.kind === "track" && record.pattern === pattern
-          ? [record.issue]
-          : []
-      ),
-    ),
-  ].sort((a, b) => a - b);
-  const retired = new Set(
-    guidance.flatMap((record) =>
-      record.kind === "retire" ? [record.issue] : []
-    ),
-  );
-  const reviewPrs = new Set(
-    guidance.flatMap((record) => {
-      if (record.kind !== "hit" || record.pattern !== pattern) return [];
-      const at = Date.parse(record.at);
-      return at >= start && at <= end ? [record.pr.toLowerCase()] : [];
-    }),
-  );
+  const issues = [...trackedPatterns(guidance)]
+    .flatMap(([issue, tracked]) => tracked === pattern ? [issue] : [])
+    .sort((a, b) => a - b);
+  const retired = retiredIssues(guidance);
   return {
     issues,
     retiredIssues: issues.filter((issue) => retired.has(issue)),
-    reviewHits: reviewPrs.size,
+    reviewHits: hitPrs(guidance, pattern, (at) => at >= start && at <= end)
+      .size,
   };
 }
 
 /**
  * Build the regression learning report from fix-PR summaries and ledger events.
  *
- * @param input - Evidence, parsed summaries and lifecycle events.
+ * @param input - Evidence, parsed summaries, lifecycle events and, when
+ *   supplied, the guidance ledger records.
  * @returns The JSON-ready report.
  * @throws {Error} When the observation window is invalid.
  */
