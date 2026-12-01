@@ -13,6 +13,7 @@ pattern inside the report window. A systemic pattern with no tracked guidance
 issue becomes an evidence gap naming review-fleet-prs step 3. The ledger's rules
 (which pattern an issue is tracked for, the retired set, distinct-PR counting)
 now have one owner in `guidance.ts`, called by both `due()` and the report.
+
 Closes #5695.
 
 ## Spec
