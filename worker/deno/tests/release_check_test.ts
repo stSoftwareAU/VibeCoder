@@ -15,6 +15,7 @@
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   compareToPin,
+  createDefaultReleaseCheckDeps,
   latestRelease,
   type ReleaseCheckDeps,
   releaseToolVersions,
@@ -53,14 +54,29 @@ function ghTimedOut(): Result<SubprocessResult> {
   };
 }
 
+/** A `withTempFile` fake that records what was staged (Issue #5677). */
+function fakeWithTempFile(
+  staged?: string[],
+): ReleaseCheckDeps["withTempFile"] {
+  return async <T>(contents: string, use: (path: string) => Promise<T>) => {
+    staged?.push(contents);
+    return { ok: true, value: await use("/fake-tmp/tool-versions.json") };
+  };
+}
+
 /** Deps whose `gh` responses are keyed by the sub-command being run. */
 function deps(
   responses: Record<string, Result<SubprocessResult>>,
-  options?: { repo?: Result<string>; calls?: string[][] },
+  options?: {
+    repo?: Result<string>;
+    calls?: string[][];
+    staged?: string[];
+  },
 ): ReleaseCheckDeps {
   return {
     resolveRepo: () =>
       Promise.resolve(options?.repo ?? { ok: true, value: "stSoftwareAU/Vc" }),
+    withTempFile: fakeWithTempFile(options?.staged),
     runGh: (args) => {
       options?.calls?.push([...args]);
       const key = args[0] ?? "";
@@ -183,6 +199,7 @@ Deno.test("latestRelease - a timeout says so rather than looking like a parse fa
 Deno.test("latestRelease - a network failure is a failed Result, not a throw", async () => {
   const result = await latestRelease({
     resolveRepo: () => Promise.resolve({ ok: true, value: "stSoftwareAU/Vc" }),
+    withTempFile: fakeWithTempFile(),
     runGh: () =>
       Promise.resolve({ ok: false, error: new Error("dns lookup failed") }),
   });
@@ -199,6 +216,7 @@ Deno.test("latestRelease - unreadable gh output is a failed Result", async () =>
 Deno.test("latestRelease - a thrown dependency is caught, never propagated", async () => {
   const result = await latestRelease({
     resolveRepo: () => Promise.resolve({ ok: true, value: "stSoftwareAU/Vc" }),
+    withTempFile: fakeWithTempFile(),
     runGh: () => {
       throw new Error("subprocess exploded");
     },
@@ -281,15 +299,65 @@ const MANIFEST_TEXT = formatReleaseManifest({
   tools: { claude: "2.0.76", gh: "2.62.0", deno: "2.5.4" },
 });
 
+/** A release and attestation service that verifies the staged artifact against
+ * its recorded attestation and the supplied signer constraints. */
+function attestedRelease(
+  downloaded = MANIFEST_TEXT,
+  signer = "stSoftwareAU/Vc/.github/workflows/release-tag.yml",
+): ReleaseCheckDeps {
+  const repo = "stSoftwareAU/Vc";
+  const path = "/fake-tmp/tool-versions.json";
+  const staged = new Map<string, string>();
+  return {
+    resolveRepo: () => Promise.resolve({ ok: true, value: repo }),
+    withTempFile: async <T>(
+      contents: string,
+      use: (path: string) => Promise<T>,
+    ) => {
+      staged.set(path, contents);
+      try {
+        return { ok: true, value: await use(path) };
+      } finally {
+        staged.delete(path);
+      }
+    },
+    runGh: (args) => {
+      const flag = (name: string) => {
+        const index = args.indexOf(name);
+        return index < 0 ? undefined : args[index + 1];
+      };
+      if (
+        args[0] === "release" && args[2] === "1.0.8" &&
+        flag("--repo") === repo
+      ) {
+        if (args[1] === "view" && flag("--json") === "assets") {
+          return Promise.resolve(ghOk(assetList(["tool-versions.json"])));
+        }
+        if (
+          args[1] === "download" &&
+          flag("--pattern") === "tool-versions.json" &&
+          flag("--output") === "-"
+        ) {
+          return Promise.resolve(ghOk(downloaded));
+        }
+      }
+      if (args[0] === "attestation" && args[1] === "verify") {
+        const verified = staged.get(args[2] ?? "") === MANIFEST_TEXT &&
+          flag("--repo") === repo &&
+          flag("--signer-workflow") === signer &&
+          flag("--source-ref") === "refs/heads/main" &&
+          args.includes("--deny-self-hosted-runners");
+        return Promise.resolve(
+          verified ? ghOk("") : ghFailed("no matching build attestation"),
+        );
+      }
+      return Promise.resolve(ghFailed("release or asset not found"));
+    },
+  };
+}
+
 Deno.test("releaseToolVersions - returns all three recorded versions", async () => {
-  const calls: string[][] = [];
-  const result = await releaseToolVersions(
-    "1.0.8",
-    sequenceDeps(
-      [ghOk(assetList(["tool-versions.json"])), ghOk(MANIFEST_TEXT)],
-      calls,
-    ),
-  );
+  const result = await releaseToolVersions("1.0.8", attestedRelease());
   assert(result.ok, result.ok ? "" : result.error.message);
   assertEquals(result.value.kind, "manifest");
   assert(result.value.kind === "manifest");
@@ -299,11 +367,154 @@ Deno.test("releaseToolVersions - returns all three recorded versions", async () 
     deno: "2.5.4",
   });
   assertEquals(result.value.tag, "1.0.8");
-  assertEquals(calls.length, 2);
-  assert(
-    calls[1]!.includes("tool-versions.json"),
-    `the asset was not downloaded by name: ${calls[1]!.join(" ")}`,
+  assertEquals(result.value.provenance, { verified: true });
+});
+
+Deno.test("releaseToolVersions - different artifact bytes or signer are unverified", async () => {
+  const changed = formatReleaseManifest({
+    release: "1.0.8",
+    tools: { claude: "2.0.77", gh: "2.62.0", deno: "2.5.4" },
+  });
+  for (
+    const [service, claude] of [
+      [attestedRelease(changed), "2.0.77"],
+      [
+        attestedRelease(
+          MANIFEST_TEXT,
+          "stSoftwareAU/Vc/.github/workflows/other.yml",
+        ),
+        "2.0.76",
+      ],
+    ] as const
+  ) {
+    const result = await releaseToolVersions("1.0.8", service);
+    assert(result.ok);
+    assert(result.value.kind === "manifest");
+    assertEquals(result.value.tools, {
+      claude,
+      gh: "2.62.0",
+      deno: "2.5.4",
+    });
+    assert(!result.value.provenance.verified);
+    assertStringIncludes(
+      result.value.provenance.warning,
+      "no matching build attestation",
+    );
+  }
+});
+
+/** Look up 1.0.8 with the verify call answered by `verify`. */
+async function lookupWithVerify(verify: Result<SubprocessResult>) {
+  const result = await releaseToolVersions(
+    "1.0.8",
+    sequenceDeps([
+      ghOk(assetList(["tool-versions.json"])),
+      ghOk(MANIFEST_TEXT),
+      verify,
+    ]),
   );
+  assert(result.ok, result.ok ? "" : result.error.message);
+  assert(result.value.kind === "manifest");
+  assertEquals(result.value.tools, {
+    claude: "2.0.76",
+    gh: "2.62.0",
+    deno: "2.5.4",
+  });
+  return result.value;
+}
+
+Deno.test("releaseToolVersions - a failed attestation is a warning carrying the cause, not an error", async () => {
+  const value = await lookupWithVerify(
+    ghFailed(
+      "Error creating Sigstore verifier: no valid Sigstore verifiers could be initialized",
+    ),
+  );
+  assert(!value.provenance.verified);
+  assertStringIncludes(value.provenance.warning, "1.0.8");
+  assertStringIncludes(value.provenance.warning, "tool-versions.json");
+  assertStringIncludes(
+    value.provenance.warning,
+    "no valid Sigstore verifiers could be initialized",
+  );
+});
+
+Deno.test("releaseToolVersions - attestation missing (a release minted before #5677) is a warning, not an error", async () => {
+  const value = await lookupWithVerify(ghFailed("gh: Not Found (HTTP 404)"));
+  assertEquals(value.provenance.verified, false);
+  assert(!value.provenance.verified);
+  assertStringIncludes(
+    value.provenance.warning,
+    "has no verified build provenance",
+  );
+  assertStringIncludes(value.provenance.warning, "Not Found (HTTP 404)");
+});
+
+Deno.test("releaseToolVersions - an attestation timeout is a warning", async () => {
+  const value = await lookupWithVerify(ghTimedOut());
+  assert(!value.provenance.verified);
+  assertStringIncludes(value.provenance.warning, "timed out");
+});
+
+Deno.test("releaseToolVersions - a staging failure is a warning and retains the tools", async () => {
+  const base = attestedRelease();
+  const result = await releaseToolVersions("1.0.8", {
+    ...base,
+    withTempFile: () =>
+      Promise.resolve({
+        ok: false,
+        error: new Error("No space left on device"),
+      }),
+  });
+  assert(result.ok, result.ok ? "" : result.error.message);
+  assert(result.value.kind === "manifest");
+  assert(!result.value.provenance.verified);
+  assertStringIncludes(result.value.provenance.warning, "No space left");
+  assertStringIncludes(
+    result.value.provenance.warning,
+    "could not stage tool-versions.json for gh attestation verify",
+  );
+  assertEquals(result.value.tools, {
+    claude: "2.0.76",
+    gh: "2.62.0",
+    deno: "2.5.4",
+  });
+});
+
+Deno.test("releaseToolVersions - a throwing withTempFile does not throw out", async () => {
+  const base = sequenceDeps([
+    ghOk(assetList(["tool-versions.json"])),
+    ghOk(MANIFEST_TEXT),
+  ]);
+  const result = await releaseToolVersions("1.0.8", {
+    ...base,
+    withTempFile: () => {
+      throw new Error("temp dir exploded");
+    },
+  });
+  assert(result.ok, result.ok ? "" : result.error.message);
+  assert(result.value.kind === "manifest");
+  assert(!result.value.provenance.verified);
+  assertStringIncludes(result.value.provenance.warning, "temp dir exploded");
+});
+
+Deno.test("createDefaultReleaseCheckDeps - withTempFile stages the file and removes it afterwards", async () => {
+  const repoDir = await Deno.makeTempDir({ prefix: "release-check-test-" });
+  try {
+    const realDeps = createDefaultReleaseCheckDeps(repoDir);
+    let seen = "";
+    const result = await realDeps.withTempFile("abc", async (p) => {
+      assertEquals(await Deno.readTextFile(p), "abc");
+      assert(p.endsWith("/tool-versions.json"));
+      seen = p;
+      return p;
+    });
+    assert(result.ok, result.ok ? "" : result.error.message);
+    assertEquals(result.value, seen);
+    const error = await Deno.stat(seen).then(() => null, (e) => e);
+    assert(error instanceof Deno.errors.NotFound);
+  } finally {
+    await Deno.remove(repoDir, { recursive: true });
+  }
 });
 
 Deno.test("releaseToolVersions - a release without the asset is a distinct no-manifest outcome", async () => {
@@ -381,10 +592,12 @@ Deno.test("releaseToolVersions - a tag outside the release series never reaches 
 function sequenceDeps(
   responses: readonly Result<SubprocessResult>[],
   calls?: string[][],
+  staged?: string[],
 ): ReleaseCheckDeps {
   let call = 0;
   return {
     resolveRepo: () => Promise.resolve({ ok: true, value: "stSoftwareAU/Vc" }),
+    withTempFile: fakeWithTempFile(staged),
     runGh: (args) => {
       calls?.push([...args]);
       const response = responses[call++];

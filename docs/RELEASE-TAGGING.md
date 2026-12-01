@@ -47,8 +47,10 @@ flowchart TD
     MJ --> T
     MN --> T
     P --> T
-    T --> V["Publish tool-versions.json<br/>on the release for that tag"]
-    S --> V
+    T --> K["Mint tool-versions.json"]
+    S --> K
+    K --> AT["Attest it (SLSA build provenance)"]
+    AT --> V["Publish it on the release<br/>for that tag"]
 ```
 
 ## How the bump is chosen
@@ -200,12 +202,17 @@ with.
   never acts on half a manifest.
 - **Idempotent.** A tag whose release already carries the asset is left alone,
   so a re-run publishes nothing twice.
+- **Attested before it is published** (Issue #5677). The workflow mints the
+  manifest, attests it with `actions/attest-build-provenance` (SLSA build
+  provenance; the job-scoped `id-token` and `attestations` grants exist for
+  that step only), and only then uploads it. A failed attestation is a red run
+  and no asset, and a re-run finds no asset, so it mints and attests again.
 - **Recoverable.** The publish is keyed to the release tag on the commit, not
   to the tag this run minted, so re-running the workflow after a failed publish
   attaches the manifest to the tag that already exists.
 - **Never blocks the tag.** The tag stays the workflow's first side effect. A
-  failed manifest is a red run and a release without an asset — never a
-  rolled-back or delayed tag.
+  failed manifest or attestation is a red run and a release without an asset —
+  never a rolled-back or delayed tag.
 
 ## Reading the series back — the release check library
 
@@ -220,7 +227,7 @@ flowchart LR
     L --> C["compareToPin(pinned_ref, latest)"]
     L --> T["releaseToolVersions(tag)<br/>tool-versions.json"]
     C --> R1["comparable + newer<br/>— or a reason"]
-    T --> R2["three versions<br/>— or 'no manifest'"]
+    T --> R2["three versions + provenance<br/>— or 'no manifest'"]
 ```
 
 - **Same definition of a release** as the tagging script: a bare
@@ -236,12 +243,22 @@ flowchart LR
   returns a distinguishable `no-manifest` outcome naming the tag, so a caller
   can tell it apart from an unreachable GitHub. A manifest that is present but
   partial or malformed is an error naming the offending field.
+- **The manifest is verified, and an unverified one only warns** (Issue #5677).
+  `releaseToolVersions` also checks the downloaded file with `gh attestation
+  verify <file> --repo <repo> --signer-workflow
+  <repo>/.github/workflows/release-tag.yml --source-ref refs/heads/main
+  --deny-self-hosted-runners`. An unverified manifest — no attestation (every
+  release minted before #5677), a failed or timed-out verification, or a temp
+  file that cannot be written — is **not** an error: the lookup still returns
+  the tool versions, with `provenance: { verified: false, warning }`.
+  `./run.sh upgrade` and `./setup.sh`'s update-mode step print that warning and
+  carry on. Warn first; refusing is a later step.
 - **Nothing throws, nothing hangs.** Every function returns the repo's `Result`
   type and every subprocess call is bounded by the shared timeout helper — this
   runs on the launch path, where a failed check degrades to a warning. All side
-  effects arrive through an injected deps interface, so the tests need no `gh`
-  and no network. There is no caching: one check per call, callers choose the
-  cadence.
+  effects, including the temp file the verification reads, arrive through an
+  injected deps interface, so the tests need no `gh` and no network. There is
+  no caching: one check per call, callers choose the cadence.
 
 ## Release integrity
 
@@ -287,12 +304,29 @@ record for `1.0.50` names the same commit and ships the same
   no re-publish makes an old release immutable. What protects those releases
   now is the tag ruleset below, which covers the whole series regardless of
   when a tag was minted.
+- **The provenance attestation covers the asset itself** (Issue #5677): for a
+  release cut after #5677, the `tool-versions.json` it freezes is the file
+  `release-tag.yml` attested before it was published. Releases from `1.0.50` up
+  to then are immutable but unattested.
 
 ```bash
 # Which side of the boundary a release sits on.
 gh api repos/stSoftwareAU/VibeCoder/releases --paginate \
   --jq '.[] | {tag_name, immutable}'
 ```
+
+The worker's own token gets a 404 from
+`repos/<owner>/<repo>/immutable-releases` (reading it needs admin), so the
+setting is checked by setup's `repo-settings-harden` step, run as an admin, and
+only **reported**: a held `immutable-releases` step that is never written
+(Issue #5677 — report-only first; enforcement is a later issue).
+
+**A conflict to resolve before enforcing it.** `release-tag.yml`'s "Publish"
+step uploads with `gh release upload --clobber` when a release already exists
+without the asset. An immutable release refuses an asset added or replaced
+after publication, so that branch can only succeed on a release that is not yet
+published. It must be resolved before immutable releases are enforced
+fleet-wide.
 
 ### The release-tag ruleset
 
@@ -478,8 +512,9 @@ same commit publishes the manifest against that tag once the tool resolves.
   (trigger, permissions, concurrency, SHA-pinned credential-free checkout, the
   plan reading the checkout at the merge commit with no hand-edited input, the
   release-notes link, the tag-before-publish
-  order and the idempotent manifest publish) and the plumbing between real
-  `git tag` output and the script.
+  order, the idempotent manifest publish, and the Issue #5677 mint, attest,
+  publish order with its job-scoped provenance grants) and the plumbing between
+  real `git tag` output and the script.
 - `worker/deno/tests/release_manifest_test.ts` — the manifest shape: the
   all-or-nothing build and the parser, over malformed and partial manifests.
 - `worker/deno/tests/release_check_test.ts` — the release check library: the
