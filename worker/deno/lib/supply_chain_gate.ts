@@ -49,7 +49,11 @@
 import { extractUsesValue } from "./action_pin_scanner.ts";
 import { isRegistryQualifiedImage } from "./container_manifest.ts";
 import { findReleaseAgeProblems } from "./renovate_release_age.ts";
-import { leadingVersion, trailingVersion } from "./workflow_hygiene_check.ts";
+import {
+  leadingVersion,
+  trailingComment,
+  trailingVersion,
+} from "./workflow_hygiene_check.ts";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -182,10 +186,18 @@ function judgeUses(
     };
   }
   const coordinate = value.slice(0, at);
-  const trailing = pinCommentVersion(lines, index, coordinate);
+  const { version: trailing, textAfter } = pinCommentVersion(
+    lines,
+    index,
+    coordinate,
+  );
   const leading = firstToken(leadingVersion(lines, index, coordinate));
   if (trailing === "") {
-    const note = leading === ""
+    const note = textAfter
+      ? `; text after the version stops Dependabot recognising the comment, ` +
+        `so a bump would change the SHA and leave the old version behind; ` +
+        `end the comment with the version`
+      : leading === ""
       ? ""
       : `; the leading \`# ${coordinate}@${leading}\` comment is not enough ` +
         `because Dependabot rewrites only the trailing comment when it ` +
@@ -219,14 +231,24 @@ function firstToken(text: string | undefined): string {
 /**
  * Version from the trailing same-line comment of a SHA pin, or "". Never the
  * leading comment: Dependabot does not rewrite it, so it can be stale.
+ *
+ * The version must end the comment: `# vX.Y.Z` or `# owner/action@vX.Y.Z`
+ * with nothing after it. Dependabot recognises a version comment only when the
+ * comment ends with the version and leaves any other comment untouched on a
+ * bump; `textAfter` marks that shape so the finding can say why it is refused.
  */
 function pinCommentVersion(
   lines: readonly string[],
   index: number,
   coordinate: string,
-): string {
-  const token = firstToken(trailingVersion(lines[index] ?? "", coordinate));
-  return VERSION_TOKEN.test(token) ? token : "";
+): { version: string; textAfter: boolean } {
+  const line = lines[index] ?? "";
+  const token = firstToken(trailingVersion(line, coordinate));
+  if (!VERSION_TOKEN.test(token)) return { version: "", textAfter: false };
+  const body = (trailingComment(line) ?? "").replace(/^#\s*/, "");
+  return body === token || body === `${coordinate}@${token}`
+    ? { version: token, textAfter: false }
+    : { version: "", textAfter: true };
 }
 
 // ---------------------------------------------------------------------------
@@ -973,7 +995,7 @@ async function collectActionUses(repoDir: string): Promise<ActionUse[]> {
         { coordinate, ref, version: "", files: new Set<string>() };
       use.files.add(file);
       if (use.version === "") {
-        use.version = pinCommentVersion(lines, index, coordinate);
+        use.version = pinCommentVersion(lines, index, coordinate).version;
       }
       byKey.set(key, use);
     });

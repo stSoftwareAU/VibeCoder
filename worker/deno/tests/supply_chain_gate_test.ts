@@ -325,6 +325,34 @@ Deno.test("supply-chain-gate: different build metadata is drift", () => {
   assertStringIncludes(findings[0]!.message, "v8.1.3+build.2");
 });
 
+Deno.test("supply-chain-gate: a version followed by other text is not a version comment Dependabot rewrites", async () => {
+  const TRIVY = "aquasecurity/trivy-action";
+  for (
+    const comment of [
+      "v0.36.0 pinned for the release job",
+      "v0.36.0 zizmor: ignore[artipacked]",
+      `${TRIVY}@v0.36.0 pinned for the release job`,
+    ]
+  ) {
+    const text = `  - uses: ${TRIVY}@${SHA_C} # ${comment}\n`;
+    const findings = findUnpinnedUses("wf.yml", text);
+    assertEquals(rules(findings), ["action-pin-comment"], comment);
+    assertStringIncludes(findings[0]!.message, "text after the version");
+    const root = await makeTree({ ".github/workflows/ci.yml": text });
+    const row = (await buildDependencyInventory(root)).split("\n")
+      .find((l) => l.includes(SHA_C)) ?? "";
+    assert(!row.includes("v0.36.0"), row);
+  }
+  for (const comment of ["v0.36.0", `${TRIVY}@v0.36.0`]) {
+    const text = `  - uses: ${TRIVY}@${SHA_C} # ${comment}\n`;
+    assertEquals(findUnpinnedUses("wf.yml", text), [], comment);
+    const root = await makeTree({ ".github/workflows/ci.yml": text });
+    const row = (await buildDependencyInventory(root)).split("\n")
+      .find((l) => l.includes(SHA_C)) ?? "";
+    assertStringIncludes(row, "v0.36.0");
+  }
+});
+
 Deno.test("supply-chain-gate: a trailing comment naming a different action is not a version", () => {
   const text = `  - uses: actions/checkout@${SHA_A} # other/thing@v1\n`;
   assertEquals(rules(findUnpinnedUses("wf.yml", text)), ["action-pin-comment"]);

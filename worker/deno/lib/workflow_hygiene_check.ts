@@ -187,6 +187,14 @@ export interface ActionPinComment {
 }
 
 /**
+ * The whole same-line trailing comment of a SHA-pinned `uses:` line, from its
+ * `#` to the last non-blank character, or `undefined` when there is none.
+ */
+export function trailingComment(line: string): string | undefined {
+  return line.match(TRAILING_COMMENT_RE)?.[2];
+}
+
+/**
  * Version claimed by a same-line trailing comment on a SHA-pinned `uses:`
  * line — `uses: owner/action@<sha> # v1.2.3`, the form `pinnedAction()`
  * renders into every emitted workflow template.
@@ -201,7 +209,7 @@ export function trailingVersion(
   line: string,
   action: string,
 ): string | undefined {
-  const comment = line.match(TRAILING_COMMENT_RE)?.[2];
+  const comment = trailingComment(line);
   if (comment === undefined) return undefined;
   const qualified = comment.match(PIN_COMMENT_RE);
   if (qualified) return qualified[1] === action ? qualified[2] : undefined;
