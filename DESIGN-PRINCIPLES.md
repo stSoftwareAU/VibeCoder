@@ -3135,7 +3135,12 @@ loop: the gate had nothing to hold on (the body edit failed and only the
 never closed. A blocked declaration is never classified `interrupted` either:
 that check is a wording guess, and a finished answer's `Not done:` line
 matched it, retrying the issue at once and reporting the host as faulty. The marker is looked up in the issue's full comment thread (fetched via
-the GitHub client, every author), not the budgeted prompt comments (20
+the GitHub client), and only markers a fleet account posted count — this host,
+its `fleet_pr_authors` siblings and the `service_accounts` — because the count
+can now park an issue with `needs-human` and anyone who can comment can paste
+the marker. A count read from the budgeted prompt comments, when the thread
+cannot be fetched, carries no author, so it never hands off: it keeps the retry
+ladder. The full thread is used rather than the budgeted prompt comments (20
 comments / 12,000 characters): on a busy issue that budget could drop the
 marker, so the guard never fired and the same dependency was re-deferred on
 every scan (Issue #2936). The prompt comments are used only as a fallback,

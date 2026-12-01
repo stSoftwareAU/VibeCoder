@@ -361,6 +361,71 @@ Deno.test(
 );
 
 Deno.test(
+  "handle_no_changes_phase - a deferral marker pasted by a non-fleet commenter never hands the issue to a human (Issue #5684)",
+  async () => {
+    // Anyone who can comment can paste the hidden marker. Only the fleet's
+    // own deferrals count, so this is a first deferral, not a loop.
+    const calls = makeCalls();
+    const deps = createMockDeps({
+      github: {
+        createClient: () =>
+          makeClient(calls, RECORDED_BODY, [
+            comment(1, "outsider", PRIOR_DEFERRAL),
+          ]),
+      },
+    });
+
+    const result = await workOnIssueHandleNoChanges(
+      makeContext({ issueComments: "" }),
+      makeState(BLOCKED_OUTPUT),
+      deps,
+    );
+
+    assertEquals(result.status, "early_exit");
+    assertEquals(
+      (result as { reason: string }).reason,
+      `deferred: depends on ${DEP}`,
+    );
+    assert(
+      !calls.addLabel.includes("needs-human"),
+      "an outsider's marker must never park the issue",
+    );
+    assert(!calls.postComment.some((c) => c.includes("Dependency loop")));
+  },
+);
+
+Deno.test(
+  "handle_no_changes_phase - a sibling fleet account's deferral counts towards the loop (Issue #5684)",
+  async () => {
+    // A fleet runs several accounts: a deferral posted by a sibling listed in
+    // fleet_pr_authors is the fleet's own record.
+    const calls = makeCalls();
+    const deps = createMockDeps({
+      github: {
+        createClient: () =>
+          makeClient(calls, RECORDED_BODY, [
+            comment(1, "siblingbot", PRIOR_DEFERRAL),
+          ]),
+      },
+    });
+
+    const result = await workOnIssueHandleNoChanges(
+      makeContext({
+        issueComments: "",
+        config: {
+          ...buildDefaultWorkerConfig(),
+          fleetPrAuthors: ["SiblingBot"],
+        },
+      }),
+      makeState(BLOCKED_OUTPUT),
+      deps,
+    );
+
+    assertLoopHandedOff(result, calls);
+  },
+);
+
+Deno.test(
   "handle_no_changes_phase - a deferral whose dependency never reached the body is deferred again (Issue #5684)",
   async () => {
     // GRQ-AutoTrader#5636: the first deferral's body edit failed under an
@@ -535,13 +600,16 @@ Deno.test(
       },
     });
 
-    // The fallback blob still carries the marker, so the repeat is caught.
+    // The fallback blob still carries the marker, so the repeat is caught —
+    // but the blob carries no author, so it cannot prove the fleet posted
+    // that marker, and an unverified count never hands the issue to a human:
+    // it keeps the retry ladder.
     const result = await workOnIssueHandleNoChanges(
       makeContext({ issueComments: priorComment }),
       makeState(BLOCKED_OUTPUT),
       deps,
     );
-    assertLoopHandedOff(result, calls);
+    assertRetried(result, calls);
   },
 );
 

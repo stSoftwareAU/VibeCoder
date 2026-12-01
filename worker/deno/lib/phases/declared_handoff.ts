@@ -48,7 +48,7 @@ import {
 } from "../blocked_outcome.ts";
 import {
   bodyDeclaresDependency,
-  countPriorDeferralsOnThread,
+  countFleetDeferralsOnThread,
   deferBlockedIssue,
   handOffDependencyLoop,
   MAX_UNRECORDED_DEFERRALS,
@@ -379,20 +379,24 @@ export async function handOffDeclaredOutcome(
   // so coming back is not a loop — the deferral is retried, up to
   // MAX_UNRECORDED_DEFERRALS times. A real loop is handed to a human with
   // `needs-human` (the owner's rule: the worker detects a dependency loop and
-  // labels it), falling back to the repeat handling below only when that
-  // label cannot be applied.
+  // labels it), falling back to the repeat handling below when that label
+  // cannot be applied. Only fleet-posted markers count, and only a count read
+  // off the thread with authors checked may hand the issue to a human: a
+  // marker anyone can paste must never park a blocked issue.
   const blockedClient = blocked ? deps.github.createClient(logger) : undefined;
   const blockedRef = blocked ? formatDependencyRef(blocked.dependency) : "";
-  const priorDeferrals = blocked
-    ? await countPriorDeferralsOnThread({
+  const prior = blocked
+    ? await countFleetDeferralsOnThread({
       ghClient: blockedClient!,
       repo,
       issueNumber,
       ref: blockedRef,
       fallbackComments: ctx.issueComments,
+      fleetAuthors,
       logger,
     })
-    : 0;
+    : { count: 0, verified: false };
+  const priorDeferrals = prior.count;
   let repeatDeferral = priorDeferrals > 0;
   let recordedInBody = true;
   if (blocked && repeatDeferral) {
@@ -421,7 +425,7 @@ export async function handOffDeclaredOutcome(
       repeatDeferral = false;
     }
   }
-  if (blocked && repeatDeferral && !selfFiledDependency) {
+  if (blocked && repeatDeferral && prior.verified && !selfFiledDependency) {
     if (committed) {
       const failed = await pushCommittedBranchForHandoff(state, deps);
       if (failed) return { blocked, declared: true, result: failed };

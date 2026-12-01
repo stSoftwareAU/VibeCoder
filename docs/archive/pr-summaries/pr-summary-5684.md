@@ -36,6 +36,12 @@ nothing to hold it on. Closes #5684.
   `commentFirst` and a per-dependency dedup key. It releases the claim with a
   `no_pr_expected` outcome, so a deliberate hand-off never fires the failure
   callback. A committed run pushes its branch first and names it.
+- **Only the fleet's own markers count** (`countFleetDeferralsOnThread`: this
+  host, `fleet_pr_authors` siblings and `service_accounts`). The count can now
+  park an issue with `needs-human`, and anyone who can comment can paste the
+  marker, so an outsider's marker is ignored. A count from the budgeted prompt
+  blob (thread unreadable) has no author and never hands off; it keeps the
+  retry ladder, as on `main`.
 - **If the label cannot be applied**, the run falls back to the old repeat
   handling. In `handle_no_changes` a blocked declaration now skips both wording
   guesses, `detectRunInterrupted` and the described-code-change nudge (a blocked
@@ -76,8 +82,12 @@ tests below.
 - `tests/handle_no_changes_blocked_deferral_test.ts`
   - Rewritten: a repeat on a recorded dependency is handed off as a loop (no
     deferral, no retry, no close, claim released). The same holds when the
-    marker is found only through the full thread (#2936) or only through the
-    fallback blob.
+    marker is found only through the full thread (#2936).
+  - Restored to `main`'s expectation: a marker found only through the fallback
+    blob is retried on the failure ladder, not handed off.
+  - New: a marker pasted by a non-fleet commenter is a first deferral and never
+    applies `needs-human` (fails with the author check removed); a sibling
+    fleet account's marker counts towards the loop.
   - New: an unrecorded earlier deferral is deferred again; at the cap it is
     handed off and says the line never reached the body.
   - New regression: the real #5636 tail, which provably trips

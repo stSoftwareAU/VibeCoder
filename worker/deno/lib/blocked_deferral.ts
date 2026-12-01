@@ -28,6 +28,7 @@ import {
 import { extractDependencyReferencesDetailed } from "./issue_dependencies.ts";
 import { expectedNoPrOutcome, type RunOutcome } from "./run_outcome.ts";
 import { releaseClaim as defaultReleaseClaim } from "./claim_release.ts";
+import { isFleetAuthor } from "./fleet_authors.ts";
 import { assertWorkerCanApplyLabel } from "./worker_label_guard.ts";
 import { upsertWorkerRecordLine } from "./worker_record_block.ts";
 import {
@@ -77,7 +78,7 @@ export function buildDeferralMarker(ref: string): string {
  * quietly repeating.
  *
  * @param comments - Comment text to search — the full thread where available,
- *   the budgeted prompt blob otherwise (see {@link hasPriorDeferralOnThread}).
+ *   the budgeted prompt blob otherwise (see {@link countFleetDeferralsOnThread}).
  * @param ref - `owner/repo#N` of the dependency this run reports.
  */
 export function hasPriorDeferral(comments: string, ref: string): boolean {
@@ -85,7 +86,7 @@ export function hasPriorDeferral(comments: string, ref: string): boolean {
   return comments.toLowerCase().includes(buildDeferralMarker(ref));
 }
 
-/** Options accepted by {@link hasPriorDeferralOnThread}. */
+/** Options accepted by {@link countFleetDeferralsOnThread}. */
 export interface PriorDeferralLookup {
   ghClient: Pick<GitHubClient, "getIssueComments">;
   repo: string;
@@ -104,46 +105,54 @@ export interface PriorDeferralLookup {
  * `IMPLEMENTATION_COMMENT_LIMITS` (20 comments / 12,000 chars). On a busy
  * thread that cap drops the earlier `vibe-blocked-deferral` marker, and
  * {@link hasPriorDeferral} over that blob alone never sees the repeat — so the
- * worker defers the same dependency again on every scan. This fetches the
- * issue's whole comment history instead and checks every comment, from every
- * author: a fleet runs several worker accounts, so restricting the scan to one
- * login would miss a marker a different account posted. A forged marker from
- * an untrusted author can only stop this issue's deferral early (the
- * repeat-deferral branch, which retries it as not finished), never suppress a
- * real one, so scanning every author costs nothing on the downside.
- *
- * @returns true when a prior deferral for `ref` is found anywhere on the
- *   thread.
+ * worker would defer the same dependency again on every scan. The issue's
+ * whole comment history is read instead, and every fleet account's comments
+ * count: a fleet runs several worker accounts, so restricting the scan to this
+ * host's login would miss a marker a sibling posted.
  */
-export async function hasPriorDeferralOnThread(
-  opts: PriorDeferralLookup,
-): Promise<boolean> {
-  return (await countPriorDeferralsOnThread(opts)) > 0;
+/** What {@link countFleetDeferralsOnThread} found. */
+export interface FleetDeferralCount {
+  /** Earlier deferrals on `ref` posted by a fleet account. */
+  count: number;
+  /**
+   * True when the count was read off the thread with each comment's author
+   * checked. False when the thread could not be read and the count came from
+   * the budgeted prompt blob, which carries no author — such a count may still
+   * stop a re-deferral, but never authorises a `needs-human` hand-off.
+   */
+  verified: boolean;
 }
 
 /**
- * How many earlier deferrals on `ref` the thread carries — the
- * {@link hasPriorDeferralOnThread} read, counted.
+ * How many earlier deferrals on `ref` the fleet itself posted on the thread.
  *
  * The loop guard needs the count, not just the yes/no, to tell a deferral
  * that never reached the issue body (Issue #5684: the body edit failed under
  * an exhausted GraphQL quota, so the gate had nothing to hold on) from a
  * deferral that did and still came back. The first is re-deferred, up to
  * {@link MAX_UNRECORDED_DEFERRALS} times; the second is the loop the guard
- * exists for.
+ * exists for, and is handed to a human.
  *
- * Falls back to the budgeted prompt blob when the thread cannot be read; a
- * blob counts each marker occurrence once.
+ * Because the count can now park an issue with `needs-human`, only markers
+ * from `fleetAuthors` count (this host, its siblings and the service
+ * accounts): anyone who can comment can paste the marker, and a forged one
+ * must not hand a legitimately blocked issue to a human.
+ *
+ * Falls back to the budgeted prompt blob when the thread cannot be read; the
+ * blob counts each marker occurrence once and is reported `verified: false`.
  */
-export async function countPriorDeferralsOnThread(
-  opts: PriorDeferralLookup,
-): Promise<number> {
+export async function countFleetDeferralsOnThread(
+  opts: PriorDeferralLookup & { fleetAuthors: readonly string[] },
+): Promise<FleetDeferralCount> {
   const { ghClient, repo, issueNumber, ref, fallbackComments, logger } = opts;
+  const fleet = [...opts.fleetAuthors];
   try {
     const comments = await ghClient.getIssueComments(repo, issueNumber);
-    return comments.filter((c) =>
-      typeof c.body === "string" && hasPriorDeferral(c.body, ref)
+    const count = comments.filter((c) =>
+      typeof c.body === "string" && hasPriorDeferral(c.body, ref) &&
+      isFleetAuthor(c.author, fleet)
     ).length;
+    return { count, verified: true };
   } catch (err) {
     logger.warn(
       "Failed to read the full comment thread for the deferral loop guard " +
@@ -155,9 +164,11 @@ export async function countPriorDeferralsOnThread(
         error: err instanceof Error ? err.message : String(err),
       },
     );
-    if (!fallbackComments) return 0;
-    return fallbackComments.toLowerCase().split(buildDeferralMarker(ref))
-      .length - 1;
+    const count = fallbackComments
+      ? fallbackComments.toLowerCase().split(buildDeferralMarker(ref)).length -
+        1
+      : 0;
+    return { count, verified: false };
   }
 }
 
