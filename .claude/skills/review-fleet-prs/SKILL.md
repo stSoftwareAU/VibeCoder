@@ -556,7 +556,11 @@ When filing:
    a product correctness or security finding into a VibeCoder task. When the
    finding matches the target pattern of guidance already filed (the
    `pattern` slugs in `guidance.ts due`'s output), record it with
-   `guidance.ts hit --pattern=<slug> --pr=<owner/repo#n>`.
+   `guidance.ts hit --pattern=<slug> --pr=<owner/repo#n>`. An entry in
+   `deno task regression-learning-report`'s `systemicPatterns` (see
+   [escaped regressions](../../../docs/ESCAPED-REGRESSIONS.md)) is recurrence
+   evidence too when it spans two independent fix issues; its `pattern` slug is
+   the one to `track` or `hit`. It does not bypass items 2 and 3.
 2. Check ownership and existing work before creating anything. Read the source
    PR's governing issue, posted findings and latest repair/review status. Search
    issues and PRs in both the source repository and `stSoftwareAU/VibeCoder`

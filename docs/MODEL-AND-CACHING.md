@@ -2988,6 +2988,14 @@ telemetry store, experiment arm or routing decision. See the
 [stabilisation baseline and comparable follow-up procedure](evidence/stabilisation-2026-10-18.md)
 for snapshot provenance, attribution and limitations.
 
+The read-only `deno task regression-learning-report --evidence <snapshot.json>
+--summaries <dir> [...] [host-ledger.jsonl ...]` reads the escaped-regression
+records in fix PR summaries alongside the same lifecycle ledgers. It reports a
+dated cohort of escaped regressions, repeated fixes, systemic patterns and cost
+per unique fix issue, with explicit evidence gaps, and files nothing. See
+[escaped regressions](ESCAPED-REGRESSIONS.md) for the record format, dedup rules
+and limitations.
+
 ### Lifecycle outcomes and gated success
 
 > **Applies to:** `claude` ✅ · `codex` ✅ · `gemini` ✅ · `deepseek` ✅ — outcomes depend on the PR's observed state and gates, independently of its coding provider.
