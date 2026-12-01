@@ -839,3 +839,128 @@ Deno.test("a reset git refuses is reported with git's own first stderr line", as
   assert(!outcome.detail.includes("fatal: more"));
   assertEquals(calls.filter((c) => c[0] === "reset").length, 1);
 });
+
+Deno.test("a branch deleting its own copy of a line the fix also added elsewhere is clear", async () => {
+  await withTempDir(async (dir) => {
+    const seed = [
+      "export function one(x: number) {",
+      "  return x;",
+      "}",
+      "",
+      "export function two(y: number) {",
+      "  if (y < 0) {",
+      "    return undefined;",
+      "  }",
+      "  return y;",
+      "}",
+      "",
+    ].join("\n");
+    const fixed = seed.replace(
+      "  return x;",
+      "  if (x < 0) {\n    return undefined;\n  }\n  return x;",
+    );
+    const sinceRef = await buildMilestone(
+      dir,
+      [{
+        onMain: true,
+        subject: "Guard negative input in one (Issue #7)",
+        files: { "src/dup.ts": fixed },
+      }],
+      { ...CAP_SEED_FILES, "src/dup.ts": seed },
+    );
+    await Deno.writeTextFile(
+      `${dir}/src/dup.ts`,
+      fixed.replace("  if (y < 0) {\n    return undefined;\n  }\n", ""),
+    );
+
+    expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "clear",
+    );
+  });
+});
+
+Deno.test("a value the base moved to another file is not obsolete, so a branch using it is clear", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(
+      dir,
+      [
+        {
+          onMain: false,
+          subject: "Add the wait feature",
+          files: {
+            "src/feature.ts": "export const wait = () => 5000;\n",
+            "src/feature_test.ts":
+              'import { wait } from "./feature.ts";\nassertEquals(wait(), 5000);\n',
+          },
+        },
+        {
+          onMain: true,
+          subject: "Move the timeout (Issue #8)",
+          files: {
+            "src/a.ts": 'export const NAME = "a";\n',
+            "src/b.ts": "export const TIMEOUT_MS = 5000;\n",
+          },
+        },
+      ],
+      {
+        ...CAP_SEED_FILES,
+        "src/a.ts":
+          'export const NAME = "a";\nexport const TIMEOUT_MS = 5000;\n',
+      },
+    );
+
+    expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "clear",
+    );
+  });
+});
+
+Deno.test("a path git C-quotes reaches a verdict", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(
+      dir,
+      [
+        {
+          onMain: false,
+          subject: "Add an oddly named file",
+          files: { 'src/we"ird.ts': "export const ODD = true;\n" },
+        },
+        {
+          onMain: true,
+          subject: "Return 410 for gone pages (Issue #9)",
+          files: { "src/http.ts": "export const GONE = 410;\n" },
+        },
+      ],
+      { ...CAP_SEED_FILES, "src/http.ts": "export const GONE = 404;\n" },
+    );
+    await Deno.writeTextFile(
+      `${dir}/src/we"ird.ts`,
+      "export const ODD = 404;\n",
+    );
+
+    const outcome = expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "regressed",
+    );
+    const odd = findingOf(
+      outcome.findings,
+      "restores-obsolete-value",
+      'src/we"ird.ts',
+    );
+    assertEquals(odd.value, "404");
+  });
+});

@@ -161,8 +161,8 @@ const DIFF_FLAGS = [
   "--no-ext-diff",
   "--no-renames",
 ];
-/** A diff header whose old and new paths match, which `--no-renames` guarantees. */
-const DIFF_HEADER = /^diff --git a\/(.*) b\/\1$/;
+/** A `--unified=0` hunk header: the old and new start lines. */
+const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 
 type GitResult = Awaited<ReturnType<DeliveredFixGit>>;
 
@@ -173,6 +173,10 @@ class Unverified extends Error {}
 interface PatchHunk {
   added: string[];
   removed: string[];
+  /** The old-side line number of each removed line, in order. */
+  removedAt: number[];
+  /** The new-side line number of each added line, in order. */
+  addedAt: number[];
 }
 
 /** The `+` and `-` lines of one changed file in a unified diff, whole and by hunk. */
@@ -189,8 +193,8 @@ interface DeliveredFile {
   status: string;
   /** Numeric values removed by the fix that the base tip no longer contains. */
   obsoleteValues: Set<string>;
-  /** Trimmed added lines that can identify the fix's own code. */
-  deliveredLines: Set<string>;
+  /** Base-tip line numbers of the added lines that can identify the fix's own code. */
+  deliveredAt: Map<number, string>;
   /** Trimmed lines the fix removed that the base tip no longer contains. */
   obsoleteLines: Set<string>;
 }
@@ -255,34 +259,55 @@ function parseNameStatus(
   return entries;
 }
 
-/** Parses a unified diff into per-file and per-hunk `+` and `-` lines (headers excluded). */
-function parsePatch(patch: string): PatchSection[] {
-  const sections: PatchSection[] = [];
-  let current: PatchSection | undefined;
+/**
+ * Parses the unified diff of one path into its `+` and `-` lines, whole and by
+ * hunk, with each line's number. The path is the one the diff was asked for,
+ * so a header git C-quotes (a `"`, backslash or control character) is never read.
+ */
+function parsePatch(path: string, patch: string): PatchSection {
+  const current: PatchSection = { path, added: [], removed: [], hunks: [] };
   let hunk: PatchHunk | undefined;
+  let oldLine = 0;
+  let newLine = 0;
   for (const line of patch.split("\n")) {
     if (line.startsWith("diff --git ")) {
-      const match = DIFF_HEADER.exec(line);
-      if (match === null || match[1] === undefined) {
-        throw new Unverified("could not read the path of a changed file");
-      }
-      current = { path: match[1], added: [], removed: [], hunks: [] };
       hunk = undefined;
-      sections.push(current);
-    } else if (current !== undefined && line.startsWith("@@")) {
-      hunk = { added: [], removed: [] };
+    } else if (line.startsWith("@@")) {
+      const match = HUNK_HEADER.exec(line);
+      if (match === null) {
+        throw new Unverified(`could not read a hunk header of ${path}`);
+      }
+      oldLine = Number(match[1]);
+      newLine = Number(match[2]);
+      hunk = { added: [], removed: [], removedAt: [], addedAt: [] };
       current.hunks.push(hunk);
-    } else if (
-      current !== undefined && hunk !== undefined && line.startsWith("+")
-    ) {
+    } else if (hunk !== undefined && line.startsWith("+")) {
       current.added.push(line.slice(1));
       hunk.added.push(line.slice(1));
-    } else if (
-      current !== undefined && hunk !== undefined && line.startsWith("-")
-    ) {
+      hunk.addedAt.push(newLine++);
+    } else if (hunk !== undefined && line.startsWith("-")) {
       current.removed.push(line.slice(1));
       hunk.removed.push(line.slice(1));
+      hunk.removedAt.push(oldLine++);
     }
+  }
+  return current;
+}
+
+/** The `--unified=0` diff of each path between two trees, one git call per path. */
+async function diffSections(
+  git: DeliveredFixGit,
+  paths: readonly string[],
+  revs: readonly string[],
+): Promise<PatchSection[]> {
+  const sections: PatchSection[] = [];
+  for (const path of paths) {
+    sections.push(
+      parsePatch(
+        path,
+        await gitOut(git, ["diff", ...DIFF_FLAGS, ...revs, "--", path]),
+      ),
+    );
   }
   return sections;
 }
@@ -334,46 +359,43 @@ async function deliveredFilesOf(
     ]),
   );
   const files: DeliveredFile[] = [];
+  const tipValues = new Set<string>();
   for (const { status, path } of names) {
     if ((status !== "M" && status !== "A") || isExcludedPath(path)) continue;
-    const sections = parsePatch(
-      await gitOut(git, [
-        "-c",
-        "core.quotePath=false",
-        "diff",
-        ...DIFF_FLAGS,
-        mergeBase,
-        baseRef,
-        "--",
-        path,
-      ]),
-    );
+    const [section] = await diffSections(git, [path], [mergeBase, baseRef]);
+    if (section === undefined) continue;
+    const tipText = await gitOut(git, ["show", `${baseRef}:${path}`]);
+    for (const value of numericValues(tipText)) tipValues.add(value);
     const obsoleteValues = new Set<string>();
     const obsoleteLines = new Set<string>();
     if (status === "M") {
-      const tipText = await gitOut(git, ["show", `${baseRef}:${path}`]);
-      const tipValues = numericValues(tipText);
       const tipLines = new Set(tipText.split("\n").map((l) => l.trim()));
-      for (const section of sections) {
-        for (const line of section.removed) {
-          for (const value of numericValues(line)) {
-            if (!tipValues.has(value)) obsoleteValues.add(value);
-          }
-          const trimmed = line.trim();
-          if (isDeliveredLine(trimmed) && !tipLines.has(trimmed)) {
-            obsoleteLines.add(trimmed);
-          }
+      for (const line of section.removed) {
+        for (const value of numericValues(line)) obsoleteValues.add(value);
+        const trimmed = line.trim();
+        if (isDeliveredLine(trimmed) && !tipLines.has(trimmed)) {
+          obsoleteLines.add(trimmed);
         }
       }
     }
-    const deliveredLines = new Set<string>();
-    for (const section of sections) {
-      for (const line of section.added) {
+    const deliveredAt = new Map<number, string>();
+    for (const hunk of section.hunks) {
+      hunk.added.forEach((line, i) => {
         const trimmed = line.trim();
-        if (isDeliveredLine(trimmed)) deliveredLines.add(trimmed);
-      }
+        const at = hunk.addedAt[i];
+        if (isDeliveredLine(trimmed) && at !== undefined) {
+          deliveredAt.set(at, trimmed);
+        }
+      });
     }
-    files.push({ path, status, obsoleteValues, deliveredLines, obsoleteLines });
+    files.push({ path, status, obsoleteValues, deliveredAt, obsoleteLines });
+  }
+  // A value the base tip still carries in any delivered file (a moved
+  // constant, say) is not obsolete, so restating it restores nothing.
+  for (const file of files) {
+    for (const value of [...file.obsoleteValues]) {
+      if (tipValues.has(value)) file.obsoleteValues.delete(value);
+    }
   }
   return files;
 }
@@ -455,10 +477,14 @@ function regressionFindings(
         file.obsoleteLines.has(added.trim())
       );
       if (hunk.added.length > 0 && !restores) continue;
-      for (const line of hunk.removed) {
+      for (const [i, line] of hunk.removed.entries()) {
         const text = line.trim();
+        // A drop is decided by position: the removed base-tip line must be
+        // the one the fix added, not an unrelated copy of the same text.
+        const at = hunk.removedAt[i];
+        if (at === undefined || file.deliveredAt.get(at) !== text) continue;
         // A line moved within the result is not a drop.
-        if (!file.deliveredLines.has(text) || addedAnywhere.has(text)) continue;
+        if (addedAnywhere.has(text)) continue;
         if (!firstSeen(`drop\0${section.path}\0${text}`)) continue;
         findings.push({
           kind: "drops-delivered-line",
@@ -580,16 +606,19 @@ async function runCheck(
   }
 
   const branchFiles = await branchChangedFiles(git, mergeBase, sinceRef);
-  const sections = parsePatch(
+  const resultPaths = splitNul(
     await gitOut(git, [
       "-c",
       "core.quotePath=false",
       "diff",
-      ...DIFF_FLAGS,
+      "--name-only",
+      "--no-renames",
+      "-z",
       baseRef,
       "--",
     ]),
-  ).filter((section) => !isExcludedPath(section.path));
+  ).filter((path) => !isExcludedPath(path));
+  const sections = await diffSections(git, resultPaths, [baseRef]);
 
   const findings = regressionFindings(delivered, sections);
   const overlaps = await overlapsOf(git, delivered, branchFiles, findings);
