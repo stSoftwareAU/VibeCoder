@@ -86,6 +86,10 @@ import {
   type MergeGateFn,
   type MergeGateOutcome,
 } from "./milestone_merge_gate.ts";
+import {
+  type DeliveredFixGuardInput,
+  withDeliveredFixGuard,
+} from "./delivered_fix_guard.ts";
 
 /**
  * Describe a failed `git checkout` with git's own output (Issues #49, #335).
@@ -543,6 +547,10 @@ async function readRef(
  * {@link mergeWithUnshallowRetry} — before falling through to the ordinary
  * conflict / non-conflict handling below.
  *
+ * A clean or resolved merge is also checked against the fixes the default
+ * branch delivered since the milestone branch's merge base with it (Issue
+ * #5691), so a restored obsolete value is repaired rather than pushed.
+ *
  * @param milestoneBranch - The milestone branch name
  * @param defaultBranch - The default branch to sync from
  * @param options - Git command options
@@ -900,6 +908,24 @@ async function syncMilestoneBranchWithDefaultBody(
     };
   }
 
+  // Issue #5691: a clean or resolved merge can restore behaviour a delivered
+  // fix replaced. The guard fails the gate with evidence, so the repair rung
+  // reconciles it; an overlapping branch is revalidated with the stricter gate.
+  const deliveredFixInput: DeliveredFixGuardInput = {
+    git: async (args) => {
+      const result = await runGitCommand(args, options);
+      return result.ok
+        ? {
+          code: result.value.code,
+          stdout: result.value.stdout,
+          stderr: result.value.stderr,
+        }
+        : { code: 1, stdout: "", stderr: result.error.message };
+    },
+    sinceRef: preMergeSha,
+    baseRef: await readRef(defaultBranch, options),
+  };
+
   // Merge default into milestone (preserve commit history). A refusal naming
   // "unrelated histories" is retried once after unshallowing when the clone
   // is shallow (Issue #2896) — see {@link mergeWithUnshallowRetry} — because
@@ -913,7 +939,11 @@ async function syncMilestoneBranchWithDefaultBody(
       return await adoptRemoteSync(milestoneBranch, defaultBranch, options);
     }
     timer.start("gate");
-    const firstGate = await mergeGate(options.cwd ?? ".");
+    const firstGate = await withDeliveredFixGuard(
+      mergeGate,
+      deliveredFixInput,
+      resolutionGate,
+    )(options.cwd ?? ".");
     const defaultSha = await readRef(defaultBranch, options);
     const mergeSha = await readRef("HEAD", options);
     // A clean textual merge can still break a contract across files. Reuse
@@ -926,7 +956,10 @@ async function syncMilestoneBranchWithDefaultBody(
         defaultSha && mergeSha && mergeSha !== defaultSha
       ? await runGateWithRepair({
         firstGate,
-        gate: () => resolutionGate(options.cwd ?? "."),
+        gate: () =>
+          withDeliveredFixGuard(resolutionGate, deliveredFixInput)(
+            options.cwd ?? ".",
+          ),
         agentFn: timedRepairAgent,
         options,
         milestoneBranch,
@@ -1315,7 +1348,9 @@ async function syncMilestoneBranchWithDefaultBody(
   // merge-only gate's `skipped` marked `landUnverified` (Issue #4326), which is
   // pushed with the `UNGATED:` note.
   const runResolutionGate = (): Promise<MergeGateOutcome> =>
-    resolutionGate(options.cwd ?? ".");
+    withDeliveredFixGuard(resolutionGate, deliveredFixInput)(
+      options.cwd ?? ".",
+    );
 
   // Issue #1965: a gate failure after a resolution is usually a semantic
   // conflict git never reported — the default branch changed an interface

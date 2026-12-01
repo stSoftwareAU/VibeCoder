@@ -1,0 +1,640 @@
+/**
+ * The delivered-fix guard (Issue #5691).
+ *
+ * A milestone branch that merges the base branch can pull a delivered fix back
+ * to an obsolete value with no conflict at all: a clean merge in another file,
+ * or a stale test that still expects the old number, is enough. The guard
+ * checks the merged tree against what the base branch has changed since the
+ * branch's merge base with it.
+ *
+ * The base tip is the trusted current behaviour. Only fixes delivered since the
+ * branch's merge base with that tip count, so fixes delivered after the branch
+ * was reviewed are included whatever their labels are now. A later approved
+ * change on the base that restores a value supersedes the earlier fix on its
+ * own: the tip no longer removes the value, so nothing is left to protect. The
+ * branch's own priority or commit dates never authorise reverting a delivered
+ * fix. A branch that touches none of the delivered code returns `clear` with no
+ * overlaps, so independent work continues.
+ *
+ * Git only, and deterministic. A git failure is `unverified`, never a pass, and
+ * the check never throws.
+ *
+ * Uses Australian English throughout (behaviour, colour, organisation, etc.).
+ */
+
+import type { MergeGateFn } from "./milestone_merge_gate.ts";
+
+/** Runs one git command in the checkout whose working tree is the result. Same shape as FastCheckGit in merge_fast_checks.ts. */
+export type DeliveredFixGit = (
+  args: string[],
+) => Promise<{ code: number; stdout: string; stderr: string }>;
+
+export const DELIVERED_FIX_GUARD_COMMAND = "delivered-fix guard (Issue #5691)";
+
+export type DeliveredFixFindingKind =
+  | "restores-obsolete-value"
+  | "stale-test-expectation"
+  | "drops-delivered-line";
+
+export interface DeliveredFixFinding {
+  kind: DeliveredFixFindingKind;
+  /** Result-tree path holding the evidence line. */
+  path: string;
+  /** File the delivered fix changed. */
+  fixPath: string;
+  /** The offending line, trimmed, capped at 160 chars (append "…" when cut). */
+  evidence: string;
+  /** The obsolete value, normalised (digits only), for the two value kinds. */
+  value?: string;
+  /** "<12-char sha> <subject>" of the delivered commits touching fixPath, newest first, at most 3. */
+  fixCommits: string[];
+}
+
+export interface DeliveredFixOverlap {
+  fixPath: string;
+  /** The branch path that overlaps it. */
+  via: string;
+  reason: "same-file" | "dependency" | "obsolete-value";
+}
+
+export type DeliveredFixGuardOutcome =
+  | {
+    status: "clear";
+    deliveredFiles: number;
+    overlaps: DeliveredFixOverlap[];
+  }
+  | {
+    status: "regressed";
+    deliveredFiles: number;
+    overlaps: DeliveredFixOverlap[];
+    findings: DeliveredFixFinding[];
+  }
+  | { status: "unverified"; detail: string };
+
+export interface DeliveredFixGuardInput {
+  git: DeliveredFixGit;
+  /** Where the branch stood before the base's fixes were merged in (pre-merge head). */
+  sinceRef: string;
+  /** The trusted base tip that was merged in (the current default/base behaviour). */
+  baseRef: string;
+}
+
+/** Most finding lines the description prints; the outcome keeps every finding. */
+const MAX_PRINTED_FINDINGS = 20;
+const MAX_FIX_COMMITS = 3;
+const MAX_EVIDENCE_CHARS = 160;
+const MIN_VALUE_DIGITS = 3;
+const MIN_DELIVERED_LINE_CHARS = 8;
+const MIN_STEM_CHARS = 3;
+/** Normalised values keep their digits; `_` and `,` are separators only. */
+const NUMERIC_LITERAL = /(?<![\w.#])(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
+const EXCLUDED_EXTENSIONS: readonly string[] = [
+  ".md",
+  ".markdown",
+  ".txt",
+  ".rst",
+];
+const LOCKFILE_NAMES: ReadonlySet<string> = new Set([
+  "deno.lock",
+  "Cargo.lock",
+  "package-lock.json",
+  "yarn.lock",
+  "pnpm-lock.yaml",
+]);
+const TEST_PATH =
+  /(^|\/)(tests?|__tests__|specs?)\/|[._-](test|spec)s?\.[^/]+$/i;
+const DIFF_FLAGS = [
+  "--unified=0",
+  "--no-color",
+  "--no-ext-diff",
+  "--no-renames",
+];
+/** A diff header whose old and new paths match, which `--no-renames` guarantees. */
+const DIFF_HEADER = /^diff --git a\/(.*) b\/\1$/;
+
+type GitResult = Awaited<ReturnType<DeliveredFixGit>>;
+
+/** A check that could not give a verdict; its message becomes the detail. */
+class Unverified extends Error {}
+
+/** The `+` and `-` lines of one changed file in a unified diff. */
+interface PatchSection {
+  path: string;
+  added: string[];
+  removed: string[];
+}
+
+/** A delivered file, with what it changed for the value and drop checks. */
+interface DeliveredFile {
+  path: string;
+  status: string;
+  /** Numeric values removed by the fix that the base tip no longer contains. */
+  obsoleteValues: Set<string>;
+  /** Trimmed added lines that can identify the fix's own code. */
+  deliveredLines: Set<string>;
+}
+
+function firstLine(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .find((line) => line.length > 0) ?? "";
+}
+
+function unverifiedFrom(command: string, result: GitResult): Unverified {
+  const reason = firstLine(result.stderr) || `exit ${result.code}`;
+  return new Unverified(`git ${command} failed: ${reason}`);
+}
+
+/** The git subcommand in an argument list, past any leading `-c name=value` pairs. */
+function subcommandOf(args: string[]): string {
+  let i = 0;
+  while (args[i] === "-c") i += 2;
+  return args[i] ?? "command";
+}
+
+async function gitOut(git: DeliveredFixGit, args: string[]): Promise<string> {
+  const result = await git(args);
+  if (result.code !== 0) throw unverifiedFrom(subcommandOf(args), result);
+  return result.stdout;
+}
+
+function isUsableRef(ref: string): boolean {
+  return ref.length > 0 && !ref.startsWith("-");
+}
+
+function baseName(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
+}
+
+/** Prose, lockfiles and `docs/` never carry a fix's behaviour, so they are not checked. */
+function isExcludedPath(path: string): boolean {
+  const lower = path.toLowerCase();
+  if (EXCLUDED_EXTENSIONS.some((ext) => lower.endsWith(ext))) return true;
+  const name = baseName(path);
+  if (LOCKFILE_NAMES.has(name) || name.endsWith(".lock")) return true;
+  return path.startsWith("docs/");
+}
+
+function splitNul(text: string): string[] {
+  return text.split("\0").filter((token) => token.length > 0);
+}
+
+/** Parses `--name-status -z` output: status and path pairs, NUL-separated. */
+function parseNameStatus(
+  text: string,
+): Array<{ status: string; path: string }> {
+  const tokens = text.split("\0");
+  const entries: Array<{ status: string; path: string }> = [];
+  for (let i = 0; i + 1 < tokens.length; i += 2) {
+    const status = tokens[i] ?? "";
+    const path = tokens[i + 1] ?? "";
+    if (status.length > 0 && path.length > 0) entries.push({ status, path });
+  }
+  return entries;
+}
+
+/** Parses a unified diff into per-file `+` and `-` lines (headers excluded). */
+function parsePatch(patch: string): PatchSection[] {
+  const sections: PatchSection[] = [];
+  let current: PatchSection | undefined;
+  for (const line of patch.split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      const match = DIFF_HEADER.exec(line);
+      if (match === null || match[1] === undefined) {
+        throw new Unverified("could not read the path of a changed file");
+      }
+      current = { path: match[1], added: [], removed: [] };
+      sections.push(current);
+    } else if (
+      current !== undefined && line.startsWith("+") && !line.startsWith("+++")
+    ) {
+      current.added.push(line.slice(1));
+    } else if (
+      current !== undefined && line.startsWith("-") && !line.startsWith("---")
+    ) {
+      current.removed.push(line.slice(1));
+    }
+  }
+  return sections;
+}
+
+/** The normalised numeric literals in a text, each with at least three digits. */
+function numericValues(text: string): Set<string> {
+  const values = new Set<string>();
+  for (const match of text.matchAll(NUMERIC_LITERAL)) {
+    const value = (match[1] ?? "").replace(/[_,]/g, "");
+    if (value.length >= MIN_VALUE_DIGITS) values.add(value);
+  }
+  return values;
+}
+
+function isDeliveredLine(trimmed: string): boolean {
+  return trimmed.length >= MIN_DELIVERED_LINE_CHARS &&
+    /[A-Za-z0-9]/.test(trimmed);
+}
+
+function clip(text: string): string {
+  return text.length > MAX_EVIDENCE_CHARS
+    ? `${text.slice(0, MAX_EVIDENCE_CHARS)}…`
+    : text;
+}
+
+/** The basename without its last extension, which is what a dependent file names. */
+function stemOf(path: string): string {
+  const name = baseName(path);
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(0, dot) : name;
+}
+
+/** The delivered (M or A, non-excluded) files, with their obsolete values and lines. */
+async function deliveredFilesOf(
+  git: DeliveredFixGit,
+  mergeBase: string,
+  baseRef: string,
+): Promise<DeliveredFile[]> {
+  const names = parseNameStatus(
+    await gitOut(git, [
+      "-c",
+      "core.quotePath=false",
+      "diff",
+      "--name-status",
+      "--no-renames",
+      "-z",
+      mergeBase,
+      baseRef,
+    ]),
+  );
+  const files: DeliveredFile[] = [];
+  for (const { status, path } of names) {
+    if ((status !== "M" && status !== "A") || isExcludedPath(path)) continue;
+    const sections = parsePatch(
+      await gitOut(git, [
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        ...DIFF_FLAGS,
+        mergeBase,
+        baseRef,
+        "--",
+        path,
+      ]),
+    );
+    const obsoleteValues = new Set<string>();
+    if (status === "M") {
+      const tipValues = numericValues(
+        await gitOut(git, ["show", `${baseRef}:${path}`]),
+      );
+      for (const section of sections) {
+        for (const line of section.removed) {
+          for (const value of numericValues(line)) {
+            if (!tipValues.has(value)) obsoleteValues.add(value);
+          }
+        }
+      }
+    }
+    const deliveredLines = new Set<string>();
+    for (const section of sections) {
+      for (const line of section.added) {
+        const trimmed = line.trim();
+        if (isDeliveredLine(trimmed)) deliveredLines.add(trimmed);
+      }
+    }
+    files.push({ path, status, obsoleteValues, deliveredLines });
+  }
+  return files;
+}
+
+/** The non-excluded paths the branch changed since its merge base with the base. */
+async function branchChangedFiles(
+  git: DeliveredFixGit,
+  mergeBase: string,
+  sinceRef: string,
+): Promise<string[]> {
+  const names = splitNul(
+    await gitOut(git, [
+      "-c",
+      "core.quotePath=false",
+      "diff",
+      "--name-only",
+      "--no-renames",
+      "-z",
+      mergeBase,
+      sinceRef,
+    ]),
+  );
+  return [...new Set(names.filter((name) => !isExcludedPath(name)))];
+}
+
+/** The value and drop findings of the result's own changes against the base. */
+function regressionFindings(
+  delivered: readonly DeliveredFile[],
+  sections: readonly PatchSection[],
+): DeliveredFixFinding[] {
+  const ownerOf = new Map<string, string>();
+  for (const file of delivered) {
+    for (const value of file.obsoleteValues) {
+      if (!ownerOf.has(value)) ownerOf.set(value, file.path);
+    }
+  }
+  const deliveredByPath = new Map<string, Set<string>>(
+    delivered.map((file) => [file.path, file.deliveredLines]),
+  );
+  const addedAnywhere = new Set(
+    sections.flatMap((section) => section.added.map((line) => line.trim())),
+  );
+  const seen = new Set<string>();
+  const firstSeen = (key: string): boolean => {
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  };
+  const findings: DeliveredFixFinding[] = [];
+
+  for (const section of sections) {
+    const kind = TEST_PATH.test(section.path)
+      ? "stale-test-expectation"
+      : "restores-obsolete-value";
+    for (const line of section.added) {
+      const text = line.trim();
+      for (const value of numericValues(text)) {
+        const fixPath = ownerOf.get(value);
+        if (fixPath === undefined) continue;
+        if (!firstSeen(`value\0${section.path}\0${text}\0${value}`)) continue;
+        findings.push({
+          kind,
+          path: section.path,
+          fixPath,
+          evidence: clip(text),
+          value,
+          fixCommits: [],
+        });
+      }
+    }
+  }
+
+  for (const section of sections) {
+    const deliveredLines = deliveredByPath.get(section.path);
+    if (deliveredLines === undefined) continue;
+    for (const line of section.removed) {
+      const text = line.trim();
+      // A line moved within the result is not a drop.
+      if (!deliveredLines.has(text) || addedAnywhere.has(text)) continue;
+      if (!firstSeen(`drop\0${section.path}\0${text}`)) continue;
+      findings.push({
+        kind: "drops-delivered-line",
+        path: section.path,
+        fixPath: section.path,
+        evidence: clip(text),
+        fixCommits: [],
+      });
+    }
+  }
+  return findings;
+}
+
+/** The delivered commits touching one fix file, newest first. */
+async function fixCommitsFor(
+  git: DeliveredFixGit,
+  mergeBase: string,
+  baseRef: string,
+  fixPath: string,
+): Promise<string[]> {
+  const log = await gitOut(git, [
+    "-c",
+    "core.quotePath=false",
+    "log",
+    "--no-merges",
+    "--format=%H%x1f%s",
+    "-n",
+    String(MAX_FIX_COMMITS),
+    `${mergeBase}..${baseRef}`,
+    "--",
+    fixPath,
+  ]);
+  return log
+    .split("\n")
+    .filter((line) => line.length > 0)
+    .map((line) => {
+      const [sha = "", subject = ""] = line.split("\x1f");
+      return `${sha.slice(0, 12)} ${subject}`;
+    });
+}
+
+/**
+ * The cheap signal that a branch is affected by a delivered fix, which decides
+ * whether the gate is run again. Git grep reads the working tree.
+ */
+async function overlapsOf(
+  git: DeliveredFixGit,
+  delivered: readonly DeliveredFile[],
+  branchFiles: readonly string[],
+  findings: readonly DeliveredFixFinding[],
+): Promise<DeliveredFixOverlap[]> {
+  const overlaps: DeliveredFixOverlap[] = [];
+  const seen = new Set<string>();
+  const add = (overlap: DeliveredFixOverlap): void => {
+    const key = `${overlap.reason}\0${overlap.fixPath}\0${overlap.via}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    overlaps.push(overlap);
+  };
+
+  const branchSet = new Set(branchFiles);
+  for (const file of delivered) {
+    if (branchSet.has(file.path)) {
+      add({ fixPath: file.path, via: file.path, reason: "same-file" });
+    }
+  }
+  for (const finding of findings) {
+    if (finding.value !== undefined) {
+      add({
+        fixPath: finding.fixPath,
+        via: finding.path,
+        reason: "obsolete-value",
+      });
+    }
+  }
+  for (const file of delivered) {
+    const stem = stemOf(file.path);
+    const candidates = branchFiles.filter((path) => path !== file.path);
+    if (stem.length < MIN_STEM_CHARS || candidates.length === 0) continue;
+    const grep = await git([
+      "-c",
+      "core.quotePath=false",
+      "grep",
+      "-l",
+      "-w",
+      "-F",
+      "-e",
+      stem,
+      "--",
+      ...candidates,
+    ]);
+    // Exit 1 means no branch file names the stem; that is not an error.
+    if (grep.code === 1) continue;
+    if (grep.code !== 0) throw unverifiedFrom("grep", grep);
+    for (const via of grep.stdout.split("\n")) {
+      if (via.length > 0) {
+        add({ fixPath: file.path, via, reason: "dependency" });
+      }
+    }
+  }
+  return overlaps;
+}
+
+async function runCheck(
+  input: DeliveredFixGuardInput,
+): Promise<DeliveredFixGuardOutcome> {
+  const { git, sinceRef, baseRef } = input;
+  const mergeBase = firstLine(
+    await gitOut(git, ["merge-base", sinceRef, baseRef]),
+  );
+  if (mergeBase === "") {
+    throw new Unverified("git merge-base returned no commit");
+  }
+
+  const delivered = await deliveredFilesOf(git, mergeBase, baseRef);
+  if (delivered.length === 0) {
+    return { status: "clear", deliveredFiles: 0, overlaps: [] };
+  }
+
+  const branchFiles = await branchChangedFiles(git, mergeBase, sinceRef);
+  const sections = parsePatch(
+    await gitOut(git, [
+      "-c",
+      "core.quotePath=false",
+      "diff",
+      ...DIFF_FLAGS,
+      baseRef,
+      "--",
+    ]),
+  ).filter((section) => !isExcludedPath(section.path));
+
+  const findings = regressionFindings(delivered, sections);
+  const overlaps = await overlapsOf(git, delivered, branchFiles, findings);
+  if (findings.length === 0) {
+    return { status: "clear", deliveredFiles: delivered.length, overlaps };
+  }
+
+  const commitsByFix = new Map<string, string[]>();
+  for (const finding of findings) {
+    if (!commitsByFix.has(finding.fixPath)) {
+      commitsByFix.set(
+        finding.fixPath,
+        await fixCommitsFor(git, mergeBase, baseRef, finding.fixPath),
+      );
+    }
+    finding.fixCommits = commitsByFix.get(finding.fixPath) ?? [];
+  }
+  return {
+    status: "regressed",
+    deliveredFiles: delivered.length,
+    overlaps,
+    findings,
+  };
+}
+
+/**
+ * Checks the result against the fixes the base branch delivered since the
+ * branch's merge base with it. Never throws: a git failure is `unverified`.
+ */
+export async function checkDeliveredFixes(
+  input: DeliveredFixGuardInput,
+): Promise<DeliveredFixGuardOutcome> {
+  if (!isUsableRef(input.sinceRef) || !isUsableRef(input.baseRef)) {
+    return {
+      status: "unverified",
+      detail: "refused an empty or option-shaped ref",
+    };
+  }
+  try {
+    return await runCheck(input);
+  } catch (error) {
+    if (error instanceof Unverified) {
+      return { status: "unverified", detail: error.message };
+    }
+    return {
+      status: "unverified",
+      detail: `git could not run: ${firstLine(String(error))}`,
+    };
+  }
+}
+
+/** The multi-line evidence for a gate output and the repair prompt. */
+export function describeDeliveredFixFindings(
+  findings: readonly DeliveredFixFinding[],
+): string {
+  const lines = [
+    `Delivered-fix guard (Issue #5691): ${findings.length} finding(s) — this branch restores behaviour the base branch has already replaced.`,
+  ];
+  for (const finding of findings.slice(0, MAX_PRINTED_FINDINGS)) {
+    const value = finding.value === undefined
+      ? ""
+      : ` (obsolete value ${finding.value})`;
+    lines.push(
+      `- ${finding.kind}: ${finding.path} carries "${finding.evidence}"${value} — delivered by ${
+        finding.fixCommits.join("; ")
+      } in ${finding.fixPath}`,
+    );
+  }
+  if (findings.length > MAX_PRINTED_FINDINGS) {
+    lines.push(`- and ${findings.length - MAX_PRINTED_FINDINGS} more`);
+  }
+  lines.push(
+    "Reconcile this branch's stale tests and consumers to the delivered behaviour; never restore the obsolete value to make an old test pass.",
+  );
+  return lines.join("\n");
+}
+
+/**
+ * Wraps a merge gate with the delivered-fix check. An unverified check fails
+ * the tree without charging it as bad. A regressed tree fails it on the tree's
+ * merits. An affected branch that the gate cleared is run through `revalidate`,
+ * which can only make the verdict stricter.
+ */
+export function withDeliveredFixGuard(
+  gate: MergeGateFn,
+  input: DeliveredFixGuardInput,
+  revalidate?: MergeGateFn,
+): MergeGateFn {
+  return async (repoDir) => {
+    const verdict = await gate(repoDir);
+    const guard = await checkDeliveredFixes(input);
+    if (guard.status === "unverified") {
+      return {
+        status: "failed",
+        cause: "check-could-not-run",
+        detail: `${DELIVERED_FIX_GUARD_COMMAND} could not run: ${guard.detail}`,
+        output: "",
+      };
+    }
+    if (guard.status === "regressed") {
+      const described = describeDeliveredFixFindings(guard.findings);
+      return {
+        status: "failed",
+        cause: "tree-check-failed",
+        detail:
+          `${DELIVERED_FIX_GUARD_COMMAND}: ${guard.findings.length} finding(s) against fixes the base branch delivered`,
+        output: verdict.status === "failed"
+          ? `${described}\n\n${verdict.output}`
+          : described,
+      };
+    }
+    if (verdict.status === "failed") return verdict;
+    if (
+      guard.overlaps.length > 0 && revalidate !== undefined &&
+      revalidate !== gate
+    ) {
+      const again = await revalidate(repoDir);
+      if (again.status === "failed") {
+        return {
+          ...again,
+          detail:
+            `revalidated because the branch overlaps a delivered fix: ${again.detail}`,
+        };
+      }
+    }
+    return verdict;
+  };
+}
