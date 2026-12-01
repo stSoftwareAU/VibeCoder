@@ -32,7 +32,10 @@ import {
   runShieldedGit,
 } from "./support/no_host_git_config.ts";
 import { mergeOntoBase } from "../lib/pr_raise_sync.ts";
-import { syncFeatureBranchWithDefault } from "../lib/git_pull.ts";
+import {
+  ensurePrMergeable,
+  syncFeatureBranchWithDefault,
+} from "../lib/git_pull.ts";
 import {
   buildRebasePassPrompt,
   runDeclinedRebasePass,
@@ -215,6 +218,90 @@ Deno.test("syncFeatureBranchWithDefault undoes a clean merge that restores the o
     );
     assertEquals(await head(dir), sinceRef);
     assertEquals(await isAncestorOfHead(dir, "main"), false);
+  });
+});
+
+/**
+ * Builds the history in `<dir>/work` with the head branch renamed to the
+ * feature branch `FEATURE_BRANCH`, and a bare `<dir>/origin.git` holding
+ * `main` and that branch. Returns both paths and the pre-merge tip.
+ */
+async function prepareFeaturePrWithOrigin(
+  dir: string,
+  steps: Parameters<typeof buildMilestoneHistory>[1],
+): Promise<{ work: string; origin: string; sinceRef: string }> {
+  const work = `${dir}/work`;
+  const origin = `${dir}/origin.git`;
+  await Deno.mkdir(work);
+  await Deno.mkdir(origin);
+  const sinceRef = await buildMilestoneHistory(work, steps);
+  await git(work, ["branch", "-m", BRANCH, FEATURE_BRANCH]);
+  await configureRepo(work);
+  await git(origin, ["init", "-q", "--bare"]);
+  await git(work, ["remote", "add", "origin", origin]);
+  await git(work, ["push", "-q", "origin", "main", FEATURE_BRANCH]);
+  return { work, origin, sinceRef };
+}
+
+const FEATURE_BRANCH = "issue-7-replay";
+const ORIGIN_BRANCH_REF = `refs/heads/${FEATURE_BRANCH}`;
+
+Deno.test("ensurePrMergeable undoes a feature PR's pre-merge clean merge that restores the obsolete budget through another file", async () => {
+  await withTempDir(async (dir) => {
+    const { work, origin, sinceRef } = await prepareFeaturePrWithOrigin(dir, [
+      REPLAY_STEP,
+      CAP_FIX_STEP,
+    ]);
+
+    const result = await ensurePrMergeable("o/r", 1, FEATURE_BRANCH, "main", {
+      cwd: work,
+      env: NO_HOST_GIT_CONFIG,
+    });
+
+    assert(!result.ok, "the merge restoring the obsolete cap must fail");
+    assertStringIncludes(result.error.message, "was undone");
+    assertStringIncludes(result.error.message, "30840");
+    assertStringIncludes(result.error.message, "src/replay.ts");
+    assert(
+      !result.error.message.includes("conflicts with"),
+      "a delivered-fix refusal is not reported as a conflict",
+    );
+    assertEquals(await head(work), sinceRef);
+    assertEquals(await isAncestorOfHead(work, "main"), false);
+    assertEquals(
+      (await git(origin, ["rev-parse", ORIGIN_BRANCH_REF])).trim(),
+      sinceRef,
+    );
+  });
+});
+
+Deno.test("ensurePrMergeable merges and pushes a feature PR that overlaps no delivered fix", async () => {
+  await withTempDir(async (dir) => {
+    const { work, origin, sinceRef } = await prepareFeaturePrWithOrigin(dir, [
+      FEATURE_ONLY_STEP,
+      CAP_FIX_STEP,
+    ]);
+
+    const result = await ensurePrMergeable("o/r", 1, FEATURE_BRANCH, "main", {
+      cwd: work,
+      env: NO_HOST_GIT_CONFIG,
+    });
+
+    assert(
+      result.ok,
+      "an independent feature PR merges: " +
+        (result.ok ? "" : result.error.message),
+    );
+    const merged = await head(work);
+    assertEquals(await isAncestorOfHead(work, "main"), true);
+    const pushed = (await git(origin, ["rev-parse", ORIGIN_BRANCH_REF])).trim();
+    assertEquals(pushed, merged);
+    assert(pushed !== sinceRef, "the merge was pushed");
+    assertEquals(
+      await Deno.readTextFile(`${work}/src/feature.ts`),
+      "export const FEATURE_ENABLED = true;\n",
+    );
+    assertEquals(await Deno.readTextFile(`${work}/src/caps.ts`), CAP_FIXED);
   });
 });
 
