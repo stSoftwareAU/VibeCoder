@@ -97,6 +97,7 @@ function makeClient(
   lookup: "ok" | "throw" | "no-state" = "ok",
   dependencyAuthor = "human",
   dependencyCreatedAt = "",
+  issueBody = "Original body.",
 ): GitHubClient {
   return {
     getIssue: (_repo, number) => {
@@ -107,7 +108,7 @@ function makeClient(
       return Promise.resolve({
         number,
         title: "Example issue",
-        body: "Original body.",
+        body: number === ISSUE ? issueBody : "Original body.",
         labels: ["work-on"],
         author: dependency ? dependencyAuthor : "human",
         assignees: ["testbot"],
@@ -294,7 +295,8 @@ Deno.test(
 
 // (e) A blocked output repeated on a thread that already carries a prior
 // deferral for the same dependency must not defer again; it is retried
-// (Issue #4227).
+// (Issue #4227). The body declares the dependency, so the earlier deferral
+// reached the gate (an unrecorded one is deferred again, Issue #5684).
 Deno.test(
   "declared_handoff_phase - a repeat blocked deferral retries, never a human (Issue #3088, #4227)",
   async () => {
@@ -305,7 +307,18 @@ Deno.test(
       `## Deferred — blocked on ${DEP}\n\n…\n\n${buildDeferralMarker(DEP)}`,
     );
     const deps = createMockDeps({
-      github: { createClient: () => makeClient(calls, [priorComment]) },
+      github: {
+        createClient: () =>
+          makeClient(
+            calls,
+            [priorComment],
+            "OPEN",
+            "ok",
+            "human",
+            "",
+            `Original body.\n\nDepends on ${DEP}`,
+          ),
+      },
     });
 
     const result = await workOnIssueDeclaredHandoff(

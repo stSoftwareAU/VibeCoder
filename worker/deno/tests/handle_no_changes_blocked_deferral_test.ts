@@ -24,9 +24,12 @@ import type {
 import { UNFINISHED_RETRY_HEADING } from "../lib/unfinished_issue_retry.ts";
 import type { GitHubClient, GitHubComment, GitHubIssue } from "../types.ts";
 import { extractDependencyReferencesDetailed } from "../lib/issue_dependencies.ts";
+import { detectRunInterrupted } from "../lib/claude_executor.ts";
+import { detectDescribedCodeChange } from "../lib/described_code_change.ts";
 import {
   buildDeferralMarker,
   hasPriorDeferral,
+  MAX_UNRECORDED_DEFERRALS,
 } from "../lib/blocked_deferral.ts";
 import {
   buildImplementationCommentContext,
@@ -90,6 +93,29 @@ function assertRetried(result: PhaseResult, calls: StubCalls): void {
       .length,
     1,
     "exactly one not-finished comment",
+  );
+}
+
+/** A body whose worker record already declares the dependency (the gate holds). */
+const RECORDED_BODY = `Original body.\n\nDepends on ${DEP}`;
+
+/** A prior deferral comment carrying the loop-guard marker. */
+const PRIOR_DEFERRAL = `## Deferred — blocked on ${DEP}\n\n…\n\n${
+  buildDeferralMarker(DEP)
+}`;
+
+/**
+ * A repeat deferral (Issue #4227): retried on the failure ladder, never
+ * deferred again, never closed and never handed to a human.
+ */
+function assertRepeatRetried(result: PhaseResult, calls: StubCalls): void {
+  assertRetried(result, calls);
+  assertEquals(calls.closeIssue, 0);
+  // No second dependency line, and no second deferral comment.
+  assertEquals(calls.editIssue.length, 0);
+  assert(
+    !calls.postComment.some((c) => c.includes("## Deferred")),
+    "a repeat deferral must not post another deferral comment",
   );
 }
 
@@ -300,16 +326,14 @@ Deno.test(
     // The gate did not hold (the dependency closed and the run still reports
     // itself blocked), so deferring again would spin a fresh agent run every
     // scan. The repeat is retried on the failure ladder, whose cooldown is
-    // the loop guard (Issue #4227) — and is still never closed.
+    // the loop guard (Issue #4227) — and is still never closed. The body
+    // declares the dependency, so the earlier deferral did reach the gate.
     const calls = makeCalls();
-    const priorComment = `## Deferred — blocked on ${DEP}\n\n…\n\n${
-      buildDeferralMarker(DEP)
-    }`;
     const deps = createMockDeps({
       github: {
         createClient: () =>
-          makeClient(calls, "Original body.", [
-            comment(1, "testbot", priorComment),
+          makeClient(calls, RECORDED_BODY, [
+            comment(1, "testbot", PRIOR_DEFERRAL),
           ]),
       },
     });
@@ -320,13 +344,240 @@ Deno.test(
       deps,
     );
 
+    assertRepeatRetried(result, calls);
+  },
+);
+
+Deno.test(
+  "handle_no_changes_phase - a deferral marker pasted by a non-fleet commenter does not stop the deferral (Issue #5684)",
+  async () => {
+    // Anyone who can comment can paste the hidden marker. Only the fleet's
+    // own deferrals count, so this is a first deferral, not a repeat.
+    const calls = makeCalls();
+    const deps = createMockDeps({
+      github: {
+        createClient: () =>
+          makeClient(calls, RECORDED_BODY, [
+            comment(1, "outsider", PRIOR_DEFERRAL),
+          ]),
+      },
+    });
+
+    const result = await workOnIssueHandleNoChanges(
+      makeContext({ issueComments: "" }),
+      makeState(BLOCKED_OUTPUT),
+      deps,
+    );
+
+    assertEquals(result.status, "early_exit");
+    assertEquals(
+      (result as { reason: string }).reason,
+      `deferred: depends on ${DEP}`,
+    );
+    assert(
+      !calls.addLabel.includes("needs-human"),
+      "an outsider's marker must never park the issue",
+    );
+  },
+);
+
+Deno.test(
+  "handle_no_changes_phase - a sibling fleet account's deferral counts as a repeat (Issue #5684)",
+  async () => {
+    // A fleet runs several accounts: a deferral posted by a sibling listed in
+    // fleet_pr_authors is the fleet's own record.
+    const calls = makeCalls();
+    const deps = createMockDeps({
+      github: {
+        createClient: () =>
+          makeClient(calls, RECORDED_BODY, [
+            comment(1, "siblingbot", PRIOR_DEFERRAL),
+          ]),
+      },
+    });
+
+    const result = await workOnIssueHandleNoChanges(
+      makeContext({
+        issueComments: "",
+        config: {
+          ...buildDefaultWorkerConfig(),
+          fleetPrAuthors: ["SiblingBot"],
+        },
+      }),
+      makeState(BLOCKED_OUTPUT),
+      deps,
+    );
+
+    assertRepeatRetried(result, calls);
+  },
+);
+
+Deno.test(
+  "handle_no_changes_phase - a deferral whose dependency never reached the body is deferred again (Issue #5684)",
+  async () => {
+    // GRQ-AutoTrader#5636: the first deferral's body edit failed under an
+    // exhausted GraphQL quota and only the visibility label landed, so the
+    // gate had nothing to hold on and the next scan claimed the issue again.
+    // That is not a loop — the deferral is retried.
+    const calls = makeCalls();
+    const deps = createMockDeps({
+      github: {
+        createClient: () =>
+          makeClient(calls, "Original body.", [
+            comment(1, "testbot", PRIOR_DEFERRAL),
+          ]),
+      },
+    });
+
+    const result = await workOnIssueHandleNoChanges(
+      makeContext({ issueComments: "" }),
+      makeState(BLOCKED_OUTPUT),
+      deps,
+    );
+
+    assertEquals(
+      (result as { reason: string }).reason,
+      `deferred: depends on ${DEP}`,
+    );
+    assertEquals(calls.editIssue.length, 1);
+    assertStringIncludes(calls.editIssue[0]?.body ?? "", `Depends on ${DEP}`);
+    assert(!calls.addLabel.includes("needs-human"));
+  },
+);
+
+Deno.test(
+  "handle_no_changes_phase - unrecorded deferrals stop at the cap and take the failure ladder (Issue #5684)",
+  async () => {
+    // A body edit that keeps failing must not buy an agent run every scan.
+    const calls = makeCalls();
+    const thread = Array.from(
+      { length: MAX_UNRECORDED_DEFERRALS },
+      (_, i) => comment(i + 1, "testbot", PRIOR_DEFERRAL),
+    );
+    const deps = createMockDeps({
+      github: {
+        createClient: () => makeClient(calls, "Original body.", thread),
+      },
+    });
+
+    const result = await workOnIssueHandleNoChanges(
+      makeContext({ issueComments: "" }),
+      makeState(BLOCKED_OUTPUT),
+      deps,
+    );
+
+    assertRepeatRetried(result, calls);
+  },
+);
+
+Deno.test(
+  "handle_no_changes_phase - a blocked answer that reads as unfinished is never classed interrupted (Issue #5684)",
+  async () => {
+    // GRQ-AutoTrader#5636 run vibe-mx3ncl7q: a finished blocked answer whose
+    // closing "Not done:" line trips detectRunInterrupted's "not done".
+    // The repeat is not deferred again, so the run must take the failure
+    // ladder — never `interrupted`, which retries at once and reports the
+    // host as faulty — and must not be nudged to implement the code it cites.
+    const output =
+      `## Blocked: retiring the setting is still on hold until the backtest re-run finishes
+
+I made no code changes. The owner asked to hold this until the study is
+re-run; the setting is still read in \`crates/policy/src/trim.rs:86-98\`.
+
+Not done: no deprecation, schema change, policy migration or parity replay. With no diff, I ran no tests or quality gate and opened no PR.
+
+Depends on ${DEP}
+`;
+    assert(detectRunInterrupted(output), "the fixture must trip the guess");
+    const calls = makeCalls();
+    const deps = createMockDeps({
+      github: {
+        createClient: () =>
+          makeClient(calls, RECORDED_BODY, [
+            comment(1, "testbot", PRIOR_DEFERRAL),
+          ]),
+      },
+    });
+
+    const result = await workOnIssueHandleNoChanges(
+      makeContext({ issueComments: "" }),
+      makeState(output),
+      deps,
+    );
+
     assertRetried(result, calls);
     assertEquals(calls.closeIssue, 0);
-    // No second dependency line, and no second deferral comment.
-    assertEquals(calls.editIssue.length, 0);
+  },
+);
+
+Deno.test(
+  "handle_no_changes_phase - a blocked repeat on an analysis-only issue is retried, never closed (Issue #5684)",
+  async () => {
+    // An analysis-only issue is closed with its analysis (#4298), but a
+    // blocked answer is not an analysis: the work is on hold, so the repeat
+    // takes the failure ladder and the issue stays open.
+    const calls = makeCalls();
+    const deps = createMockDeps({
+      github: {
+        createClient: () =>
+          makeClient(calls, `<!-- analysis-only -->\n\n${RECORDED_BODY}`, [
+            comment(1, "testbot", PRIOR_DEFERRAL),
+          ]),
+      },
+    });
+
+    const result = await workOnIssueHandleNoChanges(
+      makeContext({
+        issueComments: "",
+        issueBody: "<!-- analysis-only -->\n\nReport on the creature rules.",
+      }),
+      makeState(BLOCKED_OUTPUT),
+      deps,
+    );
+
+    assertRepeatRetried(result, calls);
+  },
+);
+
+Deno.test(
+  "handle_no_changes_phase - a blocked repeat that names the code it would change is not nudged to change it (Issue #5684)",
+  async () => {
+    // A blocked answer cites the code it would change once the dependency
+    // closes. Telling the next run to "make the code change" would push it
+    // past a block the owner put in place.
+    const output =
+      `## Blocked: \`neat_core::creature_validate\` has no rule bodies
+
+Once ${DEP} closes, update \`src/train/validate.rs\` to call it.
+
+Depends on ${DEP}
+`;
     assert(
-      !calls.postComment.some((c) => c.includes("## Deferred")),
-      "a repeat deferral must not post another deferral comment",
+      detectDescribedCodeChange(output).described,
+      "the fixture must read as a described code change",
+    );
+    const calls = makeCalls();
+    const deps = createMockDeps({
+      github: {
+        createClient: () =>
+          makeClient(calls, RECORDED_BODY, [
+            comment(1, "testbot", PRIOR_DEFERRAL),
+          ]),
+      },
+    });
+
+    const result = await workOnIssueHandleNoChanges(
+      makeContext({ issueComments: "" }),
+      makeState(output),
+      deps,
+    );
+
+    assertRepeatRetried(result, calls);
+    assert(
+      !calls.postComment.some((c) =>
+        c.includes("## Retry: make the code change")
+      ),
+      "a blocked answer must not be nudged to implement the held work",
     );
   },
 );
@@ -363,7 +614,7 @@ Deno.test(
     const calls = makeCalls();
     const deps = createMockDeps({
       github: {
-        createClient: () => makeClient(calls, "Original body.", thread),
+        createClient: () => makeClient(calls, RECORDED_BODY, thread),
       },
     });
 
@@ -373,13 +624,7 @@ Deno.test(
       deps,
     );
 
-    assertRetried(result, calls);
-    assertEquals(calls.editIssue.length, 0);
-    assert(
-      !calls.postComment.some((c) => c.includes("## Deferred")),
-      "a repeat deferral hidden by the budget must not defer again",
-    );
-    assertEquals(calls.closeIssue, 0);
+    assertRepeatRetried(result, calls);
   },
 );
 
@@ -394,7 +639,7 @@ Deno.test(
     const deps = createMockDeps({
       github: {
         createClient: () => {
-          const client = makeClient(calls);
+          const client = makeClient(calls, RECORDED_BODY);
           return {
             ...client,
             getIssueComments: () => Promise.reject(new Error("boom")),
