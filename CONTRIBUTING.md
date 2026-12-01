@@ -211,7 +211,8 @@ themselves:
   skipped after it.
 - **One pinned SHA carries one version comment.** Actions are pinned to
   40-character commit SHAs with the tag recorded in a
-  leading `# owner/action@vX.Y.Z` comment. Annotating the same SHA
+  trailing same-line `# vX.Y.Z` comment (Dependabot rewrites only that one,
+  so a leading comment goes stale on the first bump). Annotating the same SHA
   `v6.0.0` in one workflow and `v6.0.2` in another destroys the only
   human-readable signal that makes SHA pinning auditable.
 

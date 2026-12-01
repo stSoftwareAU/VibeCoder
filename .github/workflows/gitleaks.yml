@@ -52,8 +52,7 @@ jobs:
       # fixtures in the secret-redaction unit test (Issue #3203).
       GITLEAKS_CONFIG: ${{ github.workspace }}/.github/gitleaks.toml
     steps:
-      # actions/checkout@v7.0.1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # Full history, so both ends of base..head resolve. On a pull
@@ -126,8 +125,7 @@ jobs:
       # actions still bundled with Node.js 20 (e.g. denoland/setup-deno).
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
     steps:
-      # actions/checkout@v7.0.1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # Every commit on every ref — a shallow or single-branch clone
@@ -146,15 +144,13 @@ jobs:
           git for-each-ref --format='%(refname)' | wc -l
 
       - name: Install deno
-        # denoland/setup-deno@v2.0.5
-        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version-file: .deno-version
 
       # Issue #2619: warm the Deno module cache across runs, as the validate job does.
       - name: Cache Deno modules
-        # actions/cache@v6.1.0
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/deno
           key: deno-${{ runner.os }}-${{ hashFiles('worker/deno/deno.lock') }}

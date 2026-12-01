@@ -10,9 +10,14 @@
  *                             `.github/actions/` is a full 40-hex commit SHA
  *                             (tag and branch refs rejected; only local `./`
  *                             actions are exempt).
- *   - `action-pin-comment`    a SHA pin carries the repository's
- *                             `# owner/action@vX.Y.Z` comment so a human (and
- *                             Dependabot) can read the version.
+ *   - `action-pin-comment`    a SHA pin carries a trailing same-line version
+ *                             comment (`uses: owner/action@<sha> # vX.Y.Z`).
+ *                             Only that form counts: Dependabot rewrites just
+ *                             the trailing comment when it bumps the SHA, so a
+ *                             leading comment goes stale (Issue #5673).
+ *   - `action-pin-comment-drift` a leading `# owner/action@vX.Y.Z` comment
+ *                             disagrees with the trailing version the pin
+ *                             carries; the inventory reads the trailing one.
  *   - `deno-frozen`           every dependency-resolving `deno` invocation in
  *                             a shipped script, launcher, container file, CI
  *                             workflow or `deno.json` task passes `--frozen`
@@ -44,6 +49,11 @@
 import { extractUsesValue } from "./action_pin_scanner.ts";
 import { isRegistryQualifiedImage } from "./container_manifest.ts";
 import { findReleaseAgeProblems } from "./renovate_release_age.ts";
+import {
+  leadingVersion,
+  trailingComment,
+  trailingVersion,
+} from "./workflow_hygiene_check.ts";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -53,6 +63,7 @@ import { findReleaseAgeProblems } from "./renovate_release_age.ts";
 export type GateRule =
   | "action-sha-pin"
   | "action-pin-comment"
+  | "action-pin-comment-drift"
   | "deno-frozen"
   | "container-base-digest"
   | "container-base-registry"
@@ -122,8 +133,8 @@ export const DEFAULT_INVENTORY_PATH = "docs/audits/dependency-inventory.md";
 const SHA_PIN = /^[0-9a-f]{40}$/;
 const USES_LINE = /^\s*(?:-\s*)?uses:/;
 
-/** How many lines above a `uses:` the version comment may sit. */
-const PIN_COMMENT_REACH = 3;
+/** A version token: `v7.0.1`, `v1`, `8.1.3`. */
+const VERSION_TOKEN = /^v?\d[\w.+-]*$/;
 
 /**
  * Flag every `uses:` in one workflow / composite-action file that is not a
@@ -175,47 +186,69 @@ function judgeUses(
     };
   }
   const coordinate = value.slice(0, at);
-  if (hasPinComment(lines, index, coordinate)) return null;
-  return {
-    rule: "action-pin-comment",
-    file,
-    line,
-    message:
-      `\`uses: ${coordinate}@<sha>\` has no \`# ${coordinate}@vX.Y.Z\` ` +
-      `version comment on the line or within ${PIN_COMMENT_REACH} lines above`,
-  };
-}
-
-/** True when a `# coordinate@version` comment sits inline or just above. */
-function hasPinComment(
-  lines: readonly string[],
-  index: number,
-  coordinate: string,
-): boolean {
-  const needle = `# ${coordinate}@`;
-  const from = Math.max(0, index - PIN_COMMENT_REACH);
-  for (let i = index; i >= from; i--) {
-    if ((lines[i] ?? "").includes(needle)) return true;
+  const { version: trailing, textAfter } = pinCommentVersion(
+    lines,
+    index,
+    coordinate,
+  );
+  const leading = firstToken(leadingVersion(lines, index, coordinate));
+  if (trailing === "") {
+    const note = textAfter
+      ? `; text after the version stops Dependabot recognising the comment, ` +
+        `so a bump would change the SHA and leave the old version behind; ` +
+        `end the comment with the version`
+      : leading === ""
+      ? ""
+      : `; the leading \`# ${coordinate}@${leading}\` comment is not enough ` +
+        `because Dependabot rewrites only the trailing comment when it ` +
+        `bumps the SHA`;
+    return {
+      rule: "action-pin-comment",
+      file,
+      line,
+      message: `\`uses: ${coordinate}@<sha>\` has no trailing ` +
+        `\`# vX.Y.Z\` version comment on the \`uses:\` line${note}`,
+    };
   }
-  return false;
+  if (leading !== "" && leading !== trailing) {
+    return {
+      rule: "action-pin-comment-drift",
+      file,
+      line,
+      message: `leading comment \`# ${coordinate}@${leading}\` disagrees ` +
+        `with the trailing \`# ${trailing}\` the pin carries; Dependabot ` +
+        `rewrites only the trailing comment, so delete the leading one ` +
+        `(or set it to the release the pinned SHA belongs to)`,
+    };
+  }
+  return null;
 }
 
-/** Version from the `# coordinate@vX` comment near a pin, or "". */
+function firstToken(text: string | undefined): string {
+  return (text ?? "").trim().split(/\s+/)[0] ?? "";
+}
+
+/**
+ * Version from the trailing same-line comment of a SHA pin, or "". Never the
+ * leading comment: Dependabot does not rewrite it, so it can be stale.
+ *
+ * The version must end the comment: `# vX.Y.Z` or `# owner/action@vX.Y.Z`
+ * with nothing after it. Dependabot recognises a version comment only when the
+ * comment ends with the version and leaves any other comment untouched on a
+ * bump; `textAfter` marks that shape so the finding can say why it is refused.
+ */
 function pinCommentVersion(
   lines: readonly string[],
   index: number,
   coordinate: string,
-): string {
-  const needle = `# ${coordinate}@`;
-  const from = Math.max(0, index - PIN_COMMENT_REACH);
-  for (let i = index; i >= from; i--) {
-    const at = (lines[i] ?? "").indexOf(needle);
-    if (at >= 0) {
-      const rest = (lines[i] ?? "").slice(at + needle.length);
-      return (rest.split(/\s/)[0] ?? "").trim();
-    }
-  }
-  return "";
+): { version: string; textAfter: boolean } {
+  const line = lines[index] ?? "";
+  const token = firstToken(trailingVersion(line, coordinate));
+  if (!VERSION_TOKEN.test(token)) return { version: "", textAfter: false };
+  const body = (trailingComment(line) ?? "").replace(/^#\s*/, "");
+  return body === token || body === `${coordinate}@${token}`
+    ? { version: token, textAfter: false }
+    : { version: "", textAfter: true };
 }
 
 // ---------------------------------------------------------------------------
@@ -962,7 +995,7 @@ async function collectActionUses(repoDir: string): Promise<ActionUse[]> {
         { coordinate, ref, version: "", files: new Set<string>() };
       use.files.add(file);
       if (use.version === "") {
-        use.version = pinCommentVersion(lines, index, coordinate);
+        use.version = pinCommentVersion(lines, index, coordinate).version;
       }
       byKey.set(key, use);
     });
