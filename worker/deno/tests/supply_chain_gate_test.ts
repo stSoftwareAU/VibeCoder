@@ -303,6 +303,28 @@ Deno.test("supply-chain-gate: agreeing leading and trailing comments pass", () =
   assertEquals(findUnpinnedUses("wf.yml", text), []);
 });
 
+Deno.test("supply-chain-gate: qualified and bare comments retain build metadata", async () => {
+  const version = "v8.1.3+build.1";
+  for (const trailing of [version, `${PEC}@${version}`]) {
+    const text =
+      `  # ${PEC}@${version}\n  - uses: ${PEC}@${SHA_C} # ${trailing}\n`;
+    assertEquals(findUnpinnedUses("wf.yml", text), []);
+    const root = await makeTree({ ".github/workflows/ci.yml": text });
+    const row = (await buildDependencyInventory(root)).split("\n")
+      .find((l) => l.includes(SHA_C)) ?? "";
+    assertStringIncludes(row, version);
+  }
+});
+
+Deno.test("supply-chain-gate: different build metadata is drift", () => {
+  const text =
+    `  # ${PEC}@v8.1.3+build.1\n  - uses: ${PEC}@${SHA_C} # ${PEC}@v8.1.3+build.2\n`;
+  const findings = findUnpinnedUses("wf.yml", text);
+  assertEquals(rules(findings), ["action-pin-comment-drift"]);
+  assertStringIncludes(findings[0]!.message, "v8.1.3+build.1");
+  assertStringIncludes(findings[0]!.message, "v8.1.3+build.2");
+});
+
 Deno.test("supply-chain-gate: a trailing comment naming a different action is not a version", () => {
   const text = `  - uses: actions/checkout@${SHA_A} # other/thing@v1\n`;
   assertEquals(rules(findUnpinnedUses("wf.yml", text)), ["action-pin-comment"]);
