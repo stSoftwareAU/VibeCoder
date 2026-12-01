@@ -2893,7 +2893,11 @@ Deno.test("planRepoSettingsHardening - immutable releases off, on, malformed or 
   const off = immutablePlan({ immutableReleases: { enabled: false } });
   assertEquals(off.length, 1);
   assert(off[0]?.held?.detail.includes("are off"));
-  assertEquals(immutablePlan({ immutableReleases: { enabled: true } }), []);
+  const on = immutablePlan({ immutableReleases: { enabled: true } });
+  assertEquals(on.length, 1);
+  assertEquals(on[0]?.held?.status, "skipped");
+  assert(on[0]?.held?.detail.includes("are on"));
+  assert(on[0]?.held?.detail.includes("gh release upload --clobber"));
   const malformed = immutablePlan({ immutableReleases: {} });
   assertEquals(malformed.length, 1);
   assert(malformed[0]?.held?.detail.includes("no boolean `enabled`"));
@@ -3030,22 +3034,27 @@ Deno.test("hardenRepo - an unreadable immutable-releases setting fails the line,
   assert(found[0]?.detail?.includes("HTTP 500"));
 });
 
-Deno.test("hardenRepo - immutable releases already on adds no result (Issue #5677)", async () => {
-  const repo = uniqueRepo();
-  const routes = hardenedRoutes(repo);
-  routes[`repos/${repo}/releases?per_page=1`] = [{ tag_name: "1.0.0" }];
-  routes[`repos/${repo}/immutable-releases`] = {
-    enabled: true,
-    enforced_by_owner: false,
-  };
-  const { gh } = makeGh(routes);
-  const report = await hardenRepo(repo, {
-    apply: true,
-    ghCommandFn: gh,
-    defaultBranchCachePath: BRANCH_CACHE,
-  });
-  assertEquals(
-    report.results.filter((r) => r.step.kind === "immutable-releases"),
-    [],
-  );
+Deno.test("hardenRepo - immutable releases already on is reported without writes (Issue #5677)", async () => {
+  for (const apply of [false, true]) {
+    const repo = uniqueRepo();
+    const routes = hardenedRoutes(repo);
+    routes[`repos/${repo}/releases?per_page=1`] = [{ tag_name: "1.0.0" }];
+    routes[`repos/${repo}/immutable-releases`] = {
+      enabled: true,
+      enforced_by_owner: false,
+    };
+    const { gh, writes } = makeGh(routes);
+    const report = await hardenRepo(repo, {
+      apply,
+      ghCommandFn: gh,
+      defaultBranchCachePath: BRANCH_CACHE,
+    });
+    const found = report.results.filter((r) =>
+      r.step.kind === "immutable-releases"
+    );
+    assertEquals(found.map((r) => r.status), ["skipped"]);
+    assert(found[0]?.detail?.includes("are on"));
+    assert(found[0]?.detail?.includes("gh release upload --clobber"));
+    assertEquals(writes, []);
+  }
 });
