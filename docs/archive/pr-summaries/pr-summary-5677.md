@@ -82,12 +82,19 @@ flowchart LR
     V -->|fails / missing / timeout| W["tools still used + warning<br/>(upgrade, setup)"]
 ```
 
-The `gh attestation verify` stub contract: the fakes model the command by its
-exit status alone (0 means verified; non-zero means not verified, with stderr as
-the cause), as the `gh attestation verify --help` text of gh 2.103.2 describes.
-The two failure lines above are the observed output, and the argument vector is
-asserted exactly. Not observed: gh's own success output, and its wording around
-a 404 once Sigstore initialises.
+The `gh attestation verify` fake contract: a command exits 0 when verified and
+non-zero when not, with stderr as the cause, as the
+`gh attestation verify
+--help` text of gh 2.103.2 describes. The
+`attestedRelease` boundary fake in `release_check_test.ts` models that contract
+for the supplied artifact and signer policy. It exits 0 only when the staged
+file holds the manifest the release attested and the call names the repository,
+the `release-tag.yml` signer workflow, `--source-ref refs/heads/main` and
+`--deny-self-hosted-runners`. Tests assert `releaseToolVersions`' returned
+tools, tag and provenance for accepted and rejected inputs, not the call count
+or the argument vector. The failing-verify tests use the two observed failure
+lines above. Not observed: gh's own success output, and its wording around a 404
+once Sigstore initialises.
 
 Provenance cited in the diff: #5677: Build provenance for release assets, and
 report immutable releases (insider-threat chapter 18).
@@ -112,11 +119,14 @@ report immutable releases (insider-threat chapter 18).
 - **met** — The immutable-releases setting is reported, not changed, and the
   `--clobber` conflict is written up in that report. — evidence:
   `worker/deno/tests/repo_settings_harden_test.ts::planRepoSettingsHardening - a 404 on immutable releases plans one held, skipped report naming the --clobber conflict (Issue #5677)`,
+  `::planRepoSettingsHardening - immutable releases off, on, malformed or absent (Issue #5677)`
+  (the enabled state reports "are on" and keeps the `--clobber` explanation),
+  `::hardenRepo - immutable releases already on is reported without writes (Issue #5677)`,
   `::applyRepoSettingsPlan - the held immutable-releases step is skipped and nothing is written under --apply (Issue #5677)`
   — reviewer: met
-- **partial** — `gate` is green on the PR. — evidence: local `./quality.sh` (see
-  Test Plan) — reviewer: missing — reason: CI not yet verified — remaining:
-  merge-verification-only
+- **partial** — `gate` is green on the PR. — evidence: the targeted runs under
+  Test Plan; `./quality.sh` was not rerun on this head — reviewer: missing —
+  reason: CI not yet verified — remaining: merge-verification-only
 - **unrequested** — the releases-list pre-read in `hardenRepo`, which also adds
   a failure line when that list cannot be read — reviewer: unrequested — reason:
   it keeps the report to repositories that publish releases, where immutability
@@ -170,10 +180,15 @@ report immutable releases (insider-threat chapter 18).
     publish gate and no `continue-on-error`. The real workflow gives no
     problems. Seven single-mutation negative tests each give exactly one
     problem.
-  - `worker/deno/tests/release_check_test.ts`: tests for verified, failed
-    (observed Sigstore line), missing (observed `Not Found (HTTP 404)`), timed
-    out, staging failure and a throwing seam, plus
+  - `worker/deno/tests/release_check_test.ts`: the `attestedRelease` boundary
+    fake (staged bytes plus repository, signer workflow, source ref and
+    `--deny-self-hosted-runners`), tests for verified,
+    `different artifact bytes
+    or signer are unverified`, failed (observed
+    Sigstore line), missing (observed `Not Found (HTTP 404)`), timed out,
+    staging failure and a throwing seam, plus
     `createDefaultReleaseCheckDeps - withTempFile stages the file and removes it afterwards`.
+    Each asserts the returned tools, tag and provenance or warning.
   - `worker/deno/tests/upgrade_command_test.ts` and
     `worker/deno/tests/setup_update_mode_test.ts`: the warning is printed and
     the pin still proceeds, both interactively and not; a verified release
@@ -181,7 +196,9 @@ report immutable releases (insider-threat chapter 18).
   - `worker/deno/tests/repo_settings_harden_test.ts`: planner (404, off, on,
     malformed, absent), apply (skipped, no write), and `hardenRepo` (with
     release, without release, `onlyKinds` with a positive control, releases read
-    error, setting read error, already on).
+    error, setting read error, already on). The planner and `hardenRepo` tests
+    for the enabled state assert the emitted "are on" report, with no write
+    under dry run or `--apply`.
 - Existing tests edited:
   - `release_tag_workflow_test.ts`: the asserts moved to the step that now holds
     them, the mint step or the publish step. "only the tagging job holds
@@ -189,39 +206,31 @@ report immutable releases (insider-threat chapter 18).
     three-grant map. The issue requires the two extra grants. Each moved
     assertion is kept, and the order and publish gate are also pinned by
     `provenanceProblems`.
-  - `release_check_test.ts` "returns all three recorded versions":
-    `calls.length` 2 → 3, because the verify call is the new behaviour. It now
-    also asserts the exact verify arguments, the staged bytes and
-    `verified: true`.
+  - `release_check_test.ts` "returns all three recorded versions": it dropped
+    `assertEquals(calls.length, 2)` and the check that the second call named
+    `tool-versions.json`. Base behaviour made obsolete: the lookup made exactly
+    two gh calls and pinned the asset name on the call vector. Remaining
+    behaviour: the same three tools and the tag are asserted, and the asset is
+    still downloaded by name, since the `attestedRelease` fake serves the
+    manifest only for `--pattern tool-versions.json`. New: it asserts
+    `provenance: { verified: true }`. Covering path::test:
+    `worker/deno/tests/release_check_test.ts::releaseToolVersions - returns all three recorded versions`
+    and
+    `::releaseToolVersions - different artifact bytes or signer are unverified`.
   - `upgrade_command_test.ts`, `release_notice_test.ts` and
     `setup_update_mode_test.ts`: fixture-only changes (a verify response, a
     `withTempFile` member, `provenance: { verified: true }`). No expected value
     changed.
 - No existing fixture needed a change for the new harden read; existing fakes
   answer unknown routes with 404, which reads as "no release".
-- Runs on the head (`776018e62`), from `worker/deno`, with `env -u CONFIG_PATH`:
-  these 15 files passed, 433 passed and 0 failed: `release_check`,
-  `release_notice`, `release_tag_workflow`, `repo_settings_harden`,
-  `setup_update_mode`, `setup_update_mode_refusal`, `setup_ps1_update_mode`,
-  `upgrade_command`, `admin_only_finding`, `setup_repo_settings_harden`,
-  `setup_repo_settings_audit_close`, `supply_chain_gate`,
-  `release_integrity_docs`, `workflow_file_checks` and
-  `spawn_chokepoint_indirection_1378`. That run was before the review-fix
-  commit. After it, the five files that commit touches or reads passed, 202
-  passed and 0 failed. `deno check`, `deno lint` and `deno fmt --check` were
-  clean on every edited `.ts` file.
-- `./quality.sh`, first run (before the type-narrowing and inventory commit):
-  the unit suite ran in full, 37175 passed and 1 failed. The failure was the
-  stale `docs/audits/dependency-inventory.md`, regenerated with
-  `supply-chain-gate --write-inventory`; that test now passes. `deno check`
-  found 9 errors, all in `release_tag_workflow_test.ts` and now fixed. Every
-  other stage passed, except config integration and checkov, which the gate
-  itself skipped.
-- `./quality.sh`, final run on `28af2ab13` (the head with the review fixes and
-  this summary): every stage passed, including deno tests, deno lint, deno type
-  check and deno fmt. Config integration and checkov were skipped by the gate
-  itself. An earlier run in between hit my 1500 s timeout inside the unit-test
-  stage, while it was running beside the two reviewers.
+- Runs on the working tree on top of `d91a9964`, from `worker/deno`, with
+  `env -u CONFIG_PATH`: these 15 files passed, 437 passed and 0 failed:
+  `release_check`, `release_notice`, `release_tag_workflow`,
+  `repo_settings_harden`, `setup_update_mode`, `setup_update_mode_refusal`,
+  `setup_ps1_update_mode`, `upgrade_command`, `admin_only_finding`,
+  `setup_repo_settings_harden`, `setup_repo_settings_audit_close`,
+  `supply_chain_gate`, `release_integrity_docs`, `workflow_file_checks` and
+  `spawn_chokepoint_indirection_1378`.
 - Not checked: a live `gh attestation verify` against a real attested release
   (none exists until this merges, and Sigstore is unreachable here), and zizmor
   (not installed here).
