@@ -299,17 +299,65 @@ const MANIFEST_TEXT = formatReleaseManifest({
   tools: { claude: "2.0.76", gh: "2.62.0", deno: "2.5.4" },
 });
 
+/** A release and attestation service that verifies the staged artifact against
+ * its recorded attestation and the supplied signer constraints. */
+function attestedRelease(
+  downloaded = MANIFEST_TEXT,
+  signer = "stSoftwareAU/Vc/.github/workflows/release-tag.yml",
+): ReleaseCheckDeps {
+  const repo = "stSoftwareAU/Vc";
+  const path = "/fake-tmp/tool-versions.json";
+  const staged = new Map<string, string>();
+  return {
+    resolveRepo: () => Promise.resolve({ ok: true, value: repo }),
+    withTempFile: async <T>(
+      contents: string,
+      use: (path: string) => Promise<T>,
+    ) => {
+      staged.set(path, contents);
+      try {
+        return { ok: true, value: await use(path) };
+      } finally {
+        staged.delete(path);
+      }
+    },
+    runGh: (args) => {
+      const flag = (name: string) => {
+        const index = args.indexOf(name);
+        return index < 0 ? undefined : args[index + 1];
+      };
+      if (
+        args[0] === "release" && args[2] === "1.0.8" &&
+        flag("--repo") === repo
+      ) {
+        if (args[1] === "view" && flag("--json") === "assets") {
+          return Promise.resolve(ghOk(assetList(["tool-versions.json"])));
+        }
+        if (
+          args[1] === "download" &&
+          flag("--pattern") === "tool-versions.json" &&
+          flag("--output") === "-"
+        ) {
+          return Promise.resolve(ghOk(downloaded));
+        }
+      }
+      if (args[0] === "attestation" && args[1] === "verify") {
+        const verified = staged.get(args[2] ?? "") === MANIFEST_TEXT &&
+          flag("--repo") === repo &&
+          flag("--signer-workflow") === signer &&
+          flag("--source-ref") === "refs/heads/main" &&
+          args.includes("--deny-self-hosted-runners");
+        return Promise.resolve(
+          verified ? ghOk("") : ghFailed("no matching build attestation"),
+        );
+      }
+      return Promise.resolve(ghFailed("release or asset not found"));
+    },
+  };
+}
+
 Deno.test("releaseToolVersions - returns all three recorded versions", async () => {
-  const calls: string[][] = [];
-  const staged: string[] = [];
-  const result = await releaseToolVersions(
-    "1.0.8",
-    sequenceDeps(
-      [ghOk(assetList(["tool-versions.json"])), ghOk(MANIFEST_TEXT), ghOk("")],
-      calls,
-      staged,
-    ),
-  );
+  const result = await releaseToolVersions("1.0.8", attestedRelease());
   assert(result.ok, result.ok ? "" : result.error.message);
   assertEquals(result.value.kind, "manifest");
   assert(result.value.kind === "manifest");
@@ -319,25 +367,37 @@ Deno.test("releaseToolVersions - returns all three recorded versions", async () 
     deno: "2.5.4",
   });
   assertEquals(result.value.tag, "1.0.8");
-  assertEquals(calls.length, 3);
-  assert(
-    calls[1]!.includes("tool-versions.json"),
-    `the asset was not downloaded by name: ${calls[1]!.join(" ")}`,
-  );
-  assertEquals(calls[2], [
-    "attestation",
-    "verify",
-    "/fake-tmp/tool-versions.json",
-    "--repo",
-    "stSoftwareAU/Vc",
-    "--signer-workflow",
-    "stSoftwareAU/Vc/.github/workflows/release-tag.yml",
-    "--source-ref",
-    "refs/heads/main",
-    "--deny-self-hosted-runners",
-  ]);
-  assertEquals(staged, [MANIFEST_TEXT]);
   assertEquals(result.value.provenance, { verified: true });
+});
+
+Deno.test("releaseToolVersions - different artifact bytes or signer are unverified", async () => {
+  const changed = formatReleaseManifest({
+    release: "1.0.8",
+    tools: { claude: "2.0.77", gh: "2.62.0", deno: "2.5.4" },
+  });
+  for (
+    const [service, claude] of [
+      [attestedRelease(changed), "2.0.77"],
+      [attestedRelease(
+        MANIFEST_TEXT,
+        "stSoftwareAU/Vc/.github/workflows/other.yml",
+      ), "2.0.76"],
+    ] as const
+  ) {
+    const result = await releaseToolVersions("1.0.8", service);
+    assert(result.ok);
+    assert(result.value.kind === "manifest");
+    assertEquals(result.value.tools, {
+      claude,
+      gh: "2.62.0",
+      deno: "2.5.4",
+    });
+    assert(!result.value.provenance.verified);
+    assertStringIncludes(
+      result.value.provenance.warning,
+      "no matching build attestation",
+    );
+  }
 });
 
 /** Look up 1.0.8 with the verify call answered by `verify`. */
@@ -392,12 +452,8 @@ Deno.test("releaseToolVersions - an attestation timeout is a warning", async () 
   assertStringIncludes(value.provenance.warning, "timed out");
 });
 
-Deno.test("releaseToolVersions - a staging failure is a warning and gh never verifies", async () => {
-  const calls: string[][] = [];
-  const base = sequenceDeps([
-    ghOk(assetList(["tool-versions.json"])),
-    ghOk(MANIFEST_TEXT),
-  ], calls);
+Deno.test("releaseToolVersions - a staging failure is a warning and retains the tools", async () => {
+  const base = attestedRelease();
   const result = await releaseToolVersions("1.0.8", {
     ...base,
     withTempFile: () =>
@@ -414,7 +470,11 @@ Deno.test("releaseToolVersions - a staging failure is a warning and gh never ver
     result.value.provenance.warning,
     "could not stage tool-versions.json for gh attestation verify",
   );
-  assertEquals(calls.length, 2);
+  assertEquals(result.value.tools, {
+    claude: "2.0.76",
+    gh: "2.62.0",
+    deno: "2.5.4",
+  });
 });
 
 Deno.test("releaseToolVersions - a throwing withTempFile does not throw out", async () => {
