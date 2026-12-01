@@ -19,7 +19,10 @@ import type { Logger, Result } from "../types.ts";
 import { runGitCommand } from "./git_timeout.ts";
 import type { GitCommandOptions } from "./git_timeout.ts";
 import { buildBranchDeleteArgs } from "./git_branch_args.ts";
-import { assessRemoteBranchDeletion } from "./remote_branch_delete.ts";
+import {
+  assessBranchStillAtMergedHead,
+  assessRemoteBranchDeletion,
+} from "./remote_branch_delete.ts";
 import type { IssueCache } from "./issue_cache.ts";
 import { fetchMergedPRsByUser, fetchPRsByBranch } from "./issue_query.ts";
 import {
@@ -344,6 +347,35 @@ export async function cleanupMergedPrBranches(
           action: "merged_branch_delete",
           reason: `${repo} branch ${branchName} not deleted: ` +
             assessment.reason,
+          result: "skipped",
+        }, cleanupOptions.workDir);
+        continue;
+      }
+
+      // A merged PR on the name does not make the branch merged: a later run
+      // of the same issue reuses it (GRQ-AutoTrader#6387).
+      const current = await assessBranchStillAtMergedHead(
+        repo,
+        branchName,
+        prNumbers,
+        ghFn,
+      );
+      if (!current.safe) {
+        skippedCount++;
+        if (isCleanupRateLimit(current.reason)) {
+          logCleanupRateLimit(
+            logger,
+            `[branch-cleanup] rate-limit cool-down; stopping sweep with ` +
+              `${repo} and later repos unchanged: ${current.reason}`,
+          );
+          await flushMergedSummary();
+          break reposLoop;
+        }
+        await emitSelfHealEventAuto({
+          module: "branch_cleanup",
+          action: "merged_branch_delete",
+          reason: `${repo} branch ${branchName} not deleted: ` +
+            current.reason,
           result: "skipped",
         }, cleanupOptions.workDir);
         continue;
@@ -844,6 +876,35 @@ export async function cleanupStaleRemoteBranches(
       }
 
       if (mergedPr) {
+        // A merged PR on the name does not make the branch merged: a later
+        // run of the same issue reuses it, and deleting it mid-run fails that
+        // run's PR creation (GRQ-AutoTrader#6387).
+        const current = await assessBranchStillAtMergedHead(
+          repo,
+          branchName,
+          [Number(mergedPr)],
+          ghFn,
+        );
+        if (!current.safe) {
+          skippedCount++;
+          if (isCleanupRateLimit(current.reason)) {
+            logCleanupRateLimit(
+              cleanupOptions.logger,
+              `[branch-cleanup] rate-limit cool-down; stopping sweep with ` +
+                `${repo} and later repos unchanged: ${current.reason}`,
+            );
+            await flushStaleSummary();
+            break staleRepos;
+          }
+          await emitSelfHealEventAuto({
+            module: "branch_cleanup",
+            action: "stale_remote_delete",
+            reason: `${repo} branch ${branchName} not deleted: ` +
+              current.reason,
+            result: "skipped",
+          }, cleanupOptions.workDir);
+          continue;
+        }
         let apiDeleted = false;
         try {
           await ghFn([

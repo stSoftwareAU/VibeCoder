@@ -40,10 +40,38 @@ function createMockGh(responses: Record<string, string | Error> = {}) {
       }
     }
 
-    return "";
+    return mergedHeadLookup(argsStr);
   };
 
   return { ghCommandFn, calls };
+}
+
+/**
+ * The head commit every fixture's merged PR and live branch share, so a
+ * branch the sweeps reach is still exactly what its PR merged (the
+ * reused-name guard, GRQ-AutoTrader#6387). Tests of that guard override it.
+ */
+const MERGED_SHA = "a".repeat(40);
+
+/** A `git/ref/heads/<branch>` response whose tip is {@link MERGED_SHA}. */
+function refJson(branch: string, sha = MERGED_SHA): string {
+  return JSON.stringify({
+    ref: `refs/heads/${branch}`,
+    object: { sha },
+  });
+}
+
+/**
+ * Default answers for the reused-name guard's two reads when a test names
+ * neither: the branch tip and the merged PR's head are the same commit.
+ */
+function mergedHeadLookup(argsStr: string): string {
+  const ref = argsStr.match(/^api repos\/\S+\/git\/ref\/heads\/(\S+)$/);
+  if (ref) return refJson(ref[1]!);
+  if (/^api repos\/\S+\/pulls\/\d+$/.test(argsStr)) {
+    return JSON.stringify({ head: { sha: MERGED_SHA } });
+  }
+  return "";
 }
 
 // ---------------------------------------------------------------------------
@@ -209,6 +237,8 @@ for (const cached of [false, true]) {
                 currentStage = "branch deletion";
                 response = "";
               } else {
+                const lookup = mergedHeadLookup(args.join(" "));
+                if (lookup) return Promise.resolve(lookup);
                 throw new Error(`Unexpected test request: ${args.join(" ")}`);
               }
               if (currentStage === stage && !refused) {
@@ -294,7 +324,9 @@ for (const stage of ["ref probe", "safety query", "branch deletion"]) {
             if (joined.includes("git/ref/heads/")) {
               return later && stage === "ref probe"
                 ? refuse(graphqlForbidden)
-                : Promise.resolve("{}");
+                : Promise.resolve(
+                  refJson(later ? "issue-2-later" : "issue-1-fix"),
+                );
             }
             if (joined.includes("--state open")) {
               return later && stage === "safety query"
@@ -306,6 +338,8 @@ for (const stage of ["ref probe", "safety query", "branch deletion"]) {
                 ? refuse(secondaryLimit)
                 : Promise.resolve("");
             }
+            const lookup = mergedHeadLookup(joined);
+            if (lookup) return Promise.resolve(lookup);
             throw new Error(`Unexpected test request: ${joined}`);
           },
         },
@@ -399,6 +433,8 @@ for (
                   ? refuse(secondaryLimit)
                   : Promise.resolve("");
               }
+              const lookup = mergedHeadLookup(joined);
+              if (lookup) return Promise.resolve(lookup);
               throw new Error(`Unexpected test request: ${joined}`);
             },
           },
@@ -443,8 +479,8 @@ Deno.test("branch cleanup - cleanupMergedPrBranches deletes merged branches", as
     // findOpenPrNumber without cache uses the legacy
     // `--jq ".[0].number"` path; `null` represents the no-PR case.
     "--state open": "",
-    "git/ref/heads/issue-1": '{"ref": "refs/heads/issue-1-fix"}',
-    "git/ref/heads/issue-2": '{"ref": "refs/heads/issue-2-update"}',
+    "git/ref/heads/issue-1": refJson("issue-1-fix"),
+    "git/ref/heads/issue-2": refJson("issue-2-update"),
     "-X DELETE": "", // Successful deletion
   });
 
@@ -474,7 +510,7 @@ Deno.test("branch cleanup - cleanupMergedPrBranches skips branches with open PRs
     // findOpenPrNumber without cache still uses the legacy
     // `--jq ".[0].number"` path that returns a bare number.
     "--state open": "42",
-    "git/ref/heads/": '{"ref": "refs/heads/issue-1-fix"}',
+    "git/ref/heads/": refJson("issue-1-fix"),
   });
 
   const result = await cleanupMergedPrBranches(
@@ -521,7 +557,7 @@ Deno.test("branch cleanup - cleanupMergedPrBranches never deletes a milestone br
       { number: 3896, title: "Milestone: #3872", headRefName: milestoneBranch },
     ]),
     "--state open": "",
-    "git/ref/heads/": `{"ref": "refs/heads/${milestoneBranch}"}`,
+    "git/ref/heads/": refJson(milestoneBranch),
     "-X DELETE": "",
   });
 
@@ -550,7 +586,7 @@ Deno.test("branch cleanup - cleanupMergedPrBranches still deletes issue branches
       { number: 2, title: "Milestone: #3872", headRefName: "milestone/3872-x" },
     ]),
     "--state open": "",
-    "git/ref/heads/": '{"ref": "refs/heads/issue-1-fix"}',
+    "git/ref/heads/": refJson("issue-1-fix"),
     "-X DELETE": "",
   });
 
@@ -582,7 +618,7 @@ Deno.test("branch cleanup - cleanupMergedPrBranches keeps a branch an open PR is
     // Ordered before the generic "--state open" key so the base query wins.
     "--base issue-1-fix": "3928",
     "--state open": "",
-    "git/ref/heads/": '{"ref": "refs/heads/issue-1-fix"}',
+    "git/ref/heads/": refJson("issue-1-fix"),
     "-X DELETE": "",
   });
 
@@ -610,7 +646,7 @@ Deno.test("branch cleanup - cleanupMergedPrBranches keeps the branch when the sa
       { number: 1, title: "Fix issue 1", headRefName: "issue-1-fix" },
     ]),
     "--state open": new Error("API rate limit exceeded"),
-    "git/ref/heads/": '{"ref": "refs/heads/issue-1-fix"}',
+    "git/ref/heads/": refJson("issue-1-fix"),
     "-X DELETE": "",
   });
 
@@ -923,7 +959,7 @@ Deno.test("branch cleanup - the ref probe runs before the assessment for a live 
         { number: 8, title: "Fix issue 8", headRefName: "issue-8-fix" },
       ]),
       "--state open": "",
-      "git/ref/heads/issue-8-fix": '{"ref": "refs/heads/issue-8-fix"}',
+      "git/ref/heads/issue-8-fix": refJson("issue-8-fix"),
       "-X DELETE": "",
     });
 
@@ -968,7 +1004,7 @@ Deno.test("branch cleanup - the sweep's self-heal events land in the injected wo
           { number: 9, title: "Fix issue 9", headRefName: "issue-9-fix" },
         ]),
         "--state open": "",
-        "git/ref/heads/issue-9-fix": '{"ref": "refs/heads/issue-9-fix"}',
+        "git/ref/heads/issue-9-fix": refJson("issue-9-fix"),
         "-X DELETE": "",
       });
       const result = await cleanupMergedPrBranches(
@@ -996,7 +1032,7 @@ Deno.test("branch cleanup - the sweep's self-heal events land in the injected wo
         { number: 9, title: "Fix issue 9", headRefName: "issue-9-fix" },
       ]),
       "--state open": "",
-      "git/ref/heads/issue-9-fix": '{"ref": "refs/heads/issue-9-fix"}',
+      "git/ref/heads/issue-9-fix": refJson("issue-9-fix"),
       "-X DELETE": "",
     });
     const result = await cleanupMergedPrBranches(
@@ -1017,7 +1053,7 @@ Deno.test("branch cleanup - the sweep watermark suppresses per-branch calls on t
         { number: 5, title: "Fix issue 5", headRefName: "issue-5-fix" },
       ]),
       "--state open": "",
-      "git/ref/heads/issue-5-fix": '{"ref": "refs/heads/issue-5-fix"}',
+      "git/ref/heads/issue-5-fix": refJson("issue-5-fix"),
       "-X DELETE": "",
     };
 
@@ -1086,8 +1122,8 @@ Deno.test("branch cleanup - an unsafe skip is left unprocessed so the branch is 
       // issue-10-fix is still the head of open PR 42 — unsafe to delete.
       "--head issue-10-fix": "42",
       "--state open": "",
-      "git/ref/heads/issue-10-fix": '{"ref": "refs/heads/issue-10-fix"}',
-      "git/ref/heads/issue-12-fix": '{"ref": "refs/heads/issue-12-fix"}',
+      "git/ref/heads/issue-10-fix": refJson("issue-10-fix"),
+      "git/ref/heads/issue-12-fix": refJson("issue-12-fix"),
       "-X DELETE": "",
     };
 
@@ -1121,7 +1157,7 @@ Deno.test("branch cleanup - a corrupt watermark file is treated as empty (Issue 
         { number: 3, title: "Fix issue 3", headRefName: "issue-3-fix" },
       ]),
       "--state open": "",
-      "git/ref/heads/issue-3-fix": '{"ref": "refs/heads/issue-3-fix"}',
+      "git/ref/heads/issue-3-fix": refJson("issue-3-fix"),
       "-X DELETE": "",
     });
     const { warnings, logger } = recordingWarn();
@@ -1163,7 +1199,7 @@ Deno.test("branch cleanup - a PR merged out of order is still swept when a highe
         { number: 150, title: "Fix issue 150", headRefName: "issue-150-fix" },
       ]),
       "--state open": "",
-      "git/ref/heads/issue-150-fix": '{"ref": "refs/heads/issue-150-fix"}',
+      "git/ref/heads/issue-150-fix": refJson("issue-150-fix"),
       "-X DELETE": "",
     });
 
@@ -1202,7 +1238,7 @@ Deno.test("branch cleanup - an already-gone branch is marked processed (Issue #2
       // 21: the probe already 404s.
       "git/ref/heads/issue-21-fix": new Error("gh: Not Found (HTTP 404)"),
       // 22: gone between the probe and the delete — GitHub answers 422.
-      "git/ref/heads/issue-22-fix": '{"ref": "refs/heads/issue-22-fix"}',
+      "git/ref/heads/issue-22-fix": refJson("issue-22-fix"),
       "-X DELETE": new Error(
         "gh: Reference does not exist (HTTP 422)",
       ),
@@ -1231,7 +1267,7 @@ Deno.test("branch cleanup - a failed delete is logged, left unprocessed and retr
         { number: 31, title: "Fix issue 31", headRefName: "issue-31-fix" },
       ]),
       "--state open": "",
-      "git/ref/heads/issue-31-fix": '{"ref": "refs/heads/issue-31-fix"}',
+      "git/ref/heads/issue-31-fix": refJson("issue-31-fix"),
       "-X DELETE": new Error("gh: Server Error (HTTP 502)"),
     };
     const { warnings, logger } = recordingWarn();
@@ -1332,7 +1368,7 @@ Deno.test("branch cleanup - a legacy v1 watermark file reads as empty so the win
         { number: 150, title: "Fix issue 150", headRefName: "issue-150-fix" },
       ]),
       "--state open": "",
-      "git/ref/heads/issue-150-fix": '{"ref": "refs/heads/issue-150-fix"}',
+      "git/ref/heads/issue-150-fix": refJson("issue-150-fix"),
       "-X DELETE": "",
     });
 
@@ -1700,6 +1736,8 @@ Deno.test("branch cleanup - stale cached merged lookup failure that is not a rat
             return Promise.resolve("[]");
           }
           if (args.includes("DELETE")) return Promise.resolve("");
+          const lookup = mergedHeadLookup(args.join(" "));
+          if (lookup) return Promise.resolve(lookup);
           throw new Error(`Unexpected test request: ${args.join(" ")}`);
         },
       },
@@ -1788,15 +1826,19 @@ for (
               } else if (args.includes("DELETE")) {
                 currentStage = "branch deletion";
                 response = "";
+              } else if (/\/pulls\/\d+$/.test(args[1] ?? "")) {
+                return Promise.resolve(mergedHeadLookup(args.join(" ")));
               } else if (args[0] === "api") {
                 currentStage = "ref probe";
-                response = '{"ref": "refs/heads/x"}';
+                response = refJson("x");
               } else if (args.includes("open")) {
                 currentStage = args.includes("--head")
                   ? "head safety query"
                   : "base safety query";
                 response = "";
               } else {
+                const lookup = mergedHeadLookup(args.join(" "));
+                if (lookup) return Promise.resolve(lookup);
                 throw new Error(`Unexpected test request: ${args.join(" ")}`);
               }
               if (currentStage === stage && !refused) {
@@ -1835,3 +1877,123 @@ for (
     });
   }
 }
+
+// ---------------------------------------------------------------------------
+// Reused branch names (GRQ-AutoTrader#6387)
+//
+// An issue that needs several PRs reuses its `issue-N-…` branch name. GRQ-3's
+// stale sweep found an old merged PR on that name and deleted the branch one
+// minute after Mac-Ultra-M2's run pushed it, so that run's PR creation failed
+// ("Head ref must be a branch") and the host was reported failed.
+// ---------------------------------------------------------------------------
+
+const LIVE_SHA = "b".repeat(40);
+
+for (const cached of [false, true]) {
+  Deno.test(`branch cleanup - stale ${cached ? "cached" : "uncached"} sweep keeps a reused branch that moved past its merged PR (GRQ-AutoTrader#6387)`, async () => {
+    const dir = await Deno.makeTempDir({ prefix: "stale_reused_" });
+    try {
+      const { ghCommandFn, calls } = createMockGh({
+        "repos/org/repo/branches": "issue-6387-verify\n",
+        "--state open": "",
+        "--author": JSON.stringify([
+          {
+            number: 7478,
+            title: "Part of #6387",
+            headRefName: "issue-6387-verify",
+          },
+        ]),
+        "--state merged": cached
+          ? JSON.stringify([{ number: 7478, headRefName: "issue-6387-verify" }])
+          : "7478",
+        "git/ref/heads/issue-6387-verify": refJson(
+          "issue-6387-verify",
+          LIVE_SHA,
+        ),
+        "-X DELETE": "",
+      });
+
+      const result = await cleanupStaleRemoteBranches(
+        ["org/repo"],
+        "testuser",
+        {
+          ghCommandFn,
+          workDir: dir,
+          cache: cached ? new IssueCache(`${dir}/cache`) : undefined,
+        },
+      );
+
+      assertEquals(result.ok, true);
+      if (result.ok) {
+        assertEquals(result.value.deletedCount, 0);
+        assertEquals(result.value.skippedCount, 1);
+      }
+      assertEquals(
+        calls.filter((c) => c.join(" ").includes("-X DELETE")).length,
+        0,
+        "a branch holding a later run's commits must never be deleted",
+      );
+      const skipped = (await readSelfHealJournal(dir)).filter((e) =>
+        e.result === "skipped"
+      );
+      assertStringIncludes(skipped[0]!.reason, "moved past merged PR #7478");
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  });
+}
+
+Deno.test("branch cleanup - merged sweep keeps a reused branch that moved past its merged PR (GRQ-AutoTrader#6387)", async () => {
+  const { ghCommandFn, calls } = createMockGh({
+    "--state merged": JSON.stringify([
+      {
+        number: 7478,
+        title: "Part of #6387",
+        headRefName: "issue-6387-verify",
+      },
+    ]),
+    "--state open": "",
+    "git/ref/heads/": refJson("issue-6387-verify", LIVE_SHA),
+    "-X DELETE": "",
+  });
+
+  const result = await cleanupMergedPrBranches(
+    ["org/repo"],
+    "testuser",
+    { ghCommandFn },
+  );
+
+  assertEquals(result.ok, true);
+  if (result.ok) {
+    assertEquals(result.value.deletedCount, 0);
+    assertEquals(result.value.skippedCount, 1);
+  }
+  assertEquals(
+    calls.filter((c) => c.join(" ").includes("-X DELETE")).length,
+    0,
+  );
+});
+
+Deno.test("branch cleanup - an unreadable merged-PR head keeps the branch (GRQ-AutoTrader#6387)", async () => {
+  const { ghCommandFn, calls } = createMockGh({
+    "repos/org/repo/branches": "issue-1-fix\n",
+    "--state open": "",
+    "--state merged": "42",
+    "repos/org/repo/pulls/42": new Error("HTTP 502: Bad Gateway"),
+    "-X DELETE": "",
+  });
+
+  const result = await cleanupStaleRemoteBranches(
+    ["org/repo"],
+    "testuser",
+    { ghCommandFn },
+  );
+
+  assertEquals(result.ok, true);
+  if (result.ok) assertEquals(result.value.deletedCount, 0);
+  assertEquals(
+    calls.filter((c) => c.join(" ").includes("-X DELETE")).length,
+    0,
+    "an unreadable check is not permission to delete",
+  );
+});

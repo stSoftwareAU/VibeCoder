@@ -443,6 +443,17 @@ bash `worker/run_core.sh` conductor. It sequences:
    before the exit cleanup; one that outlives it is abandoned and resumes on
    the next run.
 
+   Both remote branch sweeps (stale remote branch cleanup and the merged-PR
+   branch sweep, [branch_cleanup.ts](../worker/deno/lib/branch_cleanup.ts))
+   delete an `issue-*` branch only when its tip is still the head commit of the
+   merged PR that used it
+   (`assessBranchStillAtMergedHead` in
+   [remote_branch_delete.ts](../worker/deno/lib/remote_branch_delete.ts)). An
+   issue that needs several PRs reuses its branch name, so a merged PR on the
+   name says nothing about the branch now: another host's run may have pushed
+   to it a minute ago. A branch that has moved on, or whose commits cannot be
+   read, is kept.
+
    The merged-PR issue sweep,
    `merged-pr-issue-sweep`
    ([merged_pr_issue_sweep.ts](../worker/deno/lib/merged_pr_issue_sweep.ts),
