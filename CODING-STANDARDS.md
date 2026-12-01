@@ -1659,6 +1659,41 @@ which of the three you chose, and why, in the PR summary.
 
 ## Quality Gates
 
+### The default branch is always releasable
+
+This is an organisation-wide rule (Issue #5716): merging a pull request is the
+decision to release. Never merge a change that is not ready to deploy or
+publish. Require all release-relevant checks and independent reviews before
+merge, against the exact current merge candidate. Do not routinely bypass
+required checks or reviews, including as an administrator.
+
+- Run tests, lint, security and dependency scans, release qualification and
+  independent model reviews before merge. Run independent expensive jobs in
+  parallel; optimise elapsed time with proven input-based caching and shared
+  artefacts, not by omitting checks or moving them to deployment.
+- Prepare release artefacts in the PR pipeline wherever practical. Reuse them
+  after merge when their provenance and complete build inputs match the
+  approved release. Verify their integrity, not their code quality again.
+- After merge, deploy or publish the approved default-branch revision
+  automatically. Do not re-run Quality, tests, lint, advisory scans, coverage
+  or reviews, even to recover a missed release. Do not introduce a second
+  qualification or approval gate. New upstream advisories are separate
+  remediation work, never a deployment blocker.
+- Keep delivery fast and simple: avoid redundant builds, downloads and
+  unchanged infrastructure updates; parallelise independent delivery steps.
+  Retain necessary release identity, permissions, artefact integrity,
+  deployment safety and minimal live health/readback checks. Actual delivery
+  failures still fail loudly. Never trade safe deployment for speed.
+- For a delivery optimisation, report measured before-and-after merge-to-live
+  (or merge-to-published) time and the critical-path bottlenecks. Do not invent
+  an SLA. Apply the same principles to library releases where there is no
+  running deployment.
+
+A milestone or sync PR may use proven scope-appropriate optimisations, but the
+final release-bound PR must satisfy the complete required pre-merge contract.
+Scheduled advisory monitoring is independent of delivery.
+
+
 Iterate with the fast checks — `deno fmt` from `worker/deno` (hand-wrap
 Markdown elsewhere), `deno lint`, `deno check`, and only the test files your
 change touches. Then run `deno task check:manifests`

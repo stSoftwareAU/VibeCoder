@@ -630,6 +630,19 @@ MUST resolve to a file at that exact path in the committed tree. If you saved to
 `docs/screenshots/foo.png`, write `docs/screenshots/foo.png` — not
 `docs/evidence/foo.png`.
 
+## Release and Deployment
+
+Apply the organisation-wide
+[default-branch release standard](https://github.com/stSoftwareAU/VibeCoder/blob/main/CODING-STANDARDS.md#the-default-branch-is-always-releasable).
+All release-relevant Quality checks, security scans and independent reviews
+belong before merge against the exact release candidate. Merge is the
+decision to deploy or publish; never merge an unready change. Parallelise
+expensive checks and prepare reusable approved artefacts before merge.
+After merge, deliver the approved version quickly, without duplicate Quality
+checks, CVE scans or approvals. Preserve provenance, digest verification,
+deployment safety and minimal operational health checks. Track new CVEs
+separately. Measure the actual delivery critical path when optimising it.
+
 ## Test Execution Best Practices
 
 ### Cypress — Disable Video Recording
