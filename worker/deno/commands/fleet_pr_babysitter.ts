@@ -132,6 +132,7 @@ import {
   resolveMaxAutoFixAttempts,
 } from "../lib/auto_fix_attempt_tracker.ts";
 import {
+  BABYSITTER_HANDOFF_KEY_PREFIX,
   BabysitterFailure,
   babysitterFailureSignature,
   BabysitterNeedsHuman,
@@ -2876,7 +2877,9 @@ export async function escalateStuckRepair(
   const signature = babysitterFailureSignature(repo, prNumber, failureIdentity);
   const marker = buildDedupMarker(
     `${
-      failureIdentity === "failed CI" ? "auto-fix-cap" : "babysitter-handoff"
+      failureIdentity === "failed CI"
+        ? "auto-fix-cap"
+        : BABYSITTER_HANDOFF_KEY_PREFIX
     }:${signature}:${record.observedHead}`,
   );
   const pages: unknown = JSON.parse(

@@ -40,6 +40,7 @@ import {
   findConflictingPr,
   MERGE_CONFLICT_LABEL,
 } from "../lib/pr_merge_conflict_scan.ts";
+import { reviewHoldNeverCalled } from "./support/pr_live_state_stub.ts";
 import type { Logger } from "../types.ts";
 
 const REPO = "stSoftwareAU/NEAT-AI-Ockham";
@@ -176,6 +177,7 @@ Deno.test(
     const resolved: number[] = [];
     const drain = await drainConflictingPrs({
       // Issue #1774: this PR is still open at the claim point.
+      reviewHold: reviewHoldNeverCalled,
       prLiveState: () =>
         Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
       logger: makeSilentLogger(),
@@ -227,6 +229,7 @@ Deno.test(
   async () => {
     const drain = await drainConflictingPrs({
       // Issue #1774: this PR is still open at the claim point.
+      reviewHold: reviewHoldNeverCalled,
       prLiveState: () =>
         Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
       logger: makeSilentLogger(),

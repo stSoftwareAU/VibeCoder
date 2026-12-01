@@ -180,6 +180,7 @@ const CODE_ONLY = [
   "## Visual Documentation",
   "## Pre-PR Security Self-Check",
   "### Playwright MCP (Container Headless Browser)",
+  "## Release and Deployment",
   "## Test Execution Best Practices",
   "### Cypress — Disable Video Recording",
   "## Safe E2E Test Execution",
@@ -430,6 +431,8 @@ const CODE_PHASE_HEADINGS_BEFORE_2574 = [
   "## Pre-PR Security Self-Check",
   "## Proactive Validation",
   "## Project Guidelines",
+  // Issue #5716: the new release contract must reach code-writing phases.
+  "## Release and Deployment",
   "## Repository Isolation — No Cross-Repo Coupling",
   "## Reproduction Status — Say How Far You Actually Reproduced the Bug",
   "## Response Message",

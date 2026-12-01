@@ -36,7 +36,13 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    call out plainly as a behaviour change is a blocking finding.
 3. Look for correctness bugs, unhandled edge cases, security problems
    (injection, secrets, unsafe permissions in workflows), race conditions
-   and regressions for existing callers.
+   and regressions for existing callers. For CI, release and deployment
+   changes apply the organisation-wide
+   [default-branch release standard](https://github.com/stSoftwareAU/VibeCoder/blob/main/CODING-STANDARDS.md#the-default-branch-is-always-releasable):
+   release qualification and independent reviews are pre-merge; delivery is
+   automatic after merge, without a second Quality or CVE gate. Flag a
+   skipped required pre-merge check, bypass, duplicate post-merge
+   validation or unverified artefact reuse. Preserve delivery safety.
 4. Check the tests against the repository's canonical testing guidance.
    New behaviour and real bug fixes usually need a test that would fail on
    the externally meaningful regression; existing coverage may suffice.
