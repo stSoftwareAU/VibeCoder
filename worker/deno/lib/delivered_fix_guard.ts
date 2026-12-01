@@ -16,6 +16,13 @@
  * fix. A branch that touches none of the delivered code returns `clear` with no
  * overlaps, so independent work continues.
  *
+ * A delivered line is dropped only when the result's diff against the base tip
+ * has a hunk that removes it and either adds nothing (a pure deletion) or adds a
+ * line the fix itself removed and the tip no longer carries (a restore of the
+ * pre-fix line). A hunk that replaces the delivered line with new code is a
+ * reconciliation of a conflict, not a regression, so overlap alone never
+ * rejects a result.
+ *
  * Callers, by the seam each guards (Issue #5691):
  * - the milestone sync (`git_pull.ts` syncMilestoneBranchWithDefaultBody) and
  *   the merge-time gate (`merge_fast_checks.ts` verifyMergeBeforePush), through
@@ -67,6 +74,14 @@ export function deliveredFixGitFrom(
   };
 }
 
+/**
+ * - `restores-obsolete-value`: a non-test file adds a numeric value the fix removed.
+ * - `stale-test-expectation`: a test file adds a numeric value the fix removed.
+ * - `drops-delivered-line`: the result removes a line the fix delivered, in a
+ *   hunk that adds nothing (pure deletion) or adds a line the fix removed that
+ *   the tip no longer carries (restore). Replacing it with new code is a
+ *   reconciliation and is not reported; neither is a line re-added elsewhere.
+ */
 export type DeliveredFixFindingKind =
   | "restores-obsolete-value"
   | "stale-test-expectation"
@@ -153,11 +168,18 @@ type GitResult = Awaited<ReturnType<DeliveredFixGit>>;
 /** A check that could not give a verdict; its message becomes the detail. */
 class Unverified extends Error {}
 
-/** The `+` and `-` lines of one changed file in a unified diff. */
+/** The `+` and `-` lines of one `@@` hunk of a `--unified=0` diff. */
+interface PatchHunk {
+  added: string[];
+  removed: string[];
+}
+
+/** The `+` and `-` lines of one changed file in a unified diff, whole and by hunk. */
 interface PatchSection {
   path: string;
   added: string[];
   removed: string[];
+  hunks: PatchHunk[];
 }
 
 /** A delivered file, with what it changed for the value and drop checks. */
@@ -168,6 +190,8 @@ interface DeliveredFile {
   obsoleteValues: Set<string>;
   /** Trimmed added lines that can identify the fix's own code. */
   deliveredLines: Set<string>;
+  /** Trimmed lines the fix removed that the base tip no longer contains. */
+  obsoleteLines: Set<string>;
 }
 
 function firstLine(text: string): string {
@@ -230,26 +254,33 @@ function parseNameStatus(
   return entries;
 }
 
-/** Parses a unified diff into per-file `+` and `-` lines (headers excluded). */
+/** Parses a unified diff into per-file and per-hunk `+` and `-` lines (headers excluded). */
 function parsePatch(patch: string): PatchSection[] {
   const sections: PatchSection[] = [];
   let current: PatchSection | undefined;
+  let hunk: PatchHunk | undefined;
   for (const line of patch.split("\n")) {
     if (line.startsWith("diff --git ")) {
       const match = DIFF_HEADER.exec(line);
       if (match === null || match[1] === undefined) {
         throw new Unverified("could not read the path of a changed file");
       }
-      current = { path: match[1], added: [], removed: [] };
+      current = { path: match[1], added: [], removed: [], hunks: [] };
+      hunk = undefined;
       sections.push(current);
+    } else if (current !== undefined && line.startsWith("@@")) {
+      hunk = { added: [], removed: [] };
+      current.hunks.push(hunk);
     } else if (
-      current !== undefined && line.startsWith("+") && !line.startsWith("+++")
+      current !== undefined && hunk !== undefined && line.startsWith("+")
     ) {
       current.added.push(line.slice(1));
+      hunk.added.push(line.slice(1));
     } else if (
-      current !== undefined && line.startsWith("-") && !line.startsWith("---")
+      current !== undefined && hunk !== undefined && line.startsWith("-")
     ) {
       current.removed.push(line.slice(1));
+      hunk.removed.push(line.slice(1));
     }
   }
   return sections;
@@ -317,14 +348,19 @@ async function deliveredFilesOf(
       ]),
     );
     const obsoleteValues = new Set<string>();
+    const obsoleteLines = new Set<string>();
     if (status === "M") {
-      const tipValues = numericValues(
-        await gitOut(git, ["show", `${baseRef}:${path}`]),
-      );
+      const tipText = await gitOut(git, ["show", `${baseRef}:${path}`]);
+      const tipValues = numericValues(tipText);
+      const tipLines = new Set(tipText.split("\n").map((l) => l.trim()));
       for (const section of sections) {
         for (const line of section.removed) {
           for (const value of numericValues(line)) {
             if (!tipValues.has(value)) obsoleteValues.add(value);
+          }
+          const trimmed = line.trim();
+          if (isDeliveredLine(trimmed) && !tipLines.has(trimmed)) {
+            obsoleteLines.add(trimmed);
           }
         }
       }
@@ -336,7 +372,7 @@ async function deliveredFilesOf(
         if (isDeliveredLine(trimmed)) deliveredLines.add(trimmed);
       }
     }
-    files.push({ path, status, obsoleteValues, deliveredLines });
+    files.push({ path, status, obsoleteValues, deliveredLines, obsoleteLines });
   }
   return files;
 }
@@ -373,8 +409,8 @@ function regressionFindings(
       if (!ownerOf.has(value)) ownerOf.set(value, file.path);
     }
   }
-  const deliveredByPath = new Map<string, Set<string>>(
-    delivered.map((file) => [file.path, file.deliveredLines]),
+  const deliveredByPath = new Map<string, DeliveredFile>(
+    delivered.map((file) => [file.path, file]),
   );
   const addedAnywhere = new Set(
     sections.flatMap((section) => section.added.map((line) => line.trim())),
@@ -410,20 +446,27 @@ function regressionFindings(
   }
 
   for (const section of sections) {
-    const deliveredLines = deliveredByPath.get(section.path);
-    if (deliveredLines === undefined) continue;
-    for (const line of section.removed) {
-      const text = line.trim();
-      // A line moved within the result is not a drop.
-      if (!deliveredLines.has(text) || addedAnywhere.has(text)) continue;
-      if (!firstSeen(`drop\0${section.path}\0${text}`)) continue;
-      findings.push({
-        kind: "drops-delivered-line",
-        path: section.path,
-        fixPath: section.path,
-        evidence: clip(text),
-        fixCommits: [],
-      });
+    const file = deliveredByPath.get(section.path);
+    if (file === undefined) continue;
+    for (const hunk of section.hunks) {
+      // A hunk that replaces the line with new code is a reconciliation.
+      const restores = hunk.added.some((added) =>
+        file.obsoleteLines.has(added.trim())
+      );
+      if (hunk.added.length > 0 && !restores) continue;
+      for (const line of hunk.removed) {
+        const text = line.trim();
+        // A line moved within the result is not a drop.
+        if (!file.deliveredLines.has(text) || addedAnywhere.has(text)) continue;
+        if (!firstSeen(`drop\0${section.path}\0${text}`)) continue;
+        findings.push({
+          kind: "drops-delivered-line",
+          path: section.path,
+          fixPath: section.path,
+          evidence: clip(text),
+          fixCommits: [],
+        });
+      }
     }
   }
   return findings;

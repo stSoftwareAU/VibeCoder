@@ -17,6 +17,7 @@ import {
   CAP_FIX_STEP,
   CAP_FIXED,
   CAP_SEED,
+  CAP_SEED_FILES,
   CAPS_TEST_SEED,
   FEATURE_ONLY_STEP,
   git,
@@ -162,6 +163,99 @@ Deno.test("a bad repair that restores the delivered cap stays regressed with a d
       "src/caps.ts",
     );
     assertEquals(dropped.evidence, "export const SAFETY_CAP = 2_200;");
+  });
+});
+
+Deno.test("a reconciliation that rewrites a delivered line into new code is clear", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(
+      dir,
+      [
+        {
+          onMain: true,
+          subject: "Pick the main impl (Issue #4)",
+          files: { "lib/rival.ts": "const impl = 'main';\n" },
+        },
+      ],
+      { ...CAP_SEED_FILES, "lib/rival.ts": "const impl = 'seed';\n" },
+    );
+    await Deno.writeTextFile(`${dir}/lib/rival.ts`, "const impl = both();\n");
+
+    const outcome = expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "clear",
+    );
+    assert(
+      !outcome.overlaps.some((o) => o.reason === "obsolete-value"),
+    );
+  });
+});
+
+Deno.test("a pure deletion of a delivered non-numeric line is regressed with a dropped line", async () => {
+  await withTempDir(async (dir) => {
+    const guard = 'if (amount > cap) throw new Error("over cap");';
+    const sinceRef = await buildMilestone(
+      dir,
+      [{
+        onMain: true,
+        subject: "Guard the amount (Issue #5)",
+        files: { "lib/check.ts": `const cap = limit();\n${guard}\nrun();\n` },
+      }],
+      { ...CAP_SEED_FILES, "lib/check.ts": "const cap = limit();\nrun();\n" },
+    );
+    await Deno.writeTextFile(
+      `${dir}/lib/check.ts`,
+      "const cap = limit();\nrun();\n",
+    );
+
+    const outcome = expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "regressed",
+    );
+    const dropped = findingOf(
+      outcome.findings,
+      "drops-delivered-line",
+      "lib/check.ts",
+    );
+    assertEquals(dropped.evidence, guard);
+  });
+});
+
+Deno.test("a restore of a pre-fix non-numeric line is a dropped line", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(
+      dir,
+      [{
+        onMain: true,
+        subject: "Guard the mode (Issue #6)",
+        files: { "lib/mode.ts": 'const mode = "guarded";\n' },
+      }],
+      { ...CAP_SEED_FILES, "lib/mode.ts": 'const mode = "strict";\n' },
+    );
+    await Deno.writeTextFile(`${dir}/lib/mode.ts`, 'const mode = "strict";\n');
+
+    const outcome = expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "regressed",
+    );
+    const dropped = findingOf(
+      outcome.findings,
+      "drops-delivered-line",
+      "lib/mode.ts",
+    );
+    assertEquals(dropped.evidence, 'const mode = "guarded";');
   });
 });
 
