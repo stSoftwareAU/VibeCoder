@@ -3,15 +3,17 @@
 ## Summary
 
 Finishes the one criterion the first PR for this issue (#5701, already on the
-milestone branch) left partial. The read-only `deno task
-regression-learning-report` now reuses the existing review-learning record: the
-review-fleet-prs guidance ledger (`guidance.jsonl`). Each systemic pattern in the
-report lists the guidance issues tracked for its slug, which of them are retired,
-and how many distinct PRs the reviewer recorded hitting that pattern inside the
-report window. A systemic pattern with no tracked guidance issue becomes an
-evidence gap naming review-fleet-prs step 3. The ledger's rules (which pattern an
-issue is tracked for, the retired set, distinct-PR counting) now have one owner in
-`guidance.ts`, called by both `due()` and the report. Closes #5695.
+milestone branch) left partial. The read-only
+`deno task
+regression-learning-report` now reuses the existing review-learning
+record: the review-fleet-prs guidance ledger (`guidance.jsonl`). Each systemic
+pattern in the report lists the guidance issues tracked for its slug, which of
+them are retired, and how many distinct PRs the reviewer recorded hitting that
+pattern inside the report window. A systemic pattern with no tracked guidance
+issue becomes an evidence gap naming review-fleet-prs step 3. The ledger's rules
+(which pattern an issue is tracked for, the retired set, distinct-PR counting)
+now have one owner in `guidance.ts`, called by both `due()` and the report.
+Closes #5695.
 
 ## Spec
 
@@ -22,7 +24,8 @@ issue is tracked for, the retired set, distinct-PR counting) now have one owner 
   is the review-learning record, so the report now reads it instead of leaving
   the link to a person
 - The report reads the ledger with the skill's own `parseLedger` and its new
-  `trackedPatterns`, `retiredIssues` and `hitPrs`, so the report and `guidance.ts
+  `trackedPatterns`, `retiredIssues` and `hitPrs`, so the report and
+  `guidance.ts
   due` cannot disagree on what a ledger means
 
 ### Essential Design Decisions
@@ -103,8 +106,8 @@ flowchart LR
   incident handling, missing attribution, and reporting. Document actionable
   prevention and limitations. — evidence:
   `worker/deno/tests/regression_learning_report_test.ts::the same record in two summaries is counted once (Issue #5695)`,
-  `docs/ESCAPED-REGRESSIONS.md` (new per-machine ledger limitation) —
-  reviewer: met
+  `docs/ESCAPED-REGRESSIONS.md` (new per-machine ledger limitation) — reviewer:
+  met
 
 ## Standards Review
 
@@ -126,16 +129,16 @@ flowchart LR
 
 ## Test Plan
 
-- `worker/deno/tests/regression_learning_report_test.ts` — new tests, all
-  titled "(Issue #5695)": guidance matched per pattern with distinct in-window
-  PR hits (other-pattern track and hit, a duplicate hit and an out-of-window hit
-  as discriminators); retired guidance; unsupplied versus supplied-empty ledger
+- `worker/deno/tests/regression_learning_report_test.ts` — new tests, all titled
+  "(Issue #5695)": guidance matched per pattern with distinct in-window PR hits
+  (other-pattern track and hit, a duplicate hit and an out-of-window hit as
+  discriminators); retired guidance; unsupplied versus supplied-empty ledger
   gaps (positive control both ways); no systemic pattern records no guidance
   gap; private review hit counted but not printed; an issue re-tracked to
   another pattern no longer counts for the old one; CLI `--guidance` join and
   bare run; malformed `--guidance` line refused naming the path, `line 2` and
-  `not valid JSON`; missing guidance file rejects with `NotFound`;
-  `--guidance` with no value refused.
+  `not valid JSON`; missing guidance file rejects with `NotFound`; `--guidance`
+  with no value refused.
 - Red before green: the guidance tests failed before the join existed (8
   failures), and the re-tracked test failed against the first join
   (`issues: [4000]` instead of `[]`); all pass now.
