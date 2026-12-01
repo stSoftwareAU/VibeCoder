@@ -621,7 +621,9 @@ instruction and the babysitter logs that the repair runs without RTK.
 The repair container receives:
 
 - the agent's read-only repository token, as `GH_TOKEN`, minted again on each
-  token restart;
+  token restart. It also reads the clone's same-owner cargo git dependencies
+  that the App installation reaches, so the pre-push gate's cargo build can
+  fetch a private sibling crate (Issue #5704);
 - the clone and the scratch directory (prompt file), read-write, with the
   clone's `.git` mounted read-only over the clone;
 - a tracked-files copy of the worker checkout, written on the host to

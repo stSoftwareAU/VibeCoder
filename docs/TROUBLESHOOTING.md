@@ -687,6 +687,34 @@ The manifest itself, and how a red publish step is re-run, are
 The same all-or-nothing refusal covers an unreachable GitHub and a pin the
 validator rejects: the command writes all four values or none of them.
 
+### `./run.sh upgrade` or setup warns a release has no verified build provenance
+
+```text
+Warning: Release 1.0.8's tool-versions.json has no verified build provenance,
+so its tool versions are used as published and a replaced asset would go
+unnoticed: gh attestation verify tool-versions.json failed with exit code 1: …
+```
+
+The worker checks the release's `tool-versions.json` with
+`gh attestation verify` (Issue #5677) and it did not pass. Either the release
+carries no attestation — every release minted before #5677 — or the check itself
+failed or timed out, for example because the host cannot reach Sigstore's trust
+root. The text after the last colon is `gh`'s own account of which.
+
+This is a warning, never a refusal: the pin still proceeds with the versions the
+manifest records. To check by hand:
+
+```bash
+gh release download <tag> --repo stSoftwareAU/VibeCoder --pattern tool-versions.json
+gh attestation verify tool-versions.json --repo stSoftwareAU/VibeCoder \
+  --signer-workflow stSoftwareAU/VibeCoder/.github/workflows/release-tag.yml \
+  --source-ref refs/heads/main --deny-self-hosted-runners
+```
+
+A pass means the manifest is the one `release-tag.yml` minted; a failure on a
+host that can reach Sigstore means the asset is not one that workflow attested,
+so do not trust the versions.
+
 ## 🔐 The worker exits on a credential preflight error
 
 The worker reads credential _files_ and never an interactive login or a host
