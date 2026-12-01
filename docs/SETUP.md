@@ -417,8 +417,9 @@ For each monitored repository, in order:
      `.github/workflows/release-tag.yml` does that when a release exists
      without its `tool-versions.json`, so resolve that branch before turning
      the setting on. A repository with no release reads nothing, and a
-     repository already reporting `"enabled": true` plans nothing. Any other
-     read error fails that repository's line;
+     repository already reporting `"enabled": true` also gets a read-only
+     report naming the upload conflict. Any other read error fails that
+     repository's line;
    - the default branch requires **one approving review** (Issue #2680), so
      fleet PRs wait for the `/review-fleet-prs` skill or the owner instead of
      auto-merging unreviewed. A `pull_request` rule below one is raised in
