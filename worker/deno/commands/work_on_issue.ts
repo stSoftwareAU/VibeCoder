@@ -39,6 +39,10 @@ import type { IssueData } from "../lib/issue_data.ts";
 import { fetchIssueData } from "../lib/issue_data.ts";
 import { enforceIssueBodyLimit, validateIssueInput } from "../lib/security.ts";
 import { buildImplementationCommentContext } from "../lib/implementation_comments.ts";
+import {
+  fetchIntentRevalidation,
+  trustedOwnerCommentBodies,
+} from "../lib/intent_revalidation.ts";
 import { fetchMilestoneParentDirection } from "../lib/owner_direction.ts";
 import { annotateIssueContentWithTrust } from "../lib/issue_content_trust_filter.ts";
 import {
@@ -376,6 +380,23 @@ export async function runWorkOnIssueCommand(
     commandDeps.fetchIssueData,
   );
 
+  // Issue #5690: runs on every claim, including a resumed WIP branch, so a
+  // resume revalidates against the current head.
+  const intentRevalidation = await fetchIntentRevalidation({
+    repo,
+    issueNumber,
+    issueBody,
+    trustedComments: trustedOwnerCommentBodies(issueData.comments ?? [], {
+      allowedAuthors: config.allowedAuthors ?? [],
+      authorisedCommenters: config.authorisedCommenters ?? [],
+      workerLogin: githubUser,
+    }),
+    milestoneTitle: milestoneTitle || issueData.milestoneTitle,
+  }, {
+    gh: ghCommandFn,
+    logger: commandDeps.createDeps().logger,
+  });
+
   // Build the IssueContext
   const ctx: IssueContext = {
     repo,
@@ -393,6 +414,7 @@ export async function runWorkOnIssueCommand(
     githubUser,
     milestoneTitle,
     ...(parentOwnerDirection ? { parentOwnerDirection } : {}),
+    ...(intentRevalidation ? { intentRevalidation } : {}),
     milestoneNumber: issueData.milestoneNumber, // Issue #1322: session branching
     config,
   };
