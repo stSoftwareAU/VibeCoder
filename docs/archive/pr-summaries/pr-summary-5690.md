@@ -2,172 +2,184 @@
 
 ## Summary
 
-Before every implementation run, fresh or a resumed WIP branch, the worker now
-revalidates the approved issue against what has landed since it was opened.
-`worker/deno/lib/intent_revalidation.ts` lists the commits dated since the
-issue's creation that touch a file the issue names or `INTENT.md`. It reads
-them through the GitHub API, on the default branch and, for a milestone
-sub-issue, the milestone branch. It records the branch heads it reviewed. Each
-commit is classified as acknowledged (named by a trusted owner comment),
-delivered by this issue's own earlier PR, or an overlap to review. A read
-failure, or a commit list that may be incomplete, is reported as **unverified**
-and never as clear.
-
-The record reaches the agent as a fenced `<intent_revalidation>` prompt
-section. That section tells the agent to classify the issue as actionable,
-partially superseded, already satisfied or an unresolved contradiction. Each
-class uses existing machinery: the `vibe-already-resolved` marker, the
-`## Blocked:` deferral, and the Essential Design Decisions record.
-
-Part of #5690.
+Every claim of an approved issue now revalidates it against what has been
+committed since the issue was opened, and that includes a resumed WIP branch.
+The check runs on both the `work-on-issue` command route and the fleet
+`processIssue` route. A cheap API overlap filter, `collectIntentRevalidation`
+in `worker/deno/lib/intent_revalidation.ts`, lists the commits on the default
+branch and, for a milestone sub-issue, on the milestone branch. It keeps those
+dated since the issue opened that touch a file the issue names or `INTENT.md`,
+and records the branch heads it reviewed. The worker logs a one-line record and
+hands the rendered, fenced record to the agent as an `<intent_revalidation>`
+prompt block. The agent classifies the issue as actionable, partially
+superseded, already satisfied or unresolved contradiction. A failed or partial
+read is recorded as unverified or INCOMPLETE and is never a clearance.
+Closes #5690.
 
 ## Spec
 
 ### Intent and Rationale
 
-- The #2809 sync points reconcile Git ancestry only. A clean merge can still
-  let a weeks-old issue undo a newer approved fix. A cheap path-overlap filter
-  (one GitHub API read per named file and branch) picks out the commits worth
-  reading, with no AI review of the whole repository and no new human queue.
-- `INTENT.md` is the trusted contract from #5675, so every run checks it,
-  whether or not the issue names it.
+- A clean Git merge does not reconcile an old issue's criteria with later
+  behaviour. The worker therefore compares the issue with recent commits that
+  touch its named files and `INTENT.md` before the agent starts. This extends
+  #5675 (INTENT.md at the trusted base) and #3205 (owner direction) rather than
+  adding a new review.
+- The filter is deterministic and uses `gh api` only. The worker's checkout is
+  shallow, so `git log` could not answer. There is no whole-repo AI review and
+  no new human queue: the agent already running the issue does the
+  classification.
 
 ### Essential Design Decisions
 
-- **Window:** the window starts at the issue's `created_at`, not its approval
-  time. Creation comes before approval, so the window is a superset: it can
-  list a commit the owner approved knowingly, but it never misses one. Reading
-  the approval time would need a timeline read on every claim.
-- **Authorisation:** only a trusted owner comment acknowledges a newer change,
-  by naming its `#N` or SHA. A reference in the issue body ("Related: #N") is
-  not authorisation, and neither is age, priority or date. Trusted comments are
-  chosen by `selectOwnerDirection` (`worker/deno/lib/owner_direction.ts`), the
-  existing owner-direction rule that excludes the worker's own comments.
-- **Contradictions:** an unresolved contradiction is not handed to a human.
-  The owner's rule (#4298) is that an approved issue is never handed back. The
-  agent keeps the newer change, implements the parts that do not conflict, and
-  records the conflict under Essential Design Decisions for review, as it does
-  for a coding standard that outranks the issue. It uses `## Blocked:` when
-  the conflict waits on an open issue.
-- **Fail closed:** a failed read gives `unverified`, with the cause line
-  quoted. So does a 100-commit page (`COMMITS_PER_PATH`) when the result would
-  otherwise be clear. A milestone branch that answers 404 has not been created
-  yet, so it is recorded as `not created yet` and is not treated as a read
-  failure.
+- **Window:** the window starts at the issue's `created_at`, which is never
+  later than its approval, so the window is if anything wider than "since
+  approval". GitHub's `since` filter is by commit date; a GitHub squash merge
+  carries the merge time.
+- **Trust:**
+  - Only a trusted owner comment line can acknowledge a commit. That line must
+    name the commit's `#N` or sha prefix, carry an authorising word (supersede,
+    authorise, approve, override, replace) and contain no negation. A mere
+    mention such as "do not undo #N" does not acknowledge, and the issue body
+    never acknowledges.
+  - Own delivery requires the `(Issue #N)` title form and is never a revert.
+- **Fail loud:**
+  - Any read failure gives `unverified`.
+  - A capped 100-commit page and named files over the 20-file limit go in
+    `incomplete`: with no overlap the result is `unverified`, and next to an
+    overlap the record carries `INCOMPLETE`.
+  - A missing milestone branch is "not created yet" only on GitHub's observed
+    422 `No commit found for SHA` answer; any other failure stays `unverified`.
+- **Unresolved contradictions:** an issue run is never handed back (owner rule,
+  Issue #4298 in the guidelines), so an unresolved contradiction keeps the newer
+  change, implements the non-conflicting parts and records the conflict under
+  Essential Design Decisions. It uses `## Blocked:` (the existing dependency
+  deferral) when it waits on an open issue, and `vibe-already-resolved` when
+  everything has already landed. No new reapproval queue is added.
 
 ### Undiscoverable Facts
 
-- GitHub's `commits?since=` filter is by commit date. A commit authored before
-  the issue but merged after it is not listed.
-- The worker's checkout is `--depth=1`, so the prompt tells the agent to read
-  commits with `gh api` rather than `git show` or `git log`.
+- Observed in this run, `gh api repos/stSoftwareAU/VibeCoder/commits/milestone/no-such-branch-5690`
+  answers `gh: No commit found for SHA: milestone/no-such-branch-5690 (HTTP 422)`,
+  not a 404. The milestone-branch tests use that text.
+- The earlier attempts on #5690 died on `host-disk` in the execute phase
+  (issue comments); this run resumed their WIP commits.
 
 ## Evidence
 
-Backend/CLI change; no UI file touched.
+Backend/CLI only, with no UI files.
 
 ```mermaid
 flowchart LR
-    C[Claim: fresh or WIP resume] --> R[fetchIntentRevalidation]
-    R -->|gh api: created_at, default branch, heads, commits?path=| K{classify}
-    K -->|read failure or full page| U[unverified: never clear]
-    K -->|no unacknowledged overlap| A[clear]
-    K -->|overlap| V[review]
-    U --> P[fenced intent_revalidation prompt section]
-    A --> P
-    V --> P
-    P --> G[agent: actionable / partially superseded / already satisfied / unresolved contradiction]
+    C[Claim: fresh or WIP resume] --> R[collectIntentRevalidation<br/>gh api: created_at, default branch,<br/>branch heads, commits?since&path]
+    R -->|read failure / capped / over limit, no overlap| U[unverified]
+    R -->|overlap| V[review + INCOMPLETE if partial]
+    R -->|none| K[clear]
+    U & V & K --> L[log record line]
+    L --> P["&lt;intent_revalidation&gt; prompt block (fenced)"]
+    P --> A[agent classifies: actionable / partially superseded /<br/>already satisfied / unresolved contradiction]
 ```
 
-Wiring:
-
-- `worker/deno/lib/run_core_production_deps.ts` (fleet loop) and
-  `worker/deno/commands/work_on_issue.ts` (CLI) compute the record on every
-  claim and put it on `IssueContext.intentRevalidation`.
-- `worker/deno/lib/phases/execute_phase.ts` forwards the record to
-  `buildIssuePrompt` (`worker/deno/lib/prompt_builder.ts`).
-- The record is fenced as untrusted data, because commit subjects are written
-  by their authors.
-
-Issue numbers cited:
-
-- #5690: Revalidate approved issue intent against current default branch
-  before implementation
-- #5675: PR reviewer never reads the repo INTENT.md
-- #2809: Test the three branch sync points and fix any gap
-- #3205: milestone owner direction (cited from existing code)
-- #4298: never hand back an approved issue (cited from existing prompt text)
+- Production wiring:
+  - `worker/deno/commands/work_on_issue.ts` (command route).
+  - `worker/deno/lib/run_core_production_deps.ts` (fleet route).
+  - Both set `IssueContext.intentRevalidation`
+    (`worker/deno/lib/issue_worker_types.ts`).
+  - `worker/deno/lib/phases/execute_phase.ts` forwards it to
+    `buildIntentRevalidationSection` in `worker/deno/lib/prompt_builder.ts`.
+- Guidance: `prompts/issue/prompt.md` and `docs/INTERNALS.md`.
+- `docs/audits/lib-sweep-coverage/top-up-5690.json` claims the new lib module
+  in the sweep ledger, which `worker/deno/tests/lib_sweep_coverage_test.ts`
+  requires.
+- Issue numbers the diff cites:
+  - #3205: Fleet runs keep building a design the owner replaced on the issue or
+    its milestone parent after work began (private-repo-A#2368, #2464).
+  - #5018: Content snapshot capturedAt is stamped at write time on the worker
+    clock, so an edit made between the content read and the capture is later
+    re-baselined by SNAPSHOT_SELF_MISMATCH. Copied provenance in the run-core
+    test fixture.
+  - #5675: PR reviewer never reads the repo INTENT.md: approves PRs that go
+    against the owner's design intent.
+  - #5690: Revalidate approved issue intent against current default branch
+    before implementation.
+  - `#4000`, `#5700`, `#5800` and `#420` appear only as fixture commit refs in
+    tests, not as provenance.
 
 ## Acceptance Criteria
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — Before implementation or WIP resume, compare current issue requirements with trusted current default-branch intent, contracts/invariants and relevant merged fixes since its original approval/base; for milestone work use both current default and target. Re-read current issue and relevant owner decisions, including explicit supersession; record the evidence and reviewed SHAs. — evidence: `worker/deno/tests/intent_revalidation_5690_test.ts`, `worker/deno/tests/owner_direction_3205_test.ts` — reviewer: partial — reason: the comparison covers only files the issue names plus INTENT.md, over a window from issue creation rather than approval. Merged fixes to files the issue does not name are not compared.
-- **met** — Classify actionable, partially superseded, already satisfied, or unresolved contradiction; preserve the still-valid scope. Do not silently rewrite approved scope, close an issue merely by age, or treat priority/date alone as supersession. Use existing reapproval/dependency/handoff mechanisms for genuinely unresolved decisions; automatically handle evidenced supersession and already-landed work using existing safeguards. — evidence: `worker/deno/tests/prompt_builder_intent_revalidation_5690_test.ts`, `worker/deno/tests/intent_revalidation_5690_test.ts::5c` — reviewer: partial — reason: the reviewer's loose-acknowledgement finding was fixed after review (only a trusted owner comment acknowledges; test 5c). Unresolved decisions use the existing `## Blocked:` deferral and the Essential Design Decisions record, because the owner's rule (#4298) forbids handing an approved issue back.
-- **met** — Use cheap diff/history/contract overlap filtering; no whole-repo AI review per issue, no new mandatory human queue. A read failure must not masquerade as clearance. — evidence: `worker/deno/tests/intent_revalidation_5690_test.ts` tests 6, 10 and 11 — reviewer: met
-- **met** — Deterministic tests: old approved issue contradicts a newer trusted contract despite clean Git merge; partially superseded issue keeps independent work; unrelated new commit does not block; resumed work revalidates; explicit authorised contract change proceeds; unreadable evidence is not green. — evidence: `worker/deno/tests/intent_revalidation_5690_test.ts` tests 1–6 — reviewer: met
-- **partial** — Reuse existing workflow and content approval machinery; update guidance and record exact decisions in existing run/PR evidence. TDD red before fix; relevant deterministic suite afterwards. — evidence: `prompts/issue/prompt.md`, `docs/INTERNALS.md`, `worker/deno/lib/prompt_builder.ts` — reviewer: partial — reason: the worker records the decision only in its run log (the record line), and the agent copies it into the PR summary. A red run before the fix was not observed for every new test. The full `./quality.sh` gate did not finish in this run.
-- **unrequested** — `docs/audits/lib-sweep-coverage/top-up-5690.json` claims the new lib module in the sweep ledger — reviewer: unrequested — reason: the repository's lib-sweep convention requires an entry for every new `worker/deno/lib/` module.
+- **met** — Before implementation or WIP resume, compare current issue requirements with trusted current default-branch intent, contracts/invariants and relevant merged fixes since its original approval/base; for milestone work use both current default and target. Re-read current issue and relevant owner decisions, including explicit supersession; record the evidence and reviewed SHAs. — evidence: `worker/deno/tests/intent_revalidation_5690_test.ts::4: resumed work revalidates, no cached clearance`, `worker/deno/tests/intent_revalidation_5690_test.ts::7: milestone branch is reviewed too`, `worker/deno/tests/run_core_intent_revalidation_5690_test.ts::run-core processIssue hands the agent a verified intent revalidation record (Issue #5690)`, `worker/deno/tests/owner_direction_3205_test.ts::runWorkOnIssueCommand - the context carries the per-claim intent revalidation record (#5690)` — reviewer: partial — reason: the reviewer's gap that the fleet route was untested is fixed in this diff by the new run-core test. Contract scope (INTENT.md plus the files the issue names) and the `created_at` window are the deliberate cheap filter this issue asks for, recorded under Essential Design Decisions; the prompt also has the agent read the current INTENT.md.
+- **met** — Classify actionable, partially superseded, already satisfied, or unresolved contradiction; preserve the still-valid scope. Do not silently rewrite approved scope, close an issue merely by age, or treat priority/date alone as supersession. Use existing reapproval/dependency/handoff mechanisms for genuinely unresolved decisions; automatically handle evidenced supersession and already-landed work using existing safeguards. — evidence: `worker/deno/lib/prompt_builder.ts` (`buildIntentRevalidationSection`), `worker/deno/tests/prompt_builder_intent_revalidation_5690_test.ts::buildIssuePrompt - carries the intent revalidation record, fenced and named untrusted (#5690)`, `worker/deno/tests/intent_revalidation_5690_test.ts::5e: lines that do not authorise the commit leave it an overlap`, `worker/deno/tests/intent_revalidation_5690_test.ts::4b: own delivery needs the (Issue #N) title form and is not a revert` — reviewer: partial — reason: the reviewer's "any mention authorises" and "Revert #N counts as own delivery" findings are fixed in this diff (tests 5d–5g and 4b). The agent does the four-way classification on purpose, since there is no extra AI review. Unresolved decisions use the existing `## Blocked:` dependency deferral and `vibe-already-resolved`. A human handoff is not used, because the owner rule says an issue run is never handed back.
+- **met** — Use cheap diff/history/contract overlap filtering; no whole-repo AI review per issue, no new mandatory human queue. A read failure must not masquerade as clearance. — evidence: `worker/deno/tests/intent_revalidation_5690_test.ts::6: unreadable evidence is not green`, `worker/deno/tests/intent_revalidation_5690_test.ts::11b: a capped path next to an overlap is review with INCOMPLETE`, `worker/deno/tests/intent_revalidation_5690_test.ts::13: named files over the limit are not a clearance`, `worker/deno/tests/intent_revalidation_5690_test.ts::10b: other milestone read failures are not treated as not created yet` — reviewer: partial — reason: both of the reviewer's gaps are fixed in this diff. Over-limit files and capped pages are now `incomplete`, which makes a no-overlap result `unverified` and adds INCOMPLETE beside overlaps.
+- **met** — Deterministic tests: old approved issue contradicts a newer trusted contract despite clean Git merge; partially superseded issue keeps independent work; unrelated new commit does not block; resumed work revalidates; explicit authorised contract change proceeds; unreadable evidence is not green. — evidence: `worker/deno/tests/intent_revalidation_5690_test.ts` tests 1, 2, 3, 4, 5 and 6 (one per scenario) — reviewer: met
+- **met** — Reuse existing workflow and content approval machinery; update guidance and record exact decisions in existing run/PR evidence. TDD red before fix; relevant deterministic suite afterwards. — evidence: `worker/deno/lib/intent_revalidation.ts` (`trustedOwnerCommentBodies` reuses `selectOwnerDirection`, branch names reuse `createMilestoneBranchName`), `prompts/issue/prompt.md`, `docs/INTERNALS.md`, `worker/deno/tests/intent_revalidation_5690_test.ts::9: fetchIntentRevalidation logs and returns render` — reviewer: partial — reason: the record line is logged as run evidence. The prompt has the agent copy it and its classification into the PR summary's Undiscoverable Facts. Owner decisions come through the existing trusted-comment rule (#3205), and no new approval machinery is added. The red stage for this round's new tests was observed (13 passed, 12 failed before the module fix), and the deterministic suite and full gate pass at head.
+- **unrequested** — `docs/audits/lib-sweep-coverage/top-up-5690.json` ledger entry — reviewer: unrequested — reason: `worker/deno/tests/lib_sweep_coverage_test.ts` fails on a new lib module the ledger does not claim.
+- **unrequested** — `worker/deno/tests/work_on_issue_idle_task_routing_test.ts` tests E and F relax "no gh call" to "no write (`-X`) gh call" — reviewer: unrequested — reason: the per-claim revalidation now makes read-only `gh api` reads. The idle-task close is a `-X POST` then `-X PATCH`, so the guard still goes red if the close runs; the Standards reviewer confirmed this.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — unit tests could reach the real `gh`: no `ghCommandFn` in command test deps — evidence: `worker/deno/commands/work_on_issue.ts:396` — reason: fixed in this diff (offline `ghCommandFn` fakes injected in every `runWorkOnIssueCommand` test deps; the command uses its local `ghCommandFn`)
-- **violation** — trusted-comment rule rebuilt by hand without the worker exclusion — evidence: `worker/deno/lib/run_core_production_deps.ts:5440` — reason: fixed in this diff (both routes call `trustedOwnerCommentBodies`, which uses `selectOwnerDirection`)
-- **violation** — prompt assumed history the shallow checkout lacks — evidence: `worker/deno/lib/prompt_builder.ts:501` — reason: fixed in this diff (the agent reads commits through `gh api`)
-- **violation** — commit list capped at 100 with no not-checked report — evidence: `worker/deno/lib/intent_revalidation.ts:171` — reason: fixed in this diff (a full page turns a clear result into unverified; both caps carry `SIMPLE-ON-PURPOSE` markers; test 11)
-- **violation** — wiring had no test that goes red without it — evidence: `worker/deno/lib/phases/execute_phase.ts:1029` — reason: fixed in this diff (`worker/deno/tests/execute_phase_intent_revalidation_5690_test.ts` and the command-route case in `worker/deno/tests/owner_direction_3205_test.ts`; the run-core route has no direct test, as for its sibling `parentOwnerDirection` line)
-- **violation** — the fake asserted the request and test 3 asserted the paths queried — evidence: `worker/deno/tests/intent_revalidation_5690_test.ts:50` — reason: fixed in this diff (the fake now applies `since` by commit date; test 3 asserts the outcome)
-- **clean** — Untrusted commit subjects are fenced and named among the untrusted blocks. A read failure becomes unverified, with the cause quoted. Logs are WARN for unverified and INFO otherwise. `TOKEN_RE` and the issue-reference pattern have hostile-input cases. No test-only members, no persisted data, no workflow change, Australian English. The edited idle-task routing assertions still go red if the idle-task close runs.
+- **violation** — Never Fail Silently: capped-page reasons were dropped when an overlap existed — evidence: `worker/deno/lib/intent_revalidation.ts:247` — reason: fixed in this diff (`incomplete` carried on review and recorded as INCOMPLETE; test 11b)
+- **violation** — Observe the real tool: the missing-milestone branch keyed on a guessed 404 — evidence: `worker/deno/lib/intent_revalidation.ts:188` — reason: fixed in this diff (matches the observed 422 `No commit found for SHA`; tests 10 and 10b)
+- **violation** — Every changed call site needs a test: the fleet-route wiring had none — evidence: `worker/deno/lib/run_core_production_deps.ts:5433` — reason: fixed in this diff (`worker/deno/tests/run_core_intent_revalidation_5690_test.ts`)
+- **violation** — Dummy/"how" test: the execute-phase test asserted only the mock's argument — evidence: `worker/deno/tests/execute_phase_intent_revalidation_5690_test.ts:73` — reason: fixed in this diff (the real `buildIssuePrompt` runs and the test asserts the prompt the agent receives)
+- **violation** — Prose about the PR's own change said "merged since" for a commit-date filter — evidence: `docs/INTERNALS.md:7044` — reason: fixed in this diff (also `worker/deno/lib/issue_worker_types.ts` and `worker/deno/lib/prompt_builder.ts`)
+- **clean** — Review-enforced rules checked:
+  - Dummy-test rule 1.
+  - A test must be able to fail on the wrong input.
+  - A failure-reason test asserts the cause (test 6 asserts `HTTP 404` cause text; the run-core test asserts `HTTP 500`).
+  - Fake the external service by its input.
+  - Nothing exists only for a test to read.
+  - A named test must exist.
+
+  Other areas compliant: `SIMPLE-ON-PURPOSE` markers, log levels, the record
+  fenced as untrusted, shallow-checkout guidance, no persisted-shape or workflow
+  change, Australian English. Optional notes not chased: regex hostile cases
+  beyond 8b/8c (all patterns linear), and a hand-rolled not-found check beside
+  `github_not_found.ts`, which does not cover GitHub's 422 answer.
 
 ## Test Plan
 
-- New `worker/deno/tests/intent_revalidation_5690_test.ts` (16 tests):
-  - the six scenarios the issue lists;
-  - body-only reference is not authorisation (5c);
-  - milestone branches, including one not created yet (7, 10);
-  - page cap, at 100 versus 99 commits (11);
-  - `trustedOwnerCommentBodies` (12);
-  - path extraction, including hostile inputs (8, 8b, 8c);
-  - logger levels (9).
+- Added:
+  - `worker/deno/tests/intent_revalidation_5690_test.ts`: the six issue
+    scenarios (tests 1–6) plus own delivery (4b), line-scoped acknowledgement
+    (5–5g), milestone (7, 10, 10b), path extraction and hostile input (8–8c),
+    logging (9), incomplete reads (11, 11b, 13, 13b) and the trusted-comment
+    filter (12).
+  - `worker/deno/tests/run_core_intent_revalidation_5690_test.ts`: the fleet
+    `processIssue` route hands the agent a `review` record, and an `unverified`
+    one when the read fails.
+  - `worker/deno/tests/execute_phase_intent_revalidation_5690_test.ts`: the
+    real prompt carries the section, or omits it with no record.
+  - `worker/deno/tests/prompt_builder_intent_revalidation_5690_test.ts`.
+  - The #5690 case in `worker/deno/tests/owner_direction_3205_test.ts`.
+- Existing tests edited:
+  - `worker/deno/tests/work_on_issue_idle_task_routing_test.ts` tests E and F.
+    The obsolete assertion is "no gh call at all": the revalidation now reads
+    through `gh api`. Still protected: no write call (`-X`) and every call a
+    read-only `api` call. The idle-task close uses `-X POST`/`-X PATCH`, so
+    these assertions fail if it runs.
+  - `worker/deno/tests/work_on_issue_command_test.ts`,
+    `worker/deno/tests/clarity_comment_forgery_test.ts` and
+    `worker/deno/tests/pickup_content_integrity_test.ts` only add an offline
+    `ghCommandFn` fake so the new reads do not reach the network. No
+    expectation changed.
+- TDD: this round's new tests were run against the old module and 12 of 25
+  failed before the fix. On the base branch the module does not exist, so every
+  new test fails at import.
+- `deno task test:unit` over the eleven files below gave 133 passed, 0 failed
+  at head `33380624f`: the four #5690 test files,
+  `owner_direction_3205_test.ts`, `pickup_content_integrity_test.ts`,
+  `work_on_issue_command_test.ts`, `work_on_issue_idle_task_routing_test.ts`,
+  `clarity_comment_forgery_test.ts`, `fence_coverage_prompt_builder_test.ts`
+  and `token_economizer_production_deps_test.ts`.
+- `./quality.sh < /dev/null` at head `33380624f` exited 0:
+  `Result: PASSED (with skipped checks)`. Config integration and checkov
+  skipped themselves; every other stage passed.
+- Not done: no live end-to-end claim against GitHub, so the record was not
+  observed in a real fleet run. The `since` commit-date semantics come from
+  GitHub's documentation, not from an observed run.
 
-  8c is an output-only check. The old trailing-punctuation regex took about 1 s
-  on it, so that test did not go red against the old code. The length cap
-  bounds the cost.
-- New `worker/deno/tests/prompt_builder_intent_revalidation_5690_test.ts`: the
-  section is fenced, names `gh api` and not `git show`, and is absent when no
-  record is given.
-- New `worker/deno/tests/execute_phase_intent_revalidation_5690_test.ts`: the
-  execute phase forwards the record to `buildPrompt`, and leaves it undefined
-  when the context has none.
-- `worker/deno/tests/owner_direction_3205_test.ts`: a new command-route case
-  asserts `IssueContext.intentRevalidation` carries the record and the commit's
-  SHA.
-- Edited `worker/deno/tests/work_on_issue_idle_task_routing_test.ts` Tests E
-  and F:
-  - The old assertion was "no gh call at all". It is obsolete because the
-    per-claim revalidation now makes read-only gh calls.
-  - The behaviour it guarded is that the idle-task close (a POST comment, then
-    a PATCH) never ran. The new assertion still guards it: no `-X` call is
-    made, and every call is a read-only `api` call.
-- `worker/deno/tests/work_on_issue_command_test.ts`,
-  `worker/deno/tests/clarity_comment_forgery_test.ts` and
-  `worker/deno/tests/pickup_content_integrity_test.ts`: each now injects an
-  offline `ghCommandFn`. No assertion changed.
-- On `335826f6f` plus the new execute-phase test:
-  - `deno fmt --check`, `deno lint` and `deno check` on all 13 changed
-    TypeScript files passed.
-  - `deno test` on the changed tests plus the fence-coverage, prompt-builder
-    and lib-sweep tests passed: 229 passed, 0 failed.
-  - The new execute-phase test passed: 2 passed.
-- `./quality.sh` ran on `335826f6f`. Every stage that reported passed. The run
-  hit the 1500 s bound during the unit-test stage, so it is recorded as not
-  finished.
-  <!-- vibe-quality-gate-skipped reason="the full gate hit its 1500 s bound in the unit-test stage after every earlier stage passed; not enough run budget remained to re-run it" -->
-
-Not checked:
-
-- A live run against GitHub.
-- The run-core route's direct wiring.
-- A red run before the fix for every new test.
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
