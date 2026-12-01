@@ -83,6 +83,13 @@ export interface IssueContext {
    * milestone parent or the parent carries no owner direction.
    */
   parentOwnerDirection?: string;
+  /**
+   * The worker's per-claim revalidation record (Issue #5690), rendered by
+   * `intent_revalidation.ts`: the commits dated since the issue opened
+   * (by commit date, not merge time) that touch a file it names or INTENT.md.
+   * Absent where no route computed it.
+   */
+  intentRevalidation?: string;
   /** Milestone number (API ID) for session branching (Issue #1322). */
   milestoneNumber?: number;
   config: WorkerConfig;
