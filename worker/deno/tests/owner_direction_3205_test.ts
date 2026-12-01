@@ -438,3 +438,73 @@ Deno.test("processPrFeedback - a review-fix run's prompt carries the parent's tr
   assertStringIncludes(prompt, OWNER_DIRECTION);
   assert(!prompt.includes(UNTRUSTED_DIRECTION), "untrusted comment leaked");
 });
+
+Deno.test("runWorkOnIssueCommand - the context carries the per-claim intent revalidation record (#5690)", async () => {
+  const config = {
+    ...buildDefaultWorkerConfig(),
+    workDir: Deno.makeTempDirSync({ prefix: "intent-revalidation-5690-" }),
+    allowedAuthors: ["nleck"],
+    authorisedCommenters: [],
+  };
+  const HEAD = "a".repeat(40);
+  const TOUCHING = "b".repeat(40);
+  let captured: IssueContext | undefined;
+  const ghCommandFn = (args: string[]): Promise<string> => {
+    const a = args.join(" ");
+    if (a === "api repos/org/repo/issues/2332 --jq .created_at") {
+      return Promise.resolve("2026-10-01T00:00:00Z");
+    }
+    if (a === "api repos/org/repo --jq .default_branch") {
+      return Promise.resolve("main");
+    }
+    if (a === "api repos/org/repo/commits/main --jq .sha") {
+      return Promise.resolve(HEAD);
+    }
+    if (a.includes("path=INTENT.md")) {
+      return Promise.resolve(`${TOUCHING}\tTighten intent (#5700)`);
+    }
+    return Promise.resolve("");
+  };
+  const deps: WorkOnIssueCommandDeps = {
+    fetchIssueData: () =>
+      Promise.resolve(issue({
+        title: "Per-account policy file",
+        body: "Write config/accounts/<id>/policy.json.",
+      })),
+    validateIssueInput,
+    createDeps: () => createMockDeps(),
+    ghCommandFn,
+    runOrchestrator: (ctx) => {
+      captured = ctx;
+      return Promise.resolve({
+        success: true,
+        phase: "completion",
+        reason: "Done",
+        timings: {},
+      });
+    },
+    verifyContentIntegrity: () => Promise.resolve({ blocked: false as const }),
+  };
+  try {
+    await runWorkOnIssueCommand(
+      {
+        repo: "org/repo",
+        issueNumber: 2332,
+        issueTitle: "Per-account policy file",
+        githubUser: "vibe-coder",
+      },
+      config,
+      deps,
+    );
+  } finally {
+    Deno.removeSync(config.workDir, { recursive: true });
+  }
+  assertStringIncludes(
+    captured?.intentRevalidation ?? "",
+    "Intent revalidation: review",
+  );
+  assertStringIncludes(
+    captured?.intentRevalidation ?? "",
+    TOUCHING.slice(0, 12),
+  );
+});

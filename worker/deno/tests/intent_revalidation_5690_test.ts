@@ -10,6 +10,7 @@ import {
   intentRevalidationRecordLine,
   renderIntentRevalidation,
   type RevalidationRequest,
+  trustedOwnerCommentBodies,
 } from "../lib/intent_revalidation.ts";
 
 const REPO = "acme/widgets";
@@ -21,10 +22,14 @@ const CREATED = "2026-01-05T10:00:00Z";
 
 interface FakeState {
   heads: Record<string, string>;
-  // branch -> path -> "sha\tsubject" lines
-  commits: Record<string, Record<string, string[]>>;
+  // branch -> path -> "sha\tsubject" lines, or lines with a commit date
+  commits: Record<string, Record<string, Array<string | DatedLine>>>;
   failOn?: (args: string[]) => Error | undefined;
-  askedPaths: string[];
+}
+
+interface DatedLine {
+  line: string;
+  date: string;
 }
 
 function makeFake(state: FakeState): GhRunner {
@@ -47,16 +52,19 @@ function makeFake(state: FakeState): GhRunner {
       const q = new URLSearchParams(ep.split("?")[1]);
       const branch = q.get("sha") ?? "";
       const path = q.get("path") ?? "";
-      assertEquals(q.get("since"), CREATED);
-      state.askedPaths.push(path);
-      return Promise.resolve((state.commits[branch]?.[path] ?? []).join("\n"));
+      const since = Date.parse(q.get("since") ?? "");
+      const lines = (state.commits[branch]?.[path] ?? [])
+        .map((e) => typeof e === "string" ? { line: e, date: CREATED } : e)
+        .filter((e) => Date.parse(e.date) >= since)
+        .map((e) => e.line);
+      return Promise.resolve(lines.join("\n"));
     }
     return Promise.reject(new Error(`unexpected gh call: ${args.join(" ")}`));
   };
 }
 
 function newState(over: Partial<FakeState> = {}): FakeState {
-  return { heads: { main: HEAD }, commits: {}, askedPaths: [], ...over };
+  return { heads: { main: HEAD }, commits: {}, ...over };
 }
 
 function req(over: Partial<RevalidationRequest> = {}): RevalidationRequest {
@@ -100,17 +108,22 @@ Deno.test("2: partially superseded issue keeps independent work", async () => {
   assertStringIncludes(out, "worker/deno/lib/b.ts");
 });
 
-Deno.test("3: unrelated commit does not block; named paths were queried", async () => {
+Deno.test("3: unrelated and pre-issue commits do not block", async () => {
   const st = newState({
-    commits: { main: { "docs/other.md": [`${SHA_X}\tDocs tweak`] } },
+    commits: {
+      main: {
+        "docs/other.md": [`${SHA_X}\tDocs tweak`],
+        "worker/deno/lib/a.ts": [{
+          line: `${SHA_Y}\tOld change to a`,
+          date: "2025-12-01T00:00:00Z",
+        }],
+      },
+    },
   });
   const r = await collectIntentRevalidation(req(), makeFake(st));
   assertEquals(r.status, "clear");
   if (r.status === "unverified") throw new Error("unexpected");
   assertEquals(r.overlaps, []);
-  assert(st.askedPaths.includes("worker/deno/lib/a.ts"));
-  assert(st.askedPaths.includes("INTENT.md"));
-  assert(!st.askedPaths.includes("docs/other.md"));
 });
 
 Deno.test("4: resumed work revalidates, no cached clearance", async () => {
@@ -270,4 +283,85 @@ Deno.test("9: fetchIntentRevalidation logs and returns render", async () => {
   assertEquals(calls[0]![0], "warn");
   assertStringIncludes(calls[0]![1], "Intent revalidation: unverified");
   assertStringIncludes(bad, "NOT verified");
+});
+
+Deno.test("5c: issue body reference does not acknowledge", async () => {
+  const st = newState({
+    commits: { main: { "INTENT.md": [`${SHA_X}\tTighten intent (#5700)`] } },
+  });
+  const r = await collectIntentRevalidation(
+    req({ issueBody: "Change `worker/deno/lib/a.ts`.\nRelated: #5700" }),
+    makeFake(st),
+  );
+  assertEquals(r.status, "review");
+  if (r.status === "unverified") throw new Error("unexpected");
+  assertEquals(r.acknowledged, []);
+  assertEquals(r.overlaps.length, 1);
+});
+
+Deno.test("10: milestone branch not created yet is not a failure", async () => {
+  const st = newState();
+  const gh = makeFake({
+    ...st,
+    failOn: (a) =>
+      a[1] === `repos/${REPO}/commits/milestone%2Fmilestone-1-auth`
+        ? new Error("gh: Not Found (HTTP 404)")
+        : undefined,
+  });
+  const r = await collectIntentRevalidation(
+    req({ milestoneTitle: "Milestone 1: Auth" }),
+    gh,
+  );
+  assertEquals(r.status, "clear");
+  assertEquals(r.reviewed, [
+    { branch: "main", sha: HEAD },
+    { branch: "milestone/milestone-1-auth", sha: "not created yet" },
+  ]);
+
+  const bad = makeFake({
+    ...st,
+    failOn: (a) =>
+      a[1] === `repos/${REPO}/commits/main`
+        ? new Error("gh: Not Found (HTTP 404)")
+        : undefined,
+  });
+  const u = await collectIntentRevalidation(req(), bad);
+  assertEquals(u.status, "unverified");
+});
+
+Deno.test("11: a full commits page is not a clearance", async () => {
+  const own = (n: number) =>
+    Array.from(
+      { length: n },
+      (_, i) => `${String(i).padStart(40, "0")}\tPart ${i} (#42)`,
+    );
+  const full = newState({
+    commits: { main: { "worker/deno/lib/a.ts": own(100) } },
+  });
+  const r = await collectIntentRevalidation(req(), makeFake(full));
+  assertEquals(r.status, "unverified");
+  if (r.status !== "unverified") throw new Error("unexpected");
+  assertEquals(r.reasons, [
+    "more than 100 commits touched worker/deno/lib/a.ts on main; the rest were not read",
+  ]);
+
+  const almost = newState({
+    commits: { main: { "worker/deno/lib/a.ts": own(99) } },
+  });
+  const c = await collectIntentRevalidation(req(), makeFake(almost));
+  assertEquals(c.status, "clear");
+});
+
+Deno.test("12: trustedOwnerCommentBodies keeps trusted, drops worker and untrusted", () => {
+  const opts = {
+    allowedAuthors: ["owner"],
+    authorisedCommenters: [],
+    workerLogin: "worker-bot",
+  };
+  const bodies = trustedOwnerCommentBodies([
+    { author: "owner", body: "keep me" },
+    { author: "worker-bot", body: "worker note" },
+    { author: "stranger", body: "untrusted" },
+  ], opts);
+  assertEquals(bodies, ["keep me"]);
 });

@@ -3,17 +3,41 @@
  *
  * Approved issues can be weeks old, and a clean git merge does not reconcile
  * their intent with behaviour merged since. This is a cheap overlap filter (no
- * AI review): list commits on the default (and milestone) branch since the issue
- * was opened that touched a file the issue names or INTENT.md. It runs on every
+ * AI review): list commits on the default (and milestone) branch dated since
+ * the issue was opened (GitHub's `since` filter is by commit date) that touched
+ * a file the issue names or INTENT.md. A commit counts as acknowledged only
+ * when a trusted owner comment names its `#N` or sha; the issue body never does. It runs on every
  * claim (fresh start and WIP resume) and holds no cached state. A read failure
  * is reported as unverified, never as clear. Extends #5675 (INTENT.md at the
  * trusted base) rather than duplicating it.
  */
 import { createMilestoneBranchName } from "./git_branch.ts";
+import type { IssueComment } from "./issue_data.ts";
+import {
+  type OwnerDirectionOptions,
+  selectOwnerDirection,
+} from "./owner_direction.ts";
 
 export const INTENT_CONTRACT_PATHS: readonly string[] = ["INTENT.md"];
+// SIMPLE-ON-PURPOSE: only the first 20 named paths are checked; upgrade when issues routinely name more files than that.
 export const MAX_NAMED_PATHS = 20;
+// SIMPLE-ON-PURPOSE: one page of 100 commits per path, no pagination; upgrade when a path sees over 100 commits within an issue's lifetime.
 export const COMMITS_PER_PATH = 100;
+
+/**
+ * Owner decisions are the trusted, non-worker comments, chosen by the
+ * owner-direction rule (Issue #3205) with no budget so none is dropped.
+ */
+export function trustedOwnerCommentBodies(
+  comments: readonly IssueComment[],
+  options: OwnerDirectionOptions,
+): string[] {
+  return selectOwnerDirection(comments, {
+    ...options,
+    maxComments: Number.MAX_SAFE_INTEGER,
+    maxTotalChars: Number.MAX_SAFE_INTEGER,
+  }).map((c) => c.body);
+}
 
 /** Resolves stdout, throws on failure. */
 export type GhRunner = (args: string[]) => Promise<string>;
@@ -147,22 +171,38 @@ export async function collectIntentRevalidation(
       branches.push(createMilestoneBranchName(req.milestoneTitle));
     }
 
+    const queried: string[] = [];
     for (const branch of branches) {
-      const sha = await read(gh, `head of ${branch}`, [
-        "api",
-        `repos/${req.repo}/commits/${encodeURIComponent(branch)}`,
-        "--jq",
-        ".sha",
-      ]);
+      let sha: string;
+      try {
+        sha = await read(gh, `head of ${branch}`, [
+          "api",
+          `repos/${req.repo}/commits/${encodeURIComponent(branch)}`,
+          "--jq",
+          ".sha",
+        ]);
+      } catch (e) {
+        // A milestone branch that does not exist yet has nothing merged to it.
+        if (
+          branch !== def && e instanceof ReadFailure &&
+          (e.message.includes("HTTP 404") || e.message.includes("Not Found"))
+        ) {
+          reviewed.push({ branch, sha: "not created yet" });
+          continue;
+        }
+        throw e;
+      }
       if (!/^[0-9a-f]{40}$/i.test(sha)) {
         throw new ReadFailure(`head of ${branch} read failed: invalid sha`);
       }
       reviewed.push({ branch, sha });
+      queried.push(branch);
     }
 
     const { paths: namedPaths, unchecked } = extractNamedPaths(req.issueBody);
     const merged = new Map<string, TouchingCommit>();
-    for (const branch of branches) {
+    const capped: string[] = [];
+    for (const branch of queried) {
       for (const path of [...namedPaths, ...INTENT_CONTRACT_PATHS]) {
         const out = await read(gh, `commits touching ${path} on ${branch}`, [
           "api",
@@ -172,8 +212,13 @@ export async function collectIntentRevalidation(
           "--jq",
           '.[] | .sha + "\t" + (.commit.message | split("\n")[0])',
         ]);
-        for (const line of out.split("\n")) {
-          if (!line.trim()) continue;
+        const lines = out.split("\n").filter((l) => l.trim());
+        if (lines.length >= COMMITS_PER_PATH) {
+          capped.push(
+            `more than ${COMMITS_PER_PATH} commits touched ${path} on ${branch}; the rest were not read`,
+          );
+        }
+        for (const line of lines) {
           const tab = line.indexOf("\t");
           const csha = (tab < 0 ? line : line.slice(0, tab)).trim();
           const subject = tab < 0 ? "" : line.slice(tab + 1).trim();
@@ -199,6 +244,9 @@ export async function collectIntentRevalidation(
         ...merged.values(),
       ],
     );
+    if (overlaps.length === 0 && capped.length > 0) {
+      return { status: "unverified", since, reviewed, reasons: capped };
+    }
     const touched = new Set(overlaps.flatMap((c) => c.paths));
     return {
       status: overlaps.length > 0 ? "review" : "clear",
@@ -234,9 +282,9 @@ export function classifyTouchingCommits(
   acknowledged: TouchingCommit[];
   ownDelivered: TouchingCommit[];
 } {
-  const texts = [req.issueBody, ...req.trustedComments];
-  const authorisedRefs = new Set(texts.flatMap(extractIssueRefs));
-  const lowered = texts.join("\n").toLowerCase();
+  // Only trusted owner comments acknowledge; the issue body may be untrusted.
+  const authorisedRefs = new Set(req.trustedComments.flatMap(extractIssueRefs));
+  const lowered = req.trustedComments.join("\n").toLowerCase();
   const overlaps: TouchingCommit[] = [];
   const acknowledged: TouchingCommit[] = [];
   const ownDelivered: TouchingCommit[] = [];
@@ -289,12 +337,12 @@ export function renderIntentRevalidation(r: IntentRevalidation): string {
   }
   if (r.status === "clear") {
     out.push(
-      "No commit merged since the issue was opened touched a named file or INTENT.md " +
+      "No commit dated since the issue was opened touched a named file or INTENT.md " +
         "beyond those acknowledged or delivered, so the issue is actionable as written.",
     );
   } else {
     out.push(
-      "Commits merged since the issue was opened touched files it names or INTENT.md. " +
+      "Commits dated since the issue was opened touched files it names or INTENT.md. " +
         "Reconcile the issue with them before implementing:",
       "",
       ...r.overlaps.map(bullet),
@@ -309,7 +357,7 @@ export function renderIntentRevalidation(r: IntentRevalidation): string {
   if (r.acknowledged.length > 0) {
     out.push(
       "",
-      "Acknowledged (cited by the issue or an owner comment):",
+      "Acknowledged (cited by an owner comment):",
       ...r.acknowledged.map(bullet),
     );
   }
