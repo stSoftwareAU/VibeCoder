@@ -63,13 +63,52 @@ function groupKey(repo: string, issueNumber: number): string {
   return `${repo.toLowerCase()}#${issueNumber}`;
 }
 
-/** Matches a private repository mention, with an optional `#n` that is dropped. */
-function mentionPattern(slug: string): RegExp {
-  const escaped = slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(
-    `(?<![A-Za-z0-9_.-])${escaped}(?:#\\d+)?(?![A-Za-z0-9_-]|\\.[A-Za-z0-9_-])`,
-    "gi",
-  );
+/** Lower-cases ASCII letters only, so every index is the same in the input. */
+function asciiLower(value: string): string {
+  return value.replace(/[A-Z]+/g, (run) => run.toLowerCase());
+}
+
+const NAME_CHAR = /[A-Za-z0-9_-]/;
+const NAME_OR_DOT_CHAR = /[A-Za-z0-9_.-]/;
+const DIGIT = /[0-9]/;
+
+/**
+ * Replaces each mention of a private repository slug (lower-case) with its
+ * pseudonym. A mention must not be part of a longer name, and a following
+ * `#n` is dropped whatever digits it holds.
+ */
+function scrubPrivateMention(
+  value: string,
+  slug: string,
+  pseudonym: string,
+): string {
+  const lowered = asciiLower(value);
+  let out = "";
+  let cursor = 0;
+  let from = 0;
+  for (;;) {
+    const start = lowered.indexOf(slug, from);
+    if (start < 0) break;
+    from = start + 1;
+    const end = start + slug.length;
+    if (start > 0 && NAME_OR_DOT_CHAR.test(lowered[start - 1]!)) continue;
+    if (end < lowered.length && NAME_CHAR.test(lowered[end]!)) continue;
+    if (
+      lowered[end] === "." && end + 1 < lowered.length &&
+      NAME_CHAR.test(lowered[end + 1]!)
+    ) {
+      continue;
+    }
+    let stop = end;
+    if (lowered[stop] === "#") {
+      stop++;
+      while (stop < lowered.length && DIGIT.test(lowered[stop]!)) stop++;
+    }
+    out += value.slice(cursor, start) + pseudonym;
+    cursor = stop;
+    from = stop;
+  }
+  return out + value.slice(cursor);
 }
 
 interface GroupCost {
@@ -143,13 +182,11 @@ export async function buildRegressionLearningReport(
     const slug = repo.toLowerCase();
     privateSlugs.set(slug, `private:${await privateRepoDigest(slug)}`);
   }
-  const mentions = [...privateSlugs].map(([slug, pseudonym]) =>
-    [mentionPattern(slug), pseudonym] as const
-  );
   const scrub = (value: string): string =>
     redactSecrets(
-      mentions.reduce(
-        (text, [pattern, pseudonym]) => text.replace(pattern, pseudonym),
+      [...privateSlugs].reduce(
+        (text, [slug, pseudonym]) =>
+          scrubPrivateMention(text, slug, pseudonym),
         value,
       ),
     );
@@ -198,10 +235,12 @@ export async function buildRegressionLearningReport(
     if (parse.kind === "absent") continue;
     if (parse.kind === "invalid") {
       invalidRecords++;
+      // The record failed validation, so its repository cannot be checked.
+      const where = evidence.privateRepos.length > 0
+        ? "an unattributed summary"
+        : summary.path;
       gaps.add(
-        scrub(
-          `invalid escaped regression record in ${summary.path}: ${parse.reason}`,
-        ),
+        scrub(`invalid escaped regression record in ${where}: ${parse.reason}`),
       );
       continue;
     }
@@ -383,7 +422,7 @@ export async function buildRegressionLearningReport(
           const closed = Date.parse(row.closedAt);
           return closed >= start && closed <= end;
         })
-        .map((row) => `${row.repo.toLowerCase()}#${row.issueNumber}`),
+        .map((row) => groupKey(row.repo, row.issueNumber)),
     ).size;
   }
 

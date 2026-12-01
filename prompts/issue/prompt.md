@@ -1123,12 +1123,19 @@ issue carries that label.
 
 When the fixed defect is a confirmed regression of behaviour that used to work,
 or this issue is an owner-scoped audit, the PR summary MAY carry an optional
-`## Escaped Regression` block: one `json` object with every key present (`repo`,
-`contractKey`, `contract`, `classification`, `scope`, `introducedBy`,
-`attributionGap`, `detectedBy`, `missed`, `pattern`, `prevention`, `confirmedAt`).
-Field rules: `docs/ESCAPED-REGRESSIONS.md`.
+`## Escaped Regression` block: one `json` object with every key present.
 
-- Say `pre-existing` or `authorised-behaviour` in `classification` when the evidence shows that. Where the introducing change is unknown, use `introducedBy: null` with an `attributionGap` reason; never guess.
+- `repo` `owner/name`; `contractKey` and `pattern` lower-case slugs (`pattern`
+  may be null); `contract` and `prevention` in words; `confirmedAt` an ISO date.
+- `classification` `regression` | `pre-existing` | `authorised-behaviour`;
+  `scope` `confirmed` | `owner-audit`; `detectedBy` `owner/name#<issue>`.
+- `introducedBy` `owner/name#<pr>`, `commit:<sha>` or null; `attributionGap` a
+  reason when a regression has `introducedBy: null`, `null` when it is set.
+- `missed` `{tests, review, merge}`: each a reason, or `null` when that
+  safeguard was not in the path. A regression needs at least one reason.
+- Say `pre-existing` or `authorised-behaviour` in `classification` when the
+  evidence shows that. Where the introducing change is unknown, use
+  `introducedBy: null` with an `attributionGap` reason; never guess.
 - No gate reads this block. Never add it for any other fix.
 - Name only the repository's own refs in the block.
 

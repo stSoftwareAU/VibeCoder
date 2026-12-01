@@ -23,8 +23,9 @@ repository being fixed.
 ## The block
 
 Add a `## Escaped Regression` heading followed by exactly one `json` fenced
-object. A heading inside a code fence is ignored by the reader, so keep the
-heading outside any fence. The numbers below are illustrative.
+object. The reader ignores a heading inside any Markdown code fence (backtick
+or tilde fences of any length), so keep the heading outside any fence. The
+numbers below are illustrative.
 
 ````markdown
 ## Escaped Regression
@@ -61,9 +62,9 @@ All keys are required. An explicit `null` is the empty value.
 | `classification` | `regression`, `pre-existing` or `authorised-behaviour`                                               |
 | `scope`          | `confirmed` or `owner-audit`                                                                         |
 | `introducedBy`   | `owner/name#<pr>`, `commit:<sha>` or `null`                                                          |
-| `attributionGap` | required reason when a regression has `introducedBy: null`; otherwise `null`                         |
+| `attributionGap` | `null` if `introducedBy` is set; if null, a reason (required for a regression, optional otherwise) |
 | `detectedBy`     | `owner/name#<issue>` that surfaced the regression                                                    |
-| `missed`         | `{tests, review, merge}`. For a regression, each says why that safeguard missed it; may be `null`    |
+| `missed`         | `{tests, review, merge}`: each a reason, or `null` if that safeguard was not in the path; a regression needs at least one reason |
 | `pattern`        | `null`, or the root-mistake slug from the review-fleet-prs guidance ledger `## Target pattern`       |
 | `prevention`     | the targeted prevention, see [Actionable prevention](#actionable-prevention)                         |
 | `confirmedAt`    | ISO date                                                                                             |
@@ -111,9 +112,10 @@ An evidence snapshot has these keys, all required:
 
 ## What the output means
 
-- `counts`: escaped regressions, pre-existing, authorised behaviour, unknown
-  attribution, owner audits, missed-by tests, review and merge, duplicates
-  ignored, invalid records and out-of-window records.
+- `counts`: `records` (read before the window and dedup), escaped regressions,
+  pre-existing, authorised behaviour, unknown attribution, owner audits,
+  `missedBy` (the non-null reasons per safeguard: tests, review and merge),
+  duplicates ignored, invalid records and out-of-window records.
 - `incidents`: one per `repo#fixIssue` plus `contractKey`.
 - `repeatedFixes`: the same `repo` and `contractKey` on at least two distinct fix
   issues.
@@ -124,6 +126,8 @@ An evidence snapshot has these keys, all required:
   `null` means unmeasured, not zero. Estimated API-equivalent USD is not a bill,
   and no wall-clock timing is reported.
 - `evidenceGaps` and `limitations`: what the report could not measure or show.
+  An invalid record's gap names its summary file path. When `privateRepos` is
+  non-empty, the gap names "an unattributed summary" instead of the path.
 
 Dedup rules:
 
@@ -131,7 +135,8 @@ Dedup rules:
 - One incident per `repo#fixIssue` plus `contractKey`.
 - Cost is counted once per unique fix issue.
 - Repositories listed in `privateRepos` appear as `private:<digest>`, with numbers
-  and free text removed.
+  and free text removed. In free text, a private `owner/name` mention is replaced
+  along with any `#<digits>` straight after it, whatever follows.
 
 The absence of a record is not the absence of a regression.
 

@@ -17,11 +17,15 @@
  * Australian English spelling used throughout.
  */
 
+import {
+  type FenceLine,
+  isClosingFence,
+  parseFenceLine,
+} from "./markdown_code_spans.ts";
+
 /** The heading that opens the block. */
 export const ESCAPED_REGRESSION_HEADING = "## Escaped Regression";
 
-const FENCE = "```";
-const JSON_FENCE = "```json";
 const MAX_TEXT = 500;
 const MAX_SLUG = 64;
 
@@ -50,14 +54,11 @@ export interface EscapedRegressionRecord {
   confirmedAt: string;
 }
 
-/** Raised when a record field is refused. `field` names it; the value is never echoed. */
+/** Raised when a record field is refused. The message names the field; the value is never echoed. */
 export class EscapedRegressionRecordError extends Error {
-  readonly field: string;
-
   constructor(field: string, reason: string) {
     super(`Escaped regression field ${field} is invalid: ${reason}`);
     this.name = "EscapedRegressionRecordError";
-    this.field = field;
   }
 }
 
@@ -250,17 +251,17 @@ export function validateEscapedRegressionRecord(
   for (const key of MISSED_KEYS as ("tests" | "review" | "merge")[]) {
     const raw = missedRecord[key];
     if (raw === undefined) refuse(`missed.${key}`, "is required");
-    if (raw === null) {
-      if (classification === "regression") {
-        refuse(
-          `missed.${key}`,
-          "must name why this safeguard missed the regression",
-        );
-      }
-      missed[key] = null;
-    } else {
-      missed[key] = text(raw, `missed.${key}`);
-    }
+    missed[key] = raw === null ? null : text(raw, `missed.${key}`);
+  }
+  // A null safeguard was not in the path (for example, no review ran).
+  if (
+    classification === "regression" &&
+    Object.values(missed).every((value) => value === null)
+  ) {
+    refuse(
+      "missed",
+      "must name at least one safeguard that missed the regression",
+    );
   }
 
   const pattern = record.pattern === null
@@ -310,14 +311,19 @@ export function parseEscapedRegressionBlock(
 ): EscapedRegressionParse {
   const lines = markdown.split("\n").map((line) => line.trimEnd());
   const headings: number[] = [];
-  let inFence = false;
+  let fence: FenceLine | null = null;
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index]!;
-    if (line.trimStart().startsWith(FENCE)) {
-      inFence = !inFence;
+    if (fence !== null) {
+      if (isClosingFence(line, fence)) fence = null;
       continue;
     }
-    if (!inFence && line.trim() === ESCAPED_REGRESSION_HEADING) {
+    const opened = parseFenceLine(line);
+    if (opened !== null) {
+      fence = opened;
+      continue;
+    }
+    if (line.trim() === ESCAPED_REGRESSION_HEADING) {
       headings.push(index);
     }
   }
@@ -331,7 +337,8 @@ export function parseEscapedRegressionBlock(
 
   let open = headings[0]! + 1;
   while (open < lines.length && lines[open]!.trim() === "") open++;
-  if (open >= lines.length || lines[open]!.trim() !== JSON_FENCE) {
+  const opener = open < lines.length ? parseFenceLine(lines[open]!) : null;
+  if (opener === null || opener.rest.trim() !== "json") {
     return {
       kind: "invalid",
       reason:
@@ -342,13 +349,13 @@ export function parseEscapedRegressionBlock(
   const body: string[] = [];
   let close = open + 1;
   while (
-    close < lines.length && lines[close]!.trim() !== FENCE &&
+    close < lines.length && !isClosingFence(lines[close]!, opener) &&
     !lines[close]!.startsWith("## ")
   ) {
     body.push(lines[close]!);
     close++;
   }
-  if (close >= lines.length || lines[close]!.trim() !== FENCE) {
+  if (close >= lines.length || !isClosingFence(lines[close]!, opener)) {
     return {
       kind: "invalid",
       reason:

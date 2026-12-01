@@ -74,6 +74,9 @@ function parseEvidence(value: unknown): RegressionLearningEvidence {
       if (typeof item.closedAt !== "string") {
         refuse(`${field}.closedAt`, "must be a string");
       }
+      if (!Number.isFinite(Date.parse(item.closedAt))) {
+        refuse(`${field}.closedAt`, "must be a date that can be parsed");
+      }
     }
   }
   return record as unknown as RegressionLearningEvidence;
