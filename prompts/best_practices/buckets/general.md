@@ -126,6 +126,30 @@ Canonical guides — link, do not restate:
     markers) or a Deno-only repo (no root `package.json` runtime
     dependencies) is not a mixed-runtime repo — file nothing.
 
+## Release pipeline and deployable default branch
+
+Apply the organisation-wide
+[default-branch release standard](https://github.com/stSoftwareAU/VibeCoder/blob/main/CODING-STANDARDS.md#the-default-branch-is-always-releasable).
+For repositories that deploy or publish, statically inspect the committed
+workflows, called workflows, scripts and ruleset definitions together. Flag
+release qualification deferred until after merge, duplicate post-merge
+tests, lint, advisory scans or reviews, and routine bypasses of required
+pre-merge checks. Flag unnecessary serial independent jobs and clearly
+redundant builds of already approved artefacts. Distinguish actual delivery
+operations, digest and provenance verification, operational safety and
+minimal deployment health checks from duplicate code-quality validation.
+Do not recommend weakening the former.
+
+File one deduplicated finding per coherent remediation, with exact
+file/line evidence and the existing finding-ID recipe; reuse existing open
+findings and respect the scan's cap. Where live rulesets or timings cannot
+be determined statically, report the limitation rather than assert that a
+setting is disabled or invent a performance result. Do not run tests,
+deployments or benchmarks during the scan. Recommend measured before/after
+delivery times for the implementation PR. Libraries that publish releases
+follow the same standard; do not invent a deployment for a non-deploying
+repository.
+
 ## GitHub-native security scanning
 
 12. **GitHub-native security scanning is enabled.** Complement the
