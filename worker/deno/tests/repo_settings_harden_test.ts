@@ -4,8 +4,10 @@
  * surfaces, plans the changes that close each open setting, and applies
  * them only under `--apply`. One approving review on the default branch is
  * part of the default plan (Issue #2680). Code-owner review is never turned
- * on and is turned off wherever a ruleset requires it: the fleet reviewer
- * App cannot be a code owner, and its approval is the gate.
+ * on and is turned off wherever a ruleset requires it, except on VibeCoder
+ * itself, whose own ruleset requires code-owner review (Issue #5676): the
+ * fleet reviewer App cannot be a code owner, and its approval is the gate
+ * elsewhere.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
@@ -23,6 +25,7 @@ import {
   findFileOnDefaultBranch,
   hardenRepo,
   isSecretScanningSkipped,
+  keepsCodeOwnerReview,
   MILESTONE_REF_PATTERN,
   needsPaidSecretProtection,
   outcomeSkipNotes,
@@ -592,6 +595,47 @@ Deno.test("planRepoSettingsHardening - code-owner review is turned off when any 
   assertEquals(plan.map((s) => s.kind), ["ruleset-reviews"]);
 });
 
+Deno.test("planRepoSettingsHardening - keepCodeOwnerReview leaves code-owner review as the rulesets have it (Issue #5676)", () => {
+  const ownerRequired = {
+    ...HARDENED,
+    rules: [{
+      type: "pull_request",
+      parameters: {
+        require_code_owner_review: true,
+        required_approving_review_count: 1,
+      },
+    }],
+  };
+  const base = { thirdPartyPatterns: ["x/y@*"], defaultBranch: "main" };
+  // Positive control: the fleet default still plans turning it off.
+  assertEquals(
+    planRepoSettingsHardening(ownerRequired, base).map((s) => s.kind),
+    ["ruleset-reviews"],
+  );
+  assertEquals(
+    planRepoSettingsHardening(ownerRequired, {
+      ...base,
+      keepCodeOwnerReview: false,
+    }).map((s) => s.kind),
+    ["ruleset-reviews"],
+  );
+  assertEquals(
+    planRepoSettingsHardening(ownerRequired, {
+      ...base,
+      keepCodeOwnerReview: true,
+    }).map((s) => s.kind),
+    [],
+  );
+});
+
+Deno.test("keepsCodeOwnerReview - only VibeCoder, whatever the case (Issue #5676)", () => {
+  assertEquals(keepsCodeOwnerReview("stSoftwareAU/VibeCoder"), true);
+  assertEquals(keepsCodeOwnerReview("STSOFTWAREAU/vibecoder"), true);
+  assertEquals(keepsCodeOwnerReview("stSoftwareAU/VibeCoder-fork"), false);
+  assertEquals(keepsCodeOwnerReview("other/VibeCoder"), false);
+  assertEquals(keepsCodeOwnerReview("stSoftwareAU/GRQ-AutoTrader"), false);
+});
+
 // ---------------------------------------------------------------------------
 // Milestone branches must be creatable (Issue #3912 follow-up)
 // ---------------------------------------------------------------------------
@@ -903,6 +947,62 @@ Deno.test("hardenRepo - code-owner review is turned off in every ruleset that re
     ["PUT", `repos/${repo}/rulesets/7`, turnedOff(VIBE_RULESET)],
   ]);
   assertEquals(report.results.map((r) => r.status), ["applied"]);
+});
+
+/** A fake ruleset service that persists valid partial ruleset updates. */
+function rulesetService(repo: string) {
+  let stored = structuredClone(VIBE_RULESET);
+  const endpoint = `repos/${repo}/rulesets/${stored.id}`;
+  const gh = async (args: string[]): Promise<string> => {
+    const method = args.indexOf("--method");
+    if (method < 0) {
+      return makeGh(codeOwnerRoutes(repo, [stored])).gh(args);
+    }
+    if (args[method + 1] !== "PUT" || args[method + 2] !== endpoint) {
+      throw NOT_FOUND();
+    }
+    const input = args.indexOf("--input");
+    if (input < 0) throw new Error("HTTP 422: missing ruleset body");
+    const body = JSON.parse(await Deno.readTextFile(args[input + 1]!));
+    if (
+      !Array.isArray(body.rules) ||
+      !body.rules.every((rule: { type?: unknown }) =>
+        typeof rule?.type === "string"
+      )
+    ) {
+      throw new Error("HTTP 422: invalid rules");
+    }
+    stored = { ...stored, ...body };
+    return JSON.stringify(stored);
+  };
+  return { gh, state: () => structuredClone(stored) };
+}
+
+Deno.test("hardenRepo - code-owner review is left on for VibeCoder, whatever the case, and still turned off elsewhere (Issue #5676)", async () => {
+  for (const repo of ["stSoftwareAU/VibeCoder", "stsoftwareau/vibecoder"]) {
+    const service = rulesetService(repo);
+    const report = await hardenRepo(repo, {
+      apply: true,
+      ghCommandFn: service.gh,
+      defaultBranchCachePath: BRANCH_CACHE,
+    });
+    assertEquals(report.results, [], repo);
+    assertEquals(service.state(), VIBE_RULESET, repo);
+  }
+  // Positive control: the same stored ruleset under another slug changes
+  // only its code-owner flag, retaining the other required settings.
+  const other = uniqueRepo();
+  const service = rulesetService(other);
+  const report = await hardenRepo(other, {
+    apply: true,
+    ghCommandFn: service.gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  assertEquals(
+    report.results.map((r) => [r.step.kind, r.status]),
+    [["ruleset-reviews", "applied"]],
+  );
+  assertEquals(service.state(), withCodeOwner(VIBE_RULESET, false));
 });
 
 Deno.test("hardenRepo - a ruleset that no longer requires code-owner review is left alone", async () => {

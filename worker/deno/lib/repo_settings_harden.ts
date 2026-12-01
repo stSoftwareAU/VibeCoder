@@ -38,7 +38,9 @@
  *    the worker's own {@link VIBE_RULESET_NAME} ruleset (created if absent),
  *    but never on a branch that takes direct pushes, where a pull_request
  *    rule would refuse every push — that is reported for the owner instead.
- *  - code-owner review **off** in every repository ruleset that requires it.
+ *  - code-owner review **off** in every repository ruleset that requires it,
+ *    except on a repository in {@link CODE_OWNER_REVIEW_REPOS} (VibeCoder,
+ *    whose committed `infra/rulesets/main.json` requires it, Issue #5676).
  *    The fleet's reviewer is a GitHub App (`pr_reviewer_app`), and an App can
  *    never be a code owner, so while code-owner review is required its
  *    approval cannot merge anything a CODEOWNERS line covers. The reviewer's
@@ -46,7 +48,7 @@
  *    evidence and holds a PR for the owner (a comment-only review, never an
  *    approval) only when a test change needs the owner's decision, or the
  *    repo is an owner override (Issue #4655).
- *    CODEOWNERS still routes review requests. Never turned back on.
+ *    CODEOWNERS still routes review requests. Never turned on.
  *  - merge commits allowed (Issue #2690), so a milestone sync PR lands as a
  *    real merge commit and the milestone branch reads level afterwards,
  *    with the default branch kept squash-only by its own ruleset's
@@ -269,6 +271,28 @@ export interface PlanOptions {
    * nothing about Copilot code review is planned.
    */
   copilotCodeReview?: CopilotCodeReviewMode;
+  /**
+   * True leaves code-owner review as the rulesets have it (no "Stop requiring
+   * code-owner review" step); absent or false keeps the fleet default of
+   * turning it off (Issue #5676).
+   */
+  keepCodeOwnerReview?: boolean;
+}
+
+/**
+ * Repositories that require code-owner review in their own committed ruleset
+ * (VibeCoder's `infra/rulesets/main.json`, Issue #5676), so a PR touching a
+ * path in `.github/CODEOWNERS` waits for a human code owner. Harden must not
+ * turn it off there. Matched case-insensitively by {@link keepsCodeOwnerReview}.
+ */
+export const CODE_OWNER_REVIEW_REPOS: readonly string[] = [
+  "stSoftwareAU/VibeCoder",
+];
+
+/** Whether `repo` (`owner/name`, any case) keeps code-owner review on. */
+export function keepsCodeOwnerReview(repo: string): boolean {
+  const wanted = repo.toLowerCase();
+  return CODE_OWNER_REVIEW_REPOS.some((r) => r.toLowerCase() === wanted);
 }
 
 const GITHUB_OWNED = new Set(["actions", "github"]);
@@ -750,11 +774,14 @@ export function planRepoSettingsHardening(
   steps.push(...pullRequestSteps);
   const mergeCommit = planMergeCommitAllowed(snapshot, pullRequestSteps);
   if (mergeCommit) steps.push(mergeCommit);
-  // Code-owner review is turned off, never on: the fleet reviewer App cannot
-  // be a code owner, so while it is required the App's approval cannot merge
-  // any path CODEOWNERS covers. Any pull_request rule on the branch may carry
-  // it (VibeCoder's own main had two rulesets that both did).
+  // Code-owner review is turned off everywhere except a repository in
+  // CODE_OWNER_REVIEW_REPOS (Issue #5676), and never turned on: the fleet
+  // reviewer App cannot be a code owner, so while it is required the App's
+  // approval cannot merge any path CODEOWNERS covers. Any pull_request rule on
+  // the branch may carry it (VibeCoder's own main had two rulesets that both
+  // did).
   if (
+    !options.keepCodeOwnerReview &&
     snapshot.rules?.some((r) =>
       r.type === "pull_request" &&
       r.parameters?.require_code_owner_review === true
@@ -851,8 +878,10 @@ function rulesetPutBody(
 
 /**
  * The pull_request rule the approval step adds (Issue #2680): one approval
- * and nothing else. Code-owner review stays off (see the file header); the
- * other flags are GitHub's required fields, set to their permissive values.
+ * and nothing else. Code-owner review stays off in this rule (see the file
+ * header); on VibeCoder GitHub applies the strictest of the branch's rules, so
+ * its committed ruleset's `true` still holds. The other flags are GitHub's
+ * required fields, set to their permissive values.
  */
 const APPROVAL_PULL_REQUEST_RULE: RulesetRule = {
   type: "pull_request",
@@ -2129,6 +2158,7 @@ async function hardenRepoInto(
   const plan = planRepoSettingsHardening(snapshot, {
     thirdPartyPatterns: buildAllowedActionPatterns(outcome.coordinates),
     defaultBranch: branch,
+    keepCodeOwnerReview: keepsCodeOwnerReview(repo),
     ...(options.orgOwners ? { orgOwners: options.orgOwners } : {}),
     ...(options.setupLogin ? { setupLogin: options.setupLogin } : {}),
     ...(options.copilotCodeReview
