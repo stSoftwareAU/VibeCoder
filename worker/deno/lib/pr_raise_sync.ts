@@ -20,6 +20,13 @@ import {
   ensureBranchCurrent,
   type GitRunner,
 } from "./branch_currency.ts";
+import {
+  checkDeliveredFixes,
+  deliveredFixGitFrom,
+  type DeliveredFixGuardInput,
+  type DeliveredFixGuardOutcome,
+  undoMergeThatRegressesDeliveredFixes,
+} from "./delivered_fix_guard.ts";
 import { assertSafeGitRef } from "./git_ref_args.ts";
 import type { MilestonePresyncResult } from "./milestone_presync.ts";
 
@@ -53,6 +60,11 @@ async function treeState(
  * on a dirty tree (a merge could fold uncommitted work into its commit) and
  * aborts a conflicting merge so the branch is left exactly as it was, for the
  * one agent pass and then the conflict ladder.
+ *
+ * A merge that lands cleanly is then checked against the fixes the base
+ * delivered (Issue #5691): when it restores behaviour they replaced, or the
+ * check cannot run, the merge is undone back to the tip read before it and the
+ * error carries the evidence, so the branch is declined for the rebase pass.
  */
 export async function mergeOntoBase(
   options: {
@@ -60,6 +72,10 @@ export async function mergeOntoBase(
     baseRef: string;
     runGit: GitRunner;
     cwd?: string;
+    /** Seam for tests; defaults to the real delivered-fix check. */
+    checkDeliveredFixes?: (
+      input: DeliveredFixGuardInput,
+    ) => Promise<DeliveredFixGuardOutcome>;
   },
 ): Promise<Result<void>> {
   const { branch, baseRef, runGit, cwd } = options;
@@ -90,11 +106,39 @@ export async function mergeOntoBase(
     };
   }
 
+  const tip = await runGit(
+    ["rev-parse", "--verify", "HEAD^{commit}"],
+    gitOptions,
+  );
+  const preMergeSha = tip.ok && tip.value.code === 0
+    ? tip.value.stdout.trim()
+    : "";
+  if (preMergeSha === "") {
+    return {
+      ok: false,
+      error: new Error(`could not read the tip of '${branch}' before merging`),
+    };
+  }
+
   const merged = await runGit(
     ["merge", "--no-edit", "--end-of-options", baseRef],
     gitOptions,
   );
   if (merged.ok && merged.value.code === 0) {
+    const kept = await undoMergeThatRegressesDeliveredFixes({
+      git: deliveredFixGitFrom(runGit, cwd),
+      preMergeSha,
+      baseRef,
+      check: options.checkDeliveredFixes ?? checkDeliveredFixes,
+    });
+    if (!kept.ok) {
+      return {
+        ok: false,
+        error: new Error(
+          `merging '${baseRef}' into '${branch}' was undone: ${kept.detail}`,
+        ),
+      };
+    }
     return { ok: true, value: undefined };
   }
 

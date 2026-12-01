@@ -17,6 +17,9 @@
  *   worse than an extra CI run.
  * - Success is re-measured with `measureBranchDrift`, never taken on the
  *   agent's word. Anything short of `behind === 0` is a failure.
+ * - A level branch is then checked against the fixes the base delivered
+ *   (Issue #5691): a repair that restores behaviour they replaced, or that
+ *   cannot be checked, is restored like any other failure.
  * - Every failure restores the pre-attempt tip and hands the PR to the conflict
  *   ladder (`pr_merge_conflict_processor.ts`) with one comment naming the
  *   conflicting paths. The PR is still raised either way.
@@ -26,10 +29,29 @@
 
 import type { Result } from "../types.ts";
 import { type GitRunner, measureBranchDrift } from "./branch_currency.ts";
+import {
+  checkDeliveredFixes,
+  DELIVERED_FIX_GUARD_COMMAND,
+  DELIVERED_FIX_REPAIR_RULE,
+  deliveredFixGitFrom,
+  type DeliveredFixGuardInput,
+  type DeliveredFixGuardOutcome,
+  describeDeliveredFixFindings,
+} from "./delivered_fix_guard.ts";
 import { TOOL_OUTPUT_IS_DATA_RULE } from "./prompt_delimiter.ts";
 
 /** Below this much runway the pass cannot finish, so it is never started. */
 export const MIN_REBASE_PASS_RUNWAY_SECONDS = 180;
+
+/**
+ * Recognises a decline the delivered-fix guard made (Issue #5691), built from
+ * the guard's own command name so the two cannot drift. Case-insensitive
+ * because the description opens with a capital.
+ */
+const DELIVERED_FIX_DECLINE = new RegExp(
+  DELIVERED_FIX_GUARD_COMMAND.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+  "i",
+);
 
 /** Conflicting paths named in the comment, before it is truncated. */
 const MAX_NAMED_CONFLICT_PATHS = 20;
@@ -79,6 +101,7 @@ export function buildRebasePassPrompt(request: AgentRebaseRequest): string {
     "refactor, reformat or add features.",
     "- Do not push, do not create or merge a pull request, and do not touch " +
     "any other branch.",
+    `- ${DELIVERED_FIX_REPAIR_RULE}`,
     `- If you cannot resolve a conflict correctly, run \`git merge --abort\` ` +
     `and stop. A clean stop is better than a wrong resolution.`,
     "",
@@ -102,6 +125,10 @@ export interface DeclinedRebasePassOptions {
   deadlineEpochMs?: number;
   now?: () => number;
   log?: (message: string) => void;
+  /** Seam for tests; defaults to the real delivered-fix check. */
+  checkDeliveredFixes?: (
+    input: DeliveredFixGuardInput,
+  ) => Promise<DeliveredFixGuardOutcome>;
 }
 
 export type DeclinedRebasePassOutcome =
@@ -128,8 +155,12 @@ export async function runDeclinedRebasePass(
   const log = options.log ?? (() => {});
   const baseRef = `origin/${baseBranch}`;
 
+  // The decline that started the pass can itself be a delivered-fix finding,
+  // which carries no structured flag across the currency seam.
+  const declinedForDeliveredFix = DELIVERED_FIX_DECLINE.test(detail);
   const handOff = async (
     reason: string,
+    deliveredFix = declinedForDeliveredFix,
   ): Promise<DeclinedRebasePassOutcome> => {
     const conflictPaths = await findBothSidesPaths(
       branch,
@@ -145,6 +176,7 @@ export async function runDeclinedRebasePass(
         baseRef,
         reason,
         conflictPaths,
+        deliveredFix,
       ),
       conflictPaths,
     };
@@ -205,6 +237,30 @@ export async function runDeclinedRebasePass(
     return await handOff(
       `the rebase pass left '${branch}' ${drift.value.behind} commit(s) behind ` +
         `'${baseRef}', so the branch was restored`,
+    );
+  }
+
+  // Issue #5691: level with the base is not enough when the repair put back a
+  // value the base had replaced.
+  const guard = await (options.checkDeliveredFixes ?? checkDeliveredFixes)({
+    git: deliveredFixGitFrom(runGit, cwd),
+    sinceRef: tip,
+    baseRef,
+  });
+  if (guard.status === "regressed") {
+    await restoreTip(runGit, branch, tip, cwd);
+    return await handOff(
+      `the rebase pass for '${branch}' restored behaviour '${baseRef}' delivered, so the branch was restored:\n\n${
+        describeDeliveredFixFindings(guard.findings)
+      }`,
+      true,
+    );
+  }
+  if (guard.status === "unverified") {
+    await restoreTip(runGit, branch, tip, cwd);
+    return await handOff(
+      `'${branch}' could not be checked against the fixes '${baseRef}' delivered after its rebase pass, so the branch was restored: ${guard.detail}`,
+      true,
     );
   }
 
@@ -332,6 +388,7 @@ export function buildBranchConflictComment(
   baseRef: string,
   reason: string,
   conflictPaths: string[],
+  deliveredFix = false,
 ): string {
   const lines = [
     `### This PR was raised behind \`${baseRef}\``,
@@ -352,9 +409,16 @@ export function buildBranchConflictComment(
     lines.push("");
   }
 
+  // A delivered-fix finding is no conflict GitHub can see, so the ladder
+  // never picks it up (Issue #5691).
   lines.push(
-    "The merge-conflict ladder owns this PR from here — it will rebase and " +
-      "re-arm it. No action is needed on the branch.",
+    deliveredFix
+      ? "The pre-merge gate holds this PR while it is behind its base, and " +
+        "the merge that would bring it level restores behaviour the base " +
+        "delivered. Reconcile this branch's stale tests and consumers to the " +
+        "delivered behaviour; never restore the obsolete value."
+      : "The merge-conflict ladder owns this PR from here — it will rebase and " +
+        "re-arm it. No action is needed on the branch.",
   );
   return lines.join("\n");
 }
