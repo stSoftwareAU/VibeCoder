@@ -320,8 +320,9 @@ Deno.test("enableAutoMerge - a milestone-fix head whose same-repository answer i
  * refused for a fork head, so a caller testing that path passes `false`.
  *
  * `baseRefName` is the PR's base; a milestone-fix head needs it to be a
- * milestone branch before its merge method is read (Issue #3596). Omitted, the
- * gate reports no base, as the existing callers expect.
+ * milestone branch before its merge method is read (Issue #3596). Every
+ * caller passes the base, because `directMergePr` refuses an allowed gate
+ * outcome that reports none (Issue #5693).
  */
 function allowingGate(
   headRefName: string,

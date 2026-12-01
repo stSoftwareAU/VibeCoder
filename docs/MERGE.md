@@ -650,7 +650,8 @@ example a concurrent merge) between the gate's freshness read and the merge
 call, and the batch branch-state read in `pr_branch_state.ts`, which reads a
 missing comparison as 0 behind.
 
-This proves the exact delivered content was validated. When the gated head is
+Outside that one round trip, this ties the delivered content to the
+validated tree. When the gated head is
 level with the base tip, the base is an ancestor of the head. So the tree
 GitHub produces is the head's tree, for squash and for merge-commit alike, and
 that is the tree the required checks ran on. The merge commit SHA differs from
@@ -674,11 +675,16 @@ Paths checked:
   policy for a base with no required checks, it takes the direct path above,
   including the final recheck. So the combined milestone result is validated
   before it reaches the default branch.
-- Milestone sync and repair (`sync/milestone-*`, `milestone-fix/*`): these take
-  the direct path with `--merge`, so the same recheck applies.
-- Retry: every deferral (`behind_target`, `head_moved`, `checks_pending`)
-  re-reads CI and the branch state on the next scan; no stale verdict is
-  cached.
+- Milestone sync and repair (`sync/milestone-*`, `milestone-fix/*`): these
+  take the direct path, so the same recheck applies whichever method lands
+  them. A same-repository sync head lands with `--merge`. A milestone-fix head
+  lands with `--merge` only when its head merges the default branch, and
+  otherwise squashes, as a fork head does.
+- Retry: a deferral (`behind_target`, `head_moved`, `checks_pending`) leaves
+  the PR open, and the next direct-merge attempt re-reads CI, the branch state
+  and the final comparison, which `directMergePr` reads uncached. The
+  milestone route gate's own comparison keeps a short in-process memo
+  (`behindMemo` in `milestone_children_gate.ts`).
 
 Residual GitHub limitations:
 
