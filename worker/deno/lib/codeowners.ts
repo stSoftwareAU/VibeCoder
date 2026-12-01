@@ -3,8 +3,11 @@
  *
  * Lets a test pin that the committed `.github/CODEOWNERS` gives every
  * privileged path (workflows, actions, CI scripts, rulesets) a human owner,
- * so those humans are requested as reviewers. Code-owner review itself is
- * not required: the fleet reviewer App approves (THREAT-MODEL R14).
+ * so those humans are requested as reviewers. On VibeCoder's own main,
+ * code-owner review is required (`infra/rulesets/main.json`, Issue #5676),
+ * so a change to those paths also needs one of those owners to approve. On
+ * the other fleet repositories CODEOWNERS only routes review requests: the
+ * fleet reviewer App approves (THREAT-MODEL R14).
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */

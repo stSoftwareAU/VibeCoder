@@ -468,7 +468,13 @@ export async function workOnIssueHandleNoChanges(
       ),
     };
   }
-  if (detectRunInterrupted(claudeOutput)) {
+  // Issue #5684: a finished blocked declaration is never an interrupted run.
+  // detectRunInterrupted is a wording guess, and blocked prose ("on hold
+  // until the re-run finishes") matches it; reaching here with `blocked` set
+  // means the run was not deferred, so it takes the failure ladder below and
+  // its cooldown, not an immediate infrastructure retry that
+  // reports the host as faulty.
+  if (!blocked && detectRunInterrupted(claudeOutput)) {
     logger.warn(
       "Claude run interrupted before completing (no changes) — retrying, not analysis-only",
     );
@@ -518,7 +524,10 @@ export async function workOnIssueHandleNoChanges(
     // failed-once → failed ladder with a nudge the next run's prompt carries,
     // instead of escalating it as analysis-only. An explicit analysis-only
     // marker in the body still wins.
-    if (!hasAnalysisOnlyMarker(ctx.issueBody)) {
+    // Issue #5684: a blocked answer cites the code it would change once the
+    // dependency clears; nudging the next run to "do the work you described"
+    // would push it past the block, so a blocked declaration skips this.
+    if (!blocked && !hasAnalysisOnlyMarker(ctx.issueBody)) {
       const described = detectDescribedCodeChange(redactSecrets(claudeOutput));
       if (described.described) {
         return await retryDescribedCodeChange(
@@ -538,13 +547,15 @@ export async function workOnIssueHandleNoChanges(
     // Issue #4227: an approved issue is completed, never handed back. A
     // no-change run is a failure to retry on the `failed-once` ladder, whose
     // escalating cooldown is the loop guard (#2834, #4158). An issue its
-    // author declared analysis-only is closed with its analysis (#4298).
+    // author declared analysis-only is closed with its analysis (#4298) —
+    // but never a blocked declaration, whose work is on hold, not answered
+    // (Issue #5684).
     return await finishOrRetry(
       ctx,
       state,
       deps,
       "it made no code change",
-      closeWithheld,
+      closeWithheld || blocked !== undefined,
     );
   }
 

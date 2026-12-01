@@ -133,11 +133,11 @@ flowchart LR
     release tags. `repo_settings_harden.ts:9-10` sets
     `can_approve_pull_request_reviews: false` and a read-only default
     `GITHUB_TOKEN`.
-  - Gap: `.github/CODEOWNERS` routes `/.github/` and `/infra/rulesets/` to
-    @nleck and @Green-Beret, but only as advice. `main.json` sets
-    `require_code_owner_review: false`, so a PR that edits a workflow merges
-    on the fleet reviewer App's approval with no human code owner
-    (THREAT-MODEL R14, Issue #2606). `repo_settings_harden.ts:707-727` turns
+  - Gap (before #5676): `.github/CODEOWNERS` routes `/.github/` and
+    `/infra/rulesets/` to @nleck and @Green-Beret, but only as advice.
+    `main.json` set `require_code_owner_review: false`, so a PR that edited a
+    workflow merged on the fleet reviewer App's approval with no human code
+    owner (THREAT-MODEL R14, Issue #2606). `repo_settings_harden.ts` turned
     code-owner review off in every repository ruleset and never back on.
   - A push ruleset that blocks every push to `.github/workflows/**` would
     also block the worker's own PRs that edit workflows. The owner chose
@@ -152,6 +152,9 @@ flowchart LR
   `repo-settings-harden` would turn the setting straight back off.
   Agent PRs that edit workflows will wait for a human approval; the owner
   accepted that cost.
+- **Status:** delivered by #5676 — `infra/rulesets/main.json` requires
+  code-owner review, and `repo-settings-harden` no longer turns it off on
+  VibeCoder; the live ruleset follows once an admin applies `main.json`.
 
 ### Chapter 13 — Workflow execution controls — **ALREADY-COVERED**
 

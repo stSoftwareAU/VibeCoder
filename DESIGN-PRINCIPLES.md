@@ -3127,8 +3127,17 @@ does not defer a second time — the gate plainly did not hold (the dependency
 closed and the work is still reported blocked, or the record was lost), and
 re-deferring would spend a full agent run on every scan. The repeat returns
 a not-finished failure on the normal retry ladder; it is still never closed
-(Issue #4227). The marker is looked up in the issue's full comment thread (fetched via
-the GitHub client, every author), not the budgeted prompt comments (20
+and never handed to a human (Issue #4227). One repeat is not a loop: when the
+issue body does not declare the dependency, the earlier deferral never reached
+the gate (its body edit failed and only the `blocked` visibility label landed),
+so it is deferred again, up to `MAX_UNRECORDED_DEFERRALS` (3) times, then takes
+the retry ladder (Issue #5684). A blocked declaration is never classified
+`interrupted` either: that check is a wording guess, and a finished answer's
+`Not done:` line matched it, retrying the issue at once and reporting the host
+as faulty (Issue #5684). The marker is looked up in the issue's full comment
+thread (fetched via the GitHub client), and only markers a fleet account posted
+count — this host, its `fleet_pr_authors` siblings and the `service_accounts` —
+because anyone who can comment can paste the marker. The full thread is used rather than the budgeted prompt comments (20
 comments / 12,000 characters): on a busy issue that budget could drop the
 marker, so the guard never fired and the same dependency was re-deferred on
 every scan (Issue #2936). The prompt comments are used only as a fallback,
@@ -3151,6 +3160,9 @@ flowchart TD
     C -- no --> A{"Issue marked analysis-only?"}
     A -- yes --> H["Post the analysis,<br/>close as completed (#4298)"]
     A -- no --> R["Not finished: retry on the failure ladder (#4227)"]
+    D --> L{"Back again on the same<br/>dependency?"}
+    L -- "body declares it,<br/>or 3 unrecorded tries" --> R
+    L -- "body never got the line" --> D
 ```
 
 ### A time-gated analysis run is parked, not escalated (Issue #2873)
