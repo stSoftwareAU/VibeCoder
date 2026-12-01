@@ -59,7 +59,7 @@ const USES_SHA_RE =
   /uses:\s*([\w.\-]+\/[\w.\-]+(?:\/[\w.\-]+)*)@([0-9a-f]{40})\b/;
 
 /** Matches an `# owner/action@version` pin comment. */
-const PIN_COMMENT_RE = /#\s*([\w.\-]+\/[\w.\-]+(?:\/[\w.\-]+)*)@(v?[\w.\-]+)/;
+const PIN_COMMENT_RE = /#\s*([\w.\-]+\/[\w.\-]+(?:\/[\w.\-]+)*)@(v?[\w.+\-]+)/;
 
 /** Matches a same-line trailing comment on a SHA-pinned `uses:` line. */
 const TRAILING_COMMENT_RE =
