@@ -680,10 +680,14 @@ Deno.test("14b: a bare name that is not a root file is not a clearance", async (
     makeFake({
       ...newState(),
       failOn: (a) =>
-        a[1]!.includes("/contents/") ? new Error("HTTP 502") : undefined,
+        a[1]!.includes("/contents/")
+          ? new Error("gh: Server Error (HTTP 502)")
+          : undefined,
     }),
   );
   assertEquals(broken.status, "unverified");
   if (broken.status !== "unverified") throw new Error("unexpected");
-  assertStringIncludes(broken.reasons[0]!, "root file quality.sh read failed");
+  assertEquals(broken.reasons, [
+    "root file quality.sh read failed: gh: Server Error (HTTP 502)",
+  ]);
 });

@@ -33,6 +33,13 @@ Deno.test("buildIssuePrompt - carries the intent revalidation record, fenced and
   assert(open >= 0 && close > open, "intent_revalidation block missing");
   const block = prompt.slice(open, close);
   assertStringIncludes(block, "Unresolved contradiction");
+  // An owner-cited commit's direction is the agent's to read, never a blanket
+  // "proceed over it".
+  assertStringIncludes(
+    block,
+    "when it says the commit supersedes or replaces the issue (or part of it), treat that part as superseded; when it authorises the issue's change over the commit, proceed over it; when it is unclear, treat it as an unresolved contradiction.",
+  );
+  assert(!block.includes("so the work proceeds over it"));
   // The worker's checkout is shallow: the API, not local git history.
   assertStringIncludes(block, "gh api");
   assertStringIncludes(
