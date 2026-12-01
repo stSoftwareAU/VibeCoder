@@ -119,22 +119,25 @@ Issue numbers this diff cites:
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
 - **violation** — TDD: every outcome of an added branch needs a test — evidence:
-  `worker/deno/lib/hard_kill_guest_facts.ts:181` — reason: not fixed in this
-  diff. No test reaches the host-clock-only result, which a missing or
-  unparsable line timestamp with a valid `lastLogModifiedAt` now gives in place
-  of `unknown`.
+  `worker/deno/tests/hard_kill_guest_facts_test.ts` — reason: fixed in this
+  diff. `hardKillSilentFor uses the host clock when no log timestamp was read
+  (Issue #5674)` pins the host-clock-only result that an `unknown` line
+  timestamp with a valid `lastLogModifiedAt` now gives in place of `unknown`.
 - **violation** — TDD: every outcome of an added branch needs a test — evidence:
-  `worker/deno/lib/hard_kill_guest_facts.ts:205` — reason: not fixed in this
-  diff. No test reaches the `modified > captured` fallback in
-  `hostSilentSeconds`.
+  `worker/deno/tests/hard_kill_guest_facts_test.ts` — reason: fixed in this
+  diff. `hardKillSilentFor rejects a modified time later than capture (Issue
+  #5674)` pins the `modified > captured` fallback in `hostSilentSeconds`.
 - **violation** — DRY: one owner per rule — evidence:
-  `worker/deno/lib/hard_kill_guest_facts.ts:189` and
-  `worker/deno/lib/hard_kill_report.ts:446` — reason: not fixed in this diff.
-  The `lastLogModifiedAt` shape regex is written twice.
+  `worker/deno/lib/hard_kill_evidence.ts` — reason: fixed in this diff. The
+  `lastLogModifiedAt` shape is one exported pattern,
+  `LAST_LOG_MODIFIED_AT_RE`, used by both `hard_kill_guest_facts.ts` and
+  `parseHardKillEvidence` in `hard_kill_report.ts`.
 - **violation** — A code change owes a docs change — evidence:
-  `docs/TROUBLESHOOTING.md:242`, `worker/deno/lib/hard_kill_guest_facts.ts:137`
-  — reason: not fixed in this diff. Neither says that a missing line timestamp
-  now gives the host-clock figure instead of `unknown`.
+  `docs/TROUBLESHOOTING.md`, `worker/deno/lib/hard_kill_guest_facts.ts`
+  (`hardKillSilentFor` doc comment) — reason: fixed in this diff. Both now
+  say that when no usable line timestamp was read and the log's modified time
+  is known, the line gives the host-clock figure alone, and that a line
+  timestamp later than the capture names the disagreement.
 - **clean** — Australian English spelling; KISS, with no new dependencies or
   abstractions; the persisted-data change is additive (an optional field, an
   old-shape parse test, the record-shape test updated, no version bump);
@@ -144,7 +147,7 @@ Issue numbers this diff cites:
 
 ## Test Plan
 
-- `worker/deno/tests/hard_kill_guest_facts_test.ts`: five new
+- `worker/deno/tests/hard_kill_guest_facts_test.ts`: seven new
   `hardKillSilentFor` tests with this incident's values:
   - the two clocks disagree (red on base, `40m 28s`);
   - the clocks agree, so the line is unchanged;
@@ -152,6 +155,12 @@ Issue numbers this diff cites:
   - the 59s and 60s boundary (60s red on base);
   - a line timestamp later than the capture, with a known modified time (red on
     base, `unknown`) and with an unknown one (`unknown`).
+  - no line timestamp read (`unknown`) with a valid modified time gives the
+    host figure alone, `28s by the log file's modified time (host clock)` (red
+    on base, `unknown`);
+  - a modified time later than the capture is ignored: with the incident's
+    line timestamp the line stays `40m 28s`, and with an `unknown` line
+    timestamp it is `unknown`.
 - `worker/deno/tests/hard_kill_evidence_test.ts`: `captureHardKillEvidence`
   records the newest worker log's modified time, not the older log's, and
   records `unknown` for a zero modified time. The existing happy-path expected
@@ -171,8 +180,8 @@ Issue numbers this diff cites:
   `hard_kill_guest_facts_test.ts`, `hard_kill_evidence_test.ts`,
   `hard_kill_report_test.ts`, `hard_kill_facts_backfill_4815_test.ts`,
   `run_core_hard_kill_test.ts` and `run_core_production_deps_hard_kill_test.ts`
-  gave 194 passed, 0 failed. `container_watchdog_test.ts` gave 37 passed, 0
-  failed.
+  gave 196 passed, 0 failed. `container_watchdog_test.ts` gave 37 passed, 0
+  failed (233 in all, re-run after the review fix and the merge of `main`).
 - `./quality.sh`: the first run failed only on the `container_watchdog_test.ts`
   key list, which is fixed above. The re-run on the final code head passed:
   "Result: PASSED (with skipped checks)". It skipped config integration (no

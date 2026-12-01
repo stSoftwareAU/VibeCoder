@@ -45,6 +45,7 @@ import { guardedLabelArgs } from "./guarded_issue_labels.ts";
 import {
   HARD_KILL_EVIDENCE_VERSION,
   type HardKillEvidence,
+  LAST_LOG_MODIFIED_AT_RE,
 } from "./hard_kill_evidence.ts";
 import {
   hardKillGuestMemory,
@@ -441,14 +442,12 @@ export function parseHardKillEvidence(text: string): HardKillEvidence {
   }
   // Optional: evidence written before Issue #5674 lacks it.
   const lastLogModifiedAt = "lastLogModifiedAt" in raw
-    ? fact(
-      "lastLogModifiedAt",
-      /^(?:unknown|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)$/,
-    )
+    ? str(raw, "lastLogModifiedAt")
     : undefined;
   if (
     lastLogModifiedAt !== undefined && lastLogModifiedAt !== "unknown" &&
-    Number.isNaN(Date.parse(lastLogModifiedAt))
+    (!LAST_LOG_MODIFIED_AT_RE.test(lastLogModifiedAt) ||
+      Number.isNaN(Date.parse(lastLogModifiedAt)))
   ) {
     throw new Error(
       'hard-kill evidence field "lastLogModifiedAt" has an invalid shape',

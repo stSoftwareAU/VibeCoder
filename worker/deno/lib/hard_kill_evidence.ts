@@ -79,6 +79,13 @@ const BOOT_LOG_TAIL_LINES = 200;
 const GUEST_TAIL_LINES = 500;
 
 export const WORKER_LOG_RE = /^worker(?:-\d+)*\.log$/;
+
+/**
+ * The shape of a known `lastLogModifiedAt`: `Date.toISOString()` output, the
+ * only form the capture writes (Issue #5674).
+ */
+export const LAST_LOG_MODIFIED_AT_RE =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const TRANSCRIPT_RE = /^agent-.+\.jsonl$/;
 const RUN_ID_RE = /\bvibe-[0-9a-z]+-[0-9a-f]{6}\b/g;
 const TRANSCRIPT_RUN_ID_RE =

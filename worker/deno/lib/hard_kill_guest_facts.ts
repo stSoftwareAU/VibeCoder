@@ -29,6 +29,7 @@
 import {
   GUEST_EXEC_NO_ANSWER_CAUSE,
   type HardKillEvidence,
+  LAST_LOG_MODIFIED_AT_RE,
   NOT_COLLECTED_CAUSE,
   UNAVAILABLE_PREFIX,
 } from "./hard_kill_evidence.ts";
@@ -137,13 +138,18 @@ const CLOCK_DISAGREEMENT_SECONDS = 60;
  * the early silent-guest reap measures silence by (Issue #5161). When the two
  * silences are {@link CLOCK_DISAGREEMENT_SECONDS} or more apart, or the line's
  * timestamp is later than the capture, the host-clock figure comes first and
- * the guest's clock is named as the disagreeing one (Issue #5674). Evidence
- * without the modified time, or with an unusable one, behaves as before. Only
- * fixed words and digits are returned, never evidence text.
+ * the guest's clock is named as the disagreeing one (Issue #5674). When no
+ * usable line timestamp was read (the worker log was listed but unreadable or
+ * empty, or its stamp is not a UTC time) and the modified time is usable, the
+ * host-clock figure is given alone. Evidence without the modified time, or
+ * with an unusable one (malformed or later than the capture), behaves as
+ * before. Only fixed words and digits are returned, never evidence text.
  *
  * @param evidence - The evidence record
- * @returns A duration such as `48m 51s`, the two-clock wording, or `unknown`
- *   when it cannot be worked out from a UTC timestamp no later than the capture
+ * @returns A duration such as `48m 51s`; the two-clock wording; the host-clock
+ *   figure alone, such as `28s by the log file's modified time (host clock)`,
+ *   when no usable line timestamp was read; or `unknown` when neither a line
+ *   timestamp nor a modified time no later than the capture is usable
  */
 export function hardKillSilentFor(evidence: HardKillEvidence): string {
   const raw = scanned(evidence.lastLogTimestamp);
@@ -185,8 +191,6 @@ export function hardKillSilentFor(evidence: HardKillEvidence): string {
 const HOST_CLOCK_WORDS = "the log file's modified time (host clock)";
 /** Fixed words naming the disagreement. */
 const CLOCKS_DISAGREED = "the guest's clock disagreed with the host's";
-/** The worker log's modified time, strictly the UTC ISO shape. */
-const MODIFIED_AT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 /**
  * Whole seconds from the worker log's host-side modified time to the capture,
@@ -200,7 +204,7 @@ function hostSilentSeconds(
   const modifiedAt = evidence.lastLogModifiedAt;
   if (modifiedAt === undefined || Number.isNaN(captured)) return NaN;
   const text = scanned(modifiedAt);
-  if (!MODIFIED_AT_RE.test(text)) return NaN;
+  if (!LAST_LOG_MODIFIED_AT_RE.test(text)) return NaN;
   const modified = Date.parse(text);
   if (Number.isNaN(modified) || modified > captured) return NaN;
   return Math.floor((captured - modified) / 1000);
