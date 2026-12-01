@@ -29,13 +29,13 @@ non-strict native auto-merge. Part of #5693.
 
 ### Essential Design Decisions
 
-- The recheck reuses the existing `behind_target` reason, so the
-  branch-update maintenance cycle (a plain merge push) handles it as before. No
-  new `MergeBlockedReason` member was added.
+- The recheck reuses the existing `behind_target` reason, so the branch-update
+  maintenance cycle (a plain merge push) handles it as before. No new
+  `MergeBlockedReason` member was added.
 - The compare names the gated SHA, not the branch name, so it measures the
   commit CI validated.
-- The shared `fetchPRBranchStateBatch` was left unchanged, because other
-  callers rely on it. The fail-closed read happens at the merge call site.
+- The shared `fetchPRBranchStateBatch` was left unchanged, because other callers
+  rely on it. The fail-closed read happens at the merge call site.
 - GitHub's merge API has no expected-base parameter, so the recheck narrows the
   race to one round trip rather than closing it. Only strict up-to-date
   protection or a merge queue closes it, and the worker never changes branch
@@ -87,30 +87,30 @@ Issue numbers cited:
   reason: the auto-merge and retry paths are documented but no regression test
   pins them. Review evidence on the approved-default-branch path is not tied to
   the head commit.
-- **partial** — On material head/base changes invalidate stale relevant
-  evidence and revalidate through existing required checks or native merge
-  queue/strict up-to-date protection where supported. Ensure no race permits
-  unvalidated content delivery; distinguish merge result tree from merge commit
-  SHA and support existing squash/merge policies. Never bypass branch
-  protection. — evidence: `worker/deno/lib/direct_merge.ts`,
+- **partial** — On material head/base changes invalidate stale relevant evidence
+  and revalidate through existing required checks or native merge queue/strict
+  up-to-date protection where supported. Ensure no race permits unvalidated
+  content delivery; distinguish merge result tree from merge commit SHA and
+  support existing squash/merge policies. Never bypass branch protection. —
+  evidence: `worker/deno/lib/direct_merge.ts`,
   `worker/deno/tests/merge_result_freshness_5693_test.ts::freshness - target
-  advancing after green CI defers behind_target with no merge` — reviewer:
-  partial — reason: two cases are open. A stale approval after a repair push
-  still counts on the approved-default-branch path. Native auto-merge on a
-  non-strict base can land a head that is behind its base.
-- **partial** — Deterministic fixture tests for target advancing after green
-  CI, concurrent merges, stale review/check after repair, rollup with
-  integration check, and unchanged result reusing valid evidence. Any uncovered
-  path fixed with red-to-green tests. — evidence:
+  advancing after green CI defers behind_target with no merge`
+  — reviewer: partial — reason: two cases are open. A stale approval after a
+  repair push still counts on the approved-default-branch path. Native
+  auto-merge on a non-strict base can land a head that is behind its base.
+- **partial** — Deterministic fixture tests for target advancing after green CI,
+  concurrent merges, stale review/check after repair, rollup with integration
+  check, and unchanged result reusing valid evidence. Any uncovered path fixed
+  with red-to-green tests. — evidence:
   `worker/deno/tests/merge_result_freshness_5693_test.ts` — reviewer: partial —
   reason: there is no stale-review fixture. The rollup test stubs the gate, so
   it exercises only the base recheck and not an integration check.
 - **met** — Keep sync-back inexpensive: no full CI for each unchanged sync, no
   redundant runs on identical validated content/configuration, no unnecessary
-  human approval, no force-push. Required full combined-result validation
-  before default delivery. Report actual paths checked and residual GitHub
-  limitations. — evidence: `docs/MERGE.md` (Paths checked, Residual GitHub
-  limitations), `worker/deno/tests/merge_result_freshness_5693_test.ts::freshness
+  human approval, no force-push. Required full combined-result validation before
+  default delivery. Report actual paths checked and residual GitHub limitations.
+  — evidence: `docs/MERGE.md` (Paths checked, Residual GitHub limitations),
+  `worker/deno/tests/merge_result_freshness_5693_test.ts::freshness
   - unchanged result merges with the policy's method` — reviewer: met
 - **unrequested** — fixture updates in ten existing test files: their gh fakes
   now answer the new compare call with 0, and their gate stubs report a base
@@ -142,8 +142,8 @@ Issue numbers cited:
   evidence: `worker/deno/tests/merge_method_arming_test.ts` — reason: fixed in
   this diff
 - **clean** — Production code reuses `readCompareBehindBy` (one owner), fails
-  closed on an empty, thrown or missing-base answer, and quotes the cause.
-  Every branch outcome has a test with a positive control. The edited existing
+  closed on an empty, thrown or missing-base answer, and quotes the cause. Every
+  branch outcome has a test with a positive control. The edited existing
   expectations still go red without their guards. There are no test-only
   members, no `/tmp` or host state, and no workflow change. Spelling is
   Australian English.
@@ -162,9 +162,9 @@ Issue numbers cited:
   counts only the merge-method comparison (`.merge_base_commit.sha`).
   - The old meaning, "no `/compare/` call at all", is obsolete because every
     direct merge now makes the freshness compare.
-  - The two "reads no comparison" tests still go red if the fork or non-milestone
-    guard is removed, because `milestoneFixMergeMethod` reads the merge base
-    first.
+  - The two "reads no comparison" tests still go red if the fork or
+    non-milestone guard is removed, because `milestoneFixMergeMethod` reads the
+    merge base first.
   - Two gate stubs now pass `baseRefName`.
 - Fixture-only edits, where the fake answers the compare with `0` or the gate
   stub reports a base; no assertion changed:
@@ -191,5 +191,5 @@ Not checked:
 
 - A live merge against GitHub.
 - The full unit-test stage of `./quality.sh`.
-- The 15 existing suites re-run after the review-fix commit. That commit
-  changed only comments, Markdown and the new test file.
+- The 15 existing suites re-run after the review-fix commit. That commit changed
+  only comments, Markdown and the new test file.
