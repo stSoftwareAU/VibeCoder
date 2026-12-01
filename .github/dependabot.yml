@@ -4,8 +4,10 @@
 # (no Dependency Dashboard, no renovate[bot] author in the last 100 PRs), and
 # four SHA-pinned actions had drifted a major or more. Dependabot's
 # github-actions ecosystem is native, needs no app install, rewrites the SHA
-# pin AND the trailing version comment, and honours a cooldown that mirrors
-# the 24h quarantine Renovate would have applied.
+# pin AND the trailing same-line version comment only (never a leading
+# comment line, which is why the supply-chain gate requires the trailing form;
+# Issue #5673), and honours a cooldown that mirrors the 24h quarantine
+# Renovate would have applied.
 #
 # Deno/JSR stays with deno.json minimumDependencyAge. A bundler ecosystem
 # sat here too, for the Jekyll site's Gemfile.lock; the site went with the

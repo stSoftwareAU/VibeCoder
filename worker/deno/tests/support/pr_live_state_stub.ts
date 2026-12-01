@@ -59,6 +59,22 @@ export function recordingStateGh(
 }
 
 /**
+ * The `reviewHold` seam for drain fixtures that never report
+ * `CHANGES_REQUESTED` (Issue #5697).
+ *
+ * The option is required, so every drain fixture passes one. This one rejects:
+ * a fixture that reaches it by accident fails loudly rather than passing for
+ * the wrong reason.
+ *
+ * @returns A rejected promise naming the mistake.
+ */
+export function reviewHoldNeverCalled(): Promise<never> {
+  return Promise.reject(
+    new Error("reviewHold must not be called: no change request"),
+  );
+}
+
+/**
  * The recorded `gh` calls that write to a PR — a comment, a label, a reaction.
  *
  * Read-only calls are excluded, so an empty result is the assertion

@@ -59,10 +59,11 @@ const USES_SHA_RE =
   /uses:\s*([\w.\-]+\/[\w.\-]+(?:\/[\w.\-]+)*)@([0-9a-f]{40})\b/;
 
 /** Matches an `# owner/action@version` pin comment. */
-const PIN_COMMENT_RE = /#\s*([\w.\-]+\/[\w.\-]+(?:\/[\w.\-]+)*)@(v?[\w.\-]+)/;
+const PIN_COMMENT_RE = /#\s*([\w.\-]+\/[\w.\-]+(?:\/[\w.\-]+)*)@(v?[\w.+\-]+)/;
 
 /** Matches a same-line trailing comment on a SHA-pinned `uses:` line. */
-const TRAILING_COMMENT_RE = /@[0-9a-f]{40}\s+(#\s*\S.*?)\s*$/;
+const TRAILING_COMMENT_RE =
+  /uses:\s*(["']?)[\w.\-]+\/[\w.\-]+(?:\/[\w.\-]+)*@[0-9a-f]{40}\1\s+(#\s*\S.*?)\s*$/;
 
 /** Matches a step-level `shell:` key. */
 const SHELL_KEY_RE = /^\s*(- )?shell:\s*(\S+)/;
@@ -186,6 +187,14 @@ export interface ActionPinComment {
 }
 
 /**
+ * The whole same-line trailing comment of a SHA-pinned `uses:` line, from its
+ * `#` to the last non-blank character, or `undefined` when there is none.
+ */
+export function trailingComment(line: string): string | undefined {
+  return line.match(TRAILING_COMMENT_RE)?.[2];
+}
+
+/**
  * Version claimed by a same-line trailing comment on a SHA-pinned `uses:`
  * line — `uses: owner/action@<sha> # v1.2.3`, the form `pinnedAction()`
  * renders into every emitted workflow template.
@@ -193,9 +202,14 @@ export interface ActionPinComment {
  * A trailing comment written in the fuller `# owner/action@v1.2.3` form is
  * read the same way, and one naming a *different* action is not borrowed —
  * the same rule the leading-comment search applies.
+ *
+ * Shared with the supply-chain gate, so both read version comments one way.
  */
-function trailingVersion(line: string, action: string): string | undefined {
-  const comment = line.match(TRAILING_COMMENT_RE)?.[1];
+export function trailingVersion(
+  line: string,
+  action: string,
+): string | undefined {
+  const comment = trailingComment(line);
   if (comment === undefined) return undefined;
   const qualified = comment.match(PIN_COMMENT_RE);
   if (qualified) return qualified[1] === action ? qualified[2] : undefined;
@@ -205,10 +219,10 @@ function trailingVersion(line: string, action: string): string | undefined {
 /**
  * Version a leading `# owner/action@version` comment claims for `action`,
  * searched up to three lines above `index` so an intervening
- * `- name:`/blank line does not hide it.
+ * `- name:`/blank line does not hide it. Shared with the supply-chain gate.
  */
-function leadingVersion(
-  lines: string[],
+export function leadingVersion(
+  lines: readonly string[],
   index: number,
   action: string,
 ): string | undefined {

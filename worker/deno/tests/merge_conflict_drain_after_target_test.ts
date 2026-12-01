@@ -30,6 +30,7 @@ import {
   resolveRunTimeline,
   setRunTimeline,
 } from "../lib/run_timeline.ts";
+import { reviewHoldNeverCalled } from "./support/pr_live_state_stub.ts";
 import type { LogContext, Logger } from "../types.ts";
 
 const HOUR_MS = 3600_000;
@@ -148,6 +149,7 @@ Deno.test("merge-conflict drain after target - a clock past the target at drain 
 
     const result = await drainConflictingPrs({
       // Issue #1774: this PR is still open at the claim point.
+      reviewHold: reviewHoldNeverCalled,
       prLiveState: () =>
         Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
       logger: log,
@@ -208,6 +210,7 @@ Deno.test("merge-conflict drain after target - a resolution in flight completes,
 
     const result = await drainConflictingPrs({
       // Issue #1774: this PR is still open at the claim point.
+      reviewHold: reviewHoldNeverCalled,
       prLiveState: () =>
         Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
       logger: log,
@@ -248,6 +251,7 @@ Deno.test("merge-conflict drain after target - before the target both PRs are re
 
     const result = await drainConflictingPrs({
       // Issue #1774: this PR is still open at the claim point.
+      reviewHold: reviewHoldNeverCalled,
       prLiveState: () =>
         Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
       logger: log,
@@ -285,6 +289,7 @@ Deno.test("merge-conflict drain after target - with no timeline set the drain is
 
   const result = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: log,
@@ -319,6 +324,7 @@ Deno.test("merge-conflict drain after target - with deferral tracking the refusa
 
     const result = await drainConflictingPrs({
       // Issue #1774: this PR is still open at the claim point.
+      reviewHold: reviewHoldNeverCalled,
       prLiveState: () =>
         Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
       logger: log,

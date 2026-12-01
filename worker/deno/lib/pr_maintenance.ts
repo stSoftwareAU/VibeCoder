@@ -792,6 +792,40 @@ function logReviewSkip(
 }
 
 /**
+ * The one owner of "which CHANGES_REQUESTED review the feedback scan actions"
+ * (Issue #5697). The merge-conflict drain's review hold calls it too, so the
+ * two never disagree about whether a change request is still outstanding.
+ *
+ * Returns why the review is not actioned, or `null` when it is actionable:
+ * - `"own-review"` — the host's own review.
+ * - `"unauthorised"` — the reviewer is neither an authorised commenter nor a
+ *   trusted review bot (Issue #185, Issue #1857).
+ * - `"empty-body"` — authorised, but it carries no body to act on.
+ *
+ * @param review - The outstanding review to judge
+ * @param ctx - The host login, the commenter check and the trusted bots
+ * @returns The skip reason, or `null` when the review is actionable
+ */
+export function changeRequestSkipReason(
+  review: PrReview,
+  ctx: {
+    githubUser: string;
+    isAuthorisedCommenter: (login: string) => boolean;
+    trustedReviewBots: readonly string[];
+  },
+): "own-review" | "unauthorised" | "empty-body" | null {
+  if (review.login === ctx.githubUser) return "own-review";
+  if (
+    !ctx.isAuthorisedCommenter(review.login) &&
+    !ctx.trustedReviewBots.includes(review.login)
+  ) {
+    return "unauthorised";
+  }
+  if (!review.body.trim()) return "empty-body";
+  return null;
+}
+
+/**
  * Fetch every submitted review on a PR, whatever its state (Issue #2697).
  *
  * All states are read so a reviewer's later review can supersede an earlier
@@ -805,7 +839,7 @@ function logReviewSkip(
  * @param logger - Where a failed read is reported
  * @returns Every review, in GitHub's list order
  */
-async function fetchPrReviews(
+export async function fetchPrReviews(
   repo: string,
   prNumber: number,
   ghCommandFn: (args: string[]) => Promise<string>,
@@ -1327,7 +1361,14 @@ export async function findPrCommentsToFix(
         logReviewSkip(logger, repo, prNumber, review.id, reason);
       }
       for (const review of outstanding) {
-        if (review.login === githubUser) {
+        // Issue #185 (SEC-8f21c4a0e7b3) and Issue #1857 (trusted review bots)
+        // stay enforced inside changeRequestSkipReason (Issue #5697).
+        const skip = changeRequestSkipReason(review, {
+          githubUser,
+          isAuthorisedCommenter,
+          trustedReviewBots,
+        });
+        if (skip === "own-review") {
           logReviewSkip(
             logger,
             repo,
@@ -1344,10 +1385,7 @@ export async function findPrCommentsToFix(
         // allowlisted or not — could steer the run's own hand-off message.
         // Trusted review bots (Issue #1857) stay actionable on this path too,
         // exactly as they do for review comments.
-        if (
-          !isAuthorisedCommenter(review.login) &&
-          !trustedReviewBots.includes(review.login)
-        ) {
+        if (skip === "unauthorised") {
           logger.security(
             "UNAUTHORISED_REVIEW_SKIPPED",
             `Skipping CHANGES_REQUESTED review on ${repo}#${prNumber} from ` +
@@ -1366,7 +1404,7 @@ export async function findPrCommentsToFix(
             fetchPrSubAgentTier(repo, prNumber, ghCommandFn, logger),
         });
 
-        if (!review.body.trim()) {
+        if (skip === "empty-body") {
           logReviewSkip(
             logger,
             repo,

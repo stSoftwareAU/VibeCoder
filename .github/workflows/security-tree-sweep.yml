@@ -56,29 +56,25 @@ jobs:
       REPORT: ${{ github.workspace }}/.sweep/security-tree-sweep.md
     steps:
       - name: Checkout code
-        # actions/checkout@v7.0.1
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Install Deno
-        # denoland/setup-deno@v2.0.5
-        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version-file: .deno-version
 
       # Issue #2619: warm the Deno module cache across runs, as the validate job does.
       - name: Cache Deno modules
-        # actions/cache@v6.1.0
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/deno
           key: deno-${{ runner.os }}-${{ hashFiles('worker/deno/deno.lock') }}
           # Exact key only, no restore-keys (Issue #4404, GHA-SUPPLY-010).
 
       - name: Initialise CodeQL (JavaScript/TypeScript, SARIF kept local)
-        # github/codeql-action/init@v4.39.5
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: javascript-typescript
           # The default query pack; the sweep, not CodeQL, decides severity
@@ -86,8 +82,7 @@ jobs:
           queries: security-and-quality
 
       - name: Analyse with CodeQL
-        # github/codeql-action/analyze@v4.39.5
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: security-tree-sweep
           upload: never
@@ -162,8 +157,7 @@ jobs:
 
       - name: Upload the sweep report and scanner outputs
         if: always()
-        # actions/upload-artifact@v7.0.2
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: security-tree-sweep
           path: |
