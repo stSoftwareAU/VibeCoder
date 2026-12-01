@@ -75,6 +75,13 @@ escalation.
    test-file deletion is never by itself a reason to hold a PR. The worker's
    pre-PR verifier applies the same brief
    (`prompts/pr_review_brief/prompt.md`, step 5).
+   Two deterministic checks run whatever the model classified the change as
+   (Issue #5692), in `scripts/regression_scan.ts` and `scripts/test_change_policy.ts`:
+   (a) test declarations or assertions present at the merge base but gone at
+   the head of an edited test file, with no note for that file, are a finding
+   (re-wrapped or moved statements do not count); (b) an `expected-value` note
+   is a finding when the base branch set the replaced expectation after the
+   governing issue was created. The pre-PR verifier does not run them.
    - An unjustified removal, skip, weakening or lowered threshold, deletion of
      a failing useful test, or a test changed to make the build pass is a
      blocking finding: the PR goes back to the fleet with a request for

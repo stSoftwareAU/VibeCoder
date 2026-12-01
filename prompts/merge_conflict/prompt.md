@@ -25,6 +25,8 @@ Forbidden, in every case:
 
 The one exception is a genuine **duplicate**: both sides added the *same* content (a list entry, an import, an identical guard). Then keeping it once *is* keeping both. Say so explicitly in your reply when you make that call.
 
+**Tests the base added or changed are kept (Issue #5692).** Keep every test and assertion the base branch added or changed. Never weaken, delete or skip an assertion, or change an expected value to match the code, to make a check pass. A resolution that drops one is lost protection the fleet reviewer flags, and its test-change policy (rule 3 of **Test-Driven Development (TDD)** in `CODING-STANDARDS.md`) applies to the merge head.
+
 ### Where Both Sides Cannot Stand — Judge, and Name the Call
 
 Some conflicts genuinely contradict: the same constant set to two different values, two incompatible shapes for one function, a guard one side added and the other deliberately removed. **Resolve those too.** Read the code on both sides, read the **Originating Issues** block below when one is present, and resolve to the outcome **both intents are best served by** — the merge a careful engineer who understood both changes would write.

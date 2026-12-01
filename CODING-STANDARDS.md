@@ -430,7 +430,10 @@ the owner is separately scoped work; do not attach it to ordinary PR runs.
    block the pull request for this was removed (Issue #4234). The requirement
    shows the new value is right, not that the edited test still checks
    anything: each edited expectation must preserve meaningful protection under
-   **An edited expectation must still go red without its guard** below.
+   **An edited expectation must still go red without its guard** below. The rule holds on every
+   path that changes a test, including tests gained by merging the base branch;
+   see **Every path that changes a test keeps the base's protection** below
+   (Issue #5692).
 4. Every test must exercise real code: source a module, call a function with
    test data, and assert on results, exit codes, or side effects. Tests should
    continue to pass when the implementation is refactored without changing its
@@ -944,6 +947,24 @@ and positive and negative cases; restore a lost assertion or move the lost
 check to a test that still covers it. Record the remaining coverage in the
 Test Plan. Losing meaningful regression protection is a blocking self-review
 finding; a synthetic break of each edited expectation is not required.
+
+**Every path that changes a test keeps the base's protection (Issue #5692).**
+The test-change rule applies on issue implementation, review-fix, CI repair,
+conflict resolution and milestone rollup alike, and covers tests the branch
+gained by merging the base branch: a merge resolution that drops or rewrites a
+base test is lost protection. An issue's text authorises a new expected value
+only while no newer trusted contract supersedes it: when the base branch
+changed that expectation after the issue was filed, keep the newer expectation
+or cite a newer governing issue that requires the change. The fleet reviewer
+checks this deterministically, whatever the model classified the test change
+as: (a) every edited test file is compared at the PR head with the merge base,
+and a finding is raised when test declarations or assertions are gone with no
+test-change note for that file (a statement only re-wrapped or moved into
+another changed test file is not gone); (b) an `expected-value` note is a
+finding when the base set the replaced expectation in a commit made after the
+governing issue was created. Identical source lines or call counts are never
+demanded; a moved or replacement test, and removal of a "how" assertion, stay
+allowed with a note.
 
 **A test must be able to fail on the wrong input.** An assertion that
 something does *not* happen needs a fixture containing the forbidden thing:

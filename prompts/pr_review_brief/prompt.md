@@ -200,6 +200,18 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    The code verifies the cited coverage and the governing issue at the head;
    a claim you make alone never approves a change. The worker's pre-PR
    verifier applies this same policy, because it uses this brief.
+   Judge test changes against the base, including tests the branch gained or
+   lost when it merged the base branch: a merge resolution that drops or
+   rewrites a base test is meaningful. Issue text alone does not justify an
+   `expected-value` change when the base branch changed that expectation after
+   the issue was filed; that is unjustified unless a newer governing issue
+   requires it (Issue #5692). The fleet reviewer's code checks this whatever
+   you classified the change as: (a) a finding when an edited test file's
+   declarations or assertions are gone at the head with no `testChangeNotes`
+   entry for that file (a statement only re-wrapped or moved into another
+   changed test file is not gone), and (b) a finding on an `expected-value`
+   note when the base set the replaced expectation after the issue was created.
+   The pre-PR verifier does not run these code checks.
 6. {{PREVIOUS_FINDINGS}}
 7. Repo review checklists: {{REVIEW_CHECKLISTS}}
    When that is empty, the repo has no checklist that applies to this

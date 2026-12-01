@@ -1461,6 +1461,24 @@ check to a test that still covers it. Record the remaining coverage in the
 Test Plan. Losing meaningful regression protection is a blocking self-review
 finding; a synthetic break of each edited expectation is not required.
 
+**Every path that changes a test keeps the base's protection (Issue #5692).**
+The test-change rule applies on issue implementation, review-fix, CI repair,
+conflict resolution and milestone rollup alike, and covers tests the branch
+gained by merging the base branch: a merge resolution that drops or rewrites a
+base test is lost protection. An issue's text authorises a new expected value
+only while no newer trusted contract supersedes it: when the base branch
+changed that expectation after the issue was filed, keep the newer expectation
+or cite a newer governing issue that requires the change. The fleet reviewer
+checks this deterministically, whatever the model classified the test change
+as: (a) every edited test file is compared at the PR head with the merge base,
+and a finding is raised when test declarations or assertions are gone with no
+test-change note for that file (a statement only re-wrapped or moved into
+another changed test file is not gone); (b) an `expected-value` note is a
+finding when the base set the replaced expectation in a commit made after the
+governing issue was created. Identical source lines or call counts are never
+demanded; a moved or replacement test, and removal of a "how" assertion, stay
+allowed with a note.
+
 **A test must be able to fail on the wrong input.** An assertion that
 something does *not* happen needs a fixture containing the forbidden thing:
 a token to redact, an earlier value to exclude, or an operation that would

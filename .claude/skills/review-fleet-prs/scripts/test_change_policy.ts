@@ -32,6 +32,14 @@ import {
   unsettledHistoryWindows,
 } from "../../../../worker/deno/lib/issue_edit_actor.ts";
 import type { RunGh } from "./needs_human.ts";
+import {
+  asRecord,
+  firstLine,
+  isNotFound,
+  probeContents,
+  validBaseRef,
+} from "./gh_contents.ts";
+import { scanRemovedProtection, squash } from "./regression_scan.ts";
 import { MAX_GOVERNING_ISSUES } from "../../../../worker/deno/lib/governing_issue_limits.ts";
 
 const DEFAULT_CONFIG = new URL("../../../../.config.json", import.meta.url);
@@ -89,6 +97,7 @@ export interface GoverningIssue {
   number: number;
   title: string;
   body: string;
+  createdAt?: string; // the issue API's `created_at` (Issue #5692)
   source: "closing" | "worker-branch" | "part-of";
 }
 
@@ -132,24 +141,6 @@ const isRepo = (v: unknown): v is string =>
   typeof v === "string" && REPO_PATTERN.test(v);
 const isPositiveInt = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v > 0;
-
-function asRecord(v: unknown): Record<string, unknown> | undefined {
-  return typeof v === "object" && v !== null && !Array.isArray(v)
-    ? v as Record<string, unknown>
-    : undefined;
-}
-
-// The first non-blank line of an error, for a retry reason or a problem.
-function firstLine(e: unknown): string {
-  const message = e instanceof Error ? e.message : String(e);
-  return message.split("\n").map((l) => l.trim()).find((l) => l !== "") ??
-    "gh failed";
-}
-
-const isNotFound = (e: unknown): boolean => {
-  const message = e instanceof Error ? e.message : String(e);
-  return /HTTP 404|Not Found/i.test(message);
-};
 
 export const normaliseWs = (s: string): string => s.replace(/\s+/g, " ").trim();
 
@@ -595,6 +586,7 @@ export async function resolveGoverningIssues(
       number: c.number,
       title: typeof x.title === "string" ? x.title : "",
       body: typeof x.body === "string" ? x.body : "",
+      ...(typeof x.created_at === "string" ? { createdAt: x.created_at } : {}),
       source: c.source,
     });
   }
@@ -614,55 +606,6 @@ function coveragePathProblem(path: string): string | null {
   }
   if (path.includes("//")) return "contains //";
   return null;
-}
-
-type Probe =
-  | { state: "present"; text: string }
-  | { state: "absent" }
-  | { state: "not-file" }
-  | { state: "unreadable" }
-  | { state: "error"; message: string };
-
-// One contents read at a ref (the head sha, or the base branch name). 404 is
-// absent; any other gh error is an error, which the caller turns into a retry.
-async function probeContents(
-  repo: string,
-  path: string,
-  ref: string,
-  runGh: RunGh,
-): Promise<Probe> {
-  const encoded = path.split("/").map((s) => encodeURIComponent(s)).join("/");
-  let raw: string;
-  try {
-    raw = await runGh([
-      "api",
-      `repos/${repo}/contents/${encoded}?ref=${encodeURIComponent(ref)}`,
-    ]);
-  } catch (e) {
-    if (isNotFound(e)) return { state: "absent" };
-    return { state: "error", message: firstLine(e) };
-  }
-  let body: Record<string, unknown> | undefined;
-  try {
-    body = asRecord(JSON.parse(raw));
-  } catch {
-    return { state: "unreadable" };
-  }
-  const content = body?.content;
-  if (typeof content !== "string") return { state: "not-file" };
-  if (body?.encoding !== undefined && body.encoding !== "base64") {
-    return { state: "unreadable" };
-  }
-  try {
-    const bin = atob(content.replace(/\s/g, ""));
-    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-    return {
-      state: "present",
-      text: new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-    };
-  } catch {
-    return { state: "unreadable" };
-  }
 }
 
 interface Problem {
@@ -714,14 +657,6 @@ function notFileOrUnreadable(
       problem: `${label} ${where} could not be read as text at ${at}`,
       fix: `Cite a UTF-8 text file that exists at ${at}`,
     };
-}
-
-// A base branch name that can be put in a contents query, or undefined.
-const BASE_REF_PATTERN = /^[A-Za-z0-9_.\/-]{1,200}$/;
-function validBaseRef(v: unknown): string | undefined {
-  return typeof v === "string" && BASE_REF_PATTERN.test(v) && !v.includes("..")
-    ? v
-    : undefined;
 }
 
 // A `gone` entry must name something that existed at the base ref: an
@@ -1069,10 +1004,142 @@ async function checkNote(
   };
 }
 
+const STATEMENT_LIST_MAX = 3;
+
+// Up to three statements in backticks, then how many more there are.
+function statementList(statements: readonly string[]): string {
+  const shown = statements.slice(0, STATEMENT_LIST_MAX)
+    .map((x) => `\`${plain(x)}\``).join(", ");
+  const more = statements.length - STATEMENT_LIST_MAX;
+  return more > 0 ? `${shown} (and ${more} more)` : shown;
+}
+
+const SUPERSEDED_FIX =
+  "Keep the newer expectation, or link a governing issue filed after that change that requires the new value";
+
+interface SupersededOutcome {
+  problems: Problem[];
+  retry?: string;
+}
+
+// An expected-value change whose old value the base branch set after the
+// governing issue was filed: issue text alone does not authorise replacing a
+// newer contract (Issue #5692).
+async function checkSuperseded(
+  note: TestChangeNote,
+  lost: readonly string[],
+  mergeBase: string,
+  ctx: Context,
+): Promise<SupersededOutcome> {
+  const quote = normaliseWs(note.requirementQuote ?? "") !== ""
+    ? normaliseWs(note.requirementQuote ?? "")
+    : normaliseWs(note.criterionQuote ?? "");
+  const holding = ctx.governing.issues.filter((i) => quoteFound(quote, [i]));
+  if (holding.length === 0) return { problems: [] };
+  if (holding.some((i) => i.createdAt === undefined)) {
+    return {
+      problems: [{
+        problem:
+          "the superseded-contract check could not run: a governing issue holding the quote has no creation time",
+        fix:
+          "Quote text from a governing issue whose creation time is readable",
+      }],
+    };
+  }
+  const newest = holding.reduce((a, b) =>
+    Date.parse(b.createdAt!) > Date.parse(a.createdAt!) ? b : a
+  );
+  const issueTime = newest.createdAt!;
+  const issueRef = `${newest.repo}#${newest.number}`;
+  const encodedPath = note.file.split("/").map((x) => encodeURIComponent(x))
+    .join("/");
+  let commits: unknown;
+  try {
+    commits = JSON.parse(
+      await ctx.runGh([
+        "api",
+        `repos/${ctx.pr.repo}/commits?sha=${mergeBase}&path=${encodedPath}&since=${
+          encodeURIComponent(issueTime)
+        }&per_page=11`,
+        "--jq",
+        "[.[] | {sha, date: .commit.committer.date}]",
+      ]),
+    );
+  } catch (e) {
+    return { problems: [], retry: plain(firstLine(e)) };
+  }
+  if (!Array.isArray(commits)) {
+    return { problems: [], retry: "base commit list is not a list" };
+  }
+  if (commits.length >= 11) {
+    return {
+      problems: [{
+        problem:
+          "too many base changes since the issue to check: the superseded-contract check cannot finish",
+        fix: SUPERSEDED_FIX,
+      }],
+    };
+  }
+  const problems: Problem[] = [];
+  const squashedLost = lost.map((x) => ({ text: x, sq: squash(x) }));
+  for (const c of commits) {
+    const r = asRecord(c);
+    const sha = typeof r?.sha === "string" ? r.sha : "";
+    if (!/^[0-9a-f]{40}$/.test(sha)) {
+      return { problems: [], retry: "base commit list has an invalid sha" };
+    }
+    const date = typeof r?.date === "string" ? r.date : "unknown date";
+    let files: unknown;
+    try {
+      files = JSON.parse(
+        await ctx.runGh([
+          "api",
+          `repos/${ctx.pr.repo}/commits/${sha}`,
+          "--jq",
+          "[.files[] | {filename, patch}]",
+        ]),
+      );
+    } catch (e) {
+      return { problems: [], retry: plain(firstLine(e)) };
+    }
+    const entry = (Array.isArray(files) ? files : []).map(asRecord).find((f) =>
+      f?.filename === note.file
+    );
+    if (typeof entry?.patch !== "string") {
+      problems.push({
+        problem: `the superseded-contract check could not run: the change ${
+          sha.slice(0, 7)
+        } to this file has no readable patch`,
+        fix: SUPERSEDED_FIX,
+      });
+      continue;
+    }
+    const added = squash(
+      entry.patch.split("\n")
+        .filter((l) => l.startsWith("+") && !l.startsWith("+++"))
+        .map((l) => l.slice(1)).join("\n"),
+    );
+    const hit = squashedLost.find((l) => l.sq !== "" && added.includes(l.sq));
+    if (hit !== undefined) {
+      problems.push({
+        problem:
+          `the test change replaces an expectation the base branch set in ${
+            sha.slice(0, 7)
+          } (${date}) after ${issueRef} was filed (${issueTime}): issue text alone does not authorise replacing a newer contract \u2014 \`${
+            plain(hit.text)
+          }\``,
+        fix: SUPERSEDED_FIX,
+      });
+    }
+  }
+  return { problems };
+}
+
 /**
- * Assess the test changes of one PR. Not applicable (`checked: false`, gh
- * never called) unless the review says the test changes are meaningful or a
- * test file was removed.
+ * Assess the test changes of one PR. Not applicable (`checked: false`) unless
+ * the review says the test changes are meaningful, a test file was removed, or
+ * the regression scan (Issue #5692) found an edited test file that lost
+ * declarations or assertions at the head.
  */
 export async function assessTestChanges(
   pr: AssessedPr,
@@ -1084,7 +1151,9 @@ export async function assessTestChanges(
   runGh: RunGh,
 ): Promise<TestChangeAssessment> {
   const removed = pr.testChanges.removed;
-  if (review.testChanges !== "meaningful" && removed.length === 0) {
+  const edited = pr.testChanges.edited;
+  const quiet = review.testChanges !== "meaningful" && removed.length === 0;
+  if (quiet && edited.length === 0) {
     return { checked: false, findings: [], ownerReasons: [], approved: [] };
   }
   if (!isRepo(pr.repo) || !isPositiveInt(pr.number)) {
@@ -1093,6 +1162,47 @@ export async function assessTestChanges(
     );
   }
   const notes = review.testChangeNotes;
+  const retryOf = (retry: string): TestChangeAssessment => ({
+    checked: true,
+    findings: [],
+    ownerReasons: [],
+    approved: [],
+    retry,
+  });
+
+  const scan = await scanRemovedProtection(pr, runGh);
+  if (scan.retry !== undefined) return retryOf(plain(scan.retry));
+  const scanFindings: Finding[] = [];
+  for (const [file, statements] of scan.lost) {
+    if (notes.some((n) => n.file === file)) continue;
+    scanFindings.push({
+      file,
+      line: 0,
+      problem:
+        `test protection removed with no review note: these test declarations or assertions are gone at the head and were not moved to another changed test file: ${
+          statementList(statements)
+        }`,
+      fix:
+        "Restore them, or add a testChangeNotes entry for this file naming what is obsolete and what still covers it",
+    });
+  }
+  for (const n of scan.notScanned) {
+    if (notes.some((x) => x.file === n.file)) continue;
+    scanFindings.push({
+      file: n.file,
+      line: 0,
+      problem:
+        `test protection could not be scanned for this edited test file: ${
+          plain(n.reason)
+        }`,
+      fix:
+        "Add a testChangeNotes entry for this file naming what changed and what still covers it",
+    });
+  }
+  if (quiet && scanFindings.length === 0 && scan.lost.size === 0) {
+    return { checked: false, findings: [], ownerReasons: [], approved: [] };
+  }
+
   const noNotes: Finding[] = review.testChanges === "meaningful" &&
       notes.length === 0 && removed.length === 0
     ? [{
@@ -1114,17 +1224,9 @@ export async function assessTestChanges(
   const fetchProblem = governing.problems.find((p) =>
     p.startsWith(FETCH_FAILED)
   );
-  if (fetchProblem !== undefined) {
-    return {
-      checked: true,
-      findings: [],
-      ownerReasons: [],
-      approved: [],
-      retry: plain(fetchProblem),
-    };
-  }
+  if (fetchProblem !== undefined) return retryOf(plain(fetchProblem));
 
-  const findings: Finding[] = [...noNotes];
+  const findings: Finding[] = [...noNotes, ...scanFindings];
   for (const file of removed) {
     if (!notes.some((n) => n.file === file)) {
       findings.push({
@@ -1143,15 +1245,7 @@ export async function assessTestChanges(
   const approved: ApprovedTestChange[] = [];
   for (const note of notes) {
     const outcome = await checkNote(note, ctx);
-    if (outcome.retry !== undefined) {
-      return {
-        checked: true,
-        findings: [],
-        ownerReasons: [],
-        approved: [],
-        retry: outcome.retry,
-      };
-    }
+    if (outcome.retry !== undefined) return retryOf(outcome.retry);
     for (const p of outcome.problems) {
       findings.push({
         file: note.file,
@@ -1160,8 +1254,29 @@ export async function assessTestChanges(
         fix: p.fix,
       });
     }
+    const lost = scan.lost.get(note.file);
+    let superseded = false;
+    if (
+      note.kind === "expected-value" && lost !== undefined &&
+      scan.mergeBase !== undefined && note.verdict !== "owner" &&
+      !BLOCKED_KINDS.has(note.kind)
+    ) {
+      const s = await checkSuperseded(note, lost, scan.mergeBase, ctx);
+      if (s.retry !== undefined) return retryOf(s.retry);
+      for (const p of s.problems) {
+        findings.push({
+          file: note.file,
+          line: note.line,
+          problem: p.problem,
+          fix: p.fix,
+        });
+      }
+      superseded = s.problems.length > 0;
+    }
     if (outcome.owner !== undefined) ownerReasons.push(outcome.owner);
-    if (outcome.approved !== undefined) approved.push(outcome.approved);
+    if (outcome.approved !== undefined && !superseded) {
+      approved.push(outcome.approved);
+    }
   }
   return { checked: true, findings, ownerReasons, approved };
 }
