@@ -1025,6 +1025,10 @@ async function executeClaudeBody(
       ...(ctx.parentOwnerDirection
         ? { parentOwnerDirection: ctx.parentOwnerDirection }
         : {}),
+      // Per-claim intent revalidation record (Issue #5690).
+      ...(ctx.intentRevalidation
+        ? { intentRevalidation: ctx.intentRevalidation }
+        : {}),
       qualityInstructions,
       customInstructions,
       milestoneBranch: state.milestoneBranch,
