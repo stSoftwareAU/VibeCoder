@@ -124,7 +124,12 @@ function harness(
     releaseToolVersions: (_repoDir, tag) =>
       Promise.resolve({
         ok: true,
-        value: { kind: "manifest", tag, tools: { ...RELEASE_TOOLS } },
+        value: {
+          kind: "manifest",
+          tag,
+          tools: { ...RELEASE_TOOLS },
+          provenance: { verified: true },
+        },
       }),
     ...overrides,
   };
@@ -680,6 +685,84 @@ Deno.test("runUpdateModeSetup - a non-interactive fresh config with no manifest 
       h.said.some((line) => line.includes(RELEASE_MANIFEST_ASSET)),
       "the reason the host was not pinned must be stated",
     );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+/** A release whose manifest could not be verified (Issue #5677). */
+const UNVERIFIED: Partial<UpdateModeSetupDeps> = {
+  releaseToolVersions: (_repoDir, tag) =>
+    Promise.resolve({
+      ok: true,
+      value: {
+        kind: "manifest",
+        tag,
+        tools: { ...RELEASE_TOOLS },
+        provenance: {
+          verified: false,
+          warning: `Release ${tag}'s tool-versions.json has no verified ` +
+            `build provenance: no valid Sigstore verifiers could be initialized`,
+        },
+      },
+    }),
+};
+
+Deno.test("runUpdateModeSetup - an unverified manifest warns with its cause and still offers its versions", async () => {
+  const { dir, path } = await tempConfig({});
+  try {
+    const h = harness(["", "", "", "", ""], UNVERIFIED);
+    const result = await runUpdateModeSetup({
+      configExisted: false,
+      repoDir: dir,
+      configPath: path,
+      deps: h.deps,
+    });
+
+    assert(result.ok);
+    const warning = h.said.find((line) =>
+      line.includes("no verified build provenance")
+    );
+    assert(warning, "the provenance warning must be said");
+    assertStringIncludes(
+      warning,
+      "no valid Sigstore verifiers could be initialized",
+    );
+    const config = await readConfig(path);
+    assertEquals(config.pinned_ref, LATEST_RELEASE);
+    assertEquals(config.pinned_tool_versions, RELEASE_TOOLS);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("runUpdateModeSetup - a non-interactive run with an unverified manifest warns and still pins", async () => {
+  const { dir, path } = await tempConfig({ repos: ["org/repo"] });
+  try {
+    const h = harness([], {
+      ...UNVERIFIED,
+      interactive: () => false,
+      ask: () => {
+        throw new Error("a non-interactive run must not prompt");
+      },
+    });
+    const result = await runUpdateModeSetup({
+      configExisted: false,
+      repoDir: dir,
+      configPath: path,
+      deps: h.deps,
+    });
+
+    assert(result.ok);
+    assertEquals(
+      h.said.filter((line) => line.includes("no verified build provenance"))
+        .length,
+      1,
+    );
+    const config = await readConfig(path);
+    assertEquals(config.update_mode, "frozen");
+    assertEquals(config.pinned_ref, LATEST_RELEASE);
+    assertEquals(config.pinned_tool_versions, RELEASE_TOOLS);
   } finally {
     await Deno.remove(dir, { recursive: true });
   }
