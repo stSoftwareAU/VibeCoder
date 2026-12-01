@@ -28,6 +28,14 @@ import {
   type VerifyBeforePushOptions,
   verifyMergeBeforePush,
 } from "../lib/merge_fast_checks.ts";
+import {
+  commit,
+  git as fixtureGit,
+  head,
+  realGit,
+  withTempDir,
+  write,
+} from "./support/delivered_fix_fixture.ts";
 
 /** What the passing check ran. */
 const PASSED_RAN = ["deno lint in /merge-tree/pkgs/app"];
@@ -208,4 +216,60 @@ Deno.test("verifyMergeBeforePush: a guard that cannot run defers the push, and n
   });
   assertEquals(h.agentCalls.length, 0);
   assertEquals(h.guardInputs.length, 1);
+});
+
+Deno.test("verifyMergeBeforePush: the default delivered-fix guard reads the real merged tree and spends a repair round on a restored cap (Issue #5691)", async () => {
+  await withTempDir(async (dir) => {
+    await fixtureGit(dir, ["init", "-q"]);
+    await fixtureGit(dir, ["symbolic-ref", "HEAD", "refs/heads/main"]);
+    await write(dir, { "src/caps.ts": "export const SAFETY_CAP = 30_840;\n" });
+    await commit(dir, "Seed the safety cap");
+    await fixtureGit(dir, ["checkout", "-q", "-b", "feature"]);
+    await write(dir, {
+      "src/replay.ts": "export const REPLAY_BUDGET = 30_840;\n",
+    });
+    await commit(dir, "Add the replay budget");
+    await fixtureGit(dir, ["checkout", "-q", "main"]);
+    await write(dir, { "src/caps.ts": "export const SAFETY_CAP = 2_200;\n" });
+    await commit(dir, "Cap the safety limit (Issue #1)");
+    await fixtureGit(dir, [
+      "update-ref",
+      "refs/remotes/origin/main",
+      await head(dir),
+    ]);
+    await fixtureGit(dir, ["checkout", "-q", "feature"]);
+    const headBeforeMerge = await head(dir);
+    await fixtureGit(dir, ["merge", "-q", "--no-edit", "main"]);
+
+    const agentCalls: MergeConflictRepairContext[] = [];
+    const result = await verifyMergeBeforePush({
+      repoDir: dir,
+      headBeforeMerge,
+      baseBranch: "main",
+      git: realGit(dir),
+      park: () => Promise.resolve(null),
+      runChecks: () => Promise.resolve(PASSED),
+      runRepairAgent: async (repair) => {
+        agentCalls.push(repair);
+        await write(dir, {
+          "src/replay.ts": "export const REPLAY_BUDGET = 2_200;\n",
+        });
+        await commit(dir, "Use the delivered cap");
+        return AGENT_OK;
+      },
+      logger: makeLogger(),
+    });
+
+    assertEquals(result, {
+      kind: "passed",
+      ran: PASSED_RAN,
+      leftToCi: [],
+      repairRounds: 1,
+    });
+    assertEquals(agentCalls.length, 1);
+    const repair = agentCalls[0]!;
+    assertEquals(repair.failingCommand, DELIVERED_FIX_GUARD_COMMAND);
+    assertStringIncludes(repair.output, "30840");
+    assertStringIncludes(repair.output, "src/replay.ts");
+  });
 });
