@@ -89,6 +89,7 @@ import {
   startBabysitterAppAuth,
 } from "../lib/fleet_babysitter_app.ts";
 import { selectBabysitterRepositories } from "../lib/fleet_babysitter_repositories.ts";
+import { readCargoGitDependencyRepos } from "../lib/cargo_git_dependency_repos.ts";
 import type { FetchFn } from "../lib/github_app_auth.ts";
 import {
   babysitterHostCredentialPaths,
@@ -2515,6 +2516,39 @@ export async function babysitterChromiumSelfCheck(
 }
 
 /**
+ * The same-owner cargo git dependencies of the repair clone that the agent's
+ * read-only token must also reach, so cargo in the container can fetch a
+ * private sibling crate (Issue #5704). Only repositories the App installation
+ * reaches are kept; any other is named in the log and left out, so its fetch
+ * fails as before. A clone with no such dependency costs no API call.
+ */
+export async function readableCargoDependencies(
+  app: BabysitterAppConfig,
+  repo: string,
+  clone: string,
+  deps: {
+    accessible: () => Promise<ReadonlySet<string>>;
+    log: (message: string) => void;
+  },
+): Promise<string[]> {
+  const owner = repo.split("/")[0]!;
+  const named = (await readCargoGitDependencyRepos(clone, owner)).filter(
+    (dep) => dep.toLowerCase() !== repo.toLowerCase(),
+  );
+  if (!named.length) return [];
+  const accessible = await deps.accessible();
+  const outside = named.filter((dep) => !accessible.has(dep.toLowerCase()));
+  if (outside.length) {
+    deps.log(
+      `${repo}: cargo git dependencies outside the babysitter App installation stay unreadable to the repair agent: ${
+        outside.join(", ")
+      } (App ${app.appId})`,
+    );
+  }
+  return named.filter((dep) => accessible.has(dep.toLowerCase()));
+}
+
+/**
  * Runs one babysitter repair session in the worker container (Issue #4770).
  * Mints the agent's read-only token and bounds the session by its expiry. The
  * repair runs through {@link runBabysitterRepairContainer} with no host
@@ -2548,13 +2582,22 @@ export async function startBabysitterAgent(
     /** The PR's base branch, forwarded to the in-container pre-push gate. */
     baseBranch?: string;
     container?: Partial<BabysitterContainerDeps>;
+    /** Repositories the App installation reaches, lower-case (Issue #5704). */
+    accessibleRepositories?: () => Promise<ReadonlySet<string>>;
+    log?: (message: string) => void;
   },
   beforeSpawn: () => Promise<boolean>,
 ): Promise<boolean> {
+  const fetchFn = options.fetchFn ?? globalThis.fetch;
   const minted = await mintBabysitterAgentToken(
     app,
     repo,
-    options.fetchFn ?? globalThis.fetch,
+    fetchFn,
+    await readableCargoDependencies(app, repo, options.dir, {
+      accessible: options.accessibleRepositories ??
+        (() => accessibleBabysitterRepositories(app, fetchFn)),
+      log: options.log ?? console.log,
+    }),
   );
   options.onTokenExpiry?.(minted.expiresAt);
   const sessionMs = Math.min(
