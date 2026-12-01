@@ -1119,6 +1119,19 @@ here as everywhere else: never report an unperformed check as a pass.
 Issues **without** the `bug` label are unaffected — emit the block only when the
 issue carries that label.
 
+### Confirmed escaped regression — record why it escaped
+
+When the fixed defect is a confirmed regression of behaviour that used to work,
+or this issue is an owner-scoped audit, the PR summary MAY carry an optional
+`## Escaped Regression` block: one `json` object with every key present (`repo`,
+`contractKey`, `contract`, `classification`, `scope`, `introducedBy`,
+`attributionGap`, `detectedBy`, `missed`, `pattern`, `prevention`, `confirmedAt`).
+Field rules: `docs/ESCAPED-REGRESSIONS.md`.
+
+- Say `pre-existing` or `authorised-behaviour` in `classification` when the evidence shows that. Where the introducing change is unknown, use `introducedBy: null` with an `attributionGap` reason; never guess.
+- No gate reads this block. Never add it for any other fix.
+- Name only the repository's own refs in the block.
+
 ## PR Raising Requirements
 
 When creating the PR, include evidence based on the type of change:

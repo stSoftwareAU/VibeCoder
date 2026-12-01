@@ -1,0 +1,262 @@
+/** Tests the escaped-regression block parser and classifier (Issue #5695). */
+import { assert, assertEquals, assertThrows } from "@std/assert";
+import {
+  classifyEscapedRegression,
+  type EscapedRegressionRecord,
+  EscapedRegressionRecordError,
+  parseEscapedRegressionBlock,
+  validateEscapedRegressionRecord,
+} from "../lib/escaped_regression.ts";
+
+const FENCE = "```";
+
+const BASE: EscapedRegressionRecord = {
+  repo: "org/repo",
+  contractKey: "stale-claim",
+  contract: "Closed issues are not claimed again",
+  classification: "regression",
+  scope: "confirmed",
+  introducedBy: "org/repo#4100",
+  attributionGap: null,
+  detectedBy: "org/repo#5200",
+  missed: {
+    tests: "no test covered closed issues",
+    review: "review checked the diff only",
+    merge: "merge gate ran before the regression test",
+  },
+  pattern: "state-trust",
+  prevention: "Cover closed issues in the claim regression test",
+  confirmedAt: "2026-10-05",
+};
+
+/** A fix PR summary carrying one Escaped Regression block with `json` as its body. */
+function summary(json: string): string {
+  return [
+    "# Fix PR summary",
+    "",
+    "## Escaped Regression",
+    "",
+    `${FENCE}json`,
+    json,
+    FENCE,
+    "",
+    "## Notes",
+    "",
+    "Done.",
+    "",
+  ].join("\n");
+}
+
+function withField(changes: Record<string, unknown>): Record<string, unknown> {
+  return { ...BASE, ...changes };
+}
+
+/** The refusal raised for a value, or a failure if it is accepted. */
+function refusal(value: unknown): EscapedRegressionRecordError {
+  try {
+    validateEscapedRegressionRecord(value);
+  } catch (error) {
+    assert(error instanceof EscapedRegressionRecordError);
+    return error;
+  }
+  throw new Error("expected the record to be refused");
+}
+
+Deno.test("a valid escaped-regression block parses to its fields (Issue #5695)", () => {
+  const parsed = parseEscapedRegressionBlock(
+    summary(JSON.stringify(BASE, null, 2)),
+  );
+  assertEquals(parsed.kind, "record");
+  assert(parsed.kind === "record");
+  assertEquals(parsed.record.repo, "org/repo");
+  assertEquals(parsed.record.contractKey, "stale-claim");
+  assertEquals(parsed.record.classification, "regression");
+  assertEquals(parsed.record.scope, "confirmed");
+  assertEquals(parsed.record.introducedBy, "org/repo#4100");
+  assertEquals(parsed.record.detectedBy, "org/repo#5200");
+  assertEquals(parsed.record.pattern, "state-trust");
+  assertEquals(parsed.record.confirmedAt, "2026-10-05");
+  assertEquals(parsed.record, BASE);
+});
+
+Deno.test("a full ISO timestamp is accepted and kept as the original string (Issue #5695)", () => {
+  const record = validateEscapedRegressionRecord(
+    withField({ confirmedAt: "2026-10-05T09:30:00Z" }),
+  );
+  assertEquals(record.confirmedAt, "2026-10-05T09:30:00Z");
+});
+
+Deno.test("a summary without the heading has no escaped-regression block (Issue #5695)", () => {
+  assertEquals(
+    parseEscapedRegressionBlock("# Fix PR summary\n\nNo regression here.\n"),
+    { kind: "absent" },
+  );
+});
+
+Deno.test("a heading quoted inside a code fence is ignored (Issue #5695)", () => {
+  const quoted = [
+    "The format is:",
+    "",
+    `${FENCE}`,
+    "## Escaped Regression",
+    `${FENCE}`,
+    "",
+  ].join("\n");
+  assertEquals(parseEscapedRegressionBlock(quoted), { kind: "absent" });
+});
+
+Deno.test("two escaped-regression blocks are refused (Issue #5695)", () => {
+  const twice = summary(JSON.stringify(BASE)) +
+    summary(JSON.stringify(BASE));
+  assertEquals(parseEscapedRegressionBlock(twice), {
+    kind: "invalid",
+    reason: "more than one ## Escaped Regression block",
+  });
+});
+
+Deno.test("a heading without a json fence is refused (Issue #5695)", () => {
+  const missing = "## Escaped Regression\n\nSome prose instead.\n";
+  const parsed = parseEscapedRegressionBlock(missing);
+  assertEquals(parsed.kind, "invalid");
+  assert(parsed.kind === "invalid");
+  assert(parsed.reason.includes("```json"), parsed.reason);
+  const directlyFollowed = "## Escaped Regression\n## Notes\n";
+  const followed = parseEscapedRegressionBlock(directlyFollowed);
+  assert(followed.kind === "invalid" && followed.reason.includes("```json"));
+});
+
+Deno.test("an unclosed json fence is refused (Issue #5695)", () => {
+  const unclosed = [
+    "## Escaped Regression",
+    `${FENCE}json`,
+    JSON.stringify(BASE),
+    "",
+  ].join("\n");
+  const parsed = parseEscapedRegressionBlock(unclosed);
+  assert(parsed.kind === "invalid" && parsed.reason.includes("not closed"));
+  const beforeHeading = [
+    "## Escaped Regression",
+    `${FENCE}json`,
+    JSON.stringify(BASE),
+    "## Notes",
+  ].join("\n");
+  const cut = parseEscapedRegressionBlock(beforeHeading);
+  assert(cut.kind === "invalid" && cut.reason.includes("not closed"));
+});
+
+Deno.test("a json fence that is not valid JSON is refused (Issue #5695)", () => {
+  assertEquals(
+    parseEscapedRegressionBlock(summary("{ repo: org/repo ")),
+    {
+      kind: "invalid",
+      reason: "the ## Escaped Regression JSON is not valid JSON",
+    },
+  );
+});
+
+Deno.test("a missing record key is refused, naming the key (Issue #5695)", () => {
+  const { attributionGap: _omitted, ...withoutKey } = BASE;
+  const error = refusal(withoutKey);
+  assertEquals(error.field, "attributionGap");
+  const parsed = parseEscapedRegressionBlock(
+    summary(JSON.stringify(withoutKey)),
+  );
+  assert(parsed.kind === "invalid" && parsed.reason.includes("attributionGap"));
+});
+
+Deno.test("a regression with no introducedBy and no attributionGap is refused (Issue #5695)", () => {
+  const error = refusal(
+    withField({ introducedBy: null, attributionGap: null }),
+  );
+  assertEquals(error.field, "attributionGap");
+});
+
+Deno.test("a regression with a null missed.review is refused (Issue #5695)", () => {
+  const error = refusal(
+    withField({
+      missed: { tests: "no test", review: null, merge: "merge gate" },
+    }),
+  );
+  assertEquals(error.field, "missed.review");
+});
+
+Deno.test("a pre-existing record with null missed values is accepted (Issue #5695)", () => {
+  const record = validateEscapedRegressionRecord(withField({
+    classification: "pre-existing",
+    missed: { tests: null, review: null, merge: null },
+  }));
+  assertEquals(record.classification, "pre-existing");
+  assertEquals(record.missed, { tests: null, review: null, merge: null });
+});
+
+Deno.test("an attributionGap alongside a named introducedBy is refused (Issue #5695)", () => {
+  const error = refusal(
+    withField({ attributionGap: "a reason that is not needed" }),
+  );
+  assertEquals(error.field, "attributionGap");
+});
+
+Deno.test("a malformed introducedBy ref is refused (Issue #5695)", () => {
+  const error = refusal(withField({ introducedBy: "org/repo-4100" }));
+  assertEquals(error.field, "introducedBy");
+});
+
+Deno.test("a malformed detectedBy ref is refused (Issue #5695)", () => {
+  const error = refusal(withField({ detectedBy: "org/repo" }));
+  assertEquals(error.field, "detectedBy");
+});
+
+Deno.test("a contractKey that is not a lower-case slug is refused (Issue #5695)", () => {
+  const error = refusal(withField({ contractKey: "Stale_Claim" }));
+  assertEquals(error.field, "contractKey");
+});
+
+Deno.test("an unknown extra key is refused, naming the key (Issue #5695)", () => {
+  const error = refusal(withField({ extra: "not part of the format" }));
+  assertEquals(error.field, "extra");
+});
+
+Deno.test("classification distinguishes an attributed regression from an unknown one (Issue #5695)", () => {
+  const evidenced = validateEscapedRegressionRecord(BASE);
+  assertEquals(classifyEscapedRegression(evidenced), {
+    kind: "escaped-regression",
+    attribution: "evidenced",
+  });
+  const unknown = validateEscapedRegressionRecord(
+    withField({
+      introducedBy: null,
+      attributionGap: "no commit in the window touched the claim path",
+    }),
+  );
+  assertEquals(classifyEscapedRegression(unknown), {
+    kind: "escaped-regression",
+    attribution: "unknown",
+  });
+});
+
+Deno.test("classification keeps pre-existing and authorised behaviour apart from regressions (Issue #5695)", () => {
+  const preExisting = validateEscapedRegressionRecord(withField({
+    classification: "pre-existing",
+    missed: { tests: null, review: null, merge: null },
+  })) as EscapedRegressionRecord;
+  assertEquals(classifyEscapedRegression(preExisting), {
+    kind: "pre-existing",
+    attribution: "not-applicable",
+  });
+  const authorised = validateEscapedRegressionRecord(withField({
+    classification: "authorised-behaviour",
+    missed: { tests: null, review: null, merge: null },
+  })) as EscapedRegressionRecord;
+  assertEquals(classifyEscapedRegression(authorised), {
+    kind: "authorised-behaviour",
+    attribution: "not-applicable",
+  });
+});
+
+Deno.test("a record that is not a JSON object is refused, naming the root (Issue #5695)", () => {
+  assertThrows(
+    () => validateEscapedRegressionRecord([BASE]),
+    EscapedRegressionRecordError,
+    "(root)",
+  );
+});
