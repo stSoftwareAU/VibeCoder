@@ -1,0 +1,12 @@
+{
+  "issue": 5704,
+  "chunk": "top-up-5704",
+  "title": "top-up: babysitter cargo git dependency token scope",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5704",
+  "definition": "module added so the babysitter agent token reaches a PR's same-owner cargo git dependencies: cargo_git_dependency_repos.ts (#5704)",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/cargo_git_dependency_repos.ts"
+  ],
+  "sweptAt": "0bfa79450e9ef92ae0e6d04d93b98e500b824643"
+}

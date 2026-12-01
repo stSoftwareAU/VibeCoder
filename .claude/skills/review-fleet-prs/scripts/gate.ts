@@ -110,6 +110,12 @@ import {
   REVIEW_CHECKLISTS_FILE,
 } from "../../../../worker/deno/lib/review_checklists.ts";
 import {
+  INTENT_FILE,
+  type IntentLoad,
+  intentLoadFromText,
+  intentReview,
+} from "../../../../worker/deno/lib/repo_intent.ts";
+import {
   dummyTestNotesReview,
   type DummyTestScan,
   scanDummyTests,
@@ -166,6 +172,7 @@ type Skip =
   | "awaiting-fix" // sent back earlier; own diff unchanged or only a strict version re-bump
   | "awaiting-owner" // held for the owner earlier; own diff unchanged, and the hold is under the current policy (Issue #4643)
   | "checklist-unreadable" // fetching review-checklists.json failed with a gh error other than not-found; retried next pass
+  | "intent-unreadable" // INTENT.md exists but could not be read at the base ref; retried next pass, never approved (Issue #5675)
   | "in-flight" // already being reviewed in a round on this host (--in-flight, Issue #4395)
   | "claimed-elsewhere" // another host holds a live review claim at this head (Issue #4398)
   | "over-limit"; // ready, but past this pass's --limit; back next pass
@@ -195,7 +202,8 @@ export interface ReadyPr {
   // that commit (Issue #5149). null when there is none.
   approvedAt: string | null;
   // The repo's review checklists (`review-checklists.json`, read at the base ref and, for a PR that edits it, its head) that
-  // apply to this diff, rendered for the brief's {{REVIEW_CHECKLISTS}} field;
+  // apply to this diff, plus the owner's INTENT.md (read at the base ref only,
+  // Issue #5675), rendered for the brief's {{REVIEW_CHECKLISTS}} field;
   // "" when none applies (Issue #3594).
   reviewChecklists: string;
   // Pre-rendered, redacted and fenced PR-body criteria for {{CLOSURE_ENTRIES}}.
@@ -1581,6 +1589,20 @@ export async function pass(
       console.error(line);
       continue;
     }
+    // The owner's intent, from the base ref only: a PR that edits INTENT.md
+    // is still judged against the copy it cannot change (Issue #5675).
+    const intentResult = intentReview(
+      await loadIntentAtRef(callGh, repo, pr.baseRefName),
+    );
+    if (intentResult.retry) {
+      skipped["intent-unreadable"] = (skipped["intent-unreadable"] ?? 0) + 1;
+      const line = `${key} intent not read, retried next pass: ${
+        intentResult.retryReason ?? "unavailable"
+      }`;
+      upkeep.push(line);
+      console.error(line);
+      continue;
+    }
     const repoChecklistMarkdown = renderChecklistSection(checklists, changed);
     const repoChecklistState = checklistState(checklists, changed);
     const capabilityChecks = mergeCapabilityReview(
@@ -1588,10 +1610,15 @@ export async function pass(
       repoChecklistState,
       capabilityReview,
     );
-    const mergedChecks = mergeCapabilityReview(
+    const dummyChecks = mergeCapabilityReview(
       capabilityChecks.markdown,
       capabilityChecks.state,
       dummyTestNotesReview(dummyTestScan),
+    );
+    const mergedChecks = mergeCapabilityReview(
+      dummyChecks.markdown,
+      dummyChecks.state,
+      intentResult,
     );
     ready.push({
       repo,
@@ -1669,6 +1696,59 @@ export async function loadPullRequestDiff(
   }
 }
 
+export type RepoTextAtRef =
+  | { kind: "absent" }
+  | { kind: "text"; text: string }
+  | { kind: "fetch_failed"; reason: string }
+  | { kind: "undecodable"; reason: string };
+
+/**
+ * Reads one repo file at a ref through the contents API. Not found is absent;
+ * any other gh failure is `fetch_failed`; an undecodable response is
+ * `undecodable`. Each caller decides what those mean for its file.
+ */
+export async function fetchRepoTextAtRef(
+  gh: (args: string[]) => Promise<string>,
+  repo: string,
+  path: string,
+  gitRef: string,
+): Promise<RepoTextAtRef> {
+  // Refs may contain `/`, which stays valid in a query string.
+  const ref = encodeURIComponent(gitRef).replaceAll("%2F", "/");
+  let raw: string;
+  try {
+    raw = await gh(["api", `repos/${repo}/contents/${path}?ref=${ref}`]);
+  } catch (e) {
+    const message = (e as Error).message ?? String(e);
+    if (/HTTP 404|Not Found/i.test(message)) return { kind: "absent" };
+    const cause = message.split("\n").map((l) => l.trim()).find((l) => l) ??
+      "gh failed";
+    return { kind: "fetch_failed", reason: `gh api failed: ${cause}` };
+  }
+  try {
+    const body = JSON.parse(raw);
+    const emptyFile = body?.type === "file" && body.size === 0 &&
+      body.encoding === "base64";
+    if (
+      typeof body?.content !== "string" || (body.content === "" && !emptyFile) ||
+      (body.encoding !== undefined && body.encoding !== "base64")
+    ) {
+      throw new Error("no base64 content in the response");
+    }
+    const bin = atob(body.content.replace(/\s/g, ""));
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return { kind: "text", text };
+  } catch (e) {
+    return {
+      kind: "undecodable",
+      reason: `could not decode the gh api response: ${
+        firstLine((e as Error).message ?? String(e))
+      }`,
+    };
+  }
+}
+
 // Reads the repo's `review-checklists.json` at a ref: the PR's base ref (so a
 // PR cannot weaken its own checklist) or, for a change that edits the file,
 // its head SHA. Not found is absent; any other gh failure is `fetch_failed`
@@ -1679,43 +1759,18 @@ export async function loadChecklistsAtRef(
   repo: string,
   gitRef: string,
 ): Promise<ChecklistLoad> {
-  // Refs may contain `/`, which stays valid in a query string.
-  const ref = encodeURIComponent(gitRef).replaceAll("%2F", "/");
-  let raw: string;
-  try {
-    raw = await gh([
-      "api",
-      `repos/${repo}/contents/${REVIEW_CHECKLISTS_FILE}?ref=${ref}`,
-    ]);
-  } catch (e) {
-    const message = (e as Error).message ?? String(e);
-    if (/HTTP 404|Not Found/i.test(message)) {
-      return loadChecklistsFromText(null);
-    }
-    const cause = message.split("\n").map((l) => l.trim()).find((l) => l) ??
-      "gh failed";
-    return { kind: "fetch_failed", reason: `gh api failed: ${cause}` };
+  const got = await fetchRepoTextAtRef(
+    gh,
+    repo,
+    REVIEW_CHECKLISTS_FILE,
+    gitRef,
+  );
+  if (got.kind === "absent") return loadChecklistsFromText(null);
+  if (got.kind === "fetch_failed") return got;
+  if (got.kind === "undecodable") {
+    return loadChecklistsFromText(null, got.reason);
   }
-  try {
-    const body = JSON.parse(raw);
-    if (
-      typeof body?.content !== "string" || body.content === "" ||
-      (body.encoding !== undefined && body.encoding !== "base64")
-    ) {
-      throw new Error("no base64 content in the response");
-    }
-    const bin = atob(body.content.replace(/\s/g, ""));
-    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    return loadChecklistsFromText(text);
-  } catch (e) {
-    return loadChecklistsFromText(
-      null,
-      `could not decode the gh api response: ${
-        firstLine((e as Error).message ?? String(e))
-      }`,
-    );
-  }
+  return loadChecklistsFromText(got.text);
 }
 
 /** Read the capability bundle at a ref. Not found is absent; other gh failures retry. */
@@ -1724,42 +1779,34 @@ export async function loadCapabilityBundleAtRef(
   repo: string,
   gitRef: string,
 ): Promise<CapabilityLoad> {
-  const ref = encodeURIComponent(gitRef).replaceAll("%2F", "/");
-  let raw: string;
-  try {
-    raw = await gh([
-      "api",
-      `repos/${repo}/contents/${CAPABILITY_BUNDLE_PATH}?ref=${ref}`,
-    ]);
-  } catch (e) {
-    const message = (e as Error).message ?? String(e);
-    if (/HTTP 404|Not Found/i.test(message)) {
-      return loadCapabilityBundleFromText(null);
-    }
-    const cause = message.split("\n").map((l) => l.trim()).find((l) => l) ??
-      "gh failed";
-    return { kind: "fetch_failed", reason: `gh api failed: ${cause}` };
+  const got = await fetchRepoTextAtRef(
+    gh,
+    repo,
+    CAPABILITY_BUNDLE_PATH,
+    gitRef,
+  );
+  if (got.kind === "absent") return loadCapabilityBundleFromText(null);
+  if (got.kind === "fetch_failed") return got;
+  if (got.kind === "undecodable") {
+    return loadCapabilityBundleFromText(null, got.reason);
   }
-  try {
-    const body = JSON.parse(raw);
-    if (
-      typeof body?.content !== "string" || body.content === "" ||
-      (body.encoding !== undefined && body.encoding !== "base64")
-    ) {
-      throw new Error("no base64 content in the response");
-    }
-    const bin = atob(body.content.replace(/\s/g, ""));
-    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    return loadCapabilityBundleFromText(text);
-  } catch (e) {
-    return loadCapabilityBundleFromText(
-      null,
-      `could not decode the gh api response: ${
-        firstLine((e as Error).message ?? String(e))
-      }`,
-    );
-  }
+  return loadCapabilityBundleFromText(got.text);
+}
+
+/**
+ * Read the owner's INTENT.md at a ref (the caller passes the base ref, never
+ * the head). Not found is absent; a failed or undecodable read is unreadable,
+ * so the PR is retried rather than approved unchecked (Issue #5675).
+ */
+export async function loadIntentAtRef(
+  gh: (args: string[]) => Promise<string>,
+  repo: string,
+  gitRef: string,
+): Promise<IntentLoad> {
+  const got = await fetchRepoTextAtRef(gh, repo, INTENT_FILE, gitRef);
+  if (got.kind === "absent") return { kind: "absent" };
+  if (got.kind === "text") return intentLoadFromText(got.text);
+  return { kind: "unreadable", reason: got.reason };
 }
 
 // The changed paths (a rename counts at both names) for checklist matching;

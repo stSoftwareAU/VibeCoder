@@ -64,6 +64,10 @@ function sequenceDeps(
   let call = 0;
   return {
     resolveRepo: () => Promise.resolve({ ok: true, value: "stSoftwareAU/Vc" }),
+    withTempFile: async (_contents, use) => ({
+      ok: true,
+      value: await use("/fake-tmp/tool-versions.json"),
+    }),
     runGh: () => {
       const response = responses[call++];
       if (!response) throw new Error(`unexpected gh call ${call}`);
@@ -84,6 +88,22 @@ function releaseDeps(
     ghOk(releaseList(["1.0.1", tag, "1.0.0"])),
     ghOk(assetList(["tool-versions.json"])),
     ghOk(formatReleaseManifest({ release: tag, tools })),
+    ghOk(""),
+  ]);
+}
+
+/** Deps whose release is fine but whose attestation check fails. */
+function unverifiedDeps(
+  tag: string,
+  tools: { claude: string; gh: string; deno: string },
+): ReleaseCheckDeps {
+  return sequenceDeps([
+    ghOk(releaseList([tag])),
+    ghOk(assetList(["tool-versions.json"])),
+    ghOk(formatReleaseManifest({ release: tag, tools })),
+    ghFailed(
+      "Error creating Sigstore verifier: no valid Sigstore verifiers could be initialized",
+    ),
   ]);
 }
 
@@ -392,4 +412,39 @@ Deno.test("upgrade - refuses to run without --base-dir", async () => {
 Deno.test("upgrade - the registered command carries the documented name", () => {
   assertEquals(upgradeCommand.name, UPGRADE_COMMAND_NAME);
   assertEquals(UPGRADE_COMMAND_NAME, "upgrade");
+});
+
+Deno.test("upgrade - an attestation failure warns but still upgrades", async () => {
+  const { baseDir, configPath } = await makeCheckout(frozenConfig());
+  try {
+    const result = await runUpgrade(
+      { "base-dir": baseDir },
+      unverifiedDeps("1.0.5", RELEASE_TOOLS),
+    );
+    assert(result.success, result.message);
+    const written = await readConfig(configPath);
+    assertEquals(written["pinned_ref"], "1.0.5");
+    assertEquals(written["pinned_tool_versions"], RELEASE_TOOLS);
+    assertStringIncludes(result.message, "Warning:");
+    assertStringIncludes(
+      result.message,
+      "no valid Sigstore verifiers could be initialized",
+    );
+  } finally {
+    await Deno.remove(baseDir, { recursive: true });
+  }
+});
+
+Deno.test("upgrade - a verified release prints no warning", async () => {
+  const { baseDir } = await makeCheckout(frozenConfig());
+  try {
+    const result = await runUpgrade(
+      { "base-dir": baseDir },
+      releaseDeps("1.0.5", RELEASE_TOOLS),
+    );
+    assert(result.success, result.message);
+    assert(!result.message.includes("Warning:"), result.message);
+  } finally {
+    await Deno.remove(baseDir, { recursive: true });
+  }
 });

@@ -102,6 +102,11 @@ import {
   scanDummyTests,
 } from "./dummy_test_scan.ts";
 import {
+  INTENT_FILE,
+  intentLoadFromGitShow,
+  intentReview,
+} from "./repo_intent.ts";
+import {
   earlierFindingGaps,
   type EarlierVerdict,
   parseEarlierVerdicts,
@@ -1143,6 +1148,23 @@ async function verifyInCheckout(
     capabilityChecks.state,
     dummyTestNotesReview(dummyTestScan),
   );
+  // The owner's INTENT.md at the base ref only (Issue #5675): unreadable
+  // means not checked, never approved.
+  const intentResult = intentReview(
+    intentLoadFromGitShow(
+      await deps.runGit(["show", `${baseSha}:${INTENT_FILE}`], checkout),
+    ),
+  );
+  if (intentResult.retry) {
+    return notChecked(
+      intentResult.retryReason ?? `${INTENT_FILE} was not checked`,
+    );
+  }
+  const finalChecks = mergeCapabilityReview(
+    mergedChecks.markdown,
+    mergedChecks.state,
+    intentResult,
+  );
   const metItems = metClosureItems(input.summaryContent);
   // Every existing caller of a changed function owes a verdict (Issue #3779).
   const callers = await collectCallerChecks(
@@ -1195,7 +1217,7 @@ async function verifyInCheckout(
     headSha,
     summaryPath: input.summaryPath,
     changedFiles: input.changedFiles,
-    reviewChecklists: mergedChecks.markdown,
+    reviewChecklists: finalChecks.markdown,
     closureItems: metItems,
     previousFindings: input.previousFindings,
     callerChecks: callers.state,
@@ -1263,7 +1285,7 @@ async function verifyInCheckout(
     // (Issue #3766), and for an existing caller left without a verdict or
     // marked regressed (Issue #3779).
     const gaps = [
-      ...checklistGapFindings(mergedChecks.state, parsed.checklist),
+      ...checklistGapFindings(finalChecks.state, parsed.checklist),
       ...closureGapFindings(metItems, parsed.closure, input.summaryPath),
       ...earlierFindingGaps(
         input.previousFindings ?? [],

@@ -239,7 +239,7 @@ answers is never reaped early, however long the log is silent. If the early reap
 only: `run.ps1` keeps the deadline alone (it also captures no hard-kill
 evidence). Issue #5161.
 
-When the deadline passes and the client is still running, `run.sh` first reads the guest's uptime with `<runtime> exec <name> cat /proc/uptime` (bounded to 10 seconds). If that uptime is at least `VIBE_WATCHDOG_SUSPEND_MIN_SECONDS` (default 120) below the elapsed time, the host suspended the VM for that long while its clock ran on, so the watchdog extends its deadline by the suspended time and keeps waiting. It logs `[run.sh] watchdog: <name>'s guest was suspended for <n>s (its uptime is below the <m>s elapsed) - extending the deadline to <d>s (Issue #5544)`, and the early silent-guest check still runs meanwhile. The total extension is at most one more watchdog deadline, so a guest that stays suspended is still reaped, and the hard-kill reason then names the extended deadline. No probe runs without a host timeout command, when the setting is `0`, or when less than the minimum has elapsed, and an exec failure or unparsable output gives no credit. On Docker and Podman `/proc/uptime` is the host kernel's uptime, so the credit is zero there. `run.ps1` gives no credit.
+When the deadline passes and the client is still running, `run.sh` first reads the guest's uptime with `<runtime> exec <name> cat /proc/uptime` (bounded to 10 seconds). If that uptime is at least `VIBE_WATCHDOG_SUSPEND_MIN_SECONDS` (default 120) below the elapsed time, the host suspended the VM for that long while its clock ran on, so the watchdog extends its deadline by the suspended time and keeps waiting. It logs `[run.sh] watchdog: <name>'s guest was suspended for <n>s (its uptime is below the <m>s elapsed) - extending the deadline to <d>s (Issue #5544)`, and the early silent-guest check still runs meanwhile. The total extension is at most one more watchdog deadline, so a guest that stays suspended is still reaped, and the hard-kill reason then names the extended deadline. No probe runs without a host timeout command, when the setting is `0`, or when less than the minimum has elapsed, and an exec failure or unparsable output gives no credit. On Docker and Podman `/proc/uptime` is the host kernel's uptime, so the credit is zero there. `run.ps1` gives no credit. The filed issue's **Silent before capture** line measures from the last log line's own timestamp, written by the guest's clock. The evidence also records the worker log's modified time as the host sees it, the clock the early silent-guest check uses; when the two give silences a minute or more apart, or the line's timestamp is later than the capture, the line gives the host-clock figure first and names the disagreement. When no usable last-line timestamp was read (the worker log was listed but unreadable or empty, or its stamp is not a UTC time) and the log's modified time is known, the line gives the host-clock figure alone, as `<duration> by the log file's modified time (host clock)` (Issue #5674).
 
 Nothing to do by hand: the next cycle launches a fresh container, and any
 leftover `vibe-coder-*` container is reaped before it. On `run.sh`, the reap
@@ -686,6 +686,34 @@ The manifest itself, and how a red publish step is re-run, are
 
 The same all-or-nothing refusal covers an unreachable GitHub and a pin the
 validator rejects: the command writes all four values or none of them.
+
+### `./run.sh upgrade` or setup warns a release has no verified build provenance
+
+```text
+Warning: Release 1.0.8's tool-versions.json has no verified build provenance,
+so its tool versions are used as published and a replaced asset would go
+unnoticed: gh attestation verify tool-versions.json failed with exit code 1: …
+```
+
+The worker checks the release's `tool-versions.json` with
+`gh attestation verify` (Issue #5677) and it did not pass. Either the release
+carries no attestation — every release minted before #5677 — or the check itself
+failed or timed out, for example because the host cannot reach Sigstore's trust
+root. The text after the last colon is `gh`'s own account of which.
+
+This is a warning, never a refusal: the pin still proceeds with the versions the
+manifest records. To check by hand:
+
+```bash
+gh release download <tag> --repo stSoftwareAU/VibeCoder --pattern tool-versions.json
+gh attestation verify tool-versions.json --repo stSoftwareAU/VibeCoder \
+  --signer-workflow stSoftwareAU/VibeCoder/.github/workflows/release-tag.yml \
+  --source-ref refs/heads/main --deny-self-hosted-runners
+```
+
+A pass means the manifest is the one `release-tag.yml` minted; a failure on a
+host that can reach Sigstore means the asset is not one that workflow attested,
+so do not trust the versions.
 
 ## 🔐 The worker exits on a credential preflight error
 

@@ -79,6 +79,9 @@ function makeMockCommandDeps(
     validateIssueInput,
     createDeps: () => createMockDeps(),
     runOrchestrator: () => Promise.resolve(mockResult),
+    // Issue #5690: the per-claim intent revalidation reads GitHub; unit tests
+    // never reach the network.
+    ghCommandFn: () => Promise.reject(new Error("gh: offline in unit test")),
     // Issue #3876: pickup-time verification now blocks when no approval
     // baseline exists, which every one of these orchestration tests would hit
     // against their empty temp store. The gate has its own tests

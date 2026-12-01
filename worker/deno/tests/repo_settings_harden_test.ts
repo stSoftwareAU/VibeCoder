@@ -4,8 +4,10 @@
  * surfaces, plans the changes that close each open setting, and applies
  * them only under `--apply`. One approving review on the default branch is
  * part of the default plan (Issue #2680). Code-owner review is never turned
- * on and is turned off wherever a ruleset requires it: the fleet reviewer
- * App cannot be a code owner, and its approval is the gate.
+ * on and is turned off wherever a ruleset requires it, except on VibeCoder
+ * itself, whose own ruleset requires code-owner review (Issue #5676): the
+ * fleet reviewer App cannot be a code owner, and its approval is the gate
+ * elsewhere.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
@@ -23,6 +25,7 @@ import {
   findFileOnDefaultBranch,
   hardenRepo,
   isSecretScanningSkipped,
+  keepsCodeOwnerReview,
   MILESTONE_REF_PATTERN,
   needsPaidSecretProtection,
   outcomeSkipNotes,
@@ -592,6 +595,47 @@ Deno.test("planRepoSettingsHardening - code-owner review is turned off when any 
   assertEquals(plan.map((s) => s.kind), ["ruleset-reviews"]);
 });
 
+Deno.test("planRepoSettingsHardening - keepCodeOwnerReview leaves code-owner review as the rulesets have it (Issue #5676)", () => {
+  const ownerRequired = {
+    ...HARDENED,
+    rules: [{
+      type: "pull_request",
+      parameters: {
+        require_code_owner_review: true,
+        required_approving_review_count: 1,
+      },
+    }],
+  };
+  const base = { thirdPartyPatterns: ["x/y@*"], defaultBranch: "main" };
+  // Positive control: the fleet default still plans turning it off.
+  assertEquals(
+    planRepoSettingsHardening(ownerRequired, base).map((s) => s.kind),
+    ["ruleset-reviews"],
+  );
+  assertEquals(
+    planRepoSettingsHardening(ownerRequired, {
+      ...base,
+      keepCodeOwnerReview: false,
+    }).map((s) => s.kind),
+    ["ruleset-reviews"],
+  );
+  assertEquals(
+    planRepoSettingsHardening(ownerRequired, {
+      ...base,
+      keepCodeOwnerReview: true,
+    }).map((s) => s.kind),
+    [],
+  );
+});
+
+Deno.test("keepsCodeOwnerReview - only VibeCoder, whatever the case (Issue #5676)", () => {
+  assertEquals(keepsCodeOwnerReview("stSoftwareAU/VibeCoder"), true);
+  assertEquals(keepsCodeOwnerReview("STSOFTWAREAU/vibecoder"), true);
+  assertEquals(keepsCodeOwnerReview("stSoftwareAU/VibeCoder-fork"), false);
+  assertEquals(keepsCodeOwnerReview("other/VibeCoder"), false);
+  assertEquals(keepsCodeOwnerReview("stSoftwareAU/GRQ-AutoTrader"), false);
+});
+
 // ---------------------------------------------------------------------------
 // Milestone branches must be creatable (Issue #3912 follow-up)
 // ---------------------------------------------------------------------------
@@ -903,6 +947,62 @@ Deno.test("hardenRepo - code-owner review is turned off in every ruleset that re
     ["PUT", `repos/${repo}/rulesets/7`, turnedOff(VIBE_RULESET)],
   ]);
   assertEquals(report.results.map((r) => r.status), ["applied"]);
+});
+
+/** A fake ruleset service that persists valid partial ruleset updates. */
+function rulesetService(repo: string) {
+  let stored = structuredClone(VIBE_RULESET);
+  const endpoint = `repos/${repo}/rulesets/${stored.id}`;
+  const gh = async (args: string[]): Promise<string> => {
+    const method = args.indexOf("--method");
+    if (method < 0) {
+      return makeGh(codeOwnerRoutes(repo, [stored])).gh(args);
+    }
+    if (args[method + 1] !== "PUT" || args[method + 2] !== endpoint) {
+      throw NOT_FOUND();
+    }
+    const input = args.indexOf("--input");
+    if (input < 0) throw new Error("HTTP 422: missing ruleset body");
+    const body = JSON.parse(await Deno.readTextFile(args[input + 1]!));
+    if (
+      !Array.isArray(body.rules) ||
+      !body.rules.every((rule: { type?: unknown }) =>
+        typeof rule?.type === "string"
+      )
+    ) {
+      throw new Error("HTTP 422: invalid rules");
+    }
+    stored = { ...stored, ...body };
+    return JSON.stringify(stored);
+  };
+  return { gh, state: () => structuredClone(stored) };
+}
+
+Deno.test("hardenRepo - code-owner review is left on for VibeCoder, whatever the case, and still turned off elsewhere (Issue #5676)", async () => {
+  for (const repo of ["stSoftwareAU/VibeCoder", "stsoftwareau/vibecoder"]) {
+    const service = rulesetService(repo);
+    const report = await hardenRepo(repo, {
+      apply: true,
+      ghCommandFn: service.gh,
+      defaultBranchCachePath: BRANCH_CACHE,
+    });
+    assertEquals(report.results, [], repo);
+    assertEquals(service.state(), VIBE_RULESET, repo);
+  }
+  // Positive control: the same stored ruleset under another slug changes
+  // only its code-owner flag, retaining the other required settings.
+  const other = uniqueRepo();
+  const service = rulesetService(other);
+  const report = await hardenRepo(other, {
+    apply: true,
+    ghCommandFn: service.gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  assertEquals(
+    report.results.map((r) => [r.step.kind, r.status]),
+    [["ruleset-reviews", "applied"]],
+  );
+  assertEquals(service.state(), withCodeOwner(VIBE_RULESET, false));
 });
 
 Deno.test("hardenRepo - a ruleset that no longer requires code-owner review is left alone", async () => {
@@ -2866,4 +2966,195 @@ Deno.test("hardenRepo - onlyKinds writes the named step and nothing else (Issue 
     report.results.map((r) => [r.step.kind, r.status]),
     [["workflow-token", "applied"]],
   );
+});
+
+// =============================================================================
+// Issue #5677 — immutable releases: reported, never written
+// =============================================================================
+
+function immutablePlan(snapshot: RepoSettingsSnapshot) {
+  return planRepoSettingsHardening(snapshot, {
+    thirdPartyPatterns: [],
+    defaultBranch: "main",
+  }).filter((s) => s.kind === "immutable-releases");
+}
+
+Deno.test("planRepoSettingsHardening - a 404 on immutable releases plans one held, skipped report naming the --clobber conflict (Issue #5677)", () => {
+  const plan = immutablePlan({ immutableReleases: "not-found" });
+  assertEquals(plan.length, 1);
+  assertEquals(plan[0]?.held?.status, "skipped");
+  const detail = plan[0]?.held?.detail ?? "";
+  assert(detail.includes("404"), detail);
+  assert(detail.includes("report-only"), detail);
+  assert(detail.includes("gh release upload --clobber"), detail);
+});
+
+Deno.test("planRepoSettingsHardening - immutable releases off, on, malformed or absent (Issue #5677)", () => {
+  const off = immutablePlan({ immutableReleases: { enabled: false } });
+  assertEquals(off.length, 1);
+  assert(off[0]?.held?.detail.includes("are off"));
+  const on = immutablePlan({ immutableReleases: { enabled: true } });
+  assertEquals(on.length, 1);
+  assertEquals(on[0]?.held?.status, "skipped");
+  assert(on[0]?.held?.detail.includes("are on"));
+  assert(on[0]?.held?.detail.includes("gh release upload --clobber"));
+  const malformed = immutablePlan({ immutableReleases: {} });
+  assertEquals(malformed.length, 1);
+  assert(malformed[0]?.held?.detail.includes("no boolean `enabled`"));
+  assertEquals(immutablePlan({}), []);
+});
+
+Deno.test("applyRepoSettingsPlan - the held immutable-releases step is skipped and nothing is written under --apply (Issue #5677)", async () => {
+  const repo = uniqueRepo();
+  const plan = immutablePlan({ immutableReleases: "not-found" });
+  const { gh, writes } = makeGh({});
+  const results = await applyRepoSettingsPlan(repo, plan, {
+    apply: true,
+    ghCommandFn: gh,
+  });
+  assertEquals(results.length, 1);
+  assertEquals(results[0]?.status, "skipped");
+  assertEquals(results[0]?.detail, plan[0]?.held?.detail);
+  assertEquals(writes, []);
+});
+
+Deno.test("hardenRepo - a repository with a release and immutable-releases 404 is reported skipped, never written (Issue #5677)", async () => {
+  const repo = uniqueRepo();
+  const routes = hardenedRoutes(repo);
+  routes[`repos/${repo}/releases?per_page=1`] = [{ tag_name: "1.0.0" }];
+  routes[`repos/${repo}/immutable-releases`] = NOT_FOUND();
+  const { gh, writes, reads } = makeGh(routes);
+  const report = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  const found = report.results.filter((r) =>
+    r.step.kind === "immutable-releases"
+  );
+  assertEquals(found.map((r) => r.status), ["skipped"]);
+  assert(reads.includes(`repos/${repo}/immutable-releases`));
+  assertEquals(
+    writes.filter((w) => w.endpoint.includes("immutable-releases")),
+    [],
+  );
+});
+
+Deno.test("hardenRepo - a repository with no release never reads immutable-releases (Issue #5677)", async () => {
+  const repo = uniqueRepo();
+  const routes = hardenedRoutes(repo);
+  routes[`repos/${repo}/releases?per_page=1`] = [];
+  const { gh, reads } = makeGh(routes);
+  const report = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  assert(!reads.includes(`repos/${repo}/immutable-releases`));
+  assertEquals(
+    report.results.filter((r) => r.step.kind === "immutable-releases"),
+    [],
+  );
+});
+
+Deno.test("hardenRepo - onlyKinds without immutable-releases never reads its endpoints; with it, both are read (Issue #5677)", async () => {
+  const repo = uniqueRepo();
+  const build = () => {
+    const routes = hardenedRoutes(repo);
+    routes[`repos/${repo}/releases?per_page=1`] = [{ tag_name: "1.0.0" }];
+    routes[`repos/${repo}/immutable-releases`] = NOT_FOUND();
+    return makeGh(routes);
+  };
+  const other = build();
+  const otherReport = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: other.gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+    onlyKinds: ["workflow-token"],
+  });
+  assert(!other.reads.includes(`repos/${repo}/releases?per_page=1`));
+  assert(!other.reads.includes(`repos/${repo}/immutable-releases`));
+  assertEquals(
+    otherReport.results.filter((r) => r.step.kind === "immutable-releases"),
+    [],
+  );
+
+  const named = build();
+  const namedReport = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: named.gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+    onlyKinds: ["immutable-releases"],
+  });
+  assert(named.reads.includes(`repos/${repo}/releases?per_page=1`));
+  assert(named.reads.includes(`repos/${repo}/immutable-releases`));
+  assertEquals(
+    namedReport.results
+      .filter((r) => r.step.kind === "immutable-releases")
+      .map((r) => r.status),
+    ["skipped"],
+  );
+});
+
+Deno.test("hardenRepo - an unreadable releases list fails the immutable-releases line, naming the endpoint (Issue #5677)", async () => {
+  const repo = uniqueRepo();
+  const routes = hardenedRoutes(repo);
+  routes[`repos/${repo}/releases?per_page=1`] = SERVER_ERROR();
+  const { gh } = makeGh(routes);
+  const report = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  const found = report.results.filter((r) =>
+    r.step.kind === "immutable-releases"
+  );
+  assertEquals(found.map((r) => r.status), ["failed"]);
+  assert(found[0]?.detail?.includes(`repos/${repo}/releases?per_page=1`));
+});
+
+Deno.test("hardenRepo - an unreadable immutable-releases setting fails the line, naming the endpoint, never skipped (Issue #5677)", async () => {
+  const repo = uniqueRepo();
+  const routes = hardenedRoutes(repo);
+  routes[`repos/${repo}/releases?per_page=1`] = [{ tag_name: "1.0.0" }];
+  routes[`repos/${repo}/immutable-releases`] = new Error(
+    "gh: Server Error (HTTP 500)",
+  );
+  const { gh } = makeGh(routes);
+  const report = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  const found = report.results.filter((r) =>
+    r.step.kind === "immutable-releases"
+  );
+  assertEquals(found.map((r) => r.status), ["failed"]);
+  assert(found[0]?.detail?.includes(`repos/${repo}/immutable-releases`));
+  assert(found[0]?.detail?.includes("HTTP 500"));
+});
+
+Deno.test("hardenRepo - immutable releases already on is reported without writes (Issue #5677)", async () => {
+  for (const apply of [false, true]) {
+    const repo = uniqueRepo();
+    const routes = hardenedRoutes(repo);
+    routes[`repos/${repo}/releases?per_page=1`] = [{ tag_name: "1.0.0" }];
+    routes[`repos/${repo}/immutable-releases`] = {
+      enabled: true,
+      enforced_by_owner: false,
+    };
+    const { gh, writes } = makeGh(routes);
+    const report = await hardenRepo(repo, {
+      apply,
+      ghCommandFn: gh,
+      defaultBranchCachePath: BRANCH_CACHE,
+    });
+    const found = report.results.filter((r) =>
+      r.step.kind === "immutable-releases"
+    );
+    assertEquals(found.map((r) => r.status), ["skipped"]);
+    assert(found[0]?.detail?.includes("are on"));
+    assert(found[0]?.detail?.includes("gh release upload --clobber"));
+    assertEquals(writes, []);
+  }
 });

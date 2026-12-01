@@ -157,7 +157,10 @@ Deno.test("pass keeps a Dependabot re-cut awaiting-fix but reviews a fleet force
         if (path.includes("/files") || path.endsWith("/comments")) {
           return Promise.resolve("[]");
         }
-        if (path.includes("/contents/review-checklists.json")) {
+        if (
+          path.includes("/contents/review-checklists.json") ||
+          path.includes("/contents/INTENT.md")
+        ) {
           throw new Error("gh: Not Found (HTTP 404)");
         }
         if (args.includes("Accept: application/vnd.github.diff")) {
@@ -199,6 +202,10 @@ function makeGh(depPr: ReturnType<typeof dependabotPr>) {
     }
     if (args[0] === "api" && args[1]?.includes("/files")) {
       return Promise.resolve("[]");
+    }
+    // These repos have no INTENT.md (Issue #5675).
+    if (args[0] === "api" && args[1]?.includes("/contents/INTENT.md")) {
+      return Promise.reject(new Error("gh: Not Found (HTTP 404)"));
     }
     // No PR comments: gh prints an empty JSON list (Issue #4398).
     if (args[0] === "api" && args[1]?.endsWith("/comments")) {
@@ -420,7 +427,10 @@ Deno.test("pass binds the version exception to findings from this PR's exact sen
         if (path.includes("/files")) return Promise.resolve("[]");
         // No PR comments: gh prints an empty JSON list (Issue #4398).
         if (path.endsWith("/comments")) return Promise.resolve("[]");
-        if (path.includes("/contents/review-checklists.json")) {
+        if (
+          path.includes("/contents/review-checklists.json") ||
+          path.includes("/contents/INTENT.md")
+        ) {
           throw new Error("gh: Not Found (HTTP 404)");
         }
         if (args.includes("Accept: application/vnd.github.diff")) {
@@ -499,7 +509,10 @@ Deno.test("pass skips a held PR with an unchanged own diff as awaiting-owner, on
     if (path.endsWith("compare/main...head")) return Promise.resolve(files);
     if (path.includes("/files")) return Promise.resolve("[]");
     if (path.endsWith("/comments")) return Promise.resolve("[]");
-    if (path.includes("/contents/review-checklists.json")) {
+    if (
+      path.includes("/contents/review-checklists.json") ||
+      path.includes("/contents/INTENT.md")
+    ) {
       throw new Error("gh: Not Found (HTTP 404)");
     }
     if (args.includes("Accept: application/vnd.github.diff")) {

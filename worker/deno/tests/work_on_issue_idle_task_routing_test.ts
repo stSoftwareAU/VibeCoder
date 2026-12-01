@@ -30,7 +30,7 @@
  * Australian English spelling used throughout.
  */
 
-import { assertEquals } from "@std/assert";
+import { assert, assertEquals } from "@std/assert";
 import {
   runWorkOnIssueCommand,
   type WorkOnIssueCommandDeps,
@@ -351,7 +351,13 @@ Deno.test(
     // ran exactly once, and no idle-task issue close was attempted.
     assertEquals(harness.stub.runTaskCallCount, 0);
     assertEquals(harness.runOrchestratorCallCount.value, 1);
-    assertEquals(harness.ghCalls.length, 0);
+    // Issue #5690: the per-claim intent revalidation makes read-only gh reads; the idle-task close (a POST comment, then a PATCH) never ran.
+    assertEquals(harness.ghCalls.filter((args) => args.includes("-X")), []);
+    assert(
+      harness.ghCalls.every((args) =>
+        args[0] === "api" && !args.includes("-X")
+      ),
+    );
     assertEquals(result.success, true);
     assertEquals(result.data?.phase, "completion");
   },
@@ -392,7 +398,13 @@ Deno.test(
     // pipeline like any other issue.
     assertEquals(harness.stub.runTaskCallCount, 0);
     assertEquals(harness.runOrchestratorCallCount.value, 1);
-    assertEquals(harness.ghCalls.length, 0);
+    // Issue #5690: the per-claim intent revalidation makes read-only gh reads; the idle-task close (a POST comment, then a PATCH) never ran.
+    assertEquals(harness.ghCalls.filter((args) => args.includes("-X")), []);
+    assert(
+      harness.ghCalls.every((args) =>
+        args[0] === "api" && !args.includes("-X")
+      ),
+    );
     assertEquals(result.success, true);
     assertEquals(result.data?.phase, "completion");
   },

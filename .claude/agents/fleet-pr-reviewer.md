@@ -12,3 +12,6 @@ change any state on GitHub. Read the PR with `gh pr view`, `gh pr diff` and
 `gh api`; read repository guidance files with the Read tool. The launching
 prompt holds the review rules for this PR; follow them and reply with only
 the JSON shape it specifies — the skill's post step parses it.
+Read the repository's `INTENT.md` (and any intent file its `AGENTS.md` or
+`CLAUDE.md` names) at the base ref; the brief says how the change is judged
+against it.

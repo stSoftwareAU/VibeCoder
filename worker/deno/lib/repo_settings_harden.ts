@@ -38,7 +38,9 @@
  *    the worker's own {@link VIBE_RULESET_NAME} ruleset (created if absent),
  *    but never on a branch that takes direct pushes, where a pull_request
  *    rule would refuse every push — that is reported for the owner instead.
- *  - code-owner review **off** in every repository ruleset that requires it.
+ *  - code-owner review **off** in every repository ruleset that requires it,
+ *    except on a repository in {@link CODE_OWNER_REVIEW_REPOS} (VibeCoder,
+ *    whose committed `infra/rulesets/main.json` requires it, Issue #5676).
  *    The fleet's reviewer is a GitHub App (`pr_reviewer_app`), and an App can
  *    never be a code owner, so while code-owner review is required its
  *    approval cannot merge anything a CODEOWNERS line covers. The reviewer's
@@ -46,7 +48,7 @@
  *    evidence and holds a PR for the owner (a comment-only review, never an
  *    approval) only when a test change needs the owner's decision, or the
  *    repo is an owner override (Issue #4655).
- *    CODEOWNERS still routes review requests. Never turned back on.
+ *    CODEOWNERS still routes review requests. Never turned on.
  *  - merge commits allowed (Issue #2690), so a milestone sync PR lands as a
  *    real merge commit and the milestone branch reads level afterwards,
  *    with the default branch kept squash-only by its own ruleset's
@@ -147,6 +149,13 @@ export interface RepoSettingsSnapshot {
    * planned, and a 404 leaves it absent.
    */
   privateVulnerabilityReporting?: { enabled?: boolean };
+  /**
+   * Immutable releases (`immutable-releases`, Issue #5677). Report-only: the
+   * planner never writes it. `"not-found"` is GitHub's 404, its answer when
+   * the setting is off (and to a token without admin read). Read only on a
+   * repository that has published a release; absent, nothing is planned.
+   */
+  immutableReleases?: { enabled?: boolean } | "not-found";
   /** The default branch's effective rules (`rules/branches/{branch}`). */
   rules?: Array<{
     type?: string;
@@ -210,6 +219,7 @@ export interface HardenStep {
     | "secret-scanning"
     | "codeql-default-setup"
     | "private-vulnerability-reporting"
+    | "immutable-releases"
     | "ruleset-reviews"
     | "default-branch-approval"
     | "default-branch-squash-only"
@@ -261,6 +271,28 @@ export interface PlanOptions {
    * nothing about Copilot code review is planned.
    */
   copilotCodeReview?: CopilotCodeReviewMode;
+  /**
+   * True leaves code-owner review as the rulesets have it (no "Stop requiring
+   * code-owner review" step); absent or false keeps the fleet default of
+   * turning it off (Issue #5676).
+   */
+  keepCodeOwnerReview?: boolean;
+}
+
+/**
+ * Repositories that require code-owner review in their own committed ruleset
+ * (VibeCoder's `infra/rulesets/main.json`, Issue #5676), so a PR touching a
+ * path in `.github/CODEOWNERS` waits for a human code owner. Harden must not
+ * turn it off there. Matched case-insensitively by {@link keepsCodeOwnerReview}.
+ */
+export const CODE_OWNER_REVIEW_REPOS: readonly string[] = [
+  "stSoftwareAU/VibeCoder",
+];
+
+/** Whether `repo` (`owner/name`, any case) keeps code-owner review on. */
+export function keepsCodeOwnerReview(repo: string): boolean {
+  const wanted = repo.toLowerCase();
+  return CODE_OWNER_REVIEW_REPOS.some((r) => r.toLowerCase() === wanted);
 }
 
 const GITHUB_OWNED = new Set(["actions", "github"]);
@@ -565,6 +597,43 @@ function planCodeqlDefaultSetup(
   return [step];
 }
 
+/**
+ * The clobber conflict an operator must resolve before turning immutable
+ * releases on (Issue #5677).
+ */
+export const IMMUTABLE_RELEASES_CLOBBER_NOTE =
+  "Before turning immutable releases on, stop any workflow adding or replacing an asset on a release that is already published, because an immutable release refuses it; VibeCoder's `.github/workflows/release-tag.yml` does that with `gh release upload --clobber` when a release exists without its `tool-versions.json`, so that branch must be resolved first.";
+
+/**
+ * Report-only plan for immutable releases (Issue #5677). Absent plans
+ * nothing; otherwise one held, `skipped` step says what was read and
+ * names the `--clobber` conflict. The step is never sent, dry run or not.
+ */
+export function planImmutableReleasesReport(
+  snapshot: RepoSettingsSnapshot,
+): HardenStep[] {
+  const value = snapshot.immutableReleases;
+  if (value === undefined) return [];
+  const state = value === "not-found"
+    ? "immutable releases read as off (GitHub answered 404, which it also answers a token without admin read)"
+    : value.enabled === true
+    ? "immutable releases are on"
+    : value.enabled === false
+    ? "immutable releases are off"
+    : "the immutable-releases response carried no boolean `enabled`";
+  return [{
+    kind: "immutable-releases",
+    title: "Immutable releases (report-only — not changed)",
+    method: "PUT",
+    endpoint: "immutable-releases",
+    held: {
+      status: "skipped",
+      detail:
+        `${state} — report-only (Issue #5677), never written here. ${IMMUTABLE_RELEASES_CLOBBER_NOTE}`,
+    },
+  }];
+}
+
 /** Plan the writes that close each open setting; empty when hardened. */
 export function planRepoSettingsHardening(
   current: RepoSettingsSnapshot,
@@ -695,6 +764,7 @@ export function planRepoSettingsHardening(
       endpoint: "private-vulnerability-reporting",
     });
   }
+  steps.push(...planImmutableReleasesReport(snapshot));
   // The approval step comes first: when it adds the pull_request rule, the
   // code-owner step below re-reads the live ruleset and finds it there.
   const pullRequestSteps = planDefaultBranchPullRequest(
@@ -704,11 +774,14 @@ export function planRepoSettingsHardening(
   steps.push(...pullRequestSteps);
   const mergeCommit = planMergeCommitAllowed(snapshot, pullRequestSteps);
   if (mergeCommit) steps.push(mergeCommit);
-  // Code-owner review is turned off, never on: the fleet reviewer App cannot
-  // be a code owner, so while it is required the App's approval cannot merge
-  // any path CODEOWNERS covers. Any pull_request rule on the branch may carry
-  // it (VibeCoder's own main had two rulesets that both did).
+  // Code-owner review is turned off everywhere except a repository in
+  // CODE_OWNER_REVIEW_REPOS (Issue #5676), and never turned on: the fleet
+  // reviewer App cannot be a code owner, so while it is required the App's
+  // approval cannot merge any path CODEOWNERS covers. Any pull_request rule on
+  // the branch may carry it (VibeCoder's own main had two rulesets that both
+  // did).
   if (
+    !options.keepCodeOwnerReview &&
     snapshot.rules?.some((r) =>
       r.type === "pull_request" &&
       r.parameters?.require_code_owner_review === true
@@ -805,8 +878,10 @@ function rulesetPutBody(
 
 /**
  * The pull_request rule the approval step adds (Issue #2680): one approval
- * and nothing else. Code-owner review stays off (see the file header); the
- * other flags are GitHub's required fields, set to their permissive values.
+ * and nothing else. Code-owner review stays off in this rule (see the file
+ * header); on VibeCoder GitHub applies the strictest of the branch's rules, so
+ * its committed ruleset's `true` still holds. The other flags are GitHub's
+ * required fields, set to their permissive values.
  */
 const APPROVAL_PULL_REQUEST_RULE: RulesetRule = {
   type: "pull_request",
@@ -1990,6 +2065,33 @@ async function hardenRepoInto(
     }
   }
 
+  // Immutable releases (Issue #5677): report-only, read on every visibility
+  // (the setting is not paid) and only on a repository that has published a
+  // release. readSurface is used directly because it maps a 404 to undefined
+  // and the 404 must be kept as "not-found".
+  if (
+    options.onlyKinds === undefined ||
+    options.onlyKinds.includes("immutable-releases")
+  ) {
+    const releasesEndpoint = `repos/${repo}/releases?per_page=1`;
+    const releases = await readSurface<unknown[]>(gh, releasesEndpoint);
+    if (!releases.ok) {
+      results.push(
+        readFailure("immutable-releases", releasesEndpoint, releases.detail),
+      );
+    } else if (Array.isArray(releases.value) && releases.value.length > 0) {
+      const endpoint = `repos/${repo}/immutable-releases`;
+      const setting = await readSurface<{ enabled?: boolean }>(gh, endpoint);
+      if (!setting.ok) {
+        results.push(
+          readFailure("immutable-releases", endpoint, setting.detail),
+        );
+      } else {
+        snapshot.immutableReleases = setting.value ?? "not-found";
+      }
+    }
+  }
+
   // Each fleet account's role (Issue #2690). A login that is not a GitHub
   // login never reaches an API path.
   if (options.fleetAccounts && options.fleetAccounts.length > 0) {
@@ -2056,6 +2158,7 @@ async function hardenRepoInto(
   const plan = planRepoSettingsHardening(snapshot, {
     thirdPartyPatterns: buildAllowedActionPatterns(outcome.coordinates),
     defaultBranch: branch,
+    keepCodeOwnerReview: keepsCodeOwnerReview(repo),
     ...(options.orgOwners ? { orgOwners: options.orgOwners } : {}),
     ...(options.setupLogin ? { setupLogin: options.setupLogin } : {}),
     ...(options.copilotCodeReview
