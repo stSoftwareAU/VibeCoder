@@ -2,82 +2,71 @@
 
 ## Summary
 
-Adds a way to learn from confirmed escaped regressions without a new gate,
-service or dashboard. A fix PR's summary may now carry an optional
-`## Escaped Regression` record. It holds the affected contract, the introducing
-PR or commit (or an explicit attribution gap), the detecting issue, why tests,
-review and merge missed it, the classification and the targeted prevention. A
-new read-only `deno task regression-learning-report` joins those records to the
-existing lifecycle ledgers. It reports a dated cohort with repeated fixes,
-systemic patterns, measured cost and explicit evidence gaps. Systemic patterns
-feed the existing review-fleet-prs learning step. The report does not read the
-guidance ledger, and stale-issue counts come only from the operator's snapshot.
-
-Part of #5695.
+Finishes the one criterion the first PR for this issue (#5701, already on the
+milestone branch) left partial. The read-only `deno task
+regression-learning-report` now reuses the existing review-learning record: the
+review-fleet-prs guidance ledger (`guidance.jsonl`). Each systemic pattern in the
+report lists the guidance issues tracked for its slug, which of them are retired,
+and how many distinct PRs the reviewer recorded hitting that pattern inside the
+report window. A systemic pattern with no tracked guidance issue becomes an
+evidence gap naming review-fleet-prs step 3. The ledger's rules (which pattern an
+issue is tracked for, the retired set, distinct-PR counting) now have one owner in
+`guidance.ts`, called by both `due()` and the report. Closes #5695.
 
 ## Spec
 
 ### Intent and Rationale
 
-- The record lives in the fix PR's own summary, the archive every repository
-  already keeps, so no new store is needed. The report follows the existing
-  `stabilisation-report` pattern: read-only, over supplied ledgers and a
-  snapshot.
-- Cost, follow-ons and fix PRs come from the lifecycle ledger, through
-  `lifecycleEventsAtCutoff`, `reconcileLifecycleEvents` and the now-exported
-  `sumBuckets`. Nothing is re-implemented.
-- Recurring causes go through review-fleet-prs step 3, which already
-  deduplicates against existing issues, tracks patterns with `guidance.ts` and
-  keeps private repositories private. The report itself files nothing.
+- The criterion asks the cohort report to reuse existing review-learning and
+  lifecycle records; the lifecycle half landed in #5701, and the guidance ledger
+  is the review-learning record, so the report now reads it instead of leaving
+  the link to a person
+- The report reads the ledger with the skill's own `parseLedger` and its new
+  `trackedPatterns`, `retiredIssues` and `hitPrs`, so the report and `guidance.ts
+  due` cannot disagree on what a ledger means
 
 ### Essential Design Decisions
 
-- Nothing reads the block as a gate. It is optional, and the issue prompt limits
-  it to confirmed regressions and owner-scoped audits
-  (`prompts/issue/prompt.md`).
-- Every record key is required, and an explicit `null` is the empty value. A
-  `regression` with `introducedBy: null` must give an `attributionGap`. Only
-  `regression` counts as an escaped regression; `pre-existing` and
-  `authorised-behaviour` are counted separately.
-- The fix PR is not a record field, because the summary is written before its PR
-  exists. The report takes it from merged outcome events for the fix issue, and
-  an unobserved fix PR becomes an evidence gap.
-- Unmeasured cost is `null`, never `0`. Events are deduplicated by `eventKey`,
-  incidents by repo, fix issue and contract key, and cost is counted once per
-  fix issue. Private repositories become `private:<digest>`, with their numbers,
-  paths and free text withheld.
+- `--guidance <file>` is optional and repeatable (the ledger is per machine).
+  Without it each systemic pattern's `guidance` is `null` and, when a systemic
+  pattern exists, an evidence gap says the ledger was not supplied: an absent
+  ledger is never read as "no guidance"
+- A named ledger that is missing or has a malformed line fails the report with
+  the file path and the line's cause; it is never read as empty
+- Hit PR references are counted, never printed, because they can name private
+  repositories; tracked guidance issues are in the public VibeCoder repository
+- "Latest track record per issue" follows the ledger's own rule (record order).
+  With several ledgers it is the argument order; an issue is tracked on the
+  machine that filed it, so its records normally sit in one ledger
 
 ### Undiscoverable Facts
 
-- The schema-1 lifecycle ledger does not record issues closed as already
-  resolved. Stale issues caught pre-implementation therefore come from the
-  evidence snapshot's `staleIssues`, and a `null` value is reported as an
-  evidence gap.
-- The triage comment on #5695 groups it with #5694 in the milestone, and says
-  this issue goes first.
+- PR #5701 (the first delivery for this issue) merged into
+  `milestone/regression-contract-review-and-learning`; this branch builds on it
+- Stale issues caught pre-implementation still come only from the evidence
+  snapshot: no lifecycle outcome or other persisted record holds them (the
+  `OutcomeEvent` kinds in `worker/deno/lib/lifecycle_ledger.ts` have no
+  already-resolved outcome), and the report records a gap when they are absent
 
 ## Evidence
 
-Backend/CLI change. No UI file is touched.
+Backend and CLI only; no UI file is touched.
 
 ```mermaid
 flowchart LR
-    S["Fix PR summary<br/>## Escaped Regression"] --> R["regression-learning-report<br/>(read-only)"]
+    F["Fix PR summaries<br/>Escaped Regression block"] --> R["regression-learning-report"]
     L["Lifecycle ledgers"] --> R
-    E["Evidence snapshot<br/>window, privateRepos, staleIssues"] --> R
-    R --> C["Dated cohort, repeated fixes,<br/>cost, evidence gaps"]
-    R --> P["systemicPatterns"] --> G["review-fleet-prs step 3<br/>dedup + guidance.ts"]
+    G["Guidance ledgers<br/>(--guidance, per machine)"] --> R
+    O["guidance.ts<br/>trackedPatterns / retiredIssues / hitPrs"] --> R
+    O --> D["guidance.ts due"]
+    R --> P["systemicPatterns[].guidance<br/>issues, retiredIssues, reviewHits"]
+    R --> E["evidenceGaps<br/>unsupplied ledger / untracked pattern"]
 ```
 
-- Record parser and validator: `worker/deno/lib/escaped_regression.ts`. Report:
-  `worker/deno/lib/regression_learning_report.ts`. CLI:
-  `worker/deno/lib/regression_learning_report_cli.ts`. Task:
-  `worker/deno/deno.json`.
-- Docs: `docs/ESCAPED-REGRESSIONS.md` (format, report, actionable prevention,
-  limitations), linked from `README.md` and `docs/MODEL-AND-CACHING.md`.
-  Routing: `.claude/skills/review-fleet-prs/SKILL.md` step 3, item 1. Lib-sweep
-  slice: `docs/audits/lib-sweep-coverage/top-up-5695.json`.
-- Provenance cited in the diff: #5695: Learn from confirmed escaped regressions
+- Smoke run of the real task under its own `--allow-read` permission with an
+  evidence snapshot, an empty summaries directory and an empty guidance ledger:
+  exit 0, JSON report printed.
+- Issue numbers this diff cites: #5695: Learn from confirmed escaped regressions
   and track repeat failures without adding routine gates.
 
 ## Acceptance Criteria
@@ -90,109 +79,75 @@ flowchart LR
   fix PR. Distinguish pre-existing defect/authorised behaviour from genuine
   regression; unknown attribution is explicit. — evidence:
   `worker/deno/tests/escaped_regression_test.ts::a regression with no introducedBy and no attributionGap is refused (Issue #5695)`,
-  `worker/deno/tests/regression_learning_report_test.ts::each classification is counted once and attribution gaps are counted (Issue #5695)`
-  — reviewer: partial — reason: the reviewer flagged a missing fix-PR field and
-  a prompt that pointed at a VibeCoder-only doc. The prompt now states the
-  format itself. The fix PR comes from the ledger's merged outcome, because the
-  summary is written before its PR exists (test
-  `an unobserved fix PR and an absent ledger leave cost null, not zero`)
+  `worker/deno/lib/escaped_regression.ts` (delivered by #5701) — reviewer: met
 - **met** — Fix the defect with TDD and relevant regression suite; route
   recurring systemic failures to deduplicated VibeCoder improvements with
   concrete evidence. Preserve public/private redaction. — evidence:
-  `worker/deno/tests/regression_learning_report_test.ts::a systemic pattern needs two distinct fix issues (Issue #5695)`,
-  `worker/deno/tests/regression_learning_report_test.ts::an invalid record in a private repository's summary names no path (Issue #5695)`,
-  `.claude/skills/review-fleet-prs/SKILL.md` — reviewer: partial — reason: the
-  reviewer found the invalid-record gap leaked a private summary path; that is
-  fixed in this diff and covered by the cited test
-- **partial** — Reuse existing review learning and lifecycle records to report a
+  `worker/deno/tests/regression_learning_report_test.ts::an unsupplied guidance ledger records a gap and a supplied empty ledger records the unmatched pattern (Issue #5695)`,
+  `worker/deno/tests/regression_learning_report_test.ts::an issue re-tracked to another pattern no longer counts for the old one (Issue #5695)`,
+  `worker/deno/tests/regression_learning_report_test.ts::a private repository's review hit is counted and never printed (Issue #5695)`
+  — reviewer: met — reason: the reviewer also found the first version of the
+  join wrongly kept a re-tracked issue under its old pattern; fixed in this diff
+  by calling `guidance.ts`'s own rules, and covered by the re-tracked test
+- **met** — Reuse existing review learning and lifecycle records to report a
   dated cohort: escaped regressions, repeated fixes to same behaviour, stale
   issues caught pre-implementation, repair/CI/agent cost where measured, and
   evidence gaps. Avoid double-counting PRs/retries; no invented metrics or
   wall-clock benchmarks. — evidence:
-  `worker/deno/lib/regression_learning_report.ts`,
-  `worker/deno/tests/regression_learning_report_test.ts::a ledger event supplied by two host ledgers is costed once (Issue #5695)`
-  — reviewer: partial — reason: lifecycle records are reused, but the report
-  does not read the review-learning guidance ledger (`guidance.jsonl`). The two
-  share only the `pattern` slug, and step 3 makes the link. Stale issues come
-  from the operator's snapshot, because no existing record holds them
+  `worker/deno/tests/regression_learning_report_test.ts::a systemic pattern is matched to its tracked guidance and counts review hits per distinct PR in the window (Issue #5695)`,
+  `worker/deno/tests/regression_learning_report_test.ts::the regression learning CLI joins a --guidance file to the systemic pattern (Issue #5695)`
+  — reviewer: met
 - **met** — Capture only confirmed regressions or owner-scoped audits, no
   unrelated automatic mutation/fuzzing/coverage-gap campaigns, no new routine PR
   block or human sign-off. Deterministic tests for classification, duplicate
   incident handling, missing attribution, and reporting. Document actionable
   prevention and limitations. — evidence:
   `worker/deno/tests/regression_learning_report_test.ts::the same record in two summaries is counted once (Issue #5695)`,
-  `worker/deno/tests/regression_learning_report_test.ts::an unknown introducing change is counted and listed as a gap (Issue #5695)`,
-  `docs/ESCAPED-REGRESSIONS.md` — reviewer: met
-- **unrequested** — `cost.invocations`, `cost.failedGates` and
-  `counts.ownerAudits` in the report — reviewer: unrequested — reason:
-  invocations and failed gates are the measured agent and CI parts of
-  "repair/CI/agent cost where measured", and `ownerAudits` keeps owner-scoped
-  audits apart from confirmed regressions
+  `docs/ESCAPED-REGRESSIONS.md` (new per-machine ledger limitation) —
+  reviewer: met
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — every new `lib/` module is claimed by a sweep slice —
-  evidence: `worker/deno/lib/escaped_regression.ts:1` — reason: fixed in this
-  diff (`docs/audits/lib-sweep-coverage/top-up-5695.json`)
-- **violation** — a matcher that must ignore Markdown code uses the shared fence
-  helper — evidence: `worker/deno/lib/escaped_regression.ts` — reason: fixed in
-  this diff (now uses `parseFenceLine`/`isClosingFence`, with tests for `~~~`
-  and four-backtick fences)
-- **violation** — doc claims private numbers are withheld, but a `#digits`
-  followed by a letter survived the scrub — evidence:
-  `worker/deno/lib/regression_learning_report.ts` — reason: fixed in this diff
-  (a string scan replaces the dynamic `RegExp`, which also clears the semgrep
-  `detect-non-literal-regexp` finding; test
-  `a private mention followed by digits and a letter drops the digits`)
-- **violation** — refusal tests asserted only the field name — evidence:
-  `worker/deno/tests/escaped_regression_test.ts` — reason: fixed in this diff
-  (each asserts the specific message, and omitted-key wording now differs from
-  wrong-type wording)
-- **violation** — `EscapedRegressionRecordError.field` was read only by tests —
-  evidence: `worker/deno/lib/escaped_regression.ts` — reason: fixed in this diff
-  (member removed)
-- **violation** — branch outcomes with no test (refusals for confirmedAt,
-  classification, scope, missed shape, lengths and pattern; private repeated
-  fixes; private unknown attribution; incomplete history; after-window record;
-  CLI option refusals) — evidence:
-  `worker/deno/lib/regression_learning_report_cli.ts` — reason: fixed in this
-  diff (tests added for each)
-- **violation** — an unparseable `staleIssues[].closedAt` was silently dropped —
-  evidence: `worker/deno/lib/regression_learning_report_cli.ts` — reason: fixed
-  in this diff (refused naming the field)
-- **clean** — Check where you insert (review-enforced), dummy/"how" tests
-  (review-enforced), doc assertions match head code (review-enforced),
-  Australian English, secret redaction on the CLI sink, omitted-key rejection,
-  test isolation in own temp dirs, no workflow change, no persisted-shape
-  change, a hostile-input case for the private-mention scan, and the edited
-  heading list in `worker/deno/tests/coding_guidelines_layers_2574_test.ts`
-  still fails without the prompt section
+- **violation** — DRY: one owner per rule; `guidanceFor` restated the guidance
+  ledger's tracking, retired-set and distinct-PR rules and disagreed with
+  `due()` on a re-tracked issue and on PR-ref case — evidence:
+  `worker/deno/lib/regression_learning_report.ts:174` — reason: fixed in this
+  diff; `guidance.ts` exports `trackedPatterns`, `retiredIssues` and `hitPrs`,
+  and both `due()` and `guidanceFor` call them
+- **clean** — check where you insert (review-enforced), documentation-drift
+  tests (review-enforced; none added), dummy and "how" tests (review-enforced),
+  refusal tests reach their step, temp directories via `Deno.makeTempDir`, fail
+  loud on missing or malformed ledgers, private PR refs never printed, docs and
+  usage strings updated, Australian English; the reviewer's optional doc-comment
+  nits (module header condition, `@param input`, CLI header, cause text in the
+  malformed-line test) are also fixed in this diff
 
 ## Test Plan
 
-- Added `worker/deno/tests/escaped_regression_test.ts`: parsing, fence
-  look-alikes, every record refusal by its specific message, and classification.
-- Added `worker/deno/tests/regression_learning_report_test.ts`: classification
-  counts, duplicate records, events seen on two host ledgers, repeated fixes,
-  systemic patterns, unknown attribution, unmeasured cost as `null`, stale
-  issues, the window, invalid records, private redaction (including a
-  50,000-digit hostile mention), and the CLI over real ledger files written by
-  `appendLifecycleEvent`.
-- Edited `worker/deno/tests/coding_guidelines_layers_2574_test.ts`: added the
-  new prompt heading `### Confirmed escaped regression — record why it escaped`
-  to the frozen heading list. Every existing heading is kept, and the
-  exact-union assertion still fails if the section is removed or renamed.
-- `deno task test:unit tests/escaped_regression_test.ts tests/regression_learning_report_test.ts < /dev/null`
-  on the final head: `ok | 57 passed | 0 failed`.
-- `./quality.sh < /dev/null` passed on commit `169b7c832`: every stage PASSED,
-  with config integration and checkov SKIPPED. The final commit adds only
-  refusal tests to the two new test files, and those were run as above.
-- The related existing rules I checked are review-fleet-prs step 3 (never add a
-  gate; two independent PRs; ownership search; private repos) and the issue
-  prompt's Reproduction Status section. The new text agrees with both. I applied
-  the new prompt rule to this PR's own diff: this PR fixes no regression, so it
-  carries no `## Escaped Regression` block.
-- Not done: the report does not read `guidance.jsonl`, and stale issues are not
-  derived from any existing record. Both are noted under Acceptance Criteria.
+- `worker/deno/tests/regression_learning_report_test.ts` — new tests, all
+  titled "(Issue #5695)": guidance matched per pattern with distinct in-window
+  PR hits (other-pattern track and hit, a duplicate hit and an out-of-window hit
+  as discriminators); retired guidance; unsupplied versus supplied-empty ledger
+  gaps (positive control both ways); no systemic pattern records no guidance
+  gap; private review hit counted but not printed; an issue re-tracked to
+  another pattern no longer counts for the old one; CLI `--guidance` join and
+  bare run; malformed `--guidance` line refused naming the path, `line 2` and
+  `not valid JSON`; missing guidance file rejects with `NotFound`;
+  `--guidance` with no value refused.
+- Red before green: the guidance tests failed before the join existed (8
+  failures), and the re-tracked test failed against the first join
+  (`issues: [4000]` instead of `[]`); all pass now.
+- Existing tests edited: every existing `buildRegressionLearningReport` call
+  gains `guidance: null` (the input field is now required); "a systemic pattern
+  needs two distinct fix issues" adds `guidance: null` to its expected row. No
+  assertion was removed or loosened.
+- `.claude/skills/review-fleet-prs/scripts/guidance.ts` `due()` now calls the
+  extracted helpers with unchanged behaviour; its existing
+  `worker/deno/tests/review_fleet_prs_guidance_3396_test.ts` (9 tests) and
+  `worker/deno/tests/review_fleet_prs_learn_3396_test.ts` (4 tests) pass.
+- `deno task test:unit` over the report, escaped-regression and both guidance
+  test files: 80 passed, 0 failed.
+- `./quality.sh < /dev/null` on the final code commit: Result PASSED (config
+  integration and checkov skipped by the gate itself).
