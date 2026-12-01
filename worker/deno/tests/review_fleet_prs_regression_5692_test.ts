@@ -51,6 +51,10 @@ interface Fx {
   noMergeBase?: boolean;
   // Paths whose contents read at the merge base fails (not a 404).
   baseReadError?: string;
+  // A raw reply for the commits list, in place of the generated list.
+  commitsReply?: string;
+  // Parent shas whose contents read fails (not a 404).
+  parentReadError?: string;
 }
 
 function answer(args: string[], fx: Fx): string {
@@ -94,6 +98,9 @@ function answer(args: string[], fx: Fx): string {
     if (ref === MERGE_BASE && path === fx.baseReadError) {
       throw new Error("gh: HTTP 500 Server Error");
     }
+    if (ref === fx.parentReadError) {
+      throw new Error("gh: HTTP 503 Unavailable");
+    }
     const text =
       (ref === MERGE_BASE ? fx.base : fx.parentFiles?.[ref] ?? fx.head)?.[path];
     if (text === undefined) throw new Error("gh: Not Found (HTTP 404)");
@@ -109,6 +116,7 @@ function answer(args: string[], fx: Fx): string {
     const since = q.get("since") ?? "";
     const path = q.get("path");
     if (q.get("sha") !== MERGE_BASE) return "[]";
+    if (fx.commitsReply !== undefined) return fx.commitsReply;
     // Newest first, as GitHub lists them.
     return JSON.stringify(
       (fx.commits ?? []).filter((c) => c.date >= since && c.file === path)
@@ -508,6 +516,16 @@ Deno.test("protectedStatements: declarations and assertions across languages", (
   ]);
 });
 
+Deno.test("protectedStatements: look-alike calls are not declarations", () => {
+  assertEquals(protectedStatements("assert(re.test(x));\nobj.it(1);"), [
+    "assert(re.test(x));",
+  ]);
+  assertEquals(
+    protectedStatements('Deno.test("x", () => {\nit("y", () => {'),
+    ['Deno.test("x", () => {', 'it("y", () => {'],
+  );
+});
+
 Deno.test("lostStatements: a reformat is not a loss, a changed value is", () => {
   const base = "assertEquals(\n  fee,\n  5,\n);\n";
   assertEquals(lostStatements(base, ["assertEquals(fee, 5);"]), []);
@@ -751,4 +769,35 @@ Deno.test("scan: more edited files than the read cap are reported as not scanned
   );
   assert(r.notScanned.length > 0);
   assert(r.notScanned.every((n) => n.reason.includes("contents reads")));
+});
+
+const supersededFx = (over: Partial<Fx>): Fx => ({
+  base: { "tests/fee_test.ts": BASE_FEE },
+  head: { "tests/fee_test.ts": HEAD_FEE },
+  issueCreatedAt: "2026-01-01T00:00:00Z",
+  commits: [FEE_COMMIT],
+  parentFiles: PARENT_FILES,
+  ...over,
+});
+
+Deno.test("superseded check: a commits reply that is not a list is a retry", async () => {
+  const r = await assess(supersededFx({ commitsReply: '{"a":1}' }), {
+    notes: [feeNote()],
+  });
+  assert(r.retry?.includes("not a list"), String(r.retry));
+});
+
+Deno.test("superseded check: a commit with an invalid sha is a retry", async () => {
+  const r = await assess(
+    supersededFx({ commits: [{ ...FEE_COMMIT, sha: "nothex" }] }),
+    { notes: [feeNote()] },
+  );
+  assert(r.retry?.includes("invalid sha"), String(r.retry));
+});
+
+Deno.test("superseded check: a non-404 error reading the parent file is a retry", async () => {
+  const r = await assess(supersededFx({ parentReadError: PARENT_COMMIT }), {
+    notes: [feeNote()],
+  });
+  assert(r.retry?.includes("HTTP 503"), String(r.retry));
 });

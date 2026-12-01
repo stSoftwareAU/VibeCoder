@@ -24,7 +24,7 @@ const MAX_ASSERTION_LINES = 40;
 const MAX_DECLARATION_LINES = 5;
 const SHA_RE = /^[0-9a-f]{40}$/;
 
-const DECLARATION = /\b(Deno\.test|it|test|describe)\s*\(/;
+const DECLARATION = /\bDeno\.test\s*\(|(?:^|[^.\w$])(?:it|test|describe)\s*\(/;
 const PY_DECLARATION = /^\s*(async\s+)?def\s+test\w*\s*\(/;
 const GO_DECLARATION = /^\s*func\s+Test\w*\s*\(/;
 const BATS_DECLARATION = /^\s*@test\s/;
