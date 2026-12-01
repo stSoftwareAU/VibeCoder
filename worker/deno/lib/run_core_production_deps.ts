@@ -148,6 +148,8 @@ import { reconcileAlreadyLandedFailure, workOnIssue } from "./issue_worker.ts";
 import { createDefaultDeps, type WorkerDeps } from "./issue_worker_wiring.ts";
 import { fetchIssueData, type IssueData } from "./issue_data.ts";
 import { buildImplementationCommentContext } from "./implementation_comments.ts";
+import { isAuthorTrusted } from "./content_approval_tracker.ts";
+import { fetchIntentRevalidation } from "./intent_revalidation.ts";
 import { fetchMilestoneParentDirection } from "./owner_direction.ts";
 import { observeUntrustedIssueImages } from "./issue_content_trust_filter.ts";
 import { stripDiscoveryLabelsOnEscalation } from "./escalation_cleanup.ts";
@@ -5424,6 +5426,22 @@ export async function createProductionRunCoreDeps(
         workerLogin: githubUser,
       });
 
+      // Issue #5690: runs on every claim, including a resumed WIP branch, so
+      // a resume revalidates against the current head.
+      const trustedAuthors = [
+        ...(config.allowedAuthors ?? []),
+        ...(config.authorisedCommenters ?? []),
+      ];
+      const intentRevalidation = await fetchIntentRevalidation({
+        repo: issue.repo,
+        issueNumber: issue.issueNumber,
+        issueBody: issueData.body ?? "",
+        trustedComments: (issueData.comments ?? [])
+          .filter((c) => isAuthorTrusted(c.author ?? "", trustedAuthors))
+          .map((c) => c.body),
+        milestoneTitle: issue.milestoneTitle || issueData.milestoneTitle,
+      }, { gh: workerDeps.github.runGhCommand, logger });
+
       const ctx = {
         repo: issue.repo,
         issueNumber: issue.issueNumber,
@@ -5449,6 +5467,7 @@ export async function createProductionRunCoreDeps(
         deferTerminalRelease: true,
         milestoneTitle: issue.milestoneTitle || undefined,
         ...(parentOwnerDirection ? { parentOwnerDirection } : {}),
+        ...(intentRevalidation ? { intentRevalidation } : {}),
         config,
         // Issue #4254: bound the execute timeout by the cycle deadline.
         cycleDeadlineEpochMs,

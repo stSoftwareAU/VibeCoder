@@ -14,6 +14,10 @@ delivery keeps this same issue open until all its acceptance scope has landed
 on the default branch. A partial PR or milestone child merge is progress, not
 a completed issue; never redo delivered scope or close the issue just because
 one of its PRs merged.
+When the prompt carries an `<intent_revalidation>` block, classify the issue
+against it before you write code, on a fresh start and on a resume alike
+(Issue #5690): the block says how, and a record marked NOT verified is never a
+clearance.
 {{CAPABILITY_SECURITY_GUIDANCE}}
 ## Autonomous Execution
 

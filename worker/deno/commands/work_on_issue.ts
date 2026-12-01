@@ -39,6 +39,8 @@ import type { IssueData } from "../lib/issue_data.ts";
 import { fetchIssueData } from "../lib/issue_data.ts";
 import { enforceIssueBodyLimit, validateIssueInput } from "../lib/security.ts";
 import { buildImplementationCommentContext } from "../lib/implementation_comments.ts";
+import { fetchIntentRevalidation } from "../lib/intent_revalidation.ts";
+import { isAuthorTrusted } from "../lib/content_approval_tracker.ts";
 import { fetchMilestoneParentDirection } from "../lib/owner_direction.ts";
 import { annotateIssueContentWithTrust } from "../lib/issue_content_trust_filter.ts";
 import {
@@ -376,6 +378,25 @@ export async function runWorkOnIssueCommand(
     commandDeps.fetchIssueData,
   );
 
+  // Issue #5690: runs on every claim, including a resumed WIP branch, so a
+  // resume revalidates against the current head.
+  const trustedAuthors = [
+    ...(config.allowedAuthors ?? []),
+    ...(config.authorisedCommenters ?? []),
+  ];
+  const intentRevalidation = await fetchIntentRevalidation({
+    repo,
+    issueNumber,
+    issueBody,
+    trustedComments: (issueData.comments ?? [])
+      .filter((c) => isAuthorTrusted(c.author ?? "", trustedAuthors))
+      .map((c) => c.body),
+    milestoneTitle: milestoneTitle || issueData.milestoneTitle,
+  }, {
+    gh: commandDeps.ghCommandFn ?? runGhCommand,
+    logger: commandDeps.createDeps().logger,
+  });
+
   // Build the IssueContext
   const ctx: IssueContext = {
     repo,
@@ -393,6 +414,7 @@ export async function runWorkOnIssueCommand(
     githubUser,
     milestoneTitle,
     ...(parentOwnerDirection ? { parentOwnerDirection } : {}),
+    ...(intentRevalidation ? { intentRevalidation } : {}),
     milestoneNumber: issueData.milestoneNumber, // Issue #1322: session branching
     config,
   };
