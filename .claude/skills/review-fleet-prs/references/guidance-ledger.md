@@ -36,6 +36,9 @@ the fix landed, not when it was filed.
 `<logs>/review-fleet-prs/guidance.jsonl`, next to `log.jsonl` (see
 [notes.md](notes.md)). Like the rest of that directory it is per machine:
 `SIMPLE-ON-PURPOSE` until the loop runs on more than one machine.
+`deno task regression-learning-report --guidance` reads this ledger read-only to
+match escaped-regression `systemicPatterns` to tracked guidance, and never writes
+it.
 
 ## Failures
 

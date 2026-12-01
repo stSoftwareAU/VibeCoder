@@ -2,9 +2,11 @@
  * Read-only learning report over confirmed escaped regressions (Issue #5695).
  *
  * Joins each fix PR's escaped-regression record to the lifecycle ledger and
- * reports counts, cost, repeated fixes and candidate systemic patterns. It
- * files nothing and adds no routine gate; the review-fleet-prs learning step
- * decides what to do with the candidates.
+ * reports counts, cost, repeated fixes and candidate systemic patterns. Each
+ * systemic pattern is also joined to the review-learning guidance ledger
+ * (`guidance.jsonl`), so its tracked guidance issues and review hits show.
+ * It files nothing and adds no routine gate; the review-fleet-prs learning
+ * step decides what to do with the candidates.
  *
  * Private repositories are pseudonymised, and their issue numbers, PR numbers
  * and free text are withheld. Australian English spelling used throughout.
@@ -23,6 +25,7 @@ import {
   type EscapedRegressionParse,
   type EscapedRegressionRecord,
 } from "./escaped_regression.ts";
+import type { LedgerRecord } from "../../../.claude/skills/review-fleet-prs/scripts/guidance.ts";
 
 export interface RegressionLearningEvidence {
   start: string;
@@ -45,6 +48,8 @@ export interface RegressionLearningInput {
     parse: EscapedRegressionParse;
   }>;
   events: readonly LifecycleEvent[];
+  /** The review-learning guidance ledger records, or null when not supplied. */
+  guidance: readonly LedgerRecord[] | null;
 }
 
 /** Replacement text for free text of a private repository. */
@@ -56,6 +61,7 @@ const LIMITATIONS = [
   "No wall-clock timing or invented metric is reported.",
   "A PR, retry or follow-on event is counted once by eventKey across ledgers.",
   "Attribution is as recorded in the fix PR summary, not re-derived.",
+  "The guidance ledger is per machine; supply every reviewing machine's ledger, and review hits are counted once per distinct PR.",
 ];
 
 /** The lower-cased `repo#issue` key that groups one fix's lifecycle events. */
@@ -158,6 +164,45 @@ async function privateContractKey(
   return `private:${await privateRepoDigest(
     `${repo.toLowerCase()}:${contractKey}`,
   )}`;
+}
+
+/**
+ * The guidance issues tracked for one pattern, which of them are retired, and
+ * the distinct PRs (lower-cased refs, counted only) that hit it in the window.
+ * Tracking is not windowed; only the review hits are.
+ */
+function guidanceFor(
+  guidance: readonly LedgerRecord[],
+  pattern: string,
+  start: number,
+  end: number,
+): { issues: number[]; retiredIssues: number[]; reviewHits: number } {
+  const issues = [
+    ...new Set(
+      guidance.flatMap((record) =>
+        record.kind === "track" && record.pattern === pattern
+          ? [record.issue]
+          : []
+      ),
+    ),
+  ].sort((a, b) => a - b);
+  const retired = new Set(
+    guidance.flatMap((record) =>
+      record.kind === "retire" ? [record.issue] : []
+    ),
+  );
+  const reviewPrs = new Set(
+    guidance.flatMap((record) => {
+      if (record.kind !== "hit" || record.pattern !== pattern) return [];
+      const at = Date.parse(record.at);
+      return at >= start && at <= end ? [record.pr.toLowerCase()] : [];
+    }),
+  );
+  return {
+    issues,
+    retiredIssues: issues.filter((issue) => retired.has(issue)),
+    reviewHits: reviewPrs.size,
+  };
 }
 
 /**
@@ -407,7 +452,27 @@ export async function buildRegressionLearningReport(
       pattern,
       incidents: row.incidents.size,
       evidence: [...row.evidence].sort(),
+      guidance: input.guidance === null
+        ? null
+        : guidanceFor(input.guidance, pattern, start, end),
     }));
+  if (input.guidance === null) {
+    if (systemicPatterns.length > 0) {
+      gaps.add(
+        "review-learning guidance ledger was not supplied; systemic patterns are not matched to guidance issues",
+      );
+    }
+  } else {
+    for (const row of systemicPatterns) {
+      if (row.guidance !== null && row.guidance.issues.length === 0) {
+        gaps.add(
+          scrub(
+            `systemic pattern ${row.pattern} has no tracked guidance issue; route it through review-fleet-prs step 3`,
+          ),
+        );
+      }
+    }
+  }
 
   let staleIssuesCaught: number | null = null;
   if (evidence.staleIssues === null) {

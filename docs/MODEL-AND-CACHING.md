@@ -2989,10 +2989,11 @@ telemetry store, experiment arm or routing decision. See the
 for snapshot provenance, attribution and limitations.
 
 The read-only `deno task regression-learning-report --evidence <snapshot.json>
---summaries <dir> [...] [host-ledger.jsonl ...]` reads the escaped-regression
-records in fix PR summaries alongside the same lifecycle ledgers. It reports a
-dated cohort of escaped regressions, repeated fixes, systemic patterns and cost
-per unique fix issue, with explicit evidence gaps, and files nothing. See
+--summaries <dir> [...] [--guidance guidance.jsonl ...] [host-ledger.jsonl ...]`
+reads the escaped-regression records in fix PR summaries alongside the same
+lifecycle ledgers and, when given, the review-fleet-prs guidance ledgers. It
+reports a dated cohort of escaped regressions, repeated fixes, systemic patterns
+and cost per unique fix issue, with explicit evidence gaps, and files nothing. See
 [escaped regressions](ESCAPED-REGRESSIONS.md) for the record format, dedup rules
 and limitations.
 
