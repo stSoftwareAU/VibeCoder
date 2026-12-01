@@ -873,17 +873,27 @@ Deno.test("look-alike: a /* inside a string or glob is not a comment opener", ()
       "run ls tests/*.ts",
     ]
   ) {
-    const path = line.startsWith("run ") ? "tests/fee.bats" : "tests/fee_test.ts";
+    const path = line.startsWith("run ")
+      ? "tests/fee.bats"
+      : "tests/fee_test.ts";
     // A removal after the line is still lost.
     assertEquals(
-      lostStatements(line + "\n" + TWO_TESTS, [line + "\n" + ONE_TEST], [], path),
+      lostStatements(
+        line + "\n" + TWO_TESTS,
+        [line + "\n" + ONE_TEST],
+        [],
+        path,
+      ),
       [
         'Deno.test("charges the express fee", () => {',
         'assertEquals(fee("express"), 9);',
       ],
     );
     // Adding the line above an unchanged test loses nothing.
-    assertEquals(lostStatements(ONE_TEST, [line + "\n" + ONE_TEST], [], path), []);
+    assertEquals(
+      lostStatements(ONE_TEST, [line + "\n" + ONE_TEST], [], path),
+      [],
+    );
   }
 });
 
@@ -1272,7 +1282,10 @@ Deno.test("skip markers: a newly ignored or skipped test is a removal, whatever 
 
 Deno.test("adjacent block comment removes protection in a TypeScript test", async () => {
   const base = BASE_FEE;
-  const head = base.replace("  assertEquals(fee, 7);", "  void 0/*\n  assertEquals(fee, 7);\n  */;");
+  const head = base.replace(
+    "  assertEquals(fee, 7);",
+    "  void 0/*\n  assertEquals(fee, 7);\n  */;",
+  );
   assertEquals(compareFile(base, head).removed, ["assertEquals(fee, 7);"]);
   const r = await assess({
     base: { "tests/fee_test.ts": base },
@@ -1282,9 +1295,13 @@ Deno.test("adjacent block comment removes protection in a TypeScript test", asyn
 });
 
 Deno.test("wrapped Deno ignore values preserve false controls and catch skipped tests", async () => {
-  const base = 'Deno.test({\n  name: "fee",\n  fn() {\n    assertEquals(fee, 5);\n  },\n});\n';
+  const base =
+    'Deno.test({\n  name: "fee",\n  fn() {\n    assertEquals(fee, 5);\n  },\n});\n';
   for (const value of ["true", "shouldSkip"]) {
-    const head = base.replace("  fn()", `  ignore:\n    // reason\n    ${value},\n  fn()`);
+    const head = base.replace(
+      "  fn()",
+      `  ignore:\n    // reason\n    ${value},\n  fn()`,
+    );
     assert(compareFile(base, head).removed.length > 0);
     const r = await assess({
       base: { "tests/fee_test.ts": base },
