@@ -5,10 +5,15 @@
  * their intent with behaviour merged since. This is a cheap overlap filter (no
  * AI review): list commits on the default (and milestone) branch dated since
  * the issue was opened (GitHub's `since` filter is by commit date) that touched
- * a file the issue names or INTENT.md. A commit counts as acknowledged only
- * when one line of a trusted owner comment names its `#N` (a ref in the commit
- * subject) or its sha prefix, and that same line carries an authorising word
- * and no negation; the issue body never does. A commit counts as delivered by
+ * a file the issue names or INTENT.md. A file named without a directory is
+ * checked only when it is a file at the repository root; otherwise it is
+ * listed as not checked. A commit counts as owner-cited when one line of a
+ * trusted owner comment names its `#N` (a ref in the commit subject) or its sha
+ * prefix, and that same line carries a supersede/authorise word and no
+ * negation; the issue body never does. The worker cannot tell which way such a
+ * line runs ("#N supersedes this issue" or "this issue overrides #N"), so a
+ * cited commit is never a clearance: it is listed for the agent with the
+ * owner's line quoted. A commit counts as delivered by
  * this issue only when its subject has the `(Issue #N)` title form and is not
  * a revert. It runs on every claim (fresh start and WIP resume) and holds no
  * cached state. A read failure is reported as unverified, never as clear, and
@@ -65,6 +70,8 @@ export interface TouchingCommit {
   subject: string;
   paths: string[];
   refs: number[];
+  /** The trusted owner line that names this commit, when one does. */
+  ownerLine?: string;
 }
 export type IntentRevalidation =
   | {
@@ -88,9 +95,15 @@ export type IntentRevalidation =
 
 const TOKEN_RE = /[A-Za-z0-9_./-]+/g;
 const EXT_RE = /\.[A-Za-z0-9]{1,10}$/;
-const CAPS_MD_RE = /^[A-Z][A-Z0-9_-]*\.md$/;
+// A file named without a directory, e.g. `quality.sh`; the extension must start
+// with a letter and the name before it be 2+ characters, so "e.g." and "1.0" do
+// not count.
+const BARE_NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]+\.[A-Za-z][A-Za-z0-9]{0,9}$/;
 
-/** Extract repo-relative file paths named in untrusted issue text. */
+/**
+ * Extract file paths named in untrusted issue text. A name without a slash is
+ * returned as is; the caller checks whether it is a root-level file.
+ */
 export function extractNamedPaths(
   body: string,
 ): { paths: string[]; unchecked: string[] } {
@@ -105,7 +118,7 @@ export function extractNamedPaths(
     if (t.startsWith("./")) t = t.slice(2);
     if (t.length === 0 || t.length > 200) continue;
     if (!EXT_RE.test(t)) continue;
-    if (!(t.includes("/") || CAPS_MD_RE.test(t))) continue;
+    if (!t.includes("/") && !BARE_NAME_RE.test(t)) continue;
     if (t.startsWith("/") || t.includes("//")) continue;
     if (t.split("/").includes("..")) continue;
     if (INTENT_CONTRACT_PATHS.includes(t)) continue;
@@ -143,6 +156,34 @@ async function read(
     return (await gh(args)).trim();
   } catch (e) {
     throw new ReadFailure(`${what} read failed: ${firstLine(e)}`);
+  }
+}
+
+/**
+ * True when `name` is a file at the root of `branch`. GitHub answers a missing
+ * path with 404 (observed); any other failure is a read failure.
+ */
+async function isRootFile(
+  gh: GhRunner,
+  repo: string,
+  branch: string,
+  name: string,
+): Promise<boolean> {
+  try {
+    const type = await read(gh, `root file ${name}`, [
+      "api",
+      `repos/${repo}/contents/${encodeURIComponent(name)}?ref=${
+        encodeURIComponent(branch)
+      }`,
+      "--jq",
+      'if type == "array" then "dir" else .type end',
+    ]);
+    return type === "file";
+  } catch (e) {
+    if (e instanceof ReadFailure && e.message.includes("HTTP 404")) {
+      return false;
+    }
+    throw e;
   }
 }
 
@@ -207,9 +248,20 @@ export async function collectIntentRevalidation(
       queried.push(branch);
     }
 
-    const { paths: namedPaths, unchecked } = extractNamedPaths(req.issueBody);
-    const merged = new Map<string, TouchingCommit>();
+    const extracted = extractNamedPaths(req.issueBody);
+    const { unchecked } = extracted;
     const incomplete: string[] = [];
+    const namedPaths: string[] = [];
+    for (const path of extracted.paths) {
+      if (path.includes("/") || await isRootFile(gh, req.repo, def, path)) {
+        namedPaths.push(path);
+      } else {
+        incomplete.push(
+          `\`${path}\` is named without a directory and is not a file at the root of ${def}, so it was not checked`,
+        );
+      }
+    }
+    const merged = new Map<string, TouchingCommit>();
     for (const branch of queried) {
       for (const path of [...namedPaths, ...INTENT_CONTRACT_PATHS]) {
         const out = await read(gh, `commits touching ${path} on ${branch}`, [
@@ -259,12 +311,15 @@ export async function collectIntentRevalidation(
         }`,
       );
     }
-    if (overlaps.length === 0 && incomplete.length > 0) {
+    // An owner-cited commit runs in a direction the worker cannot read, so it
+    // needs review just like an overlap; it is never a clearance.
+    const toReconcile = [...overlaps, ...acknowledged];
+    if (toReconcile.length === 0 && incomplete.length > 0) {
       return { status: "unverified", since, reviewed, reasons: incomplete };
     }
-    const touched = new Set(overlaps.flatMap((c) => c.paths));
+    const touched = new Set(toReconcile.flatMap((c) => c.paths));
     return {
-      status: overlaps.length > 0 ? "review" : "clear",
+      status: toReconcile.length > 0 ? "review" : "clear",
       since,
       reviewed,
       namedPaths,
@@ -307,18 +362,18 @@ function isAuthorisingLine(line: string): boolean {
 }
 
 /**
- * One trusted line must both name the commit (its `#N` from the subject, not
- * this issue, or its sha prefix) and authorise it; the words cannot be split
- * across lines.
+ * The trusted line that both names the commit (its `#N` from the subject, not
+ * this issue, or its sha prefix) and carries a supersede/authorise word; the
+ * words cannot be split across lines. Which way it runs is left to the agent.
  */
-function acknowledges(
+function citingLine(
   issueNumber: number,
   c: TouchingCommit,
   trustedLines: string[],
-): boolean {
+): string | undefined {
   const refs = c.refs.filter((r) => r !== issueNumber);
   const shaPrefix = c.sha.slice(0, 7).toLowerCase();
-  return trustedLines.some((line) => {
+  return trustedLines.find((line) => {
     if (!isAuthorisingLine(line)) return false;
     const lineRefs = extractIssueRefs(line);
     if (refs.some((r) => lineRefs.includes(r))) return true;
@@ -332,7 +387,10 @@ function isOwnDelivery(issueNumber: number, subject: string): boolean {
   return subject.includes(`(Issue #${issueNumber})`);
 }
 
-/** Split touching commits into own-delivered, acknowledged, and overlapping. */
+/**
+ * Split touching commits into own-delivered, owner-cited (`acknowledged`, each
+ * carrying the owner's line) and overlapping.
+ */
 export function classifyTouchingCommits(
   req: RevalidationRequest,
   commits: TouchingCommit[],
@@ -350,9 +408,11 @@ export function classifyTouchingCommits(
   const ownDelivered: TouchingCommit[] = [];
   for (const c of commits) {
     if (isOwnDelivery(req.issueNumber, c.subject)) ownDelivered.push(c);
-    else if (acknowledges(req.issueNumber, c, trustedLines)) {
-      acknowledged.push(c);
-    } else overlaps.push(c);
+    else {
+      const ownerLine = citingLine(req.issueNumber, c, trustedLines);
+      if (ownerLine === undefined) overlaps.push(c);
+      else acknowledged.push({ ...c, ownerLine: ownerLine.trim() });
+    }
   }
   return { overlaps, acknowledged, ownDelivered };
 }
@@ -369,7 +429,7 @@ export function intentRevalidationRecordLine(r: IntentRevalidation): string {
     line += ` — NOT verified: ${r.reasons.join("; ")}`;
   } else {
     line +=
-      ` — ${r.overlaps.length} overlapping, ${r.acknowledged.length} acknowledged, ${r.ownDelivered.length} delivered by this issue`;
+      ` — ${r.overlaps.length} overlapping, ${r.acknowledged.length} cited by an owner, ${r.ownDelivered.length} delivered by this issue`;
     if (r.incomplete.length > 0) {
       line += ` — INCOMPLETE: ${r.incomplete.join("; ")}`;
     }
@@ -394,32 +454,48 @@ export function renderIntentRevalidation(r: IntentRevalidation): string {
     return out.join("\n");
   }
   if (r.namedPaths.length === 0) {
-    out.push("The issue names no file, so only INTENT.md was checked.", "");
+    out.push(
+      r.incomplete.length === 0
+        ? "The issue names no file, so only INTENT.md was checked."
+        : "No file the issue names could be checked, so only INTENT.md was.",
+      "",
+    );
   }
   if (r.status === "clear") {
     out.push(
       "No commit dated since the issue was opened touched a named file or INTENT.md " +
-        "beyond those acknowledged or delivered, so the issue is actionable as written.",
+        "beyond those delivered by this issue, so the issue is actionable as written.",
     );
-  } else {
+  }
+  if (r.overlaps.length > 0) {
     out.push(
       "Commits dated since the issue was opened touched files it names or INTENT.md. " +
         "Reconcile the issue with them before implementing:",
       "",
       ...r.overlaps.map(bullet),
+    );
+  }
+  if (r.acknowledged.length > 0) {
+    if (r.overlaps.length > 0) out.push("");
+    out.push(
+      "Cited by a trusted owner comment. The worker cannot tell which way the owner's line runs: " +
+        "read it to decide whether the commit supersedes the issue (or part of it) or the issue's " +
+        "change is authorised over the commit, and reconcile it before implementing:",
+      "",
+      ...r.acknowledged.flatMap((c) => [
+        bullet(c),
+        `  - owner's line: ${JSON.stringify(c.ownerLine ?? "")}`,
+      ]),
+    );
+  }
+  if (r.status === "review") {
+    out.push(
       "",
       `Scope no listed commit touched: ${
         r.unaffectedPaths.length > 0
           ? r.unaffectedPaths.map((p) => `\`${p}\``).join(", ")
           : "none"
       }`,
-    );
-  }
-  if (r.acknowledged.length > 0) {
-    out.push(
-      "",
-      "Acknowledged (cited by an owner comment):",
-      ...r.acknowledged.map(bullet),
     );
   }
   if (r.ownDelivered.length > 0) {

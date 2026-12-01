@@ -321,6 +321,9 @@ Deno.test("runWorkOnIssueCommand - a sub-issue run's context carries the parent'
       Promise.resolve(n === 2285 ? parent : subIssue),
     validateIssueInput,
     createDeps: () => createMockDeps(),
+    // Offline: the per-claim intent revalidation (#5690) must not spawn the
+    // real gh; a failed read only makes its record unverified.
+    ghCommandFn: () => Promise.reject(new Error("offline: no gh in this test")),
     runOrchestrator: (ctx) => {
       captured = ctx;
       return Promise.resolve({
@@ -507,4 +510,85 @@ Deno.test("runWorkOnIssueCommand - the context carries the per-claim intent reva
     captured?.intentRevalidation ?? "",
     TOUCHING.slice(0, 12),
   );
+});
+
+Deno.test("runWorkOnIssueCommand - a milestone sub-issue's record lists commits on the milestone branch (#5690)", async () => {
+  const config = {
+    ...buildDefaultWorkerConfig(),
+    workDir: Deno.makeTempDirSync({ prefix: "intent-revalidation-5690-ms-" }),
+    allowedAuthors: ["nleck"],
+    authorisedCommenters: [],
+  };
+  const MAIN_HEAD = "a".repeat(40);
+  const MS_HEAD = "c".repeat(40);
+  const MS_TOUCHING = "d".repeat(40);
+  const MS_BRANCH = "milestone/2285-policy-per-account";
+  let captured: IssueContext | undefined;
+  const ghCommandFn = (args: string[]): Promise<string> => {
+    const a = args.join(" ");
+    if (a === "api repos/org/repo/issues/2332 --jq .created_at") {
+      return Promise.resolve("2026-10-01T00:00:00Z");
+    }
+    if (a === "api repos/org/repo --jq .default_branch") {
+      return Promise.resolve("main");
+    }
+    if (a === "api repos/org/repo/commits/main --jq .sha") {
+      return Promise.resolve(MAIN_HEAD);
+    }
+    if (
+      a ===
+        `api repos/org/repo/commits/${encodeURIComponent(MS_BRANCH)} --jq .sha`
+    ) {
+      return Promise.resolve(MS_HEAD);
+    }
+    // Only the milestone branch has a commit touching INTENT.md.
+    if (
+      a.includes(`sha=${encodeURIComponent(MS_BRANCH)}&`) &&
+      a.includes("path=INTENT.md")
+    ) {
+      return Promise.resolve(`${MS_TOUCHING}\tMilestone intent (#5700)`);
+    }
+    if (a.startsWith("api repos/org/repo/commits?")) return Promise.resolve("");
+    return Promise.reject(new Error(`unexpected gh call: ${a}`));
+  };
+  const deps: WorkOnIssueCommandDeps = {
+    fetchIssueData: () =>
+      Promise.resolve(issue({
+        title: "Per-account policy file",
+        body: "Write config/accounts/<id>/policy.json.",
+        milestoneTitle: "#2285 Policy per account",
+      })),
+    validateIssueInput,
+    createDeps: () => createMockDeps(),
+    ghCommandFn,
+    runOrchestrator: (ctx) => {
+      captured = ctx;
+      return Promise.resolve({
+        success: true,
+        phase: "completion",
+        reason: "Done",
+        timings: {},
+      });
+    },
+    verifyContentIntegrity: () => Promise.resolve({ blocked: false as const }),
+  };
+  try {
+    await runWorkOnIssueCommand(
+      {
+        repo: "org/repo",
+        issueNumber: 2332,
+        issueTitle: "Per-account policy file",
+        githubUser: "vibe-coder",
+        milestoneTitle: "#2285 Policy per account",
+      },
+      config,
+      deps,
+    );
+  } finally {
+    Deno.removeSync(config.workDir, { recursive: true });
+  }
+  const record = captured?.intentRevalidation ?? "";
+  assertStringIncludes(record, "Intent revalidation: review");
+  assertStringIncludes(record, `${MS_BRANCH}@${MS_HEAD.slice(0, 12)}`);
+  assertStringIncludes(record, `${MS_BRANCH}@${MS_TOUCHING.slice(0, 12)}`);
 });

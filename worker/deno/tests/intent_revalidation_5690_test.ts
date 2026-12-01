@@ -30,6 +30,8 @@ interface FakeState {
   // branch -> path -> "sha\tsubject" lines, or lines with a commit date
   commits: Record<string, Record<string, Array<string | DatedLine>>>;
   failOn?: (args: string[]) => Error | undefined;
+  /** Files at the root of main; any other contents read answers 404. */
+  rootFiles?: string[];
 }
 
 interface DatedLine {
@@ -52,6 +54,14 @@ function makeFake(state: FakeState): GhRunner {
       return sha
         ? Promise.resolve(sha + "\n")
         : Promise.reject(new Error("no such branch"));
+    }
+    const contents = ep.match(
+      /^repos\/acme\/widgets\/contents\/([^?]+)\?ref=main$/,
+    );
+    if (contents) {
+      return (state.rootFiles ?? []).includes(decodeURIComponent(contents[1]!))
+        ? Promise.resolve("file\n")
+        : Promise.reject(new Error("gh: Not Found (HTTP 404)"));
     }
     if (ep.startsWith(`repos/${REPO}/commits?`)) {
       const q = new URLSearchParams(ep.split("?")[1]);
@@ -223,11 +233,20 @@ Deno.test("5: authorised change and own delivery proceed", async () => {
     }),
     gh,
   );
-  assertEquals(ok.status, "clear");
+  // The owner's line is handed to the agent with the commit, never a clearance:
+  // the worker cannot tell which way it runs (Issue #5690 review).
+  assertEquals(ok.status, "review");
   if (ok.status === "unverified") throw new Error("unexpected");
   assertEquals(ok.acknowledged.map((c) => c.sha), [SHA_X]);
+  assertEquals(
+    ok.acknowledged[0]!.ownerLine,
+    "Owner: #5700 changes the contract; this change is authorised",
+  );
   assertEquals(ok.overlaps, []);
   assertEquals(ok.incomplete, []);
+  const shown = renderIntentRevalidation(ok);
+  assertStringIncludes(shown, "this change is authorised");
+  assert(!shown.includes("actionable as written"));
 
   const own = newState({
     commits: { main: { "INTENT.md": [`${SHA_Y}\tPart one (Issue #42)`] } },
@@ -250,7 +269,10 @@ Deno.test("5b: sha prefix on an authorising trusted line acknowledges", () => {
     req({ trustedComments: [`approved ${SHA_X.slice(0, 7).toUpperCase()}`] }),
     [c],
   );
-  assertEquals(res.acknowledged, [c]);
+  assertEquals(res.acknowledged, [{
+    ...c,
+    ownerLine: `approved ${SHA_X.slice(0, 7).toUpperCase()}`,
+  }]);
   assertEquals(res.overlaps, []);
 
   const bare = classifyTouchingCommits(
@@ -283,6 +305,39 @@ Deno.test("5f: an authorising line naming the commit's sha prefix acknowledges i
 Deno.test("5g: the naming and authorising words must share one line", () => {
   assertEquals(acknowledgedBy("#5700 is related\napproved for release"), false);
   assert(acknowledgedBy("#5700 is related\nthis supersedes #5700"));
+});
+
+Deno.test("5h: an owner's supersession of the issue is not a clearance", async () => {
+  const st = newState({
+    commits: {
+      main: {
+        "worker/deno/lib/a.ts": [`${SHA_X}\tTighten parser contract (#5700)`],
+      },
+    },
+  });
+  for (
+    const comment of [
+      "This issue's criterion 2 is superseded by #5700 — keep the new behaviour.",
+      "#5700 replaced the parser contract; keep that.",
+    ]
+  ) {
+    const r = await collectIntentRevalidation(
+      req({ trustedComments: [comment] }),
+      makeFake(st),
+    );
+    assertEquals(r.status, "review");
+    if (r.status === "unverified") throw new Error("unexpected");
+    assertEquals(r.acknowledged.map((c) => c.ownerLine), [comment]);
+    assertEquals(r.unaffectedPaths, []);
+    const line = intentRevalidationRecordLine(r);
+    assertStringIncludes(line, "Intent revalidation: review");
+    assertStringIncludes(line, "1 cited by an owner");
+    const shown = renderIntentRevalidation(r);
+    assertStringIncludes(shown, JSON.stringify(comment));
+    assertStringIncludes(shown, "cannot tell which way");
+    assert(!shown.includes("actionable as written"));
+    assert(!shown.includes("proceeds over"));
+  }
 });
 
 Deno.test("6: unreadable evidence is not green", async () => {
@@ -327,12 +382,46 @@ Deno.test("7: milestone branch is reviewed too", async () => {
   ]);
 });
 
+Deno.test("7b: commits on the milestone branch are listed", async () => {
+  const st = newState({
+    heads: { main: HEAD, "milestone/milestone-1-auth": HEAD2 },
+    commits: {
+      main: { "worker/deno/lib/b.ts": [`${SHA_Y}\tUnrelated on main (#4000)`] },
+      "milestone/milestone-1-auth": {
+        "worker/deno/lib/a.ts": [`${SHA_X}\tMilestone parser change (#5700)`],
+      },
+    },
+  });
+  const r = await collectIntentRevalidation(
+    req({ milestoneTitle: "Milestone 1: Auth" }),
+    makeFake(st),
+  );
+  assertEquals(r.status, "review");
+  if (r.status === "unverified") throw new Error("unexpected");
+  assertEquals(
+    r.overlaps.map((c) => [c.branch, c.sha]),
+    [["milestone/milestone-1-auth", SHA_X]],
+  );
+  assertStringIncludes(
+    renderIntentRevalidation(r),
+    `milestone/milestone-1-auth@${SHA_X.slice(0, 12)}`,
+  );
+});
+
 Deno.test("8: extractNamedPaths", () => {
   const body =
     "See worker/deno/lib/x.ts, README.md. Also https://example.com/a/b.html " +
     "e.g. foo, version 1.0.50, ../etc/passwd and /abs/path.ts and INTENT.md.";
   const { paths, unchecked } = extractNamedPaths(body);
   assertEquals(paths, ["README.md", "worker/deno/lib/x.ts"]);
+
+  // Names without a directory are returned for the root-file check.
+  assertEquals(
+    extractNamedPaths(
+      "see `quality.sh`, `deno.json`, Makefile, worker/deno/lib/ and prompt_builder.ts",
+    ).paths,
+    ["deno.json", "prompt_builder.ts", "quality.sh"],
+  );
   assertEquals(unchecked, []);
 
   const big = extractNamedPaths(MANY_PATHS.join(" "));
@@ -553,4 +642,48 @@ Deno.test("13b: over-limit files next to an overlap are review with INCOMPLETE",
     renderIntentRevalidation(r),
     "NOT checked: 5 named files over the 20-file limit",
   );
+});
+
+Deno.test("14: a root-level file the issue names is checked", async () => {
+  const st = newState({
+    rootFiles: ["quality.sh"],
+    commits: { main: { "quality.sh": [`${SHA_X}\tRewrite the gate (#5700)`] } },
+  });
+  const r = await collectIntentRevalidation(
+    req({ issueBody: "Change `quality.sh` to add a stage." }),
+    makeFake(st),
+  );
+  assertEquals(r.status, "review");
+  if (r.status === "unverified") throw new Error("unexpected");
+  assertEquals(r.namedPaths, ["quality.sh"]);
+  assertEquals(r.overlaps.map((c) => c.paths), [["quality.sh"]]);
+  assert(!renderIntentRevalidation(r).includes("names no file"));
+});
+
+Deno.test("14b: a bare name that is not a root file is not a clearance", async () => {
+  const r = await collectIntentRevalidation(
+    req({ issueBody: "Change prompt_builder.ts to add a section." }),
+    makeFake(newState()),
+  );
+  assertEquals(r.status, "unverified");
+  if (r.status !== "unverified") throw new Error("unexpected");
+  assertEquals(r.reasons, [
+    "`prompt_builder.ts` is named without a directory and is not a file at the root of main, so it was not checked",
+  ]);
+  const shown = renderIntentRevalidation(r);
+  assert(!shown.includes("actionable as written"));
+  assert(!shown.includes("names no file"));
+
+  // Any other contents-read failure is a read failure, not "not a root file".
+  const broken = await collectIntentRevalidation(
+    req({ issueBody: "Change `quality.sh`." }),
+    makeFake({
+      ...newState(),
+      failOn: (a) =>
+        a[1]!.includes("/contents/") ? new Error("HTTP 502") : undefined,
+    }),
+  );
+  assertEquals(broken.status, "unverified");
+  if (broken.status !== "unverified") throw new Error("unexpected");
+  assertStringIncludes(broken.reasons[0]!, "root file quality.sh read failed");
 });
