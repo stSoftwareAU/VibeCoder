@@ -88,10 +88,50 @@ function gatherDeclaration(lines: string[], i: number): [string, number] {
   return [parts.join(" "), Math.min(j, lines.length - 1)];
 }
 
+interface Statement {
+  text: string;
+  declaration: boolean;
+}
+
+// Lines inside a `/* … */` block comment or a Python triple-quoted string are
+// blanked, so a statement wrapped in one counts as removed.
+function blankBlockComments(lines: string[]): string[] {
+  const out: string[] = [];
+  let closer: string | undefined;
+  for (const line of lines) {
+    if (closer !== undefined) {
+      if (line.includes(closer)) closer = undefined;
+      out.push("");
+      continue;
+    }
+    const t = line.trim();
+    const triple = ['"""', "'''"].find((q) => t.startsWith(q));
+    if (triple !== undefined) {
+      if (t.length < 6 || !t.slice(3).includes(triple)) closer = triple;
+      out.push("");
+      continue;
+    }
+    const open = line.indexOf("/*");
+    if (open >= 0 && !line.includes("*/", open + 2)) {
+      closer = "*/";
+      out.push(line.slice(0, open));
+      continue;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
 /** The test declarations and assertions of a test file, as statements. */
 export function protectedStatements(text: string): string[] {
-  const lines = text.split("\n");
-  const out: string[] = [];
+  return statementsOf(text).map((s) => s.text);
+}
+
+function statementsOf(text: string): Statement[] {
+  const lines = blankBlockComments(text.split("\n"));
+  const out: Statement[] = [];
+  const push = (t: string, declaration: boolean) =>
+    out.push({ text: t, declaration });
   let afterTestAttribute = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
@@ -104,13 +144,13 @@ export function protectedStatements(text: string): string[] {
     if (afterTestAttribute && line.trim() !== "") {
       afterTestAttribute = false;
       if (RUST_FN.test(line) || JAVA_METHOD.test(line)) {
-        out.push(line.trim());
+        push(line.trim(), true);
         continue;
       }
     }
     if (isDeclaration(line)) {
       const [statement, end] = gatherDeclaration(lines, i);
-      out.push(statement);
+      push(statement, true);
       i = end;
       continue;
     }
@@ -126,7 +166,7 @@ export function protectedStatements(text: string): string[] {
         parts.push(lines[j]!.trim());
         balance += parenDelta(lines[j]!);
       }
-      out.push(parts.join(" "));
+      push(parts.join(" "), false);
       i = j;
     }
   }
@@ -138,32 +178,45 @@ export function squash(s: string): string {
   return s.replace(/[\s,]+/g, "");
 }
 
+function countOf(statements: readonly Statement[]): Map<string, number> {
+  const count = new Map<string, number>();
+  for (const s of statements) {
+    const sq = squash(s.text);
+    count.set(sq, (count.get(sq) ?? 0) + 1);
+  }
+  return count;
+}
+
 /**
- * Statements of the base that the head texts do not hold as often: a statement
- * is lost for each base occurrence beyond the head count (multiset), so
- * removing one of two identical assertions is a loss.
- */
+ * Statements of the base that the head does not hold as often (multiset, so
+ * removing one of two identical assertions is a loss). Another changed test
+ * file is credited only with what it gained over its own base, so an
+ * assertion it already held does not mask a removal here. */
 export function lostStatements(
   baseText: string,
   headTexts: readonly string[],
+  others: readonly { base: string; head: string }[] = [],
 ): string[] {
-  const headCount = new Map<string, number>();
-  for (const t of headTexts) {
-    for (const s of protectedStatements(t)) {
-      const sq = squash(s);
-      headCount.set(sq, (headCount.get(sq) ?? 0) + 1);
+  const own = headTexts.flatMap(statementsOf);
+  const headCount = countOf(own);
+  for (const o of others) {
+    const before = countOf(statementsOf(o.base));
+    for (const [sq, n] of countOf(statementsOf(o.head))) {
+      const gained = n - (before.get(sq) ?? 0);
+      if (gained > 0) headCount.set(sq, (headCount.get(sq) ?? 0) + gained);
     }
   }
+  const base = statementsOf(baseText);
   const used = new Map<string, number>();
-  const lost: string[] = [];
-  for (const statement of protectedStatements(baseText)) {
-    const sq = squash(statement);
+  const lost: Statement[] = [];
+  for (const statement of base) {
+    const sq = squash(statement.text);
     if (sq === "") continue;
     const n = (used.get(sq) ?? 0) + 1;
     used.set(sq, n);
     if (n > (headCount.get(sq) ?? 0)) lost.push(statement);
   }
-  return lost;
+  return lost.map((s) => s.text);
 }
 
 export interface RegressionScan {
@@ -267,6 +320,7 @@ export async function scanRemovedProtection(
     else if (probe.state !== "absent") unreadableHead.add(file);
   }
 
+  const bases = new Map<string, string>();
   for (const file of edited) {
     const entry = files.get(file);
     if (entry === undefined) {
@@ -303,7 +357,10 @@ export async function scanRemovedProtection(
     result.basePaths.set(file, basePath);
     const probe = await probeContents(pr.repo, basePath, mergeBase, runGh);
     if (probe.state === "error") return { ...result, retry: probe.message };
-    if (probe.state === "absent") continue; // a new file: nothing to lose
+    if (probe.state === "absent") {
+      bases.set(file, ""); // a new file: nothing to lose
+      continue;
+    }
     if (probe.state !== "present") {
       result.notScanned.push({
         file,
@@ -311,15 +368,18 @@ export async function scanRemovedProtection(
       });
       continue;
     }
-    if (protectedStatements(probe.text).length === 0) {
-      result.notScanned.push({
-        file,
-        reason: "no test declarations or assertions recognised in this file",
-      });
+    // A fixture or helper with no declarations or assertions: nothing to lose.
+    bases.set(file, probe.text);
+  }
+  for (const [file, baseText] of bases) {
+    if (baseText === "" || protectedStatements(baseText).length === 0) {
       continue;
     }
-    const others = [...heads].filter(([f]) => f !== file).map(([, t]) => t);
-    const lost = lostStatements(probe.text, [own, ...others]);
+    const others = [...heads].filter(([f]) => f !== file).map(([f, t]) => ({
+      base: bases.get(f) ?? "",
+      head: t,
+    }));
+    const lost = lostStatements(baseText, [heads.get(file)!], others);
     if (lost.length > 0) result.lost.set(file, lost);
   }
   return result;

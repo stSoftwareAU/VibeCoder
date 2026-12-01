@@ -719,7 +719,7 @@ Deno.test("an expected-value note on an unscannable file is not approved", async
   assertEquals(r.approved, []);
 });
 
-Deno.test("scan: a file absent at the head, or with nothing recognised, is not scanned", async () => {
+Deno.test("scan: a file absent at the head is not scanned; a fixture or helper with nothing recognised loses nothing", async () => {
   const r = await scanRemovedProtection(
     {
       repo: "acme/widgets",
@@ -742,9 +742,34 @@ Deno.test("scan: a file absent at the head, or with nothing recognised, is not s
       ],
     }).runGh,
   );
-  assertEquals(r.notScanned.map((n) => n.reason), [
-    "absent at the head",
-    "no test declarations or assertions recognised in this file",
+  assertEquals(r.notScanned.map((n) => n.reason), ["absent at the head"]);
+  assertEquals(r.lost.size, 0);
+});
+
+Deno.test("lostStatements: another changed file's unchanged identical assertion does not mask a removal", () => {
+  const base = "assertEquals(result.ok, true);\nassertEquals(x, 1);";
+  const other = "assertEquals(result.ok, true);";
+  assertEquals(
+    lostStatements(base, ["assertEquals(x, 1);"], [{
+      base: other,
+      head: other,
+    }]),
+    ["assertEquals(result.ok, true);"],
+  );
+  assertEquals(
+    lostStatements(base, ["assertEquals(x, 1);"], [{ base: "", head: other }]),
+    [],
+  );
+});
+
+Deno.test("lostStatements: an assertion wrapped in a block comment is lost", () => {
+  const base = "assertEquals(result.ok, true);";
+  assertEquals(
+    lostStatements(base, ["/*\nassertEquals(result.ok, true);\n*/"]),
+    [base],
+  );
+  assertEquals(lostStatements("assert ok", ['"""\nassert ok\n"""']), [
+    "assert ok",
   ]);
 });
 
