@@ -7,8 +7,8 @@ change request. At the claim point, when the live read reports
 `CHANGES_REQUESTED`, the drain asks a new review hold (`readConflictReviewHold`
 in `worker/deno/lib/merge_conflict_review_hold.ts`). The hold applies when an
 authorised, non-empty change request was left on the PR's current head, the PR
-does not carry `needs-human`, and the babysitter has not paused at that head.
-A held PR is recorded as `open-change-request` and left to the review repair,
+does not carry `needs-human`, and the babysitter has not paused at that head. A
+held PR is recorded as `open-change-request` and left to the review repair,
 which merges the base and answers the findings in one push. In every other case
 the drain resolves the conflict as before. Closes #5697.
 
@@ -40,12 +40,12 @@ flowchart TD
   conflicting. It applies only to a review on the live head that the feedback
   scan would act on, only on a PR without `needs-human`, and only while the
   babysitter has not paused at that head.
-- **`needs-human` releases the hold.** The feedback scan
-  (`pr_maintenance.ts`) and the babysitter skip every `needs-human` PR, so no
-  review repair answers its change request. The conflict scan still queues a
-  `needs-human` PR whose label came only from a CI-fix escalation (Issue #2728).
-  Holding that PR would leave its conflict with no lane, so the hold reads the
-  labels with the head and answers not held.
+- **`needs-human` releases the hold.** The feedback scan (`pr_maintenance.ts`)
+  and the babysitter skip every `needs-human` PR, so no review repair answers
+  its change request. The conflict scan still queues a `needs-human` PR whose
+  label came only from a CI-fix escalation (Issue #2728). Holding that PR would
+  leave its conflict with no lane, so the hold reads the labels with the head
+  and answers not held.
 
 ### Essential Design Decisions
 
@@ -69,18 +69,17 @@ flowchart TD
   carries no review author, body or commit. "Left on the current head" and "a
   review the feedback scan does not action" therefore cannot be decided from it.
   The hold reads the head and labels (one call), the reviews and, when a review
-  holds, the comments.
-  These reads happen only for a PR GitHub reports `CHANGES_REQUESTED`. I did not
-  widen the live read's shared field list, because the CI-fix, review-feedback
-  and auto-merge passes also use it, and so do the fixtures that match it
-  exactly.
+  holds, the comments. These reads happen only for a PR GitHub reports
+  `CHANGES_REQUESTED`. I did not widen the live read's shared field list,
+  because the CI-fix, review-feedback and auto-merge passes also use it, and so
+  do the fixtures that match it exactly.
 - **Failure handling.** An unreadable or malformed head or label list returns
   not held: the drain resolves as before, with a warning. An unreadable review
   list also returns not held, because `fetchPrReviews` warns and returns `[]`,
-  the scan's existing behaviour. An unreadable comment list returns held for this pass,
-  with a warning: nothing is written, and the next pass reads it again.
-  `reviewHold` is a required drain option, like `prLiveState`, so a wiring site
-  cannot drop it by omission.
+  the scan's existing behaviour. An unreadable comment list returns held for
+  this pass, with a warning: nothing is written, and the next pass reads it
+  again. `reviewHold` is a required drain option, like `prLiveState`, so a
+  wiring site cannot drop it by omission.
 
 ### Undiscoverable Facts
 
@@ -160,10 +159,10 @@ This is a backend and worker-lane change; no UI file is touched. Verified by:
 - Registered the new module in the lib-sweep ledger:
   `docs/audits/lib-sweep-coverage/top-up-5697.json`, with `sweptAt` set to the
   merge-base with `origin/main`.
-- The `needs-human` fallback (pre-PR verifier finding) was added after the
-  gate run below. Its check was `deno test` on both 5697 test files (28 passed),
-  plus `deno check` and `deno lint` on the changed module. The worker re-runs
-  the full gate.
+- The `needs-human` fallback (pre-PR verifier finding) was added after the gate
+  run below. Its check was `deno test` on both 5697 test files (28 passed), plus
+  `deno check` and `deno lint` on the changed module. The worker re-runs the
+  full gate.
 - `./quality.sh < /dev/null`, run on head `b86a7ff10`:
   - The first run failed on three things: the unregistered module, five TS2345
     errors in the new hold test, and the lib-sweep test failing for the same
