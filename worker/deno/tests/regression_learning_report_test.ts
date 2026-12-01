@@ -327,7 +327,7 @@ Deno.test("an unobserved fix PR and an absent ledger leave cost null, not zero (
   );
   assert(
     report.evidenceGaps.includes(
-      "no lifecycle events for org/repo#5006; repair/CI/agent cost unmeasured",
+      "no agent invocation or follow-on recorded for org/repo#5006; repair/CI/agent cost unmeasured",
     ),
   );
   assertEquals(report.incidents[0]!.cost.spend, null);
@@ -489,6 +489,108 @@ Deno.test("a private repository is pseudonymised and its numbers and text are wi
   assertEquals(public_.detectedBy, "org/repo#5200");
 });
 
+/** An assignment and a merged outcome only: no invocation or follow-on carries cost. */
+function assignedAndMerged(
+  issueNumber: number,
+  prNumber: number,
+): LifecycleEvent[] {
+  const base = {
+    assignmentId: assignmentId(issueNumber),
+    host: "host-1",
+    repo: "org/repo",
+  };
+  return [
+    buildLifecycleEvent({
+      kind: "assignment",
+      ...base,
+      runId: "run-1",
+      issueNumber,
+      recordedAt: "2026-10-02T00:00:00.000Z",
+      assignedAt: "2026-10-02T00:00:00.000Z",
+      cohort: "control",
+      reused: false,
+      treatment: { roles: [{ role: "manager", provider: "claude" }] },
+    }),
+    buildLifecycleEvent({
+      kind: "outcome",
+      ...base,
+      runId: "run-1",
+      issueNumber,
+      outcome: "merged",
+      prNumber,
+      recordedAt: "2026-10-02T00:00:04.000Z",
+    }),
+  ];
+}
+
+Deno.test("a fix with no invocation or follow-on has null spend and a gap, not zero (Issue #5695)", async () => {
+  const report = await buildRegressionLearningReport({
+    evidence: evidence(),
+    summaries: [summary(5020, record({ contractKey: "gate-only" }))],
+    events: assignedAndMerged(5020, 7020),
+  });
+  assertEquals(report.incidents[0]!.cost.spend, null);
+  assertEquals(report.incidents[0]!.fixPrs, [7020]);
+  assert(
+    report.evidenceGaps.includes(
+      "no agent invocation or follow-on recorded for org/repo#5020; repair/CI/agent cost unmeasured",
+    ),
+  );
+});
+
+Deno.test("a fix with one invocation has non-null spend and no cost gap (Issue #5695)", async () => {
+  const invocation = buildLifecycleEvent({
+    kind: "invocation",
+    assignmentId: assignmentId(5021),
+    host: "host-1",
+    repo: "org/repo",
+    runId: "run-1",
+    issueNumber: 5021,
+    role: "manager",
+    provider: "claude",
+    attempt: 1,
+    result: "success",
+    usage: "known",
+    pricing: "known",
+    estimatedApiEquivalentUsd: 2,
+    recordedAt: "2026-10-02T00:00:01.000Z",
+  });
+  const report = await buildRegressionLearningReport({
+    evidence: evidence(),
+    summaries: [summary(5021, record({ contractKey: "gate-only" }))],
+    events: [...assignedAndMerged(5021, 7021), invocation],
+  });
+  assert(report.incidents[0]!.cost.spend !== null);
+  assertEquals(report.incidents[0]!.cost.spend!.estimatedApiEquivalentUsd, 2);
+  assertEquals(report.incidents[0]!.fixPrs, [7021]);
+  assertEquals(
+    report.evidenceGaps.some((gap) =>
+      gap.includes("repair/CI/agent cost unmeasured")
+    ),
+    false,
+  );
+});
+
+Deno.test("a long private mention is scrubbed without losing the trailing text (Issue #5695)", async () => {
+  const report = await buildRegressionLearningReport({
+    evidence: evidence({ privateRepos: ["acme/secret"] }),
+    summaries: [
+      summary(
+        5030,
+        record({
+          contract: "acme/secret#" + "9".repeat(50_000) + "x",
+          prevention: "Also check ACME/SECRET in the claim test",
+        }),
+      ),
+    ],
+    events: [],
+  });
+  const contract = report.incidents[0]!.contract;
+  assertEquals(contract.toLowerCase().includes("acme/secret"), false);
+  assert(contract.includes("private:"));
+  assert(contract.endsWith("x"));
+});
+
 Deno.test("the regression learning CLI reads summaries and ledgers and refuses incomplete evidence (Issue #5695)", async () => {
   const root = await Deno.makeTempDir();
   try {
@@ -544,7 +646,7 @@ Deno.test("the regression learning CLI reads summaries and ledgers and refuses i
     assertEquals(bare.cost.spend.estimatedApiEquivalentUsd, null);
     assert(
       bare.evidenceGaps.includes(
-        "no lifecycle events for org/repo#5001; repair/CI/agent cost unmeasured",
+        "no agent invocation or follow-on recorded for org/repo#5001; repair/CI/agent cost unmeasured",
       ),
     );
 

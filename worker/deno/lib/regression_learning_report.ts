@@ -79,7 +79,10 @@ interface GroupCost {
   failedGates: number;
 }
 
-/** Cost of one fix's deduplicated events; null spend when nothing was observed. */
+/**
+ * Cost of one fix's deduplicated events; null spend when no invocation or
+ * follow-on was observed, since gate and outcome events carry no cost.
+ */
 function groupCost(
   group: readonly LifecycleEvent[],
   historyComplete: boolean,
@@ -96,8 +99,9 @@ function groupCost(
       failedGates++;
     }
   }
+  const costed = invocations > 0 || Object.keys(followOns).length > 0;
   return {
-    spend: group.length === 0 ? null : sumBuckets(
+    spend: !costed ? null : sumBuckets(
       reconcileLifecycleEvents(group).assignments.map((row) => row.totals),
       historyComplete,
     ),
@@ -240,10 +244,10 @@ export async function buildRegressionLearningReport(
     ].sort((a, b) => a - b);
     const { kind, attribution } = classifyEscapedRegression(record);
     const ref = `${record.repo}#${fixIssue}`;
-    if (group.length === 0) {
+    if (costOf(key).spend === null) {
       gaps.add(
         scrub(
-          `no lifecycle events for ${ref}; repair/CI/agent cost unmeasured`,
+          `no agent invocation or follow-on recorded for ${ref}; repair/CI/agent cost unmeasured`,
         ),
       );
     }
