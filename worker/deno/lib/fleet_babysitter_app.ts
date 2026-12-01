@@ -266,8 +266,9 @@ export const BABYSITTER_AGENT_PERMISSIONS: Readonly<Record<string, string>> =
   });
 
 /**
- * Mint the babysitter agent's own read-only token, reaching one repository
- * (Issue #4572).
+ * Mint the babysitter agent's own read-only token, reaching the PR's
+ * repository (Issue #4572) and any same-owner cargo git dependencies the
+ * caller names (Issue #5704).
  *
  * The agent only reads; every write is the runner's. The token is freshly
  * minted for one repository and its expiry is returned so the caller can end
@@ -279,6 +280,8 @@ export const BABYSITTER_AGENT_PERMISSIONS: Readonly<Record<string, string>> =
  * @param config - Babysitter App credentials that sign the token request.
  * @param repo - `owner/repo` slug the token may reach.
  * @param fetchFn - Optional fetch function (injectable for testing).
+ * @param dependencies - Further `owner/repo` slugs the token may read, such as
+ *   private cargo git dependencies; the caller limits them to the installation.
  * @returns The read-only installation token and GitHub's expiry timestamp.
  * @throws Error when GitHub reports no permissions, or grants any write.
  */
@@ -286,6 +289,7 @@ export async function mintBabysitterAgentToken(
   config: BabysitterAppConfig,
   repo: string,
   fetchFn: FetchFn = globalThis.fetch,
+  dependencies: readonly string[] = [],
 ): Promise<{ token: string; expiresAt: Date }> {
   const jwt = await generateAppJWT(
     config.appId,
@@ -295,7 +299,7 @@ export async function mintBabysitterAgentToken(
     jwt,
     config.installationId,
     fetchFn,
-    [repo],
+    [repo, ...dependencies],
     BABYSITTER_AGENT_PERMISSIONS,
   );
   if (minted.permissions === undefined) {
