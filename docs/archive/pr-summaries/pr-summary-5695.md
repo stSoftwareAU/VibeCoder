@@ -12,6 +12,7 @@ existing lifecycle ledgers. It reports a dated cohort with repeated fixes,
 systemic patterns, measured cost and explicit evidence gaps. Systemic patterns
 feed the existing review-fleet-prs learning step. The report does not read the
 guidance ledger, and stale-issue counts come only from the operator's snapshot.
+
 Part of #5695.
 
 ## Spec
