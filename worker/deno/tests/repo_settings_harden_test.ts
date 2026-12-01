@@ -5,8 +5,9 @@
  * them only under `--apply`. One approving review on the default branch is
  * part of the default plan (Issue #2680). Code-owner review is never turned
  * on and is turned off wherever a ruleset requires it, except on VibeCoder
- * itself, whose own ruleset requires it (Issue #5676): the fleet reviewer
- * App cannot be a code owner, and its approval is the gate elsewhere.
+ * itself, whose own ruleset requires code-owner review (Issue #5676): the
+ * fleet reviewer App cannot be a code owner, and its approval is the gate
+ * elsewhere.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
