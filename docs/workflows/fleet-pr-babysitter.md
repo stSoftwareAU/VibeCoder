@@ -714,9 +714,13 @@ identity and failure lines, using the comparison CI-fix uses
 `worker/deno/lib/babysitter_base_failure.ts`. It logs
 `deferred (every failing check is already red on <base>: …)` and the PR is read
 again on the next pass, when the base's fix has landed through the ordinary base
-merge. A dependency-audit check, a failing commit status, a green, missing,
-stale or unreadable base run, a base log showing a different failure, or any
-unreadable evidence repairs as before. The repair prompt also tells the agent
+merge. A failing commit status, a green, missing, stale or unreadable base
+run, a base log showing a different failure, or any unreadable evidence repairs
+as before. A dependency-audit check follows `prompts/ci_fix/prompt.md`
+"Dependency audit failures" instead: it is repaired only when a suitable fix
+exists, and otherwise the advisory is recorded on its tracking issue (see
+[Release Gating and Upstream CVEs](../../CODING-STANDARDS.md#release-gating-and-upstream-cves-organisation-wide)).
+The repair prompt also tells the agent
 not to repair a failure in a check unrelated to the files it changed, whether
 that check passes or fails on the base: it names the failure and leaves it to
 the base's fix.
