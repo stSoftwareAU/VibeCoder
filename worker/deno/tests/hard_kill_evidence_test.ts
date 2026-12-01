@@ -200,6 +200,7 @@ const HAPPY_RECORD: HardKillEvidence = {
   reason: REASON,
   lastLogLine: LAST_LOG_LINE,
   lastLogTimestamp: "2026-10-24T01:02:03.456Z",
+  lastLogModifiedAt: "1970-01-01T00:00:02.000Z",
   lastToolCall: 'Bash {"command":"git status"}',
   evidence: {
     workerLogTail: WORKER_LINES.slice(-200).join("\n"),
@@ -549,6 +550,37 @@ Deno.test("captureHardKillEvidence - a branch that throws names the failure in e
   assertEquals(record.evidence.guest.pressureIo, failed);
   // A field the branch had already filled keeps its value.
   assertEquals(record.lastLogLine, "no stamp here");
+});
+
+Deno.test("captureHardKillEvidence - records the newest worker log's host modified time (Issue #5674)", async () => {
+  const h = harness({
+    files: {
+      "worker.log": {
+        text: WORKER_LOG,
+        mtimeMs: Date.parse("2026-10-24T01:00:00.000Z"),
+      },
+      "worker-1.log": {
+        text: WORKER_LOG,
+        mtimeMs: Date.parse("2026-10-24T01:02:03.250Z"),
+      },
+    },
+  });
+
+  await captureHardKillEvidence(h.seams, BASE);
+
+  assertEquals(recordOf(h).lastLogModifiedAt, "2026-10-24T01:02:03.250Z");
+});
+
+Deno.test("captureHardKillEvidence - a newest worker log with no modified time records unknown (Issue #5674)", async () => {
+  const h = harness({
+    files: {
+      "worker.log": { text: WORKER_LOG, mtimeMs: 0 },
+    },
+  });
+
+  await captureHardKillEvidence(h.seams, BASE);
+
+  assertEquals(recordOf(h).lastLogModifiedAt, "unknown");
 });
 
 // ---------------------------------------------------------------------------

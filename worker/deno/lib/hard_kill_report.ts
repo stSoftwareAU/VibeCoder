@@ -45,6 +45,7 @@ import { guardedLabelArgs } from "./guarded_issue_labels.ts";
 import {
   HARD_KILL_EVIDENCE_VERSION,
   type HardKillEvidence,
+  LAST_LOG_MODIFIED_AT_RE,
 } from "./hard_kill_evidence.ts";
 import {
   hardKillGuestMemory,
@@ -439,6 +440,19 @@ export function parseHardKillEvidence(text: string): HardKillEvidence {
       'hard-kill evidence field "lastLogTimestamp" is not a timestamp',
     );
   }
+  // Optional: evidence written before Issue #5674 lacks it.
+  const lastLogModifiedAt = "lastLogModifiedAt" in raw
+    ? str(raw, "lastLogModifiedAt")
+    : undefined;
+  if (
+    lastLogModifiedAt !== undefined && lastLogModifiedAt !== "unknown" &&
+    (!LAST_LOG_MODIFIED_AT_RE.test(lastLogModifiedAt) ||
+      Number.isNaN(Date.parse(lastLogModifiedAt)))
+  ) {
+    throw new Error(
+      'hard-kill evidence field "lastLogModifiedAt" has an invalid shape',
+    );
+  }
   return {
     version: HARD_KILL_EVIDENCE_VERSION,
     capturedAt,
@@ -449,6 +463,7 @@ export function parseHardKillEvidence(text: string): HardKillEvidence {
     reason: str(raw, "reason"),
     lastLogLine: str(raw, "lastLogLine"),
     lastLogTimestamp,
+    ...(lastLogModifiedAt === undefined ? {} : { lastLogModifiedAt }),
     lastToolCall: str(raw, "lastToolCall"),
     evidence: {
       workerLogTail: str(evidence, "workerLogTail"),
