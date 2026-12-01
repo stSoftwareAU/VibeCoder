@@ -814,6 +814,7 @@ Deno.test("reapWedgedContainer - writes one evidence file with every field, befo
     "evidence",
     "host",
     "lastLogLine",
+    "lastLogModifiedAt",
     "lastLogTimestamp",
     "lastToolCall",
     "reason",
