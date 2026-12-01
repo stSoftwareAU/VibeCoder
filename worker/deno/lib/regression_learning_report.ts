@@ -2,9 +2,12 @@
  * Read-only learning report over confirmed escaped regressions (Issue #5695).
  *
  * Joins each fix PR's escaped-regression record to the lifecycle ledger and
- * reports counts, cost, repeated fixes and candidate systemic patterns. It
- * files nothing and adds no routine gate; the review-fleet-prs learning step
- * decides what to do with the candidates.
+ * reports counts, cost, repeated fixes and candidate systemic patterns. Each
+ * systemic pattern is also joined to the review-learning guidance ledger
+ * (`guidance.jsonl`) when a guidance ledger is supplied, so its tracked
+ * guidance issues and review hits show.
+ * It files nothing and adds no routine gate; the review-fleet-prs learning
+ * step decides what to do with the candidates.
  *
  * Private repositories are pseudonymised, and their issue numbers, PR numbers
  * and free text are withheld. Australian English spelling used throughout.
@@ -23,6 +26,12 @@ import {
   type EscapedRegressionParse,
   type EscapedRegressionRecord,
 } from "./escaped_regression.ts";
+import {
+  hitPrs,
+  type LedgerRecord,
+  retiredIssues,
+  trackedPatterns,
+} from "../../../.claude/skills/review-fleet-prs/scripts/guidance.ts";
 
 export interface RegressionLearningEvidence {
   start: string;
@@ -45,6 +54,8 @@ export interface RegressionLearningInput {
     parse: EscapedRegressionParse;
   }>;
   events: readonly LifecycleEvent[];
+  /** The review-learning guidance ledger records, or null when not supplied. */
+  guidance: readonly LedgerRecord[] | null;
 }
 
 /** Replacement text for free text of a private repository. */
@@ -56,6 +67,7 @@ const LIMITATIONS = [
   "No wall-clock timing or invented metric is reported.",
   "A PR, retry or follow-on event is counted once by eventKey across ledgers.",
   "Attribution is as recorded in the fix PR summary, not re-derived.",
+  "The guidance ledger is per machine; supply every reviewing machine's ledger, and review hits are counted once per distinct PR.",
 ];
 
 /** The lower-cased `repo#issue` key that groups one fix's lifecycle events. */
@@ -161,9 +173,35 @@ async function privateContractKey(
 }
 
 /**
+ * The guidance issues whose latest track record names one pattern, which of
+ * them are retired, and the distinct PRs (as recorded, case-sensitive) that hit
+ * it in the window. Tracking is not windowed; only the review hits are. The
+ * rules are guidance.ts's own (`trackedPatterns`, `retiredIssues`, `hitPrs`),
+ * so this report and `due()` agree.
+ */
+function guidanceFor(
+  guidance: readonly LedgerRecord[],
+  pattern: string,
+  start: number,
+  end: number,
+): { issues: number[]; retiredIssues: number[]; reviewHits: number } {
+  const issues = [...trackedPatterns(guidance)]
+    .flatMap(([issue, tracked]) => tracked === pattern ? [issue] : [])
+    .sort((a, b) => a - b);
+  const retired = retiredIssues(guidance);
+  return {
+    issues,
+    retiredIssues: issues.filter((issue) => retired.has(issue)),
+    reviewHits: hitPrs(guidance, pattern, (at) => at >= start && at <= end)
+      .size,
+  };
+}
+
+/**
  * Build the regression learning report from fix-PR summaries and ledger events.
  *
- * @param input - Evidence, parsed summaries and lifecycle events.
+ * @param input - Evidence, parsed summaries, lifecycle events and, when
+ *   supplied, the guidance ledger records.
  * @returns The JSON-ready report.
  * @throws {Error} When the observation window is invalid.
  */
@@ -407,7 +445,27 @@ export async function buildRegressionLearningReport(
       pattern,
       incidents: row.incidents.size,
       evidence: [...row.evidence].sort(),
+      guidance: input.guidance === null
+        ? null
+        : guidanceFor(input.guidance, pattern, start, end),
     }));
+  if (input.guidance === null) {
+    if (systemicPatterns.length > 0) {
+      gaps.add(
+        "review-learning guidance ledger was not supplied; systemic patterns are not matched to guidance issues",
+      );
+    }
+  } else {
+    for (const row of systemicPatterns) {
+      if (row.guidance !== null && row.guidance.issues.length === 0) {
+        gaps.add(
+          scrub(
+            `systemic pattern ${row.pattern} has no tracked guidance issue; route it through review-fleet-prs step 3`,
+          ),
+        );
+      }
+    }
+  }
 
   let staleIssuesCaught: number | null = null;
   if (evidence.staleIssues === null) {

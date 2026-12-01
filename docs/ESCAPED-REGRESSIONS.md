@@ -85,11 +85,13 @@ Unknown attribution is recorded explicitly, never guessed: set `introducedBy` to
 Run from `worker/deno`:
 
 ```bash
-deno task regression-learning-report --evidence snapshot.json --summaries <dir> [--summaries <dir> ...] [host-ledger.jsonl ...]
+deno task regression-learning-report --evidence snapshot.json --summaries <dir> [--summaries <dir> ...] [--guidance guidance.jsonl ...] [host-ledger.jsonl ...]
 ```
 
 `--summaries` reads each `pr-summary-<n>.md` directory, and the host ledgers are
-the existing lifecycle ledgers. The report is read-only and files nothing.
+the existing lifecycle ledgers. `--guidance` reads a review-fleet-prs guidance
+ledger (`<logs>/review-fleet-prs/guidance.jsonl`) read-only, and may be repeated.
+The report is read-only and files nothing.
 
 An evidence snapshot has these keys, all required:
 
@@ -120,7 +122,11 @@ An evidence snapshot has these keys, all required:
 - `repeatedFixes`: the same `repo` and `contractKey` on at least two distinct fix
   issues.
 - `systemicPatterns`: a `pattern` on at least two distinct escaped-regression fix
-  issues. This is recurrence evidence only.
+  issues. This is recurrence evidence only. `guidance` is `null` when no guidance
+  ledger is supplied; otherwise it gives `issues` (guidance issues tracked for the
+  pattern), `retiredIssues` (those with a retire record) and `reviewHits` (distinct
+  PRs with a hit for the pattern in the window). PR references are counted, never
+  printed.
 - `staleIssuesCaught`: stale issues caught before implementation, from the snapshot.
 - `cost`: repair, CI and agent cost from the existing lifecycle reconciliation.
   `null` means unmeasured, not zero. Estimated API-equivalent USD is not a bill,
@@ -146,14 +152,18 @@ The absence of a record is not the absence of a regression.
 flowchart LR
     F["Confirmed regression<br/>fix PR summary"] --> R["regression-learning-report"]
     L["Lifecycle ledgers"] --> R
+    G["Guidance ledgers<br/>(one per reviewing machine)"] --> R
     R --> P["systemicPatterns"]
     P --> D["review-fleet-prs step 3<br/>ownership and dedup"]
     D --> V["VibeCoder improvement<br/>or guidance fix"]
 ```
 
-`systemicPatterns` are recurrence evidence for review-fleet-prs step 3. Filing
-still goes through that step's two outcomes, its ownership search, `guidance.ts
-track` and `hit`, and its private-repo rules. The report files nothing.
+`systemicPatterns` are recurrence evidence for review-fleet-prs step 3. When a
+guidance ledger is supplied, a pattern with no tracked guidance issue is listed
+as an evidence gap that names that step; the report itself routes nothing.
+Filing still goes through that step's two outcomes, its ownership search,
+`guidance.ts track` and `hit`, and its private-repo rules. The report files
+nothing.
 
 ## Actionable prevention
 
@@ -172,5 +182,7 @@ track` and `hit`, and its private-repo rules. The report files nothing.
   a record is not the absence of a regression.
 - Ledgers cover only what they recorded, so `staleIssuesCaught` depends on the
   snapshot. Costs are estimated API-equivalent USD, not a bill.
+- The guidance ledger is per machine, so supply every reviewing machine's ledger.
+  Hits are counted once per distinct PR.
 - Private repositories are pseudonymised, and `pattern` counts depend on
   consistent slugs.

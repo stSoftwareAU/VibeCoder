@@ -1,4 +1,4 @@
-/** Read-only JSON learning report over fix-PR summaries and host ledgers (Issue #5695). */
+/** Read-only JSON learning report over fix-PR summaries, host ledgers and guidance ledgers (Issue #5695). */
 import { readLifecycleLedger } from "./lifecycle_ledger.ts";
 import { installConsoleRedaction } from "./console_redaction.ts";
 import {
@@ -10,9 +10,13 @@ import {
   type RegressionLearningEvidence,
 } from "./regression_learning_report.ts";
 import { redactSecrets } from "./secret_redaction.ts";
+import {
+  type LedgerRecord,
+  parseLedger,
+} from "../../../.claude/skills/review-fleet-prs/scripts/guidance.ts";
 
 const USAGE =
-  "Usage: deno task regression-learning-report --evidence snapshot.json --summaries <dir> [--summaries <dir> ...] [host-ledger.jsonl ...]";
+  "Usage: deno task regression-learning-report --evidence snapshot.json --summaries <dir> [--summaries <dir> ...] [--guidance guidance.jsonl ...] [host-ledger.jsonl ...]";
 const SUMMARY_NAME = /^pr-summary-(\d+)\.md$/;
 const OWNER_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const EVIDENCE_KEYS: readonly string[] = [
@@ -82,6 +86,16 @@ function parseEvidence(value: unknown): RegressionLearningEvidence {
   return record as unknown as RegressionLearningEvidence;
 }
 
+/** Read one guidance ledger; a malformed line is refused naming the file. */
+async function readGuidance(path: string): Promise<LedgerRecord[]> {
+  const text = await Deno.readTextFile(path);
+  try {
+    return parseLedger(text);
+  } catch (error) {
+    throw new Error(`${path}: ${(error as Error).message}`);
+  }
+}
+
 /** Read every `pr-summary-<n>.md` directly inside each directory. */
 async function readSummaries(
   dirs: readonly string[],
@@ -112,16 +126,23 @@ export async function regressionLearningReportCli(
   if (args[0] === "--help") return USAGE;
   const evidencePaths: string[] = [];
   const summaryDirs: string[] = [];
+  const guidancePaths: string[] = [];
   const ledgerPaths: string[] = [];
+  const repeatable = new Map<string, string[]>([
+    ["--evidence", evidencePaths],
+    ["--summaries", summaryDirs],
+    ["--guidance", guidancePaths],
+  ]);
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!;
-    if (arg === "--evidence" || arg === "--summaries") {
+    const target = repeatable.get(arg);
+    if (target) {
       const value = args[index + 1];
       if (!value) {
         throw new Error(`${arg} needs a value; use --help for usage`);
       }
       index++;
-      (arg === "--evidence" ? evidencePaths : summaryDirs).push(value);
+      target.push(value);
     } else if (arg.startsWith("--")) {
       throw new Error(`Unknown option ${arg}; use --help for usage`);
     } else {
@@ -140,8 +161,16 @@ export async function regressionLearningReportCli(
   const events = (await Promise.all(
     ledgerPaths.map((path) => readLifecycleLedger(path)),
   )).flat();
+  const guidance = guidancePaths.length === 0
+    ? null
+    : (await Promise.all(guidancePaths.map(readGuidance))).flat();
   return JSON.stringify(
-    await buildRegressionLearningReport({ evidence, summaries, events }),
+    await buildRegressionLearningReport({
+      evidence,
+      summaries,
+      events,
+      guidance,
+    }),
     null,
     2,
   );

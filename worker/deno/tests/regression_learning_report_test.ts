@@ -14,6 +14,7 @@ import {
   type RegressionLearningEvidence,
 } from "../lib/regression_learning_report.ts";
 import { regressionLearningReportCli } from "../lib/regression_learning_report_cli.ts";
+import type { LedgerRecord } from "../../../.claude/skills/review-fleet-prs/scripts/guidance.ts";
 
 const WINDOW = {
   start: "2026-10-01T00:00:00.000Z",
@@ -182,6 +183,7 @@ Deno.test("each classification is counted once and attribution gaps are counted 
       ),
     ],
     events: fixEvents(5001, 7001),
+    guidance: null,
   });
   assertEquals(report.counts, {
     records: 4,
@@ -211,6 +213,7 @@ Deno.test("the same record in two summaries is counted once (Issue #5695)", asyn
       summary(5001, record(), "b"),
     ],
     events: [],
+    guidance: null,
   });
   assertEquals(report.counts.records, 2);
   assertEquals(report.counts.duplicatesIgnored, 1);
@@ -224,6 +227,7 @@ Deno.test("a ledger event supplied by two host ledgers is costed once (Issue #56
     evidence: evidence(),
     summaries: [summary(5001, record())],
     events: [...once, ...once],
+    guidance: null,
   });
   assertEquals(report.incidents[0]!.cost.spend!.estimatedApiEquivalentUsd, 6);
   assertEquals(report.incidents[0]!.cost.followOns, { ci_fix: 1 });
@@ -245,6 +249,7 @@ Deno.test("repeated fixes need two distinct fix issues for one contract (Issue #
       summary(5003, record({ contractKey: "label-drift" })),
     ],
     events: [],
+    guidance: null,
   });
   assertEquals(repeated.repeatedFixes, [{
     repo: "org/repo",
@@ -259,6 +264,7 @@ Deno.test("repeated fixes need two distinct fix issues for one contract (Issue #
       summary(5001, record({ contractKey: "label-drift" }), "c"),
     ],
     events: [],
+    guidance: null,
   });
   assertEquals(sameFix.repeatedFixes, []);
   assertEquals(sameFix.counts.duplicatesIgnored, 1);
@@ -272,6 +278,7 @@ Deno.test("a systemic pattern needs two distinct fix issues (Issue #5695)", asyn
       summary(5001, record({ contractKey: "label-drift" })),
     ],
     events: [],
+    guidance: null,
   });
   assertEquals(oneFix.systemicPatterns, []);
   const twoFixes = await buildRegressionLearningReport({
@@ -290,11 +297,13 @@ Deno.test("a systemic pattern needs two distinct fix issues (Issue #5695)", asyn
       ),
     ],
     events: [],
+    guidance: null,
   });
   assertEquals(twoFixes.systemicPatterns, [{
     pattern: "state-trust",
     incidents: 2,
     evidence: ["org/repo#5001", "org/repo#5002"],
+    guidance: null,
   }]);
 });
 
@@ -310,6 +319,7 @@ Deno.test("an unknown introducing change is counted and listed as a gap (Issue #
       }),
     )],
     events: [],
+    guidance: null,
   });
   assertEquals(report.counts.unknownAttribution, 1);
   assert(
@@ -324,6 +334,7 @@ Deno.test("an unobserved fix PR and an absent ledger leave cost null, not zero (
     evidence: evidence(),
     summaries: [summary(5006, record({ contractKey: "retry-budget" }))],
     events: [],
+    guidance: null,
   });
   assert(
     report.evidenceGaps.includes(
@@ -345,6 +356,7 @@ Deno.test("stale issues are unknown when not supplied and counted once in the wi
     evidence: evidence(),
     summaries: [],
     events: [],
+    guidance: null,
   });
   assertEquals(unknown.staleIssuesCaught, null);
   assert(
@@ -384,6 +396,7 @@ Deno.test("stale issues are unknown when not supplied and counted once in the wi
     }),
     summaries: [],
     events: [],
+    guidance: null,
   });
   assertEquals(counted.staleIssuesCaught, 2);
 });
@@ -393,6 +406,7 @@ Deno.test("a record confirmed outside the window is ignored (Issue #5695)", asyn
     evidence: evidence(),
     summaries: [summary(5007, record({ confirmedAt: "2026-09-30T23:59:59Z" }))],
     events: [],
+    guidance: null,
   });
   assertEquals(report.counts.outOfWindow, 1);
   assertEquals(report.counts.escapedRegressions, 0);
@@ -407,6 +421,7 @@ Deno.test("an invalid record is counted and its gap names the path and reason (I
       reason: "the ## Escaped Regression JSON is not valid JSON",
     })],
     events: [],
+    guidance: null,
   });
   assertEquals(report.counts.invalidRecords, 1);
   assertEquals(report.counts.records, 0);
@@ -424,6 +439,7 @@ Deno.test("an invalid observation window is refused (Issue #5695)", async () => 
         evidence: evidence({ start: WINDOW.end, end: WINDOW.start }),
         summaries: [],
         events: [],
+        guidance: null,
       }),
     Error,
     "window",
@@ -434,6 +450,7 @@ Deno.test("an invalid observation window is refused (Issue #5695)", async () => 
         evidence: evidence({ start: "not a time" }),
         summaries: [],
         events: [],
+        guidance: null,
       }),
     Error,
     "window",
@@ -463,6 +480,7 @@ Deno.test("a private repository is pseudonymised and its numbers and text are wi
       ),
     ],
     events: fixEvents(90417, 7090, "Acme/Secret-Tool"),
+    guidance: null,
   });
   const text = JSON.stringify(report).toLowerCase();
   for (
@@ -533,6 +551,7 @@ Deno.test("a fix with no invocation or follow-on has null spend and a gap, not z
     evidence: evidence(),
     summaries: [summary(5020, record({ contractKey: "gate-only" }))],
     events: assignedAndMerged(5020, 7020),
+    guidance: null,
   });
   assertEquals(report.incidents[0]!.cost.spend, null);
   assertEquals(report.incidents[0]!.fixPrs, [7020]);
@@ -564,6 +583,7 @@ Deno.test("a fix with one invocation has non-null spend and no cost gap (Issue #
     evidence: evidence(),
     summaries: [summary(5021, record({ contractKey: "gate-only" }))],
     events: [...assignedAndMerged(5021, 7021), invocation],
+    guidance: null,
   });
   assert(report.incidents[0]!.cost.spend !== null);
   assertEquals(report.incidents[0]!.cost.spend!.estimatedApiEquivalentUsd, 2);
@@ -589,6 +609,7 @@ Deno.test("a long private mention is scrubbed without losing the trailing text (
       ),
     ],
     events: [],
+    guidance: null,
   });
   const row = report.incidents[0]!;
   assert(!row.contract.includes("99"), row.contract);
@@ -604,6 +625,7 @@ Deno.test("a private mention followed by digits and a letter drops the digits (I
       summary(5031, record({ contract: "see acme/secret#4521z next" })),
     ],
     events: [],
+    guidance: null,
   });
   const contract = report.incidents[0]!.contract;
   assert(/^see private:[0-9a-f]{12}z next$/.test(contract), contract);
@@ -631,6 +653,7 @@ Deno.test("two private fixes on one contract are a repeated fix with no issue nu
       ),
     ],
     events: [],
+    guidance: null,
   });
   assertEquals(report.repeatedFixes.length, 1);
   const [repeated] = report.repeatedFixes;
@@ -658,6 +681,7 @@ Deno.test("a private regression with unknown attribution withholds the attributi
       ),
     ],
     events: [],
+    guidance: null,
   });
   assert(
     report.evidenceGaps.some((gap) =>
@@ -680,6 +704,7 @@ Deno.test("an invalid record in a private repository's summary names no path (Is
       reason: "the ## Escaped Regression JSON is not valid JSON",
     })],
     events: [],
+    guidance: null,
   });
   assertEquals(report.counts.invalidRecords, 1);
   assert(
@@ -697,6 +722,7 @@ Deno.test("a record confirmed after the window is counted as out of window (Issu
     evidence: evidence(),
     summaries: [summary(5009, record({ confirmedAt: "2026-11-01T00:00:00Z" }))],
     events: [],
+    guidance: null,
   });
   assertEquals(report.counts.outOfWindow, 1);
   assertEquals(report.counts.escapedRegressions, 0);
@@ -708,6 +734,7 @@ Deno.test("an incomplete ledger history adds the lower-bound gap (Issue #5695)",
     evidence: evidence({ historyComplete: false }),
     summaries: [],
     events: [],
+    guidance: null,
   });
   assertEquals(report.historyComplete, false);
   assert(
@@ -865,5 +892,376 @@ Deno.test("the regression learning CLI refuses an option given with no value, na
       ]),
     Error,
     "--summaries needs a value; use --help for usage",
+  );
+});
+
+/** Two fix issues share the `state-trust` pattern, so it is a systemic pattern. */
+function systemicSummaries(): Array<
+  { path: string; fixIssue: number; parse: EscapedRegressionParse }
+> {
+  return [
+    summary(5001, record()),
+    summary(5002, record({ contractKey: "retry-budget" })),
+  ];
+}
+
+Deno.test("a systemic pattern is matched to its tracked guidance and counts review hits per distinct PR in the window (Issue #5695)", async () => {
+  const guidance: LedgerRecord[] = [
+    {
+      kind: "track",
+      issue: 4000,
+      pattern: "state-trust",
+      at: "2026-09-01T00:00:00Z",
+    },
+    {
+      kind: "track",
+      issue: 4001,
+      pattern: "label-drift",
+      at: "2026-09-01T00:00:00Z",
+    },
+    {
+      kind: "hit",
+      pattern: "state-trust",
+      pr: "acme/web#5",
+      at: "2026-10-05T00:00:00Z",
+    },
+    {
+      kind: "hit",
+      pattern: "state-trust",
+      pr: "acme/web#5",
+      at: "2026-10-06T00:00:00Z",
+    },
+    {
+      kind: "hit",
+      pattern: "state-trust",
+      pr: "acme/api#9",
+      at: "2026-10-08T00:00:00Z",
+    },
+    {
+      kind: "hit",
+      pattern: "state-trust",
+      pr: "acme/api#10",
+      at: "2026-11-08T00:00:00Z",
+    },
+    {
+      kind: "hit",
+      pattern: "label-drift",
+      pr: "acme/api#11",
+      at: "2026-10-09T00:00:00Z",
+    },
+  ];
+  const report = await buildRegressionLearningReport({
+    evidence: evidence(),
+    summaries: systemicSummaries(),
+    events: [],
+    guidance,
+  });
+  assertEquals(report.systemicPatterns.map((row) => row.pattern), [
+    "state-trust",
+  ]);
+  assertEquals(report.systemicPatterns[0]!.guidance, {
+    issues: [4000],
+    retiredIssues: [],
+    reviewHits: 2,
+  });
+});
+
+Deno.test("an issue re-tracked to another pattern no longer counts for the old one (Issue #5695)", async () => {
+  const report = await buildRegressionLearningReport({
+    evidence: evidence(),
+    summaries: systemicSummaries(),
+    events: [],
+    guidance: [
+      {
+        kind: "track",
+        issue: 4000,
+        pattern: "state-trust",
+        at: "2026-09-01T00:00:00Z",
+      },
+      {
+        kind: "track",
+        issue: 4000,
+        pattern: "label-drift",
+        at: "2026-09-10T00:00:00Z",
+      },
+    ],
+  });
+  assertEquals(report.systemicPatterns[0]!.guidance, {
+    issues: [],
+    retiredIssues: [],
+    reviewHits: 0,
+  });
+  assertEquals(
+    report.evidenceGaps.filter((gap) =>
+      gap.startsWith("systemic pattern state-trust")
+    ),
+    [
+      "systemic pattern state-trust has no tracked guidance issue; route it through review-fleet-prs step 3",
+    ],
+  );
+});
+
+Deno.test("retired guidance is listed as retired (Issue #5695)", async () => {
+  const report = await buildRegressionLearningReport({
+    evidence: evidence(),
+    summaries: systemicSummaries(),
+    events: [],
+    guidance: [
+      {
+        kind: "track",
+        issue: 4000,
+        pattern: "state-trust",
+        at: "2026-09-01T00:00:00Z",
+      },
+      { kind: "retire", issue: 4000, by: 4100, at: "2026-10-15T00:00:00Z" },
+    ],
+  });
+  assertEquals(report.systemicPatterns[0]!.guidance, {
+    issues: [4000],
+    retiredIssues: [4000],
+    reviewHits: 0,
+  });
+});
+
+Deno.test("an unsupplied guidance ledger records a gap and a supplied empty ledger records the unmatched pattern (Issue #5695)", async () => {
+  const notSupplied =
+    "review-learning guidance ledger was not supplied; systemic patterns are not matched to guidance issues";
+  const unmatched =
+    "systemic pattern state-trust has no tracked guidance issue; route it through review-fleet-prs step 3";
+  const unsupplied = await buildRegressionLearningReport({
+    evidence: evidence(),
+    summaries: systemicSummaries(),
+    events: [],
+    guidance: null,
+  });
+  assertEquals(unsupplied.systemicPatterns[0]!.guidance, null);
+  assert(unsupplied.evidenceGaps.includes(notSupplied));
+  assertEquals(unsupplied.evidenceGaps.includes(unmatched), false);
+
+  const supplied = await buildRegressionLearningReport({
+    evidence: evidence(),
+    summaries: systemicSummaries(),
+    events: [],
+    guidance: [],
+  });
+  assertEquals(supplied.systemicPatterns[0]!.guidance, {
+    issues: [],
+    retiredIssues: [],
+    reviewHits: 0,
+  });
+  assertEquals(supplied.evidenceGaps.includes(notSupplied), false);
+  assert(supplied.evidenceGaps.includes(unmatched));
+});
+
+Deno.test("no systemic pattern and no guidance ledger records no guidance gap (Issue #5695)", async () => {
+  const report = await buildRegressionLearningReport({
+    evidence: evidence(),
+    summaries: [summary(5001, record())],
+    events: [],
+    guidance: null,
+  });
+  assertEquals(report.systemicPatterns, []);
+  assertEquals(
+    report.evidenceGaps.some((gap) =>
+      gap.includes("review-learning guidance ledger")
+    ),
+    false,
+  );
+});
+
+Deno.test("a private repository's review hit is counted and never printed (Issue #5695)", async () => {
+  const report = await buildRegressionLearningReport({
+    evidence: evidence({ privateRepos: ["example-org/private-service"] }),
+    summaries: [
+      summary(90001, record({ repo: "example-org/private-service" })),
+      summary(
+        90002,
+        record({
+          repo: "example-org/private-service",
+          contractKey: "retry-budget",
+        }),
+      ),
+    ],
+    events: [],
+    guidance: [
+      {
+        kind: "track",
+        issue: 4000,
+        pattern: "state-trust",
+        at: "2026-09-01T00:00:00Z",
+      },
+      {
+        kind: "hit",
+        pattern: "state-trust",
+        pr: "example-org/private-service#77",
+        at: "2026-10-05T00:00:00Z",
+      },
+    ],
+  });
+  assertEquals(report.systemicPatterns[0]!.guidance, {
+    issues: [4000],
+    retiredIssues: [],
+    reviewHits: 1,
+  });
+  const serialised = JSON.stringify(report);
+  assertEquals(serialised.includes("private-service"), false);
+  assertEquals(serialised.includes("#77"), false);
+});
+
+/** A fix-PR summary file body carrying one escaped-regression block. */
+function summaryBlock(value: unknown): string {
+  return [
+    "# Fix PR summary",
+    "",
+    "## Escaped Regression",
+    "",
+    "```json",
+    JSON.stringify(value, null, 2),
+    "```",
+    "",
+  ].join("\n");
+}
+
+Deno.test("the regression learning CLI joins a --guidance file to the systemic pattern (Issue #5695)", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    const summaries = `${root}/summaries`;
+    await Deno.mkdir(summaries);
+    await Deno.writeTextFile(
+      `${summaries}/pr-summary-5001.md`,
+      summaryBlock(BASE),
+    );
+    await Deno.writeTextFile(
+      `${summaries}/pr-summary-5002.md`,
+      summaryBlock({ ...BASE, contractKey: "retry-budget" }),
+    );
+    const snapshot = `${root}/evidence.json`;
+    await Deno.writeTextFile(snapshot, JSON.stringify(evidence()));
+    const guidance = `${root}/guidance.jsonl`;
+    await Deno.writeTextFile(
+      guidance,
+      `${
+        JSON.stringify({
+          kind: "track",
+          issue: 4000,
+          pattern: "state-trust",
+          at: "2026-09-01T00:00:00Z",
+        })
+      }\n`,
+    );
+
+    const joined = JSON.parse(
+      await regressionLearningReportCli([
+        "--evidence",
+        snapshot,
+        "--summaries",
+        summaries,
+        "--guidance",
+        guidance,
+      ]),
+    );
+    assertEquals(joined.systemicPatterns[0].guidance, {
+      issues: [4000],
+      retiredIssues: [],
+      reviewHits: 0,
+    });
+
+    const bare = JSON.parse(
+      await regressionLearningReportCli([
+        "--evidence",
+        snapshot,
+        "--summaries",
+        summaries,
+      ]),
+    );
+    assertEquals(bare.systemicPatterns[0].guidance, null);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("a malformed --guidance line is refused naming the file and the line (Issue #5695)", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    const summaries = `${root}/summaries`;
+    await Deno.mkdir(summaries);
+    const snapshot = `${root}/evidence.json`;
+    await Deno.writeTextFile(snapshot, JSON.stringify(evidence()));
+    const guidance = `${root}/guidance.jsonl`;
+    await Deno.writeTextFile(
+      guidance,
+      `${
+        JSON.stringify({
+          kind: "track",
+          issue: 4000,
+          pattern: "state-trust",
+          at: "2026-09-01T00:00:00Z",
+        })
+      }\nnot json\n`,
+    );
+    const args = [
+      "--evidence",
+      snapshot,
+      "--summaries",
+      summaries,
+      "--guidance",
+      guidance,
+    ];
+    await assertRejects(
+      () => regressionLearningReportCli(args),
+      Error,
+      guidance,
+    );
+    await assertRejects(
+      () => regressionLearningReportCli(args),
+      Error,
+      "line 2",
+    );
+    await assertRejects(
+      () => regressionLearningReportCli(args),
+      Error,
+      "not valid JSON",
+    );
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("a missing --guidance file is refused, not read as an empty ledger (Issue #5695)", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    const summaries = `${root}/summaries`;
+    await Deno.mkdir(summaries);
+    const snapshot = `${root}/evidence.json`;
+    await Deno.writeTextFile(snapshot, JSON.stringify(evidence()));
+    await assertRejects(
+      () =>
+        regressionLearningReportCli([
+          "--evidence",
+          snapshot,
+          "--summaries",
+          summaries,
+          "--guidance",
+          `${root}/missing-guidance.jsonl`,
+        ]),
+      Deno.errors.NotFound,
+    );
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("the regression learning CLI refuses --guidance with no value, naming it (Issue #5695)", async () => {
+  await assertRejects(
+    () =>
+      regressionLearningReportCli([
+        "--evidence",
+        "/nonexistent-evidence.json",
+        "--summaries",
+        "/nonexistent-summaries",
+        "--guidance",
+      ]),
+    Error,
+    "--guidance needs a value; use --help for usage",
   );
 });
