@@ -3561,7 +3561,7 @@ flowchart TD
     style OKC fill:#2d6a4f,stroke:#1b4332,color:#fff
 ```
 
-### 🛡️ Delivered-fix guard (`delivered_fix_guard.ts`)
+### 🧷 Delivered-fix guard (`delivered_fix_guard.ts`)
 
 A merge can be textually clean and still undo a fix the base delivered after a
 branch was cut or an issue was reviewed: a stale test expectation or an
@@ -3570,12 +3570,18 @@ priority do not matter. `checkDeliveredFixes` compares the merged tree with
 what the trusted base tip changed since the branch's merge base with it (the
 "delivered fixes"). Prose, lockfiles and `docs/` are not checked. Issue #5691.
 
-- **`restores-obsolete-value`**: a removed numeric value of three or more
-  digits (`30_840`, `30,840` and `30840` are the same value) that the base tip
-  no longer contains, re-added in a non-test file.
-- **`stale-test-expectation`**: the same, in a test path.
-- **`drops-delivered-line`**: a line the fix added, removed by the merge and not
-  moved elsewhere.
+- **`restores-obsolete-value`**: a numeric value of three or more digits
+  (`30_840`, `30,840` and `30840` are the same value) that the fix removed from
+  a delivered file and that the fix file's own text at the base tip no longer
+  contains, re-added by the result in any non-excluded file. It is a value
+  match, not a contract match: an unrelated line adding the same number is also
+  reported.
+- **`stale-test-expectation`**: the same, where the re-adding file is a test
+  path.
+- **`drops-delivered-line`**: judged per diff hunk. A line the fix added, removed
+  by the result and not re-added anywhere, where the hunk either adds nothing
+  (a pure deletion) or puts back a line the fix removed. A hunk that rewrites the
+  delivered line into new code is a reconciliation and is not reported.
 
 Each finding cites the file, the line and up to three delivering commits. A git
 failure is `unverified`, never a pass. A later approved change on the base that
@@ -3584,7 +3590,8 @@ it; the branch's own priority or commit dates never authorise reverting a
 delivered fix. A branch touching none of the delivered code is `clear` with no
 overlaps, so independent work continues. Overlaps (the same file, a branch file
 naming the fix file's stem, or an obsolete value) decide whether an affected
-branch is revalidated with the stricter resolution gate (milestone sync only);
+branch that the guard finds clear is revalidated with the stricter resolution
+gate; only the milestone sync does this;
 no full CI runs per sync.
 
 ```mermaid
@@ -3603,7 +3610,7 @@ flowchart TD
 | Where it runs | A regression, or a guard that cannot run |
 | --- | --- |
 | Milestone sync (`syncMilestoneBranchWithDefault`, `git_pull.ts`), including the milestone to default rollup | `withDeliveredFixGuard` wraps the merge gate and the resolution gate, for clean merges and resolved conflicts. A regression fails the gate with evidence so the gate-repair rung (Issue #1965) reconciles it; the prompt says the base's delivered behaviour is the approved intent and stale tests are updated, never the obsolete value restored. An unverified guard fails as check-could-not-run (not charged). |
-| PR merge-conflict resolution (`verifyMergeBeforePush`, `merge_fast_checks.ts`) | After the fast checks pass, a regression spends a repair round like a failed check; a guard that cannot run defers the push. |
+| PR merge-conflict resolution (`verifyMergeBeforePush`, `merge_fast_checks.ts`) | After the fast checks pass, `verifyMergeBeforePush` calls `checkDeliveredFixes` directly (not the `withDeliveredFixGuard` wrapper); a regression spends a repair round like a failed check; a guard that cannot run defers the push. |
 | PR raise and pre-push repair merges (`mergeOntoBase`, `pr_raise_sync.ts`) | The merge is undone with `git reset --keep <pre-merge sha>` and declined with the evidence. At PR raise the decline goes to the one-pass agent merge (`runDeclinedRebasePass`), whose prompt carries the same rule; on a pre-push merge the fix is pushed without the base. |
 | `mergeBaseIntoBranch` (`git_pull.ts`): work-start sync, `updatePrBranch`, `ensurePrMergeable` | The same undo-and-fail, so the branch is left behind and the pre-merge gate holds the PR (`behind_target`) with the evidence in the error, rather than pushing the regression. |
 | `runDeclinedRebasePass` (`branch_conflict_pass.ts`) | After the agent's pass the guard runs against the pre-attempt tip; a regression or unverified guard restores the tip and hands off. |

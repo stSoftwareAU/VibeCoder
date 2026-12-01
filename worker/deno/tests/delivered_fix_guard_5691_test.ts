@@ -35,6 +35,7 @@ import {
   type DeliveredFixGit,
   type DeliveredFixGuardOutcome,
   describeDeliveredFixFindings,
+  undoMergeThatRegressesDeliveredFixes,
   withDeliveredFixGuard,
 } from "../lib/delivered_fix_guard.ts";
 import type {
@@ -581,7 +582,14 @@ Deno.test("a branch that does not overlap a delivered fix is never revalidated",
       FEATURE_ONLY_STEP,
       CAP_FIX_STEP,
     ]);
-    const revalidate = stubGate({ ...PASSED, detail: "revalidated" });
+    // A failing revalidation would turn the verdict into a failure if it ran,
+    // so the passing verdict proves it was skipped as well as the call count.
+    const revalidate = stubGate({
+      status: "failed",
+      detail: "revalidated",
+      output: "revalidation tail",
+      cause: "tree-check-failed",
+    });
 
     const verdict = await withDeliveredFixGuard(
       stubGate(PASSED).gate,
@@ -629,7 +637,13 @@ Deno.test("a failed gate on a clear tree is returned unchanged without revalidat
       output: "gate tail",
       cause: "tree-check-failed",
     };
-    const revalidate = stubGate(PASSED);
+    // Were it run, a failing revalidation would replace the gate's own failure.
+    const revalidate = stubGate({
+      status: "failed",
+      detail: "revalidated",
+      output: "revalidation tail",
+      cause: "tree-check-failed",
+    });
     const verdict = await withDeliveredFixGuard(
       stubGate(gateFailure).gate,
       { git: realGit(dir), sinceRef, baseRef: "main" },
@@ -770,4 +784,58 @@ Deno.test("describeDeliveredFixFindings lays out each finding and the closing in
       .length,
     20,
   );
+});
+
+const REGRESSED_STUB: DeliveredFixGuardOutcome = {
+  status: "regressed",
+  deliveredFiles: 1,
+  overlaps: [],
+  findings: [],
+};
+
+Deno.test("a merge with a pre-merge sha that is not a full sha is reported as not undone, and nothing is reset", async () => {
+  const calls: string[][] = [];
+  const outcome = await undoMergeThatRegressesDeliveredFixes({
+    git: (args) => {
+      calls.push(args);
+      return Promise.resolve({ code: 0, stdout: "", stderr: "" });
+    },
+    preMergeSha: "abc",
+    baseRef: "origin/main",
+    check: () => Promise.resolve(REGRESSED_STUB),
+  });
+
+  assert(!outcome.ok);
+  assertStringIncludes(outcome.detail, "could not be undone");
+  assertEquals(calls.some((c) => c[0] === "reset"), false);
+});
+
+Deno.test("a reset git refuses is reported with git's own first stderr line", async () => {
+  const calls: string[][] = [];
+  const outcome = await undoMergeThatRegressesDeliveredFixes({
+    git: (args) => {
+      calls.push(args);
+      return Promise.resolve(
+        args[0] === "reset"
+          ? {
+            code: 128,
+            stdout: "",
+            stderr: "error: Entry 'x' not uptodate. Cannot merge.\nfatal: more",
+          }
+          : { code: 0, stdout: "", stderr: "" },
+      );
+    },
+    preMergeSha: "a".repeat(40),
+    baseRef: "origin/main",
+    check: () => Promise.resolve(REGRESSED_STUB),
+  });
+
+  assert(!outcome.ok);
+  assertStringIncludes(outcome.detail, "could not be undone");
+  assertStringIncludes(
+    outcome.detail,
+    "error: Entry 'x' not uptodate. Cannot merge.",
+  );
+  assert(!outcome.detail.includes("fatal: more"));
+  assertEquals(calls.filter((c) => c[0] === "reset").length, 1);
 });

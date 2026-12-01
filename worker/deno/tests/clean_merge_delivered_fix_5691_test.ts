@@ -42,6 +42,7 @@ import {
   DELIVERED_FIX_REPAIR_RULE,
   type DeliveredFixGuardInput,
   type DeliveredFixGuardOutcome,
+  describeDeliveredFixFindings,
 } from "../lib/delivered_fix_guard.ts";
 
 const BRANCH = "milestone/replay";
@@ -326,4 +327,78 @@ Deno.test("buildRebasePassPrompt carries the delivered-fix repair rule", () => {
     detail: "declined",
   });
   assertStringIncludes(prompt, `- ${DELIVERED_FIX_REPAIR_RULE}`);
+});
+
+/** Runs the pass so the deadline hands it off before any agent runs. */
+function handOffByDeadline(dir: string, detail: string) {
+  const now = Date.now();
+  return runDeclinedRebasePass({
+    branch: BRANCH,
+    baseBranch: "main",
+    detail,
+    runGit: runShieldedGit,
+    cwd: dir,
+    deadlineEpochMs: now,
+    now: () => now,
+    runAgentFn: () => {
+      throw new Error("the agent must not run past the deadline");
+    },
+  });
+}
+
+Deno.test("a decline from a real mergeOntoBase refusal is handed off with the pre-merge gate line, not the ladder line", async () => {
+  await withTempDir(async (dir) => {
+    await prepareRebasePass(dir);
+    const refused = await mergeOntoBase({
+      branch: BRANCH,
+      baseRef: "main",
+      runGit: runShieldedGit,
+      cwd: dir,
+    });
+    assert(!refused.ok, "the merge restoring the obsolete cap is refused");
+
+    const outcome = await handOffByDeadline(dir, refused.error.message);
+
+    assertEquals(outcome.kind, "handed-off");
+    if (outcome.kind !== "handed-off") return;
+    assertStringIncludes(outcome.detail, "none was attempted");
+    assertStringIncludes(
+      outcome.comment,
+      "The pre-merge gate holds this PR while it is behind its base",
+    );
+    assert(!outcome.comment.includes("merge-conflict ladder"));
+  });
+});
+
+Deno.test("a decline carrying the guard's description is handed off with the pre-merge gate line", async () => {
+  await withTempDir(async (dir) => {
+    await prepareRebasePass(dir);
+    const outcome = await handOffByDeadline(
+      dir,
+      describeDeliveredFixFindings([]),
+    );
+
+    assertEquals(outcome.kind, "handed-off");
+    if (outcome.kind !== "handed-off") return;
+    assertStringIncludes(outcome.comment, "The pre-merge gate holds this PR");
+    assert(!outcome.comment.includes("merge-conflict ladder"));
+  });
+});
+
+Deno.test("an ordinary conflict decline is handed off with the ladder line", async () => {
+  await withTempDir(async (dir) => {
+    await prepareRebasePass(dir);
+    const outcome = await handOffByDeadline(
+      dir,
+      "merging 'origin/main' into 'milestone/replay' conflicts with it",
+    );
+
+    assertEquals(outcome.kind, "handed-off");
+    if (outcome.kind !== "handed-off") return;
+    assertStringIncludes(
+      outcome.comment,
+      "The merge-conflict ladder owns this PR",
+    );
+    assert(!outcome.comment.includes("pre-merge gate holds"));
+  });
 });

@@ -31,6 +31,7 @@ import type { Result } from "../types.ts";
 import { type GitRunner, measureBranchDrift } from "./branch_currency.ts";
 import {
   checkDeliveredFixes,
+  DELIVERED_FIX_GUARD_COMMAND,
   DELIVERED_FIX_REPAIR_RULE,
   deliveredFixGitFrom,
   type DeliveredFixGuardInput,
@@ -41,6 +42,16 @@ import { TOOL_OUTPUT_IS_DATA_RULE } from "./prompt_delimiter.ts";
 
 /** Below this much runway the pass cannot finish, so it is never started. */
 export const MIN_REBASE_PASS_RUNWAY_SECONDS = 180;
+
+/**
+ * Recognises a decline the delivered-fix guard made (Issue #5691), built from
+ * the guard's own command name so the two cannot drift. Case-insensitive
+ * because the description opens with a capital.
+ */
+const DELIVERED_FIX_DECLINE = new RegExp(
+  DELIVERED_FIX_GUARD_COMMAND.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+  "i",
+);
 
 /** Conflicting paths named in the comment, before it is truncated. */
 const MAX_NAMED_CONFLICT_PATHS = 20;
@@ -146,9 +157,7 @@ export async function runDeclinedRebasePass(
 
   // The decline that started the pass can itself be a delivered-fix finding,
   // which carries no structured flag across the currency seam.
-  const declinedForDeliveredFix = /delivered-fix guard \(issue #5691\)/i.test(
-    detail,
-  );
+  const declinedForDeliveredFix = DELIVERED_FIX_DECLINE.test(detail);
   const handOff = async (
     reason: string,
     deliveredFix = declinedForDeliveredFix,

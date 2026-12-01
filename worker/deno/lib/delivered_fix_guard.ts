@@ -24,9 +24,10 @@
  * rejects a result.
  *
  * Callers, by the seam each guards (Issue #5691):
- * - the milestone sync (`git_pull.ts` syncMilestoneBranchWithDefaultBody) and
- *   the merge-time gate (`merge_fast_checks.ts` verifyMergeBeforePush), through
- *   {@link withDeliveredFixGuard};
+ * - the milestone sync (`git_pull.ts` syncMilestoneBranchWithDefaultBody),
+ *   through {@link withDeliveredFixGuard};
+ * - the merge-time gate (`merge_fast_checks.ts` verifyMergeBeforePush), which
+ *   calls {@link checkDeliveredFixes} directly once the fast checks pass;
  * - the clean-merge seams, through {@link undoMergeThatRegressesDeliveredFixes}:
  *   `mergeOntoBase` (`pr_raise_sync.ts`) and `mergeBaseIntoBranch`
  *   (`git_pull.ts`, behind ensurePrMergeable, syncFeatureBranchWithDefault and
@@ -740,8 +741,9 @@ const FULL_SHA = /^[0-9a-f]{40}$/;
  * Inventory of clean-merge seams that call it: `mergeOntoBase`
  * (`pr_raise_sync.ts`) and `mergeBaseIntoBranch` (`git_pull.ts`, used by
  * ensurePrMergeable, syncFeatureBranchWithDefault and updatePrBranch). The
- * milestone sync and the merge-time gate use {@link withDeliveredFixGuard}; the
- * declined-rebase pass checks directly and restores its own tip.
+ * milestone sync uses {@link withDeliveredFixGuard}; the merge-time gate and the
+ * declined-rebase pass call {@link checkDeliveredFixes} directly, and the pass
+ * restores its own tip.
  */
 export async function undoMergeThatRegressesDeliveredFixes(input: {
   git: DeliveredFixGit;
