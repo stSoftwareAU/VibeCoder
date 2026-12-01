@@ -10,9 +10,9 @@
  * deriving the set from the workflows closes the class.
  *
  * The rule is deliberately narrow: only a workflow that runs on **every** PR
- * into the branch contributes. A path-filtered workflow (`dependency-audit`)
- * does not report on every PR, and requiring one of its contexts would leave
- * the merge box waiting for a check that never arrives — the exact failure
+ * into the branch contributes. A path-filtered workflow does not report on
+ * every PR, and requiring one of its contexts would leave the merge box
+ * waiting for a check that never arrives — the exact failure
  * `default_branch_ruleset.ts` avoids by intersecting with reported names.
  *
  * Anything this module cannot resolve — a job name carrying a non-matrix
@@ -95,6 +95,21 @@ export const EXEMPT_CONTEXTS: readonly ExemptContext[] = [
       "every pull request, but making it block a merge is a ruleset change " +
       "only a human administrator can make; the ruleset requires `gate` alone " +
       "and `quality.yml` does not gate this workflow",
+  },
+  {
+    context: "Audit Deno dependencies",
+    reason:
+      "runs on every PR since Issue #5716 removed its path filter, but is not " +
+      "required yet: no scanner tells an advisory with no suitable fix (which " +
+      "must not block a merge on its own) from a fixable one, so requiring it " +
+      "would block merges on advisories nobody can fix; making it required is " +
+      "an operator ruleset decision once that lifecycle lands (#5716)",
+  },
+  {
+    context: "Generate CycloneDX SBOM",
+    reason:
+      "produces the SBOM artefact for incident response (Issue #2687); it is " +
+      "evidence, not a quality check, so it does not gate a merge",
   },
 ];
 

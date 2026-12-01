@@ -214,7 +214,7 @@ no quoted row is not filed.
 6. **Honour the dedup lists.** Drop any candidate whose stable id matches
    the suppressed list or the known-open list. If both are `(none)` this
    is a no-op.
-7. **Working across a long run.** A whole-repo sweep of 41 checks over
+7. **Working across a long run.** A whole-repo sweep of 45 checks over
    every workflow yields more evidence than one context window holds, and
    that window is **compacted** rather than exhausted — you keep going
    after older detail has been summarised away. So **never wrap up the
@@ -266,7 +266,8 @@ order and stop generating new candidates once the cap is reachable:
    the high bands of 23, 24, 25, 35 and 36.
 2. **Then the `severity:medium` checks** — 1, 2, 3, 4, 5, 6, 7, 9, 11,
    12, 13, 14, 15, 16, 17, 28, 33, 34, 35, 36, plus the medium bands of
-   23, 25, 29b, 30 and the cost group 37, 38, 39, 40 and 41.
+   23, 25, 29b, 30, the cost group 37, 38, 39, 40 and 41, and the
+   release-gating group 42, 43, 44 and 45.
 3. **Then the `severity:low` checks** — 1b, 8, 18, 19, 20, 21, the
    baseline band of 30, and the low band of the cost group 37, 38, 39,
    40 and 41.
@@ -1125,16 +1126,21 @@ finding.
     docs-only changes). Cite the areas and which jobs each change needs.
     A skipped required job must still report, so on a required check
     recommend job-level gating plus a small always-run aggregator, never
-    workflow-level `paths:`. **No false positives:** a single-area repo,
+    workflow-level `paths:`. A dependency-advisory scan is never a saving
+    under this check: a `paths:` filter or job-level gate on one is check
+    42's finding, not a cost finding here. **No false positives:** a
+    single-area repo,
     or a workflow already gated per job, is not a finding. **Stable id**
     `BP-CI-COST-37-<12 hex>` from `(check, sorted workflow paths)`.
 38. **Duplicate or overlapping work** beyond 19 and 20: the same commit
     built or tested by two workflows (quality and deploy both
     compiling), `push` and `pull_request` both firing for the same
     branch, deploy rebuilding what CI built, or an over-frequent
-    `schedule:`. **No false positives:** a push run on the default
-    branch after merge is not a duplicate of the PR run when branch
-    protection needs it. **Stable id** `BP-CI-COST-38-<12 hex>` from
+    `schedule:`. **No false positives:** a delivery step on a push to the
+    default branch (deploy, publish, digest verification, health readback)
+    is not a duplicate of the PR run. A post-merge re-run of tests, lint or
+    audits that gates delivery is check 43's finding, not a duplicate here.
+    **Stable id** `BP-CI-COST-38-<12 hex>` from
     `(check, sorted workflow paths)`.
 39. **Cached from previous runs.** A toolchain or package manager with
     no cache: an `actions/setup-*` with no `cache:` input, no
@@ -1159,6 +1165,62 @@ finding.
     the CI run's artefact by `run-id` and only packages it is the target
     shape. **Stable id** `BP-CI-COST-41-<12 hex>` from `(check, sorted
     workflow paths)`.
+
+### Release gating (checks 42–45)
+
+Release gating applies the canonical rules in
+[CODING-STANDARDS.md](https://github.com/stSoftwareAU/VibeCoder/blob/main/CODING-STANDARDS.md#release-gating-and-upstream-cves-organisation-wide).
+The default branch stays deployable: release-relevant checks run before
+merge, in parallel, behind a strict up-to-date base or a merge queue, and
+nothing re-gates after merge. An upstream CVE with a suitable fix is
+repaired before merge; one with no suitable fix gets a tracking issue and
+does not block the merge on its own; a scanner failure or incomplete scan
+fails. "A patched release too young for the repository's configured
+minimum dependency age is not a suitable fix." These checks flag gaps
+against that section.
+
+**Severity.** `severity:medium` for checks 42–45 (check 44 only when the
+ruleset is readable), per the severity guidance below.
+
+42. **Advisory scan on every release-bound PR.** A release-bound,
+    non-draft `pull_request` workflow must run a fresh dependency-advisory
+    scan of the complete resolved inventory, even when the lockfiles are
+    unchanged: `deno audit`, `cargo audit`, `npm audit`, `osv-scanner`,
+    `bundle-audit`, `pip-audit`, or a Dependabot / `dependency-review`
+    style job. Flag a `pull_request` trigger whose `paths:` or
+    `paths-ignore:`, or a job-level change gate, skips that scan, and a
+    repository with no PR-triggered advisory scan at all. **No false
+    positives:** a scheduled-only extra scan beside a full PR scan;
+    skipping drafts (for example on `ready_for_review`) is fine.
+    **Stable id** `BP-CI-REL-42-<12 hex>` from `(check, sorted workflow
+    paths)`.
+43. **No post-merge quality re-gate.** A workflow on `push` to the default
+    branch that re-runs tests, lint, a dependency or CVE audit, or a review
+    that a deploy or publish job `needs:` or waits on, or a deploy that
+    refuses on a scanner result. **No false positives:** delivery steps;
+    digest or signature verification; deployment safety checks; minimal
+    health readback after deploy; a scheduled advisory scan that only files
+    issues. **Stable id** `BP-CI-REL-43-<12 hex>` from `(check, sorted
+    workflow paths)`.
+44. **Stale merge protection.** The default-branch ruleset or branch
+    protection lacks a strict up-to-date requirement (or a merge queue), or
+    lacks required status checks. Read it only through a read-only `gh api`
+    GET that Hard Constraint 2 allows. Hard Constraint 2 names no ruleset or
+    branch-protection read, so as the prompt stands, record the setting as
+    not checked in the run summary and file nothing. The same applies when
+    the token cannot read it: never report it as a pass and never file a
+    guess. Never change a ruleset. **No false positives:** a merge queue
+    satisfies the up-to-date requirement. **Stable id**
+    `BP-CI-REL-44-<12 hex>` from `(check, sorted workflow paths)`.
+45. **Inconsistent CVE handling.** Flag any of: a blanket or expiry-less
+    advisory suppression (`--ignore`, `ignore =` in `audit.toml` or
+    `deny.toml`, `.nsprc`, `auditConfig.ignoreCves`) with no tracking issue
+    and recheck date, cited at the workflow step that applies it; an audit
+    job with `continue-on-error: true` or `|| true` that turns a failure
+    green; or a step that lowers a configured minimum release age to clear
+    an advisory. **No false positives:** a scoped ignore that names its
+    tracking issue and an expiry or recheck date. **Stable id**
+    `BP-CI-REL-45-<12 hex>` from `(check, sorted workflow paths)`.
 
 <examples>
 
@@ -1350,7 +1412,8 @@ Apply these rules in order to every candidate from Phase 2:
   medium band), milestone CI-gate coverage (33), SHA-pinned action on a
   deprecated runtime (34), untrackable container-image pin (35),
   materially stale container-image digest (36), a cost-group finding
-  (37–41) with a measured saving of at least 30 min/week.
+  (37–41) with a measured saving of at least 30 min/week, and a
+  release-gating finding (42, 43, 44 when readable, or 45).
 - **`severity:low`** — advisory hygiene (duplicate logical check,
   obsolete ref, deprecated action, copy-paste block, broad artefact
   upload with no secrets and only on trusted triggers (30 baseline), a
@@ -1394,6 +1457,8 @@ bucket:
 - `BP-CONTAINER-PIN-<image-slug>` (check 35)
 - `BP-CONTAINER-STALE-<image-slug>` (check 36)
 - `BP-CI-COST-<check>-<12 hex>` (checks 37–41) — the hex from
+  `(check, sorted workflow paths)`
+- `BP-CI-REL-<check>-<12 hex>` (checks 42–45) — the hex from
   `(check, sorted workflow paths)`
 
 ## Phase 4 — File one issue per finding (outcome-only)

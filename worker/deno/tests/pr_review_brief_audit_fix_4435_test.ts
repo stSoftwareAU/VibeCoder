@@ -22,6 +22,22 @@ Deno.test("Issue #4435 - review brief step 2 does not treat a change that clears
   }
 });
 
+Deno.test("Issue #5716 - review brief does not demand an advisory fix with no suitable fix, and blocks a post-merge gate", async () => {
+  const doc = await readRepoDoc("prompts/pr_review_brief/prompt.md");
+  const text = flat(section(doc, "Review Mode"));
+  for (
+    const phrase of [
+      "A reviewer does not demand an advisory fix when no suitable fix exists",
+      "the advisory's tracking issue records why",
+      "A patched release too young for the repository's configured minimum dependency age is not a suitable fix",
+      "release-gating-and-upstream-cves-organisation-wide",
+      "a post-merge quality re-gate, a post-merge CVE check, or a `paths:` filter to a dependency-advisory scan's PR trigger is a blocking finding",
+    ]
+  ) {
+    assertStringIncludes(text, phrase);
+  }
+});
+
 Deno.test("Issue #4435 - ci_fix Dependency audit failures section says every red PR fixes the advisory itself", async () => {
   const doc = await readRepoDoc("prompts/ci_fix/prompt.md");
   assert(

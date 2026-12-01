@@ -174,15 +174,45 @@ async function assertAuditExceptionLinked(
       escalation,
       "only when no edge can be upgraded, removed or replaced",
       "prompts/ci_fix/prompt.md#dependency-audit-failures",
-      // The claim is scoped to what the prompt instructs, not a worker
-      // guarantee — #3141 (still open) is what would make it one.
+      // #3141 has landed: the worker refuses the Depends-on deferral for an
+      // audit check (_resolveBaseBranchDeferral), so the doc states that.
       "stSoftwareAU/VibeCoder#3141",
-      "does not enforce this exception",
+      "refuses a `Depends on` deferral for a dependency-audit check",
+      // The canonical policy for a too-young fix and the no-suitable-fix path.
+      "release-gating-and-upstream-cves-organisation-wide",
     ]
   ) {
     assertStringIncludes(text, phrase);
   }
 }
+
+Deno.test("Issue #5716 - ci_fix Dependency audit failures section records a no-suitable-fix advisory on its one tracking issue", async () => {
+  const doc = await readRepoDoc("prompts/ci_fix/prompt.md");
+  const text = flat(section(doc, "Dependency audit failures"));
+  for (
+    const phrase of [
+      "When no suitable fix exists, make no bump",
+      "Do not end the reply with `Depends on`",
+      "Record the advisory on its one tracking issue",
+      "--state open",
+      "descriptive labels only",
+      "one issue per advisory",
+      "the reason",
+      "the candidate version",
+      "its publication time",
+      "the earliest eligibility or recheck time",
+      "compatibility or mitigation notes",
+      "promote it when a suitable fix appears",
+      "naming the advisory ID, the tracking issue and the earliest eligibility time",
+      "still counts this as a failed fix attempt until the advisory lifecycle lands in the worker (stSoftwareAU/VibeCoder#5716)",
+      "Never add `needs-human` for an audit",
+      "A patched release too young for the repository's configured minimum dependency age is not a suitable fix.",
+      "release-gating-and-upstream-cves-organisation-wide",
+    ]
+  ) {
+    assertStringIncludes(text, phrase);
+  }
+});
 
 Deno.test("Issue #3140 - CI-fix manual states the audit exception and links the prompt", async () => {
   await assertAuditExceptionLinked(

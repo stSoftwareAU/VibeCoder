@@ -1747,6 +1747,97 @@ or ignore config, however red the gate runs. A target repo's quality gate
 tripping over one of these paths is a worker environment fault: report it so it
 is fixed in the worker, rather than committing a workaround into that repo.
 
+## Release Gating and Upstream CVEs (Organisation-wide)
+
+Owner source: owner directive, 2 December 2026 (stSoftwareAU/GRQ-AutoTrader#7655,
+#7657, #7589; Issue #5716). This applies to every monitored repository and
+language: dependencies, transitive pins, GitHub Actions, and toolchain and
+container inventory where applicable.
+
+This section is the source of truth. `prompts/coding_guidelines/prompt.md`,
+`prompts/ci_fix/prompt.md` ("Dependency audit failures"),
+`prompts/pr_review_brief/prompt.md`, `prompts/github_actions_audit/prompt.md`
+(checks 42–45) and `docs/security-advisory-triage.md` restate it.
+
+### Release gating
+
+- The default branch is always deployable; merging is the decision to release.
+- Every release-relevant check (tests, lint, security and dependency checks,
+  independent model reviews, and expensive release-artefact builds) runs before
+  merge. Expensive independent checks run in parallel, not skipped.
+- No normal bypass of required green checks, the current merge candidate
+  (strict up-to-date base or a merge queue) or independent review. Milestone-sync
+  optimisations stay only where the final release candidate is fully checked.
+- After merge, deliver the approved version: no post-merge quality re-gate, CVE
+  check, scanner-dependent refusal, repeat review or duplicate test, even when
+  the previous deployment was missed. Keep only delivery operations, artefact
+  digest verification, permissions, deployment safety, actual deployment-failure
+  handling and minimal release health and readback.
+- Reuse approved content-addressed artefacts bound to their approved inputs where
+  practical; skip unchanged components only when proven; cache deterministic
+  inputs and artefacts, never an advisory decision. Do not add a new gate in the
+  name of optimisation.
+- Measure merge-to-live time and bottlenecks from real workflow runs before and
+  after a delivery change; never invent an SLA. A library applies the same
+  principle to release and publish, rather than an invented deployment.
+- A live ruleset change counts only once an admin has applied it and it has been
+  read back, not when its JSON changes.
+
+### Upstream CVEs
+
+This covers third-party advisories only. Private disclosure of our own
+vulnerabilities stays under [SECURITY.md](SECURITY.md); SAST and secret findings
+are out of scope here.
+
+- Every release-bound non-draft PR runs a fresh dependency-advisory evaluation
+  against the complete resolved inventory, even when no lockfile changed: an
+  advisory scan's PR trigger carries no `paths:` or `paths-ignore:` filter.
+  Scheduled advisory scans re-check unchanged trees and raise tracked issues
+  independently of any PR.
+- Four outcomes, decided per advisory:
+  1. **Affected, suitable fix available**: repaired in the PR before merge.
+  2. **Affected, no suitable fix**: does not block the PR solely on that
+     advisory. Record or update the one tracking issue for it (no duplicates)
+     with the reason, the candidate version, its publication time, the earliest
+     eligibility or recheck time, and any compatibility or mitigation work.
+     Reassess on each later scan and when eligibility changes, and promote the
+     same issue when a suitable fix appears. Escalate mitigation sooner when the
+     advisory is actively exploited.
+  3. **Not affected or verified fixed**: passes.
+  4. **Unknown, incomplete or failed scan**: fails validation. A scanner failure
+     or an incomplete result is never read as "no fix available".
+- A suitable fix is a patched release that the repository's own configured
+  minimum dependency age admits (VibeCoder documents 24 hours; never hard-code
+  that for another repository), that is compatible with the actual resolved
+  dependency graph, and that clears the advisory. Prefer a verified eligible
+  patched version, not necessarily the newest. A patched release too young for
+  the repository's configured minimum dependency age is not a suitable fix.
+- Never change or bypass a minimum-age rule merely to turn CI green. The only
+  exception is the maintainer emergency override in
+  `docs/security-advisory-triage.md` (actively exploited, maintainer-approved,
+  scoped to one package, recorded with evidence, normal review).
+- No indefinite ignores, blanket suppressions, `--ignore` or allow-list entries,
+  audit-workflow edits or other fake green.
+- Remediation timeframes: no numerical timeframe is agreed yet. The only existing
+  timeframes, in SECURITY.md, cover private disclosure of our own vulnerabilities
+  (48-hour acknowledgement, 7-day update, typically 90-day disclosure) and do not
+  apply to upstream CVEs. Until the owner approves one, a suitable fix is
+  repaired before merge, as today.
+  - Proposed for owner approval, **not in force**: actively exploited (e.g. CISA
+    KEV) or critical, 2 days; high, 7 days; medium, 30 days; low, 90 days; each
+    counted from the date a suitable fix first became available.
+  - Tracking issues record the disclosure date, first-seen date, fix-available
+    date and the explicit deadline.
+
+#### Not yet in place
+
+- The worker still charges a CI-fix attempt for a red audit with no suitable
+  fix: it refuses to defer a dependency-audit check
+  (`worker/deno/lib/pr_ci_processor.ts`, `_resolveBaseBranchDeferral`).
+- No scanner yet tells a no-suitable-fix advisory apart from a fixable one, so
+  such a check stays red until the advisory lifecycle lands in the worker
+  (remaining scope of #5716).
+
 ## Prompt Templates
 
 Each prompt type has exactly one editable template — `prompts/<type>/prompt.md`
@@ -2135,7 +2226,12 @@ on a `Depends on owner/repo#N` line (`prompts/ci_fix/prompt.md`, "Base-branch fa
 deferral never covers a dependency-audit check (`deno audit`, `cargo audit`,
 or a `GHSA-`/`RUSTSEC-` advisory): a CI-fix run fixes it in the PR
 (`prompts/ci_fix/prompt.md`, "Dependency audit failures"), even when the base
-branch is red. A PR-feedback or CI-fix hand-off in `.pr_response_message`
+branch is red. When the advisory has no suitable fix — a patched release too
+young for the repository's configured minimum dependency age is not a suitable
+fix — the run records the advisory's tracking issue instead of bumping, under
+**Release Gating and Upstream CVEs** in
+`CODING-STANDARDS.md#release-gating-and-upstream-cves-organisation-wide`.
+A PR-feedback or CI-fix hand-off in `.pr_response_message`
 that names a follow-up issue is still recognised on a committed PR branch,
 although `prompts/pr_feedback/prompt.md` no longer offers one (Issue #4304). Any later commit on the branch — a
 review fix, a PR feedback, CI-fix or merge-conflict run — refreshes the summary

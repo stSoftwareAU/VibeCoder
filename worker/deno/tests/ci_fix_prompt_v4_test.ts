@@ -14,6 +14,7 @@ import {
   RED_DEFAULT_BRANCH_REPAIR_NOTE,
 } from "../lib/prompt_builder.ts";
 import type { CiAnnotation } from "../lib/ci_failure_classifier.ts";
+import { readRepoDoc, section } from "./support/markdown_docs.ts";
 
 const PROMPTS_DIR = new URL("../../../prompts", import.meta.url).pathname;
 
@@ -108,7 +109,7 @@ Deno.test("formatCiFailureClassification - other categories carry no rebuild ins
   assertEquals(block.includes("Do NOT run"), false);
 });
 
-// --- Issue #1847: an advisory-clearing bump is exempt from the 24h floor ---
+// --- Issue #1847 / #4471 / #4437 / #5716: the advisory-clearing bump and the minimum dependency age ---
 
 // --- Issue #2467: the supply-chain-gate inventory remedy is mechanical ---
 
@@ -186,43 +187,32 @@ async function renderAuditFailure(): Promise<string> {
   return result.value.prompt;
 }
 
-Deno.test("ci_fix - an advisory-clearing bump is exempt from the publish-age floor (Issue #1847)", async () => {
+Deno.test("ci_fix - an advisory-clearing bump is not exempt from the minimum dependency age (Issue #5716)", async () => {
   const prompt = (await renderAuditFailure()).toLowerCase();
 
-  // The exemption itself, and the audits it applies to.
+  // The audits it applies to.
   assertStringIncludes(prompt, "dependency audit failures");
   assertStringIncludes(prompt, "deno audit");
   assertStringIncludes(prompt, "cargo audit");
   assertStringIncludes(prompt, "ghsa");
   assertStringIncludes(prompt, "rustsec");
-  assertStringIncludes(
-    prompt,
-    "goes to the newest release outside the 24h window that clears the advisory",
-  );
-  assertStringIncludes(
-    prompt,
-    "only when every release that clears the advisory is still inside the window is the fix applied regardless of its publish age",
-  );
 
-  // The mechanism: an explicit zero age for that package, never a config edit.
+  // The zero-age flag exists only for the maintainer-authorised override
+  // (asserted below); the repository's age config is never edited.
   assertStringIncludes(prompt, "--minimum-dependency-age=0");
   assertStringIncludes(prompt, "edit the repository's");
   assertStringIncludes(prompt, "minimumdependencyage` config or its `exclude`");
 });
 
-Deno.test("ci_fix - the advisory-clearing bump takes an aged fixed release over a newer in-window one (Issue #4471)", async () => {
+Deno.test("ci_fix - an older release outside the window is preferred to a newer in-window one (Issue #4471)", async () => {
   const prompt = await renderAuditFailure();
 
-  // An older release outside the window is taken in preference to a newer one
-  // still inside it; the zero age is only for the all-in-window case.
+  // Choosing an aged release over a newer one still inside the minimum age
+  // survives the retirement of the publish-age exemption.
   assertStringIncludes(prompt, "a choice, not a necessity");
   assertStringIncludes(
     prompt,
     "when an older release outside the window already clears the same advisory",
-  );
-  assertStringIncludes(
-    prompt,
-    "Apply the zero age to the advisory-clearing version only, and only in that all-in-window case",
   );
   // The old unconditional sentence must not survive.
   assertEquals(
@@ -234,7 +224,45 @@ Deno.test("ci_fix - the advisory-clearing bump takes an aged fixed release over 
   );
 });
 
-Deno.test("ci_fix - the audit exemption names all three override mechanisms (Issue #1847)", async () => {
+Deno.test("ci_fix - a too-young patched release is no suitable fix, and a zero age needs maintainer authorisation (Issue #5716)", async () => {
+  const prompt = await renderAuditFailure();
+
+  assertStringIncludes(
+    prompt,
+    "A patched release too young for the repository's configured minimum dependency age is not a suitable fix.",
+  );
+  assertStringIncludes(prompt, "there is **no suitable fix**");
+  assertStringIncludes(
+    prompt,
+    "only when a trusted maintainer (an `allowed_authors` member) has commented on the PR or on the advisory's tracking issue authorising the emergency override for that advisory and that one package",
+  );
+});
+
+Deno.test("ci_fix - no zero age appears outside a maintainer-authorised paragraph (Issue #5716)", async () => {
+  const doc = await readRepoDoc("prompts/ci_fix/prompt.md");
+  const audit = section(doc, "Dependency audit failures");
+
+  // The retired publish-age exemption must be gone from the section.
+  assertEquals(
+    audit.includes("applied regardless of its publish age"),
+    false,
+    "the retired publish-age exemption remains in the audit section",
+  );
+  // The zero-age flag is present (the override exists), and every paragraph
+  // that names it also names the maintainer authorisation.
+  assertStringIncludes(audit, "--minimum-dependency-age=0 <pkg>");
+  for (const paragraph of audit.split(/\n\s*\n/)) {
+    if (paragraph.includes("--minimum-dependency-age=0")) {
+      assertStringIncludes(
+        paragraph,
+        "maintainer",
+        "a zero age appears outside the maintainer-authorised case",
+      );
+    }
+  }
+});
+
+Deno.test("ci_fix - the audit fix names all three override mechanisms (Issue #1847)", async () => {
   const prompt = (await renderAuditFailure()).toLowerCase();
 
   // Direct bump; npm override for a transitive `deno.lock` entry; Cargo
@@ -251,18 +279,14 @@ Deno.test("ci_fix - the audit exemption names all three override mechanisms (Iss
   assertStringIncludes(prompt, "watch it go green before you push");
 });
 
-Deno.test("ci_fix - every other bump in the run keeps the 24h floor (Issue #1847)", async () => {
+Deno.test("ci_fix - every other version the run moves keeps the minimum dependency age (Issue #1847)", async () => {
   const prompt = await renderAuditFailure();
 
   assertStringIncludes(
     prompt,
-    "Any other bump you make in the same run keeps the 24h floor",
+    "Every other version the change moves in the lockfile, including the crates a parent bump pulls in, keeps the repository's minimum dependency age",
   );
   assertStringIncludes(prompt, "VIBE_BUMP_QUARANTINE_HOURS");
-  assertStringIncludes(
-    prompt,
-    "reaches no further than the advisory-clearing change",
-  );
 
   // No template placeholder survives rendering.
   assertEquals(
@@ -282,7 +306,7 @@ Deno.test("ci_fix - the zero age covers the advisory-clearing version only, not 
   assertStringIncludes(prompt, "cargo update -p <parent> --precise <version>");
   assertStringIncludes(
     prompt,
-    "including the crates a parent bump pulls in, keeps the 24h floor",
+    "including the crates a parent bump pulls in, keeps the repository's minimum dependency age",
   );
   assertStringIncludes(prompt, "cargo update -p <crate> --precise <version>");
   // PR #4450 review: a bare `Cargo.lock deno.lock` pathspec matches only the
@@ -301,22 +325,20 @@ Deno.test("ci_fix - the zero age covers the advisory-clearing version only, not 
     false,
     "the root-only lockfile diff misses a nested lockfile",
   );
-  // PR #4450 review: a required version with no release outside the window
-  // (crates published together) cannot be held back, so it joins the
-  // advisory-clearing change at its oldest satisfying release, named in the
-  // reply, rather than leaving the advisory red until the window passes.
+  // Holding a moved version back is allowed only when an older release
+  // satisfies the advisory-clearing version's requirement.
   assertStringIncludes(
     prompt,
     "Hold a version back only when an older release satisfies what the advisory-clearing version requires",
   );
+  // A required version with no release outside the window is no suitable fix
+  // (Issue #5716). It is no longer taken at its oldest release, which the
+  // retired carve-out did.
   assertStringIncludes(
     prompt,
-    "and that has no release outside the window meeting that requirement",
+    "a version it requires that has no release outside the window meeting that requirement",
   );
-  assertStringIncludes(
-    prompt,
-    "is part of the advisory-clearing change: take the oldest release that satisfies the requirement, and name it with its age in the `.pr_response_message` reply",
-  );
+  assertStringIncludes(prompt, "there is **no suitable fix**");
   // The old sentence let "edit the manifest and lockfile directly" stand as
   // the whole mechanism for the exemption.
   assertEquals(

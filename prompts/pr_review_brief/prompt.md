@@ -29,8 +29,15 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    reverted as unrelated to the issue. Review it for correctness like any
    other change. A change that clears a dependency audit that is red on this PR
    is not unrelated: every PR red on an advisory fixes it itself, even when another
-   PR carries the same fix (`prompts/ci_fix/prompt.md`, "Dependency
-   audit failures"). Review it for correctness like any other change.
+   PR carries the same fix, where a suitable fix exists (`prompts/ci_fix/prompt.md`,
+   "Dependency audit failures"). Review it for correctness like any other change.
+   A reviewer does not demand an advisory fix when no suitable fix exists: the
+   advisory's tracking issue records why. A patched release too young for the
+   repository's configured minimum dependency age is not a suitable fix
+   ([CODING-STANDARDS.md, Release Gating and Upstream CVEs](../../CODING-STANDARDS.md#release-gating-and-upstream-cves-organisation-wide)).
+   A diff that adds a post-merge
+   quality re-gate, a post-merge CVE check, or a `paths:` filter to a dependency-advisory
+   scan's PR trigger is a blocking finding under that section.
    A change to existing production behaviour (what running code computes or
    does for inputs it already handled) that the change's description does not
    call out plainly as a behaviour change is a blocking finding.

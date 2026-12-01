@@ -4,7 +4,9 @@ A short, repeatable checklist for handling "should we react to this CVE?"
 questions. The goal is to assess a new advisory in minutes, not rediscover the
 answer from scratch each time.
 
-This document is a **checklist, not a policy**. For the broader threat model and
+This page is the **triage checklist** that applies the policy. The policy itself lives in the
+canonical [Release Gating and Upstream CVEs (Organisation-wide)](../CODING-STANDARDS.md#release-gating-and-upstream-cves-organisation-wide)
+section of CODING-STANDARDS.md, which this page does not restate. For the broader threat model and
 security architecture, see [SECURITY.md](../SECURITY.md). This page covers
 **upstream** CVE/GHSA advisories from third parties — for the worker's own
 internal MythOS-style security audits (idle trigger, finding-issue format), see
@@ -161,60 +163,13 @@ standing change.
 This emergency path is purely about *expediting a legitimate fix* — it does not
 weaken the quarantine for any other dependency.
 
-**The CI-fix agent applies the same publish-age bypass automatically, and only
-when every release that clears the advisory is inside the window.** When a
-dependency audit (`deno audit`, `cargo audit`, or any check whose log reports
-a `GHSA-` or `RUSTSEC-` advisory) is red on a pull request the worker maintains,
-the CI-fix prompt (`prompts/ci_fix/prompt.md`, "Dependency audit failures")
-tells the agent to apply the advisory-clearing change — a direct bump, a
-`deno.json` / `package.json` override for a transitive npm entry, or a
-`Cargo.toml` `[patch]` or parent-crate bump — to the newest release outside
-the 24h window that clears the advisory; it is applied regardless of publish
-age only when every release that clears the advisory is still inside the
-window, the one case the emergency path above exists for: a fixed release
-inside the quarantine window (stSoftwareAU/VibeCoder#4471). Its **trigger**
-is narrower than the maintainer path above rather than the same: no judgement
-about active exploitation is made, and no maintainer approval is sought — a red audit naming an advisory against
-the version currently in the lockfile is the whole condition.
+**The CI-fix agent does not bypass the minimum dependency age on its own.** When a dependency audit (`deno audit`, `cargo audit`, or any check whose log reports a `GHSA-` or `RUSTSEC-` advisory) is red on a pull request the worker maintains, the CI-fix prompt (`prompts/ci_fix/prompt.md`, "Dependency audit failures") tells the agent to apply the advisory-clearing change (a direct bump, a `deno.json` / `package.json` override for a transitive npm entry, or a `Cargo.toml` `[patch]` or parent-crate bump) only when a suitable fix exists. A suitable fix is a patched release that clears the advisory, is compatible with the resolved graph, and that the repository's own configured minimum dependency age admits. A patched release too young for the repository's configured minimum dependency age is not a suitable fix. With no suitable fix the agent makes no bump. It records the advisory on its one tracking issue (the reason, the candidate version, its publication time, the earliest eligibility or recheck time, and any compatibility or mitigation notes), reassesses it later, and promotes that same issue when a suitable fix appears. The policy is canonical in [CODING-STANDARDS.md](../CODING-STANDARDS.md#release-gating-and-upstream-cves-organisation-wide).
 
-The limit is the same as a maintainer's. The agent passes an explicit zero age
-for the advisory-clearing version only, and only in that all-in-window case —
-the fixed package, or the parent crate's version that carries the fix (`deno outdated --update
---minimum-dependency-age=0 <pkg>`; on Cargo, `cargo update -p <parent>
---precise <version>` after raising its requirement) — and does **not** touch
-the repository's `minimumDependencyAge` config or its `exclude` globs, so there
-is no temporary rule to revert afterwards. Every other version the change moves
-in the lockfile, including the crates a parent bump pulls in, keeps the full
-24h floor: the agent reads the diff of every lockfile at any depth
-(`git diff -- '*Cargo.lock' '*deno.lock'` from the repository root, since a
-bare `Cargo.lock deno.lock` pathspec misses a nested lockfile such as
-`worker/deno/deno.lock`) and holds each one at its newest release outside the
-window (`cargo update -p <crate> --precise <version>`)
-(stSoftwareAU/VibeCoder#4437). Only a version with an older release that
-satisfies the advisory-clearing version's requirement is held back. A moved
-version that the advisory-clearing version requires, and that has no release
-outside the window meeting that requirement (crates or packages published
-together, such as `arrow-*` with `parquet`, or `@aws-sdk/*`), is part of the
-advisory-clearing change: the agent takes the oldest release that satisfies the
-requirement and names it, with its age, in the `.pr_response_message` reply.
+The agent passes a zero age only in the case this page exists for: a trusted maintainer has authorised the emergency override for that advisory and that one package, as described above, and the agent names that authorising comment in its reply. It then applies the zero age to the advisory-clearing version only (`deno outdated --update --minimum-dependency-age=0 <pkg>`, or on Cargo `cargo update -p <parent> --precise <version>` after raising the parent's requirement). It does **not** touch the repository's `minimumDependencyAge` config or its `exclude` globs, so there is no temporary rule to revert afterwards. Every other version the change moves in the lockfile, including the crates a parent bump pulls in, keeps the repository's minimum dependency age. The agent reads the diff of every lockfile at any depth (`git diff -- '*Cargo.lock' '*deno.lock'` from the repository root, since a bare `Cargo.lock deno.lock` pathspec misses a nested lockfile such as `worker/deno/deno.lock`) and holds each one at its newest release outside the window (`cargo update -p <crate> --precise <version>`). When the fix needs any version still inside the window, the fixed release itself or a required version with no release outside the window, there is no suitable fix and the path above applies. The change still goes through normal review.
 
-The CI-fix prompt tells the agent that a red audit is fixed in the PR even
-when the base is red — the same advisory red on the base branch is never
-deferred on a `Depends on` line
-([Dependency audit failures](../prompts/ci_fix/prompt.md#dependency-audit-failures)).
-Removing or replacing the dependency edge that pulls the vulnerable package
-in also counts as a fix; an `--ignore` or allow-list entry, or an edit to the
-audit workflow or audit command, never does. The agent removes the
-dependency itself — replacing it with a maintained alternative, or vendoring
-the part the code uses with the fix applied — only when no edge can be
-upgraded, removed or replaced, and it never adds `needs-human`
-(stSoftwareAU/VibeCoder#4304).
+The CI-fix prompt tells the agent that a red audit with a suitable fix is fixed in the PR even when the base is red, and that the same advisory red on the base branch is never deferred on a `Depends on` line ([Dependency audit failures](../prompts/ci_fix/prompt.md#dependency-audit-failures)). Removing or replacing the dependency edge that pulls the vulnerable package in also counts as a fix; an `--ignore` or allow-list entry, or an edit to the audit workflow or audit command, never does. The agent removes the dependency itself, replacing it with a maintained alternative or vendoring the part the code uses with the fix applied, only when no edge can be upgraded, removed or replaced and a suitable replacement exists, and it never adds `needs-human` (stSoftwareAU/VibeCoder#4304).
 
-That is the prompt's instruction, not a worker guarantee. Until
-stSoftwareAU/VibeCoder#3141 lands, the worker does not enforce this exception:
-an audit reply that still ends in `Depends on` on a red base is deferred like
-any other check, and a PR already parked on an audit `vibe-ci-fix-deferred`
-marker stays parked until its tracking issue closes.
+The worker enforces the no-deferral rule. Since stSoftwareAU/VibeCoder#3141 landed, `_resolveBaseBranchDeferral` in `worker/deno/lib/pr_ci_processor.ts` refuses a `Depends on` deferral for a dependency-audit check and runs the ordinary charged path. A red audit with no suitable fix therefore stays red and is charged as a failed attempt until the advisory lifecycle lands in the worker (stSoftwareAU/VibeCoder#5716). A PR already parked on an audit `vibe-ci-fix-deferred` marker stays parked until its tracking issue closes.
 
 ## 4. Documentation outcome
 

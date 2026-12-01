@@ -26,6 +26,12 @@
 # existing dependencies against freshly-published advisories; a failing
 # scheduled run notifies the repo.
 #
+# Issue #5716 (owner policy, 2 Dec 2026): every release-bound non-draft PR
+# runs a fresh advisory evaluation of the complete resolved inventory, even
+# when no lockfile changed, so `pull_request` has no `paths:` filter. There
+# is no `push:` trigger; the scheduled run re-audits unchanged trees and
+# files its own notification. See CODING-STANDARDS.md#release-gating-and-upstream-cves-organisation-wide.
+#
 # Third-party actions are pinned to 40-character commit SHAs (Issue
 # #2123) so a hijacked tag cannot inject code into the workflow. The
 # version tag each SHA corresponds to is captured in a leading comment.
@@ -41,20 +47,6 @@ on:
     # `milestone/<name>` branch (Issue #1300); include it so the quality
     # gate runs before those PRs merge, not only on Develop/main PRs.
     branches: [Develop, main, milestone/*]
-    paths:
-      - 'worker/deno/deno.json'
-      - 'worker/deno/deno.lock'
-      - 'container/deno-seed/deno.json'
-      - 'container/deno-seed/deno.lock'
-      - '.github/workflows/dependency-audit.yml'
-  push:
-    branches: [Develop, main]
-    paths:
-      - 'worker/deno/deno.json'
-      - 'worker/deno/deno.lock'
-      - 'container/deno-seed/deno.json'
-      - 'container/deno-seed/deno.lock'
-      - '.github/workflows/dependency-audit.yml'
   schedule:
     # Weekly, Mondays 04:17 UTC — re-audit unchanged trees against newly
     # published advisories. Off-the-hour to avoid the cron rush.
@@ -67,7 +59,7 @@ on:
 permissions:
   contents: read
 
-# Issue #2972: cancel superseded PR/push runs. Only the latest commit's
+# Issue #2972: cancel superseded PR runs. Only the latest commit's
 # result matters for a check, so a per-ref group with cancellation
 # stops rapid pushes spawning parallel, redundant runs. Scheduled and
 # manual runs key off a distinct ref, so the weekly re-audit is unaffected.

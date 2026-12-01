@@ -232,15 +232,19 @@ Deno.test("dependency-audit workflow also audits container/deno-seed", () => {
   );
 });
 
+// Issue #5716 superseded the Issue #14 `paths:` filter: the pull_request
+// trigger is now unfiltered, so an edit to container/deno-seed triggers the
+// audit by construction, with no path list to keep in step with the lockfile.
 Deno.test("dependency-audit workflow triggers on container/deno-seed changes", () => {
-  const text = Deno.readTextFileSync(WORKFLOW_PATH);
+  const pullRequest = loadWorkflow().on?.pull_request;
   assert(
-    text.includes("container/deno-seed/deno.lock"),
-    "the paths: filters must include container/deno-seed/deno.lock so an " +
-      "edit there triggers the audit (Issue #14)",
+    pullRequest && typeof pullRequest === "object",
+    "dependency-audit.yml has no pull_request trigger",
   );
   assert(
-    text.includes("container/deno-seed/deno.json"),
-    "the paths: filters must include container/deno-seed/deno.json (Issue #14)",
+    !("paths" in pullRequest) && !("paths-ignore" in pullRequest),
+    "the pull_request trigger must carry no paths/paths-ignore filter, so " +
+      "an edit to container/deno-seed (Issue #14) always triggers the audit " +
+      "(Issue #5716)",
   );
 });

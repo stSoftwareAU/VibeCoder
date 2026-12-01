@@ -462,16 +462,23 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   actually checked out, and on a skip it records the check-run retry, posts
   nothing and runs no agent.
 - **Base-branch failure (deferral):** A dependency audit is the exception the
-  CI-fix prompt instructs the agent to make: it is fixed in the PR even when the
-  base is red, never deferred, and the dependency replaced or vendored, never
-  handed to a human, only when no edge can be upgraded, removed or replaced
+  CI-fix prompt instructs the agent to make. When a suitable fix exists (a
+  patched release the repository's configured minimum dependency age admits;
+  see [CODING-STANDARDS.md](../../CODING-STANDARDS.md#release-gating-and-upstream-cves-organisation-wide))
+  it is fixed in the PR even when the base is red, never deferred, and the
+  dependency replaced or vendored, never handed to a human, only when no edge can
+  be upgraded, removed or replaced and a suitable replacement exists
   ([Dependency audit failures](../../prompts/ci_fix/prompt.md#dependency-audit-failures)).
-  Until stSoftwareAU/VibeCoder#3141 lands, the worker does not enforce this
-  exception: `_resolveBaseBranchDeferral` does not look at which check failed,
-  so an audit check whose reply still ends in `Depends on owner/repo#N` on a red
-  base is deferred like any other check below, and a PR already parked on an
-  audit's `vibe-ci-fix-deferred` marker stays parked until its tracking issue
-  closes. The repair PR for a red default branch is a second exception (Issue
+  With no suitable fix, including a patched release too young for the
+  repository's configured minimum dependency age, the agent makes no bump and
+  records the advisory on its one tracking issue. Since stSoftwareAU/VibeCoder#3141
+  landed, the worker enforces the no-deferral rule: `_resolveBaseBranchDeferral`
+  refuses a `Depends on` deferral for a dependency-audit check and runs the
+  ordinary charged path, so an audit check whose reply ends in `Depends on` on a
+  red base is not parked. A red audit with no suitable fix stays red until the
+  advisory lifecycle lands in the worker (stSoftwareAU/VibeCoder#5716). A PR
+  already parked on an audit's `vibe-ci-fix-deferred` marker stays parked until
+  its tracking issue closes. The repair PR for a red default branch is a second exception (Issue
   #5437): its head branch, `fix/red-default-branch-*`, exists to fix the red
   check its base also has, so it is never deferred to that base, and the worker
   enforces this. A `Depends on` claim on that branch is refused with a warning,
@@ -702,15 +709,18 @@ flowchart TD
 ```
 
 The CI-fix prompt instructs the agent to keep a dependency audit out of this
-chart entirely: it is fixed in the PR even when the base is red, never deferred,
-and the dependency replaced or vendored, never handed to a human, only when no
-edge can be upgraded, removed or replaced. See
-[Dependency audit failures](../../prompts/ci_fix/prompt.md#dependency-audit-failures).
-Until stSoftwareAU/VibeCoder#3141 lands, the worker does not enforce this
-exception: an audit check whose reply ends in `Depends on` on a red base still
-runs through this chart like any other check, and a PR already parked on an
-audit's `vibe-ci-fix-deferred` marker stays parked until its tracking issue
-closes. The repair PR for a red default branch (`fix/red-default-branch-*`) is
+chart entirely. When a suitable fix exists it is fixed in the PR even when the
+base is red, never deferred, and the dependency replaced or vendored, never
+handed to a human, only when no edge can be upgraded, removed or replaced and a
+suitable replacement exists. With no suitable fix the agent makes no bump and
+records the advisory on its one tracking issue
+([CODING-STANDARDS.md](../../CODING-STANDARDS.md#release-gating-and-upstream-cves-organisation-wide)).
+See [Dependency audit failures](../../prompts/ci_fix/prompt.md#dependency-audit-failures).
+Since stSoftwareAU/VibeCoder#3141 landed, the worker enforces this: it refuses a
+`Depends on` deferral for a dependency-audit check (`_resolveBaseBranchDeferral`)
+and runs the ordinary charged path. A PR already parked on an audit's
+`vibe-ci-fix-deferred` marker stays parked until its tracking issue closes.
+The repair PR for a red default branch (`fix/red-default-branch-*`) is
 kept out of this chart too, and the worker enforces that: it refuses a
 `Depends on` claim on that head before the base branch is read.
 

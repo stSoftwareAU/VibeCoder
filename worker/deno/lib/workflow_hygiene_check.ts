@@ -20,16 +20,24 @@
  *    only human-readable signal that makes SHA pinning auditable — is
  *    worthless.
  *
+ * 3. **The dependency-audit trigger policy (Issue #5716).** Every release-bound
+ *    non-draft PR runs the advisory scan, so `dependency-audit.yml`'s
+ *    `pull_request` trigger carries no `paths`/`paths-ignore` filter, and the
+ *    workflow has no `push` trigger.
+ *
  * The scanning functions are pure and exported so they can be tested
  * behaviourally against literal workflow text.
  *
  * Australian English spelling used throughout (behaviour, colour, etc.).
  */
 
+import { parse as parseYaml } from "@std/yaml/parse";
+
 /** Kind of workflow-hygiene violation. */
 export type WorkflowHygieneKind =
   | "missing-strict-mode"
-  | "version-comment-drift";
+  | "version-comment-drift"
+  | "dependency-audit-trigger";
 
 /** A single workflow-hygiene violation. */
 export interface WorkflowHygieneViolation {
@@ -352,4 +360,91 @@ export async function scanWorkflowsForHygiene(
   violations.push(...findVersionCommentDrift(pins));
 
   return { violations, filesScanned: files.length };
+}
+
+/** Repo-relative path of the workflow the Issue #5716 trigger policy governs. */
+export const DEPENDENCY_AUDIT_WORKFLOW =
+  ".github/workflows/dependency-audit.yml";
+
+/** Keys that would stop a release-bound PR from being evaluated. */
+const FORBIDDEN_PR_FILTER_KEYS = ["paths", "paths-ignore"] as const;
+
+/** Normalise the `on:` value (string, list or map form) to a trigger map. */
+function triggersOf(on: unknown): Record<string, unknown> {
+  if (typeof on === "string") return { [on]: null };
+  if (Array.isArray(on)) {
+    return Object.fromEntries(on.map((event) => [String(event), null]));
+  }
+  if (on !== null && typeof on === "object") {
+    return on as Record<string, unknown>;
+  }
+  return {};
+}
+
+/**
+ * 1-based line of the first `key:` at or after the top-level `on:` line.
+ * YAML parsing yields no positions, so the anchor is a text search; it falls
+ * back to line 1 when the key is not found.
+ */
+function lineOfTriggerKey(lines: string[], key: string): number {
+  const onIndex = Math.max(
+    lines.findIndex((line) => /^on:/.test(line)),
+    0,
+  );
+  const keyRe = new RegExp(`^\\s*${key}:`);
+  for (let i = onIndex; i < lines.length; i++) {
+    if (keyRe.test(lines[i] ?? "")) return i + 1;
+  }
+  return 1;
+}
+
+/**
+ * Trigger-policy findings for `dependency-audit.yml` (Issue #5716).
+ *
+ * Every release-bound non-draft PR runs a fresh advisory evaluation of the
+ * complete resolved inventory, even when no lockfile changed. So the
+ * `pull_request` trigger must carry no `paths`/`paths-ignore` filter, and the
+ * workflow must have no `push` trigger: the scheduled run is the post-merge
+ * check and re-audits unchanged trees on its own.
+ *
+ * @param content - Raw workflow YAML, parsed here with `@std/yaml`.
+ * @param repoRelPath - Repo-relative path recorded on each violation.
+ */
+export function findDependencyAuditTriggerViolations(
+  content: string,
+  repoRelPath: string,
+): WorkflowHygieneViolation[] {
+  const lines = content.split("\n");
+  const doc = parseYaml(content) as { on?: unknown } | null;
+  const triggers = triggersOf(doc?.on);
+  const violations: WorkflowHygieneViolation[] = [];
+
+  const pullRequest = triggers["pull_request"];
+  if (pullRequest !== null && typeof pullRequest === "object") {
+    for (const key of FORBIDDEN_PR_FILTER_KEYS) {
+      if (key in pullRequest) {
+        violations.push({
+          kind: "dependency-audit-trigger",
+          file: repoRelPath,
+          line: lineOfTriggerKey(lines, key),
+          detail:
+            `\`pull_request\` carries a \`${key}:\` filter, so a PR that ` +
+            `changes no lockfile is never evaluated against the advisory ` +
+            `inventory (Issue #5716)`,
+        });
+      }
+    }
+  }
+
+  if ("push" in triggers) {
+    violations.push({
+      kind: "dependency-audit-trigger",
+      file: repoRelPath,
+      line: lineOfTriggerKey(lines, "push"),
+      detail: "the workflow declares a `push:` trigger; the scheduled run is " +
+        "the post-merge check and no push-time CVE check is wanted (Issue #5716)",
+    });
+  }
+
+  return violations;
 }

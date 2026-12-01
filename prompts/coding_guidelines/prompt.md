@@ -933,7 +933,11 @@ exception for a check already red on the base branch with the same failure as th
 deferral never covers a dependency-audit check (`deno audit`, `cargo audit`,
 or a `GHSA-`/`RUSTSEC-` advisory): a CI-fix run fixes it in the PR
 (`prompts/ci_fix/prompt.md`, "Dependency audit failures"), even when the base
-branch is red.
+branch is red. When the advisory has no suitable fix — a patched release too
+young for the repository's configured minimum dependency age is not a suitable
+fix — the run records the advisory's tracking issue instead of bumping, under
+**Release Gating and Upstream CVEs** in
+`CODING-STANDARDS.md#release-gating-and-upstream-cves-organisation-wide`.
 
 Use a same-repo `Depends on #N` when the dependency lives in the repo you are
 working; use the full `owner/repo#N` form for any other repo. Name the
@@ -1795,6 +1799,15 @@ custom age-gating or quarantine code for Deno deps.
 **Audit gate.** After bumping, run the per-tool audit (`cargo audit`,
 `npm audit --audit-level=high`, `deno check`, etc.). If the audit reports a new
 vulnerability introduced by the bump, revert the bump and continue without it.
+
+**Release gating and upstream CVEs.** The default branch is always deployable,
+and merging is the release decision. Every release check runs before merge, in
+parallel; nothing re-gates after merge. Upstream CVEs are fix-aware: a suitable
+fix is repaired in the PR, an advisory with no suitable fix is tracked without
+blocking, and a scanner failure or incomplete result fails validation. A patched
+release too young for the repository's configured minimum dependency age is not
+a suitable fix; never bypass a minimum age to turn CI green. See
+`https://github.com/stSoftwareAU/VibeCoder/blob/main/CODING-STANDARDS.md#release-gating-and-upstream-cves-organisation-wide`.
 
 **Pin GitHub Actions to commit SHAs**, not version tags
 (`uses: actions/checkout@<40-char SHA>` not `@v4`) — this is where the worst

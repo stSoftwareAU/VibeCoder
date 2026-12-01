@@ -1,8 +1,10 @@
 /**
  * Tests for the workflow-hygiene quality gate (Issue #3716).
  *
- * Two invariants: every multi-line `run:` block opens with
- * `set -euo pipefail`, and one pinned SHA carries one version comment.
+ * Three invariants: every multi-line `run:` block opens with
+ * `set -euo pipefail`, one pinned SHA carries one version comment, and the
+ * dependency-audit trigger policy holds (Issue #5716: no `paths` filter on
+ * `pull_request`, no `push` trigger).
  * The regression tests at the bottom scan this repo's real workflows —
  * they fail against the unfixed tree (the `dependency-audit.yml`
  * notification block, and `actions/checkout` annotated both v6.0.0 and
@@ -11,9 +13,17 @@
  * Australian English spelling used throughout (behaviour, colour, etc.).
  */
 
-import { assertEquals, assertExists, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertExists,
+  assertStringIncludes,
+} from "@std/assert";
+import { parse as parseYaml } from "@std/yaml/parse";
 import {
   collectActionPins,
+  DEPENDENCY_AUDIT_WORKFLOW,
+  findDependencyAuditTriggerViolations,
   findVersionCommentDrift,
   scanWorkflowForStrictMode,
   scanWorkflowsForHygiene,
@@ -402,6 +412,98 @@ Deno.test("regression (Issue #3716) - this repo's workflows are hygienic", async
   const result = await scanWorkflowsForHygiene(REPO_ROOT);
   assertEquals(
     result.violations.map((v) => `${v.file}:${v.line}: ${v.detail}`),
+    [],
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Dependency-audit trigger policy (Issue #5716)
+// ---------------------------------------------------------------------------
+
+const CLEAN_TRIGGERS = `name: Dependency Audit
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [Develop, main, milestone/*]
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+jobs:
+  noop:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+`;
+
+Deno.test("dependency-audit trigger - a clean trigger block has no findings (Issue #5716)", () => {
+  assertEquals(
+    findDependencyAuditTriggerViolations(CLEAN_TRIGGERS, "wf.yml"),
+    [],
+  );
+});
+
+Deno.test("dependency-audit trigger - a paths filter under pull_request is a finding (Issue #5716)", () => {
+  const yaml = `on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'worker/deno/deno.lock'
+  workflow_dispatch:
+`;
+  const violations = findDependencyAuditTriggerViolations(yaml, "wf.yml");
+  assertEquals(violations.length, 1);
+  const [first] = violations;
+  assertExists(first);
+  assertEquals(first.kind, "dependency-audit-trigger");
+  assertEquals(first.file, "wf.yml");
+  assertEquals(first.line, 4);
+  assertStringIncludes(first.detail, "`paths:`");
+});
+
+Deno.test("dependency-audit trigger - a paths-ignore filter under pull_request is a finding (Issue #5716)", () => {
+  const yaml = `on:
+  pull_request:
+    paths-ignore:
+      - 'docs/**'
+  workflow_dispatch:
+`;
+  const violations = findDependencyAuditTriggerViolations(yaml, "wf.yml");
+  assertEquals(violations.length, 1);
+  const [first] = violations;
+  assertExists(first);
+  assertEquals(first.kind, "dependency-audit-trigger");
+  assertEquals(first.line, 3);
+  assertStringIncludes(first.detail, "`paths-ignore:`");
+});
+
+Deno.test("dependency-audit trigger - a push trigger is a finding (Issue #5716)", () => {
+  const yaml = `on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+`;
+  const violations = findDependencyAuditTriggerViolations(yaml, "wf.yml");
+  assertEquals(violations.length, 1);
+  const [first] = violations;
+  assertExists(first);
+  assertEquals(first.kind, "dependency-audit-trigger");
+  assertEquals(first.line, 2);
+  assertStringIncludes(first.detail, "`push:`");
+});
+
+Deno.test("regression (Issue #5716) - the real dependency-audit workflow honours the trigger policy", () => {
+  const text = Deno.readTextFileSync(
+    `${REPO_ROOT}${DEPENDENCY_AUDIT_WORKFLOW}`,
+  );
+  // Guard against a vacuous pass: the real trigger block must parse to a
+  // pull_request trigger the check then inspects.
+  const on = (parseYaml(text) as { on?: Record<string, unknown> }).on;
+  assert(on && typeof on === "object", "workflow has no parsed `on:` map");
+  assert("pull_request" in on, "workflow has no pull_request trigger");
+  assertEquals(
+    findDependencyAuditTriggerViolations(text, DEPENDENCY_AUDIT_WORKFLOW),
     [],
   );
 });
