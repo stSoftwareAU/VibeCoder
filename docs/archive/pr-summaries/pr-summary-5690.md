@@ -9,16 +9,20 @@ The check runs on both the `work-on-issue` command route and the fleet
 `worker/deno/lib/intent_revalidation.ts`, lists the commits on the default
 branch and, for a milestone sub-issue, on the milestone branch. It keeps those
 dated since the issue opened that touch a file the issue names or `INTENT.md`,
-and records the branch heads it reviewed. A file named without a directory, such
-as `quality.sh`, is checked when it is a root-level file and is otherwise listed
-as not checked. A commit that a trusted owner line names is listed with that
-line quoted, because the worker cannot tell whether the commit supersedes the
-issue or the issue overrides the commit; it is never a clearance. The worker
-logs a one-line record and hands the rendered, fenced record to the agent as an
-`<intent_revalidation>` prompt block. The agent classifies the issue as
-actionable, partially superseded, already satisfied or unresolved contradiction.
-A failed or partial read is recorded as unverified or INCOMPLETE and is never a
-clearance.
+and records the branch heads it reviewed. A named file that no such commit
+touched is checked only when it is a file at that path on a reviewed branch. A
+path the worker cannot locate there, such as `lib/a.ts` written relative to
+`worker/deno/`, or a bare name such as `prompt_builder.ts` that is not at the
+root, is listed as not checked and is never cleared. A commit that a trusted
+owner line names is listed with that line quoted, because the worker cannot tell
+whether the commit supersedes the issue or the issue overrides the commit; it is
+never a clearance. The worker logs a one-line record and hands the rendered,
+fenced record to the agent as an `<intent_revalidation>` prompt block. The agent
+classifies the issue as actionable, partially superseded, already satisfied or
+unresolved contradiction. A failed or partial read, or a named path the worker
+cannot locate, is recorded as unverified or INCOMPLETE and is never a clearance.
+The worker logs the record; it reaches the PR only through the agent, which the
+prompt tells to copy the record line and its classification into the PR summary.
 
 Part of #5690.
 
@@ -56,10 +60,12 @@ Part of #5690.
   - Own delivery requires the `(Issue #N)` title form and is never a revert.
 - **Fail loud:**
   - Any read failure gives `unverified`.
-  - A capped 100-commit page, named files over the 20-file limit and a bare file
-    name that is not a root-level file go in `incomplete`: with no overlap the
-    result is `unverified`, and next to an overlap the record carries
-    `INCOMPLETE`.
+  - A capped 100-commit page, named files over the 20-file limit and a named
+    path the worker cannot locate go in `incomplete`. A path is located when a
+    listed commit touched it or it is a file at that path on a reviewed branch;
+    otherwise (a path relative to a subdirectory, or a bare name not at the
+    root) it is not. With no overlap the result is `unverified`, and next to an
+    overlap the record carries `INCOMPLETE`.
   - A missing milestone branch is "not created yet" only on GitHub's observed
     422 `No commit found for SHA` answer; any other failure stays `unverified`.
 - **Unresolved contradictions:** an issue run is never handed back (owner rule,
@@ -80,8 +86,8 @@ Part of #5690.
   answers `gh: Not Found (HTTP 404)`, and
   `--jq 'if type == "array" then "dir"
   else .type end'` answers `file` for
-  `quality.sh` and `dir` for `worker`. The root-file check uses those answers;
-  any other failure is a read failure.
+  `quality.sh` and `dir` for `worker`. The file-at-path check uses those
+  answers; any other failure is a read failure.
 - The earlier attempts on #5690 died on `host-disk` in the execute phase (issue
   comments); this run resumed their WIP commits.
 
@@ -92,7 +98,7 @@ Backend/CLI only, with no UI files.
 ```mermaid
 flowchart LR
     C[Claim: fresh or WIP resume] --> R[collectIntentRevalidation<br/>gh api: created_at, default branch,<br/>branch heads, commits?since&path]
-    R -->|read failure / capped / over limit / non-root bare name, nothing to reconcile| U[unverified]
+    R -->|read failure / capped / over limit / unlocated named path, nothing to reconcile| U[unverified]
     R -->|overlap or owner-cited commit| V[review + INCOMPLETE if partial]
     R -->|none| K[clear]
     U & V & K --> L[log record line]
@@ -141,10 +147,10 @@ flowchart LR
   `worker/deno/tests/owner_direction_3205_test.ts::runWorkOnIssueCommand - a milestone sub-issue's record lists commits on the milestone branch (#5690)`,
   `worker/deno/tests/run_core_intent_revalidation_5690_test.ts::run-core processIssue hands the agent a verified intent revalidation record (Issue #5690)`
   — reviewer: partial — reason: the only contract file checked is INTENT.md, so
-  a merged fix to a file the issue does not name is not seen. The window starts
-  at the issue's creation date, not its approval date or base. The worker logs
-  the evidence and SHAs, and they reach the PR only when the agent copies them
-  as the prompt asks.
+  a merged fix to another contract or invariant file the issue does not name is
+  not seen. The window starts when the issue was opened, not at approval or the
+  WIP base, and filters by commit date, so an older commit merged later can be
+  missed.
 - **partial** — Classify actionable, partially superseded, already satisfied, or
   unresolved contradiction; preserve the still-valid scope. Do not silently
   rewrite approved scope, close an issue merely by age, or treat priority/date
@@ -155,39 +161,43 @@ flowchart LR
   `worker/deno/tests/prompt_builder_intent_revalidation_5690_test.ts::buildIssuePrompt - carries the intent revalidation record, fenced and named untrusted (#5690)`,
   `worker/deno/tests/intent_revalidation_5690_test.ts::2: partially superseded issue keeps independent work`,
   `worker/deno/tests/intent_revalidation_5690_test.ts::5h: an owner's supersession of the issue is not a clearance`
-  — reviewer: partial — reason: the agent does the four-way classification and
-  no deterministic test covers it. The worker does not handle evidenced
-  supersession itself: an owner-cited commit is listed as `review` with the
-  owner's line for the agent to read. An unresolved contradiction is recorded in
-  the PR and is not sent back for reapproval.
+  — reviewer: partial — reason: the agent picks one of the four classes from
+  prompt text, with no deterministic routing, and no test asserts that the
+  already-resolved marker, `## Blocked:` or Essential Design Decisions are used.
+  The worker does not handle evidenced supersession itself: an owner-cited
+  commit is listed as `review` with the owner's line for the agent to read.
 - **met** — Use cheap diff/history/contract overlap filtering; no whole-repo AI
   review per issue, no new mandatory human queue. A read failure must not
   masquerade as clearance. — evidence:
   `worker/deno/tests/intent_revalidation_5690_test.ts::6: unreadable evidence is not green`,
   `worker/deno/tests/intent_revalidation_5690_test.ts::11: a full commits page is not a clearance`,
   `worker/deno/tests/intent_revalidation_5690_test.ts::13: named files over the limit are not a clearance`,
-  `worker/deno/tests/intent_revalidation_5690_test.ts::14b: a bare name that is not a root file is not a clearance`
+  `worker/deno/tests/intent_revalidation_5690_test.ts::14b: a bare name that is not a root file is not a clearance`,
+  `worker/deno/tests/intent_revalidation_5690_test.ts::14c: a named path the worker cannot locate is not a clearance`
   — reviewer: met
 - **partial** — Deterministic tests: old approved issue contradicts a newer
   trusted contract despite clean Git merge; partially superseded issue keeps
   independent work; unrelated new commit does not block; resumed work
   revalidates; explicit authorised contract change proceeds; unreadable evidence
   is not green. — evidence: `worker/deno/tests/intent_revalidation_5690_test.ts`
-  tests 1, 2, 3, 4, 5 and 6 (one per scenario) — reviewer: partial — reason:
-  test 5 now shows the authorised change listed as `review` with the owner's
-  line quoted, so proceeding is left to the agent. Tests 1 and 2 test the
-  overlap filter, not the contradiction or partial-supersession outcome.
-- **met** — Reuse existing workflow and content approval machinery; update
+  tests 1, 2, 3, 4, 5 and 6 (one per scenario) — reviewer: partial — reason: in
+  test 5 the authorised change ends as `review` with the owner's line quoted, so
+  proceeding is only prompt text; test 1 has no clean-merge setup and shows
+  overlap detection, not a contradiction verdict; test 4 re-runs the collector
+  rather than driving a real WIP-resume branch.
+- **partial** — Reuse existing workflow and content approval machinery; update
   guidance and record exact decisions in existing run/PR evidence. TDD red
   before fix; relevant deterministic suite afterwards. — evidence:
   `worker/deno/lib/intent_revalidation.ts` (`trustedOwnerCommentBodies` reuses
   `selectOwnerDirection`, branch names reuse `createMilestoneBranchName`),
   `prompts/issue/prompt.md`, `docs/INTERNALS.md`,
-  `worker/deno/tests/intent_revalidation_5690_test.ts::9: fetchIntentRevalidation logs and returns render`
-  — reviewer: partial — reason: the reviewer could not see red-before-fix in
-  history, because the first commit added the module and its tests together. The
-  red runs of this round and the last one are recorded in the Test Plan.
-  Recording the decision in the PR depends on the agent following the prompt.
+  `worker/deno/tests/intent_revalidation_5690_test.ts::9: fetchIntentRevalidation logs and returns render`,
+  `worker/deno/tests/prompt_builder_intent_revalidation_5690_test.ts::buildIssuePrompt - carries the intent revalidation record, fenced and named untrusted (#5690)`
+  (pins the instruction to copy the record line and classification into the PR
+  summary) — reviewer: partial — reason: red-before-fix is not visible in
+  history, because the first commit added the module and its tests together; and
+  nothing checks that the record actually reaches the PR summary, only that the
+  prompt asks the agent to copy it.
 - **unrequested** — `docs/audits/lib-sweep-coverage/top-up-5690.json` ledger
   entry — reviewer: unrequested — reason:
   `worker/deno/tests/lib_sweep_coverage_test.ts` fails on a new lib module the
@@ -220,13 +230,35 @@ flowchart LR
 - **violation** — Avoid unrelated churn: `deno fmt` re-wrapped all of
   `docs/INTERNALS.md` — evidence: `docs/INTERNALS.md` — reason: fixed in this
   diff (the file is restored and only the #5690 lines differ from main)
+- **violation** — Never fail silently: a named path containing a slash was never
+  checked for existence, so `lib/a.ts` (meaning `worker/deno/lib/a.ts`) with no
+  commit at that literal path was reported `clear` — evidence:
+  `worker/deno/lib/intent_revalidation.ts:300` — reason: fixed in this diff
+  (every named path no commit touched must be a file at that path on a reviewed
+  branch, else it is listed as not checked; test 14c)
+- **violation** — A changed behaviour needs a test that can fail: no test pinned
+  the instruction that copies the record line and the classification into the PR
+  summary — evidence: `worker/deno/lib/prompt_builder.ts:501` — reason: fixed in
+  this diff
+  (`worker/deno/tests/prompt_builder_intent_revalidation_5690_test.ts:46`
+  asserts the sentence, outside the fence; deleting it fails the test)
+- **violation** — Fakes answer by endpoint and query values: the contents fake
+  ignored `ref`, so a check of the default branch alone would pass every test —
+  evidence: `worker/deno/tests/intent_revalidation_5690_test.ts` (`makeFake`) —
+  reason: fixed in this diff (the fake reads `ref` and `branchFiles`; test 14c
+  locates a file present only on the milestone branch)
+- **violation** — An edited expectation must still go red without its guard:
+  test 14's `quality.sh` was found through its commit, so the contents read
+  never ran — evidence: `worker/deno/tests/intent_revalidation_5690_test.ts`
+  (test 14) — reason: fixed in this diff (test 14 also checks a root file no
+  commit touched, found only by the contents read)
 - **clean** — Australian English (the `authoriz` stem deliberately matches US
-  input), `SIMPLE-ON-PURPOSE` markers, never fail silently (`isRootFile` treats
-  only `HTTP 404` as not a root file and rethrows anything else; a partial read
-  never gives `clear`), fakes answer by endpoint and query values, no dummy
-  tests (tests 5, 5b, 5h, 7b, 14, 14b and the milestone command-route test
-  assert exact values), every changed call site tested, nothing exists only for
-  tests, DRY.
+  input), `SIMPLE-ON-PURPOSE` markers, never fail silently (`isFileAt` treats
+  only `HTTP 404` as not a file and rethrows anything else; a partial read never
+  gives `clear`), fakes answer by endpoint and query values, no dummy tests
+  (tests 5, 5b, 5h, 7b, 14, 14b and the milestone command-route test assert
+  exact values), every changed call site tested, nothing exists only for tests,
+  DRY.
 
 ## Test Plan
 
@@ -237,15 +269,23 @@ flowchart LR
     #5700" and "#5700 replaced …; keep that"), milestone (7, 7b listing
     milestone-branch commits, 10, 10b), path extraction and hostile input
     (8–8c), logging (9), incomplete reads (11, 11b, 13, 13b), the
-    trusted-comment filter (12) and bare file names (14 root-level `quality.sh`
-    is checked, 14b a non-root bare name and a failed contents read are
-    unverified).
+    trusted-comment filter (12), bare file names (14 root-level `quality.sh` is
+    checked, 14b a non-root bare name and a failed contents read are unverified)
+    and unlocated paths (14c: the issue names `lib/a.ts`, the only touching
+    commit is on `worker/deno/lib/a.ts`, and the result is `unverified`, or
+    `review` with INCOMPLETE next to an overlap; a path deleted since the issue
+    opened is located by its commit; on milestone work both branches are
+    searched and named, and a file present only on the milestone branch is
+    located there). Test 14 also covers a root file that no commit touched,
+    found only by the contents read.
   - `worker/deno/tests/run_core_intent_revalidation_5690_test.ts`: the fleet
     `processIssue` route hands the agent a `review` record, and an `unverified`
     one when the read fails.
   - `worker/deno/tests/execute_phase_intent_revalidation_5690_test.ts`: the real
     prompt carries the section, or omits it with no record.
-  - `worker/deno/tests/prompt_builder_intent_revalidation_5690_test.ts`.
+  - `worker/deno/tests/prompt_builder_intent_revalidation_5690_test.ts`, which
+    also pins the instruction to copy the record's first line (the reviewed
+    branch heads) and the classification into the PR summary.
   - Two #5690 command-route cases in
     `worker/deno/tests/owner_direction_3205_test.ts`: the per-claim record, and
     a milestone sub-issue whose only touching commit is on the milestone branch.
@@ -285,6 +325,15 @@ flowchart LR
   `work_on_issue_idle_task_routing_test.ts` gave 118 passed, 0 failed, and
   `./quality.sh < /dev/null` exited 0 ("Result: PASSED (with skipped checks)";
   config integration and checkov skipped).
+- This pass: test 14c fails when the fix is mutated back to the old rule (a path
+  with a slash counts as located) and when the file check reads only the default
+  branch; 13 tests fail when the contents read is removed; and the prompt test
+  fails when the copy-to-PR sentence is deleted from `prompt_builder.ts`. Tests
+  13 and 13b now declare their 25 named files as present, the fake's default
+  lists the two files the other tests name, and 14b asserts the renamed read
+  label (`file quality.sh on main read failed: …`); no expectation was loosened.
+  `deno test -A` over the twelve files above plus `prompt_builder_test.ts` gave
+  248 passed, 0 failed.
 - Not done: no live end-to-end claim against GitHub, so the record was not
   observed in a real fleet run. The `since` commit-date semantics come from
   GitHub's documentation, not from an observed run.

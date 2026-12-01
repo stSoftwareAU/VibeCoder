@@ -32,6 +32,8 @@ interface FakeState {
   failOn?: (args: string[]) => Error | undefined;
   /** Files on every branch; any other contents read answers 404. */
   files?: string[];
+  /** Files on one branch only, by branch name. */
+  branchFiles?: Record<string, string[]>;
 }
 
 interface DatedLine {
@@ -56,10 +58,16 @@ function makeFake(state: FakeState): GhRunner {
         : Promise.reject(new Error("no such branch"));
     }
     const contents = ep.match(
-      /^repos\/acme\/widgets\/contents\/([^?]+)\?ref=[^&]+$/,
+      /^repos\/acme\/widgets\/contents\/([^?]+)\?ref=([^&]+)$/,
     );
     if (contents) {
-      return (state.files ?? []).includes(decodeURIComponent(contents[1]!))
+      const path = decodeURIComponent(contents[1]!);
+      const ref = decodeURIComponent(contents[2]!);
+      const present = [
+        ...(state.files ?? []),
+        ...(state.branchFiles?.[ref] ?? []),
+      ];
+      return present.includes(path)
         ? Promise.resolve("file\n")
         : Promise.reject(new Error("gh: Not Found (HTTP 404)"));
     }
@@ -664,6 +672,16 @@ Deno.test("14: a root-level file the issue names is checked", async () => {
   assertEquals(r.namedPaths, ["quality.sh"]);
   assertEquals(r.overlaps.map((c) => c.paths), [["quality.sh"]]);
   assert(!renderIntentRevalidation(r).includes("names no file"));
+
+  // A root-level file no commit touched is found by the contents read.
+  const quiet = await collectIntentRevalidation(
+    req({ issueBody: "Change `quality.sh` to add a stage." }),
+    makeFake(newState({ files: ["quality.sh"] })),
+  );
+  assertEquals(quiet.status, "clear");
+  if (quiet.status === "unverified") throw new Error("unexpected");
+  assertEquals(quiet.namedPaths, ["quality.sh"]);
+  assertEquals(quiet.incomplete, []);
 });
 
 Deno.test("14b: a bare name that is not a root file is not a clearance", async () => {
@@ -757,4 +775,19 @@ Deno.test("14c: a named path the worker cannot locate is not a clearance", async
   assertEquals(ms.reasons, [
     "`lib/a.ts` is not a file at that path on main or milestone/milestone-1-auth and no commit since the issue was opened touched it, so it was not checked",
   ]);
+
+  // A file present only on the milestone branch is located there.
+  const onMs = await collectIntentRevalidation(
+    req({
+      issueBody: "Change `lib/new.ts`.",
+      milestoneTitle: "Milestone 1: Auth",
+    }),
+    makeFake(newState({
+      heads: { main: HEAD, "milestone/milestone-1-auth": HEAD2 },
+      branchFiles: { "milestone/milestone-1-auth": ["lib/new.ts"] },
+    })),
+  );
+  assertEquals(onMs.status, "clear");
+  if (onMs.status === "unverified") throw new Error("unexpected");
+  assertEquals(onMs.namedPaths, ["lib/new.ts"]);
 });
