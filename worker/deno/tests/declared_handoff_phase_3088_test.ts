@@ -294,11 +294,11 @@ Deno.test(
 );
 
 // (e) A blocked output repeated on a thread that already carries a prior
-// deferral for the same dependency, whose line the body already declares, is
-// a dependency loop: it is handed to a human with `needs-human`, never
-// deferred again and never retried (Issue #5684, superseding #4227 here).
+// deferral for the same dependency must not defer again; it is retried
+// (Issue #4227). The body declares the dependency, so the earlier deferral
+// reached the gate (an unrecorded one is deferred again, Issue #5684).
 Deno.test(
-  "declared_handoff_phase - a repeat blocked deferral is a dependency loop handed to a human (Issue #3088, #5684)",
+  "declared_handoff_phase - a repeat blocked deferral retries, never a human (Issue #3088, #4227)",
   async () => {
     const calls = makeCalls();
     const priorComment = comment(
@@ -327,19 +327,9 @@ Deno.test(
       deps,
     );
 
-    assertEquals(result.status, "early_exit");
-    assert(
-      (result as { reason: string }).reason.startsWith("dependency loop"),
-    );
-    assert(calls.addLabel.includes("needs-human"));
-    assert(calls.postComment.some((c) => c.includes("Dependency loop")));
-    assert(
-      calls.postComment.some((c) => c.includes("issue-3088-declared-handoff")),
-      "the hand-off names the branch the committed work is on",
-    );
-    assert(!calls.postComment.some((c) => c.includes("## Deferred")));
-    assertEquals(calls.editIssue, 0);
-    assertEquals(calls.closeIssue, 0);
+    const retry = assertRetried(result, calls);
+    assert(retry.includes("committed work"));
+    assert(!retry.includes("made no code change"));
   },
 );
 

@@ -471,9 +471,9 @@ export async function workOnIssueHandleNoChanges(
   // Issue #5684: a finished blocked declaration is never an interrupted run.
   // detectRunInterrupted is a wording guess, and blocked prose ("on hold
   // until the re-run finishes") matches it; reaching here with `blocked` set
-  // means the dependency-loop hand-off could not land, so the run takes the
-  // failure ladder below and its cooldown, not an immediate infrastructure
-  // retry that reports the host as faulty.
+  // means the run was not deferred, so it takes the failure ladder below and
+  // its cooldown, not an immediate infrastructure retry that
+  // reports the host as faulty.
   if (!blocked && detectRunInterrupted(claudeOutput)) {
     logger.warn(
       "Claude run interrupted before completing (no changes) — retrying, not analysis-only",

@@ -50,7 +50,6 @@ import {
   bodyDeclaresDependency,
   countFleetDeferralsOnThread,
   deferBlockedIssue,
-  handOffDependencyLoop,
   MAX_UNRECORDED_DEFERRALS,
 } from "../blocked_deferral.ts";
 import {
@@ -377,15 +376,14 @@ export async function handOffDeclaredOutcome(
   // declares. When an earlier deferral's body edit failed (an exhausted
   // GraphQL quota left only the visibility label), the gate never had the line,
   // so coming back is not a loop — the deferral is retried, up to
-  // MAX_UNRECORDED_DEFERRALS times. A real loop is handed to a human with
-  // `needs-human` (the owner's rule: the worker detects a dependency loop and
-  // labels it), falling back to the repeat handling below when that label
-  // cannot be applied. Only fleet-posted markers count, and only a count read
-  // off the thread with authors checked may hand the issue to a human: a
-  // marker anyone can paste must never park a blocked issue.
+  // MAX_UNRECORDED_DEFERRALS times. A real repeat is not deferred again: the
+  // committed path retries the issue as not finished, and the no-changes path
+  // takes the failure ladder and its cooldown (Issue #4227) — never a human.
+  // Only fleet-posted markers count: a marker anyone can paste must never stop
+  // a legitimate deferral.
   const blockedClient = blocked ? deps.github.createClient(logger) : undefined;
   const blockedRef = blocked ? formatDependencyRef(blocked.dependency) : "";
-  const prior = blocked
+  const priorDeferrals = blocked
     ? await countFleetDeferralsOnThread({
       ghClient: blockedClient!,
       repo,
@@ -395,8 +393,7 @@ export async function handOffDeclaredOutcome(
       fleetAuthors,
       logger,
     })
-    : { count: 0, verified: false };
-  const priorDeferrals = prior.count;
+    : 0;
   let repeatDeferral = priorDeferrals > 0;
   let recordedInBody = true;
   if (blocked && repeatDeferral) {
@@ -423,38 +420,6 @@ export async function handOffDeclaredOutcome(
         { repo, issueNumber, dependency: blockedRef, priorDeferrals },
       );
       repeatDeferral = false;
-    }
-  }
-  if (blocked && repeatDeferral && prior.verified && !selfFiledDependency) {
-    if (committed) {
-      const failed = await pushCommittedBranchForHandoff(state, deps);
-      if (failed) return { blocked, declared: true, result: failed };
-    }
-    const outcome = await handOffDependencyLoop({
-      ghClient: blockedClient!,
-      repo,
-      issueNumber,
-      githubUser,
-      needsHumanLabel: config.needsHumanLabel,
-      ref: blockedRef,
-      priorDeferrals,
-      recordedInBody,
-      ...(committed ? { committedBranch: state.branchName } : {}),
-      logger,
-      deps: { github: { ensureLabelExists: deps.github.ensureLabelExists } },
-    });
-    if (outcome) {
-      return {
-        blocked,
-        declared: true,
-        result: {
-          category: "unknown",
-          status: "early_exit",
-          reason: `dependency loop: depends on ${blockedRef} — needs-human`,
-          expectedSkip: true,
-          outcome,
-        },
-      };
     }
   }
   if (blocked && repeatDeferral) {

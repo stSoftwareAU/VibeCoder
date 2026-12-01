@@ -104,28 +104,18 @@ const PRIOR_DEFERRAL = `## Deferred — blocked on ${DEP}\n\n…\n\n${
 }`;
 
 /**
- * Issue #5684: a dependency loop is handed to a human — `needs-human`, an
- * explanation, the claim released — and is never deferred again, retried,
- * or closed.
+ * A repeat deferral (Issue #4227): retried on the failure ladder, never
+ * deferred again, never closed and never handed to a human.
  */
-function assertLoopHandedOff(result: PhaseResult, calls: StubCalls): void {
-  assertEquals(result.status, "early_exit");
-  assert(
-    (result as { reason: string }).reason.startsWith("dependency loop"),
-    `expected a dependency-loop hand-off, got ${
-      (result as { reason?: string }).reason
-    }`,
-  );
-  assert(calls.addLabel.includes("needs-human"));
-  assert(calls.postComment.some((c) => c.includes("Dependency loop")));
-  assert(!calls.postComment.some((c) => c.includes("## Deferred")));
-  assert(
-    !calls.postComment.some((c) => c.startsWith(UNFINISHED_RETRY_HEADING)),
-    "a handed-off loop is not also retried",
-  );
-  assertEquals(calls.editIssue.length, 0);
+function assertRepeatRetried(result: PhaseResult, calls: StubCalls): void {
+  assertRetried(result, calls);
   assertEquals(calls.closeIssue, 0);
-  assertEquals(calls.unassignIssue, 1);
+  // No second dependency line, and no second deferral comment.
+  assertEquals(calls.editIssue.length, 0);
+  assert(
+    !calls.postComment.some((c) => c.includes("## Deferred")),
+    "a repeat deferral must not post another deferral comment",
+  );
 }
 
 /** A minimal `GitHubComment`, for feeding `getIssueComments` stubs. */
@@ -330,12 +320,13 @@ Depends on ${DEP}
 );
 
 Deno.test(
-  "handle_no_changes_phase - a second deferral on a recorded dependency is a loop handed to a human (Issue #5684)",
+  "handle_no_changes_phase - a second deferral on the same dependency retries instead of deferring again (Issue #4227)",
   async () => {
-    // The body declares the dependency, so the gate could hold — and the
-    // issue came back on it anyway. Deferring again would spin a fresh agent
-    // run every scan, and retrying repeats the same answer: the owner's rule
-    // is that a dependency loop is labelled `needs-human` (Issue #5684).
+    // The gate did not hold (the dependency closed and the run still reports
+    // itself blocked), so deferring again would spin a fresh agent run every
+    // scan. The repeat is retried on the failure ladder, whose cooldown is
+    // the loop guard (Issue #4227) — and is still never closed. The body
+    // declares the dependency, so the earlier deferral did reach the gate.
     const calls = makeCalls();
     const deps = createMockDeps({
       github: {
@@ -352,19 +343,15 @@ Deno.test(
       deps,
     );
 
-    assertLoopHandedOff(result, calls);
-    const handoff = calls.postComment.find((c) =>
-      c.includes("Dependency loop")
-    )!;
-    assertStringIncludes(handoff, "the dependency gate let it through again");
+    assertRepeatRetried(result, calls);
   },
 );
 
 Deno.test(
-  "handle_no_changes_phase - a deferral marker pasted by a non-fleet commenter never hands the issue to a human (Issue #5684)",
+  "handle_no_changes_phase - a deferral marker pasted by a non-fleet commenter does not stop the deferral (Issue #5684)",
   async () => {
     // Anyone who can comment can paste the hidden marker. Only the fleet's
-    // own deferrals count, so this is a first deferral, not a loop.
+    // own deferrals count, so this is a first deferral, not a repeat.
     const calls = makeCalls();
     const deps = createMockDeps({
       github: {
@@ -390,12 +377,11 @@ Deno.test(
       !calls.addLabel.includes("needs-human"),
       "an outsider's marker must never park the issue",
     );
-    assert(!calls.postComment.some((c) => c.includes("Dependency loop")));
   },
 );
 
 Deno.test(
-  "handle_no_changes_phase - a sibling fleet account's deferral counts towards the loop (Issue #5684)",
+  "handle_no_changes_phase - a sibling fleet account's deferral counts as a repeat (Issue #5684)",
   async () => {
     // A fleet runs several accounts: a deferral posted by a sibling listed in
     // fleet_pr_authors is the fleet's own record.
@@ -421,7 +407,7 @@ Deno.test(
       deps,
     );
 
-    assertLoopHandedOff(result, calls);
+    assertRepeatRetried(result, calls);
   },
 );
 
@@ -459,7 +445,7 @@ Deno.test(
 );
 
 Deno.test(
-  "handle_no_changes_phase - unrecorded deferrals stop at the cap and go to a human (Issue #5684)",
+  "handle_no_changes_phase - unrecorded deferrals stop at the cap and take the failure ladder (Issue #5684)",
   async () => {
     // A body edit that keeps failing must not buy an agent run every scan.
     const calls = makeCalls();
@@ -479,11 +465,7 @@ Deno.test(
       deps,
     );
 
-    assertLoopHandedOff(result, calls);
-    const handoff = calls.postComment.find((c) =>
-      c.includes("Dependency loop")
-    )!;
-    assertStringIncludes(handoff, "never reached the issue body");
+    assertRepeatRetried(result, calls);
   },
 );
 
@@ -492,10 +474,9 @@ Deno.test(
   async () => {
     // GRQ-AutoTrader#5636 run vibe-mx3ncl7q: a finished blocked answer whose
     // closing "Not done:" line trips detectRunInterrupted's "not done".
-    // With the hand-off unable to land (the label add fails), the run must
-    // take the failure ladder — never `interrupted`, which retries at once and
-    // reports the host as faulty — and must not be nudged to implement the
-    // code it cites.
+    // The repeat is not deferred again, so the run must take the failure
+    // ladder — never `interrupted`, which retries at once and reports the
+    // host as faulty — and must not be nudged to implement the code it cites.
     const output =
       `## Blocked: retiring the setting is still on hold until the backtest re-run finishes
 
@@ -510,15 +491,10 @@ Depends on ${DEP}
     const calls = makeCalls();
     const deps = createMockDeps({
       github: {
-        createClient: () => {
-          const client = makeClient(calls, RECORDED_BODY, [
+        createClient: () =>
+          makeClient(calls, RECORDED_BODY, [
             comment(1, "testbot", PRIOR_DEFERRAL),
-          ]);
-          return {
-            ...client,
-            addLabel: () => Promise.reject(new Error("HTTP 502")),
-          };
-        },
+          ]),
       },
     });
 
@@ -575,8 +551,7 @@ Deno.test(
       deps,
     );
 
-    // A repeat hidden by the budget is still caught — as a loop (#5684).
-    assertLoopHandedOff(result, calls);
+    assertRepeatRetried(result, calls);
   },
 );
 
@@ -600,10 +575,7 @@ Deno.test(
       },
     });
 
-    // The fallback blob still carries the marker, so the repeat is caught —
-    // but the blob carries no author, so it cannot prove the fleet posted
-    // that marker, and an unverified count never hands the issue to a human:
-    // it keeps the retry ladder.
+    // The fallback blob still carries the marker, so the repeat is caught.
     const result = await workOnIssueHandleNoChanges(
       makeContext({ issueComments: priorComment }),
       makeState(BLOCKED_OUTPUT),

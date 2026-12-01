@@ -1,11 +1,12 @@
 ## Summary
 
-A run that reports itself blocked on a dependency it was already deferred on is
-now a **dependency loop**, labelled `needs-human` with an explanation. It is no
-longer misread as an `interrupted` run, retried at once and reported to the
-health board as a host failure. A deferral whose `Depends on` line never reached
-the issue body is deferred again, up to three times, because the gate had
-nothing to hold it on. Closes #5684.
+A finished blocked declaration is no longer misread as an `interrupted` run,
+retried at once and reported to the health board as a host failure. A repeat
+on a dependency the issue was already deferred on keeps `main`'s contract: it
+is not deferred again, and takes the `failed-once` ladder with its cooldown,
+never `needs-human` (Issue #4227). A deferral whose `Depends on` line never
+reached the issue body is deferred again, up to three times, because the gate
+had nothing to hold it on. Closes #5684.
 
 ## Spec
 
@@ -20,33 +21,32 @@ nothing to hold it on. Closes #5684.
      blocked answer, and the loop guard refused to defer again.
   3. `detectRunInterrupted` matched the answer's closing `Not done:` line and
      classified the run `interrupted`.
-- The owner's rule (stated while this issue was being fixed): a loop in the
-  issue dependencies is something the worker must detect and handle by labelling
-  the issue `needs-human`. That replaces the repeat-deferral branch of Issue
-  #4227 ("never a human") for this one case.
+- Issue #5684 asks that a finished blocked declaration is never treated as
+  interrupted, and offers "deferring again while the dependency is verifiably
+  open, or the `failed-once` ladder with its cooldown". This change does both:
+  it re-defers when the earlier deferral never reached the gate, and otherwise
+  takes the ladder.
 
 ### Essential Design Decisions
 
-- **A repeat is a loop only when the gate could have held.** That means the
-  issue body declares the dependency. Otherwise the earlier deferral is retried,
+- **A repeat is re-deferred only when the gate could not have held.** That
+  means the issue body does not declare the dependency. The re-deferral is
   capped by `MAX_UNRECORDED_DEFERRALS` (3) prior deferrals on that dependency,
   so a body edit that keeps failing cannot buy an agent run on every scan. An
   unreadable body is treated as recorded, which keeps the guard.
-- **The hand-off** (`handOffDependencyLoop`) uses `escalateToHuman` with
-  `commentFirst` and a per-dependency dedup key. It releases the claim with a
-  `no_pr_expected` outcome, so a deliberate hand-off never fires the failure
-  callback. A committed run pushes its branch first and names it.
+- **Any other repeat keeps the Issue #4227 contract**: the committed path
+  retries the issue as not finished, and the no-changes path takes the failure
+  ladder. Nothing on this path applies `needs-human`; the design principle
+  that an approved issue is never handed back stands unchanged.
 - **Only the fleet's own markers count** (`countFleetDeferralsOnThread`: this
-  host, `fleet_pr_authors` siblings and `service_accounts`). The count can now
-  park an issue with `needs-human`, and anyone who can comment can paste the
-  marker, so an outsider's marker is ignored. A count from the budgeted prompt
-  blob (thread unreadable) has no author and never hands off; it keeps the
-  retry ladder, as on `main`.
-- **If the label cannot be applied**, the run falls back to the old repeat
-  handling. In `handle_no_changes` a blocked declaration now skips both wording
-  guesses, `detectRunInterrupted` and the described-code-change nudge (a blocked
-  answer cites the code it would change), and takes the `failed-once` ladder
-  with its cooldown.
+  host, `fleet_pr_authors` siblings and `service_accounts`). Anyone who can
+  comment can paste the marker, so an outsider's marker is ignored and cannot
+  stop a legitimate deferral. When the thread cannot be read, the budgeted
+  prompt blob is the fallback, as on `main`.
+- **In `handle_no_changes` a blocked declaration skips both wording guesses**,
+  `detectRunInterrupted` and the described-code-change nudge (a blocked answer
+  cites the code it would change), and takes the `failed-once` ladder with its
+  cooldown.
 - Graph cycles (A→B→A), which `collect_work_on_candidates.ts` breaks by working
   the lowest-numbered member (Issue #4298), are unchanged.
 
@@ -55,7 +55,7 @@ nothing to hold it on. Closes #5684.
 - `detectRunInterrupted`'s `\bnot (?:yet )?(?:finished|complete|done)\b` matches
   the `Not done:` closing line fleet answers routinely end with. This change
   stops it misfiring on blocked declarations only. Other no-changes output
-  ending that way can still be read as interrupted.
+  ending that way can still be read as interrupted (filed as #5707).
 - A separate run (20:25Z, another host) recorded the deferral of #5636 as
   `Depends on #6930`, a number the answer mentioned only as "hold, as for
   #6930", although its declaration line named BackTesting#408. The
@@ -80,19 +80,19 @@ tests below.
 ## Test Plan
 
 - `tests/handle_no_changes_blocked_deferral_test.ts`
-  - Rewritten: a repeat on a recorded dependency is handed off as a loop (no
-    deferral, no retry, no close, claim released). The same holds when the
-    marker is found only through the full thread (#2936).
-  - Restored to `main`'s expectation: a marker found only through the fallback
-    blob is retried on the failure ladder, not handed off.
+  - Unchanged in meaning from `main`: a repeat on a recorded dependency is
+    retried on the failure ladder, never deferred again, never closed and never
+    `needs-human`. The same holds when the marker is found only through the
+    full thread (#2936) or only through the fallback blob. The fixtures now
+    give the body the `Depends on` line, so the earlier deferral reached the
+    gate.
   - New: a marker pasted by a non-fleet commenter is a first deferral and never
-    applies `needs-human` (fails with the author check removed); a sibling
-    fleet account's marker counts towards the loop.
-  - New: an unrecorded earlier deferral is deferred again; at the cap it is
-    handed off and says the line never reached the body.
+    applies `needs-human`; a sibling fleet account's marker counts as a repeat.
+  - New: an unrecorded earlier deferral is deferred again; at the cap it takes
+    the failure ladder.
   - New regression: the real #5636 tail, which provably trips
-    `detectRunInterrupted`, is never classified `interrupted` when the hand-off
-    label fails. This test fails with the `handle_no_changes_phase.ts` change
-    reverted.
+    `detectRunInterrupted`, is never classified `interrupted`. This test fails
+    with the `handle_no_changes_phase.ts` change reverted.
 - `tests/declared_handoff_phase_3088_test.ts`: the committed-path repeat is
-  handed off as a loop and names the pushed branch.
+  retried as not finished, never a human, as on `main`; its fixture body now
+  declares the dependency.

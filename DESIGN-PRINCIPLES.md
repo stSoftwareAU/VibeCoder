@@ -3121,26 +3121,23 @@ reference in that section naming something other than the issue being worked.
 References quoted inside code fences are ignored, matching
 `extractDependencyReferences`.
 
-**A dependency loop is handed to a human.** The deferral comment carries a
-hidden marker naming the dependency, and a run that reports the *same*
-dependency again, while the issue body declares it, is a loop: the gate could
-hold and the issue came back anyway, and re-deferring or retrying would spend a
-full agent run to get the same answer. The worker detects that and labels the
-issue `needs-human` with a `## Dependency loop` explanation — the owner's rule,
-and the one exception to "an approved issue is never handed back"
-(Issues #4227, #5684). A repeat whose dependency line never reached the body is not a
-loop: the gate had nothing to hold on (the body edit failed and only the
-`blocked` visibility label landed), so it is deferred again, up to
-`MAX_UNRECORDED_DEFERRALS` (3) times, then handed off as a loop. It is still
-never closed. A blocked declaration is never classified `interrupted` either:
-that check is a wording guess, and a finished answer's `Not done:` line
-matched it, retrying the issue at once and reporting the host as faulty. The marker is looked up in the issue's full comment thread (fetched via
-the GitHub client), and only markers a fleet account posted count — this host,
-its `fleet_pr_authors` siblings and the `service_accounts` — because the count
-can now park an issue with `needs-human` and anyone who can comment can paste
-the marker. A count read from the budgeted prompt comments, when the thread
-cannot be fetched, carries no author, so it never hands off: it keeps the retry
-ladder. The full thread is used rather than the budgeted prompt comments (20
+**A deferral is never repeated silently.** The deferral comment carries a hidden
+marker naming the dependency, and a run that reports the *same* dependency again
+does not defer a second time — the gate plainly did not hold (the dependency
+closed and the work is still reported blocked, or the record was lost), and
+re-deferring would spend a full agent run on every scan. The repeat returns
+a not-finished failure on the normal retry ladder; it is still never closed
+and never handed to a human (Issue #4227). One repeat is not a loop: when the
+issue body does not declare the dependency, the earlier deferral never reached
+the gate (its body edit failed and only the `blocked` visibility label landed),
+so it is deferred again, up to `MAX_UNRECORDED_DEFERRALS` (3) times, then takes
+the retry ladder (Issue #5684). A blocked declaration is never classified
+`interrupted` either: that check is a wording guess, and a finished answer's
+`Not done:` line matched it, retrying the issue at once and reporting the host
+as faulty (Issue #5684). The marker is looked up in the issue's full comment
+thread (fetched via the GitHub client), and only markers a fleet account posted
+count — this host, its `fleet_pr_authors` siblings and the `service_accounts` —
+because anyone who can comment can paste the marker. The full thread is used rather than the budgeted prompt comments (20
 comments / 12,000 characters): on a busy issue that budget could drop the
 marker, so the guard never fired and the same dependency was re-deferred on
 every scan (Issue #2936). The prompt comments are used only as a fallback,
@@ -3164,7 +3161,7 @@ flowchart TD
     A -- yes --> H["Post the analysis,<br/>close as completed (#4298)"]
     A -- no --> R["Not finished: retry on the failure ladder (#4227)"]
     D --> L{"Back again on the same<br/>dependency?"}
-    L -- "body declares it,<br/>or 3 unrecorded tries" --> NH["Dependency loop:<br/>needs-human + explanation (#5684)"]
+    L -- "body declares it,<br/>or 3 unrecorded tries" --> R
     L -- "body never got the line" --> D
 ```
 
