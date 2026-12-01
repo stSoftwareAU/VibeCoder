@@ -2,7 +2,7 @@
 
 The remote branch sweeps no longer delete a live `issue-*` branch just because
 an earlier PR on the same name was merged. A branch is deleted only when its tip
-is still the head commit of the merged PR that used it. A branch with later
+is still the head commit of one of the merged PRs that used it. A branch with later
 commits, or whose commits cannot be read, is kept. Closes #5703.
 
 ## Spec
@@ -26,6 +26,11 @@ commits, or whose commits cannot be read, is kept. Closes #5703.
   after the existing open-PR safety check. It reads the branch tip
   (`git/ref/heads/<branch>`) and each merged PR's `head.sha`
   (`pulls/<n>`), and authorises deletion only on an exact match.
+- The stale sweep collects every merged PR on a name, in all three of its
+  lookups (the cached per-repo prefetch, the cached per-branch lookup and the
+  uncached `gh pr list --jq '.[].number'`), and passes them all to the check.
+  A name reused by several PRs is therefore compared against each merged head,
+  not only the oldest or the first listed.
 - A read that fails refuses, as every other check in that module does. A
   rate-limit refusal stops the sweep exactly as the other checks' rate limits
   do, so a GitHub cool-down is never spent on further calls.
@@ -61,6 +66,15 @@ Backend-only change; there is no UI.
   - the merged-PR sweep keeps such a branch;
   - an unreadable merged-PR head keeps the branch.
   - All four fail on `main`'s `branch_cleanup.ts` and pass with the change.
+  - the stale sweep, for each of its three merged lookups, with two merged PRs
+    on one name whose heads differ: a tip at the newest PR's head is deleted,
+    and a tip at neither head is kept with both PRs named in the journal.
+  - the stage-parameterised rate-limit tests for both sweeps now include the
+    guard's two reads (branch tip and merged-PR head): the refusal stops the
+    sweep with no further request, the later branch and repository are never
+    contacted, and a deletion already made keeps its `ok` summary. With both
+    rate-limit stops on the guard disabled, 14 of these tests fail.
 - Existing branch-cleanup tests: the mocks now answer the two new reads with a
   tip equal to the merged head, so every existing expectation is unchanged.
-- `deno test` over every `*branch*` and `*cleanup*` test file: 1310 passed.
+- `deno test` over `branch_cleanup_test.ts` (87 passed) and the other
+  branch-cleanup, housekeeping and stale-cleanup test files (52 passed).

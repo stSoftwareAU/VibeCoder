@@ -181,8 +181,13 @@ for (const cached of [false, true]) {
     "head safety query",
     "base safety query",
     "merged branch lookup",
+    "branch tip read",
+    "merged head read",
     "branch deletion",
   ];
+  // The reused-name guard's two REST reads (GRQ-AutoTrader#6387) refuse
+  // after the branch was counted as skipped.
+  const guardStages = ["branch tip read", "merged head read"];
   for (const stage of stages) {
     Deno.test(`branch cleanup - stale ${cached ? "cached" : "uncached"} ${stage} refusal stops later branches and repos`, async () => {
       const dir = await Deno.makeTempDir({ prefix: "stale_cleanup_limit_" });
@@ -191,7 +196,7 @@ for (const cached of [false, true]) {
       const info: string[] = [];
       const warnings: string[] = [];
       let refused = false;
-      const refusal = stage === "branch deletion"
+      const refusal = stage === "branch deletion" || guardStages.includes(stage)
         ? "You have exceeded a secondary rate limit"
         : 'Post "https://api.github.com/graphql": Forbidden';
       try {
@@ -236,9 +241,13 @@ for (const cached of [false, true]) {
               } else if (args.includes("DELETE")) {
                 currentStage = "branch deletion";
                 response = "";
+              } else if (args[1]?.includes("/git/ref/heads/")) {
+                currentStage = "branch tip read";
+                response = mergedHeadLookup(args.join(" "));
+              } else if (/\/pulls\/\d+$/.test(args[1] ?? "")) {
+                currentStage = "merged head read";
+                response = mergedHeadLookup(args.join(" "));
               } else {
-                const lookup = mergedHeadLookup(args.join(" "));
-                if (lookup) return Promise.resolve(lookup);
                 throw new Error(`Unexpected test request: ${args.join(" ")}`);
               }
               if (currentStage === stage && !refused) {
@@ -267,7 +276,8 @@ for (const cached of [false, true]) {
           ok: true,
           value: {
             deletedCount: 0,
-            skippedCount: stage.includes("safety") ? 1 : 0,
+            skippedCount:
+              stage.includes("safety") || guardStages.includes(stage) ? 1 : 0,
           },
         });
         assertEquals(warnings, []);
@@ -293,11 +303,22 @@ async function readSelfHealJournal(
 const secondaryLimit = "You have exceeded a secondary rate limit";
 const graphqlForbidden = 'Post "https://api.github.com/graphql": Forbidden';
 
-for (const stage of ["ref probe", "safety query", "branch deletion"]) {
+for (
+  const stage of [
+    "ref probe",
+    "safety query",
+    "branch tip read",
+    "merged head read",
+    "branch deletion",
+  ]
+) {
   Deno.test(`branch cleanup - merged sweep keeps the ok summary for a branch deleted before a later ${stage} refusal`, async () => {
     const dir = await Deno.makeTempDir({ prefix: "merged_cleanup_flush_" });
     const calls: string[][] = [];
     const afterRefusal: string[][] = [];
+    // The first ref read per branch is the cheap probe; the second is the
+    // reused-name guard's tip read (GRQ-AutoTrader#6387).
+    const probed = new Set<string>();
     let refused = false;
     try {
       const result = await cleanupMergedPrBranches(
@@ -322,11 +343,19 @@ for (const stage of ["ref probe", "safety query", "branch deletion"]) {
               ]));
             }
             if (joined.includes("git/ref/heads/")) {
-              return later && stage === "ref probe"
-                ? refuse(graphqlForbidden)
-                : Promise.resolve(
-                  refJson(later ? "issue-2-later" : "issue-1-fix"),
+              const read = probed.has(joined) ? "branch tip read" : "ref probe";
+              probed.add(joined);
+              if (later && stage === read) {
+                return refuse(
+                  read === "ref probe" ? graphqlForbidden : secondaryLimit,
                 );
+              }
+              return Promise.resolve(
+                refJson(later ? "issue-2-later" : "issue-1-fix"),
+              );
+            }
+            if (joined.endsWith("/pulls/2") && stage === "merged head read") {
+              return refuse(secondaryLimit);
             }
             if (joined.includes("--state open")) {
               return later && stage === "safety query"
@@ -376,6 +405,10 @@ for (
     ["safety query", false],
     ["merged lookup", false],
     ["merged lookup", true],
+    ["branch tip read", false],
+    ["branch tip read", true],
+    ["merged head read", false],
+    ["merged head read", true],
     ["branch deletion", false],
   ] as const
 ) {
@@ -418,15 +451,28 @@ for (
                 if (later && stage === "merged lookup") {
                   return refuse(graphqlForbidden);
                 }
+                // The later branch's merged PR is #43, so the guard's head
+                // read for it is told apart from the first branch's.
+                const number = later ? 43 : 42;
                 return Promise.resolve(
                   cached
                     ? JSON.stringify([{
-                      number: 42,
+                      number,
                       title: "Fix",
-                      headRefName: "issue-1-fix",
+                      headRefName: later ? "issue-2-later" : "issue-1-fix",
                     }])
-                    : "42",
+                    : `${number}`,
                 );
+              }
+              if (joined.includes("git/ref/heads/")) {
+                return later && stage === "branch tip read"
+                  ? refuse(secondaryLimit)
+                  : Promise.resolve(mergedHeadLookup(joined));
+              }
+              if (joined.endsWith("/pulls/43")) {
+                return stage === "merged head read"
+                  ? refuse(secondaryLimit)
+                  : Promise.resolve(mergedHeadLookup(joined));
               }
               if (args.includes("DELETE")) {
                 return later && stage === "branch deletion"
@@ -1785,9 +1831,13 @@ for (
       "ref probe",
       "head safety query",
       "base safety query",
+      "branch tip read",
+      "merged head read",
       "branch deletion",
     ]
   ) {
+    const guardStage = stage === "branch tip read" ||
+      stage === "merged head read";
     Deno.test(`branch cleanup - merged ${kind} ${stage} refusal stops later branches and repos`, async () => {
       const dir = await Deno.makeTempDir({ prefix: "merged_cleanup_limit_" });
       const watermarkPath = mergedSweepWatermarkPath(dir);
@@ -1802,6 +1852,9 @@ for (
       const warnings: string[] = [];
       let refused = false;
       const refusal = stage.includes("safety") ? graphql : rest;
+      // The first ref read per branch is the cheap probe; the second is the
+      // reused-name guard's tip read (GRQ-AutoTrader#6387).
+      const probed = new Set<string>();
       try {
         const result = await cleanupMergedPrBranches(
           ["org/first", "org/next"],
@@ -1827,9 +1880,14 @@ for (
                 currentStage = "branch deletion";
                 response = "";
               } else if (/\/pulls\/\d+$/.test(args[1] ?? "")) {
-                return Promise.resolve(mergedHeadLookup(args.join(" ")));
+                currentStage = "merged head read";
+                response = mergedHeadLookup(args.join(" "));
               } else if (args[0] === "api") {
-                currentStage = "ref probe";
+                const ref = args[1] ?? "";
+                currentStage = probed.has(ref)
+                  ? "branch tip read"
+                  : "ref probe";
+                probed.add(ref);
                 response = refJson("x");
               } else if (args.includes("open")) {
                 currentStage = args.includes("--head")
@@ -1865,7 +1923,7 @@ for (
         assertEquals(result.value.deletedCount, 0);
         assertEquals(
           result.value.skippedCount,
-          stage.includes("safety") ? 1 : 0,
+          stage.includes("safety") || guardStage ? 1 : 0,
         );
         assertEquals(warnings, []);
         assertEquals(info.length, 1);
@@ -1997,3 +2055,80 @@ Deno.test("branch cleanup - an unreadable merged-PR head keeps the branch (GRQ-A
     "an unreadable check is not permission to delete",
   );
 });
+
+// A name reused across several merged PRs (#6387 has five) must be compared
+// against every one of them, not only the oldest or the first listed
+// (PR #5705 review).
+const OLD_SHA = "c".repeat(40);
+for (
+  const lookup of ["uncached", "cached prefetch", "cached per-branch"] as const
+) {
+  for (
+    const [tip, deleted] of [[LIVE_SHA, true], ["d".repeat(40), false]] as const
+  ) {
+    Deno.test(`branch cleanup - stale ${lookup} sweep checks every merged PR on a reused name (tip ${deleted ? "at the newest head is deleted" : "at no head is kept"})`, async () => {
+      const dir = await Deno.makeTempDir({ prefix: "stale_reused_many_" });
+      const branch = "issue-6387-verify";
+      // Newest first, as `sort:updated-desc` lists them.
+      const newestFirst = [
+        { number: 7478, title: "Part of #6387", headRefName: branch },
+        { number: 7421, title: "Part of #6387", headRefName: branch },
+      ];
+      try {
+        const { ghCommandFn, calls } = createMockGh({
+          "repos/org/repo/branches": `${branch}\n`,
+          "--state open": "",
+          "--author": JSON.stringify(
+            lookup === "cached prefetch" ? newestFirst : [],
+          ),
+          // The per-branch lookups list the older PR first, so taking only
+          // the first answer would also miss the newest head.
+          "--state merged": lookup === "uncached"
+            ? "7421\n7478\n"
+            : JSON.stringify([...newestFirst].reverse()),
+          [`git/ref/heads/${branch}`]: refJson(branch, tip),
+          "repos/org/repo/pulls/7478": JSON.stringify({
+            head: { sha: LIVE_SHA },
+          }),
+          "repos/org/repo/pulls/7421": JSON.stringify({
+            head: { sha: OLD_SHA },
+          }),
+          "-X DELETE": "",
+        });
+
+        const result = await cleanupStaleRemoteBranches(
+          ["org/repo"],
+          "testuser",
+          {
+            ghCommandFn,
+            workDir: dir,
+            cache: lookup === "uncached"
+              ? undefined
+              : new IssueCache(`${dir}/cache`),
+          },
+        );
+
+        assertEquals(result, {
+          ok: true,
+          value: {
+            deletedCount: deleted ? 1 : 0,
+            skippedCount: deleted ? 0 : 1,
+          },
+        });
+        assertEquals(
+          calls.filter((c) => c.join(" ").includes("-X DELETE")).length,
+          deleted ? 1 : 0,
+        );
+        if (!deleted) {
+          const skipped = (await readSelfHealJournal(dir)).filter((e) =>
+            e.result === "skipped"
+          );
+          assertStringIncludes(skipped[0]!.reason, "#7478");
+          assertStringIncludes(skipped[0]!.reason, "#7421");
+        }
+      } finally {
+        await Deno.remove(dir, { recursive: true });
+      }
+    });
+  }
+}

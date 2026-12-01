@@ -445,8 +445,8 @@ bash `worker/run_core.sh` conductor. It sequences:
 
    Both remote branch sweeps (stale remote branch cleanup and the merged-PR
    branch sweep, [branch_cleanup.ts](../worker/deno/lib/branch_cleanup.ts))
-   delete an `issue-*` branch only when its tip is still the head commit of the
-   merged PR that used it
+   delete an `issue-*` branch only when its tip is still the head commit of one
+   of the merged PRs that used it
    (`assessBranchStillAtMergedHead` in
    [remote_branch_delete.ts](../worker/deno/lib/remote_branch_delete.ts)). An
    issue that needs several PRs reuses its branch name, so a merged PR on the
