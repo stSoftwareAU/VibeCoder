@@ -5,18 +5,24 @@ deterministic floor under the model's judgement. It no longer relies only on the
 model calling a test change "meaningful":
 
 - **(a) Lost protection.** Each edited test file at the PR head is compared with
-  the merge base. The check counts the test declarations and assertions it
-  recognises. Each one with fewer copies at the head is a finding when the file
-  has no test-change note. The count covers every changed test file at the head,
-  so a re-wrapped or moved statement is not lost; a commented-out one is. The
-  merge base is the trusted target, so a merge resolution that drops a test the
-  base added shows up the same way. A file it cannot scan is reported, also a
-  finding when the file has no note.
+  the merge base. The check reads the test declarations, assertions and skip
+  markers it recognises, with comments blanked and string, template and regex
+  contents masked. A demonstrated loss (fewer declarations or fewer assertions
+  at the head, or a skip or ignore marker the head gained) is a finding when
+  the file has no test-change note. Another changed test file is credited only
+  with what it gained over its own merge base, so a re-wrapped or moved
+  statement is not lost; a commented-out one is. A statement changed in place
+  (a rename, a reworded or tightened assertion) is left to the review's
+  classification, and is a finding only when the review reported no test
+  change. The merge base is the trusted target, so a merge resolution that
+  drops a test the base added shows up the same way. An edited file it cannot
+  read is reported, also a finding when the file has no note.
 - **(b) Superseded issue text.** An `expected-value` note can quote an older
-  issue. If a statement it replaces was absent from the file before the base
-  commits made since that issue was created, the base set it later, and the
-  issue text alone does not authorise the change. That is a finding, and a check
-  that cannot run is a finding too.
+  issue. If a statement it replaces was absent from the file before the oldest
+  base commit since that issue was created that does not cite a governing issue
+  holding the quote, the base set it later, and the issue text alone does not
+  authorise the change. Base renames are followed to the old path. That is a
+  finding, and a check that cannot run is a finding too.
 
 `CODING-STANDARDS.md` (TDD rule 3 plus a new paragraph), its twin in
 `prompts/coding_guidelines/prompt.md`, the review brief, `SKILL.md`, and the
@@ -43,20 +49,32 @@ Several criteria are still partial (below). Part of #5692.
   for a `testChangeNotes` entry, and the existing `checkNote` checks then judge
   it. Any note for a file silences check (a) for that file. Lost statements are
   not matched one by one to what the note covers.
-- **Statements are compared as squashed text, whitespace and commas removed.** A
-  changed assertion or renamed test with no note is therefore a finding. This is
-  the note-or-restore choice, not a demand for identical lines: a note with
-  coverage passes. A how-assertion removal also passes with a note (tested).
-- **Unreadable input fails closed.** A file over the 30-read cap, unreadable,
-  missing from the compare list, or in an unrecognised shape is "not scanned", a
-  finding unless it has a note. So is a supersession check that cannot run.
-  Assumption: the issue's "block only demonstrated loss" does not override the
-  standard that skipped input is never a pass.
+- **Only demonstrated loss blocks without a note.** Statements are compared as
+  squashed text (whitespace and commas removed), then counted per kind. Fewer
+  declarations or assertions, or a gained skip marker, is a loss. A statement
+  changed in place keeps its kind's count, so it is judged by the review's
+  classification, as the brief says: a rename is `trivial` and a stricter
+  expectation `tightened`, neither needing a note. A review of `none` with a
+  changed statement is still a finding, because the review never judged it.
+  The posted fix asks the author to restore the test or say in the pull
+  request what changed, since a `testChangeNotes` entry is the reviewer's
+  field. Findings quote statements as code spans that keep `<` and `>`.
+- **Unreadable input fails closed.** An edited file over the 60-read cap,
+  unreadable, or missing from the compare list is "not scanned", a finding
+  unless it has a note. Each edited file gets its head and merge-base reads
+  before any other changed test file, so added files cannot starve it, and a
+  capped file's fix asks to split the pull request. A file with no recognised
+  statements has nothing to lose and passes unreported. A supersession check
+  that cannot run is a finding. Assumption: the issue's "block only demonstrated
+  loss" does not override the standard that skipped input is never a pass.
 - **Check (b) asks whether the statement was present before the change.** It
   reads the file at the parent of the oldest base commit since the issue was
-  created, under the base path for renamed files. It does not match patch lines.
-  A move or re-wrap after the issue is therefore not a "newer contract", and a
-  base change to one line of a wrapped assertion is.
+  created that does not cite a governing issue holding the quote, so an earlier
+  pull request for the same issue is not a newer contract. It follows base
+  renames (up to three) to the old path, and uses the base path for a file the
+  PR renamed. It does not match patch lines. A move or re-wrap after the issue
+  is therefore not a "newer contract", and a base change to one line of a
+  wrapped assertion is.
 
 ### Undiscoverable Facts
 
@@ -75,10 +93,11 @@ Backend and prompt change only; no UI file is touched.
 flowchart TD
     R[fleet reviewer: model review of PR head] --> A[assessTestChanges]
     A --> S[scanRemovedProtection:<br/>merge base vs head per edited test file]
-    S -->|statement count lower, no note| F1[finding: protection removed]
+    S -->|fewer statements or a new skip, no note| F1[finding: protection removed]
+    S -->|changed in place, review none| F4[finding: change not reviewed]
     S -->|cannot scan, no note| F2[finding: not scanned]
     A --> N[checkNote per testChangeNotes entry]
-    N -->|expected-value, file lost statements| C[checkSuperseded:<br/>was it present before base commits since the issue?]
+    N -->|expected-value, file lost statements| C[checkSuperseded:<br/>present before the oldest base commit since the issue that does not cite it?]
     C -->|absent before: base set it later| F3[finding: superseded issue text]
     C -->|present before, or no commits since| OK[approved if every other check passes]
 ```
@@ -120,9 +139,11 @@ exceptions the standard allows.
   or call counts — evidence:
   `worker/deno/tests/review_fleet_prs_regression_5692_test.ts::equivalent moved test passes: re-indented and re-wrapped in an added test file`,
   `worker/deno/tests/review_fleet_prs_regression_5692_test.ts::a removed how-assertion with a justified note is approved`
-  — reviewer: partial — reason: moved and re-wrapped tests pass with no note. A
-  reworded assertion or test title, and a how-assertion removal, still need a
-  test-change note.
+  — reviewer: partial — reason: moved and re-wrapped tests pass with no note,
+  and so do a rename and a tightening the review classes `trivial` or
+  `tightened`
+  (`classification: a rename with a trivial review and no note is approved, not sent back`).
+  A removed how-assertion still needs a test-change note.
 - **partial** — Reuse existing assertion review/summary mechanisms; block only
   demonstrated loss of still-required behaviour, with exact evidence and focused
   automated repair; do not add an independent generic AI gate or speculative
@@ -139,8 +160,10 @@ exceptions the standard allows.
   review — evidence:
   `worker/deno/tests/review_fleet_prs_regression_5692_test.ts` — reviewer:
   partial — reason: all six fixtures exist. "repair cannot bypass review" is
-  shown at the assessor (a review classed `none` still gets the finding), not by
-  driving a CI-fix or feedback run.
+  shown at the assessor (a review classed `none` still gets the finding, and a
+  removed assertion is a finding whatever the review), not by driving a CI-fix
+  or feedback run. An expected value changed in place under a `trivial`
+  review is left to the model.
 - **partial** — Update current standards/prompts and relevant worker integration
   where missing; TDD and existing deterministic checks — evidence:
   `CODING-STANDARDS.md`, `prompts/coding_guidelines/prompt.md`,
@@ -154,9 +177,13 @@ exceptions the standard allows.
   statement shapes in `regression_scan.ts` — reviewer: unrequested — reason:
   `isTestPath` selects test files in those languages. Without the shapes, those
   files would be skipped silently.
-- **unrequested** — the 30-read cap and the 100-commit limit, each with a
-  fail-closed finding — reviewer: unrequested — reason: these bound the gh calls
+- **unrequested** — the 60-read cap, the 100-commit limit and the three-rename
+  limit, each with a fail-closed finding — reviewer: unrequested — reason: these bound the gh calls
   per review, and input beyond them is reported, never passed.
+- **unrequested** — a small tokeniser (`maskSource`) and skip-marker shapes in
+  `regression_scan.ts` — reviewer: unrequested — reason: the gate-over-text
+  standard requires comments and literals blanked before matching, and a gained
+  skip is lost protection the counts alone miss.
 - **unrequested** — `probeContents`, `validBaseRef` and helpers moved to
   `.claude/skills/review-fleet-prs/scripts/gh_contents.ts`, and the `retryOf`
   helper — reviewer: unrequested — reason: the scan reuses them without copying
@@ -168,11 +195,19 @@ exceptions the standard allows.
 
 - **violation** — Writing a gate over text: comment and duplicate evasion, plus
   look-alike matches — evidence:
-  `.claude/skills/review-fleet-prs/scripts/regression_scan.ts:116` — reason:
-  fixed in this diff. Comment lines are skipped. Statements are compared as
-  counts, not substrings. Declarations no longer match `re.test(` look-alikes.
-  The tests cover a commented-out assertion, one of two identical assertions
-  removed, and the look-alike.
+  `.claude/skills/review-fleet-prs/scripts/regression_scan.ts` — reason:
+  fixed in this diff. `maskSource` blanks comments and masks string, template
+  (with `${…}` nesting), triple-quoted and regex contents before matching and
+  before counting parentheses. Statements are compared as counts, not
+  substrings. Declarations no longer match `re.test(` look-alikes. Evasion
+  table: line and block comments, a commented-out or triple-quoted assertion,
+  `/*` or `(` inside a string or regex, one of two identical assertions
+  removed, a move to a file that already held the assertion, and `ignore:`,
+  `.skip(`, `.only(`, `#[ignore]`, `@pytest.mark.skip` and `t.Skip(` are each
+  detected and tested. Known limits, pinned in tests and named in the
+  standard: dead code (`if (false)`), an early `return`, and a removal offset
+  by an added statement of the same kind in that file. Python floor division
+  `//` is read as a comment.
 - **violation** — Writing a gate over text: the re-wrapped variant in the
   superseded check — evidence:
   `.claude/skills/review-fleet-prs/scripts/test_change_policy.ts:1117` — reason:
@@ -181,8 +216,9 @@ exceptions the standard allows.
 - **violation** — No silent pass on unread input (languages, absent-at-head,
   compare-list cap, unscannable file with an `expected-value` note) — evidence:
   `.claude/skills/review-fleet-prs/scripts/regression_scan.ts:227` — reason:
-  fixed in this diff. More statement shapes are recognised, and each skip is
-  reported as not scanned. The assertion-span cap rose to 40 lines.
+  fixed in this diff. More statement shapes are recognised, and an edited file
+  that cannot be read is reported as not scanned; one with no recognised
+  statements has nothing to lose. The assertion-span cap rose to 40 lines.
 - **violation** — Every outcome of a branch you add needs a test — evidence:
   `worker/deno/tests/review_fleet_prs_regression_5692_test.ts` — reason: fixed
   in this diff. Tests now reach the read cap, the missing merge base, a contents
@@ -212,6 +248,24 @@ exceptions the standard allows.
   the six fixtures the issue names, the fail-closed outcomes, and unit and
   hostile-input tests of `protectedStatements`, `squash` and `lostStatements`.
   It goes red on base, because the module it imports does not exist there.
+  The hostile-input tests assert each pattern's result on a long run; none
+  uses a clock.
+- Review round 2 tests in the same file (look-alikes, additions-only credit,
+  rename and tightening classification, code-span quoting, cap boundary at 30
+  and 31 edited files and with 50 added files, same-issue base commits, base
+  renames, skip markers, pinned limits). Against the previous head's
+  `regression_scan.ts`, a removal after `const GLOB = "tests/*.ts";` and an
+  added `ignore: true` both gave `lostStatements` = `[]`, and a rename gave a
+  lost statement; the new tests pin the opposite.
+- Corpus run (gate-over-text rule 2) over the 2,627 test files
+  `isTestPath` selects in this repo: 144,089 statements; 151 files with none.
+  Unchanged file and a prepended `const GLOB = "tests/*.ts";` line: 0 false
+  positives (the previous head hid statements in 96 files this way). Deleting
+  the first one-line assertion of each of 2,303 files: 2,302 reported as
+  removed; the one miss is a line inside a template-literal fixture, which is
+  correct. Files where a raw `^Deno.test(` or `^assert…(` line count exceeds
+  the scanner's (9 and 22) were inspected: fixtures inside template literals,
+  or an assertion nested in another.
 - Edited fakes, so existing tests reach the logic they assert past the new
   compare/contents precondition:
   - `worker/deno/tests/review_fleet_prs_test_policy_4655_test.ts`: the fake
@@ -229,10 +283,9 @@ exceptions the standard allows.
   single "meaningful test change has no review note" finding, nothing approved,
   and no issue-resolution call (`pr view`, `issues/N`). Lost: the filter would
   also hide an unrelated contents read.
-- Targeted runs after the fixes: regression_5692, wiring_4655 and
-  `pr_review_brief_shared_3395_test.ts` gave 98 passed, 0 failed. The 4655,
-  wiring 4655, regression 5692 and milestone-completion tests gave 357 passed, 0
-  failed.
+- Targeted runs after the round 2 fixes: every test file that imports
+  `test_change_policy.ts`, `regression_scan.ts` or `post.ts` (18 files) gave
+  612 passed, 0 failed.
 - `./quality.sh` on e2ab9599d: "Result: PASSED (with skipped checks)". Config
   integration (no `.config.json`) and checkov (not installed) were skipped. The
   run before it, on a92bdeae5, failed only
@@ -260,7 +313,30 @@ Not checked:
 - Statements inside `/* … */` block comments and Python triple-quoted blocks are
   no longer counted —
   `lostStatements: an assertion wrapped in a block comment is lost`.
-- Not changed: a changed assertion with no note stays a finding, because the
-  issue's fixtures (a changed expected amount, a weakened assertion under the
-  same test name, repair cannot bypass review) are exactly such changes;
-  counting alone would pass them.
+- Superseded by review round 2: a changed assertion with no note is now a
+  finding only when the review reported no test change; the weakened-assertion
+  and changed-amount fixtures still fail, through the count and through check
+  (b).
+
+## Review round 2 (change request on PR #5696)
+
+- `/*` or a triple quote inside a literal no longer hides statements:
+  `maskSource` —
+  `look-alike: a /* inside a string or glob is not a comment opener`.
+- An additions-only modified test file is credited only with its gains —
+  `scan: an additions-only modified file's existing identical assertion does not mask a removal`.
+- A rename or tightening classed `trivial` or `tightened` is not sent back;
+  statements are quoted with `<` and `>` —
+  `classification: a removed assertion is a finding whatever the review, quoted with its angle brackets`.
+- The wall-clock hostile test now asserts results —
+  `hostile input: each new declaration and assertion pattern gives its result on a long run`.
+- Reads are budgeted per edited file, the cap is 60, and a capped file's fix
+  asks to split the PR —
+  `cap: 30 edited files fit exactly; the 31st is the one not scanned`.
+- Same-issue base commits and base renames are not newer contracts —
+  `superseded: a base commit that served the same issue is not a newer contract`,
+  `superseded: a base rename after the issue is followed to the old path`.
+- Skip markers are detected; dead code and early return are pinned limits —
+  `skip markers: a newly ignored or skipped test is a removal, whatever the review`.
+- `CODING-STANDARDS.md` and its twin now say a file with no recognised
+  statements passes unreported.

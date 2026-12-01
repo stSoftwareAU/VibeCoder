@@ -78,15 +78,21 @@ escalation.
    Two deterministic checks run whatever the model classified the change as
    (Issue #5692), in `scripts/regression_scan.ts` and
    `scripts/test_change_policy.ts`. Check (a) compares each edited test file
-   at the PR head with the merge base: recognised declarations and assertions
-   with fewer copies at the head, counted across every changed test file (so a
-   moved statement survives and a commented-out one does not), are a finding
-   when the file has no test-change note; a file it cannot read or scan is
-   reported as not scanned, also a finding without a note. Check (b) covers an
-   `expected-value` note whose quote is in a governing issue and whose file
-   lost statements: a finding when a replaced statement was missing from the
-   file before the base commits made since that issue was created, or when
-   that check cannot run. The pre-PR verifier does not run them.
+   at the PR head with the merge base, with comments blanked and literal
+   contents masked: fewer recognised declarations or assertions at the head
+   (another changed test file's gains count, so a moved statement survives and
+   a commented-out one does not), or a skip or ignore marker the head gained,
+   is a finding when the file has no test-change note. A statement changed in
+   place is left to the model's classification, and is a finding only when the
+   review reported no test change. An edited file it cannot read is reported
+   as not scanned, also a finding without a note; each edited file gets its
+   head and merge-base reads before any other file, within a 60-read cap.
+   Check (b) covers an `expected-value` note whose quote is in a governing
+   issue and whose file lost statements: a finding when a replaced statement
+   was missing from the file before the first base change since the issue's
+   creation whose commit message cites no governing issue holding the quote
+   (renames followed), or when that check cannot run. The pre-PR verifier does not run
+   them.
    - An unjustified removal, skip, weakening or lowered threshold, deletion of
      a failing useful test, or a test changed to make the build pass is a
      blocking finding: the PR goes back to the fleet with a request for

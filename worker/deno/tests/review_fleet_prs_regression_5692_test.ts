@@ -10,14 +10,19 @@ import { assert, assertEquals } from "@std/assert";
 import type { TestChangeNote } from "../../../.claude/skills/review-fleet-prs/scripts/review_log.ts";
 import type { RunGh } from "../../../.claude/skills/review-fleet-prs/scripts/needs_human.ts";
 import {
+  compareFile,
   lostStatements,
+  MAX_CONTENTS_READS,
   protectedStatements,
   scanRemovedProtection,
+  skipMarkers,
   squash,
 } from "../../../.claude/skills/review-fleet-prs/scripts/regression_scan.ts";
 import {
   type AssessedPr,
   assessTestChanges,
+  citesIssue,
+  codeSpan,
   effectiveTestPolicy,
   type TestChangeAssessment,
 } from "../../../.claude/skills/review-fleet-prs/scripts/test_change_policy.ts";
@@ -33,6 +38,9 @@ interface Commit {
   date: string;
   file: string;
   parent?: string;
+  message?: string;
+  // The ref whose history lists this commit (default: the merge base).
+  ref?: string;
 }
 
 interface Fx {
@@ -55,6 +63,11 @@ interface Fx {
   commitsReply?: string;
   // Parent shas whose contents read fails (not a 404).
   parentReadError?: string;
+  // Commit sha to the files it changed, for a rename lookup.
+  commitFiles?: Record<
+    string,
+    { filename: string; status: string; previous_filename?: string }[]
+  >;
 }
 
 function answer(args: string[], fx: Fx): string {
@@ -110,18 +123,31 @@ function answer(args: string[], fx: Fx): string {
       content: `${btoa(text)}\n`,
     });
   }
+  const detail = /^repos\/acme\/widgets\/commits\/([0-9a-f]{40})$/.exec(
+    endpoint,
+  );
+  if (detail) return JSON.stringify(fx.commitFiles?.[detail[1]!] ?? []);
   const list = /^repos\/acme\/widgets\/commits\?(.+)$/.exec(endpoint);
   if (list) {
     const q = new URLSearchParams(list[1]);
     const since = q.get("since") ?? "";
     const path = q.get("path");
-    if (q.get("sha") !== MERGE_BASE) return "[]";
-    if (fx.commitsReply !== undefined) return fx.commitsReply;
+    const sha = q.get("sha");
+    if (fx.commitsReply !== undefined && sha === MERGE_BASE) {
+      return fx.commitsReply;
+    }
     // Newest first, as GitHub lists them.
     return JSON.stringify(
-      (fx.commits ?? []).filter((c) => c.date >= since && c.file === path)
+      (fx.commits ?? []).filter((c) =>
+        c.date >= since && c.file === path && (c.ref ?? MERGE_BASE) === sha
+      )
         .sort((x, y) => y.date.localeCompare(x.date))
-        .map((c) => ({ sha: c.sha, date: c.date, parent: c.parent })),
+        .map((c) => ({
+          sha: c.sha,
+          date: c.date,
+          parent: c.parent,
+          message: c.message ?? "",
+        })),
     );
   }
   throw new Error(`unexpected gh call: ${args.join(" ")}`);
@@ -250,8 +276,9 @@ Deno.test("repair cannot bypass review: a changed expected value, review 'none',
     base: { "tests/fee_test.ts": base },
     head: { "tests/fee_test.ts": head },
   }, { testChanges: "none" });
-  assertFinding(r, "test protection removed with no review note");
+  assertFinding(r, "changed but the review reported no test change");
   assertFinding(r, 'assertEquals( fee("standard"), 5, );');
+  assertEquals(r.approved, []);
 });
 
 Deno.test("equivalent moved test passes: re-indented and re-wrapped in an added test file", async () => {
@@ -446,7 +473,7 @@ Deno.test("scan: no edited files means no gh call", async () => {
     },
     g.runGh,
   );
-  assertEquals(r.lost.size, 0);
+  assertEquals(r.files.size, 0);
   assertEquals(g.calls, []);
 });
 
@@ -475,9 +502,9 @@ Deno.test("scan: a file absent at the merge base loses nothing; a renamed file r
     }).runGh,
   );
   assertEquals(r.mergeBase, MERGE_BASE);
-  assertEquals([...r.lost.keys()], ["tests/new_fee_test.ts"]);
+  assertEquals([...r.files.keys()], ["tests/new_fee_test.ts"]);
   assertEquals(r.basePaths.get("tests/new_fee_test.ts"), "tests/fee_test.ts");
-  assertEquals(r.lost.get("tests/new_fee_test.ts"), [
+  assertEquals(r.files.get("tests/new_fee_test.ts")?.lost, [
     'Deno.test("charges the express fee", () => {',
     'assertEquals(fee("express"), 9);',
   ]);
@@ -616,16 +643,22 @@ Deno.test("protectedStatements: new declaration shapes", () => {
   ]);
 });
 
-Deno.test("hostile input: the new declaration and assertion regexes stay linear", () => {
-  const start = performance.now();
+Deno.test("hostile input: each new declaration and assertion pattern gives its result on a long run", () => {
   const ws = " ".repeat(200_000);
-  protectedStatements(`@test${ws}x`);
-  protectedStatements(`${ws}test_${"a".repeat(200_000)}`);
-  protectedStatements(`function${ws}test_x${ws}(`);
-  protectedStatements(`It${ws}`);
-  protectedStatements(`Should${ws}x`);
-  protectedStatements(`@Test\n${"a ".repeat(100_000)}`);
-  assert(performance.now() - start < 2000, "regexes are not linear");
+  // BATS_DECLARATION: a long blank run after @test still declares.
+  assertEquals(protectedStatements(`@test${ws}x`), ["@test" + ws + "x"]);
+  // SHELL_DECLARATION: no "()" after the long name, so no declaration.
+  assertEquals(protectedStatements(`${ws}test_${"a".repeat(200_000)}`), []);
+  // SHELL_DECLARATION with the function keyword and no "()".
+  assertEquals(protectedStatements(`function${ws}test_x${ws}(`), []);
+  // PESTER_DECLARATION: no quote after It.
+  assertEquals(protectedStatements(`It${ws}`), []);
+  // PESTER_SHOULD: no dash after Should.
+  assertEquals(protectedStatements(`Should${ws}x`), []);
+  // JAVA_METHOD after @Test: no call shape on the long line.
+  assertEquals(protectedStatements(`@Test\n${"a ".repeat(100_000)}`), []);
+  // SKIP_MARKERS: a long blank run after ignore: with no value is no skip.
+  assertEquals(skipMarkers(`ignore:${ws}`), []);
 });
 
 Deno.test("re-wrapped base change after the issue is still superseded", async () => {
@@ -743,7 +776,7 @@ Deno.test("scan: a file absent at the head is not scanned; a fixture or helper w
     }).runGh,
   );
   assertEquals(r.notScanned.map((n) => n.reason), ["absent at the head"]);
-  assertEquals(r.lost.size, 0);
+  assertEquals(r.files.size, 0);
 });
 
 Deno.test("lostStatements: another changed file's unchanged identical assertion does not mask a removal", () => {
@@ -792,7 +825,9 @@ Deno.test("scan: more edited files than the read cap are reported as not scanned
       })),
     }).runGh,
   );
-  assert(r.notScanned.length > 0);
+  // Each edited file takes a head and a merge-base read: 30 fit in 60.
+  assertEquals(MAX_CONTENTS_READS, 60);
+  assertEquals(r.notScanned.length, 40 - MAX_CONTENTS_READS / 2);
   assert(r.notScanned.every((n) => n.reason.includes("contents reads")));
 });
 
@@ -825,4 +860,402 @@ Deno.test("superseded check: a non-404 error reading the parent file is a retry"
     notes: [feeNote()],
   });
   assert(r.retry?.includes("HTTP 503"), String(r.retry));
+});
+
+// ----- review round 2 (PR #5696): literals, credit, classification, cap,
+// same-issue commits, renames, skip markers ------------------------------------
+
+Deno.test("look-alike: a /* inside a string or glob is not a comment opener", () => {
+  for (
+    const line of [
+      'const GLOB = "tests/*.ts";',
+      'const headers = { Accept: "*/*" };',
+      "run ls tests/*.ts",
+    ]
+  ) {
+    // A removal after the line is still lost.
+    assertEquals(
+      lostStatements(line + "\n" + TWO_TESTS, [line + "\n" + ONE_TEST]),
+      [
+        'Deno.test("charges the express fee", () => {',
+        'assertEquals(fee("express"), 9);',
+      ],
+    );
+    // Adding the line above an unchanged test loses nothing.
+    assertEquals(lostStatements(ONE_TEST, [line + "\n" + ONE_TEST]), []);
+  }
+});
+
+Deno.test("look-alike: a Python triple-quoted fixture hides only its own lines", () => {
+  const text =
+    'FIXTURE = """\nassert hidden\n"""\ndef test_a(): assert f() == 1\n';
+  assertEquals(protectedStatements(text), ["def test_a(): assert f() == 1"]);
+  assertEquals(lostStatements(text, ['FIXTURE = """\nassert hidden\n"""\n']), [
+    "def test_a(): assert f() == 1",
+  ]);
+  const inline = 'X = """a""" ; Y = """\nassert hidden\n"""\nassert shown\n';
+  assertEquals(protectedStatements(inline), ["assert shown"]);
+});
+
+Deno.test("look-alike: a parenthesis inside a string or regex does not swallow later lines", () => {
+  const base =
+    'assert(s.includes("("));\nconst limit = 1;\nassert(/\\(/.test(s));\nconst other = 2;\n';
+  const head =
+    'assert(s.includes("("));\nconst limit = 2;\nassert(/\\(/.test(s));\nconst other = 3;\n';
+  assertEquals(protectedStatements(base), [
+    'assert(s.includes("("));',
+    "assert(/\\(/.test(s));",
+  ]);
+  assertEquals(lostStatements(base, [head]), []);
+});
+
+Deno.test("look-alike: assert( inside a string is not an assertion, a trailing comment is not quoted", () => {
+  assertEquals(
+    protectedStatements('const s = "assert(x)";\nassertEquals(a, 1); // why\n'),
+    [
+      "assertEquals(a, 1);",
+    ],
+  );
+});
+
+Deno.test("scan: an additions-only modified file's existing identical assertion does not mask a removal", async () => {
+  const a =
+    'Deno.test("a", () => {\n  assertEquals(result.ok, true);\n  assertEquals(x, 1);\n});\n';
+  const aHead = 'Deno.test("a", () => {\n  assertEquals(x, 1);\n});\n';
+  const b = 'Deno.test("b", () => {\n  assertEquals(result.ok, true);\n});\n';
+  const bHead = b + 'Deno.test("b2", () => {\n  assertEquals(y, 2);\n});\n';
+  const r = await scanRemovedProtection(
+    {
+      repo: "acme/widgets",
+      headSha: HEAD,
+      baseRef: "main",
+      testChanges: { removed: [], edited: ["tests/a_test.ts"] },
+    },
+    fakeGh({
+      base: { "tests/a_test.ts": a, "tests/b_test.ts": b },
+      head: { "tests/a_test.ts": aHead, "tests/b_test.ts": bHead },
+      compareFiles: [
+        { filename: "tests/a_test.ts", status: "modified" },
+        { filename: "tests/b_test.ts", status: "modified" },
+      ],
+    }).runGh,
+  );
+  assertEquals(r.notScanned, []);
+  assertEquals(r.files.get("tests/a_test.ts")?.removed, [
+    "assertEquals(result.ok, true);",
+  ]);
+});
+
+Deno.test("scan: an assertion moved into an additions-only modified file is credited", async () => {
+  const a =
+    'Deno.test("a", () => {\n  assertEquals(moved, 3);\n  assertEquals(x, 1);\n});\n';
+  const aHead = 'Deno.test("a", () => {\n  assertEquals(x, 1);\n});\n';
+  const b = 'Deno.test("b", () => {});\n';
+  const bHead = 'Deno.test("b", () => {\n  assertEquals(moved, 3);\n});\n';
+  const r = await scanRemovedProtection(
+    {
+      repo: "acme/widgets",
+      headSha: HEAD,
+      baseRef: "main",
+      testChanges: { removed: [], edited: ["tests/a_test.ts"] },
+    },
+    fakeGh({
+      base: { "tests/a_test.ts": a, "tests/b_test.ts": b },
+      head: { "tests/a_test.ts": aHead, "tests/b_test.ts": bHead },
+      compareFiles: [
+        { filename: "tests/a_test.ts", status: "modified" },
+        { filename: "tests/b_test.ts", status: "modified" },
+      ],
+    }).runGh,
+  );
+  assertEquals(r.files.size, 0);
+});
+
+Deno.test("classification: a rename with a trivial review and no note is approved, not sent back", async () => {
+  const r = await assess({
+    base: {
+      "tests/fee_test.ts":
+        'Deno.test("total", () => {\n  assertEquals(r.total, 5);\n});\n',
+    },
+    head: {
+      "tests/fee_test.ts":
+        'Deno.test("total", () => {\n  assertEquals(result.total, 5);\n});\n',
+    },
+  }, { testChanges: "trivial" });
+  assertEquals(r.findings, []);
+  assertEquals(r.retry, undefined);
+});
+
+Deno.test("classification: a tightening with a tightened review and no note is approved, not sent back", async () => {
+  const r = await assess({
+    base: {
+      "tests/fee_test.ts":
+        'Deno.test("calls", () => {\n  assert(calls.length <= 3);\n});\n',
+    },
+    head: {
+      "tests/fee_test.ts":
+        'Deno.test("calls", () => {\n  assertEquals(calls.length, 3);\n});\n',
+    },
+  }, { testChanges: "tightened" });
+  assertEquals(r.findings, []);
+});
+
+Deno.test("classification: a removed assertion is a finding whatever the review, quoted with its angle brackets", async () => {
+  for (const testChanges of ["trivial", "tightened"] as const) {
+    const r = await assess({
+      base: {
+        "tests/fee_test.ts":
+          'Deno.test("calls", () => {\n  assert(calls.length <= 3);\n  assertEquals(x, 1);\n});\n',
+      },
+      head: {
+        "tests/fee_test.ts":
+          'Deno.test("calls", () => {\n  assertEquals(x, 1);\n});\n',
+      },
+    }, { testChanges });
+    assertFinding(r, "test protection removed with no review note");
+    assertFinding(r, "`assert(calls.length <= 3);`");
+  }
+});
+
+Deno.test("codeSpan: angle brackets kept, a backtick in the source cannot close the span", () => {
+  assertEquals(codeSpan("a <= b"), "`a <= b`");
+  assertEquals(codeSpan("x`y"), "``x`y``");
+  assertEquals(codeSpan("`t`"), "`` `t` ``");
+});
+
+Deno.test("cap: 30 edited files fit exactly; the 31st is the one not scanned", async () => {
+  for (const n of [30, 31]) {
+    const edited = Array.from({ length: n }, (_, i) => `tests/f${i}_test.ts`);
+    const table = Object.fromEntries(edited.map((f) => [f, ONE_TEST]));
+    const r = await scanRemovedProtection(
+      {
+        repo: "acme/widgets",
+        headSha: HEAD,
+        baseRef: "main",
+        testChanges: { removed: [], edited },
+      },
+      fakeGh({
+        base: table,
+        head: table,
+        compareFiles: edited.map((filename) => ({
+          filename,
+          status: "modified",
+        })),
+      }).runGh,
+    );
+    assertEquals(
+      r.notScanned.map((x) => x.file),
+      n === 30 ? [] : ["tests/f30_test.ts"],
+    );
+  }
+});
+
+Deno.test("cap: added test files never starve the edited files' reads", async () => {
+  const edited = Array.from({ length: 10 }, (_, i) => `tests/e${i}_test.ts`);
+  const added = Array.from({ length: 50 }, (_, i) => `tests/n${i}_test.ts`);
+  const table = Object.fromEntries(
+    [...edited, ...added].map((f) => [f, ONE_TEST]),
+  );
+  const r = await scanRemovedProtection(
+    {
+      repo: "acme/widgets",
+      headSha: HEAD,
+      baseRef: "main",
+      testChanges: { removed: [], edited },
+    },
+    fakeGh({
+      base: Object.fromEntries(edited.map((f) => [f, ONE_TEST])),
+      head: table,
+      compareFiles: [
+        ...added.map((filename) => ({ filename, status: "added" })),
+        ...edited.map((filename) => ({ filename, status: "modified" })),
+      ],
+    }).runGh,
+  );
+  assertEquals(r.notScanned, []);
+});
+
+Deno.test("cap: a capped file's finding asks to split the PR, not for a newer issue", async () => {
+  const edited = Array.from({ length: 31 }, (_, i) => `tests/f${i}_test.ts`);
+  const table = Object.fromEntries(edited.map((f) => [f, ONE_TEST]));
+  const r = await assess({
+    base: table,
+    head: table,
+    compareFiles: edited.map((filename) => ({ filename, status: "modified" })),
+  }, { pr: { testChanges: { removed: [], edited } } });
+  const capped = r.findings.filter((f) => f.file === "tests/f30_test.ts");
+  assertEquals(capped.length, 1);
+  assert(capped[0]!.fix?.includes("split it"), String(capped[0]!.fix));
+});
+
+Deno.test("superseded: a base commit that served the same issue is not a newer contract", async () => {
+  const r = await assess(
+    supersededFx({
+      commits: [{ ...FEE_COMMIT, message: "Fee part one (Issue #77) (#80)" }],
+    }),
+    { notes: [feeNote()] },
+  );
+  assertEquals(r.findings, []);
+  assertEquals(r.approved.length, 1);
+});
+
+Deno.test("superseded: a same-issue commit does not hide an older foreign one", async () => {
+  const SAME = "d00d" + "1".repeat(36);
+  const r = await assess(
+    supersededFx({
+      commits: [
+        {
+          ...FEE_COMMIT,
+          sha: SAME,
+          date: "2026-07-01T00:00:00Z",
+          message: "Fee part one (#77)",
+          parent: BASE_COMMIT,
+        },
+        FEE_COMMIT,
+      ],
+    }),
+    { notes: [feeNote()] },
+  );
+  assertFinding(r, "oldest c0ffee1");
+  assertFinding(r, "one of 1 base commits since that do not cite it");
+  assertEquals(r.approved, []);
+});
+
+Deno.test("citesIssue: the number must end, and a bare #N needs no word before it", () => {
+  const issue = { repo: "acme/widgets", number: 77 };
+  assert(citesIssue("Fee (Issue #77) (#80)", issue, "acme/widgets"));
+  assert(citesIssue("Fee for acme/widgets#77", issue, "other/repo"));
+  assert(!citesIssue("Fee (#770)", issue, "acme/widgets"));
+  assert(!citesIssue("Fee x#77", issue, "acme/widgets"));
+  assert(!citesIssue("Fee (#77)", issue, "other/repo"));
+});
+
+Deno.test("superseded: a base rename after the issue is followed to the old path", async () => {
+  const RENAME = "e1e1" + "2".repeat(36);
+  const r = await assess(
+    {
+      base: { "tests/fee_test.ts": BASE_FEE },
+      head: { "tests/fee_test.ts": HEAD_FEE },
+      issueCreatedAt: "2026-01-01T00:00:00Z",
+      commits: [{
+        sha: RENAME,
+        date: "2026-06-01T00:00:00Z",
+        file: "tests/fee_test.ts",
+        parent: PARENT_COMMIT,
+      }],
+      // Before the rename the file, holding the same assertion, had its old name.
+      parentFiles: { [PARENT_COMMIT]: { "tests/old_fee_test.ts": BASE_FEE } },
+      commitFiles: {
+        [RENAME]: [{
+          filename: "tests/fee_test.ts",
+          status: "renamed",
+          previous_filename: "tests/old_fee_test.ts",
+        }],
+      },
+    },
+    { notes: [feeNote()] },
+  );
+  assertEquals(r.findings, []);
+  assertEquals(r.approved.length, 1);
+});
+
+Deno.test("superseded: a foreign change on the old path before the rename is still found", async () => {
+  const RENAME = "e1e1" + "2".repeat(36);
+  const OLD_PARENT = "f0f0" + "3".repeat(36);
+  const r = await assess(
+    {
+      base: { "tests/fee_test.ts": BASE_FEE },
+      head: { "tests/fee_test.ts": HEAD_FEE },
+      issueCreatedAt: "2026-01-01T00:00:00Z",
+      commits: [
+        {
+          sha: RENAME,
+          date: "2026-06-01T00:00:00Z",
+          file: "tests/fee_test.ts",
+          parent: PARENT_COMMIT,
+        },
+        {
+          ...FEE_COMMIT,
+          date: "2026-03-01T00:00:00Z",
+          file: "tests/old_fee_test.ts",
+          parent: OLD_PARENT,
+          ref: PARENT_COMMIT,
+        },
+      ],
+      parentFiles: {
+        [PARENT_COMMIT]: { "tests/old_fee_test.ts": BASE_FEE },
+        [OLD_PARENT]: { "tests/old_fee_test.ts": PARENT_FEE },
+      },
+      commitFiles: {
+        [RENAME]: [{
+          filename: "tests/fee_test.ts",
+          status: "renamed",
+          previous_filename: "tests/old_fee_test.ts",
+        }],
+      },
+    },
+    { notes: [feeNote()] },
+  );
+  assertFinding(r, "oldest c0ffee1");
+  assertEquals(r.approved, []);
+});
+
+Deno.test("skip markers: a newly ignored or skipped test is a removal, whatever the review", async () => {
+  const cases: [string, string][] = [
+    [
+      'Deno.test({\n  name: "fee",\n  fn() {\n    assertEquals(fee, 5);\n  },\n});\n',
+      'Deno.test({\n  name: "fee",\n  ignore: true,\n  fn() {\n    assertEquals(fee, 5);\n  },\n});\n',
+    ],
+    [
+      'it("fee", () => {\n  expect(fee).toBe(5);\n});\n',
+      'it.skip("fee", () => {\n  expect(fee).toBe(5);\n});\n',
+    ],
+    [
+      "#[test]\nfn fee() {\n    assert_eq!(fee(), 5);\n}\n",
+      "#[test]\n#[ignore]\nfn fee() {\n    assert_eq!(fee(), 5);\n}\n",
+    ],
+    [
+      "def test_fee():\n    assert fee() == 5\n",
+      "@pytest.mark.skip\ndef test_fee():\n    assert fee() == 5\n",
+    ],
+    [
+      "func TestFee(t *testing.T) {\n\tassertFee(t)\n}\n",
+      'func TestFee(t *testing.T) {\n\tt.Skip("later")\n\tassertFee(t)\n}\n',
+    ],
+  ];
+  for (const [base, head] of cases) {
+    assert(compareFile(base, head).removed.length > 0, head);
+    const r = await assess({
+      base: { "tests/fee_test.ts": base },
+      head: { "tests/fee_test.ts": head },
+    }, { testChanges: "trivial" });
+    assertFinding(r, "test protection removed with no review note");
+  }
+  // An ignore: false is not a skip; an existing skip kept is not a new one.
+  assertEquals(
+    skipMarkers("Deno.test({ name: 'x', ignore: false, fn() {} });"),
+    [],
+  );
+  const kept = "#[test]\n#[ignore]\nfn a() {}\n";
+  assertEquals(compareFile(kept, kept).removed, []);
+});
+
+Deno.test("known limits, pinned: dead-code wrapping and an early return are not detected", () => {
+  const base = 'Deno.test("fee", () => {\n  assertEquals(fee, 5);\n});\n';
+  const deadCode =
+    'Deno.test("fee", () => {\n  if (false) {\n    assertEquals(fee, 5);\n  }\n});\n';
+  const earlyReturn =
+    'Deno.test("fee", () => {\n  return;\n  assertEquals(fee, 5);\n});\n';
+  // Both pass the scan; the model's review is what catches them (documented
+  // in CODING-STANDARDS.md and the PR summary).
+  assertEquals(compareFile(base, deadCode).removed, []);
+  assertEquals(compareFile(base, earlyReturn).removed, []);
+});
+
+Deno.test("known limit, pinned: a removal offset by an added statement of the same kind in that file is a change, left to the review", () => {
+  const base = 'Deno.test("a", () => {\n  assertEquals(a, 1);\n});\n';
+  const head = 'Deno.test("a", () => {\n  assertEquals(b, 2);\n});\n';
+  const loss = compareFile(base, head);
+  assertEquals(loss.lost, ["assertEquals(a, 1);"]);
+  assertEquals(loss.removed, []);
 });

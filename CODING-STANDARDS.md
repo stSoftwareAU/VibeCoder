@@ -958,19 +958,29 @@ changed that expectation after the issue was filed, keep the newer expectation
 or cite a newer governing issue that requires the change. The fleet reviewer
 checks this deterministically, whatever the model classified the test change
 as. (a) Each edited test file is compared at the PR head with the merge base.
-Declarations and assertions it recognises (Deno/JS, Python, Go, Rust,
-Java/Kotlin, bats/shell and Pester shapes) that have fewer copies at the head
-are a finding when the file has no test-change note. The count covers the head
-of every changed test file, so a re-wrapped or moved statement is not lost, but
-a commented-out one is. A file it cannot read or scan (over its read cap,
-unreadable, or with no recognised statements) is reported as not scanned, also
-a finding when the file has no note. (b) For an `expected-value` note whose
-quote is found in a governing issue and whose file lost statements, it is a
-finding when a replaced statement was absent from the file before the base
-commits made since that issue was created (the base set it after the issue);
-when that check cannot run, it is a finding too. Identical source lines or call counts are never
-demanded; a moved or replacement test, and removal of a "how" assertion, stay
-allowed with a note.
+Declarations, assertions and skip markers it recognises (Deno/JS, Python, Go,
+Rust, Java/Kotlin, bats/shell and Pester shapes) are matched with comments
+blanked and string, template and regex contents masked. Another changed test
+file is credited only with what it gained over its own merge base, so a
+re-wrapped or moved statement is not lost, but a commented-out one is. A
+demonstrated loss (fewer declarations or fewer assertions at the head, or a
+skip or ignore marker the head gained) is a finding when the file has no
+test-change note. A statement changed in place (a rename, a reworded or
+tightened assertion) is left to the review's classification; it is a finding
+only when the review reported no test change at all. An edited file it cannot
+read (over its read cap, unreadable, or missing from the compare list) is
+reported as not scanned, also a finding when the file has no note. A file with
+no recognised statements has nothing to lose and passes unreported. Known
+limits, left to the model's review: an assertion disabled by dead code
+(`if (false)`) or an early `return`, and a removal offset by an added
+statement of the same kind in the same file. (b) For an `expected-value` note whose quote
+is found in a governing issue and whose file lost statements, it is a finding
+when a replaced statement was absent from the file before the oldest base
+commit since that issue was created that does not cite a governing issue
+holding the quote (base renames are followed); when that check cannot run, it
+is a finding too. Identical source lines or call counts are never demanded; a
+moved or replacement test, and removal of a "how" assertion, stay allowed with
+a note.
 
 **A test must be able to fail on the wrong input.** An assertion that
 something does *not* happen needs a fixture containing the forbidden thing:

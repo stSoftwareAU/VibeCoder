@@ -40,6 +40,7 @@ import {
   validBaseRef,
 } from "./gh_contents.ts";
 import {
+  CAP_REASON,
   protectedStatements,
   scanRemovedProtection,
   squash,
@@ -1010,10 +1011,21 @@ async function checkNote(
 
 const STATEMENT_LIST_MAX = 3;
 
-// Up to three statements in backticks, then how many more there are.
+// Source text as a Markdown code span, quoted as it is: angle brackets are
+// kept, and the fence is one backtick longer than any run inside (CommonMark),
+// so no character can leave the span. One line, capped.
+export function codeSpan(text: string): string {
+  const one = text.replace(/\s+/g, " ").trim().slice(0, 300);
+  const longest = Math.max(0, ...(one.match(/`+/g) ?? []).map((r) => r.length));
+  const fence = "`".repeat(longest + 1);
+  const pad = one.startsWith("`") || one.endsWith("`") ? " " : "";
+  return `${fence}${pad}${one}${pad}${fence}`;
+}
+
+// Up to three statements as code spans, then how many more there are.
 function statementList(statements: readonly string[]): string {
-  const shown = statements.slice(0, STATEMENT_LIST_MAX)
-    .map((x) => `\`${plain(x)}\``).join(", ");
+  const shown = statements.slice(0, STATEMENT_LIST_MAX).map(codeSpan)
+    .join(", ");
   const more = statements.length - STATEMENT_LIST_MAX;
   return more > 0 ? `${shown} (and ${more} more)` : shown;
 }
@@ -1021,14 +1033,60 @@ function statementList(statements: readonly string[]): string {
 const SUPERSEDED_FIX =
   "Keep the newer expectation, or link a governing issue filed after that change that requires the new value";
 
+// The fix for a file the scan could not read within its cap: the cap, not
+// the test change, is what the author can act on.
+const CAP_FIX =
+  "Change fewer test files in one pull request (split it), or say in the pull request what changed in this file and which test still covers it, so the review records a test-change note";
+
 interface SupersededOutcome {
   problems: Problem[];
   retry?: string;
 }
 
+const MAX_RENAMES = 3;
+const MAX_COMMITS = 100;
+
+interface BaseCommit {
+  sha: string;
+  date: string;
+  parent: string;
+  message: string;
+  path: string;
+  // The file's path at the commit's parent (the old name for a rename).
+  beforePath: string;
+}
+
+// Whether a commit message cites the issue: `#N` for an issue in the PR's repo,
+// `owner/repo#N` for any. The number must end there (`#12` is not `#123`).
+export function citesIssue(
+  message: string,
+  issue: { repo: string; number: number },
+  prRepo: string,
+): boolean {
+  const refs = [`${issue.repo}#${issue.number}`];
+  if (issue.repo === prRepo) refs.push(`#${issue.number}`);
+  for (const ref of refs) {
+    for (
+      let at = message.indexOf(ref);
+      at >= 0;
+      at = message.indexOf(ref, at + 1)
+    ) {
+      const before = message[at - 1] ?? "";
+      const after = message[at + ref.length] ?? "";
+      if (/\d/.test(after)) continue;
+      if (ref.startsWith("#") && /[\w/]/.test(before)) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
 // An expected-value change whose old value the base branch set after the
 // governing issue was filed: issue text alone does not authorise replacing a
-// newer contract (Issue #5692).
+// newer contract (Issue #5692). A base commit that cites a governing issue
+// holding the quote served that issue (an earlier PR of the same issue), so it
+// is not a newer contract. A base rename since the issue is followed to the
+// previous path, up to MAX_RENAMES times.
 async function checkSuperseded(
   note: TestChangeNote,
   lost: readonly string[],
@@ -1056,78 +1114,151 @@ async function checkSuperseded(
   );
   const issueTime = newest.createdAt!;
   const issueRef = `${newest.repo}#${newest.number}`;
-  const encodedPath = basePath.split("/").map((x) => encodeURIComponent(x))
-    .join("/");
-  let commits: unknown;
-  try {
-    commits = JSON.parse(
-      await ctx.runGh([
-        "api",
-        `repos/${ctx.pr.repo}/commits?sha=${mergeBase}&path=${encodedPath}&since=${
-          encodeURIComponent(issueTime)
-        }&per_page=100`,
-        "--jq",
-        "[.[] | {sha, date: .commit.committer.date, parent: .parents[0].sha}]",
-      ]),
-    );
-  } catch (e) {
-    return { problems: [], retry: plain(firstLine(e)) };
-  }
-  if (!Array.isArray(commits)) {
-    return { problems: [], retry: "base commit list is not a list" };
-  }
-  if (commits.length >= 100) {
-    return {
-      problems: [{
-        problem:
-          "too many base changes since the issue to check: the superseded-contract check cannot finish",
-        fix: SUPERSEDED_FIX,
-      }],
-    };
-  }
-  if (commits.length === 0) return { problems: [] };
-  // The oldest commit since the issue is last: what its parent held predates it.
-  const oldest = asRecord(commits[commits.length - 1]);
-  const sha = typeof oldest?.sha === "string" ? oldest.sha : "";
-  if (!/^[0-9a-f]{40}$/.test(sha)) {
-    return { problems: [], retry: "base commit list has an invalid sha" };
-  }
-  const date = typeof oldest?.date === "string" ? oldest.date : "unknown date";
-  const parent = typeof oldest?.parent === "string" ? oldest.parent : "";
-  let parentText = "";
-  if (/^[0-9a-f]{40}$/.test(parent)) {
-    const probe = await probeContents(
-      ctx.pr.repo,
-      basePath,
-      parent,
-      ctx.runGh,
-    );
-    if (probe.state === "error") {
-      return { problems: [], retry: plain(probe.message) };
+  const cannotRun = (why: string): SupersededOutcome => ({
+    problems: [{
+      problem: `the superseded-contract check could not run: ${why}`,
+      fix: SUPERSEDED_FIX,
+    }],
+  });
+  // File texts already read, by "sha:path".
+  const texts = new Map<string, string>();
+  const readAt = async (
+    sha: string,
+    path: string,
+  ): Promise<{ text?: string; absent?: true; retry?: string; bad?: true }> => {
+    const key = `${sha}:${path}`;
+    const known = texts.get(key);
+    if (known !== undefined) return { text: known };
+    const probe = await probeContents(ctx.pr.repo, path, sha, ctx.runGh);
+    if (probe.state === "error") return { retry: plain(probe.message) };
+    if (probe.state === "absent") return { absent: true };
+    if (probe.state !== "present") return { bad: true };
+    texts.set(key, probe.text);
+    return { text: probe.text };
+  };
+
+  // Walk the base history since the issue, newest first, following renames.
+  const all: BaseCommit[] = [];
+  let path = basePath;
+  let ref = mergeBase;
+  for (let segment = 0;; segment++) {
+    const encodedPath = path.split("/").map((x) => encodeURIComponent(x))
+      .join("/");
+    let reply: unknown;
+    try {
+      reply = JSON.parse(
+        await ctx.runGh([
+          "api",
+          `repos/${ctx.pr.repo}/commits?sha=${ref}&path=${encodedPath}&since=${
+            encodeURIComponent(issueTime)
+          }&per_page=${MAX_COMMITS}`,
+          "--jq",
+          "[.[] | {sha, date: .commit.committer.date, parent: .parents[0].sha, message: .commit.message}]",
+        ]),
+      );
+    } catch (e) {
+      return { problems: [], retry: plain(firstLine(e)) };
     }
-    if (probe.state === "present") parentText = probe.text;
-    else if (probe.state !== "absent") {
+    if (!Array.isArray(reply)) {
+      return { problems: [], retry: "base commit list is not a list" };
+    }
+    if (all.length + reply.length >= MAX_COMMITS) {
       return {
         problems: [{
           problem:
-            "the superseded-contract check could not run: the file could not be read as text before the first base change since the issue",
+            "too many base changes since the issue to check: the superseded-contract check cannot finish",
           fix: SUPERSEDED_FIX,
         }],
       };
     }
+    if (reply.length === 0) break;
+    for (const raw of reply) {
+      const r = asRecord(raw);
+      const sha = typeof r?.sha === "string" ? r.sha : "";
+      if (!/^[0-9a-f]{40}$/.test(sha)) {
+        return { problems: [], retry: "base commit list has an invalid sha" };
+      }
+      all.push({
+        sha,
+        date: typeof r?.date === "string" ? r.date : "unknown date",
+        parent: typeof r?.parent === "string" ? r.parent : "",
+        message: typeof r?.message === "string" ? r.message : "",
+        path,
+        beforePath: path,
+      });
+    }
+    // Did the file exist under this path before the oldest commit here?
+    const oldest = all[all.length - 1]!;
+    if (!/^[0-9a-f]{40}$/.test(oldest.parent)) break; // a root commit
+    const before = await readAt(oldest.parent, path);
+    if (before.retry !== undefined) {
+      return { problems: [], retry: before.retry };
+    }
+    if (before.absent !== true) break;
+    // Absent: created or renamed in by that commit. Follow a rename.
+    let files: unknown;
+    try {
+      files = JSON.parse(
+        await ctx.runGh([
+          "api",
+          `repos/${ctx.pr.repo}/commits/${oldest.sha}`,
+          "--jq",
+          "[.files[] | {filename, status, previous_filename}]",
+        ]),
+      );
+    } catch (e) {
+      return { problems: [], retry: plain(firstLine(e)) };
+    }
+    const entry = (Array.isArray(files) ? files : []).map(asRecord).find((f) =>
+      f?.filename === path
+    );
+    const previous = entry?.status === "renamed" &&
+        typeof entry.previous_filename === "string"
+      ? entry.previous_filename
+      : undefined;
+    if (previous === undefined) break; // created after the issue
+    if (segment + 1 >= MAX_RENAMES) {
+      return cannotRun(
+        `the test file was renamed more than ${MAX_RENAMES} times since the issue`,
+      );
+    }
+    oldest.beforePath = previous;
+    path = previous;
+    ref = oldest.parent;
   }
-  const before = new Set(protectedStatements(parentText).map(squash));
+
+  // Commits that served a governing issue holding the quote are not newer
+  // contracts; the oldest remaining one marks where the newer contract starts.
+  const foreign = all.filter((c) =>
+    !holding.some((i) => citesIssue(c.message, i, ctx.pr.repo))
+  );
+  if (foreign.length === 0) return { problems: [] };
+  const oldest = foreign[foreign.length - 1]!;
+  let parentText = "";
+  if (/^[0-9a-f]{40}$/.test(oldest.parent)) {
+    const before = await readAt(oldest.parent, oldest.beforePath);
+    if (before.retry !== undefined) {
+      return { problems: [], retry: before.retry };
+    }
+    if (before.bad === true) {
+      return cannotRun(
+        "the file could not be read as text before the first base change since the issue",
+      );
+    }
+    parentText = before.text ?? "";
+  }
+  const present = new Set(protectedStatements(parentText).map(squash));
   const problems: Problem[] = [];
   for (const statement of lost) {
     const sq = squash(statement);
-    if (sq === "" || before.has(sq)) continue;
+    if (sq === "" || present.has(sq)) continue;
     problems.push({
       problem:
-        `the test change replaces an expectation the base branch set after ${issueRef} was filed (${issueTime}), in one of ${commits.length} base commits since (oldest ${
-          sha.slice(0, 7)
-        }, ${date}): issue text alone does not authorise replacing a newer contract \u2014 \`${
-          plain(statement)
-        }\``,
+        `the test change replaces an expectation the base branch set after ${issueRef} was filed (${issueTime}), in one of ${foreign.length} base commits since that do not cite it (oldest ${
+          oldest.sha.slice(0, 7)
+        }, ${oldest.date}): issue text alone does not authorise replacing a newer contract — ${
+          codeSpan(statement)
+        }`,
       fix: SUPERSEDED_FIX,
     });
   }
@@ -1171,22 +1302,39 @@ export async function assessTestChanges(
 
   const scan = await scanRemovedProtection(pr, runGh);
   if (scan.retry !== undefined) return retryOf(plain(scan.retry));
+  const hasNote = (file: string) => notes.some((n) => n.file === file);
   const scanFindings: Finding[] = [];
-  for (const [file, statements] of scan.lost) {
-    if (notes.some((n) => n.file === file)) continue;
-    scanFindings.push({
-      file,
-      line: 0,
-      problem:
-        `test protection removed with no review note: these test declarations or assertions are gone at the head and were not moved to another changed test file: ${
-          statementList(statements)
-        }`,
-      fix:
-        "Restore them, or add a testChangeNotes entry for this file naming what is obsolete and what still covers it",
-    });
+  for (const [file, loss] of scan.files) {
+    if (hasNote(file)) continue;
+    if (loss.removed.length > 0) {
+      // Demonstrated loss: fewer declarations or assertions, or a skip added.
+      scanFindings.push({
+        file,
+        line: 0,
+        problem:
+          `test protection removed with no review note: the head has fewer test declarations or assertions, or a new skip, and these are gone (not moved to another changed test file): ${
+            statementList(loss.removed)
+          }`,
+        fix:
+          "Restore them, or say in the pull request which behaviour is obsolete and which test still covers it, so the review records a test-change note",
+      });
+    } else if (review.testChanges === "none") {
+      // Changed in place while the review reported no test change at all: the
+      // review never judged it, so the floor stands.
+      scanFindings.push({
+        file,
+        line: 0,
+        problem:
+          `test declarations or assertions changed but the review reported no test change: ${
+            statementList(loss.lost)
+          }`,
+        fix:
+          "Restore them, or say in the pull request what changed in this test and why, so the review classifies the change",
+      });
+    }
   }
   for (const n of scan.notScanned) {
-    if (notes.some((x) => x.file === n.file)) continue;
+    if (hasNote(n.file)) continue;
     scanFindings.push({
       file: n.file,
       line: 0,
@@ -1194,11 +1342,15 @@ export async function assessTestChanges(
         `test protection could not be scanned for this edited test file: ${
           plain(n.reason)
         }`,
-      fix:
-        "Add a testChangeNotes entry for this file naming what changed and what still covers it",
+      fix: n.reason === CAP_REASON
+        ? CAP_FIX
+        : "Say in the pull request what changed in this file and which test still covers it, so the review records a test-change note",
     });
   }
-  if (quiet && scanFindings.length === 0 && scan.lost.size === 0) {
+  if (
+    quiet && scanFindings.length === 0 &&
+    !notes.some((n) => scan.files.has(n.file))
+  ) {
     return { checked: false, findings: [], ownerReasons: [], approved: [] };
   }
 
@@ -1253,7 +1405,7 @@ export async function assessTestChanges(
         fix: p.fix,
       });
     }
-    const lost = scan.lost.get(note.file);
+    const lost = scan.files.get(note.file)?.lost;
     let superseded = false;
     const unscanned = scan.notScanned.find((n) => n.file === note.file);
     if (
@@ -1266,7 +1418,7 @@ export async function assessTestChanges(
         problem: `the superseded-contract check could not run: ${
           plain(unscanned.reason)
         }`,
-        fix: SUPERSEDED_FIX,
+        fix: unscanned.reason === CAP_REASON ? CAP_FIX : SUPERSEDED_FIX,
       });
       superseded = true;
     }

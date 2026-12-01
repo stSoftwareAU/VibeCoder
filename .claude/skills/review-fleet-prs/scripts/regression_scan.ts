@@ -2,12 +2,16 @@
 //
 // The model's `testChanges` verdict is a judgement; this is the deterministic
 // floor under it. For every edited test file it compares the test declarations
-// and assertions at the merge base with those at the head (and in every other
-// changed test file, so a moved or reformatted test is not lost). A statement
-// that is gone needs a review note, whatever the model called the change.
+// and assertions at the merge base with those at the head (and with what every
+// other changed test file gained over its own merge base, so a moved or
+// reformatted test is not lost). It also counts skip markers the head gained.
+// A demonstrated loss (fewer declarations or fewer assertions, or a skip
+// marker added) needs a review note, whatever the model called the change; a
+// statement changed in place is left to the review's classification.
 //
-// Fail closed: a read that cannot run is a `retry`, a file that cannot be
-// scanned is reported, never passed. gh is always called with an argument array.
+// Fail closed: a read that cannot run is a `retry`, an edited file that cannot
+// be scanned is reported, never passed. gh is always called with an argument
+// array.
 
 import {
   asRecord,
@@ -18,8 +22,8 @@ import {
 import type { RunGh } from "./needs_human.ts";
 import { isTestPath } from "./test_change_policy.ts";
 
-// SIMPLE-ON-PURPOSE: a fixed cap on contents reads per PR keeps the scan cheap; files beyond it are reported as not scanned — upgrade when a real PR needs more than this many test files scanned and the cap is reported as a blocker.
-const MAX_CONTENTS_READS = 30;
+// SIMPLE-ON-PURPOSE: a fixed cap on contents reads per PR keeps the scan cheap; each edited file gets its head and merge-base pair first, and files beyond the cap are reported as not scanned — upgrade when a real PR needs more than this many test files scanned and the cap is reported as a blocker.
+export const MAX_CONTENTS_READS = 60;
 const MAX_ASSERTION_LINES = 40;
 const MAX_DECLARATION_LINES = 5;
 const SHA_RE = /^[0-9a-f]{40}$/;
@@ -42,6 +46,23 @@ const MATCHER =
 const PY_ASSERT = /^\s*assert\s/;
 const PESTER_SHOULD = /\bShould\s+-/;
 
+// Markers that switch a test off or narrow a run to some tests: Deno's
+// `ignore:` option and `.ignore(`, `.skip(` / `.only(` / `.todo(`, pytest and unittest
+// skips, Rust `#[ignore]`, Go `t.Skip`, JUnit `@Disabled` / `@Ignore`, bats
+// `skip` and Pester `-Skip`.
+const SKIP_MARKERS: readonly RegExp[] = [
+  /\bignore\s*:\s*(?!false\b)\S/,
+  /\.(ignore|skip|only|todo)\s*\(/,
+  /@(pytest\.mark\.)?(skip|skipif|xfail)\b/,
+  /@unittest\.skip/,
+  /\b(pytest\.skip|skipTest)\s*\(/,
+  /#\[ignore\b/,
+  /\.Skip(Now|f)?\s*\(/,
+  /@(Disabled|Ignore)\b/,
+  /^\s*skip\b/,
+  /\s-Skip\b/,
+];
+
 const isAssertion = (line: string): boolean =>
   ASSERTION.test(line) || EXPECT.test(line) || MATCHER.test(line) ||
   PY_ASSERT.test(line) || PESTER_SHOULD.test(line);
@@ -51,15 +72,172 @@ const isDeclaration = (line: string): boolean =>
   GO_DECLARATION.test(line) || BATS_DECLARATION.test(line) ||
   SHELL_DECLARATION.test(line) || PESTER_DECLARATION.test(line);
 
-// A comment line is not a statement: a commented-out assertion protects nothing.
-function isComment(line: string): boolean {
-  const t = line.trim();
-  return t.startsWith("//") || t.startsWith("/*") || t.startsWith("*") ||
-    (t.startsWith("#") && !t.startsWith("#["));
+const isSkip = (line: string): boolean =>
+  SKIP_MARKERS.some((m) => m.test(line));
+
+const WORD = /[\w$]/;
+// A `/` after one of these (or at the start of a line) opens a regex literal.
+const REGEX_AFTER = new Set([..."(,=:[!&|?{};+-*%<>~^"]);
+const REGEX_KEYWORD = /\b(return|typeof|case|in|of|void|yield|await)$/;
+
+/**
+ * Two views of a source file, line for line. `text` has comments blanked and
+ * literals kept: it is what a statement quotes. `code` also blanks the inside
+ * of string, template, triple-quoted and regex literals: it is what the
+ * patterns match and what parentheses are counted on, so a `/*`, `(` or
+ * `assert(` inside a literal is never read as code. A small tokeniser, not a
+ * parser: `//` is always a comment (Python floor division is misread), and a
+ * single or double quote string ends at the end of its line.
+ */
+export function maskSource(source: string): { text: string[]; code: string[] } {
+  const text: string[] = [];
+  const code: string[] = [];
+  const s = source;
+  let t: string[] = [];
+  let c: string[] = [];
+  // The last few code characters with trailing blanks dropped, and whether
+  // the character just emitted was blank (or the line is empty so far).
+  let tail = "";
+  let blank = true;
+  const emit = (tp: string, cp: string) => {
+    t.push(tp);
+    c.push(cp);
+    if (cp.trim() === "") {
+      blank = true;
+      return;
+    }
+    tail = (tail + (blank && tail !== "" ? " " : "") + cp).slice(-8);
+    blank = /\s$/.test(cp);
+  };
+  const endLine = () => {
+    text.push(t.join(""));
+    code.push(c.join(""));
+    t = [];
+    c = [];
+    tail = "";
+    blank = true;
+  };
+  // The closing delimiter of the literal or block comment we are inside.
+  let inside: string | undefined;
+  let comment = false;
+  // Open `${` substitutions of enclosing template literals, each with its
+  // count of unclosed braces: at its own `}` the template resumes.
+  const substitutions: number[] = [];
+  const restOfLine = (i: number) => {
+    const end = s.indexOf("\n", i);
+    return (end < 0 ? s.length : end) - i;
+  };
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]!;
+    if (ch === "\n") {
+      endLine();
+      // A one-line string that never closed ends with its line.
+      if (inside === '"' || inside === "'") inside = undefined;
+      continue;
+    }
+    if (inside !== undefined) {
+      if (s.startsWith(inside, i)) {
+        const d = comment ? " ".repeat(inside.length) : inside;
+        emit(d, d);
+        i += inside.length - 1;
+        inside = undefined;
+        comment = false;
+      } else if (comment) {
+        emit(" ", " ");
+      } else if (inside === "`" && ch === "$" && s[i + 1] === "{") {
+        emit("${", "${");
+        i++;
+        substitutions.push(0);
+        inside = undefined;
+      } else if (ch === "\\" && i + 1 < s.length && s[i + 1] !== "\n") {
+        emit(ch + s[i + 1], "  ");
+        i++;
+      } else {
+        emit(ch, " ");
+      }
+      continue;
+    }
+    if (substitutions.length > 0 && (ch === "{" || ch === "}")) {
+      const top = substitutions.length - 1;
+      if (ch === "{") substitutions[top]!++;
+      else if (substitutions[top] === 0) {
+        substitutions.pop();
+        inside = "`";
+        emit(ch, ch);
+        continue;
+      } else substitutions[top]!--;
+    }
+    const last = tail[tail.length - 1];
+    const glued = !blank && last !== undefined;
+    if (
+      (ch === "/" && s[i + 1] === "/") ||
+      (ch === "#" && !glued && s[i + 1] !== "[" && s[i + 1] !== "!")
+    ) {
+      const n = restOfLine(i);
+      const fill = " ".repeat(n);
+      emit(fill, fill);
+      i += n - 1;
+      continue;
+    }
+    if (ch === "/" && s[i + 1] === "*" && !(glued && /[\w.\-]/.test(last!))) {
+      inside = "*/";
+      comment = true;
+      emit("  ", "  ");
+      i++;
+      continue;
+    }
+    if (s.startsWith('"""', i) || s.startsWith("'''", i)) {
+      inside = s.slice(i, i + 3);
+      emit(inside, inside);
+      i += 2;
+      continue;
+    }
+    const prefix = glued && /[rRbBfFuU]/.test(last!) &&
+      !WORD.test(tail[tail.length - 2] ?? "");
+    if (
+      ch === '"' || ch === "`" ||
+      (ch === "'" && (!glued || !WORD.test(last!) || prefix))
+    ) {
+      inside = ch;
+      emit(ch, ch);
+      continue;
+    }
+    if (
+      ch === "/" &&
+      (last === undefined || REGEX_AFTER.has(last) || REGEX_KEYWORD.test(tail))
+    ) {
+      const close = regexEnd(s, i);
+      if (close > i) {
+        emit(s.slice(i, close + 1), "/" + " ".repeat(close - i - 1) + "/");
+        i = close;
+        continue;
+      }
+    }
+    emit(ch, ch);
+  }
+  endLine();
+  return { text, code };
 }
 
-// Parentheses added by a line (strings are not parsed: a heuristic that only
-// decides how many lines an assertion spans).
+// The index of the slash closing a regex literal opened at `start`, on the same
+// line, or -1 when there is none (then the slash was not a regex).
+function regexEnd(s: string, start: number): number {
+  let inClass = false;
+  for (let i = start + 1; i < s.length; i++) {
+    const ch = s[i]!;
+    if (ch === "\n") return -1;
+    if (ch === "\\") {
+      i++;
+      continue;
+    }
+    if (ch === "[") inClass = true;
+    else if (ch === "]") inClass = false;
+    else if (ch === "/" && !inClass) return i === start + 1 ? -1 : i;
+  }
+  return -1;
+}
+
+// Parentheses added by a masked line (literals are already blanked).
 function parenDelta(line: string): number {
   let d = 0;
   for (const ch of line) {
@@ -71,13 +249,17 @@ function parenDelta(line: string): number {
 
 // A declaration ends at its first line with `{`, `=>` or a trailing `:`, or
 // when its parentheses balance; at most MAX_DECLARATION_LINES lines.
-function gatherDeclaration(lines: string[], i: number): [string, number] {
+function gatherDeclaration(
+  text: string[],
+  code: string[],
+  i: number,
+): [string, number] {
   const parts: string[] = [];
   let balance = 0;
   let j = i;
-  for (; j < lines.length; j++) {
-    const line = lines[j]!;
-    parts.push(line.trim());
+  for (; j < code.length; j++) {
+    const line = code[j]!;
+    parts.push(text[j]!.trim());
     balance += parenDelta(line);
     if (
       line.includes("{") || line.includes("=>") ||
@@ -85,88 +267,69 @@ function gatherDeclaration(lines: string[], i: number): [string, number] {
       parts.length >= MAX_DECLARATION_LINES
     ) break;
   }
-  return [parts.join(" "), Math.min(j, lines.length - 1)];
+  return [
+    parts.filter((p) => p !== "").join(" "),
+    Math.min(j, code.length - 1),
+  ];
 }
+
+type Kind = "declaration" | "assertion" | "skip";
 
 interface Statement {
   text: string;
-  declaration: boolean;
-}
-
-// Lines inside a `/* … */` block comment or a Python triple-quoted string are
-// blanked, so a statement wrapped in one counts as removed.
-function blankBlockComments(lines: string[]): string[] {
-  const out: string[] = [];
-  let closer: string | undefined;
-  for (const line of lines) {
-    if (closer !== undefined) {
-      if (line.includes(closer)) closer = undefined;
-      out.push("");
-      continue;
-    }
-    const t = line.trim();
-    const triple = ['"""', "'''"].find((q) => t.startsWith(q));
-    if (triple !== undefined) {
-      if (t.length < 6 || !t.slice(3).includes(triple)) closer = triple;
-      out.push("");
-      continue;
-    }
-    const open = line.indexOf("/*");
-    if (open >= 0 && !line.includes("*/", open + 2)) {
-      closer = "*/";
-      out.push(line.slice(0, open));
-      continue;
-    }
-    out.push(line);
-  }
-  return out;
+  kind: Kind;
 }
 
 /** The test declarations and assertions of a test file, as statements. */
 export function protectedStatements(text: string): string[] {
-  return statementsOf(text).map((s) => s.text);
+  return statementsOf(text).filter((s) => s.kind !== "skip").map((s) => s.text);
 }
 
-function statementsOf(text: string): Statement[] {
-  const lines = blankBlockComments(text.split("\n"));
+/** The skip and focus markers of a test file. */
+export function skipMarkers(text: string): string[] {
+  return statementsOf(text).filter((s) => s.kind === "skip").map((s) => s.text);
+}
+
+function statementsOf(source: string): Statement[] {
+  const { text, code } = maskSource(source);
   const out: Statement[] = [];
-  const push = (t: string, declaration: boolean) =>
-    out.push({ text: t, declaration });
+  const push = (t: string, kind: Kind) => out.push({ text: t, kind });
   let afterTestAttribute = false;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (isComment(line)) continue;
+  for (let i = 0; i < code.length; i++) {
+    const line = code[i]!;
+    if (line.trim() === "") continue;
+    if (isSkip(line)) push(text[i]!.trim(), "skip");
     if (RUST_ATTRIBUTE.test(line) || JAVA_TEST_ANNOTATION.test(line)) {
       afterTestAttribute = true;
       continue;
     }
     if (!BATS_DECLARATION.test(line) && ANY_ATTRIBUTE.test(line)) continue;
-    if (afterTestAttribute && line.trim() !== "") {
+    if (afterTestAttribute) {
       afterTestAttribute = false;
       if (RUST_FN.test(line) || JAVA_METHOD.test(line)) {
-        push(line.trim(), true);
+        push(text[i]!.trim(), "declaration");
         continue;
       }
     }
     if (isDeclaration(line)) {
-      const [statement, end] = gatherDeclaration(lines, i);
-      push(statement, true);
+      const [statement, end] = gatherDeclaration(text, code, i);
+      push(statement, "declaration");
       i = end;
       continue;
     }
     if (isAssertion(line)) {
       let balance = parenDelta(line);
-      const parts = [line.trim()];
+      const parts = [text[i]!.trim()];
       let j = i;
       while (
-        balance > 0 && j + 1 < lines.length &&
+        balance > 0 && j + 1 < code.length &&
         parts.length < MAX_ASSERTION_LINES
       ) {
         j++;
-        parts.push(lines[j]!.trim());
-        balance += parenDelta(lines[j]!);
+        parts.push(text[j]!.trim());
+        balance += parenDelta(code[j]!);
       }
-      push(parts.join(" "), false);
+      push(parts.filter((p) => p !== "").join(" "), "assertion");
       i = j;
     }
   }
@@ -187,18 +350,32 @@ function countOf(statements: readonly Statement[]): Map<string, number> {
   return count;
 }
 
+/** What an edited test file lost between its merge base and the head. */
+export interface FileLoss {
+  /** Every base declaration or assertion the head does not hold as often. */
+  lost: string[];
+  /**
+   * The demonstrated loss: the lost statements of a kind (declarations, or
+   * assertions) the head has fewer of, plus each skip marker the head gained.
+   * A statement changed in place (a rename, a reworded or tightened
+   * assertion: the count of its kind is unchanged) is in `lost` only.
+   */
+  removed: string[];
+}
+
 /**
- * Statements of the base that the head does not hold as often (multiset, so
- * removing one of two identical assertions is a loss). Another changed test
- * file is credited only with what it gained over its own base, so an
- * assertion it already held does not mask a removal here. */
-export function lostStatements(
+ * Compare one edited file. `others` are the other changed test files: each
+ * is credited only with what it gained over its own merge base, so an
+ * assertion it already held does not mask a removal here (an added file has
+ * an empty base). */
+export function compareFile(
   baseText: string,
-  headTexts: readonly string[],
+  headText: string,
   others: readonly { base: string; head: string }[] = [],
-): string[] {
-  const own = headTexts.flatMap(statementsOf);
-  const headCount = countOf(own);
+): FileLoss {
+  const head = statementsOf(headText);
+  const base = statementsOf(baseText);
+  const headCount = countOf(head);
   for (const o of others) {
     const before = countOf(statementsOf(o.base));
     for (const [sq, n] of countOf(statementsOf(o.head))) {
@@ -206,21 +383,63 @@ export function lostStatements(
       if (gained > 0) headCount.set(sq, (headCount.get(sq) ?? 0) + gained);
     }
   }
-  const base = statementsOf(baseText);
-  const used = new Map<string, number>();
   const lost: Statement[] = [];
+  const used = new Map<string, number>();
   for (const statement of base) {
+    if (statement.kind === "skip") continue;
     const sq = squash(statement.text);
     if (sq === "") continue;
     const n = (used.get(sq) ?? 0) + 1;
     used.set(sq, n);
     if (n > (headCount.get(sq) ?? 0)) lost.push(statement);
   }
-  return lost.map((s) => s.text);
+  // Statements the head file holds more often than its base: what a lost
+  // statement of the same kind may have been changed into.
+  const baseCount = countOf(base);
+  const seen = new Map<string, number>();
+  const gained: Record<Kind, number> = {
+    declaration: 0,
+    assertion: 0,
+    skip: 0,
+  };
+  const skipsAdded: string[] = [];
+  for (const statement of head) {
+    const sq = squash(statement.text);
+    const n = (seen.get(sq) ?? 0) + 1;
+    seen.set(sq, n);
+    if (n > (baseCount.get(sq) ?? 0)) {
+      gained[statement.kind]++;
+      if (statement.kind === "skip") skipsAdded.push(statement.text);
+    }
+  }
+  const removed: string[] = [];
+  for (const kind of ["declaration", "assertion"] as const) {
+    const ofKind = lost.filter((s) => s.kind === kind);
+    if (ofKind.length > gained[kind]) {
+      removed.push(...ofKind.map((s) => s.text));
+    }
+  }
+  removed.push(...skipsAdded);
+  return { lost: lost.map((s) => s.text), removed };
 }
 
+/**
+ * Statements of the base that the heads do not hold as often (multiset, so
+ * removing one of two identical assertions is a loss). */
+export function lostStatements(
+  baseText: string,
+  headTexts: readonly string[],
+  others: readonly { base: string; head: string }[] = [],
+): string[] {
+  return compareFile(baseText, headTexts.join("\n"), others).lost;
+}
+
+export const CAP_REASON =
+  `more than ${MAX_CONTENTS_READS} contents reads are needed; the scan stops at that cap`;
+
 export interface RegressionScan {
-  lost: Map<string, string[]>;
+  /** Edited file to what it lost; only files that lost something. */
+  files: Map<string, FileLoss>;
   mergeBase?: string;
   /** Head file to its path at the merge base (the previous name for a rename). */
   basePaths: Map<string, string>;
@@ -244,14 +463,14 @@ export async function scanRemovedProtection(
   runGh: RunGh,
 ): Promise<RegressionScan> {
   const result: RegressionScan = {
-    lost: new Map(),
+    files: new Map(),
     basePaths: new Map(),
     notScanned: [],
   };
   const edited = pr.testChanges.edited;
   if (edited.length === 0) return result;
   const notScanned = (reason: string): RegressionScan => ({
-    lost: new Map(),
+    files: new Map(),
     basePaths: new Map(),
     notScanned: edited.map((file) => ({ file, reason })),
   });
@@ -294,32 +513,17 @@ export async function scanRemovedProtection(
     });
   }
 
-  // Head texts: the edited files first, then every other changed test file.
-  const inList = edited.filter((f) => files.has(f));
-  const headOrder = [
-    ...inList,
-    ...[...files.keys()].filter((f) => !edited.includes(f) && isTestPath(f)),
-  ].filter((f) => files.get(f)?.status !== "removed");
-  const heads = new Map<string, string>();
-  const unreadableHead = new Set<string>();
   let reads = 0;
-  const capReason =
-    `more than ${MAX_CONTENTS_READS} contents reads are needed; the scan stops at that cap`;
-  const capped = new Set<string>();
-  for (const file of headOrder) {
-    if (reads >= MAX_CONTENTS_READS) {
-      capped.add(file);
-      continue;
-    }
+  // One contents read within the cap: undefined when the cap is reached.
+  const read = async (path: string, ref: string) => {
+    if (reads >= MAX_CONTENTS_READS) return undefined;
     reads++;
-    const probe = await probeContents(pr.repo, file, pr.headSha, runGh);
-    if (probe.state === "error") {
-      return { ...result, retry: probe.message };
-    }
-    if (probe.state === "present") heads.set(file, probe.text);
-    else if (probe.state !== "absent") unreadableHead.add(file);
-  }
+    return await probeContents(pr.repo, path, ref, runGh);
+  };
 
+  // Each edited file gets its head and merge-base pair before any other
+  // changed test file is read, so other files cannot starve the scan.
+  const heads = new Map<string, string>();
   const bases = new Map<string, string>();
   for (const file of edited) {
     const entry = files.get(file);
@@ -330,57 +534,84 @@ export async function scanRemovedProtection(
       });
       continue;
     }
-    if (capped.has(file)) {
-      result.notScanned.push({ file, reason: capReason });
+    if (entry.status === "removed") {
+      result.notScanned.push({ file, reason: "absent at the head" });
       continue;
     }
-    if (unreadableHead.has(file)) {
+    if (reads + 2 > MAX_CONTENTS_READS) {
+      result.notScanned.push({ file, reason: CAP_REASON });
+      continue;
+    }
+    const head = await read(file, pr.headSha);
+    if (head?.state === "error") return { ...result, retry: head.message };
+    if (head?.state === "absent") {
+      result.notScanned.push({ file, reason: "absent at the head" });
+      continue;
+    }
+    if (head?.state !== "present") {
       result.notScanned.push({
         file,
         reason: "the file could not be read as text at the head",
       });
       continue;
     }
-    const own = heads.get(file);
-    if (own === undefined) {
-      result.notScanned.push({ file, reason: "absent at the head" });
-      continue;
-    }
-    if (reads >= MAX_CONTENTS_READS) {
-      result.notScanned.push({ file, reason: capReason });
-      continue;
-    }
-    reads++;
+    heads.set(file, head.text);
     const basePath = entry.status === "renamed" && entry.previous
       ? entry.previous
       : file;
     result.basePaths.set(file, basePath);
-    const probe = await probeContents(pr.repo, basePath, mergeBase, runGh);
-    if (probe.state === "error") return { ...result, retry: probe.message };
-    if (probe.state === "absent") {
+    const probe = await read(basePath, mergeBase);
+    if (probe?.state === "error") return { ...result, retry: probe.message };
+    if (probe?.state === "absent") {
       bases.set(file, ""); // a new file: nothing to lose
       continue;
     }
-    if (probe.state !== "present") {
+    if (probe?.state !== "present") {
       result.notScanned.push({
         file,
         reason: "the file could not be read as text at the merge base",
       });
       continue;
     }
-    // A fixture or helper with no declarations or assertions: nothing to lose.
     bases.set(file, probe.text);
   }
-  for (const [file, baseText] of bases) {
-    if (baseText === "" || protectedStatements(baseText).length === 0) {
-      continue;
+
+  // Every other changed test file, for moves: an added file needs only its
+  // head; any other needs its merge-base text too, so only what it gained is
+  // credited. One the cap leaves unread is not credited (never a mask).
+  const others: { base: string; head: string }[] = [];
+  for (const [file, entry] of files) {
+    if (edited.includes(file) || !isTestPath(file)) continue;
+    if (entry.status === "removed") continue;
+    const added = entry.status === "added";
+    if (reads + (added ? 1 : 2) > MAX_CONTENTS_READS) continue;
+    const head = await read(file, pr.headSha);
+    if (head?.state === "error") return { ...result, retry: head.message };
+    if (head?.state !== "present") continue;
+    let baseText = "";
+    if (!added) {
+      const probe = await read(entry.previous ?? file, mergeBase);
+      if (probe?.state === "error") return { ...result, retry: probe.message };
+      if (probe?.state === "present") baseText = probe.text;
+      else if (probe?.state !== "absent") continue;
     }
-    const others = [...heads].filter(([f]) => f !== file).map(([f, t]) => ({
-      base: bases.get(f) ?? "",
-      head: t,
-    }));
-    const lost = lostStatements(baseText, [heads.get(file)!], others);
-    if (lost.length > 0) result.lost.set(file, lost);
+    others.push({ base: baseText, head: head.text });
+  }
+
+  for (const [file, baseText] of bases) {
+    // A new file, or a fixture or helper with no declarations or assertions:
+    // nothing to lose (its gained skip markers still count).
+    const credit = [
+      ...others,
+      ...[...bases].filter(([f]) => f !== file).map(([f, b]) => ({
+        base: b,
+        head: heads.get(f)!,
+      })),
+    ];
+    const loss = compareFile(baseText, heads.get(file)!, credit);
+    if (loss.lost.length > 0 || loss.removed.length > 0) {
+      result.files.set(file, loss);
+    }
   }
   return result;
 }
