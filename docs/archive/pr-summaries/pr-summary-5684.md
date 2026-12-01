@@ -46,7 +46,9 @@ had nothing to hold it on. Closes #5684.
 - **In `handle_no_changes` a blocked declaration skips both wording guesses**,
   `detectRunInterrupted` and the described-code-change nudge (a blocked answer
   cites the code it would change), and takes the `failed-once` ladder with its
-  cooldown.
+  cooldown. It also never takes the analysis-only close (#4298) in that ladder:
+  a blocked answer is work on hold, not an analysis, so an analysis-only issue
+  stays open.
 - Graph cycles (A→B→A), which `collect_work_on_candidates.ts` breaks by working
   the lowest-numbered member (Issue #4298), are unchanged.
 
@@ -93,6 +95,30 @@ tests below.
   - New regression: the real #5636 tail, which provably trips
     `detectRunInterrupted`, is never classified `interrupted`. This test fails
     with the `handle_no_changes_phase.ts` change reverted.
+  - New: a blocked repeat on an `<!-- analysis-only -->` issue is retried
+    (`no_changes`, one not-finished comment) and never closed. It failed
+    before the fix (`early_exit`, `analysis_only_completed`).
+  - New: a blocked repeat whose answer names a file to change (asserted as a
+    described code change) gets one `## Not finished — retrying` comment and
+    no `## Retry: make the code change`. It fails with the `!blocked` guard on
+    the nudge removed.
 - `tests/declared_handoff_phase_3088_test.ts`: the committed-path repeat is
   retried as not finished, never a human, as on `main`; its fixture body now
   declares the dependency.
+
+### Changed expectations in existing tests
+
+Four existing tests keep `main`'s assertions but now use a body that declares
+the dependency: `declared_handoff_phase_3088_test.ts` (e), and the ordinary
+repeat, #2936 full-thread and fallback-blob tests in
+`handle_no_changes_blocked_deferral_test.ts`. With `main`'s fixture (a body
+without the `Depends on` line plus one prior fleet deferral) the expected
+behaviour changes from a retry to a second deferral, because the earlier
+deferral never reached the gate. The requirement is #5684's Expected section:
+"Options include deferring again while the dependency is verifiably open, or
+the `failed-once` ladder with its cooldown." That old input is now covered
+by the new test "a deferral whose dependency never reached the body is deferred
+again", and its cap by "unrecorded deferrals stop at the cap and take the
+failure ladder". No behaviour assertion is removed: the retry, no
+`needs-human`, no second deferral and no close assertions all still run, on
+the recorded-body input where the repeat contract still applies.

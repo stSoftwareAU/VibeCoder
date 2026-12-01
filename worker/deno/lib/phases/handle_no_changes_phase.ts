@@ -547,13 +547,15 @@ export async function workOnIssueHandleNoChanges(
     // Issue #4227: an approved issue is completed, never handed back. A
     // no-change run is a failure to retry on the `failed-once` ladder, whose
     // escalating cooldown is the loop guard (#2834, #4158). An issue its
-    // author declared analysis-only is closed with its analysis (#4298).
+    // author declared analysis-only is closed with its analysis (#4298) —
+    // but never a blocked declaration, whose work is on hold, not answered
+    // (Issue #5684).
     return await finishOrRetry(
       ctx,
       state,
       deps,
       "it made no code change",
-      closeWithheld,
+      closeWithheld || blocked !== undefined,
     );
   }
 

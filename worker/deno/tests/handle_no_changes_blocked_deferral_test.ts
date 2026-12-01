@@ -25,6 +25,7 @@ import { UNFINISHED_RETRY_HEADING } from "../lib/unfinished_issue_retry.ts";
 import type { GitHubClient, GitHubComment, GitHubIssue } from "../types.ts";
 import { extractDependencyReferencesDetailed } from "../lib/issue_dependencies.ts";
 import { detectRunInterrupted } from "../lib/claude_executor.ts";
+import { detectDescribedCodeChange } from "../lib/described_code_change.ts";
 import {
   buildDeferralMarker,
   hasPriorDeferral,
@@ -506,6 +507,78 @@ Depends on ${DEP}
 
     assertRetried(result, calls);
     assertEquals(calls.closeIssue, 0);
+  },
+);
+
+Deno.test(
+  "handle_no_changes_phase - a blocked repeat on an analysis-only issue is retried, never closed (Issue #5684)",
+  async () => {
+    // An analysis-only issue is closed with its analysis (#4298), but a
+    // blocked answer is not an analysis: the work is on hold, so the repeat
+    // takes the failure ladder and the issue stays open.
+    const calls = makeCalls();
+    const deps = createMockDeps({
+      github: {
+        createClient: () =>
+          makeClient(calls, `<!-- analysis-only -->\n\n${RECORDED_BODY}`, [
+            comment(1, "testbot", PRIOR_DEFERRAL),
+          ]),
+      },
+    });
+
+    const result = await workOnIssueHandleNoChanges(
+      makeContext({
+        issueComments: "",
+        issueBody: "<!-- analysis-only -->\n\nReport on the creature rules.",
+      }),
+      makeState(BLOCKED_OUTPUT),
+      deps,
+    );
+
+    assertRepeatRetried(result, calls);
+  },
+);
+
+Deno.test(
+  "handle_no_changes_phase - a blocked repeat that names the code it would change is not nudged to change it (Issue #5684)",
+  async () => {
+    // A blocked answer cites the code it would change once the dependency
+    // closes. Telling the next run to "make the code change" would push it
+    // past a block the owner put in place.
+    const output =
+      `## Blocked: \`neat_core::creature_validate\` has no rule bodies
+
+Once ${DEP} closes, update \`src/train/validate.rs\` to call it.
+
+Depends on ${DEP}
+`;
+    assert(
+      detectDescribedCodeChange(output).described,
+      "the fixture must read as a described code change",
+    );
+    const calls = makeCalls();
+    const deps = createMockDeps({
+      github: {
+        createClient: () =>
+          makeClient(calls, RECORDED_BODY, [
+            comment(1, "testbot", PRIOR_DEFERRAL),
+          ]),
+      },
+    });
+
+    const result = await workOnIssueHandleNoChanges(
+      makeContext({ issueComments: "" }),
+      makeState(output),
+      deps,
+    );
+
+    assertRepeatRetried(result, calls);
+    assert(
+      !calls.postComment.some((c) =>
+        c.includes("## Retry: make the code change")
+      ),
+      "a blocked answer must not be nudged to implement the held work",
+    );
   },
 );
 
