@@ -1679,6 +1679,28 @@ async function resolveConflict(
     };
   }
 
+  // Issue #5691: the base commit this attempt merges, read once here. The
+  // pre-push delivered-fix guard compares the merged tree with this commit;
+  // re-reading origin/<base> later would see whatever a fetch in the shared
+  // clone moved it to during the resolution or a repair round.
+  const mergedBaseSha = await readSha(
+    run,
+    workDir,
+    `origin/${baseBranch}`,
+    logger,
+    repo,
+  );
+  if (mergedBaseSha === null) {
+    return {
+      ok: false,
+      error: new Error(
+        `Refusing to merge into PR #${prNumber}: \`git rev-parse origin/${baseBranch}\` ` +
+          `in the clone reported no usable object name, so the merged base ` +
+          `could not be pinned for the delivered-fix guard (Issue #5691)`,
+      ),
+    };
+  }
+
   // Record the attempt before merging anything (Issue #84): the marker is
   // what a later scan reads to tell "this attempt was disrupted" from "no
   // attempt has run". It opens the attempt; only a conclusion posted below
@@ -2005,6 +2027,7 @@ async function resolveConflict(
       repoDir: workDir,
       headBeforeMerge,
       baseBranch,
+      mergedBaseSha,
       git: (args) => git(run, [...args], workDir),
       logger,
       runRepairAgent: async (repair) => {

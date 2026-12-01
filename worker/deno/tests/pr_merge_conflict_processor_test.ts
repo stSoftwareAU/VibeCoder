@@ -141,6 +141,7 @@ interface Captured {
     repoDir: string;
     headBeforeMerge: string;
     baseBranch: string;
+    mergedBaseSha: string;
   }[];
 }
 
@@ -844,6 +845,7 @@ async function runProcessor(
         repoDir: verifyOpts.repoDir,
         headBeforeMerge: verifyOpts.headBeforeMerge,
         baseBranch: verifyOpts.baseBranch,
+        mergedBaseSha: verifyOpts.mergedBaseSha,
       });
       captured.events.push("verify");
       const fixture = opts?.verifier ?? passedNothing();
@@ -1136,11 +1138,13 @@ Deno.test("processMergeConflict - a clean merge is checked against the head it s
   assert(result.ok);
   assertEquals(result.value.merged, true);
   // Positive control: the verifier was reached on the clean-merge path, with
-  // the head before the merge and the base merged in.
+  // the head before the merge and the base merged in, pinned to the commit
+  // read when the merge was made (Issue #5691).
   assertEquals(captured.verifierCalls, [{
     repoDir: workDir,
     headBeforeMerge: CONFLICT_HEAD,
     baseBranch: "main",
+    mergedBaseSha: "4444444444444444444444444444444444444444",
   }]);
   assertEquals(captured.commitAndPushCalls, 1);
   const verifiedAt = captured.events.indexOf("verify");

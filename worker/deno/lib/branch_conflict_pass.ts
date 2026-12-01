@@ -413,10 +413,13 @@ export function buildBranchConflictComment(
   // never picks it up (Issue #5691).
   lines.push(
     deliveredFix
-      ? "The pre-merge gate holds this PR while it is behind its base, and " +
-        "the merge that would bring it level restores behaviour the base " +
-        "delivered. Reconcile this branch's stale tests and consumers to the " +
-        "delivered behaviour; never restore the obsolete value."
+      ? "The merge that would bring this PR level restores behaviour the " +
+        "base delivered, so the worker did not make it. This is not a " +
+        "conflict GitHub can see, and nothing holds the PR for it: a later " +
+        "branch refresh can merge the base server-side without this check, so " +
+        "check the refreshed branch against the evidence above. Reconcile " +
+        "this branch's stale tests and consumers to the delivered behaviour; " +
+        "never restore the obsolete value."
       : "The merge-conflict ladder owns this PR from here — it will rebase and " +
         "re-arm it. No action is needed on the branch.",
   );

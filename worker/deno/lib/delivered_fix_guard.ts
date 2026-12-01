@@ -21,7 +21,9 @@
  * line the fix itself removed and the tip no longer carries (a restore of the
  * pre-fix line). A hunk that replaces the delivered line with new code is a
  * reconciliation of a conflict, not a regression, so overlap alone never
- * rejects a result.
+ * rejects a result. A re-added obsolete number is a finding only when the line
+ * is tied to the fix that removed it (same file, dependency, or a shared
+ * identifier); an untied match only marks the branch as affected.
  *
  * Callers, by the seam each guards (Issue #5691):
  * - the milestone sync (`git_pull.ts` syncMilestoneBranchWithDefaultBody),
@@ -76,8 +78,13 @@ export function deliveredFixGitFrom(
 }
 
 /**
- * - `restores-obsolete-value`: a non-test file adds a numeric value the fix removed.
- * - `stale-test-expectation`: a test file adds a numeric value the fix removed.
+ * - `restores-obsolete-value`: a non-test file adds a numeric value the fix
+ *   removed, and the line is tied to that fix: the same file, a file that names
+ *   the fix's file, or a shared identifier with the fix's removed line.
+ * - `stale-test-expectation`: the same, in a test file.
+ *
+ * A value-only match with no tie is not a finding: it marks the branch as
+ * affected (an `obsolete-value` overlap), so the existing gate revalidates it.
  * - `drops-delivered-line`: the result removes a line the fix delivered, in a
  *   hunk that adds nothing (pure deletion) or adds a line the fix removed that
  *   the tip no longer carries (restore). Replacing it with new code is a
@@ -138,6 +145,69 @@ const MAX_EVIDENCE_CHARS = 160;
 const MIN_VALUE_DIGITS = 3;
 const MIN_DELIVERED_LINE_CHARS = 8;
 const MIN_STEM_CHARS = 3;
+const MIN_IDENTIFIER_CHARS = 3;
+/** An identifier, not the tail of a number such as `30_840`. */
+const IDENTIFIER = /(?<![\w$])[A-Za-z_$][\w$]*/g;
+/**
+ * Language keywords and test-framework calls that every file shares, so a
+ * shared one ties nothing to a fix.
+ */
+const COMMON_IDENTIFIERS: ReadonlySet<string> = new Set([
+  "and",
+  "any",
+  "async",
+  "await",
+  "bool",
+  "case",
+  "class",
+  "const",
+  "def",
+  "default",
+  "deno",
+  "describe",
+  "else",
+  "elif",
+  "enum",
+  "export",
+  "false",
+  "final",
+  "for",
+  "from",
+  "function",
+  "impl",
+  "import",
+  "int",
+  "interface",
+  "let",
+  "mod",
+  "mut",
+  "new",
+  "none",
+  "not",
+  "null",
+  "number",
+  "private",
+  "protected",
+  "pub",
+  "public",
+  "readonly",
+  "return",
+  "self",
+  "static",
+  "str",
+  "string",
+  "struct",
+  "test",
+  "this",
+  "true",
+  "type",
+  "undefined",
+  "use",
+  "var",
+  "void",
+  "while",
+]);
+const TEST_CALL = /^(assert|expect)/i;
 /** Normalised values keep their digits; `_` and `,` are separators only. */
 const NUMERIC_LITERAL = /(?<![\w.#])(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
 const EXCLUDED_EXTENSIONS: readonly string[] = [
@@ -197,6 +267,8 @@ interface DeliveredFile {
   deliveredAt: Map<number, string>;
   /** Trimmed lines the fix removed that the base tip no longer contains. */
   obsoleteLines: Set<string>;
+  /** For each obsolete value, the identifiers on the removed lines that carried it. */
+  valueIds: Map<string, Set<string>>;
 }
 
 function firstLine(text: string): string {
@@ -322,6 +394,20 @@ function numericValues(text: string): Set<string> {
   return values;
 }
 
+/** The identifiers in a line that can tie it to a fix: no keywords or test calls. */
+function identifiersOf(text: string): Set<string> {
+  const ids = new Set<string>();
+  for (const [id] of text.matchAll(IDENTIFIER)) {
+    if (
+      id.length >= MIN_IDENTIFIER_CHARS &&
+      !COMMON_IDENTIFIERS.has(id.toLowerCase()) && !TEST_CALL.test(id)
+    ) {
+      ids.add(id);
+    }
+  }
+  return ids;
+}
+
 function isDeliveredLine(trimmed: string): boolean {
   return trimmed.length >= MIN_DELIVERED_LINE_CHARS &&
     /[A-Za-z0-9]/.test(trimmed);
@@ -368,10 +454,16 @@ async function deliveredFilesOf(
     for (const value of numericValues(tipText)) tipValues.add(value);
     const obsoleteValues = new Set<string>();
     const obsoleteLines = new Set<string>();
+    const valueIds = new Map<string, Set<string>>();
     if (status === "M") {
       const tipLines = new Set(tipText.split("\n").map((l) => l.trim()));
       for (const line of section.removed) {
-        for (const value of numericValues(line)) obsoleteValues.add(value);
+        for (const value of numericValues(line)) {
+          obsoleteValues.add(value);
+          const ids = valueIds.get(value) ?? new Set<string>();
+          for (const id of identifiersOf(line)) ids.add(id);
+          valueIds.set(value, ids);
+        }
         const trimmed = line.trim();
         if (isDeliveredLine(trimmed) && !tipLines.has(trimmed)) {
           obsoleteLines.add(trimmed);
@@ -388,7 +480,14 @@ async function deliveredFilesOf(
         }
       });
     }
-    files.push({ path, status, obsoleteValues, deliveredAt, obsoleteLines });
+    files.push({
+      path,
+      status,
+      obsoleteValues,
+      deliveredAt,
+      obsoleteLines,
+      valueIds,
+    });
   }
   // A value the base tip still carries in any delivered file (a moved
   // constant, say) is not obsolete, so restating it restores nothing.
@@ -421,17 +520,86 @@ async function branchChangedFiles(
   return [...new Set(names.filter((name) => !isExcludedPath(name)))];
 }
 
-/** The value and drop findings of the result's own changes against the base. */
-function regressionFindings(
+/**
+ * Whether a result file names a delivered file's stem (an import, a module
+ * path), so it depends on the fix. Git grep reads the working tree.
+ */
+function dependencyReader(
+  git: DeliveredFixGit,
+): (path: string, fixPath: string) => Promise<boolean> {
+  const cache = new Map<string, boolean>();
+  return async (path, fixPath) => {
+    const stem = stemOf(fixPath);
+    if (stem.length < MIN_STEM_CHARS) return false;
+    const key = `${path}\0${stem}`;
+    const known = cache.get(key);
+    if (known !== undefined) return known;
+    const grep = await git([
+      "-c",
+      "core.quotePath=false",
+      "grep",
+      "-l",
+      "-w",
+      "-F",
+      "-e",
+      stem,
+      "--",
+      path,
+    ]);
+    // Exit 1 means the file does not name the stem; that is not an error.
+    if (grep.code !== 0 && grep.code !== 1) throw unverifiedFrom("grep", grep);
+    const depends = grep.code === 0 && grep.stdout.trim().length > 0;
+    cache.set(key, depends);
+    return depends;
+  };
+}
+
+/**
+ * The delivered file a re-added value is tied to, or undefined when nothing
+ * ties it to any fix that removed it. A tie is the same file, a dependency on
+ * the fix's file, or an identifier the line shares with the fix's removed line
+ * that carried the value. A bare number in independent work is a coincidence
+ * as often as a regression, so it only marks the branch as affected.
+ */
+async function linkedFix(
+  path: string,
+  text: string,
+  value: string,
+  owners: readonly DeliveredFile[],
+  dependsOn: (path: string, fixPath: string) => Promise<boolean>,
+): Promise<DeliveredFile | undefined> {
+  const sameFile = owners.find((owner) => owner.path === path);
+  if (sameFile !== undefined) return sameFile;
+  const ids = identifiersOf(text);
+  const sharesId = owners.find((owner) =>
+    [...(owner.valueIds.get(value) ?? [])].some((id) => ids.has(id))
+  );
+  if (sharesId !== undefined) return sharesId;
+  for (const owner of owners) {
+    if (await dependsOn(path, owner.path)) return owner;
+  }
+  return undefined;
+}
+
+/**
+ * The value and drop findings of the result's own changes against the base,
+ * and the value-only matches that tie to no fix (affected, not regressed).
+ */
+async function regressionFindings(
+  git: DeliveredFixGit,
   delivered: readonly DeliveredFile[],
   sections: readonly PatchSection[],
-): DeliveredFixFinding[] {
-  const ownerOf = new Map<string, string>();
+): Promise<
+  { findings: DeliveredFixFinding[]; affected: DeliveredFixOverlap[] }
+> {
+  const ownersOf = new Map<string, DeliveredFile[]>();
   for (const file of delivered) {
     for (const value of file.obsoleteValues) {
-      if (!ownerOf.has(value)) ownerOf.set(value, file.path);
+      ownersOf.set(value, [...(ownersOf.get(value) ?? []), file]);
     }
   }
+  const dependsOn = dependencyReader(git);
+  const affected: DeliveredFixOverlap[] = [];
   const deliveredByPath = new Map<string, DeliveredFile>(
     delivered.map((file) => [file.path, file]),
   );
@@ -453,13 +621,28 @@ function regressionFindings(
     for (const line of section.added) {
       const text = line.trim();
       for (const value of numericValues(text)) {
-        const fixPath = ownerOf.get(value);
-        if (fixPath === undefined) continue;
+        const owners = ownersOf.get(value);
+        if (owners === undefined) continue;
         if (!firstSeen(`value\0${section.path}\0${text}\0${value}`)) continue;
+        const fix = await linkedFix(
+          section.path,
+          text,
+          value,
+          owners,
+          dependsOn,
+        );
+        if (fix === undefined) {
+          affected.push({
+            fixPath: owners[0]?.path ?? "",
+            via: section.path,
+            reason: "obsolete-value",
+          });
+          continue;
+        }
         findings.push({
           kind,
           path: section.path,
-          fixPath,
+          fixPath: fix.path,
           evidence: clip(text),
           value,
           fixCommits: [],
@@ -496,7 +679,7 @@ function regressionFindings(
       }
     }
   }
-  return findings;
+  return { findings, affected };
 }
 
 /** The delivered commits touching one fix file, newest first. */
@@ -536,6 +719,7 @@ async function overlapsOf(
   delivered: readonly DeliveredFile[],
   branchFiles: readonly string[],
   findings: readonly DeliveredFixFinding[],
+  affected: readonly DeliveredFixOverlap[],
 ): Promise<DeliveredFixOverlap[]> {
   const overlaps: DeliveredFixOverlap[] = [];
   const seen = new Set<string>();
@@ -561,6 +745,7 @@ async function overlapsOf(
       });
     }
   }
+  for (const overlap of affected) add(overlap);
   for (const file of delivered) {
     const stem = stemOf(file.path);
     const candidates = branchFiles.filter((path) => path !== file.path);
@@ -620,8 +805,18 @@ async function runCheck(
   ).filter((path) => !isExcludedPath(path));
   const sections = await diffSections(git, resultPaths, [baseRef]);
 
-  const findings = regressionFindings(delivered, sections);
-  const overlaps = await overlapsOf(git, delivered, branchFiles, findings);
+  const { findings, affected } = await regressionFindings(
+    git,
+    delivered,
+    sections,
+  );
+  const overlaps = await overlapsOf(
+    git,
+    delivered,
+    branchFiles,
+    findings,
+    affected,
+  );
   if (findings.length === 0) {
     return { status: "clear", deliveredFiles: delivered.length, overlaps };
   }

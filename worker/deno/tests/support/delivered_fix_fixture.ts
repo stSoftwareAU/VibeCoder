@@ -55,8 +55,8 @@ export async function git(
   return decoder.decode(out.stdout);
 }
 
-export async function head(cwd: string): Promise<string> {
-  return (await git(cwd, ["rev-parse", "HEAD"])).trim();
+export async function head(cwd: string, rev = "HEAD"): Promise<string> {
+  return (await git(cwd, ["rev-parse", rev])).trim();
 }
 
 export async function write(
@@ -123,12 +123,21 @@ export const CAP_FIX_STEP: Step = {
   files: { "src/caps.ts": CAP_FIXED, "src/caps_test.ts": CAPS_TEST_FIXED },
 };
 
-/** The milestone's replay budget, copied from the obsolete cap. */
+/**
+ * The milestone's replay consumer of the cap, with the obsolete cap copied into
+ * its budget and its test. Both name `caps.ts`, so both depend on the fix.
+ */
 export const REPLAY_FILES: Record<string, string> = {
-  "src/replay.ts": "export const REPLAY_BUDGET = 30_840;\n",
+  "src/replay.ts": `import { SAFETY_CAP } from "./caps.ts";
+
+export const REPLAY_BUDGET = 30_840;
+export const REPLAY_LIMIT = Math.min(REPLAY_BUDGET, SAFETY_CAP);
+`,
   "src/replay_test.ts": `import { assertEquals } from "@std/assert";
+import { SAFETY_CAP } from "./caps.ts";
 import { REPLAY_BUDGET } from "./replay.ts";
 
+assertEquals(REPLAY_BUDGET, SAFETY_CAP);
 assertEquals(REPLAY_BUDGET, 30_840);
 `,
   "src/feature.ts": "export const FEATURE_ENABLED = true;\n",

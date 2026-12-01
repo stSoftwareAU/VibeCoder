@@ -634,8 +634,9 @@ start and PR raise — see
 `ensurePrMergeable` (`git_pull.ts`) merges the target into a branch that is
 behind and pushes plainly. That merge is checked by the
 [delivered-fix guard](INTERNALS.md#-delivered-fix-guard-delivered_fix_guardts):
-a regression is undone and the PR stays behind, held by `behind_target`, with
-the evidence in the log. `enforcePreMergeRequirements` (`direct_merge.ts`)
+a regression is undone, with the evidence in the log, rather than pushed. That
+does not hold the PR: `behind_target` maps to `update_branch`, and GitHub's
+server-side branch refresh merges the base without the guard. `enforcePreMergeRequirements` (`direct_merge.ts`)
 then refuses the merge while CI is pending or failing, while the branch is
 still behind (`behind_target`), or while the head moved since the CI read
 (`head_moved`) — so it merges only once the required checks are green on that

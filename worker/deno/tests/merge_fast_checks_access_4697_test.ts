@@ -191,6 +191,7 @@ Deno.test("merge checks: an unreachable checkout leaves the merge unverified, an
     const options: VerifyBeforePushOptions = {
       repoDir: dir,
       headBeforeMerge: "abc123",
+      mergedBaseSha: "def4560000000000000000000000000000000000",
       baseBranch: "main",
       git: gitListing,
       park: () => Promise.resolve(null),
@@ -299,6 +300,7 @@ Deno.test("merge checks: unwritable project leaves a writing check to CI", async
       const verdict = await verifyMergeBeforePush({
         repoDir: dir,
         headBeforeMerge: "abc",
+        mergedBaseSha: "def4560000000000000000000000000000000000",
         baseBranch: "main",
         git: gitListing,
         // The fake git lists files only; the delivered-fix guard (Issue #5691)

@@ -291,15 +291,17 @@ Deno.test("a good repair clears the guard, and the branch is reported as affecte
   });
 });
 
-Deno.test("a clean merge restoring the obsolete value through another file is regressed", async () => {
+Deno.test("a clean merge restoring the obsolete value through another file that depends on the fix is regressed", async () => {
   await withTempDir(async (dir) => {
     const sinceRef = await buildMilestone(dir, [
       {
         onMain: false,
         subject: "Add the order limit",
         files: {
-          "src/orders.ts": `export function checkOrder(amount: number): void {
-  if (amount > 30840) throw new Error("over budget");
+          "src/orders.ts": `import { SAFETY_CAP } from "./caps.ts";
+
+export function checkOrder(amount: number): void {
+  if (amount > SAFETY_CAP || amount > 30840) throw new Error("over budget");
 }
 `,
         },
@@ -324,6 +326,70 @@ Deno.test("a clean merge restoring the obsolete value through another file is re
   });
 });
 
+Deno.test("an unrelated file carrying the obsolete number is clear, and the branch is only reported as affected", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(dir, [
+      {
+        onMain: false,
+        subject: "Size the upload buffer",
+        files: {
+          "src/upload.ts": `export function bufferFor(bytes: number): number {
+  return bytes > 30840 ? 30840 : bytes;
+}
+`,
+        },
+      },
+      CAP_FIX_STEP,
+    ]);
+
+    const outcome = expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "clear",
+    );
+    assertEquals(outcome.overlaps, [{
+      fixPath: "src/caps.ts",
+      via: "src/upload.ts",
+      reason: "obsolete-value",
+    }]);
+  });
+});
+
+Deno.test("an unrelated test that shares only an assertion call and the number is clear", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(dir, [
+      {
+        onMain: false,
+        subject: "Test the upload buffer",
+        files: {
+          "src/upload_test.ts": `import { assertEquals } from "@std/assert";
+
+assertEquals(bufferFor(99_999), 30_840);
+`,
+        },
+      },
+      CAP_FIX_STEP,
+    ]);
+
+    const outcome = expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "clear",
+    );
+    assert(
+      outcome.overlaps.some((o) =>
+        o.reason === "obsolete-value" && o.via === "src/upload_test.ts"
+      ),
+    );
+  });
+});
+
 Deno.test("a non-ASCII path is parsed, so a branch restating the delivered value is regressed", async () => {
   await withTempDir(async (dir) => {
     const sinceRef = await buildMilestone(
@@ -332,7 +398,7 @@ Deno.test("a non-ASCII path is parsed, so a branch restating the delivered value
         {
           onMain: false,
           subject: "Add the order limit",
-          files: { "src/orders.ts": "export const ORDER_CAP = 30_840;\n" },
+          files: { "src/orders.ts": "export const NAIVE_CAP = 30_840;\n" },
         },
         {
           onMain: true,
@@ -658,6 +724,7 @@ Deno.test("a failed gate on a clear tree is returned unchanged without revalidat
 Deno.test("a hostile long digit run and a repeated thousands literal are scanned to a verdict", async () => {
   await withTempDir(async (dir) => {
     const hostile = [
+      'import { SAFETY_CAP } from "./caps.ts";',
       `${"9".repeat(50_000)}x`,
       "1_000".repeat(20_000),
       "export const LIMIT = 30_840;",
@@ -693,10 +760,13 @@ Deno.test("a hostile long digit run and a repeated thousands literal are scanned
 
 Deno.test("every regressed finding is kept, and the gate names the true total", async () => {
   await withTempDir(async (dir) => {
-    const bulk = Array.from(
-      { length: 25 },
-      (_, i) => `export const LIMIT_${i} = 30_840;`,
-    ).join("\n") + "\n";
+    const bulk = [
+      'import { SAFETY_CAP } from "./caps.ts";',
+      ...Array.from(
+        { length: 25 },
+        (_, i) => `export const LIMIT_${i} = 30_840;`,
+      ),
+    ].join("\n") + "\n";
     const sinceRef = await buildMilestone(dir, [
       {
         onMain: false,
@@ -945,7 +1015,7 @@ Deno.test("a path git C-quotes reaches a verdict", async () => {
     );
     await Deno.writeTextFile(
       `${dir}/src/we"ird.ts`,
-      "export const ODD = 404;\n",
+      "export const GONE = 404;\n",
     );
 
     const outcome = expectStatus(

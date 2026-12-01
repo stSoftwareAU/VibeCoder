@@ -694,6 +694,7 @@ function harness(
   const options: VerifyBeforePushOptions = {
     repoDir: "/merge-tree",
     headBeforeMerge: "abc123",
+    mergedBaseSha: "def4560000000000000000000000000000000000",
     baseBranch: "main",
     git: stub.git,
     runChecks: (_repoDir, touched) => {

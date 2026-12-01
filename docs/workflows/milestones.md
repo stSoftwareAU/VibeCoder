@@ -134,9 +134,11 @@ and a plain push — never a rebase, never a force-push** (Issues #2807, #2809).
 
 Each of the three sync points runs the
 [delivered-fix guard](../INTERNALS.md#-delivered-fix-guard-delivered_fix_guardts)
-on its merge: a merge that regresses a fix the base delivered is undone and the
-branch is left behind, rather than pushed. The milestone sync's gate repair
-reconciles a regressed tree to the base's delivered behaviour.
+on its merge: a merge that regresses a fix the base delivered is undone rather
+than pushed. The milestone sync's gate repair reconciles a regressed tree to the
+base's delivered behaviour. A feature PR left behind is not held for it:
+GitHub's server-side branch refresh (`behind_target` → `update_branch`) can
+still make the same merge without the guard.
 
 ```mermaid
 sequenceDiagram

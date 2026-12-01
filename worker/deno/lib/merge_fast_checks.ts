@@ -120,6 +120,14 @@ export interface VerifyBeforePushOptions {
   headBeforeMerge: string;
   /** The base branch merged in, read from `origin/<baseBranch>`. */
   baseBranch: string;
+  /**
+   * The base commit the merge brought in, read when the merge was made. The
+   * delivered-fix guard reads this commit, never `origin/<baseBranch>` again:
+   * a fetch in the shared clone during the resolution or a repair round moves
+   * that ref, and its newer commits would read as fixes the merged tree
+   * dropped (Issue #5691).
+   */
+  mergedBaseSha: string;
   /** Runs one git command in the checkout. */
   git: FastCheckGit;
   /** Override the check run (tests). Defaults to {@link runMergeFastChecks}. */
@@ -648,7 +656,8 @@ async function mergeIsStaged(git: FastCheckGit): Promise<boolean> {
 export async function verifyMergeBeforePush(
   opts: VerifyBeforePushOptions,
 ): Promise<PrePushVerification> {
-  const { repoDir, headBeforeMerge, baseBranch, git, logger } = opts;
+  const { repoDir, headBeforeMerge, baseBranch, mergedBaseSha, git, logger } =
+    opts;
   const runChecks = opts.runChecks ??
     ((dir, paths) =>
       runMergeFastChecks(
@@ -686,7 +695,7 @@ export async function verifyMergeBeforePush(
       const guard = await (opts.checkDeliveredFixes ?? checkDeliveredFixes)({
         git,
         sinceRef: headBeforeMerge,
-        baseRef: `origin/${baseBranch}`,
+        baseRef: mergedBaseSha,
       });
       if (guard.status === "unverified") {
         return {

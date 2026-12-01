@@ -90,6 +90,12 @@ function makeLogger(): Logger {
   };
 }
 
+/** A replay consumer of the cap that still carries the obsolete value. */
+const REPLAY_STALE = `import { SAFETY_CAP } from "./caps.ts";
+
+export const REPLAY_BUDGET = Math.min(SAFETY_CAP, 30_840);
+`;
+
 /** A fake git answering the three commands the merge reads, and no others. */
 function fakeGit(): FastCheckGit {
   return (args) => {
@@ -130,6 +136,7 @@ function makeOptions(
     repoDir: "/merge-tree",
     headBeforeMerge: "abc123",
     baseBranch: "main",
+    mergedBaseSha: "def4560000000000000000000000000000000000",
     git: fakeGit(),
     park: () => Promise.resolve(null),
     runChecks: () => Promise.resolve(PASSED),
@@ -172,7 +179,7 @@ Deno.test("verifyMergeBeforePush: a delivered fix restored by the merge spends o
   assertEquals(h.guardInputs.length, 2);
   for (const input of h.guardInputs) {
     assertEquals(input.sinceRef, "abc123");
-    assertEquals(input.baseRef, "origin/main");
+    assertEquals(input.baseRef, "def4560000000000000000000000000000000000");
   }
 });
 
@@ -226,7 +233,7 @@ Deno.test("verifyMergeBeforePush: the default delivered-fix guard reads the real
     await commit(dir, "Seed the safety cap");
     await fixtureGit(dir, ["checkout", "-q", "-b", "feature"]);
     await write(dir, {
-      "src/replay.ts": "export const REPLAY_BUDGET = 30_840;\n",
+      "src/replay.ts": REPLAY_STALE,
     });
     await commit(dir, "Add the replay budget");
     await fixtureGit(dir, ["checkout", "-q", "main"]);
@@ -246,13 +253,14 @@ Deno.test("verifyMergeBeforePush: the default delivered-fix guard reads the real
       repoDir: dir,
       headBeforeMerge,
       baseBranch: "main",
+      mergedBaseSha: await head(dir, "origin/main"),
       git: realGit(dir),
       park: () => Promise.resolve(null),
       runChecks: () => Promise.resolve(PASSED),
       runRepairAgent: async (repair) => {
         agentCalls.push(repair);
         await write(dir, {
-          "src/replay.ts": "export const REPLAY_BUDGET = 2_200;\n",
+          "src/replay.ts": REPLAY_STALE.replace("30_840", "2_200"),
         });
         await commit(dir, "Use the delivered cap");
         return AGENT_OK;
@@ -271,5 +279,65 @@ Deno.test("verifyMergeBeforePush: the default delivered-fix guard reads the real
     assertEquals(repair.failingCommand, DELIVERED_FIX_GUARD_COMMAND);
     assertStringIncludes(repair.output, "30840");
     assertStringIncludes(repair.output, "src/replay.ts");
+  });
+});
+
+Deno.test("verifyMergeBeforePush: the guard reads the base commit that was merged, not origin/<base> after it moves (Issue #5691)", async () => {
+  await withTempDir(async (dir) => {
+    await fixtureGit(dir, ["init", "-q"]);
+    await fixtureGit(dir, ["symbolic-ref", "HEAD", "refs/heads/main"]);
+    await write(dir, { "src/caps.ts": "export const SAFETY_CAP = 30_840;\n" });
+    await commit(dir, "Seed the safety cap");
+    await fixtureGit(dir, ["checkout", "-q", "-b", "feature"]);
+    await write(dir, { "src/feature.ts": "export const FEATURE = true;\n" });
+    await commit(dir, "Add the feature");
+    await fixtureGit(dir, ["checkout", "-q", "main"]);
+    await write(dir, { "src/caps.ts": "export const SAFETY_CAP = 2_200;\n" });
+    await commit(dir, "Cap the safety limit (Issue #1)");
+    const merged = await head(dir);
+    await fixtureGit(dir, ["update-ref", "refs/remotes/origin/main", merged]);
+    await fixtureGit(dir, ["checkout", "-q", "feature"]);
+    const headBeforeMerge = await head(dir);
+    await fixtureGit(dir, ["merge", "-q", "--no-edit", "origin/main"]);
+
+    // A fetch in the shared clone moves origin/main past the merged commit
+    // while the merge is being verified.
+    await fixtureGit(dir, ["checkout", "-q", "main"]);
+    await write(dir, {
+      "src/caps.ts":
+        "export const SAFETY_CAP = 2_200;\nexport const SAFETY_FLOOR = 1_000;\n",
+      "src/audit.ts": "export const AUDIT_RETENTION_DAYS = 400;\n",
+    });
+    await commit(dir, "Add the safety floor (Issue #2)");
+    await fixtureGit(dir, [
+      "update-ref",
+      "refs/remotes/origin/main",
+      await head(dir),
+    ]);
+    await fixtureGit(dir, ["checkout", "-q", "feature"]);
+
+    const agentCalls: MergeConflictRepairContext[] = [];
+    const result = await verifyMergeBeforePush({
+      repoDir: dir,
+      headBeforeMerge,
+      baseBranch: "main",
+      mergedBaseSha: merged,
+      git: realGit(dir),
+      park: () => Promise.resolve(null),
+      runChecks: () => Promise.resolve(PASSED),
+      runRepairAgent: (repair) => {
+        agentCalls.push(repair);
+        return Promise.resolve(AGENT_OK);
+      },
+      logger: makeLogger(),
+    });
+
+    assertEquals(result, {
+      kind: "passed",
+      ran: PASSED_RAN,
+      leftToCi: [],
+      repairRounds: 0,
+    });
+    assertEquals(agentCalls.length, 0);
   });
 });

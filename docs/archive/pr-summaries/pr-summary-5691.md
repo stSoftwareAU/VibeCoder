@@ -4,16 +4,17 @@ Adds a deterministic, git-only **delivered-fix guard**
 (`worker/deno/lib/delivered_fix_guard.ts`). It checks a merged tree against what
 the trusted base tip changed since the branch's merge base: the fixes the base
 delivered since the branch or issue was reviewed, whatever their labels are now.
-A merge that puts back a value a delivered fix removed, keeps a stale test
-expectation, or deletes or reverts a line the fix added is reported with the
-file, the line and up to three delivering commits. A git failure is
+A merge that puts back a value a delivered fix removed (in a line tied to that
+fix), keeps a stale test expectation, or deletes or reverts a line the fix added
+is reported with the file, the line and up to three delivering commits. A git failure is
 `unverified`, never a pass.
 
 The guard runs at the existing merge seams:
 
 - **Milestone sync:** the clean and resolved merges in
   `syncMilestoneBranchWithDefault`, using the existing gate-repair rung.
-- **PR conflict resolution:** `verifyMergeBeforePush`.
+- **PR conflict resolution:** `verifyMergeBeforePush`, against the base commit
+  read when the merge was made.
 - **PR raise and pre-push repair merges:** `mergeOntoBase`.
 - **Work-start, branch-update and pre-merge syncs:** `mergeBaseIntoBranch`.
 - **One-pass agent merge:** after the pass, in `runDeclinedRebasePass`.
@@ -21,6 +22,35 @@ The guard runs at the existing merge seams:
 Repair prompts now state that the base's delivered behaviour is the approved
 intent. No proactive scan runs when a fix lands on the default branch, so this
 is Part of #5691.
+
+### Review findings addressed (PR review of b30d79e4)
+
+- **The pre-push guard is pinned to the merged base commit.**
+  `processMergeConflict` reads `origin/<base>` once, before it merges, and
+  passes it to `verifyMergeBeforePush` as `mergedBaseSha`; the guard compares
+  with that commit on every round, so a fetch in the shared clone cannot turn
+  newer base commits into "dropped" fixes —
+  `tests/merge_fast_checks_delivered_fix_5691_test.ts::verifyMergeBeforePush: the guard reads the base commit that was merged, not origin/<base> after it moves (Issue #5691)`.
+- **A value match needs a tie to the fix.** A re-added obsolete number is a
+  finding only in the fix's own file, a file naming the fix file's stem, or a
+  line sharing an identifier with the fix's removed line (keywords and
+  `assert`/`expect` calls excluded). An untied match is an `obsolete-value`
+  overlap (affected, revalidated by the milestone sync's existing gate), not a
+  finding —
+  `tests/delivered_fix_guard_5691_test.ts::an unrelated file carrying the obsolete number is clear, and the branch is only reported as affected`
+  and `::an unrelated test that shares only an assertion call and the number is clear`.
+  The replay fixture is now a consumer that imports the cap, as the issue
+  describes.
+- **No claimed hold.** The hand-off comment, `docs/MERGE.md`,
+  `docs/INTERNALS.md` and `docs/workflows/milestones.md` no longer say the
+  pre-merge gate holds a PR the guard left behind: `behind_target` maps to
+  GitHub's server-side `update-branch` refresh, which merges the base without
+  the guard. Making that refresh honour the guard is not in this PR (see the
+  acceptance criteria below).
+- **A conflicted milestone sync is driven through the guarded resolution
+  gate.** `tests/milestone_sync_delivered_fix_5691_test.ts::… a conflict resolution that restores the obsolete cap is refused …`
+  and `::… a conflict resolution that keeps the delivered cap is pushed …`;
+  removing the guard from `runResolutionGate` fails the first.
 
 ### Verifier findings addressed (pre-PR)
 
@@ -47,10 +77,11 @@ is Part of #5691.
   clean merge. The guard compares the merged result with the base's own diff
   since the merge base. That comparison is cheap, git-only and deterministic,
   and it needs no CI run per sync.
-- The guard reuses the existing sync, repair and hold paths: the milestone
-  gate-repair rung, the conflict ladder's repair rounds, the one-pass agent
-  merge, and the pre-merge gate's `behind_target` hold. It adds no approval
-  gate.
+- The guard reuses the existing sync and repair paths: the milestone
+  gate-repair rung, the conflict ladder's repair rounds and the one-pass agent
+  merge. It adds no approval gate, and no hold: a feature PR whose base merge
+  the guard undid can still be refreshed server-side by GitHub's
+  `update-branch`, which the guard does not see.
 
 ### Essential Design Decisions
 
@@ -64,9 +95,11 @@ is Part of #5691.
   since that branch's merge base. That includes fixes delivered after the branch
   was reviewed, whatever their labels. No scan runs over the fleet when a fix
   lands.
-- **Value findings are value matches, not contract matches.** A removed number
-  of three or more digits that the result re-adds in any checked file is
-  reported, so a coincidental number can be a false positive. Lines are judged
+- **Value findings need a tie to the fix.** A removed number of three or more
+  digits that the result re-adds is reported only where the line is tied to the
+  fix (same file, a file naming the fix's file, or a shared identifier). An
+  untied match marks the branch as affected instead, so independent work is not
+  refused for a coincidental number. Lines are judged
   per hunk: a rewrite of a delivered line into new code is a reconciliation and
   is not reported. That rule fixed a false positive on a genuine both-sides
   conflict resolution (`git_pull_conflict_test.ts`, Issue #2006 case).
@@ -94,7 +127,7 @@ flowchart TD
     G -- unverified --> U["fail closed:<br/>undo / defer / check-could-not-run"]
     R -- "milestone sync / conflict ladder" --> P["existing repair round<br/>(prompt: delivered behaviour is the approved intent)"]
     R -- "mergeOntoBase at PR raise" --> D["undo, decline with evidence<br/>→ one-pass agent merge, then re-checked"]
-    R -- "mergeBaseIntoBranch / pre-push" --> H["undo, branch left behind<br/>→ pre-merge gate holds (behind_target)"]
+    R -- "mergeBaseIntoBranch / pre-push" --> H["undo, not pushed<br/>(no hold: GitHub's update-branch is unguarded)"]
 ```
 
 Issue numbers the diff cites: #5691: Protect delivered fixes from semantic
@@ -115,8 +148,8 @@ gate-repair section it extends).
   `worker/deno/tests/clean_merge_delivered_fix_5691_test.ts::mergeOntoBase keeps a merge of an independent feature, and the feature survives`
   — reviewer: partial — reason: affected branches are found at their next sync
   point, not when the fix is delivered. Only the milestone sync revalidates an
-  affected but clear branch with the resolution gate. A coincidental number in
-  unrelated work can be held.
+  affected but clear branch with the resolution gate. A coincidental number
+  tied to a fix by a shared identifier or an import can still be reported.
 - **partial** — Compare against current trusted default behaviour and tests;
   preserve delivered fix unless a later explicitly authorised contract change
   supersedes it. Neither priority nor chronology alone authorises override. Cite
@@ -147,12 +180,13 @@ gate-repair section it extends).
   detected by the existing contract test/review mechanism. Also cover
   non-overlap and explicitly approved replacement. — evidence:
   `worker/deno/tests/delivered_fix_guard_5691_test.ts::a stale milestone after a delivered cap restores the obsolete value and its test`,
-  `::a clean merge restoring the obsolete value through another file is regressed`,
+  `::a clean merge restoring the obsolete value through another file that depends on the fix is regressed`,
   `worker/deno/tests/milestone_sync_delivered_fix_5691_test.ts`,
   `worker/deno/tests/clean_merge_delivered_fix_5691_test.ts::runDeclinedRebasePass resolves when the agent reconciles the stale file to the delivered cap, and runs the guard`
   — reviewer: partial — reason: revalidation is asserted with stub gates only,
   with no end-to-end parity run, and there is no rollup assertion. The second
-  fixture is detected by the new guard, not by an existing contract test.
+  fixture is detected by the new guard when the file is tied to the fix; an
+  untied copy is only marked affected and left to the existing gate.
 - **partial** — No full CI on every sync-back, no rebase/force push, no blanket
   rejection based on file overlap. Run existing required combined-result checks
   before delivery; record concrete evidence for any blocking finding. Use TDD
@@ -160,8 +194,10 @@ gate-repair section it extends).
   `worker/deno/tests/delivered_fix_guard_5691_test.ts::a reconciliation that rewrites a delivered line into new code is clear`,
   `worker/deno/lib/delivered_fix_guard.ts::undoMergeThatRegressesDeliveredFixes`
   — reviewer: partial — reason: on `mergeBaseIntoBranch`, the evidence reaches
-  only the log and error, not the held PR. A fail-closed `unverified` result
-  blocks without a finding.
+  only the log and error, not the PR, and nothing holds the PR: GitHub's
+  server-side `update-branch` refresh of a behind PR can make the same merge
+  without the guard. A fail-closed `unverified` result blocks without a
+  finding.
 - **unrequested** — Fail-closed `unverified` handling (undo, defer, or
   check-could-not-run) and a refusal to merge when the branch tip cannot be read
   — reviewer: unrequested — reason: the guard and the undo both need the
@@ -224,7 +260,9 @@ gate-repair section it extends).
   `worker/deno/tests/merge_fast_checks_delivered_fix_5691_test.ts`, with the
   shared fixture `worker/deno/tests/support/delivered_fix_fixture.ts`. They
   cover the 30,840 → 2,200 cap, a clean merge that restores the obsolete value
-  through another file, an independent branch, an approved replacement, priority
+  through another file tied to the fix, an untied coincidental number, a
+  conflicted milestone sync, a base ref that moves after the merge, an
+  independent branch, an approved replacement, priority
   and date not authorising an override, a reconciliation versus a deletion or
   restore, good and bad agent repairs, fail-closed outcomes, and undo failures.
 - Existing tests edited (fixtures only; no assertion changed or removed):
@@ -237,12 +275,23 @@ gate-repair section it extends).
     still reaches the logic it asserts.
   - `merge_fast_checks_access_4697_test.ts` passes a `clear` stub to the
     existing seam.
+  - `merge_fast_checks_test.ts` and `merge_fast_checks_access_4697_test.ts`
+    pass the new required `mergedBaseSha` option.
+  - `merge_conflict_intent_processor_test.ts`'s fake git also answers
+    `rev-parse origin/<base>` with a sha, which the processor now reads
+    before it merges.
+  - `pr_merge_conflict_processor_test.ts` records `mergedBaseSha` in its
+    verifier capture, and the clean-merge test also asserts it is the
+    `origin/<base>` sha (a stronger assertion; none removed).
   - `milestone_gate_repair_prompt_test.ts` gains one test.
 - Existing rules checked for the new prompt rule: the gate-repair "both sides
   survive" step (`worker/deno/lib/prompt_builder.ts`) and the rebase-pass rule
   "Keep both sides' intent" (`worker/deno/lib/branch_conflict_pass.ts`). They
   agree: the delivered behaviour is the base side's intent. I applied the rule
   to this diff and found nothing contradicting it.
+- Review fix (this head): targeted `deno check`, `deno lint`, `deno fmt
+  --check` and `deno test` of the changed and affected test files, and
+  `markdownlint-cli2` on the changed Markdown; the full gate was not re-run.
 - `./quality.sh < /dev/null` on 4fded6d25:
   `Result: PASSED (with skipped checks)` (config integration and checkov skipped
   as unavailable). The later commit adds only the summary and one test in

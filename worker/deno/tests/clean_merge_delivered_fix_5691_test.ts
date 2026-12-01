@@ -252,7 +252,7 @@ Deno.test("runDeclinedRebasePass restores the branch when the agent's repair put
     assertEquals(await isAncestorOfHead(dir, "main"), false);
     assertStringIncludes(
       outcome.comment,
-      "The pre-merge gate holds this PR while it is behind its base",
+      "so the worker did not make it",
     );
     assert(
       !outcome.comment.includes("merge-conflict ladder"),
@@ -346,7 +346,7 @@ function handOffByDeadline(dir: string, detail: string) {
   });
 }
 
-Deno.test("a decline from a real mergeOntoBase refusal is handed off with the pre-merge gate line, not the ladder line", async () => {
+Deno.test("a decline from a real mergeOntoBase refusal is handed off with the delivered-fix line, not the ladder line", async () => {
   await withTempDir(async (dir) => {
     await prepareRebasePass(dir);
     const refused = await mergeOntoBase({
@@ -364,13 +364,13 @@ Deno.test("a decline from a real mergeOntoBase refusal is handed off with the pr
     assertStringIncludes(outcome.detail, "none was attempted");
     assertStringIncludes(
       outcome.comment,
-      "The pre-merge gate holds this PR while it is behind its base",
+      "so the worker did not make it",
     );
     assert(!outcome.comment.includes("merge-conflict ladder"));
   });
 });
 
-Deno.test("a decline carrying the guard's description is handed off with the pre-merge gate line", async () => {
+Deno.test("a decline carrying the guard's description is handed off with the delivered-fix line", async () => {
   await withTempDir(async (dir) => {
     await prepareRebasePass(dir);
     const outcome = await handOffByDeadline(
@@ -380,7 +380,8 @@ Deno.test("a decline carrying the guard's description is handed off with the pre
 
     assertEquals(outcome.kind, "handed-off");
     if (outcome.kind !== "handed-off") return;
-    assertStringIncludes(outcome.comment, "The pre-merge gate holds this PR");
+    assertStringIncludes(outcome.comment, "so the worker did not make it");
+    assertStringIncludes(outcome.comment, "nothing holds the PR for it");
     assert(!outcome.comment.includes("merge-conflict ladder"));
   });
 });
@@ -399,6 +400,6 @@ Deno.test("an ordinary conflict decline is handed off with the ladder line", asy
       outcome.comment,
       "The merge-conflict ladder owns this PR",
     );
-    assert(!outcome.comment.includes("pre-merge gate holds"));
+    assert(!outcome.comment.includes("so the worker did not make it"));
   });
 });

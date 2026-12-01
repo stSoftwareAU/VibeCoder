@@ -134,6 +134,14 @@ function makeGit(script: Script, captured: Captured): Partial<GitDeps> {
           },
         });
       }
+      if (args[0] === "rev-parse" && args[1]?.startsWith("origin/")) {
+        // The base commit the merge brings in, pinned for the delivered-fix
+        // guard (Issue #5691).
+        return Promise.resolve({
+          ok: true,
+          value: { code: 0, stdout: "4".repeat(40) + "\n", stderr: "" },
+        });
+      }
       if (args[0] === "merge" && args[1]?.startsWith("origin/")) {
         mergeDone = true;
         return Promise.resolve({
