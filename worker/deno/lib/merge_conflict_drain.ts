@@ -34,6 +34,13 @@
  * `needs-human`) is the scan's, unchanged: this loop only decides how many of
  * the PRs already due get taken this cycle.
  *
+ * The claim point also stands down for a PR a reviewer sent back on its
+ * current head (Issue #5697): the review repair answers that change request
+ * and merges the base in one push, so the drain does not push a merge-only
+ * commit over it first. The drain remains the fallback for every change
+ * request the review repair does not answer. See
+ * `docs/workflows/merge-conflicts.md`.
+ *
  * All three bounds drop a due PR, and repeated every cycle they starve one
  * (Issue #1111): the scan re-derives the same order every pass, so the PR
  * behind a busy repository or at position 6 of a backlog loses the same race
@@ -150,6 +157,17 @@ export interface RepoLease {
 }
 
 /**
+ * Whether a PR GitHub reports `CHANGES_REQUESTED` is held for its review
+ * repair (Issue #5697).
+ *
+ * When held, `headSha` and `reviewIds` name the change request the hold rests
+ * on, so the skip record says which review the PR is waiting for.
+ */
+export type ConflictReviewHold =
+  | { held: true; headSha: string; reviewIds: number[] }
+  | { held: false };
+
+/**
  * The persisted fairness cursor, as seams (Issue #1111).
  *
  * Optional: a drain given no tracking behaves exactly as it did before —
@@ -195,6 +213,18 @@ export interface ConflictDrainOptions {
    * than attempted.
    */
   prLiveState: (pr: ConflictingPr) => Promise<PrLiveStateReading>;
+  /**
+   * Whether a PR GitHub reports `CHANGES_REQUESTED` is already held for its
+   * review repair (Issue #5697).
+   *
+   * Consulted only when the live read reports `changesRequested`. Production
+   * answers held only for an authorised, non-empty change request left on the
+   * current head and not paused by the babysitter, because the review repair
+   * then merges the base and answers the findings in one push. Required, like
+   * `prLiveState`: a guard that can be switched off by omission is a guard that
+   * is off in production the day someone adds a wiring site and forgets it.
+   */
+  reviewHold: (pr: ConflictingPr) => Promise<ConflictReviewHold>;
   /**   * Resolve one conflict. Returns null when the attempt failed loudly.
    *
    * `budget` is the agent timeout this attempt may grant, sized to the
@@ -301,6 +331,7 @@ export async function drainConflictingPrs(
     attemptOverheadMs = DEFAULT_CONFLICT_ATTEMPT_OVERHEAD_MS,
     deferrals,
     prLiveState,
+    reviewHold,
   } = options;
 
   const handled = new Set<string>();
@@ -526,6 +557,35 @@ export async function drainConflictingPrs(
         decisions.push(decision);
         recordConflictDecision(logger, decision);
         continue;
+      }
+
+      // Issue #5697: a PR GitHub reports `CHANGES_REQUESTED` is one a review
+      // repair is already answering. That repair merges the base and pushes
+      // its fixes in one commit, so a merge-only push from here would rerun CI
+      // and send the reviewer back over findings nobody has touched. The hold
+      // is consulted only for this reading, and when it holds the PR waits for
+      // the repair. It is not a deferral: nothing is waiting on a lease, so no
+      // streak is counted. The drain stays the fallback — commits since the
+      // review, a review the feedback scan does not action, or a babysitter
+      // paused at its cap all answer not held, and the conflict resolves as
+      // it always has.
+      if (reading.changesRequested) {
+        const hold = await reviewHold(next);
+        if (hold.held) {
+          const decision: ConflictPrDecision = {
+            repo: next.repo,
+            prNumber: next.prNumber,
+            outcome: "skipped",
+            reason: {
+              kind: "open-change-request",
+              headSha: hold.headSha,
+              reviewIds: hold.reviewIds,
+            },
+          };
+          decisions.push(decision);
+          recordConflictDecision(logger, decision);
+          continue;
+        }
       }
 
       const lease = acquireLease(next);

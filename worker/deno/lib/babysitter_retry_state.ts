@@ -17,6 +17,13 @@ import {
 /** Distinguishes a stall handoff from a label the fleet applied. */
 export const BABYSITTER_HANDOFF_MARKER = "<!-- vibe-babysitter-handoff -->";
 
+/**
+ * The dedup-key prefix of the babysitter's non-CI hand-off comment (Issue
+ * #5697). The merge-conflict drain reads it to learn the babysitter has paused
+ * its repair at a head.
+ */
+export const BABYSITTER_HANDOFF_KEY_PREFIX = "babysitter-handoff";
+
 export type BabysitterBlockerClass =
   | "infrastructure"
   | "capability"
@@ -466,15 +473,16 @@ export function isBabysitterAttemptRecord(body: string): boolean {
 }
 
 /**
- * True when `body` opens with the babysitter's handoff header (Issue #5662):
- * line one is a `needs-human-escalation` dedup marker whose key starts
- * `auto-fix-cap:` or `babysitter-handoff:`, and line two is exactly
- * `BABYSITTER_HANDOFF_MARKER`. Only the first two lines are inspected (split
- * with a limit), and no regex runs over the body, so a hostile long line
- * cannot cause backtracking. A marker quoted elsewhere, or anything extra on
- * either header line, returns false, so the comment is acted on as before.
+ * The dedup key of the babysitter's handoff header (Issue #5662), or `null`
+ * when `body` does not open with one. Line one is a `needs-human-escalation`
+ * dedup marker whose key starts `auto-fix-cap:` or `babysitter-handoff:`, and
+ * line two is exactly `BABYSITTER_HANDOFF_MARKER`. Only the first two lines are
+ * inspected (split with a limit), and no regex runs over the body, so a hostile
+ * long line cannot cause backtracking. A marker quoted elsewhere, or anything
+ * extra on either header line, returns `null`, so the comment is acted on as
+ * before.
  */
-export function isBabysitterHandoff(body: string): boolean {
+export function babysitterHandoffKey(body: string): string | null {
   const [first = "", second = ""] = body.replaceAll("\r\n", "\n").split(
     "\n",
     2,
@@ -482,15 +490,24 @@ export function isBabysitterHandoff(body: string): boolean {
   // The dedup prefix is derived from the builder, so the two cannot drift.
   const prefix = buildDedupMarker("x").slice(0, -"x -->".length);
   const close = " -->";
-  if (!first.startsWith(prefix) || !first.endsWith(close)) return false;
+  if (!first.startsWith(prefix) || !first.endsWith(close)) return null;
   const key = first.slice(prefix.length, first.length - close.length);
-  if (key.includes("-->")) return false;
+  if (key.includes("-->")) return null;
   if (
-    !key.startsWith("auto-fix-cap:") && !key.startsWith("babysitter-handoff:")
+    !key.startsWith("auto-fix-cap:") &&
+    !key.startsWith(`${BABYSITTER_HANDOFF_KEY_PREFIX}:`)
   ) {
-    return false;
+    return null;
   }
-  return second === BABYSITTER_HANDOFF_MARKER;
+  return second === BABYSITTER_HANDOFF_MARKER ? key : null;
+}
+
+/**
+ * True when `body` opens with the babysitter's handoff header (Issue #5662).
+ * See {@link babysitterHandoffKey} for the exact header it accepts.
+ */
+export function isBabysitterHandoff(body: string): boolean {
+  return babysitterHandoffKey(body) !== null;
 }
 
 export function babysitterFailureSignature(

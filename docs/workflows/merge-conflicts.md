@@ -11,18 +11,22 @@ base branch**, and what it does when it cannot.
 **A conflicting PR is a dead end for every other queue, so it gets its own
 one.** GitHub runs no `pull_request` workflows on a PR whose merge commit it
 cannot build, so there is no failing check for the CI-fix queue to pick up;
-reviewers rarely comment on a PR that cannot merge, so there is nothing for the
-PR-feedback queue either. Priority **1.61** closes that gap: it labels every
-`CONFLICTING` PR `merge-conflict` so the stuck queue is visible, then merges the
-base branch into the PR branch **for real** — both sides' changes survive
-wherever both can stand, never a side-pick — and pushes without force. Where the
-two sides genuinely contradict, the agent **decides** and names the call file by
-file on the PR; it does not run the repository's quality gate. Before a PR's
-merge is pushed the worker runs the repository's fast local checks on the
-packages the merge touched, sends any failure back to the agent for repair, and
-refuses the push if the repairs run out (Issue #4616). On a milestone branch the
-worker's type-check gate does that job instead (Issue #2306). A dependency-version conflict is settled by deterministic rules
-first, and the AI is only asked about what those rules could not decide.
+reviewers rarely comment on a PR that cannot merge, so there is usually nothing
+for the PR-feedback queue either. A PR a reviewer sent back before it conflicted
+is the exception: while its change request stands on the current head, the drain
+leaves that one to its review repair (see *A sent-back PR waits for the review
+repair* below). Priority **1.61** closes that gap: it labels every `CONFLICTING`
+PR `merge-conflict` so the stuck queue is visible, then merges the base branch
+into the PR branch **for real** — both sides' changes survive wherever both can
+stand, never a side-pick — and pushes without force. Where the two sides
+genuinely contradict, the agent **decides** and names the call file by file on
+the PR; it does not run the repository's quality gate. Before a PR's merge is
+pushed the worker runs the repository's fast local checks on the packages the
+merge touched, sends any failure back to the agent for repair, and refuses the
+push if the repairs run out (Issue #4616). On a milestone branch the worker's
+type-check gate does that job instead (Issue #2306). A dependency-version
+conflict is settled by deterministic rules first, and the AI is only asked about
+what those rules could not decide.
 
 **The ladder is three judged runs, shared with every other pass that touches
 the PR, and then a fallback that asks nobody.** An **intent-aware** attempt,
@@ -1344,6 +1348,7 @@ each carries the operands that make the decision checkable afterwards:
 | `lock-held` | `lockHolder` | Another host holds the cross-host PR lock. |
 | `pr-not-open` | `state` | The live `gh pr view --json state,mergeable,autoMergeRequest,mergeStateStatus,reviewDecision,labels` at the claim point reported `CLOSED` or `MERGED`, or the state could not be read (`UNKNOWN`). Nothing is written to the PR and no attempt is opened, so an unreadable state costs one cycle and no budget (Issue #1774). |
 | `repo-leased` | `deferralStreak` | An issue slot holds the repository's shared clone. The streak is the consecutive passes that have now deferred this PR without attempting it. |
+| `open-change-request` | `headSha`, `reviewIds` | At the claim point GitHub reports the PR `CHANGES_REQUESTED`, and an authorised, non-empty change request was left on the current head. The review repair answers it, so the drain leaves the conflict to that repair rather than pushing a merge-only commit over the review (Issue #5697). Not a deferral: no streak is counted, and the PR stays queued and labelled. `reviewIds` names the reviews the hold rests on. |
 | `deferred-bound` | `bound`, `deferralStreak` | The deadline or the cap left this due PR in the queue before any attempt started. |
 | `queue-empty` / `deadline` / `cap` | —, `remainingMs`, `maxPerCycle` | The drain's pass-level stops. The run-target start gate (Issue #4243) also ends a pass as `deadline`. |
 
@@ -1466,6 +1471,42 @@ kill is the **worker's** decision, so it spends nothing (Issue #1693):
 This is the same principle the pass already applies to markers the fleet did
 not author: a budget is spent by a verdict on the conflict, never by something
 the worker did to itself.
+
+### 🔀 A sent-back PR waits for the review repair
+
+A reviewer who sends a PR back with `CHANGES_REQUESTED` has said what is wrong
+with it, and the review repair is what answers that review: it merges the base
+and pushes the fixes for the findings in one commit. A conflicting PR can be in
+that state. The drain used to resolve the conflict anyway, pushing a merge-only
+commit over the review, which reran CI and sent the reviewer back over findings
+nobody had touched (Issue #5697).
+
+So at the claim point, once the live read has confirmed the PR is open and still
+conflicting, the drain checks one thing when GitHub reports the PR
+`CHANGES_REQUESTED`. If an authorised, non-empty change request was left on the
+PR's current head, the drain:
+
+- records the PR as `open-change-request`, naming the head the review was left
+  on and the reviews the hold rests on; and
+- leaves the conflict to the review repair, which merges the base and answers
+  the findings in one push.
+
+This is not a deferral. Nothing is waiting on a lease and the PR is not starved,
+so no deferral streak is counted. The PR stays queued and labelled until the
+repair pushes.
+
+The drain still resolves the conflict itself, as it always has, when the hold
+does not apply:
+
+- commits have landed since the review, so it is no longer on the current head;
+- the review is one the feedback scan does not action: an unauthorised reviewer,
+  an empty body, or the host's own review; or
+- the babysitter has posted its hand-off for the current head and paused at its
+  attempt cap.
+
+The reads that decide the hold (the reviews, the head and the comments) happen
+only for a PR GitHub reports `CHANGES_REQUESTED`. A PR with no change request
+costs the drain nothing beyond the live read it already made.
 
 ## ⏳ A deferred PR leads the next pass, and says so if it keeps losing
 
