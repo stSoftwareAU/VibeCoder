@@ -786,7 +786,9 @@ checks pass. The worker does the following:
    `CHANGES_REQUESTED` is not updated, behind or conflicting: it cannot merge
    until the review is answered, and the update only moves the head underneath
    the review. The decision rides the batched branch-state query, so it costs
-   no extra call; the skip is logged at info.
+   no extra call; the skip is logged at info. The merge-conflict drain now does
+   the same for a conflicting PR with a change request left on its head (Issue
+   #5697): see [merge-conflicts.md](merge-conflicts.md).
 
 So: **PRs are kept mergeable when possible**. A behind PR on a strict base may
 wait for review and for another ready PR's refresh to finish. Merge-queue bases

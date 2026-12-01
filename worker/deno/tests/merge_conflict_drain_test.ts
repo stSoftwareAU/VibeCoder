@@ -21,6 +21,7 @@ import { readPrLiveState } from "../lib/pr_live_state.ts";
 import {
   prWriteCalls,
   recordingStateGh,
+  reviewHoldNeverCalled,
 } from "./support/pr_live_state_stub.ts";
 import type { LogContext, Logger } from "../types.ts";
 
@@ -110,6 +111,7 @@ Deno.test("drainConflictingPrs - takes every due PR, not one per cycle", async (
   const resolved: number[] = [];
   const result = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -135,6 +137,7 @@ Deno.test("drainConflictingPrs - takes every due PR, not one per cycle", async (
 Deno.test("drainConflictingPrs - an empty queue does nothing and says so", async () => {
   const result = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -156,6 +159,7 @@ Deno.test("drainConflictingPrs - a leased-out repo is skipped, never re-selected
   const resolved: number[] = [];
   const result = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -180,6 +184,7 @@ Deno.test("drainConflictingPrs - a failed resolution does not stall the queue", 
   const attempted: number[] = [];
   const result = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -204,6 +209,7 @@ Deno.test("drainConflictingPrs - the lease is released even when the attempt thr
   try {
     await drainConflictingPrs({
       // Issue #1774: this PR is still open at the claim point.
+      reviewHold: reviewHoldNeverCalled,
       prLiveState: () =>
         Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
       logger: makeSilentLogger(),
@@ -228,6 +234,7 @@ Deno.test("drainConflictingPrs - stops when too little of the cycle remains", as
   let nowMs = 1_000_000;
   const result = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -252,6 +259,7 @@ Deno.test("drainConflictingPrs - a pass with no room starts nothing", async () =
   let asked = 0;
   const result = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -280,6 +288,7 @@ Deno.test("drainConflictingPrs - one repo's backlog cannot take the whole run", 
   const resolved: number[] = [];
   const result = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -306,6 +315,7 @@ Deno.test("drainConflictingPrs - a deferred PR records repo-leased", async () =>
   const log = makeRecordingLogger();
   const result = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: log,
@@ -346,6 +356,7 @@ Deno.test("drainConflictingPrs - the summary names the cap and its bound", async
 
   const result = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: log,
@@ -367,6 +378,7 @@ Deno.test("drainConflictingPrs - the summary names the deadline and what was lef
 
   const result = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: log,
@@ -392,6 +404,7 @@ Deno.test("drainConflictingPrs - an empty queue still says why it stopped", asyn
 
   const result = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: log,
@@ -419,6 +432,7 @@ Deno.test("drainConflictingPrs - refuses to start a resolution the cycle cannot 
   let asked = 0;
   const result = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -445,6 +459,7 @@ Deno.test("drainConflictingPrs - never grants an agent more time than the budget
   const remainingMs = 30 * 60 * 1000;
   await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -476,6 +491,7 @@ Deno.test("drainConflictingPrs - grants the configured agent timeout when it fit
   const granted: (number | undefined)[] = [];
   await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -497,6 +513,7 @@ Deno.test("drainConflictingPrs - a pass that declares no agent timeout grants no
   const granted: (number | undefined)[] = [];
   await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -519,6 +536,7 @@ Deno.test("drainConflictingPrs - an attempt the run ended stops the pass", async
   const resolved: number[] = [];
   const result = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -550,6 +568,7 @@ Deno.test("drainConflictingPrs - an uncharged attempt that reached an answer doe
   const resolved: number[] = [];
   const result = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -584,6 +603,7 @@ Deno.test("drainConflictingPrs - a PR closed since the listing is skipped, not r
   const result = await drainConflictingPrs({
     logger: log,
     findNext: queueFinder([pr("org/alpha", 1732), pr("org/beta", 2)]),
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: (conflict) =>
       Promise.resolve(
         conflict.prNumber === 1732
@@ -624,6 +644,7 @@ Deno.test("drainConflictingPrs - a PR merged since the listing is skipped", asyn
   await drainConflictingPrs({
     logger: log,
     findNext: queueFinder([pr("org/alpha", 7)]),
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () => Promise.resolve({ open: false, state: "MERGED" }),
     acquireLease: alwaysLease,
     resolve: (conflict) => {
@@ -643,6 +664,7 @@ Deno.test("drainConflictingPrs - an unreadable state skips the PR without an att
   const result = await drainConflictingPrs({
     logger: log,
     findNext: queueFinder([pr("org/alpha", 5)]),
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ unknown: true, error: "gh: timed out" }),
     acquireLease: alwaysLease,
@@ -680,6 +702,7 @@ Deno.test("drainConflictingPrs - an open PR is resolved exactly as before", asyn
   const result = await drainConflictingPrs({
     logger: makeSilentLogger(),
     findNext: queueFinder([pr("org/alpha", 1), pr("org/beta", 2)]),
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: (conflict) => {
       reads.push(conflict.prNumber);
       return Promise.resolve({ open: true, mergeable: "CONFLICTING" });
@@ -710,6 +733,7 @@ Deno.test("drainConflictingPrs - a PR that no longer conflicts is skipped before
     logger: log,
     findNext: queueFinder([pr("org/alpha", 41), pr("org/beta", 42)]),
     // 41 was merged into by another host since the listing; 42 still conflicts.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: (conflict) =>
       Promise.resolve({
         open: true,
@@ -751,6 +775,7 @@ Deno.test("drainConflictingPrs - an unknown mergeable skips the PR without spend
   const result = await drainConflictingPrs({
     logger: log,
     findNext: queueFinder([pr("org/alpha", 9)]),
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () => Promise.resolve({ open: true, mergeable: "UNKNOWN" }),
     acquireLease: alwaysLease,
     resolve: (conflict) => {
@@ -801,6 +826,7 @@ Deno.test("drainConflictingPrs - a live MERGED, CLOSED or MERGEABLE read writes 
     const result = await drainConflictingPrs({
       logger: makeSilentLogger(),
       findNext: queueFinder([pr("org/alpha", 77)]),
+      reviewHold: reviewHoldNeverCalled,
       prLiveState: (conflict) =>
         readPrLiveState(conflict.repo, conflict.prNumber, gh),
       acquireLease: alwaysLease,

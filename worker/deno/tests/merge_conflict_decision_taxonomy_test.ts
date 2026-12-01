@@ -109,6 +109,12 @@ const SAMPLES: Record<ConflictSkipReasonKind, ConflictSkipReason> = {
     deferralStreak: 3,
   },
   "pr-not-open": { kind: "pr-not-open", state: "CLOSED" },
+  // Issue #5697: a sent-back PR waits for its review repair.
+  "open-change-request": {
+    kind: "open-change-request",
+    headSha: "2222222222222222222222222222222222222222",
+    reviewIds: [101, 102],
+  },
   "queue-empty": { kind: "queue-empty" },
   "deadline": { kind: "deadline", remainingMs: 60_000 },
   "cap": { kind: "cap", maxPerCycle: 5 },
@@ -169,6 +175,12 @@ Deno.test("conflictReasonOperands - each reason carries what makes it checkable"
     deferralStreak: 2,
   });
   assertEquals(conflictReasonOperands({ kind: "repo-leased" }), {});
+  // Issue #5697: the record names the head the review was left on and the
+  // reviews the hold rests on.
+  assertEquals(conflictReasonOperands(SAMPLES["open-change-request"]), {
+    headSha: "2222222222222222222222222222222222222222",
+    reviewIds: "101,102",
+  });
   assertEquals(conflictReasonOperands(SAMPLES["deferred-bound"]), {
     bound: "cap",
     deferralStreak: 3,
@@ -196,6 +208,8 @@ Deno.test("isQueuedConflictReason - separates the queue from what never entered 
   // Issue #1115: the PR was in the queue right up until it was closed.
   assertEquals(isQueuedConflictReason("abandoned-restarted"), true);
   assertEquals(isQueuedConflictReason("repo-leased"), true);
+  // Issue #5697: the sent-back PR keeps its queue label.
+  assertEquals(isQueuedConflictReason("open-change-request"), true);
   // Issue #1111: a PR the deadline or the cap left behind is a queued PR,
   // unlike the pass-level stop of the same name.
   assertEquals(isQueuedConflictReason("deferred-bound"), true);
@@ -405,6 +419,7 @@ export function describe(reason: ConflictSkipReason): string {
     case "lock-held":
     case "pr-not-open":
     case "repo-leased":
+    case "open-change-request":
     case "deferred-bound":
     case "queue-empty":
     case "deadline":

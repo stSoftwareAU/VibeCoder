@@ -1,0 +1,12 @@
+{
+  "issue": 5697,
+  "chunk": "top-up-5697",
+  "title": "top-up: merge-conflict drain review hold",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5697",
+  "definition": "module added so the merge-conflict drain leaves a PR with a change request on its head to the review repair: merge_conflict_review_hold.ts (#5697)",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/merge_conflict_review_hold.ts"
+  ],
+  "sweptAt": "7f6a84e962add24130b8ac75bd2c982659f725d4"
+}
