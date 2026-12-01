@@ -78,6 +78,18 @@ function makeFakeGh(options: FakeGhOptions): FakeGh {
       return Promise.resolve("");
     }
 
+    // The reused-name guard (GRQ-AutoTrader#6387) reads the branch tip and
+    // the merged PR's head; here every branch is still at its merged head.
+    if (
+      args[0] === "api" &&
+      /\/git\/ref\/heads\/|\/pulls\/\d+$/.test(args[1] ?? "")
+    ) {
+      const sha = "a".repeat(40);
+      return Promise.resolve(
+        JSON.stringify({ object: { sha }, head: { sha } }),
+      );
+    }
+
     if (args[0] === "pr" && args[1] === "list") {
       const state = flagValue(args, "--state");
       const head = flagValue(args, "--head");

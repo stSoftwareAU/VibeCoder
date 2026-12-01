@@ -443,6 +443,17 @@ bash `worker/run_core.sh` conductor. It sequences:
    before the exit cleanup; one that outlives it is abandoned and resumes on
    the next run.
 
+   Both remote branch sweeps (stale remote branch cleanup and the merged-PR
+   branch sweep, [branch_cleanup.ts](../worker/deno/lib/branch_cleanup.ts))
+   delete an `issue-*` branch only when its tip is still the head commit of one
+   of the merged PRs that used it
+   (`assessBranchStillAtMergedHead` in
+   [remote_branch_delete.ts](../worker/deno/lib/remote_branch_delete.ts)). An
+   issue that needs several PRs reuses its branch name, so a merged PR on the
+   name says nothing about the branch now: another host's run may have pushed
+   to it a minute ago. A branch that has moved on, or whose commits cannot be
+   read, is kept.
+
    The merged-PR issue sweep,
    `merged-pr-issue-sweep`
    ([merged_pr_issue_sweep.ts](../worker/deno/lib/merged_pr_issue_sweep.ts),
@@ -3118,6 +3129,17 @@ The Deno git modules ([git_branch.ts](../worker/deno/lib/git_branch.ts),
 sync paths above merge the target in and push with a plain push, so a PR under
 review keeps its commits and its review comments. A rejected plain push is a
 failure carrying git's stderr; it is never retried with force.
+
+**Revalidate intent at work start** (Issue #5690) — the sync points reconcile
+Git ancestry only, and a clean merge says nothing about whether the issue still
+asks for something the default branch now rules out. On every claim, fresh or a
+WIP resume, the worker hands the agent the intent revalidation record, and the
+agent classifies the issue as actionable, partially superseded, already
+satisfied or an unresolved contradiction, using the existing already-resolved
+marker, `## Blocked:` deferral and Essential Design Decisions record. There is
+no new human queue. An owner comment that names a listed commit is quoted
+beside it rather than treated as a clearance, because the worker cannot tell
+whether the commit supersedes the issue or the issue overrides the commit.
 
 **Protected branch safety** — `is_protected_branch()` prevents force-push on
 `main`, `master`, `develop`, `release`, `production`, `staging`, and
@@ -7100,6 +7122,7 @@ All business logic lives here. Shell tooling invokes them directly with
 |                             | [milestone_presync.ts](../worker/deno/lib/milestone_presync.ts)                                                   | Brings a milestone branch level with the default branch before a child issue branch is cut from it, charged to the same conflict ledger, and reports the pacing the claim scan skips on                                         |
 |                             | [milestone_conflict_agent_binding.ts](../worker/deno/lib/milestone_conflict_agent_binding.ts)                     | The one binding of the ladder's agent rung — same instructions, same branch target and same grant-sized timeout for the periodic sweep and a child run's pre-cut sync alike                                                     |
 |                             | [pr_raise_sync.ts](../worker/deno/lib/pr_raise_sync.ts)                                                           | PR-raise sync point: merges the milestone up to the default branch, then merges the base into the feature branch — plain pushes, never a rebase (Issue #2809)                                                                   |
+|                             | [intent_revalidation.ts](../worker/deno/lib/intent_revalidation.ts)                                               | Per-claim intent revalidation: commits dated since the issue opened (GitHub's `since` filter is by commit date) that touch files it names or INTENT.md, on the default and milestone branches; a named path that no such commit touched is checked only when it is a file at that path on a reviewed branch, else listed as not checked; a commit a trusted owner line names and authorises or supersedes is quoted with that line for the agent, never clear; a failed or INCOMPLETE read is never clear, and with nothing to reconcile the record is unverified (Issue #5690)         |
 |                             | [delivered_fix_guard.ts](../worker/deno/lib/delivered_fix_guard.ts)                                               | Delivered-fix guard: compares a merged tree with what the base tip changed since the merge base and reports restored obsolete values, stale test expectations and dropped delivered lines (Issue #5691)                         |
 |                             | [milestone_merge_gate.ts](../worker/deno/lib/milestone_merge_gate.ts)                                             | Type-checks the sync's merged tree before it is pushed, and refuses the push when it does not compile                                                                                                                           |
 |                             | [milestone_sync_conflict.ts](../worker/deno/lib/milestone_sync_conflict.ts)                                       | Reports a sync merge that conflicted — the files that collided and both sides' commits — on the cycle it happened                                                                                                               |

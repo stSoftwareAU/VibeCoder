@@ -34,6 +34,11 @@ export type BranchDeleteRefusal =
   | "open-head-pr"
   /** An open PR is based on this branch; deleting it would close that PR. */
   | "open-base-pr"
+  /**
+   * The branch has moved past every merged PR that used it: a later run
+   * reuses the name, so the branch holds unmerged work.
+   */
+  | "moved-past-merge"
   /** The branch's state could not be read, so deletion is not authorised. */
   | "undecidable";
 
@@ -169,6 +174,95 @@ export async function assessRemoteBranchDeletion(
   return {
     safe: true,
     reason: `no open PR in ${repo} uses '${branchName}' as head or base`,
+  };
+}
+
+/**
+ * Is `branchName` still exactly what one of its merged PRs merged?
+ *
+ * The worker names a branch after its issue, so when an issue needs more
+ * than one PR (a partial PR raised as `Part of #N`), every run reuses the
+ * same `issue-N-…` name. A merged PR on that name proves nothing about the
+ * branch *now*: another host's run may have pushed to it a minute ago. The
+ * cleanup sweeps deleted exactly that — GRQ-AutoTrader#6387's live branch,
+ * one minute after its run pushed it, so the run's PR creation failed with
+ * "Head ref must be a branch" and the host was reported failed.
+ *
+ * Deletion is authorised only when the branch tip is the head commit of one
+ * of the merged PRs. Anything unreadable refuses, as every other check here.
+ *
+ * @param repo - Repository in `owner/repo` form
+ * @param branchName - The remote branch being considered for deletion
+ * @param mergedPrNumbers - Merged PRs whose head was this branch
+ * @param ghFn - Injected `gh` runner (must reject on failure)
+ * @returns The verdict; delete only when `safe` is true
+ */
+export async function assessBranchStillAtMergedHead(
+  repo: string,
+  branchName: string,
+  mergedPrNumbers: readonly number[],
+  ghFn: GhCommandFn,
+): Promise<BranchDeleteAssessment> {
+  const undecidable = (what: string, detail = ""): BranchDeleteAssessment => ({
+    safe: false,
+    refusal: "undecidable",
+    reason: `could not read ${what} in ${repo} — refusing to delete ` +
+      `'${branchName}'${detail ? `: ${detail}` : ""}`,
+  });
+  /** The commit at `path`'s `key.sha`, or the reason it could not be read. */
+  const readSha = async (
+    path: string,
+    key: "object" | "head",
+  ): Promise<{ sha: string } | { error: string }> => {
+    let raw: string;
+    try {
+      raw = await ghFn(["api", path]);
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+      const inner = parsed?.[key] as Record<string, unknown> | undefined;
+      const sha = inner?.sha;
+      if (typeof sha === "string" && /^[0-9a-f]{40}$/i.test(sha)) {
+        return { sha: sha.toLowerCase() };
+      }
+    } catch {
+      // Fall through: not JSON.
+    }
+    return { error: `no commit in the response for ${path}` };
+  };
+
+  if (mergedPrNumbers.length === 0) {
+    return undecidable(`a merged PR for '${branchName}'`);
+  }
+  const tipRead = await readSha(
+    `repos/${repo}/git/ref/heads/${branchName}`,
+    "object",
+  );
+  if ("error" in tipRead) {
+    return undecidable(`the tip of '${branchName}'`, tipRead.error);
+  }
+  const tip = tipRead.sha;
+  for (const prNumber of mergedPrNumbers) {
+    const head = await readSha(`repos/${repo}/pulls/${prNumber}`, "head");
+    if ("error" in head) {
+      return undecidable(`the head of merged PR #${prNumber}`, head.error);
+    }
+    if (head.sha === tip) {
+      return {
+        safe: true,
+        reason: `'${branchName}' is still at merged PR #${prNumber}'s head`,
+      };
+    }
+  }
+  return {
+    safe: false,
+    refusal: "moved-past-merge",
+    reason: `'${branchName}' has moved past merged PR ` +
+      `${mergedPrNumbers.map((n) => `#${n}`).join(", ")} (tip ` +
+      `${tip.slice(0, 12)}) — a later run reuses the name, so it holds ` +
+      `unmerged work`,
   };
 }
 

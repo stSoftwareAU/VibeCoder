@@ -139,6 +139,7 @@ async function captureContext(
     fetchIssueData: () => Promise.resolve(makeIssueData()),
     validateIssueInput,
     createDeps: () => createMockDeps(),
+    ghCommandFn: () => Promise.reject(new Error("gh: offline in unit test")),
     runOrchestrator: (ctx) => {
       captured = ctx;
       return Promise.resolve(mockResult);
