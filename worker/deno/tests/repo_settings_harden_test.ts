@@ -948,34 +948,60 @@ Deno.test("hardenRepo - code-owner review is turned off in every ruleset that re
   assertEquals(report.results.map((r) => r.status), ["applied"]);
 });
 
+/** A fake ruleset service that persists valid partial ruleset updates. */
+function rulesetService(repo: string) {
+  let stored = structuredClone(VIBE_RULESET);
+  const endpoint = `repos/${repo}/rulesets/${stored.id}`;
+  const gh = async (args: string[]): Promise<string> => {
+    const method = args.indexOf("--method");
+    if (method < 0) {
+      return makeGh(codeOwnerRoutes(repo, [stored])).gh(args);
+    }
+    if (args[method + 1] !== "PUT" || args[method + 2] !== endpoint) {
+      throw NOT_FOUND();
+    }
+    const input = args.indexOf("--input");
+    if (input < 0) throw new Error("HTTP 422: missing ruleset body");
+    const body = JSON.parse(await Deno.readTextFile(args[input + 1]!));
+    if (
+      !Array.isArray(body.rules) ||
+      !body.rules.every((rule: { type?: unknown }) =>
+        typeof rule?.type === "string"
+      )
+    ) {
+      throw new Error("HTTP 422: invalid rules");
+    }
+    stored = { ...stored, ...body };
+    return JSON.stringify(stored);
+  };
+  return { gh, state: () => structuredClone(stored) };
+}
+
 Deno.test("hardenRepo - code-owner review is left on for VibeCoder, whatever the case, and still turned off elsewhere (Issue #5676)", async () => {
   for (const repo of ["stSoftwareAU/VibeCoder", "stsoftwareau/vibecoder"]) {
-    const { gh, writes } = makeGh(codeOwnerRoutes(repo, [VIBE_RULESET]));
+    const service = rulesetService(repo);
     const report = await hardenRepo(repo, {
       apply: true,
-      ghCommandFn: gh,
+      ghCommandFn: service.gh,
       defaultBranchCachePath: BRANCH_CACHE,
     });
-    // Nothing is planned, applied or failed, and nothing is written: the
-    // ruleset's `require_code_owner_review: true` stays as it is.
     assertEquals(report.results, [], repo);
-    assertEquals(writes, [], repo);
+    assertEquals(service.state(), VIBE_RULESET, repo);
   }
-  // Positive control: the same routes under another slug turn it off.
+  // Positive control: the same stored ruleset under another slug changes
+  // only its code-owner flag, retaining the other required settings.
   const other = uniqueRepo();
-  const { gh, writes } = makeGh(codeOwnerRoutes(other, [VIBE_RULESET]));
+  const service = rulesetService(other);
   const report = await hardenRepo(other, {
     apply: true,
-    ghCommandFn: gh,
+    ghCommandFn: service.gh,
     defaultBranchCachePath: BRANCH_CACHE,
   });
   assertEquals(
     report.results.map((r) => [r.step.kind, r.status]),
     [["ruleset-reviews", "applied"]],
   );
-  assertEquals(writes.map((w) => [w.method, w.endpoint, w.body]), [
-    ["PUT", `repos/${other}/rulesets/7`, turnedOff(VIBE_RULESET)],
-  ]);
+  assertEquals(service.state(), withCodeOwner(VIBE_RULESET, false));
 });
 
 Deno.test("hardenRepo - a ruleset that no longer requires code-owner review is left alone", async () => {
