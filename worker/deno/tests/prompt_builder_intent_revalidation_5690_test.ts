@@ -35,6 +35,10 @@ Deno.test("buildIssuePrompt - carries the intent revalidation record, fenced and
   assertStringIncludes(block, "Unresolved contradiction");
   // The worker's checkout is shallow: the API, not local git history.
   assertStringIncludes(block, "gh api");
+  assertStringIncludes(
+    block,
+    "Anything the record marks INCOMPLETE or NOT checked is not a clearance: check it yourself with the `gh api` command given.",
+  );
   assert(!block.includes("git show"), "must not send the agent to git show");
   const instruction = block.indexOf("Unresolved contradiction");
   const record = block.indexOf(RECORD);

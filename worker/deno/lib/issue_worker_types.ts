@@ -85,8 +85,9 @@ export interface IssueContext {
   parentOwnerDirection?: string;
   /**
    * The worker's per-claim revalidation record (Issue #5690), rendered by
-   * `intent_revalidation.ts`: the commits merged since the issue opened that
-   * touch a file it names or INTENT.md. Absent where no route computed it.
+   * `intent_revalidation.ts`: the commits dated since the issue opened
+   * (by commit date, not merge time) that touch a file it names or INTENT.md.
+   * Absent where no route computed it.
    */
   intentRevalidation?: string;
   /** Milestone number (API ID) for session branching (Issue #1322). */

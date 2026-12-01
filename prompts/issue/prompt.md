@@ -16,8 +16,8 @@ a completed issue; never redo delivered scope or close the issue just because
 one of its PRs merged.
 When the prompt carries an `<intent_revalidation>` block, classify the issue
 against it before you write code, on a fresh start and on a resume alike
-(Issue #5690): the block says how, and a record marked NOT verified is never a
-clearance.
+(Issue #5690): the block says how, and a record marked NOT verified, or with
+anything marked INCOMPLETE or NOT checked, is never a clearance.
 {{CAPABILITY_SECURITY_GUIDANCE}}
 ## Autonomous Execution
 

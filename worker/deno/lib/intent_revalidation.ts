@@ -6,10 +6,16 @@
  * AI review): list commits on the default (and milestone) branch dated since
  * the issue was opened (GitHub's `since` filter is by commit date) that touched
  * a file the issue names or INTENT.md. A commit counts as acknowledged only
- * when a trusted owner comment names its `#N` or sha; the issue body never does. It runs on every
- * claim (fresh start and WIP resume) and holds no cached state. A read failure
- * is reported as unverified, never as clear. Extends #5675 (INTENT.md at the
- * trusted base) rather than duplicating it.
+ * when one line of a trusted owner comment names its `#N` (a ref in the commit
+ * subject) or its sha prefix, and that same line carries an authorising word
+ * and no negation; the issue body never does. A commit counts as delivered by
+ * this issue only when its subject has the `(Issue #N)` title form and is not
+ * a revert. It runs on every claim (fresh start and WIP resume) and holds no
+ * cached state. A read failure is reported as unverified, never as clear, and
+ * so is any partial read (a capped commit page or named files over the limit):
+ * those are listed as `incomplete`, which downgrades a clear result to
+ * unverified and is shown as INCOMPLETE beside any overlap. Extends #5675
+ * (INTENT.md at the trusted base) rather than duplicating it.
  */
 import { createMilestoneBranchName } from "./git_branch.ts";
 import type { IssueComment } from "./issue_data.ts";
@@ -72,7 +78,8 @@ export type IntentRevalidation =
     since: string;
     reviewed: BranchHead[];
     namedPaths: string[];
-    uncheckedPaths: string[];
+    /** Every not-read reason: capped commit pages and unchecked named files. */
+    incomplete: string[];
     overlaps: TouchingCommit[];
     acknowledged: TouchingCommit[];
     ownDelivered: TouchingCommit[];
@@ -183,9 +190,10 @@ export async function collectIntentRevalidation(
         ]);
       } catch (e) {
         // A milestone branch that does not exist yet has nothing merged to it.
+        // GitHub answers a missing branch with a 422 "No commit found for SHA".
         if (
           branch !== def && e instanceof ReadFailure &&
-          (e.message.includes("HTTP 404") || e.message.includes("Not Found"))
+          e.message.includes("No commit found for SHA")
         ) {
           reviewed.push({ branch, sha: "not created yet" });
           continue;
@@ -201,7 +209,7 @@ export async function collectIntentRevalidation(
 
     const { paths: namedPaths, unchecked } = extractNamedPaths(req.issueBody);
     const merged = new Map<string, TouchingCommit>();
-    const capped: string[] = [];
+    const incomplete: string[] = [];
     for (const branch of queried) {
       for (const path of [...namedPaths, ...INTENT_CONTRACT_PATHS]) {
         const out = await read(gh, `commits touching ${path} on ${branch}`, [
@@ -214,7 +222,7 @@ export async function collectIntentRevalidation(
         ]);
         const lines = out.split("\n").filter((l) => l.trim());
         if (lines.length >= COMMITS_PER_PATH) {
-          capped.push(
+          incomplete.push(
             `more than ${COMMITS_PER_PATH} commits touched ${path} on ${branch}; the rest were not read`,
           );
         }
@@ -244,8 +252,15 @@ export async function collectIntentRevalidation(
         ...merged.values(),
       ],
     );
-    if (overlaps.length === 0 && capped.length > 0) {
-      return { status: "unverified", since, reviewed, reasons: capped };
+    if (unchecked.length > 0) {
+      incomplete.push(
+        `${unchecked.length} named files over the ${MAX_NAMED_PATHS}-file limit were not checked: ${
+          unchecked.join(", ")
+        }`,
+      );
+    }
+    if (overlaps.length === 0 && incomplete.length > 0) {
+      return { status: "unverified", since, reviewed, reasons: incomplete };
     }
     const touched = new Set(overlaps.flatMap((c) => c.paths));
     return {
@@ -253,7 +268,7 @@ export async function collectIntentRevalidation(
       since,
       reviewed,
       namedPaths,
-      uncheckedPaths: unchecked,
+      incomplete,
       overlaps,
       acknowledged,
       ownDelivered,
@@ -273,6 +288,50 @@ export async function collectIntentRevalidation(
   }
 }
 
+const AUTHORISING_STEMS = [
+  "supersed",
+  "authoris",
+  "authoriz",
+  "approv",
+  "overrid",
+  "replac",
+];
+const NEGATION_WORDS = new Set(["not", "no", "never"]);
+
+/** True when a line authorises a change: a stem present, no negation. */
+function isAuthorisingLine(line: string): boolean {
+  const lowered = line.toLowerCase().replaceAll("’", "'");
+  if (!AUTHORISING_STEMS.some((stem) => lowered.includes(stem))) return false;
+  const words = lowered.match(/[a-z']+/g) ?? [];
+  return !words.some((w) => NEGATION_WORDS.has(w) || w.endsWith("n't"));
+}
+
+/**
+ * One trusted line must both name the commit (its `#N` from the subject, not
+ * this issue, or its sha prefix) and authorise it; the words cannot be split
+ * across lines.
+ */
+function acknowledges(
+  issueNumber: number,
+  c: TouchingCommit,
+  trustedLines: string[],
+): boolean {
+  const refs = c.refs.filter((r) => r !== issueNumber);
+  const shaPrefix = c.sha.slice(0, 7).toLowerCase();
+  return trustedLines.some((line) => {
+    if (!isAuthorisingLine(line)) return false;
+    const lineRefs = extractIssueRefs(line);
+    if (refs.some((r) => lineRefs.includes(r))) return true;
+    return c.sha.length >= 7 && line.toLowerCase().includes(shaPrefix);
+  });
+}
+
+/** Own delivery: the worker's `(Issue #N)` PR-title form, but not a revert. */
+function isOwnDelivery(issueNumber: number, subject: string): boolean {
+  if (/^revert/i.test(subject)) return false;
+  return subject.includes(`(Issue #${issueNumber})`);
+}
+
 /** Split touching commits into own-delivered, acknowledged, and overlapping. */
 export function classifyTouchingCommits(
   req: RevalidationRequest,
@@ -283,18 +342,17 @@ export function classifyTouchingCommits(
   ownDelivered: TouchingCommit[];
 } {
   // Only trusted owner comments acknowledge; the issue body may be untrusted.
-  const authorisedRefs = new Set(req.trustedComments.flatMap(extractIssueRefs));
-  const lowered = req.trustedComments.join("\n").toLowerCase();
+  const trustedLines = req.trustedComments.flatMap((body) =>
+    body.split(/\r?\n/)
+  );
   const overlaps: TouchingCommit[] = [];
   const acknowledged: TouchingCommit[] = [];
   const ownDelivered: TouchingCommit[] = [];
   for (const c of commits) {
-    if (c.refs.includes(req.issueNumber)) ownDelivered.push(c);
-    else if (
-      c.refs.some((r) => r !== req.issueNumber && authorisedRefs.has(r)) ||
-      (c.sha.length >= 7 && lowered.includes(c.sha.slice(0, 7).toLowerCase()))
-    ) acknowledged.push(c);
-    else overlaps.push(c);
+    if (isOwnDelivery(req.issueNumber, c.subject)) ownDelivered.push(c);
+    else if (acknowledges(req.issueNumber, c, trustedLines)) {
+      acknowledged.push(c);
+    } else overlaps.push(c);
   }
   return { overlaps, acknowledged, ownDelivered };
 }
@@ -312,6 +370,9 @@ export function intentRevalidationRecordLine(r: IntentRevalidation): string {
   } else {
     line +=
       ` — ${r.overlaps.length} overlapping, ${r.acknowledged.length} acknowledged, ${r.ownDelivered.length} delivered by this issue`;
+    if (r.incomplete.length > 0) {
+      line += ` — INCOMPLETE: ${r.incomplete.join("; ")}`;
+    }
   }
   return line;
 }
@@ -368,13 +429,8 @@ export function renderIntentRevalidation(r: IntentRevalidation): string {
       ...r.ownDelivered.map(bullet),
     );
   }
-  if (r.uncheckedPaths.length > 0) {
-    out.push(
-      "",
-      `NOT checked (over the ${MAX_NAMED_PATHS}-file limit): ${
-        r.uncheckedPaths.map((p) => `\`${p}\``).join(", ")
-      }`,
-    );
+  if (r.incomplete.length > 0) {
+    out.push("", `NOT checked: ${r.incomplete.join("; ")}`);
   }
   return out.join("\n");
 }

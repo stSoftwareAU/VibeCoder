@@ -10,6 +10,7 @@ import {
   intentRevalidationRecordLine,
   renderIntentRevalidation,
   type RevalidationRequest,
+  type TouchingCommit,
   trustedOwnerCommentBodies,
 } from "../lib/intent_revalidation.ts";
 
@@ -19,6 +20,10 @@ const HEAD2 = "b".repeat(40);
 const SHA_X = "1234567890abcdef1234567890abcdef12345678";
 const SHA_Y = "fedcba0987654321fedcba0987654321fedcba09";
 const CREATED = "2026-01-05T10:00:00Z";
+const MANY_PATHS = Array.from(
+  { length: 25 },
+  (_, i) => `d/f${String(i).padStart(2, "0")}.ts`,
+);
 
 interface FakeState {
   heads: Record<string, string>;
@@ -77,6 +82,37 @@ function req(over: Partial<RevalidationRequest> = {}): RevalidationRequest {
   };
 }
 
+/** One full page of own-delivered commits (`(Issue #42)` title form). */
+function ownLines(n: number): string[] {
+  return Array.from(
+    { length: n },
+    (_, i) => `${String(i).padStart(40, "0")}\tPart ${i} (Issue #42)`,
+  );
+}
+
+function touching(subject: string, sha = SHA_X): TouchingCommit {
+  return {
+    branch: "main",
+    sha,
+    subject,
+    paths: ["INTENT.md"],
+    refs: extractIssueRefs(subject),
+  };
+}
+
+/** True when one trusted comment acknowledges a commit with the given subject. */
+function acknowledgedBy(
+  comment: string,
+  subject = "Tighten intent (#5700)",
+  sha = SHA_X,
+): boolean {
+  const res = classifyTouchingCommits(
+    req({ trustedComments: [comment] }),
+    [touching(subject, sha)],
+  );
+  return res.acknowledged.length === 1;
+}
+
 Deno.test("1: newer INTENT.md commit despite clean merge => review", async () => {
   const st = newState({
     commits: { main: { "INTENT.md": [`${SHA_X}\tRewrite intent (#4000)`] } },
@@ -87,6 +123,8 @@ Deno.test("1: newer INTENT.md commit despite clean merge => review", async () =>
   assertEquals(r.overlaps.length, 1);
   assertEquals(r.overlaps[0]!.sha, SHA_X);
   assertEquals(r.overlaps[0]!.paths, ["INTENT.md"]);
+  assertEquals(r.incomplete, []);
+  assert(!intentRevalidationRecordLine(r).includes("INCOMPLETE"));
   const out = renderIntentRevalidation(r);
   assertStringIncludes(out, SHA_X.slice(0, 12));
   assertStringIncludes(out, "INTENT.md");
@@ -124,6 +162,7 @@ Deno.test("3: unrelated and pre-issue commits do not block", async () => {
   assertEquals(r.status, "clear");
   if (r.status === "unverified") throw new Error("unexpected");
   assertEquals(r.overlaps, []);
+  assertEquals(r.incomplete, []);
 });
 
 Deno.test("4: resumed work revalidates, no cached clearance", async () => {
@@ -138,6 +177,35 @@ Deno.test("4: resumed work revalidates, no cached clearance", async () => {
   assertEquals(second.reviewed, [{ branch: "main", sha: HEAD2 }]);
 });
 
+Deno.test("4b: own delivery needs the (Issue #N) title form and is not a revert", () => {
+  const r = req();
+  const own = classifyTouchingCommits(r, [
+    touching("Add thing (Issue #42) (#99)"),
+  ]);
+  assertEquals(own.ownDelivered.map((c) => c.subject), [
+    "Add thing (Issue #42) (#99)",
+  ]);
+  assertEquals(own.overlaps, []);
+
+  const revert = classifyTouchingCommits(
+    r,
+    [touching('Revert "Add thing (Issue #42) (#99)"')],
+  );
+  assertEquals(revert.ownDelivered, []);
+  assertEquals(revert.overlaps.length, 1);
+
+  const fix = classifyTouchingCommits(r, [touching("Fix regression from #42")]);
+  assertEquals(fix.ownDelivered, []);
+  assertEquals(fix.overlaps.length, 1);
+
+  const prefix = classifyTouchingCommits(
+    r,
+    [touching("Add thing (Issue #420) (#99)")],
+  );
+  assertEquals(prefix.ownDelivered, []);
+  assertEquals(prefix.overlaps.length, 1);
+});
+
 Deno.test("5: authorised change and own delivery proceed", async () => {
   const st = newState({
     commits: { main: { "INTENT.md": [`${SHA_X}\tTighten intent (#5700)`] } },
@@ -146,14 +214,20 @@ Deno.test("5: authorised change and own delivery proceed", async () => {
   const control = await collectIntentRevalidation(req(), gh);
   assertEquals(control.status, "review");
 
+  // Comment adjusted to an authorising line (Issue #5690 line-scoped rule).
   const ok = await collectIntentRevalidation(
-    req({ trustedComments: ["Owner: #5700 changes the contract; go ahead"] }),
+    req({
+      trustedComments: [
+        "Owner: #5700 changes the contract; this change is authorised",
+      ],
+    }),
     gh,
   );
   assertEquals(ok.status, "clear");
   if (ok.status === "unverified") throw new Error("unexpected");
   assertEquals(ok.acknowledged.map((c) => c.sha), [SHA_X]);
   assertEquals(ok.overlaps, []);
+  assertEquals(ok.incomplete, []);
 
   const own = newState({
     commits: { main: { "INTENT.md": [`${SHA_Y}\tPart one (Issue #42)`] } },
@@ -164,7 +238,7 @@ Deno.test("5: authorised change and own delivery proceed", async () => {
   assertEquals(o.ownDelivered.map((c) => c.sha), [SHA_Y]);
 });
 
-Deno.test("5b: sha prefix in a trusted comment acknowledges", () => {
+Deno.test("5b: sha prefix on an authorising trusted line acknowledges", () => {
   const c = {
     branch: "main",
     sha: SHA_X,
@@ -173,11 +247,42 @@ Deno.test("5b: sha prefix in a trusted comment acknowledges", () => {
     refs: [],
   };
   const res = classifyTouchingCommits(
-    req({ trustedComments: [`see ${SHA_X.slice(0, 7).toUpperCase()}`] }),
+    req({ trustedComments: [`approved ${SHA_X.slice(0, 7).toUpperCase()}`] }),
     [c],
   );
   assertEquals(res.acknowledged, [c]);
   assertEquals(res.overlaps, []);
+
+  const bare = classifyTouchingCommits(
+    req({ trustedComments: [`see ${SHA_X.slice(0, 7)}`] }),
+    [c],
+  );
+  assertEquals(bare.acknowledged, []);
+  assertEquals(bare.overlaps, [c]);
+});
+
+Deno.test("5d: an authorising line naming the commit's #N acknowledges it", () => {
+  assert(acknowledgedBy("#5700 supersedes the old criterion"));
+});
+
+Deno.test("5e: lines that do not authorise the commit leave it an overlap", () => {
+  assertEquals(acknowledgedBy("do not undo #5700"), false);
+  assertEquals(acknowledgedBy("#5700 is related"), false);
+  assertEquals(acknowledgedBy("I don't approve #5700"), false);
+  assertEquals(acknowledgedBy("#5700 is not approved"), false);
+  // Names a ref that is not one of this commit's subject refs.
+  assertEquals(acknowledgedBy("#5800 supersedes the old criterion"), false);
+});
+
+Deno.test("5f: an authorising line naming the commit's sha prefix acknowledges it", () => {
+  const sha = "abc1234" + "0".repeat(33);
+  assert(acknowledgedBy("approved abc1234", "Tighten intent", sha));
+  assertEquals(acknowledgedBy("see abc1234", "Tighten intent", sha), false);
+});
+
+Deno.test("5g: the naming and authorising words must share one line", () => {
+  assertEquals(acknowledgedBy("#5700 is related\napproved for release"), false);
+  assert(acknowledgedBy("#5700 is related\nthis supersedes #5700"));
 });
 
 Deno.test("6: unreadable evidence is not green", async () => {
@@ -230,14 +335,10 @@ Deno.test("8: extractNamedPaths", () => {
   assertEquals(paths, ["README.md", "worker/deno/lib/x.ts"]);
   assertEquals(unchecked, []);
 
-  const many = Array.from(
-    { length: 25 },
-    (_, i) => `d/f${String(i).padStart(2, "0")}.ts`,
-  );
-  const big = extractNamedPaths(many.join(" "));
+  const big = extractNamedPaths(MANY_PATHS.join(" "));
   assertEquals(big.paths.length, 20);
   assertEquals(big.unchecked.length, 5);
-  assertEquals([...big.paths, ...big.unchecked], [...many].sort());
+  assertEquals([...big.paths, ...big.unchecked], [...MANY_PATHS].sort());
 });
 
 Deno.test("8b: hostile input returns a correct result", () => {
@@ -305,7 +406,9 @@ Deno.test("10: milestone branch not created yet is not a failure", async () => {
     ...st,
     failOn: (a) =>
       a[1] === `repos/${REPO}/commits/milestone%2Fmilestone-1-auth`
-        ? new Error("gh: Not Found (HTTP 404)")
+        ? new Error(
+          "gh: No commit found for SHA: milestone/milestone-1-auth (HTTP 422)",
+        )
         : undefined,
   });
   const r = await collectIntentRevalidation(
@@ -327,16 +430,40 @@ Deno.test("10: milestone branch not created yet is not a failure", async () => {
   });
   const u = await collectIntentRevalidation(req(), bad);
   assertEquals(u.status, "unverified");
+
+  // The "not created yet" answer is only for the milestone branch.
+  const defMissing = makeFake({
+    ...st,
+    failOn: (a) =>
+      a[1] === `repos/${REPO}/commits/main`
+        ? new Error("gh: No commit found for SHA: main (HTTP 422)")
+        : undefined,
+  });
+  const d = await collectIntentRevalidation(req(), defMissing);
+  assertEquals(d.status, "unverified");
+});
+
+Deno.test("10b: other milestone read failures are not treated as not created yet", async () => {
+  const st = newState();
+  const gh = makeFake({
+    ...st,
+    failOn: (a) =>
+      a[1] === `repos/${REPO}/commits/milestone%2Fmilestone-1-auth`
+        ? new Error("gh: Server Error (HTTP 500)")
+        : undefined,
+  });
+  const r = await collectIntentRevalidation(
+    req({ milestoneTitle: "Milestone 1: Auth" }),
+    gh,
+  );
+  assertEquals(r.status, "unverified");
+  if (r.status !== "unverified") throw new Error("unexpected");
+  assert(r.reasons.some((x) => x.includes("HTTP 500")));
 });
 
 Deno.test("11: a full commits page is not a clearance", async () => {
-  const own = (n: number) =>
-    Array.from(
-      { length: n },
-      (_, i) => `${String(i).padStart(40, "0")}\tPart ${i} (#42)`,
-    );
   const full = newState({
-    commits: { main: { "worker/deno/lib/a.ts": own(100) } },
+    commits: { main: { "worker/deno/lib/a.ts": ownLines(100) } },
   });
   const r = await collectIntentRevalidation(req(), makeFake(full));
   assertEquals(r.status, "unverified");
@@ -346,10 +473,36 @@ Deno.test("11: a full commits page is not a clearance", async () => {
   ]);
 
   const almost = newState({
-    commits: { main: { "worker/deno/lib/a.ts": own(99) } },
+    commits: { main: { "worker/deno/lib/a.ts": ownLines(99) } },
   });
   const c = await collectIntentRevalidation(req(), makeFake(almost));
   assertEquals(c.status, "clear");
+});
+
+Deno.test("11b: a capped path next to an overlap is review with INCOMPLETE", async () => {
+  const st = newState({
+    commits: {
+      main: {
+        "worker/deno/lib/a.ts": ownLines(100),
+        "INTENT.md": [`${SHA_Y}\tRewrite intent (#4000)`],
+      },
+    },
+  });
+  const r = await collectIntentRevalidation(req(), makeFake(st));
+  assertEquals(r.status, "review");
+  if (r.status === "unverified") throw new Error("unexpected");
+  assertEquals(r.overlaps.map((c) => c.sha), [SHA_Y]);
+  assertEquals(r.incomplete, [
+    "more than 100 commits touched worker/deno/lib/a.ts on main; the rest were not read",
+  ]);
+  assertStringIncludes(
+    intentRevalidationRecordLine(r),
+    " — INCOMPLETE: more than 100 commits touched worker/deno/lib/a.ts on main; the rest were not read",
+  );
+  assertStringIncludes(
+    renderIntentRevalidation(r),
+    "NOT checked: more than 100 commits touched worker/deno/lib/a.ts on main",
+  );
 });
 
 Deno.test("12: trustedOwnerCommentBodies keeps trusted, drops worker and untrusted", () => {
@@ -364,4 +517,40 @@ Deno.test("12: trustedOwnerCommentBodies keeps trusted, drops worker and untrust
     { author: "stranger", body: "untrusted" },
   ], opts);
   assertEquals(bodies, ["keep me"]);
+});
+
+Deno.test("13: named files over the limit are not a clearance", async () => {
+  const r = await collectIntentRevalidation(
+    req({ issueBody: MANY_PATHS.join(" ") }),
+    makeFake(newState()),
+  );
+  assertEquals(r.status, "unverified");
+  if (r.status !== "unverified") throw new Error("unexpected");
+  assertEquals(r.reasons, [
+    "5 named files over the 20-file limit were not checked: d/f20.ts, d/f21.ts, d/f22.ts, d/f23.ts, d/f24.ts",
+  ]);
+  assert(!renderIntentRevalidation(r).includes("actionable as written"));
+});
+
+Deno.test("13b: over-limit files next to an overlap are review with INCOMPLETE", async () => {
+  const st = newState({
+    commits: { main: { "INTENT.md": [`${SHA_Y}\tRewrite intent (#4000)`] } },
+  });
+  const r = await collectIntentRevalidation(
+    req({ issueBody: MANY_PATHS.join(" ") }),
+    makeFake(st),
+  );
+  assertEquals(r.status, "review");
+  if (r.status === "unverified") throw new Error("unexpected");
+  assertEquals(r.incomplete, [
+    "5 named files over the 20-file limit were not checked: d/f20.ts, d/f21.ts, d/f22.ts, d/f23.ts, d/f24.ts",
+  ]);
+  assertStringIncludes(
+    intentRevalidationRecordLine(r),
+    " — INCOMPLETE: 5 named files over the 20-file limit were not checked: d/f20.ts",
+  );
+  assertStringIncludes(
+    renderIntentRevalidation(r),
+    "NOT checked: 5 named files over the 20-file limit",
+  );
 });
