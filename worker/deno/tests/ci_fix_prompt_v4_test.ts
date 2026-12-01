@@ -113,15 +113,16 @@ Deno.test("formatCiFailureClassification - other categories carry no rebuild ins
 // --- Issue #2467: the supply-chain-gate inventory remedy is mechanical ---
 
 /** Render the CI-fix prompt for a failing `supply-chain-gate` check. */
-async function renderInventoryStaleFailure(): Promise<string> {
-  const annotations: CiAnnotation[] = [
+async function renderInventoryStaleFailure(
+  annotations: CiAnnotation[] = [
     {
       message:
         "[inventory-stale] dependency inventory is stale — run supply-chain-gate --write-inventory and commit the result",
       title: "supply-chain-gate",
       path: "docs/audits/dependency-inventory.md",
     },
-  ];
+  ],
+): Promise<string> {
   const result = await buildCiFixPrompt({
     repo: "owner/repo",
     prNumber: "45",
@@ -144,6 +145,23 @@ Deno.test("ci_fix - an inventory-stale supply-chain-gate failure is fixed by reg
   assertStringIncludes(prompt, "do not hand-edit");
   // Any other supply-chain finding is a real posture issue, never a suppress.
   assertStringIncludes(prompt, "never disable");
+});
+
+Deno.test("ci_fix - an action-pin-comment-drift finding is fixed by deleting the stale leading comment (Issue #5673)", async () => {
+  const prompt = (await renderInventoryStaleFailure([
+    {
+      message:
+        "[action-pin-comment-drift] leading comment names peter-evans/create-pull-request@v8.1.1 but the trailing comment says v8.1.3",
+      title: "supply-chain-gate",
+      path: ".github/workflows/cargo-upgrade.yml",
+    },
+  ])).toLowerCase();
+
+  assertStringIncludes(prompt, "action-pin-comment-drift");
+  // The stale leading comment is deleted; the trailing one is Dependabot's.
+  assertStringIncludes(prompt, "delete the leading comment");
+  // The bumped SHA is checked against the trailing comment's release.
+  assertStringIncludes(prompt, "gh api repos/");
 });
 
 /** Render the CI-fix prompt for a failing `deno audit` check. */

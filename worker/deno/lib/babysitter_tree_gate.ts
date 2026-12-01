@@ -63,6 +63,19 @@ export function isGateInfrastructureResponse(response: string): boolean {
 }
 
 /**
+ * The gate's own reason for withholding READY, without the marker, bounded
+ * like the message `withholdReady` wrote, so a stored record keeps the cause
+ * (Issue #5700). Anchored at the start of the response only, never a substring
+ * match, so agent text that quotes the marker does not qualify.
+ */
+export function gateBlockedReason(response: string): string | null {
+  const prefix = `${BABYSITTER_GATE_BLOCKED_MARKER} ${BLOCKED_HEADLINE}: `;
+  if (!response.startsWith(prefix)) return null;
+  const reason = Array.from(response.slice(prefix.length));
+  return `${BLOCKED_HEADLINE}: ${reason.slice(0, MESSAGE_CHARS).join("")}`;
+}
+
+/**
  * The agent's own text with the gate marker defused. Only the gate may write
  * the marker, as the host reads its headline to tell an outage from a verdict,
  * so agent text never reaches a response with it intact (Issue #4930).
