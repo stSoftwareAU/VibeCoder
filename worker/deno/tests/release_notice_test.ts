@@ -38,10 +38,22 @@ function ghOk(stdout: string): Result<SubprocessResult> {
   };
 }
 
+/** The release notice never stages a manifest; reaching this is a fault. */
+function neverStaged<T>(
+  _contents: string,
+  _use: (path: string) => Promise<T>,
+): Promise<Result<T>> {
+  return Promise.resolve({
+    ok: false,
+    error: new Error("the release notice never stages a manifest"),
+  });
+}
+
 /** Deps that answer `gh release list` with the tags given. */
 function depsWithReleases(tags: readonly string[]): ReleaseCheckDeps {
   return {
     resolveRepo: () => Promise.resolve({ ok: true, value: "org/repo" }),
+    withTempFile: neverStaged,
     runGh: () => Promise.resolve(ghOk(JSON.stringify(tags.map(release)))),
   };
 }
@@ -50,6 +62,7 @@ function depsWithReleases(tags: readonly string[]): ReleaseCheckDeps {
 function depsThatFail(): ReleaseCheckDeps {
   return {
     resolveRepo: () => Promise.resolve({ ok: true, value: "org/repo" }),
+    withTempFile: neverStaged,
     runGh: () =>
       Promise.resolve({
         ok: true,
@@ -68,6 +81,7 @@ function depsThatFail(): ReleaseCheckDeps {
 function depsThatTimeOut(): ReleaseCheckDeps {
   return {
     resolveRepo: () => Promise.resolve({ ok: true, value: "org/repo" }),
+    withTempFile: neverStaged,
     runGh: () =>
       Promise.resolve({
         ok: true,
@@ -131,6 +145,7 @@ Deno.test("release notice - a dynamic host says nothing: it installs the latest 
     {
       resolveRepo: () =>
         Promise.reject(new Error("a dynamic host must not check releases")),
+      withTempFile: neverStaged,
       runGh: () =>
         Promise.reject(new Error("a dynamic host must not check releases")),
     },
@@ -274,6 +289,7 @@ Deno.test("release-notice command - a checkout with no .config.json is a dynamic
     const result = await printReleaseNotice({ "base-dir": dir }, {
       resolveRepo: () =>
         Promise.reject(new Error("a dynamic host must not check releases")),
+      withTempFile: neverStaged,
       runGh: () =>
         Promise.reject(new Error("a dynamic host must not check releases")),
     });

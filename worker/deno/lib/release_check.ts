@@ -1,7 +1,7 @@
 /**
  * Release check library (Issue #689, part of #674).
  *
- * Three answers every release-aware caller needs, built once here rather than
+ * Four answers every release-aware caller needs, built once here rather than
  * re-derived per caller:
  *
  * 1. {@link latestRelease} — the newest release of the repository this
@@ -9,6 +9,9 @@
  * 2. {@link compareToPin} — whether this host's `pinned_ref` is behind it.
  * 3. {@link releaseToolVersions} — the tool versions that release recorded in
  *    its `tool-versions.json` asset (Issue #688).
+ * 4. The manifest's provenance — whether `gh attestation verify` confirms the
+ *    asset was built by the release workflow (Issue #5677). An unverified
+ *    manifest is reported as a warning on the lookup, never as an error.
  *
  * A release is defined exactly as `.github/scripts/next-release-tag.sh`
  * defines one: a bare `MAJOR.MINOR.PATCH` triple, optionally `v`-prefixed.
@@ -16,12 +19,13 @@
  * are not part of the series and are ignored, and ordering is by numeric
  * segment so `1.0.10` beats `1.0.9`.
  *
- * **Nothing throws.** These checks run on the launch path, where a failed
- * check must degrade to a warning rather than an exception, so every function
- * returns a `Result` and every side effect arrives through
- * {@link ReleaseCheckDeps} — which makes the module unit-testable with no
- * `gh`, no git and no network. Every subprocess call is bounded by the shared
- * timeout helper, so an unreachable GitHub cannot hang a launch.
+ * **Nothing throws** (the provenance check included). These checks run on the
+ * launch path, where a failed check must degrade to a warning rather than an
+ * exception, so every function returns a `Result` and every side effect
+ * arrives through {@link ReleaseCheckDeps} — which makes the module
+ * unit-testable with no `gh`, no git and no network. Every subprocess call is
+ * bounded by the shared timeout helper, so an unreachable GitHub cannot hang a
+ * launch.
  *
  * **No caching.** One check per call; callers decide the cadence.
  *
@@ -51,6 +55,18 @@ export const RELEASE_CHECK_TIMEOUT_MS = EXTENDED_SUBPROCESS_TIMEOUT_MS;
 /** How many releases are listed when looking for the newest one. */
 export const RELEASE_LIST_LIMIT = 100;
 
+/**
+ * The workflow that mints and attests every release's `tool-versions.json`
+ * (Issue #5677); `gh attestation verify` pins the signer to it.
+ */
+export const RELEASE_WORKFLOW_PATH = ".github/workflows/release-tag.yml";
+
+/**
+ * The only ref `release-tag.yml` runs on, so the only ref a genuine
+ * attestation names (Issue #5677).
+ */
+export const RELEASE_SOURCE_REF = "refs/heads/main";
+
 /** A `pinned_ref` that names a commit rather than a tag. */
 const COMMIT_SHA_PATTERN = /^[0-9a-f]{7,40}$/i;
 
@@ -60,6 +76,14 @@ export interface ReleaseCheckDeps {
   resolveRepo(): Promise<Result<string>>;
   /** Run `gh` with the arguments given, bounded by a timeout. */
   runGh(args: readonly string[]): Promise<Result<SubprocessResult>>;
+  /**
+   * Hand `contents` to `use` as a file on disk, removed once `use` settles
+   * (Issue #5677): `gh attestation verify` reads a file path, never stdin.
+   */
+  withTempFile<T>(
+    contents: string,
+    use: (path: string) => Promise<T>,
+  ): Promise<Result<T>>;
 }
 
 /** One release of the series, with its tag parsed for ordering. */
@@ -95,9 +119,20 @@ export type PinComparison =
     reason: string;
   };
 
+/** Whether a downloaded manifest carries verified build provenance. */
+export type ManifestProvenance =
+  | { verified: true }
+  | { verified: false; warning: string };
+
 /** What a release records about the tools it ships with. */
 export type ReleaseManifestLookup =
-  | { kind: "manifest"; tag: string; tools: ReleaseToolVersions }
+  | {
+    kind: "manifest";
+    tag: string;
+    tools: ReleaseToolVersions;
+    /** Issue #5677: the attestation check's outcome. */
+    provenance: ManifestProvenance;
+  }
   | { kind: "no-manifest"; tag: string; reason: string };
 
 /** The fail-loud error shape every rejection in this module returns. */
@@ -286,6 +321,56 @@ export function compareToPin(
 }
 
 /**
+ * Verify the manifest with `gh attestation verify` (Issue #5677).
+ *
+ * Never throws and never fails: every fault becomes an unverified outcome
+ * whose warning carries the cause verbatim.
+ */
+async function verifyManifest(
+  deps: ReleaseCheckDeps,
+  repo: string,
+  tag: string,
+  contents: string,
+): Promise<ManifestProvenance> {
+  const what = `gh attestation verify ${RELEASE_MANIFEST_ASSET}`;
+  let outcome: Result<Result<string>>;
+  try {
+    outcome = await deps.withTempFile(contents, (path) =>
+      gh(deps, [
+        "attestation",
+        "verify",
+        path,
+        "--repo",
+        repo,
+        "--signer-workflow",
+        `${repo}/${RELEASE_WORKFLOW_PATH}`,
+        "--source-ref",
+        RELEASE_SOURCE_REF,
+        "--deny-self-hosted-runners",
+      ], what));
+  } catch (error) {
+    outcome = {
+      ok: false,
+      error: error instanceof Error ? error : new Error(String(error)),
+    };
+  }
+  let reason: string | null = null;
+  if (!outcome.ok) {
+    reason = `could not stage ${RELEASE_MANIFEST_ASSET} for ` +
+      `gh attestation verify: ${outcome.error.message}`;
+  } else if (!outcome.value.ok) {
+    reason = outcome.value.error.message;
+  }
+  if (reason === null) return { verified: true };
+  return {
+    verified: false,
+    warning: `Release ${tag}'s ${RELEASE_MANIFEST_ASSET} has no verified ` +
+      `build provenance, so its tool versions are used as published and a ` +
+      `replaced asset would go unnoticed: ${reason}`,
+  };
+}
+
+/**
  * The tool versions a release recorded in its `tool-versions.json` asset.
  *
  * A release minted before Issue #688 carries no asset. That is reported as a
@@ -296,6 +381,10 @@ export function compareToPin(
  * A manifest that is present but malformed or partial is a failed `Result`
  * naming the offending field: a half-read version set would let a host drift
  * on whichever tool it left out.
+ *
+ * A manifest that parses is then verified with `gh attestation verify`
+ * (Issue #5677). A manifest that cannot be verified is still returned, with
+ * `provenance.verified === false` and a warning — never a failed `Result`.
  *
  * @param tag - Release tag to read, e.g. `1.0.8`.
  * @param deps - Injected `gh` and repository resolution.
@@ -370,9 +459,20 @@ export async function releaseToolVersions(
       `Release ${release}: ${manifest.error.message}`,
     );
   }
+  const provenance = await verifyManifest(
+    deps,
+    repo.value,
+    release,
+    download.value,
+  );
   return {
     ok: true,
-    value: { kind: "manifest", tag: release, tools: manifest.value.tools },
+    value: {
+      kind: "manifest",
+      tag: release,
+      tools: manifest.value.tools,
+      provenance,
+    },
   };
 }
 
@@ -415,6 +515,31 @@ export function createDefaultReleaseCheckDeps(
         );
       }
       return { ok: true, value: repo };
+    },
+    withTempFile: async (contents, use) => {
+      let dir: string | undefined;
+      try {
+        dir = await Deno.makeTempDir({ prefix: "vibe-release-manifest-" });
+        const path = `${dir}/${RELEASE_MANIFEST_ASSET}`;
+        await Deno.writeTextFile(path, contents);
+        return { ok: true, value: await use(path) };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error : new Error(String(error)),
+        };
+      } finally {
+        if (dir !== undefined) {
+          try {
+            await Deno.remove(dir, { recursive: true });
+          } catch (error) {
+            console.warn(
+              `Could not remove temporary directory ${dir}: ` +
+                `${(error as Error).message}`,
+            );
+          }
+        }
+      }
     },
     runGh: async (args) => {
       try {
