@@ -1502,9 +1502,14 @@ does not apply:
 - the review is one the feedback scan does not action: an unauthorised reviewer,
   an empty body, or the host's own review; or
 - the babysitter has posted its hand-off for the current head and paused at its
-  attempt cap.
+  attempt cap; or
+- the PR carries `needs-human`. The feedback scan and the babysitter both skip
+  such a PR, so no review repair will answer the change request. The scan still
+  queues one whose label came only from a CI-fix escalation (Issue #2728), and
+  the drain resolves that conflict as before.
 
-The reads that decide the hold (the reviews, the head and the comments) happen
+The reads that decide the hold (the head and labels, the reviews and the
+comments) happen
 only for a PR GitHub reports `CHANGES_REQUESTED`. A PR with no change request
 costs the drain nothing beyond the live read it already made.
 

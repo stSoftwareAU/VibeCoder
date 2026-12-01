@@ -34,6 +34,8 @@ const AUTHORISED = new Set(["alice", "bob"]);
 interface FakeOptions {
   /** The live head read; an Error makes the read throw. */
   head?: string | Error;
+  /** The PR's label names, read with the head. */
+  labels?: string[];
   /** The submitted reviews; an Error makes the read throw. */
   reviews?: PrReview[];
   /** Comment bodies on the PR; an Error makes the read throw. */
@@ -74,7 +76,7 @@ function fakeGh(options: FakeOptions): (args: string[]) => Promise<string> {
     if (path === `repos/${REPO}/pulls/${PR}`) {
       const head = options.head ?? HEAD;
       if (head instanceof Error) throw head;
-      return `${head}\n`;
+      return `${JSON.stringify({ sha: head, labels: options.labels ?? [] })}\n`;
     }
     if (path.includes("/reviews?")) {
       return `${JSON.stringify(options.reviews ?? [])}\n`;
@@ -135,6 +137,24 @@ Deno.test("conflict review hold holds an authorised change request on the live h
     reviews: [review({ login: "alice", id: 11 })],
   });
   assertEquals(result, { held: true, headSha: HEAD, reviewIds: [11] });
+});
+
+Deno.test("conflict review hold does not hold a needs-human PR, which no review repair works", async () => {
+  const { result, infos } = await run({
+    labels: ["merge-conflict", "needs-human"],
+    reviews: [review({ login: "alice", id: 12 })],
+  });
+  assertEquals(result, { held: false });
+  assertEquals(infos.length, 1);
+  assertStringIncludes(infos[0] ?? "", "needs-human");
+});
+
+Deno.test("conflict review hold still holds a PR whose other labels do not park it", async () => {
+  const { result } = await run({
+    labels: ["merge-conflict"],
+    reviews: [review({ login: "alice", id: 13 })],
+  });
+  assertEquals(result, { held: true, headSha: HEAD, reviewIds: [13] });
 });
 
 Deno.test("conflict review hold does not hold a change request left on an older commit", async () => {

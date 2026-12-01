@@ -42,23 +42,34 @@ export interface ConflictReviewHoldDeps {
 /** A full 40-character commit SHA, in either case. */
 const HEAD_SHA_PATTERN = /^[0-9a-f]{40}$/i;
 
+/** The label that parks a PR for a person; no review repair works it. */
+const NEEDS_HUMAN_LABEL = "needs-human";
+
+/** The PR's live head SHA and its label names, from one read. */
+interface LivePr {
+  head: string;
+  labels: string[];
+}
+
 /**
- * Read the PR's live head SHA. Returns `null` when it cannot be read, so the
- * drain resolves the conflict as it did before Issue #5697.
+ * Read the PR's live head SHA and labels in one call. Returns `null` when
+ * either cannot be read, so the drain resolves the conflict as it did before
+ * Issue #5697.
  */
-async function readLiveHead(
+async function readLivePr(
   repo: string,
   prNumber: number,
   deps: ConflictReviewHoldDeps,
-): Promise<string | null> {
-  let head: string;
+): Promise<LivePr | null> {
+  let parsed: unknown;
   try {
-    head = (await deps.gh([
+    const output = await deps.gh([
       "api",
       `repos/${repo}/pulls/${prNumber}`,
       "--jq",
-      ".head.sha",
-    ])).trim();
+      "{sha: .head.sha, labels: [.labels[].name]}",
+    ]);
+    parsed = JSON.parse(output);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     deps.logger.warn(
@@ -67,16 +78,24 @@ async function readLiveHead(
     );
     return null;
   }
-  if (!HEAD_SHA_PATTERN.test(head)) {
+  const record = (typeof parsed === "object" && parsed !== null)
+    ? parsed as { sha?: unknown; labels?: unknown }
+    : {};
+  const head = typeof record.sha === "string" ? record.sha.trim() : "";
+  const labels = Array.isArray(record.labels) &&
+      record.labels.every((label) => typeof label === "string")
+    ? record.labels as string[]
+    : null;
+  if (!HEAD_SHA_PATTERN.test(head) || labels === null) {
     deps.logger.warn(
-      `Head of ${repo}#${prNumber} is not a commit SHA for the conflict ` +
+      `Head or labels of ${repo}#${prNumber} are malformed for the conflict ` +
         `review hold — resolving the conflict as before: ${
-          JSON.stringify(head.slice(0, 80))
+          JSON.stringify(parsed).slice(0, 80)
         }`,
     );
     return null;
   }
-  return head;
+  return { head, labels };
 }
 
 /**
@@ -152,7 +171,8 @@ async function babysitterPausedAtHead(
  * reviewer's CHANGES_REQUESTED review that the feedback scan would action is
  * still on the live head. A review left on an older commit has been answered
  * and is waiting for a re-review, so it does not hold. Not held when the
- * babysitter has already paused its repair at this head (Issue #5697).
+ * babysitter has already paused its repair at this head (Issue #5697), and
+ * not held for a PR labelled `needs-human`, which no review repair works.
  *
  * @param repo - Repository in "owner/repo" format
  * @param prNumber - PR number
@@ -164,8 +184,24 @@ export async function readConflictReviewHold(
   prNumber: number,
   deps: ConflictReviewHoldDeps,
 ): Promise<ConflictReviewHold> {
-  const head = await readLiveHead(repo, prNumber, deps);
-  if (head === null) return { held: false };
+  const live = await readLivePr(repo, prNumber, deps);
+  if (live === null) return { held: false };
+  const { head } = live;
+
+  // A `needs-human` PR waits on a person: the feedback scan and the babysitter
+  // both skip it, so no review repair will answer the change request. The scan
+  // still queues one whose label came only from a CI-fix escalation (Issue
+  // #2728), and holding that PR would leave its conflict with no lane at all.
+  if (
+    live.labels.some((label) => label.toLowerCase() === NEEDS_HUMAN_LABEL)
+  ) {
+    deps.logger.info(
+      `${repo}#${prNumber} carries '${NEEDS_HUMAN_LABEL}', so no review ` +
+        "repair will answer its change request; the conflict drain resolves " +
+        "the conflict",
+    );
+    return { held: false };
+  }
 
   const reviews: PrReview[] = await fetchPrReviews(
     repo,

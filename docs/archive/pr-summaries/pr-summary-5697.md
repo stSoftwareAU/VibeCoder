@@ -6,11 +6,11 @@ The merge-conflict drain no longer pushes a merge-only commit over an open
 change request. At the claim point, when the live read reports
 `CHANGES_REQUESTED`, the drain asks a new review hold (`readConflictReviewHold`
 in `worker/deno/lib/merge_conflict_review_hold.ts`). The hold applies when an
-authorised, non-empty change request was left on the PR's current head and the
-babysitter has not paused at that head. A held PR is recorded as
-`open-change-request` and left to the review repair, which merges the base and
-answers the findings in one push. In every other case the drain resolves the
-conflict as before. Closes #5697.
+authorised, non-empty change request was left on the PR's current head, the PR
+does not carry `needs-human`, and the babysitter has not paused at that head.
+A held PR is recorded as `open-change-request` and left to the review repair,
+which merges the base and answers the findings in one push. In every other case
+the drain resolves the conflict as before. Closes #5697.
 
 ```mermaid
 flowchart TD
@@ -19,7 +19,9 @@ flowchart TD
     B -- yes --> C{changesRequested?}
     C -- no --> L[lease and resolve, as before]
     C -- yes --> D[readConflictReviewHold]
-    D --> E{actionable change request on the live head?}
+    D --> N{labelled needs-human?}
+    N -- yes: no review repair works it --> L
+    N -- no --> E{actionable change request on the live head?}
     E -- no: commits since review, unauthorised, empty body, own review --> L
     E -- yes --> F{babysitter hand-off for this head?}
     F -- yes --> L
@@ -36,7 +38,14 @@ flowchart TD
   drain cost a CI run and a re-review that could report no progress.
 - The hold is narrow, so the drain stays the fallback and no PR is left
   conflicting. It applies only to a review on the live head that the feedback
-  scan would act on, and only while the babysitter has not paused at that head.
+  scan would act on, only on a PR without `needs-human`, and only while the
+  babysitter has not paused at that head.
+- **`needs-human` releases the hold.** The feedback scan
+  (`pr_maintenance.ts`) and the babysitter skip every `needs-human` PR, so no
+  review repair answers its change request. The conflict scan still queues a
+  `needs-human` PR whose label came only from a CI-fix escalation (Issue #2728).
+  Holding that PR would leave its conflict with no lane, so the hold reads the
+  labels with the head and answers not held.
 
 ### Essential Design Decisions
 
@@ -59,15 +68,16 @@ flowchart TD
   (`gh pr view --json state,mergeable,autoMergeRequest,mergeStateStatus,reviewDecision`)
   carries no review author, body or commit. "Left on the current head" and "a
   review the feedback scan does not action" therefore cannot be decided from it.
-  The hold reads the head, the reviews and, when a review holds, the comments.
+  The hold reads the head and labels (one call), the reviews and, when a review
+  holds, the comments.
   These reads happen only for a PR GitHub reports `CHANGES_REQUESTED`. I did not
   widen the live read's shared field list, because the CI-fix, review-feedback
   and auto-merge passes also use it, and so do the fixtures that match it
   exactly.
-- **Failure handling.** An unreadable or malformed head returns not held: the
-  drain resolves as before, with a warning. An unreadable review list also
-  returns not held, because `fetchPrReviews` warns and returns `[]`, the scan's
-  existing behaviour. An unreadable comment list returns held for this pass,
+- **Failure handling.** An unreadable or malformed head or label list returns
+  not held: the drain resolves as before, with a warning. An unreadable review
+  list also returns not held, because `fetchPrReviews` warns and returns `[]`,
+  the scan's existing behaviour. An unreadable comment list returns held for this pass,
   with a warning: nothing is written, and the next pass reads it again.
   `reviewHold` is a required drain option, like `prLiveState`, so a wiring site
   cannot drop it by omission.
@@ -103,8 +113,10 @@ This is a backend and worker-lane change; no UI file is touched. Verified by:
   row shape. It covers:
   - held on the live head;
   - not held for an older commit, an unauthorised reviewer, an empty body, the
-    host's own review, a review superseded by a later approval, or a dismissed
-    review;
+    host's own review, a review superseded by a later approval, a dismissed
+    review, or a PR labelled `needs-human` (with an authorised change request on
+    the head; red-checked: it fails with the label check disabled);
+  - still held when the PR's other labels do not park it;
   - held for a trusted review bot;
   - only the head review's id when two reviewers are involved;
   - babysitter hand-off for this head: not held. For another head, quoted
@@ -120,7 +132,7 @@ This is a backend and worker-lane change; no UI file is touched. Verified by:
 ## Test Plan
 
 - New: `worker/deno/tests/merge_conflict_drain_review_hold_5697_test.ts` (5
-  tests) and `worker/deno/tests/merge_conflict_review_hold_5697_test.ts` (21
+  tests) and `worker/deno/tests/merge_conflict_review_hold_5697_test.ts` (23
   tests).
 - Edited: `worker/deno/tests/merge_conflict_drain_test.ts`,
   `worker/deno/tests/merge_conflict_drain_fairness_test.ts`,
@@ -148,6 +160,10 @@ This is a backend and worker-lane change; no UI file is touched. Verified by:
 - Registered the new module in the lib-sweep ledger:
   `docs/audits/lib-sweep-coverage/top-up-5697.json`, with `sweptAt` set to the
   merge-base with `origin/main`.
+- The `needs-human` fallback (pre-PR verifier finding) was added after the
+  gate run below. Its check was `deno test` on both 5697 test files (28 passed),
+  plus `deno check` and `deno lint` on the changed module. The worker re-runs
+  the full gate.
 - `./quality.sh < /dev/null`, run on head `b86a7ff10`:
   - The first run failed on three things: the unregistered module, five TS2345
     errors in the new hold test, and the lib-sweep test failing for the same
