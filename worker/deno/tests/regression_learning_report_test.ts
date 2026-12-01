@@ -844,3 +844,26 @@ Deno.test("the regression learning CLI refuses an unknown option and an unparsea
     await Deno.remove(root, { recursive: true });
   }
 });
+
+Deno.test("the regression learning CLI refuses an option given with no value, naming it (Issue #5695)", async () => {
+  await assertRejects(
+    () =>
+      regressionLearningReportCli([
+        "--summaries",
+        "/nonexistent-summaries",
+        "--evidence",
+      ]),
+    Error,
+    "--evidence needs a value; use --help for usage",
+  );
+  await assertRejects(
+    () =>
+      regressionLearningReportCli([
+        "--evidence",
+        "/nonexistent-evidence.json",
+        "--summaries",
+      ]),
+    Error,
+    "--summaries needs a value; use --help for usage",
+  );
+});

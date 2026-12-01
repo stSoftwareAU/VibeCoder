@@ -373,3 +373,74 @@ Deno.test("a record that is not a JSON object is refused, naming the root (Issue
     "(root)",
   );
 });
+
+Deno.test("a missed value that is not an object is refused, naming missed (Issue #5695)", () => {
+  for (const missed of ["none", null, ["tests"]]) {
+    const error = refusal(withField({ missed }));
+    assertEquals(
+      error.message,
+      "Escaped regression field missed is invalid: must be an object with tests, review and merge",
+    );
+  }
+});
+
+Deno.test("a missed object with an unknown key is refused, naming the key (Issue #5695)", () => {
+  const error = refusal(
+    withField({
+      missed: { tests: "no test", review: null, merge: null, ci: "lint" },
+    }),
+  );
+  assertEquals(
+    error.message,
+    "Escaped regression field missed.ci is invalid: is not a recognised field",
+  );
+});
+
+Deno.test("a missed object with a key omitted is refused, naming the key (Issue #5695)", () => {
+  const error = refusal(
+    withField({ missed: { review: null, merge: "merge gate" } }),
+  );
+  assertEquals(
+    error.message,
+    "Escaped regression field missed.tests is invalid: is required",
+  );
+});
+
+Deno.test("a contract of 500 characters is accepted and 501 is refused (Issue #5695)", () => {
+  const atLimit = "c".repeat(500);
+  assertEquals(
+    validateEscapedRegressionRecord(withField({ contract: atLimit })).contract,
+    atLimit,
+  );
+  const error = refusal(withField({ contract: "c".repeat(501) }));
+  assertEquals(
+    error.message,
+    "Escaped regression field contract is invalid: must be at most 500 characters",
+  );
+});
+
+Deno.test("a contractKey of 64 characters is accepted and 65 is refused (Issue #5695)", () => {
+  const atLimit = "k".repeat(64);
+  assertEquals(
+    validateEscapedRegressionRecord(withField({ contractKey: atLimit }))
+      .contractKey,
+    atLimit,
+  );
+  const error = refusal(withField({ contractKey: "k".repeat(65) }));
+  assertEquals(
+    error.message,
+    "Escaped regression field contractKey is invalid: must be a lower-case slug of at most 64 characters",
+  );
+});
+
+Deno.test("a pattern that is not a slug is refused and a null pattern is accepted (Issue #5695)", () => {
+  assertEquals(
+    validateEscapedRegressionRecord(withField({ pattern: null })).pattern,
+    null,
+  );
+  const error = refusal(withField({ pattern: "State Trust" }));
+  assertEquals(
+    error.message,
+    "Escaped regression field pattern is invalid: must be a lower-case slug of at most 64 characters",
+  );
+});
