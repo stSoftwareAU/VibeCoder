@@ -378,10 +378,13 @@ Deno.test("releaseToolVersions - different artifact bytes or signer are unverifi
   for (
     const [service, claude] of [
       [attestedRelease(changed), "2.0.77"],
-      [attestedRelease(
-        MANIFEST_TEXT,
-        "stSoftwareAU/Vc/.github/workflows/other.yml",
-      ), "2.0.76"],
+      [
+        attestedRelease(
+          MANIFEST_TEXT,
+          "stSoftwareAU/Vc/.github/workflows/other.yml",
+        ),
+        "2.0.76",
+      ],
     ] as const
   ) {
     const result = await releaseToolVersions("1.0.8", service);
