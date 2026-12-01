@@ -87,7 +87,9 @@ import {
   type MergeGateOutcome,
 } from "./milestone_merge_gate.ts";
 import {
+  deliveredFixGitFrom,
   type DeliveredFixGuardInput,
+  undoMergeThatRegressesDeliveredFixes,
   withDeliveredFixGuard,
 } from "./delivered_fix_guard.ts";
 
@@ -912,16 +914,7 @@ async function syncMilestoneBranchWithDefaultBody(
   // fix replaced. The guard fails the gate with evidence, so the repair rung
   // reconciles it; an overlapping branch is revalidated with the stricter gate.
   const deliveredFixInput: DeliveredFixGuardInput = {
-    git: async (args) => {
-      const result = await runGitCommand(args, options);
-      return result.ok
-        ? {
-          code: result.value.code,
-          stdout: result.value.stdout,
-          stderr: result.value.stderr,
-        }
-        : { code: 1, stdout: "", stderr: result.error.message };
-    },
+    git: deliveredFixGitFor(options),
     sinceRef: preMergeSha,
     baseRef: await readRef(defaultBranch, options),
   };
@@ -1546,13 +1539,23 @@ async function resolvePublishedBaseRef(
   return resolved.ok && resolved.value.code === 0 ? trackingRef : baseBranch;
 }
 
+/** The delivered-fix guard's git, run with this module's command options. */
+function deliveredFixGitFor(options: GitCommandOptions) {
+  return deliveredFixGitFrom((args, extra) =>
+    runGitCommand(args, { ...options, ...extra })
+  );
+}
+
 /**
  * Merge `baseRef` into the checked-out branch, never picking a side
  * (Issues #4373, #2807).
  *
  * A conflicting merge is aborted and returned as {@link prBranchConflictError}
  * so the conflict ladder takes over with the branch exactly as it was. Any
- * other merge failure is a failure carrying git's own output.
+ * other merge failure is a failure carrying git's own output. A merge that
+ * lands cleanly but restores behaviour the base delivered (Issue #5691) is
+ * undone back to the tip read before it and fails with the evidence; that is
+ * not a conflict, so it is not a {@link prBranchConflictError}.
  *
  * @param branchName - The checked-out branch being updated
  * @param baseBranch - The base branch's name, for the operator-facing verdict
@@ -1566,11 +1569,40 @@ async function mergeBaseIntoBranch(
   baseRef: string,
   options: GitCommandOptions,
 ): Promise<Result<void>> {
+  const tip = await runGitCommand(
+    ["rev-parse", "--verify", "HEAD^{commit}"],
+    options,
+  );
+  const preMergeSha = tip.ok && tip.value.code === 0
+    ? tip.value.stdout.trim()
+    : "";
+  if (preMergeSha === "") {
+    return {
+      ok: false,
+      error: new Error(
+        `Could not read the tip of '${branchName}' before merging '${baseRef}' into it`,
+      ),
+    };
+  }
+
   const mergeResult = await runGitCommand(
     ["merge", "--no-edit", "--end-of-options", baseRef],
     options,
   );
   if (mergeResult.ok && mergeResult.value.code === 0) {
+    const kept = await undoMergeThatRegressesDeliveredFixes({
+      git: deliveredFixGitFor(options),
+      preMergeSha,
+      baseRef,
+    });
+    if (!kept.ok) {
+      return {
+        ok: false,
+        error: new Error(
+          `Merging '${baseRef}' into '${branchName}' was undone: ${kept.detail}`,
+        ),
+      };
+    }
     return { ok: true, value: undefined };
   }
 

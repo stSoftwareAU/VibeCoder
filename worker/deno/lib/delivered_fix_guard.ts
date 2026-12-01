@@ -16,12 +16,24 @@
  * fix. A branch that touches none of the delivered code returns `clear` with no
  * overlaps, so independent work continues.
  *
+ * Callers, by the seam each guards (Issue #5691):
+ * - the milestone sync (`git_pull.ts` syncMilestoneBranchWithDefaultBody) and
+ *   the merge-time gate (`merge_fast_checks.ts` verifyMergeBeforePush), through
+ *   {@link withDeliveredFixGuard};
+ * - the clean-merge seams, through {@link undoMergeThatRegressesDeliveredFixes}:
+ *   `mergeOntoBase` (`pr_raise_sync.ts`) and `mergeBaseIntoBranch`
+ *   (`git_pull.ts`, behind ensurePrMergeable, syncFeatureBranchWithDefault and
+ *   updatePrBranch);
+ * - the declined-rebase pass (`branch_conflict_pass.ts` runDeclinedRebasePass),
+ *   which calls {@link checkDeliveredFixes} directly after the agent's repair.
+ *
  * Git only, and deterministic. A git failure is `unverified`, never a pass, and
  * the check never throws.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
+import type { GitRunner } from "./git_base_ref.ts";
 import type { MergeGateFn } from "./milestone_merge_gate.ts";
 
 /** Runs one git command in the checkout whose working tree is the result. Same shape as FastCheckGit in merge_fast_checks.ts. */
@@ -30,6 +42,30 @@ export type DeliveredFixGit = (
 ) => Promise<{ code: number; stdout: string; stderr: string }>;
 
 export const DELIVERED_FIX_GUARD_COMMAND = "delivered-fix guard (Issue #5691)";
+
+/** The repair rule every prompt that can meet a guard finding carries. */
+export const DELIVERED_FIX_REPAIR_RULE =
+  `When the failure or decline names the delivered-fix guard (\`${DELIVERED_FIX_GUARD_COMMAND}\`), the base branch's delivered behaviour is the current approved intent: update this branch's stale tests and consumers to it, and never restore the obsolete value or revert the delivered fix to make an old test pass; a later change only supersedes a delivered fix once it is approved onto the base branch, and neither this branch's priority nor its commit dates authorise reverting it.`;
+
+/**
+ * Adapts a house git runner to the guard's git shape. A runner that could not
+ * start the command becomes exit 1 carrying its message, never a throw.
+ */
+export function deliveredFixGitFrom(
+  runGit: GitRunner,
+  cwd?: string,
+): DeliveredFixGit {
+  return async (args) => {
+    const result = await runGit(args, cwd === undefined ? undefined : { cwd });
+    return result.ok
+      ? {
+        code: result.value.code,
+        stdout: result.value.stdout,
+        stderr: result.value.stderr,
+      }
+      : { code: 1, stdout: "", stderr: result.error.message };
+  };
+}
 
 export type DeliveredFixFindingKind =
   | "restores-obsolete-value"
@@ -636,5 +672,68 @@ export function withDeliveredFixGuard(
       }
     }
     return verdict;
+  };
+}
+
+const FULL_SHA = /^[0-9a-f]{40}$/;
+
+/**
+ * Undoes a merge of `baseRef` that landed cleanly on `preMergeSha` when the
+ * result restores behaviour the base delivered (Issue #5691).
+ *
+ * Call it right after a merge commit of `baseRef` succeeded with no conflict.
+ * A clean textual merge is where a stale copy of an obsolete value rides in
+ * unseen, so the result is checked with `sinceRef` = `preMergeSha`:
+ * - `clear` is `{ ok: true }` and the merge stays;
+ * - `regressed` fails with the findings as the detail;
+ * - `unverified` fails closed, because an unchecked merge is not a pass.
+ *
+ * Both failures undo the merge with `git reset --keep <preMergeSha>`. `--keep`
+ * (never `--hard`) refuses rather than destroy uncommitted work, so the only
+ * thing discarded is the merge commit just made, which stays in the reflog. The
+ * reset is refused unless `preMergeSha` is a full 40-character hex sha; when it
+ * is refused or fails, the detail says the merge could not be undone.
+ *
+ * Inventory of clean-merge seams that call it: `mergeOntoBase`
+ * (`pr_raise_sync.ts`) and `mergeBaseIntoBranch` (`git_pull.ts`, used by
+ * ensurePrMergeable, syncFeatureBranchWithDefault and updatePrBranch). The
+ * milestone sync and the merge-time gate use {@link withDeliveredFixGuard}; the
+ * declined-rebase pass checks directly and restores its own tip.
+ */
+export async function undoMergeThatRegressesDeliveredFixes(input: {
+  git: DeliveredFixGit;
+  preMergeSha: string;
+  baseRef: string;
+  check?: (i: DeliveredFixGuardInput) => Promise<DeliveredFixGuardOutcome>;
+}): Promise<{ ok: true } | { ok: false; detail: string }> {
+  const { git, preMergeSha, baseRef } = input;
+  const outcome = await (input.check ?? checkDeliveredFixes)({
+    git,
+    sinceRef: preMergeSha,
+    baseRef,
+  });
+  if (outcome.status === "clear") return { ok: true };
+  const detail = outcome.status === "regressed"
+    ? describeDeliveredFixFindings(outcome.findings)
+    : `${DELIVERED_FIX_GUARD_COMMAND} could not run: ${outcome.detail}`;
+
+  let undone = "";
+  if (!FULL_SHA.test(preMergeSha)) {
+    undone = "the pre-merge commit is not a full sha";
+  } else {
+    try {
+      const reset = await git(["reset", "--keep", preMergeSha]);
+      if (reset.code !== 0) {
+        undone = firstLine(reset.stderr) || `exit ${reset.code}`;
+      }
+    } catch (error) {
+      undone = firstLine(String(error)) || "git could not run";
+    }
+  }
+  return {
+    ok: false,
+    detail: undone === ""
+      ? detail
+      : `${detail}; the merge could not be undone: ${undone}`,
   };
 }
