@@ -185,8 +185,7 @@ export async function buildRegressionLearningReport(
   const scrub = (value: string): string =>
     redactSecrets(
       [...privateSlugs].reduce(
-        (text, [slug, pseudonym]) =>
-          scrubPrivateMention(text, slug, pseudonym),
+        (text, [slug, pseudonym]) => scrubPrivateMention(text, slug, pseudonym),
         value,
       ),
     );

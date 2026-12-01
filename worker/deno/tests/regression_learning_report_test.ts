@@ -173,6 +173,11 @@ Deno.test("each classification is counted once and attribution gaps are counted 
           introducedBy: null,
           attributionGap: "no commit in the window touched the webhook path",
           scope: "owner-audit",
+          missed: {
+            tests: "no test covered webhook retries",
+            review: null,
+            merge: "merge gate ran before the regression test",
+          },
         }),
       ),
     ],
@@ -185,7 +190,7 @@ Deno.test("each classification is counted once and attribution gaps are counted 
     authorisedBehaviour: 1,
     unknownAttribution: 1,
     ownerAudits: 1,
-    missedBy: { tests: 2, review: 2, merge: 2 },
+    missedBy: { tests: 2, review: 1, merge: 2 },
     duplicatesIgnored: 0,
     invalidRecords: 0,
     outOfWindow: 0,
@@ -585,10 +590,131 @@ Deno.test("a long private mention is scrubbed without losing the trailing text (
     ],
     events: [],
   });
+  const row = report.incidents[0]!;
+  assert(!row.contract.includes("99"), row.contract);
+  assert(row.contract.includes("private:"));
+  assert(row.contract.endsWith("x"));
+  assertEquals(row.prevention.toLowerCase().includes("acme/secret"), false);
+});
+
+Deno.test("a private mention followed by digits and a letter drops the digits (Issue #5695)", async () => {
+  const report = await buildRegressionLearningReport({
+    evidence: evidence({ privateRepos: ["acme/secret"] }),
+    summaries: [
+      summary(5031, record({ contract: "see acme/secret#4521z next" })),
+    ],
+    events: [],
+  });
   const contract = report.incidents[0]!.contract;
-  assertEquals(contract.toLowerCase().includes("acme/secret"), false);
-  assert(contract.includes("private:"));
-  assert(contract.endsWith("x"));
+  assert(/^see private:[0-9a-f]{12}z next$/.test(contract), contract);
+});
+
+Deno.test("two private fixes on one contract are a repeated fix with no issue numbers (Issue #5695)", async () => {
+  const report = await buildRegressionLearningReport({
+    evidence: evidence({ privateRepos: ["acme/secret-tool"] }),
+    summaries: [
+      summary(
+        90417,
+        record({
+          repo: "Acme/Secret-Tool",
+          contractKey: "vault-rotation",
+          introducedBy: "Acme/Secret-Tool#90415",
+        }),
+      ),
+      summary(
+        90418,
+        record({
+          repo: "Acme/Secret-Tool",
+          contractKey: "vault-rotation",
+          introducedBy: "Acme/Secret-Tool#90415",
+        }),
+      ),
+    ],
+    events: [],
+  });
+  assertEquals(report.repeatedFixes.length, 1);
+  const [repeated] = report.repeatedFixes;
+  assert(repeated!.repo.startsWith("private:"));
+  assert(repeated!.contractKey.startsWith("private:"));
+  assertEquals(repeated!.fixIssues, null);
+  const serialised = JSON.stringify(report).toLowerCase();
+  assertEquals(serialised.includes("secret-tool"), false);
+  assertEquals(serialised.includes("90417"), false);
+  assertEquals(serialised.includes("90418"), false);
+});
+
+Deno.test("a private regression with unknown attribution withholds the attribution gap (Issue #5695)", async () => {
+  const report = await buildRegressionLearningReport({
+    evidence: evidence({ privateRepos: ["acme/secret-tool"] }),
+    summaries: [
+      summary(
+        90420,
+        record({
+          repo: "Acme/Secret-Tool",
+          contractKey: "vault-rotation",
+          introducedBy: null,
+          attributionGap: "a secret attribution reason",
+        }),
+      ),
+    ],
+    events: [],
+  });
+  assert(
+    report.evidenceGaps.some((gap) =>
+      gap.startsWith("introducing change unknown for private:") &&
+      gap.endsWith(": [private repository]")
+    ),
+    JSON.stringify(report.evidenceGaps),
+  );
+  assertEquals(
+    JSON.stringify(report).includes("a secret attribution reason"),
+    false,
+  );
+});
+
+Deno.test("an invalid record in a private repository's summary names no path (Issue #5695)", async () => {
+  const report = await buildRegressionLearningReport({
+    evidence: evidence({ privateRepos: ["acme/secret-tool"] }),
+    summaries: [summary(5008, {
+      kind: "invalid",
+      reason: "the ## Escaped Regression JSON is not valid JSON",
+    })],
+    events: [],
+  });
+  assertEquals(report.counts.invalidRecords, 1);
+  assert(
+    report.evidenceGaps.includes(
+      "invalid escaped regression record in an unattributed summary: the ## Escaped Regression JSON is not valid JSON",
+    ),
+  );
+  const serialised = JSON.stringify(report);
+  assertEquals(serialised.includes("pr-summary-5008"), false);
+  assertEquals(serialised.includes("5008"), false);
+});
+
+Deno.test("a record confirmed after the window is counted as out of window (Issue #5695)", async () => {
+  const report = await buildRegressionLearningReport({
+    evidence: evidence(),
+    summaries: [summary(5009, record({ confirmedAt: "2026-11-01T00:00:00Z" }))],
+    events: [],
+  });
+  assertEquals(report.counts.outOfWindow, 1);
+  assertEquals(report.counts.escapedRegressions, 0);
+  assertEquals(report.incidents, []);
+});
+
+Deno.test("an incomplete ledger history adds the lower-bound gap (Issue #5695)", async () => {
+  const report = await buildRegressionLearningReport({
+    evidence: evidence({ historyComplete: false }),
+    summaries: [],
+    events: [],
+  });
+  assertEquals(report.historyComplete, false);
+  assert(
+    report.evidenceGaps.includes(
+      "Ledger history/host coverage is incomplete; cost is a lower bound.",
+    ),
+  );
 });
 
 Deno.test("the regression learning CLI reads summaries and ledgers and refuses incomplete evidence (Issue #5695)", async () => {
@@ -669,7 +795,50 @@ Deno.test("the regression learning CLI reads summaries and ledgers and refuses i
           summaries,
         ]),
       Error,
-      "staleIssues",
+      "Evidence field staleIssues is required",
+    );
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("the regression learning CLI refuses an unknown option and an unparseable stale date (Issue #5695)", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    const summaries = `${root}/summaries`;
+    await Deno.mkdir(summaries);
+    const snapshot = `${root}/evidence.json`;
+    await Deno.writeTextFile(snapshot, JSON.stringify(evidence()));
+    await assertRejects(
+      () =>
+        regressionLearningReportCli([
+          "--evidence",
+          snapshot,
+          "--summaries",
+          summaries,
+          "--bogus",
+        ]),
+      Error,
+      "Unknown option --bogus",
+    );
+    await Deno.writeTextFile(
+      snapshot,
+      JSON.stringify(evidence({
+        staleIssues: [
+          { repo: "org/repo", issueNumber: 6001, closedAt: "not a date" },
+        ],
+      })),
+    );
+    await assertRejects(
+      () =>
+        regressionLearningReportCli([
+          "--evidence",
+          snapshot,
+          "--summaries",
+          summaries,
+        ]),
+      Error,
+      "Evidence field staleIssues[0].closedAt must be a date that can be parsed",
     );
   } finally {
     await Deno.remove(root, { recursive: true });

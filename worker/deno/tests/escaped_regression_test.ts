@@ -157,27 +157,75 @@ Deno.test("a json fence that is not valid JSON is refused (Issue #5695)", () => 
 Deno.test("a missing record key is refused, naming the key (Issue #5695)", () => {
   const { attributionGap: _omitted, ...withoutKey } = BASE;
   const error = refusal(withoutKey);
-  assertEquals(error.field, "attributionGap");
+  assertEquals(
+    error.message,
+    "Escaped regression field attributionGap is invalid: is required",
+  );
   const parsed = parseEscapedRegressionBlock(
     summary(JSON.stringify(withoutKey)),
   );
-  assert(parsed.kind === "invalid" && parsed.reason.includes("attributionGap"));
+  assert(
+    parsed.kind === "invalid" &&
+      parsed.reason ===
+        "Escaped regression field attributionGap is invalid: is required",
+    parsed.kind === "invalid" ? parsed.reason : parsed.kind,
+  );
 });
 
 Deno.test("a regression with no introducedBy and no attributionGap is refused (Issue #5695)", () => {
   const error = refusal(
     withField({ introducedBy: null, attributionGap: null }),
   );
-  assertEquals(error.field, "attributionGap");
+  assert(
+    error.message.includes(
+      "field attributionGap is invalid: must name why the introducing change is unknown when a regression has no introducedBy",
+    ),
+    error.message,
+  );
 });
 
-Deno.test("a regression with a null missed.review is refused (Issue #5695)", () => {
-  const error = refusal(
+Deno.test("a regression with a null missed.review is accepted when another safeguard missed (Issue #5695)", () => {
+  const record = validateEscapedRegressionRecord(
     withField({
       missed: { tests: "no test", review: null, merge: "merge gate" },
     }),
   );
-  assertEquals(error.field, "missed.review");
+  assertEquals(record.missed, {
+    tests: "no test",
+    review: null,
+    merge: "merge gate",
+  });
+});
+
+Deno.test("a regression with every missed safeguard null is refused, naming missed (Issue #5695)", () => {
+  const error = refusal(
+    withField({ missed: { tests: null, review: null, merge: null } }),
+  );
+  assert(
+    error.message.includes(
+      "field missed is invalid: must name at least one safeguard that missed the regression",
+    ),
+    error.message,
+  );
+});
+
+Deno.test("an omitted missed key is refused, distinct from a wrong-type value (Issue #5695)", () => {
+  const omitted = refusal(
+    withField({ missed: { tests: "no test", merge: "merge gate" } }),
+  );
+  assertEquals(
+    omitted.message,
+    "Escaped regression field missed.review is invalid: is required",
+  );
+  const wrongType = refusal(
+    withField({ missed: { tests: 1, review: null, merge: null } }),
+  );
+  assert(
+    wrongType.message.includes(
+      "field missed.tests is invalid: must be a non-empty string",
+    ),
+    wrongType.message,
+  );
 });
 
 Deno.test("a pre-existing record with null missed values is accepted (Issue #5695)", () => {
@@ -193,27 +241,92 @@ Deno.test("an attributionGap alongside a named introducedBy is refused (Issue #5
   const error = refusal(
     withField({ attributionGap: "a reason that is not needed" }),
   );
-  assertEquals(error.field, "attributionGap");
+  assertEquals(
+    error.message,
+    "Escaped regression field attributionGap is invalid: must be null when introducedBy is set",
+  );
 });
 
 Deno.test("a malformed introducedBy ref is refused (Issue #5695)", () => {
   const error = refusal(withField({ introducedBy: "org/repo-4100" }));
-  assertEquals(error.field, "introducedBy");
+  assert(
+    error.message.includes("field introducedBy is invalid: must be null,"),
+    error.message,
+  );
 });
 
 Deno.test("a malformed detectedBy ref is refused (Issue #5695)", () => {
   const error = refusal(withField({ detectedBy: "org/repo" }));
-  assertEquals(error.field, "detectedBy");
+  assert(
+    error.message.includes(
+      "field detectedBy is invalid: must be owner/name#<n>",
+    ),
+    error.message,
+  );
 });
 
 Deno.test("a contractKey that is not a lower-case slug is refused (Issue #5695)", () => {
   const error = refusal(withField({ contractKey: "Stale_Claim" }));
-  assertEquals(error.field, "contractKey");
+  assert(
+    error.message.includes(
+      "field contractKey is invalid: must be a lower-case slug",
+    ),
+    error.message,
+  );
 });
 
 Deno.test("an unknown extra key is refused, naming the key (Issue #5695)", () => {
   const error = refusal(withField({ extra: "not part of the format" }));
-  assertEquals(error.field, "extra");
+  assertEquals(
+    error.message,
+    "Escaped regression field extra is invalid: is not a recognised field",
+  );
+});
+
+Deno.test("an unparseable confirmedAt is refused (Issue #5695)", () => {
+  const error = refusal(withField({ confirmedAt: "2026-13-45" }));
+  assert(
+    error.message.includes(
+      "field confirmedAt is invalid: must be an ISO date",
+    ),
+    error.message,
+  );
+});
+
+Deno.test("an invalid classification is refused, listing the allowed values (Issue #5695)", () => {
+  const error = refusal(withField({ classification: "maybe" }));
+  assertEquals(
+    error.message,
+    "Escaped regression field classification is invalid: must be one of regression, pre-existing, authorised-behaviour",
+  );
+});
+
+Deno.test("an invalid scope is refused, listing the allowed values (Issue #5695)", () => {
+  const error = refusal(withField({ scope: "public" }));
+  assertEquals(
+    error.message,
+    "Escaped regression field scope is invalid: must be one of confirmed, owner-audit",
+  );
+});
+
+Deno.test("a heading quoted inside a tilde fence is ignored (Issue #5695)", () => {
+  const quoted = [
+    "The format is:",
+    "",
+    "~~~",
+    "## Escaped Regression",
+    "~~~",
+    "",
+  ]
+    .join("\n");
+  assertEquals(parseEscapedRegressionBlock(quoted), { kind: "absent" });
+});
+
+Deno.test("a heading inside a four-backtick fence is ignored past a three-backtick line (Issue #5695)", () => {
+  const quoted = ["````", "```", "## Escaped Regression", "````", ""].join(
+    "\n",
+  );
+  assertEquals(parseEscapedRegressionBlock(quoted), { kind: "absent" });
 });
 
 Deno.test("classification distinguishes an attributed regression from an unknown one (Issue #5695)", () => {
