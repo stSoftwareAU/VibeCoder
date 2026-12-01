@@ -148,7 +148,11 @@ interface ReleaseDefaults {
   tag?: string;
   /** The versions that release records, when it carries a manifest. */
   tools?: ReleaseToolVersions;
-  /** One line explaining a missing default; absent when both resolved. */
+  /**
+   * One line explaining a missing default; absent when both resolved. It can
+   * also accompany `tools` as a warning, when the manifest's build provenance
+   * could not be verified (Issue #5677).
+   */
   note?: string;
 }
 
@@ -268,6 +272,16 @@ async function releaseDefaults(
   }
   if (lookup.value.kind === "no-manifest") {
     return { tag, note: `${lookup.value.reason} ${fallback}` };
+  }
+
+  // Issue #5677: an unverified manifest still supplies its versions; the
+  // note carries the warning so the caller says it.
+  if (!lookup.value.provenance.verified) {
+    return {
+      tag,
+      tools: lookup.value.tools,
+      note: lookup.value.provenance.warning,
+    };
   }
 
   return { tag, tools: lookup.value.tools };
@@ -598,6 +612,7 @@ async function nonInteractiveSettings(
       release.note ?? "no release could be resolved to pin to.",
     );
   }
+  if (release.note) deps.say(deps.style.warning(release.note));
 
   const tools: PinnedToolVersions = { ...release.tools };
   // The very validator config load runs, applied before the write: an invalid
