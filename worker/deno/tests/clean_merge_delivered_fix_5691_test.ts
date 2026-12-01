@@ -42,6 +42,7 @@ import {
 } from "../lib/branch_conflict_pass.ts";
 import {
   checkDeliveredFixes,
+  DELIVERED_FIX_GUARD_COMMAND,
   DELIVERED_FIX_REPAIR_RULE,
   type DeliveredFixGuardInput,
   type DeliveredFixGuardOutcome,
@@ -462,7 +463,9 @@ Deno.test("a decline carrying the guard's description is handed off with the pre
     await prepareRebasePass(dir);
     const outcome = await handOffByDeadline(
       dir,
-      describeDeliveredFixFindings([]),
+      `merging 'origin/main' into '${BRANCH}' was undone: ${
+        describeDeliveredFixFindings([])
+      }`,
     );
 
     assertEquals(outcome.kind, "handed-off");
@@ -487,5 +490,40 @@ Deno.test("an ordinary conflict decline is handed off with the ladder line", asy
       "The merge-conflict ladder owns this PR",
     );
     assert(!outcome.comment.includes("pre-merge gate holds"));
+  });
+});
+
+Deno.test("a conflict decline that quotes the guard's name elsewhere keeps the ladder line", async () => {
+  await withTempDir(async (dir) => {
+    await prepareRebasePass(dir);
+    const outcome = await handOffByDeadline(
+      dir,
+      `merging 'origin/main' into '${BRANCH}' conflicts with it: ` +
+        `CONFLICT (content): Merge conflict in notes/${DELIVERED_FIX_GUARD_COMMAND}.md`,
+    );
+
+    assertEquals(outcome.kind, "handed-off");
+    if (outcome.kind !== "handed-off") return;
+    assertStringIncludes(
+      outcome.comment,
+      "The merge-conflict ladder owns this PR",
+    );
+    assert(!outcome.comment.includes("pre-merge gate holds"));
+  });
+});
+
+Deno.test("a could-not-run decline from the guard is handed off with the pre-merge gate line", async () => {
+  await withTempDir(async (dir) => {
+    await prepareRebasePass(dir);
+    const outcome = await handOffByDeadline(
+      dir,
+      `merging 'origin/main' into '${BRANCH}' was undone: ` +
+        `${DELIVERED_FIX_GUARD_COMMAND} could not run: git exploded`,
+    );
+
+    assertEquals(outcome.kind, "handed-off");
+    if (outcome.kind !== "handed-off") return;
+    assertStringIncludes(outcome.comment, "The pre-merge gate holds this PR");
+    assert(!outcome.comment.includes("merge-conflict ladder"));
   });
 });

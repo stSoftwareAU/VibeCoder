@@ -20,9 +20,11 @@
  * - A level branch is then checked against the fixes the base delivered
  *   (Issue #5691): a repair that restores behaviour they replaced, or that
  *   cannot be checked, is restored like any other failure.
- * - Every failure restores the pre-attempt tip and hands the PR to the conflict
- *   ladder (`pr_merge_conflict_processor.ts`) with one comment naming the
- *   conflicting paths. The PR is still raised either way.
+ * - Every failure restores the pre-attempt tip and posts one hand-off comment.
+ *   For a conflict, that comment names the conflicting paths and the conflict
+ *   ladder (`pr_merge_conflict_processor.ts`) owns the PR. For a delivered-fix
+ *   finding, which GitHub does not see as a conflict, the pre-merge gate holds
+ *   the PR while it is behind its base. The PR is still raised either way.
  *
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
@@ -45,11 +47,17 @@ export const MIN_REBASE_PASS_RUNWAY_SECONDS = 180;
 
 /**
  * Recognises a decline the delivered-fix guard made (Issue #5691), built from
- * the guard's own command name so the two cannot drift. Case-insensitive
- * because the description opens with a capital.
+ * the guard's own command name so the two cannot drift. It recognises the
+ * guard's text only directly after the worker's own "was undone: " phrase, so
+ * a git line or repository text quoting the guard's name elsewhere does not
+ * choose the hand-off. The guard's detail opens either with its finding count
+ * or with "<command> could not run: ". Case-insensitive because the
+ * description opens with a capital.
  */
 const DELIVERED_FIX_DECLINE = new RegExp(
-  DELIVERED_FIX_GUARD_COMMAND.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+  "was undone: " +
+    DELIVERED_FIX_GUARD_COMMAND.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") +
+    "(?:: \\d+ finding|\\s+could not run: )",
   "i",
 );
 
@@ -134,7 +142,10 @@ export interface DeclinedRebasePassOptions {
 export type DeclinedRebasePassOutcome =
   /** The branch is level with its base; the PR is raised on the new head. */
   | { kind: "resolved"; detail: string }
-  /** The branch is untouched; the conflict ladder owns the PR from here. */
+  /**
+   * The branch is untouched; the conflict ladder owns a conflicted PR, and the
+   * pre-merge gate holds one handed off for a delivered-fix finding.
+   */
   | {
     kind: "handed-off";
     detail: string;
@@ -156,7 +167,8 @@ export async function runDeclinedRebasePass(
   const baseRef = `origin/${baseBranch}`;
 
   // The decline that started the pass can itself be a delivered-fix finding,
-  // which carries no structured flag across the currency seam.
+  // which carries no structured flag across the currency seam. It is matched
+  // only where the worker wrote it, after "was undone: ", never elsewhere.
   const declinedForDeliveredFix = DELIVERED_FIX_DECLINE.test(detail);
   const handOff = async (
     reason: string,

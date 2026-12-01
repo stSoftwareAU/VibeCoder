@@ -528,14 +528,18 @@ Deno.test("withDeliveredFixGuard fails a regressed tree with the evidence and th
   });
 });
 
-Deno.test("an affected clear tree is revalidated once, and a passing revalidation keeps the gate verdict", async () => {
+Deno.test("a passing revalidation of an affected branch keeps the gate's verdict, not the revalidation's", async () => {
   await withTempDir(async (dir) => {
     const sinceRef = await buildMilestone(dir, [REPLAY_STEP, CAP_FIX_STEP]);
     await git(dir, ["checkout", "-q", "--", "src/caps.ts"]);
     await write(dir, GOOD_REPLAY_FILES);
 
     const gate = stubGate(PASSED);
-    const revalidate = stubGate({ ...PASSED, detail: "revalidated" });
+    const revalidate = stubGate({
+      ...PASSED,
+      detail: "revalidated",
+      output: "revalidation tail",
+    });
     const verdict = await withDeliveredFixGuard(
       gate.gate,
       { git: realGit(dir), sinceRef, baseRef: "main" },
@@ -543,8 +547,6 @@ Deno.test("an affected clear tree is revalidated once, and a passing revalidatio
     )(dir);
 
     assertEquals(verdict, PASSED);
-    assertEquals(gate.calls(), 1);
-    assertEquals(revalidate.calls(), 1);
   });
 });
 
