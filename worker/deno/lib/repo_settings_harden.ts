@@ -581,8 +581,8 @@ export const IMMUTABLE_RELEASES_CLOBBER_NOTE =
   "Before turning immutable releases on, stop any workflow adding or replacing an asset on a release that is already published, because an immutable release refuses it; VibeCoder's `.github/workflows/release-tag.yml` does that with `gh release upload --clobber` when a release exists without its `tool-versions.json`, so that branch must be resolved first.";
 
 /**
- * Report-only plan for immutable releases (Issue #5677). Absent or already on
- * plans nothing; otherwise one held, `skipped` step says what was read and
+ * Report-only plan for immutable releases (Issue #5677). Absent plans
+ * nothing; otherwise one held, `skipped` step says what was read and
  * names the `--clobber` conflict. The step is never sent, dry run or not.
  */
 export function planImmutableReleasesReport(
@@ -590,15 +590,16 @@ export function planImmutableReleasesReport(
 ): HardenStep[] {
   const value = snapshot.immutableReleases;
   if (value === undefined) return [];
-  if (value !== "not-found" && value.enabled === true) return [];
   const state = value === "not-found"
     ? "immutable releases read as off (GitHub answered 404, which it also answers a token without admin read)"
+    : value.enabled === true
+    ? "immutable releases are on"
     : value.enabled === false
     ? "immutable releases are off"
     : "the immutable-releases response carried no boolean `enabled`";
   return [{
     kind: "immutable-releases",
-    title: "Turn on immutable releases (report-only — not changed)",
+    title: "Immutable releases (report-only — not changed)",
     method: "PUT",
     endpoint: "immutable-releases",
     held: {
