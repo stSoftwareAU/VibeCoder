@@ -40,6 +40,13 @@ Deno.test("buildIssuePrompt - carries the intent revalidation record, fenced and
     "when it says the commit supersedes or replaces the issue (or part of it), treat that part as superseded; when it authorises the issue's change over the commit, proceed over it; when it is unclear, treat it as an unresolved contradiction.",
   );
   assert(!block.includes("so the work proceeds over it"));
+  // The record's first line carries the reviewed branch heads; this sentence
+  // is what puts them and the classification into the PR evidence, and it is
+  // worker-authored, so it sits outside the fenced record.
+  const copyRule =
+    "Copy the record's first line and your classification into the PR summary's `### Undiscoverable Facts`.";
+  assertStringIncludes(block, copyRule);
+  assert(block.indexOf(copyRule) < block.indexOf(RECORD));
   // The worker's checkout is shallow: the API, not local git history.
   assertStringIncludes(block, "gh api");
   assertStringIncludes(

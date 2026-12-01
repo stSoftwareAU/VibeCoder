@@ -5,9 +5,10 @@
  * their intent with behaviour merged since. This is a cheap overlap filter (no
  * AI review): list commits on the default (and milestone) branch dated since
  * the issue was opened (GitHub's `since` filter is by commit date) that touched
- * a file the issue names or INTENT.md. A file named without a directory is
- * checked only when it is a file at the repository root; otherwise it is
- * listed as not checked. A commit counts as owner-cited when one line of a
+ * a file the issue names or INTENT.md. A named path that no such commit
+ * touched is checked only when it is a file at that path on a reviewed branch;
+ * otherwise (a path relative to a subdirectory, or a bare name not at the root)
+ * it is listed as not checked, never cleared. A commit counts as owner-cited when one line of a
  * trusted owner comment names its `#N` (a ref in the commit subject) or its sha
  * prefix, and that same line carries a supersede/authorise word and no
  * negation; the issue body never does. The worker cannot tell which way such a
@@ -102,7 +103,8 @@ const BARE_NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]+\.[A-Za-z][A-Za-z0-9]{0,9}$/;
 
 /**
  * Extract file paths named in untrusted issue text. A name without a slash is
- * returned as is; the caller checks whether it is a root-level file.
+ * returned as is; the caller checks that each path it cannot see touched is a
+ * file at that path.
  */
 export function extractNamedPaths(
   body: string,
@@ -160,21 +162,21 @@ async function read(
 }
 
 /**
- * True when `name` is a file at the root of `branch`. GitHub answers a missing
- * path with 404 (observed); any other failure is a read failure.
+ * True when `path` is a file at that path on `branch`. GitHub answers a
+ * missing path with 404 (observed); any other failure is a read failure.
  */
-async function isRootFile(
+async function isFileAt(
   gh: GhRunner,
   repo: string,
   branch: string,
-  name: string,
+  path: string,
 ): Promise<boolean> {
   try {
-    const type = await read(gh, `root file ${name}`, [
+    const type = await read(gh, `file ${path} on ${branch}`, [
       "api",
-      `repos/${repo}/contents/${encodeURIComponent(name)}?ref=${
-        encodeURIComponent(branch)
-      }`,
+      `repos/${repo}/contents/${
+        path.split("/").map(encodeURIComponent).join("/")
+      }?ref=${encodeURIComponent(branch)}`,
       "--jq",
       'if type == "array" then "dir" else .type end',
     ]);
@@ -251,19 +253,9 @@ export async function collectIntentRevalidation(
     const extracted = extractNamedPaths(req.issueBody);
     const { unchecked } = extracted;
     const incomplete: string[] = [];
-    const namedPaths: string[] = [];
-    for (const path of extracted.paths) {
-      if (path.includes("/") || await isRootFile(gh, req.repo, def, path)) {
-        namedPaths.push(path);
-      } else {
-        incomplete.push(
-          `\`${path}\` is named without a directory and is not a file at the root of ${def}, so it was not checked`,
-        );
-      }
-    }
     const merged = new Map<string, TouchingCommit>();
     for (const branch of queried) {
-      for (const path of [...namedPaths, ...INTENT_CONTRACT_PATHS]) {
+      for (const path of [...extracted.paths, ...INTENT_CONTRACT_PATHS]) {
         const out = await read(gh, `commits touching ${path} on ${branch}`, [
           "api",
           `repos/${req.repo}/commits?sha=${encodeURIComponent(branch)}&since=${
@@ -296,6 +288,28 @@ export async function collectIntentRevalidation(
             });
           }
         }
+      }
+    }
+    // A named path no commit touched is checked only if it is a file at that
+    // path on a reviewed branch; otherwise the worker could not locate it (a
+    // path written relative to a subdirectory, or a bare name not at the root),
+    // so it is listed as not checked rather than cleared.
+    const touchedAny = new Set([...merged.values()].flatMap((c) => c.paths));
+    const namedPaths: string[] = [];
+    for (const path of extracted.paths) {
+      let located = touchedAny.has(path);
+      for (const branch of queried) {
+        if (located) break;
+        located = await isFileAt(gh, req.repo, branch, path);
+      }
+      if (located) namedPaths.push(path);
+      else {
+        const where = queried.join(" or ");
+        incomplete.push(
+          path.includes("/")
+            ? `\`${path}\` is not a file at that path on ${where} and no commit since the issue was opened touched it, so it was not checked`
+            : `\`${path}\` is named without a directory and is not a file at the root of ${where}, so it was not checked`,
+        );
       }
     }
     const { overlaps, acknowledged, ownDelivered } = classifyTouchingCommits(

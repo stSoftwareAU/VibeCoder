@@ -30,8 +30,8 @@ interface FakeState {
   // branch -> path -> "sha\tsubject" lines, or lines with a commit date
   commits: Record<string, Record<string, Array<string | DatedLine>>>;
   failOn?: (args: string[]) => Error | undefined;
-  /** Files at the root of main; any other contents read answers 404. */
-  rootFiles?: string[];
+  /** Files on every branch; any other contents read answers 404. */
+  files?: string[];
 }
 
 interface DatedLine {
@@ -56,10 +56,10 @@ function makeFake(state: FakeState): GhRunner {
         : Promise.reject(new Error("no such branch"));
     }
     const contents = ep.match(
-      /^repos\/acme\/widgets\/contents\/([^?]+)\?ref=main$/,
+      /^repos\/acme\/widgets\/contents\/([^?]+)\?ref=[^&]+$/,
     );
     if (contents) {
-      return (state.rootFiles ?? []).includes(decodeURIComponent(contents[1]!))
+      return (state.files ?? []).includes(decodeURIComponent(contents[1]!))
         ? Promise.resolve("file\n")
         : Promise.reject(new Error("gh: Not Found (HTTP 404)"));
     }
@@ -79,7 +79,12 @@ function makeFake(state: FakeState): GhRunner {
 }
 
 function newState(over: Partial<FakeState> = {}): FakeState {
-  return { heads: { main: HEAD }, commits: {}, ...over };
+  return {
+    heads: { main: HEAD },
+    commits: {},
+    files: ["worker/deno/lib/a.ts", "worker/deno/lib/b.ts"],
+    ...over,
+  };
 }
 
 function req(over: Partial<RevalidationRequest> = {}): RevalidationRequest {
@@ -611,7 +616,7 @@ Deno.test("12: trustedOwnerCommentBodies keeps trusted, drops worker and untrust
 Deno.test("13: named files over the limit are not a clearance", async () => {
   const r = await collectIntentRevalidation(
     req({ issueBody: MANY_PATHS.join(" ") }),
-    makeFake(newState()),
+    makeFake(newState({ files: MANY_PATHS })),
   );
   assertEquals(r.status, "unverified");
   if (r.status !== "unverified") throw new Error("unexpected");
@@ -623,6 +628,7 @@ Deno.test("13: named files over the limit are not a clearance", async () => {
 
 Deno.test("13b: over-limit files next to an overlap are review with INCOMPLETE", async () => {
   const st = newState({
+    files: MANY_PATHS,
     commits: { main: { "INTENT.md": [`${SHA_Y}\tRewrite intent (#4000)`] } },
   });
   const r = await collectIntentRevalidation(
@@ -646,7 +652,7 @@ Deno.test("13b: over-limit files next to an overlap are review with INCOMPLETE",
 
 Deno.test("14: a root-level file the issue names is checked", async () => {
   const st = newState({
-    rootFiles: ["quality.sh"],
+    files: ["quality.sh"],
     commits: { main: { "quality.sh": [`${SHA_X}\tRewrite the gate (#5700)`] } },
   });
   const r = await collectIntentRevalidation(
@@ -688,6 +694,67 @@ Deno.test("14b: a bare name that is not a root file is not a clearance", async (
   assertEquals(broken.status, "unverified");
   if (broken.status !== "unverified") throw new Error("unexpected");
   assertEquals(broken.reasons, [
-    "root file quality.sh read failed: gh: Server Error (HTTP 502)",
+    "file quality.sh on main read failed: gh: Server Error (HTTP 502)",
+  ]);
+});
+
+Deno.test("14c: a named path the worker cannot locate is not a clearance", async () => {
+  // The issue names `lib/a.ts`; the only touching commit is on the real path
+  // `worker/deno/lib/a.ts`, which the worker cannot match to it.
+  const st = newState({
+    commits: {
+      main: { "worker/deno/lib/a.ts": [`${SHA_X}\tRefactor a (#5700)`] },
+    },
+  });
+  const r = await collectIntentRevalidation(
+    req({ issueBody: "Change `lib/a.ts` to add a section." }),
+    makeFake(st),
+  );
+  assertEquals(r.status, "unverified");
+  if (r.status !== "unverified") throw new Error("unexpected");
+  assertEquals(r.reasons, [
+    "`lib/a.ts` is not a file at that path on main and no commit since the issue was opened touched it, so it was not checked",
+  ]);
+  assert(!renderIntentRevalidation(r).includes("actionable as written"));
+
+  // Next to an overlap, the unlocated path is shown as INCOMPLETE.
+  st.commits.main = { "INTENT.md": [`${SHA_Y}\tRewrite intent (#4000)`] };
+  const o = await collectIntentRevalidation(
+    req({ issueBody: "Change `lib/a.ts` to add a section." }),
+    makeFake(st),
+  );
+  assertEquals(o.status, "review");
+  if (o.status === "unverified") throw new Error("unexpected");
+  assertEquals(o.namedPaths, []);
+  assertStringIncludes(
+    intentRevalidationRecordLine(o),
+    "INCOMPLETE: `lib/a.ts` is not a file at that path on main",
+  );
+
+  // A path deleted since the issue was opened is located by its commit.
+  const del = await collectIntentRevalidation(
+    req({ issueBody: "Change `lib/gone.ts`." }),
+    makeFake(newState({
+      commits: { main: { "lib/gone.ts": [`${SHA_X}\tRemove gone (#5800)`] } },
+    })),
+  );
+  assertEquals(del.status, "review");
+  if (del.status === "unverified") throw new Error("unexpected");
+  assertEquals(del.namedPaths, ["lib/gone.ts"]);
+
+  // On milestone work both reviewed branches are searched and named.
+  const ms = await collectIntentRevalidation(
+    req({
+      issueBody: "Change `lib/a.ts`.",
+      milestoneTitle: "Milestone 1: Auth",
+    }),
+    makeFake(newState({
+      heads: { main: HEAD, "milestone/milestone-1-auth": HEAD2 },
+    })),
+  );
+  assertEquals(ms.status, "unverified");
+  if (ms.status !== "unverified") throw new Error("unexpected");
+  assertEquals(ms.reasons, [
+    "`lib/a.ts` is not a file at that path on main or milestone/milestone-1-auth and no commit since the issue was opened touched it, so it was not checked",
   ]);
 });
