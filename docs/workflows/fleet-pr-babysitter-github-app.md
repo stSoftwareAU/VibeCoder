@@ -92,8 +92,11 @@ No accessible configured repositories, incomplete discovery, authentication
 failures and API errors still fail the pass. Configure the bot as a trusted lock author on every fleet host;
 setup can verify only its own host. The runner's installation token is
 refreshed during long passes. The repair agent gets a separate read-only token
-for the target repository, passed to its container, which is not refreshed during
-the run and needs the App to hold
+for the target repository, passed to its container. The token also reads any
+same-owner GitHub repository that the clone's `Cargo.toml` or `Cargo.lock`
+names as a git dependency, if the installation reaches it, so cargo can fetch
+a private sibling crate (Issue #5704). The token is not refreshed during the
+run, and it needs the App to hold
 Contents, Pull requests, Issues, Checks and Actions read (already granted).
 Keep tokens out of command-line arguments and logs.
 
