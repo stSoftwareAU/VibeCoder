@@ -89,7 +89,11 @@ const REGEX_KEYWORD = /\b(return|typeof|case|in|of|void|yield|await)$/;
  * parser: `//` is always a comment (Python floor division is misread), and a
  * single or double quote string ends at the end of its line.
  */
-export function maskSource(source: string): { text: string[]; code: string[] } {
+export function maskSource(
+  source: string,
+  path = "",
+): { text: string[]; code: string[] } {
+  const shell = /\.(?:sh|bash|bats)$/i.test(path);
   const text: string[] = [];
   const code: string[] = [];
   const s = source;
@@ -179,7 +183,10 @@ export function maskSource(source: string): { text: string[]; code: string[] } {
       i += n - 1;
       continue;
     }
-    if (ch === "/" && s[i + 1] === "*" && !(glued && /[\w.\-]/.test(last!))) {
+    if (
+      ch === "/" && s[i + 1] === "*" &&
+      !(shell && glued && /[\w.\-]/.test(last!))
+    ) {
       inside = "*/";
       comment = true;
       emit("  ", "  ");
@@ -281,24 +288,35 @@ interface Statement {
 }
 
 /** The test declarations and assertions of a test file, as statements. */
-export function protectedStatements(text: string): string[] {
-  return statementsOf(text).filter((s) => s.kind !== "skip").map((s) => s.text);
+export function protectedStatements(text: string, path = ""): string[] {
+  return statementsOf(text, path).filter((s) => s.kind !== "skip").map((s) => s.text);
 }
 
 /** The skip and focus markers of a test file. */
-export function skipMarkers(text: string): string[] {
-  return statementsOf(text).filter((s) => s.kind === "skip").map((s) => s.text);
+export function skipMarkers(text: string, path = ""): string[] {
+  return statementsOf(text, path).filter((s) => s.kind === "skip").map((s) => s.text);
 }
 
-function statementsOf(source: string): Statement[] {
-  const { text, code } = maskSource(source);
+function statementsOf(source: string, path: string): Statement[] {
+  const { text, code } = maskSource(source, path);
   const out: Statement[] = [];
   const push = (t: string, kind: Kind) => out.push({ text: t, kind });
   let afterTestAttribute = false;
   for (let i = 0; i < code.length; i++) {
     const line = code[i]!;
     if (line.trim() === "") continue;
-    if (isSkip(line)) push(text[i]!.trim(), "skip");
+    if (isSkip(line)) {
+      push(text[i]!.trim(), "skip");
+    } else if (/\bignore\s*:\s*$/.test(line)) {
+      // A wrapped Deno ignore property is the same as a one-line property.
+      // Skip intervening masked comments and blanks, but leave the next
+      // code line available for normal declaration/assertion scanning.
+      let next = i + 1;
+      while (next < code.length && code[next]!.trim() === "") next++;
+      if (next < code.length && isSkip(`${line} ${code[next]!.trim()}`)) {
+        push(`${text[i]!.trim()} ${text[next]!.trim()}`, "skip");
+      }
+    }
     if (RUST_ATTRIBUTE.test(line) || JAVA_TEST_ANNOTATION.test(line)) {
       afterTestAttribute = true;
       continue;
@@ -371,14 +389,15 @@ export interface FileLoss {
 export function compareFile(
   baseText: string,
   headText: string,
-  others: readonly { base: string; head: string }[] = [],
+  others: readonly { base: string; head: string; path?: string }[] = [],
+  path = "",
 ): FileLoss {
-  const head = statementsOf(headText);
-  const base = statementsOf(baseText);
+  const head = statementsOf(headText, path);
+  const base = statementsOf(baseText, path);
   const headCount = countOf(head);
   for (const o of others) {
-    const before = countOf(statementsOf(o.base));
-    for (const [sq, n] of countOf(statementsOf(o.head))) {
+    const before = countOf(statementsOf(o.base, o.path ?? ""));
+    for (const [sq, n] of countOf(statementsOf(o.head, o.path ?? ""))) {
       const gained = n - (before.get(sq) ?? 0);
       if (gained > 0) headCount.set(sq, (headCount.get(sq) ?? 0) + gained);
     }
@@ -429,9 +448,10 @@ export function compareFile(
 export function lostStatements(
   baseText: string,
   headTexts: readonly string[],
-  others: readonly { base: string; head: string }[] = [],
+  others: readonly { base: string; head: string; path?: string }[] = [],
+  path = "",
 ): string[] {
-  return compareFile(baseText, headTexts.join("\n"), others).lost;
+  return compareFile(baseText, headTexts.join("\n"), others, path).lost;
 }
 
 export const CAP_REASON =
@@ -579,7 +599,7 @@ export async function scanRemovedProtection(
   // Every other changed test file, for moves: an added file needs only its
   // head; any other needs its merge-base text too, so only what it gained is
   // credited. One the cap leaves unread is not credited (never a mask).
-  const others: { base: string; head: string }[] = [];
+  const others: { base: string; head: string; path: string }[] = [];
   for (const [file, entry] of files) {
     if (edited.includes(file) || !isTestPath(file)) continue;
     if (entry.status === "removed") continue;
@@ -595,7 +615,7 @@ export async function scanRemovedProtection(
       if (probe?.state === "present") baseText = probe.text;
       else if (probe?.state !== "absent") continue;
     }
-    others.push({ base: baseText, head: head.text });
+    others.push({ base: baseText, head: head.text, path: file });
   }
 
   for (const [file, baseText] of bases) {
@@ -606,9 +626,10 @@ export async function scanRemovedProtection(
       ...[...bases].filter(([f]) => f !== file).map(([f, b]) => ({
         base: b,
         head: heads.get(f)!,
+        path: f,
       })),
     ];
-    const loss = compareFile(baseText, heads.get(file)!, credit);
+    const loss = compareFile(baseText, heads.get(file)!, credit, file);
     if (loss.lost.length > 0 || loss.removed.length > 0) {
       result.files.set(file, loss);
     }

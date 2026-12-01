@@ -18,9 +18,9 @@ model calling a test change "meaningful":
   drops a test the base added shows up the same way. An edited file it cannot
   read is reported, also a finding when the file has no note.
 - **(b) Superseded issue text.** An `expected-value` note can quote an older
-  issue. If a statement it replaces was absent from the file before the oldest
-  base commit since that issue was created that does not cite a governing issue
-  holding the quote, the base set it later, and the issue text alone does not
+  issue. If the current statement it replaces was introduced by a base commit
+  since that issue was created that does not cite a governing issue holding the
+  quote, the base set it later, and the issue text alone does not
   authorise the change. Base renames are followed to the old path. That is a
   finding, and a check that cannot run is a finding too.
 
@@ -68,9 +68,10 @@ Several criteria are still partial (below). Part of #5692.
   that cannot run is a finding. Assumption: the issue's "block only demonstrated
   loss" does not override the standard that skipped input is never a pass.
 - **Check (b) asks whether the statement was present before the change.** It
-  reads the file at the parent of the oldest base commit since the issue was
-  created that does not cite a governing issue holding the quote, so an earlier
-  pull request for the same issue is not a newer contract. It follows base
+  reads parent snapshots newest first to identify the introduction of the
+  current statement, rather than attributing it to an unrelated older edit.
+  A commit citing a governing issue holding the quote is not a newer contract.
+  It follows base
   renames (up to three) to the old path, and uses the base path for a file the
   PR renamed. It does not match patch lines. A move or re-wrap after the issue
   is therefore not a "newer contract", and a base change to one line of a
@@ -97,8 +98,8 @@ flowchart TD
     S -->|changed in place, review none| F4[finding: change not reviewed]
     S -->|cannot scan, no note| F2[finding: not scanned]
     A --> N[checkNote per testChangeNotes entry]
-    N -->|expected-value, file lost statements| C[checkSuperseded:<br/>present before the oldest base commit since the issue that does not cite it?]
-    C -->|absent before: base set it later| F3[finding: superseded issue text]
+    N -->|expected-value, file lost statements| C[checkSuperseded:<br/>walk parent snapshots to identify the introducing commit]
+    C -->|introduced later by a foreign commit| F3[finding: superseded issue text]
     C -->|present before, or no commits since| OK[approved if every other check passes]
 ```
 
@@ -211,8 +212,8 @@ exceptions the standard allows.
 - **violation** — Writing a gate over text: the re-wrapped variant in the
   superseded check — evidence:
   `.claude/skills/review-fleet-prs/scripts/test_change_policy.ts:1117` — reason:
-  fixed in this diff. Supersession is now a presence check at the parent of the
-  oldest post-issue base commit, with a re-wrapped fixture.
+  fixed in this diff. Supersession compares presence at successive parent
+  snapshots, with a re-wrapped fixture and a mixed-history fixture.
 - **violation** — No silent pass on unread input (languages, absent-at-head,
   compare-list cap, unscannable file with an `expected-value` note) — evidence:
   `.claude/skills/review-fleet-prs/scripts/regression_scan.ts:227` — reason:
@@ -340,3 +341,17 @@ Not checked:
   `skip markers: a newly ignored or skipped test is a removal, whatever the review`.
 - `CODING-STANDARDS.md` and its twin now say a file with no recognised
   statements passes unreported.
+
+## Review round 3 follow-up
+
+- In non-shell test paths, adjacent block comments are recognised; shell-glob
+  handling uses the file path. Added an assessor regression for a commented-out
+  assertion after `void 0/*`.
+- Wrapped Deno `ignore:` values are checked across masked blank/comment lines.
+  Added assessor fixtures for true, a condition, and false.
+- Supersession identifies the most recent introduction of the current statement
+  in the bounded base history, ignoring formatting-only changes. Mixed history
+  with a same-issue introduction is permitted; a foreign introduction remains
+  a finding.
+- Changes prepared through the GitHub connector; targeted Deno tests and full
+  Quality are not independently run locally and must pass before merge.

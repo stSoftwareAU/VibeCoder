@@ -1488,9 +1488,9 @@ limits, left to the model's review: an assertion disabled by dead code
 (`if (false)`) or an early `return`, and a removal offset by an added
 statement of the same kind in the same file. (b) For an `expected-value` note whose quote
 is found in a governing issue and whose file lost statements, it is a finding
-when a replaced statement was absent from the file before the oldest base
-commit since that issue was created that does not cite a governing issue
-holding the quote (base renames are followed); when that check cannot run, it
+when the current replaced statement was introduced by a base commit since the
+issue was created that does not cite a governing issue holding the quote.
+Walk parent snapshots newest first, following base renames; when that check cannot run, it
 is a finding too. Identical source lines or call counts are never demanded; a
 moved or replacement test, and removal of a "how" assertion, stay allowed with
 a note.

@@ -393,7 +393,7 @@ Deno.test("an old issue changes the expected amount despite a newer base contrac
     parentFiles: PARENT_FILES,
   }, { notes: [feeNote()] });
   assertEquals(r.retry, undefined);
-  assertFinding(r, "oldest c0ffee1");
+  assertFinding(r, "introduced by c0ffee1");
   assertFinding(r, "one of 1 base commits since");
   assertFinding(
     r,
@@ -873,16 +873,17 @@ Deno.test("look-alike: a /* inside a string or glob is not a comment opener", ()
       "run ls tests/*.ts",
     ]
   ) {
+    const path = line.startsWith("run ") ? "tests/fee.bats" : "tests/fee_test.ts";
     // A removal after the line is still lost.
     assertEquals(
-      lostStatements(line + "\n" + TWO_TESTS, [line + "\n" + ONE_TEST]),
+      lostStatements(line + "\n" + TWO_TESTS, [line + "\n" + ONE_TEST], [], path),
       [
         'Deno.test("charges the express fee", () => {',
         'assertEquals(fee("express"), 9);',
       ],
     );
     // Adding the line above an unchanged test loses nothing.
-    assertEquals(lostStatements(ONE_TEST, [line + "\n" + ONE_TEST]), []);
+    assertEquals(lostStatements(ONE_TEST, [line + "\n" + ONE_TEST], [], path), []);
   }
 });
 
@@ -1113,12 +1114,41 @@ Deno.test("superseded: a same-issue commit does not hide an older foreign one", 
         },
         FEE_COMMIT,
       ],
+      parentFiles: {
+        ...PARENT_FILES,
+        [BASE_COMMIT]: { "tests/fee_test.ts": BASE_FEE },
+      },
     }),
     { notes: [feeNote()] },
   );
-  assertFinding(r, "oldest c0ffee1");
+  assertFinding(r, "introduced by c0ffee1");
   assertFinding(r, "one of 1 base commits since that do not cite it");
   assertEquals(r.approved, []);
+});
+
+Deno.test("superseded: a same-issue introduction after unrelated history is authorised", async () => {
+  const SAME = "d00d" + "2".repeat(36);
+  const r = await assess(
+    supersededFx({
+      commits: [
+        {
+          ...FEE_COMMIT,
+          sha: SAME,
+          date: "2026-07-01T00:00:00Z",
+          message: "Fee part one (#77)",
+          parent: BASE_COMMIT,
+        },
+        { ...FEE_COMMIT, message: "Reformat imports" },
+      ],
+      parentFiles: {
+        ...PARENT_FILES,
+        [BASE_COMMIT]: { "tests/fee_test.ts": PARENT_FEE },
+      },
+    }),
+    { notes: [feeNote()] },
+  );
+  assertEquals(r.findings, []);
+  assertEquals(r.approved.length, 1);
 });
 
 Deno.test("citesIssue: the number must end, and a bare #N needs no word before it", () => {
@@ -1196,7 +1226,7 @@ Deno.test("superseded: a foreign change on the old path before the rename is sti
     },
     { notes: [feeNote()] },
   );
-  assertFinding(r, "oldest c0ffee1");
+  assertFinding(r, "introduced by c0ffee1");
   assertEquals(r.approved, []);
 });
 
@@ -1238,6 +1268,37 @@ Deno.test("skip markers: a newly ignored or skipped test is a removal, whatever 
   );
   const kept = "#[test]\n#[ignore]\nfn a() {}\n";
   assertEquals(compareFile(kept, kept).removed, []);
+});
+
+Deno.test("adjacent block comment removes protection in a TypeScript test", async () => {
+  const base = BASE_FEE;
+  const head = base.replace("  assertEquals(fee, 7);", "  void 0/*\n  assertEquals(fee, 7);\n  */;");
+  assertEquals(compareFile(base, head).removed, ["assertEquals(fee, 7);"]);
+  const r = await assess({
+    base: { "tests/fee_test.ts": base },
+    head: { "tests/fee_test.ts": head },
+  });
+  assertFinding(r, "test protection removed with no review note");
+});
+
+Deno.test("wrapped Deno ignore values preserve false controls and catch skipped tests", async () => {
+  const base = 'Deno.test({\n  name: "fee",\n  fn() {\n    assertEquals(fee, 5);\n  },\n});\n';
+  for (const value of ["true", "shouldSkip"]) {
+    const head = base.replace("  fn()", `  ignore:\n    // reason\n    ${value},\n  fn()`);
+    assert(compareFile(base, head).removed.length > 0);
+    const r = await assess({
+      base: { "tests/fee_test.ts": base },
+      head: { "tests/fee_test.ts": head },
+    });
+    assertFinding(r, "test protection removed with no review note");
+  }
+  const enabled = base.replace("  fn()", "  ignore:\n    false,\n  fn()");
+  assertEquals(compareFile(base, enabled).removed, []);
+  const r = await assess({
+    base: { "tests/fee_test.ts": base },
+    head: { "tests/fee_test.ts": enabled },
+  });
+  assertEquals(r.findings, []);
 });
 
 Deno.test("known limits, pinned: dead-code wrapping and an early return are not detected", () => {

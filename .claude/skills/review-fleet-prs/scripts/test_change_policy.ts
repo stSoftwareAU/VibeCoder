@@ -1227,40 +1227,48 @@ async function checkSuperseded(
     ref = oldest.parent;
   }
 
-  // Commits that served a governing issue holding the quote are not newer
-  // contracts; the oldest remaining one marks where the newer contract starts.
+  // Attribute the current statement to its actual introduction, walking
+  // back through parent snapshots. An unrelated older change is not proof
+  // of supersession; a same-issue delivery may have introduced the statement.
   const foreign = all.filter((c) =>
     !holding.some((i) => citesIssue(c.message, i, ctx.pr.repo))
   );
   if (foreign.length === 0) return { problems: [] };
-  const oldest = foreign[foreign.length - 1]!;
-  let parentText = "";
-  if (/^[0-9a-f]{40}$/.test(oldest.parent)) {
-    const before = await readAt(oldest.parent, oldest.beforePath);
-    if (before.retry !== undefined) {
-      return { problems: [], retry: before.retry };
-    }
-    if (before.bad === true) {
-      return cannotRun(
-        "the file could not be read as text before the first base change since the issue",
-      );
-    }
-    parentText = before.text ?? "";
-  }
-  const present = new Set(protectedStatements(parentText).map(squash));
+  const pending = new Map(lost.map((statement) => [squash(statement), statement]));
+  pending.delete("");
   const problems: Problem[] = [];
-  for (const statement of lost) {
-    const sq = squash(statement);
-    if (sq === "" || present.has(sq)) continue;
-    problems.push({
-      problem:
-        `the test change replaces an expectation the base branch set after ${issueRef} was filed (${issueTime}), in one of ${foreign.length} base commits since that do not cite it (oldest ${
-          oldest.sha.slice(0, 7)
-        }, ${oldest.date}): issue text alone does not authorise replacing a newer contract — ${
-          codeSpan(statement)
-        }`,
-      fix: SUPERSEDED_FIX,
-    });
+  for (const commit of all) {
+    if (pending.size === 0) break;
+    let parentText = "";
+    if (/^[0-9a-f]{40}$/.test(commit.parent)) {
+      const before = await readAt(commit.parent, commit.beforePath);
+      if (before.retry !== undefined) {
+        return { problems: [], retry: before.retry };
+      }
+      if (before.bad === true) {
+        return cannotRun(
+          "the file could not be read as text before a base change since the issue",
+        );
+      }
+      parentText = before.text ?? "";
+    }
+    const present = new Set(
+      protectedStatements(parentText, commit.beforePath).map(squash),
+    );
+    for (const [sq, statement] of pending) {
+      if (present.has(sq)) continue;
+      // This is the most recent introduction of the current expectation.
+      // A formatting-only commit leaves the squashed statement present.
+      pending.delete(sq);
+      if (holding.some((i) => citesIssue(commit.message, i, ctx.pr.repo))) {
+        continue;
+      }
+      problems.push({
+        problem:
+          `the test change replaces an expectation the base branch set after ${issueRef} was filed (${issueTime}), introduced by ${commit.sha.slice(0, 7)} (${commit.date}), one of ${foreign.length} base commits since that do not cite it: issue text alone does not authorise replacing a newer contract — ${codeSpan(statement)}`,
+        fix: SUPERSEDED_FIX,
+      });
+    }
   }
   return { problems };
 }
