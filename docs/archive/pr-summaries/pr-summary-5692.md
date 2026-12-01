@@ -232,12 +232,12 @@ the exceptions the standard allows.
   `pr_review_brief_shared_3395_test.ts` gave 98 passed, 0 failed. The 4655,
   wiring 4655, regression 5692 and milestone-completion tests gave 357 passed,
   0 failed.
-- `./quality.sh` on a92bdeae5 failed on one test only:
+- `./quality.sh` on e2ab9599d: "Result: PASSED (with skipped checks)". Config
+  integration (no `.config.json`) and checkov (not installed) were skipped.
+  The run before it, on a92bdeae5, failed only
   `worker/deno/tests/dummy_test_scan_5016_test.ts::large named registrations avoid quadratic lookup`.
-  That is a wall-clock growth ratio (2368 ms against a 2275 ms allowance) in a
-  file this PR does not touch, on a host with load average about 3. Run on its
-  own with `--filter`, it passed. Every other stage passed (config integration
-  and checkov were skipped: no `.config.json`, checkov not installed).
+  That test is a wall-clock growth ratio in a file this PR does not touch, and
+  it passed when run on its own.
 
 Not checked:
 
