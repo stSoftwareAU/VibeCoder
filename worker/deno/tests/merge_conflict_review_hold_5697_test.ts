@@ -212,7 +212,7 @@ Deno.test("conflict review hold does not hold when the babysitter paused its rep
   });
   assertEquals(result, { held: false });
   assertEquals(infos.length, 1);
-  assertStringIncludes(infos[0], "paused its repair");
+  assertStringIncludes(infos[0] ?? "", "paused its repair");
 });
 
 Deno.test("conflict review hold still holds when the babysitter's hand-off is for a different head", async () => {
@@ -260,8 +260,8 @@ Deno.test("conflict review hold resolves the conflict and warns when the head re
   });
   assertEquals(result, { held: false });
   assertEquals(warns.length, 1);
-  assertStringIncludes(warns[0], `${REPO}#${PR}`);
-  assertStringIncludes(warns[0], "boom");
+  assertStringIncludes(warns[0] ?? "", `${REPO}#${PR}`);
+  assertStringIncludes(warns[0] ?? "", "boom");
 });
 
 Deno.test("conflict review hold resolves the conflict and warns when the head is not a commit SHA", async () => {
@@ -271,7 +271,7 @@ Deno.test("conflict review hold resolves the conflict and warns when the head is
   });
   assertEquals(result, { held: false });
   assertEquals(warns.length, 1);
-  assertStringIncludes(warns[0], `${REPO}#${PR}`);
+  assertStringIncludes(warns[0] ?? "", `${REPO}#${PR}`);
 });
 
 Deno.test("conflict review hold stays held and warns when the comments read throws", async () => {
@@ -281,7 +281,7 @@ Deno.test("conflict review hold stays held and warns when the comments read thro
   });
   assertEquals(result, { held: true, headSha: HEAD, reviewIds: [71] });
   assertEquals(warns.length, 1);
-  assertStringIncludes(warns[0], "comments down");
+  assertStringIncludes(warns[0] ?? "", "comments down");
 });
 
 Deno.test("changeRequestSkipReason returns own-review for the host's own review", () => {

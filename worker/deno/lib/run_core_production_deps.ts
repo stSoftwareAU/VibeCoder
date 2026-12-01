@@ -3620,7 +3620,8 @@ export async function createProductionRunCoreDeps(
         // merge push.
         prLiveState: (conflict) =>
           readPrLiveState(conflict.repo, conflict.prNumber, runGhCommand),
-        // Issue #5697: a sent-back PR waits for the review repair, which merges the base and answers the findings in one push.
+        // Issue #5697: a sent-back PR waits for the review repair, which merges
+        // the base and answers the findings in one push.
         reviewHold: (conflict) =>
           readConflictReviewHold(conflict.repo, conflict.prNumber, {
             githubUser,
