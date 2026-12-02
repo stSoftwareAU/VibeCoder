@@ -19,14 +19,14 @@ milestone branch.
   detects the implicit cycle, directly or transitively. It raises the existing
   deduplicated partial rollup (#2830) for the milestone, so the merged work
   reaches the default branch through the normal review and CI gates.
-- **Behaviour change to the existing cross-milestone hold.** The landed
-  lookup (`dependency_landed.ts`, #2834) is shared with the cross-milestone
+- **Behaviour change to the existing cross-milestone hold.** The landed lookup
+  (`dependency_landed.ts`, #2834) is shared with the cross-milestone
   `Depends on` hold (#2173). It now also finds a dependency merged into its
   milestone branch with no closing reference, by its merged `issue-<N>-…` PR
   into that branch. So an existing cross-milestone `Depends on` hold now also
   releases when that PR's merge commit is in a merged partial rollup or the
-  default branch. Before, such a dependency was never treated as landed, and
-  its dependant stayed held until the milestone closed.
+  default branch. Before, such a dependency was never treated as landed, and its
+  dependant stayed held until the milestone closed.
 - **Idle census and diagnostics.** Both now model the deployment hold, so a held
   issue is not reported as a false idle inversion.
 - **Docs.** The design principles, the dependency and issue-processing workflow
@@ -74,9 +74,9 @@ Some asks are not done; see Acceptance Criteria. Part of #5725.
   `Depends on deployment of #N` reads as a plain `Depends on #N`, so it still
   defers only on a dependency it reads as open. Tests through
   `workOnIssueDeclaredHandoff` pin this for an open and a closed #N. The
-  record-block grammar accepts exactly
-  `Requires deployment of #N`, so the content-approval digest ignores the
-  worker's own write. The issue prompt and the docs say so.
+  record-block grammar accepts exactly `Requires deployment of #N`, so the
+  content-approval digest ignores the worker's own write. The issue prompt and
+  the docs say so.
 - **What is not extended.** The milestone summary-PR hold
   (`milestone_dependency_hold.ts`, Issue #3014) is deliberately left alone.
   Holding the milestone's own rollup on a same-milestone deployment prerequisite
@@ -157,23 +157,25 @@ Issue numbers the diff cites as provenance:
   unrelated work." — reviewer: missing — reason: true open-issue `Depends on`
   cycles keep the existing circular-dependency handling; there is no intent
   reconciliation, edge pruning, ordered plan or owner question.
-- **partial** — "Persist recovery state and fingerprint the blocker" —
-  evidence: `worker/deno/lib/blocked_deferral.ts`,
+- **partial** — "Persist recovery state and fingerprint the blocker" — evidence:
+  `worker/deno/lib/blocked_deferral.ts`,
   `worker/deno/lib/worker_record_block.ts`,
   `worker/deno/tests/handle_no_changes_blocked_deferral_test.ts` — reviewer:
-  partial — reason: the hold persists as the recorded `Requires deployment of
-  #N` line and the marked partial-rollup PR, but no blocker fingerprint exists.
+  partial — reason: the hold persists as the recorded
+  `Requires deployment of
+  #N` line and the marked partial-rollup PR, but no
+  blocker fingerprint exists.
 - **missing** — "If a standalone verification task can safely be detached, use
   existing milestone APIs and preserve its dependencies and acceptance
-  criteria." — reviewer: missing — reason: no detach path was added; the
-  partial rollup is the only remedy while the issue is held open.
+  criteria." — reviewer: missing — reason: no detach path was added; the partial
+  rollup is the only remedy while the issue is held open.
 - **partial** — "Detect direct and transitive cycles and the absence of an
   eligible next action." — evidence:
   `worker/deno/tests/milestone_deadlock_test.ts`,
   `worker/deno/tests/milestone_deadlock_rollup_test.ts` — reviewer: partial —
   reason: direct, same-milestone and transitive deadlocks over `Depends on` and
-  deployment edges are detected; nothing detects the absence of an eligible
-  next action.
+  deployment edges are detected; nothing detects the absence of an eligible next
+  action.
 
 ## Test Plan
 
@@ -185,9 +187,9 @@ Issue numbers the diff cites as provenance:
   - Held: a closed prerequisite in the candidate's own open milestone until
     deployed; an open prerequisite; an open prerequisite whose milestone lookup
     rejects, still named as not resolved with no milestone hold; a rejected
-    open-milestone lookup; a throwing
-    state lookup; a rejected landed lookup; a prerequisite merged into its
-    milestone branch that no merged partial rollup yet contains.
+    open-milestone lookup; a throwing state lookup; a rejected landed lookup; a
+    prerequisite merged into its milestone branch that no merged partial rollup
+    yet contains.
   - Released (positive controls): the same prerequisite once landed; a plain
     same-milestone dependency on close; a closed milestone; no milestone; and no
     milestone scope.
@@ -199,8 +201,8 @@ Issue numbers the diff cites as provenance:
   - New: held when no merged partial rollup contains it yet.
   - New: a closed-unmerged PR whose SHA is on the default branch still does not
     land the issue, and the log line names why.
-  - Every case asserts the returned boolean (and log line), not which `gh`
-    calls were made.
+  - Every case asserts the returned boolean (and log line), not which `gh` calls
+    were made.
 - `worker/deno/tests/milestone_deadlock_test.ts`:
   - New: a same-milestone deployment cycle and a transitive one. Four acyclic
     controls (no milestone, no back-edge, landed, milestone closed).
@@ -235,16 +237,16 @@ Issue numbers the diff cites as provenance:
     comment wording, and no close or label.
 - `worker/deno/tests/declared_handoff_phase_3088_test.ts`: two new tests,
   driving the real `workOnIssueDeclaredHandoff` on the committed path. A
-  `## Blocked:` heading with only `Requires deployment of #20` continues to a
-  PR whether #20 is open or closed: no comment, body edit, label, close or
+  `## Blocked:` heading with only `Requires deployment of #20` continues to a PR
+  whether #20 is open or closed: no comment, body edit, label, close or
   unassign.
 - `worker/deno/tests/worker_record_block_test.ts`:
   - New: a deployment line is machine-owned and strips byte-exactly.
   - New: a mixed block is machine-owned.
   - New: five malformed variants are refused, each paired with the legal form.
-- Red check for the verifier fixes: with the prior head's
-  `blocked_outcome.ts` restored, the two new `blocked_outcome_test.ts` tests and
-  the two new `declared_handoff_phase_3088_test.ts` tests failed
+- Red check for the verifier fixes: with the prior head's `blocked_outcome.ts`
+  restored, the two new `blocked_outcome_test.ts` tests and the two new
+  `declared_handoff_phase_3088_test.ts` tests failed
   (`FAILED | 54 passed | 4 failed`).
 - On the final head, `deno test` over the twelve files above plus the
   `pr_ci_processor*_test.ts` files (the CI-fix caller of `detectBlockedOutcome`)
