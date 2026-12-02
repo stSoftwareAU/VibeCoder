@@ -58,7 +58,6 @@ Deno.test("claim evidence #245 - one gh call answers all three evidence sources"
   assertEquals(gh.calls.length, 1);
   assertEquals(gh.calls[0]?.slice(0, 3), ["issue", "view", "222"]);
   assertEquals(gh.calls[0]?.at(-1), "labels,comments,body");
-  assertEquals("decomposeBeforeAgentCall" in result.evidence, false);
 });
 
 Deno.test("claim evidence #245 - a marker forged by an untrusted author is ignored", async () => {

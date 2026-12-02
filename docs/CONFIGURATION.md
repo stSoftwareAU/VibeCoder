@@ -2480,15 +2480,17 @@ also reads the self-heal decision the execute phase uses
 (`decideSelfHealRecovery`, through `decideSelfHealFromThread`). Only a
 `decompose` verdict is used at claim time: the issue is then claimed with no
 adaptive floor (required runway 0), because the next run hands it to planning
-before any billed agent call and needs no execute runway. The evidence reads
-"repeated no-progress timeouts: the next run hands the issue to planning before
-any agent call (Issue #5726)". Every other verdict (`resume`, `narrow-scope`,
-`proceed`, `defer-external`) leaves the floor as above. A reply without a
-`body` string is a lookup error: it is logged and the claim proceeds on the
-plain runway floor. The claim-time read can be stale, so the execute phase
-re-reads the decision and is what actually hands off; if that hand-off is
-refused or fails it falls back to `narrow-scope` on whatever runway is left,
-and the hard-cap kill preserves the work as usual.
+before any billed agent call and needs no execute runway. The claim logs one
+`[adaptive-floor]` line naming the issue and that evidence, for example
+`[adaptive-floor] o/r#222: no adaptive floor — repeated no-progress timeouts:
+the next run hands the issue to planning before any agent call (Issue #5726)`.
+Every other verdict (`resume`, `narrow-scope`, `proceed`, `defer-external`)
+leaves the floor as above. A reply without a `body` string is a lookup error:
+it is logged and the claim proceeds on the plain runway floor. The claim-time
+read can be stale, so the execute phase re-reads the decision and is what
+actually hands off; if that hand-off is refused or fails it falls back to
+`narrow-scope` on whatever runway is left, and the hard-cap kill preserves the
+work as usual.
 
 ```mermaid
 flowchart TD

@@ -2834,6 +2834,14 @@ async function deferClaimForAdaptiveFloor(
   if (decision.claim) {
     // The floor no longer defers this issue, so its starvation streak ends.
     await deps.clearAdaptiveFloorDeferral?.(key);
+    // Issue #5726: a claim with no floor at all is otherwise silent.
+    if (evidence.decomposeBeforeAgentCall) {
+      log(
+        `[adaptive-floor] ${key}: no adaptive floor — ${
+          decision.evidence.join("; ")
+        }`,
+      );
+    }
     return false;
   }
 
