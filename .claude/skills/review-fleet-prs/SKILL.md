@@ -89,9 +89,9 @@ escalation.
    head and merge-base reads before any other file, within a 60-read cap.
    Check (b) covers an `expected-value` note whose quote is in a governing
    issue and whose file lost statements: a finding when a replaced statement
-   was missing from the file before the first base change since the issue's
-   creation whose commit message cites no governing issue holding the quote
-   (renames followed), or when that check cannot run. The pre-PR verifier does not run
+   was introduced by a base commit since the issue's creation whose commit
+   message cites no governing issue holding the quote (parent snapshots walked
+   newest first, renames followed), or when that check cannot run. The pre-PR verifier does not run
    them.
    - An unjustified removal, skip, weakening or lowered threshold, deletion of
      a failing useful test, or a test changed to make the build pass is a
