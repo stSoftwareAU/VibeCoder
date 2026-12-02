@@ -1813,3 +1813,39 @@ Deno.test({
     }
   },
 });
+
+Deno.test("run.ps1 - holds ES_SYSTEM_REQUIRED on Windows for its lifetime (Issue #5738)", async () => {
+  // The Windows twin of run.sh's caffeinate: SetThreadExecutionState with
+  // ES_CONTINUOUS | ES_SYSTEM_REQUIRED keeps idle sleep away until the
+  // launcher's process exits. Windows only, and best-effort. Runs everywhere,
+  // PowerShell or not: it is the contract that is asserted.
+  const source = executableLines(
+    await Deno.readTextFile(`${REPO_ROOT}/run.ps1`),
+    "powershell",
+  ).join("\n");
+  const call = source.indexOf("SetThreadExecutionState(");
+  assert(call !== -1, "run.ps1 must call SetThreadExecutionState");
+  const guard = source.lastIndexOf("if ($script:VibeIsWindows)", call);
+  assert(guard !== -1, "the call must be guarded by $script:VibeIsWindows");
+  assertStringIncludes(source, "2147483648"); // ES_CONTINUOUS, 0x80000000
+  assertStringIncludes(source, "Add-Type");
+});
+
+Deno.test({
+  name: "run.ps1 - takes no sleep assertion off Windows (Issue #5738)",
+  ignore: ignore || Deno.build.os === "windows",
+  fn: async () => {
+    const harness = await setupHarness({ STUB_IMAGE_INSPECT_EXIT: "0" });
+    try {
+      const outcome = await runLauncher(harness);
+      assertEquals(outcome.code, 0, outcome.stderr);
+      assertEquals(
+        (outcome.stdout + outcome.stderr).includes("idle-sleep"),
+        false,
+        "a non-Windows run.ps1 must leave sleep alone",
+      );
+    } finally {
+      await harness.cleanup();
+    }
+  },
+});
