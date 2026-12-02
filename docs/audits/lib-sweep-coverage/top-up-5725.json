@@ -1,0 +1,12 @@
+{
+  "issue": 5725,
+  "chunk": "top-up-5725",
+  "title": "top-up: deployment prerequisite parser",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5725",
+  "definition": "module added so a verification issue can declare that another issue's code must be on the default branch: deployment_prerequisites.ts (#5725)",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/deployment_prerequisites.ts"
+  ],
+  "sweptAt": "4b93102e90ca991e5427d68e7e381c4a9684a311"
+}
