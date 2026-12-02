@@ -1,0 +1,13 @@
+{
+  "issue": 5726,
+  "chunk": "top-up-5726",
+  "title": "top-up: self-heal repeated timeouts",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5726",
+  "definition": "modules added so a run can tell productive timeouts from repeated no-progress ones and change the recovery: work_fingerprint.ts, self_heal_recovery.ts (#5726)",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/self_heal_recovery.ts",
+    "worker/deno/lib/work_fingerprint.ts"
+  ],
+  "sweptAt": "dbf65f2f73d80cf46ffa37783a894a437487f5de"
+}
