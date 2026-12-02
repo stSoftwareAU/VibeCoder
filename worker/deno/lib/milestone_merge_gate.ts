@@ -959,8 +959,8 @@ export async function checkMergedTree(
   let skippedCargo = false;
   for (const project of projects) {
     if (project.kind === "cargo" && skipCargo) {
-      // The host is above its floor and short of cargo headroom, and
-      // pruning freed nothing. Running cargo here is what would take free
+      // The host is above its floor and short of cargo headroom after
+      // pruning (Issue #5739). Running cargo here is what would take free
       // space through the floor, so the merge lands and CI builds it.
       skippedCargo = true;
       continue;

@@ -70,7 +70,10 @@
  *
  * Issue #4360: a build already running is held to the same floor. The claim
  * gate only stops new claims, so {@link parkInFlightBuild} checks admission
- * before an agent or discrimination build. A checkout with no cargo
+ * before an agent or discrimination build. The issue-run quality gate, which
+ * runs no cargo build itself, parks only below the floor: short of the
+ * headroom alone it runs and records the cargo builds as left to CI
+ * (Issue #5739). A checkout with no cargo
  * project is held to the floor only, and its idle sibling target directories
  * are not pruned for it, because only cargo writes to the ephemeral cargo root
  * (Issue #4413). {@link parkRunningBuild}
@@ -285,9 +288,11 @@ export interface CargoBudgetVerdict {
   /** One line for the log. */
   detail: string;
   /**
-   * Free space is at or above the floor and short of floor + headroom, and
-   * pruning freed nothing. Cargo must not run; a merge-only sync may land
-   * and the repository's CI builds the tree (Issue #4326).
+   * Free space is at or above the floor and still short of floor + headroom
+   * after pruning. Cargo must not run; a merge-only sync may land and the
+   * repository's CI builds the tree (Issue #4326). A partial prune does not
+   * change that: the verdict is judged on the remaining shortfall against the
+   * floor, not on whether anything was pruned (Issue #5739).
    */
   skipCargoBuild: boolean;
 }
@@ -436,14 +441,15 @@ export async function enforceEphemeralCargoBudget(
         `${prunedNote} (Issue #3178)`,
     };
   }
-  // Above the floor, with nothing pruned, a merge must not wait on cargo.
-  // The host stays at or above its floor because cargo does not run; CI
-  // builds the merged tree (Issue #4326). A prune that freed some bytes and
-  // is still short keeps refusing, so a partial free cannot start a build.
-  if (pruned === 0 && input.hostFreeBytes >= input.floorBytes) {
+  // Above the floor and still short, a merge must not wait on cargo. The host
+  // stays at or above its floor because cargo does not run; CI builds the
+  // merged tree (Issue #4326). `proceed` stays false, so a partial prune
+  // cannot start a build; it no longer turns the skip into a refusal either
+  // (Issue #5739: 0.1 GB pruned on GRQ-25 did exactly that).
+  if (input.hostFreeBytes >= input.floorBytes) {
     return {
       proceed: false,
-      prunedBytes: 0,
+      prunedBytes: pruned,
       skipCargoBuild: true,
       detail: `ephemeral cargo root over budget (${terms}) — ${prunedNote} ` +
         `and ${formatGb(shortfall)} is still short, so ` +
@@ -822,7 +828,8 @@ export async function parkRunningBuild(): Promise<string | null> {
  * Whether cargo must not run for `checkoutPath` (Issue #4326).
  *
  * True only when the host is above its floor, the runtime refuses the trim,
- * and pruning idle target directories freed nothing. No registered probe
+ * and pruning idle target directories did not cover the headroom (Issue
+ * #5739: a partial prune still skips). No registered probe
  * (tests, ad hoc callers) never skips.
  */
 export async function shouldSkipEphemeralCargoBuild(

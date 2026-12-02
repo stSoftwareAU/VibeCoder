@@ -28,6 +28,7 @@ import {
 import { formatDetailedFailureMessage } from "../failure_message.ts";
 import {
   formatGateStageOutcomes,
+  type GateStageOutcome,
   stageOutcomesFrom,
 } from "../gate_stage_outcome.ts";
 import { redactedHeadTail } from "../redacted_text.ts";
@@ -36,7 +37,13 @@ import {
   isInfrastructureFailure,
 } from "../failure_diagnosis.ts";
 import { shouldRetryInfrastructureFailure } from "../infra_retry.ts";
-import { parkInFlightBuild } from "../heavy_build_gate.ts";
+import {
+  CARGO_BUILD_SKIPPED_FOR_MERGE,
+  deferralSkipsCargoForMerge,
+  HostDiskParkError,
+  parkInFlightBuild,
+} from "../heavy_build_gate.ts";
+import { protectiveStopOf } from "../protective_stop.ts";
 import { isBaselineAwareQualityGateEnabled } from "../baseline_aware_gate.ts";
 import {
   decideGateBypass,
@@ -57,7 +64,10 @@ import {
   GUEST_MEMORY_FLOOR_MARKER,
   GuestMemoryFloorError,
 } from "../guest_memory_floor.ts";
-import { releaseRunAtFinishDeadline } from "./run_wip_preservation.ts";
+import {
+  releaseInterruptedRun,
+  releaseRunAtFinishDeadline,
+} from "./run_wip_preservation.ts";
 
 /**
  * Result of a single quality-gate body pass — see `runQualityGateBody`.
@@ -77,6 +87,39 @@ interface QualityGateBodyResult {
    * failure is not from the quality gate itself (e.g. runQualityGate errored).
    */
   qualityFailureMessage?: string;
+}
+
+/**
+ * The stage recorded when the cargo headroom is short with the host above its
+ * floor (Issue #5739), so the run-stats comment says cargo was left to CI.
+ */
+const CARGO_DEFERRED_STAGE: GateStageOutcome = {
+  name: "cargo builds",
+  status: "SKIPPED",
+  reason: `${CARGO_BUILD_SKIPPED_FOR_MERGE} (Issue #4326): the host is above ` +
+    `its disk floor but short of the cargo headroom (Issue #5739)`,
+};
+
+/**
+ * Release the run for a host-disk park at the quality gate, keeping the
+ * agent's work on the issue branch (Issues #5077, #5739).
+ */
+function releaseHostDiskPark(
+  ctx: IssueContext,
+  state: PhaseState,
+  deps: WorkerDeps,
+  stop: HostDiskParkError,
+): Promise<PhaseResult> {
+  return releaseInterruptedRun(ctx, state, deps, {
+    category: "host_disk",
+    cause: "host-disk-park",
+    prefix: stop.message,
+    logMessage:
+      "The host disk is below its floor at the quality gate; parking and " +
+      "preserving the work for the next claim (Issue #5739)",
+    agentStarted: true,
+    error: stop,
+  });
 }
 
 /** Characters of quality output carried into the fix prompt. */
@@ -498,19 +541,34 @@ async function runQualityGateBody(
   const logger = deps.logger;
   const maxAttempts = 2; // Initial check + 1 fix attempt
 
-  // The gate runs the repository's own cargo or deno. Below the floor that
-  // build is the host's fault, and it is not recorded as a failed gate
-  // (Issue #4360).
-  const park = await parkInFlightBuild(state.repoPath);
-  if (park) {
-    logger.warn(park, { repo });
+  // Below the floor no build step starts, and the park is the host's fault,
+  // not a failed gate (Issue #4360). The agent has already produced the work,
+  // so the run is released through the protective stop that keeps it on the
+  // issue branch, as the execute phase does (Issues #5077, #5739).
+  const park = await (deps.quality.parkBuild ?? parkInFlightBuild)(
+    state.repoPath,
+  );
+  if (park && !deferralSkipsCargoForMerge(park)) {
     return {
-      phaseResult: {
-        category: "internal_error",
-        status: "failure",
-        reason: park,
-      },
+      phaseResult: await releaseHostDiskPark(
+        ctx,
+        state,
+        deps,
+        new HostDiskParkError(park, true),
+      ),
     };
+  }
+  // Above the floor and short only of the cargo headroom: this gate runs no
+  // cargo build (cargo runs in the pre-push gate and in CI), so it runs as
+  // usual and records the cargo builds as deferred to CI, as a merge-only sync
+  // does (Issues #4326, #5739). The PR is raised and CI is the cargo gate.
+  if (park) {
+    logger.warn(
+      `Cargo headroom is short with the host above its floor; the quality ` +
+        `gate runs without cargo builds and ${CARGO_BUILD_SKIPPED_FOR_MERGE} ` +
+        `(Issue #5739): ${park}`,
+      { repo },
+    );
   }
 
   // Holds a focused Claude retry prompt when the post-Claude run only
@@ -558,7 +616,10 @@ async function runQualityGateBody(
 
     // Issue #3726: what each stage did, so an audit can tell a skipped stage
     // from a passed one.
-    state.qualityGateStages = stageOutcomesFrom(qualityResult.value.checks);
+    state.qualityGateStages = [
+      ...stageOutcomesFrom(qualityResult.value.checks),
+      ...(park ? [CARGO_DEFERRED_STAGE] : []),
+    ];
     logger.info("Quality gate stage outcomes", {
       attempt,
       stages: formatGateStageOutcomes(state.qualityGateStages),
@@ -808,9 +869,16 @@ async function runQualityGateBody(
           },
         };
       }
-      // The fix agent was stopped because the host is out of disk. Return
-      // that infrastructure failure now: the loop's next pass would start
-      // another quality run (Issue #4360).
+      // The fix agent was parked for the host disk. Release the run keeping
+      // the work, as the gate's own park does (Issue #5739); the loop's next
+      // pass would start another quality run (Issue #4360).
+      const stop = protectiveStopOf(fixResult.error);
+      if (stop instanceof HostDiskParkError) {
+        return {
+          phaseResult: await releaseHostDiskPark(ctx, state, deps, stop),
+        };
+      }
+      // An untyped disk-full failure stays an infrastructure failure.
       const hostDisk = hostDiskInfrastructureFailure(fixResult.error.message);
       if (hostDisk) return { phaseResult: hostDisk };
     }

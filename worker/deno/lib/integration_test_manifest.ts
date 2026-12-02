@@ -234,9 +234,9 @@ export const IN_GATE_SCRIPT_SUITES: ReadonlyMap<string, string> = new Map([
 export const SCRIPT_READING_UNIT_TESTS: ReadonlyMap<string, string> = new Map([
   [
     "tests/host_cache_reclaim_test.ts",
-    "reads run.sh and run.ps1 with Deno.readTextFile to assert both " +
-    "launchers start the host cache reclaim at the floor plus the cargo " +
-    "build headroom (Issue #4540); it never spawns either one",
+    "reads run.sh with Deno.readTextFile to assert it carries the cargo " +
+    "build headroom the host cache reclaim is judged against (Issues #4540, " +
+    "#5744); it never spawns a launcher",
   ],
   [
     "tests/launcher_egress_selfcheck_test.ts",
