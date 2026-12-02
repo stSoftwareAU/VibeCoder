@@ -1043,3 +1043,91 @@ Deno.test("unrelated calls sharing a removed short value do not imply a contract
     });
   }
 });
+
+Deno.test("typed constants keep the contract name across files", async () => {
+  for (
+    const [extension, declaration] of [
+      ["ts", "export const RETRY_STATUS: number = "],
+      ["rs", "pub const RETRY_STATUS: u16 = "],
+    ]
+  ) {
+    await withTempDir(async (dir) => {
+      const gateway = `src/gateway.${extension}`;
+      const proxy = `src/proxy.${extension}`;
+      const sinceRef = await buildMilestone(
+        dir,
+        [
+          {
+            onMain: false,
+            subject: "Add the proxy",
+            files: { [proxy]: declaration + "502;\n" },
+          },
+          {
+            onMain: true,
+            subject: "Retry on 503 (Issue #4)",
+            files: { [gateway]: declaration + "503;\n" },
+          },
+        ],
+        { ...CAP_SEED_FILES, [gateway]: declaration + "502;\n" },
+      );
+      const outcome = expectStatus(
+        await checkDeliveredFixes({
+          git: realGit(dir),
+          sinceRef,
+          baseRef: "main",
+        }),
+        "regressed",
+      );
+      assertEquals(
+        findingOf(outcome.findings, "restores-obsolete-value", proxy).fixPath,
+        gateway,
+      );
+    });
+  }
+});
+
+Deno.test("code beginning with comment-like prefixes remains protected", async () => {
+  const cases = [
+    {
+      path: "scripts/replay.sh",
+      seed: "curl \\\n  --max-time 30840 \\\n  example.com\n",
+      fixed: "curl \\\n  --max-time 2200 \\\n  example.com\n",
+      kind: "restores-obsolete-value" as const,
+    },
+    {
+      path: "src/budget.ts",
+      seed: "class Budget {\n  #budget = 30_840;\n}\n",
+      fixed: "class Budget {\n  #budget = 2_200;\n}\n",
+      kind: "restores-obsolete-value" as const,
+    },
+    {
+      path: "src/config.rs",
+      seed: "struct Config {}\n",
+      fixed: "#[serde(deny_unknown_fields)]\nstruct Config {}\n",
+      kind: "drops-delivered-line" as const,
+    },
+  ];
+  for (const { path, seed, fixed, kind } of cases) {
+    await withTempDir(async (dir) => {
+      const sinceRef = await buildMilestone(
+        dir,
+        [{
+          onMain: true,
+          subject: "Deliver protection (Issue #5)",
+          files: { [path]: fixed },
+        }],
+        { ...CAP_SEED_FILES, [path]: seed },
+      );
+      await Deno.writeTextFile(`${dir}/${path}`, seed);
+      const outcome = expectStatus(
+        await checkDeliveredFixes({
+          git: realGit(dir),
+          sinceRef,
+          baseRef: "main",
+        }),
+        "regressed",
+      );
+      findingOf(outcome.findings, kind, path);
+    });
+  }
+});
