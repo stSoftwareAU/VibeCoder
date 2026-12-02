@@ -134,7 +134,10 @@ export interface OversizedIssueHandoff {
   issueNumber: number;
   githubUser: string;
   issueLabels: readonly string[];
-  /** {@link buildContextBudgetEscalationReason} for the blocked check. */
+  /**
+   * The caller's reason: {@link buildContextBudgetEscalationReason} for the
+   * context budget, or the Issue #5726 self-heal planning reason.
+   */
   reason: string;
   logger: Logger;
   ensureLabelExists?: (
@@ -165,7 +168,7 @@ export async function handOffOversizedIssueToPlanning(
   if (!opts.issueLabels.includes(PLANNING_HANDOFF_ANCHOR)) {
     logger.warn(
       `Planning hand-off: no \`${PLANNING_HANDOFF_ANCHOR}\` anchor, so ` +
-        "the hand-off is not trusted — retrying instead",
+        "the hand-off is not trusted — not handing off",
       { repo, issueNumber },
     );
     return { applied: false };

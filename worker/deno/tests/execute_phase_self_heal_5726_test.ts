@@ -26,7 +26,7 @@ interface Calls {
   postComment: string[];
 }
 
-function stubClient(calls: Calls): GitHubClient {
+function stubClient(calls: Calls, failAddLabel = false): GitHubClient {
   return {
     getIssue: () => {
       throw new Error("stub: getIssue not implemented");
@@ -34,7 +34,9 @@ function stubClient(calls: Calls): GitHubClient {
     getIssueComments: () => Promise.resolve([]),
     addLabel: (_r, _n, label) => {
       calls.addLabel.push(label);
-      return Promise.resolve();
+      return failAddLabel
+        ? Promise.reject(new Error("label API down"))
+        : Promise.resolve();
     },
     removeLabel: () => Promise.resolve(),
     postComment: (_r, _n, body) => {
@@ -104,6 +106,7 @@ function stateFor(): PhaseState {
 
 function harness(
   ghAnswer: () => Promise<string>,
+  failAddLabel = false,
 ) {
   const calls: Calls = { addLabel: [], postComment: [] };
   const agent = { prompts: [] as string[] };
@@ -111,7 +114,7 @@ function harness(
   const deps = createMockDeps({
     logger: { warn: ((m: string) => void warns.push(m)) as never },
     github: {
-      createClient: () => stubClient(calls),
+      createClient: () => stubClient(calls, failAddLabel),
       runGhCommand: (args: string[]) =>
         args[0] === "issue" && args[1] === "view"
           ? ghAnswer()
@@ -164,6 +167,18 @@ Deno.test("execute_phase self-heal - a prior hand-off narrows the scope instead 
   assertStringIncludes(h.agent.prompts[0]!, "## Recovery");
   assertEquals(h.calls.addLabel, [], "no second hand-off");
   assertEquals(h.calls.postComment, []);
+});
+
+Deno.test("execute_phase self-heal - a failed hand-off narrows the scope instead (Issue #5726)", async () => {
+  const h = harness(() => Promise.resolve(issueThread([FP1, FP1])), true);
+  const result = await workOnIssueExecuteClaude(ctxFor(), stateFor(), h.deps);
+
+  assertEquals(result.status, "continue");
+  assertEquals(h.agent.prompts.length, 1, "the agent still runs");
+  assertStringIncludes(h.agent.prompts[0]!, `Part of #${ISSUE}`);
+  assertStringIncludes(h.agent.prompts[0]!, "## Recovery");
+  assertEquals(h.calls.addLabel, [ctxFor().config.planningLabel]);
+  assertEquals(h.calls.postComment, [], "no hand-off comment");
 });
 
 Deno.test("execute_phase self-heal - productive timeouts add no recovery note (Issue #5726)", async () => {

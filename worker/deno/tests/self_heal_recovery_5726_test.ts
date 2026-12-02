@@ -16,7 +16,10 @@ import {
   formatAttemptBlock,
   type ReleaseAttempt,
 } from "../lib/heartbeat_storage.ts";
-import { buildPlanningHandoffMarker } from "../lib/planning_handoff.ts";
+import {
+  buildPlanningHandoffMarker,
+  MAX_PLANNING_REASON_LENGTH,
+} from "../lib/planning_handoff.ts";
 
 const FP1 = "0123456789ab";
 const FP2 = "ba9876543210";
@@ -30,7 +33,6 @@ const att = (text: string): ReleaseAttempt => ({ epoch: 0, host: "h", text });
 const base: SelfHealInput = {
   attempts: [],
   analysisOnly: false,
-  dependencyBlocked: false,
   longJobLabels: [],
   planningHandoffAvailable: true,
 };
@@ -91,12 +93,29 @@ Deno.test("repeated no-progress timeout decomposes, or narrows without a hand-of
   );
 });
 
-Deno.test("genuinely oversized work decomposes only after a timeout", () => {
+Deno.test("a single timeout on a long-job issue resumes with the full runway", () => {
   assertEquals(
     decide({ attempts: [timeout()], longJobLabels: ["long-job"] }).action,
-    "decompose",
+    "resume",
   );
   assert(decide({ longJobLabels: ["long-job"] }).action !== "decompose");
+});
+
+Deno.test("long-job label plus two fingerprint-less timeouts decomposes", () => {
+  const d = decide({
+    attempts: [timeout(), timeout()],
+    longJobLabels: ["long-job"],
+  });
+  assertEquals(d.action, "decompose");
+  assertStringIncludes(d.evidence.join(" "), "without demonstrated progress");
+  assertEquals(
+    decide({
+      attempts: [timeout(), timeout()],
+      longJobLabels: ["long-job"],
+      planningHandoffAvailable: false,
+    }).action,
+    "narrow-scope",
+  );
 });
 
 Deno.test("productive timeouts resume even on a long-job-labelled issue", () => {
@@ -112,14 +131,6 @@ Deno.test("analysis-only issue is never decomposed", () => {
     decide({ attempts: [timeout(FP1), timeout(FP1)], analysisOnly: true })
       .action,
     "proceed",
-  );
-});
-
-Deno.test("dependency-blocked issue defers", () => {
-  assertEquals(
-    decide({ attempts: [timeout(FP1), timeout(FP1)], dependencyBlocked: true })
-      .action,
-    "defer-dependency",
   );
 });
 
@@ -241,13 +252,28 @@ Deno.test("lookup failures proceed and report the error", async () => {
   assertStringIncludes((await load("not json")).lookupError ?? "", "JSON");
 });
 
+Deno.test("a reply missing a guaranteed key is malformed, not empty", async () => {
+  const noLabels = await load(JSON.stringify({ comments: [] }));
+  assertEquals(noLabels.decision.action, "proceed");
+  assertStringIncludes(noLabels.lookupError ?? "", "labels");
+  const noComments = await load(JSON.stringify({ labels: [] }));
+  assertEquals(noComments.decision.action, "proceed");
+  assertStringIncludes(noComments.lookupError ?? "", "comments");
+  const nul = await load("null");
+  assertEquals(nul.decision.action, "proceed");
+  assert(nul.lookupError);
+});
+
 Deno.test("completion retains all criteria in the plan reason and prompt note", () => {
   const d = decide({ attempts: [timeout(FP1), timeout(FP1)] });
   const reason = buildSelfHealPlanningReason(d, "issue-7-fix");
   assertStringIncludes(reason, "every original acceptance criterion");
   assertStringIncludes(reason, "issue-7-fix");
-  assert(reason.length <= 500);
-  assert(buildSelfHealPlanningReason(d, "x".repeat(900)).length <= 500);
+  assert(reason.length <= MAX_PLANNING_REASON_LENGTH);
+  assert(
+    buildSelfHealPlanningReason(d, "x".repeat(900)).length <=
+      MAX_PLANNING_REASON_LENGTH,
+  );
   const note = buildNarrowScopePromptNote(d, 7);
   assert(note.startsWith("\n\n## Recovery — "));
   assertStringIncludes(note, "Part of #7");

@@ -1066,6 +1066,10 @@ async function executeClaudeBody(
   // Destructure PromptParts for prompt caching (Issue #1262)
   let { systemPrompt, prompt: basePrompt } = promptResult.value;
 
+  // Issue #5726: the narrow-scope recovery note, set below before the first
+  // measurement; it rides every rebuild of the prompt, trimmed history too.
+  let selfHealNote = "";
+
   // Prior progress exists (Issue #4170): setup resumed a checkpointed
   // branch, so tell the agent to review and continue instead of starting
   // again. Appended after the cached prefix so prompt caching is intact.
@@ -1076,9 +1080,9 @@ async function executeClaudeBody(
   // user prompt, so the budget check below measures it like any other prompt
   // input. Independent of `enable_session_resume` and of the provider: the
   // committed file is the contract, a `--resume` transcript is the bonus.
-  // Issue #5726: the narrow-scope recovery note, set below before the first
-  // measurement; it rides every rebuild of the prompt, trimmed history too.
-  let selfHealNote = "";
+  //
+  // The Issue #5726 narrow-scope note (`selfHealNote`) is appended last when
+  // set, so it too rides every rebuild of the prompt.
   const withPriorProgress = (prompt: string): string =>
     (state.resumedFromCheckpoint
       ? prompt + buildPriorProgressNote(issueNumber, state.handoverNote)
@@ -1183,6 +1187,8 @@ async function executeClaudeBody(
       issueNumber,
       action: selfHeal.decision.action,
       evidence: selfHeal.decision.evidence,
+      noProgressRepeats: selfHeal.decision.noProgressRepeats,
+      latestFingerprint: selfHeal.decision.latestFingerprint,
     });
     if (selfHeal.decision.action === "decompose") {
       const handoff = await handOffOversizedIssueToPlanning({

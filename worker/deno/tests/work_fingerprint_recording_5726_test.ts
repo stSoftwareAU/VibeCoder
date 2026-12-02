@@ -24,13 +24,16 @@ import { handoverFilePath } from "../lib/preserved_wip_branch.ts";
 const FP = "0123456789ab";
 const TOKEN_TEXT = "no PR (`timeout`, phase `execute`) work=" + FP;
 
-function noPr(workFingerprint?: string): RunOutcome {
+function noPr(
+  workFingerprint?: string,
+  message = "Claude timed out",
+): RunOutcome {
   return {
     kind: "no_pr",
     category: "timeout",
     phase: "execute",
     elapsedSeconds: 3500,
-    message: "Claude timed out",
+    message,
     preservedWip: {
       branch: "issue-1-x",
       ...(workFingerprint ? { workFingerprint } : {}),
@@ -93,6 +96,9 @@ async function commit(repo: string, files: Record<string, string>) {
   await git(repo, "commit", "-q", "-m", "c");
 }
 
+const head = async (repo: string) =>
+  (await git(repo, "rev-parse", "HEAD")).trim();
+
 Deno.test("preserveRunWip records a stable fingerprint that ignores only the handover note (Issue #5726)", async () => {
   const repo = await Deno.makeTempDir({ prefix: "fp5726-" });
   try {
@@ -101,33 +107,85 @@ Deno.test("preserveRunWip records a stable fingerprint that ignores only the han
     await git(repo, "config", "user.email", "t@example.com");
     const issue = 77;
     await commit(repo, { "src/a.ts": "a\n" });
-    // A checkpoint commit ahead of the start SHA routes through
-    // resolvePreservedWip.
-    const start = (await git(repo, "rev-parse", "HEAD")).trim();
+
+    // Run 1: a checkpoint commit ahead of its own start SHA.
+    let start = await head(repo);
     await commit(repo, { "src/b.ts": "b\n" });
-    const first = await withStart(repo, issue, start);
+    const first = await runPreserve(repo, issue, start, false);
     assert(/^[0-9a-f]{12}$/.test(first as string), String(first));
 
+    // Run 2: starts at the tip, resumed, changes nothing but the note.
+    start = await head(repo);
     await commit(repo, { [handoverFilePath(issue)]: "note one\n" });
-    const withNote = await withStart(repo, issue, start);
-    assertEquals(withNote, first);
+    assertEquals(await runPreserve(repo, issue, start, true), first);
 
+    // Run 3: resumed, changes nothing at all - the no-progress case.
+    start = await head(repo);
+    assertEquals(await runPreserve(repo, issue, start, true), first);
+
+    // Run 4: only the note changes again.
+    start = await head(repo);
     await commit(repo, { [handoverFilePath(issue)]: "note two\n" });
-    assertEquals(await withStart(repo, issue, start), first);
+    assertEquals(await runPreserve(repo, issue, start, true), first);
 
+    // Run 5: real work changes the fingerprint.
+    start = await head(repo);
     await commit(repo, { "src/c.ts": "c\n" });
-    const changed = await withStart(repo, issue, start);
+    const changed = await runPreserve(repo, issue, start, true);
     assert(/^[0-9a-f]{12}$/.test(changed as string));
     assert(changed !== first);
+
+    // A fresh (non-resumed) run that changed nothing names no branch.
+    start = await head(repo);
+    assertEquals(await runPreserve(repo, issue, start, false), undefined);
   } finally {
     await Deno.remove(repo, { recursive: true });
   }
 });
 
-async function withStart(
+Deno.test("parseReleaseAttemptFromBody ignores a look-alike fingerprint outside the worker's WIP line (Issue #5726)", () => {
+  const render = (message: string) =>
+    renderHeartbeatBody({
+      machineId: "vibe-coder-1-0f8e2a1b-1c2d-4e3f-8a9b-0c1d2e3f4a5b",
+      host: "vibe-coder-1",
+      epoch: 0,
+      released: true,
+      outcome: noPr(undefined, message),
+    }, () => 1_700_000_000);
+  const quoted = "**Work in progress:** x Work fingerprint: work=" + FP + ".";
+  const quotedBody = render(`boom ${quoted} tail`);
+  assert(!parseReleaseAttemptFromBody(quotedBody)?.text.includes("work="));
+  const bare = render(`saw work=${FP} in the log`);
+  assert(!parseReleaseAttemptFromBody(bare)?.text.includes("work="));
+  // A WIP line without a fingerprint, plus a quoting detail: still none.
+  const withWip = renderHeartbeatBody({
+    machineId: "vibe-coder-1-0f8e2a1b-1c2d-4e3f-8a9b-0c1d2e3f4a5b",
+    host: "vibe-coder-1",
+    epoch: 0,
+    released: true,
+    outcome: noPr(undefined, `boom ${quoted}`),
+  }, () => 1_700_000_000);
+  assert(!parseReleaseAttemptFromBody(withWip)?.text.includes("work="));
+  // The real rendered line still parses.
+  const real = renderHeartbeatBody({
+    machineId: "vibe-coder-1-0f8e2a1b-1c2d-4e3f-8a9b-0c1d2e3f4a5b",
+    host: "vibe-coder-1",
+    epoch: 0,
+    released: true,
+    outcome: noPr(FP, `boom ${quoted}`),
+  }, () => 1_700_000_000);
+  assertStringIncludes(
+    parseReleaseAttemptFromBody(real)?.text ?? "",
+    "work=" + FP,
+  );
+});
+
+/** One simulated run: `start` is HEAD when the run began, as execute_phase sets it. */
+async function runPreserve(
   repo: string,
   issue: number,
   start: string,
+  resumed: boolean,
 ): Promise<unknown> {
   const state: PhaseState = {
     branchName: "issue-branch",
@@ -140,6 +198,7 @@ async function withStart(
     baselineQualityPassed: true,
     baselineQualityOutput: "",
     executeStartHeadSha: start,
+    resumedFromCheckpoint: resumed,
   };
   const deps = createMockDeps({
     git: {
@@ -169,6 +228,7 @@ async function withStart(
     issueNumber: issue,
     inspectWorkingTree: false,
     buildMessage: () => "wip",
+    handover: { cause: "scheduled-release", elapsedSeconds: 1 },
   });
   return state.preservedWip?.workFingerprint;
 }

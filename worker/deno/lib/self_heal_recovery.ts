@@ -3,11 +3,21 @@
  * (Issue #5726).
  *
  * Reads the durable attempt tally the worker already writes on its release
- * comments and decides the recovery for the next run: resume the exact branch
- * after a productive timeout, decompose (or narrow the scope) after a repeated
- * timeout that left the work unchanged, and defer stalls the issue did not
- * cause. The decision is a pure function of structured evidence (attempt
- * outcomes, work fingerprints, labels), never of elapsed time.
+ * comments and decides the recovery for the next run. Actions: `proceed`,
+ * `resume`, `defer-external`, `decompose` and `narrow-scope`. Rules, in order:
+ * analysis-only issues proceed; a newest attempt that stalled externally is
+ * `defer-external` (decided and logged only: the existing transient cooldown
+ * already paced the claim, and the run then proceeds); two or more consecutive
+ * timeouts with an unchanged fingerprint decompose (or narrow the scope when
+ * planning cannot take it); timeouts whose newest two fingerprints are both
+ * present and different are productive and `resume`; a long-job-labelled issue
+ * with at least two timeouts and no demonstrated progress decomposes (or
+ * narrows); a single timeout resumes; otherwise `proceed`. The decision is a
+ * pure function of structured evidence (attempt outcomes, work fingerprints,
+ * labels), never of elapsed time.
+ *
+ * Dependency-blocked issues never reach this module: `isDependencyBlocked`
+ * (`issue_finder_common.ts`) refuses them at scan/claim time.
  *
  * Australian English throughout (behaviour, organisation).
  */
@@ -71,7 +81,6 @@ export type SelfHealAction =
   | "proceed"
   | "resume"
   | "defer-external"
-  | "defer-dependency"
   | "decompose"
   | "narrow-scope";
 
@@ -79,7 +88,6 @@ export interface SelfHealInput {
   /** Oldest first. */
   attempts: readonly ReleaseAttempt[];
   analysisOnly: boolean;
-  dependencyBlocked: boolean;
   /** Long-job labels the issue carries (already matched by the caller). */
   longJobLabels: readonly string[];
   /** `work-on` anchor present and no prior planning hand-off on the thread. */
@@ -111,11 +119,6 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
   if (input.analysisOnly) {
     return done("proceed", [
       "analysis-only issues are never decomposed; the analysis-only hand-off owns them",
-    ]);
-  }
-  if (input.dependencyBlocked) {
-    return done("defer-dependency", [
-      "the dependency gate's event-driven deferral owns this issue; it is never decomposed or retried with the same prompt",
     ]);
   }
 
@@ -175,13 +178,14 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
       latest,
     );
   }
-  if (input.longJobLabels.length > 0 && run.length >= 1) {
+  // A long-job label alone never decomposes on one timeout: the adaptive
+  // claim runway gives that run the full budget. It takes the size label plus
+  // two full attempts without demonstrated progress.
+  if (input.longJobLabels.length > 0 && run.length >= 2) {
     return done(
       split,
       [
-        `${run.length} timeout${
-          run.length === 1 ? "" : "s"
-        } on an issue labelled ${
+        `${run.length} timeouts without demonstrated progress on an issue labelled ${
           input.longJobLabels.map((l) => `\`${l}\``).join(", ")
         }`,
       ],
@@ -254,17 +258,13 @@ export async function loadSelfHealDecision(options: {
   ghCommandFn: (args: string[]) => Promise<string>;
   fleetAuthors: readonly string[];
   analysisOnly: boolean;
-  dependencyBlocked?: boolean;
   longJobLabels?: readonly string[];
 }): Promise<SelfHealLookup> {
   const failed = (lookupError: string): SelfHealLookup => ({
     decision: { action: "proceed", evidence: [], noProgressRepeats: 0 },
     lookupError,
   });
-  let parsed: {
-    labels?: Array<{ name?: unknown }>;
-    comments?: Array<{ body?: unknown; author?: { login?: unknown } }>;
-  };
+  let parsed: unknown;
   try {
     const raw = await options.ghCommandFn([
       "issue",
@@ -280,13 +280,33 @@ export async function loadSelfHealDecision(options: {
     return failed(err instanceof Error ? err.message : String(err));
   }
 
+  // `gh issue view --json labels,comments` guarantees both keys: a reply
+  // without either array is malformed, never an issue with no labels.
+  const reply = parsed as {
+    labels?: unknown;
+    comments?: unknown;
+  } | null;
+  if (typeof reply !== "object" || reply === null) {
+    return failed("`gh issue view` reply is not a JSON object");
+  }
+  if (!Array.isArray(reply.labels)) {
+    return failed("`gh issue view` reply has no `labels` array");
+  }
+  if (!Array.isArray(reply.comments)) {
+    return failed("`gh issue view` reply has no `comments` array");
+  }
+  const rawLabels = reply.labels as Array<{ name?: unknown }>;
+  const rawComments = reply.comments as Array<
+    { body?: unknown; author?: { login?: unknown } }
+  >;
+
   const fleet = new Set(
     options.fleetAuthors.map((a) => a.trim().toLowerCase()).filter(Boolean),
   );
-  const labels = (parsed.labels ?? [])
+  const labels = rawLabels
     .map((l) => l?.name)
     .filter((n): n is string => typeof n === "string");
-  const comments = (parsed.comments ?? []).filter((c) =>
+  const comments = rawComments.filter((c) =>
     typeof c?.body === "string"
   ) as Array<{ body: string; author?: { login?: unknown } }>;
   const fleetBodies = comments
@@ -305,7 +325,6 @@ export async function loadSelfHealDecision(options: {
     decision: decideSelfHealRecovery({
       attempts: readAttemptsFromComments(fleetBodies),
       analysisOnly: options.analysisOnly,
-      dependencyBlocked: options.dependencyBlocked ?? false,
       longJobLabels: labels.filter((l) => configured.has(l.toLowerCase())),
       planningHandoffAvailable: labels.includes(PLANNING_HANDOFF_ANCHOR) &&
         !comments.some((c) => hasPriorPlanningHandoff(c.body)),

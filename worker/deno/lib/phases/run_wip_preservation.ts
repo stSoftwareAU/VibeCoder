@@ -83,7 +83,8 @@ export interface PreservedRunWip {
   wipNote?: string;
   /**
    * Where the work now lives (Issue #770). Set ONLY when the work is on the
-   * branch this run pushed — never when preservation failed and the work is
+   * branch this run pushed, or the resumed, already-pushed branch this run
+   * left unchanged (Issue #5726) — never when preservation failed and the work is
    * still local, because a comment naming a branch that was never pushed
    * sends a reader to a dead ref.
    */
@@ -283,13 +284,10 @@ function buildHandoverOnlyWipCommitMessage(issueNumber: number): string {
 }
 
 /**
- * Describe where the work now is (Issue #770): the branch this run pushed,
- * plus the handover file (#769) when one is committed on it.
- *
- * The handover lookup asks git what is IN the branch's tree rather than what
- * is on disk, so the comment can only advertise a file a reader will actually
- * find there. Any git trouble degrades to "no handover file" — naming the
- * branch alone is correct, a broken link is not.
+ * Where the work now is, plus its fingerprint (Issue #5726): the branch and
+ * handover file from {@link resolvePreservedBranch} and the hash of the branch
+ * tree from {@link resolveWorkFingerprint}, so a later claim can tell a
+ * productive timeout from a repeat of identical work.
  */
 async function resolvePreservedWip(
   options: PreserveRunWipOptions,
@@ -330,6 +328,15 @@ async function resolveWorkFingerprint(
   );
 }
 
+/**
+ * Describe where the work now is (Issue #770): the branch this run pushed,
+ * plus the handover file (#769) when one is committed on it.
+ *
+ * The handover lookup asks git what is IN the branch's tree rather than what
+ * is on disk, so the comment can only advertise a file a reader will actually
+ * find there. Any git trouble degrades to "no handover file" — naming the
+ * branch alone is correct, a broken link is not.
+ */
 async function resolvePreservedBranch(
   options: PreserveRunWipOptions,
 ): Promise<PreservedWip> {
@@ -456,7 +463,18 @@ export async function preserveRunWip(
   );
 
   if (dirtyFiles === 0 && !noteWritten) {
-    if (wipCommits === 0) return { dirtyFiles, wipCommits, pushed: false };
+    if (wipCommits === 0) {
+      // A resumed run that changed nothing leaves HEAD on the already-pushed
+      // branch tip, so it can still be fingerprinted — the no-progress case
+      // the self-heal decision needs (Issue #5726). A fresh branch may never
+      // have been pushed, so it is never named.
+      if (!state.resumedFromCheckpoint) {
+        return { dirtyFiles, wipCommits, pushed: false };
+      }
+      const preserved = await resolvePreservedWip(options);
+      state.preservedWip = preserved;
+      return { preserved, dirtyFiles, wipCommits, pushed: false };
+    }
     const preserved = await resolvePreservedWip(options);
     state.preservedWip = preserved;
     return {

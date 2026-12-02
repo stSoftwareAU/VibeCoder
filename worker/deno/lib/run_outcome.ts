@@ -110,8 +110,10 @@ export type RunOutcome =
       extensions?: ExtensionTelemetry;
       /**
        * Where the run's work in progress was preserved (Issue #770). Present
-       * only when preservation put it on a pushed branch, so the release
-       * comment can name that branch instead of a generic "WIP preserved".
+       * only when preservation put it on a pushed branch, or the resumed,
+       * already-pushed branch the run left unchanged (Issue #5726), so the
+       * release comment can name that branch instead of a generic "WIP
+       * preserved".
        */
       preservedWip?: PreservedWip;
     }
@@ -249,8 +251,10 @@ export interface RunOutcomeSource {
   extensions?: ExtensionTelemetry;
   /**
    * Branch the run's work in progress was pushed to (Issue #770), from
-   * `PhaseState.preservedWip`. Carried onto a `no_pr` outcome so the release
-   * comment names it; ignored when the run raised a PR.
+   * `PhaseState.preservedWip`: the branch this run pushed, or the resumed,
+   * already-pushed branch the run left unchanged (Issue #5726). Carried onto a
+   * `no_pr` outcome so the release comment names it; ignored when the run
+   * raised a PR.
    */
   preservedWip?: PreservedWip;
 }

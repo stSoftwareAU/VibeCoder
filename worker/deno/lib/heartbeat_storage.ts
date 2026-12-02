@@ -27,10 +27,7 @@ import {
   describePreservedBranch,
   type PreservedWip,
 } from "./preserved_wip_branch.ts";
-import {
-  formatWorkFingerprintToken,
-  parseWorkFingerprint,
-} from "./work_fingerprint.ts";
+import { formatWorkFingerprintToken } from "./work_fingerprint.ts";
 import {
   HEARTBEAT_FILE_PREFIX,
   HEARTBEAT_MARKER_FILE_PREFIX,
@@ -442,8 +439,13 @@ export function parseReleaseAttemptFromBody(
       : `raised #${raised[1]}`;
   } else if (outcome) {
     text = `no PR (\`${outcome[1]}\`${phase ? `, phase \`${phase[1]}\`` : ""})`;
-    const wipLine = /\*\*Work in progress:\*\*(.*)$/m.exec(body);
-    const fingerprint = wipLine ? parseWorkFingerprint(wipLine[1]!) : undefined;
+    // Anchored to the worker-written shape: the line starts with the marker
+    // and ends with the worker's own trailing token, so a failure message or
+    // detail quoting a look-alike mid-line is never read as a fingerprint.
+    const wipLine =
+      /^\*\*Work in progress:\*\*.* Work fingerprint: work=([0-9a-f]{12})\.$/m
+        .exec(body);
+    const fingerprint = wipLine?.[1];
     if (fingerprint) text += ` ${formatWorkFingerprintToken(fingerprint)}`;
   } else if (/no PR expected for this phase/.test(rest)) {
     text = "no PR expected";
@@ -543,7 +545,7 @@ export const OUTCOME_WIP_MAX_LENGTH = 400;
  * half a URL is a broken link, and the branch is the part a reader cannot do
  * without. Only a branch name long enough to blow the bound on its own is
  * ever truncated. The work fingerprint (Issue #5726) is appended after the
- * bounded text so truncation can never cut it.
+ * branch text is bounded, so the branch-text truncation never cuts it.
  */
 function renderPreservedWipClause(preserved: PreservedWip): string {
   const full = describePreservedBranch(preserved);
