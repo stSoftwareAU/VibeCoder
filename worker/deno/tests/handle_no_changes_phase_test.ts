@@ -1159,6 +1159,46 @@ Deno.test(
 );
 
 Deno.test(
+  "handle_no_changes_phase - a finished answer ending in a Not done: line is not an interrupted run (Issue #5707)",
+  async () => {
+    // GRQ-AutoTrader#6387 run vibe-mx5n8tmk: the transcript ended subtype=success,
+    // so the run finished. Its closing "Not done:" line lists the work left
+    // out; it must not be classed interrupted (an immediate infrastructure
+    // retry). It takes the not-finished ladder with its failed-once cooldown.
+    const calls = makeStubGhCalls();
+    const ctx = makeContext();
+    const output = [
+      "I checked the measurement plan against the workflow it would need. This run made no code change, because the measurement needs read access that this agent does not have.",
+      "",
+      "Not done: the measurement itself (pre-market, regular and after-hours counts, largest gaps and over-five-minute intervals); ./quality.sh, the reviewers and the PR-summary check (there was no diff); no workflow dispatched.",
+    ].join("\n");
+    const state = makeState({ claudeOutput: output });
+    const deps = createMockDeps({
+      github: { createClient: () => makeStubGhClient(calls) },
+    });
+
+    const result = await workOnIssueHandleNoChanges(ctx, state, deps);
+
+    assertEquals(result.status, "failure");
+    // The approved-issue not-finished retry (Issue #4227), not `interrupted`.
+    assertEquals(
+      (result as { category: string }).category,
+      "no_changes",
+    );
+    assert(
+      !(result as { reason: string }).reason.includes(
+        "interrupted before completing",
+      ),
+      "must NOT be reported as an interrupted run",
+    );
+    assert(
+      !calls.addLabel.some((c) => c.label === ctx.config.needsHumanLabel),
+      "must NOT apply needs-human for a finished answer",
+    );
+  },
+);
+
+Deno.test(
   "handle_no_changes_phase - a usage limit that left >100 chars is infrastructure, not analysis-only (Issue #108)",
   async () => {
     // Regression for the ordering bug: a mid-run usage limit whose message is
