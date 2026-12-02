@@ -503,12 +503,39 @@ Deno.test("detectBlockedOutcome: a cross-repo deployment line carries no deploym
   );
 });
 
-Deno.test("detectBlockedOutcome: declaredHeadingOnly accepts a deployment line as the declaration (Issue #5725)", () => {
+Deno.test("detectBlockedOutcome: declaredHeadingOnly keeps its pre-#5725 shape for a deployment line (Issue #5725)", () => {
+  // The committed path is unchanged: `Requires deployment of #N` is not a
+  // declaration there, so a heading with only that line does not defer.
+  assertEquals(
+    detectBlockedOutcome(
+      "## Blocked: the fix is not deployed yet\n\nRequires deployment of #20\n",
+      SELF,
+      { declaredHeadingOnly: true },
+    ),
+    undefined,
+  );
+  // `Depends on deployment of #N` is a plain `Depends on` there, as before.
   const blocked = detectBlockedOutcome(
-    "## Blocked: the fix is not deployed yet\n\nRequires deployment of #20\n",
+    "## Blocked: the fix is not deployed yet\n\nDepends on deployment of #20\n",
     SELF,
     { declaredHeadingOnly: true },
   );
   assert(blocked, "expected a blocked outcome");
-  assertEquals(blocked.dependency, { number: 20, deployment: true });
+  assertEquals(blocked.dependency, { number: 20 });
+});
+
+Deno.test("detectBlockedOutcome: a bare deployment line with no blocked heading is not blocked (Issue #5725)", () => {
+  // Only the documented `## Blocked:` heading (or a `Blocked` / `Depends on`
+  // line) opens a section; a bare `Requires deployment of #N` does not.
+  assertEquals(
+    detectBlockedOutcome(
+      "Verified the parser.\n\nRequires deployment of #20\n",
+      SELF,
+    ),
+    undefined,
+  );
+  assertEquals(
+    detectBlockedOutcome("Requires deployment soon, see #20\n", SELF),
+    undefined,
+  );
 });

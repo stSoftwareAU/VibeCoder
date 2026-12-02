@@ -240,14 +240,9 @@ Deno.test("a lazily resolved default branch is fetched once across two issues", 
 
 const MILESTONE_TITLE = "Stale human handoff wording";
 const MILESTONE_BRANCH = "milestone/stale-human-handoff-wording";
-const MILESTONE_PULLS_URL = `repos/${REPO}/pulls?state=closed&base=${
-  encodeURIComponent(MILESTONE_BRANCH)
-}&per_page=100`;
-
-Deno.test("landed via a milestone-branch PR with no closing reference once a merged partial rollup contains it", async () => {
-  const gh = new FakeGh();
-  gh.issues.set(90, { milestone: MILESTONE_TITLE, nodes: [] });
-  gh.milestonePulls.set(MILESTONE_BRANCH, [
+/** Milestone-branch PRs for issue 90, plus two that are not issue 90's. */
+function milestonePullsFor90(): FakePull[] {
+  return [
     milestonePull(
       5527,
       "issue-90-stale-human-handoff-wording",
@@ -267,9 +262,14 @@ Deno.test("landed via a milestone-branch PR with no closing reference once a mer
       "2026-11-24T15:25:00Z",
       SHA4,
     ),
-  ]);
-  // The milestone-branch merge commit has diverged from the default branch.
-  gh.compareStatus.set(`${gh.defaultBranch}...${SHA1}`, "diverged");
+  ];
+}
+
+/** A fake whose merged partial rollup head is SHA2. */
+function ghWithRollup(): FakeGh {
+  const gh = new FakeGh();
+  gh.issues.set(90, { milestone: MILESTONE_TITLE, nodes: [] });
+  gh.milestonePulls.set(MILESTONE_BRANCH, milestonePullsFor90());
   gh.rollupPrs.push({
     number: 900,
     headRefName: "partial-rollup/stale-human-handoff-wording-abc1234",
@@ -277,28 +277,31 @@ Deno.test("landed via a milestone-branch PR with no closing reference once a mer
     body: partialRollupMarker(MILESTONE_TITLE),
     author: { login: "bot" },
   });
+  return gh;
+}
+
+Deno.test("landed via a milestone-branch PR with no closing reference once a merged partial rollup contains it", async () => {
+  const gh = ghWithRollup();
+  // The issue's own milestone-branch merge commit is in the merged rollup.
   gh.compareStatus.set(`${SHA2}...${SHA1}`, "behind");
   const lookup = createDependencyLandedLookup(REPO, gh.defaultBranch, gh.gh, {
     rollupLookup: { authorOptions: { fleetAuthors: ["bot"] }, log: () => {} },
   });
   assertEquals(await lookup(90), true);
-  assertEquals(
-    gh.calls.some((a) => a[0] === "api" && a[1] === MILESTONE_PULLS_URL),
-    true,
-  );
-  assertEquals(
-    gh.calls.some((a) =>
-      a[0] === "api" && a[1] === `repos/${REPO}/compare/${SHA2}...${SHA1}`
-    ),
-    true,
-  );
-  // Only the issue's own merge commit is ever ancestry-checked.
-  assertEquals(
-    gh.calls.some((a) =>
-      (a[1] ?? "").includes(SHA3) || (a[1] ?? "").includes(SHA4)
-    ),
-    false,
-  );
+});
+
+Deno.test("another issue's milestone-branch PR in the rollup does not land this issue", async () => {
+  const gh = ghWithRollup();
+  // Only the sync PR and the `issue-907-…` PR are contained in the rollup and
+  // on the default branch; issue 90's own merge commit is in neither.
+  for (const sha of [SHA3, SHA4]) {
+    gh.compareStatus.set(`${SHA2}...${sha}`, "behind");
+    gh.compareStatus.set(`${gh.defaultBranch}...${sha}`, "behind");
+  }
+  const lookup = createDependencyLandedLookup(REPO, gh.defaultBranch, gh.gh, {
+    rollupLookup: { authorOptions: { fleetAuthors: ["bot"] }, log: () => {} },
+  });
+  assertEquals(await lookup(90), false);
 });
 
 Deno.test("held when the milestone-branch PR is not yet in any merged partial rollup", async () => {
@@ -319,19 +322,23 @@ Deno.test("held when the milestone-branch PR is not yet in any merged partial ro
   assertEquals(await lookup(92), false);
 });
 
-Deno.test("a closed-unmerged PR on the milestone branch is never checked for landing", async () => {
+Deno.test("a closed-unmerged PR on the milestone branch never lands the issue", async () => {
   const gh = new FakeGh();
   gh.issues.set(91, { milestone: MILESTONE_TITLE, nodes: [] });
   // A closed-unmerged PR still carries a test-merge commit SHA, so `merged_at`
-  // is what makes it a real merge.
+  // is what makes it a real merge. Its SHA is on the default branch, so only
+  // `merged_at` keeps the issue held.
   gh.milestonePulls.set(MILESTONE_BRANCH, [
     milestonePull(5530, "issue-91-stale-human-handoff-wording", null, SHA1),
   ]);
+  gh.compareStatus.set(`${gh.defaultBranch}...${SHA1}`, "behind");
   const logs: string[] = [];
   const lookup = createDependencyLandedLookup(REPO, gh.defaultBranch, gh.gh, {
     log: (m) => logs.push(m),
   });
   assertEquals(await lookup(91), false);
-  assertEquals(logs.length, 1);
-  assertEquals(gh.calls.some((a) => (a[1] ?? "").includes(SHA1)), false);
+  assertEquals(logs, [
+    `dependency_landed: ${REPO}#91 not treated as landed — no merged ` +
+    "closing PR or merged milestone-branch PR with a merge commit",
+  ]);
 });

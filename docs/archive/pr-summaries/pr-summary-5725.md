@@ -19,6 +19,14 @@ milestone branch.
   detects the implicit cycle, directly or transitively. It raises the existing
   deduplicated partial rollup (#2830) for the milestone, so the merged work
   reaches the default branch through the normal review and CI gates.
+- **Behaviour change to the existing cross-milestone hold.** The landed
+  lookup (`dependency_landed.ts`, #2834) is shared with the cross-milestone
+  `Depends on` hold (#2173). It now also finds a dependency merged into its
+  milestone branch with no closing reference, by its merged `issue-<N>-…` PR
+  into that branch. So an existing cross-milestone `Depends on` hold now also
+  releases when that PR's merge commit is in a merged partial rollup or the
+  default branch. Before, such a dependency was never treated as landed, and
+  its dependant stayed held until the milestone closed.
 - **Idle census and diagnostics.** Both now model the deployment hold, so a held
   issue is not reported as a false idle inversion.
 - **Docs.** The design principles, the dependency and issue-processing workflow
@@ -59,8 +67,14 @@ Some asks are not done; see Acceptance Criteria. Part of #5725.
   reference, so it is found by its merged `issue-<N>-…` PR into the milestone
   branch.
 - **Where the hand-off applies.** Only the no-changes path records a deployment
-  hand-off. The committed path is unchanged: it still defers only on a
-  dependency it reads as open. The record-block grammar accepts exactly
+  hand-off, and only under the run's `## Blocked:` heading. A bare
+  `Requires deployment of #N` line opens no blocked section, on the no-changes
+  path or the CI-fix base-branch deferral. The committed path is unchanged:
+  `Requires deployment of #N` is not a declaration there, and
+  `Depends on deployment of #N` reads as a plain `Depends on #N`, so it still
+  defers only on a dependency it reads as open. Tests through
+  `workOnIssueDeclaredHandoff` pin this for an open and a closed #N. The
+  record-block grammar accepts exactly
   `Requires deployment of #N`, so the content-approval digest ignores the
   worker's own write. The issue prompt and the docs say so.
 - **What is not extended.** The milestone summary-PR hold
@@ -164,7 +178,9 @@ Issue numbers the diff cites as provenance:
 - `worker/deno/tests/deployment_prerequisite_gate_test.ts` (new, 12 tests,
   driving the real `isDependencyBlocked`):
   - Held: a closed prerequisite in the candidate's own open milestone until
-    deployed; an open prerequisite; a rejected open-milestone lookup; a throwing
+    deployed; an open prerequisite; an open prerequisite whose milestone lookup
+    rejects, still named as not resolved with no milestone hold; a rejected
+    open-milestone lookup; a throwing
     state lookup; a rejected landed lookup; a prerequisite merged into its
     milestone branch that no merged partial rollup yet contains.
   - Released (positive controls): the same prerequisite once landed; a plain
@@ -173,8 +189,13 @@ Issue numbers the diff cites as provenance:
 - `worker/deno/tests/dependency_landed_test.ts`:
   - New: landed via a milestone-branch PR with no closing reference once a
     merged partial rollup contains it.
+  - New: another issue's milestone-branch PRs (a sync PR and `issue-907-…`) in
+    the rollup and on the default branch do not land issue 90.
   - New: held when no merged partial rollup contains it yet.
-  - New: a closed-unmerged PR is never checked.
+  - New: a closed-unmerged PR whose SHA is on the default branch still does not
+    land the issue, and the log line names why.
+  - Every case asserts the returned boolean (and log line), not which `gh`
+    calls were made.
 - `worker/deno/tests/milestone_deadlock_test.ts`:
   - New: a same-milestone deployment cycle and a transitive one. Four acyclic
     controls (no milestone, no back-edge, landed, milestone closed).
@@ -193,9 +214,12 @@ Issue numbers the diff cites as provenance:
   is no hold without an open milestone; an open prerequisite holds; and the
   plain-dependency control is unchanged.
 - `worker/deno/tests/blocked_outcome_test.ts`:
-  - New: five tests. Both deployment phrasings set the deployment flag and build
+  - New: six tests. Both deployment phrasings set the deployment flag and build
     `Requires deployment of #20`. The plain `Depends on #20` and cross-repo
-    controls do not. `declaredHeadingOnly` accepts the deployment line.
+    controls do not. Under `declaredHeadingOnly` (the committed shape) a
+    `Requires deployment of #20` line is not a declaration and
+    `Depends on deployment of #20` reads as plain `#20`. A bare deployment line
+    with no blocked heading is not blocked.
   - Edited: one `buildDeferralSummary` call now passes the dependency object
     (signature change). Its expected string is unchanged.
 - `worker/deno/tests/handle_no_changes_blocked_deferral_test.ts`:
@@ -204,12 +228,22 @@ Issue numbers the diff cites as provenance:
     deployment line recorded.
   - It also asserts the outcome `deferred: requires deployment of #20`, the
     comment wording, and no close or label.
+- `worker/deno/tests/declared_handoff_phase_3088_test.ts`: two new tests,
+  driving the real `workOnIssueDeclaredHandoff` on the committed path. A
+  `## Blocked:` heading with only `Requires deployment of #20` continues to a
+  PR whether #20 is open or closed: no comment, body edit, label, close or
+  unassign.
 - `worker/deno/tests/worker_record_block_test.ts`:
   - New: a deployment line is machine-owned and strips byte-exactly.
   - New: a mixed block is machine-owned.
   - New: five malformed variants are refused, each paired with the legal form.
-- On the final head, `deno task test:unit` over the eleven files above plus
-  `declared_handoff_phase_3088_test.ts` reported `330 passed | 0 failed`.
+- Red check for the verifier fixes: with the prior head's
+  `blocked_outcome.ts` restored, the two new `blocked_outcome_test.ts` tests and
+  the two new `declared_handoff_phase_3088_test.ts` tests failed
+  (`FAILED | 54 passed | 4 failed`).
+- On the final head, `deno test` over the twelve files above plus the
+  `pr_ci_processor*_test.ts` files (the CI-fix caller of `detectBlockedOutcome`)
+  reported `ok | 544 passed | 0 failed`.
 - `./quality.sh < /dev/null` on 7a9d548bc:
   `Result: PASSED (with skipped
   checks)`. Only config integration and checkov

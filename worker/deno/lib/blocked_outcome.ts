@@ -62,7 +62,7 @@ export interface BlockedOutcome {
  * `**Blocked**`, `- Depends on x/y#5` and a bare `Blocked by #5` all match.
  */
 const BLOCKED_SECTION_RE =
-  /^[ \t]*(?:[-*+]\s+)?(?:#{1,6}\s*)?(?:\*\*|__)?(?:blocked|depends\s+on|requires\s+deployment)\b/i;
+  /^[ \t]*(?:[-*+]\s+)?(?:#{1,6}\s*)?(?:\*\*|__)?(?:blocked|depends\s+on)\b/i;
 
 /**
  * A markdown heading that opens a `## Blocked:` section. The committed path
@@ -82,7 +82,16 @@ const BLOCKED_HEADING_RE = /^[ \t]*#{1,6}\s+(?:\*\*|__)?blocked\b/i;
  * the agent to end with.
  */
 const DEPENDENCY_DECLARATION_RE =
-  /^[ \t]*(?:[-*+]\s+)?(?:#{1,6}\s*)?(?:\*\*|__)?(?:depends\s+on|blocked\s+by|requires\s+deployment\s+of)\b/i;
+  /^[ \t]*(?:[-*+]\s+)?(?:#{1,6}\s*)?(?:\*\*|__)?(?:depends\s+on|blocked\s+by)\b/i;
+
+/**
+ * A `Requires deployment of #N` declaration line (Issue #5725). Read only on
+ * the no-changes shape: the committed path ({@link detectBlockedOutcome}'s
+ * `declaredHeadingOnly`) keeps its pre-#5725 behaviour, so a run that
+ * committed work is never deferred on a deployment line.
+ */
+const DEPLOYMENT_DECLARATION_RE =
+  /^[ \t]*(?:[-*+]\s+)?(?:#{1,6}\s*)?(?:\*\*|__)?requires\s+deployment\s+of\b/i;
 
 /** A markdown heading — where a blocked section ends. */
 const HEADING_RE = /^[ \t]*#{1,6}\s/;
@@ -182,20 +191,28 @@ function fencedLines(lines: readonly string[]): boolean[] {
  * @param strippedSection - The section with code spans and fences removed.
  * @param isSelf - Predicate marking the issue being worked, which is never its
  *   own dependency.
+ * @param deployment - Read `Requires deployment of #N` / `Depends on
+ *   deployment of #N` lines as deployment prerequisites (Issue #5725). False
+ *   on the committed shape, which keeps its pre-#5725 behaviour.
  * @returns The declared dependency, or `undefined` when no declaration line
  *   names one.
  */
 function declaredDependency(
   strippedSection: string,
   isSelf: (dep: BlockedDependency) => boolean,
+  deployment: boolean,
 ): BlockedDependency | undefined {
   for (const line of strippedSection.split("\n")) {
-    if (!DEPENDENCY_DECLARATION_RE.test(line)) continue;
+    const declares = DEPENDENCY_DECLARATION_RE.test(line) ||
+      (deployment && DEPLOYMENT_DECLARATION_RE.test(line));
+    if (!declares) continue;
     const declared = referencesIn(line).find((dep) => !isSelf(dep));
     if (!declared) continue;
-    // Issue #5725: a same-repo reference on a deployment prerequisite line is
-    // recorded as one, so the gate holds until the code is deployed.
+    // Issue #5725: on the no-changes shape, a same-repo reference on a
+    // deployment prerequisite line is recorded as one, so the gate holds until
+    // the code is deployed. The committed shape never sets the flag.
     if (
+      deployment &&
       declared.repo === undefined &&
       extractDeploymentPrerequisites(line).includes(declared.number)
     ) {
@@ -259,7 +276,11 @@ export function detectBlockedOutcome(
       dep.number === self.issueNumber &&
       (dep.repo === undefined || sameRepo(dep.repo, self.repo));
     const dependencies = referencesIn(stripped).filter((dep) => !isSelf(dep));
-    const declared = declaredDependency(stripped, isSelf);
+    const declared = declaredDependency(
+      stripped,
+      isSelf,
+      !options?.declaredHeadingOnly,
+    );
     if (options?.declaredHeadingOnly) {
       if (!declared) continue;
       return {

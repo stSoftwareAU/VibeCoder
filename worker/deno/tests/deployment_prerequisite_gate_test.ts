@@ -260,12 +260,12 @@ Deno.test("a deployment prerequisite whose state lookup throws fails safe — bl
   }]);
 });
 
-Deno.test("the open-milestone lookup is not called for a deployment prerequisite that is open", async () => {
-  const lookups: string[] = [];
+Deno.test("an open deployment prerequisite is held as not resolved even when the milestone lookup fails", async () => {
   const fetcher = makeFetcher(
     "Requires deployment of #10",
     { [`${REPO}#10`]: { state: "OPEN", milestone: "M" } },
   );
+  const blockers: DependencyBlocker[] = [];
   assertEquals(
     await isDependencyBlocked(
       REPO,
@@ -274,15 +274,24 @@ Deno.test("the open-milestone lookup is not called for a deployment prerequisite
       undefined,
       {
         candidateMilestone: "M",
-        isMilestoneOpen: (title: string) => {
-          lookups.push(title);
-          return true;
-        },
+        isMilestoneOpen: () => Promise.reject(new Error("gh api failed")),
       },
+      blockers,
     ),
     true,
   );
-  assertEquals(lookups, []);
+  // An open prerequisite is held on its state alone, so a broken milestone
+  // listing never turns it into a milestone hold.
+  assertEquals(blockers, [{
+    repo: REPO,
+    number: 10,
+    kind: "depends-on",
+    deploymentPending: true,
+  }]);
+  assertEquals(
+    describeDependencyBlockers(REPO, blockers),
+    "requires deployment of #10, which is not resolved",
+  );
 });
 
 Deno.test("a landed lookup that rejects keeps the prerequisite held", async () => {
