@@ -24,7 +24,7 @@
  */
 
 import {
-  parseAttemptBlock,
+  parseFullestAttemptTally,
   parseReleaseAttemptFromBody,
   type ReleaseAttempt,
 } from "./heartbeat_storage.ts";
@@ -226,14 +226,15 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
   return done("proceed", [], repeats, latest);
 }
 
-/** Attempts from fleet-authored comment bodies, oldest first. */
+/**
+ * Attempts from fleet-authored comment bodies, oldest first, read from the
+ * fullest tally on the thread (not the newest), as the token-scope bound does.
+ */
 export function readAttemptsFromComments(
   fleetCommentBodies: readonly string[],
 ): ReleaseAttempt[] {
-  for (let i = fleetCommentBodies.length - 1; i >= 0; i--) {
-    const tally = parseAttemptBlock(fleetCommentBodies[i]!);
-    if (tally) return tally.attempts;
-  }
+  const tally = parseFullestAttemptTally(fleetCommentBodies);
+  if (tally) return tally.attempts;
   return fleetCommentBodies
     .map(parseReleaseAttemptFromBody)
     .filter((a): a is ReleaseAttempt => a !== null);

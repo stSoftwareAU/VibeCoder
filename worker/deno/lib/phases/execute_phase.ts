@@ -1974,12 +1974,31 @@ async function executeClaudeBody(
     // right; a MERGED/CLOSED one means this run has nothing left to raise
     // (Issue #218).
     const disposition = await classifyExistingPr(ctx, deps);
-    if (disposition.kind === "open") {
+    // Issue #5726: the draft continuation PR a first timeout opens (#4146)
+    // stays open on the resumed run, so this shortcut would otherwise turn
+    // every repeat into "success" and the attempt tally would never record a
+    // second timeout. A run the fleet did not stop whose branch fingerprint
+    // equals the last recorded timeout's made no progress: it falls through
+    // to the timeout failure, so the tally shows `[timeout A, timeout A]` and
+    // the next claim decomposes. An unknown fingerprint (lookup failed, no
+    // earlier timeout, git unreadable) keeps the shortcut.
+    const runFingerprint = state.preservedWip?.workFingerprint ??
+      state.workFingerprint;
+    const repeatedTimeout = !scheduled && !selfHeal.lookupError &&
+      !!runFingerprint &&
+      runFingerprint === selfHeal.decision.latestFingerprint;
+    if (disposition.kind === "open" && !repeatedTimeout) {
       logger.info("PR already exists despite timeout, treating as success", {
         prUrl: disposition.prUrl,
         ...(wipNote ? { wip: wipNote } : {}),
       });
       return { status: "continue" };
+    }
+    if (disposition.kind === "open") {
+      logger.info(
+        "Open PR does not excuse a repeated no-progress timeout (Issue #5726)",
+        { prUrl: disposition.prUrl, workFingerprint: runFingerprint },
+      );
     }
     if (disposition.kind === "superseded") {
       return supersededResult("execute", disposition, wip, deps);

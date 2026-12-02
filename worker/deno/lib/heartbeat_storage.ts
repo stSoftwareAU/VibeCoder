@@ -407,6 +407,24 @@ export function parseAttemptBlock(body: string): ReleaseAttemptTally | null {
 }
 
 /**
+ * The fullest attempt tally across several comment bodies (highest `total`;
+ * the earliest wins a tie), or null when none carries a block. A thread can
+ * hold a shorter, stale tally on a later fleet comment beside the canonical
+ * one (Issue #4327), so position never picks the tally — the count does.
+ * Shared by every reader of the thread's attempts (Issue #5726).
+ */
+export function parseFullestAttemptTally(
+  bodies: readonly string[],
+): ReleaseAttemptTally | null {
+  let fullest: ReleaseAttemptTally | null = null;
+  for (const body of bodies) {
+    const tally = parseAttemptBlock(body);
+    if (tally && (!fullest || tally.total > fullest.total)) fullest = tally;
+  }
+  return fullest;
+}
+
+/**
  * Reconstruct the single attempt a released body without a tally block
  * represents (the first release on a thread renders no block), from its
  * visible line: host, finish clock and outcome. Null when the body is not a

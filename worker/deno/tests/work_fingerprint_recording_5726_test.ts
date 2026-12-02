@@ -126,7 +126,7 @@ Deno.test("preserveRunWip records a stable fingerprint that ignores only the han
     assertEquals(await runPreserve(repo, issue, start, true), first);
     assertEquals(lastRun.preserved, undefined);
     assertEquals(lastRun.statePreserved, undefined);
-    assertEquals(lastRun.workFingerprint, first);
+    assertEquals(lastRun.stateWorkFingerprint, first);
 
     // Run 4: only the note changes again.
     start = await head(repo);
@@ -189,7 +189,7 @@ Deno.test("parseReleaseAttemptFromBody ignores a look-alike fingerprint outside 
 const lastRun: {
   preserved?: unknown;
   statePreserved?: unknown;
-  workFingerprint?: string;
+  stateWorkFingerprint?: string;
 } = {};
 
 /** One simulated run: `start` is HEAD when the run began, as execute_phase sets it. */
@@ -244,7 +244,7 @@ async function runPreserve(
   });
   lastRun.preserved = result.preserved;
   lastRun.statePreserved = state.preservedWip;
-  lastRun.workFingerprint = result.workFingerprint;
+  lastRun.stateWorkFingerprint = state.workFingerprint;
   return state.preservedWip?.workFingerprint ?? state.workFingerprint;
 }
 

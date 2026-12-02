@@ -122,9 +122,13 @@ run that changed nothing, which records the unchanged branch's fingerprint in
 a separate field, so it names no WIP branch and opens no draft PR; a
 non-resumed clean run records none). Only `timeout` outcomes count: a run the
 fleet itself stopped (`scheduled-release`) is skipped like an external stall,
-never counted as a no-progress timeout. A comment without a fingerprint is unknown
-progress, not no progress, and the outcome block's overall 900-character bound
-can still cut the token, in which case the attempt reads as unknown progress.
+never counted as a no-progress timeout. An attempt without a fingerprint (a
+tally written before this shipped, or a token cut by the outcome block's
+900-character bound) never counts as a repeat of identical work, but on a
+long-job-labelled issue it counts as no demonstrated progress. An open draft
+continuation PR does not hide a repeated unchanged timeout: the run fails as a
+timeout so the tally records it. The attempts are read from the fullest tally
+on the thread, not the newest comment.
 The decision is read in the execute phase after the prompt is built and before
 the billed agent call. It reuses the attempt tally, WIP preservation, the
 adaptive claim runway, the transient cooldown, the dependency gate and the

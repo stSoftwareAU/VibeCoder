@@ -291,3 +291,95 @@ Deno.test("execute_phase self-heal - a resumed timeout that changed nothing open
     await Deno.remove(repoPath, { recursive: true });
   }
 });
+
+/** A resumed, clean, timed-out run with an open PR for the issue. */
+async function resumedTimeoutRun(
+  fps: string[],
+  openPr: boolean,
+  scheduled = false,
+): Promise<{ result: { status: string }; state: PhaseState }> {
+  const repoPath = await Deno.makeTempDir({ prefix: "sh5726-open-" });
+  try {
+    const deps = createMockDeps({
+      github: {
+        createClient: () => stubClient({ addLabel: [], postComment: [] }),
+        runGhCommand: (args: string[]) =>
+          args[0] === "issue" && args[1] === "view"
+            ? Promise.resolve(issueThread(fps))
+            : args[0] === "pr" && args[1] === "view"
+            ? Promise.resolve(JSON.stringify({ state: "OPEN" }))
+            : Promise.resolve("[]"),
+      },
+      pr: {
+        findExistingPrForIssue: (() =>
+          Promise.resolve(
+            openPr
+              ? { ok: true, value: "https://github.com/org/repo/pull/9" }
+              : { ok: false, error: new Error("No PR found") },
+          )) as never,
+      },
+      claude: {
+        runClaudeWithRetry: (() =>
+          Promise.resolve({
+            ok: true,
+            value: {
+              output: "partial work",
+              exitCode: 1,
+              timedOut: true,
+              ...(scheduled ? { scheduledRelease: "run-cap" } : {}),
+            },
+          })) as never,
+      },
+      git: {
+        runGitCommand: ((args: string[]) =>
+          Promise.resolve({
+            ok: true,
+            value: {
+              stdout: args[0] === "ls-tree"
+                ? "100644 blob 0123456789abcdef0123456789abcdef01234567\tsrc/a.ts\n"
+                : "",
+              stderr: "",
+              code: 0,
+            },
+          })) as never,
+      },
+    });
+    const state: PhaseState = {
+      ...stateFor(),
+      repoPath,
+      resumedFromCheckpoint: true,
+    };
+    const result = await workOnIssueExecuteClaude(ctxFor(), state, deps);
+    return { result, state };
+  } finally {
+    await Deno.remove(repoPath, { recursive: true });
+  }
+}
+
+Deno.test("execute_phase self-heal - an open draft PR does not excuse a repeated unchanged timeout (Issue #5726)", async () => {
+  // The fingerprint a first timeout would have recorded for this branch.
+  const first = await resumedTimeoutRun([], false);
+  const fp = first.state.workFingerprint!;
+  assert(/^[0-9a-f]{12}$/.test(fp), "the unchanged branch is fingerprinted");
+
+  // Same fingerprint as the last recorded timeout (the tally block starts at
+  // two attempts) and the draft is open: the run is a timeout failure, so the
+  // tally can record the repeat.
+  const repeat = await resumedTimeoutRun([FP2, fp], true);
+  assertEquals(repeat.result.status, "failure");
+  assertEquals(repeat.state.workFingerprint, fp);
+
+  // Positive control: the last recorded timeout had other work, so the open
+  // PR is work in flight and the run continues as before (Issue #386).
+  const changed = await resumedTimeoutRun([FP2, FP1], true);
+  assertEquals(changed.result.status, "continue");
+
+  // No earlier timeout on record: the open PR still wins.
+  assertEquals((await resumedTimeoutRun([], true)).result.status, "continue");
+
+  // A run the fleet stopped is not a timeout the issue caused.
+  assertEquals(
+    (await resumedTimeoutRun([FP2, fp], true, true)).result.status,
+    "continue",
+  );
+});

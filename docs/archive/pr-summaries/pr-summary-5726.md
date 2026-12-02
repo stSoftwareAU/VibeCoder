@@ -33,21 +33,47 @@ are still partial (see below). Part of #5726.
   no history (it works in the `--depth=1` checkout) and is the same on every
   host. A resumed run that changed nothing records the unchanged branch's
   fingerprint, and that is what makes no progress visible. It is a separate
-  `workFingerprint` field on the preservation result, `PhaseState` and the
-  `no_pr` outcome, so `preserved` / `state.preservedWip` keep their meaning
-  ("this run put work on a pushed branch"): such a run opens no draft
-  continuation PR, writes no `**Work in progress:**` line, and its release
-  comment carries a `**Work fingerprint:** work=<hex>.` line instead.
+  `workFingerprint` field on `PhaseState` and the `no_pr` outcome, so
+  `preserved` / `state.preservedWip` keep their meaning ("this run put work on a
+  pushed branch"): such a run opens no draft continuation PR, writes no
+  `**Work in progress:**` line, and its release comment carries a
+  `**Work fingerprint:** work=<hex>.` line instead.
 - Only `timeout` outcomes count. A run the fleet stopped (`scheduled-release`)
   is skipped like an external stall: it neither counts as a no-progress timeout
   nor breaks a run of real timeouts.
+- The attempts are read from the fullest tally on the thread (highest `total`),
+  not the newest fleet comment, through `parseFullestAttemptTally` in
+  `worker/deno/lib/heartbeat_storage.ts`, which
+  `countConsecutiveTokenScopeReleases` now shares. A later comment can carry a
+  shorter, stale tally beside the canonical one (#4327), and the newest-first
+  read picked it.
+- **Open draft PR and a repeated timeout:** a first timeout that preserved work
+  opens a draft continuation PR (#4146), and the existing "PR already exists
+  despite timeout, treating as success" shortcut (`execute_phase.ts`) used to
+  turn every later timeout into a `continue`, so the tally never recorded the
+  second timeout. The shortcut now yields only when the run's branch fingerprint
+  differs from the last recorded timeout's. A run the fleet did not stop whose
+  fingerprint equals it falls through to the timeout failure, so the tally shows
+  `[timeout A, timeout A]` and the next claim decomposes. An unknown fingerprint
+  (lookup failed, no earlier timeout, git unreadable) and a fleet-stopped run
+  keep the shortcut: the first is absent evidence and the second is a fleet
+  stop, not a wording guess. The superseded (merged or closed PR) exit is
+  evaluated after it and is unaffected.
 - The tally reader trusts the same fleet set as the claim-evidence reader
   (`resolveFleetMaintenanceAuthorSet`: this host, `fleet_pr_authors`,
   `service_accounts`), never the human `allowed_authors`.
 - **Persisted shape:** this PR reads the old shape rather than bumping a key.
-  Tally lines and release bodies without the token parse as _unknown progress_,
-  never as no progress
+  Tally lines and release bodies without the token carry no fingerprint, so they
+  never count as a repeat of identical work: without a size label an old-shape
+  tally never decomposes
   (`worker/deno/tests/self_heal_recovery_5726_test.ts::old-shape attempts without a fingerprint never decompose`).
+  On a long-job-labelled issue (`size/l`, `size/xl`, `epic`) the opposite holds
+  by choice: a timeout without a fingerprint, which includes every pre-deploy
+  tally entry, counts as no demonstrated progress, so two of them decompose (or
+  narrow), even a mixed `[old-shape timeout, timeout work=A]` pair. The absence
+  of a token cannot be told apart from a recorded no-work run, so the size label
+  plus two full attempts is the rule
+  (`worker/deno/tests/self_heal_recovery_5726_test.ts::old-shape timeouts on a long-job issue count as no demonstrated progress (Issue #5726)`).
   The token is appended after the existing ``no PR (`…`, phase `…`)`` text, so
   `claim_runway_evidence.ts` still matches it.
 - **Decision owner:** `decideSelfHealRecovery` in
@@ -226,6 +252,15 @@ Issue numbers this diff cites as provenance:
   added human `allowed_authors` — evidence:
   `worker/deno/lib/phases/execute_phase.ts` — reason: fixed in this diff (pre-PR
   verifier finding; `resolveFleetMaintenanceAuthorSet`; tested)
+- **violation** — PR #5732 review: the tally reader took the newest tally, the
+  open-draft shortcut hid a repeated timeout, old-shape wording was false for
+  long-job issues, and `PreservedRunWip.workFingerprint` was read only by a
+  test — evidence: `worker/deno/lib/self_heal_recovery.ts`,
+  `worker/deno/lib/phases/execute_phase.ts`,
+  `worker/deno/lib/phases/run_wip_preservation.ts` — reason: fixed in this diff
+  (fullest-tally helper shared with the token-scope bound; the shortcut yields
+  only to a different fingerprint; the old-shape long-job rule is stated and
+  tested; the field is dropped and tests assert `state.workFingerprint`)
 - **clean** — review-enforced rules checked: "Check where you insert" (breached,
   fixed) and documentation-drift scoping (no drift test added). Also checked:
   the persisted-data old shape is read, a lookup error fails loud, tests call
@@ -251,24 +286,28 @@ Issue numbers this diff cites as provenance:
   - the resumed no-change run sets no `preserved`/`state.preservedWip`, and its
     `workFingerprint` round-trips through the `**Work fingerprint:**` line and
     the tally.
-- Added `worker/deno/tests/self_heal_recovery_5726_test.ts`, 18 tests:
+- Added `worker/deno/tests/self_heal_recovery_5726_test.ts`, 21 tests:
   - productive resume;
   - repeated no-progress → decompose, or narrow-scope;
   - long-job rules;
   - analysis-only;
   - external stall;
-  - the old shape;
+  - the old shape, including long-job-labelled old-shape timeouts (decompose by
+    choice);
   - the delivered and other reset;
   - restart idempotence through a prior hand-off marker;
   - a forged non-fleet tally is ignored;
   - a lookup failure, and a malformed reply;
   - the reason and note keep every criterion;
-  - tally reading;
+  - tally reading: the fullest tally wins over a shorter, stale later one, in
+    both directions;
+  - a tally rendered by the real `describeAttemptOutcome` for two unchanged
+    resumed timeouts decomposes;
   - a fleet-stopped run is never a no-progress timeout:
     `[timeout F, scheduled-release F]` resumes,
     `[scheduled-release F, scheduled-release F]` and
     `[killed F, scheduled-release F, scheduled-release F]` proceed.
-- Added `worker/deno/tests/execute_phase_self_heal_5726_test.ts`, 7 tests,
+- Added `worker/deno/tests/execute_phase_self_heal_5726_test.ts`, 8 tests,
   driving the real execute phase:
   - decompose exits before any agent call;
   - a prior hand-off narrows the scope;
@@ -278,13 +317,18 @@ Issue numbers this diff cites as provenance:
   - a tally written by a `service_accounts` sibling is read, one by an
     `allowed_authors` human is not;
   - a resumed timeout that changed nothing is fingerprinted, sets no
-    `preservedWip` and runs no `gh pr create`.
+    `preservedWip` and runs no `gh pr create`;
+  - with an open draft PR for the issue, a resumed unchanged timeout whose
+    fingerprint equals the last recorded timeout's fails as a timeout, while a
+    different last fingerprint, no earlier timeout, and a fleet-stopped run
+    still continue (red against the previous `execute_phase.ts`: `continue`
+    instead of `failure`).
 - No existing test was edited.
 - Existing execute-phase suites still reach what they assert. Their fake
   `runGhCommand` returns no JSON, which yields a `lookupError` and leaves the
   run unchanged (`tests/execute_phase_context_budget_test.ts`,
   `tests/resume_handover_phase_771_test.ts`).
-- After the pre-PR verifier fixes: the 35 tests in the four `*5726*` files and
+- After the PR #5732 review fixes: the 39 tests in the four `*5726*` files and
   the neighbouring execute-phase, heartbeat, run-outcome, preservation and
   claim-runway suites pass; the full gate is re-run by the worker.
 - `./quality.sh < /dev/null` on 94df7ceda: **PASSED (with skipped checks)**.
@@ -301,8 +345,9 @@ Issue numbers this diff cites as provenance:
 - `worker/deno/lib/execute_claude_phase.ts`, the second entry point, does not
   run the self-heal decision.
 - The outcome block's overall 900-character bound can cut the fingerprint token
-  from a long release body. That attempt then reads as unknown progress (fails
-  safe), and the case is not measured.
+  from a long release body. That attempt then has no fingerprint (never a repeat
+  of identical work; no demonstrated progress on a long-job issue), and the case
+  is not measured.
 - Remaining acceptance criteria are not part of the fingerprint.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

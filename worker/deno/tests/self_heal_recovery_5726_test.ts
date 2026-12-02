@@ -13,9 +13,11 @@ import {
   type SelfHealInput,
 } from "../lib/self_heal_recovery.ts";
 import {
+  describeAttemptOutcome,
   formatAttemptBlock,
   type ReleaseAttempt,
 } from "../lib/heartbeat_storage.ts";
+import type { RunOutcome } from "../lib/run_outcome.ts";
 import {
   buildPlanningHandoffMarker,
   MAX_PLANNING_REASON_LENGTH,
@@ -116,6 +118,25 @@ Deno.test("long-job label plus two fingerprint-less timeouts decomposes", () => 
     }).action,
     "narrow-scope",
   );
+});
+
+Deno.test("old-shape timeouts on a long-job issue count as no demonstrated progress (Issue #5726)", () => {
+  // A tally written before fingerprints existed cannot carry the token, so
+  // absence is read as no demonstrated progress under the size label.
+  for (
+    const attempts of [
+      [timeout(), timeout()],
+      [timeout(), timeout(FP1)],
+      [timeout(FP1), timeout()],
+    ]
+  ) {
+    assertEquals(
+      decide({ attempts, longJobLabels: ["long-job"] }).action,
+      "decompose",
+    );
+    // Without the size label the same tally never decomposes.
+    assert(decide({ attempts }).action !== "decompose");
+  }
 });
 
 Deno.test("productive timeouts resume even on a long-job-labelled issue", () => {
@@ -288,6 +309,53 @@ Deno.test("readAttemptsFromComments takes the last tally and falls back to singl
     "⚠️ **Vibe Coder released this claim with no PR** — host `h1`, finished 10:05 UTC.\n";
   assertEquals(readAttemptsFromComments([single, "chatter", single]).length, 2);
   assertEquals(readAttemptsFromComments([]), []);
+});
+
+Deno.test("readAttemptsFromComments reads the fullest tally, not the newest (Issue #5726)", () => {
+  // Real thread shape: the canonical comment holds the fuller tally and a
+  // later fleet comment a shorter, stale one.
+  const canonical = tallyBody([
+    timeout(FP1),
+    att("raised #3"),
+    timeout(FP1),
+  ]);
+  const stale = tallyBody([timeout(FP2), timeout(FP2)]);
+  const attempts = readAttemptsFromComments([canonical, "chatter", stale]);
+  assertEquals(attempts.length, 3);
+  // The canonical attempts drive the decision: the delivered PR resets the
+  // streak, so one timeout resumes. The stale tally alone would decompose.
+  assertEquals(decide({ attempts }).action, "resume");
+  assertEquals(
+    decide({ attempts: readAttemptsFromComments([stale]) }).action,
+    "decompose",
+  );
+  // The reverse: a shorter stale tally never masks the canonical repeat.
+  const repeat = tallyBody([timeout(FP1), timeout(FP1), timeout(FP1)]);
+  const shorter = tallyBody([timeout(FP1), att("raised #3")]);
+  assertEquals(
+    decide({ attempts: readAttemptsFromComments([repeat, shorter]) }).action,
+    "decompose",
+  );
+});
+
+Deno.test("a tally the worker writes for two unchanged resumed timeouts decomposes (Issue #5726)", () => {
+  const outcome: RunOutcome = {
+    kind: "no_pr",
+    category: "timeout",
+    phase: "execute",
+    elapsedSeconds: 3500,
+    message: "Claude timed out",
+    workFingerprint: FP1,
+  };
+  const text = describeAttemptOutcome(outcome);
+  const attempts = readAttemptsFromComments([
+    tallyBody([att(text), att(text)]),
+  ]);
+  assertEquals(attempts.map((a) => classifyAttemptText(a.text).fingerprint), [
+    FP1,
+    FP1,
+  ]);
+  assertEquals(decide({ attempts }).action, "decompose");
 });
 
 const released = (fp?: string): ReleaseAttempt =>

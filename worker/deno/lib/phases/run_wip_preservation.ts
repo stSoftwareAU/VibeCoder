@@ -88,13 +88,6 @@ export interface PreservedRunWip {
    * sends a reader to a dead ref.
    */
   preserved?: PreservedWip;
-  /**
-   * Fingerprint of a resumed branch this run left entirely unchanged
-   * (Issue #5726). Kept apart from {@link preserved}, which still means "this
-   * run put work on a pushed branch", so a no-change run opens no draft PR
-   * and names no WIP branch; it only lets the attempt tally show no progress.
-   */
-  workFingerprint?: string;
   /** Uncommitted files present before preservation ran. */
   dirtyFiles: number;
   /** Commits this run had already added to the branch (#4170 checkpoints). */
@@ -473,18 +466,15 @@ export async function preserveRunWip(
       // A resumed run that changed nothing leaves HEAD on the already-pushed
       // branch tip, so it can still be fingerprinted — the no-progress case
       // the self-heal decision needs (Issue #5726). Only the fingerprint is
-      // recorded: nothing was preserved, so `preserved` stays unset.
+      // recorded, on `state.workFingerprint` (kept apart from `preservedWip`,
+      // which means "this run put work on a pushed branch"): nothing was
+      // preserved, so `preserved` stays unset and no draft PR follows.
       if (!state.resumedFromCheckpoint) {
         return { dirtyFiles, wipCommits, pushed: false };
       }
       const workFingerprint = await resolveWorkFingerprint(options);
       if (workFingerprint) state.workFingerprint = workFingerprint;
-      return {
-        dirtyFiles,
-        wipCommits,
-        pushed: false,
-        ...(workFingerprint ? { workFingerprint } : {}),
-      };
+      return { dirtyFiles, wipCommits, pushed: false };
     }
     const preserved = await resolvePreservedWip(options);
     state.preservedWip = preserved;
