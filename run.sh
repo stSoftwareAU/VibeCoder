@@ -243,6 +243,21 @@ if [[ "${1:-}" == "upgrade" ]]; then
   exit "${upgrade_status}"
 fi
 
+# Keep the host awake for this launch, and only this launch (Issue #5738).
+# GRQ-23 slept through its hourly runs: macOS idle sleep suspended the
+# container mid-run, every timer fired late by the length of the sleep, and
+# each run reached its deadline before the issue scan. `caffeinate -i -w $$`
+# prevents idle system sleep until this shell exits, then exits by itself; a
+# closed lid or the power button still sleeps the machine. Best-effort: its
+# status is never collected (no `wait` here names it), so a caffeinate that
+# fails changes nothing. Linux has no caffeinate and is left alone.
+if command -v caffeinate >/dev/null 2>&1; then
+  caffeinate -i -w "$$" </dev/null >/dev/null 2>&1 &
+  echo "[run.sh] holding an idle-sleep assertion for this launch (caffeinate, PID $!)" >&2
+elif [[ "$(uname -s)" == "Darwin" ]]; then
+  echo "[run.sh] warning: caffeinate not found - this launch holds no idle-sleep assertion" >&2
+fi
+
 # Self-heal accounting (Issue #4072). Under cron / launchd / systemd / Task
 # Scheduler there is no supervising process between runs, so the launcher
 # records its own outcome: consecutive failures grow the backoff and, past the

@@ -97,6 +97,30 @@ function Write-LaunchPhase {
 
 Write-LaunchPhase "runtime_detection"
 
+# Keep the host awake for this launch, and only this launch (Issue #5738) - the
+# twin of run.sh's `caffeinate -i -w $$`. ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+# holds off idle sleep until this process exits, when Windows releases it by
+# itself. Best-effort: a failed call says so and never stops the launch.
+if ($script:VibeIsWindows) {
+    try {
+        Add-Type -Namespace VibeCoder -Name PowerState -MemberDefinition @'
+[DllImport("kernel32.dll")]
+public static extern uint SetThreadExecutionState(uint esFlags);
+'@
+        $esContinuous = [uint32]2147483648    # ES_CONTINUOUS, 0x80000000
+        $esSystemRequired = [uint32]1         # ES_SYSTEM_REQUIRED, 0x00000001
+        $esFlags = [uint32]($esContinuous -bor $esSystemRequired)
+        if ([VibeCoder.PowerState]::SetThreadExecutionState($esFlags) -eq 0) {
+            throw "SetThreadExecutionState returned 0"
+        }
+        [Console]::Error.WriteLine(
+            "[run.ps1] holding an idle-sleep assertion for this launch (ES_SYSTEM_REQUIRED)")
+    } catch {
+        [Console]::Error.WriteLine(
+            "[run.ps1] warning: this launch holds no idle-sleep assertion: $($_.Exception.Message)")
+    }
+}
+
 <#
 .SYNOPSIS
     Run a host command to completion with the launcher's stdin detached.
