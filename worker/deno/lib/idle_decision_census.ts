@@ -264,6 +264,7 @@
 import { LABEL_DEFAULTS } from "./config_defaults.ts";
 import { IDLE_TASK_LABEL } from "./idle_task_issue.ts";
 import { BLOCKING_LABELS } from "./idle_detect_diagnostics.ts";
+import { extractDeploymentPrerequisites } from "./deployment_prerequisites.ts";
 import { extractDependencyReferencesDetailed } from "./issue_dependencies.ts";
 import type { SkipReason } from "./issue_finder_logger.ts";
 import {
@@ -1044,6 +1045,16 @@ function isMergedPrBlocked(issue: CensusIssue, mergedPRs: ClosedPR[]): boolean {
  * milestone is open the hold cannot fire and the issue stays claimable, so a
  * genuine inversion is still reported.
  *
+ * The deployment-prerequisite hold (Issue #5725) is modelled alongside it. A
+ * body line `Requires deployment of #N` (or `Depends on deployment of #N`)
+ * holds the dependant while #N is open, or while #N is closed and **any**
+ * milestone of the repo is open, the candidate's own included: a deployment
+ * prerequisite is satisfied only once its code reaches the default branch, so
+ * the own-milestone exemption above does not apply. It uses the same
+ * precondition as the cross-milestone hold, and so errs the same way: where no
+ * milestone is open it does not fire, and a closed prerequisite is read as
+ * satisfied.
+ *
  * On stSoftwareAU/GRQ-AutoTrader #662 the unmodelled hold manufactured
  * `work_on=1 … inversion_signal=true` against a scan recording a permanent
  * `dependency-blocked`, for three consecutive cycles.
@@ -1055,6 +1066,13 @@ function isDependencyBlockedByOpenIssue(
   openMilestones: ReadonlySet<string> = new Set<string>(),
 ): boolean {
   if (issue.body === undefined) return false;
+  // Issue #5725: a deployment prerequisite holds on any open milestone of the
+  // repo, the candidate's own included, so it is checked before the
+  // per-milestone rule below.
+  const deploymentHeld = extractDeploymentPrerequisites(issue.body).some(
+    (num) => openIssueNumbers.has(num) || openMilestones.size > 0,
+  );
+  if (deploymentHeld) return true;
   const refs = extractDependencyReferencesDetailed(issue.body);
   const lowerRepo = repo.trim().toLowerCase();
   // The scan compares each dependency's milestone with the candidate's, so a

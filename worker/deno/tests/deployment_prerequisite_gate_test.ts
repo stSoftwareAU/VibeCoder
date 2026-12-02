@@ -12,11 +12,13 @@
 import { assertEquals } from "@std/assert";
 import type { IssueFetcher, IssueState } from "../lib/issue_dependencies.ts";
 import {
+  createOpenMilestoneLookup,
   type DependencyBlocker,
   describeDependencyBlockers,
   isDependencyBlocked,
   type MilestoneScope,
 } from "../lib/issue_finder_common.ts";
+import { partialRollupMarker } from "../lib/milestone_partial_rollup.ts";
 
 const REPO = "stSoftwareAU/VibeCoder";
 const CANDIDATE = 5725;
@@ -297,4 +299,167 @@ Deno.test("a landed lookup that rejects keeps the prerequisite held", async () =
     ),
     true,
   );
+});
+
+// ---------------------------------------------------------------------------
+// The live shape: a prerequisite merged into its milestone branch
+// ---------------------------------------------------------------------------
+
+const LIVE_MILESTONE = "Stale human handoff wording";
+const LIVE_BRANCH = "milestone/stale-human-handoff-wording";
+const LIVE_MERGED_SHA = "1111111111111111111111111111111111111a11";
+const LIVE_ROLLUP_SHA = "2222222222222222222222222222222222222b22";
+const FLEET_LOGIN = "bot";
+
+/**
+ * A fake `gh` shaped like the live data: #10 is closed in the open milestone
+ * with no closing reference, and its PR merged into the milestone branch. The
+ * merged partial rollup appears only once `state.rollupMerged` is set.
+ */
+function makeLiveGh(state: { rollupMerged: boolean }) {
+  return (args: string[]): Promise<string> => {
+    const url = args[1] ?? "";
+    if (
+      args[0] === "api" &&
+      url === `repos/${REPO}/milestones?state=open&per_page=100`
+    ) {
+      return Promise.resolve(
+        JSON.stringify([{ title: LIVE_MILESTONE, closed_issues: 1 }]),
+      );
+    }
+    if (args[0] === "api" && url === `repos/${REPO}` && args.includes("--jq")) {
+      return Promise.resolve("main\n");
+    }
+    if (args[0] === "api" && url === "graphql") {
+      return Promise.resolve(JSON.stringify({
+        data: {
+          repository: {
+            issue: {
+              milestone: { title: LIVE_MILESTONE },
+              closedByPullRequestsReferences: { nodes: [] },
+            },
+          },
+        },
+      }));
+    }
+    if (
+      args[0] === "api" &&
+      url ===
+        `repos/${REPO}/pulls?state=closed&base=${
+          encodeURIComponent(LIVE_BRANCH)
+        }&per_page=100`
+    ) {
+      return Promise.resolve(JSON.stringify([{
+        number: 5527,
+        head: { ref: "issue-10-stale-human-handoff-wording" },
+        merged_at: "2026-11-24T15:18:11Z",
+        merge_commit_sha: LIVE_MERGED_SHA,
+      }]));
+    }
+    if (
+      args[0] === "api" &&
+      url === `repos/${REPO}/compare/main...${LIVE_MERGED_SHA}`
+    ) {
+      return Promise.resolve("diverged\n");
+    }
+    if (
+      args[0] === "api" &&
+      url === `repos/${REPO}/compare/${LIVE_ROLLUP_SHA}...${LIVE_MERGED_SHA}`
+    ) {
+      return Promise.resolve("behind\n");
+    }
+    if (args[0] === "pr" && args[1] === "list") {
+      const merged = args[args.indexOf("--state") + 1] === "merged";
+      return Promise.resolve(JSON.stringify(
+        merged && state.rollupMerged
+          ? [{
+            number: 900,
+            headRefName: "partial-rollup/stale-human-handoff-wording-abc1234",
+            headRefOid: LIVE_ROLLUP_SHA,
+            body: partialRollupMarker(LIVE_MILESTONE),
+            author: { login: FLEET_LOGIN },
+          }]
+          : [],
+      ));
+    }
+    return Promise.reject(new Error(`unexpected gh call: ${args.join(" ")}`));
+  };
+}
+
+/**
+ * Run `body` with the host's fleet identity set to {@link FLEET_LOGIN}, so the
+ * real partial-rollup author check trusts the fake rollup. The config file and
+ * environment are restored afterwards.
+ */
+async function withFleetIdentity(body: () => Promise<void>): Promise<void> {
+  const dir = await Deno.makeTempDir();
+  const previousConfig = Deno.env.get("CONFIG_PATH");
+  const previousUser = Deno.env.get("GITHUB_USER");
+  try {
+    const configPath = `${dir}/config.json`;
+    await Deno.writeTextFile(
+      configPath,
+      JSON.stringify({ repos: [REPO], fleet_pr_authors: [FLEET_LOGIN] }),
+    );
+    Deno.env.set("CONFIG_PATH", configPath);
+    Deno.env.set("GITHUB_USER", "host");
+    await body();
+  } finally {
+    if (previousConfig === undefined) Deno.env.delete("CONFIG_PATH");
+    else Deno.env.set("CONFIG_PATH", previousConfig);
+    if (previousUser === undefined) Deno.env.delete("GITHUB_USER");
+    else Deno.env.set("GITHUB_USER", previousUser);
+    await Deno.remove(dir, { recursive: true });
+  }
+}
+
+Deno.test("a deployment prerequisite merged into its milestone branch is held until a merged partial rollup contains it", async () => {
+  const fetcher = makeFetcher(
+    "Requires deployment of #10",
+    { [`${REPO}#10`]: { state: "CLOSED", milestone: LIVE_MILESTONE } },
+  );
+  const state = { rollupMerged: false };
+  const gh = makeLiveGh(state);
+  // The real lookup is built per check: its landed answer is memoised per
+  // instance, so the released check must not reuse the held one.
+  const scope = () => ({
+    candidateMilestone: LIVE_MILESTONE,
+    isMilestoneOpen: createOpenMilestoneLookup(REPO, undefined, gh),
+  });
+  await withFleetIdentity(async () => {
+    const held: DependencyBlocker[] = [];
+    assertEquals(
+      await isDependencyBlocked(
+        REPO,
+        CANDIDATE,
+        fetcher,
+        undefined,
+        scope(),
+        held,
+      ),
+      true,
+    );
+    assertEquals(held, [{
+      repo: REPO,
+      number: 10,
+      kind: "depends-on",
+      heldByMilestone: LIVE_MILESTONE,
+      deploymentPending: true,
+    }]);
+
+    state.rollupMerged = true;
+    const released: DependencyBlocker[] = [];
+    assertEquals(
+      await isDependencyBlocked(
+        REPO,
+        CANDIDATE,
+        fetcher,
+        undefined,
+        scope(),
+        released,
+      ),
+      false,
+    );
+    assertEquals(released, []);
+  });
 });

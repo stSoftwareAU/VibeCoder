@@ -118,6 +118,7 @@ import { LABEL_DEFAULTS } from "./config_defaults.ts";
 import { IDLE_TASK_LABEL } from "./idle_task_issue.ts";
 // Issue #4037: the audit's per-repo probe also feeds the access store.
 import { recordRepoProbeBestEffort } from "./monitored_repo_access.ts";
+import { extractDeploymentPrerequisites } from "./deployment_prerequisites.ts";
 import { extractDependencyReferencesDetailed } from "./issue_dependencies.ts";
 import { isTimeDeferred } from "./time_deferral.ts";
 
@@ -603,6 +604,15 @@ export interface ClassifyOptions {
  * still holds this issue while any **other** milestone of the repo is open,
  * because `isDependencyBlocked` (Issue #2173) refuses it until that milestone
  * merges. Empty means "no data" and no hold is applied.
+ *
+ * The deployment-prerequisite hold (Issue #5725) is modelled alongside it. A
+ * body line `Requires deployment of #N` (or `Depends on deployment of #N`)
+ * holds the issue while #N is open, or while #N is closed and **any** milestone
+ * of the repo is open, the candidate's own included: a deployment prerequisite
+ * is satisfied only once its code reaches the default branch, so the
+ * own-milestone exemption above does not apply. Empty `openMilestones` is "no
+ * data" and a closed prerequisite does not hold, as for the cross-milestone
+ * rule.
  */
 function isDependencyBlockedByOpenIssue(
   body: string | undefined,
@@ -613,6 +623,14 @@ function isDependencyBlockedByOpenIssue(
   openMilestones: ReadonlySet<string> = new Set<string>(),
 ): boolean {
   if (body === undefined) return false;
+  // Issue #5725: a deployment prerequisite holds on any open milestone of the
+  // repo, the candidate's own included, so it is checked before the
+  // per-milestone rule below. SIMPLE-ON-PURPOSE, as for the cross-milestone
+  // hold: it over-holds towards "not claimable" and never invents a claim.
+  const deploymentHeld = extractDeploymentPrerequisites(body).some(
+    (num) => openIssueNumbers.has(num) || openMilestones.size > 0,
+  );
+  if (deploymentHeld) return true;
   const refs = extractDependencyReferencesDetailed(body);
   const lowerRepo = repo.trim().toLowerCase();
   // The candidate's own milestone is never a cross-milestone blocker: an
