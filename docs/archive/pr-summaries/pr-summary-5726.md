@@ -104,10 +104,10 @@ flowchart TD
   choose a different supported recovery (or event-driven backoff for external
   dependencies), not the same prompt on another host. Continue unrelated work.
   Ask owner only for genuine design or authority decisions, with concrete
-  alternatives. — evidence: `worker/deno/lib/self_heal_recovery.ts::decideSelfHealFromThread`
-  — reviewer: partial — reason: `defer-external` is logged only and relies on
-  the existing transient cooldown, not event-driven backoff; no owner-question
-  path exists.
+  alternatives. — evidence:
+  `worker/deno/lib/self_heal_recovery.ts::decideSelfHealFromThread` — reviewer:
+  partial — reason: `defer-external` is logged only and relies on the existing
+  transient cooldown, not event-driven backoff; no owner-question path exists.
 - **partial** — Deterministic tests: productive timeout with WIP, repeated
   no-progress timeout, genuinely oversized work, analysis-only issue,
   dependency-blocked issue, restart/concurrent claim idempotence, and final
@@ -138,8 +138,8 @@ flowchart TD
   `worker/deno/lib/claim_runway_evidence.ts:129` — reason: fixed in this diff
   (`deferClaimForAdaptiveFloor` in `worker/deno/lib/run_core.ts` logs it, and
   `docs/CONFIGURATION.md` names the log line)
-- **violation** — A test must be able to fail on the wrong input: an added
-  "flag absent" assertion used a fixture that could never decompose — evidence:
+- **violation** — A test must be able to fail on the wrong input: an added "flag
+  absent" assertion used a fixture that could never decompose — evidence:
   `worker/deno/tests/claim_evidence_lookup_test.ts:61` — reason: fixed in this
   diff (assertion removed; the #5726 tests cover the flag)
 - **clean** — fail loud on the missing `body` key, one owner per rule
@@ -162,21 +162,23 @@ flowchart TD
   payloads so they pass the new check and still reach their assertions (no
   assertion removed); the "one gh call" test also asserts the requested fields
   are `labels,comments,body`.
-- `worker/deno/tests/claim_runway_evidence_test.ts`: a `decomposeBeforeAgentCall`
-  verdict claims with 900 s left and required runway 0; the same evidence
-  without the flag is refused (control).
+- `worker/deno/tests/claim_runway_evidence_test.ts`: a
+  `decomposeBeforeAgentCall` verdict claims with 900 s left and required runway
+  0; the same evidence without the flag is refused (control).
 - `worker/deno/tests/run_core_adaptive_claim_test.ts`: the #245 doomed-slice
-  scenario plus the flag is claimed and logs exactly one
-  `no adaptive floor` line; the existing "an evidenced issue claims once the
-  runway can host an execute" test also asserts no such line for a plain claim.
-- `worker/deno/tests/self_heal_recovery_5726_test.ts`: `decideSelfHealFromThread`
-  returns `decompose` with the `work-on` anchor and `narrow-scope` without it.
+  scenario plus the flag is claimed and logs exactly one `no adaptive floor`
+  line; the existing "an evidenced issue claims once the runway can host an
+  execute" test also asserts no such line for a plain claim.
+- `worker/deno/tests/self_heal_recovery_5726_test.ts`:
+  `decideSelfHealFromThread` returns `decompose` with the `work-on` anchor and
+  `narrow-scope` without it.
 - Red runs before the fixes: the new lookup tests (a) and (e), the
-  `decideAdaptiveClaim` test and the run_core log assertion failed; the
-  negative lookup tests passed already, as expected, since the flag did not
-  exist.
+  `decideAdaptiveClaim` test and the run_core log assertion failed; the negative
+  lookup tests passed already, as expected, since the flag did not exist.
 - Touched test files, on the final head:
   `deno task test:unit tests/claim_runway_evidence_test.ts tests/claim_evidence_lookup_test.ts tests/self_heal_recovery_5726_test.ts tests/run_core_adaptive_claim_test.ts tests/execute_phase_self_heal_5726_test.ts`
   (from `worker/deno`): 73 passed, 0 failed on b333d85b8.
-- `./quality.sh < /dev/null` on b333d85b8: `Result: PASSED (with skipped
-  checks)` — config integration and checkov skipped.
+- `./quality.sh < /dev/null` on b333d85b8:
+  `Result: PASSED (with skipped
+  checks)` — config integration and checkov
+  skipped.
