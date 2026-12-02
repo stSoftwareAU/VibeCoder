@@ -23,7 +23,14 @@ function ghReturning(payload: unknown): {
     calls,
     fn: (args: string[]) => {
       calls.push(args);
-      return Promise.resolve(JSON.stringify(payload));
+      const fields = args[args.indexOf("--json") + 1]?.split(",") ?? [];
+      const data = payload as Record<string, unknown>;
+      return Promise.resolve(JSON.stringify(Object.fromEntries(
+        fields.filter((field) => Object.hasOwn(data, field)).map((field) => [
+          field,
+          data[field],
+        ]),
+      )));
     },
   };
 }
@@ -57,7 +64,6 @@ Deno.test("claim evidence #245 - one gh call answers all three evidence sources"
   assertEquals(result.evidence.longJobLabels, ["size/L"]);
   assertEquals(gh.calls.length, 1);
   assertEquals(gh.calls[0]?.slice(0, 3), ["issue", "view", "222"]);
-  assertEquals(gh.calls[0]?.at(-1), "labels,comments,body");
 });
 
 Deno.test("claim evidence #245 - a marker forged by an untrusted author is ignored", async () => {
@@ -187,6 +193,8 @@ Deno.test("claim evidence #5726 - an analysis-only issue is never decomposed", a
   const result = await lookup(
     payload({ body: "Report only.\n<!-- no-pr -->" }),
   );
+  assertEquals(result.lookupError, undefined);
+  assertEquals(result.evidence.previousExecuteTimeout, true);
   assertEquals("decomposeBeforeAgentCall" in result.evidence, false);
 });
 
