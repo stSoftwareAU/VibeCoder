@@ -110,8 +110,9 @@ answers by its input: exit 0 only for `quality.sh` in that tree.
   0 failed. Those files cover the production callers
   (`syncMilestoneBranchWithDefaultBody` and `mergeOnlyBindings`).
 - `./quality.sh` first failed only on `deno type check`, with TS2532 on two
-  `calls[0]` reads in a new test. Those reads were fixed, and the full gate
-  was then re-run on the final head (result recorded below).
+  `calls[0]` reads in a new test. Those reads were fixed, and the re-run on
+  bdc657460 reported `Result: PASSED (with skipped checks)`. Config
+  integration and checkov were skipped by the environment.
 
 ## Not checked
 
