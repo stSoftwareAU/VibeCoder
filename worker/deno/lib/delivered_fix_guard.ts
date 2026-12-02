@@ -153,7 +153,7 @@ const MIN_IDENTIFIER_CHARS = 4;
 // Require a value bound to an identifier, not merely a name elsewhere on
 // the line (e.g. a function call or an unrelated URL interpolation).
 const BOUND_VALUE =
-  /(?<![\w$])([A-Za-z_$][\w$]*)\s*(?:=(?!=|>)|:{1}(?!:)|===?|!==?|<=?|>=?)\s*(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
+  /(?<![\w$])([A-Za-z_$][\w$]*)\s*(?:=\s*(?!=|>)|:\s*[A-Za-z_$][\w$]*\s*=(?!=|>)|:{1}(?!:)|===?|!==?|<=?|>=?)\s*(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
 const ASSERTED_VALUE =
   /\bassertEquals\s*\(\s*(?:[A-Za-z_$][\w$]*\.)*([A-Za-z_$][\w$]*)\s*,\s*(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
 const COMMON_WORDS: ReadonlySet<string> = new Set([
@@ -186,7 +186,7 @@ const COMMON_WORDS: ReadonlySet<string> = new Set([
   "while",
 ]);
 /** A line that is only a comment; a value removed from one is not behaviour. */
-const COMMENT_LINE = /^(\/\/|\/\*|\*|#|--|<!--)/;
+const COMMENT_LINE = /^(\/\/|\/\*|\*(?:\s|\/|$)|#(?:\s|!|$)|--(?:\s|$)|<!--)/;
 /** Normalised values keep their digits; `_` and `,` are separators only. */
 const NUMERIC_LITERAL = /(?<![\w.#])(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
 const EXCLUDED_EXTENSIONS: readonly string[] = [
