@@ -331,6 +331,8 @@ Issue numbers this diff cites as provenance:
 - After the PR #5732 review fixes: the 39 tests in the four `*5726*` files and
   the neighbouring execute-phase, heartbeat, run-outcome, preservation and
   claim-runway suites pass; the full gate is re-run by the worker.
+- `./quality.sh < /dev/null` on 130e59fb0 (the PR #5732 review fixes): **PASSED
+  (with skipped checks)**; config integration and checkov skipped as below.
 - `./quality.sh < /dev/null` on 94df7ceda: **PASSED (with skipped checks)**.
   - Parallel unit pass PASSED in 11m08s; serial pass PASSED in 4m23s.
   - Skipped by the environment: config integration (no `.config.json`) and
