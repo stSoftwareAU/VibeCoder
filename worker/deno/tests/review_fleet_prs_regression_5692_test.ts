@@ -1384,7 +1384,7 @@ Deno.test("PowerShell block comments cannot hide removed Pester protection", asy
   const second = "It 'removed' {\n  3 | Should -Be 3\n}\n";
   const base = kept + assertion + "}\n" + second;
   const quoted = "$literal = '<#'\n";
-  const cases = [
+  const cases: [string, string][] = [
     [base, kept + "  <#\n" + assertion + "  #>\n}\n" + second],
     [base, kept + assertion + "}\n<#\n" + second + "#>\n"],
     [quoted + base, quoted + kept + assertion + "}\n"],
