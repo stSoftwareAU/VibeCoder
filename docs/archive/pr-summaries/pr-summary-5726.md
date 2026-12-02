@@ -6,8 +6,8 @@ issue whose repeated, unchanged timeouts mean its next run will hand it to
 planning before any billed agent call, waiting cycle after cycle for a
 full-execute runway that run never uses. The floor now reads the same decision
 before claiming, through one rule owner (`decideSelfHealFromThread`), and a
-`decompose` verdict claims with no adaptive floor. Several criteria are still
-partial (see below). Part of #5726.
+`decompose` verdict claims with no adaptive floor. New tests cover the
+dependency gate. Several criteria are still partial (see below). Part of #5726.
 
 ## Spec
 
@@ -78,18 +78,20 @@ flowchart TD
   outcomes, checkpoints and remaining acceptance criteria. — evidence:
   `worker/deno/tests/claim_evidence_lookup_test.ts::claim evidence #5726 - two unchanged timeouts with the planning anchor decompose before any agent call`,
   `worker/deno/tests/run_core_adaptive_claim_test.ts::adaptive claim #5726 - a doomed slice still claims when the next run decomposes before any agent call`
-  — reviewer: partial — reason: claim time now reads the decision, but only its
-  `decompose` verdict; slow checks have no category of their own and remaining
-  acceptance criteria are not an input.
-- **partial** — Resume useful checkpoints from the exact issue branch; never
-  restart from scratch when valid WIP exists. Give productive runs the existing
-  bounded runway where available; do not remove hard limits or multiply token
-  budgets indiscriminately. — evidence:
+  — reviewer: partial — reason: the decision reads structured outcomes,
+  fingerprints, labels and the analysis-only marker, never elapsed time, but
+  remaining acceptance criteria and the planning/clarity assessment are not
+  inputs, and slow checks are not told apart from timeouts.
+- **met** — Resume useful checkpoints from the exact issue branch; never restart
+  from scratch when valid WIP exists. Give productive runs the existing bounded
+  runway where available; do not remove hard limits or multiply token budgets
+  indiscriminately. — evidence:
+  `worker/deno/tests/self_heal_recovery_5726_test.ts::productive timeout with WIP resumes`,
   `worker/deno/tests/claim_evidence_lookup_test.ts::claim evidence #5726 - productive timeouts (changing fingerprints) keep the floor`
-  — reviewer: met — reason: the reviewer judged it met on the base code (resume
-  and WIP preservation from PR #5732 and earlier); this diff only shows
-  productive runs keep the existing floor and adds no new runway evidence, so it
-  is not recorded as delivered here.
+  — reviewer: met — reason: `resume` relies on the existing preserved-WIP branch
+  and the adaptive claim runway (#245, base code and PR #5732); hard limits
+  stay, and budgets are not multiplied (the decompose path only drops the claim
+  floor for a run that hands off before any agent call).
 - **partial** — If remaining work cannot reasonably fit, automatically construct
   small independently testable/mergeable steps via the existing planning and
   dependency mechanism, preserve every original acceptance criterion and
@@ -97,9 +99,10 @@ flowchart TD
   atomic change across unsafe intermediate states. Reuse existing children/PRs;
   do not create duplicates or unbounded follow-ups. — evidence:
   `worker/deno/lib/self_heal_recovery.ts::buildSelfHealPlanningReason` —
-  reviewer: partial — reason: carrying every criterion, reusing children and PRs
-  and keeping atomic changes whole are asked of planning in the hand-off reason;
-  no code verifies them.
+  reviewer: partial — reason: decomposing uses the existing planning hand-off
+  and `hasPriorPlanningHandoff` prevents a second one, but carrying every
+  criterion, reusing children and PRs and keeping atomic changes whole are only
+  asked of planning in the hand-off reason; no code enforces them.
 - **partial** — Fingerprint repeated failures and progress. When unchanged,
   choose a different supported recovery (or event-driven backoff for external
   dependencies), not the same prompt on another host. Continue unrelated work.
@@ -107,16 +110,22 @@ flowchart TD
   alternatives. — evidence:
   `worker/deno/lib/self_heal_recovery.ts::decideSelfHealFromThread` — reviewer:
   partial — reason: `defer-external` is logged only and relies on the existing
-  transient cooldown, not event-driven backoff; no owner-question path exists.
+  time-based transient cooldown, not event-driven backoff; after a hand-off,
+  unchanged timeouts keep getting the same narrow-scope note with no further
+  escalation; no owner-question path exists.
 - **partial** — Deterministic tests: productive timeout with WIP, repeated
   no-progress timeout, genuinely oversized work, analysis-only issue,
   dependency-blocked issue, restart/concurrent claim idempotence, and final
   completion retaining all criteria. Preserve truthful failure evidence and
   existing security/quality gates. — evidence:
   `worker/deno/tests/claim_evidence_lookup_test.ts::claim evidence #5726 - an analysis-only issue is never decomposed`,
-  `worker/deno/tests/self_heal_recovery_5726_test.ts` — reviewer: partial —
-  reason: no #5726 test for a dependency-blocked issue (the existing
-  `isDependencyBlocked` gate covers it) and no concurrent-claim test.
+  `worker/deno/tests/self_heal_recovery_5726_test.ts`,
+  `worker/deno/tests/self_heal_claim_gates_5726_test.ts::self-heal #5726 - the dependency gate blocks an issue whose history alone would decompose`
+  — reviewer: partial — reason: productive, no-progress, oversized,
+  analysis-only and restart cases are tested at the decision level, but no test
+  races concurrent claims; "final completion retaining all criteria" checks only
+  the reason and note strings; and the dependency-blocked test checks the gate
+  and the verdict separately, not through the claim path.
 - **met** — Update canonical design/workflow guidance. Coordinate with #5725
   (dependency deadlocks); no second scheduler or duplicate retry mechanism. —
   evidence: `DESIGN-PRINCIPLES.md` (Repeated timeouts change the recovery, not
@@ -172,12 +181,21 @@ flowchart TD
 - `worker/deno/tests/self_heal_recovery_5726_test.ts`:
   `decideSelfHealFromThread` returns `decompose` with the `work-on` anchor and
   `narrow-scope` without it.
+- `worker/deno/tests/self_heal_claim_gates_5726_test.ts` (new, tests only):
+  `isDependencyBlocked` blocks an issue whose history alone decomposes while its
+  `Depends on` issue is open (unblocked when it closes, as the control); a
+  decomposed parent is blocked while a child is open and claimable once every
+  child closes. A concurrent-claim test was drafted and dropped: the reviewer
+  noted that two parallel pure reads of one reply cannot fail, so it proved
+  nothing about a race.
 - Red runs before the fixes: the new lookup tests (a) and (e), the
   `decideAdaptiveClaim` test and the run_core log assertion failed; the negative
   lookup tests passed already, as expected, since the flag did not exist.
 - Touched test files, on the final head:
   `deno task test:unit tests/claim_runway_evidence_test.ts tests/claim_evidence_lookup_test.ts tests/self_heal_recovery_5726_test.ts tests/run_core_adaptive_claim_test.ts tests/execute_phase_self_heal_5726_test.ts`
-  (from `worker/deno`): 73 passed, 0 failed on b333d85b8.
+  (from `worker/deno`): 73 passed, 0 failed on b333d85b8;
+  `deno task test:unit tests/self_heal_claim_gates_5726_test.ts tests/self_heal_recovery_5726_test.ts tests/claim_evidence_lookup_test.ts`:
+  35 passed, 0 failed with the new file.
 - `./quality.sh < /dev/null` on b333d85b8:
   `Result: PASSED (with skipped
   checks)` — config integration and checkov
