@@ -614,17 +614,15 @@ function declaredNames(text: string): { names: string[]; fileScoped: boolean } {
 
 /** How many times a name occurs in the code lines (comments excluded). */
 function occurrencesOf(lines: readonly string[], name: string): number {
-  const pattern = new RegExp(
-    `(?<![\\w$])${name.replace(/\$/g, "\\$")}(?![\\w$])`,
-    "g",
-  );
-  return lines.reduce(
-    (n, line) =>
-      COMMENT_LINE.test(line.trim())
-        ? n
-        : n + (line.match(pattern)?.length ?? 0),
-    0,
-  );
+  return lines.reduce((n, line) => {
+    if (COMMENT_LINE.test(line.trim())) return n;
+    // Match whole identifier tokens with a fixed expression. The name is
+    // compared as data, never interpolated into an executable pattern.
+    for (const token of line.matchAll(/[\w$]+/g)) {
+      if (token[0] === name) n++;
+    }
+    return n;
+  }, 0);
 }
 
 /**
