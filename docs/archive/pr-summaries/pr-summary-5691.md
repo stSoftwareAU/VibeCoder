@@ -33,12 +33,11 @@ intent. No scan runs when a fix lands on the default branch, so this is Part of
   clean merge. The guard compares the merged result with the base's own diff
   since the merge base. That comparison is cheap, git-only and deterministic, so
   no sync-back needs a CI run.
-- The guard reuses the existing sync and repair paths: the milestone
-  gate-repair rung, the conflict ladder's repair rounds and the one-pass agent
-  merge. It adds no approval gate. It guards the worker's own merges only: the
-  GitHub-side `update-branch` refresh (the branch-update loop and the
-  `behind_target` escalation) merges the base without it, so nothing holds a
-  flagged PR behind.
+- The guard reuses the existing sync and repair paths: the milestone gate-repair
+  rung, the conflict ladder's repair rounds and the one-pass agent merge. It
+  adds no approval gate. It guards the worker's own merges only: the GitHub-side
+  `update-branch` refresh (the branch-update loop and the `behind_target`
+  escalation) merges the base without it, so nothing holds a flagged PR behind.
 
 ### Essential Design Decisions
 
@@ -148,11 +147,10 @@ gate-repair section it extends).
   `worker/deno/tests/milestone_gate_repair_prompt_test.ts::merge conflict prompt - a delivered-fix guard repair makes the base's delivered behaviour the approved intent (Issue #5691)`
   — reviewer: partial — reason: a CI-fix agent on a branch already level with
   its base is not checked, because the guard runs only around a merge of the
-  base. The CI-fix prompt does not carry the repair rule. A pre-merge
-  sync undoes the merge rather than reconciling the stale tests, and the
-  GitHub-side `update-branch` refresh (`requestReadyBranchUpdate`,
-  `requestReadyRefresh`) merges the base without the guard, so nothing holds a
-  flagged PR behind.
+  base. The CI-fix prompt does not carry the repair rule. A pre-merge sync
+  undoes the merge rather than reconciling the stale tests, and the GitHub-side
+  `update-branch` refresh (`requestReadyBranchUpdate`, `requestReadyRefresh`)
+  merges the base without the guard, so nothing holds a flagged PR behind.
 - **partial** — Deterministic temporary-Git fixture: old milestone introduces a
   replay consumer/tests with old budget 30,840; default changes approved safety
   cap to 2,200; sync yields stale expectations. Assert repair/rollup retains the
@@ -305,8 +303,17 @@ gate-repair section it extends).
 
 ## Review follow-up (partial)
 
-- Comment detection no longer reads code as a comment: only a shebang (`#!/`) is a `#!` comment, `#![attr]`, `--flag`, `#field` and `* <number>` lines are code. Real-git fixtures cover each, and a re-wrapped block comment stays clear.
-- Bound names accept simple type annotations; the typed fixture's proxy line differs in text from the removed line, so only the name can match.
-- A generic member name (`status`, `code`, `value`, `length` and similar) no longer ties a value to a fix, and a delivered line re-wrapped inside a hunk's new text is not reported as dropped.
-- The "held by `behind_target`" claims are removed from the hand-off comment, `docs/MERGE.md` and `docs/INTERNALS.md`; the GitHub-side `update-branch` refresh is named as unguarded.
-- Still open: the GitHub-side branch refresh is not guarded, and merges absent from this checkout were not replayed.
+- Comment detection no longer reads code as a comment: only a shebang (`#!/`) is
+  a `#!` comment, `#![attr]`, `--flag`, `#field` and `* <number>` lines are
+  code. Real-git fixtures cover each, and a re-wrapped block comment stays
+  clear.
+- Bound names accept simple type annotations; the typed fixture's proxy line
+  differs in text from the removed line, so only the name can match.
+- A generic member name (`status`, `code`, `value`, `length` and similar) no
+  longer ties a value to a fix, and a delivered line re-wrapped inside a hunk's
+  new text is not reported as dropped.
+- The "held by `behind_target`" claims are removed from the hand-off comment,
+  `docs/MERGE.md` and `docs/INTERNALS.md`; the GitHub-side `update-branch`
+  refresh is named as unguarded.
+- Still open: the GitHub-side branch refresh is not guarded, and merges absent
+  from this checkout were not replayed.
