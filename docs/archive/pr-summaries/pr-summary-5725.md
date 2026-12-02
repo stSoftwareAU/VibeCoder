@@ -11,10 +11,10 @@ milestone branch.
   re-checked on every scan, so the issue resumes once the code lands.
 - **Declared by the run itself.** A no-change run that finds it needs #N
   deployed ends with a `## Blocked:` heading and `Requires deployment of #N`.
-  The deferral records that line in the issue body's machine-owned record
-  block, even when the body already says `Depends on #N`. Before this, the run
-  could only record `Depends on #N`. The gate released that the moment #N
-  closed, so the same no-change analysis ran again.
+  The deferral records that line in the issue body's machine-owned record block,
+  even when the body already says `Depends on #N`. Before this, the run could
+  only record `Depends on #N`. The gate released that the moment #N closed, so
+  the same no-change analysis ran again.
 - **Deadlock scan.** The existing milestone deadlock scan (#2829/#2835) now
   detects the implicit cycle, directly or transitively. It raises the existing
   deduplicated partial rollup (#2830) for the milestone, so the merged work
@@ -164,9 +164,9 @@ Issue numbers the diff cites as provenance:
 - `worker/deno/tests/deployment_prerequisite_gate_test.ts` (new, 12 tests,
   driving the real `isDependencyBlocked`):
   - Held: a closed prerequisite in the candidate's own open milestone until
-    deployed; an open prerequisite; a rejected open-milestone lookup; a
-    throwing state lookup; a rejected landed lookup; a prerequisite merged into
-    its milestone branch that no merged partial rollup yet contains.
+    deployed; an open prerequisite; a rejected open-milestone lookup; a throwing
+    state lookup; a rejected landed lookup; a prerequisite merged into its
+    milestone branch that no merged partial rollup yet contains.
   - Released (positive controls): the same prerequisite once landed; a plain
     same-milestone dependency on close; a closed milestone; no milestone; and no
     milestone scope.
@@ -193,10 +193,9 @@ Issue numbers the diff cites as provenance:
   is no hold without an open milestone; an open prerequisite holds; and the
   plain-dependency control is unchanged.
 - `worker/deno/tests/blocked_outcome_test.ts`:
-  - New: five tests. Both deployment phrasings set the deployment flag and
-    build `Requires deployment of #20`. The plain `Depends on #20` and
-    cross-repo controls do not. `declaredHeadingOnly` accepts the deployment
-    line.
+  - New: five tests. Both deployment phrasings set the deployment flag and build
+    `Requires deployment of #20`. The plain `Depends on #20` and cross-repo
+    controls do not. `declaredHeadingOnly` accepts the deployment line.
   - Edited: one `buildDeferralSummary` call now passes the dependency object
     (signature change). Its expected string is unchanged.
 - `worker/deno/tests/handle_no_changes_blocked_deferral_test.ts`:
@@ -211,5 +210,7 @@ Issue numbers the diff cites as provenance:
   - New: five malformed variants are refused, each paired with the legal form.
 - On the final head, `deno task test:unit` over the eleven files above plus
   `declared_handoff_phase_3088_test.ts` reported `330 passed | 0 failed`.
-- `./quality.sh < /dev/null` on 7a9d548bc: `Result: PASSED (with skipped
-  checks)`. Only config integration and checkov were skipped.
+- `./quality.sh < /dev/null` on 7a9d548bc:
+  `Result: PASSED (with skipped
+  checks)`. Only config integration and checkov
+  were skipped.
