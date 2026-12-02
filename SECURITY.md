@@ -195,6 +195,8 @@ supplied by anything outside the worker gets `fetchPublicUrl`, not `fetch`.
 
 ### ⏳ Release-Age Quarantine — Dependencies *and* Host Toolchains
 
+**Organisation-wide dependency selection rule (Issue #5751).** Minimum release age is a constraint on selecting versions, not a reason to hold a substantive PR open for the newest release. Choose the newest compatible, verified, non-yanked release whose age satisfies the repository's configured minimum (24 hours by default in this repository). If none improves on the existing eligible version, keep that version and omit or revert the optional bump. Resolve the complete dependency graph with native tooling, including transitive versions and parent constraints; never adopt a too-young release, lower the minimum age, disable an audit or falsify a quality result to get CI green. Existing documented internal exemptions remain; the narrowly scoped emergency override below requires explicit maintainer authorisation, not an automatic agent decision. For an advisory with no suitable eligible fix, track and recheck it under the fix-aware advisory policy (Issue #5717); do not block solely on that advisory. If no compliant dependency graph can genuinely be resolved (for example, every compatible older release is yanked), record the evidence, try a safe tested replacement or removal, and avoid repeated repair attempts until an input changes; never merge a failing required gate. Separate optional dependency refreshes from substantive delivery when needed.
+
 The 24-hour embargo on newly-published external code is not limited to
 dependency manifests. It applies in **two** places, and both must hold:
 
