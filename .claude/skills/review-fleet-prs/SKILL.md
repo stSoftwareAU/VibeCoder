@@ -90,9 +90,9 @@ escalation.
    Check (b) covers an `expected-value` note whose quote is in a governing
    issue and whose file lost statements: a finding when a replaced statement
    was introduced by a base commit since the issue's creation whose commit
-   message cites no governing issue holding the quote (parent snapshots walked
-   newest first, renames followed), or when that check cannot run. The pre-PR verifier does not run
-   them.
+   message does not cite a governing issue holding the quote (the code walks
+   the file's parent snapshots, newest first, following renames), or when that
+   check cannot run. The pre-PR verifier does not run them.
    - An unjustified removal, skip, weakening or lowered threshold, deletion of
      a failing useful test, or a test changed to make the build pass is a
      blocking finding: the PR goes back to the fleet with a request for
