@@ -126,6 +126,9 @@ Deno.test("detectRunInterrupted - matches assorted in-progress phrasings", () =>
       "The run ran out of time before I could finish.",
       "I haven't finished yet — will resume shortly.",
       "quality checks are still running",
+      "I am not done yet.",
+      "The run is not complete.",
+      "Not done: tests are still running.",
     ]
   ) {
     assert(detectRunInterrupted(s), `expected interrupted: ${s}`);
@@ -139,6 +142,9 @@ Deno.test("detectRunInterrupted - does NOT match a genuine analysis conclusion",
       "No change is needed because the behaviour is already correct.",
       "I reviewed the code and recommend splitting the function.",
       "The root cause is a race condition in the cache layer.",
+      "Not done: the measurement itself; no workflow dispatched.",
+      "**Not done:** no schema change and no migration.",
+      "Not complete: production measurement requires AWS read access.",
       "",
     ]
   ) {
