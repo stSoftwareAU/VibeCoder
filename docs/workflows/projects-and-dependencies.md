@@ -115,6 +115,7 @@ flowchart TD
   style Roll fill:#e0a050,stroke:#8b4500,color:#1a1a1a
   style Held fill:#c45858,stroke:#6b2020,color:#fff
   style Resume fill:#5ab078,stroke:#1d5a35,color:#1a1a1a
+```
 
 ### 🏷️ Workflow labels
 
