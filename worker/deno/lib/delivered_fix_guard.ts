@@ -424,6 +424,8 @@ async function deliveredFilesOf(
       "diff",
       "--name-status",
       "--no-renames",
+      // Gitlinks are commit pointers, not readable text blobs.
+      "--ignore-submodules=all",
       "-z",
       mergeBase,
       baseRef,
