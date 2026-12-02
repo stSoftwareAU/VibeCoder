@@ -83,12 +83,18 @@ export interface PreservedRunWip {
   wipNote?: string;
   /**
    * Where the work now lives (Issue #770). Set ONLY when the work is on the
-   * branch this run pushed, or the resumed, already-pushed branch this run
-   * left unchanged (Issue #5726) — never when preservation failed and the work is
+   * branch this run pushed — never when preservation failed and the work is
    * still local, because a comment naming a branch that was never pushed
    * sends a reader to a dead ref.
    */
   preserved?: PreservedWip;
+  /**
+   * Fingerprint of a resumed branch this run left entirely unchanged
+   * (Issue #5726). Kept apart from {@link preserved}, which still means "this
+   * run put work on a pushed branch", so a no-change run opens no draft PR
+   * and names no WIP branch; it only lets the attempt tally show no progress.
+   */
+  workFingerprint?: string;
   /** Uncommitted files present before preservation ran. */
   dirtyFiles: number;
   /** Commits this run had already added to the branch (#4170 checkpoints). */
@@ -466,14 +472,19 @@ export async function preserveRunWip(
     if (wipCommits === 0) {
       // A resumed run that changed nothing leaves HEAD on the already-pushed
       // branch tip, so it can still be fingerprinted — the no-progress case
-      // the self-heal decision needs (Issue #5726). A fresh branch may never
-      // have been pushed, so it is never named.
+      // the self-heal decision needs (Issue #5726). Only the fingerprint is
+      // recorded: nothing was preserved, so `preserved` stays unset.
       if (!state.resumedFromCheckpoint) {
         return { dirtyFiles, wipCommits, pushed: false };
       }
-      const preserved = await resolvePreservedWip(options);
-      state.preservedWip = preserved;
-      return { preserved, dirtyFiles, wipCommits, pushed: false };
+      const workFingerprint = await resolveWorkFingerprint(options);
+      if (workFingerprint) state.workFingerprint = workFingerprint;
+      return {
+        dirtyFiles,
+        wipCommits,
+        pushed: false,
+        ...(workFingerprint ? { workFingerprint } : {}),
+      };
     }
     const preserved = await resolvePreservedWip(options);
     state.preservedWip = preserved;

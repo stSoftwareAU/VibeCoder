@@ -57,10 +57,10 @@ const timeoutAttempt = (fp: string): ReleaseAttempt => ({
 });
 
 /** A fleet-authored release comment carrying the real tally block. */
-function releaseComment(fps: string[]) {
+function releaseComment(fps: string[], login = "testbot") {
   const attempts = fps.map(timeoutAttempt);
   return {
-    author: { login: "testbot" },
+    author: { login },
     body: `Released\n${
       formatAttemptBlock({ total: attempts.length, attempts })
     }`,
@@ -77,7 +77,9 @@ function issueThread(
   });
 }
 
-function ctxFor(): IssueContext {
+function ctxFor(
+  config = buildDefaultWorkerConfig(),
+): IssueContext {
   return {
     repo: "org/repo",
     issueNumber: ISSUE,
@@ -86,7 +88,7 @@ function ctxFor(): IssueContext {
     issueLabels: ["work-on"],
     issueComments: "",
     githubUser: "testbot",
-    config: buildDefaultWorkerConfig(),
+    config,
   };
 }
 
@@ -200,4 +202,92 @@ Deno.test("execute_phase self-heal - a lookup failure proceeds and warns (Issue 
   assert(!h.agent.prompts[0]!.includes("## Recovery"));
   assert(h.warns.some((w) => w.includes("Self-heal lookup failed")));
   assertEquals(h.calls.addLabel, []);
+});
+
+Deno.test("execute_phase self-heal - reads a tally written by a service_accounts sibling (Issue #5726)", async () => {
+  const thread = (login: string) =>
+    JSON.stringify({
+      labels: [{ name: "work-on" }],
+      comments: [releaseComment([FP1, FP1], login)],
+    });
+  const config = {
+    ...buildDefaultWorkerConfig(),
+    serviceAccounts: ["sibling-bot"],
+    fleetPrAuthors: [],
+  };
+  const h = harness(() => Promise.resolve(thread("sibling-bot")));
+  const result = await workOnIssueExecuteClaude(
+    ctxFor(config),
+    stateFor(),
+    h.deps,
+  );
+  assertEquals(result.status, "early_exit");
+  assertEquals((result as { reason: string }).reason, "self_heal_decomposed");
+
+  // A trusted human in `allowed_authors` does not write attempt tallies.
+  const human = harness(() => Promise.resolve(thread("trusted-human")));
+  const proceed = await workOnIssueExecuteClaude(
+    ctxFor({ ...config, allowedAuthors: ["trusted-human"] }),
+    stateFor(),
+    human.deps,
+  );
+  assertEquals(proceed.status, "continue");
+  assertEquals(human.calls.addLabel, []);
+});
+
+Deno.test("execute_phase self-heal - a resumed timeout that changed nothing opens no draft PR (Issue #5726)", async () => {
+  const repoPath = await Deno.makeTempDir({ prefix: "sh5726-" });
+  try {
+    const ghCalls: string[][] = [];
+    const deps = createMockDeps({
+      github: {
+        createClient: () => stubClient({ addLabel: [], postComment: [] }),
+        runGhCommand: (args: string[]) => {
+          ghCalls.push(args);
+          return args[0] === "issue" && args[1] === "view"
+            ? Promise.resolve(issueThread([]))
+            : Promise.resolve("[]");
+        },
+      },
+      claude: {
+        runClaudeWithRetry: (() =>
+          Promise.resolve({
+            ok: true,
+            value: { output: "", exitCode: 1, timedOut: true },
+          })) as never,
+      },
+      git: {
+        // A clean tree whose HEAD is the already-pushed resumed tip.
+        runGitCommand: ((args: string[]) =>
+          Promise.resolve({
+            ok: true,
+            value: {
+              stdout: args[0] === "ls-tree"
+                ? "100644 blob 0123456789abcdef0123456789abcdef01234567\tsrc/a.ts\n"
+                : "",
+              stderr: "",
+              code: 0,
+            },
+          })) as never,
+      },
+    });
+    const state: PhaseState = {
+      ...stateFor(),
+      repoPath,
+      resumedFromCheckpoint: true,
+    };
+    await workOnIssueExecuteClaude(ctxFor(), state, deps);
+
+    assert(
+      /^[0-9a-f]{12}$/.test(state.workFingerprint ?? ""),
+      "the unchanged branch is still fingerprinted",
+    );
+    assertEquals(state.preservedWip, undefined, "nothing was preserved");
+    assert(
+      !ghCalls.some((a) => a[0] === "pr" && a[1] === "create"),
+      `no draft continuation PR: ${JSON.stringify(ghCalls)}`,
+    );
+  } finally {
+    await Deno.remove(repoPath, { recursive: true });
+  }
 });

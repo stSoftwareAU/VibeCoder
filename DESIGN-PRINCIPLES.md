@@ -118,8 +118,11 @@ one run, so the worker changes the recovery instead of repeating the run
 (Issue #5726). The evidence is durable and structured, not elapsed time: the
 attempt tally on the release comments plus a `work=<hex>` fingerprint of the
 branch tree, recorded when the worker preserves the work (including a resumed
-run that changed nothing, which records the unchanged branch's fingerprint; a
-non-resumed clean run records none). A comment without a fingerprint is unknown
+run that changed nothing, which records the unchanged branch's fingerprint in
+a separate field, so it names no WIP branch and opens no draft PR; a
+non-resumed clean run records none). Only `timeout` outcomes count: a run the
+fleet itself stopped (`scheduled-release`) is skipped like an external stall,
+never counted as a no-progress timeout. A comment without a fingerprint is unknown
 progress, not no progress, and the outcome block's overall 900-character bound
 can still cut the token, in which case the attempt reads as unknown progress.
 The decision is read in the execute phase after the prompt is built and before

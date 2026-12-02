@@ -287,6 +287,10 @@ async function workOnIssueRecorded(
         // Where the work in progress ended up (Issue #770), when a stopped
         // run preserved it on a pushed branch.
         ...(state.preservedWip ? { preservedWip: state.preservedWip } : {}),
+        // A resumed run that changed nothing (Issue #5726).
+        ...(state.workFingerprint
+          ? { workFingerprint: state.workFingerprint }
+          : {}),
       }),
       // Facts the run wants stated whatever it achieved (Issue #210).
       state.releaseNotes ?? [],

@@ -48,7 +48,7 @@ Deno.test("classify: kinds, categories and fingerprints", () => {
     classifyAttemptText(
       `no PR (\`scheduled-release\`, phase \`execute\`) work=${FP1}`,
     ),
-    { kind: "timeout", category: "scheduled-release", fingerprint: FP1 },
+    { kind: "released", category: "scheduled-release", fingerprint: FP1 },
   );
   assertEquals(
     classifyAttemptText("no PR (`rate-limit`, phase `execute`)").kind,
@@ -288,4 +288,41 @@ Deno.test("readAttemptsFromComments takes the last tally and falls back to singl
     "⚠️ **Vibe Coder released this claim with no PR** — host `h1`, finished 10:05 UTC.\n";
   assertEquals(readAttemptsFromComments([single, "chatter", single]).length, 2);
   assertEquals(readAttemptsFromComments([]), []);
+});
+
+const released = (fp?: string): ReleaseAttempt =>
+  att(
+    "no PR (`scheduled-release`, phase `execute`)" + (fp ? ` work=${fp}` : ""),
+  );
+const killed = (fp?: string): ReleaseAttempt =>
+  att("no PR (`killed`, phase `execute`)" + (fp ? ` work=${fp}` : ""));
+
+Deno.test("a fleet-stopped run is never counted as a no-progress timeout (Issue #5726)", () => {
+  // One real timeout, then the fleet stopped the resumed run: one timeout.
+  assertEquals(
+    decide({ attempts: [timeout(FP1), released(FP1)] }).action,
+    "resume",
+  );
+  // Only fleet stops: no timeout at all.
+  assertEquals(
+    decide({ attempts: [released(FP1), released(FP1)] }).action,
+    "proceed",
+  );
+  assertEquals(
+    decide({ attempts: [killed(FP1), released(FP1), released(FP1)] }).action,
+    "proceed",
+  );
+  // Long-job label: fleet stops never make up the two timeouts.
+  assertEquals(
+    decide({
+      attempts: [timeout(), released(), released()],
+      longJobLabels: ["long-job"],
+    }).action,
+    "resume",
+  );
+  // A fleet stop between two real unchanged timeouts neither counts nor breaks the run.
+  assertEquals(
+    decide({ attempts: [timeout(FP1), released(FP1), timeout(FP1)] }).action,
+    "decompose",
+  );
 });

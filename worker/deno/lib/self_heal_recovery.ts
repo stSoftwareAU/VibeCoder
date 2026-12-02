@@ -5,7 +5,8 @@
  * Reads the durable attempt tally the worker already writes on its release
  * comments and decides the recovery for the next run. Actions: `proceed`,
  * `resume`, `defer-external`, `decompose` and `narrow-scope`. Rules, in order:
- * analysis-only issues proceed; a newest attempt that stalled externally is
+ * analysis-only issues proceed; a fleet-stopped run (`scheduled-release`) is
+ * skipped, never counted as a timeout; a newest attempt that stalled externally is
  * `defer-external` (decided and logged only: the existing transient cooldown
  * already paced the claim, and the run then proceeds); two or more consecutive
  * timeouts with an unchanged fingerprint decompose (or narrow the scope when
@@ -35,7 +36,12 @@ import {
   MAX_PLANNING_REASON_LENGTH,
 } from "./planning_handoff.ts";
 
-export type AttemptKind = "timeout" | "external" | "delivered" | "other";
+export type AttemptKind =
+  | "timeout"
+  | "external"
+  | "released"
+  | "delivered"
+  | "other";
 
 export interface AttemptSignal {
   kind: AttemptKind;
@@ -43,7 +49,14 @@ export interface AttemptSignal {
   fingerprint?: string;
 }
 
-const TIMEOUT_CATEGORIES = new Set(["timeout", "scheduled-release"]);
+const TIMEOUT_CATEGORIES = new Set(["timeout"]);
+/**
+ * Runs the fleet itself stopped (finish deadline, worker shutdown). The issue
+ * did not cause the stop and nothing shows the run used its budget, so such
+ * an attempt is skipped like an external stall: it neither counts as a
+ * no-progress timeout nor breaks a run of real timeouts (Issue #5726).
+ */
+const RELEASED_CATEGORIES = new Set(["scheduled-release"]);
 const EXTERNAL_CATEGORIES = new Set([
   "rate-limit",
   "killed",
@@ -70,6 +83,9 @@ export function classifyAttemptText(text: string): AttemptSignal {
   }
   if (category && EXTERNAL_CATEGORIES.has(category)) {
     return withFp({ kind: "external", category });
+  }
+  if (category && RELEASED_CATEGORIES.has(category)) {
+    return withFp({ kind: "released", category });
   }
   return withFp(category ? { kind: "other", category } : { kind: "other" });
 }
@@ -133,7 +149,11 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
   }
 
   const run: AttemptSignal[] = [];
-  for (const s of streak.filter((s) => s.kind !== "external").reverse()) {
+  // External stalls and fleet-stopped runs are skipped: neither is a timeout
+  // the issue caused (Issue #5726).
+  const skipped = (s: AttemptSignal) =>
+    s.kind === "external" || s.kind === "released";
+  for (const s of streak.filter((s) => !skipped(s)).reverse()) {
     if (s.kind !== "timeout") break;
     run.unshift(s);
   }

@@ -110,12 +110,16 @@ export type RunOutcome =
       extensions?: ExtensionTelemetry;
       /**
        * Where the run's work in progress was preserved (Issue #770). Present
-       * only when preservation put it on a pushed branch, or the resumed,
-       * already-pushed branch the run left unchanged (Issue #5726), so the
-       * release comment can name that branch instead of a generic "WIP
-       * preserved".
+       * only when preservation put it on a pushed branch, so the release
+       * comment can name that branch instead of a generic "WIP preserved".
        */
       preservedWip?: PreservedWip;
+      /**
+       * Fingerprint of a resumed branch the run left unchanged (Issue #5726).
+       * Set only when {@link preservedWip} is absent; a preserved branch
+       * carries its own `workFingerprint`.
+       */
+      workFingerprint?: string;
     }
     | { kind: "no_pr_expected"; phase: string; summary: string }
     /**
@@ -251,12 +255,12 @@ export interface RunOutcomeSource {
   extensions?: ExtensionTelemetry;
   /**
    * Branch the run's work in progress was pushed to (Issue #770), from
-   * `PhaseState.preservedWip`: the branch this run pushed, or the resumed,
-   * already-pushed branch the run left unchanged (Issue #5726). Carried onto a
-   * `no_pr` outcome so the release comment names it; ignored when the run
-   * raised a PR.
+   * `PhaseState.preservedWip`. Carried onto a `no_pr` outcome so the release
+   * comment names it; ignored when the run raised a PR.
    */
   preservedWip?: PreservedWip;
+  /** `PhaseState.workFingerprint`: a resumed, unchanged branch (Issue #5726). */
+  workFingerprint?: string;
 }
 
 /** PR number parsed from a GitHub PR URL, or 0. */
@@ -323,6 +327,9 @@ export function deriveRunOutcome(source: RunOutcomeSource): RunOutcome {
     // Only when the work reached a pushed branch (Issue #770) — the source
     // field is set by preservation itself, never guessed from the title.
     ...(source.preservedWip ? { preservedWip: source.preservedWip } : {}),
+    ...(!source.preservedWip && source.workFingerprint
+      ? { workFingerprint: source.workFingerprint }
+      : {}),
   };
 }
 

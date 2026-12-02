@@ -119,9 +119,14 @@ Deno.test("preserveRunWip records a stable fingerprint that ignores only the han
     await commit(repo, { [handoverFilePath(issue)]: "note one\n" });
     assertEquals(await runPreserve(repo, issue, start, true), first);
 
-    // Run 3: resumed, changes nothing at all - the no-progress case.
+    // Run 3: resumed, changes nothing at all - the no-progress case. Only
+    // the fingerprint is recorded: nothing was preserved, so no WIP branch is
+    // named and no draft continuation PR follows.
     start = await head(repo);
     assertEquals(await runPreserve(repo, issue, start, true), first);
+    assertEquals(lastRun.preserved, undefined);
+    assertEquals(lastRun.statePreserved, undefined);
+    assertEquals(lastRun.workFingerprint, first);
 
     // Run 4: only the note changes again.
     start = await head(repo);
@@ -180,6 +185,13 @@ Deno.test("parseReleaseAttemptFromBody ignores a look-alike fingerprint outside 
   );
 });
 
+/** What the last {@link runPreserve} call returned and left on the state. */
+const lastRun: {
+  preserved?: unknown;
+  statePreserved?: unknown;
+  workFingerprint?: string;
+} = {};
+
 /** One simulated run: `start` is HEAD when the run began, as execute_phase sets it. */
 async function runPreserve(
   repo: string,
@@ -222,7 +234,7 @@ async function runPreserve(
       }) as never,
     },
   });
-  await preserveRunWip({
+  const result = await preserveRunWip({
     state,
     deps,
     issueNumber: issue,
@@ -230,5 +242,33 @@ async function runPreserve(
     buildMessage: () => "wip",
     handover: { cause: "scheduled-release", elapsedSeconds: 1 },
   });
-  return state.preservedWip?.workFingerprint;
+  lastRun.preserved = result.preserved;
+  lastRun.statePreserved = state.preservedWip;
+  lastRun.workFingerprint = result.workFingerprint;
+  return state.preservedWip?.workFingerprint ?? state.workFingerprint;
 }
+
+Deno.test("an unchanged resumed run's fingerprint round-trips without naming a WIP branch (Issue #5726)", () => {
+  const outcome: RunOutcome = {
+    kind: "no_pr",
+    category: "timeout",
+    phase: "execute",
+    elapsedSeconds: 3500,
+    message: "Claude timed out",
+    workFingerprint: FP,
+  };
+  assertStringIncludes(describeAttemptOutcome(outcome), TOKEN_TEXT);
+  const body = renderHeartbeatBody({
+    machineId: "vibe-coder-1-0f8e2a1b-1c2d-4e3f-8a9b-0c1d2e3f4a5b",
+    host: "vibe-coder-1",
+    epoch: 0,
+    released: true,
+    outcome,
+  }, () => 1_700_000_000);
+  assert(!body.includes("**Work in progress:**"), body);
+  assertStringIncludes(body, `**Work fingerprint:** work=${FP}.`);
+  assertStringIncludes(
+    parseReleaseAttemptFromBody(body)?.text ?? "",
+    "work=" + FP,
+  );
+});

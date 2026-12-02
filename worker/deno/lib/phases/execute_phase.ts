@@ -1164,11 +1164,14 @@ async function executeClaudeBody(
     repo,
     issueNumber,
     ghCommandFn: deps.github.runGhCommand,
-    fleetAuthors: resolveFleetAuthors(
-      ctx.githubUser,
-      config.allowedAuthors,
-      config.fleetPrAuthors ?? [],
-    ),
+    // The same fleet set the claim-evidence reader trusts: this host, its
+    // siblings and the `service_accounts` (Issue #209); never the human
+    // `allowed_authors`, who do not write attempt tallies.
+    fleetAuthors: resolveFleetMaintenanceAuthorSet({
+      githubUser: ctx.githubUser,
+      fleetPrAuthors: config.fleetPrAuthors,
+      serviceAccounts: config.serviceAccounts,
+    }),
     analysisOnly: hasAnalysisOnlyMarker(issueBody),
     longJobLabels: config.claimLongJobLabels,
   });

@@ -294,7 +294,8 @@ export function describeAttemptOutcome(
         }\`)`
         : `raised #${outcome.prNumber}`;
     case "no_pr": {
-      const fingerprint = outcome.preservedWip?.workFingerprint;
+      const fingerprint = outcome.preservedWip?.workFingerprint ??
+        outcome.workFingerprint;
       return `no PR (\`${
         getFailureCategoryDisplay(outcome.category)
       }\`, phase \`${normaliseMilestoneText(outcome.phase)}\`)${
@@ -444,7 +445,8 @@ export function parseReleaseAttemptFromBody(
     // detail quoting a look-alike mid-line is never read as a fingerprint.
     const wipLine =
       /^\*\*Work in progress:\*\*.* Work fingerprint: work=([0-9a-f]{12})\.$/m
-        .exec(body);
+        .exec(body) ??
+        /^\*\*Work fingerprint:\*\* work=([0-9a-f]{12})\.$/m.exec(body);
     const fingerprint = wipLine?.[1];
     if (fingerprint) text += ` ${formatWorkFingerprintToken(fingerprint)}`;
   } else if (/no PR expected for this phase/.test(rest)) {
@@ -713,8 +715,14 @@ function renderOutcomeKindClause(outcome: RunOutcome): string {
       // Where the work is (Issue #770), on its own line and BEFORE the raw
       // detail: a reader must be able to find the preserved branch even when
       // the message tail is trimmed to keep the block bounded.
+      // A resumed run that changed nothing preserved no branch but still
+      // states its fingerprint, on its own worker-written line (Issue #5726).
       const wip = outcome.preservedWip
         ? renderPreservedWipClause(outcome.preservedWip)
+        : outcome.workFingerprint
+        ? `\n**Work fingerprint:** ${
+          formatWorkFingerprintToken(outcome.workFingerprint)
+        }.`
         : "";
       const block = `\n**Outcome:** no PR raised — \`${display}\`.\n` +
         `**Diagnosis:** died in phase \`${phase}\` after ${

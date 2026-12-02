@@ -32,7 +32,18 @@ are still partial (see below). Part of #5726.
   minus the worker's own handover note, truncated to 12 hex characters. It needs
   no history (it works in the `--depth=1` checkout) and is the same on every
   host. A resumed run that changed nothing records the unchanged branch's
-  fingerprint, and that is what makes no progress visible.
+  fingerprint, and that is what makes no progress visible. It is a separate
+  `workFingerprint` field on the preservation result, `PhaseState` and the
+  `no_pr` outcome, so `preserved` / `state.preservedWip` keep their meaning
+  ("this run put work on a pushed branch"): such a run opens no draft
+  continuation PR, writes no `**Work in progress:**` line, and its release
+  comment carries a `**Work fingerprint:** work=<hex>.` line instead.
+- Only `timeout` outcomes count. A run the fleet stopped (`scheduled-release`)
+  is skipped like an external stall: it neither counts as a no-progress timeout
+  nor breaks a run of real timeouts.
+- The tally reader trusts the same fleet set as the claim-evidence reader
+  (`resolveFleetMaintenanceAuthorSet`: this host, `fleet_pr_authors`,
+  `service_accounts`), never the human `allowed_authors`.
 - **Persisted shape:** this PR reads the old shape rather than bumping a key.
   Tally lines and release bodies without the token parse as _unknown progress_,
   never as no progress
@@ -43,7 +54,8 @@ are still partial (see below). Part of #5726.
   `worker/deno/lib/self_heal_recovery.ts` is the only place the rules live.
   - analysis-only → proceed
   - external stall → `defer-external`, logged only
-  - two or more equal fingerprints → decompose, or narrow-scope
+  - two or more equal fingerprints on consecutive `timeout` attempts (external
+    stalls and `scheduled-release` skipped) → decompose, or narrow-scope
   - newest two fingerprints differ → resume
   - long-job label plus two timeouts without progress → decompose, or
     narrow-scope
@@ -131,9 +143,10 @@ Issue numbers this diff cites as provenance:
   Ask owner only for genuine design or authority decisions, with concrete
   alternatives. — evidence: `worker/deno/lib/work_fingerprint.ts`,
   `worker/deno/tests/work_fingerprint_recording_5726_test.ts::preserveRunWip records a stable fingerprint that ignores only the handover note (Issue #5726)`
-  — reviewer: partial — reason: only timeout and scheduled-release attempts are
-  compared. `defer-external` is logged; the pacing comes from the existing
-  transient cooldown. No owner-question path was added.
+  — reviewer: partial — reason: only timeout attempts are compared (after the
+  verifier fix, fleet-stopped `scheduled-release` runs are skipped).
+  `defer-external` is logged; the pacing comes from the existing transient
+  cooldown. No owner-question path was added.
 - **partial** — Deterministic tests: productive timeout with WIP, repeated
   no-progress timeout, genuinely oversized work, analysis-only issue,
   dependency-blocked issue, restart/concurrent claim idempotence, and final
@@ -200,6 +213,19 @@ Issue numbers this diff cites as provenance:
   fixed in this diff (read only from a line starting `**Work in progress:**`
   that ends with the worker's `Work fingerprint: work=<hex>.`; look-alike test
   added)
+- **violation** — a fleet-stopped `scheduled-release` run counted as a
+  no-progress timeout — evidence: `worker/deno/lib/self_heal_recovery.ts` —
+  reason: fixed in this diff (pre-PR verifier finding; skipped like an external
+  stall; tested)
+- **violation** — the resumed-unchanged path changed what `preserved` means (a
+  no-change run opened a draft continuation PR) — evidence:
+  `worker/deno/lib/phases/run_wip_preservation.ts` — reason: fixed in this diff
+  (pre-PR verifier finding; separate `workFingerprint` field; execute-phase test
+  asserts no `gh pr create`)
+- **violation** — the tally reader's fleet set dropped `service_accounts` and
+  added human `allowed_authors` — evidence:
+  `worker/deno/lib/phases/execute_phase.ts` — reason: fixed in this diff (pre-PR
+  verifier finding; `resolveFleetMaintenanceAuthorSet`; tested)
 - **clean** — review-enforced rules checked: "Check where you insert" (breached,
   fixed) and documentation-drift scoping (no drift test added). Also checked:
   the persisted-data old shape is read, a lookup error fails loud, tests call
@@ -215,14 +241,17 @@ Issue numbers this diff cites as provenance:
   - the handover entry is excluded;
   - line order is irrelevant;
   - the token round-trips, and a malformed token is rejected.
-- Added `worker/deno/tests/work_fingerprint_recording_5726_test.ts`, 4 tests:
+- Added `worker/deno/tests/work_fingerprint_recording_5726_test.ts`, 5 tests:
   - the token is appended only when recorded;
   - it round-trips through the release body and the tally;
   - `preserveRunWip` against a real temporary git repo: two resumed no-change
     runs record the same fingerprint, a handover-only change keeps it, a real
     file change alters it, and a non-resumed clean run records none;
-  - a look-alike token on a non-worker line is ignored.
-- Added `worker/deno/tests/self_heal_recovery_5726_test.ts`, 17 tests:
+  - a look-alike token on a non-worker line is ignored;
+  - the resumed no-change run sets no `preserved`/`state.preservedWip`, and its
+    `workFingerprint` round-trips through the `**Work fingerprint:**` line and
+    the tally.
+- Added `worker/deno/tests/self_heal_recovery_5726_test.ts`, 18 tests:
   - productive resume;
   - repeated no-progress → decompose, or narrow-scope;
   - long-job rules;
@@ -234,19 +263,30 @@ Issue numbers this diff cites as provenance:
   - a forged non-fleet tally is ignored;
   - a lookup failure, and a malformed reply;
   - the reason and note keep every criterion;
-  - tally reading.
-- Added `worker/deno/tests/execute_phase_self_heal_5726_test.ts`, 5 tests,
+  - tally reading;
+  - a fleet-stopped run is never a no-progress timeout:
+    `[timeout F, scheduled-release F]` resumes,
+    `[scheduled-release F, scheduled-release F]` and
+    `[killed F, scheduled-release F, scheduled-release F]` proceed.
+- Added `worker/deno/tests/execute_phase_self_heal_5726_test.ts`, 7 tests,
   driving the real execute phase:
   - decompose exits before any agent call;
   - a prior hand-off narrows the scope;
   - a failed hand-off narrows the scope;
   - productive runs get no note;
-  - a lookup failure proceeds and warns.
+  - a lookup failure proceeds and warns;
+  - a tally written by a `service_accounts` sibling is read, one by an
+    `allowed_authors` human is not;
+  - a resumed timeout that changed nothing is fingerprinted, sets no
+    `preservedWip` and runs no `gh pr create`.
 - No existing test was edited.
 - Existing execute-phase suites still reach what they assert. Their fake
   `runGhCommand` returns no JSON, which yields a `lookupError` and leaves the
   run unchanged (`tests/execute_phase_context_budget_test.ts`,
   `tests/resume_handover_phase_771_test.ts`).
+- After the pre-PR verifier fixes: the 35 tests in the four `*5726*` files and
+  the neighbouring execute-phase, heartbeat, run-outcome, preservation and
+  claim-runway suites pass; the full gate is re-run by the worker.
 - `./quality.sh < /dev/null` on 94df7ceda: **PASSED (with skipped checks)**.
   - Parallel unit pass PASSED in 11m08s; serial pass PASSED in 4m23s.
   - Skipped by the environment: config integration (no `.config.json`) and
