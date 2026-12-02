@@ -5015,8 +5015,16 @@ with `cargo check --workspace --all-targets` and `cargo test --workspace`,
 verified with `deno task`. A repository whose suite runs through its own
 `quality.sh` rather than a manifest task — `node --test …` behind the script,
 say — is verified with that script (Issue #2388): it is the fleet's own
-quality-gate convention and runs a superset of a unit suite. A tree that
-defines none of the three is still refused, as the next paragraph says.
+quality-gate convention and runs a superset of a unit suite. A tree with no
+Deno or Cargo project at all (a Node repository, say) has nothing for the
+Issue #974 type check to check, so when it carries `quality.sh` that script is
+the whole verification (Issue #5731): it runs inside the same 15-minute budget,
+a pass lets the resolution be pushed (the report says no Issue #974 type check
+ran), a failure refuses it with the script's output, and a script that could
+not run leaves the tree `skipped`, which is still refused. A tree that has a
+Deno or Cargo project whose type check was skipped is unchanged, and a tree
+with no Deno or Cargo project and no `quality.sh` is still refused as
+unverifiable, as the next paragraph says.
 
 **A red tree goes back to the agent rung before it goes to a human**
 (Issue #1965, [milestone_gate_repair.ts](../worker/deno/lib/milestone_gate_repair.ts)).
