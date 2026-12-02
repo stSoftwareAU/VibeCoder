@@ -2807,10 +2807,10 @@ Deno.test("run.sh - a host above its claiming floor but short of the cargo build
   }
 });
 
-Deno.test("run.sh - a host above its claiming floor does not run the cache reclaim (Issue #4498)", async () => {
-  // Above the floor nothing is short, so the reclaim is never asked to remove
-  // anything - even on the build path, where the pre-build reset is the one
-  // that would otherwise look.
+Deno.test("run.sh - a host well above its claiming floor still runs the cache reclaim for its routine sweep (Issue #5744)", async () => {
+  // Above the floor plus the cargo headroom nothing is short, but the reclaim
+  // still runs every launch: its routine sweep removes caches idle past the
+  // routine age before they pile up into the next disk-floor wedge.
   const harness = await setupHarness({
     STUB_IMAGE_INSPECT_EXIT: "1",
     STUB_DF_AVAIL_KB: String(100 * 1024 * 1024),
@@ -2821,12 +2821,10 @@ Deno.test("run.sh - a host above its claiming floor does not run the cache recla
   try {
     const outcome = await runLauncher(harness);
     assertEquals(outcome.code, 0, outcome.stderr);
-    assertEquals(
-      await recorded(harness, "reclaim-host-caches"),
-      null,
-      "a host above its floor must not reclaim",
-    );
-    assertEquals(outcome.stderr.includes("[HOST_CACHE_RECLAIM]"), false);
+    const args = await recorded(harness, "reclaim-host-caches");
+    assert(args, "every launch must run the routine sweep");
+    assertEquals(argAfter(args, "--floor-kb"), String(15 * 1024 * 1024));
+    assertStringIncludes(await runCoreLog(harness), "routine sweep");
   } finally {
     await harness.cleanup();
   }

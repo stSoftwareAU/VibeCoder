@@ -835,17 +835,10 @@ Deno.test("the launchers start the reclaim at the floor plus the cargo build hea
     sh,
     "if ((avail_kb < floor_kb + CARGO_BUILD_HEADROOM_KB)); then",
   );
-  const ps1 = await Deno.readTextFile(
-    new URL("../../../run.ps1", import.meta.url),
-  );
-  assertStringIncludes(
-    ps1,
-    `$cacheCargoHeadroomBytes = [int64]${EPHEMERAL_CARGO_HEADROOM_BYTES}`,
-  );
-  assertStringIncludes(
-    ps1,
-    "if ($cacheFreeBytes -lt ($cacheFloorBytes + $cacheCargoHeadroomBytes)) {",
-  );
+  // run.ps1 runs the command on every launch (Issue #5744) and leaves the
+  // floor-plus-headroom test to the command itself, which applies
+  // EPHEMERAL_CARGO_HEADROOM_BYTES directly; run_ps1_launcher_test.ts proves
+  // it behaviourally on both sides of the headroom.
 });
 
 Deno.test("a recent write to a grandchild keeps an otherwise stale cache fresh", async () => {
@@ -1032,14 +1025,20 @@ Deno.test("nothing inside a tagged directory is walked, even a cache nested in i
   });
 });
 
-Deno.test("the walk stops at depth four: a cache at depth four is found, one at depth five is not", async () => {
+Deno.test("the walk stops at depth six: a cache at depth six is found, one at depth seven is not (Issue #5744)", async () => {
   await withRoot(async (root) => {
-    const near = await makeCache(join(root, "a", "b", "c"), "d-target", {
-      ageMs: STALE_MS,
-    });
-    const far = await makeCache(join(root, "x", "y", "z", "w"), "v-target", {
-      ageMs: STALE_MS,
-    });
+    const near = await makeCache(
+      join(root, "a", "b", "c", "d", "e"),
+      "f-target",
+      {
+        ageMs: STALE_MS,
+      },
+    );
+    const far = await makeCache(
+      join(root, "s", "t", "u", "x", "y", "z"),
+      "v-target",
+      { ageMs: STALE_MS },
+    );
     const result = await reclaimHostCaches(
       oneGibOptions([root], {
         freeBytes: 0,
@@ -1048,8 +1047,8 @@ Deno.test("the walk stops at depth four: a cache at depth four is found, one at 
       }),
       reclaimDeps(),
     );
-    assertEquals(removedPaths(result), [near], "depth four is removed");
-    assertEquals(await exists(far), true, "depth five is outside the walk");
+    assertEquals(removedPaths(result), [near], "depth six is removed");
+    assertEquals(await exists(far), true, "depth seven is outside the walk");
   });
 });
 
@@ -2309,5 +2308,214 @@ Deno.test("defaultDirSizeBytes takes a valid du figure and walks instead for an 
         `${JSON.stringify(bad)} gave ${bytes}`,
       );
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Issue #5744: a routine sweep every launch, and agent-worktree targets.
+// ---------------------------------------------------------------------------
+
+const WEEK = 7 * DAY;
+
+/** A host far above its floor and headroom: only the routine sweep may act. */
+function roomyOptions(
+  roots: string[],
+  overrides: Partial<HostCacheReclaimOptions> = {},
+): HostCacheReclaimOptions {
+  return {
+    freeBytes: 400 * GIB,
+    floorBytes: 20 * GIB,
+    headroomBytes: 10 * GIB,
+    cargoHeadroomBytes: 25 * GIB,
+    minAgeMs: DAY,
+    routineMinAgeMs: WEEK,
+    roots,
+    protect: [],
+    ...overrides,
+  };
+}
+
+Deno.test("routine sweep: well above floor plus headroom, a cache idle past the routine age is removed and one idle less is kept (Issue #5744)", async () => {
+  await withRoot(async (root) => {
+    const old = await makeCache(root, "old-target", { ageMs: 10 * DAY });
+    const recent = await makeCache(root, "recent-target", { ageMs: 3 * DAY });
+    const result = await reclaimHostCaches(
+      roomyOptions([root]),
+      reclaimDeps(),
+    );
+    assertEquals(removedPaths(result), [old]);
+    assertEquals(result.removed[0]?.routine, true);
+    assertEquals(await exists(old), false);
+    assertEquals(await exists(recent), true, "idle less than a week is kept");
+  });
+});
+
+Deno.test("routine sweep: a cache held open by a running process is never removed, however long idle (Issue #5744)", async () => {
+  await withRoot(async (root) => {
+    const held = await makeCache(root, "held-target", { ageMs: 30 * DAY });
+    const result = await reclaimHostCaches(
+      roomyOptions([root]),
+      reclaimDeps({
+        processSnapshot: async () => [`${held}/release/server --port 8080`],
+      }),
+    );
+    assertEquals(result.removed.length, 0);
+    assertEquals(await exists(held), true);
+    assertStringIncludes(
+      result.skipped.find((s) => s.path === held)?.reason ?? "",
+      "held open by a running process",
+    );
+  });
+});
+
+Deno.test("routine sweep: with no routine age given, a host above its target is left alone as before (Issue #5744)", async () => {
+  await withRoot(async (root) => {
+    const old = await makeCache(root, "old-target", { ageMs: 10 * DAY });
+    const result = await reclaimHostCaches(
+      roomyOptions([root], { routineMinAgeMs: undefined }),
+      reclaimDeps(),
+    );
+    assertEquals(result.removed.length, 0);
+    assertEquals(await exists(old), true);
+  });
+});
+
+Deno.test("routine sweep: a host short of its target removes caches past the minimum age, then routine-age ones past the target (Issue #5744)", async () => {
+  await withRoot(async (root) => {
+    const ancient = await makeCache(root, "ancient-target", {
+      ageMs: 20 * DAY,
+    });
+    const old = await makeCache(root, "old-target", { ageMs: 10 * DAY });
+    const recent = await makeCache(root, "recent-target", { ageMs: 2 * DAY });
+    // Short by 1 GiB of the 45 GiB target (20 GiB floor + the 25 GiB cargo
+    // headroom): the first (oldest) removal meets the target, the second
+    // is past the routine age so it goes too, the third is kept.
+    const result = await reclaimHostCaches(
+      roomyOptions([root], { freeBytes: 44 * GIB }),
+      reclaimDeps(),
+    );
+    assertEquals(removedPaths(result), [ancient, old]);
+    assertEquals(result.removed.map((r) => r.routine), [false, true]);
+    assertEquals(await exists(recent), true);
+  });
+});
+
+Deno.test("an agent-worktree target at <root>/repo/.claude/worktrees/w/target is found and removed (Issue #5744)", async () => {
+  await withRoot(async (root) => {
+    const worktreeTarget = await makeCache(
+      join(root, "repo", ".claude", "worktrees", "w"),
+      "target",
+      { ageMs: STALE_MS },
+    );
+    const result = await reclaimHostCaches(
+      oneGibOptions([root]),
+      reclaimDeps(),
+    );
+    assertEquals(removedPaths(result), [worktreeTarget]);
+    assertEquals(await exists(worktreeTarget), false);
+  });
+});
+
+Deno.test("a hidden directory other than .claude is checked for a tag but never walked (Issue #5744)", async () => {
+  await withRoot(async (root) => {
+    // Tool state such as .git and .cache can hold hundreds of thousands of
+    // directories and never holds cargo output, so the walk does not descend.
+    const buried = await makeCache(
+      join(root, "repo", ".cache", "x"),
+      "target",
+      {
+        ageMs: STALE_MS,
+      },
+    );
+    // A hidden directory that is itself a tagged cache is still a candidate.
+    const hiddenCache = await makeCache(root, ".tmpAbC123", {
+      ageMs: VERY_STALE_MS,
+    });
+    const result = await reclaimHostCaches(
+      oneGibOptions([root], { floorBytes: 4 * GIB }),
+      reclaimDeps(),
+    );
+    assertEquals(removedPaths(result), [hiddenCache]);
+    assertEquals(await exists(buried), true, "inside .cache is not walked");
+  });
+});
+
+Deno.test("config: the routine age defaults to a week and is read when present (Issue #5744)", () => {
+  assertEquals(parseHostCacheReclaimConfig({}).routineAgeHours, 168);
+  assertEquals(
+    DEFAULT_HOST_CACHE_RECLAIM_CONFIG.routineAgeHours,
+    168,
+  );
+  assertEquals(
+    parseHostCacheReclaimConfig({ host_cache_reclaim_routine_age_hours: 72 })
+      .routineAgeHours,
+    72,
+  );
+});
+
+Deno.test("config: a zero or string routine age throws and names the key (Issue #5744)", () => {
+  for (const value of [0, -1, "168"]) {
+    assertThrows(
+      () =>
+        parseHostCacheReclaimConfig({
+          host_cache_reclaim_routine_age_hours: value,
+        }),
+      Error,
+      "host_cache_reclaim_routine_age_hours",
+    );
+  }
+});
+
+Deno.test("command: well above floor plus headroom, the routine sweep removes a cache idle past the routine age and says so (Issue #5744)", async () => {
+  await withRoot(async (root) => {
+    const old = await makeCache(root, "old-target", { ageMs: 10 * DAY });
+    const recent = await makeCache(root, "recent-target", { ageMs: STALE_MS });
+    const config = await writeConfig(root, {
+      host_cache_reclaim_roots: [root],
+    });
+    const result = await runReclaimHostCaches(
+      {
+        config,
+        "free-kb": String(400 * KIB_PER_GIB),
+        "floor-kb": String(20 * KIB_PER_GIB),
+      },
+      commandDeps({ dirSizeBytes: async () => 8 * GIB }),
+    );
+    assertEquals(result.success, true, result.message);
+    assertEquals(await exists(old), false);
+    assertEquals(await exists(recent), true);
+    assertStringIncludes(result.message, `removed ${old}`);
+    assertStringIncludes(result.message, "routine sweep");
+    assert(
+      result.message.split("\n").every((line) =>
+        line.startsWith(HOST_CACHE_RECLAIM_TAG)
+      ),
+      result.message,
+    );
+    assertEquals(
+      result.message.includes("skipped"),
+      false,
+      "a routine-only run does not list the caches it kept",
+    );
+  });
+});
+
+Deno.test("command: the routine age comes from host_cache_reclaim_routine_age_hours (Issue #5744)", async () => {
+  await withRoot(async (root) => {
+    const cache = await makeCache(root, "stale-target", { ageMs: 3 * DAY });
+    const config = await writeConfig(root, {
+      host_cache_reclaim_roots: [root],
+      host_cache_reclaim_routine_age_hours: 48,
+    });
+    const result = await runReclaimHostCaches(
+      {
+        config,
+        "free-kb": String(400 * KIB_PER_GIB),
+        "floor-kb": String(20 * KIB_PER_GIB),
+      },
+      commandDeps(),
+    );
+    assertEquals(result.success, true, result.message);
+    assertEquals(await exists(cache), false);
   });
 });
