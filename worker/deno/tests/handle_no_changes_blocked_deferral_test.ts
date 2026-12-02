@@ -474,12 +474,13 @@ Deno.test(
   "handle_no_changes_phase - a blocked answer that reads as unfinished is never classed interrupted (Issue #5684)",
   async () => {
     // GRQ-AutoTrader#5636 run vibe-mx3ncl7q: a finished blocked answer whose
-    // closing "Not done:" line trips detectRunInterrupted's "not done".
-    // The repeat is not deferred again, so the run must take the failure
-    // ladder — never `interrupted`, which retries at once and reports the
-    // host as faulty — and must not be nudged to implement the code it cites.
+    // heading's "not finished" trips detectRunInterrupted's guess (its closing
+    // "Not done:" line no longer does, since Issue #5707). The repeat is not
+    // deferred again, so the run must take the failure ladder — never
+    // `interrupted`, which retries at once and reports the host as faulty —
+    // and must not be nudged to implement the code it cites.
     const output =
-      `## Blocked: retiring the setting is still on hold until the backtest re-run finishes
+      `## Blocked: retiring the setting is not finished — on hold until the backtest re-run finishes
 
 I made no code changes. The owner asked to hold this until the study is
 re-run; the setting is still read in \`crates/policy/src/trim.rs:86-98\`.
