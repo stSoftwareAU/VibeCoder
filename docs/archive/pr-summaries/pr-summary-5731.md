@@ -6,7 +6,8 @@ or Cargo project. `verifyResolvedTree` returned `skipped` as soon as the Issue
 repository's own `quality.sh`, the Issue #2388 fallback, so every resolution of
 a Node repository's conflict was refused, uncharged, cycle after cycle. Now such
 a tree is verified by its `quality.sh` alone. A tree with neither, or whose
-script could not run, is still refused. Closes #5731.
+script failed, could not be run or was left to CI, is still refused. Closes
+#5731.
 
 ## Spec
 
@@ -29,12 +30,18 @@ script could not run, is still refused. Closes #5731.
   project whose type check was skipped (the cargo budget, or left to CI) still
   returns `skipped`. `quality.sh` does not stand in for a check that exists but
   did not run.
-- Fail closed: when `quality.sh` is the only verification and it did not run
-  (the gate account was unavailable), the outcome is `skipped`, never `passed`.
-- The passed detail says
+- Fail closed: when `quality.sh` is the only verification and it was left to
+  CI (the gate account was unavailable), the outcome is `skipped`, never
+  `passed`. A script that could not be run, or was not reached or did not
+  finish within the budget, is `failed` (`check-could-not-run` or
+  `check-timed-out`). All of these are refused.
+- The gate's `passed` detail says
   `no Issue #974 type check ran — ./quality.sh is the
-  whole verification`, so
-  the report never claims a type check passed.
+  whole verification`. That note stays in the outcome's `detail`:
+  `gateThenPushMilestoneBranch` builds a sync note only for `skipped`,
+  `checkLeftToCi`, `suiteLeftToCi` and `cargoSkipped`, so the sync note, the
+  resolution commit message and the conflict comment do not carry it and read
+  like any other verified resolution. The docs say so.
 
 ### Undiscoverable Facts
 
@@ -63,8 +70,8 @@ flowchart TD
     N -->|no| S[skipped — refused]
     N -->|yes| Q[run ./quality.sh in the 15-minute budget]
     Q -->|exit 0| OK[passed — notes no type check ran]
-    Q -->|non-zero| F
-    Q -->|could not run / left to CI| S
+    Q -->|non-zero / could not be run / timed out| F
+    Q -->|left to CI: gate account unavailable| S
 ```
 
 ## Reproduction
@@ -119,6 +126,11 @@ its input: exit 0 only for `quality.sh` in that tree.
   and checkov were skipped by the environment.
 
 ## Not checked
+
+- The "no Issue #974 type check ran" note is not surfaced in the sync note,
+  the resolution commit message or the conflict comment; only the gate's
+  `passed` detail carries it. Carrying it through (a field on the outcome and
+  the conflict record, as `checkLeftToCi` is carried) is left as a follow-up.
 
 - Whether this repository's `quality.sh` itself passes under the gate's dropped
   account (for example, Node and `node_modules` being available there) was not

@@ -5019,9 +5019,16 @@ quality-gate convention and runs a superset of a unit suite. A tree with no
 Deno or Cargo project at all (a Node repository, say) has nothing for the
 Issue #974 type check to check, so when it carries `quality.sh` that script is
 the whole verification (Issue #5731): it runs inside the same 15-minute budget,
-a pass lets the resolution be pushed (the report says no Issue #974 type check
-ran), a failure refuses it with the script's output, and a script that could
-not run leaves the tree `skipped`, which is still refused. A tree that has a
+and a pass lets the resolution be pushed. The gate's `passed` detail notes that
+no Issue #974 type check ran, but `gateThenPushMilestoneBranch` builds a sync
+note only for `skipped`, `checkLeftToCi`, `suiteLeftToCi` and `cargoSkipped`,
+and the conflict record has no field for this case, so the sync note, the
+resolution commit message and the conflict comment do not say it. A failure
+refuses it with the script's output. A script left to CI because the gate
+account was unavailable leaves the tree `skipped`; a script that could not be
+run, or was not reached or did not finish within the budget, is `failed`
+(`check-could-not-run` or `check-timed-out`). All of them are refused. A tree
+that has a
 Deno or Cargo project whose type check was skipped is unchanged, and a tree
 with no Deno or Cargo project and no `quality.sh` is still refused as
 unverifiable, as the next paragraph says.

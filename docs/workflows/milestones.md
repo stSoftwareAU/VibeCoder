@@ -511,8 +511,13 @@ it is refused the same way. The one exception is a tree with no Deno or Cargo
 project at all (a Node repository, say) that carries the repository's own
 `quality.sh`: there is no type check to run, so that script is the whole
 verification inside the same budget (Issue #5731). A pass lets the resolution
-be pushed, and the report says no Issue #974 type check ran; a failure refuses
-it with the script's output; a script that could not run is still refused. A
+be pushed; the gate's own `passed` detail notes that no Issue #974 type check
+ran, but the sync note, the resolution commit message and the conflict comment
+do not carry that note, so they read like any other verified resolution. A
+failure refuses it with the script's output. A script left to CI because the
+gate account was unavailable leaves the tree `skipped`; a script that could
+not be run, or did not finish within the budget, is `failed`
+(`check-could-not-run` or `check-timed-out`). All of them are refused. A
 Deno or Cargo project whose type check was skipped is not rescued by
 `quality.sh`.
 
