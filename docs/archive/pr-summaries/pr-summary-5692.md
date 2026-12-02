@@ -355,3 +355,9 @@ Not checked:
   a finding.
 - Changes prepared through the GitHub connector; targeted Deno tests and full
   Quality are not independently run locally and must pass before merge.
+
+## Review round 4 follow-up
+
+- PowerShell `<# ... #>` block comments are masked in `.ps1`, `.psm1` and `.psd1` paths using the existing comment state, while quoted delimiters remain literal.
+- Added assessor regression `PowerShell block comments cannot hide removed Pester protection`: a commented-out assertion, a commented-out entire test, a quoted delimiter before a removed test, and an unchanged quoted-delimiter control.
+- Connector changes only; targeted Deno tests and full CI have not been run locally. Required CI remains a separate merge gate.
