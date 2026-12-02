@@ -54,8 +54,10 @@ are still partial (see below). Part of #5726.
   second timeout. The shortcut now yields only when the run's branch fingerprint
   differs from the last recorded timeout's. A run the fleet did not stop whose
   fingerprint equals it falls through to the timeout failure, so the tally shows
-  `[timeout A, timeout A]` and the next claim decomposes. An unknown fingerprint
-  (lookup failed, no earlier timeout, git unreadable) and a fleet-stopped run
+  `[timeout A, timeout A]` and the next claim decomposes. A run with no fingerprint
+  to compare (lookup failed, git unreadable, or the self-heal decision carries
+  no latest timeout fingerprint: an analysis-only issue, or a newest attempt
+  that was an external stall, delivered or `other`) and a fleet-stopped run
   keep the shortcut: the first is absent evidence and the second is a fleet
   stop, not a wording guess. The superseded (merged or closed PR) exit is
   evaluated after it and is unaffected.
