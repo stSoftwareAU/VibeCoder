@@ -1320,7 +1320,7 @@ export async function assessTestChanges(
         file,
         line: 0,
         problem:
-          `test protection removed with no review note: the head has fewer test declarations or assertions, or a new skip, and these are gone (not moved to another changed test file): ${
+          `test protection removed with no review note: the head has fewer test declarations or assertions, or evidence an existing test is newly disabled, and these are gone (not moved to another changed test file): ${
             statementList(loss.removed)
           }`,
         fix:

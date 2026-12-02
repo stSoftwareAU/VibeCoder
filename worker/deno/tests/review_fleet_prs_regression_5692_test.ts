@@ -1251,6 +1251,10 @@ Deno.test("skip markers: a newly ignored or skipped test is a removal, whatever 
       'it.skip("fee", () => {\n  expect(fee).toBe(5);\n});\n',
     ],
     [
+      'it("fee", () => {\n  expect(fee).toBe(5);\n});\n',
+      'it.only("fee", () => {\n  expect(fee).toBe(5);\n});\n',
+    ],
+    [
       "#[test]\nfn fee() {\n    assert_eq!(fee(), 5);\n}\n",
       "#[test]\n#[ignore]\nfn fee() {\n    assert_eq!(fee(), 5);\n}\n",
     ],
@@ -1402,4 +1406,52 @@ Deno.test("PowerShell block comments cannot hide removed Pester protection", asy
     head: { [path]: quoted + base },
   }, { pr, testChanges: "trivial" });
   assertEquals(unchanged.findings, []);
+});
+
+
+Deno.test("adding a platform-conditional Deno test does not remove existing protection", async () => {
+  const added =
+    'Deno.test({\n  name: "platform only",\n  ignore: Deno.build.os === "windows",\n  fn() {\n    assertEquals(platform(), true);\n  },\n});\n';
+  const path = "tests/fee_test.ts";
+  const r = await assess({
+    base: { [path]: ONE_TEST },
+    head: { [path]: ONE_TEST + added },
+  });
+  assertEquals(r.findings, []);
+});
+
+Deno.test("moving a conditional Deno test preserves protection", async () => {
+  const a = "tests/a_test.ts";
+  const b = "tests/b_test.ts";
+  const conditional =
+    'Deno.test({\n  name: "platform only",\n  ignore: Deno.build.os === "windows",\n  fn() {\n    assertEquals(platform(), true);\n  },\n});\n';
+  const r = await assess({
+    base: { [a]: ONE_TEST + conditional, [b]: ONE_TEST },
+    head: { [a]: ONE_TEST, [b]: ONE_TEST + conditional },
+  }, { pr: { testChanges: { removed: [], edited: [a, b] } } });
+  assertEquals(r.findings, []);
+});
+
+Deno.test("ordinary skip and nested ignore arguments are not test skip options", async () => {
+  const path = "tests/fee_test.ts";
+  const base =
+    'Deno.test({\n  name: "fee",\n  fn() {\n    assertEquals(fee(), 5);\n  },\n});\n';
+  const head = base.replace(
+    "    assertEquals",
+    "    configure({\n      skip: 10,\n      ignore: [dir],\n    });\n    assertEquals",
+  );
+  const r = await assess({ base: { [path]: base }, head: { [path]: head } });
+  assertEquals(r.findings, []);
+});
+
+Deno.test("adding a conditional test cannot mask disabling an existing named Deno test", async () => {
+  const path = "tests/fee_test.ts";
+  const base =
+    'Deno.test({\n  name: "fee",\n  fn() {\n    assertEquals(fee(), 5);\n  },\n});\n';
+  const added =
+    'Deno.test({\n  name: "platform",\n  ignore: Deno.build.os === "windows",\n  fn() {\n    assertEquals(platform(), true);\n  },\n});\n';
+  const head = base.replace("  fn()", "  ignore: true,\n  fn()") + added;
+  const r = await assess({ base: { [path]: base }, head: { [path]: head } });
+  assertFinding(r, "test protection removed with no review note");
+  assertFinding(r, "ignore: true");
 });

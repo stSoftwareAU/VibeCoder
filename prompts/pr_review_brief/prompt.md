@@ -208,9 +208,11 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    requires it (Issue #5692). The fleet reviewer's code checks, whatever you
    classified the change as: (a) each edited test file is compared at the head
    with the merge base. Fewer recognised declarations or assertions at the
-   head, or a skip or ignore marker the head gained, is a finding when the file
-   has no `testChangeNotes` entry (another changed test file's gains count, so
-   a re-wrapped or moved statement is not lost, but a commented-out one is). A
+   head, or new evidence an existing test is disabled, is a finding without a
+   `testChangeNotes` entry. New conditional cases and moved skip markers are
+   not losses; ambiguous skip changes require judgement. Another changed
+   test file's gains count, so moving or re-wrapping a statement is not a
+   loss, but commenting it out is. A
    statement changed in place is left to your classification above: a rename
    is `trivial` and a stricter expectation `tightened`, needing no entry, but
    a change you report as `none` is a finding. An edited file it cannot read is

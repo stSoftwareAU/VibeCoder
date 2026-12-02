@@ -75,24 +75,11 @@ escalation.
    test-file deletion is never by itself a reason to hold a PR. The worker's
    pre-PR verifier applies the same brief
    (`prompts/pr_review_brief/prompt.md`, step 5).
-   Two deterministic checks run whatever the model classified the change as
-   (Issue #5692), in `scripts/regression_scan.ts` and
-   `scripts/test_change_policy.ts`. Check (a) compares each edited test file
-   at the PR head with the merge base, with comments blanked and literal
-   contents masked: fewer recognised declarations or assertions at the head
-   (another changed test file's gains count, so a moved statement survives and
-   a commented-out one does not), or a skip or ignore marker the head gained,
-   is a finding when the file has no test-change note. A statement changed in
-   place is left to the model's classification, and is a finding only when the
-   review reported no test change. An edited file it cannot read is reported
-   as not scanned, also a finding without a note; each edited file gets its
-   head and merge-base reads before any other file, within a 60-read cap.
-   Check (b) covers an `expected-value` note whose quote is in a governing
-   issue and whose file lost statements: a finding when a replaced statement
-   was introduced by a base commit since the issue's creation whose commit
-   message does not cite a governing issue holding the quote (the code walks
-   the file's parent snapshots, newest first, following renames), or when that
-   check cannot run. The pre-PR verifier does not run them.
+   The fleet's deterministic checks for step 5 live in
+   `scripts/regression_scan.ts` and `scripts/test_change_policy.ts` (Issue #5692).
+   The scan prioritises the head and merge-base pair of each edited file
+   within its 60-content-read budget. The pre-PR verifier does not execute
+   these fleet checks. See the shared brief for the decision rule.
    - An unjustified removal, skip, weakening or lowered threshold, deletion of
      a failing useful test, or a test changed to make the build pass is a
      blocking finding: the PR goes back to the fleet with a request for

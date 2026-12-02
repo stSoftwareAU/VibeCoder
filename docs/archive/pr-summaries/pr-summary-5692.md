@@ -8,8 +8,9 @@ model calling a test change "meaningful":
   the merge base. The check reads the test declarations, assertions and skip
   markers it recognises, with comments blanked and string, template and regex
   contents masked. A demonstrated loss (fewer declarations or fewer assertions
-  at the head, or a skip or ignore marker the head gained) is a finding when
-  the file has no test-change note. Another changed test file is credited only
+  at the head, or evidence an existing test has been newly disabled) is a
+  finding when the file has no test-change note. New conditional tests and
+  moved markers do not count as lost protection. Another changed test file is credited only
   with what it gained over its own merge base, so a re-wrapped or moved
   statement is not lost; a commented-out one is. A statement changed in place
   (a rename, a reworded or tightened assertion) is left to the review's
@@ -51,7 +52,7 @@ Several criteria are still partial (below). Part of #5692.
   not matched one by one to what the note covers.
 - **Only demonstrated loss blocks without a note.** Statements are compared as
   squashed text (whitespace and commas removed), then counted per kind. Fewer
-  declarations or assertions, or a gained skip marker, is a loss. A statement
+  declarations or assertions, or a skip on an existing test, is a loss. A statement
   changed in place keeps its kind's count, so it is judged by the review's
   classification, as the brief says: a rename is `trivial` and a stricter
   expectation `tightened`, neither needing a note. A review of `none` with a
@@ -361,3 +362,10 @@ Not checked:
 - PowerShell `<# ... #>` block comments are masked in `.ps1`, `.psm1` and `.psd1` paths using the existing comment state, while quoted delimiters remain literal.
 - Added assessor regression `PowerShell block comments cannot hide removed Pester protection`: a commented-out assertion, a commented-out entire test, a quoted delimiter before a removed test, and an unchanged quoted-delimiter control.
 - Connector changes only; targeted Deno tests and full CI have not been run locally. Required CI remains a separate merge gate.
+
+## Review round 5 follow-up
+
+- Scope Deno ignore markers to top-level options of named object test registrations; distinguish existing from new names. Credit moved skip markers; other recognised forms use net declaration increases, with ambiguous mixed changes left for model review. Scope shell skip to shell paths.
+- Add assessor fixtures for conditional additions, moves, ordinary/nested argument properties, mixed new-and-disabled-existing, and `.only(`.
+- Remove duplicated review-brief guidance from SKILL.md. No quality check is disabled.
+- Prepared via connector; local Deno/Quality and recent merged-diff replay not run. Independent CI and review remain required.

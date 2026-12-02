@@ -4,9 +4,9 @@
 // floor under it. For every edited test file it compares the test declarations
 // and assertions at the merge base with those at the head (and with what every
 // other changed test file gained over its own merge base, so a moved or
-// reformatted test is not lost). It also counts skip markers the head gained.
-// A demonstrated loss (fewer declarations or fewer assertions, or a skip
-// marker added) needs a review note, whatever the model called the change; a
+// reformatted test is not lost). Newly disabling an existing test is a loss;
+// adding a conditional test or moving a skipped test is not. A demonstrated
+// loss needs a review note, whatever the model called the change; a
 // statement changed in place is left to the review's classification.
 //
 // Fail closed: a read that cannot run is a `retry`, an edited file that cannot
@@ -28,7 +28,8 @@ const MAX_ASSERTION_LINES = 40;
 const MAX_DECLARATION_LINES = 5;
 const SHA_RE = /^[0-9a-f]{40}$/;
 
-const DECLARATION = /\bDeno\.test\s*\(|(?:^|[^.\w$])(?:it|test|describe)\s*\(/;
+const DECLARATION =
+  /\bDeno\.test(?:\.(?:ignore|skip|only|todo))?\s*\(|(?:^|[^.\w$])(?:it|test|describe)(?:\.(?:ignore|skip|only|todo))?\s*\(/;
 const PY_DECLARATION = /^\s*(async\s+)?def\s+test\w*\s*\(/;
 const GO_DECLARATION = /^\s*func\s+Test\w*\s*\(/;
 const BATS_DECLARATION = /^\s*@test\s/;
@@ -51,15 +52,13 @@ const PESTER_SHOULD = /\bShould\s+-/;
 // skips, Rust `#[ignore]`, Go `t.Skip`, JUnit `@Disabled` / `@Ignore`, bats
 // `skip` and Pester `-Skip`.
 const SKIP_MARKERS: readonly RegExp[] = [
-  /\bignore\s*:\s*(?!false\b)\S/,
-  /\.(ignore|skip|only|todo)\s*\(/,
+  /\b(?:Deno\.test|it|test|describe)\.(ignore|skip|only|todo)\s*\(/,
   /@(pytest\.mark\.)?(skip|skipif|xfail)\b/,
   /@unittest\.skip/,
   /\b(pytest\.skip|skipTest)\s*\(/,
   /#\[ignore\b/,
   /\.Skip(Now|f)?\s*\(/,
   /@(Disabled|Ignore)\b/,
-  /^\s*skip\b/,
   /\s-Skip\b/,
 ];
 
@@ -72,8 +71,9 @@ const isDeclaration = (line: string): boolean =>
   GO_DECLARATION.test(line) || BATS_DECLARATION.test(line) ||
   SHELL_DECLARATION.test(line) || PESTER_DECLARATION.test(line);
 
-const isSkip = (line: string): boolean =>
-  SKIP_MARKERS.some((m) => m.test(line));
+const isSkip = (line: string, path: string): boolean =>
+  SKIP_MARKERS.some((m) => m.test(line)) ||
+  (/\.(sh|bash|bats)$/i.test(path) && /^\s*skip(?:\s|$)/.test(line));
 
 const WORD = /[\w$]/;
 // A `/` after one of these (or at the start of a line) opens a regex literal.
@@ -286,6 +286,51 @@ type Kind = "declaration" | "assertion" | "skip";
 interface Statement {
   text: string;
   kind: Kind;
+  /** Named Deno object registration, for associating an ignore option. */
+  owner?: string;
+}
+
+/** Find only top-level name/ignore fields of masked Deno.test({...}) calls. */
+function denoOptions(
+  text: string[],
+  code: string[],
+): Map<number, { owner: string; skip?: string }> {
+  const source = code.join("\n");
+  const raw = text.join("\n");
+  const result = new Map<number, { owner: string; skip?: string }>();
+  let lastMatch = 0;
+  let line = 0;
+  for (const match of source.matchAll(/\bDeno\.test\s*\(\s*\{/g)) {
+    line += source.slice(lastMatch, match.index).split("\n").length - 1;
+    lastMatch = match.index;
+    const start = match.index + match[0].length;
+    let depth = 0;
+    let fieldStart = start;
+    let owner: string | undefined;
+    let skip: string | undefined;
+    const readField = (end: number) => {
+      const field = /^\s*(name|ignore)\s*:/.exec(source.slice(fieldStart, end));
+      if (field === null) return;
+      const valueStart = fieldStart + field[0].length;
+      const value = raw.slice(valueStart, end).trim();
+      if (field[1] === "name" && value) owner = value;
+      if (
+        field[1] === "ignore" && value &&
+        source.slice(valueStart, end).trim() !== "false"
+      ) skip = "ignore: " + value.replace(/\s+/g, " ");
+    };
+    for (let i = start; i < source.length; i++) {
+      const ch = source[i];
+      if (depth === 0 && (ch === "," || ch === "}")) {
+        readField(i);
+        if (ch === "}") break;
+        fieldStart = i + 1;
+      } else if (ch === "(" || ch === "[" || ch === "{") depth++;
+      else if (ch === ")" || ch === "]" || ch === "}") depth--;
+    }
+    if (owner !== undefined) result.set(line, { owner, skip });
+  }
+  return result;
 }
 
 /** The test declarations and assertions of a test file, as statements. */
@@ -301,23 +346,16 @@ export function skipMarkers(text: string, path = ""): string[] {
 function statementsOf(source: string, path: string): Statement[] {
   const { text, code } = maskSource(source, path);
   const out: Statement[] = [];
-  const push = (t: string, kind: Kind) => out.push({ text: t, kind });
+  const options = denoOptions(text, code);
+  const push = (t: string, kind: Kind, owner?: string) =>
+    out.push({ text: t, kind, owner });
   let afterTestAttribute = false;
   for (let i = 0; i < code.length; i++) {
     const line = code[i]!;
     if (line.trim() === "") continue;
-    if (isSkip(line)) {
-      push(text[i]!.trim(), "skip");
-    } else if (/\bignore\s*:\s*$/.test(line)) {
-      // A wrapped Deno ignore property is the same as a one-line property.
-      // Skip intervening masked comments and blanks, but leave the next
-      // code line available for normal declaration/assertion scanning.
-      let next = i + 1;
-      while (next < code.length && code[next]!.trim() === "") next++;
-      if (next < code.length && isSkip(`${line} ${code[next]!.trim()}`)) {
-        push(`${text[i]!.trim()} ${text[next]!.trim()}`, "skip");
-      }
-    }
+    const deno = options.get(i);
+    if (deno?.skip !== undefined) push(deno.skip, "skip", deno.owner);
+    if (isSkip(line, path)) push(text[i]!.trim(), "skip");
     if (RUST_ATTRIBUTE.test(line) || JAVA_TEST_ANNOTATION.test(line)) {
       afterTestAttribute = true;
       continue;
@@ -332,7 +370,7 @@ function statementsOf(source: string, path: string): Statement[] {
     }
     if (isDeclaration(line)) {
       const [statement, end] = gatherDeclaration(text, code, i);
-      push(statement, "declaration");
+      push(statement, "declaration", deno?.owner);
       i = end;
       continue;
     }
@@ -360,10 +398,16 @@ export function squash(s: string): string {
   return s.replace(/[\s,]+/g, "");
 }
 
+function statementKey(statement: Statement): string {
+  return statement.kind === "skip" && statement.owner !== undefined
+    ? JSON.stringify([statement.owner, squash(statement.text)])
+    : squash(statement.text);
+}
+
 function countOf(statements: readonly Statement[]): Map<string, number> {
   const count = new Map<string, number>();
   for (const s of statements) {
-    const sq = squash(s.text);
+    const sq = statementKey(s);
     count.set(sq, (count.get(sq) ?? 0) + 1);
   }
   return count;
@@ -375,7 +419,7 @@ export interface FileLoss {
   lost: string[];
   /**
    * The demonstrated loss: the lost statements of a kind (declarations, or
-   * assertions) the head has fewer of, plus each skip marker the head gained.
+   * assertions) the head has fewer of, plus newly disabled existing tests.
    * A statement changed in place (a rename, a reworded or tightened
    * assertion: the count of its kind is unchanged) is in `lost` only.
    */
@@ -396,9 +440,30 @@ export function compareFile(
   const head = statementsOf(headText, path);
   const base = statementsOf(baseText, path);
   const headCount = countOf(head);
+  const existingNames = new Set(
+    base.filter((s) => s.kind === "declaration").map((s) => s.owner)
+      .filter((owner) => owner !== undefined),
+  );
+  const movedSkips = new Map<string, number>();
   for (const o of others) {
-    const before = countOf(statementsOf(o.base, o.path ?? ""));
-    for (const [sq, n] of countOf(statementsOf(o.head, o.path ?? ""))) {
+    const beforeStatements = statementsOf(o.base, o.path ?? "");
+    const afterStatements = statementsOf(o.head, o.path ?? "");
+    for (const statement of beforeStatements) {
+      if (statement.kind === "declaration" && statement.owner !== undefined) {
+        existingNames.add(statement.owner);
+      }
+    }
+    const before = countOf(beforeStatements);
+    const after = countOf(afterStatements);
+    for (
+      const [key, count] of countOf(
+        beforeStatements.filter((s) => s.kind === "skip"),
+      )
+    ) {
+      const removed = count - (after.get(key) ?? 0);
+      if (removed > 0) movedSkips.set(key, (movedSkips.get(key) ?? 0) + removed);
+    }
+    for (const [sq, n] of after) {
       const gained = n - (before.get(sq) ?? 0);
       if (gained > 0) headCount.set(sq, (headCount.get(sq) ?? 0) + gained);
     }
@@ -407,7 +472,7 @@ export function compareFile(
   const used = new Map<string, number>();
   for (const statement of base) {
     if (statement.kind === "skip") continue;
-    const sq = squash(statement.text);
+    const sq = statementKey(statement);
     if (sq === "") continue;
     const n = (used.get(sq) ?? 0) + 1;
     used.set(sq, n);
@@ -422,14 +487,14 @@ export function compareFile(
     assertion: 0,
     skip: 0,
   };
-  const skipsAdded: string[] = [];
+  const skipsAdded: Statement[] = [];
   for (const statement of head) {
-    const sq = squash(statement.text);
+    const sq = statementKey(statement);
     const n = (seen.get(sq) ?? 0) + 1;
     seen.set(sq, n);
     if (n > (baseCount.get(sq) ?? 0)) {
       gained[statement.kind]++;
-      if (statement.kind === "skip") skipsAdded.push(statement.text);
+      if (statement.kind === "skip") skipsAdded.push(statement);
     }
   }
   const removed: string[] = [];
@@ -439,7 +504,33 @@ export function compareFile(
       removed.push(...ofKind.map((s) => s.text));
     }
   }
-  removed.push(...skipsAdded);
+  // For markers without a named Deno registration, a net new declaration
+  // can account for a new skip. Ambiguous mixed changes remain for review.
+  // A focus modifier disables other tests even on a new declaration.
+  let newDeclarations = Math.max(
+    0,
+    head.filter((s) => s.kind === "declaration").length -
+      base.filter((s) => s.kind === "declaration").length,
+  );
+  for (const marker of skipsAdded) {
+    const key = statementKey(marker);
+    const focus = /\.only\s*\(/.test(marker.text);
+    const moved = movedSkips.get(key) ?? 0;
+    if (!focus && moved > 0) {
+      movedSkips.set(key, moved - 1);
+      continue;
+    }
+    if (marker.owner !== undefined) {
+      if (!existingNames.has(marker.owner)) {
+        newDeclarations = Math.max(0, newDeclarations - 1);
+        continue;
+      }
+    } else if (!focus && newDeclarations > 0) {
+      newDeclarations--;
+      continue;
+    }
+    removed.push(marker.text);
+  }
   return { lost: lost.map((s) => s.text), removed };
 }
 
@@ -621,7 +712,7 @@ export async function scanRemovedProtection(
 
   for (const [file, baseText] of bases) {
     // A new file, or a fixture or helper with no declarations or assertions:
-    // nothing to lose (its gained skip markers still count).
+    // nothing to lose unless an existing test is newly disabled.
     const credit = [
       ...others,
       ...[...bases].filter(([f]) => f !== file).map(([f, b]) => ({

@@ -1476,9 +1476,11 @@ Rust, Java/Kotlin, bats/shell and Pester shapes) are matched with comments
 blanked and string, template and regex contents masked. Another changed test
 file is credited only with what it gained over its own merge base, so a
 re-wrapped or moved statement is not lost, but a commented-out one is. A
-demonstrated loss (fewer declarations or fewer assertions at the head, or a
-skip or ignore marker the head gained) is a finding when the file has no
-test-change note. A statement changed in place (a rename, a reworded or
+demonstrated loss (fewer declarations or fewer assertions at the head, or
+new evidence an existing test is disabled) is a finding without a test-change
+note. New conditional tests and moved skip markers are not losses. Named
+Deno object registrations are matched by name; ambiguous skip changes in
+other recognised forms remain for model review. A statement changed in place (a rename, a reworded or
 tightened assertion) is left to the review's classification; it is a finding
 only when the review reported no test change at all. An edited file it cannot
 read (over its read cap, unreadable, or missing from the compare list) is
