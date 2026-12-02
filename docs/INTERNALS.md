@@ -3555,9 +3555,10 @@ stays a non-resolver.
 - **Every failure restores the pre-attempt tip** and hands the PR to the
   conflict ladder (`pr_merge_conflict_processor.ts`) with exactly one comment
   naming the paths both sides changed. A regressed or unverified guard hands
-  off too, but its comment differs: the pre-merge gate holds the PR while it
-  is behind, and the branch's stale tests and consumers must be reconciled to
-  the delivered behaviour, rather than saying the conflict ladder owns it.
+  off too, but its comment differs: the branch's stale tests and consumers must
+  be reconciled to the delivered behaviour, rather than saying the conflict
+  ladder owns it. Nothing holds the PR behind: GitHub's own `update-branch`
+  refresh is not checked by the guard.
 - **The PR is raised either way.** The pass never fails its caller; it only
   decides whether the PR is raised on a current head. An `unknown` currency
   outcome is untouched — it means the comparison could not be read, so there is
@@ -3596,17 +3597,22 @@ what the trusted base tip changed since the branch's merge base with it (the
   (`30_840`, `30,840` and `30840` are the same value) that the fix removed from
   a delivered file and that the fix file's own text at the base tip no longer
   contains, re-added by the result in a non-excluded file. Comment-only lines
-  are excluded. Values of at least five digits with at least four significant
-  digits (excluding trailing zeroes) are distinctive; other values require the
-  same file, a restored line, or a shared identifier directly bound to or
-  compared with the value.
+  are excluded: a line starting `//`, `/*`, `*` (but not `* 30_840;`, a numeric
+  continuation), `# ` or a shebang `#!/`, `-- ` or `<!--`; `--flag`, `#field`,
+  `#[attr]` and `#![attr]` are code. Values of at least five digits with at
+  least four significant digits (excluding trailing zeroes) are distinctive;
+  other values require the same file, a restored line, or a shared identifier
+  directly bound to or compared with the value (`name = 502`,
+  `name: Type = 502`, `name === 502`). Member names unrelated code shares
+  (`status`, `code`, `value`, `length` and similar) do not tie a value to a fix.
 - **`stale-test-expectation`**: the same, where the re-adding file is a test
   path.
 - **`drops-delivered-line`**: judged per diff hunk. A line the fix added, removed
   by the result and not re-added anywhere, where the hunk either adds nothing
   (a pure deletion) or puts back a line the fix removed. A hunk that rewrites the
-  delivered line into new code is a reconciliation and is not reported.
-  Comment-only lines are excluded. A drop requires fewer copies in the result
+  delivered line into new code, or re-wraps it, is a reconciliation and is
+  not reported (the delivered text still occurs in the hunk's new text once
+  line breaks and indentation are collapsed). Comment-only lines are excluded. A drop requires fewer copies in the result
   than the branch's own copies plus the delivered copies.
 
 Each finding cites the file, the line and up to three delivering commits. A git
@@ -3638,7 +3644,7 @@ flowchart TD
 | Milestone sync (`syncMilestoneBranchWithDefault`, `git_pull.ts`), including the milestone to default rollup | `withDeliveredFixGuard` wraps the merge gate and the resolution gate, for clean merges and resolved conflicts. A regression fails the gate with evidence so the gate-repair rung (Issue #1965) reconciles it; the prompt says the base's delivered behaviour is the approved intent and stale tests are updated, never the obsolete value restored. An unverified guard fails as check-could-not-run (not charged). |
 | PR merge-conflict resolution (`verifyMergeBeforePush`, `merge_fast_checks.ts`) | After the fast checks pass, `verifyMergeBeforePush` calls `checkDeliveredFixes` directly (not the `withDeliveredFixGuard` wrapper); a regression spends a repair round like a failed check; a guard that cannot run defers the push. |
 | PR raise and pre-push repair merges (`mergeOntoBase`, `pr_raise_sync.ts`) | The merge is undone with `git reset --keep <pre-merge sha>` and declined with the evidence. At PR raise the decline goes to the one-pass agent merge (`runDeclinedRebasePass`), whose prompt carries the same rule; on a pre-push merge the fix is pushed without the base. |
-| `mergeBaseIntoBranch` (`git_pull.ts`): work-start sync, `updatePrBranch`, `ensurePrMergeable` | The same undo-and-fail, so the branch is left behind and the pre-merge gate holds the PR (`behind_target`) with the evidence in the error, rather than pushing the regression. |
+| `mergeBaseIntoBranch` (`git_pull.ts`): work-start sync, `updatePrBranch`, `ensurePrMergeable` | The same undo-and-fail, so the branch is left behind with the evidence in the error, rather than pushing the regression. A GitHub-side `update-branch` refresh is not guarded. |
 | `runDeclinedRebasePass` (`branch_conflict_pass.ts`) | After the agent's pass the guard runs against the pre-attempt tip; a regression or unverified guard restores the tip and hands off. |
 
 ### ⚠️ Failure handling

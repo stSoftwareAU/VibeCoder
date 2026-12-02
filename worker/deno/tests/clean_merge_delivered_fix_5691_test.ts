@@ -340,7 +340,7 @@ Deno.test("runDeclinedRebasePass restores the branch when the agent's repair put
     assertEquals(await isAncestorOfHead(dir, "main"), false);
     assertStringIncludes(
       outcome.comment,
-      "The pre-merge gate holds this PR while it is behind its base",
+      "restores behaviour the base delivered, so it was left undone",
     );
     assert(
       !outcome.comment.includes("merge-conflict ladder"),
@@ -452,7 +452,7 @@ Deno.test("a decline from a real mergeOntoBase refusal is handed off with the pr
     assertStringIncludes(outcome.detail, "none was attempted");
     assertStringIncludes(
       outcome.comment,
-      "The pre-merge gate holds this PR while it is behind its base",
+      "restores behaviour the base delivered, so it was left undone",
     );
     assert(!outcome.comment.includes("merge-conflict ladder"));
   });
@@ -470,7 +470,10 @@ Deno.test("a decline carrying the guard's description is handed off with the pre
 
     assertEquals(outcome.kind, "handed-off");
     if (outcome.kind !== "handed-off") return;
-    assertStringIncludes(outcome.comment, "The pre-merge gate holds this PR");
+    assertStringIncludes(
+      outcome.comment,
+      "restores behaviour the base delivered, so it was left undone",
+    );
     assert(!outcome.comment.includes("merge-conflict ladder"));
   });
 });
@@ -489,7 +492,7 @@ Deno.test("an ordinary conflict decline is handed off with the ladder line", asy
       outcome.comment,
       "The merge-conflict ladder owns this PR",
     );
-    assert(!outcome.comment.includes("pre-merge gate holds"));
+    assert(!outcome.comment.includes("restores behaviour the base delivered"));
   });
 });
 
@@ -508,7 +511,7 @@ Deno.test("a conflict decline that quotes the guard's name elsewhere keeps the l
       outcome.comment,
       "The merge-conflict ladder owns this PR",
     );
-    assert(!outcome.comment.includes("pre-merge gate holds"));
+    assert(!outcome.comment.includes("restores behaviour the base delivered"));
   });
 });
 
@@ -523,7 +526,10 @@ Deno.test("a could-not-run decline from the guard is handed off with the pre-mer
 
     assertEquals(outcome.kind, "handed-off");
     if (outcome.kind !== "handed-off") return;
-    assertStringIncludes(outcome.comment, "The pre-merge gate holds this PR");
+    assertStringIncludes(
+      outcome.comment,
+      "restores behaviour the base delivered, so it was left undone",
+    );
     assert(!outcome.comment.includes("merge-conflict ladder"));
   });
 });

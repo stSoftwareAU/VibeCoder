@@ -33,10 +33,12 @@ intent. No scan runs when a fix lands on the default branch, so this is Part of
   clean merge. The guard compares the merged result with the base's own diff
   since the merge base. That comparison is cheap, git-only and deterministic, so
   no sync-back needs a CI run.
-- The guard reuses the existing sync, repair and hold paths: the milestone
-  gate-repair rung, the conflict ladder's repair rounds, the one-pass agent
-  merge, and the pre-merge gate's `behind_target` hold. It adds no approval
-  gate.
+- The guard reuses the existing sync and repair paths: the milestone
+  gate-repair rung, the conflict ladder's repair rounds and the one-pass agent
+  merge. It adds no approval gate. It guards the worker's own merges only: the
+  GitHub-side `update-branch` refresh (the branch-update loop and the
+  `behind_target` escalation) merges the base without it, so nothing holds a
+  flagged PR behind.
 
 ### Essential Design Decisions
 
@@ -101,7 +103,7 @@ flowchart TD
     G -- unverified --> U["fail closed:<br/>undo / defer / check-could-not-run"]
     R -- "milestone sync / conflict ladder" --> P["existing repair round<br/>(prompt: delivered behaviour is the approved intent)"]
     R -- "mergeOntoBase at PR raise" --> D["undo, decline with evidence<br/>→ one-pass agent merge, then re-checked"]
-    R -- "mergeBaseIntoBranch / pre-merge" --> H["undo, branch left behind, nothing pushed<br/>→ pre-merge gate holds (behind_target)"]
+    R -- "mergeBaseIntoBranch / pre-merge" --> H["undo, branch left behind, nothing pushed<br/>→ GitHub-side refresh not guarded"]
 ```
 
 Issue numbers the diff cites: #5691: Protect delivered fixes from semantic
@@ -145,8 +147,11 @@ gate-repair section it extends).
   `worker/deno/tests/milestone_gate_repair_prompt_test.ts::merge conflict prompt - a delivered-fix guard repair makes the base's delivered behaviour the approved intent (Issue #5691)`
   — reviewer: partial — reason: a CI-fix agent on a branch already level with
   its base is not checked, because the guard runs only around a merge of the
-  base. The CI-fix prompt does not carry the repair rule. A held pre-merge sync
-  undoes the merge rather than reconciling the stale tests.
+  base. The CI-fix prompt does not carry the repair rule. A pre-merge
+  sync undoes the merge rather than reconciling the stale tests, and the
+  GitHub-side `update-branch` refresh (`requestReadyBranchUpdate`,
+  `requestReadyRefresh`) merges the base without the guard, so nothing holds a
+  flagged PR behind.
 - **partial** — Deterministic temporary-Git fixture: old milestone introduces a
   replay consumer/tests with old budget 30,840; default changes approved safety
   cap to 2,200; sync yields stale expectations. Assert repair/rollup retains the
@@ -170,7 +175,7 @@ gate-repair section it extends).
   (`undoMergeThatRegressesDeliveredFixes`) — reviewer: partial — reason: a
   coincidental value match can hold unrelated work, and a fail-closed
   `unverified` result holds without a finding. On `mergeBaseIntoBranch`, the
-  evidence reaches the log and error, not the held PR.
+  evidence reaches the log and error, not the PR.
 - **unrequested** — A new hand-off comment variant in
   `buildBranchConflictComment`, chosen by the anchored `DELIVERED_FIX_DECLINE`
   match — reviewer: unrequested — reason: the old closing line ("the
@@ -247,12 +252,22 @@ gate-repair section it extends).
   - coincidence cases that stay clear: a short value in an unrelated test, a
     value the fix removed only from a comment, and a branch deleting unrelated
     code that shares a line with a delivered addition; plus a short value
-    re-added under the removed line's identifier, which is regressed.
-- **Replay over real merges:** `checkDeliveredFixes` was replayed on merges
-  902a225d6 and 6268290c3 (`sinceRef` = first parent, `baseRef` = second
-  parent). 902a225d6 is now `clear`. 6268290c3 is still `regressed`: three "HTTP
-  502" test lines match the removed line through a shared identifier. This false
-  positive is still open.
+    re-added under the removed line's identifier, which is regressed, typed
+    (`name: Type = value`, TypeScript and Rust) with a proxy line that differs
+    in text from the removed line, so only the bound name can match;
+  - a generic member name (`response.status`) that stays clear, and the same
+    shape under a specific name that is regressed;
+  - code lines starting `--`, `#`, `#[`, `#![` or `* <number>` that stay
+    protected, and a re-wrapped block comment and re-wrapped template-literal
+    prose that stay clear.
+- **Replay over real merges:** on the head, `checkDeliveredFixes` was replayed
+  over every merge commit in this checkout (80; `sinceRef` = first parent,
+  `baseRef` = second parent, the merge commit as the result): 80 `clear`, 0
+  `regressed`, 0 `unverified`, including 6268290c3 and 9f1d29329. The other
+  merges a reviewer replayed (2cb51a7c2, a25cfaadd, 18f1a8f30, 169260c23,
+  6336ecb83, ce49f1a5a, 9b67617f0) are not in this checkout, so they were not
+  replayed; the line shapes of the first three are fixtures, and the last four
+  remain unjustified.
 - **Red without the change:** the `ensurePrMergeable` refusal test fails on
   main, because there the merge is kept and pushed. The milestone sync tests
   fail on main, because the obsolete cap is pushed.
@@ -276,20 +291,21 @@ gate-repair section it extends).
     (`worker/deno/lib/branch_conflict_pass.ts`).
   - They agree: the delivered behaviour is the base side's intent. I applied the
     rule to this diff and found nothing that contradicts it.
-- **Targeted runs:** 47 touched and neighbouring unit test files passed (449
-  passed, 0 failed) after the carry-over. After the review fixes,
-  `clean_merge_delivered_fix_5691_test.ts` with `branch_conflict_pass_test.ts`
-  passed (30 passed, 0 failed), and `delivered_fix_guard_5691_test.ts` with
-  `milestone_gate_repair_prompt_test.ts` passed (37 passed, 0 failed).
-- **Full gate:** `./quality.sh < /dev/null` on ee46d087d:
-  `Result: PASSED (with skipped checks)`.
+- **Targeted runs:** on the head, `delivered_fix_guard_5691_test.ts`,
+  `clean_merge_delivered_fix_5691_test.ts` and `branch_conflict_pass_test.ts`
+  passed (66 passed, 0 failed). Against the previous guard source, the
+  comment-like-prefix, re-wrapped-prose and generic-member-name tests fail; the
+  typed-constant test passes on the head as pinned behaviour, and was not run
+  against the earlier guard.
+- **Full gate:** not run on this head; `ee46d087d` passed `./quality.sh`
+  (`Result: PASSED (with skipped checks)`).
 - **Not checked:** no live fleet run; no end-to-end parity run; the
   `mergeBaseIntoBranch` unread-tip refusal has no test.
 
 ## Review follow-up (partial)
 
-- Added real-Git regression fixtures and narrowed comment-prefix matching so shell `--flag` continuations, TypeScript `#private` fields and Rust `#[attribute]` lines remain visible to the guard.
-- Bound names now accept simple type annotations, with TypeScript and Rust constant regression fixtures.
-- The delivered-file scan ignores submodule pointer changes (gitlinks are not text blobs), with an independent-branch merge fixture.
-- These changes were pushed through the GitHub connector; the Deno fixtures have not been executed locally. CI remains separate from review approval.
-- Still open: the generic-name false-positive case, rewrapped non-comment text and surviving delivered text, remaining historical merge fixtures and 700-merge replay, and the unguarded GitHub-side branch refresh. This is not a complete review repair and the change requests must remain active until addressed.
+- Comment detection no longer reads code as a comment: only a shebang (`#!/`) is a `#!` comment, `#![attr]`, `--flag`, `#field` and `* <number>` lines are code. Real-git fixtures cover each, and a re-wrapped block comment stays clear.
+- Bound names accept simple type annotations; the typed fixture's proxy line differs in text from the removed line, so only the name can match.
+- A generic member name (`status`, `code`, `value`, `length` and similar) no longer ties a value to a fix, and a delivered line re-wrapped inside a hunk's new text is not reported as dropped.
+- The "held by `behind_target`" claims are removed from the hand-off comment, `docs/MERGE.md` and `docs/INTERNALS.md`; the GitHub-side `update-branch` refresh is named as unguarded.
+- Still open: the GitHub-side branch refresh is not guarded, and merges absent from this checkout were not replayed.

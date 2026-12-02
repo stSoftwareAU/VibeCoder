@@ -184,9 +184,29 @@ const COMMON_WORDS: ReadonlySet<string> = new Set([
   "undefined",
   "void",
   "while",
+  // Member names shared by unrelated code (`response.status`, `result.code`):
+  // a value bound to one says nothing about which contract it belongs to.
+  "code",
+  "count",
+  "data",
+  "index",
+  "length",
+  "level",
+  "name",
+  "result",
+  "size",
+  "state",
+  "status",
+  "value",
 ]);
-/** A line that is only a comment; a value removed from one is not behaviour. */
-const COMMENT_LINE = /^(\/\/|\/\*|\*(?:\s|\/|$)|#(?:\s|!|$)|--(?:\s|$)|<!--)/;
+/**
+ * A line that is only a comment; a value removed from one is not behaviour.
+ * Code that merely starts with the same character is not a comment: `--flag`,
+ * `#field`, `#[attr]` and `#![attr]` are code, only a shebang (`#!/`) is, and
+ * a `*` line holding only a number is a continuation of an expression.
+ */
+const COMMENT_LINE =
+  /^(?:\/\/|\/\*|\*(?:\/|$|\s(?!\s*\d[\d_,.]*\s*(?:[;,)\]}+\-*\/%]|$)))|#(?:\s|$|!\s*\/)|--(?:\s|$)|<!--)/;
 /** Normalised values keep their digits; `_` and `,` are separators only. */
 const NUMERIC_LITERAL = /(?<![\w.#])(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
 const EXCLUDED_EXTENSIONS: readonly string[] = [
@@ -377,6 +397,10 @@ function identifiersOf(text: string, value: string): Set<string> {
     }
   }
   return names;
+}
+
+function collapseSpace(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
 }
 
 function countOf(lines: readonly string[], text: string): number {
@@ -600,6 +624,8 @@ async function regressionFindings(
     if (file === undefined) continue;
     let branchLines: string[] | undefined;
     for (const hunk of section.hunks) {
+      // The hunk's new text with its line breaks and indentation collapsed.
+      const rewritten = collapseSpace(hunk.added.join(" "));
       // A hunk that replaces the line with new code is a reconciliation.
       const restores = hunk.added.some((added) =>
         file.obsoleteLines.has(added.trim())
@@ -609,6 +635,8 @@ async function regressionFindings(
         const text = line.trim();
         // A line moved within the result is not a drop.
         if (!file.deliveredLines.has(text) || addedAnywhere.has(text)) continue;
+        // Re-wrapped, not removed: the delivered text survives in the hunk.
+        if (rewritten.includes(collapseSpace(text))) continue;
         const deliveredCount = file.deliveredCounts.get(text) ?? 0;
         if (deliveredCount <= 0) continue;
         branchLines ??= (await textAt(git, sinceRef, section.path)).split("\n");

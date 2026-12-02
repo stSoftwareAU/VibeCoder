@@ -23,8 +23,10 @@
  * - Every failure restores the pre-attempt tip and posts one hand-off comment.
  *   For a conflict, that comment names the conflicting paths and the conflict
  *   ladder (`pr_merge_conflict_processor.ts`) owns the PR. For a delivered-fix
- *   finding, which GitHub does not see as a conflict, the pre-merge gate holds
- *   the PR while it is behind its base. The PR is still raised either way.
+ *   finding, which GitHub does not see as a conflict, the comment tells the
+ *   author to reconcile the branch; nothing here holds the PR (GitHub's own
+ *   branch refresh is not checked by the guard). The PR is still raised
+ *   either way.
  *
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
@@ -143,8 +145,8 @@ export type DeclinedRebasePassOutcome =
   /** The branch is level with its base; the PR is raised on the new head. */
   | { kind: "resolved"; detail: string }
   /**
-   * The branch is untouched; the conflict ladder owns a conflicted PR, and the
-   * pre-merge gate holds one handed off for a delivered-fix finding.
+   * The branch is untouched; the conflict ladder owns a conflicted PR, and a
+   * delivered-fix finding is left to the author through the hand-off comment.
    */
   | {
     kind: "handed-off";
@@ -425,10 +427,10 @@ export function buildBranchConflictComment(
   // never picks it up (Issue #5691).
   lines.push(
     deliveredFix
-      ? "The pre-merge gate holds this PR while it is behind its base, and " +
-        "the merge that would bring it level restores behaviour the base " +
-        "delivered. Reconcile this branch's stale tests and consumers to the " +
-        "delivered behaviour; never restore the obsolete value."
+      ? "The merge that would bring this branch level restores behaviour the " +
+        "base delivered, so it was left undone. Reconcile this branch's stale " +
+        "tests and consumers to the delivered behaviour before it is brought " +
+        "level; never restore the obsolete value."
       : "The merge-conflict ladder owns this PR from here — it will rebase and " +
         "re-arm it. No action is needed on the branch.",
   );

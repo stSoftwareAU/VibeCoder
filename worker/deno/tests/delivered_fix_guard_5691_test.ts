@@ -662,6 +662,8 @@ Deno.test("a hostile long digit run and a repeated thousands literal are scanned
     const hostile = [
       `${"9".repeat(50_000)}x`,
       "1_000".repeat(20_000),
+      `* ${"1".repeat(50_000)}x`,
+      `*${" ".repeat(50_000)}x`,
       "export const LIMIT = 30_840;",
       `const cap = ${"a".repeat(300)} 30_840;`,
     ].join("\n") + "\n";
@@ -1046,10 +1048,14 @@ Deno.test("unrelated calls sharing a removed short value do not imply a contract
 
 Deno.test("typed constants keep the contract name across files", async () => {
   for (
-    const [extension, declaration] of [
-      ["ts", "export const RETRY_STATUS: number = "],
-      ["rs", "pub const RETRY_STATUS: u16 = "],
-    ]
+    const [extension, declaration, proxyDeclaration] of [
+      [
+        "ts",
+        "export const RETRY_STATUS: number = ",
+        "const RETRY_STATUS: number = ",
+      ],
+      ["rs", "pub const RETRY_STATUS: u16 = ", "const RETRY_STATUS: u16 = "],
+    ] as const
   ) {
     await withTempDir(async (dir) => {
       const gateway = `src/gateway.${extension}`;
@@ -1060,7 +1066,10 @@ Deno.test("typed constants keep the contract name across files", async () => {
           {
             onMain: false,
             subject: "Add the proxy",
-            files: { [proxy]: declaration + "502;\n" },
+            // Not the text the base removed: only the bound name can match.
+            files: {
+              [proxy]: proxyDeclaration + "502; // copy\n",
+            },
           },
           {
             onMain: true,
@@ -1106,6 +1115,24 @@ Deno.test("code beginning with comment-like prefixes remains protected", async (
       fixed: "#[serde(deny_unknown_fields)]\nstruct Config {}\n",
       kind: "drops-delivered-line" as const,
     },
+    {
+      path: "src/lib.rs",
+      seed: "struct Guard {}\n",
+      fixed: "#![forbid(unsafe_code)]\nstruct Guard {}\n",
+      kind: "drops-delivered-line" as const,
+    },
+    {
+      path: "src/limits.rs",
+      seed: '#![recursion_limit = "30840"]\nstruct Limits {}\n',
+      fixed: '#![recursion_limit = "2200"]\nstruct Limits {}\n',
+      kind: "restores-obsolete-value" as const,
+    },
+    {
+      path: "src/total.ts",
+      seed: "const total = base\n  * 30_840;\n",
+      fixed: "const total = base\n  * 2_200;\n",
+      kind: "restores-obsolete-value" as const,
+    },
   ];
   for (const { path, seed, fixed, kind } of cases) {
     await withTempDir(async (dir) => {
@@ -1128,6 +1155,126 @@ Deno.test("code beginning with comment-like prefixes remains protected", async (
         "regressed",
       );
       findingOf(outcome.findings, kind, path);
+    });
+  }
+});
+
+Deno.test("a re-wrapped block comment is not a dropped delivered line", async () => {
+  const seed = `/**
+ * Gate order:
+ *   1. format check
+ *   2. deploy test are cheap.
+ */
+export const GATE = 1;
+`;
+  const fixed = `/**
+ * Gate order:
+ *   1. format check
+ *   2. cargo deny check
+ *   3. deploy test are cheap.
+ */
+export const GATE = 1;
+`;
+  const rewrapped = `/**
+ * Gate order, re-wrapped:
+ *   1. format check, then cargo deny check
+ *   2. deploy test are cheap.
+ */
+export const GATE = 1;
+`;
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(
+      dir,
+      [{
+        onMain: true,
+        subject: "Add the deny check (Issue #7)",
+        files: { "src/gate.ts": fixed },
+      }],
+      { ...CAP_SEED_FILES, "src/gate.ts": seed },
+    );
+    await Deno.writeTextFile(`${dir}/src/gate.ts`, rewrapped);
+    expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "clear",
+    );
+  });
+});
+
+Deno.test("delivered prose re-wrapped beside a pre-fix line is not dropped", async () => {
+  const seed = "export const GUIDE = `\nalpha line stays here\n" +
+    "old wording of the item\n`;\n";
+  const fixed = "export const GUIDE = `\nalpha line stays here\n" +
+    "cargo deny check runs before deploy\n`;\n";
+  const rewrapped = "export const GUIDE = `\nalpha line stays here\n" +
+    "cargo deny check runs\nbefore deploy\nold wording of the item\n`;\n";
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(
+      dir,
+      [{
+        onMain: true,
+        subject: "Reword the guide (Issue #8)",
+        files: { "src/guide.ts": fixed },
+      }],
+      { ...CAP_SEED_FILES, "src/guide.ts": seed },
+    );
+    await Deno.writeTextFile(`${dir}/src/guide.ts`, rewrapped);
+    expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "clear",
+    );
+  });
+});
+
+Deno.test("a generic member name does not tie an unrelated value to a fix", async () => {
+  for (
+    const [name, expected] of [
+      ["response.status", "clear"],
+      ["retryStatus", "regressed"],
+    ] as const
+  ) {
+    await withTempDir(async (dir) => {
+      const sinceRef = await buildMilestone(
+        dir,
+        [
+          {
+            onMain: false,
+            subject: "Add an unrelated test",
+            files: {
+              "src/independent_test.ts": `assertEquals(${name}, 502);\n`,
+            },
+          },
+          {
+            onMain: true,
+            subject: "Retry on 503 (Issue #4)",
+            files: { "src/gateway.ts": `if (${name} === 503) retry();\n` },
+          },
+        ],
+        {
+          ...CAP_SEED_FILES,
+          "src/gateway.ts": `if (${name} === 502) retry();\n`,
+        },
+      );
+      const outcome = await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      });
+      const status = expectStatus(outcome, expected);
+      if (status.status === "regressed") {
+        findingOf(
+          status.findings,
+          "stale-test-expectation",
+          "src/independent_test.ts",
+        );
+      }
     });
   }
 });
