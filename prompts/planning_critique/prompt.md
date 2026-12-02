@@ -43,6 +43,7 @@ The revision is finished when **every** criticism from Step 1 is either addresse
 </step>
 
 <step name="publish">
+
 ### Step 3 — Publish the final plan only
 
 Now, and only now, create the **final, revised** sub-issues as real GitHub issues with the `gh` CLI. The worker validates your output for evidence that sub-issues were created; describing a plan in text alone does not count as complete.
