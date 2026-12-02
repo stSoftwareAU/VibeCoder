@@ -36,7 +36,7 @@ flowchart TD
 ## 🎯 Purpose and scope
 
 - **Purpose:** Define how the worker treats a set of related issues as a "project" (via milestones), how dependency and parent/child relationships are expressed and honoured, and how corner cases (e.g. circular dependencies) are handled.
-- **Scope:** Milestones as projects; "Depends on" / "Blocked by"; parent/child (sub-issues); one PR per target branch; branching off the correct base; deadlock detection and handling. Dependencies are checked via the GitHub API (Application Programming Interface) during issue selection.
+- **Scope:** Milestones as projects; "Depends on" / "Blocked by" / "Requires deployment of"; parent/child (sub-issues); one PR per target branch; branching off the correct base; deadlock detection and handling (including deployment deadlocks). Dependencies are checked via the GitHub API (Application Programming Interface) during issue selection.
 
 ## 💡 Concepts
 
@@ -90,6 +90,32 @@ So milestone issues always branch off the milestone branch when present, keeping
 
 **Summary:** Detect circular dependencies; work the lowest-numbered member first; let the rest follow as ordinary dependencies.
 
+### 🚚 Deployment deadlocks (Issue #5725)
+
+A deployment prerequisite can wait in a loop that is not a cycle of `Depends on` links: an open issue requires deployment of a closed issue whose milestone is still open, and that milestone cannot close until the open issue is done.
+
+**Workflow behaviour:**
+
+1. **Detect** — The milestone deadlock scan looks for an open issue that requires deployment of a closed issue whose milestone is still open, where that milestone waits on the held issue — directly, via the held issue itself in the same milestone, or transitively through `Depends on` and deployment edges. This is deterministic, so no agent run is needed to find it.
+2. **Raise the partial rollup** — The worker raises the milestone's partial rollup (Issue #2830) through the normal review, CI and merge gates. An already-open marked partial rollup is reused, so restarts and concurrent scans do not raise a second one.
+3. **Hold, then resume** — The waiting issue stays open and is held without agent runs. Once the rollup lands the code on the default branch, the gate is satisfied at the next scan and the issue resumes. Nothing is closed and no protected environment is bypassed.
+
+True open-issue cycles keep the cycle handling above (Issue #2752).
+
+```mermaid
+flowchart TD
+  V["Open issue V requires deployment of closed issue A"] --> Q{"Milestone of A still open and waiting on V?"}
+  Q -->|no| Held["V held open, no agent runs"]
+  Q -->|yes| Roll["Raise partial rollup of the milestone through review, CI and merge gates"]
+  Roll --> Land{"Code of A on default branch?"}
+  Held --> Land
+  Land -->|no| Held
+  Land -->|yes| Resume["V resumes at the next scan"]
+  style V fill:#6ba3c4,stroke:#1d4a6a,color:#1a1a1a
+  style Roll fill:#e0a050,stroke:#8b4500,color:#1a1a1a
+  style Held fill:#c45858,stroke:#6b2020,color:#fff
+  style Resume fill:#5ab078,stroke:#1d5a35,color:#1a1a1a
+
 ### 🏷️ Workflow labels
 
 All workflow labels (e.g. `failed-once`, `failed`, `needs-human`, `refine-issue`, `planning`, `question`, `needs-screenshot`, `circular-dependency`) must be **automatically created** when first needed, with **consistent colours and descriptions** across repositories. This applies to every label used by the workflow so that repo maintainers do not have to create them by hand and so the meaning is clear. The worker ensures each label exists (create if missing) with the same colour and description as defined in configuration or code.
@@ -101,7 +127,8 @@ All workflow labels (e.g. `failed-once`, `failed`, `needs-human`, `refine-issue`
 ### 🔀 Mixed dependencies and milestones
 
 - Dependencies can cross milestones (e.g. issue in milestone A depends on issue in milestone B). Closing the dependency is not enough when it belongs to **another milestone that is still open**: its merged code only reaches the default branch — and so the dependant's milestone branch — once that milestone's final PR merges. The dependant is therefore held until the dependency's milestone is closed (Issue #2173).
-- A dependency with **no milestone**, or one in the candidate's **own milestone**, is satisfied as soon as it closes — unchanged behaviour.
+- A plain `Depends on` / `Blocked by` with **no milestone**, or one in the candidate's **own milestone**, is satisfied as soon as it closes — unchanged behaviour. This plain-close rule does not apply to deployment prerequisites (next bullet).
+- **Deployment prerequisites** (`Requires deployment of #N`, also `Depends on deployment of #N`; same repo only, ignored inside code spans and fences) hold the issue while #N is open. They also hold it while #N is closed in a milestone that is still open and its code has not yet landed on the default branch (ancestry check from Issue #2834), **including when #N is in the issue's own milestone**. A closed issue with no milestone, a closed milestone or landed code satisfies them; a failed lookup holds the issue. The issue stays open and is never closed by this. The gate re-evaluates every scan, so the issue resumes automatically once the code lands, with no agent run while it is held.
 - The **one PR per target branch** rule is independent: it limits how many concurrent PRs exist per base branch; dependency rules limit which **issue** is selected next.
 - The same cross-milestone rule also gates the milestone **summary PR**'s merge, not just issue selection: a pending dependency holds the summary PR open until it lands (Issue #3014). See [Pending dependencies hold the summary PR](milestones.md#%EF%B8%8F-pending-dependencies-hold-the-summary-pr-issue-3014) in the milestones workflow doc.
 

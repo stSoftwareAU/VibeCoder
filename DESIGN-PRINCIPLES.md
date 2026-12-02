@@ -102,6 +102,15 @@ of the design.
   disposable environments. Record unavailable coverage as not checked. Do
   not prescribe a human-supervised escape test or treat closing that proposal
   as proof that containment passed.
+- **Dependency and milestone deadlocks self-heal.** The worker must detect
+  from the dependency graph, deterministically and without repeated agent
+  runs, a dependency or milestone deadlock, including an issue that needs
+  merged milestone work deployed before it can be verified. It raises the
+  partial rollup that breaks the deadlock through the normal review, CI and
+  merge gates, holds the waiting issue open without agent runs until that
+  evidence exists, then resumes it. It never closes the issue or bypasses
+  protected environments. See
+  [projects and dependencies](docs/workflows/projects-and-dependencies.md#-deployment-deadlocks-issue-5725).
 
 These are requirements for implementation and issue triage, not a claim that
 every existing recovery path already satisfies them. A gap needs a concrete
