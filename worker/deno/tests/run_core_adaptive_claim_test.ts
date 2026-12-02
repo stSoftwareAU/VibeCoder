@@ -276,6 +276,27 @@ Deno.test("adaptive claim #245 - a long job on a doomed slice is skipped and the
   );
 });
 
+Deno.test("adaptive claim #5726 - a doomed slice still claims when the next run decomposes before any agent call", async () => {
+  const { claimed, logs } = await runScenario({
+    evidenceByIssue: {
+      222: {
+        previousExecuteTimeout: true,
+        longJobLabels: ["size/L"],
+        decomposeBeforeAgentCall: true,
+      },
+    },
+    remainingSeconds: 933,
+  });
+
+  assertEquals(claimed[0], 222);
+  assert(
+    !logs.some((m) =>
+      m.includes("o/r#222") && m.includes("leaving it for the next cycle")
+    ),
+    `#222 must not be deferred, got: ${logs.join(" | ")}`,
+  );
+});
+
 Deno.test("adaptive claim #245 - a fresh issue with no evidence still claims late in the cycle", async () => {
   const { claimed } = await runScenario({
     evidenceByIssue: {},

@@ -19,6 +19,11 @@
  *   size label — → the claim needs a runway that can host a real execute, not
  *   a slice of one.
  *
+ * - **Exception: the next run decomposes** — when the self-heal decision
+ *   (Issue #5726, `self_heal_recovery.ts`) says the next run hands the issue
+ *   to planning before any agent call, no execute runway is needed and the
+ *   floor is dropped whatever other evidence exists.
+ *
  * ## Which runway, post-#397
  *
  * Issue #420 stopped truncating an execute budget at the cycle deadline, so
@@ -77,6 +82,11 @@ export interface IssueClaimEvidence {
   previousExecuteTimeout?: boolean;
   /** Long-job labels the issue carries, as written on the issue. */
   longJobLabels?: readonly string[];
+  /**
+   * The self-heal decision (Issue #5726) says the next run hands the issue to
+   * planning before any agent call, so it needs no execute runway.
+   */
+  decomposeBeforeAgentCall?: boolean;
 }
 
 /** Outcome of {@link decideAdaptiveClaim}. */
@@ -116,6 +126,11 @@ export function describeClaimEvidence(
   if (labels.length > 0) {
     phrases.push(`the issue is labelled ${labels.join(", ")}`);
   }
+  if (evidence.decomposeBeforeAgentCall) {
+    phrases.push(
+      "repeated no-progress timeouts: the next run hands the issue to planning before any agent call (Issue #5726)",
+    );
+  }
   return phrases;
 }
 
@@ -150,6 +165,9 @@ export function decideAdaptiveClaim(options: {
   } = options;
   const phrases = describeClaimEvidence(evidence);
   const noFloor = { claim: true, evidence: phrases, requiredRunwaySeconds: 0 };
+  // The next run decomposes before any billed agent call (Issue #5726), so no
+  // execute runway is needed whatever else the evidence says.
+  if (evidence.decomposeBeforeAgentCall) return noFloor;
   if (phrases.length === 0) return noFloor;
   if (fullExecuteBudgetSeconds <= 0 || runwayWindowSeconds <= 0) return noFloor;
 
