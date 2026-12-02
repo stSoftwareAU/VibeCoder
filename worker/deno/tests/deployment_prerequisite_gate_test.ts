@@ -10,6 +10,7 @@
  */
 
 import { assertEquals } from "@std/assert";
+import { createDependencyLandedLookup } from "../lib/dependency_landed.ts";
 import type { IssueFetcher, IssueState } from "../lib/issue_dependencies.ts";
 import {
   createOpenMilestoneLookup,
@@ -386,33 +387,6 @@ function makeLiveGh(state: { rollupMerged: boolean }) {
   };
 }
 
-/**
- * Run `body` with the host's fleet identity set to {@link FLEET_LOGIN}, so the
- * real partial-rollup author check trusts the fake rollup. The config file and
- * environment are restored afterwards.
- */
-async function withFleetIdentity(body: () => Promise<void>): Promise<void> {
-  const dir = await Deno.makeTempDir();
-  const previousConfig = Deno.env.get("CONFIG_PATH");
-  const previousUser = Deno.env.get("GITHUB_USER");
-  try {
-    const configPath = `${dir}/config.json`;
-    await Deno.writeTextFile(
-      configPath,
-      JSON.stringify({ repos: [REPO], fleet_pr_authors: [FLEET_LOGIN] }),
-    );
-    Deno.env.set("CONFIG_PATH", configPath);
-    Deno.env.set("GITHUB_USER", "host");
-    await body();
-  } finally {
-    if (previousConfig === undefined) Deno.env.delete("CONFIG_PATH");
-    else Deno.env.set("CONFIG_PATH", previousConfig);
-    if (previousUser === undefined) Deno.env.delete("GITHUB_USER");
-    else Deno.env.set("GITHUB_USER", previousUser);
-    await Deno.remove(dir, { recursive: true });
-  }
-}
-
 Deno.test("a deployment prerequisite merged into its milestone branch is held until a merged partial rollup contains it", async () => {
   const fetcher = makeFetcher(
     "Requires deployment of #10",
@@ -422,44 +396,48 @@ Deno.test("a deployment prerequisite merged into its milestone branch is held un
   const gh = makeLiveGh(state);
   // The real lookup is built per check: its landed answer is memoised per
   // instance, so the released check must not reuse the held one.
+  // Same factory production attaches in `createOpenMilestoneLookup`, with the
+  // fleet authors stated instead of read from the host config (the
+  // `fleetAuthors` seam on AlertDedupAuthorOptions).
   const scope = () => ({
     candidateMilestone: LIVE_MILESTONE,
     isMilestoneOpen: createOpenMilestoneLookup(REPO, undefined, gh),
+    isDependencyLanded: createDependencyLandedLookup(REPO, undefined, gh, {
+      rollupLookup: { authorOptions: { fleetAuthors: [FLEET_LOGIN] } },
+    }),
   });
-  await withFleetIdentity(async () => {
-    const held: DependencyBlocker[] = [];
-    assertEquals(
-      await isDependencyBlocked(
-        REPO,
-        CANDIDATE,
-        fetcher,
-        undefined,
-        scope(),
-        held,
-      ),
-      true,
-    );
-    assertEquals(held, [{
-      repo: REPO,
-      number: 10,
-      kind: "depends-on",
-      heldByMilestone: LIVE_MILESTONE,
-      deploymentPending: true,
-    }]);
+  const held: DependencyBlocker[] = [];
+  assertEquals(
+    await isDependencyBlocked(
+      REPO,
+      CANDIDATE,
+      fetcher,
+      undefined,
+      scope(),
+      held,
+    ),
+    true,
+  );
+  assertEquals(held, [{
+    repo: REPO,
+    number: 10,
+    kind: "depends-on",
+    heldByMilestone: LIVE_MILESTONE,
+    deploymentPending: true,
+  }]);
 
-    state.rollupMerged = true;
-    const released: DependencyBlocker[] = [];
-    assertEquals(
-      await isDependencyBlocked(
-        REPO,
-        CANDIDATE,
-        fetcher,
-        undefined,
-        scope(),
-        released,
-      ),
-      false,
-    );
-    assertEquals(released, []);
-  });
+  state.rollupMerged = true;
+  const released: DependencyBlocker[] = [];
+  assertEquals(
+    await isDependencyBlocked(
+      REPO,
+      CANDIDATE,
+      fetcher,
+      undefined,
+      scope(),
+      released,
+    ),
+    false,
+  );
+  assertEquals(released, []);
 });
