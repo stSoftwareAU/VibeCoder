@@ -1294,6 +1294,45 @@ Deno.test("adjacent block comment removes protection in a TypeScript test", asyn
   assertFinding(r, "test protection removed with no review note");
 });
 
+Deno.test("shell and PowerShell globs do not hide removed tests", async () => {
+  const cases = [
+    {
+      path: "tests/fee.bats",
+      prefixes: [
+        'for f in "$dir"/*.sh; do :; done',
+        "for f in ${dir}/*.sh; do :; done",
+        "ls /*",
+        "ls */*.sh",
+      ],
+      kept: '@test "kept" {\n  run true\n}\n',
+      removed: '@test "removed" {\n  run false\n}\n',
+    },
+    {
+      path: "tests/Fee.Tests.ps1",
+      prefixes: ["$fixtures = Get-ChildItem fixtures/*.json"],
+      kept: "It 'kept' {\n  1 | Should -Be 1\n}\n",
+      removed: "It 'removed' {\n  2 | Should -Be 2\n}\n",
+    },
+  ];
+  for (const { path, prefixes, kept, removed } of cases) {
+    for (const prefix of prefixes) {
+      const head = prefix + "\n" + kept;
+      const base = head + removed;
+      const pr = { testChanges: { removed: [], edited: [path] } };
+      const r = await assess({
+        base: { [path]: base },
+        head: { [path]: head },
+      }, { pr });
+      assertFinding(r, "test protection removed with no review note");
+      const unchanged = await assess({
+        base: { [path]: base },
+        head: { [path]: base },
+      }, { pr });
+      assertEquals(unchanged.findings, []);
+    }
+  }
+});
+
 Deno.test("wrapped Deno ignore values preserve false controls and catch skipped tests", async () => {
   const base =
     'Deno.test({\n  name: "fee",\n  fn() {\n    assertEquals(fee, 5);\n  },\n});\n';
