@@ -152,8 +152,10 @@ const MIN_DISTINCTIVE_SIGNIFICANT = 4;
 const MIN_IDENTIFIER_CHARS = 4;
 // Require a value bound to an identifier, not merely a name elsewhere on
 // the line (e.g. a function call or an unrelated URL interpolation).
-const BOUND_VALUE = /(?<![\w$])([A-Za-z_$][\w$]*)\s*(?:=(?!=|>)|:{1}(?!:)|===?|!==?|<=?|>=?)\s*(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
-const ASSERTED_VALUE = /\bassertEquals\s*\(\s*(?:[A-Za-z_$][\w$]*\.)*([A-Za-z_$][\w$]*)\s*,\s*(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
+const BOUND_VALUE =
+  /(?<![\w$])([A-Za-z_$][\w$]*)\s*(?:=(?!=|>)|:{1}(?!:)|===?|!==?|<=?|>=?)\s*(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
+const ASSERTED_VALUE =
+  /\bassertEquals\s*\(\s*(?:[A-Za-z_$][\w$]*\.)*([A-Za-z_$][\w$]*)\s*,\s*(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
 const COMMON_WORDS: ReadonlySet<string> = new Set([
   "async",
   "await",

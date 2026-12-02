@@ -996,23 +996,25 @@ Deno.test("deleting unrelated code that shares a line with a delivered addition 
 });
 
 Deno.test("unrelated calls sharing a removed short value do not imply a contract", async () => {
-  for (const [before, after, independent] of [
-    [
-      "assertEquals(state.recorded.map((r) => r.prNumber), [101]);",
-      "assertEquals(state.recorded.map((r) => r.prNumber), [102]);",
-      'assertEquals(lines[0], "log line 101");',
-    ],
-    [
-      'const url = `repos/${repo}/pulls/${prNumber}/commits?per_page=100`;',
-      'const url = `repos/${repo}/pulls/${prNumber}/commits?per_page=200`;',
-      "const record = { prNumber: 100 };",
-    ],
-    [
-      'const text = "9".repeat(50_000);',
-      'const text = "9".repeat(60_000);',
-      'const text = "1".repeat(50_000);',
-    ],
-  ]) {
+  for (
+    const [before, after, independent] of [
+      [
+        "assertEquals(state.recorded.map((r) => r.prNumber), [101]);",
+        "assertEquals(state.recorded.map((r) => r.prNumber), [102]);",
+        'assertEquals(lines[0], "log line 101");',
+      ],
+      [
+        "const url = `repos/${repo}/pulls/${prNumber}/commits?per_page=100`;",
+        "const url = `repos/${repo}/pulls/${prNumber}/commits?per_page=200`;",
+        "const record = { prNumber: 100 };",
+      ],
+      [
+        'const text = "9".repeat(50_000);',
+        'const text = "9".repeat(60_000);',
+        'const text = "1".repeat(50_000);',
+      ],
+    ]
+  ) {
     await withTempDir(async (dir) => {
       const sinceRef = await buildMilestone(
         dir,
