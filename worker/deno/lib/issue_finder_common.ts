@@ -43,6 +43,7 @@ import {
   createDependencyLandedLookup,
   type DependencyLandedLookup,
 } from "./dependency_landed.ts";
+import { extractDeploymentPrerequisites } from "./deployment_prerequisites.ts";
 import {
   ISSUE_BODY_CACHE_PREFIX,
   ISSUE_STATE_CACHE_PREFIX,
@@ -788,9 +789,11 @@ export type { DependencyBlocker };
  * commands name a cross-milestone hold the same way.
  *
  * Renders three kinds: `child` (an open sub-issue), `depends-on` (an open or
- * milestone-held forward dependency), and `unreadable-children` (Issue
- * #3321) — the parent/child gate could not read this issue's sub-issues at
- * all, so it is treated as blocked rather than claimable.
+ * milestone-held forward dependency, or a deployment prerequisite — Issue
+ * #5725, rendered as "requires deployment of" / "not yet deployed"), and
+ * `unreadable-children` (Issue #3321) — the parent/child gate could not read
+ * this issue's sub-issues at all, so it is treated as blocked rather than
+ * claimable.
  *
  * @param repo - The candidate's repo, so only cross-repo blockers are qualified
  * @param blockers - Blockers collected by {@link isDependencyBlocked}
@@ -814,6 +817,16 @@ export function describeDependencyBlockers(
     );
   }
   for (const dep of blockers.filter((b) => b.kind === "depends-on")) {
+    if (dep.deploymentPending) {
+      parts.push(
+        dep.heldByMilestone
+          ? `held: ${
+            ref(dep)
+          } is closed but not yet deployed to the default branch (milestone '${dep.heldByMilestone}' is still open)`
+          : `requires deployment of ${ref(dep)}, which is not resolved`,
+      );
+      continue;
+    }
     parts.push(
       dep.heldByMilestone
         ? `held: dependency ${
@@ -830,6 +843,55 @@ export function describeDependencyBlockers(
     );
   }
   return parts.join("; ");
+}
+
+/**
+ * The blocker a same-repo deployment prerequisite raises, or `undefined` when
+ * it is satisfied (Issue #5725). Called once per number named by
+ * `Requires deployment of #N` / `Depends on deployment of #N`.
+ *
+ * Unlike the cross-milestone hold, a closed prerequisite in the candidate's own
+ * milestone is not satisfied on close: its code may sit only on the milestone
+ * branch. It is satisfied only when its code is on the default branch — the
+ * same rule as a closed prerequisite with no milestone, or one whose milestone
+ * has closed or whose landed lookup confirms it.
+ */
+async function deploymentPrerequisiteBlocker(
+  repo: string,
+  dep: number,
+  fetcher: IssueFetcher,
+  openStateMap: OpenIssueStateMap | undefined,
+  milestoneScope: MilestoneScope | undefined,
+): Promise<DependencyBlocker | undefined> {
+  const pending = (heldByMilestone?: string): DependencyBlocker => ({
+    repo,
+    number: dep,
+    kind: "depends-on",
+    ...(heldByMilestone === undefined ? {} : { heldByMilestone }),
+    deploymentPending: true,
+  });
+  if (openStateMap?.has(dep)) return pending();
+  let state: IssueState;
+  try {
+    state = await fetcher.getIssueState(repo, dep);
+  } catch {
+    // An unreadable prerequisite fails safe — blocked.
+    return pending();
+  }
+  if (state.state === "OPEN") return pending();
+  const milestone = state.milestone;
+  // A closed prerequisite with no milestone went straight to the default
+  // branch. Without a scope, the pre-#2173 rule applies.
+  if (!milestone || !milestoneScope) return undefined;
+  try {
+    if (!(await milestoneScope.isMilestoneOpen(milestone))) return undefined;
+    const landed = milestoneScope.isDependencyLanded ??
+      milestoneScope.isMilestoneOpen.isDependencyLanded;
+    if (landed && await landed(dep)) return undefined;
+  } catch {
+    // An unreadable open-milestone or landed lookup fails safe — blocked.
+  }
+  return pending(milestone);
 }
 
 /**
@@ -864,6 +926,20 @@ export function describeDependencyBlockers(
  * Issue #3321: an unreadable sub-issues lookup (`checkParentBlocked`
  * returning `{ ok: false }`) counts as blocked, mirroring the fail-safe
  * already applied to a forward dependency that cannot be read.
+ *
+ * Issue #5725: a verification-only issue can need another issue's code
+ * *deployed on the default branch* (`Requires deployment of #N` or
+ * `Depends on deployment of #N`, same repo only). Such a prerequisite is held
+ * even when it is closed and sits in the candidate's own milestone — its code
+ * may exist only on the milestone branch, and a claimed verification would
+ * then find nothing to verify and repeat forever. It is satisfied only once
+ * its code is on the default branch: closed with no milestone, its milestone
+ * closed, or the landed lookup confirming it. An open prerequisite, an
+ * unreadable one, or an unreadable open-milestone or landed lookup stays
+ * blocked. The blocker is marked `deploymentPending` and, when a milestone
+ * holds it, `heldByMilestone`. Without `milestoneScope` a closed prerequisite
+ * is satisfied, as the pre-#2173 hold already does. The body read is reused,
+ * not repeated.
  */
 export async function isDependencyBlocked(
   repo: string,
@@ -1010,6 +1086,23 @@ export async function isDependencyBlocked(
           }
           continue;
         }
+      }
+    }
+
+    // Issue #5725: deployment prerequisites, read from the same body.
+    for (const dep of extractDeploymentPrerequisites(body)) {
+      const blocker = await deploymentPrerequisiteBlocker(
+        repo,
+        dep,
+        fetcher,
+        openStateMap,
+        milestoneScope,
+      );
+      if (!blocker) continue;
+      if (blockers) {
+        blockers.push(blocker);
+      } else {
+        return true;
       }
     }
 
