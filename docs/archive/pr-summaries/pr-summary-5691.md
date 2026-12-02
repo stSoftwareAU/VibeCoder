@@ -261,12 +261,29 @@ gate-repair section it extends).
     prose that stay clear.
 - **Replay over real merges:** on the head, `checkDeliveredFixes` was replayed
   over every merge commit in this checkout (80; `sinceRef` = first parent,
-  `baseRef` = second parent, the merge commit as the result): 80 `clear`, 0
-  `regressed`, 0 `unverified`, including 6268290c3 and 9f1d29329. The other
-  merges a reviewer replayed (2cb51a7c2, a25cfaadd, 18f1a8f30, 169260c23,
-  6336ecb83, ce49f1a5a, 9b67617f0) are not in this checkout, so they were not
-  replayed; the line shapes of the first three are fixtures, and the last four
-  remain unjustified.
+  `baseRef` = second parent, the merge commit checked out as the result): 80
+  `clear`, 0 `regressed`, 0 `unverified`, including 6268290c3 and 9f1d29329. The
+  reviewer's other merges were then replayed one by one on the head:
+  - 2cb51a7c2 (re-wrapped header comment) is `clear`.
+  - 169260c23 is `regressed` with one `drops-delivered-line`: the base changed
+    `Deno.env.get("HOME")` to `(deps.env ?? Deno.env.get)("HOME")` in
+    `fleet_pr_babysitter.ts` (73b094332f34), and the merge deletes the
+    statement, because the branch's container-based repair no longer reads
+    `HOME` there. A pure deletion of a delivered line is reported by design
+    (`a pure deletion of a delivered non-numeric line is regressed with a dropped line`),
+    and the author must confirm the branch's own removal.
+  - 6336ecb83 is `regressed` with one `drops-delivered-line`: the base moved
+    `pr_ci_processor.ts` to `resolveRepairPreFlightSpec` (95db5553b0fb), and the
+    merge keeps the branch's older
+    `resolvePreFlightSpec(...) ?? CI_CARGO_ONLY_PRE_FLIGHT` and drops the
+    import. That is a real revert of the base's call, which the guard exists to
+    report.
+  - a25cfaadd, 18f1a8f30, ce49f1a5a and 9b67617f0 are not in this checkout, so
+    they were not replayed. The line shapes of a25cfaadd, 18f1a8f30 and
+    9f1d29329 are fixtures
+    (`unrelated calls sharing a removed short value do not imply a contract`),
+    and 2cb51a7c2's re-wrap is
+    `a re-wrapped block comment is not a dropped delivered line`.
 - **Red without the change:** the `ensurePrMergeable` refusal test fails on
   main, because there the merge is kept and pushed. The milestone sync tests
   fail on main, because the obsolete cap is pushed.
@@ -291,11 +308,13 @@ gate-repair section it extends).
   - They agree: the delivered behaviour is the base side's intent. I applied the
     rule to this diff and found nothing that contradicts it.
 - **Targeted runs:** on the head, `delivered_fix_guard_5691_test.ts`,
-  `clean_merge_delivered_fix_5691_test.ts` and `branch_conflict_pass_test.ts`
-  passed (66 passed, 0 failed). Against the previous guard source, the
-  comment-like-prefix, re-wrapped-prose and generic-member-name tests fail; the
-  typed-constant test passes on the head as pinned behaviour, and was not run
-  against the earlier guard.
+  `clean_merge_delivered_fix_5691_test.ts`, `branch_conflict_pass_test.ts`,
+  `milestone_sync_delivered_fix_5691_test.ts` and
+  `merge_fast_checks_delivered_fix_5691_test.ts` passed (74 passed, 0 failed).
+  Against the previous guard source, the comment-like-prefix, re-wrapped-prose
+  and generic-member-name tests fail. The typed-constant test also fails when
+  the `BOUND_VALUE` typed-annotation alternative is removed, so it pins that
+  fix.
 - **Full gate:** not run on this head; `ee46d087d` passed `./quality.sh`
   (`Result: PASSED (with skipped checks)`).
 - **Not checked:** no live fleet run; no end-to-end parity run; the
