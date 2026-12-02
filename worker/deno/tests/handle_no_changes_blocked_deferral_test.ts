@@ -24,6 +24,7 @@ import type {
 import { UNFINISHED_RETRY_HEADING } from "../lib/unfinished_issue_retry.ts";
 import type { GitHubClient, GitHubComment, GitHubIssue } from "../types.ts";
 import { extractDependencyReferencesDetailed } from "../lib/issue_dependencies.ts";
+import { extractDeploymentPrerequisites } from "../lib/deployment_prerequisites.ts";
 import { detectRunInterrupted } from "../lib/claude_executor.ts";
 import { detectDescribedCodeChange } from "../lib/described_code_change.ts";
 import {
@@ -285,6 +286,52 @@ Deno.test(
       .outcome;
     assertEquals(outcome?.kind, "no_pr_expected");
     assertEquals(outcome?.summary, `deferred: depends on ${DEP}`);
+  },
+);
+
+Deno.test(
+  "handle_no_changes_phase - a deployment prerequisite is recorded even when the body already says Depends on #N (Issue #5725)",
+  async () => {
+    const calls = makeCalls();
+    const deps = createMockDeps({
+      github: {
+        createClient: () =>
+          makeClient(calls, "Verify the fix.\n\nDepends on #20"),
+      },
+    });
+
+    const output = `## Blocked: the fix is closed but not deployed
+
+The change in #20 has not reached the default branch, so it cannot be
+verified here yet.
+
+Requires deployment of #20
+`;
+    const result = await workOnIssueHandleNoChanges(
+      makeContext(),
+      makeState(output),
+      deps,
+    );
+
+    assertEquals(result.status, "early_exit");
+    assertEquals(
+      (result as { reason: string }).reason,
+      "deferred: requires deployment of #20",
+    );
+    const outcome = (result as { outcome?: { kind: string; summary?: string } })
+      .outcome;
+    assertEquals(outcome?.summary, "deferred: requires deployment of #20");
+
+    assertEquals(calls.editIssue.length, 1);
+    const newBody = calls.editIssue[0]?.body ?? "";
+    assertEquals(extractDeploymentPrerequisites(newBody), [20]);
+
+    assertEquals(calls.postComment.length, 1);
+    assertStringIncludes(calls.postComment[0]!, "Requires deployment of #20");
+    assertStringIncludes(calls.postComment[0]!, "reaches the default branch");
+
+    assertEquals(calls.closeIssue, 0);
+    assertEquals(calls.addLabel, []);
   },
 );
 

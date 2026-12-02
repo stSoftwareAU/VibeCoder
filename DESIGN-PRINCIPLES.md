@@ -3121,8 +3121,9 @@ A blocked run is now **deferred**:
   YYYY-MM-DDTHH:MM:SSZ` — the line the time-gated deferral below writes — so
   nothing else can be smuggled past the gate,
   and a compromised agent running as the worker's own login gains nothing;
-- the claim is released with the outcome `deferred: depends on owner/repo#N`,
-  which the release comment states.
+- the claim is released with the outcome `deferred: depends on owner/repo#N`
+  (`deferred: requires deployment of #N` when the run declared a deployment
+  prerequisite, Issue #5725), which the release comment states.
 
 Detection needs **both** signals, so a passing mention of the word never defers
 an issue: a line opening a `Blocked` / `Depends on` section, **and** an issue

@@ -48,6 +48,7 @@ import {
 } from "../blocked_outcome.ts";
 import {
   bodyDeclaresDependency,
+  buildDeferralSummary,
   countFleetDeferralsOnThread,
   deferBlockedIssue,
   MAX_UNRECORDED_DEFERRALS,
@@ -457,7 +458,7 @@ export async function handOffDeclaredOutcome(
       result: {
         category: "unknown",
         status: "early_exit",
-        reason: `deferred: depends on ${result.ref}`,
+        reason: buildDeferralSummary(blocked.dependency),
         expectedSkip: true,
         outcome: result.outcome,
       },

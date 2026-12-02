@@ -543,6 +543,12 @@ prompt defines:
   `Depends on owner/repo#N` (or `Blocked by`) line naming it. A closed,
   unreadable or self-filed dependency does not defer, and the issue is retried.
   Do not file an issue and then depend on it.
+- **Waiting for merged code to be deployed:** when the run makes no change
+  because verification needs another same-repo issue's code on the default
+  branch (the issue is closed and merged into a milestone branch, but not yet
+  deployed), end with a `## Blocked:` heading and a `Requires deployment of #N`
+  line. The worker records it and holds the issue until #N's code reaches the
+  default branch. This applies only when nothing is committed.
 - **Waiting for data that cannot exist yet:** the `vibe-defer-until` marker.
 - **Several independent PRs:** the planning marker below.
 

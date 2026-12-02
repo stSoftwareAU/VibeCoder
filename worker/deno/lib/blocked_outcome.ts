@@ -19,6 +19,7 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
+import { extractDeploymentPrerequisites } from "./deployment_prerequisites.ts";
 import { stripCodeSpans } from "./issue_dependencies.ts";
 import { isClosingFence, parseFenceLine } from "./markdown_code_spans.ts";
 
@@ -28,6 +29,14 @@ export interface BlockedDependency {
   repo?: string;
   /** The dependency's issue number. */
   number: number;
+  /**
+   * Issue #5725: set only for a same-repo bare `#N` declared on a deployment
+   * prerequisite line (`Requires deployment of #N` / `Depends on deployment of
+   * #N`). The deferral then records `Requires deployment of #N`, which the
+   * dependency gate holds until #N's code reaches the default branch, rather
+   * than `Depends on #N`, which it releases as soon as #N closes.
+   */
+  deployment?: true;
 }
 
 /** A blocked-shaped agent outcome. */
@@ -53,7 +62,7 @@ export interface BlockedOutcome {
  * `**Blocked**`, `- Depends on x/y#5` and a bare `Blocked by #5` all match.
  */
 const BLOCKED_SECTION_RE =
-  /^[ \t]*(?:[-*+]\s+)?(?:#{1,6}\s*)?(?:\*\*|__)?(?:blocked|depends\s+on)\b/i;
+  /^[ \t]*(?:[-*+]\s+)?(?:#{1,6}\s*)?(?:\*\*|__)?(?:blocked|depends\s+on|requires\s+deployment)\b/i;
 
 /**
  * A markdown heading that opens a `## Blocked:` section. The committed path
@@ -73,7 +82,7 @@ const BLOCKED_HEADING_RE = /^[ \t]*#{1,6}\s+(?:\*\*|__)?blocked\b/i;
  * the agent to end with.
  */
 const DEPENDENCY_DECLARATION_RE =
-  /^[ \t]*(?:[-*+]\s+)?(?:#{1,6}\s*)?(?:\*\*|__)?(?:depends\s+on|blocked\s+by)\b/i;
+  /^[ \t]*(?:[-*+]\s+)?(?:#{1,6}\s*)?(?:\*\*|__)?(?:depends\s+on|blocked\s+by|requires\s+deployment\s+of)\b/i;
 
 /** A markdown heading — where a blocked section ends. */
 const HEADING_RE = /^[ \t]*#{1,6}\s/;
@@ -183,7 +192,16 @@ function declaredDependency(
   for (const line of strippedSection.split("\n")) {
     if (!DEPENDENCY_DECLARATION_RE.test(line)) continue;
     const declared = referencesIn(line).find((dep) => !isSelf(dep));
-    if (declared) return declared;
+    if (!declared) continue;
+    // Issue #5725: a same-repo reference on a deployment prerequisite line is
+    // recorded as one, so the gate holds until the code is deployed.
+    if (
+      declared.repo === undefined &&
+      extractDeploymentPrerequisites(line).includes(declared.number)
+    ) {
+      return { ...declared, deployment: true };
+    }
+    return declared;
   }
   return undefined;
 }
@@ -269,12 +287,16 @@ export function formatDependencyRef(dep: BlockedDependency): string {
 }
 
 /**
- * The body line the dependency gate reads — `Depends on owner/repo#N`.
+ * The body line the dependency gate reads — `Depends on owner/repo#N`, or
+ * `Requires deployment of #N` for a deployment prerequisite (Issue #5725).
  *
  * `extractDependencyReferences` / `isDependencyBlocked` parse exactly this
  * form, so a deferred issue is skipped by the next claim until the dependency
- * closes.
+ * closes (or, for a deployment prerequisite, until its code is deployed).
  */
 export function buildDependencyLine(dep: BlockedDependency): string {
+  if (dep.deployment) {
+    return `Requires deployment of ${formatDependencyRef(dep)}`;
+  }
   return `Depends on ${formatDependencyRef(dep)}`;
 }
