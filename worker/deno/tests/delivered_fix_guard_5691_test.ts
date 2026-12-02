@@ -230,6 +230,114 @@ Deno.test("a pure deletion of a delivered non-numeric line is regressed with a d
   });
 });
 
+/**
+ * Runs the guard over a merged tree whose `path` the branch then rewrote to
+ * `result`: `main` delivered `fixed` over `seed`, and the branch never touched
+ * the file before the merge.
+ */
+async function guardRewrittenFile(
+  seed: string,
+  fixed: string,
+  result: string,
+): Promise<DeliveredFixGuardOutcome> {
+  const path = "lib/launch.ts";
+  let outcome: DeliveredFixGuardOutcome | undefined;
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(
+      dir,
+      [{
+        onMain: true,
+        subject: "Deliver the binding (Issue #5)",
+        files: { [path]: fixed },
+      }],
+      { ...CAP_SEED_FILES, [path]: seed },
+    );
+    await Deno.writeTextFile(`${dir}/${path}`, result);
+    outcome = await checkDeliveredFixes({
+      git: realGit(dir),
+      sinceRef,
+      baseRef: "main",
+    });
+  });
+  return outcome!;
+}
+
+Deno.test("removing a delivered local binding together with its consumer is a reconciliation, not a drop", async () => {
+  const seed = "function start(deps: Deps) {\n  const session = begin();\n" +
+    "  run(session);\n}\n";
+  const fixed = "function start(deps: Deps) {\n" +
+    '  const home = (deps.env ?? Deno.env.get)("HOME");\n' +
+    "  const session = begin();\n  run(session, home);\n}\n";
+  const replaced =
+    "function start(deps: Deps) {\n  const session = begin();\n" +
+    "  launchInContainer(session);\n}\n";
+  expectStatus(await guardRewrittenFile(seed, fixed, replaced), "clear");
+});
+
+Deno.test("dropping a delivered local binding while its consumer stays is still a dropped line", async () => {
+  const seed = "function start(deps: Deps) {\n  const session = begin();\n" +
+    "  run(session);\n}\n";
+  const fixed = "function start(deps: Deps) {\n" +
+    '  const home = (deps.env ?? Deno.env.get)("HOME");\n' +
+    "  const session = begin();\n  run(session, home);\n}\n";
+  const dropped = "function start(deps: Deps) {\n  const session = begin();\n" +
+    "  run(session, home);\n}\n";
+  const outcome = expectStatus(
+    await guardRewrittenFile(seed, fixed, dropped),
+    "regressed",
+  );
+  assertEquals(
+    findingOf(outcome.findings, "drops-delivered-line", "lib/launch.ts")
+      .evidence,
+    'const home = (deps.env ?? Deno.env.get)("HOME");',
+  );
+});
+
+Deno.test("removing a delivered import when its call is replaced is a reconciliation, not a drop", async () => {
+  const seed = 'import { begin } from "./begin.ts";\n\n' +
+    "export function start(job: Job) {\n  if (check(job)) return;\n" +
+    "  begin(job);\n}\n";
+  const fixed = 'import { begin } from "./begin.ts";\n' +
+    'import { deferralSkips } from "./defer.ts";\n\n' +
+    "export function start(job: Job) {\n  if (deferralSkips(job)) return;\n" +
+    "  begin(job);\n}\n";
+  const replaced = 'import { begin } from "./begin.ts";\n\n' +
+    "export function start(job: Job) {\n" +
+    '  if (job.mode === "defer") return;\n  begin(job);\n}\n';
+  expectStatus(await guardRewrittenFile(seed, fixed, replaced), "clear");
+});
+
+Deno.test("dropping a delivered import while its call stays is still a dropped line", async () => {
+  const seed = 'import { begin } from "./begin.ts";\n\n' +
+    "export function start(job: Job) {\n  if (check(job)) return;\n" +
+    "  begin(job);\n}\n";
+  const fixed = 'import { begin } from "./begin.ts";\n' +
+    'import { deferralSkips } from "./defer.ts";\n\n' +
+    "export function start(job: Job) {\n  if (deferralSkips(job)) return;\n" +
+    "  begin(job);\n}\n";
+  const dropped = 'import { begin } from "./begin.ts";\n\n' +
+    "export function start(job: Job) {\n  if (deferralSkips(job)) return;\n" +
+    "  begin(job);\n}\n";
+  const outcome = expectStatus(
+    await guardRewrittenFile(seed, fixed, dropped),
+    "regressed",
+  );
+  assertEquals(
+    findingOf(outcome.findings, "drops-delivered-line", "lib/launch.ts")
+      .evidence,
+    'import { deferralSkips } from "./defer.ts";',
+  );
+});
+
+Deno.test("removing a delivered constant together with the loop that read it is a reconciliation, not a drop", async () => {
+  const seed = 'const PROMPTS = ["pr_feedback", "legacy"] as const;\n\n' +
+    "for (const name of PROMPTS) {\n  check(name);\n}\n\nexport const DONE = 1;\n";
+  const fixed = 'const PROMPTS = ["pr_feedback"] as const;\n\n' +
+    "for (const name of PROMPTS) {\n  check(name);\n}\n\nexport const DONE = 1;\n";
+  const removed = "export const DONE = 1;\n";
+  expectStatus(await guardRewrittenFile(seed, fixed, removed), "clear");
+});
+
 Deno.test("a restore of a pre-fix non-numeric line is a dropped line", async () => {
   await withTempDir(async (dir) => {
     const sinceRef = await buildMilestone(

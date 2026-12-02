@@ -69,7 +69,16 @@ intent. No scan runs when a fix lands on the default branch, so this is Part of
   `deleting unrelated code that shares a line with a delivered addition is clear`).
   Lines are judged per hunk. A rewrite of a delivered line into new code is a
   reconciliation and is not reported (`git_pull_conflict_test.ts`, Issue #2006
-  case).
+  case). A pure deletion of a line that only declares a name (an import, a
+  `const`, a function, an entry of an import list) is also a reconciliation when
+  the same diff removes a use of that name too (and, for an import, leaves none),
+  because the branch then removed the functionality the binding served (tests:
+  `removing a delivered local binding together with its consumer is a reconciliation, not a drop`,
+  `removing a delivered import when its call is replaced is a reconciliation, not a drop`,
+  `removing a delivered constant together with the loop that read it is a reconciliation, not a drop`).
+  The same deletion with a consumer left in place is still reported (tests:
+  `dropping a delivered local binding while its consumer stays is still a dropped line`,
+  `dropping a delivered import while its call stays is still a dropped line`).
 - **On the clean-merge seams, a regressing merge, or one the guard cannot check,
   is undone with `git reset --keep <pre-merge sha>`.**
   - The only state discarded is the merge commit just made, which stays in the
@@ -160,7 +169,7 @@ gate-repair section it extends).
   non-overlap and explicitly approved replacement. — evidence:
   `worker/deno/tests/delivered_fix_guard_5691_test.ts::a stale milestone after a delivered cap restores the obsolete value and its test`,
   `worker/deno/tests/milestone_sync_delivered_fix_5691_test.ts`,
-  `worker/deno/tests/clean_merge_delivered_fix_5691_test.ts::runDeclinedRebasePass resolves when the agent reconciles the stale file to the delivered cap, and runs the guard`
+  `worker/deno/tests/clean_merge_delivered_fix_5691_test.ts::runDeclinedRebasePass resolves when the agent reconciles the stale file to the delivered cap`
   — reviewer: partial — reason: revalidation is asserted with stub gates only,
   with no end-to-end parity run. The second fixture is caught by the new guard,
   not by an existing contract test or review, and the approved replacement is
@@ -259,31 +268,40 @@ gate-repair section it extends).
   - code lines starting `--`, `#`, `#[`, `#![` or `* <number>` that stay
     protected, and a re-wrapped block comment and re-wrapped template-literal
     prose that stay clear.
-- **Replay over real merges:** on the head, `checkDeliveredFixes` was replayed
-  over every merge commit in this checkout (80; `sinceRef` = first parent,
-  `baseRef` = second parent, the merge commit checked out as the result): 80
-  `clear`, 0 `regressed`, 0 `unverified`, including 6268290c3 and 9f1d29329. The
-  reviewer's other merges were then replayed one by one on the head:
-  - 2cb51a7c2 (re-wrapped header comment) is `clear`.
-  - 169260c23 is `regressed` with one `drops-delivered-line`: the base changed
-    `Deno.env.get("HOME")` to `(deps.env ?? Deno.env.get)("HOME")` in
+- **Replay over real merges:** the earlier head's `checkDeliveredFixes` was
+  replayed over every merge commit in this checkout (80; `sinceRef` = first
+  parent, `baseRef` = second parent, the merge commit checked out as the
+  result) with 80 `clear`. The latest change only skips findings and adds none,
+  so that sweep was not repeated (a single large merge takes minutes). On this
+  head the named merges present in this checkout were replayed one by one:
+  - 2cb51a7c2 (re-wrapped header comment), 6268290c3 and 9f1d29329 are `clear`.
+  - 169260c23 is now `clear`. The base added
+    `const home = (deps.env ?? Deno.env.get)("HOME")` to
     `fleet_pr_babysitter.ts` (73b094332f34), and the merge deletes the
-    statement, because the branch's container-based repair no longer reads
-    `HOME` there. A pure deletion of a delivered line is reported by design
-    (`a pure deletion of a delivered non-numeric line is regressed with a dropped line`),
-    and the author must confirm the branch's own removal.
-  - 6336ecb83 is `regressed` with one `drops-delivered-line`: the base moved
+    statement together with its consumers, because the branch's container-based
+    repair no longer reads `HOME` there. A pure deletion of a binding whose
+    consumers went with it is a reconciliation (test:
+    `removing a delivered local binding together with its consumer is a reconciliation, not a drop`);
+    the same deletion with the consumer kept is still a drop (test:
+    `dropping a delivered local binding while its consumer stays is still a dropped line`).
+  - 6336ecb83 stays `regressed` with one `drops-delivered-line`: the base moved
     `pr_ci_processor.ts` to `resolveRepairPreFlightSpec` (95db5553b0fb), and the
-    merge keeps the branch's older
+    merge puts back the branch's older
     `resolvePreFlightSpec(...) ?? CI_CARGO_ONLY_PRE_FLIGHT` and drops the
-    import. That is a real revert of the base's call, which the guard exists to
-    report.
+    import. The hunk re-adds lines the fix removed, so it is a restore, which
+    the guard exists to report.
   - a25cfaadd, 18f1a8f30, ce49f1a5a and 9b67617f0 are not in this checkout, so
     they were not replayed. The line shapes of a25cfaadd, 18f1a8f30 and
     9f1d29329 are fixtures
-    (`unrelated calls sharing a removed short value do not imply a contract`),
-    and 2cb51a7c2's re-wrap is
-    `a re-wrapped block comment is not a dropped delivered line`.
+    (`unrelated calls sharing a removed short value do not imply a contract`);
+    2cb51a7c2's re-wrap is
+    `a re-wrapped block comment is not a dropped delivered line`; the removed
+    import of ce49f1a5a (its call replaced by typed `admission.mode` checks) and
+    the removed constant of 9b67617f0 (its test loop removed with it) are the
+    shapes of
+    `removing a delivered import when its call is replaced is a reconciliation, not a drop`
+    and
+    `removing a delivered constant together with the loop that read it is a reconciliation, not a drop`.
 - **Red without the change:** the `ensurePrMergeable` refusal test fails on
   main, because there the merge is kept and pushed. The milestone sync tests
   fail on main, because the obsolete cap is pushed.
@@ -307,14 +325,21 @@ gate-repair section it extends).
     (`worker/deno/lib/branch_conflict_pass.ts`).
   - They agree: the delivered behaviour is the base side's intent. I applied the
     rule to this diff and found nothing that contradicts it.
-- **Targeted runs:** on the head, `delivered_fix_guard_5691_test.ts`,
-  `clean_merge_delivered_fix_5691_test.ts`, `branch_conflict_pass_test.ts`,
-  `milestone_sync_delivered_fix_5691_test.ts` and
-  `merge_fast_checks_delivered_fix_5691_test.ts` passed (74 passed, 0 failed).
-  Against the previous guard source, the comment-like-prefix, re-wrapped-prose
-  and generic-member-name tests fail. The typed-constant test also fails when
-  the `BOUND_VALUE` typed-annotation alternative is removed, so it pins that
-  fix.
+- **Targeted runs:** on the head, `delivered_fix_guard_5691_test.ts` (41 passed,
+  0 failed), and `clean_merge_delivered_fix_5691_test.ts`,
+  `merge_fast_checks_delivered_fix_5691_test.ts`,
+  `milestone_sync_delivered_fix_5691_test.ts` and `branch_conflict_pass_test.ts`
+  together (37 passed, 0 failed). Against the previous guard source, the three
+  reconciliation tests above fail, and so do the comment-like-prefix,
+  re-wrapped-prose and generic-member-name tests of earlier rounds.
+- **Tests assert outcomes, not internal calls.**
+  `merge_fast_checks_delivered_fix_5691_test.ts` and
+  `clean_merge_delivered_fix_5691_test.ts` no longer record calls to the guard
+  or assert their count or inputs. The merge-time gate tests run the real guard
+  over a real merged tree and assert the verdict (`passed` after one repair
+  round, `passed` with none, `refused` with the evidence, `deferred` when git
+  cannot read the merge-base) and the repair context the agent receives. The
+  declined-rebase test asserts the resolved outcome and the merged files.
 - **Full gate:** not run on this head; `ee46d087d` passed `./quality.sh`
   (`Result: PASSED (with skipped checks)`).
 - **Not checked:** no live fleet run; no end-to-end parity run; the

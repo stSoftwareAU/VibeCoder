@@ -41,11 +41,8 @@ import {
   runDeclinedRebasePass,
 } from "../lib/branch_conflict_pass.ts";
 import {
-  checkDeliveredFixes,
   DELIVERED_FIX_GUARD_COMMAND,
   DELIVERED_FIX_REPAIR_RULE,
-  type DeliveredFixGuardInput,
-  type DeliveredFixGuardOutcome,
   describeDeliveredFixFindings,
 } from "../lib/delivered_fix_guard.ts";
 
@@ -349,10 +346,9 @@ Deno.test("runDeclinedRebasePass restores the branch when the agent's repair put
   });
 });
 
-Deno.test("runDeclinedRebasePass resolves when the agent reconciles the stale file to the delivered cap, and runs the guard", async () => {
+Deno.test("runDeclinedRebasePass resolves when the agent reconciles the stale file to the delivered cap", async () => {
   await withTempDir(async (dir) => {
     await prepareRebasePass(dir);
-    const guardCalls: DeliveredFixGuardOutcome["status"][] = [];
 
     const outcome = await runDeclinedRebasePass({
       branch: BRANCH,
@@ -360,11 +356,6 @@ Deno.test("runDeclinedRebasePass resolves when the agent reconciles the stale fi
       detail: "'milestone/replay' is 1 commit(s) behind 'origin/main'",
       runGit: runShieldedGit,
       cwd: dir,
-      checkDeliveredFixes: async (input: DeliveredFixGuardInput) => {
-        const verdict = await checkDeliveredFixes(input);
-        guardCalls.push(verdict.status);
-        return verdict;
-      },
       runAgentFn: async () => {
         await git(dir, ["merge", "-q", "--no-edit", "origin/main"]);
         await write(dir, GOOD_REPLAY_FILES);
@@ -374,7 +365,6 @@ Deno.test("runDeclinedRebasePass resolves when the agent reconciles the stale fi
     });
 
     assertEquals(outcome.kind, "resolved");
-    assertEquals(guardCalls, ["clear"]);
     assertEquals(await Deno.readTextFile(`${dir}/src/caps.ts`), CAP_FIXED);
     assertEquals(await isAncestorOfHead(dir, "main"), true);
   });

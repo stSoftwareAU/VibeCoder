@@ -14,13 +14,7 @@ import { assertEquals, assertStringIncludes } from "@std/assert";
 import type { Logger, Result } from "../types.ts";
 import type { MergeConflictAgentOutcome } from "../lib/merge_conflict_agent.ts";
 import type { MergeConflictRepairContext } from "../lib/prompt_builder.ts";
-import {
-  DELIVERED_FIX_GUARD_COMMAND,
-  type DeliveredFixFinding,
-  type DeliveredFixGuardInput,
-  type DeliveredFixGuardOutcome,
-  describeDeliveredFixFindings,
-} from "../lib/delivered_fix_guard.ts";
+import { DELIVERED_FIX_GUARD_COMMAND } from "../lib/delivered_fix_guard.ts";
 import {
   type FastCheckGit,
   MERGE_FAST_CHECK_REPAIR_ROUNDS,
@@ -47,29 +41,6 @@ const PASSED: MergeFastChecksOutcome = {
   leftToCi: [],
 };
 
-/** The base branch's delivered cap fix, which the merge has put back. */
-const FINDING: DeliveredFixFinding = {
-  kind: "restores-obsolete-value",
-  path: "src/replay.ts",
-  fixPath: "src/caps.ts",
-  evidence: "export const REPLAY_BUDGET = 30_840;",
-  value: "30840",
-  fixCommits: ["0a1b2c3d4e5f Cap the safety limit (Issue #1)"],
-};
-
-const REGRESSED: DeliveredFixGuardOutcome = {
-  status: "regressed",
-  deliveredFiles: 1,
-  overlaps: [],
-  findings: [FINDING],
-};
-
-const CLEAR: DeliveredFixGuardOutcome = {
-  status: "clear",
-  deliveredFiles: 1,
-  overlaps: [],
-};
-
 const AGENT_OK: Result<MergeConflictAgentOutcome> = {
   ok: true,
   value: { terminated: false },
@@ -90,186 +61,160 @@ function makeLogger(): Logger {
   };
 }
 
-/** A fake git answering the three commands the merge reads, and no others. */
-function fakeGit(): FastCheckGit {
-  return (args) => {
-    if (args[0] === "diff") {
-      return Promise.resolve({
-        code: 0,
-        stdout: "src/caps.ts\0src/replay.ts\0",
-        stderr: "",
-      });
-    }
-    if (args[0] === "rev-parse") {
-      return Promise.resolve({ code: 1, stdout: "", stderr: "" });
-    }
-    if (args[0] === "log") {
-      return Promise.resolve({
-        code: 0,
-        stdout: "Cap the safety limit (Issue #1)\n",
-        stderr: "",
-      });
-    }
-    throw new Error(`unexpected git call: ${args.join(" ")}`);
-  };
-}
-
 /**
- * Options whose guard answers from the input and from how many repair rounds
- * have run, so a test can make the guard follow the repair.
+ * A feature branch that has merged `main`, whose merge puts the base's
+ * delivered cap back through another file. `featureFiles` is what the feature
+ * adds: a file that copies the obsolete cap, or an unrelated one.
  */
-function makeOptions(
-  guard: (
-    input: DeliveredFixGuardInput,
-    repairRuns: number,
-  ) => Promise<DeliveredFixGuardOutcome>,
-) {
-  const guardInputs: DeliveredFixGuardInput[] = [];
-  const agentCalls: MergeConflictRepairContext[] = [];
-  const options: VerifyBeforePushOptions = {
-    repoDir: "/merge-tree",
-    headBeforeMerge: "abc123",
-    baseBranch: "main",
-    git: fakeGit(),
-    park: () => Promise.resolve(null),
-    runChecks: () => Promise.resolve(PASSED),
-    checkDeliveredFixes: (input) => {
-      guardInputs.push(input);
-      return guard(input, agentCalls.length);
-    },
-    runRepairAgent: (repair) => {
-      agentCalls.push(repair);
-      return Promise.resolve(AGENT_OK);
-    },
-    logger: makeLogger(),
-  };
-  return { options, guardInputs, agentCalls };
+async function mergedFeature(
+  dir: string,
+  featureFiles: Record<string, string>,
+): Promise<string> {
+  await fixtureGit(dir, ["init", "-q"]);
+  await fixtureGit(dir, ["symbolic-ref", "HEAD", "refs/heads/main"]);
+  await write(dir, { "src/caps.ts": "export const SAFETY_CAP = 30_840;\n" });
+  await commit(dir, "Seed the safety cap");
+  await fixtureGit(dir, ["checkout", "-q", "-b", "feature"]);
+  await write(dir, featureFiles);
+  await commit(dir, "Add the feature");
+  await fixtureGit(dir, ["checkout", "-q", "main"]);
+  await write(dir, { "src/caps.ts": "export const SAFETY_CAP = 2_200;\n" });
+  await commit(dir, "Cap the safety limit (Issue #1)");
+  await fixtureGit(dir, [
+    "update-ref",
+    "refs/remotes/origin/main",
+    await head(dir),
+  ]);
+  await fixtureGit(dir, ["checkout", "-q", "feature"]);
+  const headBeforeMerge = await head(dir);
+  await fixtureGit(dir, ["merge", "-q", "--no-edit", "main"]);
+  return headBeforeMerge;
 }
 
-Deno.test("verifyMergeBeforePush: a delivered fix restored by the merge spends one repair round, then passes (Issue #5691)", async () => {
-  const h = makeOptions((_input, repairRuns) =>
-    Promise.resolve(repairRuns === 0 ? REGRESSED : CLEAR)
-  );
-  assertEquals(await verifyMergeBeforePush(h.options), {
-    kind: "passed",
-    ran: PASSED_RAN,
-    leftToCi: [],
-    repairRounds: 1,
-  });
-  assertEquals(h.agentCalls.length, 1);
-  const repair = h.agentCalls[0]!;
-  assertEquals(repair.round, 1);
-  assertEquals(repair.maxRounds, MERGE_FAST_CHECK_REPAIR_ROUNDS);
-  assertEquals(repair.failingCommand, DELIVERED_FIX_GUARD_COMMAND);
-  assertEquals(repair.output, describeDeliveredFixFindings([FINDING]));
-  assertStringIncludes(repair.output, "Delivered-fix guard (Issue #5691)");
-  assertStringIncludes(repair.output, "src/replay.ts");
-  assertStringIncludes(repair.output, "export const REPLAY_BUDGET = 30_840;");
-  assertEquals(repair.mergedCommitSubjects, [
-    "Cap the safety limit (Issue #1)",
-  ]);
-  assertEquals(repair.mergeStaged, false);
-  assertEquals(h.guardInputs.length, 2);
-  for (const input of h.guardInputs) {
-    assertEquals(input.sinceRef, "abc123");
-    assertEquals(input.baseRef, "origin/main");
-  }
-});
+const OBSOLETE_FEATURE = {
+  "src/replay.ts": "export const REPLAY_BUDGET = 30_840;\n",
+};
 
-Deno.test("verifyMergeBeforePush: a merge the guard clears is passed with no repair round (Issue #5691)", async () => {
-  const h = makeOptions(() => Promise.resolve(CLEAR));
-  assertEquals(await verifyMergeBeforePush(h.options), {
-    kind: "passed",
-    ran: PASSED_RAN,
-    leftToCi: [],
-    repairRounds: 0,
-  });
-  assertEquals(h.agentCalls.length, 0);
-  assertEquals(h.guardInputs.length, 1);
-});
-
-Deno.test("verifyMergeBeforePush: a guard that stays regressed is refused after the repair rounds, with its evidence (Issue #5691)", async () => {
-  const h = makeOptions(() => Promise.resolve(REGRESSED));
-  const result = await verifyMergeBeforePush(h.options);
-  assertEquals(result.kind, "refused");
-  if (result.kind !== "refused") return;
-  assertStringIncludes(
-    result.detail,
-    `${DELIVERED_FIX_GUARD_COMMAND} still fails after ${MERGE_FAST_CHECK_REPAIR_ROUNDS} repair round(s)`,
-  );
-  assertStringIncludes(result.detail, "Delivered-fix guard (Issue #5691)");
-  assertStringIncludes(result.detail, "src/replay.ts");
-  assertEquals(h.agentCalls.length, MERGE_FAST_CHECK_REPAIR_ROUNDS);
-  assertEquals(h.guardInputs.length, MERGE_FAST_CHECK_REPAIR_ROUNDS + 1);
-});
-
-Deno.test("verifyMergeBeforePush: a guard that cannot run defers the push, and no repair is spent (Issue #5691)", async () => {
-  const unverified: DeliveredFixGuardOutcome = {
-    status: "unverified",
-    detail: "git diff failed: boom",
-  };
-  const h = makeOptions(() => Promise.resolve(unverified));
-  assertEquals(await verifyMergeBeforePush(h.options), {
-    kind: "deferred",
-    detail:
-      `${DELIVERED_FIX_GUARD_COMMAND} could not run: git diff failed: boom`,
-  });
-  assertEquals(h.agentCalls.length, 0);
-  assertEquals(h.guardInputs.length, 1);
-});
-
-Deno.test("verifyMergeBeforePush: the default delivered-fix guard reads the real merged tree and spends a repair round on a restored cap (Issue #5691)", async () => {
-  await withTempDir(async (dir) => {
-    await fixtureGit(dir, ["init", "-q"]);
-    await fixtureGit(dir, ["symbolic-ref", "HEAD", "refs/heads/main"]);
-    await write(dir, { "src/caps.ts": "export const SAFETY_CAP = 30_840;\n" });
-    await commit(dir, "Seed the safety cap");
-    await fixtureGit(dir, ["checkout", "-q", "-b", "feature"]);
-    await write(dir, {
-      "src/replay.ts": "export const REPLAY_BUDGET = 30_840;\n",
-    });
-    await commit(dir, "Add the replay budget");
-    await fixtureGit(dir, ["checkout", "-q", "main"]);
-    await write(dir, { "src/caps.ts": "export const SAFETY_CAP = 2_200;\n" });
-    await commit(dir, "Cap the safety limit (Issue #1)");
-    await fixtureGit(dir, [
-      "update-ref",
-      "refs/remotes/origin/main",
-      await head(dir),
-    ]);
-    await fixtureGit(dir, ["checkout", "-q", "feature"]);
-    const headBeforeMerge = await head(dir);
-    await fixtureGit(dir, ["merge", "-q", "--no-edit", "main"]);
-
-    const agentCalls: MergeConflictRepairContext[] = [];
-    const result = await verifyMergeBeforePush({
+/** Options for the real merged tree; the repair agent does what `repair` says. */
+function realOptions(
+  dir: string,
+  headBeforeMerge: string,
+  repair: () => Promise<void>,
+  git: FastCheckGit = realGit(dir),
+): { options: VerifyBeforePushOptions; repairs: MergeConflictRepairContext[] } {
+  const repairs: MergeConflictRepairContext[] = [];
+  return {
+    repairs,
+    options: {
       repoDir: dir,
       headBeforeMerge,
       baseBranch: "main",
-      git: realGit(dir),
+      git,
       park: () => Promise.resolve(null),
       runChecks: () => Promise.resolve(PASSED),
-      runRepairAgent: async (repair) => {
-        agentCalls.push(repair);
-        await write(dir, {
-          "src/replay.ts": "export const REPLAY_BUDGET = 2_200;\n",
-        });
-        await commit(dir, "Use the delivered cap");
+      runRepairAgent: async (context) => {
+        repairs.push(context);
+        await repair();
         return AGENT_OK;
       },
       logger: makeLogger(),
+    },
+  };
+}
+
+Deno.test("verifyMergeBeforePush: the default delivered-fix guard reads the real merged tree and spends a repair round on a restored cap (Issue #5691)", async () => {
+  await withTempDir(async (dir) => {
+    const headBeforeMerge = await mergedFeature(dir, OBSOLETE_FEATURE);
+    const { options, repairs } = realOptions(dir, headBeforeMerge, async () => {
+      await write(dir, {
+        "src/replay.ts": "export const REPLAY_BUDGET = 2_200;\n",
+      });
+      await commit(dir, "Use the delivered cap");
     });
 
-    assertEquals(result, {
+    assertEquals(await verifyMergeBeforePush(options), {
       kind: "passed",
       ran: PASSED_RAN,
       leftToCi: [],
       repairRounds: 1,
     });
-    assertEquals(agentCalls.length, 1);
-    const repair = agentCalls[0]!;
+    assertEquals(repairs.length, 1);
+    const repair = repairs[0]!;
+    assertEquals(repair.round, 1);
+    assertEquals(repair.maxRounds, MERGE_FAST_CHECK_REPAIR_ROUNDS);
     assertEquals(repair.failingCommand, DELIVERED_FIX_GUARD_COMMAND);
+    assertStringIncludes(repair.output, "Delivered-fix guard (Issue #5691)");
     assertStringIncludes(repair.output, "30840");
     assertStringIncludes(repair.output, "src/replay.ts");
+    assertStringIncludes(repair.output, "export const REPLAY_BUDGET = 30_840;");
+    assertEquals(repair.mergeStaged, false);
+  });
+});
+
+Deno.test("verifyMergeBeforePush: a merge that restores no delivered fix is passed with no repair round (Issue #5691)", async () => {
+  await withTempDir(async (dir) => {
+    const headBeforeMerge = await mergedFeature(dir, {
+      "src/other.ts": "export const OTHER = 'unrelated';\n",
+    });
+    const { options, repairs } = realOptions(dir, headBeforeMerge, () => {
+      throw new Error("no repair is wanted");
+    });
+
+    assertEquals(await verifyMergeBeforePush(options), {
+      kind: "passed",
+      ran: PASSED_RAN,
+      leftToCi: [],
+      repairRounds: 0,
+    });
+    assertEquals(repairs.length, 0);
+  });
+});
+
+Deno.test("verifyMergeBeforePush: a restored cap the repair leaves in place is refused after the repair rounds, with its evidence (Issue #5691)", async () => {
+  await withTempDir(async (dir) => {
+    const headBeforeMerge = await mergedFeature(dir, OBSOLETE_FEATURE);
+    const { options, repairs } = realOptions(
+      dir,
+      headBeforeMerge,
+      () => Promise.resolve(),
+    );
+
+    const result = await verifyMergeBeforePush(options);
+    assertEquals(result.kind, "refused");
+    if (result.kind !== "refused") return;
+    assertStringIncludes(
+      result.detail,
+      `${DELIVERED_FIX_GUARD_COMMAND} still fails after ${MERGE_FAST_CHECK_REPAIR_ROUNDS} repair round(s)`,
+    );
+    assertStringIncludes(result.detail, "Delivered-fix guard (Issue #5691)");
+    assertStringIncludes(result.detail, "src/replay.ts");
+    assertEquals(repairs.length, MERGE_FAST_CHECK_REPAIR_ROUNDS);
+  });
+});
+
+Deno.test("verifyMergeBeforePush: a guard that cannot read the merge-base defers the push, and no repair is spent (Issue #5691)", async () => {
+  await withTempDir(async (dir) => {
+    const headBeforeMerge = await mergedFeature(dir, OBSOLETE_FEATURE);
+    const real = realGit(dir);
+    const { options, repairs } = realOptions(
+      dir,
+      headBeforeMerge,
+      () => {
+        throw new Error("no repair is wanted");
+      },
+      (args) =>
+        args[0] === "merge-base"
+          ? Promise.resolve({ code: 128, stdout: "", stderr: "boom" })
+          : real(args),
+    );
+
+    const result = await verifyMergeBeforePush(options);
+    assertEquals(result.kind, "deferred");
+    if (result.kind !== "deferred") return;
+    assertStringIncludes(
+      result.detail,
+      `${DELIVERED_FIX_GUARD_COMMAND} could not run: git merge-base failed: boom`,
+    );
+    assertEquals(repairs.length, 0);
   });
 });

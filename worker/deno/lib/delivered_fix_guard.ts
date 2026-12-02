@@ -21,7 +21,12 @@
  * line the fix itself removed and the tip no longer carries (a restore of the
  * pre-fix line). A hunk that replaces the delivered line with new code is a
  * reconciliation of a conflict, not a regression, so overlap alone never
- * rejects a result. The result must also carry fewer copies of the line than
+ * rejects a result. A pure deletion of a line that only declares a name (an
+ * import, a `const`, a function, an entry of an import list) is likewise a
+ * reconciliation when the same diff also removes a use of that name, and for an
+ * import leaves no use of it: the branch removed the functionality the binding
+ * served. The same deletion with a consumer left in place is still a drop. The
+ * result must also carry fewer copies of the line than
  * the branch's own copies plus the ones the fix delivered, so deleting
  * unrelated code that shares the line's text is not a drop.
  *
@@ -84,7 +89,8 @@ export function deliveredFixGitFrom(
  * - `drops-delivered-line`: the result removes a line the fix delivered, in a
  *   hunk that adds nothing (pure deletion) or adds a line the fix removed that
  *   the tip no longer carries (restore). Replacing it with new code is a
- *   reconciliation and is not reported; neither is a line re-added elsewhere.
+ *   reconciliation and is not reported; neither is a line re-added elsewhere,
+ *   nor a binding deleted together with its consumers.
  */
 export type DeliveredFixFindingKind =
   | "restores-obsolete-value"
@@ -565,6 +571,85 @@ function isContractMatch(
   return false;
 }
 
+const IDENTIFIER = "[A-Za-z_$][\\w$]*";
+const RESERVED_WORDS: ReadonlySet<string> = new Set([
+  ...COMMON_WORDS,
+  "break",
+  "continue",
+  "default",
+  "do",
+  "finally",
+  "try",
+]);
+
+/**
+ * The local names a removed line binds: a single-line import, a plain
+ * `const`/`let`/`var`/function/class/type declaration, or one entry of a
+ * multi-line import list. A line that binds nothing, or that exports its
+ * binding, yields none.
+ */
+function declaredNames(text: string): { names: string[]; fileScoped: boolean } {
+  const imported = new RegExp(`^import\\s+(?:type\\s+)?(.+?)\\s+from\\s+["']`)
+    .exec(text);
+  if (imported !== null) {
+    const names = [
+      ...imported[1]!.matchAll(
+        new RegExp(`(?:\\bas\\s+)?(${IDENTIFIER})(?=\\s*(?:,|\\}|$))`, "g"),
+      ),
+    ].map((match) => match[1]!).filter((name) => name !== "type");
+    return { names, fileScoped: true };
+  }
+  const declared = new RegExp(
+    `^(?:(?:const|let|var|class|interface|enum|type)\\s+|(?:async\\s+)?function\\s*\\*?\\s*)(${IDENTIFIER})`,
+  ).exec(text);
+  if (declared !== null) return { names: [declared[1]!], fileScoped: false };
+  const entry = new RegExp(
+    `^(?:type\\s+)?(?:${IDENTIFIER}\\s+as\\s+)?(${IDENTIFIER}),$`,
+  ).exec(text);
+  if (entry !== null && !RESERVED_WORDS.has(entry[1]!)) {
+    return { names: [entry[1]!], fileScoped: false };
+  }
+  return { names: [], fileScoped: false };
+}
+
+/** How many times a name occurs in the code lines (comments excluded). */
+function occurrencesOf(lines: readonly string[], name: string): number {
+  const pattern = new RegExp(
+    `(?<![\\w$])${name.replace(/\$/g, "\\$")}(?![\\w$])`,
+    "g",
+  );
+  return lines.reduce(
+    (n, line) =>
+      COMMENT_LINE.test(line.trim())
+        ? n
+        : n + (line.match(pattern)?.length ?? 0),
+    0,
+  );
+}
+
+/**
+ * True when the removed line only declared names that the same change took
+ * out of use: each name loses its declaration and at least one consumer in
+ * the diff, and an import is left with no use at all. That is the
+ * reconciliation of functionality the branch removed, not a lost delivered
+ * fix; a delivered binding dropped while its consumers stay is not.
+ */
+function bindingWentOutOfUse(
+  text: string,
+  section: PatchSection,
+  tipText: string,
+): boolean {
+  const { names, fileScoped } = declaredNames(text);
+  if (names.length === 0) return false;
+  return names.every((name) => {
+    const net = occurrencesOf(section.removed, name) -
+      occurrencesOf(section.added, name);
+    if (net < 2) return false;
+    return !fileScoped ||
+      occurrencesOf(tipText.split("\n"), name) - net <= 0;
+  });
+}
+
 /**
  * The value and drop findings of the result's own changes against the base.
  *
@@ -623,6 +708,7 @@ async function regressionFindings(
     const file = deliveredByPath.get(section.path);
     if (file === undefined) continue;
     let branchLines: string[] | undefined;
+    let tipText: string | undefined;
     for (const hunk of section.hunks) {
       // The hunk's new text with its line breaks and indentation collapsed.
       const rewritten = collapseSpace(hunk.added.join(" "));
@@ -637,6 +723,11 @@ async function regressionFindings(
         if (!file.deliveredLines.has(text) || addedAnywhere.has(text)) continue;
         // Re-wrapped, not removed: the delivered text survives in the hunk.
         if (rewritten.includes(collapseSpace(text))) continue;
+        // A pure deletion of a binding whose consumers went with it.
+        if (hunk.added.length === 0) {
+          tipText ??= await textAt(git, baseRef, section.path);
+          if (bindingWentOutOfUse(text, section, tipText)) continue;
+        }
         const deliveredCount = file.deliveredCounts.get(text) ?? 0;
         if (deliveredCount <= 0) continue;
         branchLines ??= (await textAt(git, sinceRef, section.path)).split("\n");
