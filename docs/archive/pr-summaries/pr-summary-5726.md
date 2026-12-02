@@ -337,14 +337,15 @@ Issue numbers this diff cites as provenance:
   `runGhCommand` returns no JSON, which yields a `lookupError` and leaves the
   run unchanged (`tests/execute_phase_context_budget_test.ts`,
   `tests/resume_handover_phase_771_test.ts`).
-- After the PR #5732 review fixes: the 40 tests in the four `*5726*` files and
-  the neighbouring execute-phase, heartbeat, run-outcome, preservation and
-  claim-runway suites pass; the full gate is re-run by the worker.
-- After the second PR #5732 review fix (`outcomeForResult` extracted from
-  `workOnIssueRecorded`, new chain test): the four `*5726*` files plus
-  `issue_worker_test.ts`, `run_callback_provider_5163_test.ts` and
-  `timeout_extension_report_768_test.ts` pass (216 tests); the full gate was not
-  re-run on this head.
+- On the PR #5732 review-fix head: the 40 tests in the four `*5726*` files, the
+  neighbouring execute-phase, heartbeat, run-outcome, preservation and
+  claim-runway suites, `deno fmt --check`, `deno lint`, `deno check` of the
+  changed files and markdownlint of the changed documents pass. Two tests that
+  do not touch this diff fail in this container only because it is not the
+  worker image: `execute_phase_assignment_3718_test.ts` (no `codex` provider
+  installed) and `issue_worker_test.ts` "logs the prompts commit before
+  execution" (the prompts directory resolves to `/workspace/prompts`, which is
+  not a git checkout here). The full gate is re-run in CI on the pushed head.
 - `./quality.sh < /dev/null` on 130e59fb0 (the PR #5732 review fixes): **PASSED
   (with skipped checks)**; config integration and checkov skipped as below.
 - `./quality.sh < /dev/null` on 94df7ceda: **PASSED (with skipped checks)**.
