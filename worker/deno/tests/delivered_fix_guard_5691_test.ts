@@ -841,3 +841,156 @@ Deno.test("a reset git refuses is reported with git's own first stderr line", as
   assert(!outcome.detail.includes("fatal: more"));
   assertEquals(calls.filter((c) => c[0] === "reset").length, 1);
 });
+
+Deno.test("an unrelated test carrying a short value the fix removed is clear", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(
+      dir,
+      [
+        {
+          onMain: false,
+          subject: "Test the HTTP client",
+          files: {
+            "src/http_test.ts": "assertEquals(response.status, 502);\n",
+          },
+        },
+        {
+          onMain: true,
+          subject: "Retry on 503 (Issue #4)",
+          files: { "src/gateway.ts": "export const RETRY_STATUS = 503;\n" },
+        },
+      ],
+      {
+        ...CAP_SEED_FILES,
+        "src/gateway.ts": "export const RETRY_STATUS = 502;\n",
+      },
+    );
+
+    expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "clear",
+    );
+  });
+});
+
+Deno.test("a short value re-added under the removed line's name is regressed", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(
+      dir,
+      [
+        {
+          onMain: false,
+          subject: "Add the proxy",
+          files: { "src/proxy.ts": "export const RETRY_STATUS = 502;\n" },
+        },
+        {
+          onMain: true,
+          subject: "Retry on 503 (Issue #4)",
+          files: { "src/gateway.ts": "export const RETRY_STATUS = 503;\n" },
+        },
+      ],
+      {
+        ...CAP_SEED_FILES,
+        "src/gateway.ts": "export const RETRY_STATUS = 502;\n",
+      },
+    );
+
+    const outcome = expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "regressed",
+    );
+    const proxy = findingOf(
+      outcome.findings,
+      "restores-obsolete-value",
+      "src/proxy.ts",
+    );
+    assertEquals(proxy.value, "502");
+    assertEquals(proxy.fixPath, "src/gateway.ts");
+  });
+});
+
+Deno.test("a value the fix removed only from a comment is not reported", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(
+      dir,
+      [
+        {
+          onMain: false,
+          subject: "Add the other budget",
+          files: { "src/other.ts": "export const OTHER_BUDGET = 30_840;\n" },
+        },
+        {
+          onMain: true,
+          subject: "Drop a stale note (Issue #5)",
+          files: { "src/notes.ts": "export const NOTES = 1;\n" },
+        },
+      ],
+      {
+        ...CAP_SEED_FILES,
+        "src/notes.ts":
+          "// The old budget was 30_840.\nexport const NOTES = 1;\n",
+      },
+    );
+
+    expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "clear",
+    );
+  });
+});
+
+Deno.test("deleting unrelated code that shares a line with a delivered addition is clear", async () => {
+  const total = (name: string) =>
+    `export function ${name}(lines: number[]) {\n  return { ok: true, value: sum(lines) };\n}\n`;
+  const header = 'import { sum } from "./sum.ts";\n';
+  const footer = "\nexport const ORDERS_VERSION = 1;\n";
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(
+      dir,
+      [
+        {
+          onMain: false,
+          subject: "Remove the legacy total",
+          files: { "src/orders.ts": `${header}${footer}` },
+        },
+        {
+          onMain: true,
+          subject: "Add the capped total (Issue #6)",
+          files: {
+            "src/orders.ts": `${header}${total("legacyTotal")}${footer}\n${
+              total("cappedTotal")
+            }`,
+          },
+        },
+      ],
+      {
+        ...CAP_SEED_FILES,
+        "src/orders.ts": `${header}${total("legacyTotal")}${footer}`,
+      },
+    );
+
+    const merged = await Deno.readTextFile(`${dir}/src/orders.ts`);
+    assert(merged.includes("cappedTotal"));
+    assert(!merged.includes("legacyTotal"));
+    expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "clear",
+    );
+  });
+});

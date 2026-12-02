@@ -53,11 +53,21 @@ intent. No scan runs when a fix lands on the default branch, so this is Part of
   delivered since that branch's merge base. That includes fixes delivered after
   the branch was reviewed, whatever their labels. No scan over the fleet runs
   when a fix lands.
-- **Value findings are value matches, not contract matches.** A removed number
-  of three or more digits is reported when the result re-adds it in any checked
-  file, so a coincidental number can be a false positive. Lines are judged per
-  hunk. A rewrite of a delivered line into new code is a reconciliation and is
-  not reported (`git_pull_conflict_test.ts`, Issue #2006 case).
+- **Value findings are contract matches, not bare value matches.** A value the
+  fix removed from code (never from a comment only) is reported when the result
+  re-adds it and either the value is distinctive (five or more digits, four of
+  them significant, such as 30,840) or the adding line is in the fix's own
+  file, restates a line the fix removed, or names an identifier the removed
+  line carried. A short or round value such as an HTTP 502 in an unrelated test
+  is therefore not reported (test:
+  `an unrelated test carrying a short value the fix removed is clear`). A
+  delivered line is reported as dropped only when the result carries fewer
+  copies of it than the branch's own copies plus the copies the fix delivered,
+  so deleting unrelated code that shares the line's text is clear (test:
+  `deleting unrelated code that shares a line with a delivered addition is clear`).
+  Lines are judged per hunk. A rewrite of a delivered line into new code is a
+  reconciliation and is not reported (`git_pull_conflict_test.ts`, Issue #2006
+  case).
 - **On the clean-merge seams, a regressing merge, or one the guard cannot check,
   is undone with `git reset --keep <pre-merge sha>`.**
   - The only state discarded is the merge commit just made, which stays in the
@@ -233,7 +243,16 @@ gate-repair section it extends).
   - a reconciliation versus a deletion or restore;
   - good and bad agent repairs;
   - fail-closed outcomes and undo failures;
-  - the anchored hand-off match and its look-alike.
+  - the anchored hand-off match and its look-alike;
+  - coincidence cases that stay clear: a short value in an unrelated test, a
+    value the fix removed only from a comment, and a branch deleting unrelated
+    code that shares a line with a delivered addition; plus a short value
+    re-added under the removed line's identifier, which is regressed.
+- **Replay over real merges:** `checkDeliveredFixes` was replayed on merges
+  902a225d6 and 6268290c3 (`sinceRef` = first parent, `baseRef` = second
+  parent). 902a225d6 is now `clear`. 6268290c3 is still `regressed`: three
+  "HTTP 502" test lines match the removed line through a shared identifier.
+  This false positive is still open.
 - **Red without the change:** the `ensurePrMergeable` refusal test fails on
   main, because there the merge is kept and pushed. The milestone sync tests
   fail on main, because the obsolete cap is pushed.

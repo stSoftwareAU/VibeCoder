@@ -21,7 +21,9 @@
  * line the fix itself removed and the tip no longer carries (a restore of the
  * pre-fix line). A hunk that replaces the delivered line with new code is a
  * reconciliation of a conflict, not a regression, so overlap alone never
- * rejects a result.
+ * rejects a result. The result must also carry fewer copies of the line than
+ * the branch's own copies plus the ones the fix delivered, so deleting
+ * unrelated code that shares the line's text is not a drop.
  *
  * Callers, by the seam each guards (Issue #5691):
  * - the milestone sync (`git_pull.ts` syncMilestoneBranchWithDefaultBody),
@@ -76,8 +78,9 @@ export function deliveredFixGitFrom(
 }
 
 /**
- * - `restores-obsolete-value`: a non-test file adds a numeric value the fix removed.
- * - `stale-test-expectation`: a test file adds a numeric value the fix removed.
+ * - `restores-obsolete-value`: a non-test file re-adds a numeric value the fix
+ *   removed from code, as a contract match (see isContractMatch).
+ * - `stale-test-expectation`: a test file does the same.
  * - `drops-delivered-line`: the result removes a line the fix delivered, in a
  *   hunk that adds nothing (pure deletion) or adds a line the fix removed that
  *   the tip no longer carries (restore). Replacing it with new code is a
@@ -138,6 +141,47 @@ const MAX_EVIDENCE_CHARS = 160;
 const MIN_VALUE_DIGITS = 3;
 const MIN_DELIVERED_LINE_CHARS = 8;
 const MIN_STEM_CHARS = 3;
+/**
+ * A value this distinctive (five or more digits, four of them significant once
+ * trailing zeros go) is reported wherever it is re-added. A shorter or rounder
+ * value, such as an HTTP status or a port, is common enough to recur by
+ * coincidence, so it is reported only with a contract match.
+ */
+const MIN_DISTINCTIVE_DIGITS = 5;
+const MIN_DISTINCTIVE_SIGNIFICANT = 4;
+const MIN_IDENTIFIER_CHARS = 4;
+const IDENTIFIER = /[A-Za-z_$][\w$]*/g;
+const COMMON_WORDS: ReadonlySet<string> = new Set([
+  "async",
+  "await",
+  "break",
+  "case",
+  "class",
+  "const",
+  "else",
+  "enum",
+  "export",
+  "false",
+  "from",
+  "function",
+  "import",
+  "let",
+  "null",
+  "number",
+  "readonly",
+  "return",
+  "static",
+  "string",
+  "this",
+  "throw",
+  "true",
+  "type",
+  "undefined",
+  "void",
+  "while",
+]);
+/** A line that is only a comment; a value removed from one is not behaviour. */
+const COMMENT_LINE = /^(\/\/|\/\*|\*|#|--|<!--)/;
 /** Normalised values keep their digits; `_` and `,` are separators only. */
 const NUMERIC_LITERAL = /(?<![\w.#])(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
 const EXCLUDED_EXTENSIONS: readonly string[] = [
@@ -187,10 +231,19 @@ interface PatchSection {
 interface DeliveredFile {
   path: string;
   status: string;
-  /** Numeric values removed by the fix that the base tip no longer contains. */
-  obsoleteValues: Set<string>;
+  /**
+   * Numeric values removed from the fix's code (never from a comment) that the
+   * base tip no longer contains, each with the identifiers on the lines that
+   * carried it.
+   */
+  obsoleteValues: Map<string, Set<string>>;
   /** Trimmed added lines that can identify the fix's own code. */
   deliveredLines: Set<string>;
+  /**
+   * How many more times each delivered line occurs at the base tip than at the
+   * merge base: the occurrences the fix itself delivered.
+   */
+  deliveredCounts: Map<string, number>;
   /** Trimmed lines the fix removed that the base tip no longer contains. */
   obsoleteLines: Set<string>;
 }
@@ -297,6 +350,41 @@ function numericValues(text: string): Set<string> {
   return values;
 }
 
+/** True when a value is distinctive enough to report without a contract match. */
+function isDistinctiveValue(value: string): boolean {
+  return value.length >= MIN_DISTINCTIVE_DIGITS &&
+    value.replace(/0+$/, "").length >= MIN_DISTINCTIVE_SIGNIFICANT;
+}
+
+/** The names on a line that can tie it to a contract, keywords excluded. */
+function identifiersOf(text: string): Set<string> {
+  const names = new Set<string>();
+  for (const match of text.matchAll(IDENTIFIER)) {
+    const name = match[0];
+    if (
+      name.length >= MIN_IDENTIFIER_CHARS &&
+      !COMMON_WORDS.has(name.toLowerCase())
+    ) {
+      names.add(name);
+    }
+  }
+  return names;
+}
+
+function countOf(lines: readonly string[], text: string): number {
+  return lines.reduce((n, line) => line.trim() === text ? n + 1 : n, 0);
+}
+
+/** The text of a file at a ref, or empty when the ref does not carry it. */
+async function textAt(
+  git: DeliveredFixGit,
+  ref: string,
+  path: string,
+): Promise<string> {
+  const result = await git(["show", `${ref}:${path}`]);
+  return result.code === 0 ? result.stdout : "";
+}
+
 function isDeliveredLine(trimmed: string): boolean {
   return trimmed.length >= MIN_DELIVERED_LINE_CHARS &&
     /[A-Za-z0-9]/.test(trimmed);
@@ -348,18 +436,27 @@ async function deliveredFilesOf(
         path,
       ]),
     );
-    const obsoleteValues = new Set<string>();
+    const obsoleteValues = new Map<string, Set<string>>();
     const obsoleteLines = new Set<string>();
+    const tipText = await gitOut(git, ["show", `${baseRef}:${path}`]);
+    const tipLineList = tipText.split("\n");
+    const baseLineList = status === "M"
+      ? (await gitOut(git, ["show", `${mergeBase}:${path}`])).split("\n")
+      : [];
     if (status === "M") {
-      const tipText = await gitOut(git, ["show", `${baseRef}:${path}`]);
       const tipValues = numericValues(tipText);
-      const tipLines = new Set(tipText.split("\n").map((l) => l.trim()));
+      const tipLines = new Set(tipLineList.map((l) => l.trim()));
       for (const section of sections) {
         for (const line of section.removed) {
-          for (const value of numericValues(line)) {
-            if (!tipValues.has(value)) obsoleteValues.add(value);
-          }
           const trimmed = line.trim();
+          if (!COMMENT_LINE.test(trimmed)) {
+            for (const value of numericValues(line)) {
+              if (tipValues.has(value)) continue;
+              const names = obsoleteValues.get(value) ?? new Set<string>();
+              for (const name of identifiersOf(trimmed)) names.add(name);
+              obsoleteValues.set(value, names);
+            }
+          }
           if (isDeliveredLine(trimmed) && !tipLines.has(trimmed)) {
             obsoleteLines.add(trimmed);
           }
@@ -367,13 +464,26 @@ async function deliveredFilesOf(
       }
     }
     const deliveredLines = new Set<string>();
+    const deliveredCounts = new Map<string, number>();
     for (const section of sections) {
       for (const line of section.added) {
         const trimmed = line.trim();
-        if (isDeliveredLine(trimmed)) deliveredLines.add(trimmed);
+        if (!isDeliveredLine(trimmed) || deliveredLines.has(trimmed)) continue;
+        deliveredLines.add(trimmed);
+        deliveredCounts.set(
+          trimmed,
+          countOf(tipLineList, trimmed) - countOf(baseLineList, trimmed),
+        );
       }
     }
-    files.push({ path, status, obsoleteValues, deliveredLines, obsoleteLines });
+    files.push({
+      path,
+      status,
+      obsoleteValues,
+      deliveredLines,
+      deliveredCounts,
+      obsoleteLines,
+    });
   }
   return files;
 }
@@ -399,17 +509,42 @@ async function branchChangedFiles(
   return [...new Set(names.filter((name) => !isExcludedPath(name)))];
 }
 
-/** The value and drop findings of the result's own changes against the base. */
-function regressionFindings(
+/**
+ * True when an added line re-adds an obsolete value as the fix's contract,
+ * not by coincidence: the value is distinctive, or the line sits in the fix's
+ * own file, restates a line the fix removed, or names what the removed line
+ * named.
+ */
+function isContractMatch(
+  file: DeliveredFile,
+  value: string,
+  path: string,
+  text: string,
+): boolean {
+  if (isDistinctiveValue(value) || path === file.path) return true;
+  if (file.obsoleteLines.has(text)) return true;
+  const names = file.obsoleteValues.get(value);
+  if (names === undefined) return false;
+  for (const name of identifiersOf(text)) {
+    if (names.has(name)) return true;
+  }
+  return false;
+}
+
+/**
+ * The value and drop findings of the result's own changes against the base.
+ *
+ * A delivered line counts as dropped only when the result carries fewer copies
+ * of it than the branch's own copies plus the ones the fix delivered, so a
+ * branch deleting unrelated code that shares the line's text is not a drop.
+ */
+async function regressionFindings(
+  git: DeliveredFixGit,
+  sinceRef: string,
+  baseRef: string,
   delivered: readonly DeliveredFile[],
   sections: readonly PatchSection[],
-): DeliveredFixFinding[] {
-  const ownerOf = new Map<string, string>();
-  for (const file of delivered) {
-    for (const value of file.obsoleteValues) {
-      if (!ownerOf.has(value)) ownerOf.set(value, file.path);
-    }
-  }
+): Promise<DeliveredFixFinding[]> {
   const deliveredByPath = new Map<string, DeliveredFile>(
     delivered.map((file) => [file.path, file]),
   );
@@ -431,13 +566,16 @@ function regressionFindings(
     for (const line of section.added) {
       const text = line.trim();
       for (const value of numericValues(text)) {
-        const fixPath = ownerOf.get(value);
-        if (fixPath === undefined) continue;
+        const owner = delivered.find((file) =>
+          file.obsoleteValues.has(value) &&
+          isContractMatch(file, value, section.path, text)
+        );
+        if (owner === undefined) continue;
         if (!firstSeen(`value\0${section.path}\0${text}\0${value}`)) continue;
         findings.push({
           kind,
           path: section.path,
-          fixPath,
+          fixPath: owner.path,
           evidence: clip(text),
           value,
           fixCommits: [],
@@ -449,6 +587,7 @@ function regressionFindings(
   for (const section of sections) {
     const file = deliveredByPath.get(section.path);
     if (file === undefined) continue;
+    let branchLines: string[] | undefined;
     for (const hunk of section.hunks) {
       // A hunk that replaces the line with new code is a reconciliation.
       const restores = hunk.added.some((added) =>
@@ -459,6 +598,19 @@ function regressionFindings(
         const text = line.trim();
         // A line moved within the result is not a drop.
         if (!file.deliveredLines.has(text) || addedAnywhere.has(text)) continue;
+        const deliveredCount = file.deliveredCounts.get(text) ?? 0;
+        if (deliveredCount <= 0) continue;
+        branchLines ??= (await textAt(git, sinceRef, section.path)).split("\n");
+        const tipCount = countOf(
+          (await textAt(git, baseRef, section.path)).split("\n"),
+          text,
+        );
+        const resultCount = tipCount - countOf(section.removed, text) +
+          countOf(section.added, text);
+        // The delivered copies are still there beside the branch's own copies.
+        if (resultCount >= countOf(branchLines, text) + deliveredCount) {
+          continue;
+        }
         if (!firstSeen(`drop\0${section.path}\0${text}`)) continue;
         findings.push({
           kind: "drops-delivered-line",
@@ -591,7 +743,13 @@ async function runCheck(
     ]),
   ).filter((section) => !isExcludedPath(section.path));
 
-  const findings = regressionFindings(delivered, sections);
+  const findings = await regressionFindings(
+    git,
+    sinceRef,
+    baseRef,
+    delivered,
+    sections,
+  );
   const overlaps = await overlapsOf(git, delivered, branchFiles, findings);
   if (findings.length === 0) {
     return { status: "clear", deliveredFiles: delivered.length, overlaps };
