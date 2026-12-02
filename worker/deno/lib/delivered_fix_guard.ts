@@ -150,7 +150,10 @@ const MIN_STEM_CHARS = 3;
 const MIN_DISTINCTIVE_DIGITS = 5;
 const MIN_DISTINCTIVE_SIGNIFICANT = 4;
 const MIN_IDENTIFIER_CHARS = 4;
-const IDENTIFIER = /[A-Za-z_$][\w$]*/g;
+// Require a value bound to an identifier, not merely a name elsewhere on
+// the line (e.g. a function call or an unrelated URL interpolation).
+const BOUND_VALUE = /(?<![\w$])([A-Za-z_$][\w$]*)\s*(?:=(?!=|>)|:{1}(?!:)|===?|!==?|<=?|>=?)\s*(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
+const ASSERTED_VALUE = /\bassertEquals\s*\(\s*(?:[A-Za-z_$][\w$]*\.)*([A-Za-z_$][\w$]*)\s*,\s*(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
 const COMMON_WORDS: ReadonlySet<string> = new Set([
   "async",
   "await",
@@ -356,16 +359,19 @@ function isDistinctiveValue(value: string): boolean {
     value.replace(/0+$/, "").length >= MIN_DISTINCTIVE_SIGNIFICANT;
 }
 
-/** The names on a line that can tie it to a contract, keywords excluded. */
-function identifiersOf(text: string): Set<string> {
+/** Names directly assigned or compared to this value, not arbitrary identifiers. */
+function identifiersOf(text: string, value: string): Set<string> {
   const names = new Set<string>();
-  for (const match of text.matchAll(IDENTIFIER)) {
-    const name = match[0];
-    if (
-      name.length >= MIN_IDENTIFIER_CHARS &&
-      !COMMON_WORDS.has(name.toLowerCase())
-    ) {
-      names.add(name);
+  for (const pattern of [BOUND_VALUE, ASSERTED_VALUE]) {
+    for (const match of text.matchAll(pattern)) {
+      const name = match[1]!;
+      if (
+        match[2]!.replace(/[_,]/g, "") === value &&
+        name.length >= MIN_IDENTIFIER_CHARS &&
+        !COMMON_WORDS.has(name.toLowerCase())
+      ) {
+        names.add(name);
+      }
     }
   }
   return names;
@@ -387,7 +393,7 @@ async function textAt(
 
 function isDeliveredLine(trimmed: string): boolean {
   return trimmed.length >= MIN_DELIVERED_LINE_CHARS &&
-    /[A-Za-z0-9]/.test(trimmed);
+    !COMMENT_LINE.test(trimmed) && /[A-Za-z0-9]/.test(trimmed);
 }
 
 function clip(text: string): string {
@@ -453,7 +459,7 @@ async function deliveredFilesOf(
             for (const value of numericValues(line)) {
               if (tipValues.has(value)) continue;
               const names = obsoleteValues.get(value) ?? new Set<string>();
-              for (const name of identifiersOf(trimmed)) names.add(name);
+              for (const name of identifiersOf(trimmed, value)) names.add(name);
               obsoleteValues.set(value, names);
             }
           }
@@ -525,7 +531,7 @@ function isContractMatch(
   if (file.obsoleteLines.has(text)) return true;
   const names = file.obsoleteValues.get(value);
   if (names === undefined) return false;
-  for (const name of identifiersOf(text)) {
+  for (const name of identifiersOf(text, value)) {
     if (names.has(name)) return true;
   }
   return false;
@@ -565,6 +571,7 @@ async function regressionFindings(
       : "restores-obsolete-value";
     for (const line of section.added) {
       const text = line.trim();
+      if (COMMENT_LINE.test(text)) continue;
       for (const value of numericValues(text)) {
         const owner = delivered.find((file) =>
           file.obsoleteValues.has(value) &&
