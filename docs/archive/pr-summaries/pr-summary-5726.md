@@ -278,7 +278,7 @@ Issue numbers this diff cites as provenance:
   - the handover entry is excluded;
   - line order is irrelevant;
   - the token round-trips, and a malformed token is rejected.
-- Added `worker/deno/tests/work_fingerprint_recording_5726_test.ts`, 5 tests:
+- Added `worker/deno/tests/work_fingerprint_recording_5726_test.ts`, 6 tests:
   - the token is appended only when recorded;
   - it round-trips through the release body and the tally;
   - `preserveRunWip` against a real temporary git repo: two resumed no-change
@@ -287,7 +287,14 @@ Issue numbers this diff cites as provenance:
   - a look-alike token on a non-worker line is ignored;
   - the resumed no-change run sets no `preserved`/`state.preservedWip`, and its
     `workFingerprint` round-trips through the `**Work fingerprint:**` line and
-    the tally.
+    the tally;
+  - the whole chain for two resumed, unchanged timeouts: the real
+    `preserveRunWip` fills the run state, `outcomeForResult`
+    (`worker/deno/lib/issue_worker.ts`, the one place the state's fingerprint
+    reaches the release outcome, called by `workOnIssueRecorded`) derives the
+    outcome, the real release body is rendered and parsed, and
+    `decideSelfHealRecovery` fed that written tally returns `decompose`; red
+    when the `workFingerprint` pass-through in `outcomeForResult` is removed.
 - Added `worker/deno/tests/self_heal_recovery_5726_test.ts`, 21 tests:
   - productive resume;
   - repeated no-progress → decompose, or narrow-scope;
@@ -330,9 +337,14 @@ Issue numbers this diff cites as provenance:
   `runGhCommand` returns no JSON, which yields a `lookupError` and leaves the
   run unchanged (`tests/execute_phase_context_budget_test.ts`,
   `tests/resume_handover_phase_771_test.ts`).
-- After the PR #5732 review fixes: the 39 tests in the four `*5726*` files and
+- After the PR #5732 review fixes: the 40 tests in the four `*5726*` files and
   the neighbouring execute-phase, heartbeat, run-outcome, preservation and
   claim-runway suites pass; the full gate is re-run by the worker.
+- After the second PR #5732 review fix (`outcomeForResult` extracted from
+  `workOnIssueRecorded`, new chain test): the four `*5726*` files plus
+  `issue_worker_test.ts`, `run_callback_provider_5163_test.ts` and
+  `timeout_extension_report_768_test.ts` pass (216 tests); the full gate was not
+  re-run on this head.
 - `./quality.sh < /dev/null` on 130e59fb0 (the PR #5732 review fixes): **PASSED
   (with skipped checks)**; config integration and checkov skipped as below.
 - `./quality.sh < /dev/null` on 94df7ceda: **PASSED (with skipped checks)**.

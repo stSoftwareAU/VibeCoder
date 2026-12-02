@@ -16,6 +16,8 @@ import {
   renderHeartbeatBody,
 } from "../lib/heartbeat_storage.ts";
 import type { RunOutcome } from "../lib/run_outcome.ts";
+import { outcomeForResult } from "../lib/issue_worker.ts";
+import { decideSelfHealRecovery } from "../lib/self_heal_recovery.ts";
 import { preserveRunWip } from "../lib/phases/run_wip_preservation.ts";
 import { createMockDeps } from "../lib/issue_worker_wiring.ts";
 import type { PhaseState } from "../lib/issue_worker_types.ts";
@@ -190,6 +192,7 @@ const lastRun: {
   preserved?: unknown;
   statePreserved?: unknown;
   stateWorkFingerprint?: string;
+  state?: PhaseState;
 } = {};
 
 /** One simulated run: `start` is HEAD when the run began, as execute_phase sets it. */
@@ -245,6 +248,7 @@ async function runPreserve(
   lastRun.preserved = result.preserved;
   lastRun.statePreserved = state.preservedWip;
   lastRun.stateWorkFingerprint = state.workFingerprint;
+  lastRun.state = state;
   return state.preservedWip?.workFingerprint ?? state.workFingerprint;
 }
 
@@ -271,4 +275,64 @@ Deno.test("an unchanged resumed run's fingerprint round-trips without naming a W
     parseReleaseAttemptFromBody(body)?.text ?? "",
     "work=" + FP,
   );
+});
+
+Deno.test("an unchanged resumed timeout reaches the release and drives decompose through the run state (Issue #5726)", async () => {
+  const repo = await Deno.makeTempDir({ prefix: "fp5726-flow-" });
+  try {
+    await git(repo, "init", "-q");
+    await git(repo, "config", "user.name", "T");
+    await git(repo, "config", "user.email", "t@example.com");
+    await commit(repo, { "src/a.ts": "a\n" });
+    // Run 1: real work, preserved on the branch.
+    let start = await head(repo);
+    await commit(repo, { "src/b.ts": "b\n" });
+    await runPreserve(repo, 88, start, false);
+    // Run 2 and 3: resumed and unchanged, as the open draft PR leaves them.
+    const attempts = [];
+    for (let i = 0; i < 2; i++) {
+      start = await head(repo);
+      await runPreserve(repo, 88, start, true);
+      const state = lastRun.state!;
+      assertEquals(state.preservedWip, undefined, "nothing was preserved");
+      // The real state to outcome hop, then the real release render and parse.
+      const outcome = outcomeForResult(
+        {
+          success: false,
+          phase: "execute",
+          reason: "Claude timed out",
+          category: "timeout",
+        } as never,
+        state,
+        Date.now() - 3_500_000,
+      );
+      assert(outcome.kind === "no_pr");
+      assertEquals(outcome.workFingerprint, state.workFingerprint);
+      const body = renderHeartbeatBody({
+        machineId: "vibe-coder-1-0f8e2a1b-1c2d-4e3f-8a9b-0c1d2e3f4a5b",
+        host: "vibe-coder-1",
+        epoch: i,
+        released: true,
+        outcome,
+      }, () => 1_700_000_000);
+      assertStringIncludes(
+        body,
+        `**Work fingerprint:** work=${state.workFingerprint}.`,
+      );
+      const attempt = parseReleaseAttemptFromBody(body);
+      assert(attempt);
+      assertStringIncludes(attempt.text, `work=${state.workFingerprint}`);
+      attempts.push(attempt);
+    }
+    // The written tally feeds the decision.
+    const decision = decideSelfHealRecovery({
+      attempts,
+      analysisOnly: false,
+      longJobLabels: [],
+      planningHandoffAvailable: true,
+    });
+    assertEquals(decision.action, "decompose");
+  } finally {
+    await Deno.remove(repo, { recursive: true });
+  }
 });
