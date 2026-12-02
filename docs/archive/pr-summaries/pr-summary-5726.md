@@ -54,13 +54,13 @@ are still partial (see below). Part of #5726.
   second timeout. The shortcut now yields only when the run's branch fingerprint
   differs from the last recorded timeout's. A run the fleet did not stop whose
   fingerprint equals it falls through to the timeout failure, so the tally shows
-  `[timeout A, timeout A]` and the next claim decomposes. A run with no fingerprint
-  to compare (lookup failed, git unreadable, or the self-heal decision carries
-  no latest timeout fingerprint: an analysis-only issue, or a newest attempt
-  that was an external stall, delivered or `other`) and a fleet-stopped run
-  keep the shortcut: the first is absent evidence and the second is a fleet
-  stop, not a wording guess. The superseded (merged or closed PR) exit is
-  evaluated after it and is unaffected.
+  `[timeout A, timeout A]` and the next claim decomposes. A run with no
+  fingerprint to compare (lookup failed, git unreadable, or the self-heal
+  decision carries no latest timeout fingerprint: an analysis-only issue, or a
+  newest attempt that was an external stall, delivered or `other`) and a
+  fleet-stopped run keep the shortcut: the first is absent evidence and the
+  second is a fleet stop, not a wording guess. The superseded (merged or closed
+  PR) exit is evaluated after it and is unaffected.
 - The tally reader trusts the same fleet set as the claim-evidence reader
   (`resolveFleetMaintenanceAuthorSet`: this host, `fleet_pr_authors`,
   `service_accounts`), never the human `allowed_authors`.
@@ -256,8 +256,8 @@ Issue numbers this diff cites as provenance:
   verifier finding; `resolveFleetMaintenanceAuthorSet`; tested)
 - **violation** — PR #5732 review: the tally reader took the newest tally, the
   open-draft shortcut hid a repeated timeout, old-shape wording was false for
-  long-job issues, and `PreservedRunWip.workFingerprint` was read only by a
-  test — evidence: `worker/deno/lib/self_heal_recovery.ts`,
+  long-job issues, and `PreservedRunWip.workFingerprint` was read only by a test
+  — evidence: `worker/deno/lib/self_heal_recovery.ts`,
   `worker/deno/lib/phases/execute_phase.ts`,
   `worker/deno/lib/phases/run_wip_preservation.ts` — reason: fixed in this diff
   (fullest-tally helper shared with the token-scope bound; the shortcut yields
