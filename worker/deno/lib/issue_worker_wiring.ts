@@ -541,6 +541,12 @@ export interface InfrastructureDeps {
 /** Quality — quality gate, helpers. */
 export interface QualityDeps {
   runQualityGate: typeof runQualityGate;
+  /**
+   * Why a new build step must not start in the checkout (Issue #4360).
+   * Production leaves it unset and gets `parkInFlightBuild`; a test passes
+   * one over a fake ephemeral root (Issue #5739).
+   */
+  parkBuild?: (checkoutPath: string) => Promise<string | null>;
   formatSummary: typeof formatSummary;
   /** Collect check-agnostic diffable findings for the baseline-aware gate (Issue #2604). */
   collectDiffableGateFindings: typeof collectDiffableGateFindings;
