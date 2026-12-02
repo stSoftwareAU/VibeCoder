@@ -299,21 +299,5 @@ gate-repair section it extends).
 - **Full gate:** not run on this head; `ee46d087d` passed `./quality.sh`
   (`Result: PASSED (with skipped checks)`).
 - **Not checked:** no live fleet run; no end-to-end parity run; the
-  `mergeBaseIntoBranch` unread-tip refusal has no test.
-
-## Review follow-up (partial)
-
-- Comment detection no longer reads code as a comment: only a shebang (`#!/`) is
-  a `#!` comment, `#![attr]`, `--flag`, `#field` and `* <number>` lines are
-  code. Real-git fixtures cover each, and a re-wrapped block comment stays
-  clear.
-- Bound names accept simple type annotations; the typed fixture's proxy line
-  differs in text from the removed line, so only the name can match.
-- A generic member name (`status`, `code`, `value`, `length` and similar) no
-  longer ties a value to a fix, and a delivered line re-wrapped inside a hunk's
-  new text is not reported as dropped.
-- The "held by `behind_target`" claims are removed from the hand-off comment,
-  `docs/MERGE.md` and `docs/INTERNALS.md`; the GitHub-side `update-branch`
-  refresh is named as unguarded.
-- Still open: the GitHub-side branch refresh is not guarded, and merges absent
-  from this checkout were not replayed.
+  `mergeBaseIntoBranch` unread-tip refusal has no test; the GitHub-side branch
+  refresh is not guarded; merges absent from this checkout were not replayed.
