@@ -126,6 +126,10 @@ Deno.test("detectRunInterrupted - matches assorted in-progress phrasings", () =>
       "The run ran out of time before I could finish.",
       "I haven't finished yet — will resume shortly.",
       "quality checks are still running",
+      "I am not done yet.",
+      "The run is not complete.",
+      "The migration is not done yet.",
+      "Not done: tests are still running.",
     ]
   ) {
     assert(detectRunInterrupted(s), `expected interrupted: ${s}`);
@@ -139,6 +143,10 @@ Deno.test("detectRunInterrupted - does NOT match a genuine analysis conclusion",
       "No change is needed because the behaviour is already correct.",
       "I reviewed the code and recommend splitting the function.",
       "The root cause is a race condition in the cache layer.",
+      "Not done: the measurement itself; no workflow dispatched.",
+      "**Not done:** no schema change and no migration.",
+      "**Not done**: no workflow dispatched.",
+      "Not complete: production measurement requires AWS read access.",
       "",
     ]
   ) {
@@ -150,6 +158,35 @@ Deno.test("detectRunInterrupted - is tail-only (an early mention that recovered 
   const output = "Still cloning the repo...\n" + "done.\n".repeat(20) +
     "Applied the fix and committed.";
   assertEquals(detectRunInterrupted(output), false);
+});
+
+Deno.test("detectRunInterrupted - a finished answer ending in a Not done: line is not interrupted (Issue #5707)", () => {
+  // GRQ-AutoTrader#6387 run vibe-mx5n8tmk (Mac-Ultra-M2): the transcript ended
+  // subtype=success, so the run finished. Its closing "Not done:" line lists
+  // the work it deliberately left out; that is a summary, not interruption.
+  const answer = [
+    "**Decision for you:** one of these has to happen before **23 December 2026**, when the 23 November reads start expiring:",
+    "",
+    "1. Merge `milestone/verification-follow-ups` into `Develop`, then run:",
+    "   ```sh",
+    "   gh workflow run owner-read-check.yml --ref Develop -f dpl_gap_date=2026-11-23",
+    "   ```",
+    '2. Or run the "How to measure" steps in that record somewhere with AWS read access to `broker-observations`, or with an agent key that can read the live portfolio.',
+    "",
+  ];
+  const finishedTail = [
+    ...answer,
+    "Not done: the measurement itself (pre-market, regular and after-hours counts, largest gaps and over-five-minute intervals); `./quality.sh`, the reviewers and the PR-summary check (there was no diff); no workflow dispatched.",
+  ].join("\n");
+  assertEquals(detectRunInterrupted(finishedTail), false);
+
+  // Positive control: the same answer closing on a genuine in-progress line
+  // is still interrupted, so the Not done: exemption does not blind the guess.
+  const interruptedTail = [
+    ...answer,
+    "Not done yet — the quality gate is still running.",
+  ].join("\n");
+  assertEquals(detectRunInterrupted(interruptedTail), true);
 });
 
 Deno.test("usage limit - an exhausted provider balance (HTTP 402) is a usage limit, not a task failure (Issue #2613)", () => {
