@@ -26,7 +26,7 @@
 import { fetchIssueData } from "./issue_data.ts";
 import { isFleetAuthor } from "./fleet_authors.ts";
 import {
-  parseAttemptBlock,
+  parseFullestAttemptTally,
   parseReleaseAttemptFromBody,
   type ReleaseAttempt,
 } from "./heartbeat_storage.ts";
@@ -75,16 +75,9 @@ function isTokenScopeAttempt(attempt: ReleaseAttempt): boolean {
 export function countConsecutiveTokenScopeReleases(
   bodies: readonly string[],
 ): number {
-  let attempts: ReleaseAttempt[] = [];
-  let total = 0;
-  for (const body of bodies) {
-    const tally = parseAttemptBlock(body);
-    if (tally && tally.total > total) {
-      total = tally.total;
-      attempts = tally.attempts;
-    }
-  }
-  if (total === 0) {
+  const tally = parseFullestAttemptTally(bodies);
+  let attempts: ReleaseAttempt[] = tally?.attempts ?? [];
+  if (!tally) {
     const single = bodies.map(parseReleaseAttemptFromBody)
       .filter((a): a is ReleaseAttempt => a !== null).at(-1);
     attempts = single ? [single] : [];

@@ -377,6 +377,12 @@ export interface PhaseState {
    */
   preservedWip?: PreservedWip;
   /**
+   * Fingerprint of a resumed branch this run left unchanged (Issue #5726),
+   * set by `preserveRunWip` when there was nothing to preserve. Carried onto
+   * the `no_pr` outcome so the attempt tally shows the run made no progress.
+   */
+  workFingerprint?: string;
+  /**
    * Security-fix gate verdicts observed during THIS run (Issue #1575), oldest
    * first.
    *
