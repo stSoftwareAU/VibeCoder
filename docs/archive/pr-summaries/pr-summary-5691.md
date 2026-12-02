@@ -285,3 +285,11 @@ gate-repair section it extends).
   `Result: PASSED (with skipped checks)`.
 - **Not checked:** no live fleet run; no end-to-end parity run; the
   `mergeBaseIntoBranch` unread-tip refusal has no test.
+
+## Review follow-up (partial)
+
+- Added real-Git regression fixtures and narrowed comment-prefix matching so shell `--flag` continuations, TypeScript `#private` fields and Rust `#[attribute]` lines remain visible to the guard.
+- Bound names now accept simple type annotations, with TypeScript and Rust constant regression fixtures.
+- The delivered-file scan ignores submodule pointer changes (gitlinks are not text blobs), with an independent-branch merge fixture.
+- These changes were pushed through the GitHub connector; the Deno fixtures have not been executed locally. CI remains separate from review approval.
+- Still open: the generic-name false-positive case, rewrapped non-comment text and surviving delivered text, remaining historical merge fixtures and 700-merge replay, and the unguarded GitHub-side branch refresh. This is not a complete review repair and the change requests must remain active until addressed.
