@@ -1,0 +1,188 @@
+/**
+ * Tests for self-healing recovery wired into the live execute phase
+ * (Issue #5726): repeated no-progress timeouts decompose through planning
+ * before any billed agent call; a prior hand-off narrows the scope; productive
+ * timeouts and lookup outages change nothing.
+ */
+
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import { workOnIssueExecuteClaude } from "../lib/phases/execute_phase.ts";
+import { createMockDeps } from "../lib/issue_worker_wiring.ts";
+import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
+import {
+  formatAttemptBlock,
+  type ReleaseAttempt,
+} from "../lib/heartbeat_storage.ts";
+import { buildPlanningHandoffMarker } from "../lib/planning_handoff.ts";
+import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
+import type { GitHubClient } from "../types.ts";
+
+const FP1 = "0123456789ab";
+const FP2 = "ba9876543210";
+const ISSUE = 42;
+
+interface Calls {
+  addLabel: string[];
+  postComment: string[];
+}
+
+function stubClient(calls: Calls): GitHubClient {
+  return {
+    getIssue: () => {
+      throw new Error("stub: getIssue not implemented");
+    },
+    getIssueComments: () => Promise.resolve([]),
+    addLabel: (_r, _n, label) => {
+      calls.addLabel.push(label);
+      return Promise.resolve();
+    },
+    removeLabel: () => Promise.resolve(),
+    postComment: (_r, _n, body) => {
+      calls.postComment.push(body);
+      return Promise.resolve(undefined);
+    },
+    editIssue: () => Promise.resolve(),
+    assignIssue: () => Promise.resolve(),
+    unassignIssue: () => Promise.resolve(),
+    closeIssue: () => Promise.resolve(),
+  };
+}
+
+const timeoutAttempt = (fp: string): ReleaseAttempt => ({
+  epoch: 0,
+  host: "h",
+  text: `no PR (\`timeout\`, phase \`execute\`) work=${fp}`,
+});
+
+/** A fleet-authored release comment carrying the real tally block. */
+function releaseComment(fps: string[]) {
+  const attempts = fps.map(timeoutAttempt);
+  return {
+    author: { login: "testbot" },
+    body: `Released\n${
+      formatAttemptBlock({ total: attempts.length, attempts })
+    }`,
+  };
+}
+
+function issueThread(
+  fps: string[],
+  extraComments: Array<{ author: { login: string }; body: string }> = [],
+): string {
+  return JSON.stringify({
+    labels: [{ name: "work-on" }],
+    comments: [releaseComment(fps), ...extraComments],
+  });
+}
+
+function ctxFor(): IssueContext {
+  return {
+    repo: "org/repo",
+    issueNumber: ISSUE,
+    issueTitle: "Oversized issue",
+    issueBody: "Do a lot of work.",
+    issueLabels: ["work-on"],
+    issueComments: "",
+    githubUser: "testbot",
+    config: buildDefaultWorkerConfig(),
+  };
+}
+
+function stateFor(): PhaseState {
+  return {
+    branchName: "issue-42-oversized",
+    baseBranch: "main",
+    defaultBranch: "main",
+    repoPath: "/tmp/test-repo",
+    clarityStatus: "not_assessed",
+    claudeOutput: "",
+    executeStartTime: 0,
+    baselineQualityPassed: true,
+    baselineQualityOutput: "",
+  };
+}
+
+function harness(
+  ghAnswer: () => Promise<string>,
+) {
+  const calls: Calls = { addLabel: [], postComment: [] };
+  const agent = { prompts: [] as string[] };
+  const warns: string[] = [];
+  const deps = createMockDeps({
+    logger: { warn: ((m: string) => void warns.push(m)) as never },
+    github: {
+      createClient: () => stubClient(calls),
+      runGhCommand: (args: string[]) =>
+        args[0] === "issue" && args[1] === "view"
+          ? ghAnswer()
+          : Promise.resolve(""),
+    },
+    claude: {
+      runClaudeWithRetry: ((opts: { prompt: string }) => {
+        agent.prompts.push(opts.prompt);
+        return Promise.resolve({
+          ok: true,
+          value: { output: "done", exitCode: 0, timedOut: false },
+        });
+      }) as never,
+    },
+    git: {
+      runGitCommand: (() =>
+        Promise.resolve({
+          ok: true,
+          value: { stdout: "M src/main.ts", stderr: "", code: 0 },
+        })) as never,
+    },
+  });
+  return { calls, agent, warns, deps };
+}
+
+Deno.test("execute_phase self-heal - repeated no-progress timeouts decompose before any agent call (Issue #5726)", async () => {
+  const h = harness(() => Promise.resolve(issueThread([FP1, FP1])));
+  const result = await workOnIssueExecuteClaude(ctxFor(), stateFor(), h.deps);
+
+  assertEquals(result.status, "early_exit");
+  assertEquals((result as { reason: string }).reason, "self_heal_decomposed");
+  assertEquals(h.agent.prompts.length, 0, "no billed invocation");
+  assertEquals(h.calls.addLabel, [ctxFor().config.planningLabel]);
+  assertEquals(h.calls.postComment.length, 1);
+  assertStringIncludes(h.calls.postComment[0]!, "## Handed off to planning");
+});
+
+Deno.test("execute_phase self-heal - a prior hand-off narrows the scope instead (Issue #5726)", async () => {
+  const h = harness(() =>
+    Promise.resolve(issueThread([FP1, FP1], [{
+      author: { login: "someone" },
+      body: buildPlanningHandoffMarker(),
+    }]))
+  );
+  const result = await workOnIssueExecuteClaude(ctxFor(), stateFor(), h.deps);
+
+  assertEquals(result.status, "continue");
+  assertEquals(h.agent.prompts.length, 1);
+  assertStringIncludes(h.agent.prompts[0]!, `Part of #${ISSUE}`);
+  assertStringIncludes(h.agent.prompts[0]!, "## Recovery");
+  assertEquals(h.calls.addLabel, [], "no second hand-off");
+  assertEquals(h.calls.postComment, []);
+});
+
+Deno.test("execute_phase self-heal - productive timeouts add no recovery note (Issue #5726)", async () => {
+  const h = harness(() => Promise.resolve(issueThread([FP1, FP2])));
+  const result = await workOnIssueExecuteClaude(ctxFor(), stateFor(), h.deps);
+
+  assertEquals(result.status, "continue");
+  assertEquals(h.agent.prompts.length, 1);
+  assert(!h.agent.prompts[0]!.includes("## Recovery"));
+  assertEquals(h.calls.addLabel, []);
+});
+
+Deno.test("execute_phase self-heal - a lookup failure proceeds and warns (Issue #5726)", async () => {
+  const h = harness(() => Promise.reject(new Error("gh outage")));
+  const result = await workOnIssueExecuteClaude(ctxFor(), stateFor(), h.deps);
+
+  assertEquals(result.status, "continue");
+  assertEquals(h.agent.prompts.length, 1);
+  assert(!h.agent.prompts[0]!.includes("## Recovery"));
+  assert(h.warns.some((w) => w.includes("Self-heal lookup failed")));
+  assertEquals(h.calls.addLabel, []);
+});

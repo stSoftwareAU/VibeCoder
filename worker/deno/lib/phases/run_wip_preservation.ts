@@ -32,6 +32,7 @@ import {
   handoverFileUrl,
   type PreservedWip,
 } from "../preserved_wip_branch.ts";
+import { computeWorkFingerprint } from "../work_fingerprint.ts";
 import { writeHandoverNote } from "../handover_note.ts";
 import { buildScheduledReleaseReason } from "../failure_diagnosis.ts";
 import { classifyRunFailure } from "../run_outcome_classifier.ts";
@@ -291,6 +292,45 @@ function buildHandoverOnlyWipCommitMessage(issueNumber: number): string {
  * branch alone is correct, a broken link is not.
  */
 async function resolvePreservedWip(
+  options: PreserveRunWipOptions,
+): Promise<PreservedWip> {
+  const wip = await resolvePreservedBranch(options);
+  const workFingerprint = await resolveWorkFingerprint(options);
+  return workFingerprint ? { ...wip, workFingerprint } : wip;
+}
+
+/**
+ * Fingerprint of the branch tree, excluding the handover note which changes
+ * every run (Issue #5726). Undefined when git cannot be asked — never guessed.
+ */
+async function resolveWorkFingerprint(
+  options: PreserveRunWipOptions,
+): Promise<string | undefined> {
+  const { state, deps, issueNumber } = options;
+  const tree = await deps.git.runGitCommand(["ls-tree", "-r", "HEAD"], {
+    cwd: state.repoPath,
+  });
+  if (!tree.ok || tree.value.code !== 0) {
+    deps.logger.warn(
+      "Could not fingerprint the preserved branch — the release records no " +
+        "work fingerprint (Issue #5726)",
+      {
+        branch: state.branchName,
+        error: tree.ok
+          ? `git ls-tree exited ${tree.value.code}: ` +
+            (tree.value.stderr.trim() || "(no output)")
+          : tree.error.message,
+      },
+    );
+    return undefined;
+  }
+  return await computeWorkFingerprint(
+    tree.value.stdout,
+    issueNumber !== undefined ? [handoverFilePath(issueNumber)] : [],
+  );
+}
+
+async function resolvePreservedBranch(
   options: PreserveRunWipOptions,
 ): Promise<PreservedWip> {
   const { state, deps, issueNumber, repo } = options;

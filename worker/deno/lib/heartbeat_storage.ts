@@ -28,6 +28,10 @@ import {
   type PreservedWip,
 } from "./preserved_wip_branch.ts";
 import {
+  formatWorkFingerprintToken,
+  parseWorkFingerprint,
+} from "./work_fingerprint.ts";
+import {
   HEARTBEAT_FILE_PREFIX,
   HEARTBEAT_MARKER_FILE_PREFIX,
 } from "./worker_state_paths.ts";
@@ -273,7 +277,11 @@ export const MAX_ATTEMPTS = MAX_MILESTONES;
 
 const ATTEMPTS_HEADING = "**Attempts on this issue:**";
 
-/** One attempt's outcome text for the tally line. */
+/**
+ * One attempt's outcome text for the tally line. A `no_pr` outcome that
+ * preserved work ends with its `work=<hash>` token (Issue #5726), so a later
+ * run can tell a productive timeout from a repeat of identical work.
+ */
 export function describeAttemptOutcome(
   outcome: RunOutcome | undefined,
 ): string {
@@ -288,10 +296,14 @@ export function describeAttemptOutcome(
           getFailureCategoryDisplay(outcome.blocked.category)
         }\`)`
         : `raised #${outcome.prNumber}`;
-    case "no_pr":
+    case "no_pr": {
+      const fingerprint = outcome.preservedWip?.workFingerprint;
       return `no PR (\`${
         getFailureCategoryDisplay(outcome.category)
-      }\`, phase \`${normaliseMilestoneText(outcome.phase)}\`)`;
+      }\`, phase \`${normaliseMilestoneText(outcome.phase)}\`)${
+        fingerprint ? ` ${formatWorkFingerprintToken(fingerprint)}` : ""
+      }`;
+    }
     case "no_pr_expected":
       return `no PR expected (phase \`${
         normaliseMilestoneText(outcome.phase)
@@ -400,7 +412,9 @@ export function parseAttemptBlock(body: string): ReleaseAttemptTally | null {
  * Reconstruct the single attempt a released body without a tally block
  * represents (the first release on a thread renders no block), from its
  * visible line: host, finish clock and outcome. Null when the body is not a
- * released shape.
+ * released shape. A `work=<hash>` token on the `**Work in progress:**` line is
+ * carried onto the `no PR (...)` text so the fingerprint survives the first
+ * release (Issue #5726).
  */
 export function parseReleaseAttemptFromBody(
   body: string,
@@ -428,6 +442,9 @@ export function parseReleaseAttemptFromBody(
       : `raised #${raised[1]}`;
   } else if (outcome) {
     text = `no PR (\`${outcome[1]}\`${phase ? `, phase \`${phase[1]}\`` : ""})`;
+    const wipLine = /\*\*Work in progress:\*\*(.*)$/m.exec(body);
+    const fingerprint = wipLine ? parseWorkFingerprint(wipLine[1]!) : undefined;
+    if (fingerprint) text += ` ${formatWorkFingerprintToken(fingerprint)}`;
   } else if (/no PR expected for this phase/.test(rest)) {
     text = "no PR expected";
   }
@@ -525,15 +542,21 @@ export const OUTCOME_WIP_MAX_LENGTH = 400;
  * A line that does not fit drops the handover clause and keeps the branch:
  * half a URL is a broken link, and the branch is the part a reader cannot do
  * without. Only a branch name long enough to blow the bound on its own is
- * ever truncated.
+ * ever truncated. The work fingerprint (Issue #5726) is appended after the
+ * bounded text so truncation can never cut it.
  */
 function renderPreservedWipClause(preserved: PreservedWip): string {
   const full = describePreservedBranch(preserved);
   const text = full.length <= OUTCOME_WIP_MAX_LENGTH
     ? full
     : describePreservedBranch({ branch: preserved.branch });
+  const fingerprint = preserved.workFingerprint;
   return `\n**Work in progress:** ${
     boundOutcomeText(text, OUTCOME_WIP_MAX_LENGTH)
+  }${
+    fingerprint
+      ? ` Work fingerprint: ${formatWorkFingerprintToken(fingerprint)}.`
+      : ""
   }`;
 }
 

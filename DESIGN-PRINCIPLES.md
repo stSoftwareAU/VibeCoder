@@ -46,7 +46,9 @@ to complete that issue; nothing more from a person is needed or wanted.
   production deploy, a reading days later) is recorded as an owner step, never
   as a criterion. The issue run has no escape hatch: it finishes, or it ends on
   one of the defined markers (already resolved, blocked on an open issue,
-  deferred for data, sent to planning) and is otherwise retried.
+  deferred for data, sent to planning) and is otherwise retried. A repeated
+  timeout that left the work unchanged is itself sent to planning, or has its
+  scope narrowed, rather than retried the same way (see below).
 - **A crash is not an answer.** A run that failed, made no model turn, or
   stopped early is retried on the normal ladder. It is never read as "nothing
   to do".
@@ -108,6 +110,34 @@ every existing recovery path already satisfies them. A gap needs a concrete
 automated remedy and observable recovery evidence. The rejected supervised
 test proposal is recorded in
 [the containment analysis](docs/security/agent-containment-gap-analysis.md).
+
+### Repeated timeouts change the recovery, not the host
+
+A timeout that repeats on identical work is evidence the issue is too large for
+one run, so the worker changes the recovery instead of repeating the run
+(Issue #5726). The evidence is durable and structured, never elapsed time: the
+attempt tally on the release comments plus a `work=<hex>` fingerprint of the
+branch tree, recorded when the worker preserves the work. A comment without a
+fingerprint is unknown progress, not no progress. The decision reuses the
+attempt tally, WIP preservation, the adaptive claim runway, the `failed-once`
+cooldown, the dependency gate and the audited planning hand-off. It adds no
+scheduler, label, cooldown or retry ladder, and defers dependency deadlocks
+to the dependency gate (Issue #5725).
+
+```mermaid
+flowchart TD
+    A["Attempt tally + work fingerprints"] --> X{"Analysis-only, dependency-blocked<br/>or newest attempt an external stall?"}
+    X -->|yes| D["Proceed or defer<br/>(existing owners; never decomposed)"]
+    X -->|no| N{"Timeouts since last delivery"}
+    N -->|"two, same fingerprint"| P["Decompose via planning hand-off<br/>(else narrow scope)"]
+    N -->|"fingerprints differ"| R["Resume the exact branch"]
+    N -->|"one, long-job label"| P
+    N -->|"one"| R
+```
+
+Decomposed sub-issues carry every original criterion so the parent can still
+complete; nothing is handed to a person. Details, owners and the action table:
+[Repeated timeouts change the recovery](docs/workflows/issue-processing.md#repeated-timeouts-change-the-recovery-issue-5726).
 
 ### Generous resources, strict boundary
 

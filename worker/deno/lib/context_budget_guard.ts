@@ -9,7 +9,11 @@
  * 1. `buildContextComponents` — one assembly of the prompt component
  *    breakdown, so both phases measure the same thing.
  * 2. `handOffOversizedIssueToPlanning` — what happens when the prompt still
- *    does not fit after the phase trimmed the comment and CI-log history.
+ *    does not fit after the phase trimmed the comment and CI-log history. It
+ *    also serves the Issue #5726 self-heal recovery (repeated no-progress
+ *    timeouts, or a long-job issue that timed out). When the hand-off is
+ *    refused, the self-heal caller narrows the run's scope instead, while the
+ *    context-budget caller still fails into the failed-once ladder.
  *
  * The ceiling never hands the issue to a human (Issue #4298). It used to add
  * `needs-human` and ask a person to split the issue or trim its thread; both
@@ -142,14 +146,17 @@ export interface OversizedIssueHandoff {
 }
 
 /**
- * Send an issue whose prompt cannot fit the window to planning (Issue #4298).
+ * Send an issue to planning: one whose prompt cannot fit the window (Issue
+ * #4298), or one the Issue #5726 self-heal recovery gives up on after repeated
+ * no-progress timeouts or a long-job timeout.
  *
  * Reuses the `vibe-needs-planning` hand-off (Issue #2688) and its two trust
  * conditions: the `work-on` anchor that lets label security trust the
  * worker's own `planning`, and no earlier hand-off on the thread. When either
- * fails, nothing is applied and `applied: false` is returned, so the phase
- * fails and the issue walks the normal `failed-once` ladder — it is never
- * handed to a human.
+ * fails, nothing is applied and `applied: false` is returned. The
+ * context-budget caller then fails the phase so the issue walks the normal
+ * `failed-once` ladder; the self-heal caller narrows the run's scope instead.
+ * Neither hands the issue to a human.
  */
 export async function handOffOversizedIssueToPlanning(
   opts: OversizedIssueHandoff,
@@ -157,8 +164,8 @@ export async function handOffOversizedIssueToPlanning(
   const { ghClient, repo, issueNumber, logger } = opts;
   if (!opts.issueLabels.includes(PLANNING_HANDOFF_ANCHOR)) {
     logger.warn(
-      `Context budget ceiling: no \`${PLANNING_HANDOFF_ANCHOR}\` anchor, so ` +
-        "the planning hand-off is not trusted — retrying instead",
+      `Planning hand-off: no \`${PLANNING_HANDOFF_ANCHOR}\` anchor, so ` +
+        "the hand-off is not trusted — retrying instead",
       { repo, issueNumber },
     );
     return { applied: false };
@@ -172,8 +179,8 @@ export async function handOffOversizedIssueToPlanning(
   });
   if (repeat) {
     logger.warn(
-      "Context budget ceiling: the issue was already handed to planning " +
-        "once — retrying instead",
+      "Planning hand-off: the issue was already handed to planning " +
+        "once — not handing it off again",
       { repo, issueNumber },
     );
     return { applied: false };

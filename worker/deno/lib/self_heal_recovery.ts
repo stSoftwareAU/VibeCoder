@@ -1,0 +1,314 @@
+/**
+ * Self-healing recovery for oversized issues and repeated timeouts
+ * (Issue #5726).
+ *
+ * Reads the durable attempt tally the worker already writes on its release
+ * comments and decides the recovery for the next run: resume the exact branch
+ * after a productive timeout, decompose (or narrow the scope) after a repeated
+ * timeout that left the work unchanged, and defer stalls the issue did not
+ * cause. The decision is a pure function of structured evidence (attempt
+ * outcomes, work fingerprints, labels), never of elapsed time.
+ *
+ * Australian English throughout (behaviour, organisation).
+ */
+
+import {
+  parseAttemptBlock,
+  parseReleaseAttemptFromBody,
+  type ReleaseAttempt,
+} from "./heartbeat_storage.ts";
+import { parseWorkFingerprint } from "./work_fingerprint.ts";
+import { DEFAULT_LONG_JOB_LABELS } from "./claim_runway_evidence.ts";
+import { PLANNING_HANDOFF_ANCHOR } from "./planning_handoff_trust.ts";
+import {
+  hasPriorPlanningHandoff,
+  MAX_PLANNING_REASON_LENGTH,
+} from "./planning_handoff.ts";
+
+export type AttemptKind = "timeout" | "external" | "delivered" | "other";
+
+export interface AttemptSignal {
+  kind: AttemptKind;
+  category?: string;
+  fingerprint?: string;
+}
+
+const TIMEOUT_CATEGORIES = new Set(["timeout", "scheduled-release"]);
+const EXTERNAL_CATEGORIES = new Set([
+  "rate-limit",
+  "killed",
+  "host-disk",
+  "clone-corrupt",
+  "token-scope",
+  "missing-tools",
+  "infrastructure-error",
+  "no-output",
+]);
+
+/** Classify one attempt's outcome text. */
+export function classifyAttemptText(text: string): AttemptSignal {
+  const fingerprint = parseWorkFingerprint(text);
+  const withFp = (s: AttemptSignal): AttemptSignal =>
+    fingerprint ? { ...s, fingerprint } : s;
+  const trimmed = text.trim();
+  if (/^(raised #|superseded by #|PR pending on)/.test(trimmed)) {
+    return withFp({ kind: "delivered" });
+  }
+  const category = /^no PR \(`([^`]+)`/.exec(trimmed)?.[1];
+  if (category && TIMEOUT_CATEGORIES.has(category)) {
+    return withFp({ kind: "timeout", category });
+  }
+  if (category && EXTERNAL_CATEGORIES.has(category)) {
+    return withFp({ kind: "external", category });
+  }
+  return withFp(category ? { kind: "other", category } : { kind: "other" });
+}
+
+/** One repeat = two consecutive timeout attempts with the same fingerprint. */
+export const NO_PROGRESS_REPEAT_LIMIT = 1;
+
+export type SelfHealAction =
+  | "proceed"
+  | "resume"
+  | "defer-external"
+  | "defer-dependency"
+  | "decompose"
+  | "narrow-scope";
+
+export interface SelfHealInput {
+  /** Oldest first. */
+  attempts: readonly ReleaseAttempt[];
+  analysisOnly: boolean;
+  dependencyBlocked: boolean;
+  /** Long-job labels the issue carries (already matched by the caller). */
+  longJobLabels: readonly string[];
+  /** `work-on` anchor present and no prior planning hand-off on the thread. */
+  planningHandoffAvailable: boolean;
+}
+
+export interface SelfHealDecision {
+  action: SelfHealAction;
+  /** Human phrases naming the structured evidence. */
+  evidence: string[];
+  noProgressRepeats: number;
+  latestFingerprint?: string;
+}
+
+/** Decide the recovery for the next run from durable evidence. */
+export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
+  const done = (
+    action: SelfHealAction,
+    evidence: string[],
+    noProgressRepeats = 0,
+    latestFingerprint?: string,
+  ): SelfHealDecision => ({
+    action,
+    evidence,
+    noProgressRepeats,
+    ...(latestFingerprint ? { latestFingerprint } : {}),
+  });
+
+  if (input.analysisOnly) {
+    return done("proceed", [
+      "analysis-only issues are never decomposed; the analysis-only hand-off owns them",
+    ]);
+  }
+  if (input.dependencyBlocked) {
+    return done("defer-dependency", [
+      "the dependency gate's event-driven deferral owns this issue; it is never decomposed or retried with the same prompt",
+    ]);
+  }
+
+  const signals = input.attempts.map((a) => classifyAttemptText(a.text));
+  const lastDelivered = signals.map((s) => s.kind).lastIndexOf("delivered");
+  const streak = signals.slice(lastDelivered + 1);
+  const newest = streak.at(-1);
+  if (newest?.kind === "external") {
+    return done("defer-external", [
+      `the newest attempt stalled on \`${newest.category}\`, which the issue did not cause; the transient cooldown paces it`,
+    ]);
+  }
+
+  const run: AttemptSignal[] = [];
+  for (const s of streak.filter((s) => s.kind !== "external").reverse()) {
+    if (s.kind !== "timeout") break;
+    run.unshift(s);
+  }
+
+  let repeats = 0;
+  for (let i = run.length - 1; i > 0; i--) {
+    const a = run[i]!.fingerprint;
+    if (!a || a !== run[i - 1]!.fingerprint) break;
+    repeats++;
+  }
+  const latest = run.at(-1)?.fingerprint;
+  const split: SelfHealAction = input.planningHandoffAvailable
+    ? "decompose"
+    : "narrow-scope";
+
+  if (repeats >= NO_PROGRESS_REPEAT_LIMIT) {
+    return done(
+      split,
+      [
+        `${repeats + 1} consecutive timeouts left the work unchanged (${
+          latest ? `work=${latest}` : "no fingerprint"
+        })`,
+      ],
+      repeats,
+      latest,
+    );
+  }
+  const [prev, last] = run.slice(-2);
+  // Productive progress outranks the size label: give such runs the existing
+  // bounded runway (Issue #5726).
+  const productive = run.length >= 2 && !!prev!.fingerprint &&
+    !!last!.fingerprint && prev!.fingerprint !== last!.fingerprint;
+  if (productive) {
+    return done(
+      "resume",
+      [
+        `${run.length} consecutive timeouts changed the work (${
+          prev!.fingerprint
+        } to ${last!.fingerprint}); resuming the exact branch`,
+      ],
+      repeats,
+      latest,
+    );
+  }
+  if (input.longJobLabels.length > 0 && run.length >= 1) {
+    return done(
+      split,
+      [
+        `${run.length} timeout${
+          run.length === 1 ? "" : "s"
+        } on an issue labelled ${
+          input.longJobLabels.map((l) => `\`${l}\``).join(", ")
+        }`,
+      ],
+      repeats,
+      latest,
+    );
+  }
+  if (run.length === 1) {
+    return done(
+      "resume",
+      [
+        "one timeout so far; resuming the exact branch",
+      ],
+      repeats,
+      latest,
+    );
+  }
+  return done("proceed", [], repeats, latest);
+}
+
+/** Attempts from fleet-authored comment bodies, oldest first. */
+export function readAttemptsFromComments(
+  fleetCommentBodies: readonly string[],
+): ReleaseAttempt[] {
+  for (let i = fleetCommentBodies.length - 1; i >= 0; i--) {
+    const tally = parseAttemptBlock(fleetCommentBodies[i]!);
+    if (tally) return tally.attempts;
+  }
+  return fleetCommentBodies
+    .map(parseReleaseAttemptFromBody)
+    .filter((a): a is ReleaseAttempt => a !== null);
+}
+
+/** Reason for the planning hand-off that decomposes the issue. */
+export function buildSelfHealPlanningReason(
+  decision: SelfHealDecision,
+  branch?: string,
+): string {
+  const evidence = decision.evidence.join("; ");
+  return `Self-heal: ${evidence}. Plan sub-issues carrying every original acceptance criterion so the parent can complete. Reuse ${
+    branch ? `branch \`${branch}\`` : "the existing issue branch"
+  } and any open PR or child issue; do not duplicate them. Keep a mandatory atomic change inside one sub-issue. Create no follow-ups beyond the sub-issues.`
+    .slice(0, MAX_PLANNING_REASON_LENGTH);
+}
+
+/** Note appended to the execute prompt when the scope must narrow. */
+export function buildNarrowScopePromptNote(
+  decision: SelfHealDecision,
+  issueNumber: number,
+): string {
+  return `\n\n## Recovery — narrow this run's scope
+
+Earlier attempts on this issue: ${
+    decision.evidence.join("; ")
+  }. Repeating the full-size task is not recovery. Resume from the checked-out issue branch; never restart.
+
+Deliver the smallest independently testable and mergeable slice that fits this run. Raise it as \`Part of #${issueNumber}\` and record every original acceptance criterion in the closure block (\`met\`/\`partial\`/\`missing\`) so none is dropped. Do not split a mandatory atomic change across unsafe intermediate states. Do not file follow-up issues or hand the issue to a human.
+`;
+}
+
+export interface SelfHealLookup {
+  decision: SelfHealDecision;
+  lookupError?: string;
+}
+
+/** Load the recovery decision for an issue. Never throws. */
+export async function loadSelfHealDecision(options: {
+  repo: string;
+  issueNumber: number;
+  ghCommandFn: (args: string[]) => Promise<string>;
+  fleetAuthors: readonly string[];
+  analysisOnly: boolean;
+  dependencyBlocked?: boolean;
+  longJobLabels?: readonly string[];
+}): Promise<SelfHealLookup> {
+  const failed = (lookupError: string): SelfHealLookup => ({
+    decision: { action: "proceed", evidence: [], noProgressRepeats: 0 },
+    lookupError,
+  });
+  let parsed: {
+    labels?: Array<{ name?: unknown }>;
+    comments?: Array<{ body?: unknown; author?: { login?: unknown } }>;
+  };
+  try {
+    const raw = await options.ghCommandFn([
+      "issue",
+      "view",
+      String(options.issueNumber),
+      "--repo",
+      options.repo,
+      "--json",
+      "labels,comments",
+    ]);
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    return failed(err instanceof Error ? err.message : String(err));
+  }
+
+  const fleet = new Set(
+    options.fleetAuthors.map((a) => a.trim().toLowerCase()).filter(Boolean),
+  );
+  const labels = (parsed.labels ?? [])
+    .map((l) => l?.name)
+    .filter((n): n is string => typeof n === "string");
+  const comments = (parsed.comments ?? []).filter((c) =>
+    typeof c?.body === "string"
+  ) as Array<{ body: string; author?: { login?: unknown } }>;
+  const fleetBodies = comments
+    .filter((c) => {
+      const login = c.author?.login;
+      return typeof login === "string" && fleet.has(login.trim().toLowerCase());
+    })
+    .map((c) => c.body);
+
+  const configured = new Set(
+    (options.longJobLabels ?? DEFAULT_LONG_JOB_LABELS).map((l) =>
+      l.toLowerCase()
+    ),
+  );
+  return {
+    decision: decideSelfHealRecovery({
+      attempts: readAttemptsFromComments(fleetBodies),
+      analysisOnly: options.analysisOnly,
+      dependencyBlocked: options.dependencyBlocked ?? false,
+      longJobLabels: labels.filter((l) => configured.has(l.toLowerCase())),
+      planningHandoffAvailable: labels.includes(PLANNING_HANDOFF_ANCHOR) &&
+        !comments.some((c) => hasPriorPlanningHandoff(c.body)),
+    }),
+  };
+}

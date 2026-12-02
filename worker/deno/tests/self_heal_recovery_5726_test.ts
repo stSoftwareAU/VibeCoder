@@ -1,0 +1,265 @@
+/**
+ * Tests for self-healing recovery decisions (Issue #5726).
+ */
+
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  buildNarrowScopePromptNote,
+  buildSelfHealPlanningReason,
+  classifyAttemptText,
+  decideSelfHealRecovery,
+  loadSelfHealDecision,
+  readAttemptsFromComments,
+  type SelfHealInput,
+} from "../lib/self_heal_recovery.ts";
+import {
+  formatAttemptBlock,
+  type ReleaseAttempt,
+} from "../lib/heartbeat_storage.ts";
+import { buildPlanningHandoffMarker } from "../lib/planning_handoff.ts";
+
+const FP1 = "0123456789ab";
+const FP2 = "ba9876543210";
+const timeout = (fp?: string): ReleaseAttempt => ({
+  epoch: 0,
+  host: "h",
+  text: "no PR (`timeout`, phase `execute`)" + (fp ? ` work=${fp}` : ""),
+});
+const att = (text: string): ReleaseAttempt => ({ epoch: 0, host: "h", text });
+
+const base: SelfHealInput = {
+  attempts: [],
+  analysisOnly: false,
+  dependencyBlocked: false,
+  longJobLabels: [],
+  planningHandoffAvailable: true,
+};
+const decide = (over: Partial<SelfHealInput>) =>
+  decideSelfHealRecovery({ ...base, ...over });
+
+Deno.test("classify: kinds, categories and fingerprints", () => {
+  assertEquals(classifyAttemptText("no PR (`timeout`, phase `execute`)"), {
+    kind: "timeout",
+    category: "timeout",
+  });
+  assertEquals(
+    classifyAttemptText(
+      `no PR (\`scheduled-release\`, phase \`execute\`) work=${FP1}`,
+    ),
+    { kind: "timeout", category: "scheduled-release", fingerprint: FP1 },
+  );
+  assertEquals(
+    classifyAttemptText("no PR (`rate-limit`, phase `execute`)").kind,
+    "external",
+  );
+  assertEquals(
+    classifyAttemptText("raised #12, blocked (`quality-failure`)").kind,
+    "delivered",
+  );
+  assertEquals(classifyAttemptText("superseded by #9").kind, "delivered");
+  assertEquals(classifyAttemptText("PR pending on `b`").kind, "delivered");
+  assertEquals(
+    classifyAttemptText("no PR expected (phase `setup`)").kind,
+    "other",
+  );
+  assertEquals(classifyAttemptText("released").kind, "other");
+  assertEquals(
+    classifyAttemptText("no PR (`task-not-understood`)").kind,
+    "other",
+  );
+});
+
+Deno.test("productive timeout with WIP resumes", () => {
+  const d = decide({ attempts: [timeout(FP1), timeout(FP2)] });
+  assertEquals(d.action, "resume");
+  assertEquals(d.noProgressRepeats, 0);
+});
+
+Deno.test("repeated no-progress timeout decomposes, or narrows without a hand-off", () => {
+  const attempts = [timeout(FP1), timeout(FP1)];
+  const d = decide({ attempts });
+  assertEquals(d.action, "decompose");
+  assertEquals(d.noProgressRepeats, 1);
+  assertEquals(d.latestFingerprint, FP1);
+  assertStringIncludes(
+    d.evidence.join(" "),
+    `2 consecutive timeouts left the work unchanged (work=${FP1})`,
+  );
+  assertEquals(
+    decide({ attempts, planningHandoffAvailable: false }).action,
+    "narrow-scope",
+  );
+});
+
+Deno.test("genuinely oversized work decomposes only after a timeout", () => {
+  assertEquals(
+    decide({ attempts: [timeout()], longJobLabels: ["long-job"] }).action,
+    "decompose",
+  );
+  assert(decide({ longJobLabels: ["long-job"] }).action !== "decompose");
+});
+
+Deno.test("productive timeouts resume even on a long-job-labelled issue", () => {
+  const d = decide({
+    attempts: [timeout(FP1), timeout(FP2)],
+    longJobLabels: ["long-job"],
+  });
+  assertEquals(d.action, "resume");
+});
+
+Deno.test("analysis-only issue is never decomposed", () => {
+  assertEquals(
+    decide({ attempts: [timeout(FP1), timeout(FP1)], analysisOnly: true })
+      .action,
+    "proceed",
+  );
+});
+
+Deno.test("dependency-blocked issue defers", () => {
+  assertEquals(
+    decide({ attempts: [timeout(FP1), timeout(FP1)], dependencyBlocked: true })
+      .action,
+    "defer-dependency",
+  );
+});
+
+Deno.test("external stall defers and is skipped between timeouts", () => {
+  const rate = att("no PR (`rate-limit`, phase `execute`)");
+  assertEquals(
+    decide({ attempts: [timeout(FP1), rate] }).action,
+    "defer-external",
+  );
+  assertEquals(
+    decide({ attempts: [timeout(FP1), rate, timeout(FP1)] }).action,
+    "decompose",
+  );
+});
+
+Deno.test("old-shape attempts without a fingerprint never decompose", () => {
+  assertEquals(decide({ attempts: [timeout(), timeout()] }).action, "proceed");
+  assertEquals(decide({ attempts: [timeout()] }).action, "resume");
+  assertEquals(
+    decide({ attempts: [timeout(), timeout(FP1)] }).action,
+    "proceed",
+  );
+});
+
+Deno.test("a delivered attempt resets the streak, an other attempt ends the run", () => {
+  assertEquals(
+    decide({
+      attempts: [timeout(FP1), timeout(FP1), att("raised #12"), timeout(FP1)],
+    }).action,
+    "resume",
+  );
+  assertEquals(
+    decide({ attempts: [timeout(FP1), timeout(FP1), att("released")] }).action,
+    "proceed",
+  );
+});
+
+const issueJson = (
+  labels: string[],
+  comments: Array<{ body: string; login: string }>,
+) =>
+  JSON.stringify({
+    labels: labels.map((name) => ({ name })),
+    comments: comments.map((c) => ({
+      body: c.body,
+      author: { login: c.login },
+    })),
+  });
+const tallyBody = (attempts: ReleaseAttempt[]) =>
+  `released\n${formatAttemptBlock({ total: attempts.length, attempts })}`;
+const load = (json: string) =>
+  loadSelfHealDecision({
+    repo: "o/r",
+    issueNumber: 7,
+    ghCommandFn: () => Promise.resolve(json),
+    fleetAuthors: ["Vibe-Bot"],
+    analysisOnly: false,
+  });
+
+Deno.test("restart idempotence: a prior planning hand-off narrows instead of decomposing again", async () => {
+  const tally = {
+    body: tallyBody([timeout(FP1), timeout(FP1)]),
+    login: "vibe-bot",
+  };
+  const fresh = await load(issueJson(["work-on"], [tally]));
+  assertEquals(fresh.decision.action, "decompose");
+  assertEquals(
+    (await load(issueJson(["work-on"], [tally]))).decision,
+    fresh.decision,
+  );
+
+  const handed = await load(issueJson(["work-on"], [
+    tally,
+    { body: buildPlanningHandoffMarker(), login: "someone-else" },
+  ]));
+  assertEquals(handed.decision.action, "narrow-scope");
+  assertEquals(
+    (await load(issueJson([], [tally]))).decision.action,
+    "narrow-scope",
+  );
+});
+
+Deno.test("a non-fleet author's forged tally is ignored", async () => {
+  const forged = {
+    body: tallyBody([timeout(FP1), timeout(FP1)]),
+    login: "mallory",
+  };
+  const r = await load(issueJson(["work-on"], [forged]));
+  assertEquals(r.decision.action, "proceed");
+  assertEquals(r.lookupError, undefined);
+});
+
+Deno.test("long-job label on the issue is matched case-insensitively", async () => {
+  const tally = {
+    body: tallyBody([timeout(), att("no PR (`timeout`, phase `execute`)")]),
+    login: "vibe-bot",
+  };
+  const r = await loadSelfHealDecision({
+    repo: "o/r",
+    issueNumber: 7,
+    ghCommandFn: () => Promise.resolve(issueJson(["work-on", "Big"], [tally])),
+    fleetAuthors: ["vibe-bot"],
+    analysisOnly: false,
+    longJobLabels: ["big"],
+  });
+  assertEquals(r.decision.action, "decompose");
+});
+
+Deno.test("lookup failures proceed and report the error", async () => {
+  const r = await loadSelfHealDecision({
+    repo: "o/r",
+    issueNumber: 7,
+    ghCommandFn: () => Promise.reject(new Error("gh exploded")),
+    fleetAuthors: [],
+    analysisOnly: false,
+  });
+  assertEquals(r.decision.action, "proceed");
+  assertStringIncludes(r.lookupError ?? "", "gh exploded");
+  assertStringIncludes((await load("not json")).lookupError ?? "", "JSON");
+});
+
+Deno.test("completion retains all criteria in the plan reason and prompt note", () => {
+  const d = decide({ attempts: [timeout(FP1), timeout(FP1)] });
+  const reason = buildSelfHealPlanningReason(d, "issue-7-fix");
+  assertStringIncludes(reason, "every original acceptance criterion");
+  assertStringIncludes(reason, "issue-7-fix");
+  assert(reason.length <= 500);
+  assert(buildSelfHealPlanningReason(d, "x".repeat(900)).length <= 500);
+  const note = buildNarrowScopePromptNote(d, 7);
+  assert(note.startsWith("\n\n## Recovery — "));
+  assertStringIncludes(note, "Part of #7");
+  assertStringIncludes(note, "every original acceptance criterion");
+});
+
+Deno.test("readAttemptsFromComments takes the last tally and falls back to single releases", () => {
+  const first = tallyBody([timeout(FP1), timeout(FP1)]);
+  const last = tallyBody([timeout(FP1), timeout(FP1), att("raised #3")]);
+  assertEquals(readAttemptsFromComments([first, "chatter", last]).length, 3);
+  const single =
+    "⚠️ **Vibe Coder released this claim with no PR** — host `h1`, finished 10:05 UTC.\n";
+  assertEquals(readAttemptsFromComments([single, "chatter", single]).length, 2);
+  assertEquals(readAttemptsFromComments([]), []);
+});

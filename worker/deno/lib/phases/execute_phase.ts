@@ -32,6 +32,12 @@ import { HostDiskParkError } from "../heavy_build_gate.ts";
  */
 
 import { redactSecrets } from "../secret_redaction.ts";
+import {
+  buildNarrowScopePromptNote,
+  buildSelfHealPlanningReason,
+  loadSelfHealDecision,
+} from "../self_heal_recovery.ts";
+import { hasAnalysisOnlyMarker } from "../analysis_only.ts";
 import { tokenEconomizerSpawnOptions } from "../token_economizer_plugin.ts";
 import { summariseTokenEconomizerRun } from "../token_economizer_run_stats.ts";
 import { CLAUDE_PROVIDER_ID } from "../agent_provider.ts";
@@ -1070,10 +1076,13 @@ async function executeClaudeBody(
   // user prompt, so the budget check below measures it like any other prompt
   // input. Independent of `enable_session_resume` and of the provider: the
   // committed file is the contract, a `--resume` transcript is the bonus.
+  // Issue #5726: the narrow-scope recovery note, set below before the first
+  // measurement; it rides every rebuild of the prompt, trimmed history too.
+  let selfHealNote = "";
   const withPriorProgress = (prompt: string): string =>
-    state.resumedFromCheckpoint
+    (state.resumedFromCheckpoint
       ? prompt + buildPriorProgressNote(issueNumber, state.handoverNote)
-      : prompt;
+      : prompt) + selfHealNote;
 
   // --- CodeGraph repo-context index (Issue #2159, part of #2145) ---
   // Prepared against the checkout the agent will work in — the same path it
@@ -1141,6 +1150,70 @@ async function executeClaudeBody(
     rtk.applyPrompt(
       graft.applyPrompt(codegraph.applyPrompt(withPriorProgress(prompt))),
     );
+
+  // --- Self-healing recovery (Issue #5726) ---
+  // Read before the billed call: repeated timeouts that left the work
+  // unchanged mean the same prompt will time out again, so decompose through
+  // planning, or narrow this run's scope when planning cannot take it. A
+  // lookup outage never invents a decomposition.
+  const selfHeal = await loadSelfHealDecision({
+    repo,
+    issueNumber,
+    ghCommandFn: deps.github.runGhCommand,
+    fleetAuthors: resolveFleetAuthors(
+      ctx.githubUser,
+      config.allowedAuthors,
+      config.fleetPrAuthors ?? [],
+    ),
+    analysisOnly: hasAnalysisOnlyMarker(issueBody),
+    longJobLabels: config.claimLongJobLabels,
+  });
+  if (selfHeal.lookupError) {
+    logger.warn(
+      "Self-heal lookup failed — proceeding unchanged (Issue #5726)",
+      {
+        repo,
+        issueNumber,
+        error: selfHeal.lookupError,
+      },
+    );
+  } else {
+    logger.info("Self-heal recovery decision (Issue #5726)", {
+      repo,
+      issueNumber,
+      action: selfHeal.decision.action,
+      evidence: selfHeal.decision.evidence,
+    });
+    if (selfHeal.decision.action === "decompose") {
+      const handoff = await handOffOversizedIssueToPlanning({
+        ghClient: deps.github.createClient(logger),
+        repo,
+        issueNumber,
+        githubUser: ctx.githubUser,
+        issueLabels: ctx.issueLabels,
+        reason: buildSelfHealPlanningReason(
+          selfHeal.decision,
+          state.branchName,
+        ),
+        logger,
+        ensureLabelExists: deps.github.ensureLabelExists,
+      });
+      if (handoff.applied) {
+        return {
+          category: "unknown",
+          status: "early_exit",
+          reason: "self_heal_decomposed",
+          ...(handoff.outcome ? { outcome: handoff.outcome } : {}),
+        };
+      }
+    }
+    if (
+      selfHeal.decision.action === "narrow-scope" ||
+      selfHeal.decision.action === "decompose"
+    ) {
+      selfHealNote = buildNarrowScopePromptNote(selfHeal.decision, issueNumber);
+    }
+  }
   let userPrompt = applyRunLines(basePrompt);
 
   // --- Context budget hard ceiling (Issue #3713) ---
