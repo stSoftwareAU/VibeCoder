@@ -56,10 +56,10 @@ intent. No scan runs when a fix lands on the default branch, so this is Part of
 - **Value findings are contract matches, not bare value matches.** A value the
   fix removed from code (never from a comment only) is reported when the result
   re-adds it and either the value is distinctive (five or more digits, four of
-  them significant, such as 30,840) or the adding line is in the fix's own
-  file, restates a line the fix removed, or names an identifier the removed
-  line carried. A short or round value such as an HTTP 502 in an unrelated test
-  is therefore not reported (test:
+  them significant, such as 30,840) or the adding line is in the fix's own file,
+  restates a line the fix removed, or names an identifier the removed line
+  carried. A short or round value such as an HTTP 502 in an unrelated test is
+  therefore not reported (test:
   `an unrelated test carrying a short value the fix removed is clear`). A
   delivered line is reported as dropped only when the result carries fewer
   copies of it than the branch's own copies plus the copies the fix delivered,
@@ -250,9 +250,9 @@ gate-repair section it extends).
     re-added under the removed line's identifier, which is regressed.
 - **Replay over real merges:** `checkDeliveredFixes` was replayed on merges
   902a225d6 and 6268290c3 (`sinceRef` = first parent, `baseRef` = second
-  parent). 902a225d6 is now `clear`. 6268290c3 is still `regressed`: three
-  "HTTP 502" test lines match the removed line through a shared identifier.
-  This false positive is still open.
+  parent). 902a225d6 is now `clear`. 6268290c3 is still `regressed`: three "HTTP
+  502" test lines match the removed line through a shared identifier. This false
+  positive is still open.
 - **Red without the change:** the `ensurePrMergeable` refusal test fails on
   main, because there the merge is kept and pushed. The milestone sync tests
   fail on main, because the obsolete cap is pushed.
