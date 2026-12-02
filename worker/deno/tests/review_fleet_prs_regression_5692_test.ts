@@ -1376,3 +1376,30 @@ Deno.test("known limit, pinned: a removal offset by an added statement of the sa
   assertEquals(loss.lost, ["assertEquals(a, 1);"]);
   assertEquals(loss.removed, []);
 });
+
+Deno.test("PowerShell block comments cannot hide removed Pester protection", async () => {
+  const path = "tests/Fee.Tests.ps1";
+  const kept = "It 'kept' {\n  1 | Should -Be 1\n";
+  const assertion = "  2 | Should -Be 2\n";
+  const second = "It 'removed' {\n  3 | Should -Be 3\n}\n";
+  const base = kept + assertion + "}\n" + second;
+  const quoted = "$literal = '<#'\n";
+  const cases = [
+    [base, kept + "  <#\n" + assertion + "  #>\n}\n" + second],
+    [base, kept + assertion + "}\n<#\n" + second + "#>\n"],
+    [quoted + base, quoted + kept + assertion + "}\n"],
+  ];
+  const pr = { testChanges: { removed: [], edited: [path] } };
+  for (const [before, after] of cases) {
+    const result = await assess({
+      base: { [path]: before },
+      head: { [path]: after },
+    }, { pr, testChanges: "trivial" });
+    assertFinding(result, "test protection removed with no review note");
+  }
+  const unchanged = await assess({
+    base: { [path]: quoted + base },
+    head: { [path]: quoted + base },
+  }, { pr, testChanges: "trivial" });
+  assertEquals(unchanged.findings, []);
+});
