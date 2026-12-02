@@ -3577,7 +3577,7 @@ flowchart TD
     G -- "regressed or<br/>unverified" --> R
     R --> H
     G -- clear --> OKC["PR raised on the<br/>updated head, no comment"]
-    H --> C["PR raised anyway<br/>+ one hand-off comment<br/>(ladder, or pre-merge gate<br/>for a delivered-fix case)"]
+    H --> C["PR raised anyway<br/>+ one hand-off comment<br/>(ladder, or a reconcile-the-branch<br/>note for a delivered-fix case)"]
     style H fill:#e9c46a,stroke:#b08968,color:#000
     style R fill:#e9c46a,stroke:#b08968,color:#000
     style C fill:#c1121f,stroke:#780000,color:#fff

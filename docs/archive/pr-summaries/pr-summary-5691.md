@@ -59,8 +59,9 @@ intent. No scan runs when a fix lands on the default branch, so this is Part of
   fix removed from code (never from a comment only) is reported when the result
   re-adds it and either the value is distinctive (five or more digits, four of
   them significant, such as 30,840) or the adding line is in the fix's own file,
-  restates a line the fix removed, or names an identifier the removed line
-  carried. A short or round value such as an HTTP 502 in an unrelated test is
+  restates a line the fix removed, or binds the value to an identifier the
+  removed line carried (a generic member name such as `status` or `code` does
+  not count). A short or round value such as an HTTP 502 in an unrelated test is
   therefore not reported (test:
   `an unrelated test carrying a short value the fix removed is clear`). A
   delivered line is reported as dropped only when the result carries fewer
