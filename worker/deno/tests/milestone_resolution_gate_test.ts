@@ -1243,3 +1243,147 @@ Deno.test("verifyResolvedTree - an ordinary skipped type check carries no landUn
 
   assertEquals(outcome.landUnverified, undefined);
 });
+
+// ---------------------------------------------------------------------------
+// A tree with no Deno or Cargo project, verified by its quality.sh (Issue #5731)
+//
+// A Node repository has a package.json and a committed quality.sh but no
+// deno.json(c) or Cargo.toml. The production type check has nothing to check
+// and reports `skipped`; the gate used to return that at once, so such a tree
+// could never be verified even though its own quality.sh could verify it.
+// These tests do not inject the type check, so the production default decides.
+// ---------------------------------------------------------------------------
+
+async function nodeTree(withQualityScript: boolean): Promise<string> {
+  const dir = await makeAgentReachableTempDir("issue-5731-gate-");
+  await Deno.writeTextFile(
+    `${dir}/package.json`,
+    '{"name":"web","scripts":{"test":"node scripts/run-jest.js"}}',
+  );
+  if (withQualityScript) {
+    await Deno.writeTextFile(`${dir}/quality.sh`, "#!/bin/bash\nexit 0\n");
+  }
+  return dir;
+}
+
+type NodeRunnerResult = {
+  code: number;
+  output: string;
+  accountUnavailable?: string;
+};
+
+/** Answers by its input: only the repository's own quality.sh passes. */
+function qualityScriptRunner(
+  dir: string,
+  calls: ResolutionTask[],
+  quality: NodeRunnerResult = { code: 0, output: "" },
+) {
+  return (task: ResolutionTask): Promise<NodeRunnerResult> => {
+    calls.push(task);
+    if (
+      task.kind === "script" && task.args[0] === "quality.sh" &&
+      task.dir === dir
+    ) {
+      return Promise.resolve(quality);
+    }
+    return Promise.resolve({ code: 1, output: "unexpected task" });
+  };
+}
+
+Deno.test("verifyResolvedTree - a Node tree with a quality.sh is verified by it alone (Issue #5731)", async () => {
+  const dir = await nodeTree(true);
+  const calls: ResolutionTask[] = [];
+  try {
+    const outcome = await verifyResolvedTree(
+      dir,
+      qualityScriptRunner(dir, calls),
+    );
+    assertEquals(outcome.status, "passed");
+    assertEquals(calls.length, 1);
+    assertEquals(calls[0]?.kind, "script");
+    assertEquals(calls[0]?.args, ["quality.sh"]);
+    assertStringIncludes(outcome.detail, "quality.sh");
+    assertStringIncludes(outcome.detail, "no Issue #974 type check ran");
+    assertEquals(outcome.detail.includes("deno task check"), false);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("verifyResolvedTree - a failing quality.sh on a Node tree refuses the resolution (Issue #5731)", async () => {
+  const dir = await nodeTree(true);
+  const calls: ResolutionTask[] = [];
+  try {
+    const outcome = await verifyResolvedTree(
+      dir,
+      qualityScriptRunner(dir, calls, {
+        code: 1,
+        output: "FAIL src/app.test.tsx",
+      }),
+    );
+    assertEquals(outcome.status, "failed");
+    assertStringIncludes(outcome.detail, "quality.sh");
+    assertStringIncludes(outcome.output, "FAIL src/app.test.tsx");
+    assertEquals(outcome.cause, "tree-check-failed");
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("verifyResolvedTree - a Node tree with no quality.sh stays skipped (Issue #5731)", async () => {
+  const dir = await nodeTree(false);
+  const calls: ResolutionTask[] = [];
+  try {
+    const outcome = await verifyResolvedTree(
+      dir,
+      qualityScriptRunner(dir, calls),
+    );
+    assertEquals(outcome.status, "skipped");
+    assertEquals(calls.length, 0);
+    assertStringIncludes(outcome.detail, "Issue #974");
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("verifyResolvedTree - a quality.sh left to CI on a Node tree is never passed (Issue #5731)", async () => {
+  const dir = await nodeTree(true);
+  const calls: ResolutionTask[] = [];
+  try {
+    const outcome = await verifyResolvedTree(
+      dir,
+      qualityScriptRunner(dir, calls, {
+        code: 1,
+        output: "",
+        accountUnavailable: "gate account unavailable",
+      }),
+    );
+    assertEquals(outcome.status, "skipped");
+    assertStringIncludes(outcome.detail, "quality.sh");
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("verifyResolvedTree - quality.sh does not stand in for a project whose type check was skipped (Issue #5731)", async () => {
+  const dir = await tree({ check: "deno check" });
+  await Deno.writeTextFile(`${dir}/quality.sh`, "#!/bin/bash\nexit 0\n");
+  const calls: ResolutionTask[] = [];
+  try {
+    const outcome = await verifyResolvedTree(
+      dir,
+      qualityScriptRunner(dir, calls),
+      () =>
+        Promise.resolve({
+          status: "skipped" as const,
+          detail: "cargo build skipped — left to CI",
+          output: "",
+          cargoSkipped: true,
+        }),
+    );
+    assertEquals(outcome.status, "skipped");
+    assertEquals(calls.length, 0);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
