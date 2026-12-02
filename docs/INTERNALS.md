@@ -3595,15 +3595,19 @@ what the trusted base tip changed since the branch's merge base with it (the
 - **`restores-obsolete-value`**: a numeric value of three or more digits
   (`30_840`, `30,840` and `30840` are the same value) that the fix removed from
   a delivered file and that the fix file's own text at the base tip no longer
-  contains, re-added by the result in any non-excluded file. It is a value
-  match, not a contract match: an unrelated line adding the same number is also
-  reported.
+  contains, re-added by the result in a non-excluded file. Comment-only lines
+  are excluded. Values of at least five digits with at least four significant
+  digits (excluding trailing zeroes) are distinctive; other values require the
+  same file, a restored line, or a shared identifier directly bound to or
+  compared with the value.
 - **`stale-test-expectation`**: the same, where the re-adding file is a test
   path.
 - **`drops-delivered-line`**: judged per diff hunk. A line the fix added, removed
   by the result and not re-added anywhere, where the hunk either adds nothing
   (a pure deletion) or puts back a line the fix removed. A hunk that rewrites the
   delivered line into new code is a reconciliation and is not reported.
+  Comment-only lines are excluded. A drop requires fewer copies in the result
+  than the branch's own copies plus the delivered copies.
 
 Each finding cites the file, the line and up to three delivering commits. A git
 failure is `unverified`, never a pass. A later approved change on the base that
