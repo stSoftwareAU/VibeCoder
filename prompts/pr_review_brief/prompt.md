@@ -216,9 +216,10 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    a change you report as `none` is a finding. An edited file it cannot read is
    reported as not scanned, also a finding without an entry. (b) For an
    `expected-value` note whose quote is found in a governing issue and whose
-   file lost statements, a finding when a replaced statement was absent before
-   the oldest base commit since that issue was created that does not cite a
-   governing issue holding the quote, or when that check cannot run.
+   file lost statements, a finding when a replaced statement was introduced by
+   a base commit since that issue was created that does not cite a governing
+   issue holding the quote (parent snapshots walked newest first, renames
+   followed), or when that check cannot run.
    The pre-PR verifier does not run these code checks.
 6. {{PREVIOUS_FINDINGS}}
 7. Repo review checklists: {{REVIEW_CHECKLISTS}}
