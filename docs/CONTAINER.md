@@ -1563,9 +1563,17 @@ disk. So before any decision that could destroy a work volume, the launchers
 ask `reclaim-host-caches` to remove the caches that are safe to regenerate,
 oldest first.
 
+It runs on every launch, whatever the free space (Issue #5744). Waiting for a
+host to run short let caches pile up between crises, and by the time the
+reclaim acted the runs were already parking. On a host with room the command
+runs only its **routine sweep**: it removes caches idle longer than
+`host_cache_reclaim_routine_age_hours` (168, a week, by default), under every
+guard below. On a host that is short it first removes what the target needs,
+then goes on with any caches past the routine age.
+
 ```mermaid
 flowchart TD
-    B{"host below its<br/>claiming floor?"} -->|"no"| N["nothing reclaimed"]
+    B{"host short of floor<br/>plus headroom?"} -->|"no, every launch"| R["routine sweep:<br/>caches idle past<br/>the routine age"]
     B -->|"yes, once per launch"| C["reclaim-host-caches<br/>removes stale caches,<br/>oldest first"]
     C --> F{"floor still<br/>not met?"}
     F -->|"no"| OK["host recovered —<br/>no work volume touched"]
@@ -1579,7 +1587,9 @@ flowchart TD
 - it carries a `CACHEDIR.TAG` whose first line is the standard signature,
   `Signature: 8a477f597d28d172789f06886806bc55`, which build tools write into
   their output directories;
-- it is older than `host_cache_reclaim_min_age_hours` (24 by default);
+- it is older than `host_cache_reclaim_min_age_hours` (24 by default), or, on
+  a host that is not short, older than `host_cache_reclaim_routine_age_hours`
+  (168 by default);
 - no running process names a path inside it. On macOS and Linux the check
   reads each process's command line (`ps`) and, from `lsof`, the files each
   process has as its working directory (`cwd`) and program text (`txt`), plus
@@ -1633,9 +1643,16 @@ timeout, or a tree over the walk's entry budget) is reported as `unmeasured`.
 
 **Where it looks.** `~/src`, `/tmp`, `/private/tmp` and `$TMPDIR`, plus any
 absolute directories listed in `host_cache_reclaim_roots`. The launcher's own
-checkout is passed to the command as a protected path.
+checkout is passed to the command as a protected path. The walk goes six
+levels below each root (Issue #5744), so it reaches an agent worktree's build
+output, `~/src/<repo>/.claude/worktrees/<name>/target`, which sits five levels
+down and was missed by the old four-level walk. It never descends into a
+tagged directory, and it never descends into a hidden directory other than
+`.claude`: `.git`, `.cache` and `.venv` hold tool state, not cargo output,
+and one data cache can hold hundreds of thousands of directories. A hidden
+directory is still checked for a tag itself.
 
-The four keys live in the host's one `.config.json` (see the host-disk keys in
+The five keys live in the host's one `.config.json` (see the host-disk keys in
 [CONFIGURATION.md](CONFIGURATION.md)). The launchers pass the checkout as
 `--base-dir`, and the command resolves the file exactly as
 `container-launch-plan` does: `CONFIG_FILE`, else its alias `CONFIG_PATH`, else
@@ -1647,6 +1664,7 @@ false` in the moved file switches the reclaim off:
 |---|---|---|
 | `host_cache_reclaim_enabled` | `true` | `false` switches the reclaim off. No environment variable overrides it. |
 | `host_cache_reclaim_min_age_hours` | `24` | A cache must be at least this old to be removed. |
+| `host_cache_reclaim_routine_age_hours` | `168` | The routine sweep removes a cache idle at least this long on every launch, whatever the free space (Issue #5744). |
 | `host_cache_reclaim_headroom_gb` | `10` | Free space to reach beyond the claiming floor before the reclaim stops. The 25 GB cargo build headroom applies when it is larger (Issue #4540). |
 | `host_cache_reclaim_roots` | none | Extra absolute directories to search, in addition to the locations above. |
 
@@ -1654,9 +1672,12 @@ false` in the moved file switches the reclaim off:
 `run_core.log`:
 
 - `[HOST_CACHE_RECLAIM] removed <path> (<size>, idle <h> h)` — one per directory
-  removed;
+  removed; the routine sweep's removals end `, routine sweep)`;
 - `[HOST_CACHE_RECLAIM] skipped <path>: <reason>` — a candidate the command
-  kept, and why;
+  kept, and why. Only on a launch that was short: a routine-only sweep runs
+  every launch and does not list the caches it kept;
+- `[HOST_CACHE_RECLAIM] nothing to do: …` — a host with room whose routine
+  sweep found no cache idle long enough;
 - `[HOST_CACHE_RECLAIM] removed cache contents <size>; est. free <size> vs floor <size>`
   — removed file sizes, explicitly separate from measured host recovery;
 - `[HOST_CACHE_RECLAIM] observed host free …` — the before/after host readings

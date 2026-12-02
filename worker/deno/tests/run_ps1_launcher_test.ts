@@ -36,7 +36,6 @@ import { stripContainerfile } from "../lib/containerfile_strip.ts";
 import { activeAgentProvider } from "../lib/agent_provider.ts";
 import { parseContainerManifest } from "../lib/container_manifest.ts";
 import { appleChildOutput } from "../lib/apple_egress_launch.ts";
-import { EPHEMERAL_CARGO_HEADROOM_BYTES } from "../lib/heavy_build_gate.ts";
 import { resolveContainerImageReference } from "../lib/container_image_hash.ts";
 import {
   buildCount,
@@ -1349,15 +1348,13 @@ async function tempDriveFreeGb(): Promise<number | null> {
 }
 
 const DRIVE_FREE_GB = ignore ? null : await tempDriveFreeGb();
-const CARGO_HEADROOM_GB = EPHEMERAL_CARGO_HEADROOM_BYTES / 1_073_741_824;
 
 Deno.test({
   name:
-    "run.ps1 - a host with the floor plus the cargo build headroom free does not run the host cache reclaim (Issues #4498, #4540)",
-  // A floor of zero: the reclaim stays quiet only where the drive itself has
-  // the cargo headroom free, with a margin for writes during the test.
-  ignore: ignore || DRIVE_FREE_GB === null ||
-    DRIVE_FREE_GB < CARGO_HEADROOM_GB + 5,
+    "run.ps1 - a host with the floor plus the cargo build headroom free still runs the host cache reclaim for its routine sweep (Issue #5744)",
+  // A floor of zero: whatever the drive has free, the reclaim runs every
+  // launch, and the command alone decides whether the host is short.
+  ignore,
   fn: async () => {
     const harness = await setupHarness({
       STUB_IMAGE_INSPECT_EXIT: "0",
@@ -1367,12 +1364,9 @@ Deno.test({
     try {
       const outcome = await runLauncher(harness);
       assertEquals(outcome.code, 0, outcome.stderr);
-      assertEquals(
-        await recorded(harness, "reclaim-host-caches"),
-        null,
-        "a host with the cargo headroom free must not reclaim",
-      );
-      assertEquals(outcome.stderr.includes("[HOST_CACHE_RECLAIM]"), false);
+      const args = await recorded(harness, "reclaim-host-caches");
+      assert(args, "every launch must run the routine sweep");
+      assertEquals(argAfter(args, "--floor-kb"), "0");
     } finally {
       await harness.cleanup();
     }
