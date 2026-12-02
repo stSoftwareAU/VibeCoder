@@ -35,6 +35,90 @@ import {
 import { writeHandoverNote } from "../handover_note.ts";
 import { buildScheduledReleaseReason } from "../failure_diagnosis.ts";
 import { classifyRunFailure } from "../run_outcome_classifier.ts";
+import { formatDetailedFailureMessage } from "../failure_message.ts";
+import { redactedTail } from "../redacted_text.ts";
+
+/** What stopped the run, for {@link releaseInterruptedRun}. */
+export interface InterruptedRunRelease {
+  category: "interrupted" | "host_disk";
+  cause: Extract<
+    WipPreservationCause,
+    | "turn-limit"
+    | "executor-unfinished"
+    | "host-disk-park"
+    | "guest-memory-floor"
+  >;
+  prefix: string;
+  detail?: string;
+  logMessage: string;
+  /** The agent process had started, so the tree holds its work (Issue #5077). */
+  agentStarted?: boolean;
+  error: { message: string; executionResult?: { output: string } };
+}
+
+/**
+ * Release a run whose agent work was stopped by a policy or protective stop,
+ * keeping the work on the issue branch (Issues #4949, #5048, #5077, #4815).
+ *
+ * The execute phase releases its turn-limit, unfinished-executor, host-disk
+ * and guest-memory stops here, and the quality gate releases a host-disk park
+ * the same way (Issue #5739): a `wip:` commit and handover note on the issue
+ * branch, and a `host_disk` or `interrupted` failure that is never a worker
+ * crash and is not retried in-process.
+ *
+ * @param onPreserved - Refreshes durable resume state after a successful push.
+ */
+export async function releaseInterruptedRun(
+  ctx: IssueContext,
+  state: PhaseState,
+  deps: WorkerDeps,
+  failure: InterruptedRunRelease,
+  onPreserved?: () => Promise<void>,
+): Promise<PhaseResult> {
+  deps.logger.warn(failure.logMessage, {
+    issueNumber: ctx.issueNumber,
+    error: failure.error.message,
+  });
+  const elapsedSeconds = state.executeStartTime > 0
+    ? Math.round((Date.now() - state.executeStartTime) / 1000)
+    : 0;
+  // This invocation's output is on the error, not on state: the failed
+  // invocation never reached the success path that fills state.claudeOutput.
+  const interruptedOutput = failure.error.executionResult?.output ||
+    state.claudeOutput || "";
+  const wip = await preserveRunWip({
+    state,
+    deps,
+    issueNumber: ctx.issueNumber,
+    repo: ctx.repo,
+    inspectWorkingTree: failure.agentStarted === true ||
+      interruptedOutput.length > 0,
+    buildMessage: (dirtyFiles) =>
+      buildInterruptedWipCommitMessage({
+        cause: failure.cause,
+        elapsedSeconds,
+        dirtyFiles,
+      }),
+    handover: { cause: failure.cause, elapsedSeconds },
+    ...(onPreserved ? { onPreserved } : {}),
+  });
+  const reason = formatDetailedFailureMessage(
+    `${failure.prefix}${failure.detail ? ` ${failure.detail}` : ""}` +
+      (wip.wipNote ? ` — ${wip.wipNote}` : ""),
+    {
+      elapsedSeconds,
+      outputSize: interruptedOutput.length,
+      clarityStatus: state.clarityStatus,
+      lastOutputSnippet: redactedTail(interruptedOutput, 500) || undefined,
+    },
+  );
+  return {
+    category: failure.category,
+    status: "failure",
+    reason,
+    classification: classifyRunFailure(failure.category, reason, true),
+  };
+}
 
 /** Preserve a follow-up agent's work before ending at the run's finish. */
 export async function releaseRunAtFinishDeadline(

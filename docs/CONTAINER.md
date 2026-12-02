@@ -1348,7 +1348,12 @@ with the cache skipped (`check({ force: true })`) and parks the step when the
 host is below the floor or, where the trim is refused, short of the floor
 plus the 25 GB headroom. The headroom park applies only to a checkout that
 holds a cargo project, because only cargo writes to the ephemeral cargo root;
-a Deno-only checkout is parked only below the floor (Issue #4413). The park is
+a Deno-only checkout is parked only below the floor (Issue #4413). The
+issue-run quality gate runs no cargo build of its own (cargo runs in the
+pre-push gate and in CI), so a headroom-only shortfall with the host above its
+floor does not park it: the gate runs, records a skipped `cargo builds` stage
+reading `cargo builds wait for CI` on the run-stats comment, and the PR is
+raised with CI as the cargo gate (Issue #5739). The park is
 infrastructure: the reason carries
 `Parked as infrastructure (Issue #4360)`, it is not a security-fix
 gate verdict, and it does not earn `failed-once`. It keeps the `disk-full`
@@ -1385,8 +1390,12 @@ failure category (display `host-disk`), so the claim release logs
 handover note, so the next claim resumes it. The run is not retried in-process
 and charges no attempt. As with the park described above, it keeps the
 `disk-full` class, is not code-fixable, and earns no `failed-once` or escalating
-cooldown. Other steps that park (quality gate, security-fix discrimination,
-merge fast checks) still report `internal_error` with the park note. The
+cooldown. A quality-gate park below the floor, or a quality-fix agent the
+host-disk guard stops, is released the same way (Issue #5739): the agent has
+already produced the work, so it is kept on the issue branch rather than lost
+to an `internal_error` failure. Other steps that park (security-fix
+discrimination, merge fast checks) still report `internal_error` with the
+park note. The
 exception is a PR merge-conflict agent run, the resolution run or a gate-repair
 round inside the merge fast checks: its attempt is withdrawn without being
 charged and the conflict drain stops for that pass (Issue #5626).
@@ -1924,7 +1933,8 @@ build artefacts.
   held to the floor only, and nothing is pruned for its step (Issue #4413).
   The cargo checkout's own target directories count towards the headroom for
   such a step, up to the 25 GB (Issue #4423); a maintenance build gets no
-  such credit.
+  such credit. The issue-run quality gate, which builds no cargo itself, is
+  parked only below the floor (Issue #5739).
   Short of the headroom, other checkouts' target directories are pruned,
   largest first, skipping any written to in the last 20 minutes and the
   building checkout's own incremental cache. The report separates own, recent

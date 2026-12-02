@@ -119,8 +119,10 @@ import {
   startWipCheckpoints,
 } from "../wip_checkpoint.ts";
 import {
+  type InterruptedRunRelease,
   type PreservedRunWip,
   preserveRunWip,
+  releaseInterruptedRun,
 } from "./run_wip_preservation.ts";
 import {
   type ClaudeRunResult,
@@ -1658,64 +1660,8 @@ async function executeClaudeBody(
     // category, and Issue #4815 a guest-memory stop as interrupted. Only the
     // category, the cause, the reason prefix, the detail and the log line
     // differ.
-    const releaseInterrupted = async (failure: {
-      category: "interrupted" | "host_disk";
-      cause:
-        | "turn-limit"
-        | "executor-unfinished"
-        | "host-disk-park"
-        | "guest-memory-floor";
-      prefix: string;
-      detail?: string;
-      logMessage: string;
-      // The agent process had started, so the tree holds its work (Issue #5077).
-      agentStarted?: boolean;
-      error: { message: string; executionResult?: ClaudeRunResult };
-    }): Promise<PhaseResult> => {
-      logger.warn(failure.logMessage, {
-        issueNumber: ctx.issueNumber,
-        error: failure.error.message,
-      });
-      const elapsedSeconds = Math.round(
-        (Date.now() - state.executeStartTime) / 1000,
-      );
-      // This invocation's output is on the error, not on state: the failed
-      // invocation never reached the success path that fills state.claudeOutput.
-      const interruptedOutput = failure.error.executionResult?.output ||
-        state.claudeOutput || "";
-      const wip = await preserveRunWip({
-        state,
-        deps,
-        issueNumber: ctx.issueNumber,
-        repo: ctx.repo,
-        inspectWorkingTree: failure.agentStarted === true ||
-          interruptedOutput.length > 0,
-        buildMessage: (dirtyFiles) =>
-          buildInterruptedWipCommitMessage({
-            cause: failure.cause,
-            elapsedSeconds,
-            dirtyFiles,
-          }),
-        handover: { cause: failure.cause, elapsedSeconds },
-        onPreserved: () => saveCheckpointState(),
-      });
-      const reason = formatDetailedFailureMessage(
-        `${failure.prefix}${failure.detail ? ` ${failure.detail}` : ""}` +
-          (wip.wipNote ? ` — ${wip.wipNote}` : ""),
-        {
-          elapsedSeconds,
-          outputSize: interruptedOutput.length,
-          clarityStatus: state.clarityStatus,
-          lastOutputSnippet: redactedTail(interruptedOutput, 500) || undefined,
-        },
-      );
-      return {
-        category: failure.category,
-        status: "failure",
-        reason,
-        classification: classifyRunFailure(failure.category, reason, true),
-      };
-    };
+    const releaseInterrupted = (failure: InterruptedRunRelease) =>
+      releaseInterruptedRun(ctx, state, deps, failure, saveCheckpointState);
     // Issue #4949: the Claude CLI stopped the invocation at its per-run turn
     // cap (error_max_turns). A policy stop, not a failure of the issue.
     if (claudeResult.error instanceof AgentTurnLimitError) {
