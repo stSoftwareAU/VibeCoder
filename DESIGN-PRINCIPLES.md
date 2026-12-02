@@ -46,7 +46,9 @@ to complete that issue; nothing more from a person is needed or wanted.
   production deploy, a reading days later) is recorded as an owner step, never
   as a criterion. The issue run has no escape hatch: it finishes, or it ends on
   one of the defined markers (already resolved, blocked on an open issue,
-  deferred for data, sent to planning) and is otherwise retried.
+  deferred for data, sent to planning) and is otherwise retried. Two or more
+  consecutive timeouts that left the work unchanged are themselves sent to planning, or have the
+  run's scope narrowed, rather than retried the same way (see below).
 - **A crash is not an answer.** A run that failed, made no model turn, or
   stopped early is retried on the normal ladder. It is never read as "nothing
   to do".
@@ -108,6 +110,54 @@ every existing recovery path already satisfies them. A gap needs a concrete
 automated remedy and observable recovery evidence. The rejected supervised
 test proposal is recorded in
 [the containment analysis](docs/security/agent-containment-gap-analysis.md).
+
+### Repeated timeouts change the recovery, not the host
+
+A timeout that repeats on identical work is evidence the issue is too large for
+one run, so the worker changes the recovery instead of repeating the run
+(Issue #5726). The evidence is durable and structured, not elapsed time: the
+attempt tally on the release comments plus a `work=<hex>` fingerprint of the
+branch tree, recorded when the worker preserves the work (including a resumed
+run that changed nothing, which records the unchanged branch's fingerprint in
+a separate field, so it names no WIP branch and opens no draft PR; a
+non-resumed clean run records none). Only `timeout` outcomes count: a run the
+fleet itself stopped (`scheduled-release`) is skipped like an external stall,
+never counted as a no-progress timeout. An attempt without a fingerprint (a
+tally written before this shipped, or a token cut by the outcome block's
+900-character bound) never counts as a repeat of identical work, but on a
+long-job-labelled issue it counts as no demonstrated progress. An open draft
+continuation PR does not hide a repeated unchanged timeout: the run fails as a
+timeout so the tally records it. The attempts are read from the fullest tally
+on the thread, not the newest comment.
+The decision is read in the execute phase after the prompt is built and before
+the billed agent call. It reuses the attempt tally, WIP preservation, the
+adaptive claim runway, the transient cooldown, the dependency gate and the
+audited planning hand-off. It adds no scheduler, label, cooldown or retry
+ladder. Dependency-blocked issues are refused before claim by the dependency
+gate (`isDependencyBlocked`), so self-heal never sees them; dependency and
+milestone deadlocks belong to Issue #5725.
+
+```mermaid
+flowchart TD
+    A["Attempt tally + work fingerprints"] --> X{"Analysis-only<br/>or newest attempt an external stall?"}
+    X -->|"analysis-only"| D["Proceed (never decomposed)"]
+    X -->|"external stall"| E["Defer-external: decided and logged only,<br/>the run proceeds"]
+    X -->|no| N{"Timeouts since last delivery"}
+    N -->|"two or more, same defined fingerprint"| P["Decompose via planning hand-off<br/>(else narrow scope)"]
+    N -->|"newest two fingerprints defined and different"| R["Resume the exact branch"]
+    N -->|"two or more, long-job label, no demonstrated progress"| P
+    N -->|"exactly one"| R
+    N -->|"otherwise"| G["Proceed"]
+```
+
+The decompose hand-off asks planning to carry every original criterion into the
+sub-issues, reuse the branch, PRs and children, keep atomic changes whole and
+file no further follow-ups; the code does not verify that. The hand-off is
+refused when a `vibe-planning-handoff` marker is already on the thread, so a
+later or restarted run cannot hand the issue off a second time. When it is
+refused or fails, the run gets the narrow-scope note instead. Nothing is handed
+to a person. Details, owners and the action table:
+[Repeated timeouts change the recovery](docs/workflows/issue-processing.md#repeated-timeouts-change-the-recovery-issue-5726).
 
 ### Generous resources, strict boundary
 

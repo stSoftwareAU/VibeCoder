@@ -199,6 +199,43 @@ export async function reconcileAlreadyLandedFailure(
   };
 }
 
+/**
+ * The run outcome for a finished run: the one a phase already stated, else the
+ * one derived from the result and the run state. It is the single place the
+ * state's `workFingerprint` (Issue #5726) reaches the release outcome.
+ */
+export function outcomeForResult(
+  result: WorkOnIssueResult,
+  state: PhaseState,
+  startedAtMs: number,
+): RunOutcome {
+  return result.outcome ?? deriveRunOutcome({
+    category: result.category,
+    ...(result.categories ? { categories: result.categories } : {}),
+    ...(result.termination ? { termination: result.termination } : {}),
+    ...(result.classification ? { classification: result.classification } : {}),
+    success: result.success,
+    phase: result.phase,
+    reason: result.reason,
+    timings: result.timings,
+    prUrl: state.prUrl,
+    prNumber: state.prNumber,
+    elapsedSeconds: (Date.now() - startedAtMs) / 1000,
+    // A timeout kill states its extension history on the release comment
+    // (Issue #768) rather than needing a dig through the runner.
+    ...(state.extensionTelemetry
+      ? { extensions: state.extensionTelemetry }
+      : {}),
+    // Where the work in progress ended up (Issue #770), when a stopped
+    // run preserved it on a pushed branch.
+    ...(state.preservedWip ? { preservedWip: state.preservedWip } : {}),
+    // A resumed run that changed nothing (Issue #5726).
+    ...(state.workFingerprint
+      ? { workFingerprint: state.workFingerprint }
+      : {}),
+  });
+}
+
 async function workOnIssueRecorded(
   ctx: IssueContext,
   deps: WorkerDeps,
@@ -265,29 +302,7 @@ async function workOnIssueRecorded(
     // failure, or a deliberate no-PR. Derived once, here, from the result
     // every terminal return produced — no per-return plumbing to forget.
     outcome = withRunOutcomeNotes(
-      result.outcome ?? deriveRunOutcome({
-        category: result.category,
-        ...(result.categories ? { categories: result.categories } : {}),
-        ...(result.termination ? { termination: result.termination } : {}),
-        ...(result.classification
-          ? { classification: result.classification }
-          : {}),
-        success: result.success,
-        phase: result.phase,
-        reason: result.reason,
-        timings: result.timings,
-        prUrl: state.prUrl,
-        prNumber: state.prNumber,
-        elapsedSeconds: (Date.now() - startedAtMs) / 1000,
-        // A timeout kill states its extension history on the release comment
-        // (Issue #768) rather than needing a dig through the runner.
-        ...(state.extensionTelemetry
-          ? { extensions: state.extensionTelemetry }
-          : {}),
-        // Where the work in progress ended up (Issue #770), when a stopped
-        // run preserved it on a pushed branch.
-        ...(state.preservedWip ? { preservedWip: state.preservedWip } : {}),
-      }),
+      outcomeForResult(result, state, startedAtMs),
       // Facts the run wants stated whatever it achieved (Issue #210).
       state.releaseNotes ?? [],
     );

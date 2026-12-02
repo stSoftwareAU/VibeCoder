@@ -1,0 +1,385 @@
+/**
+ * Tests for self-healing recovery wired into the live execute phase
+ * (Issue #5726): repeated no-progress timeouts decompose through planning
+ * before any billed agent call; a prior hand-off narrows the scope; productive
+ * timeouts and lookup outages change nothing.
+ */
+
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import { workOnIssueExecuteClaude } from "../lib/phases/execute_phase.ts";
+import { createMockDeps } from "../lib/issue_worker_wiring.ts";
+import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
+import {
+  formatAttemptBlock,
+  type ReleaseAttempt,
+} from "../lib/heartbeat_storage.ts";
+import { buildPlanningHandoffMarker } from "../lib/planning_handoff.ts";
+import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
+import type { GitHubClient } from "../types.ts";
+
+const FP1 = "0123456789ab";
+const FP2 = "ba9876543210";
+const ISSUE = 42;
+
+interface Calls {
+  addLabel: string[];
+  postComment: string[];
+}
+
+function stubClient(calls: Calls, failAddLabel = false): GitHubClient {
+  return {
+    getIssue: () => {
+      throw new Error("stub: getIssue not implemented");
+    },
+    getIssueComments: () => Promise.resolve([]),
+    addLabel: (_r, _n, label) => {
+      calls.addLabel.push(label);
+      return failAddLabel
+        ? Promise.reject(new Error("label API down"))
+        : Promise.resolve();
+    },
+    removeLabel: () => Promise.resolve(),
+    postComment: (_r, _n, body) => {
+      calls.postComment.push(body);
+      return Promise.resolve(undefined);
+    },
+    editIssue: () => Promise.resolve(),
+    assignIssue: () => Promise.resolve(),
+    unassignIssue: () => Promise.resolve(),
+    closeIssue: () => Promise.resolve(),
+  };
+}
+
+const timeoutAttempt = (fp: string): ReleaseAttempt => ({
+  epoch: 0,
+  host: "h",
+  text: `no PR (\`timeout\`, phase \`execute\`) work=${fp}`,
+});
+
+/** A fleet-authored release comment carrying the real tally block. */
+function releaseComment(fps: string[], login = "testbot") {
+  const attempts = fps.map(timeoutAttempt);
+  return {
+    author: { login },
+    body: `Released\n${
+      formatAttemptBlock({ total: attempts.length, attempts })
+    }`,
+  };
+}
+
+function issueThread(
+  fps: string[],
+  extraComments: Array<{ author: { login: string }; body: string }> = [],
+): string {
+  return JSON.stringify({
+    labels: [{ name: "work-on" }],
+    comments: [releaseComment(fps), ...extraComments],
+  });
+}
+
+function ctxFor(
+  config = buildDefaultWorkerConfig(),
+): IssueContext {
+  return {
+    repo: "org/repo",
+    issueNumber: ISSUE,
+    issueTitle: "Oversized issue",
+    issueBody: "Do a lot of work.",
+    issueLabels: ["work-on"],
+    issueComments: "",
+    githubUser: "testbot",
+    config,
+  };
+}
+
+function stateFor(): PhaseState {
+  return {
+    branchName: "issue-42-oversized",
+    baseBranch: "main",
+    defaultBranch: "main",
+    repoPath: "/tmp/test-repo",
+    clarityStatus: "not_assessed",
+    claudeOutput: "",
+    executeStartTime: 0,
+    baselineQualityPassed: true,
+    baselineQualityOutput: "",
+  };
+}
+
+function harness(
+  ghAnswer: () => Promise<string>,
+  failAddLabel = false,
+) {
+  const calls: Calls = { addLabel: [], postComment: [] };
+  const agent = { prompts: [] as string[] };
+  const warns: string[] = [];
+  const deps = createMockDeps({
+    logger: { warn: ((m: string) => void warns.push(m)) as never },
+    github: {
+      createClient: () => stubClient(calls, failAddLabel),
+      runGhCommand: (args: string[]) =>
+        args[0] === "issue" && args[1] === "view"
+          ? ghAnswer()
+          : Promise.resolve(""),
+    },
+    claude: {
+      runClaudeWithRetry: ((opts: { prompt: string }) => {
+        agent.prompts.push(opts.prompt);
+        return Promise.resolve({
+          ok: true,
+          value: { output: "done", exitCode: 0, timedOut: false },
+        });
+      }) as never,
+    },
+    git: {
+      runGitCommand: (() =>
+        Promise.resolve({
+          ok: true,
+          value: { stdout: "M src/main.ts", stderr: "", code: 0 },
+        })) as never,
+    },
+  });
+  return { calls, agent, warns, deps };
+}
+
+Deno.test("execute_phase self-heal - repeated no-progress timeouts decompose before any agent call (Issue #5726)", async () => {
+  const h = harness(() => Promise.resolve(issueThread([FP1, FP1])));
+  const result = await workOnIssueExecuteClaude(ctxFor(), stateFor(), h.deps);
+
+  assertEquals(result.status, "early_exit");
+  assertEquals((result as { reason: string }).reason, "self_heal_decomposed");
+  assertEquals(h.agent.prompts.length, 0, "no billed invocation");
+  assertEquals(h.calls.addLabel, [ctxFor().config.planningLabel]);
+  assertEquals(h.calls.postComment.length, 1);
+  assertStringIncludes(h.calls.postComment[0]!, "## Handed off to planning");
+});
+
+Deno.test("execute_phase self-heal - a prior hand-off narrows the scope instead (Issue #5726)", async () => {
+  const h = harness(() =>
+    Promise.resolve(issueThread([FP1, FP1], [{
+      author: { login: "someone" },
+      body: buildPlanningHandoffMarker(),
+    }]))
+  );
+  const result = await workOnIssueExecuteClaude(ctxFor(), stateFor(), h.deps);
+
+  assertEquals(result.status, "continue");
+  assertEquals(h.agent.prompts.length, 1);
+  assertStringIncludes(h.agent.prompts[0]!, `Part of #${ISSUE}`);
+  assertStringIncludes(h.agent.prompts[0]!, "## Recovery");
+  assertEquals(h.calls.addLabel, [], "no second hand-off");
+  assertEquals(h.calls.postComment, []);
+});
+
+Deno.test("execute_phase self-heal - a failed hand-off narrows the scope instead (Issue #5726)", async () => {
+  const h = harness(() => Promise.resolve(issueThread([FP1, FP1])), true);
+  const result = await workOnIssueExecuteClaude(ctxFor(), stateFor(), h.deps);
+
+  assertEquals(result.status, "continue");
+  assertEquals(h.agent.prompts.length, 1, "the agent still runs");
+  assertStringIncludes(h.agent.prompts[0]!, `Part of #${ISSUE}`);
+  assertStringIncludes(h.agent.prompts[0]!, "## Recovery");
+  assertEquals(h.calls.addLabel, [ctxFor().config.planningLabel]);
+  assertEquals(h.calls.postComment, [], "no hand-off comment");
+});
+
+Deno.test("execute_phase self-heal - productive timeouts add no recovery note (Issue #5726)", async () => {
+  const h = harness(() => Promise.resolve(issueThread([FP1, FP2])));
+  const result = await workOnIssueExecuteClaude(ctxFor(), stateFor(), h.deps);
+
+  assertEquals(result.status, "continue");
+  assertEquals(h.agent.prompts.length, 1);
+  assert(!h.agent.prompts[0]!.includes("## Recovery"));
+  assertEquals(h.calls.addLabel, []);
+});
+
+Deno.test("execute_phase self-heal - a lookup failure proceeds and warns (Issue #5726)", async () => {
+  const h = harness(() => Promise.reject(new Error("gh outage")));
+  const result = await workOnIssueExecuteClaude(ctxFor(), stateFor(), h.deps);
+
+  assertEquals(result.status, "continue");
+  assertEquals(h.agent.prompts.length, 1);
+  assert(!h.agent.prompts[0]!.includes("## Recovery"));
+  assert(h.warns.some((w) => w.includes("Self-heal lookup failed")));
+  assertEquals(h.calls.addLabel, []);
+});
+
+Deno.test("execute_phase self-heal - reads a tally written by a service_accounts sibling (Issue #5726)", async () => {
+  const thread = (login: string) =>
+    JSON.stringify({
+      labels: [{ name: "work-on" }],
+      comments: [releaseComment([FP1, FP1], login)],
+    });
+  const config = {
+    ...buildDefaultWorkerConfig(),
+    serviceAccounts: ["sibling-bot"],
+    fleetPrAuthors: [],
+  };
+  const h = harness(() => Promise.resolve(thread("sibling-bot")));
+  const result = await workOnIssueExecuteClaude(
+    ctxFor(config),
+    stateFor(),
+    h.deps,
+  );
+  assertEquals(result.status, "early_exit");
+  assertEquals((result as { reason: string }).reason, "self_heal_decomposed");
+
+  // A trusted human in `allowed_authors` does not write attempt tallies.
+  const human = harness(() => Promise.resolve(thread("trusted-human")));
+  const proceed = await workOnIssueExecuteClaude(
+    ctxFor({ ...config, allowedAuthors: ["trusted-human"] }),
+    stateFor(),
+    human.deps,
+  );
+  assertEquals(proceed.status, "continue");
+  assertEquals(human.calls.addLabel, []);
+});
+
+Deno.test("execute_phase self-heal - a resumed timeout that changed nothing opens no draft PR (Issue #5726)", async () => {
+  const repoPath = await Deno.makeTempDir({ prefix: "sh5726-" });
+  try {
+    const ghCalls: string[][] = [];
+    const deps = createMockDeps({
+      github: {
+        createClient: () => stubClient({ addLabel: [], postComment: [] }),
+        runGhCommand: (args: string[]) => {
+          ghCalls.push(args);
+          return args[0] === "issue" && args[1] === "view"
+            ? Promise.resolve(issueThread([]))
+            : Promise.resolve("[]");
+        },
+      },
+      claude: {
+        runClaudeWithRetry: (() =>
+          Promise.resolve({
+            ok: true,
+            value: { output: "", exitCode: 1, timedOut: true },
+          })) as never,
+      },
+      git: {
+        // A clean tree whose HEAD is the already-pushed resumed tip.
+        runGitCommand: ((args: string[]) =>
+          Promise.resolve({
+            ok: true,
+            value: {
+              stdout: args[0] === "ls-tree"
+                ? "100644 blob 0123456789abcdef0123456789abcdef01234567\tsrc/a.ts\n"
+                : "",
+              stderr: "",
+              code: 0,
+            },
+          })) as never,
+      },
+    });
+    const state: PhaseState = {
+      ...stateFor(),
+      repoPath,
+      resumedFromCheckpoint: true,
+    };
+    await workOnIssueExecuteClaude(ctxFor(), state, deps);
+
+    assert(
+      /^[0-9a-f]{12}$/.test(state.workFingerprint ?? ""),
+      "the unchanged branch is still fingerprinted",
+    );
+    assertEquals(state.preservedWip, undefined, "nothing was preserved");
+    assert(
+      !ghCalls.some((a) => a[0] === "pr" && a[1] === "create"),
+      `no draft continuation PR: ${JSON.stringify(ghCalls)}`,
+    );
+  } finally {
+    await Deno.remove(repoPath, { recursive: true });
+  }
+});
+
+/** A resumed, clean, timed-out run with an open PR for the issue. */
+async function resumedTimeoutRun(
+  fps: string[],
+  openPr: boolean,
+  scheduled = false,
+): Promise<{ result: { status: string }; state: PhaseState }> {
+  const repoPath = await Deno.makeTempDir({ prefix: "sh5726-open-" });
+  try {
+    const deps = createMockDeps({
+      github: {
+        createClient: () => stubClient({ addLabel: [], postComment: [] }),
+        runGhCommand: (args: string[]) =>
+          args[0] === "issue" && args[1] === "view"
+            ? Promise.resolve(issueThread(fps))
+            : args[0] === "pr" && args[1] === "view"
+            ? Promise.resolve(JSON.stringify({ state: "OPEN" }))
+            : Promise.resolve("[]"),
+      },
+      pr: {
+        findExistingPrForIssue: (() =>
+          Promise.resolve(
+            openPr
+              ? { ok: true, value: "https://github.com/org/repo/pull/9" }
+              : { ok: false, error: new Error("No PR found") },
+          )) as never,
+      },
+      claude: {
+        runClaudeWithRetry: (() =>
+          Promise.resolve({
+            ok: true,
+            value: {
+              output: "partial work",
+              exitCode: 1,
+              timedOut: true,
+              ...(scheduled ? { scheduledRelease: "run-cap" } : {}),
+            },
+          })) as never,
+      },
+      git: {
+        runGitCommand: ((args: string[]) =>
+          Promise.resolve({
+            ok: true,
+            value: {
+              stdout: args[0] === "ls-tree"
+                ? "100644 blob 0123456789abcdef0123456789abcdef01234567\tsrc/a.ts\n"
+                : "",
+              stderr: "",
+              code: 0,
+            },
+          })) as never,
+      },
+    });
+    const state: PhaseState = {
+      ...stateFor(),
+      repoPath,
+      resumedFromCheckpoint: true,
+    };
+    const result = await workOnIssueExecuteClaude(ctxFor(), state, deps);
+    return { result, state };
+  } finally {
+    await Deno.remove(repoPath, { recursive: true });
+  }
+}
+
+Deno.test("execute_phase self-heal - an open draft PR does not excuse a repeated unchanged timeout (Issue #5726)", async () => {
+  // The fingerprint a first timeout would have recorded for this branch.
+  const first = await resumedTimeoutRun([], false);
+  const fp = first.state.workFingerprint!;
+  assert(/^[0-9a-f]{12}$/.test(fp), "the unchanged branch is fingerprinted");
+
+  // Same fingerprint as the last recorded timeout (the tally block starts at
+  // two attempts) and the draft is open: the run is a timeout failure, so the
+  // tally can record the repeat.
+  const repeat = await resumedTimeoutRun([FP2, fp], true);
+  assertEquals(repeat.result.status, "failure");
+  assertEquals(repeat.state.workFingerprint, fp);
+
+  // Positive control: the last recorded timeout had other work, so the open
+  // PR is work in flight and the run continues as before (Issue #386).
+  const changed = await resumedTimeoutRun([FP2, FP1], true);
+  assertEquals(changed.result.status, "continue");
+
+  // No earlier timeout on record: the open PR still wins.
+  assertEquals((await resumedTimeoutRun([], true)).result.status, "continue");
+
+  // A run the fleet stopped is not a timeout the issue caused.
+  assertEquals(
+    (await resumedTimeoutRun([FP2, fp], true, true)).result.status,
+    "continue",
+  );
+});

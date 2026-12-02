@@ -32,6 +32,12 @@ import { HostDiskParkError } from "../heavy_build_gate.ts";
  */
 
 import { redactSecrets } from "../secret_redaction.ts";
+import {
+  buildNarrowScopePromptNote,
+  buildSelfHealPlanningReason,
+  loadSelfHealDecision,
+} from "../self_heal_recovery.ts";
+import { hasAnalysisOnlyMarker } from "../analysis_only.ts";
 import { tokenEconomizerSpawnOptions } from "../token_economizer_plugin.ts";
 import { summariseTokenEconomizerRun } from "../token_economizer_run_stats.ts";
 import { CLAUDE_PROVIDER_ID } from "../agent_provider.ts";
@@ -1060,6 +1066,10 @@ async function executeClaudeBody(
   // Destructure PromptParts for prompt caching (Issue #1262)
   let { systemPrompt, prompt: basePrompt } = promptResult.value;
 
+  // Issue #5726: the narrow-scope recovery note, set below before the first
+  // measurement; it rides every rebuild of the prompt, trimmed history too.
+  let selfHealNote = "";
+
   // Prior progress exists (Issue #4170): setup resumed a checkpointed
   // branch, so tell the agent to review and continue instead of starting
   // again. Appended after the cached prefix so prompt caching is intact.
@@ -1070,10 +1080,13 @@ async function executeClaudeBody(
   // user prompt, so the budget check below measures it like any other prompt
   // input. Independent of `enable_session_resume` and of the provider: the
   // committed file is the contract, a `--resume` transcript is the bonus.
+  //
+  // The Issue #5726 narrow-scope note (`selfHealNote`) is appended last when
+  // set, so it too rides every rebuild of the prompt.
   const withPriorProgress = (prompt: string): string =>
-    state.resumedFromCheckpoint
+    (state.resumedFromCheckpoint
       ? prompt + buildPriorProgressNote(issueNumber, state.handoverNote)
-      : prompt;
+      : prompt) + selfHealNote;
 
   // --- CodeGraph repo-context index (Issue #2159, part of #2145) ---
   // Prepared against the checkout the agent will work in — the same path it
@@ -1141,6 +1154,75 @@ async function executeClaudeBody(
     rtk.applyPrompt(
       graft.applyPrompt(codegraph.applyPrompt(withPriorProgress(prompt))),
     );
+
+  // --- Self-healing recovery (Issue #5726) ---
+  // Read before the billed call: repeated timeouts that left the work
+  // unchanged mean the same prompt will time out again, so decompose through
+  // planning, or narrow this run's scope when planning cannot take it. A
+  // lookup outage never invents a decomposition.
+  const selfHeal = await loadSelfHealDecision({
+    repo,
+    issueNumber,
+    ghCommandFn: deps.github.runGhCommand,
+    // The same fleet set the claim-evidence reader trusts: this host, its
+    // siblings and the `service_accounts` (Issue #209); never the human
+    // `allowed_authors`, who do not write attempt tallies.
+    fleetAuthors: resolveFleetMaintenanceAuthorSet({
+      githubUser: ctx.githubUser,
+      fleetPrAuthors: config.fleetPrAuthors,
+      serviceAccounts: config.serviceAccounts,
+    }),
+    analysisOnly: hasAnalysisOnlyMarker(issueBody),
+    longJobLabels: config.claimLongJobLabels,
+  });
+  if (selfHeal.lookupError) {
+    logger.warn(
+      "Self-heal lookup failed — proceeding unchanged (Issue #5726)",
+      {
+        repo,
+        issueNumber,
+        error: selfHeal.lookupError,
+      },
+    );
+  } else {
+    logger.info("Self-heal recovery decision (Issue #5726)", {
+      repo,
+      issueNumber,
+      action: selfHeal.decision.action,
+      evidence: selfHeal.decision.evidence,
+      noProgressRepeats: selfHeal.decision.noProgressRepeats,
+      latestFingerprint: selfHeal.decision.latestFingerprint,
+    });
+    if (selfHeal.decision.action === "decompose") {
+      const handoff = await handOffOversizedIssueToPlanning({
+        ghClient: deps.github.createClient(logger),
+        repo,
+        issueNumber,
+        githubUser: ctx.githubUser,
+        issueLabels: ctx.issueLabels,
+        reason: buildSelfHealPlanningReason(
+          selfHeal.decision,
+          state.branchName,
+        ),
+        logger,
+        ensureLabelExists: deps.github.ensureLabelExists,
+      });
+      if (handoff.applied) {
+        return {
+          category: "unknown",
+          status: "early_exit",
+          reason: "self_heal_decomposed",
+          ...(handoff.outcome ? { outcome: handoff.outcome } : {}),
+        };
+      }
+    }
+    if (
+      selfHeal.decision.action === "narrow-scope" ||
+      selfHeal.decision.action === "decompose"
+    ) {
+      selfHealNote = buildNarrowScopePromptNote(selfHeal.decision, issueNumber);
+    }
+  }
   let userPrompt = applyRunLines(basePrompt);
 
   // --- Context budget hard ceiling (Issue #3713) ---
@@ -1892,12 +1974,31 @@ async function executeClaudeBody(
     // right; a MERGED/CLOSED one means this run has nothing left to raise
     // (Issue #218).
     const disposition = await classifyExistingPr(ctx, deps);
-    if (disposition.kind === "open") {
+    // Issue #5726: the draft continuation PR a first timeout opens (#4146)
+    // stays open on the resumed run, so this shortcut would otherwise turn
+    // every repeat into "success" and the attempt tally would never record a
+    // second timeout. A run the fleet did not stop whose branch fingerprint
+    // equals the last recorded timeout's made no progress: it falls through
+    // to the timeout failure, so the tally shows `[timeout A, timeout A]` and
+    // the next claim decomposes. An unknown fingerprint (lookup failed, no
+    // earlier timeout, git unreadable) keeps the shortcut.
+    const runFingerprint = state.preservedWip?.workFingerprint ??
+      state.workFingerprint;
+    const repeatedTimeout = !scheduled && !selfHeal.lookupError &&
+      !!runFingerprint &&
+      runFingerprint === selfHeal.decision.latestFingerprint;
+    if (disposition.kind === "open" && !repeatedTimeout) {
       logger.info("PR already exists despite timeout, treating as success", {
         prUrl: disposition.prUrl,
         ...(wipNote ? { wip: wipNote } : {}),
       });
       return { status: "continue" };
+    }
+    if (disposition.kind === "open") {
+      logger.info(
+        "Open PR does not excuse a repeated no-progress timeout (Issue #5726)",
+        { prUrl: disposition.prUrl, workFingerprint: runFingerprint },
+      );
     }
     if (disposition.kind === "superseded") {
       return supersededResult("execute", disposition, wip, deps);

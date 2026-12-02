@@ -27,6 +27,7 @@ import {
   describePreservedBranch,
   type PreservedWip,
 } from "./preserved_wip_branch.ts";
+import { formatWorkFingerprintToken } from "./work_fingerprint.ts";
 import {
   HEARTBEAT_FILE_PREFIX,
   HEARTBEAT_MARKER_FILE_PREFIX,
@@ -273,7 +274,11 @@ export const MAX_ATTEMPTS = MAX_MILESTONES;
 
 const ATTEMPTS_HEADING = "**Attempts on this issue:**";
 
-/** One attempt's outcome text for the tally line. */
+/**
+ * One attempt's outcome text for the tally line. A `no_pr` outcome that
+ * preserved work ends with its `work=<hash>` token (Issue #5726), so a later
+ * run can tell a productive timeout from a repeat of identical work.
+ */
 export function describeAttemptOutcome(
   outcome: RunOutcome | undefined,
 ): string {
@@ -288,10 +293,15 @@ export function describeAttemptOutcome(
           getFailureCategoryDisplay(outcome.blocked.category)
         }\`)`
         : `raised #${outcome.prNumber}`;
-    case "no_pr":
+    case "no_pr": {
+      const fingerprint = outcome.preservedWip?.workFingerprint ??
+        outcome.workFingerprint;
       return `no PR (\`${
         getFailureCategoryDisplay(outcome.category)
-      }\`, phase \`${normaliseMilestoneText(outcome.phase)}\`)`;
+      }\`, phase \`${normaliseMilestoneText(outcome.phase)}\`)${
+        fingerprint ? ` ${formatWorkFingerprintToken(fingerprint)}` : ""
+      }`;
+    }
     case "no_pr_expected":
       return `no PR expected (phase \`${
         normaliseMilestoneText(outcome.phase)
@@ -397,10 +407,30 @@ export function parseAttemptBlock(body: string): ReleaseAttemptTally | null {
 }
 
 /**
+ * The fullest attempt tally across several comment bodies (highest `total`;
+ * the earliest wins a tie), or null when none carries a block. A thread can
+ * hold a shorter, stale tally on a later fleet comment beside the canonical
+ * one (Issue #4327), so position never picks the tally — the count does.
+ * Shared by every reader of the thread's attempts (Issue #5726).
+ */
+export function parseFullestAttemptTally(
+  bodies: readonly string[],
+): ReleaseAttemptTally | null {
+  let fullest: ReleaseAttemptTally | null = null;
+  for (const body of bodies) {
+    const tally = parseAttemptBlock(body);
+    if (tally && (!fullest || tally.total > fullest.total)) fullest = tally;
+  }
+  return fullest;
+}
+
+/**
  * Reconstruct the single attempt a released body without a tally block
  * represents (the first release on a thread renders no block), from its
  * visible line: host, finish clock and outcome. Null when the body is not a
- * released shape.
+ * released shape. A `work=<hash>` token on the `**Work in progress:**` line is
+ * carried onto the `no PR (...)` text so the fingerprint survives the first
+ * release (Issue #5726).
  */
 export function parseReleaseAttemptFromBody(
   body: string,
@@ -428,6 +458,15 @@ export function parseReleaseAttemptFromBody(
       : `raised #${raised[1]}`;
   } else if (outcome) {
     text = `no PR (\`${outcome[1]}\`${phase ? `, phase \`${phase[1]}\`` : ""})`;
+    // Anchored to the worker-written shape: the line starts with the marker
+    // and ends with the worker's own trailing token, so a failure message or
+    // detail quoting a look-alike mid-line is never read as a fingerprint.
+    const wipLine =
+      /^\*\*Work in progress:\*\*.* Work fingerprint: work=([0-9a-f]{12})\.$/m
+        .exec(body) ??
+        /^\*\*Work fingerprint:\*\* work=([0-9a-f]{12})\.$/m.exec(body);
+    const fingerprint = wipLine?.[1];
+    if (fingerprint) text += ` ${formatWorkFingerprintToken(fingerprint)}`;
   } else if (/no PR expected for this phase/.test(rest)) {
     text = "no PR expected";
   }
@@ -525,15 +564,21 @@ export const OUTCOME_WIP_MAX_LENGTH = 400;
  * A line that does not fit drops the handover clause and keeps the branch:
  * half a URL is a broken link, and the branch is the part a reader cannot do
  * without. Only a branch name long enough to blow the bound on its own is
- * ever truncated.
+ * ever truncated. The work fingerprint (Issue #5726) is appended after the
+ * branch text is bounded, so the branch-text truncation never cuts it.
  */
 function renderPreservedWipClause(preserved: PreservedWip): string {
   const full = describePreservedBranch(preserved);
   const text = full.length <= OUTCOME_WIP_MAX_LENGTH
     ? full
     : describePreservedBranch({ branch: preserved.branch });
+  const fingerprint = preserved.workFingerprint;
   return `\n**Work in progress:** ${
     boundOutcomeText(text, OUTCOME_WIP_MAX_LENGTH)
+  }${
+    fingerprint
+      ? ` Work fingerprint: ${formatWorkFingerprintToken(fingerprint)}.`
+      : ""
   }`;
 }
 
@@ -688,8 +733,14 @@ function renderOutcomeKindClause(outcome: RunOutcome): string {
       // Where the work is (Issue #770), on its own line and BEFORE the raw
       // detail: a reader must be able to find the preserved branch even when
       // the message tail is trimmed to keep the block bounded.
+      // A resumed run that changed nothing preserved no branch but still
+      // states its fingerprint, on its own worker-written line (Issue #5726).
       const wip = outcome.preservedWip
         ? renderPreservedWipClause(outcome.preservedWip)
+        : outcome.workFingerprint
+        ? `\n**Work fingerprint:** ${
+          formatWorkFingerprintToken(outcome.workFingerprint)
+        }.`
         : "";
       const block = `\n**Outcome:** no PR raised — \`${display}\`.\n` +
         `**Diagnosis:** died in phase \`${phase}\` after ${
