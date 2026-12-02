@@ -93,7 +93,7 @@ export function maskSource(
   source: string,
   path = "",
 ): { text: string[]; code: string[] } {
-  const shell = /\.(?:sh|bash|bats)$/i.test(path);
+  const shell = /\.(?:sh|bash|bats|ps1|psm1|psd1)$/i.test(path);
   const text: string[] = [];
   const code: string[] = [];
   const s = source;
@@ -183,10 +183,7 @@ export function maskSource(
       i += n - 1;
       continue;
     }
-    if (
-      ch === "/" && s[i + 1] === "*" &&
-      !(shell && glued && /[\w.\-]/.test(last!))
-    ) {
+    if (!shell && ch === "/" && s[i + 1] === "*") {
       inside = "*/";
       comment = true;
       emit("  ", "  ");
