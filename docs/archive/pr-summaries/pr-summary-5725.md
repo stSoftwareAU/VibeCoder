@@ -148,27 +148,32 @@ Issue numbers the diff cites as provenance:
 
 ## Acceptance Criteria
 
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
 - **missing** — "For true issue dependency cycles, reconcile against current
   trusted intent, break only provably unnecessary edges, or plan ordered
   independently deliverable work with evidence … If authority or a genuine
   product decision is missing, ask one focused owner question and continue
-  unrelated work." — reason: open-issue cycles still use the existing
-  lowest-numbered-first breaking in `collect_work_on_candidates.ts`. There is no
-  intent reconciliation, no edge pruning and no owner question yet.
-- **missing** — "Persist recovery state and fingerprint the blocker" — reason:
-  the hold is persisted as the recorded body line, and the rollup as the marked
-  PR. While the hold stands, no agent runs. No fingerprinted recovery record
-  exists, so an unchanged blocker is re-scanned with `gh` calls (not agent runs)
-  on every cycle.
+  unrelated work." — reviewer: missing — reason: true open-issue `Depends on`
+  cycles keep the existing circular-dependency handling; there is no intent
+  reconciliation, edge pruning, ordered plan or owner question.
+- **partial** — "Persist recovery state and fingerprint the blocker" —
+  evidence: `worker/deno/lib/blocked_deferral.ts`,
+  `worker/deno/lib/worker_record_block.ts`,
+  `worker/deno/tests/handle_no_changes_blocked_deferral_test.ts` — reviewer:
+  partial — reason: the hold persists as the recorded `Requires deployment of
+  #N` line and the marked partial-rollup PR, but no blocker fingerprint exists.
 - **missing** — "If a standalone verification task can safely be detached, use
   existing milestone APIs and preserve its dependencies and acceptance
-  criteria." — reason: no detach path was added. The partial rollup is the only
-  remedy.
-- **missing** — "Detect direct and transitive cycles and the absence of an
-  eligible next action." — reason: direct and transitive deployment and
-  cross-milestone cycles are detected
-  (`worker/deno/tests/milestone_deadlock_test.ts`). There is no general "no
-  eligible next action" detector.
+  criteria." — reviewer: missing — reason: no detach path was added; the
+  partial rollup is the only remedy while the issue is held open.
+- **partial** — "Detect direct and transitive cycles and the absence of an
+  eligible next action." — evidence:
+  `worker/deno/tests/milestone_deadlock_test.ts`,
+  `worker/deno/tests/milestone_deadlock_rollup_test.ts` — reviewer: partial —
+  reason: direct, same-milestone and transitive deadlocks over `Depends on` and
+  deployment edges are detected; nothing detects the absence of an eligible
+  next action.
 
 ## Test Plan
 
