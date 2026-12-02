@@ -177,5 +177,6 @@ flowchart TD
   exist.
 - Touched test files, on the final head:
   `deno task test:unit tests/claim_runway_evidence_test.ts tests/claim_evidence_lookup_test.ts tests/self_heal_recovery_5726_test.ts tests/run_core_adaptive_claim_test.ts tests/execute_phase_self_heal_5726_test.ts`
-  — see the result recorded below.
-- `./quality.sh` — see the result recorded below.
+  (from `worker/deno`): 73 passed, 0 failed on b333d85b8.
+- `./quality.sh < /dev/null` on b333d85b8: `Result: PASSED (with skipped
+  checks)` — config integration and checkov skipped.
