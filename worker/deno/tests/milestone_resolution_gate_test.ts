@@ -1300,8 +1300,8 @@ Deno.test("verifyResolvedTree - a Node tree with a quality.sh is verified by it 
     );
     assertEquals(outcome.status, "passed");
     assertEquals(calls.length, 1);
-    assertEquals(calls[0].kind, "script");
-    assertEquals(calls[0].args, ["quality.sh"]);
+    assertEquals(calls[0]?.kind, "script");
+    assertEquals(calls[0]?.args, ["quality.sh"]);
     assertStringIncludes(outcome.detail, "quality.sh");
     assertStringIncludes(outcome.detail, "no Issue #974 type check ran");
     assertEquals(outcome.detail.includes("deno task check"), false);
