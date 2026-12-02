@@ -1131,3 +1131,41 @@ Deno.test("code beginning with comment-like prefixes remains protected", async (
     });
   }
 });
+
+Deno.test("an independent branch can merge a changed submodule pointer", async () => {
+  await withTempDir(async (dir) => {
+    await git(dir, ["init", "-q", "-b", "main"]);
+    await write(dir, { "src/seed.ts": "export const seed = 1;\n" });
+    await git(dir, ["add", "src/seed.ts"]);
+    await git(dir, [
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      `160000,${"1".repeat(40)},vendor/module`,
+    ]);
+    await git(dir, ["commit", "-qm", "Seed with a gitlink"]);
+    await git(dir, ["checkout", "-qb", "feature"]);
+    await write(dir, { "src/independent.ts": "export const feature = 1;\n" });
+    await git(dir, ["add", "src/independent.ts"]);
+    await git(dir, ["commit", "-qm", "Independent feature"]);
+    const sinceRef = (await git(dir, ["rev-parse", "HEAD"])).trim();
+    await git(dir, ["checkout", "-q", "main"]);
+    await git(dir, [
+      "update-index",
+      "--cacheinfo",
+      `160000,${"2".repeat(40)},vendor/module`,
+    ]);
+    await git(dir, ["commit", "-qm", "Bump submodule pointer"]);
+    await git(dir, ["checkout", "-q", "feature"]);
+    await git(dir, ["merge", "-q", "--no-edit", "main"]);
+    const outcome = expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "clear",
+    );
+    assertEquals(outcome.deliveredFiles, 0);
+  });
+});
