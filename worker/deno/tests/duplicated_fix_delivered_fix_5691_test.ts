@@ -550,7 +550,10 @@ Deno.test("the same multiline import added on both sides is regressed, naming it
     if (outcome.status !== "regressed") return;
     assertEquals(
       outcome.findings.map((f) => [f.kind, f.evidence]),
-      [["duplicates-delivered-line", 'import { readFile, } from "node:fs/promises";']],
+      [[
+        "duplicates-delivered-line",
+        'import { readFile, } from "node:fs/promises";',
+      ]],
     );
   });
 });
