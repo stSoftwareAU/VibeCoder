@@ -903,10 +903,12 @@ Deno.test("branchCriteriaFromSummary counts assessed and remaining entries (Issu
   assertEquals(branchCriteriaFromSummary(summary), {
     assessed: 3,
     remaining: 2,
+    summary,
   });
   assertEquals(branchCriteriaFromSummary("no block"), {
     assessed: 0,
     remaining: 0,
+    summary: "no block",
   });
 });
 
@@ -1023,4 +1025,48 @@ Deno.test("the size-rule evidence counts execute-phase timeouts only (Issue #572
     d.evidence.join(" "),
     "2 execute-phase timeouts without demonstrated progress",
   );
+});
+
+Deno.test("current issue criteria must all be validly assessed before closing-only recovery (Issue #5726)", () => {
+  const body = "## Acceptance Criteria\n- Alpha\n- Beta\n- Gamma\n";
+  const attempts = [timeout(FP1), timeout(FP1), timeout(FP1)];
+  const entry = (criterion: string) =>
+    `- **met** — ${criterion} — evidence: a.ts`;
+  const summary = (...entries: string[]) =>
+    "## Acceptance Criteria\n" + entries.join("\n");
+  for (
+    const stale of [
+      summary(entry("Alpha")),
+      summary(entry("Alpha"), entry("Beta"), entry("Old scope")),
+      summary(entry("Alpha"), entry("Alpha"), entry("Gamma")),
+      summary(entry("Alpha"), entry("Beta"), "- **met** — Gamma"),
+    ]
+  ) {
+    const branchCriteria = branchCriteriaFromSummary(stale);
+    const d = decideSelfHealFromThread({
+      ...threadFor(body, attempts),
+      branchCriteria,
+    });
+    assertEquals(d.action, "decompose");
+    assertEquals(d.closingOnly, undefined);
+    const narrowed = decideSelfHealFromThread({
+      ...threadFor(body, attempts, []),
+      branchCriteria,
+    });
+    assertEquals(narrowed.action, "narrow-scope");
+    assertEquals(narrowed.closingOnly, undefined);
+    const note = buildNarrowScopePromptNote(narrowed, 7, {
+      source: "",
+      criteria: [],
+    });
+    assertStringIncludes(note, "strictly smaller slice");
+    assert(!note.includes("no new feature work remains"));
+  }
+  const complete = decideSelfHealFromThread({
+    ...threadFor(body, attempts),
+    branchCriteria: branchCriteriaFromSummary(
+      summary(entry("Alpha"), entry("Beta"), entry("Gamma")),
+    ),
+  });
+  assertEquals(complete.closingOnly, true);
 });
