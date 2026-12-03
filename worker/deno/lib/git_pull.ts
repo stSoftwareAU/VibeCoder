@@ -1829,24 +1829,45 @@ export async function trialMergeDeliveredFixCheck(
     };
   }
 
+  // Ensure enough history for the merge on a shallow clone, exactly as
+  // updatePrBranch does (Issue #1502).
+  const deepened = await ensureHistoryDepth(["HEAD", fetchBase], options);
+  if (!deepened.ok) {
+    return {
+      ok: false,
+      detail: `trial merge could not fetch enough history to merge ` +
+        `${baseBranch} into ${branchName}: ${deepened.error.message}`,
+    };
+  }
+
   let verdict: { ok: true } | { ok: false; detail: string };
   const merged = await runGitCommand(
     ["merge", "--no-edit", "--end-of-options", fetchBase],
     options,
   );
   if (!merged.ok || merged.value.code !== 0) {
+    const unmerged = await listUnmergedPaths(options);
+    const outcome = unmerged.ok && unmerged.value.length > 0
+      ? "conflicted"
+      : "failed";
+    let abortNote = "";
     const merging = await runGitCommand(
       ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"],
       options,
     );
     if (merging.ok && merging.value.code === 0) {
-      await runGitCommand(["merge", "--abort"], options);
+      const aborted = await runGitCommand(["merge", "--abort"], options);
+      if (!aborted.ok || aborted.value.code !== 0) {
+        abortNote = `; 'git merge --abort' failed too: ${
+          describeGitFailure(aborted, { lines: 6, from: "head" })
+        }`;
+      }
     }
     verdict = {
       ok: false,
-      detail: `trial merge of ${baseBranch} into ${branchName} conflicted: ${
+      detail: `trial merge of ${baseBranch} into ${branchName} ${outcome}: ${
         describeGitFailure(merged, { lines: 6, from: "head" })
-      }`,
+      }${abortNote}`,
     };
   } else {
     const guard = await checkDeliveredFixes({

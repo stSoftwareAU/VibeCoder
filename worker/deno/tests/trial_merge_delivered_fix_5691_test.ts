@@ -131,3 +131,41 @@ Deno.test("trialMergeDeliveredFixCheck refuses an option-shaped branch name befo
     assertEquals(await git(work, ["reflog", "show", "HEAD"]), reflogBefore);
   });
 });
+
+Deno.test("trialMergeDeliveredFixCheck reports a conflicting merge as conflicted and leaves HEAD at the pre-trial commit with no merge in progress", async () => {
+  await withTempDir(async (dir) => {
+    const { work } = await prepareFeaturePrWithOrigin(dir, [
+      FEATURE_ONLY_STEP,
+      CAP_FIX_STEP,
+    ]);
+    // Both sides change the same new file differently.
+    const sides: [string, string][] = [
+      [FEATURE_BRANCH, "head\n"],
+      ["main", "base\n"],
+    ];
+    for (const [branch, text] of sides) {
+      await git(work, ["checkout", "-q", branch]);
+      await Deno.writeTextFile(`${work}/clash.txt`, text);
+      await git(work, ["add", "clash.txt"]);
+      await git(work, ["commit", "-q", "-m", `clash on ${branch}`]);
+    }
+    await git(work, ["push", "-q", "origin", "main", FEATURE_BRANCH]);
+    const featureTip = await refSha(work, LOCAL_BRANCH_REF);
+
+    const result = await trialMergeDeliveredFixCheck(FEATURE_BRANCH, "main", {
+      cwd: work,
+      env: NO_HOST_GIT_CONFIG,
+    });
+
+    assert(!result.ok, "a conflicting trial merge must be refused");
+    assertStringIncludes(result.detail, "conflicted");
+    assertEquals(await head(work), featureTip);
+    const mergeHead = await new Deno.Command("git", {
+      args: ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"],
+      cwd: work,
+      stdout: "null",
+      stderr: "null",
+    }).output();
+    assertEquals(mergeHead.code, 1, "no merge is left in progress");
+  });
+});

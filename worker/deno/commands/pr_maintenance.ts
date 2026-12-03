@@ -504,10 +504,21 @@ export const prMaintenanceCommand: PrMaintenanceCommand = {
         // delivered-fix guard before update-branch runs.
         deliveredFixOverlap: (repo, base, head) =>
           fetchDeliveredFixOverlap(repo, base, head, runGhCommand),
-        trialMergeDeliveredFixCheck: ({ repoPath, branchName, baseBranch }) =>
-          trialMergeDeliveredFixCheck(branchName, baseBranch, {
+        trialMergeDeliveredFixCheck: async (
+          { repoPath, branchName, baseBranch, defaultBranch },
+        ) => {
+          const verdict = await trialMergeDeliveredFixCheck(
+            branchName,
+            baseBranch,
+            { cwd: repoPath },
+          );
+          // Restore the default branch regardless of the trial's outcome, as
+          // performBranchUpdate does, so the clone is not left detached.
+          await runGitCommand(buildCheckoutArgs(defaultBranch), {
             cwd: repoPath,
-          }),
+          });
+          return verdict;
+        },
         setupRepo: async (repo: string, wd: string) => {
           const cmdResult = await setupRepo(repo, wd);
           if (!cmdResult.success) {

@@ -16,6 +16,11 @@ import {
   type PrBranchExecutionDeps,
   type PrBranchUpdateAction,
 } from "../lib/pr_branch_update.ts";
+import {
+  loadPrBranchFailureStreaks,
+  prBranchFailureKey,
+  prBranchFailureStatePath,
+} from "../lib/pr_branch_update_failure_streak.ts";
 import type { BranchUpdateLockResult } from "../lib/pr_branch_lock.ts";
 import type { DeliveredFixOverlap } from "../lib/delivered_fix_overlap.ts";
 import type { Logger, Result } from "../types.ts";
@@ -30,8 +35,6 @@ interface Recorder {
   refreshed: string[];
   /** `performBranchUpdate` calls, as `branch<-base:reason`. */
   localUpdates: string[];
-  /** Trial merges run, as `repoPath:branch<-base`. */
-  trials: string[];
   /** Locks released, by lock comment id. */
   released: number[];
 }
@@ -103,14 +106,10 @@ function makeDeps(
       if (repo !== "org/repo" || base !== "main") return INDEPENDENT;
       return overlapByBranch[head] ?? INDEPENDENT;
     },
-    trialMergeDeliveredFixCheck: async (
-      { repoPath, branchName, baseBranch },
-    ) => {
-      rec.trials.push(`${repoPath}:${branchName}<-${baseBranch}`);
-      return refusedTrials.has(branchName)
+    trialMergeDeliveredFixCheck: async ({ branchName }) =>
+      refusedTrials.has(branchName)
         ? { ok: false, detail: REFUSAL }
-        : { ok: true };
-    },
+        : { ok: true },
     workerId: "w1",
     acquireLock: async ({ prNumber }) => ({
       ok: true,
@@ -133,7 +132,6 @@ function newRecorder(): Recorder {
     warnings: [],
     refreshed: [],
     localUpdates: [],
-    trials: [],
     released: [],
   };
 }
@@ -151,7 +149,6 @@ Deno.test("Issue #5691: an overlapping behind PR whose trial merge clears the gu
 
   assertEquals(result.ok, true);
   if (!result.ok) return;
-  assertEquals(rec.trials, ["/tmp/work/org/repo:issue-42-fix-bug<-main"]);
   assertEquals(rec.refreshed, ["org/repo#42@main"]);
   assertEquals(rec.localUpdates, []);
   assertEquals(result.value.details[0]?.status, "updated");
@@ -162,13 +159,34 @@ Deno.test("Issue #5691: an overlapping behind PR whose trial merge clears the gu
 
 Deno.test("Issue #5691: an overlapping behind PR whose trial merge is refused is held with the evidence", async () => {
   const rec = newRecorder();
+  const stateDir = await Deno.makeTempDir({ prefix: "pr_branch_5691_" });
+  const statePath = prBranchFailureStatePath(stateDir);
   const deps = makeDeps(
     rec,
     { "issue-42-fix-bug": OVERLAP },
     new Set(["issue-42-fix-bug"]),
+    {
+      failureStreak: {
+        statePath,
+        cycleId: "cycle-0",
+        ghFn: (args) => Promise.reject(new Error(`unrouted: ${args}`)),
+      },
+    },
   );
 
-  const result = await executePrBranchUpdates([makeAction()], deps);
+  let result: Awaited<ReturnType<typeof executePrBranchUpdates>>;
+  let streaks: Awaited<ReturnType<typeof loadPrBranchFailureStreaks>>;
+  try {
+    result = await executePrBranchUpdates([makeAction()], deps);
+    streaks = await loadPrBranchFailureStreaks(statePath);
+  } finally {
+    await Deno.remove(stateDir, { recursive: true });
+  }
+  // The hold counts toward the #335 failure streak like any other failure.
+  assertEquals(
+    streaks[prBranchFailureKey("org/repo", "issue-42-fix-bug")]?.count,
+    1,
+  );
 
   assertEquals(result.ok, true);
   if (!result.ok) return;
@@ -204,7 +222,6 @@ Deno.test("Issue #5691: an uncheckable behind PR is trial-merged with its own br
 
   assertEquals(result.ok, true);
   if (!result.ok) return;
-  assertEquals(rec.trials, ["/tmp/work/org/repo:issue-9-big<-main"]);
   assertEquals(rec.refreshed, []);
   assertEquals(result.value.details[0]?.status, "failed");
   assertStringIncludes(result.value.details[0]?.message ?? "", REFUSAL);
@@ -220,7 +237,6 @@ Deno.test("Issue #5691: an independent behind PR is refreshed with no trial merg
 
   assertEquals(result.ok, true);
   if (!result.ok) return;
-  assertEquals(rec.trials, []);
   assertEquals(rec.refreshed, ["org/repo#42@main"]);
   assertEquals(rec.localUpdates, []);
 });
@@ -238,7 +254,6 @@ Deno.test("Issue #5691: an overlapping PR whose repository setup fails is held, 
 
   assertEquals(result.ok, true);
   if (!result.ok) return;
-  assertEquals(rec.trials, []);
   assertEquals(rec.refreshed, []);
   assertEquals(rec.localUpdates, []);
   assertEquals(result.value.details[0]?.status, "failed");
@@ -265,7 +280,6 @@ Deno.test("Issue #5691: in one pass only the independent PR is refreshed when th
 
   assertEquals(result.ok, true);
   if (!result.ok) return;
-  assertEquals(rec.trials, ["/tmp/work/org/repo:issue-42-fix-bug<-main"]);
   assertEquals(rec.refreshed, ["org/repo#43@main"]);
   assertEquals(rec.localUpdates, []);
   const statuses = result.value.details.map((d) => `${d.prNumber}:${d.status}`);

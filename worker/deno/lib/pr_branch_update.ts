@@ -412,6 +412,8 @@ export interface PrBranchExecutionDeps {
     repoPath: string;
     branchName: string;
     baseBranch: string;
+    /** Branch to check back out once the trial is done. */
+    defaultBranch: string;
   }) => Promise<{ ok: true } | { ok: false; detail: string }>;
 }
 
@@ -1071,11 +1073,18 @@ async function trialMergeHold(
           `trial merge could not run — repository setup: ${setup.error.message}`,
       };
   }
+  let defaultBranch: string;
+  try {
+    defaultBranch = await deps.getDefaultBranch(action.repo);
+  } catch {
+    defaultBranch = "main"; // allow-hardcoded-branch — fallback after dynamic detection
+  }
   try {
     const verdict = await trial({
       repoPath: setup.value,
       branchName: action.branchName,
       baseBranch: action.baseBranch,
+      defaultBranch,
     });
     return verdict.ok
       ? undefined
@@ -1087,6 +1096,43 @@ async function trialMergeHold(
         err instanceof Error ? err.message : String(err)
       }`,
     };
+  }
+}
+
+/**
+ * Issue #335: count this branch's consecutive failing cycles, and at the
+ * threshold file one issue naming the PR, the count and the error. A no-op
+ * when no streak tracking is wired.
+ */
+async function recordBranchFailureStreak(
+  streak: PrBranchFailureStreakDeps | undefined,
+  deps: PrBranchExecutionDeps,
+  action: PrBranchUpdateAction,
+  error: string,
+): Promise<void> {
+  if (!streak) return;
+  const decision = await recordPrBranchUpdateFailure({
+    statePath: streak.statePath,
+    cycleId: streak.cycleId,
+    threshold: streak.threshold,
+    ghFn: streak.ghFn,
+    report: {
+      repo: action.repo,
+      prNumber: action.prNumber,
+      branch: action.branchName,
+      baseBranch: action.baseBranch,
+      error,
+    },
+    log: (message: string) => deps.logger.warn(message),
+  });
+  if (decision.action === "filed") {
+    deps.logger.warn(
+      `PR #${action.prNumber} (${action.branchName}) branch update has ` +
+        `failed on ${decision.count} consecutive cycles — escalated as ` +
+        `#${decision.issueNumber}; the branch is now skipped until it ` +
+        `updates cleanly (Issue #335)`,
+      { repo: action.repo, prNumber: action.prNumber },
+    );
   }
 }
 
@@ -1332,16 +1378,33 @@ export async function executePrBranchUpdates(
         if (deps.trialMergeDeliveredFixCheck) {
           const held = await trialMergeHold(deps, action);
           if (held !== undefined) {
+            const heldLine = `PR #${action.prNumber} (${action.branchName}) ` +
+              `${why} — branch refresh held (Issue #5691): ${held.detail}`;
             if (held.contended) {
+              // Issue #394: contention says nothing about the PR — INFO, and
+              // never counted as a failure.
               contendedCount++;
+              deps.logger.info(heldLine, {
+                repo: action.repo,
+                prNumber: action.prNumber,
+              });
             } else {
               failedCount++;
+              deps.logger.warn(heldLine, {
+                repo: action.repo,
+                prNumber: action.prNumber,
+              });
+              recordFaultEvent(
+                "catch_block_warning",
+                `pr-branch-update held ${action.repo}#${action.prNumber}: ${held.detail}`,
+              );
+              await recordBranchFailureStreak(
+                streak,
+                deps,
+                action,
+                `Held: ${held.detail}`,
+              );
             }
-            deps.logger.warn(
-              `PR #${action.prNumber} (${action.branchName}) ${why} — ` +
-                `branch refresh held (Issue #5691): ${held.detail}`,
-              { repo: action.repo, prNumber: action.prNumber },
-            );
             details.push({
               repo: action.repo,
               prNumber: action.prNumber,
@@ -1649,33 +1712,12 @@ export async function executePrBranchUpdates(
         "catch_block_warning",
         `pr-branch-update failed ${action.repo}#${action.prNumber}: ${updateResult.error.message}`,
       );
-      // Issue #335: count this branch's consecutive failing cycles, and at the
-      // threshold file one issue naming the PR, the count and the git error.
-      if (streak) {
-        const decision = await recordPrBranchUpdateFailure({
-          statePath: streak.statePath,
-          cycleId: streak.cycleId,
-          threshold: streak.threshold,
-          ghFn: streak.ghFn,
-          report: {
-            repo: action.repo,
-            prNumber: action.prNumber,
-            branch: action.branchName,
-            baseBranch: action.baseBranch,
-            error: updateResult.error.message,
-          },
-          log: (message: string) => deps.logger.warn(message),
-        });
-        if (decision.action === "filed") {
-          deps.logger.warn(
-            `PR #${action.prNumber} (${action.branchName}) branch update has ` +
-              `failed on ${decision.count} consecutive cycles — escalated as ` +
-              `#${decision.issueNumber}; the branch is now skipped until it ` +
-              `updates cleanly (Issue #335)`,
-            { repo: action.repo, prNumber: action.prNumber },
-          );
-        }
-      }
+      await recordBranchFailureStreak(
+        streak,
+        deps,
+        action,
+        updateResult.error.message,
+      );
       details.push({
         repo: action.repo,
         prNumber: action.prNumber,
