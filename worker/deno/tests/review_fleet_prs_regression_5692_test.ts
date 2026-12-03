@@ -1408,7 +1408,6 @@ Deno.test("PowerShell block comments cannot hide removed Pester protection", asy
   assertEquals(unchanged.findings, []);
 });
 
-
 Deno.test("adding a platform-conditional Deno test does not remove existing protection", async () => {
   const added =
     'Deno.test({\n  name: "platform only",\n  ignore: Deno.build.os === "windows",\n  fn() {\n    assertEquals(platform(), true);\n  },\n});\n';
