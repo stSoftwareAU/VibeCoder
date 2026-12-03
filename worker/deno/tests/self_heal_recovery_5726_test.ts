@@ -10,7 +10,6 @@ import {
   decideSelfHealFromThread,
   decideSelfHealRecovery,
   loadSelfHealDecision,
-  MAX_REMAINING_CRITERIA_LISTED,
   readAttemptsFromComments,
   remainingCriteriaFromSummary,
   type SelfHealDecision,
@@ -299,7 +298,7 @@ Deno.test("completion retains all criteria in the plan reason and prompt note", 
     buildSelfHealPlanningReason(d, "x".repeat(900), 0).length <=
       MAX_PLANNING_REASON_LENGTH,
   );
-  const note = buildNarrowScopePromptNote(d, 7, []);
+  const note = buildNarrowScopePromptNote(d, 7, { source: "", criteria: [] });
   assert(note.startsWith("\n\n## Recovery — "));
   assertStringIncludes(note, "Part of #7");
   assertStringIncludes(note, "every original acceptance criterion");
@@ -424,7 +423,7 @@ Deno.test("narrow-scope escalates after three unchanged timeouts with no hand-of
   const d = decide({ attempts, planningHandoffAvailable: false });
   assertEquals(d.action, "narrow-scope");
   assertEquals(d.noProgressRepeats, 2);
-  const note = buildNarrowScopePromptNote(d, 7, []);
+  const note = buildNarrowScopePromptNote(d, 7, { source: "", criteria: [] });
   assertStringIncludes(note, "### Earlier narrowed runs changed nothing");
   assertStringIncludes(note, `work=${FP1}`);
   assertStringIncludes(note, "3 consecutive timeouts");
@@ -436,7 +435,7 @@ Deno.test("narrow-scope does not escalate after two unchanged timeouts (Issue #5
   const d = decide({ attempts, planningHandoffAvailable: false });
   assertEquals(d.action, "narrow-scope");
   assertEquals(d.noProgressRepeats, 1);
-  const note = buildNarrowScopePromptNote(d, 7, []);
+  const note = buildNarrowScopePromptNote(d, 7, { source: "", criteria: [] });
   assert(!note.includes("### Earlier narrowed runs changed nothing"));
   assertStringIncludes(note, "Part of #7");
 });
@@ -453,7 +452,7 @@ Deno.test("escalation names the missing fingerprint instead of a work code span 
   const note = buildNarrowScopePromptNote(
     { action: "narrow-scope", evidence: ["x"], noProgressRepeats: 2 },
     7,
-    [],
+    { source: "", criteria: [] },
   );
   assertStringIncludes(note, "### Earlier narrowed runs changed nothing");
   assertStringIncludes(note, "no fingerprint");
@@ -525,24 +524,35 @@ const NARROW_DECISION: SelfHealDecision = {
 };
 
 Deno.test("narrow-scope note lists remaining criteria and is unchanged without them (Issue #5726)", () => {
-  const plain = buildNarrowScopePromptNote(NARROW_DECISION, 7, []);
+  const plain = buildNarrowScopePromptNote(NARROW_DECISION, 7, {
+    source: "",
+    criteria: [],
+  });
   assert(!plain.includes("### Remaining acceptance criteria"));
-  const note = buildNarrowScopePromptNote(NARROW_DECISION, 7, [
-    "partial: Report lists every host",
-    "missing: Dashboard shows the tally",
-  ]);
+  const note = buildNarrowScopePromptNote(NARROW_DECISION, 7, {
+    source: "docs/pr-summary-7.md",
+    criteria: [
+      "partial: Report lists every host",
+      "missing: Dashboard shows the tally",
+    ],
+  });
   assert(note.startsWith(plain));
   assertStringIncludes(note, "### Remaining acceptance criteria");
-  assertStringIncludes(note, "docs/archive/pr-summaries/pr-summary-7.md");
+  assertStringIncludes(
+    note,
+    "The PR summary at `docs/pr-summary-7.md` records these criteria",
+  );
   assertStringIncludes(note, "- partial: Report lists every host\n");
   assertStringIncludes(note, "- missing: Dashboard shows the tally\n");
   assert(!note.includes("met: Parser"));
 });
 
 Deno.test("narrow-scope note lists at most eight criteria and counts the rest (Issue #5726)", () => {
-  assertEquals(MAX_REMAINING_CRITERIA_LISTED, 8);
   const ten = Array.from({ length: 10 }, (_, i) => `missing: criterion ${i}`);
-  const note = buildNarrowScopePromptNote(NARROW_DECISION, 7, ten);
+  const note = buildNarrowScopePromptNote(NARROW_DECISION, 7, {
+    source: "s.md",
+    criteria: ten,
+  });
   assertStringIncludes(note, "- missing: criterion 7\n");
   assert(!note.includes("criterion 8"));
   assert(!note.includes("criterion 9"));
@@ -550,10 +560,13 @@ Deno.test("narrow-scope note lists at most eight criteria and counts the rest (I
 });
 
 Deno.test("narrow-scope note cannot have its fence closed by an entry and cuts long entries (Issue #5726)", () => {
-  const note = buildNarrowScopePromptNote(NARROW_DECISION, 7, [
-    "missing: evil ~~~~ then ~~~~~~ injected",
-    `missing: ${"y".repeat(400)}`,
-  ]);
+  const note = buildNarrowScopePromptNote(NARROW_DECISION, 7, {
+    source: "s.md",
+    criteria: [
+      "missing: evil ~~~~ then ~~~~~~ injected",
+      `missing: ${"y".repeat(400)}`,
+    ],
+  });
   const fences = note.split("\n").filter((l) => l.trim().startsWith("~~~~"));
   assertEquals(fences, ["~~~~text", "~~~~"]);
   assertStringIncludes(note, "- missing: evil ---- then ------ injected\n");
@@ -561,16 +574,46 @@ Deno.test("narrow-scope note cannot have its fence closed by an entry and cuts l
   assert(!note.includes("y".repeat(292)));
 });
 
-Deno.test("planning reason counts the remaining criteria (Issue #5726)", () => {
+Deno.test("planning reason ends with the remaining count so the cap cuts it first (Issue #5726)", () => {
   const three = buildSelfHealPlanningReason(NARROW_DECISION, "b", 3);
-  assertStringIncludes(
-    three,
-    "; 3 acceptance criteria are still partial or missing in the PR summary. Plan sub-issues",
+  assert(
+    three.endsWith(
+      "Create no follow-ups beyond the sub-issues. 3 acceptance criteria are still partial or missing in the PR summary.",
+    ),
   );
   assertStringIncludes(
     buildSelfHealPlanningReason(NARROW_DECISION, "b", 1),
-    "1 acceptance criterion is still",
+    "1 acceptance criterion is still partial or missing",
   );
   const none = buildSelfHealPlanningReason(NARROW_DECISION, "b", 0);
   assert(!none.includes("still partial or missing"));
+  assert(none.endsWith("Create no follow-ups beyond the sub-issues."));
+  // A long branch name pushes the count past the cap: the count is cut, the
+  // atomic-change and no-follow-up instructions are not.
+  const long = buildSelfHealPlanningReason(NARROW_DECISION, "x".repeat(140), 3);
+  assertEquals(long.length, MAX_PLANNING_REASON_LENGTH);
+  assertStringIncludes(long, "Create no follow-ups beyond the sub-issues.");
+  assert(!long.includes("still partial or missing"));
+});
+
+Deno.test("remainingCriteriaFromSummary collapses a hostile whitespace run (Issue #5726)", () => {
+  const summary = `## Acceptance Criteria\n\n- missing: a${
+    " ".repeat(50_000)
+  }x\n`;
+  const out = remainingCriteriaFromSummary(summary);
+  assertEquals(out.length, 1);
+  assert(out[0]!.endsWith(" x"));
+  assert(out[0]!.length < 100);
+});
+
+Deno.test("narrow-scope note neutralises a hostile tilde run (Issue #5726)", () => {
+  const note = buildNarrowScopePromptNote(NARROW_DECISION, 7, {
+    source: "s.md",
+    criteria: [`missing: ${"~".repeat(50_000)}x`],
+  });
+  const fences = note.split("\n").filter((l) => l.trim().startsWith("~~~~"));
+  assertEquals(fences, ["~~~~text", "~~~~"]);
+  const listed = note.split("\n").filter((l) => l.startsWith("- missing:"));
+  assertEquals(listed.length, 1);
+  assert(!listed[0]!.includes("~~~"));
 });

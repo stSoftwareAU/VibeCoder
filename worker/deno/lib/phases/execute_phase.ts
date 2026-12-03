@@ -1198,6 +1198,7 @@ async function executeClaudeBody(
       latestFingerprint: selfHeal.decision.latestFingerprint,
     });
     let remainingCriteria: string[] = [];
+    let remainingSource = "";
     if (
       selfHeal.decision.action === "decompose" ||
       selfHeal.decision.action === "narrow-scope"
@@ -1205,6 +1206,7 @@ async function executeClaudeBody(
       const summary = await loadPrSummary(state.repoPath, issueNumber);
       if (summary.ok) {
         remainingCriteria = remainingCriteriaFromSummary(summary.value.content);
+        remainingSource = summary.value.source;
       } else {
         logger.warn(
           "Self-heal could not read the PR summary — recovery proceeds without remaining criteria (Issue #5726)",
@@ -1243,7 +1245,7 @@ async function executeClaudeBody(
       selfHealNote = buildNarrowScopePromptNote(
         selfHeal.decision,
         issueNumber,
-        remainingCriteria,
+        { source: remainingSource, criteria: remainingCriteria },
       );
     }
   }
