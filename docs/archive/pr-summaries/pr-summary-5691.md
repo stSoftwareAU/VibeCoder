@@ -58,13 +58,20 @@ Some criteria are still partial (see below), so this is Part of #5691.
   when two copies share a block.
   - Rust: `static`/`const` items and `use` lines, in `.rs` files.
   - JS/TS:
-    - an `import` with a binding (side-effect imports are not checked);
+    - an `import` with a binding (side-effect imports are not checked). The
+      whole declaration, read to its `from "module"` clause, must repeat: two
+      multiline imports that share only the opening `import {` line are
+      different declarations and are not reported;
     - an unindented `const`, `let`, `class` or `type`;
     - an unindented `function`, but only in `.ts`, `.tsx`, `.mts`, `.cts` and
       `.mjs` files.
 
-  The match is textual. A look-alike inside a string literal or block comment is
-  not masked out, which is a known limit.
+  The merged file is lexed with the shared source lexer
+  (`sourceCodeLines` in `worker/deno/lib/doc_prose_scope.ts`) before copies are
+  counted. A copy inside a comment or a string or template literal is not a
+  declaration, and comment or literal text between two copies does not decide
+  whether they share a block. If the lexer cannot close the file (it ends inside
+  a literal), the file is read unmasked, as it was before.
 - **Joined `format!` argument lists are not detected.** This was the owner's
   second shape. Only whole declaration lines are matched.
 
@@ -159,16 +166,22 @@ flowchart TD
   fault event and the #335 streak — evidence:
   `worker/deno/lib/pr_branch_update.ts` — reason: fixed in this diff (the shared
   `recordBranchFailureStreak` helper)
-- **violation** — "How" tests are refused: assertions on the fake trial's
-  recorded calls — evidence:
+- **violation** — "How" tests are refused: assertions on the recorded calls of
+  the fake trial, refresh and lock — evidence:
   `worker/deno/tests/pr_branch_update_delivered_fix_5691_test.ts` — reason:
-  fixed in this diff
+  fixed in this diff: the refresh and the lock are now the production adapters
+  over the shared stateful fake GitHub, and the tests read back the PR's head
+  and its remaining lock comments
 - **violation** — Never Fail Silently: a compare response without `files` read
   as `[]` — evidence: `worker/deno/lib/delivered_fix_overlap.ts` — reason: fixed
   in this diff
 - **violation** — Gate over text: side-effect imports and script-mode `function`
   were reported as duplicates — evidence:
   `worker/deno/lib/delivered_fix_guard.ts` — reason: fixed in this diff
+- **violation** — Gate over text: a multiline import's opening `import {` line,
+  and a declaration line inside a comment or literal, were reported as
+  duplicates — evidence: `worker/deno/lib/delivered_fix_guard.ts` — reason:
+  fixed in this diff (whole-declaration signature and lexed result lines)
 - **clean** — checked:
   - fail-loud overlap reads;
   - ref validation before any git command runs;
@@ -180,10 +193,6 @@ flowchart TD
   Review-enforced rules checked: "Check where you insert", dummy and "how"
   tests, and "A named test must exist".
 
-  The reviewer also flagged, as borderline, that the duplicate regexes run on
-  raw text: a look-alike in a literal or comment is not masked out (see
-  Essential Design Decisions).
-
 ## Test Plan
 
 - **New tests:**
@@ -193,6 +202,11 @@ flowchart TD
       duplicates;
     - a repair commit that drops one copy;
     - hostile inputs with a positive control;
+    - distinct multiline imports that share an opening line stay clear, with a
+      true duplicated multiline import as the control;
+    - declaration look-alikes in block comments and template literals stay
+      clear, with a real declaration beside a comment copy and a real pair
+      around a comment copy as controls;
     - `mergeOntoBase` end to end.
   - `worker/deno/tests/delivered_fix_overlap_5691_test.ts`:
     - classification, with a delivered list taken from a real compare response;
@@ -202,10 +216,14 @@ flowchart TD
   - `worker/deno/tests/trial_merge_delivered_fix_5691_test.ts` (real Git): a
     refused regression, an independent branch that clears, a conflict, and an
     option-shaped ref. In every case nothing is pushed and HEAD is restored.
-  - `worker/deno/tests/pr_branch_update_delivered_fix_5691_test.ts`:
-    - a trial that clears leads to the refresh;
-    - a refused trial holds the PR, with the evidence and a streak count of 1;
-    - unknown overlap, setup failure, and a mixed pass of two PRs.
+  - `worker/deno/tests/pr_branch_update_delivered_fix_5691_test.ts` (the
+    production refresh and lock over the stateful fake GitHub in
+    `tests/support/base_refresh_fleet.ts`; a local merge-and-push throws):
+    - a trial that clears moves the PR's head and leaves no lock comment;
+    - a refused trial leaves the head unchanged and no lock comment, and holds
+      the PR with the evidence and a streak count of 1;
+    - unknown overlap, setup failure, and a mixed pass of two PRs where only the
+      independent PR's head moves.
 - **Edited existing tests:**
   - `worker/deno/tests/pr_maintenance_command_test.ts`: the fake `gh` now
     answers the two compare calls with disjoint files. The four #4613 tests
@@ -216,10 +234,15 @@ flowchart TD
     closing-line literals of `describeDeliveredFixFindings` changed.
 - **Red before the change:** the duplicate tests failed against the unmodified
   guard, 4 of the first 8. The overlap tests could not load before the module
-  existed. The new command test gets 1 PUT without the change.
-- **Targeted runs on this head:** `pr_branch_update*`, `pr_maintenance_command`,
-  `trial_merge`, `clean_merge`: 132 passed, 0 failed. Overlap, duplicate, guard
-  and sweep coverage: 114 passed, 0 failed. `deno task check:manifests` passed.
+  existed. The new command test gets 1 PUT without the change. For the review
+  round on the duplicate scan, the two negative tests (distinct multiline
+  imports; look-alikes in comments and template literals) fail against the
+  previous guard, and the two positive controls pass on both.
+- **Targeted runs on this head:** the 21 test files for the guard, overlap,
+  trial merge, clean merge, milestone sync, `pr_branch_update*`,
+  `pr_maintenance_command` and the source lexer (`doc_prose_*`): 324 passed, 0
+  failed. `deno fmt --check`, `deno lint` and `deno task check` passed;
+  markdownlint passed on this summary.
 - **Full gate:** `./quality.sh < /dev/null` passed on `299c52e91`, and again on
   the last code commit `d59082e9a` (`Result: PASSED (with skipped checks)`;
   config integration and checkov were skipped).

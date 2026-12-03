@@ -908,6 +908,22 @@ export function sourceProseLines(source: string, path: string): {
   );
 }
 
+/**
+ * Each line's executable text: `code` blanks comments and string contents,
+ * `stripped` drops comments and keeps strings. `unterminatedFrom` is the
+ * lexer's own signal that the source ended inside a literal or block comment,
+ * so the masks cannot be trusted from that line on.
+ */
+export function sourceCodeLines(source: string, path: string): {
+  lines: Array<{ code: string; stripped: string }>;
+  unterminatedFrom: number;
+} {
+  return lexLines(
+    source.split("\n").map((raw, seq) => ({ raw, changed: false, seq })),
+    langFor(path),
+  );
+}
+
 /** One string literal recovered from a lexed line. Column is 1-based. */
 export interface SourceStringLiteral {
   text: string;

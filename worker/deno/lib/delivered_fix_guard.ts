@@ -48,7 +48,7 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
-import { sourceProseLines } from "./doc_prose_scope.ts";
+import { sourceCodeLines, sourceProseLines } from "./doc_prose_scope.ts";
 import type { GitRunner } from "./git_base_ref.ts";
 import type { MergeGateFn } from "./milestone_merge_gate.ts";
 
@@ -250,7 +250,8 @@ const LOCKFILE_NAMES: ReadonlySet<string> = new Set([
 ]);
 // A line whose duplicate in one block is a compile error: `.rs` static/const
 // items and `use` lines; JS/TS `import` lines that bind a name (not
-// side-effect `import "x";` lines) and unindented top-level
+// side-effect `import "x";` lines; an import is a duplicate only when its
+// whole declaration repeats, not its opening `import {` line) and unindented top-level
 // const/let/class/type declarations; unindented top-level `function`
 // declarations only in `.ts`, `.tsx`, `.mts`, `.cts` and `.mjs` (a duplicated
 // `function` is legal in script-mode `.js`, `.jsx` and `.cjs`); nothing in
@@ -872,7 +873,7 @@ async function regressionFindings(
     if (file === undefined) continue;
     let tipLines: string[] | undefined;
     let branchLines: string[] | undefined;
-    let resultLines: string[] | undefined;
+    let result: ResultSource | undefined;
     for (const line of section.added) {
       const text = line.trim();
       if (
@@ -893,8 +894,11 @@ async function regressionFindings(
       if (resultCount <= Math.max(tipCount, countOf(branchLines, text))) {
         continue;
       }
-      resultLines ??= await resultTextLines(git, baseRef, section.path);
-      if (!hasSameBlockCopies(resultLines, line)) continue;
+      result ??= lexResultSource(
+        await resultTextLines(git, baseRef, section.path),
+        section.path,
+      );
+      if (!hasSameBlockCopies(result, line)) continue;
       findings.push({
         kind: "duplicates-delivered-line",
         path: section.path,
@@ -958,26 +962,84 @@ function indentOf(line: string): number {
   return line.length - line.trimStart().length;
 }
 
+/** The merged file's lines beside their comment- and literal-masked forms. */
+interface ResultSource {
+  raw: readonly string[];
+  /** Comments and string contents blanked: what is left is executable. */
+  code: readonly string[];
+  /** Comments dropped, strings kept: the text of a declaration. */
+  stripped: readonly string[];
+}
+
 /**
- * True when two copies of the line sit at its indentation in one block: no
- * non-blank line between them is indented less (a closing `}` or `mod`
- * boundary there means separate scopes, which is legal).
+ * Lex the merged file so declaration look-alikes in comments and literals
+ * are not read as declarations. A file the lexer cannot close (it ends inside
+ * a literal) is read unmasked, as before: the masks are not trustworthy.
  */
-function hasSameBlockCopies(lines: readonly string[], raw: string): boolean {
+function lexResultSource(raw: readonly string[], path: string): ResultSource {
+  const lexed = sourceCodeLines(raw.join("\n"), path);
+  if (lexed.unterminatedFrom >= 0) return { raw, code: raw, stripped: raw };
+  return {
+    raw,
+    code: lexed.lines.map((line) => line.code),
+    stripped: lexed.lines.map((line) => line.stripped),
+  };
+}
+
+const IMPORT_FROM_CLAUSE = /\bfrom\s*["'`][^"'`]*["'`]/;
+const MAX_IMPORT_LINES = 200;
+
+/**
+ * The whole declaration that starts at `index`. An import's opening line
+ * (`import {`) says nothing about what it binds, so an import is read to its
+ * `from "module"` clause; any other declaration is identified by its line.
+ * A multi-line import that never closes is unique: it cannot be a duplicate.
+ */
+function declarationSignature(
+  result: ResultSource,
+  index: number,
+  isImport: boolean,
+): string {
+  if (!isImport) return collapseSpace(result.stripped[index]!);
+  const parts: string[] = [];
+  const last = Math.min(result.stripped.length, index + MAX_IMPORT_LINES);
+  for (let i = index; i < last; i++) {
+    parts.push(result.stripped[i]!);
+    const joined = parts.join(" ");
+    if (IMPORT_FROM_CLAUSE.test(joined) || /;\s*$/.test(joined)) {
+      return collapseSpace(joined);
+    }
+  }
+  return `unterminated\0${index}`;
+}
+
+/**
+ * True when two copies of the declaration sit at its indentation in one
+ * block: no non-blank code line between them is indented less (a closing `}`
+ * or `mod` boundary there means separate scopes, which is legal). Copies
+ * inside a comment or string literal are not declarations, and comment or
+ * literal text between copies does not decide the scope. Two import copies
+ * count only when their whole declarations, not just their opening lines,
+ * are identical.
+ */
+function hasSameBlockCopies(result: ResultSource, raw: string): boolean {
   const text = raw.trim();
   const indent = indentOf(raw);
-  let previous = -1;
-  for (const [index, line] of lines.entries()) {
+  const firstToken = text.split(/\s/, 1)[0]!;
+  const isImport = DUPLICABLE_IMPORT.test(text);
+  const copies: Array<{ index: number; signature: string }> = [];
+  for (const [index, line] of result.raw.entries()) {
     if (line.trim() !== text || indentOf(line) !== indent) continue;
-    if (
-      previous >= 0 &&
-      lines.slice(previous + 1, index).every((between) =>
+    if (!result.code[index]!.trimStart().startsWith(firstToken)) continue;
+    const signature = declarationSignature(result, index, isImport);
+    const sameBlock = copies.some((earlier) =>
+      earlier.signature === signature &&
+      result.code.slice(earlier.index + 1, index).every((between) =>
         between.trim() === "" || indentOf(between) >= indent
       )
-    ) {
-      return true;
-    }
-    previous = index;
+    );
+    if (sameBlock) return true;
+    copies.push({ index, signature });
   }
   return false;
 }

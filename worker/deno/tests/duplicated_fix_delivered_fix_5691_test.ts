@@ -516,3 +516,102 @@ Deno.test("hostile declaration-lookalike lines reach their pattern and are rejec
     [["duplicates-delivered-line", control.path, control.line]],
   );
 });
+
+const FS_IMPORT = 'import {\n  readFile,\n} from "node:fs/promises";';
+const PATH_IMPORT = 'import {\n  resolve,\n} from "node:path";';
+
+Deno.test("distinct multiline imports added on both sides share an opening line but are not a duplicate", async () => {
+  await withTempDir(async (dir) => {
+    const { outcome, merged } = await mergedOutcome(
+      dir,
+      TS_PATH,
+      { aboveFirst: FS_IMPORT, editFirst: true },
+      { aboveSecond: PATH_IMPORT, editSecond: true },
+    );
+
+    assertEquals(occurrences(merged, "import {"), 2, "same opening line twice");
+    assertStringIncludes(merged, "node:fs/promises");
+    assertStringIncludes(merged, "node:path");
+    assertEquals(outcome.status, "clear");
+  });
+});
+
+Deno.test("the same multiline import added on both sides is regressed, naming its opening line", async () => {
+  await withTempDir(async (dir) => {
+    const { outcome, merged } = await mergedOutcome(
+      dir,
+      TS_PATH,
+      { aboveFirst: FS_IMPORT, editFirst: true },
+      { aboveSecond: FS_IMPORT, editSecond: true },
+    );
+
+    assertEquals(occurrences(merged, '} from "node:fs/promises";'), 2);
+    assertEquals(outcome.status, "regressed");
+    if (outcome.status !== "regressed") return;
+    assertEquals(
+      outcome.findings.map((f) => [f.kind, f.evidence]),
+      [["duplicates-delivered-line", "import {"]],
+    );
+  });
+});
+
+Deno.test("a declaration line repeated inside comments or string literals is not a duplicate", async () => {
+  const declaration = "const SAMPLE = true;";
+  const lookalikes: Array<[string, Variant, Variant]> = [
+    [
+      "block comments",
+      { aboveFirst: `/*\n${declaration}\n*/`, editFirst: true },
+      { aboveSecond: `/*\n${declaration}\n*/`, editSecond: true },
+    ],
+    [
+      "template literals",
+      {
+        aboveFirst: `const DOC_A = \x60\n${declaration}\n\x60;`,
+        editFirst: true,
+      },
+      {
+        aboveSecond: `const DOC_B = \x60\n${declaration}\n\x60;`,
+        editSecond: true,
+      },
+    ],
+    [
+      "a comment beside a real declaration",
+      { aboveFirst: `/*\n${declaration}\n*/`, editFirst: true },
+      { aboveSecond: declaration, editSecond: true },
+    ],
+  ];
+  for (const [label, base, branch] of lookalikes) {
+    await withTempDir(async (dir) => {
+      const { outcome, merged } = await mergedOutcome(
+        dir,
+        TS_PATH,
+        base,
+        branch,
+      );
+      assertEquals(occurrences(merged, declaration), 2, label);
+      assertEquals(outcome.status, "clear", label);
+    });
+  }
+});
+
+Deno.test("a comment between two real copies does not hide the duplicated declaration", async () => {
+  await withTempDir(async (dir) => {
+    const declaration = "const SAMPLE = true;";
+    const { outcome } = await mergedOutcome(
+      dir,
+      TS_PATH,
+      { aboveFirst: declaration, editFirst: true },
+      {
+        aboveSecond: `/*\n${declaration}\n*/\n${declaration}`,
+        editSecond: true,
+      },
+    );
+
+    assertEquals(outcome.status, "regressed");
+    if (outcome.status !== "regressed") return;
+    assertEquals(
+      outcome.findings.map((f) => [f.kind, f.evidence]),
+      [["duplicates-delivered-line", declaration]],
+    );
+  });
+});
