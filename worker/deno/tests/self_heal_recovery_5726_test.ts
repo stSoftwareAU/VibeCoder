@@ -196,6 +196,22 @@ Deno.test("an external stall after unproductive timeouts keeps their recovery in
     }).action,
     "decompose",
   );
+  // A single timeout then a stall defers but keeps the timeout's fingerprint.
+  const single = decide({ attempts: [timeout(FP1), hostDisk] });
+  assertEquals(single.action, "defer-external");
+  assertEquals(single.latestFingerprint, FP1);
+  assertEquals(single.noProgressRepeats, 0);
+  assertEquals(
+    decide({
+      attempts: [
+        timeout(FP1),
+        timeout(FP1),
+        att("no PR (`scheduled-release`, phase `execute`)"),
+        hostDisk,
+      ],
+    }).action,
+    "decompose",
+  );
   // Controls: productive, a single timeout, and a delivered reset stay deferred.
   for (
     const attempts of [

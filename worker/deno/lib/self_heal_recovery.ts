@@ -12,7 +12,7 @@
  * paced by the transient cooldown) unless the attempts before it (trailing
  * external stalls and fleet-stopped runs skipped) call for `decompose` or
  * `narrow-scope`, which then stands, and a timeout in phase `setup` counts as
- * such an external stall, the setup deadline before any agent turn. A timeout
+ * such an external stall, the setup deadline before any agent turn. Either way the decision carries the latest fingerprint the earlier timeouts recorded. A timeout
  * in a check phase (`quality_gate`, `quality_fix`) is a slow check: it joins
  * the run of timeouts for fingerprinting, so equal fingerprints across any mix
  * of execute and check timeouts are unchanged work. The newest slow check
@@ -255,22 +255,19 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
   const lastDelivered = signals.map((s) => s.kind).lastIndexOf("delivered");
   const streak = signals.slice(lastDelivered + 1);
   const newest = streak.at(-1);
+  // External stalls and fleet-stopped runs are skipped: neither is a timeout
+  // the issue caused (Issue #5726).
+  const skipped = (s: AttemptSignal) =>
+    s.kind === "external" || s.kind === "released";
   if (newest?.kind === "external") {
     const where = newest.phase ? ` in phase \`${newest.phase}\`` : "";
     const lead = `the newest attempt stalled on \`${newest.category}\`${where}`;
-    // A setup fault is released unlabelled with no cooldown (Issue #2954).
-    const deferred = done("defer-external", [
-      newest.phase === "setup"
-        ? `${lead} (the setup deadline before any agent turn), which the issue did not cause; a setup fault carries no cooldown, so the run proceeds`
-        : `${lead}, which the issue did not cause; the transient cooldown paces it`,
-    ]);
     // An external stall is skipped, so unchanged work is not re-sent the same
     // prompt behind a host fault (Issue #5726).
     let end = input.attempts.length;
     while (
       end > lastDelivered + 1 &&
-      (signals[end - 1]!.kind === "external" ||
-        signals[end - 1]!.kind === "released")
+      skipped(signals[end - 1]!)
     ) end--;
     const prior = decideSelfHealRecovery({
       ...input,
@@ -285,14 +282,20 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
         ],
       };
     }
-    return deferred;
+    // A setup fault is released unlabelled with no cooldown (Issue #2954).
+    return done(
+      "defer-external",
+      [
+        newest.phase === "setup"
+          ? `${lead} (the setup deadline before any agent turn), which the issue did not cause; a setup fault carries no cooldown, so the run proceeds`
+          : `${lead}, which the issue did not cause; the transient cooldown paces it`,
+      ],
+      0,
+      prior.latestFingerprint,
+    );
   }
 
   const run: AttemptSignal[] = [];
-  // External stalls and fleet-stopped runs are skipped: neither is a timeout
-  // the issue caused (Issue #5726).
-  const skipped = (s: AttemptSignal) =>
-    s.kind === "external" || s.kind === "released";
   for (const s of streak.filter((s) => !skipped(s)).reverse()) {
     if (s.kind !== "timeout" && s.kind !== "slow-check") break;
     run.unshift(s);
