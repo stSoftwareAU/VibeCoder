@@ -64,6 +64,9 @@ Deno.test("self-heal #5726 - the dependency gate blocks an issue whose history a
       comments: [tallyComment],
       fleetAuthors: FLEET,
       analysisOnly: false,
+      issueTitle: "T",
+      issueBody: "plain body",
+      branchCriteria: null,
     }).action,
     "decompose",
   );

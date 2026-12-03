@@ -2,281 +2,312 @@
 
 ## Summary
 
-This is the third slice of self-healing recovery. #5732 and #5750 (both merged)
-added the attempt fingerprints, the recovery decision, the claim-time decompose
-path and the narrow-scope note. This slice adds four things:
+This continues the self-heal work that #5732, #5750 and #5756 merged.
 
-- The narrow-scope note escalates once three consecutive timeouts have left the
-  work unchanged, and climbs one rung per further unchanged timeout, so the next
-  host gets a different prompt until the terminal rung, which then repeats. The
-  rungs are a smaller slice, then one criterion test-first, then a terminal
-  rung. On it the run makes any design choice it can and names only a decision
-  that needs the owner's authority, with at least two concrete alternatives, on
-  the pull request.
-- Both recoveries now use the issue's remaining acceptance criteria as input.
-  These are the `partial` and `missing` entries in the PR summary already in the
-  checkout. The narrow-scope note lists them as fenced data. The planning
-  hand-off reason ends with a count of them.
-- New tests cover the second-host hand-off, final completion assessing every
-  criterion, a quality-gate stop not counting as a no-progress timeout, and the
-  execute-phase wiring of the remaining criteria.
-- A new test races two concurrent claims on one issue whose history decomposes:
-  exactly one host wins, and the loser leaves no lock or assignment behind.
+- **Clarity as a size signal.** The clarity assessment's `too_complex` verdict
+  (the existing `analyseIssueClarity`) now counts as a size signal, alongside
+  the long-job labels.
+- **PR summary feeds the decision.** The PR summary in the checkout is now an
+  input to the classification. If the branch's closure block records every
+  assessed criterion met, the run narrows to closing work only and is not split
+  into sub-issues.
+- **Timeouts are classified by phase.** A timeout in the setup phase is an
+  external stall. A timeout in a check phase (`quality_gate`, `quality_fix`)
+  resumes only when the work changed. Repeated check-phase timeouts that leave
+  the work unchanged split instead of resuming forever, including timeouts that
+  recorded no fingerprint.
+- **A last rung on the narrow-scope ladder.** A sixth unchanged timeout no
+  longer gets the fifth's prompt again. The new terminal rung stops
+  implementation and delivers what is already committed as `Part of #N`.
+- **The claim reads the branch's summary too.** Before a claim-time `decompose`
+  verdict drops the runway floor, the claim lookup reads the exact issue
+  branch's PR summary through `gh api`. An all-met branch then narrows and keeps
+  the floor, as it does in the execute phase. If the read fails, or there is
+  more than one issue branch, the floor stays and a warning is logged.
 
-Several criteria are still partial (see below). Part of #5726.
+Criterion 4 is still partial. Part of #5726.
 
 ## Spec
 
 ### Intent and Rationale
 
-- Repeating the same narrowed prompt after it has already failed twice is not a
-  different recovery. From the third unchanged timeout the note adds an "Earlier
-  narrowed runs changed nothing" paragraph naming the unchanged fingerprint. Its
-  text is one rung of `NARROW_SCOPE_RUNGS`, chosen by the repeat count. At three
-  timeouts it asks for a strictly smaller slice. At four it asks for a change of
-  method: one criterion, test-first, committed at once. From five it uses the
-  terminal rung: no further attempt at the same change. On that rung a design
-  choice the run can make is made and recorded under
-  `### Essential Design Decisions`. Only a decision that needs the owner's
-  authority is recorded `missing`, with at least two concrete alternatives, so
-  the pull request carries it to the owner. No label is added, which keeps the
-  issue prompt's "never stop to ask" and "no hand-back" rules.
-- The rungs change only prompt text. They add no scheduler, label, cooldown or
-  retry ladder. `DESIGN-PRINCIPLES.md` and `docs/workflows/issue-processing.md`
-  now say so.
-- The PR summary already records which criteria remain. Reusing it through
-  `loadPrSummary` and `parseClosureEntries` gives recovery the remaining work
-  without a new record or a second parser.
+- Repeating a full-size task that keeps timing out is not recovery. Each signal
+  reuses an existing mechanism: `analyseIssueClarity`, `parseClosureEntries`
+  (through `remainingCriteriaFromSummary`), the attempt tally's phase and its
+  work fingerprint. Nothing infers size from elapsed time, and this change adds
+  no scheduler, label or cooldown.
+- The narrow-scope ladder now ends in "stop implementing and deliver what is
+  committed". After the owner-decision rung, that is the one recovery left that
+  differs from it, and it ends with a pull request instead of another attempt.
 
 ### Essential Design Decisions
 
-- The remaining criteria only add to the recovery's output (the note and the
-  reason). They do not change `decideSelfHealRecovery`, whose inputs stay
-  attempt outcomes, fingerprints and labels, never elapsed time.
-- The summary is read only when the action is `decompose` or `narrow-scope`. If
-  it is absent or has no such entries, nothing is added. A read error logs a
-  warning, and recovery goes ahead without the criteria. It never invents any.
-- The quoted entries are text an earlier agent wrote. They are capped at 8
-  entries of 300 characters each, held in a `~~~~text` fence in which any run of
-  three or more `~` becomes `-`, and labelled as data, not instructions.
-- The count comes last in the planning reason. The 500-character cap therefore
-  trims it before the atomic-change and no-follow-up instructions.
+- **Scope alone never splits an approved issue (Issue #4147).** A `too_complex`
+  verdict, like a long-job label, splits only after two or more execute-phase
+  timeouts without progress. Two fingerprint-less execute-phase timeouts with no
+  size signal still `proceed`. Without fingerprints, progress is unknown, and
+  splitting on that could split productive work.
+- **All-met branches narrow, never resume.** A branch whose summary records all
+  criteria met gets `closingOnly` narrow-scope. Resuming would send the same
+  prompt to another host. Its escalation text names closing-only runs, not
+  slices.
+- **The summary read may be stale.** It reads whatever `pr-summary-<N>.md` the
+  checkout holds, which can be a copy an earlier merged PR left on the default
+  branch. At claim time there is no checkout, so the lookup reads the same
+  paths, in the same order, from the exact issue branch
+  (`git/matching-refs/heads/issue-<N>`). It does this only for a `decompose`
+  verdict, so other verdicts make no extra call. No branch, or no summary on it
+  (HTTP 404), leaves the criteria unknown. Any other failure, or two issue
+  branches, keeps the floor rather than guessing.
+- **The terminal rung repeats by design.** It makes no code change, so it ends
+  in a pull request rather than another timeout.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@5d2fd4e20e17 — since
+- Intent revalidation: clear — reviewed main@f79b4bd71f95 — since
   2026-12-02T05:50:48Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
-  delivered by this issue. Classification: **actionable**. This branch builds on
-  the two merged slices, #5732 and #5750.
-- Two earlier runs on this branch were parked at the host disk floor
-  (`host-disk`). Each committed one slice, and the worker's handover note
-  `docs/archive/handover/issue-5726.md` records them.
+  delivered by this issue. Classification: **actionable**. The issue names no
+  file, so only INTENT.md was checked. Earlier PRs #5732, #5750 and #5756
+  delivered part of the issue, and this PR builds on them.
+- The quality-gate path records no work fingerprint, so a real `quality_gate`
+  timeout usually carries no `work=`.
+- The defined `spec-reviewer` and `standards-reviewer` agents failed with
+  "You've reached your Fable limit" (HTTP 429). The same briefs then ran as
+  general-purpose `opus` agents.
+- `docs/archive/handover/issue-5726.md` is a worker-written handover note,
+  committed when an earlier run was parked at the host disk floor.
 
 ## Evidence
 
-Backend only, with no UI files. Unit tests and execute-phase tests cover the
-change; see the Test Plan.
+This is a backend-only change with no UI files. The tests are listed under Test
+Plan.
 
 ```mermaid
 flowchart TD
-    D[decideSelfHealFromThread] -->|decompose or narrow-scope| L[loadPrSummary in checkout]
-    L -->|ok| R[remainingCriteriaFromSummary: partial and missing]
-    L -->|read error| W[warn; no criteria]
-    R --> P{decompose hand-off applied?}
-    W --> P
-    P -->|yes| H[planning reason + remaining count]
-    P -->|no| N[narrow-scope note + Remaining acceptance criteria section]
-    N --> E{3+ unchanged timeouts?}
-    E -->|yes| X[add 'Earlier narrowed runs changed nothing' + one rung by repeat count]
-    X --> Y[3: smaller slice / 4: one criterion test-first / 5+: owner-authority decision, no label]
+    T["Attempt tally (phase + work fingerprint)"] --> S{"Newest counted attempts"}
+    S -->|"setup-phase timeout"| X["defer-external, no cooldown"]
+    S -->|"unchanged fingerprint, or 2+ check-phase timeouts without progress"| SP{"Split"}
+    S -->|"one check-phase timeout, or changed fingerprint"| R["resume"]
+    S -->|"long-job label or too_complex clarity, 2+ execute timeouts without progress"| SP
+    SP -->|"checkout PR summary: all assessed criteria met"| C["narrow-scope, closing-only note"]
+    SP -->|"planning available"| D["decompose"]
+    SP -->|"planning unavailable"| N["narrow-scope"]
+    N -->|"3, 4, 5 unchanged"| L["smaller slice, then test-first criterion, then owner decision"]
+    L -->|"6+ unchanged"| Z["terminal: no further change, deliver what is committed"]
 ```
 
 ## Acceptance Criteria
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — Before claiming or resuming, use existing planning/clarity and
+- **met** — Before claiming or resuming, use existing planning/clarity and
   run-history mechanisms to identify oversized issues and remaining work; do not
   infer complexity from elapsed time alone. Distinguish external stalls, slow
   checks, productive progress and repeated no-progress runs using structured
   outcomes, checkpoints and remaining acceptance criteria. — evidence:
-  `worker/deno/tests/execute_phase_self_heal_5726_test.ts::execute_phase self-heal - the narrow-scope note lists the PR summary's remaining criteria (Issue #5726)`,
-  `worker/deno/tests/self_heal_recovery_5726_test.ts::a worker quality-gate failure is a slow or failing check, not a no-progress timeout (Issue #5726)`,
-  `worker/deno/tests/claim_evidence_lookup_test.ts::claim evidence #5726 - two unchanged timeouts with the planning anchor decompose before any agent call`
-  — reviewer: partial — reason: the clarity assessment is not consulted, so
-  "oversized" comes only from long-job labels and timeout history. The remaining
-  criteria are read only at execute time and shape only the note and the
-  planning reason, never `decideSelfHealRecovery`'s classification. A slow check
-  that times out is not told apart from an execute timeout.
+  `worker/deno/tests/self_heal_recovery_5726_test.ts::a timeout is classified by the phase it stopped in (Issue #5726)`,
+  `worker/deno/tests/self_heal_recovery_5726_test.ts::clarity too_complex plus two fingerprint-less timeouts decomposes; a plain body proceeds (Issue #5726)`,
+  `worker/deno/tests/claim_evidence_lookup_test.ts` — reviewer: met
 - **met** — Resume useful checkpoints from the exact issue branch; never restart
   from scratch when valid WIP exists. Give productive runs the existing bounded
   runway where available; do not remove hard limits or multiply token budgets
   indiscriminately. — evidence:
-  `worker/deno/tests/self_heal_recovery_5726_test.ts::productive timeout with WIP resumes`
+  `worker/deno/tests/self_heal_recovery_5726_test.ts::productive timeout with WIP resumes`,
+  `worker/deno/tests/self_heal_recovery_5726_test.ts::a check-phase timeout resumes unless its fingerprint repeats (Issue #5726)`,
+  `worker/deno/tests/claim_evidence_lookup_test.ts::claim evidence #5726 - a branch whose PR summary records every criterion met keeps the floor instead of decomposing`,
+  `worker/deno/tests/claim_evidence_lookup_test.ts::claim evidence #5726 - a failed branch summary read keeps the floor and is reported`,
+  `worker/deno/tests/run_core_adaptive_claim_test.ts::adaptive claim #5726 - an unread branch summary is logged and the floor still defers`
   — reviewer: met
-- **partial** — If remaining work cannot reasonably fit, automatically construct
+- **met** — If remaining work cannot reasonably fit, automatically construct
   small independently testable/mergeable steps via the existing planning and
   dependency mechanism, preserve every original acceptance criterion and
   existing work, and ensure the parent can complete. Do not split a mandatory
   atomic change across unsafe intermediate states. Reuse existing children/PRs;
   do not create duplicates or unbounded follow-ups. — evidence:
-  `worker/deno/tests/execute_phase_self_heal_5726_test.ts::execute_phase self-heal - the decompose reason counts the PR summary's remaining criteria (Issue #5726)`,
-  `worker/deno/tests/self_heal_completion_5726_test.ts::a second host after a self-heal hand-off narrows instead of handing off again (Issue #5726)`
-  `worker/deno/tests/self_heal_claim_gates_5726_test.ts::self-heal #5726 - a decomposed parent is blocked while a child is open and claimable once all close`
-  — reviewer: partial — reason: the hand-off reason and the prompt only ask
-  planning to keep every criterion, reuse children and PRs, and keep atomic
-  changes whole. No code or test checks the sub-issues planning produces.
+  `worker/deno/tests/execute_phase_self_heal_5726_test.ts::execute_phase self-heal - a too_complex issue with two fingerprint-less timeouts decomposes (Issue #5726)`,
+  `worker/deno/tests/execute_phase_self_heal_5726_test.ts::execute_phase self-heal - a branch whose summary records every criterion met narrows instead of splitting (Issue #5726)`,
+  `worker/deno/tests/self_heal_completion_5726_test.ts`,
+  `worker/deno/tests/self_heal_concurrent_claim_5726_test.ts` — reviewer: met
 - **partial** — Fingerprint repeated failures and progress. When unchanged,
   choose a different supported recovery (or event-driven backoff for external
   dependencies), not the same prompt on another host. Continue unrelated work.
   Ask owner only for genuine design or authority decisions, with concrete
   alternatives. — evidence:
-  `worker/deno/tests/self_heal_recovery_5726_test.ts::narrow-scope escalates after three unchanged timeouts with no hand-off (Issue #5726)`,
-  `worker/deno/tests/self_heal_recovery_5726_test.ts::each further unchanged timeout gets a different narrowed recovery, ending in an owner decision (Issue #5726)`
-  — reviewer: partial — reason: from the fifth unchanged timeout the terminal
-  rung repeats for every later host. The "authority decisions only, with at
-  least two concrete alternatives" rule is prompt text that nothing checks.
-  `defer-external` is decided and logged only, on the existing time-based
-  cooldown, with no event-driven backoff. Nothing on the branch shows that
-  unrelated work continues.
+  `worker/deno/tests/self_heal_recovery_5726_test.ts::each further unchanged timeout gets a different narrowed recovery, ending in delivering what is committed (Issue #5726)`,
+  `worker/deno/tests/self_heal_recovery_5726_test.ts::fingerprint-less repeated slow checks split instead of resuming forever (Issue #5726)`
+  — reviewer: partial — reason: three things are still outstanding. External
+  stalls other than setup faults keep the time-based transient cooldown, with no
+  event-driven backoff. Two fingerprint-less execute-phase timeouts with no size
+  signal still `proceed` (see Essential Design Decisions). The terminal rung
+  repeats by design.
 - **met** — Deterministic tests: productive timeout with WIP, repeated
   no-progress timeout, genuinely oversized work, analysis-only issue,
   dependency-blocked issue, restart/concurrent claim idempotence, and final
   completion retaining all criteria. Preserve truthful failure evidence and
   existing security/quality gates. — evidence:
-  `worker/deno/tests/self_heal_recovery_5726_test.ts::productive timeout with WIP resumes`,
-  `worker/deno/tests/self_heal_recovery_5726_test.ts::repeated no-progress timeout decomposes, or narrows without a hand-off`,
-  `worker/deno/tests/self_heal_recovery_5726_test.ts::long-job label plus two fingerprint-less timeouts decomposes`,
-  `worker/deno/tests/self_heal_recovery_5726_test.ts::analysis-only issue is never decomposed`,
-  `worker/deno/tests/self_heal_claim_gates_5726_test.ts::self-heal #5726 - the dependency gate blocks an issue whose history alone would decompose`,
-  `worker/deno/tests/self_heal_recovery_5726_test.ts::restart idempotence: a prior planning hand-off narrows instead of decomposing again`,
-  `worker/deno/tests/self_heal_concurrent_claim_5726_test.ts::self-heal #5726 - two hosts racing one decompose claim: exactly one wins`,
-  `worker/deno/tests/self_heal_completion_5726_test.ts::final completion must assess every original criterion (Issue #5726)`,
-  `worker/deno/tests/execute_phase_self_heal_5726_test.ts::execute_phase self-heal - an unreadable PR summary warns and adds no criteria section (Issue #5726)`
-  — reviewer: met
+  `worker/deno/tests/self_heal_recovery_5726_test.ts`,
+  `worker/deno/tests/self_heal_claim_gates_5726_test.ts`,
+  `worker/deno/tests/self_heal_concurrent_claim_5726_test.ts`,
+  `worker/deno/tests/self_heal_completion_5726_test.ts` — reviewer: met
 - **met** — Update canonical design/workflow guidance. Coordinate with #5725
   (dependency deadlocks); no second scheduler or duplicate retry mechanism. —
-  evidence: `docs/workflows/issue-processing.md` (the `decompose` and
-  `narrow-scope` bullets, and "no new scheduler, label, cooldown or retry
-  ladder"), `DESIGN-PRINCIPLES.md` ("Repeated timeouts change the recovery, not
-  the host", now describing the rungs and that the terminal rung repeats) —
-  reviewer: met
-- **unrequested** — the worker-written handover note
-  `docs/archive/handover/issue-5726.md` — reviewer: unrequested — reason: the
-  worker committed it when the earlier runs were parked; such notes are kept in
-  the archive.
-- **unrequested** — the 8-entry and 300-character caps and the tilde-run
-  neutralising in the remaining-criteria section — reviewer: unrequested —
-  reason: they keep agent-written text quoted into a prompt as bounded data,
-  keeping the security gates the issue says to preserve.
+  evidence: `DESIGN-PRINCIPLES.md`, `docs/workflows/issue-processing.md`,
+  `docs/CONFIGURATION.md` — reviewer: met
+- **unrequested** — the closing-only `narrow-scope` (`closingOnly`,
+  `branchCriteriaFromSummary`) — reviewer: unrequested — reason: a split with no
+  criterion left to split must still change the recovery. Decomposing an all-met
+  branch would file sub-issues for finished work, which goes against "ensure the
+  parent can complete".
+- **unrequested** — setup timeouts recorded as "no cooldown" in the
+  `defer-external` evidence text — reviewer: unrequested — reason: the evidence
+  states what `coding_failure_ladder.ts` already does for a setup fault, so the
+  log tells the truth.
+- **unrequested** — `title` added to the claim-time `gh issue view` call, which
+  now fails loud without it — reviewer: unrequested — reason: the title is an
+  input to the clarity verdict. A missing key that the request guarantees is a
+  malformed reply, and "Never Fail Silently" requires it to fail.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — Every changed call site needs a test that goes red without it:
-  no test covered the remaining count passed to the decompose reason — evidence:
-  `worker/deno/lib/phases/execute_phase.ts:1225` — reason: fixed in this diff
-  (the decompose-reason test, with a no-summary control)
-- **violation** — Every outcome of a branch you add needs a test: the
-  unreadable-summary warning branch had no test — evidence:
-  `worker/deno/lib/phases/execute_phase.ts:1208` — reason: fixed in this diff
-  (the unreadable-summary test, using a directory in place of the summary)
-- **violation** — Check where you insert: the new sentence made "the code does
-  not verify that planning does so" read as if planning counts the criteria —
-  evidence: `docs/workflows/issue-processing.md:820` — reason: fixed in this
-  diff (the clause is back after the planning requests)
-- **violation** — Prose about the PR's own change: the note and the doc named
-  only the archive path, but `loadPrSummary` also reads the legacy paths and can
-  fail — evidence: `worker/deno/lib/self_heal_recovery.ts:311` — reason: fixed
-  in this diff (the note names `value.source`; the doc names all three paths and
-  the read-failure case)
-- **violation** — Prompt Engineering Guidance, "Check the existing rules before
-  you add one": the first wording of the terminal rung asked the agent to leave
-  a decision for the owner and stop, which conflicts with the issue prompt's
-  "never stop to ask" and "do not ask a person to take over" (rules checked:
-  `prompts/issue/prompt.md` "Unclear requirements → state your assumptions" and
-  "This issue is never handed back", and the note's own base text) — evidence:
-  `worker/deno/lib/self_heal_recovery.ts` (`NARROW_SCOPE_RUNGS`) — reason: fixed
-  in this diff (the rung makes any design choice it can and records it under
-  `### Essential Design Decisions`; only an authority decision is recorded
-  `missing`; no label)
-- **violation** — Dummy tests are refused: the race test posted the hand-off
-  comment itself and then counted it — evidence:
-  `worker/deno/tests/self_heal_concurrent_claim_5726_test.ts` — reason: fixed in
-  this diff (that tail is gone and the test is renamed; the refused second
-  hand-off stays pinned in `self_heal_completion_5726_test.ts`)
-- **violation** — TDD "control clocks" / "Rendezvous, never sleep, to prove
-  concurrency": the fake stamped comments with a fixed date while the claim code
-  compares them with the real clock, and the race relied on `setTimeout(0)`
-  ordering — evidence:
-  `worker/deno/tests/self_heal_concurrent_claim_5726_test.ts` — reason: fixed in
-  this diff (stamps come from `Date.now()` plus a counter; two
-  `createRendezvous(2)` points hold both hosts before posting and before
-  re-reading)
-- **violation** — A Code Change Owes a Docs Change: this summary still described
-  one escalation and the old reviewer reasons — evidence:
-  `docs/archive/pr-summaries/pr-summary-5726.md` — reason: fixed in this diff
-- **violation** — Boy Scout Rule: an edited module-header line was 129
-  characters — evidence: `worker/deno/lib/self_heal_recovery.ts:23` — reason:
-  fixed in this diff (re-wrapped)
-- **clean** — Behaviour tests through `workOnIssueExecuteClaude`, temp dirs from
-  `Deno.makeTempDir`, the `Result` convention, required parameters for the new
-  inputs, fenced untrusted text, and Australian English. Review-enforced rules
-  checked: dummy and "how" tests refused, Check where you insert, and
-  over-engineering. Two constants that only tests read
-  (`MAX_REMAINING_CRITERIA_LISTED` and `NARROW_SCOPE_ESCALATION_REPEATS`) were
-  unexported in this diff. The regexes on agent text have hostile-run cases.
+- **violation** — A new case re-reads the text it now reaches: the escalation
+  said "ended on the same work …, so the previous slice was still too large" for
+  closing-only runs and for fingerprint-less slow checks — evidence:
+  `worker/deno/lib/self_heal_recovery.ts:506` — reason: fixed in this diff (the
+  sentence now depends on the case: "recorded no work fingerprint" without a
+  fingerprint, and "the earlier closing-only run did not finish" for
+  closing-only runs)
+- **violation** — A Code Change Owes a Docs Change: the doc said the claim
+  lookup requests `labels,comments,body` and that only a missing `body` is a
+  lookup error — evidence: `docs/CONFIGURATION.md:2475` — reason: fixed in this
+  diff
+- **violation** — A Code Change Owes a Docs Change: the all-met table row named
+  two split rules, but there are three — evidence:
+  `docs/workflows/issue-processing.md:814` — reason: fixed in this diff (it now
+  also names the check-phase split)
+- **violation** — DRY, one owner per rule: `demonstrated` repeated the
+  `productive` expression — evidence:
+  `worker/deno/lib/self_heal_recovery.ts:315` — reason: fixed in this diff (one
+  `demonstrated` const)
+- **clean** — Australian spelling; fail-loud on a missing `title`; no change to
+  persisted shape; Deno conventions; nothing only for a test to read; the new
+  title precondition does not stop existing tests short; the regex has no
+  backtracking risk; the setup-phase branch is reachable; no prompt repeats the
+  rungs. The reviewer checked these review-enforced rules: no dummy or "how"
+  tests, the refusal test, "a test must be able to fail on the wrong input",
+  every branch outcome tested, every changed call site tested, new paths keep
+  the existing guards, and an edited expectation still goes red without its
+  guard.
 
 ## Test Plan
 
-- `worker/deno/tests/self_heal_recovery_5726_test.ts`:
-  - New tests: `remainingCriteriaFromSummary` returning only the partial and
-    missing texts in order, and returning `[]` without a closure block; the note
-    listing the remaining criteria and staying unchanged without them; at most
-    eight criteria, with the rest counted; a fence that an entry cannot close,
-    and long entries cut; the planning reason ending with the count so the cap
-    cuts it first; hostile whitespace and tilde runs; the escalation after three
-    unchanged timeouts but not after two, and naming a missing fingerprint; a
-    quality-gate stop is not a no-progress timeout; each further unchanged
-    timeout gets a different rung (three, four and five pairwise different, six
-    equal to five, `#N` replaced by the issue number).
-  - Edited test: "completion retains all criteria in the plan reason and prompt
-    note" gains only the new arguments (`0`, and an empty criteria list). Every
-    assertion is unchanged, and with those inputs the builders produce the same
-    text as before.
-- `worker/deno/tests/execute_phase_self_heal_5726_test.ts`: four new tests
-  through the execute phase. The note lists a missing entry and leaves out the
-  met one. Without a summary file there is no section. The decompose reason
-  posts `1 acceptance criterion is still partial or missing`, with a no-summary
-  control. An unreadable summary logs a warning, still reaches the agent, and
-  adds no section.
-- `worker/deno/tests/self_heal_completion_5726_test.ts` (new file): the
-  second-host hand-off, a slice PR leaving the parent open, and final completion
-  assessing every criterion. These pin behaviour already on the base branch and
-  are expected to pass there.
-- `worker/deno/tests/self_heal_concurrent_claim_5726_test.ts` (new file):
-  `self-heal #5726 - two hosts racing one decompose claim: exactly one wins`.
-  Two `claimIssue` calls run under `Promise.all` against one stateful fake
-  thread. Both reach `decompose` from the same history. Exactly one is claimed
-  and the other returns `race_lost`. One lock remains, owned by the winner, who
-  is the sole assignee, and every `gh` call is modelled. It pins the existing
-  claim lock, so it passes on the base branch too. It is not a red-first test.
-- TDD (the rung ladder): the new rung test failed on the previous head, whose
-  four-timeout note has no "change the method", and passes with the change.
-- TDD: the `remainingCriteriaFromSummary` tests and the execute-phase
-  narrow-scope test were run before the implementation and failed. The module
-  did not export the function, and the prompt lacked
-  `### Remaining acceptance criteria`. All four self-heal test files then
-  passed: 51 passed, 0 failed.
-- This turn: the five self-heal test files that cover the change
-  (`self_heal_recovery_5726_test.ts`, `self_heal_concurrent_claim_5726_test.ts`,
-  `execute_phase_self_heal_5726_test.ts`, `self_heal_completion_5726_test.ts`,
-  `self_heal_claim_gates_5726_test.ts`) were run with stdin from `/dev/null`: 53
-  passed, 0 failed. `claim_evidence_lookup_test.ts`, which imports the module,
-  also passed: 11 passed. The worker re-runs the full quality gate over this
-  tree.
-- `./quality.sh < /dev/null` on 8fef497a9:
-  `Result: PASSED (with skipped
-  checks)`. The skipped checks were config
-  integration and checkov.
+- **New tests in `worker/deno/tests/self_heal_recovery_5726_test.ts`:**
+  - phase classification and the setup-phase external stall;
+  - the clarity signal and "alone never splits";
+  - all-met narrows;
+  - `branchCriteriaFromSummary`;
+  - fingerprint-less repeated slow checks split;
+  - the closing-only note;
+  - the size-rule evidence counts execute-phase timeouts only;
+  - "the escalation note states only what the evidence shows (Issue #5726)":
+    fingerprint-less runs say "recorded no work fingerprint", and fingerprinted
+    ones still say "ended on the same work" and "previous slice was still too
+    large".
+- **New tests in `worker/deno/tests/execute_phase_self_heal_5726_test.ts` and
+  `worker/deno/tests/claim_evidence_lookup_test.ts`:**
+  - a `too_complex` issue hands off, with a plain-body control;
+  - an all-met branch gets the closing-only note;
+  - a reply without `title` is rejected and the error names `title`.
+- **Edited: "each further unchanged timeout gets a different narrowed recovery,
+  ending in delivering what is committed".**
+  - Removed: `rung(six) === rung(five)`. The issue line "When unchanged, choose
+    a different supported recovery … not the same prompt on another host" makes
+    it untrue.
+  - Now: six says "stop implementing" and "Part of #7", four distinct rungs
+    cover three to six, and seven equals six (the terminal rung).
+  - Kept: every three/four/five assertion.
+  - Red on the unedited implementation:
+    `Expected actual: "\n" to contain: "stop implementing"`.
+- **Edited: the closing-only escalation test, and "escalation names the missing
+  fingerprint instead of a work code span".**
+  - Changed: the expected text moves from "ended on the same work …, so the
+    previous slice was still too large" and "no fingerprint" to the
+    case-specific wording. A Standards finding showed the old text was false for
+    these cases.
+  - The tests still assert that the run count and the missing fingerprint
+    appear. Both failed against the unedited implementation, with the note
+    reading "ended on the same work (no fingerprint)".
+- **Edited: "a check-phase timeout resumes unless its fingerprint repeats" (from
+  an earlier commit on this branch).**
+  - Before: `[timeout(FP1), gateTimeout(FP1)]` resumed.
+  - Now: that sequence decomposes, because the issue rules out the same prompt
+    on another host.
+  - Still covered: `[timeout(FP1), gateTimeout(FP2)] → resume` proves the
+    slow-check resume.
+- **New tests for the claim-time branch read
+  (`worker/deno/tests/claim_evidence_lookup_test.ts`,
+  `worker/deno/tests/run_core_adaptive_claim_test.ts`):**
+  - an all-met branch keeps the floor and reads `ref=issue-5726-self-heal`, not
+    `issue-57260-x`;
+  - a branch with remaining criteria still decomposes;
+  - a branch without a summary (HTTP 404) decomposes as before;
+  - a failed read (HTTP 403) keeps the floor and reports a warning;
+  - two issue branches are ambiguous, so the floor stays;
+  - the branch is read only for a `decompose` verdict;
+  - a legacy `docs/pr-summary-5726.md` on the branch is read, in the execute
+    phase's path order (`prSummaryCandidatePaths`);
+  - the run loop logs `Claim-evidence branch summary unread` and still defers.
+  - Red on the previous implementation: the all-met, failed-read and ambiguous
+    tests failed (3 failed, 16 passed).
+- **Fixture-only edits.** Other existing tests changed only their fixtures, to
+  supply the new required inputs: `oversizedByClarity`, `branchCriteria`, and a
+  title and body. These are in `self_heal_claim_gates_5726_test.ts`,
+  `self_heal_completion_5726_test.ts`,
+  `self_heal_concurrent_claim_5726_test.ts`,
+  `work_fingerprint_recording_5726_test.ts` and `claim_evidence_lookup_test.ts`.
+  No expectation changed.
+- **Results for the claim-time read.** `deno test` on
+  `claim_evidence_lookup_test.ts`, `run_core_adaptive_claim_test.ts`,
+  `self_heal_recovery_5726_test.ts`, `self_heal_claim_gates_5726_test.ts`,
+  `self_heal_concurrent_claim_5726_test.ts` and `run_core_slot_pool_test.ts`
+  gave 145 passed, 0 failed. After the legacy-path change,
+  `claim_evidence_lookup_test.ts` and `run_core_adaptive_claim_test.ts` gave 35
+  passed, 0 failed. `deno fmt --check`, `deno lint` and `deno check` are clean
+  on the changed files.
+- **Results at the earlier head.** `deno test` on
+  `worker/deno/tests/self_heal_recovery_5726_test.ts`,
+  `worker/deno/tests/execute_phase_self_heal_5726_test.ts` and
+  `worker/deno/tests/claim_evidence_lookup_test.ts` gave 75 passed, 0 failed.
+  `deno fmt`, `deno lint` and `deno check` on the changed `.ts` files are clean.
+- **Related rules checked.** "Repeated timeouts change the recovery" in
+  `docs/workflows/issue-processing.md` and `DESIGN-PRINCIPLES.md` (updated), and
+  "scope alone never splits" from Issue #4147 (kept).
+
+- **`./quality.sh`.** Run once on the head after merging `origin/main`
+  (`f46d43c42`): "Result: PASSED (with skipped checks)". Config integration (no
+  `.config.json`) and checkov (not installed) were skipped.
+- **Pre-push gate failure from the previous run.** That run's pre-push gate
+  failed `deno task test:unit` with exit code 1. The failing test was not
+  quoted, and the failure did not reproduce here. On the merged head the full
+  `deno task test:unit` passed. The 17 files whose time-budget check the git
+  guard shim marks "NOT ENFORCED" were re-run without the shim: 98 passed, and
+  no time-budget failure was reported. The slowest test this PR's files contain,
+  `execute_phase self-heal - a resumed timeout that changed nothing
+  opens no draft PR`,
+  takes 15 s on `origin/main` too. That is a warning only, because the budget
+  fails a file only when every test in it is slow.
+- `deno task pr-summary-check` reported 0 gates blocked and 0 not checked.
+
+Not done or not checked:
+
+- event-driven backoff for external stalls other than setup faults;
+- a check that planning's coverage table lists every original criterion;
+- splitting two fingerprint-less execute-phase timeouts that carry no size
+  signal (deliberately not done; see Essential Design Decisions).
+
+## Recovery closure review follow-up
+
+Both claim and execute recovery now reconcile the tracked summary with the current issue using the existing acceptance-closure validator and a one-to-one criterion-text match. Missing, stale, duplicate, or invalid assessments cannot select closing-only recovery; conservative text mismatches retain normal decomposition or narrowed implementation. Third-timeout escalation retains implementation when coverage is uncertain and rechecks closure evidence rather than freezing the old block.
+
+Added regressions in `self_heal_recovery_5726_test.ts` for incomplete, stale, duplicate, and evidence-free summaries, including the third-timeout escalation and a complete control; `claim_evidence_lookup_test.ts` covers the stale summary at claim time. The execute-path complete control now supplies actual current criteria and evidence. These changes were made through the connector; targeted tests and full quality have not been run locally. The independent gates remain required.
