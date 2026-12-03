@@ -40,6 +40,7 @@ import { isValidRepoSlug } from "./repo_slug.ts";
 import {
   type GhCommandFn,
   listMergedPartialRollupHeads,
+  listMergedPartialRollupRevisions,
   type PartialRollupLookupOptions,
 } from "./milestone_partial_rollup.ts";
 
@@ -56,6 +57,8 @@ export interface DependencyLandedOptions {
   log?: (message: string) => void;
   /** Passed through to `listMergedPartialRollupHeads` (fleet author check). */
   rollupLookup?: PartialRollupLookupOptions;
+  /** Require a successful production deployment of the delivered revision. */
+  requireDeployment?: boolean;
 }
 
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
@@ -144,6 +147,79 @@ export async function isAncestorOf(
 }
 
 /**
+ * Read the latest production deployment and its latest status. A pending,
+ * failed, inactive, or unreadable deployment is not evidence of delivery.
+ * The deployed commit must also belong to the trusted default branch.
+ */
+async function productionRevision(
+  repo: string,
+  branch: string,
+  ghFn: GhCommandFn,
+): Promise<string | undefined> {
+  const deployments = JSON.parse(await ghFn([
+    "api",
+    `repos/${repo}/deployments?environment=production&per_page=1`,
+  ])) as {
+    id?: number;
+    sha?: string;
+    environment?: string;
+    production_environment?: boolean;
+  }[];
+  if (!Array.isArray(deployments)) return undefined;
+  const deployment = deployments[0];
+  if (
+    deployment?.production_environment !== true ||
+    deployment.environment !== "production" ||
+    !Number.isSafeInteger(deployment.id) || deployment.id! <= 0 ||
+    typeof deployment.sha !== "string" || !SHA_PATTERN.test(deployment.sha)
+  ) return undefined;
+  const statuses = JSON.parse(await ghFn([
+    "api",
+    `repos/${repo}/deployments/${deployment.id}/statuses?per_page=1`,
+  ])) as { state?: string }[];
+  if (!Array.isArray(statuses) || statuses[0]?.state !== "success") {
+    return undefined;
+  }
+  return await isAncestorOf(repo, branch, deployment.sha, ghFn)
+    ? deployment.sha
+    : undefined;
+}
+
+/** Final milestone rollup revisions, including squash merges. */
+async function mergedFinalRollupRevisions(
+  repo: string,
+  branch: string,
+  milestone: string,
+  ghFn: GhCommandFn,
+): Promise<{ head: string; merge: string }[]> {
+  const milestoneBranch = createMilestoneBranchName(milestone);
+  if (!isValidBranchName(milestoneBranch)) return [];
+  const owner = repo.split("/")[0]!;
+  const pulls = JSON.parse(await ghFn([
+    "api",
+    `repos/${repo}/pulls?state=closed&base=${
+      encodeURIComponent(branch)
+    }&head=${
+      encodeURIComponent(owner + ":" + milestoneBranch)
+    }&per_page=100`,
+  ])) as {
+    head?: { sha?: string };
+    merged_at?: string;
+    merge_commit_sha?: string;
+  }[];
+  if (!Array.isArray(pulls)) return [];
+  return pulls.flatMap((pull) => {
+    const head = pull.head?.sha;
+    const merge = pull.merge_commit_sha;
+    return typeof pull.merged_at === "string" &&
+        typeof head === "string" && SHA_PATTERN.test(head) &&
+        typeof merge === "string" && SHA_PATTERN.test(merge)
+      ? [{ head, merge }]
+      : [];
+  });
+}
+
+/**
  * Build the lazy per-issue dependency-landed lookup behind the cross-milestone
  * hold (Issue #2834).
  *
@@ -163,6 +239,7 @@ export function createDependencyLandedLookup(
   const log = options.log ?? console.warn;
   const memo = new Map<number, Promise<boolean>>();
   let branchPromise: Promise<string> | undefined;
+  let deploymentPromise: Promise<string | undefined> | undefined;
 
   async function resolveDefaultBranch(): Promise<string> {
     if (defaultBranch !== undefined) return defaultBranch;
@@ -190,6 +267,12 @@ export function createDependencyLandedLookup(
       if (!isValidBranchName(branch)) {
         throw new Error(`default branch "${branch}" failed the allowlist`);
       }
+
+      // Cache deployment evidence only for this scan, just like the branch.
+      const target = options.requireDeployment
+        ? await (deploymentPromise ??= productionRevision(repo, branch, ghFn))
+        : branch;
+      if (target === undefined) return false;
 
       const slash = repo.indexOf("/");
       const owner = repo.substring(0, slash);
@@ -233,12 +316,35 @@ export function createDependencyLandedLookup(
       }
 
       for (const sha of mergedShas) {
-        if (await isAncestorOf(repo, branch, sha, ghFn)) {
+        if (await isAncestorOf(repo, target, sha, ghFn)) {
           return true;
         }
       }
 
-      if (milestoneTitle) {
+      if (milestoneTitle && options.requireDeployment) {
+        const rollups = [
+          ...await listMergedPartialRollupRevisions(
+            repo,
+            milestoneTitle,
+            ghFn,
+            options.rollupLookup ?? {},
+          ),
+          ...await mergedFinalRollupRevisions(
+            repo,
+            branch,
+            milestoneTitle,
+            ghFn,
+          ),
+        ];
+        for (const rollup of rollups) {
+          if (!(await isAncestorOf(repo, target, rollup.merge, ghFn))) {
+            continue;
+          }
+          for (const sha of mergedShas) {
+            if (await isAncestorOf(repo, rollup.head, sha, ghFn)) return true;
+          }
+        }
+      } else if (milestoneTitle) {
         const heads = await listMergedPartialRollupHeads(
           repo,
           milestoneTitle,
