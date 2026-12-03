@@ -137,10 +137,13 @@ records no fingerprint), the verdict is the split (`decompose`, or
 rungs. A lone newest check-phase timeout, or one whose fingerprint changed,
 still resumes. An attempt without a fingerprint (a
 tally written before this shipped, or a token cut by the outcome block's
-900-character bound) never counts as a repeat of identical work, but on a
+900-character bound) never counts as a repeat of identical work, but on an
 issue with a size signal (a long-job label, or a clarity verdict of
 `too_complex` from `analyseIssueClarity`, the verdict the clarity phase
-computes) it counts as no demonstrated progress. An open draft
+computes) it counts as no demonstrated progress. Without a size signal, two or
+more execute-phase timeouts whose progress is unknown narrow the scope
+(`narrow-scope`, never a split) rather than send the same prompt to another
+host. An open draft
 continuation PR does not hide a repeated unchanged timeout: the run fails as a
 timeout so the tally records it. The attempts are read from the fullest tally
 on the thread, not the newest comment.
@@ -182,6 +185,7 @@ flowchart TD
     N -->|"two or more newest check-phase timeouts, no demonstrated progress (fingerprints not both defined and different)"| P
     N -->|"newest two fingerprints defined and different"| R["Resume the exact branch"]
     N -->|"two or more, long-job label or too_complex clarity, no demonstrated progress"| P
+    N -->|"two or more execute-phase, no size signal, progress unknown (one of the newest two has no fingerprint)"| NS
     N -->|"exactly one"| R
     N -->|"otherwise"| G["Proceed"]
 ```

@@ -25,7 +25,10 @@
  * assessment rates `too_complex` (the existing `analyseIssueClarity`, not a
  * second detector), with at least two execute-phase timeouts and no
  * demonstrated progress decomposes (or narrows); exactly one execute-phase
- * timeout resumes; otherwise `proceed`. Whenever the result would be a split
+ * timeout resumes; two or more execute-phase timeouts whose progress is
+ * unknown (one of the newest two recorded no work fingerprint) on an issue
+ * with no size signal `narrow-scope` (never decompose) and climb the rungs on
+ * further such timeouts; otherwise `proceed`. Whenever the result would be a split
  * but the branch's PR summary records every assessed acceptance criterion met
  * (none `partial` or `missing`), nothing is left to split into sub-issues, so
  * it `narrow-scope`s to the closing deliverables instead (unchanged work must
@@ -219,6 +222,8 @@ export interface SelfHealDecision {
    * every assessed criterion met: the run only closes out the deliverables.
    */
   closingOnly?: true;
+  /** Set only on the `narrow-scope` decided because two or more execute-phase timeouts recorded too few work fingerprints to show progress (Issue #5726). */
+  progressUnknown?: true;
 }
 
 /** Decide the recovery for the next run from durable evidence. */
@@ -287,7 +292,8 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
     ...d,
     closingOnly: true,
   });
-  const splitDecision = (
+  const narrowOrSplit = (
+    action: SelfHealAction,
     evidence: string,
     noProgressRepeats: number,
     latestFp: string | undefined,
@@ -302,7 +308,13 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
         noProgressRepeats,
         latestFp,
       ))
-      : done(split, [evidence], noProgressRepeats, latestFp);
+      : done(action, [evidence], noProgressRepeats, latestFp);
+  const splitDecision = (
+    evidence: string,
+    noProgressRepeats: number,
+    latestFp: string | undefined,
+  ): SelfHealDecision =>
+    narrowOrSplit(split, evidence, noProgressRepeats, latestFp);
 
   if (repeats >= NO_PROGRESS_REPEAT_LIMIT) {
     return splitDecision(
@@ -380,6 +392,32 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
       repeats,
       latest,
     );
+  }
+  // Two or more execute-phase timeouts with neither demonstrated progress nor
+  // an unchanged fingerprint: one of the newest two recorded no work
+  // fingerprint, so progress is unknown. Sending the same prompt to another
+  // host is not recovery, but unknown progress is no evidence for a split
+  // (scope alone never splits, Issue #4147), so the scope narrows; further
+  // such timeouts climb the narrow-scope rungs.
+  if (executeTimeouts >= 2) {
+    let stalled = 0;
+    for (let i = run.length - 1; i > 0; i--) {
+      const a = run[i]!.fingerprint;
+      const b = run[i - 1]!.fingerprint;
+      if (a && b && a !== b) break;
+      stalled++;
+    }
+    return {
+      ...narrowOrSplit(
+        "narrow-scope",
+        `${
+          stalled + 1
+        } consecutive timeouts without demonstrated progress (the newest two did not both record a work fingerprint) on an issue with no size signal`,
+        stalled,
+        latest,
+      ),
+      progressUnknown: true,
+    };
   }
   if (executeTimeouts === 1) {
     return done(
@@ -547,7 +585,9 @@ ${deliverable}
 `;
   if (decision.noProgressRepeats < NARROW_SCOPE_ESCALATION_REPEATS) return note;
   const n = decision.noProgressRepeats + 1;
-  const basis = decision.latestFingerprint
+  const basis = decision.progressUnknown
+    ? `${n} consecutive timeouts did not record two different work fingerprints in a row, so none showed progress`
+    : decision.latestFingerprint
     ? `${n} consecutive timeouts ended on the same work (\`work=${decision.latestFingerprint}\`)`
     : `${n} consecutive timeouts recorded no work fingerprint, so none showed progress`;
   const verdict = decision.closingOnly

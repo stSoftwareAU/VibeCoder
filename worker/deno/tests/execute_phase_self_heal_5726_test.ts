@@ -589,3 +589,28 @@ Deno.test("execute_phase self-heal - a too_complex issue with two fingerprint-le
   assertEquals(c.calls.addLabel, []);
   assertEquals(c.calls.postComment, []);
 });
+
+Deno.test("execute_phase self-heal - two fingerprint-less timeouts with no size signal narrow the scope without a hand-off (Issue #5726)", async () => {
+  const ctx = ctxFor();
+  // Positive control: the plain body carries no size signal.
+  assert(!clarityRatesTooComplex(ctx.issueTitle, ctx.issueBody, ["work-on"]));
+  const h = harness(() => Promise.resolve(issueThread(["", ""])));
+  const result = await workOnIssueExecuteClaude(ctx, stateFor(), h.deps);
+  assertEquals(result.status, "continue");
+  assertEquals(h.agent.prompts.length, 1, "the agent runs once");
+  assertStringIncludes(
+    h.agent.prompts[0]!,
+    "## Recovery — narrow this run's scope",
+  );
+  assertStringIncludes(h.agent.prompts[0]!, "without demonstrated progress");
+  assertEquals(h.calls.addLabel, [], "no planning hand-off");
+  assertEquals(h.calls.postComment, []);
+  // Control: one fingerprint-less timeout does not narrow the scope.
+  const c = harness(() => Promise.resolve(issueThread([""])));
+  const ran = await workOnIssueExecuteClaude(ctxFor(), stateFor(), c.deps);
+  assertEquals(ran.status, "continue");
+  assertEquals(c.agent.prompts.length, 1);
+  assert(
+    !c.agent.prompts[0]!.includes("## Recovery — narrow this run's scope"),
+  );
+});
