@@ -1794,10 +1794,14 @@ async function _processCiWithHeartbeat(
   const eligibilityMs = eligibility === undefined
     ? NaN
     : Date.parse(eligibility);
-  // A bare resolver error has no proven recheck time. Diagnose eligible
-  // alternatives rather than parking an immutable check indefinitely.
+  // A dated resolver error alone does not prove that retaining an eligible
+  // graph or rolling back an optional bump is impossible. Diagnose unless
+  // the age verdict explicitly records that those alternatives were exhausted.
+  const alternativesExhausted = /; eligible alternatives exhausted;/i.test(
+    classified.ageDetail ?? "",
+  );
   const failureClassification = classified.category === "dependency-age" &&
-      !Number.isFinite(eligibilityMs)
+      (!Number.isFinite(eligibilityMs) || !alternativesExhausted)
     ? { ...classified, category: "code-fix-required" as const }
     : classified;
   const signature = computeFailureSignature({
