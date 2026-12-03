@@ -183,6 +183,7 @@ Deno.test("findProjectManifests - reports every sibling project in sorted order"
         "deno:/z",
       ]);
     },
+    { "a/deno.json": '{"workspace":["./b"]}\n' },
   );
   await withTree(["z/x/deno.json", "a/y/deno.json"], async (root) => {
     assertEquals(summarise(root, await findProjectManifests(root)), [
