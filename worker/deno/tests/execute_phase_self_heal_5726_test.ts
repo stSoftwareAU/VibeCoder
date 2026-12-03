@@ -534,13 +534,16 @@ Deno.test("execute_phase self-heal - a branch whose summary records every criter
 
 ## Acceptance Criteria
 
-- met: Alpha criterion is done (evidence: a.ts)
-- met: Beta criterion is done (evidence: b.ts)
+- **met** — Alpha criterion — evidence: a.ts
+- **met** — Beta criterion — evidence: b.ts
 `,
     );
     const h = harness(() => Promise.resolve(issueThread([FP1, FP1])));
     const result = await workOnIssueExecuteClaude(
-      ctxFor(),
+      ctxFor(
+        buildDefaultWorkerConfig(),
+        "## Acceptance Criteria\n- Alpha criterion\n- Beta criterion",
+      ),
       { ...stateFor(), repoPath },
       h.deps,
     );
