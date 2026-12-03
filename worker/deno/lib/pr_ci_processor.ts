@@ -1780,11 +1780,24 @@ async function _processCiWithHeartbeat(
   // The failure as the classifier, the signature and the base-branch
   // deferral's audit check (Issue #3141) all read it.
   const failureText = `${annotationDetails}\n${prFailureActionsExcerpt}`;
-  const failureClassification = classifyCiFailure(
+  const classified = classifyCiFailure(
     checkName,
     classifierAnnotations,
     failureText,
   );
+  const eligibility = classified.category === "dependency-age"
+    ? /\bearliest eligibility\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z)\b/i
+      .exec(classified.ageDetail ?? "")?.[1]
+    : undefined;
+  const eligibilityMs = eligibility === undefined
+    ? NaN
+    : Date.parse(eligibility);
+  // A bare resolver error has no proven recheck time. Diagnose eligible
+  // alternatives rather than parking an immutable check indefinitely.
+  const failureClassification = classified.category === "dependency-age" &&
+      !Number.isFinite(eligibilityMs)
+    ? { ...classified, category: "code-fix-required" as const }
+    : classified;
   const signature = computeFailureSignature({
     repo,
     locus: { kind: "pr", number: prNumber },
@@ -1867,19 +1880,47 @@ async function _processCiWithHeartbeat(
     };
   }
 
-  // Issue #5751: an age-only verdict cannot be fixed by any commit until a
-  // release ages into eligibility. Stand down before the agent and the cap:
-  // no model call, no attempt, no comment, no rerun. The next poll re-reads
-  // the check deterministically, so the recheck after eligibility (or after a
-  // registry or base change) is free.
+  // Only a dated age-only verdict warrants a timed stand-down. Once due,
+  // request fresh CI; polling the same completed log cannot recheck a registry.
   if (failureClassification.category === "dependency-age") {
-    // The retry recorded above is given back, so polling never reaches
-    // `maxCiRetries` and its rerun path while no release is eligible.
+    if (Date.now() >= eligibilityMs) {
+      const rerun = await rerunFailedJobsOfCheck({
+        repo,
+        prNumber,
+        checkId: checkRunId,
+        fleetMarkers: markerState.markers,
+        ghCommandFn: processorDeps.ghCommandFn ?? deps.github.runGhCommand,
+        logger,
+      });
+      if (
+        rerun.outcome === "permanent-refusal" ||
+        rerun.outcome === "already-refused"
+      ) {
+        await pushFreshCiAfterRerunRefusal({
+          input,
+          processorDeps,
+          markers: markerState.markers,
+          headSha: beforeSha,
+          gated: fixBranch !== undefined,
+        });
+      }
+      return {
+        ok: true,
+        value: {
+          processed: rerun.outcome === "rerun",
+          changesPushed: false,
+          annotationCount: annotations.length,
+          retryCount: newRetryCount,
+          summary:
+            `PR #${prNumber} (${checkName}) — eligibility reached; fresh CI: ${rerun.outcome}`,
+        },
+      };
+    }
     await releaseCiCheckRetry(stateDir, repo, checkRunId);
     logger.info(
       "CI fix stood down: every candidate release is inside the configured " +
         "minimum release age (Issue #5751)",
-      { repo, prNumber, checkName, signature },
+      { repo, prNumber, checkName, signature, eligibility },
     );
     return {
       ok: true,
