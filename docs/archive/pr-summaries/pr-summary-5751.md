@@ -8,8 +8,13 @@ release is still too young, it makes no change and replies with the earliest
 eligibility. The guidelines, reviewer brief, best-practices audit,
 `SECURITY.md`, the triage runbook, `CODING-STANDARDS.md` and the workflow docs
 agree. The generated `deno-outdated` workflow no longer shortens a longer
-configured age to one day. The deterministic age-only classifier, per-dependency
-incident/recheck state and end-to-end native resolution are not built yet.
+configured age to one day. The CI-failure classifier now has a deterministic
+`dependency-age` category (a `vibe-dependency-age:` line or pnpm's
+`ERR_PNPM_NO_MATURE_MATCHING_VERSION`). It ranks below `infrastructure` and
+above code-fix. The CI-fix lane stands down on it before the agent, spends no
+attempt and gives back the poll's local retry, so polling never reaches the
+rerun path. No CI script emits the token yet. Per-dependency incident/recheck
+state and end-to-end native resolution are not built.
 
 Part of #5751.
 
@@ -95,21 +100,29 @@ Issue numbers cited as provenance:
   eligible lock graph or roll back optional bumps if necessary. Never downgrade
   into a prohibited advisory or use an unverified/yanked release as a supposed
   fix. Use age-aware repo scripts and deterministic checks; avoid duplicated
-  resolver logic. — reviewer: missing — reason: only the CI-fix prompt states
-  the selection; `bump_deps.ts` still reverts an in-window bump rather than
-  selecting an older eligible version, and no resolver path is verified end to
-  end.
-- **missing** — Deterministically classify known age-only failures separately
+  resolver logic. — reviewer: missing — reason: no resolver code changed for
+  Rust, Actions or npm and `bump_deps.ts` is untouched; nothing searches for an
+  eligible parent or transitive version, keeps an eligible lock graph, or checks
+  yanked releases and advisories — only the deno-outdated workflow and the
+  prompt wording select by age.
+- **partial** — Deterministically classify known age-only failures separately
   from unknown registry failure, scanner failures, and real test failures;
   downstream skipped-setup noise must not drive repairs. Reuse one verified
   incident/recheck state per affected dependency/constraint; no repeated model
   calls, PR churn, generic needs-human escalation, or CI reruns while no
   eligible version can change the outcome. Recheck after earliest eligibility or
   material registry/base change. Pure optional bump PRs can be
-  withdrawn/recreated later; preserve substantive work. — reviewer: missing —
-  reason: `classifyCiFailure` has no age-only category and there is no
-  incident/recheck state; each in-window no-change reply is still charged as a
-  CI-fix attempt, so the futile-retry loop remains.
+  withdrawn/recreated later; preserve substantive work. — evidence:
+  `worker/deno/tests/ci_failure_classifier_test.ts::Issue #5751 - downstream skipped-setup lint/test noise does not outrank an age verdict`,
+  `worker/deno/tests/ci_failure_classifier_test.ts::Issue #5751 - an unknown registry failure stays infrastructure, never an age verdict`,
+  `worker/deno/tests/pr_ci_processor_human_gate_test.ts::Issue #5751 - an age-only CI failure spends no agent run, attempt, comment or label across passes`,
+  `worker/deno/tests/pr_ci_processor_human_gate_test.ts::Issue #5751 - polling an age-only failure never reaches the retry cap or its rerun path`
+  — reviewer: partial — reason: no script prints `vibe-dependency-age:`, so only
+  pnpm's code triggers the category. There is no per-dependency incident/recheck
+  state, no recheck timed to earliest eligibility, no separate scanner-failure
+  class and no bump-PR withdrawal. A cap already filled by earlier non-age
+  retries still reruns, and the CI-fix agent's in-window no-change reply is
+  still charged.
 - **partial** — Best-practices/workflow audit finds violations fleet-wide and
   files deduplicated issues; normal reviewed rollout, no direct protected-branch
   edits. Test too-young latest with aged predecessor, transitive/parent
@@ -117,10 +130,12 @@ Issue numbers cited as provenance:
   different configured ages, threshold crossing, and no repeated paid repair.
   Preserve all quality and security gates. — evidence:
   `worker/deno/tests/dependency_age_selection_5751_test.ts::Issue #5751 - general bucket flags automation adopting an in-window release`
-  — reviewer: partial — reason: the audit bucket now flags in-window automation
-  and the workflow template change rolls out through the normal sync, but the
-  listed scenario tests need the resolver and retry mechanics, which are not
-  built.
+  `worker/deno/tests/pr_ci_processor_human_gate_test.ts::Issue #5751 - an age-only CI failure spends no agent run, attempt, comment or label across passes`,
+  `worker/deno/tests/workflow_definitions_test.ts::workflow_definitions - deno-outdated template lets a configured minimumDependencyAge win over the canonical floor (Issue #5751)`
+  — reviewer: partial — reason: no fleet-wide deduplicated issue filing is
+  shown; only "no repeated paid repair" and "different configured ages" are
+  tested. Too-young latest with aged predecessor, transitive downgrade, yanked
+  graph, older eligible fix, unknown age and threshold crossing have no tests.
 - **met** — This issue owns age-selection and retry mechanics; #5717 owns
   advisory qualification and CVE issue lifecycle. — evidence: no file in the
   diff touches advisory qualification or the CVE issue lifecycle — reviewer: met
@@ -165,6 +180,29 @@ Issue numbers cited as provenance:
   audit-failure issue body, no hidden files staged.
 
 ## Test Plan
+
+- Age-only classification (`worker/deno/lib/ci_failure_classifier.ts`,
+  `auto_fix_attempt_tracker.ts`, `pr_ci_processor.ts`,
+  `pr_no_changes_response.ts`):
+  - `tests/ci_failure_classifier_test.ts`: five `Issue #5751 - …` tests. A
+    declared line and the pnpm code classify as `dependency-age`. Lint and test
+    noise does not outrank it. `ENOTFOUND` stays `infrastructure`. A real test
+    failure without an age signal stays `code-fix-required`.
+  - `tests/pr_ci_processor_human_gate_test.ts::Issue #5751 - an age-only CI failure spends no agent run, attempt, comment or label across passes`:
+    three passes over two heads run no agent, post nothing and touch no label.
+  - `tests/auto_fix_attempt_tracker_test.ts::Issue #5751 - an age-only failure consumes no CI-fix attempt`
+    and
+    `tests/pr_no_changes_response_test.ts::Issue #5751 - an age-only verdict adds no needs-human and charges no attempt`.
+  - `tests/pr_ci_processor_human_gate_test.ts::Issue #5751 - polling an age-only failure never reaches the retry cap or its rerun path`
+    (eight polls on one check id, retry count stays 0) and
+    `tests/pr_ci_checks_test.ts::Issue #5751 - releaseCiCheckRetry gives back one retry and never goes below zero`.
+    With the release call removed, the polling test fails with
+    `CI check 'install' exceeded max retries (3/3)`.
+  - All `pr_ci_processor_*` tests plus the classifier, checks, tracker and
+    no-changes suites: 272 passed, 0 failed.
+  - The four files first changed: 116 passed, 0 failed
+    (`deno test -A … < /dev/null`). The new tests do not compile against the
+    base, which has no `dependency-age` category.
 
 - `worker/deno/tests/ci_fix_prompt_v4_test.ts`: four tests that pinned the
   removed bypass were rewritten. They now assert the new selection rule
