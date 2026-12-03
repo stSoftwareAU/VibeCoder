@@ -1132,44 +1132,61 @@ Deno.test(
     );
     assertNotEquals(step, undefined, "deno outdated step missing");
     const run: string = step.run;
-    const probe = `grep -qs '"minimumDependencyAge"' deno.json deno.jsonc`;
-    assertEquals(run.startsWith("set -euo pipefail"), true);
-    assertEquals(run.includes(probe), true);
-    const lines = run.split("\n").map((l) => l.trim());
-    assertEquals(lines.includes("deno outdated --update --latest"), true);
-    assertEquals(
-      lines.some((l) =>
-        l.startsWith("deno outdated") &&
-        l.includes(
-          `--minimum-dependency-age=${CANONICAL_MINIMUM_DEPENDENCY_AGE}`,
-        )
-      ),
-      true,
-    );
-
-    // Behavioural: the probe picks the right branch.
-    const exitFor = async (files: Record<string, string>) => {
+    // Execute the generated shell step. Only the final dependency update is
+    // replaced by a boundary that reports the selected native CLI arguments.
+    const resolveFor = async (files: Record<string, string>) => {
       const dir = await Deno.makeTempDir();
       try {
         for (const [n, c] of Object.entries(files)) {
           await Deno.writeTextFile(`${dir}/${n}`, c);
         }
-        const { code } = await new Deno.Command("bash", {
-          args: ["-c", probe],
+        const result = await new Deno.Command("bash", {
+          args: [
+            "-c",
+            'deno() { if [ "$1" = outdated ]; then printf "%s\\n" "$*"; ' +
+            'else "$DENO_EXEC_PATH" "$@"; fi; }\n' + run,
+          ],
+          env: { DENO_EXEC_PATH: Deno.execPath() },
           cwd: dir,
           stdin: "null",
-          stdout: "null",
-          stderr: "null",
+          stdout: "piped",
+          stderr: "piped",
         }).output();
-        return code;
+        assertEquals(result.code, 0, new TextDecoder().decode(result.stderr));
+        return new TextDecoder().decode(result.stdout).trim();
       } finally {
         await Deno.remove(dir, { recursive: true });
       }
     };
-    const configured = `{"minimumDependencyAge": {"age": "P3D"}}`;
-    assertEquals(await exitFor({ "deno.json": configured }), 0);
-    assertNotEquals(await exitFor({ "deno.json": "{}" }), 0);
-    assertEquals(await exitFor({ "deno.jsonc": configured }), 0);
+    const configured = '{"minimumDependencyAge": {"age": "P3D"}}';
+    const native = "outdated --update --latest";
+    const fallback =
+      `${native} --minimum-dependency-age=${CANONICAL_MINIMUM_DEPENDENCY_AGE}`;
+    assertEquals(await resolveFor({ "deno.json": configured }), native);
+    assertEquals(await resolveFor({ "deno.json": "{}" }), fallback);
+    assertEquals(await resolveFor({ "deno.jsonc": configured }), native);
+    assertEquals(
+      await resolveFor({
+        "deno.jsonc": '{// "minimumDependencyAge": "P3D"\n}',
+      }),
+      fallback,
+    );
+    assertEquals(
+      await resolveFor({ "deno.json": "{}", "deno.jsonc": configured }),
+      fallback,
+    );
+    assertEquals(
+      await resolveFor({
+        "deno.jsonc": '{"minimumDependencyAge": {/* comment */"age":"P3D",},}',
+      }),
+      native,
+    );
+    assertEquals(
+      await resolveFor({
+        "deno.jsonc": '{"description":"minimumDependencyAge", "nested": {"minimumDependencyAge": "P3D"}}',
+      }),
+      fallback,
+    );
   },
 );
 
