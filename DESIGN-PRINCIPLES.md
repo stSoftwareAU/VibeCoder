@@ -152,7 +152,10 @@ evidence: the worker first decides the recovery the earlier attempts call for,
 skipping the trailing external stalls and fleet-stopped runs, and when that is
 `decompose` or `narrow-scope` it stands (with one evidence line naming the
 skipped stall), so unchanged or unknown-progress work is not sent the same
-full-size prompt again behind a host fault. Otherwise the decision is
+full-size prompt again behind a host fault. The exception is progress: a stall
+that recorded a work fingerprint different from the earlier timeouts' newest one
+changed the work, so the earlier recovery no longer applies and the decision is
+`defer-external`, carrying the stall's own fingerprint. Otherwise the decision is
 `defer-external`, decided and logged only, and the run proceeds. No new
 cooldown, backoff or retry is added: the transient cooldown and the host's own
 claim gates still pace external stalls. An open draft
@@ -190,7 +193,7 @@ dependency and milestone deadlocks belong to Issue #5725.
 flowchart TD
     A["Attempt tally + work fingerprints"] --> X{"Analysis-only or external stall?"}
     X -->|"analysis-only"| D["Proceed (never decomposed)"]
-    X -->|"external stall"| Q{"Earlier attempts call for<br/>decompose or narrow-scope?"}
+    X -->|"external stall"| Q{"Earlier attempts call for<br/>decompose or narrow-scope,<br/>and the stall changed no work?"}
     Q -->|"yes"| K["That recovery stands<br/>(one evidence line names the skipped stall)"]
     Q -->|"no"| E["Defer-external: decided and logged only,<br/>the run proceeds"]
     X -->|no| N{"Timeouts since last delivery"}

@@ -390,13 +390,18 @@ Deno.test("execute_phase self-heal - an open draft PR does not excuse a repeated
 Deno.test("execute_phase self-heal - an external stall does not let an open draft PR excuse a repeated unchanged timeout (Issue #5726)", async () => {
   const fp = (await resumedTimeoutRun([], false)).state.workFingerprint!;
   // Two timeouts, then an external stall, then a prior hand-off (narrow-scope).
-  const stalledThread = (timeoutFp: string, timeouts = 2) => {
+  const stalledThread = (
+    timeoutFp: string,
+    timeouts = 2,
+    stallFp?: string,
+  ) => {
     const attempts: ReleaseAttempt[] = [
       ...Array.from({ length: timeouts }, () => timeoutAttempt(timeoutFp)),
       {
         epoch: 0,
         host: "h",
-        text: "no PR (`host-disk`, phase `execute`)",
+        text: "no PR (`host-disk`, phase `execute`)" +
+          (stallFp ? ` work=${stallFp}` : ""),
       },
     ];
     return JSON.stringify({
@@ -432,6 +437,15 @@ Deno.test("execute_phase self-heal - an external stall does not let an open draf
     stalledThread(FP1, 1),
   );
   assertEquals(singleChanged.result.status, "continue");
+
+  // The stall recorded the run's own work, which the unchanged run repeats.
+  const stallRepeat = await resumedTimeoutRun(
+    [],
+    true,
+    false,
+    stalledThread(FP1, 1, fp),
+  );
+  assertEquals(stallRepeat.result.status, "failure");
 });
 
 /** A narrow-scope run whose checkout may hold a PR summary (Issue #5726). */

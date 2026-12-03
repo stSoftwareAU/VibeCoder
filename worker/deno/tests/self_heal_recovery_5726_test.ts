@@ -175,6 +175,28 @@ Deno.test("external stall defers and is skipped between timeouts", () => {
   );
 });
 
+Deno.test("an external stall that changed the work shows progress, so the earlier split no longer applies (Issue #5726)", () => {
+  const killedB = att("no PR (`killed`, phase `execute`) work=" + FP2);
+  const hostDiskA = att("no PR (`host-disk`, phase `execute`) work=" + FP1);
+  const changed = decide({ attempts: [timeout(FP1), timeout(FP1), killedB] });
+  assertEquals(changed.action, "defer-external");
+  assertEquals(changed.latestFingerprint, FP2);
+  assertEquals(changed.noProgressRepeats, 0);
+  assertStringIncludes(changed.evidence.join(" "), "changed the work");
+  const single = decide({ attempts: [timeout(FP1), killedB] });
+  assertEquals(single.action, "defer-external");
+  assertEquals(single.latestFingerprint, FP2);
+  const unknown = decide({ attempts: [timeout(), timeout(), hostDiskA] });
+  assertEquals(unknown.action, "narrow-scope");
+  assertEquals(unknown.progressUnknown, true);
+  assertEquals(unknown.latestFingerprint, FP1);
+  // Control: the stall repeats the timeouts' fingerprint, so the split stands.
+  assertEquals(
+    decide({ attempts: [timeout(FP1), timeout(FP1), hostDiskA] }).action,
+    "decompose",
+  );
+});
+
 Deno.test("an external stall after unproductive timeouts keeps their recovery instead of re-sending the prompt (Issue #5726)", () => {
   const hostDisk = att("no PR (`host-disk`, phase `execute`) work=" + FP1);
   const hostDiskNoFp = att("no PR (`host-disk`, phase `execute`)");
