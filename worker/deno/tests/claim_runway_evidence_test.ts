@@ -271,3 +271,30 @@ Deno.test("adaptive floor #245 - the claim key names the repository and the issu
     "stSoftwareAU/VibeCoder#222",
   );
 });
+
+Deno.test("adaptive floor #5726 - a decompose-before-agent-call verdict needs no execute runway", () => {
+  const options = {
+    remainingRunwaySeconds: 900,
+    fullExecuteBudgetSeconds: 3600,
+    runwayWindowSeconds: 7200,
+  };
+  const decision = decideAdaptiveClaim({
+    ...options,
+    evidence: { decomposeBeforeAgentCall: true, previousExecuteTimeout: true },
+  });
+  assertEquals(decision.claim, true);
+  assertEquals(decision.requiredRunwaySeconds, 0);
+  assertEquals(decision.reason, undefined);
+  assert(
+    decision.evidence.some((p) =>
+      p.includes("hands the issue to planning before any agent call") &&
+      p.includes("#5726")
+    ),
+  );
+
+  const control = decideAdaptiveClaim({
+    ...options,
+    evidence: { previousExecuteTimeout: true },
+  });
+  assertEquals(control.claim, false);
+});

@@ -17,6 +17,13 @@
  * pure function of structured evidence (attempt outcomes, work fingerprints,
  * labels), never of elapsed time.
  *
+ * The decision is read in two places: at claim time by the adaptive
+ * claim-runway floor (`claim_evidence_lookup.ts`, Issue #245), which uses only
+ * its `decompose` verdict (that run hands off to planning before any billed
+ * call, so it needs no execute runway), and in the execute phase before the
+ * billed call. Both go through {@link decideSelfHealFromThread}, the one rule
+ * owner.
+ *
  * Dependency-blocked issues never reach this module: `isDependencyBlocked`
  * (`issue_finder_common.ts`) refuses them at scan/claim time.
  *
@@ -272,6 +279,43 @@ export interface SelfHealLookup {
   lookupError?: string;
 }
 
+/**
+ * Decide the recovery from an already-parsed issue thread: the one place that
+ * filters fleet comments, matches long-job labels and works out whether the
+ * planning hand-off is still available (`work-on` anchor present and no
+ * comment from any author carrying a prior hand-off). Pure.
+ */
+export function decideSelfHealFromThread(options: {
+  labels: readonly string[];
+  comments: ReadonlyArray<{ body: string; author?: { login?: unknown } }>;
+  fleetAuthors: readonly string[];
+  analysisOnly: boolean;
+  longJobLabels?: readonly string[];
+}): SelfHealDecision {
+  const { labels, comments } = options;
+  const fleet = new Set(
+    options.fleetAuthors.map((a) => a.trim().toLowerCase()).filter(Boolean),
+  );
+  const fleetBodies = comments
+    .filter((c) => {
+      const login = c.author?.login;
+      return typeof login === "string" && fleet.has(login.trim().toLowerCase());
+    })
+    .map((c) => c.body);
+  const configured = new Set(
+    (options.longJobLabels ?? DEFAULT_LONG_JOB_LABELS).map((l) =>
+      l.toLowerCase()
+    ),
+  );
+  return decideSelfHealRecovery({
+    attempts: readAttemptsFromComments(fleetBodies),
+    analysisOnly: options.analysisOnly,
+    longJobLabels: labels.filter((l) => configured.has(l.toLowerCase())),
+    planningHandoffAvailable: labels.includes(PLANNING_HANDOFF_ANCHOR) &&
+      !comments.some((c) => hasPriorPlanningHandoff(c.body)),
+  });
+}
+
 /** Load the recovery decision for an issue. Never throws. */
 export async function loadSelfHealDecision(options: {
   repo: string;
@@ -321,34 +365,19 @@ export async function loadSelfHealDecision(options: {
     { body?: unknown; author?: { login?: unknown } }
   >;
 
-  const fleet = new Set(
-    options.fleetAuthors.map((a) => a.trim().toLowerCase()).filter(Boolean),
-  );
-  const labels = rawLabels
-    .map((l) => l?.name)
-    .filter((n): n is string => typeof n === "string");
-  const comments = rawComments.filter((c) =>
-    typeof c?.body === "string"
-  ) as Array<{ body: string; author?: { login?: unknown } }>;
-  const fleetBodies = comments
-    .filter((c) => {
-      const login = c.author?.login;
-      return typeof login === "string" && fleet.has(login.trim().toLowerCase());
-    })
-    .map((c) => c.body);
-
-  const configured = new Set(
-    (options.longJobLabels ?? DEFAULT_LONG_JOB_LABELS).map((l) =>
-      l.toLowerCase()
-    ),
-  );
   return {
-    decision: decideSelfHealRecovery({
-      attempts: readAttemptsFromComments(fleetBodies),
+    decision: decideSelfHealFromThread({
+      labels: rawLabels
+        .map((l) => l?.name)
+        .filter((n): n is string => typeof n === "string"),
+      comments: rawComments.filter((c) => typeof c?.body === "string") as Array<
+        { body: string; author?: { login?: unknown } }
+      >,
+      fleetAuthors: options.fleetAuthors,
       analysisOnly: options.analysisOnly,
-      longJobLabels: labels.filter((l) => configured.has(l.toLowerCase())),
-      planningHandoffAvailable: labels.includes(PLANNING_HANDOFF_ANCHOR) &&
-        !comments.some((c) => hasPriorPlanningHandoff(c.body)),
+      ...(options.longJobLabels
+        ? { longJobLabels: options.longJobLabels }
+        : {}),
     }),
   };
 }
