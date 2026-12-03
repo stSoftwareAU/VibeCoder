@@ -129,6 +129,9 @@ const decide = (comments: FakeComment[]) =>
     })),
     fleetAuthors: FLEET,
     analysisOnly: false,
+    issueTitle: "T",
+    issueBody: "plain body",
+    branchCriteria: null,
   });
 
 Deno.test("self-heal #5726 - two hosts racing one decompose claim: exactly one wins", async () => {

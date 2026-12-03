@@ -4,8 +4,10 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
+  branchCriteriaFromSummary,
   buildNarrowScopePromptNote,
   buildSelfHealPlanningReason,
+  clarityRatesTooComplex,
   classifyAttemptText,
   decideSelfHealFromThread,
   decideSelfHealRecovery,
@@ -40,6 +42,8 @@ const base: SelfHealInput = {
   analysisOnly: false,
   longJobLabels: [],
   planningHandoffAvailable: true,
+  oversizedByClarity: false,
+  branchCriteria: null,
 };
 const decide = (over: Partial<SelfHealInput>) =>
   decideSelfHealRecovery({ ...base, ...over });
@@ -212,6 +216,9 @@ const load = (json: string) =>
     ghCommandFn: () => Promise.resolve(json),
     fleetAuthors: ["Vibe-Bot"],
     analysisOnly: false,
+    issueTitle: "T",
+    issueBody: "plain body",
+    branchCriteria: null,
   });
 
 Deno.test("restart idempotence: a prior planning hand-off narrows instead of decomposing again", async () => {
@@ -258,6 +265,9 @@ Deno.test("long-job label on the issue is matched case-insensitively", async () 
     ghCommandFn: () => Promise.resolve(issueJson(["work-on", "Big"], [tally])),
     fleetAuthors: ["vibe-bot"],
     analysisOnly: false,
+    issueTitle: "T",
+    issueBody: "plain body",
+    branchCriteria: null,
     longJobLabels: ["big"],
   });
   assertEquals(r.decision.action, "decompose");
@@ -270,6 +280,9 @@ Deno.test("lookup failures proceed and report the error", async () => {
     ghCommandFn: () => Promise.reject(new Error("gh exploded")),
     fleetAuthors: [],
     analysisOnly: false,
+    issueTitle: "T",
+    issueBody: "plain body",
+    branchCriteria: null,
   });
   assertEquals(r.decision.action, "proceed");
   assertStringIncludes(r.lookupError ?? "", "gh exploded");
@@ -407,6 +420,9 @@ Deno.test("decideSelfHealFromThread: decompose with the anchor, narrow-scope wit
     comments,
     fleetAuthors: ["Vibe-Bot"],
     analysisOnly: false,
+    issueTitle: "T",
+    issueBody: "plain body",
+    branchCriteria: null,
   };
   assertEquals(
     decideSelfHealFromThread({ ...thread, labels: ["work-on"] }).action,
@@ -737,4 +753,128 @@ Deno.test("a setup-phase timeout is an external stall, skipped between timeouts 
   });
   assertEquals(between.action, "decompose");
   assertEquals(between.noProgressRepeats, 1);
+});
+
+const TOO_COMPLEX_BODY = `## Acceptance Criteria\n\n${
+  Array.from({ length: 12 }, (_, i) => `- [ ] Deliver part ${i + 1}`).join("\n")
+}\n`;
+const PLAIN_BODY = "Fix the typo in the README heading.";
+const threadFor = (
+  body: string,
+  attempts: ReleaseAttempt[],
+  labels: string[] = ["work-on"],
+) => ({
+  labels,
+  comments: [{
+    body: tallyBody(attempts),
+    author: { login: "vibe-bot" },
+  }],
+  fleetAuthors: ["vibe-bot"],
+  analysisOnly: false,
+  issueTitle: "Big job",
+  issueBody: body,
+  branchCriteria: null,
+});
+
+Deno.test("clarity too_complex plus two fingerprint-less timeouts decomposes; a plain body proceeds (Issue #5726)", () => {
+  assertEquals(clarityRatesTooComplex("Big job", TOO_COMPLEX_BODY, []), true);
+  assertEquals(clarityRatesTooComplex("Typo", PLAIN_BODY, []), false);
+  const attempts = [timeout(), timeout()];
+  const d = decideSelfHealFromThread(threadFor(TOO_COMPLEX_BODY, attempts));
+  assertEquals(d.action, "decompose");
+  assertStringIncludes(d.evidence.join(" "), "too_complex");
+  assertEquals(
+    decideSelfHealFromThread(threadFor(PLAIN_BODY, attempts)).action,
+    "proceed",
+  );
+});
+
+Deno.test("clarity too_complex alone never splits: one timeout resumes, none proceeds (Issue #5726)", () => {
+  assertEquals(
+    decideSelfHealFromThread({
+      ...threadFor(TOO_COMPLEX_BODY, []),
+      // The first release on a thread renders no tally block.
+      comments: [{
+        body:
+          "\u2705 **Vibe Coder released this claim with no PR** \u2014 host `h`, finished 21:49 UTC.\n\n**Outcome:** no PR raised \u2014 `timeout`\n**Diagnosis:** died in phase `execute`",
+        author: { login: "vibe-bot" },
+      }],
+    }).action,
+    "resume",
+  );
+  assertEquals(
+    decideSelfHealFromThread(threadFor(TOO_COMPLEX_BODY, [])).action,
+    "proceed",
+  );
+});
+
+Deno.test("an all-met branch resumes instead of splitting repeated unchanged timeouts (Issue #5726)", () => {
+  const attempts = [timeout(FP1), timeout(FP1)];
+  const d = decide({
+    attempts,
+    branchCriteria: { assessed: 3, remaining: 0 },
+  });
+  assertEquals(d.action, "resume");
+  assertEquals(d.noProgressRepeats, 1);
+  assertEquals(d.latestFingerprint, FP1);
+  assertStringIncludes(
+    d.evidence.join(" "),
+    "all 3 assessed acceptance criteria met",
+  );
+  assertStringIncludes(
+    d.evidence.join(" "),
+    "consecutive timeouts left the work unchanged",
+  );
+  // Controls.
+  for (
+    const branchCriteria of [
+      { assessed: 3, remaining: 1 },
+      null,
+      { assessed: 0, remaining: 0 },
+    ]
+  ) {
+    assertEquals(decide({ attempts, branchCriteria }).action, "decompose");
+  }
+  // Planning unavailable: still resume, not narrow-scope.
+  assertEquals(
+    decide({
+      attempts,
+      planningHandoffAvailable: false,
+      branchCriteria: { assessed: 3, remaining: 0 },
+    }).action,
+    "resume",
+  );
+});
+
+Deno.test("an all-met branch also resumes in place of the size-signal split (Issue #5726)", () => {
+  const d = decide({
+    attempts: [timeout(), timeout()],
+    longJobLabels: ["long-job"],
+    branchCriteria: { assessed: 2, remaining: 0 },
+  });
+  assertEquals(d.action, "resume");
+  assertStringIncludes(
+    d.evidence.join(" "),
+    "all 2 assessed acceptance criteria met",
+  );
+});
+
+Deno.test("branchCriteriaFromSummary counts assessed and remaining entries (Issue #5726)", () => {
+  const summary = `# Summary
+
+## Acceptance Criteria
+
+- **met** \u2014 first \u2014 evidence: \`x\` \u2014 reviewer: met
+- **partial** \u2014 second \u2014 evidence: \`y\` \u2014 reason: half
+- **missing** \u2014 third \u2014 reason: not done
+- **unrequested** \u2014 fourth \u2014 reason: extra
+`;
+  assertEquals(branchCriteriaFromSummary(summary), {
+    assessed: 3,
+    remaining: 2,
+  });
+  assertEquals(branchCriteriaFromSummary("no block"), {
+    assessed: 0,
+    remaining: 0,
+  });
 });

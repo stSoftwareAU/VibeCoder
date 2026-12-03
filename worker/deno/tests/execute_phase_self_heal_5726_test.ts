@@ -519,3 +519,38 @@ Deno.test("execute_phase self-heal - an unreadable PR summary warns and adds no 
     await Deno.remove(repoPath, { recursive: true });
   }
 });
+
+Deno.test("execute_phase self-heal - a branch whose summary records every criterion met resumes instead of splitting (Issue #5726)", async () => {
+  const repoPath = await Deno.makeTempDir({ prefix: "sh5726-met-" });
+  try {
+    await Deno.mkdir(`${repoPath}/docs/archive/pr-summaries`, {
+      recursive: true,
+    });
+    await Deno.writeTextFile(
+      `${repoPath}/docs/archive/pr-summaries/pr-summary-${ISSUE}.md`,
+      `# Summary
+
+## Acceptance Criteria
+
+- met: Alpha criterion is done (evidence: a.ts)
+- met: Beta criterion is done (evidence: b.ts)
+`,
+    );
+    const h = harness(() => Promise.resolve(issueThread([FP1, FP1])));
+    const result = await workOnIssueExecuteClaude(
+      ctxFor(),
+      { ...stateFor(), repoPath },
+      h.deps,
+    );
+    assertEquals(result.status, "continue");
+    assertEquals(h.agent.prompts.length, 1, "the agent runs");
+    assert(
+      !h.agent.prompts[0]!.includes("## Recovery"),
+      "no narrow-scope note",
+    );
+    assertEquals(h.calls.addLabel, [], "no planning hand-off");
+    assertEquals(h.calls.postComment, []);
+  } finally {
+    await Deno.remove(repoPath, { recursive: true });
+  }
+});

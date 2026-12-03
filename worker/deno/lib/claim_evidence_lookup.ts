@@ -2,11 +2,11 @@
  * Claim-time evidence lookup for the adaptive runway floor (Issue #245).
  *
  * `claim_runway_evidence.ts` decides; this fetches what it decides on. One
- * `gh issue view --json labels,comments,body` per candidate answers every
- * evidence source: the labels carry the size label, the fleet's own release
+ * `gh issue view --json labels,comments,body,title` per candidate answers
+ * every evidence source: the labels carry the size label, the fleet's own release
  * comments carry the preserved-WIP marker and the collapsed attempt tally
  * naming a prior `timeout` in `execute`, and together with the issue body
- * (analysis-only marker) they give the self-heal verdict (Issue #5726). A
+ * (analysis-only marker, clarity size signal) and title they give the self-heal verdict (Issue #5726). A
  * `decompose` verdict means the next run hands off to planning before any
  * agent call, so it is reported as `decomposeBeforeAgentCall`.
  *
@@ -56,7 +56,7 @@ export async function fetchIssueClaimEvidence(options: {
       "--repo",
       repo,
       "--json",
-      "labels,comments,body",
+      "labels,comments,body,title",
     ]);
   } catch (err) {
     return {
@@ -69,6 +69,7 @@ export async function fetchIssueClaimEvidence(options: {
     labels?: Array<{ name?: unknown }>;
     comments?: Array<{ body?: unknown; author?: { login?: unknown } }>;
     body?: unknown;
+    title?: unknown;
   };
   try {
     parsed = JSON.parse(raw);
@@ -87,6 +88,13 @@ export async function fetchIssueClaimEvidence(options: {
     return {
       evidence: {},
       lookupError: "`gh issue view` reply has no `body` string",
+    };
+  }
+
+  if (typeof parsed.title !== "string") {
+    return {
+      evidence: {},
+      lookupError: "`gh issue view` reply has no `title` string",
     };
   }
 
@@ -113,6 +121,9 @@ export async function fetchIssueClaimEvidence(options: {
     ) as Array<{ body: string; author?: { login?: unknown } }>,
     fleetAuthors: options.fleetAuthors,
     analysisOnly: hasAnalysisOnlyMarker(parsed.body),
+    issueTitle: parsed.title,
+    issueBody: parsed.body,
+    branchCriteria: null,
     ...(options.longJobLabels ? { longJobLabels: options.longJobLabels } : {}),
   });
 

@@ -37,6 +37,7 @@ function ghReturning(payload: unknown): {
 
 Deno.test("claim evidence #245 - one gh call answers all three evidence sources", async () => {
   const gh = ghReturning({
+    title: "Loader",
     body: "Refactor the loader.",
     labels: [{ name: "size/L" }, { name: "enhancement" }],
     comments: [
@@ -68,6 +69,7 @@ Deno.test("claim evidence #245 - one gh call answers all three evidence sources"
 
 Deno.test("claim evidence #245 - a marker forged by an untrusted author is ignored", async () => {
   const gh = ghReturning({
+    title: "T",
     body: "",
     labels: [],
     comments: [
@@ -91,6 +93,7 @@ Deno.test("claim evidence #245 - a marker forged by an untrusted author is ignor
 
 Deno.test("claim evidence #245 - configured long-job labels replace the defaults", async () => {
   const gh = ghReturning({
+    title: "T",
     body: "",
     labels: [{ name: "size/L" }, { name: "needs-a-week" }],
     comments: [],
@@ -148,11 +151,13 @@ const tally = (fps: string[]) =>
   }`;
 const payload = (over: {
   body?: string;
+  title?: string;
   labels?: string[];
   tallyAuthor?: string;
   fps?: string[];
   extra?: Array<{ body: string; login: string }>;
 }) => ({
+  title: over.title ?? "Big thing",
   body: over.body ?? "Do the big thing.",
   labels: (over.labels ?? ["work-on"]).map((name) => ({ name })),
   comments: [
@@ -216,4 +221,30 @@ Deno.test("claim evidence #5726 - productive timeouts (changing fingerprints) ke
   const result = await lookup(payload({ fps: [FP1, FP2] }));
   assertEquals(result.evidence.previousExecuteTimeout, true);
   assertEquals("decomposeBeforeAgentCall" in result.evidence, false);
+});
+
+Deno.test("claim evidence #5726 - a reply without a title is reported as malformed", async () => {
+  const { title: _title, ...noTitle } = payload({});
+  const result = await lookup(noTitle);
+  assert(result.lookupError !== undefined);
+  assertStringIncludes(result.lookupError!, "title");
+  assertEquals(result.evidence, {});
+});
+
+Deno.test("claim evidence #5726 - a too_complex body with two fingerprint-less timeouts decomposes before any agent call", async () => {
+  const body = `## Acceptance Criteria\n\n${
+    Array.from({ length: 12 }, (_, i) => `- [ ] Deliver part ${i + 1}`).join(
+      "\n",
+    )
+  }\n`;
+  const timeouts = tally(["", ""]).replaceAll(" work=", "");
+  const mk = (b: string) => ({
+    ...payload({ body: b }),
+    comments: [{ author: { login: "vibe-coder-bot" }, body: timeouts }],
+  });
+  const result = await lookup(mk(body));
+  assertEquals(result.lookupError, undefined);
+  assertEquals(result.evidence.decomposeBeforeAgentCall, true);
+  const control = await lookup(mk("Fix the typo in the README heading."));
+  assertEquals("decomposeBeforeAgentCall" in control.evidence, false);
 });

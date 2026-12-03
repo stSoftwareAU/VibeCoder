@@ -15,9 +15,13 @@
  * run of timeouts, never counting as no progress; two or more consecutive
  * timeouts with an unchanged fingerprint decompose (or narrow the scope when
  * planning cannot take it); timeouts whose newest two fingerprints are both
- * present and different are productive and `resume`; a long-job-labelled issue
- * with at least two timeouts and no demonstrated progress decomposes (or
- * narrows); a single timeout resumes; otherwise `proceed`. The decision is a
+ * present and different are productive and `resume`; an issue with a long-job
+ * label, or one the clarity assessment rates `too_complex` (the existing
+ * `analyseIssueClarity`, not a second detector), with at least two timeouts and
+ * no demonstrated progress decomposes (or narrows); a single timeout resumes;
+ * otherwise `proceed`. Whenever the result would be a split but the branch's
+ * PR summary records every assessed acceptance criterion met (none `partial`
+ * or `missing`), nothing is left to split, so it `resume`s instead. The decision is a
  * pure function of structured evidence (attempt outcomes, work fingerprints,
  * labels), never of elapsed time. A narrow-scope note for three or more
  * consecutive unchanged timeouts (`NARROW_SCOPE_ESCALATION_REPEATS`) also says
@@ -48,6 +52,7 @@ import {
   type ReleaseAttempt,
 } from "./heartbeat_storage.ts";
 import { parseClosureEntries } from "./acceptance_criteria_gate.ts";
+import { analyseIssueClarity } from "../commands/assess_clarity.ts";
 import { parseWorkFingerprint } from "./work_fingerprint.ts";
 import { DEFAULT_LONG_JOB_LABELS } from "./claim_runway_evidence.ts";
 import { PLANNING_HANDOFF_ANCHOR } from "./planning_handoff_trust.ts";
@@ -159,6 +164,23 @@ export interface SelfHealInput {
   longJobLabels: readonly string[];
   /** `work-on` anchor present and no prior planning hand-off on the thread. */
   planningHandoffAvailable: boolean;
+  /** The clarity assessment rates the issue `too_complex`. */
+  oversizedByClarity: boolean;
+  /**
+   * Acceptance criteria the branch's PR summary assesses, and how many remain
+   * `partial` or `missing`; null when unknown (e.g. at claim time).
+   */
+  branchCriteria: { assessed: number; remaining: number } | null;
+}
+
+/** Whether the clarity assessment rates the issue `too_complex`. */
+export function clarityRatesTooComplex(
+  title: string,
+  body: string,
+  labels: readonly string[],
+): boolean {
+  return analyseIssueClarity(title, body, [...labels]).reason ===
+    "too_complex";
 }
 
 export interface SelfHealDecision {
@@ -229,14 +251,33 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
     ? "decompose"
     : "narrow-scope";
 
+  // A split with nothing left to split resumes the exact branch instead: the
+  // PR summary records every assessed criterion met, so only the closing
+  // deliverables remain.
+  const bc = input.branchCriteria;
+  const allMet = bc !== null && bc.assessed > 0 && bc.remaining === 0;
+  const splitOrResume = (
+    evidence: string,
+    repeats: number,
+    latest: string | undefined,
+  ): SelfHealDecision =>
+    allMet
+      ? done(
+        "resume",
+        [
+          evidence,
+          `the PR summary on the branch records all ${bc.assessed} assessed acceptance criteria met, so only the closing deliverables remain and nothing is left to split; resuming the exact branch`,
+        ],
+        repeats,
+        latest,
+      )
+      : done(split, [evidence], repeats, latest);
+
   if (repeats >= NO_PROGRESS_REPEAT_LIMIT) {
-    return done(
-      split,
-      [
-        `${repeats + 1} consecutive timeouts left the work unchanged (${
-          latest ? `work=${latest}` : "no fingerprint"
-        })`,
-      ],
+    return splitOrResume(
+      `${repeats + 1} consecutive timeouts left the work unchanged (${
+        latest ? `work=${latest}` : "no fingerprint"
+      })`,
       repeats,
       latest,
     );
@@ -258,17 +299,26 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
       latest,
     );
   }
-  // A long-job label alone never decomposes on one timeout: the adaptive
-  // claim runway gives that run the full budget. It takes the size label plus
-  // two full attempts without demonstrated progress.
-  if (input.longJobLabels.length > 0 && run.length >= 2) {
-    return done(
-      split,
-      [
-        `${run.length} timeouts without demonstrated progress on an issue labelled ${
-          input.longJobLabels.map((l) => `\`${l}\``).join(", ")
-        }`,
-      ],
+  // A size signal alone never decomposes on one timeout: the adaptive claim
+  // runway gives that run the full budget. It takes a size signal (a long-job
+  // label, or the clarity assessment rating the issue `too_complex`) plus two
+  // full attempts without demonstrated progress; scope alone never splits.
+  if (
+    (input.longJobLabels.length > 0 || input.oversizedByClarity) &&
+    run.length >= 2
+  ) {
+    const signals = [
+      ...(input.longJobLabels.length > 0
+        ? [`labelled ${input.longJobLabels.map((l) => `\`${l}\``).join(", ")}`]
+        : []),
+      ...(input.oversizedByClarity
+        ? ["the clarity assessment rates the issue `too_complex`"]
+        : []),
+    ];
+    return splitOrResume(
+      `${run.length} timeouts without demonstrated progress on an issue ${
+        signals.join(" and ")
+      }`,
       repeats,
       latest,
     );
@@ -308,6 +358,24 @@ export function remainingCriteriaFromSummary(summary: string): string[] {
   return parseClosureEntries(summary)
     .filter((e) => e.status === "partial" || e.status === "missing")
     .map((e) => e.text.replace(/\s+/g, " ").trim());
+}
+
+/**
+ * Closure entries a PR summary assesses (`met`/`partial`/`missing`, never
+ * `unrequested`) and how many of those remain `partial` or `missing`.
+ */
+export function branchCriteriaFromSummary(
+  summary: string,
+): { assessed: number; remaining: number } {
+  const entries = parseClosureEntries(summary).filter((e) =>
+    e.status !== "unrequested"
+  );
+  return {
+    assessed: entries.length,
+    remaining:
+      entries.filter((e) => e.status === "partial" || e.status === "missing")
+        .length,
+  };
 }
 
 /** Reason for the planning hand-off that decomposes the issue. */
@@ -419,6 +487,9 @@ export function decideSelfHealFromThread(options: {
   fleetAuthors: readonly string[];
   analysisOnly: boolean;
   longJobLabels?: readonly string[];
+  issueTitle: string;
+  issueBody: string;
+  branchCriteria: { assessed: number; remaining: number } | null;
 }): SelfHealDecision {
   const { labels, comments } = options;
   const fleet = new Set(
@@ -441,6 +512,12 @@ export function decideSelfHealFromThread(options: {
     longJobLabels: labels.filter((l) => configured.has(l.toLowerCase())),
     planningHandoffAvailable: labels.includes(PLANNING_HANDOFF_ANCHOR) &&
       !comments.some((c) => hasPriorPlanningHandoff(c.body)),
+    oversizedByClarity: clarityRatesTooComplex(
+      options.issueTitle,
+      options.issueBody,
+      labels,
+    ),
+    branchCriteria: options.branchCriteria,
   });
 }
 
@@ -452,6 +529,9 @@ export async function loadSelfHealDecision(options: {
   fleetAuthors: readonly string[];
   analysisOnly: boolean;
   longJobLabels?: readonly string[];
+  issueTitle: string;
+  issueBody: string;
+  branchCriteria: { assessed: number; remaining: number } | null;
 }): Promise<SelfHealLookup> {
   const failed = (lookupError: string): SelfHealLookup => ({
     decision: { action: "proceed", evidence: [], noProgressRepeats: 0 },
@@ -503,6 +583,9 @@ export async function loadSelfHealDecision(options: {
       >,
       fleetAuthors: options.fleetAuthors,
       analysisOnly: options.analysisOnly,
+      issueTitle: options.issueTitle,
+      issueBody: options.issueBody,
+      branchCriteria: options.branchCriteria,
       ...(options.longJobLabels
         ? { longJobLabels: options.longJobLabels }
         : {}),

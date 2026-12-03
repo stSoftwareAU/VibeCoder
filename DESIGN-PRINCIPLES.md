@@ -129,7 +129,9 @@ execute turn ended: it resumes the branch and breaks a run of timeouts, and it
 never counts as a no-progress timeout. An attempt without a fingerprint (a
 tally written before this shipped, or a token cut by the outcome block's
 900-character bound) never counts as a repeat of identical work, but on a
-long-job-labelled issue it counts as no demonstrated progress. An open draft
+issue with a size signal (a long-job label, or a clarity verdict of
+`too_complex` from `analyseIssueClarity`, the verdict the clarity phase
+computes) it counts as no demonstrated progress. An open draft
 continuation PR does not hide a repeated unchanged timeout: the run fails as a
 timeout so the tally records it. The attempts are read from the fullest tally
 on the thread, not the newest comment.
@@ -137,7 +139,13 @@ The decision is read in the execute phase after the prompt is built and before
 the billed agent call. It is also read at claim time by the adaptive claim
 floor, where only a `decompose` verdict counts and it drops the floor (the next
 run hands the issue to planning before any agent call, so it needs no execute
-runway); the execute phase re-reads it and is what actually hands off. It reuses
+runway); the execute phase re-reads it and is what actually hands off. In the
+execute phase the checkout's PR summary is read first: when its closure block
+assesses at least one criterion and records none as `partial` or `missing`, a
+verdict that would split becomes `resume`, because only the closing
+deliverables remain. At claim time there is no checkout, so that override does
+not apply. One timeout still resumes and none still proceeds whatever the
+clarity verdict, so scope alone never splits an approved issue. It reuses
 the attempt tally, WIP preservation, the adaptive claim runway, the transient
 cooldown, the dependency gate and the audited planning hand-off. It adds no
 scheduler, label, cooldown or retry ladder; the narrow-scope rungs below change
@@ -152,9 +160,10 @@ flowchart TD
     X -->|"external stall"| E["Defer-external: decided and logged only,<br/>the run proceeds"]
     X -->|"newest attempt is a check-phase timeout"| R
     X -->|no| N{"Timeouts since last delivery"}
+    N -->|"execute phase, PR summary criteria all met (none partial or missing)"| R
     N -->|"two or more, same defined fingerprint"| P["Decompose via planning hand-off<br/>(else narrow scope)"]
     N -->|"newest two fingerprints defined and different"| R["Resume the exact branch"]
-    N -->|"two or more, long-job label, no demonstrated progress"| P
+    N -->|"two or more, long-job label or too_complex clarity, no demonstrated progress"| P
     N -->|"exactly one"| R
     N -->|"otherwise"| G["Proceed"]
 ```
