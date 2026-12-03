@@ -5,17 +5,17 @@
 Two worker commands apply the contract, and
 `.github/workflows/dependency-audit.yml` runs them.
 
-| Command             | Purpose                                                                                                                                                                                                                                       |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `advisory-qualify`  | Read-only PR gate. Takes `--base-lock`, `--candidate-lock`, `--config` and `--inventory` (and optionally `--summary-file`), scans both lockfiles through OSV and applies `qualifyMergeCandidate`. Exits non-zero when qualification fails. |
-| `advisory-track`    | Scheduled tracker. Takes `--repo` and `--locks`, scans each lockfile and files, updates, promotes or closes one tracking issue per advisory and dependency (marker `vibe-advisory-track`). Fails closed: no writes when a scan fails.        |
+| Command            | Purpose                                                                                                                                                                                                                                    |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `advisory-qualify` | Read-only PR gate. Takes `--base-lock`, `--candidate-lock`, `--config` and `--inventory` (and optionally `--summary-file`), scans both lockfiles through OSV and applies `qualifyMergeCandidate`. Exits non-zero when qualification fails. |
+| `advisory-track`   | Scheduled tracker. Takes `--repo` and `--locks`, scans each lockfile and files, updates, promotes or closes one tracking issue per advisory and dependency (marker `vibe-advisory-track`). Fails closed: no writes when a scan fails.      |
 
 ```mermaid
 flowchart TD
     PR["Pull request (non-draft)<br/>no paths filter"] --> Q["advisory-qualification<br/>matrix: worker/deno, container/deno-seed<br/>contents: read"]
     Q --> QC["advisory-qualify<br/>base lock vs candidate lock"]
-    QC -->|"unchanged, no suitable fix"| P["Pass as tracked risk"]
-    QC -->|"new or increased, unknown,<br/>suitable fix unapplied, scan failed"| F["Fail the PR"]
+    QC -->|"unchanged exposure,<br/>fixable or not"| P["Pass as tracked risk"]
+    QC -->|"new or increased, unknown,<br/>scan failed"| F["Fail the PR"]
     S["Schedule or default-branch dispatch"] --> T["advisory-tracking<br/>contents: read, issues: write"]
     T --> TC["advisory-track<br/>both lockfiles"]
     TC -->|"scan complete"| I["Create, update, promote,<br/>close tracking issues"]
@@ -34,8 +34,8 @@ Behaviour of each job:
   the default branch.
 - `deno-audit` (plain `deno audit`) is retained as a second advisory feed, but
   runs only on the schedule and on manual dispatch. It fails on unchanged
-  exposure that has no suitable fix, so it is a between-merge disclosure
-  detector and no longer a PR gate. Its failure notifier is unchanged.
+  exposure, so it is a between-merge disclosure detector and no longer a PR
+  gate. Its failure notifier is unchanged.
 - JSR packages have no advisory feed. Both commands report them as not covered
   by any feed, never as clean.
 
@@ -172,8 +172,9 @@ Actionable and unknown advisories carry no review date.
 - A tracked issue that no group claims is `close-resolved`. This happens only on
   a complete default-branch scan.
 
-`escalate` is true when `knownExploited` is set, or when severity is `critical`
-and the state is not actionable.
+Escalation applies when `knownExploited` is set, or when severity is `critical`
+and the state is not actionable. The body renderer decides this; reconciliation
+actions carry no escalation flag.
 
 ```mermaid
 stateDiagram-v2
@@ -227,20 +228,25 @@ The rules:
   reasons appear when both failed.
 - For each candidate finding:
   - `unknown` fails with `unknown fix status for <key> (<aliases>): <reason>`.
-  - `suitable` fails with
-    `suitable fix available for <key> (<aliases>): <version> — remediate before merge`,
-    even when the exposure is unchanged.
-  - `no-suitable-fix` is unchanged exposure when a base finding has the same
-    dependency key, shares an advisory alias, and lists every resolved version
-    and every inventory of the candidate finding. Unchanged exposure passes and
-    is listed as a tracked risk. Anything else fails with
-    `new or increased exposure for <key> (<aliases>): <versions> not on the base`.
+  - `suitable` and `no-suitable-fix` findings are unchanged exposure when a base
+    finding has the same dependency key, shares an advisory alias, and lists
+    every resolved version and every inventory of the candidate finding.
+    Unchanged exposure passes and is listed as a tracked risk. Anything else
+    fails with
+    `new or increased exposure for <key> (<aliases>): <versions> not on the base`,
+    so a suitable fix on new or increased exposure still fails.
+  - A tracked risk with a `suitable` fix is reported as "suitable fix available,
+    not yet due — no remediation deadline is defined by policy; the tracking
+    issue is promoted to actionable". The policy is to enforce due eligible
+    fixes and defines no numerical remediation deadline, so the merge gate does
+    not invent one; the scheduled tracker promotes the issue to actionable
+    instead.
 - A finding only on the base, which the PR removed, is fine.
 - The verdict is `pass` only when there are no reasons.
 
-An unfixable advisory the PR does not make worse is therefore reported, not
-blocking. Free text in reasons passes through `scrubUntrustedText` with newlines
-collapsed.
+An advisory the PR does not make worse, fixable or not, is therefore reported,
+not blocking. Free text in reasons passes through `scrubUntrustedText` with
+newlines collapsed.
 
 ## Lockfile inventory
 
@@ -285,7 +291,10 @@ returns a `QualificationScan`. `deps` holds the `fetch` for `api.osv.dev`, a
   same major (or the same major and minor for `0.x`). Publication dates come
   from the registry `time` map, fetched only when the patch status is `patched`;
   a failed lookup leaves every date null, which becomes `unknown` when a minimum
-  age applies.
+  age applies, with the reason
+  `publication dates unavailable for <package>:
+  <registry error>` so the cause
+  is named in the qualification report.
 - Observations merge with `mergeObservations`. A group takes the suitability of
   an `unknown` member if there is one, else of a `suitable` member, else the
   first `no-suitable-fix`. The most demanding member decides.

@@ -9,9 +9,11 @@
 import type { FixSuitability } from "./advisory_fix_suitability.ts";
 import {
   type AdvisoryGroup,
-  type AdvisorySeverity,
+  groupByAdvisory,
+  maxSeverity,
   normaliseAdvisoryId,
   sharesAdvisory,
+  uniqSorted,
 } from "./advisory_identity.ts";
 import { scrubUntrustedText } from "./prompt_delimiter.ts";
 
@@ -40,7 +42,6 @@ export type ReconcileAction =
     group: AdvisoryGroup;
     state: TrackingState;
     recheckAt: string | null;
-    escalate: boolean;
   }
   | {
     kind: "update";
@@ -48,13 +49,11 @@ export type ReconcileAction =
     group: AdvisoryGroup;
     state: TrackingState;
     recheckAt: string | null;
-    escalate: boolean;
   }
   | {
     kind: "promote";
     issueNumber: number;
     group: AdvisoryGroup;
-    escalate: boolean;
   }
   | { kind: "close-duplicate"; issueNumber: number; duplicateOf: number }
   | { kind: "close-resolved"; issueNumber: number };
@@ -75,13 +74,19 @@ export type QualificationScan =
   | { kind: "complete"; findings: readonly ExposureFinding[] }
   | { kind: "failed"; reason: string };
 
-/** Existing exposure the PR leaves unchanged and that has no suitable fix. */
+/**
+ * Existing exposure the PR leaves unchanged: either no suitable fix exists, or a
+ * suitable fix exists but policy defines no remediation deadline, so it is not due.
+ */
 export interface TrackedRisk {
   dependencyKey: string;
   aliases: string[];
   resolvedVersions: string[];
   inventories: string[];
-  suitability: Extract<FixSuitability, { kind: "no-suitable-fix" }>;
+  suitability: Extract<
+    FixSuitability,
+    { kind: "no-suitable-fix" | "suitable" }
+  >;
 }
 
 /** The merge verdict; tracked risks are listed on both outcomes. */
@@ -190,6 +195,12 @@ function recheckFor(
   return s.reason === "too-young" ? (s.eligibleAt ?? fallback) : fallback;
 }
 
+/** Owner review is required for a known-exploited advisory, or a critical one not yet actionable. */
+function needsEscalation(group: AdvisoryGroup, state: TrackingState): boolean {
+  return group.knownExploited ||
+    (group.severity === "critical" && state !== "actionable");
+}
+
 /** Render the body of a tracking issue: its marker on line one, then a bullet list. */
 export function renderTrackingIssueBody(input: {
   group: AdvisoryGroup;
@@ -201,8 +212,7 @@ export function renderTrackingIssueBody(input: {
 }): string {
   const { group, suitability, state, firstSeen, recheckAt, publicRepository } =
     input;
-  const escalate = group.knownExploited ||
-    (group.severity === "critical" && state !== "actionable");
+  const escalate = needsEscalation(group, state);
   const fixedSince = suitability.kind === "suitable"
     ? (suitability.publishedAt ?? "n/a")
     : "n/a";
@@ -262,8 +272,6 @@ export function reconcileAdvisories(input: {
     const suitability = suitabilityOf(group);
     const state = stateFor(suitability);
     const recheckAt = recheckFor(suitability, now, reviewIntervalHours);
-    const escalate = group.knownExploited ||
-      (group.severity === "critical" && state !== "actionable");
     const matches = tracked
       .filter((t) =>
         !claimed.has(t.issueNumber) &&
@@ -273,7 +281,7 @@ export function reconcileAdvisories(input: {
       .sort((a, b) => a.issueNumber - b.issueNumber);
     const [keep, ...duplicates] = matches;
     if (keep === undefined) {
-      actions.push({ kind: "create", group, state, recheckAt, escalate });
+      actions.push({ kind: "create", group, state, recheckAt });
       continue;
     }
     claimed.add(keep.issueNumber);
@@ -290,7 +298,6 @@ export function reconcileAdvisories(input: {
         kind: "promote",
         issueNumber: keep.issueNumber,
         group,
-        escalate,
       });
     } else {
       actions.push({
@@ -299,7 +306,6 @@ export function reconcileAdvisories(input: {
         group,
         state,
         recheckAt,
-        escalate,
       });
     }
   }
@@ -317,9 +323,11 @@ export function reconcileAdvisories(input: {
 
 /**
  * Qualify a merge candidate against the base branch. Existing exposure that the
- * PR leaves exactly as it was, and that has no suitable fix, passes and is
- * reported as a tracked risk. New or increased exposure, an unknown fix status,
- * a suitable fix not applied, or a failed scan on either side fails.
+ * PR leaves exactly as it was passes and is reported as a tracked risk, whether
+ * it has no suitable fix or a suitable one: policy defines no remediation
+ * deadline, so a suitable fix is not yet due (the tracking issue is promoted to
+ * actionable instead). New or increased exposure (suitable fix or not), an
+ * unknown fix status, or a failed scan on either side fails.
  */
 export function qualifyMergeCandidate(input: {
   base: QualificationScan;
@@ -340,12 +348,6 @@ export function qualifyMergeCandidate(input: {
       if (suitability.kind === "unknown") {
         reasons.push(
           `unknown fix status for ${label}: ${inline(suitability.reason)}`,
-        );
-      } else if (suitability.kind === "suitable") {
-        reasons.push(
-          `suitable fix available for ${label}: ${
-            inline(suitability.version)
-          } — remediate before merge`,
         );
       } else if (isUnchangedExposure(group, base.findings)) {
         trackedRisks.push({
@@ -390,17 +392,6 @@ export function worstSuitability(
     members.find((s) => s.kind === "suitable") ?? members[0];
 }
 
-const SEVERITY_ORDER: readonly AdvisorySeverity[] = [
-  "unknown",
-  "low",
-  "moderate",
-  "high",
-  "critical",
-];
-
-const uniqSorted = (values: Iterable<string>): string[] =>
-  [...new Set(values)].sort();
-
 /**
  * Merge findings from several inventories into one per dependency key and
  * shared advisory (transitively), so one advisory yields one tracking record.
@@ -408,43 +399,21 @@ const uniqSorted = (values: Iterable<string>): string[] =>
 export function mergeExposureFindings(
   findings: readonly ExposureFinding[],
 ): ExposureFinding[] {
-  const parent = findings.map((_, i) => i);
-  const find = (i: number): number =>
-    parent[i] === i ? i : (parent[i] = find(parent[i]!));
-  for (let i = 0; i < findings.length; i++) {
-    for (let j = i + 1; j < findings.length; j++) {
-      const a = findings[i]!.group;
-      const b = findings[j]!.group;
-      if (
-        a.dependencyKey === b.dependencyKey &&
-        sharesAdvisory(a.aliases, b.aliases)
-      ) {
-        parent[find(i)] = find(j);
-      }
-    }
-  }
-  const buckets = new Map<number, ExposureFinding[]>();
-  findings.forEach((f, i) => {
-    const root = find(i);
-    buckets.set(root, [...(buckets.get(root) ?? []), f]);
-  });
   const merged: ExposureFinding[] = [];
-  for (const members of buckets.values()) {
+  for (
+    const members of groupByAdvisory(findings, (f) => ({
+      key: f.group.dependencyKey,
+      aliases: f.group.aliases,
+    }))
+  ) {
     const groups = members.map((m) => m.group);
-    const severity = groups.reduce<AdvisorySeverity>(
-      (top, g) =>
-        SEVERITY_ORDER.indexOf(g.severity) > SEVERITY_ORDER.indexOf(top)
-          ? g.severity
-          : top,
-      "unknown",
-    );
     merged.push({
       group: {
         dependencyKey: groups[0]!.dependencyKey,
         aliases: uniqSorted(groups.flatMap((g) => g.aliases)),
         resolvedVersions: uniqSorted(groups.flatMap((g) => g.resolvedVersions)),
         inventories: uniqSorted(groups.flatMap((g) => g.inventories)),
-        severity,
+        severity: maxSeverity(groups.map((g) => g.severity)),
         sourceUrls: uniqSorted(groups.flatMap((g) => g.sourceUrls)),
         sources: uniqSorted(groups.flatMap((g) => g.sources)),
         knownExploited: groups.some((g) => g.knownExploited),

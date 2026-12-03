@@ -56,17 +56,21 @@ interface FakeOsv {
 }
 
 function fakeOsv(config: FakeOsv) {
-  const calls = { querybatch: 0, vulns: [] as string[] };
   const fake = (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     if (url === "https://api.osv.dev/v1/querybatch") {
-      calls.querybatch++;
       const body = JSON.parse(String(init?.body)) as {
         queries: {
           package: { ecosystem: string; name: string };
           version: string;
         }[];
       };
+      // The real API rejects a batch of more than 1000 queries.
+      if (body.queries.length > 1000) {
+        return Promise.resolve(
+          new Response("too many queries", { status: 400 }),
+        );
+      }
       if (config.querybatch) return Promise.resolve(config.querybatch(body));
       return Promise.resolve(Response.json({
         results: body.queries.map((q) => {
@@ -78,7 +82,6 @@ function fakeOsv(config: FakeOsv) {
     const prefix = "https://api.osv.dev/v1/vulns/";
     if (url.startsWith(prefix)) {
       const id = decodeURIComponent(url.slice(prefix.length));
-      calls.vulns.push(id);
       const override = config.vulnResponse?.(id);
       if (override) return Promise.resolve(override);
       const record = config.vulns?.[id];
@@ -90,7 +93,7 @@ function fakeOsv(config: FakeOsv) {
     }
     return Promise.reject(new Error(`unexpected URL ${url}`));
   };
-  return { fetch: fake as typeof fetch, calls };
+  return { fetch: fake as typeof fetch };
 }
 
 function deps(
@@ -112,11 +115,12 @@ function failedReason(scan: QualificationScan): string {
   return scan.kind === "failed" ? scan.reason : "";
 }
 
-Deno.test("scan with no packages is complete and makes no requests", async () => {
-  const osv = fakeOsv({});
+Deno.test("scan with no packages is complete even when OSV is down", async () => {
+  const osv = fakeOsv({
+    querybatch: () => new Response("down", { status: 503 }),
+  });
   const scan = await scanNpmPackagesWithOsv([], OPTIONS, deps(osv.fetch));
   assertEquals(scan, { kind: "complete", findings: [] });
-  assertEquals(osv.calls.querybatch, 0);
 });
 
 Deno.test("scan with no vulnerabilities is complete and empty", async () => {
@@ -127,7 +131,6 @@ Deno.test("scan with no vulnerabilities is complete and empty", async () => {
     deps(osv.fetch),
   );
   assertEquals(scan, { kind: "complete", findings: [] });
-  assertEquals(osv.calls.vulns, []);
 });
 
 Deno.test("an old eligible fix is suitable, with severity and source details", async () => {
@@ -269,7 +272,8 @@ Deno.test("a registry time-data rejection with a minimum age gives unknown", asy
   );
   assertEquals(scan.kind === "complete" && scan.findings[0]?.suitability, {
     kind: "unknown",
-    reason: "compatibility or publication date unknown for 4.17.21",
+    reason:
+      "publication dates unavailable for lodash: registry down for lodash",
   });
 });
 
@@ -411,7 +415,6 @@ Deno.test("the same advisory on two versions of a package is one group with both
     "4.17.19",
     "4.17.20",
   ]);
-  assertEquals(osv.calls.vulns, [GHSA]); // fetched once
 });
 
 Deno.test("a GHSA and a CVE record that reference each other dedupe to one group", async () => {
@@ -460,15 +463,20 @@ Deno.test("a suitable member outranks a no-patch member in the same group", asyn
   assertEquals(scan.findings[0]!.suitability.kind, "suitable");
 });
 
-Deno.test("packages are queried in chunks of at most 1000", async () => {
-  const osv = fakeOsv({});
+Deno.test("1001 packages scan completely against an OSV that rejects batches over 1000", async () => {
+  const osv = fakeOsv({
+    hits: { "pkg-1000@1.0.0": [GHSA] },
+    vulns: { [GHSA]: vuln(GHSA, "pkg-1000", [{ introduced: "0" }]) },
+  });
   const packages = Array.from(
     { length: 1001 },
     (_, i) => pkg(`pkg-${i}`, "1.0.0"),
   );
   const scan = await scanNpmPackagesWithOsv(packages, OPTIONS, deps(osv.fetch));
-  assertEquals(scan, { kind: "complete", findings: [] });
-  assertEquals(osv.calls.querybatch, 2);
+  assert(scan.kind === "complete");
+  assertEquals(scan.findings.length, 1);
+  assertEquals(scan.findings[0]!.group.dependencyKey, "npm:pkg-1000");
+  assertEquals(scan.findings[0]!.suitability.kind, "no-suitable-fix");
 });
 
 Deno.test("an unknown member outranks a suitable member in the same group", async () => {

@@ -34,6 +34,7 @@ import {
 import {
   checkDenoAuditNotPrGate,
   checkQualificationJob,
+  checkQualificationPrOnly,
   checkTrackingJob,
   findPathFilters,
   findPullRequestTarget,
@@ -218,6 +219,11 @@ Deno.test("dependency-audit notify step fires on a failed scheduled run", () => 
     "the notify step must pass the audit log so the tracking issue can " +
       "distinguish 'did not audit' from 'audited, vulnerable'",
   );
+  assert(
+    notify.run.includes("--outage-only"),
+    "the notify step must file only for outages; advisories are tracked " +
+      "per advisory by advisory-track (Issue #5717)",
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -267,6 +273,8 @@ function validWorkflow(): any {
     },
     jobs: {
       "advisory-qualification": {
+        if:
+          "${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}",
         permissions: { contents: "read" },
         strategy: {
           matrix: { inventory: ["worker/deno", "container/deno-seed"] },
@@ -295,6 +303,7 @@ Deno.test("real workflow satisfies every fix-aware qualification invariant", () 
   const wf = loadWorkflow();
   assertEquals(findPathFilters(wf), []);
   assertEquals(checkQualificationJob(wf), []);
+  assertEquals(checkQualificationPrOnly(wf), []);
   assertEquals(checkTrackingJob(wf), []);
   assertEquals(findPullRequestTarget(wf), []);
   assertEquals(checkDenoAuditNotPrGate(wf), []);
@@ -304,16 +313,39 @@ Deno.test("synthetic valid workflow passes every invariant", () => {
   const wf = validWorkflow();
   assertEquals(findPathFilters(wf), []);
   assertEquals(checkQualificationJob(wf), []);
+  assertEquals(checkQualificationPrOnly(wf), []);
   assertEquals(checkTrackingJob(wf), []);
   assertEquals(findPullRequestTarget(wf), []);
   assertEquals(checkDenoAuditNotPrGate(wf), []);
 });
 
-Deno.test("invariant (a) - a paths filter on pull_request or push is reported", () => {
+Deno.test("invariant (a) - a paths filter on pull_request is reported; on push it is allowed", () => {
   const wf = validWorkflow();
+  wf.on.push.paths = ["worker/deno/deno.lock"];
+  assertEquals(findPathFilters(wf), []);
   wf.on.pull_request.paths = ["worker/deno/deno.lock"];
-  wf.on.push["paths-ignore"] = ["docs/**"];
-  assertEquals(findPathFilters(wf).length, 2);
+  assertEquals(findPathFilters(wf).length, 1);
+  const wf2 = validWorkflow();
+  wf2.on.pull_request["paths-ignore"] = ["docs/**"];
+  assertEquals(findPathFilters(wf2).length, 1);
+});
+
+Deno.test("invariant (g) - advisory-qualification runs only on pull_request", () => {
+  assertEquals(checkQualificationPrOnly(validWorkflow()), []);
+  for (
+    const cond of [
+      "${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}",
+      "${{ github.event_name == 'pull_request' || github.event_name == 'push' }}",
+      "${{ github.event_name == 'schedule' }}",
+    ]
+  ) {
+    const wf = validWorkflow();
+    wf.jobs["advisory-qualification"].if = cond;
+    assert(checkQualificationPrOnly(wf).length > 0, cond);
+  }
+  const wf = validWorkflow();
+  delete wf.jobs["advisory-qualification"].if;
+  assert(checkQualificationPrOnly(wf).length > 0);
 });
 
 Deno.test("invariant (b) - a missing inventory or a write scope is reported", () => {
@@ -366,5 +398,11 @@ Deno.test("invariant (f) - deno-audit running on pull_request is reported", () =
     "${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}";
   assert(checkDenoAuditNotPrGate(wf).length > 0);
   delete wf.jobs["deno-audit"].if;
+  assert(checkDenoAuditNotPrGate(wf).length > 0);
+});
+
+Deno.test("invariant (f) - a negated deno-audit condition is reported", () => {
+  const wf = validWorkflow();
+  wf.jobs["deno-audit"].if = "${{ github.event_name != 'schedule' }}";
   assert(checkDenoAuditNotPrGate(wf).length > 0);
 });

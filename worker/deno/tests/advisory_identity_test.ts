@@ -14,6 +14,8 @@ import { assert, assertEquals, assertThrows } from "@std/assert";
 import {
   type AdvisoryObservation,
   dependencyKey,
+  groupByAdvisory,
+  maxSeverity,
   mergeObservations,
   normaliseAdvisoryId,
   sharesAdvisory,
@@ -153,4 +155,22 @@ Deno.test("severity takes the highest rank and knownExploited is a union", () =>
   const [group] = mergeObservations([moderate, critical, high]);
   assertEquals(group?.severity, "critical");
   assertEquals(group?.knownExploited, true);
+});
+
+Deno.test("maxSeverity picks the highest rank and is unknown when empty", () => {
+  assertEquals(maxSeverity([]), "unknown");
+  assertEquals(maxSeverity(["low", "critical", "high"]), "critical");
+  assertEquals(maxSeverity(["unknown", "moderate"]), "moderate");
+});
+
+Deno.test("groupByAdvisory joins transitively within one key only", () => {
+  const items = [
+    { key: "npm:a", aliases: ["CVE-2026-0001"] },
+    { key: "npm:a", aliases: ["CVE-2026-0002"] },
+    { key: "npm:a", aliases: ["CVE-2026-0001", "CVE-2026-0002"] },
+    { key: "npm:b", aliases: ["CVE-2026-0001"] },
+  ];
+  const groups = groupByAdvisory(items, (i) => i);
+  assertEquals(groups.map((g) => g.length).sort(), [1, 3]);
+  assertEquals(groups.find((g) => g.length === 1)![0]!.key, "npm:b");
 });

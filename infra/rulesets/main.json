@@ -45,6 +45,15 @@
         "required_status_checks": [
           {
             "context": "gate"
+          },
+          {
+            "context": "Qualify dependency advisories (worker/deno)"
+          },
+          {
+            "context": "Qualify dependency advisories (container/deno-seed)"
+          },
+          {
+            "context": "Generate CycloneDX SBOM"
           }
         ]
       }

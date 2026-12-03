@@ -13,8 +13,10 @@
 #     `advisory-qualify` command. Unchanged exposure with no suitable fix
 #     passes as a tracked risk; new or increased exposure, an unknown fix
 #     status, an unapplied suitable fix or a failed scan fails. It runs on
-#     every non-draft PR (no `paths:` filter) so a release-bound PR is always
-#     qualified with fresh advisory data, even when no lockfile changed.
+#     every non-draft PR (`pull_request` carries no `paths:` filter) so a
+#     release-bound PR is always qualified with fresh advisory data, even
+#     when no lockfile changed. It runs only for pull requests: a push to
+#     Develop/main, which keeps its `paths:` filter, is not re-gated by it.
 #   - `deno-audit` (plain `deno audit`, a second advisory feed) runs only on
 #     the weekly schedule and on manual dispatch. It is the between-merge
 #     disclosure detector, not the PR gate: it fails on unchanged exposure
@@ -60,6 +62,12 @@ on:
     branches: [Develop, main, milestone/*]
   push:
     branches: [Develop, main]
+    paths:
+      - 'worker/deno/deno.json'
+      - 'worker/deno/deno.lock'
+      - 'container/deno-seed/deno.json'
+      - 'container/deno-seed/deno.lock'
+      - '.github/workflows/dependency-audit.yml'
   schedule:
     # Weekly, Mondays 04:17 UTC — re-audit unchanged trees against newly
     # published advisories. Off-the-hour to avoid the cron rush.
@@ -82,7 +90,7 @@ concurrency:
 
 jobs:
   advisory-qualification:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
     name: Qualify dependency advisories (${{ matrix.inventory }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -107,7 +115,7 @@ jobs:
       - name: Checkout base
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          ref: ${{ github.event.pull_request.base.sha }}
           path: base
           persist-credentials: false
 
@@ -118,6 +126,14 @@ jobs:
           # truth (.deno-version, tied to the container image's Deno by test), never a
           # floating range resolved at run time.
           deno-version-file: .deno-version
+
+      # Issue #2619: warm the Deno module cache across runs, as the validate job does.
+      - name: Cache Deno modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/deno
+          key: deno-${{ runner.os }}-${{ hashFiles('worker/deno/deno.lock') }}
+          # Exact key only, no restore-keys (Issue #4404, GHA-SUPPLY-010).
 
       # Network is limited to the OSV advisory API and the npm registry
       # (publication dates for the minimum-age rule). Read/write cover the
@@ -222,6 +238,10 @@ jobs:
       # Issue #3955: --audit-log lets the notifier classify the failure, so
       # the tracking issue says whether the audit found an advisory or
       # could not run at all.
+      #
+      # Issue #5717: --outage-only files nothing for an advisory finding,
+      # which `advisory-tracking` already tracks per advisory; only an
+      # outage or an unclassifiable log still files (fail loud).
       - name: Notify on scheduled audit failure
         if: ${{ failure() && github.event_name == 'schedule' }}
         env:
@@ -235,7 +255,7 @@ jobs:
             --allow-run --allow-env --allow-read \
             worker/deno/mod.ts notify-audit-failure \
             --repo "$REPO" --ecosystem deno --run-url "$RUN_URL" \
-            --audit-log "$AUDIT_LOG"
+            --audit-log "$AUDIT_LOG" --outage-only
 
   advisory-tracking:
     # Only a trusted, scheduled (or default-branch manual) run may write
@@ -261,6 +281,14 @@ jobs:
         uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version-file: .deno-version
+
+      # Issue #2619: warm the Deno module cache across runs, as the validate job does.
+      - name: Cache Deno modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/deno
+          key: deno-${{ runner.os }}-${{ hashFiles('worker/deno/deno.lock') }}
+          # Exact key only, no restore-keys (Issue #4404, GHA-SUPPLY-010).
 
       # `--allow-run=gh` is the only subprocess: tracking issues are filed
       # through the gh CLI. Scans use the OSV API and npm registry.

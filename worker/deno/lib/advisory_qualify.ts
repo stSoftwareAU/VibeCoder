@@ -164,12 +164,17 @@ async function readScan(
 
 function describeRisk(risk: TrackedRisk): string {
   const s = risk.suitability;
-  return `tracked risk (passes, not a clean scan): ${risk.dependencyKey} ${
-    risk.aliases.join(",")
-  } ${risk.resolvedVersions.join(",")} — no suitable fix: ${s.reason}, ` +
-    `candidate ${s.candidate ?? "none"} published ${
-      s.candidatePublishedAt ?? "n/a"
-    }, eligible ${s.eligibleAt ?? "n/a"}`;
+  const subject = `${risk.dependencyKey} ${risk.aliases.join(",")} ${
+    risk.resolvedVersions.join(",")
+  }`;
+  const detail = s.kind === "suitable"
+    ? `suitable fix ${s.version} available, not yet due — no remediation deadline is defined by policy; the tracking issue is promoted to actionable`
+    : `no suitable fix: ${s.reason}, candidate ${
+      s.candidate ?? "none"
+    } published ${s.candidatePublishedAt ?? "n/a"}, eligible ${
+      s.eligibleAt ?? "n/a"
+    }`;
+  return `tracked risk (passes, not a clean scan): ${subject} — ${detail}`;
 }
 
 /** Run the read-only merge gate. */

@@ -365,11 +365,17 @@ async function scan(
   const records = await fetchVulns([...new Set(hits.map((h) => h.id))], deps);
 
   // 3. One observation and one suitability per (package version, advisory).
-  const timeCache = new Map<string, Promise<Record<string, string> | null>>();
-  const timeData = (name: string): Promise<Record<string, string> | null> => {
+  type TimeData = { times: Record<string, string> } | { error: string };
+  const timeCache = new Map<string, Promise<TimeData>>();
+  const timeData = (name: string): Promise<TimeData> => {
     let cached = timeCache.get(name);
     if (cached === undefined) {
-      cached = deps.fetchTimeData(name).catch(() => null);
+      cached = deps.fetchTimeData(name).then(
+        (times): TimeData => ({ times: times ?? {} }),
+        (error: unknown): TimeData => ({
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
       timeCache.set(name, cached);
     }
     return cached;
@@ -410,8 +416,11 @@ async function scan(
       ? "no-patch"
       : "unknown";
     let candidates: PatchCandidate[] = [];
+    let registryError: string | undefined;
     if (patchStatus === "patched") {
-      const times = await timeData(pkg.name);
+      const data = await timeData(pkg.name);
+      const times = "times" in data ? data.times : null;
+      registryError = "error" in data ? data.error : undefined;
       const resolved = parseSemver(pkg.version);
       candidates = fixed.map((version) => {
         const parsed = parseSemver(version);
@@ -424,15 +433,23 @@ async function scan(
         };
       });
     }
+    const assessed = assessFixSuitability({
+      dependencyKey: `npm:${pkg.name}`,
+      patchStatus,
+      candidates,
+      minimumAgeHours: options.minimumAgeHoursFor(pkg.name),
+      now: deps.now,
+    });
+    // An unknown caused by an unreachable registry must name that cause.
     suitabilities.push({
       obs,
-      s: assessFixSuitability({
-        dependencyKey: `npm:${pkg.name}`,
-        patchStatus,
-        candidates,
-        minimumAgeHours: options.minimumAgeHoursFor(pkg.name),
-        now: deps.now,
-      }),
+      s: assessed.kind === "unknown" && registryError !== undefined
+        ? {
+          kind: "unknown",
+          reason:
+            `publication dates unavailable for ${pkg.name}: ${registryError}`,
+        }
+        : assessed,
     });
   }
 

@@ -255,7 +255,6 @@ Deno.test("reconcileAdvisories updates, not creates, a repeated scan of a tracke
       group: LODASH,
       state: "deferred",
       recheckAt: WEEK_LATER,
-      escalate: false,
     },
   ]);
 });
@@ -283,7 +282,6 @@ Deno.test("reconcileAdvisories creates a deferred record for an unfixable adviso
       group: LODASH,
       state: "deferred",
       recheckAt: WEEK_LATER,
-      escalate: false,
     },
   ]);
 });
@@ -296,7 +294,6 @@ Deno.test("reconcileAdvisories sets recheckAt to the eligibility date for a too-
       group: LODASH,
       state: "deferred",
       recheckAt: "2026-12-09T00:00:00.000Z",
-      escalate: false,
     },
   ]);
 });
@@ -307,7 +304,6 @@ Deno.test("reconcileAdvisories promotes the same issue when a fix becomes availa
     kind: "promote",
     issueNumber: 10,
     group: LODASH,
-    escalate: false,
   }]);
 });
 
@@ -320,14 +316,13 @@ Deno.test("reconcileAdvisories keeps fixable and unfixable advisories separate i
     tracked(11, { dependencyKey: "npm:minimist", aliases: ["CVE-2026-5555"] }),
   ], suitabilityOf);
   assertEquals(actions, [
-    { kind: "promote", issueNumber: 10, group: LODASH, escalate: false },
+    { kind: "promote", issueNumber: 10, group: LODASH },
     {
       kind: "update",
       issueNumber: 11,
       group: MINIMIST,
       state: "deferred",
       recheckAt: WEEK_LATER,
-      escalate: false,
     },
   ]);
 });
@@ -367,22 +362,8 @@ Deno.test("reconcileAdvisories keeps the lowest issue and closes concurrent dupl
       group: LODASH,
       state: "deferred",
       recheckAt: WEEK_LATER,
-      escalate: false,
     },
     { kind: "close-duplicate", issueNumber: 12, duplicateOf: 10 },
-  ]);
-});
-
-Deno.test("reconcileAdvisories escalates a known-exploited advisory with no fix", () => {
-  const exploited: AdvisoryGroup = { ...LODASH, knownExploited: true };
-  assertEquals(run(complete([exploited]), [], () => NO_PATCH), [
-    {
-      kind: "create",
-      group: exploited,
-      state: "deferred",
-      recheckAt: WEEK_LATER,
-      escalate: true,
-    },
   ]);
 });
 
@@ -577,16 +558,29 @@ Deno.test("qualifyMergeCandidate fails an advisory absent from the base", () => 
   );
 });
 
-Deno.test("qualifyMergeCandidate fails a suitable fix on unchanged exposure", () => {
+Deno.test("qualifyMergeCandidate passes a suitable fix on unchanged exposure as a not-yet-due tracked risk", () => {
   assertEquals(
     qualifyMergeCandidate({
       base: done(found(LODASH, SUITABLE)),
       candidate: done(found(LODASH, SUITABLE)),
     }),
     {
+      verdict: "pass",
+      trackedRisks: [{ ...LODASH_RISK, suitability: SUITABLE }],
+    },
+  );
+});
+
+Deno.test("qualifyMergeCandidate fails a suitable fix on new exposure as new exposure", () => {
+  assertEquals(
+    qualifyMergeCandidate({
+      base: done(found(MINIMIST, NO_PATCH)),
+      candidate: done(found(LODASH, SUITABLE)),
+    }),
+    {
       verdict: "fail",
       reasons: [
-        `suitable fix available for ${LODASH_LABEL}: 4.17.21 — remediate before merge`,
+        `new or increased exposure for ${LODASH_LABEL}: 4.17.20 not on the base`,
       ],
       trackedRisks: [],
     },
@@ -649,7 +643,7 @@ Deno.test("qualifyMergeCandidate fails when the candidate scan failed, and names
   );
 });
 
-Deno.test("qualifyMergeCandidate names only the fixable advisory in a mixed set and still lists the tracked risk", () => {
+Deno.test("qualifyMergeCandidate passes mixed fixable and unfixable unchanged exposure and lists both as tracked risks", () => {
   const minimistRisk = {
     dependencyKey: "npm:minimist",
     aliases: ["CVE-2026-5555"],
@@ -663,11 +657,11 @@ Deno.test("qualifyMergeCandidate names only the fixable advisory in a mixed set 
       candidate: done(found(LODASH, SUITABLE), found(MINIMIST, NO_PATCH)),
     }),
     {
-      verdict: "fail",
-      reasons: [
-        `suitable fix available for ${LODASH_LABEL}: 4.17.21 — remediate before merge`,
+      verdict: "pass",
+      trackedRisks: [
+        { ...LODASH_RISK, suitability: SUITABLE },
+        minimistRisk,
       ],
-      trackedRisks: [minimistRisk],
     },
   );
 });

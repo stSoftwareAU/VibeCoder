@@ -279,8 +279,10 @@ Renovate's `deno` manager is deliberately disabled so it never overlaps the
 `minimumDependencyAge` window.
 
 Pull requests are gated separately (Issue #5717): the read-only
-`advisory-qualification` job runs on every non-draft PR, with no `paths` filter,
-for each of `worker/deno` and `container/deno-seed`, and passes unchanged
+`advisory-qualification` job runs on every non-draft pull request (the
+`pull_request` trigger carries no `paths` filter; `push` keeps its lockfile
+filter and is not re-gated), for each of `worker/deno` and
+`container/deno-seed`. Its two contexts are required checks on `main`. It passes unchanged
 exposure that has no suitable fix as a tracked risk while failing new or
 increased exposure. Plain `deno audit` runs only on the schedule and on manual
 dispatch, as a disclosure detector, so it never blocks an unrelated PR. Only the
@@ -300,7 +302,10 @@ which has no equivalent opt-out.
 
 The notification distinguishes the two failures. The audit step tees its output
 to a log; on a failing scheduled run the notifier classifies it
-(`worker/deno/lib/audit_fail_closed.ts`) and files the matching tracking issue:
+(`worker/deno/lib/audit_fail_closed.ts`). It runs with `--outage-only`, so an
+advisory finding files no generic issue (`advisory-track` already tracks each
+advisory, Issue #5717), while an outage or an unclassifiable log still files the
+matching tracking issue (fail loud):
 
 ```mermaid
 flowchart TD

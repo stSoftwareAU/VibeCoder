@@ -93,14 +93,23 @@ Deno.test("main ruleset - keeps the merge, deletion and force-push rules", async
   }
 });
 
-Deno.test("main ruleset - requires the quality gate, and only the quality gate", async () => {
+Deno.test("main ruleset - requires the quality gate and the dependency qualification checks", async () => {
   // One required check: `gate` needs every gated workflow and fails unless
   // each reported success (.github/workflows/quality.yml). The per-job list
   // it replaced is what let a renamed or added shard go unrequired (the
   // 2026-09-05 regression: `validate` itself was missing from the applied
   // ruleset, so a PR whose `deno lint` failed could still auto-merge).
+  //
+  // Issue #5717: `dependency-audit.yml` reports on every non-draft PR (no
+  // `pull_request` path filter), so its fix-aware qualification matrix and
+  // SBOM job are required alongside `gate`.
   const contexts = requiredContexts(await loadMainBranchRuleset());
-  assertEquals(contexts, ["gate"]);
+  assertEquals(contexts, [
+    "gate",
+    "Qualify dependency advisories (worker/deno)",
+    "Qualify dependency advisories (container/deno-seed)",
+    "Generate CycloneDX SBOM",
+  ]);
 });
 
 Deno.test("main ruleset - strict policy keeps a stale branch from merging", async () => {

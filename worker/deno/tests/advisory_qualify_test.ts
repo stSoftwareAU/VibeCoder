@@ -36,7 +36,22 @@ const UNFIXABLE_VULN = {
   }],
 };
 
-function fakeOsv(hits: Record<string, string[]>, status = 200): typeof fetch {
+const FIXABLE_VULN = {
+  ...UNFIXABLE_VULN,
+  affected: [{
+    package: { ecosystem: "npm", name: "lodash" },
+    ranges: [{
+      type: "SEMVER",
+      events: [{ introduced: "0" }, { fixed: "4.17.21" }],
+    }],
+  }],
+};
+
+function fakeOsv(
+  hits: Record<string, string[]>,
+  status = 200,
+  vuln: unknown = UNFIXABLE_VULN,
+): typeof fetch {
   return ((input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     if (status !== 200) {
@@ -54,7 +69,7 @@ function fakeOsv(hits: Record<string, string[]>, status = 200): typeof fetch {
       }));
     }
     if (url.endsWith(`/vulns/${GHSA}`)) {
-      return Promise.resolve(Response.json(UNFIXABLE_VULN));
+      return Promise.resolve(Response.json(vuln));
     }
     return Promise.reject(new Error(`unexpected URL ${url}`));
   }) as typeof fetch;
@@ -64,6 +79,7 @@ function makeDeps(
   files: Record<string, string>,
   osvFetch: typeof fetch,
   appended: Record<string, string> = {},
+  times?: Record<string, string>,
 ): AdvisoryQualifyDeps {
   return {
     readTextFile: (path) =>
@@ -76,7 +92,10 @@ function makeDeps(
     },
     osv: {
       fetch: osvFetch,
-      fetchTimeData: () => Promise.reject(new Error("registry down")),
+      fetchTimeData: () =>
+        times
+          ? Promise.resolve(times)
+          : Promise.reject(new Error("registry down")),
       now: NOW,
     },
   };
@@ -104,6 +123,48 @@ Deno.test("unchanged unfixable exposure passes and is reported as a tracked risk
       "advisory-qualify verdict: pass",
       `tracked risk (passes, not a clean scan): npm:lodash ${GHSA} 4.17.20 — no suitable fix: no-patch, candidate none published n/a, eligible n/a`,
     ].join("\n"),
+  );
+});
+
+Deno.test("unchanged exposure with a suitable fix passes as a not-yet-due tracked risk", async () => {
+  const files = {
+    "base.lock": lock(["lodash@4.17.20"]),
+    "cand.lock": lock(["lodash@4.17.20"]),
+    "deno.json": CONFIG,
+  };
+  const r = await runAdvisoryQualify(
+    OPTIONS,
+    makeDeps(
+      files,
+      fakeOsv(HITS, 200, FIXABLE_VULN),
+      {},
+      { "4.17.21": "2026-11-01T00:00:00.000Z" },
+    ),
+  );
+  assertEquals(r.success, true);
+  assertEquals(
+    r.message,
+    [
+      "advisory-qualify verdict: pass",
+      `tracked risk (passes, not a clean scan): npm:lodash ${GHSA} 4.17.20 — suitable fix 4.17.21 available, not yet due — no remediation deadline is defined by policy; the tracking issue is promoted to actionable`,
+    ].join("\n"),
+  );
+});
+
+Deno.test("a registry outage fails the gate naming the cause", async () => {
+  const files = {
+    "base.lock": lock(["lodash@4.17.20"]),
+    "cand.lock": lock(["lodash@4.17.20"]),
+    "deno.json": CONFIG,
+  };
+  const r = await runAdvisoryQualify(
+    OPTIONS,
+    makeDeps(files, fakeOsv(HITS, 200, FIXABLE_VULN)),
+  );
+  assertEquals(r.success, false);
+  assertStringIncludes(
+    r.message,
+    "publication dates unavailable for lodash: registry down",
   );
 });
 

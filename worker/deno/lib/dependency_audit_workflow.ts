@@ -8,16 +8,20 @@
  * Australian English spelling used throughout (behaviour, organisation).
  */
 
+import { readOnBlock } from "./workflow_trigger_scanner.ts";
+
 // deno-lint-ignore no-explicit-any
 type Workflow = any;
 
 /** The two lockfile inventories the PR qualification must cover. */
 export const REQUIRED_INVENTORIES = ["worker/deno", "container/deno-seed"];
 
-/** Trigger names under `on:` (the YAML `on` key may parse as a string). */
+/** Trigger names under `on:` (the YAML `on` key may parse as a boolean). */
 function triggers(workflow: Workflow): Record<string, unknown> {
-  const on = workflow?.on ?? workflow?.[true as unknown as string];
-  return on && typeof on === "object" ? on : {};
+  const on = workflow && typeof workflow === "object"
+    ? readOnBlock(workflow as Record<string, unknown>)
+    : undefined;
+  return on && typeof on === "object" ? on as Record<string, unknown> : {};
 }
 
 // deno-lint-ignore no-explicit-any
@@ -30,15 +34,33 @@ function stepRuns(job: any): string[] {
   );
 }
 
-/** (a) `pull_request` and `push` must carry no `paths` filter. */
+/** (a) `pull_request` must carry no `paths` filter (`push` may). */
 export function findPathFilters(workflow: Workflow): string[] {
-  const on = triggers(workflow);
+  const t = triggers(workflow)["pull_request"] as
+    | Record<string, unknown>
+    | null
+    | undefined;
+  return t && typeof t === "object" && ("paths" in t || "paths-ignore" in t)
+    ? ["pull_request must not carry a paths filter"]
+    : [];
+}
+
+/** (g) advisory-qualification runs only on non-draft pull_request. */
+export function checkQualificationPrOnly(workflow: Workflow): string[] {
+  const job = workflow?.jobs?.["advisory-qualification"];
+  if (!job) return ["advisory-qualification job is missing"];
+  const cond = String(job.if ?? "");
   const out: string[] = [];
-  for (const name of ["pull_request", "push"]) {
-    const t = on[name] as Record<string, unknown> | null | undefined;
-    if (t && typeof t === "object" && ("paths" in t || "paths-ignore" in t)) {
-      out.push(`${name} must not carry a paths filter`);
+  if (!cond.includes("github.event_name == 'pull_request'")) {
+    out.push("advisory-qualification must run only on pull_request");
+  }
+  for (const other of ["push", "schedule", "workflow_dispatch"]) {
+    if (cond.includes(other)) {
+      out.push(`advisory-qualification must not run on ${other}`);
     }
+  }
+  if (cond.includes("!=")) {
+    out.push("advisory-qualification must not use a negated event condition");
   }
   return out;
 }
@@ -125,6 +147,9 @@ export function checkDenoAuditNotPrGate(workflow: Workflow): string[] {
   }
   if (cond.includes("pull_request") || cond.includes("push")) {
     return ["deno-audit must not run on pull_request or push"];
+  }
+  if (cond.includes("!=")) {
+    return ["deno-audit must not use a negated event condition"];
   }
   if (!cond.includes("schedule")) {
     return ["deno-audit must run on schedule"];

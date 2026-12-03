@@ -79,12 +79,53 @@ export function sharesAdvisory(
   return normaliseAll(b).some((id) => left.has(id));
 }
 
-const uniqSorted = (values: Iterable<string>): string[] =>
+/** Sorted, de-duplicated copy of the values. */
+export const uniqSorted = (values: Iterable<string>): string[] =>
   [...new Set(values)].sort();
 const compareStrings = (
   x: string,
   y: string,
 ): number => (x < y ? -1 : x > y ? 1 : 0);
+
+/** The highest severity among the given ones; `unknown` when there are none. */
+export function maxSeverity(
+  severities: Iterable<AdvisorySeverity>,
+): AdvisorySeverity {
+  let top: AdvisorySeverity = "unknown";
+  for (const s of severities) {
+    if (SEVERITY_RANK[s] > SEVERITY_RANK[top]) top = s;
+  }
+  return top;
+}
+
+/**
+ * Partition items into buckets of the same dependency key that share an advisory
+ * id, transitively (union-find). Bucket and member order follow first appearance.
+ */
+export function groupByAdvisory<T>(
+  items: readonly T[],
+  identityOf: (item: T) => { key: string; aliases: readonly string[] },
+): T[][] {
+  const ids = items.map(identityOf);
+  const parent = items.map((_, i) => i);
+  const find = (
+    i: number,
+  ): number => (parent[i] === i ? i : (parent[i] = find(parent[i]!)));
+  for (let i = 0; i < items.length; i++) {
+    for (let j = i + 1; j < items.length; j++) {
+      const [a, b] = [ids[i]!, ids[j]!];
+      if (a.key === b.key && sharesAdvisory(a.aliases, b.aliases)) {
+        parent[find(i)] = find(j);
+      }
+    }
+  }
+  const buckets = new Map<number, T[]>();
+  items.forEach((item, i) => {
+    const root = find(i);
+    buckets.set(root, [...(buckets.get(root) ?? []), item]);
+  });
+  return [...buckets.values()];
+}
 
 interface Member {
   observation: AdvisoryObservation;
@@ -94,13 +135,7 @@ interface Member {
 
 function toGroup(key: string, members: readonly Member[]): AdvisoryGroup {
   const observations = members.map((m) => m.observation);
-  const severity = observations.reduce<AdvisorySeverity>(
-    (
-      top,
-      o,
-    ) => (SEVERITY_RANK[o.severity] > SEVERITY_RANK[top] ? o.severity : top),
-    "unknown",
-  );
+  const severity = maxSeverity(observations.map((o) => o.severity));
   return {
     dependencyKey: key,
     aliases: uniqSorted(members.flatMap((m) => m.aliases)),
@@ -130,29 +165,13 @@ export function mergeObservations(
     return { observation, key, aliases };
   });
 
-  const parent = items.map((_, i) => i);
-  const find = (
-    i: number,
-  ): number => (parent[i] === i ? i : (parent[i] = find(parent[i]!)));
-  for (let i = 0; i < items.length; i++) {
-    for (let j = i + 1; j < items.length; j++) {
-      const [a, b] = [items[i]!, items[j]!];
-      if (a.key === b.key && sharesAdvisory(a.aliases, b.aliases)) {
-        parent[find(i)] = find(j);
-      }
-    }
-  }
+  const buckets = groupByAdvisory(
+    items,
+    (m) => ({ key: m.key, aliases: m.aliases }),
+  );
 
-  const buckets = new Map<number, { key: string; members: Member[] }>();
-  items.forEach((item, i) => {
-    const root = find(i);
-    const bucket = buckets.get(root) ?? { key: item.key, members: [] };
-    bucket.members.push(item);
-    buckets.set(root, bucket);
-  });
-
-  return [...buckets.values()]
-    .map(({ key, members }) => toGroup(key, members))
+  return buckets
+    .map((members) => toGroup(members[0]!.key, members))
     .sort((a, b) =>
       compareStrings(a.dependencyKey, b.dependencyKey) ||
       compareStrings(a.aliases[0] ?? "", b.aliases[0] ?? "")

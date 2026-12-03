@@ -1,9 +1,10 @@
 /**
  * Tests for advisory_track.ts — the trusted scheduled tracking service
- * (Issue #5717). A fake OSV and a fake `gh` that records calls and answers by
- * arguments; no network and no real `gh`.
+ * (Issue #5717). A fake OSV and a fake `gh` backed by an in-memory issue store
+ * that parses create/edit/close/list and answers from its state; tests assert
+ * the resulting store, not the commands issued. No network, no real `gh`.
  */
-import { assertEquals, assertStringIncludes } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   type AdvisoryTrackDeps,
   type GhResult,
@@ -66,15 +67,25 @@ function fakeOsv(
   }) as typeof fetch;
 }
 
-interface Call {
-  args: string[];
-  stdin?: string;
+interface StoredIssue {
+  number: number;
+  title: string;
+  body: string;
+  author: { login: string };
+  state: "open" | "closed";
+  comments: string[];
 }
 interface ListedIssue {
   number: number;
   body: string;
   author: { login: string };
 }
+
+/** The value following a `--flag` in gh arguments. */
+const flagValue = (args: string[], flag: string): string | undefined => {
+  const i = args.indexOf(flag);
+  return i === -1 ? undefined : args[i + 1];
+};
 
 function harness(opts: {
   issues?: ListedIssue[];
@@ -84,36 +95,68 @@ function harness(opts: {
   files?: Record<string, string>;
   times?: Record<string, string>;
 }) {
-  const calls: Call[] = [];
   const files = opts.files ?? {
     [LOCK]: lockText(["lodash@4.17.20"]),
     "worker/deno/deno.json": CONFIG,
   };
+  /** The fake issue tracker, keyed by issue number. */
+  const store = new Map<number, StoredIssue>();
+  for (const i of opts.issues ?? []) {
+    store.set(i.number, {
+      ...i,
+      title: `seeded ${i.number}`,
+      state: "open",
+      comments: [],
+    });
+  }
+  const snapshot = () => structuredClone([...store.entries()]);
+  const initial = snapshot();
+  const fail = (): GhResult => ({
+    code: 1,
+    stdout: "",
+    stderr: "\nGraphQL: Resource not accessible by integration\nmore",
+  });
+  const ok = (stdout = ""): GhResult => ({ code: 0, stdout, stderr: "" });
   const gh = (args: string[], stdin?: string): Promise<GhResult> => {
-    calls.push({ args, stdin });
-    const joined = args.join(" ");
-    if (opts.failOn !== undefined && joined.includes(opts.failOn)) {
-      return Promise.resolve({
-        code: 1,
-        stdout: "",
-        stderr: "\nGraphQL: Resource not accessible by integration\nmore",
-      });
+    if (opts.failOn !== undefined && args.join(" ").includes(opts.failOn)) {
+      return Promise.resolve(fail());
     }
     if (args[0] === "repo") {
-      return Promise.resolve({
-        code: 0,
-        stdout: JSON.stringify({ visibility: opts.visibility ?? "PRIVATE" }),
-        stderr: "",
-      });
+      return Promise.resolve(
+        ok(JSON.stringify({ visibility: opts.visibility ?? "PRIVATE" })),
+      );
     }
-    if (args[0] === "issue" && args[1] === "list") {
-      return Promise.resolve({
-        code: 0,
-        stdout: JSON.stringify(opts.issues ?? []),
-        stderr: "",
-      });
+    if (args[0] !== "issue") {
+      return Promise.resolve({ code: 1, stdout: "", stderr: "unsupported" });
     }
-    return Promise.resolve({ code: 0, stdout: "", stderr: "" });
+    if (args[1] === "list") {
+      const open = [...store.values()].filter((i) => i.state === "open")
+        .map(({ number, body, author }) => ({ number, body, author }));
+      return Promise.resolve(ok(JSON.stringify(open)));
+    }
+    if (args[1] === "create") {
+      const number = Math.max(0, ...store.keys()) + 1;
+      store.set(number, {
+        number,
+        title: flagValue(args, "--title") ?? "",
+        body: stdin ?? "",
+        author: BOT,
+        state: "open",
+        comments: [],
+      });
+      return Promise.resolve(ok());
+    }
+    const issue = store.get(Number(args[2]));
+    if (issue === undefined) {
+      return Promise.resolve({ code: 1, stdout: "", stderr: "not found" });
+    }
+    if (args[1] === "edit") issue.body = stdin ?? "";
+    else if (args[1] === "close") {
+      issue.state = "closed";
+      const comment = flagValue(args, "--comment");
+      if (comment !== undefined) issue.comments.push(comment);
+    }
+    return Promise.resolve(ok());
   };
   const deps: AdvisoryTrackDeps = {
     readTextFile: (p) =>
@@ -135,9 +178,14 @@ function harness(opts: {
     gh,
     now: NOW,
   };
-  const writes = () =>
-    calls.filter((c) => c.args[0] === "issue" && c.args[1] !== "list");
-  return { calls, deps, writes };
+  return {
+    deps,
+    store,
+    /** True when no issue was created, edited or closed. */
+    untouched: () => JSON.stringify(snapshot()) === JSON.stringify(initial),
+    open: () => [...store.values()].filter((i) => i.state === "open"),
+    closed: () => [...store.values()].filter((i) => i.state === "closed"),
+  };
 }
 
 const OPTIONS = { repo: REPO, locks: LOCK };
@@ -149,24 +197,15 @@ Deno.test("a new no-patch advisory creates a deferred issue with a recheck date"
   const h = harness({});
   const r = await runAdvisoryTrack(OPTIONS, h.deps);
   assertEquals(r.success, true);
-  const writes = h.writes();
-  assertEquals(writes.length, 1);
-  assertEquals(writes[0]!.args, [
-    "issue",
-    "create",
-    "--repo",
-    REPO,
-    "--title",
-    `Dependency advisory ${GHSA} in npm:lodash`,
-    "--body-file",
-    "-",
-  ]);
-  const body = writes[0]!.stdin!;
-  const marker = parseTrackingMarker(body)!;
+  assertEquals(h.store.size, 1);
+  const issue = h.store.get(1)!;
+  assertEquals(issue.state, "open");
+  assertEquals(issue.title, `Dependency advisory ${GHSA} in npm:lodash`);
+  const marker = parseTrackingMarker(issue.body)!;
   assertEquals(marker.state, "deferred");
   assertEquals(marker.recheckAt, "2026-12-10T00:00:00.000Z");
   assertEquals(marker.firstSeen, NOW.toISOString());
-  assertStringIncludes(body, `- Inventories: ${LOCK}`);
+  assertStringIncludes(issue.body, `- Inventories: ${LOCK}`);
   assertStringIncludes(r.message, "created issue for npm:lodash");
 });
 
@@ -174,20 +213,14 @@ Deno.test("a repeated observation updates the existing issue instead of creating
   const h = harness({ issues: [{ number: 7, body: MARKER, author: BOT }] });
   const r = await runAdvisoryTrack(OPTIONS, h.deps);
   assertEquals(r.success, true);
-  const writes = h.writes();
-  assertEquals(writes.length, 1);
-  assertEquals(writes[0]!.args, [
-    "issue",
-    "edit",
-    "7",
-    "--repo",
-    REPO,
-    "--body-file",
-    "-",
-  ]);
-  const marker = parseTrackingMarker(writes[0]!.stdin!)!;
+  assertEquals([...h.store.keys()], [7]);
+  const issue = h.store.get(7)!;
+  assertEquals(issue.state, "open");
+  assert(issue.body !== MARKER);
+  const marker = parseTrackingMarker(issue.body)!;
   assertEquals(marker.firstSeen, "2026-11-01T00:00:00.000Z");
   assertEquals(marker.state, "deferred");
+  assertEquals(marker.recheckAt, "2026-12-10T00:00:00.000Z");
 });
 
 Deno.test("a newly fixable advisory promotes the same issue", async () => {
@@ -197,10 +230,10 @@ Deno.test("a newly fixable advisory promotes the same issue", async () => {
   });
   const r = await runAdvisoryTrack(OPTIONS, h.deps);
   assertEquals(r.success, true);
-  const writes = h.writes();
-  assertEquals(writes.length, 1);
-  assertEquals(writes[0]!.args.slice(0, 3), ["issue", "edit", "7"]);
-  const marker = parseTrackingMarker(writes[0]!.stdin!)!;
+  assertEquals([...h.store.keys()], [7]);
+  const issue = h.store.get(7)!;
+  assertEquals(issue.state, "open");
+  const marker = parseTrackingMarker(issue.body)!;
   assertEquals(marker.state, "actionable");
   assertEquals(marker.recheckAt, null);
   assertEquals(marker.firstSeen, "2026-11-01T00:00:00.000Z");
@@ -216,17 +249,13 @@ Deno.test("two tracked issues for one advisory keep the lowest and close the oth
   });
   const r = await runAdvisoryTrack(OPTIONS, h.deps);
   assertEquals(r.success, true);
-  const writes = h.writes();
-  assertEquals(writes.map((w) => w.args.slice(0, 3)), [
-    ["issue", "edit", "7"],
-    ["issue", "close", "9"],
-  ]);
-  assertEquals(writes[1]!.args.slice(3), [
-    "--repo",
-    REPO,
-    "--comment",
+  assertEquals(h.open().map((i) => i.number), [7]);
+  assertEquals(h.closed().map((i) => i.number), [9]);
+  assertEquals(h.store.get(9)!.comments, [
     "Duplicate of #7 (Issue #5717 advisory tracking).",
   ]);
+  assertEquals(h.store.get(7)!.comments, []);
+  assert(h.store.get(7)!.body !== MARKER);
 });
 
 Deno.test("a tracked issue no longer found is closed as resolved", async () => {
@@ -236,18 +265,15 @@ Deno.test("a tracked issue no longer found is closed as resolved", async () => {
   });
   const r = await runAdvisoryTrack(OPTIONS, h.deps);
   assertEquals(r.success, true);
-  assertEquals(h.writes().map((w) => w.args), [[
-    "issue",
-    "close",
-    "7",
-    "--repo",
-    REPO,
-    "--comment",
+  assertEquals(h.open(), []);
+  assertEquals(h.store.get(7)!.state, "closed");
+  assertEquals(h.store.get(7)!.body, MARKER);
+  assertEquals(h.store.get(7)!.comments, [
     "A fresh, complete default-branch scan no longer finds this advisory (Issue #5717).",
-  ]]);
+  ]);
 });
 
-Deno.test("a failed scan makes no gh calls and fails", async () => {
+Deno.test("a failed scan changes no issues and fails", async () => {
   const h = harness({
     issues: [{ number: 7, body: MARKER, author: BOT }],
     osvFetch: fakeOsv({}, {}, 503),
@@ -256,15 +282,28 @@ Deno.test("a failed scan makes no gh calls and fails", async () => {
   assertEquals(r.success, false);
   assertStringIncludes(r.message, `scan failed for ${LOCK}`);
   assertStringIncludes(r.message, "HTTP 503");
-  assertEquals(h.calls, []);
+  assert(h.untouched());
 });
 
-Deno.test("an unreadable lock fails with no gh calls", async () => {
-  const h = harness({ files: {} });
+Deno.test("an unreadable lock fails and changes no issues", async () => {
+  const h = harness({
+    files: {},
+    issues: [{ number: 7, body: MARKER, author: BOT }],
+  });
   const r = await runAdvisoryTrack(OPTIONS, h.deps);
   assertEquals(r.success, false);
   assertStringIncludes(r.message, "ENOENT");
-  assertEquals(h.calls, []);
+  assert(h.untouched());
+});
+
+Deno.test("a fix whose publication date cannot be fetched is tracked as unknown", async () => {
+  const h = harness({});
+  // A fix exists but the registry (fake: "registry down") cannot date it.
+  h.deps.osv.fetch = fakeOsv({ "lodash@4.17.20": [GHSA] }, vuln("4.17.21"));
+  const r = await runAdvisoryTrack(OPTIONS, h.deps);
+  assertEquals(r.success, true);
+  const issue = h.store.get(1)!;
+  assertEquals(parseTrackingMarker(issue.body)!.state, "unknown");
 });
 
 Deno.test("a marker from an untrusted author is ignored, so a new issue is created", async () => {
@@ -273,10 +312,10 @@ Deno.test("a marker from an untrusted author is ignored, so a new issue is creat
   });
   const r = await runAdvisoryTrack(OPTIONS, h.deps);
   assertEquals(r.success, true);
-  assertEquals(h.writes().map((w) => w.args.slice(0, 2)), [[
-    "issue",
-    "create",
-  ]]);
+  assertEquals(h.store.get(7)!.body, MARKER);
+  assertEquals(h.store.get(7)!.state, "open");
+  assertEquals(h.store.size, 2);
+  assertEquals(parseTrackingMarker(h.store.get(8)!.body)!.state, "deferred");
 });
 
 Deno.test("--trusted-author replaces the default trusted logins", async () => {
@@ -284,21 +323,19 @@ Deno.test("--trusted-author replaces the default trusted logins", async () => {
     issues: [{ number: 7, body: MARKER, author: BOT }],
   });
   await runAdvisoryTrack({ ...OPTIONS, trustedAuthor: "release-bot" }, h.deps);
-  assertEquals(h.writes().map((w) => w.args.slice(0, 2)), [[
-    "issue",
-    "create",
-  ]]);
+  assertEquals(h.store.get(7)!.body, MARKER);
+  assertEquals(h.store.size, 2);
 });
 
 Deno.test("a public repository body withholds inventories", async () => {
   const h = harness({ visibility: "PUBLIC" });
   await runAdvisoryTrack(OPTIONS, h.deps);
-  const body = h.writes()[0]!.stdin!;
+  const body = h.store.get(1)!.body;
   assertStringIncludes(body, "- Inventories: withheld in a public repository");
   assertEquals(body.includes(LOCK), false);
 });
 
-Deno.test("a gh write failure stops the run and quotes stderr", async () => {
+Deno.test("a gh write failure stops the run, quotes stderr and creates nothing", async () => {
   const h = harness({ failOn: "issue create" });
   const r = await runAdvisoryTrack(OPTIONS, h.deps);
   assertEquals(r.success, false);
@@ -306,13 +343,17 @@ Deno.test("a gh write failure stops the run and quotes stderr", async () => {
     r.message,
     "GraphQL: Resource not accessible by integration",
   );
+  assertEquals(h.store.size, 0);
 });
 
 Deno.test("a gh read failure fails before any write", async () => {
-  const h = harness({ failOn: "repo view" });
+  const h = harness({
+    failOn: "repo view",
+    issues: [{ number: 7, body: MARKER, author: BOT }],
+  });
   const r = await runAdvisoryTrack(OPTIONS, h.deps);
   assertEquals(r.success, false);
-  assertEquals(h.writes(), []);
+  assert(h.untouched());
 });
 
 Deno.test("invalid options fail with a message naming the flag", async () => {
@@ -326,5 +367,5 @@ Deno.test("invalid options fail with a message naming the flag", async () => {
     h.deps,
   );
   assertStringIncludes(badInterval.message, "--review-interval-hours");
-  assertEquals(h.calls, []);
+  assert(h.untouched());
 });
