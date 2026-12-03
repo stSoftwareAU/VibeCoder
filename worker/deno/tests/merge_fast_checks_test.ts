@@ -712,6 +712,8 @@ function harness(
           : replies[Math.min(agentCalls.length - 1, replies.length - 1)]!,
       );
     },
+    checkDeliveredFixes: () =>
+      Promise.resolve({ status: "clear", deliveredFiles: 0, overlaps: [] }),
     logger: makeLogger(lines),
   };
   return { stub, seen, agentCalls, lines, options };

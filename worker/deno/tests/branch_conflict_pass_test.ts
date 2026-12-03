@@ -66,6 +66,14 @@ function baseOptions(
     detail:
       "'feature' is 2 commit(s) behind 'origin/main': cherry-pick conflict",
     runAgentFn: () => Promise.resolve({ ok: true as const, value: {} }),
+    // The fake git cannot answer the delivered-fix guard's real git calls, so
+    // these tests, which assert on the rebase pass itself, see a clear guard.
+    checkDeliveredFixes: () =>
+      Promise.resolve({
+        status: "clear" as const,
+        deliveredFiles: 0,
+        overlaps: [],
+      }),
     ...overrides,
   };
 }

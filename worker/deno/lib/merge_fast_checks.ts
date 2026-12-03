@@ -12,7 +12,10 @@
  * probe of {@link runRepositoryCommand} finds before each check runs (Issue
  * #4697): the check is unverified, not failed, so no repair round is spent on
  * it. A manifest the worker can see is absent from the merged tree is a
- * failing check, and a repair round can answer it.
+ * failing check, and a repair round can answer it. A merge whose checks all
+ * pass is then run through the delivered-fix guard (Issue #5691): a regression
+ * of a fix the base delivered spends a repair round, and a guard that cannot
+ * run defers the push.
  *
  * The checks reuse the helpers the resolution gate already uses, so both gates
  * judge the same commands.
@@ -23,6 +26,13 @@
 import type { Logger, Result } from "../types.ts";
 import type { MergeConflictAgentOutcome } from "./merge_conflict_agent.ts";
 import type { MergeConflictRepairContext } from "./prompt_builder.ts";
+import {
+  checkDeliveredFixes,
+  DELIVERED_FIX_GUARD_COMMAND,
+  type DeliveredFixGuardInput,
+  type DeliveredFixGuardOutcome,
+  describeDeliveredFixFindings,
+} from "./delivered_fix_guard.ts";
 import {
   denoCheckLeavesDirUntouched,
   denoLockfileWriteRefused,
@@ -119,6 +129,13 @@ export interface VerifyBeforePushOptions {
     repoDir: string,
     touchedPaths: readonly string[],
   ) => Promise<MergeFastChecksOutcome>;
+  /**
+   * Override the delivered-fix guard (tests). Defaults to checkDeliveredFixes
+   * (Issue #5691).
+   */
+  checkDeliveredFixes?: (
+    input: DeliveredFixGuardInput,
+  ) => Promise<DeliveredFixGuardOutcome>;
   /** Runs one repair round of the merge-conflict agent. */
   runRepairAgent: (
     repair: MergeConflictRepairContext,
@@ -663,7 +680,29 @@ export async function verifyMergeBeforePush(
   for (;;) {
     const parked = await (opts.park ?? parkInFlightBuild)(repoDir);
     if (parked) return { kind: "deferred", detail: parked };
-    const outcome = await runChecks(repoDir, touched);
+    const checked = await runChecks(repoDir, touched);
+    let outcome: MergeFastChecksOutcome = checked;
+    if (checked.status === "passed") {
+      const guard = await (opts.checkDeliveredFixes ?? checkDeliveredFixes)({
+        git,
+        sinceRef: headBeforeMerge,
+        baseRef: `origin/${baseBranch}`,
+      });
+      if (guard.status === "unverified") {
+        return {
+          kind: "deferred",
+          detail:
+            `${DELIVERED_FIX_GUARD_COMMAND} could not run: ${guard.detail}`,
+        };
+      }
+      if (guard.status === "regressed") {
+        outcome = {
+          status: "failed",
+          failingCommand: DELIVERED_FIX_GUARD_COMMAND,
+          output: describeDeliveredFixFindings(guard.findings),
+        };
+      }
+    }
     if (outcome.status === "passed") {
       return {
         kind: "passed",
