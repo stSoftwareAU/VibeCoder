@@ -13,7 +13,6 @@
  */
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
-import { FakeTime } from "@std/testing/time";
 import {
   type CiFixInput,
   type CiFixResult,
@@ -178,6 +177,7 @@ async function runPass(
   head = "a".repeat(40),
   fleetLogins: string[] = [FLEET_LOGIN],
   sharedStateDir?: string,
+  now?: () => number,
 ): Promise<CiFixResult> {
   const tmpDir = await Deno.makeTempDir();
   try {
@@ -251,6 +251,7 @@ async function runPass(
       workRoot: tmpDir,
       ghCommandFn: runGh,
       fleetLogins,
+      ...(now === undefined ? {} : { now }),
     };
     const result = await processCiFailure(input, processorDeps);
     assert(result.ok, "processCiFailure returned an error");
@@ -490,7 +491,7 @@ Deno.test("human gate - a non-gate failure on the same PR still takes the cap-an
 // ---------------------------------------------------------------------------
 
 Deno.test("Issue #5751 - an age-only CI failure spends no agent run, attempt, comment or label across passes", async () => {
-  using _time = new FakeTime("2026-12-04T00:00:00Z");
+  const now = () => Date.parse("2026-12-04T00:00:00Z");
   const state = newPrState();
   const input = makeInput(
     "test",
@@ -499,7 +500,14 @@ Deno.test("Issue #5751 - an age-only CI failure spends no agent run, attempt, co
       "error: TS2345 skipped setup - module not installed",
   );
   for (const head of ["a".repeat(40), "b".repeat(40), "a".repeat(40)]) {
-    const result = await runPass(state, input, head);
+    const result = await runPass(
+      state,
+      input,
+      head,
+      [FLEET_LOGIN],
+      undefined,
+      now,
+    );
     assertEquals(result.processed, false);
     assertEquals(result.changesPushed, false);
     assertStringIncludes(result.summary, "minimum release age");
@@ -515,7 +523,8 @@ Deno.test("Issue #5751 - an age-only CI failure spends no agent run, attempt, co
 });
 
 Deno.test("Issue #5751 - a dated age-only failure rechecks when eligibility arrives", async () => {
-  using time = new FakeTime("2026-12-04T00:00:00Z");
+  let nowMs = Date.parse("2026-12-04T00:00:00Z");
+  const now = () => nowMs;
   const state = newPrState();
   const stateDir = await Deno.makeTempDir();
   try {
@@ -532,6 +541,7 @@ Deno.test("Issue #5751 - a dated age-only failure rechecks when eligibility arri
         "a".repeat(40),
         [FLEET_LOGIN],
         stateDir,
+        now,
       );
       assertEquals(result.processed, false);
       assertStringIncludes(result.summary, "minimum release age");
@@ -545,13 +555,14 @@ Deno.test("Issue #5751 - a dated age-only failure rechecks when eligibility arri
     assertEquals(state.posted, []);
     assertEquals(state.labelCalls, []);
     assertEquals(state.reruns, []);
-    time.tick(24 * 60 * 60 * 1000);
+    nowMs += 24 * 60 * 60 * 1000;
     const due = await runPass(
       state,
       input,
       "a".repeat(40),
       [FLEET_LOGIN],
       stateDir,
+      now,
     );
     assertEquals(due.processed, true);
     assertStringIncludes(due.summary, "eligibility reached");
