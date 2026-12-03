@@ -13,6 +13,7 @@ import {
   formatAttemptBlock,
   type ReleaseAttempt,
 } from "../lib/heartbeat_storage.ts";
+import { clarityRatesTooComplex } from "../lib/self_heal_recovery.ts";
 import { buildPlanningHandoffMarker } from "../lib/planning_handoff.ts";
 import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
 import type { GitHubClient } from "../types.ts";
@@ -53,7 +54,7 @@ function stubClient(calls: Calls, failAddLabel = false): GitHubClient {
 const timeoutAttempt = (fp: string): ReleaseAttempt => ({
   epoch: 0,
   host: "h",
-  text: `no PR (\`timeout\`, phase \`execute\`) work=${fp}`,
+  text: `no PR (\`timeout\`, phase \`execute\`)${fp ? ` work=${fp}` : ""}`,
 });
 
 /** A fleet-authored release comment carrying the real tally block. */
@@ -79,12 +80,13 @@ function issueThread(
 
 function ctxFor(
   config = buildDefaultWorkerConfig(),
+  body = "Do a lot of work.",
 ): IssueContext {
   return {
     repo: "org/repo",
     issueNumber: ISSUE,
     issueTitle: "Oversized issue",
-    issueBody: "Do a lot of work.",
+    issueBody: body,
     issueLabels: ["work-on"],
     issueComments: "",
     githubUser: "testbot",
@@ -520,7 +522,7 @@ Deno.test("execute_phase self-heal - an unreadable PR summary warns and adds no 
   }
 });
 
-Deno.test("execute_phase self-heal - a branch whose summary records every criterion met resumes instead of splitting (Issue #5726)", async () => {
+Deno.test("execute_phase self-heal - a branch whose summary records every criterion met narrows instead of splitting (Issue #5726)", async () => {
   const repoPath = await Deno.makeTempDir({ prefix: "sh5726-met-" });
   try {
     await Deno.mkdir(`${repoPath}/docs/archive/pr-summaries`, {
@@ -544,13 +546,41 @@ Deno.test("execute_phase self-heal - a branch whose summary records every criter
     );
     assertEquals(result.status, "continue");
     assertEquals(h.agent.prompts.length, 1, "the agent runs");
-    assert(
-      !h.agent.prompts[0]!.includes("## Recovery"),
-      "no narrow-scope note",
+    assertStringIncludes(
+      h.agent.prompts[0]!,
+      "## Recovery — narrow this run's scope",
     );
     assertEquals(h.calls.addLabel, [], "no planning hand-off");
     assertEquals(h.calls.postComment, []);
   } finally {
     await Deno.remove(repoPath, { recursive: true });
   }
+});
+
+Deno.test("execute_phase self-heal - a too_complex issue with two fingerprint-less timeouts decomposes (Issue #5726)", async () => {
+  const body = `## Acceptance Criteria\n\n${
+    Array.from({ length: 12 }, (_, i) => `- [ ] Deliver part ${i + 1}`).join(
+      "\n",
+    )
+  }\n`;
+  // Positive control: the clarity assessment rates this body too_complex.
+  assert(clarityRatesTooComplex("Oversized issue", body, ["work-on"]));
+  const h = harness(() => Promise.resolve(issueThread(["", ""])));
+  const result = await workOnIssueExecuteClaude(
+    ctxFor(buildDefaultWorkerConfig(), body),
+    stateFor(),
+    h.deps,
+  );
+  assertEquals(result.status, "early_exit");
+  assertEquals((result as { reason: string }).reason, "self_heal_decomposed");
+  assertEquals(h.agent.prompts.length, 0, "no billed invocation");
+  assertEquals(h.calls.addLabel, [ctxFor().config.planningLabel]);
+  assertStringIncludes(h.calls.postComment[0]!, "## Handed off to planning");
+  // Control: the harness's plain body runs the agent with no hand-off.
+  const c = harness(() => Promise.resolve(issueThread(["", ""])));
+  const ran = await workOnIssueExecuteClaude(ctxFor(), stateFor(), c.deps);
+  assertEquals(ran.status, "continue");
+  assertEquals(c.agent.prompts.length, 1);
+  assertEquals(c.calls.addLabel, []);
+  assertEquals(c.calls.postComment, []);
 });

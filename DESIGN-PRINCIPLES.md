@@ -120,13 +120,15 @@ attempt tally on the release comments plus a `work=<hex>` fingerprint of the
 branch tree, recorded when the worker preserves the work (including a resumed
 run that changed nothing, which records the unchanged branch's fingerprint in
 a separate field, so it names no WIP branch and opens no draft PR; a
-non-resumed clean run records none). Only execute-phase `timeout` outcomes
-count. A `timeout` in phase `setup` (the setup deadline, before any agent turn)
-is skipped like an external stall, as is a run the fleet itself stopped
-(`scheduled-release`); neither counts as a no-progress timeout. A `timeout` in
-a check phase (`quality_gate`, `quality_fix`) is a slow or stuck check after the
-execute turn ended: it resumes the branch and breaks a run of timeouts, and it
-never counts as a no-progress timeout. An attempt without a fingerprint (a
+non-resumed clean run records none). Only `timeout` outcomes in the execute
+and check phases count. A `timeout` in phase `setup` (the setup
+deadline, before any agent turn) is skipped like an external stall, as is a run
+the fleet itself stopped (`scheduled-release`); neither counts as a no-progress
+timeout, and a setup fault carries no cooldown (it is released unlabelled). A
+`timeout` in a check phase (`quality_gate`, `quality_fix`) is a slow or stuck
+check after the execute turn ended: it resumes the exact branch only when its
+fingerprint does not repeat the previous counted attempt's, and otherwise
+counts as unchanged work like any other. An attempt without a fingerprint (a
 tally written before this shipped, or a token cut by the outcome block's
 900-character bound) never counts as a repeat of identical work, but on a
 issue with a size signal (a long-job label, or a clarity verdict of
@@ -142,8 +144,9 @@ run hands the issue to planning before any agent call, so it needs no execute
 runway); the execute phase re-reads it and is what actually hands off. In the
 execute phase the checkout's PR summary is read first: when its closure block
 assesses at least one criterion and records none as `partial` or `missing`, a
-verdict that would split becomes `resume`, because only the closing
-deliverables remain. At claim time there is no checkout, so that override does
+verdict that would split becomes `narrow-scope`, never `decompose` or
+`resume`, because nothing is left to split but unchanged work still changes the
+recovery. At claim time there is no checkout, so that override does
 not apply. One timeout still resumes and none still proceeds whatever the
 clarity verdict, so scope alone never splits an approved issue. It reuses
 the attempt tally, WIP preservation, the adaptive claim runway, the transient
@@ -155,13 +158,12 @@ dependency and milestone deadlocks belong to Issue #5725.
 
 ```mermaid
 flowchart TD
-    A["Attempt tally + work fingerprints"] --> X{"Analysis-only, external stall<br/>or check-phase timeout?"}
+    A["Attempt tally + work fingerprints"] --> X{"Analysis-only or external stall?"}
     X -->|"analysis-only"| D["Proceed (never decomposed)"]
     X -->|"external stall"| E["Defer-external: decided and logged only,<br/>the run proceeds"]
-    X -->|"newest attempt is a check-phase timeout"| R
     X -->|no| N{"Timeouts since last delivery"}
-    N -->|"execute phase, PR summary criteria all met (none partial or missing)"| R
-    N -->|"two or more, same defined fingerprint"| P["Decompose via planning hand-off<br/>(else narrow scope)"]
+    N -->|"execute phase, PR summary criteria all met (none partial or missing), and a split would fire"| NS["Narrow scope"]
+    N -->|"two or more execute or check-phase timeouts, same defined fingerprint"| P["Decompose via planning hand-off<br/>(else narrow scope)"]
     N -->|"newest two fingerprints defined and different"| R["Resume the exact branch"]
     N -->|"two or more, long-job label or too_complex clarity, no demonstrated progress"| P
     N -->|"exactly one"| R

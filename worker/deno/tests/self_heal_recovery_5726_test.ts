@@ -21,6 +21,7 @@ import {
   describeAttemptOutcome,
   formatAttemptBlock,
   type ReleaseAttempt,
+  renderHeartbeatBody,
 } from "../lib/heartbeat_storage.ts";
 import type { RunOutcome } from "../lib/run_outcome.ts";
 import {
@@ -714,23 +715,45 @@ Deno.test("a timeout is classified by the phase it stopped in (Issue #5726)", ()
   );
 });
 
-Deno.test("a check-phase timeout resumes instead of decomposing (Issue #5726)", () => {
-  const resumed = decide({ attempts: [timeout(FP1), gateTimeout(FP1)] });
+Deno.test("a check-phase timeout resumes unless its fingerprint repeats (Issue #5726)", () => {
+  // Changed work: resume, the slow check is not a no-progress run.
+  const resumed = decide({ attempts: [timeout(FP1), gateTimeout(FP2)] });
   assertEquals(resumed.action, "resume");
   assertStringIncludes(resumed.evidence.join(" "), "quality_gate");
   assertEquals(resumed.noProgressRepeats, 0);
-  // The slow check breaks the run: a later unchanged timeout is not a repeat.
-  const broken = decide({
-    attempts: [timeout(FP1), gateTimeout(FP1), timeout(FP1)],
-  });
-  assertEquals(broken.action, "resume");
-  assertEquals(broken.noProgressRepeats, 0);
+  // Unchanged work across an execute and a check timeout is a repeat.
+  const repeated = decide({ attempts: [timeout(FP1), gateTimeout(FP1)] });
+  assertEquals(repeated.action, "decompose");
+  assertEquals(repeated.noProgressRepeats, 1);
+  const gates = [gateTimeout(FP1), gateTimeout(FP1)];
+  assertEquals(decide({ attempts: gates }).action, "decompose");
+  assertEquals(
+    decide({ attempts: gates, planningHandoffAvailable: false }).action,
+    "narrow-scope",
+  );
+  assertEquals(
+    decide({ attempts: [gateTimeout(FP1), gateTimeout(FP1), gateTimeout(FP1)] })
+      .noProgressRepeats,
+    2,
+  );
   // Control: two unchanged execute timeouts in a row still decompose.
   assertEquals(
     decide({ attempts: [timeout(FP1), timeout(FP1)] }).action,
     "decompose",
   );
-  // Long-job label: a check-phase timeout is not a no-progress run either.
+  // Fingerprint-less check and execute timeouts: one execute timeout resumes.
+  assertEquals(
+    decide({ attempts: [gateTimeout(), timeout()] }).action,
+    "resume",
+  );
+  assertEquals(
+    decide({
+      attempts: [gateTimeout(), timeout()],
+      longJobLabels: ["size/xl"],
+    }).action,
+    "resume",
+  );
+  // Long-job label: a check-phase timeout is not a demonstrated no-progress run.
   assertEquals(
     decide({ attempts: [timeout(), gateTimeout()], longJobLabels: ["size/xl"] })
       .action,
@@ -747,6 +770,8 @@ Deno.test("a setup-phase timeout is an external stall, skipped between timeouts 
   const deferred = decide({ attempts: [timeout(FP1), setupTimeout] });
   assertEquals(deferred.action, "defer-external");
   assertStringIncludes(deferred.evidence.join(" "), "phase `setup`");
+  assert(!deferred.evidence.join(" ").includes("cooldown paces"));
+  assertStringIncludes(deferred.evidence.join(" "), "no cooldown");
   // Skipped like other external stalls: it neither breaks nor adds to the run.
   const between = decide({
     attempts: [timeout(FP1), setupTimeout, timeout(FP1)],
@@ -795,8 +820,13 @@ Deno.test("clarity too_complex alone never splits: one timeout resumes, none pro
       ...threadFor(TOO_COMPLEX_BODY, []),
       // The first release on a thread renders no tally block.
       comments: [{
-        body:
-          "\u2705 **Vibe Coder released this claim with no PR** \u2014 host `h`, finished 21:49 UTC.\n\n**Outcome:** no PR raised \u2014 `timeout`\n**Diagnosis:** died in phase `execute`",
+        body: renderHeartbeatBody({
+          machineId: "vibe-coder-1-0f8e2a1b",
+          host: "h",
+          epoch: 0,
+          released: true,
+          outcome: timeoutOutcome("execute"),
+        }, () => 1_700_000_000),
         author: { login: "vibe-bot" },
       }],
     }).action,
@@ -808,51 +838,45 @@ Deno.test("clarity too_complex alone never splits: one timeout resumes, none pro
   );
 });
 
-Deno.test("an all-met branch resumes instead of splitting repeated unchanged timeouts (Issue #5726)", () => {
+Deno.test("an all-met branch narrows instead of splitting repeated unchanged timeouts (Issue #5726)", () => {
   const attempts = [timeout(FP1), timeout(FP1)];
-  const d = decide({
-    attempts,
-    branchCriteria: { assessed: 3, remaining: 0 },
-  });
-  assertEquals(d.action, "resume");
-  assertEquals(d.noProgressRepeats, 1);
-  assertEquals(d.latestFingerprint, FP1);
-  assertStringIncludes(
-    d.evidence.join(" "),
-    "all 3 assessed acceptance criteria met",
-  );
-  assertStringIncludes(
-    d.evidence.join(" "),
-    "consecutive timeouts left the work unchanged",
-  );
+  const branchCriteria = { assessed: 3, remaining: 0 };
+  for (const planningHandoffAvailable of [true, false]) {
+    const d = decide({ attempts, planningHandoffAvailable, branchCriteria });
+    assertEquals(d.action, "narrow-scope");
+    assertEquals(d.noProgressRepeats, 1);
+    assertEquals(d.latestFingerprint, FP1);
+    assertStringIncludes(
+      d.evidence.join(" "),
+      "all 3 assessed acceptance criteria met",
+    );
+    assertStringIncludes(
+      d.evidence.join(" "),
+      "consecutive timeouts left the work unchanged",
+    );
+  }
   // Controls.
   for (
-    const branchCriteria of [
+    const bc of [
       { assessed: 3, remaining: 1 },
       null,
       { assessed: 0, remaining: 0 },
     ]
   ) {
-    assertEquals(decide({ attempts, branchCriteria }).action, "decompose");
+    assertEquals(
+      decide({ attempts, branchCriteria: bc }).action,
+      "decompose",
+    );
   }
-  // Planning unavailable: still resume, not narrow-scope.
-  assertEquals(
-    decide({
-      attempts,
-      planningHandoffAvailable: false,
-      branchCriteria: { assessed: 3, remaining: 0 },
-    }).action,
-    "resume",
-  );
 });
 
-Deno.test("an all-met branch also resumes in place of the size-signal split (Issue #5726)", () => {
+Deno.test("an all-met branch also narrows in place of the size-signal split (Issue #5726)", () => {
   const d = decide({
     attempts: [timeout(), timeout()],
     longJobLabels: ["long-job"],
     branchCriteria: { assessed: 2, remaining: 0 },
   });
-  assertEquals(d.action, "resume");
+  assertEquals(d.action, "narrow-scope");
   assertStringIncludes(
     d.evidence.join(" "),
     "all 2 assessed acceptance criteria met",

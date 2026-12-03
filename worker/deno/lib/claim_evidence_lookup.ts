@@ -3,12 +3,13 @@
  *
  * `claim_runway_evidence.ts` decides; this fetches what it decides on. One
  * `gh issue view --json labels,comments,body,title` per candidate answers
- * every evidence source: the labels carry the size label, the fleet's own release
- * comments carry the preserved-WIP marker and the collapsed attempt tally
- * naming a prior `timeout` in `execute`, and together with the issue body
- * (analysis-only marker, clarity size signal) and title they give the self-heal verdict (Issue #5726). A
- * `decompose` verdict means the next run hands off to planning before any
- * agent call, so it is reported as `decomposeBeforeAgentCall`.
+ * every evidence source: the labels carry the size label, the fleet's own
+ * release comments carry the preserved-WIP marker and the collapsed attempt
+ * tally naming a prior `timeout` in `execute`, and together with the issue body
+ * (analysis-only marker, clarity size signal) and title they give the
+ * self-heal verdict (Issue #5726). A `decompose` verdict means the next run
+ * hands off to planning before any agent call, so it is reported as
+ * `decomposeBeforeAgentCall`.
  *
  * Only **fleet-authored** comments are read. Those markers are worker-written,
  * so a comment from an untrusted author that spelled one out would otherwise

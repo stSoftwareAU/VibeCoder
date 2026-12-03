@@ -7,23 +7,29 @@
  * `resume`, `defer-external`, `decompose` and `narrow-scope`. Rules, in order:
  * analysis-only issues proceed; a fleet-stopped run (`scheduled-release`) is
  * skipped, never counted as a timeout; a newest attempt that stalled
- * externally is `defer-external` (decided and logged only: the existing
- * transient cooldown already paced the claim, and the run then proceeds), and
- * a timeout in phase `setup` counts as such an external stall, the setup
- * deadline before any agent turn; a newest timeout in a check phase
- * (`quality_gate`, `quality_fix`) is a slow check that resumes and breaks a
- * run of timeouts, never counting as no progress; two or more consecutive
- * timeouts with an unchanged fingerprint decompose (or narrow the scope when
- * planning cannot take it); timeouts whose newest two fingerprints are both
- * present and different are productive and `resume`; an issue with a long-job
- * label, or one the clarity assessment rates `too_complex` (the existing
- * `analyseIssueClarity`, not a second detector), with at least two timeouts and
- * no demonstrated progress decomposes (or narrows); a single timeout resumes;
- * otherwise `proceed`. Whenever the result would be a split but the branch's
- * PR summary records every assessed acceptance criterion met (none `partial`
- * or `missing`), nothing is left to split, so it `resume`s instead. The decision is a
- * pure function of structured evidence (attempt outcomes, work fingerprints,
- * labels), never of elapsed time. A narrow-scope note for three or more
+ * externally is `defer-external` (decided and logged only: a setup fault
+ * carries no cooldown, so the run then proceeds; other external stalls are
+ * paced by the transient cooldown), and a timeout in phase `setup` counts as
+ * such an external stall, the setup deadline before any agent turn. A timeout
+ * in a check phase (`quality_gate`, `quality_fix`) is a slow check: it joins
+ * the run of timeouts for fingerprinting, so equal fingerprints across any mix
+ * of execute and check timeouts are unchanged work. The newest slow check
+ * `resume`s unless its fingerprint repeats the previous attempt's, and never
+ * counts as no progress. Two or more consecutive timeouts with an unchanged
+ * fingerprint decompose (or narrow the scope when planning cannot take it);
+ * timeouts whose newest two fingerprints are both present and different are
+ * productive and `resume`; an issue with a long-job label, or one the clarity
+ * assessment rates `too_complex` (the existing `analyseIssueClarity`, not a
+ * second detector), with at least two execute-phase timeouts and no
+ * demonstrated progress decomposes (or narrows); exactly one execute-phase
+ * timeout resumes; otherwise `proceed`. Whenever the result would be a split
+ * but the branch's PR summary records every assessed acceptance criterion met
+ * (none `partial` or `missing`), nothing is left to split into sub-issues, so
+ * it `narrow-scope`s to the closing deliverables instead (unchanged work must
+ * still change the recovery, and narrow-scope climbs the escalation rungs).
+ * The decision is a pure function of structured evidence (attempt outcomes,
+ * work fingerprints, labels, the clarity verdict and the checkout's PR summary
+ * criteria), never of elapsed time. A narrow-scope note for three or more
  * consecutive unchanged timeouts (`NARROW_SCOPE_ESCALATION_REPEATS`) also says
  * the earlier narrowed runs changed nothing and climbs one rung of
  * `NARROW_SCOPE_RUNGS` per further unchanged timeout (smaller slice, then one
@@ -217,8 +223,12 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
   const newest = streak.at(-1);
   if (newest?.kind === "external") {
     const where = newest.phase ? ` in phase \`${newest.phase}\`` : "";
+    const lead = `the newest attempt stalled on \`${newest.category}\`${where}`;
+    // A setup fault is released unlabelled with no cooldown (Issue #2954).
     return done("defer-external", [
-      `the newest attempt stalled on \`${newest.category}\`${where}, which the issue did not cause; the transient cooldown paces it`,
+      newest.phase === "setup"
+        ? `${lead} (the setup deadline before any agent turn), which the issue did not cause; a setup fault carries no cooldown, so the run proceeds`
+        : `${lead}, which the issue did not cause; the transient cooldown paces it`,
     ]);
   }
 
@@ -228,17 +238,10 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
   const skipped = (s: AttemptSignal) =>
     s.kind === "external" || s.kind === "released";
   for (const s of streak.filter((s) => !skipped(s)).reverse()) {
-    if (s.kind !== "timeout") break;
+    if (s.kind !== "timeout" && s.kind !== "slow-check") break;
     run.unshift(s);
   }
-  // A newest check-phase timeout is a slow check, not a no-progress run: it
-  // resumes and breaks the run of timeouts (Issue #5726).
-  const newestCounted = streak.filter((s) => !skipped(s)).at(-1);
-  if (newestCounted?.kind === "slow-check") {
-    return done("resume", [
-      `the newest attempt timed out in phase \`${newestCounted.phase}\` after the execute turn ended: a slow or stuck check, not a no-progress run; resuming the exact branch`,
-    ]);
-  }
+  const executeTimeouts = run.filter((s) => s.kind === "timeout").length;
 
   let repeats = 0;
   for (let i = run.length - 1; i > 0; i--) {
@@ -247,34 +250,48 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
     repeats++;
   }
   const latest = run.at(-1)?.fingerprint;
+  // A newest check-phase timeout is a slow check, not a no-progress run: it
+  // resumes unless its fingerprint repeats the previous attempt's, in which
+  // case the work is unchanged and the repeat rule below applies (Issue #5726).
+  const newestRun = run.at(-1);
+  if (newestRun?.kind === "slow-check" && repeats === 0) {
+    return done(
+      "resume",
+      [
+        `the newest attempt timed out in phase \`${newestRun.phase}\` after the execute turn ended: a slow or stuck check, not a no-progress run; resuming the exact branch`,
+      ],
+      repeats,
+      latest,
+    );
+  }
   const split: SelfHealAction = input.planningHandoffAvailable
     ? "decompose"
     : "narrow-scope";
 
-  // A split with nothing left to split resumes the exact branch instead: the
-  // PR summary records every assessed criterion met, so only the closing
-  // deliverables remain.
+  // A split with nothing left to split into sub-issues narrows the scope to
+  // the closing deliverables instead: the PR summary records every assessed
+  // criterion met, but unchanged work must still change the recovery.
   const bc = input.branchCriteria;
   const allMet = bc !== null && bc.assessed > 0 && bc.remaining === 0;
-  const splitOrResume = (
+  const splitDecision = (
     evidence: string,
-    repeats: number,
-    latest: string | undefined,
+    noProgressRepeats: number,
+    latestFp: string | undefined,
   ): SelfHealDecision =>
     allMet
       ? done(
-        "resume",
+        "narrow-scope",
         [
           evidence,
-          `the PR summary on the branch records all ${bc.assessed} assessed acceptance criteria met, so only the closing deliverables remain and nothing is left to split; resuming the exact branch`,
+          `the PR summary in the checkout records all ${bc.assessed} assessed acceptance criteria met, so nothing is left to split into sub-issues, and the scope narrows to the closing deliverables instead of decomposing`,
         ],
-        repeats,
-        latest,
+        noProgressRepeats,
+        latestFp,
       )
-      : done(split, [evidence], repeats, latest);
+      : done(split, [evidence], noProgressRepeats, latestFp);
 
   if (repeats >= NO_PROGRESS_REPEAT_LIMIT) {
-    return splitOrResume(
+    return splitDecision(
       `${repeats + 1} consecutive timeouts left the work unchanged (${
         latest ? `work=${latest}` : "no fingerprint"
       })`,
@@ -304,8 +321,8 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
   // label, or the clarity assessment rating the issue `too_complex`) plus two
   // full attempts without demonstrated progress; scope alone never splits.
   if (
-    (input.longJobLabels.length > 0 || input.oversizedByClarity) &&
-    run.length >= 2
+    (input.longJobLabels.length > 0) &&
+    executeTimeouts >= 2
   ) {
     const signals = [
       ...(input.longJobLabels.length > 0
@@ -315,7 +332,7 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
         ? ["the clarity assessment rates the issue `too_complex`"]
         : []),
     ];
-    return splitOrResume(
+    return splitDecision(
       `${run.length} timeouts without demonstrated progress on an issue ${
         signals.join(" and ")
       }`,
@@ -323,7 +340,7 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
       latest,
     );
   }
-  if (run.length === 1) {
+  if (executeTimeouts === 1) {
     return done(
       "resume",
       [
