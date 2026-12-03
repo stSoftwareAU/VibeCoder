@@ -847,7 +847,16 @@ flowchart TD
   latch is a one-minute cool-down (or GitHub's `retry-after`, whichever is
   longer) instead of a hold until the hourly reset. Observed in production:
   the refusal arrived with 4,700 of 5,000 points untouched, and the old
-  latch idled the host for the rest of the hour.
+  latch idled the host for the rest of the hour. The issue slots draw the same
+  line (Issue #5743): a slot that meets the cool-down's signal at its pre-claim
+  guard waits out the reset and claims again, rather than draining the pool for
+  the cycle. Only a spent quota, or a reset past the cycle deadline, drains.
+- **At most four `gh` processes run at once (Issue #5743).** The chokepoint
+  queues any call beyond `MAX_CONCURRENT_GH_PROCESSES`, so a sweep that walks
+  every monitored repository, running beside the slots and the maintenance
+  lane, cannot put twenty calls on the wire in one second and trip the burst
+  limit. A queued call's timeout starts when its process does. `gh repo
+  clone`, a long git transfer rather than an API request, is not counted.
 - **The numbers are the account's, not the host's.** GitHub meters the
   primary quota per user, so `used` climbs when a sibling host on the same
   GitHub account spends. That is why the gate asks GitHub rather than
@@ -1904,7 +1913,12 @@ run wall seconds` — against which four non-overlapping spans are booked:
   `.rate_limit_signal` file. Booked from the loop-level pauses, where the
   waiting actually happens; a slot that meets an active signal at its pre-claim
   guard drains the pool at once rather than waiting in the slot, and that stop
-  is counted per reason in `blocked_stops`.
+  is counted per reason in `blocked_stops`. The exception is a GitHub
+  secondary (burst) cool-down (Issue #5743): when the account still holds the
+  hour's quota and the reset falls before the cycle deadline, the slot waits
+  out the reset itself, books those seconds as `rate_limited`, and claims
+  again. Draining for a one-minute cool-down stopped every claim for the rest
+  of the hour.
 - **`idle`** — slot-seconds a live slot spent looking for work and not finding
   any, **per slot**. This is the number that must stay near zero, and the
   number that read as zero for 47 minutes.

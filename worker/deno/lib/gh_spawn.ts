@@ -447,6 +447,66 @@ const productionRunner: GhSpawnRunner = async (args, options) => {
 let runner: GhSpawnRunner = productionRunner;
 
 /**
+ * The most `gh` processes this worker runs at once (Issue #5743).
+ *
+ * The startup sweeps (`pr-body-reconcile`, `close-merged-pr`, the milestone
+ * scans) walk every monitored repository, and with the startup background
+ * passes, the maintenance lane and the issue slots all issuing calls at the
+ * same moment, about twenty `gh` processes reached GitHub in one second. That
+ * trips the secondary (burst) limit with most of the hourly quota unspent.
+ * Bounding the processes here, where every `gh` spawn passes, paces every
+ * fan-out at once. A queued call waits for a finished one; the wait is not
+ * charged to its own timeout, which starts when its process does.
+ *
+ * `gh repo clone` is not counted: it is a git transfer that can run for
+ * minutes, not an API request, and holding a place for that long would stall
+ * every other call.
+ */
+export const MAX_CONCURRENT_GH_PROCESSES = 4;
+
+/** `gh` processes running now, counted against the bound. */
+let ghProcessesRunning = 0;
+
+/** Calls waiting for a place, first come first served. */
+const ghProcessQueue: Array<() => void> = [];
+
+/** Wait for a place under {@link MAX_CONCURRENT_GH_PROCESSES}. */
+async function acquireGhProcessPlace(): Promise<void> {
+  if (ghProcessesRunning < MAX_CONCURRENT_GH_PROCESSES) {
+    ghProcessesRunning++;
+    return;
+  }
+  // The releasing call hands its place straight to this waiter, so the count
+  // is not decremented and re-incremented in between.
+  await new Promise<void>((resolve) => ghProcessQueue.push(resolve));
+}
+
+/** Give the place back, handing it to the next waiter if there is one. */
+function releaseGhProcessPlace(): void {
+  const next = ghProcessQueue.shift();
+  if (next) next();
+  else ghProcessesRunning--;
+}
+
+/**
+ * Run one `gh` process through {@link runner} inside the bound (Issue #5743).
+ */
+async function runBounded(
+  args: readonly string[],
+  options: GhSpawnOptions,
+): Promise<GhSpawnResult> {
+  if (args[0] === "repo" && args[1] === "clone") {
+    return await runner(args, options);
+  }
+  await acquireGhProcessPlace();
+  try {
+    return await runner(args, options);
+  } finally {
+    releaseGhProcessPlace();
+  }
+}
+
+/**
  * Re-stagings this process has performed (Issue #564).
  *
  * Bounded by {@link MAX_RESTAGE_ATTEMPTS}: a credential that keeps vanishing
@@ -600,7 +660,7 @@ export async function spawnGh(
     ? withStdin
     : { ...withStdin, timeoutMs: budgetMs };
   try {
-    let result = await runner(redacted, spawnOptions);
+    let result = await runBounded(redacted, spawnOptions);
     // Issue #564: a call that failed for want of authentication did nothing,
     // so retrying it is safe — and the credential is very likely recoverable.
     // The writable copy of `hosts.yml` went missing mid-run once already and
@@ -619,7 +679,7 @@ export async function spawnGh(
       if (ensureUsableGhConfigDir(staging)) {
         // The retry is a second real `gh` process against the same quota.
         recordGhCall(args);
-        result = await runner(
+        result = await runBounded(
           redacted,
           withStagedGhConfigDir(spawnOptions, hostEnv),
         );

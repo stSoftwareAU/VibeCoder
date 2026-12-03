@@ -600,6 +600,13 @@ spawn from any module returns a `gh command skipped: …` failure without
 starting a process, while REST `gh api <path>` calls and the quota probe that
 learns the primary reset still run.
 
+The same chokepoint bounds how many `gh` processes run at once
+(`MAX_CONCURRENT_GH_PROCESSES`, four; Issue #5743). Calls beyond the bound
+wait in order for a running one to finish, so the per-repository fan-out of
+the startup sweeps (`pr-body-reconcile`, `close-merged-pr`, the milestone
+scans) is paced with every other caller rather than landing on GitHub in one
+burst. `gh repo clone` is not counted, because it is a long git transfer.
+
 ### The `gh-calls-by-priority:` line — which pass spent the calls
 
 A third line attributes the same invocations to the cycle phase that
