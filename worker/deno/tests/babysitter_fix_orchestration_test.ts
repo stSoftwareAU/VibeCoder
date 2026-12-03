@@ -25,6 +25,7 @@ import {
   reconcileTrackedPr,
   repairFailureIdentity,
   resetRepairCloneGitConfig,
+  runRepairs,
   startBabysitterAgent,
 } from "../commands/fleet_pr_babysitter.ts";
 import {
@@ -360,6 +361,22 @@ Deno.test("two hosts contending: the loser starts no session and leaves no lock"
     assertEquals(h.state.sessions, 0);
     assertEquals(h.state.locks.length, 1, "only the rival's lock remains");
     assertEquals(await records(stateDir), []);
+  });
+});
+
+Deno.test("a PR changing during repair does not fail the service pass", async () => {
+  await withState(async (stateDir) => {
+    const h = harness(stateDir);
+    h.state.changes = true;
+    const startAgent = h.deps.startAgent!;
+    h.deps.startAgent = async (...args) => {
+      const ran = await startAgent(...args);
+      h.state.pr = basePr({ headRefOid: "d".repeat(40) }) as never;
+      return ran;
+    };
+    await runRepairs([{ key: "race", version: "head", run: h.attempt }]);
+    assertEquals(h.state.pushed, 0);
+    assertEquals((await records(stateDir))[0]!.blockerClass, "race");
   });
 });
 

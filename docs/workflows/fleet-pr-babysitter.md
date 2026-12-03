@@ -213,7 +213,11 @@ approval only the owner can give, such as a `contract-change` PR, or its checks
 still fail) does not fail the pass: it is logged as
 `Babysitter repair needs a human:`, keeps its code blocker class, retry budget
 and escalation, and the pass exits 0. The failure record is kept for faults in
-the babysitter itself.
+the babysitter itself. If the PR or its review changes during a repair, the
+push is refused and the race is recorded for a fresh scan without failing the
+pass. A busy pass stops admitting new repairs after one hour, lets active
+repairs finish, and leaves queued work for the next pass. This allows the
+health hook to report recovery even when new PRs keep arriving.
 
 The host needs `gh`, `git` and `deno`, the Claude CLI with a working Claude
 credential for the review verifier (Issue #4657), and the container runtime that

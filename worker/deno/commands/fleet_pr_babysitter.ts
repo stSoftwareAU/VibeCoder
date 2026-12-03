@@ -900,12 +900,20 @@ export interface RepairTask {
  */
 export const BABYSITTER_REPAIR_CONTAINER_LIMIT = 1;
 
+/** A changed PR is a normal concurrency race; the next scan starts afresh. */
+export class BabysitterPrChanged extends BabysitterFailure {
+  constructor() {
+    super("PR changed during the fix; refusing to push", "race");
+  }
+}
+
 /** Keep scanning while bounded, independent repairs are running. */
 export async function runRepairs(
   tasks: RepairTask[],
   limit = 2,
   refresh?: () => Promise<RepairTask[]>,
   pollMs = 300_000,
+  admissionMs = 60 * 60_000,
 ): Promise<void> {
   const queue: RepairTask[] = [];
   const queued = new Set<string>();
@@ -920,8 +928,10 @@ export async function runRepairs(
     }
   };
   enqueue(tasks);
+  const admissionDeadline = Date.now() + admissionMs;
   let nextPoll = Date.now() + pollMs;
   while (queue.length || running.size) {
+    if (Date.now() >= admissionDeadline) queue.length = 0;
     while (running.size < limit) {
       const index = queue.findIndex((task) => !running.has(task.key));
       if (index < 0) break;
@@ -941,6 +951,10 @@ export async function runRepairs(
           console.log(`Babysitter repair needs a human: ${error.message}`);
           return;
         }
+        if (error instanceof BabysitterPrChanged) {
+          console.log(`Babysitter repair deferred: ${error.message}`);
+          return;
+        }
         failures.push(error);
         console.error("Babysitter repair failed:", error);
       }).finally(() => {
@@ -951,11 +965,11 @@ export async function runRepairs(
     }
     if (!running.size) break;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const tick = refresh
+    const tick = refresh && Date.now() < admissionDeadline
       ? new Promise<"poll">((resolve) => {
         timer = setTimeout(
           () => resolve("poll"),
-          Math.max(0, nextPoll - Date.now()),
+          Math.max(0, Math.min(nextPoll, admissionDeadline) - Date.now()),
         );
       })
       : new Promise<"poll">(() => {});
@@ -966,7 +980,7 @@ export async function runRepairs(
       tick,
     ]);
     if (timer !== undefined) clearTimeout(timer);
-    if (outcome === "poll" && refresh) {
+    if (outcome === "poll" && refresh && Date.now() < admissionDeadline) {
       try {
         enqueue(await refresh());
       } catch (error) {
@@ -2006,7 +2020,7 @@ export async function finishBabysitterRepair(
       current.headRefName !== pr.headRefName ||
       current.baseRefName !== pr.baseRefName || !reason(current)
     ) {
-      throw new Error("PR changed during the fix; refusing to push");
+      throw new BabysitterPrChanged();
     }
     // A newer change request on the same head replaced the findings this
     // repair was started for (Issue #4968): refuse as a race, not a push.
@@ -2016,7 +2030,7 @@ export async function finishBabysitterRepair(
         repairFailureIdentity("requested review changes", latest) !==
           repairFailureIdentity("requested review changes", reviews)
       ) {
-        throw new Error("PR changed during the fix; refusing to push");
+        throw new BabysitterPrChanged();
       }
     }
     await runCommand(

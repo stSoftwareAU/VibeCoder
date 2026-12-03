@@ -3177,6 +3177,31 @@ Deno.test("long repairs do not prevent new PR discovery", async () => {
   assertEquals(scans, 1);
 });
 
+Deno.test("a busy pass stops admitting repairs and finishes after its active repair", async () => {
+  const completed: string[] = [];
+  const task = (key: string, delay: number) => ({
+    key,
+    version: "head",
+    run: async () => {
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      completed.push(key);
+    },
+  });
+  let scans = 0;
+  await runRepairs(
+    [task("active", 50), task("queued", 0)],
+    1,
+    () => {
+      scans++;
+      return Promise.resolve([task("new", 0)]);
+    },
+    5,
+    20,
+  );
+  assertEquals(completed, ["active"]);
+  assert(scans > 0);
+});
+
 Deno.test("runRepairs allows an unchanged task version to retry after cooldown", async () => {
   let releaseBlocker!: () => void;
   const blockerWait = new Promise<void>((resolve) => releaseBlocker = resolve);
