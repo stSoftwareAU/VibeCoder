@@ -415,3 +415,43 @@ Deno.test("decideSelfHealFromThread: decompose with the anchor, narrow-scope wit
     "narrow-scope",
   );
 });
+
+Deno.test("narrow-scope escalates after three unchanged timeouts with no hand-off (Issue #5726)", () => {
+  const attempts = [timeout(FP1), timeout(FP1), timeout(FP1)];
+  const d = decide({ attempts, planningHandoffAvailable: false });
+  assertEquals(d.action, "narrow-scope");
+  assertEquals(d.noProgressRepeats, 2);
+  const note = buildNarrowScopePromptNote(d, 7);
+  assertStringIncludes(note, "### Earlier narrowed runs changed nothing");
+  assertStringIncludes(note, `work=${FP1}`);
+  assertStringIncludes(note, "3 consecutive timeouts");
+  assertStringIncludes(note, "Part of #7");
+});
+
+Deno.test("narrow-scope does not escalate after two unchanged timeouts (Issue #5726)", () => {
+  const attempts = [timeout(FP1), timeout(FP1)];
+  const d = decide({ attempts, planningHandoffAvailable: false });
+  assertEquals(d.action, "narrow-scope");
+  assertEquals(d.noProgressRepeats, 1);
+  const note = buildNarrowScopePromptNote(d, 7);
+  assert(!note.includes("### Earlier narrowed runs changed nothing"));
+  assertStringIncludes(note, "Part of #7");
+});
+
+Deno.test("escalation names the missing fingerprint instead of a work code span (Issue #5726)", () => {
+  // Three fingerprint-less timeouts never count as repeats, so they are not narrow.
+  const d = decide({
+    attempts: [timeout(), timeout(), timeout()],
+    planningHandoffAvailable: false,
+  });
+  assertEquals(d.action, "proceed");
+  assertEquals(d.noProgressRepeats, 0);
+  // A hand-built decision with repeats but no fingerprint names its absence.
+  const note = buildNarrowScopePromptNote(
+    { action: "narrow-scope", evidence: ["x"], noProgressRepeats: 2 },
+    7,
+  );
+  assertStringIncludes(note, "### Earlier narrowed runs changed nothing");
+  assertStringIncludes(note, "no fingerprint");
+  assert(!note.includes("work="));
+});

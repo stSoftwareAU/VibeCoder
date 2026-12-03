@@ -15,7 +15,10 @@
  * with at least two timeouts and no demonstrated progress decomposes (or
  * narrows); a single timeout resumes; otherwise `proceed`. The decision is a
  * pure function of structured evidence (attempt outcomes, work fingerprints,
- * labels), never of elapsed time.
+ * labels), never of elapsed time. A narrow-scope note for three or more
+ * consecutive unchanged timeouts (`NARROW_SCOPE_ESCALATION_REPEATS`) also says
+ * the earlier narrowed runs changed nothing, so a later host gets a different
+ * prompt (Issue #5726).
  *
  * The decision is read in two places: at claim time by the adaptive
  * claim-runway floor (`claim_evidence_lookup.ts`, Issue #245), which uses only
@@ -99,6 +102,9 @@ export function classifyAttemptText(text: string): AttemptSignal {
 
 /** One repeat = two consecutive timeout attempts with the same fingerprint. */
 export const NO_PROGRESS_REPEAT_LIMIT = 1;
+
+/** Repeats at which the narrow-scope note adds the escalation paragraph (three unchanged timeouts). */
+export const NARROW_SCOPE_ESCALATION_REPEATS = 2;
 
 export type SelfHealAction =
   | "proceed"
@@ -264,13 +270,24 @@ export function buildNarrowScopePromptNote(
   decision: SelfHealDecision,
   issueNumber: number,
 ): string {
-  return `\n\n## Recovery — narrow this run's scope
+  const note = `\n\n## Recovery — narrow this run's scope
 
 Earlier attempts on this issue: ${
     decision.evidence.join("; ")
   }. Repeating the full-size task is not recovery. Resume from the checked-out issue branch; never restart.
 
 Deliver the smallest independently testable and mergeable slice that fits this run. Raise it as \`Part of #${issueNumber}\` and record every original acceptance criterion in the closure block (\`met\`/\`partial\`/\`missing\`) so none is dropped. Do not split a mandatory atomic change across unsafe intermediate states. Do not file follow-up issues or hand the issue to a human.
+`;
+  if (decision.noProgressRepeats < NARROW_SCOPE_ESCALATION_REPEATS) return note;
+  const onWork = decision.latestFingerprint
+    ? `\`work=${decision.latestFingerprint}\``
+    : "no fingerprint";
+  return `${note}
+### Earlier narrowed runs changed nothing
+
+${
+    decision.noProgressRepeats + 1
+  } consecutive timeouts ended on the same work (${onWork}), so the previous slice was still too large. Choose a strictly smaller slice than the work already on the branch suggests, commit it as soon as its own targeted tests pass, and only then run the full quality gate. Stop after that one slice.
 `;
 }
 
