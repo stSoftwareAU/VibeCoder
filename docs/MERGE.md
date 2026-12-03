@@ -632,7 +632,12 @@ Pre-merge is the last of the three branch sync points (the others are work
 start and PR raise — see
 [milestones.md](workflows/milestones.md#-the-three-branch-sync-points)).
 `ensurePrMergeable` (`git_pull.ts`) merges the target into a branch that is
-behind and pushes plainly. `enforcePreMergeRequirements` (`direct_merge.ts`)
+behind and pushes plainly. That merge is checked by the
+[delivered-fix guard](INTERNALS.md#-delivered-fix-guard-delivered_fix_guardts):
+a regression is undone and the branch is left behind, with the evidence in
+the log. Nothing holds it there: a GitHub-side `update-branch` refresh (the
+branch-update loop and the `behind_target` escalation) merges the base without
+the guard, so the guard covers the worker's own merges only. `enforcePreMergeRequirements` (`direct_merge.ts`)
 then refuses the merge while CI is pending or failing, while the branch is
 still behind (`behind_target`), or while the head moved since the CI read
 (`head_moved`) — so it merges only once the required checks are green on that

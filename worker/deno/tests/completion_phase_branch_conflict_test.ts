@@ -138,6 +138,10 @@ function makeBranchConflictDeps(
           joined.includes("^{commit}")
         ) {
           stdout = "a".repeat(40) + "\n"; // Fake branch tip SHA
+        } // The delivered-fix guard (Issue #5691) finds a merge base, and the
+        // base delivered nothing, so the guard is clear.
+        else if (args[0] === "merge-base") {
+          stdout = "a".repeat(40) + "\n";
         } // Handle rev-list --reverse --no-merges to get commits
         else if (args[0] === "rev-list" && joined.includes("--reverse")) {
           stdout = "b".repeat(40) + "\n"; // Fake commit SHA
