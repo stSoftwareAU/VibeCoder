@@ -54,7 +54,7 @@ Criteria 2 and 4 are still partial. Part of #5726.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@0c975faa4a6f — since
+- Intent revalidation: clear — reviewed main@f79b4bd71f95 — since
   2026-12-02T05:50:48Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
   delivered by this issue. Classification: **actionable**. The issue names no
   file, so only INTENT.md was checked. Earlier PRs #5732, #5750 and #5756
@@ -250,19 +250,19 @@ flowchart TD
   `docs/workflows/issue-processing.md` and `DESIGN-PRINCIPLES.md` (updated),
   and "scope alone never splits" from Issue #4147 (kept).
 
-- **`./quality.sh`.** Every stage it reported passed: completeness, mermaid,
-  markdownlint, semgrep, gitleaks, release-tag ruleset, and deno tests (2321.1
-  s). The run was then stopped at the agent shell's time limit before the
-  lint, type-check and fmt stages reported. I ran those three directly on the
-  head from `worker/deno`, and all passed: `deno lint` (3976 files),
-  `deno fmt --check` (4003 files) and `deno task check`.
-- **Overlap with the gate.** The second Standards fix
-  (`worker/deno/lib/self_heal_recovery.ts` escalation text and the
-  `demonstrated` const) landed while the gate's test stage was running. Its
-  three targeted test files passed on the head: 75 passed, 0 failed.
+- **`./quality.sh`.** Run once on the head after merging `origin/main`
+  (`f46d43c42`): "Result: PASSED (with skipped checks)". Config integration
+  (no `.config.json`) and checkov (not installed) were skipped.
+- **Pre-push gate failure from the previous run.** That run's pre-push gate
+  failed `deno task test:unit` with exit code 1. The failing test was not
+  quoted, and the failure did not reproduce here. On the merged head the full
+  `deno task test:unit` passed. The 17 files whose time-budget check the git
+  guard shim marks "NOT ENFORCED" were re-run without the shim: 98 passed, and
+  no time-budget failure was reported. The slowest test this PR's files
+  contain, `execute_phase self-heal - a resumed timeout that changed nothing
+  opens no draft PR`, takes 15 s on `origin/main` too. That is a warning only,
+  because the budget fails a file only when every test in it is slow.
 - `deno task pr-summary-check` reported 0 gates blocked and 0 not checked.
-
-<!-- vibe-quality-gate-skipped reason="./quality.sh was stopped at the agent shell's time limit after deno tests passed (2321.1 s), before it reported its lint, type-check and fmt stages. Those three were run directly on the head and passed. The worker re-runs the gate before the PR is raised." -->
 
 Not done or not checked:
 
