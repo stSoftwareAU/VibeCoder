@@ -120,21 +120,23 @@ Deno.test("verifyResolvedTree - an fmt-only root runs the nested Deno project's 
     );
     const outcome = await verifyResolvedTree(
       dir,
-      (task) => Promise.resolve(
-        task.dir === dir
-          ? { code: 1, output: "unexpected root suite" }
-          : { code: 0, output: "" },
-      ),
+      (task) =>
+        Promise.resolve(
+          task.dir === dir
+            ? { code: 1, output: "unexpected root suite" }
+            : { code: 0, output: "" },
+        ),
       passingTypeCheck,
     );
     assertEquals(outcome.status, "passed");
     const broken = await verifyResolvedTree(
       dir,
-      (task) => Promise.resolve(
-        task.dir === `${dir}/web` && task.task === "test"
-          ? { code: 1, output: "nested suite failed" }
-          : { code: 0, output: "" },
-      ),
+      (task) =>
+        Promise.resolve(
+          task.dir === `${dir}/web` && task.task === "test"
+            ? { code: 1, output: "nested suite failed" }
+            : { code: 0, output: "" },
+        ),
       passingTypeCheck,
     );
     assertEquals(broken.status, "failed");
