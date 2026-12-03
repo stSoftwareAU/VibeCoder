@@ -33,21 +33,26 @@ Behaviour of each job:
 - `advisory-qualification` (in `advisory-qualification.yml`) runs on every
   non-draft pull request through `quality.yml`, whose `pull_request` trigger
   carries no `paths` filter and whose `gate` job `needs` it, so a release-bound
-  PR is qualified against fresh advisory data even when no lockfile changed. The inventories run in parallel as a matrix. Each
-  job checks out the candidate and the base commit (into `base/`) and compares
-  the two lockfiles.
+  PR is qualified against fresh advisory data even when no lockfile changed. The
+  inventories run in parallel as a matrix. Each job checks out the candidate and
+  the base commit (into `base/`) and compares the two lockfiles. `--config` is
+  read from the base checkout (`base/<inventory>/deno.json`), so a PR's own edit
+  to `minimumDependencyAge` cannot decide its own qualification.
 - `advisory-tracking` runs only on the schedule, or on a manual dispatch from
   the default branch.
 - `deno-audit` (plain `deno audit`) is retained as a second advisory feed, but
   runs only on the schedule and on manual dispatch. It fails on unchanged
   exposure, so it is a between-merge disclosure detector and no longer a PR
-  gate. Its failure notifier is unchanged.
+  gate. Its failure notifier runs with `--outage-only`: an advisory finding
+  files no generic issue (`advisory-tracking` tracks it per advisory), while an
+  outage or an unclassifiable log still files one.
 - JSR packages have no advisory feed. Both commands report them as not covered
   by any feed, never as clean.
 
 ### Least privilege
 
-- The PR job (`advisory-qualification.yml`) has `contents: read` only and no token with write access to issues.
+- The PR job (`advisory-qualification.yml`) has `contents: read` only and no
+  token with write access to issues.
 - Issue writes happen only in the scheduled, trusted `advisory-tracking` job
   (and the existing `deno-audit` failure notifier), never in a job that runs PR
   code.
@@ -55,28 +60,36 @@ Behaviour of each job:
   `workflow_call`) nor `dependency-audit.yml` has a `pull_request_target`
   trigger.
 - `worker/deno/tests/audit_config_test.ts` checks these properties against the
-  real workflows and `quality.yml`, using `worker/deno/lib/dependency_audit_workflow.ts`.
+  real workflows and `quality.yml`, using
+  `worker/deno/lib/dependency_audit_workflow.ts`.
 
 ### Not done yet
 
-- The Dependabot alert feed and the alert-feed idle task do not feed this
-  lifecycle. Only OSV (and `deno audit` on the schedule) are used.
+- The Dependabot alert feed (`worker/deno/lib/alert_feeds/dependabot_alerts.ts`)
+  now keeps the first patched version and the vulnerable range, and the
+  alert-feed finding shows them, but it still does not feed this lifecycle: it
+  reads high and critical alerts only and files its own issues. Only OSV (and
+  `deno audit` on the schedule) feed the lifecycle.
 - Rust and cargo inventories are not scanned.
 - There is no numerical remediation deadline, because the policy defines none.
 - `assessFixSuitability` accepts an authorised emergency exception, but no
-  command reads one yet.
+  command reads one yet, so no command can currently grant one.
 
-The modules live in `worker/deno/lib/`. Apart from the OSV scanner, which
-receives its network access as injected dependencies, they do no I/O and read no
-environment.
+The modules live in `worker/deno/lib/`. All I/O is injected: the OSV scanner
+receives its network access as dependencies, `advisory_qualify.ts` receives its
+file readers and writers, and `advisory_track.ts` receives a `gh` runner. The
+other modules do no I/O and read no environment.
 
-| Module                        | Responsibility                                                              |
-| ----------------------------- | --------------------------------------------------------------------------- |
-| `advisory_identity.ts`        | Advisory id normalisation, the `ecosystem:package` key, cross-feed grouping |
-| `advisory_fix_suitability.ts` | Chooses the fix that the repository's minimum dependency age allows         |
-| `advisory_lifecycle.ts`       | Tracking-issue marker, body, reconciliation and merge qualification         |
-| `deno_lock_inventory.ts`      | Reads the npm packages and uncovered JSR entries from `deno.lock`           |
-| `osv_advisory_scan.ts`        | Scans npm packages through OSV and fails closed                             |
+| Module                         | Responsibility                                                              |
+| ------------------------------ | --------------------------------------------------------------------------- |
+| `advisory_identity.ts`         | Advisory id normalisation, the `ecosystem:package` key, cross-feed grouping |
+| `advisory_fix_suitability.ts`  | Chooses the fix that the repository's minimum dependency age allows         |
+| `advisory_lifecycle.ts`        | Tracking-issue marker, body, reconciliation and merge qualification         |
+| `advisory_qualify.ts`          | `advisory-qualify` command: scans base and candidate locks, reports verdict |
+| `advisory_track.ts`            | `advisory-track` command: reconciles scans with tracking issues via `gh`    |
+| `dependency_audit_workflow.ts` | Pure checks of the workflow invariants, run by `audit_config_test.ts`       |
+| `deno_lock_inventory.ts`       | Reads the npm packages and uncovered JSR entries from `deno.lock`           |
+| `osv_advisory_scan.ts`         | Scans npm packages through OSV and fails closed                             |
 
 ## Identity and cross-feed aliasing
 

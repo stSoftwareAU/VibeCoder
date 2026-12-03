@@ -4,6 +4,8 @@
  * Pure: no I/O and no env reads.
  */
 
+import { clearsMinimumAge } from "./tool_release_age.ts";
+
 export interface PatchCandidate {
   version: string;
   publishedAt: string | null;
@@ -43,7 +45,6 @@ export type FixSuitability =
   | { kind: "unknown"; reason: string };
 
 type Verdict = "eligible" | "young" | "indeterminate" | "incompatible";
-
 const HOUR_MS = 3_600_000;
 
 /** Parsed publication time in ms, or NaN when missing. */
@@ -69,13 +70,17 @@ function newest(list: readonly PatchCandidate[]): PatchCandidate {
   return list.reduce((best, c) => (newestFirst(c, best) < 0 ? c : best));
 }
 
-function verdictFor(c: PatchCandidate, minMs: number, nowMs: number): Verdict {
+function verdictFor(
+  c: PatchCandidate,
+  minHours: number,
+  nowMs: number,
+): Verdict {
   if (c.compatible === false) return "incompatible";
   if (c.compatible === null) return "indeterminate";
-  if (minMs <= 0) return "eligible";
+  if (minHours <= 0) return "eligible";
   const ms = publishedMs(c);
   if (Number.isNaN(ms)) return "indeterminate";
-  return nowMs - ms >= minMs ? "eligible" : "young";
+  return clearsMinimumAge(ms, nowMs, minHours) ? "eligible" : "young";
 }
 
 function validException(input: SuitabilityInput): boolean {
@@ -114,10 +119,10 @@ export function assessFixSuitability(input: SuitabilityInput): FixSuitability {
     return { kind: "unknown", reason: "patched but no candidate versions" };
   }
 
-  const minMs = (minimumAgeHours ?? 0) * HOUR_MS;
+  const minHours = minimumAgeHours ?? 0;
   const nowMs = now.getTime();
   const pick = (verdict: Verdict): PatchCandidate[] =>
-    candidates.filter((c) => verdictFor(c, minMs, nowMs) === verdict);
+    candidates.filter((c) => verdictFor(c, minHours, nowMs) === verdict);
 
   // SIMPLE-ON-PURPOSE: newest by publication time stands in for semver order — upgrade when a feed publishes back-ported patches out of order
   const eligible = pick("eligible");
@@ -165,7 +170,8 @@ export function assessFixSuitability(input: SuitabilityInput): FixSuitability {
       reason: "too-young",
       candidate: soonest.version,
       candidatePublishedAt: soonest.publishedAt,
-      eligibleAt: new Date(publishedMs(soonest) + minMs).toISOString(),
+      eligibleAt: new Date(publishedMs(soonest) + minHours * HOUR_MS)
+        .toISOString(),
     };
   }
 

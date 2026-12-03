@@ -264,12 +264,23 @@ Deno.test("dependency-audit workflow also audits container/deno-seed", () => {
 });
 
 Deno.test("dependency-audit workflow triggers on container/deno-seed changes", () => {
-  const text = Deno.readTextFileSync(WORKFLOW_PATH);
-  assert(
-    text.includes("container/deno-seed/deno.lock"),
-    "the paths: filters must include container/deno-seed/deno.lock so an " +
-      "edit there triggers the audit (Issue #14)",
-  );
+  const on = loadWorkflow().on as Record<string, { paths?: string[] }>;
+  for (const trigger of ["pull_request", "push"]) {
+    const paths = on[trigger]?.paths;
+    assert(Array.isArray(paths), `${trigger} must carry a paths: filter`);
+    for (
+      const file of [
+        "container/deno-seed/deno.json",
+        "container/deno-seed/deno.lock",
+      ]
+    ) {
+      assert(
+        paths.includes(file),
+        `the ${trigger} paths: filter must include ${file} so an edit there ` +
+          "triggers the audit (Issue #14)",
+      );
+    }
+  }
 });
 
 Deno.test("advisory-qualification workflow qualifies the container/deno-seed inventory", () => {
@@ -300,7 +311,7 @@ function validQualification(): any {
         },
         steps: [{
           run:
-            'deno run mod.ts advisory-qualify --base-lock "base/$INVENTORY/deno.lock"',
+            'deno run mod.ts advisory-qualify --base-lock "base/$INVENTORY/deno.lock" --config "base/$INVENTORY/deno.json"',
         }],
       },
     },
@@ -339,7 +350,7 @@ function validWorkflow(): any {
       },
       "advisory-tracking": {
         if:
-          "${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}",
+          "${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}",
         permissions: { contents: "read", issues: "write" },
         steps: [{ run: "deno run mod.ts advisory-track --repo x/y" }],
       },
@@ -483,4 +494,41 @@ Deno.test("invariant (f) - a negated deno-audit condition is reported", () => {
   const wf = validWorkflow();
   wf.jobs["deno-audit"].if = "${{ github.event_name != 'schedule' }}";
   assert(checkDenoAuditNotPrGate(wf).length > 0);
+});
+
+Deno.test("invariant (d) - tracking must guard dispatch to the default branch", () => {
+  const wf = validWorkflow();
+  wf.jobs["advisory-tracking"].if =
+    "${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}";
+  assert(checkTrackingJob(wf).some((m) => m.includes("default branch")));
+});
+
+Deno.test("invariant (d) - tracking must not use a negated event condition", () => {
+  for (
+    const cond of [
+      "${{ github.event_name != 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}",
+      "${{ github.event_name == 'schedule' || (!github.event_name && github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}",
+    ]
+  ) {
+    const wf = validWorkflow();
+    wf.jobs["advisory-tracking"].if = cond;
+    assert(
+      checkTrackingJob(wf).some((m) => m.includes("negated")),
+      cond,
+    );
+  }
+});
+
+Deno.test("invariant (c) - a candidate-side --config is reported", () => {
+  const wf = validQualification();
+  wf.jobs["advisory-qualification"].steps = [{
+    run:
+      'deno run mod.ts advisory-qualify --base-lock "base/$INVENTORY/deno.lock" --config "$INVENTORY/deno.json"',
+  }];
+  assert(checkQualificationJob(wf).some((m) => m.includes("--config")));
+  wf.jobs["advisory-qualification"].steps = [{
+    run:
+      'deno run mod.ts advisory-qualify --base-lock "base/$INVENTORY/deno.lock"',
+  }];
+  assert(checkQualificationJob(wf).some((m) => m.includes("--config")));
 });

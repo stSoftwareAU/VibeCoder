@@ -82,7 +82,8 @@ export function sharesAdvisory(
 /** Sorted, de-duplicated copy of the values. */
 export const uniqSorted = (values: Iterable<string>): string[] =>
   [...new Set(values)].sort();
-const compareStrings = (
+/** Three-way string comparison; 0 for equal strings. */
+export const compareStrings = (
   x: string,
   y: string,
 ): number => (x < y ? -1 : x > y ? 1 : 0);
@@ -133,20 +134,36 @@ interface Member {
   aliases: string[];
 }
 
+/**
+ * The one owner of how group-shaped members combine: sorted unique unions,
+ * the highest severity, and known-exploited if any member is.
+ */
+export function mergeGroupFields(
+  members: readonly Omit<AdvisoryGroup, "dependencyKey">[],
+): Omit<AdvisoryGroup, "dependencyKey"> {
+  return {
+    aliases: uniqSorted(members.flatMap((m) => m.aliases)),
+    resolvedVersions: uniqSorted(members.flatMap((m) => m.resolvedVersions)),
+    inventories: uniqSorted(members.flatMap((m) => m.inventories)),
+    severity: maxSeverity(members.map((m) => m.severity)),
+    sourceUrls: uniqSorted(members.flatMap((m) => m.sourceUrls)),
+    sources: uniqSorted(members.flatMap((m) => m.sources)),
+    knownExploited: members.some((m) => m.knownExploited),
+  };
+}
+
 function toGroup(key: string, members: readonly Member[]): AdvisoryGroup {
-  const observations = members.map((m) => m.observation);
-  const severity = maxSeverity(observations.map((o) => o.severity));
   return {
     dependencyKey: key,
-    aliases: uniqSorted(members.flatMap((m) => m.aliases)),
-    resolvedVersions: uniqSorted(
-      observations.flatMap((o) => o.resolvedVersions),
-    ),
-    inventories: uniqSorted(observations.map((o) => o.inventory)),
-    severity,
-    sourceUrls: uniqSorted(observations.map((o) => o.sourceUrl)),
-    sources: uniqSorted(observations.map((o) => o.source)),
-    knownExploited: observations.some((o) => o.knownExploited),
+    ...mergeGroupFields(members.map((m) => ({
+      aliases: m.aliases,
+      resolvedVersions: m.observation.resolvedVersions,
+      inventories: [m.observation.inventory],
+      severity: m.observation.severity,
+      sourceUrls: [m.observation.sourceUrl],
+      sources: [m.observation.source],
+      knownExploited: m.observation.knownExploited,
+    }))),
   };
 }
 

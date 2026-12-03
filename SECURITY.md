@@ -286,12 +286,16 @@ it is covered by the one required check `gate` rather than required on its own;
 `quality.yml`'s `pull_request` trigger carries no `paths` filter, so an
 unchanged lockfile is still qualified. `dependency-audit.yml` itself keeps its
 lockfile `paths` filter on `pull_request` and push, and contributes no required
-check. The qualification passes unchanged exposure that has no suitable fix as a
-tracked risk while failing new or increased exposure. Plain `deno audit` runs
-only on the schedule and on manual dispatch, as a disclosure detector, so it
-never blocks an unrelated PR. Only the scheduled `advisory-tracking` job (and
-the failure notifier) hold `issues: write`; there is no `pull_request_target`
-trigger in either workflow. See [Advisory Lifecycle](docs/ADVISORY-LIFECYCLE.md).
+check. The qualification passes unchanged exposure as a tracked risk whether
+or not a suitable fix exists — no numerical remediation deadline is defined,
+so none is due yet, and the scheduled tracker promotes the issue to actionable
+when a suitable fix exists — while failing new or increased exposure. It reads
+the minimum dependency age from the base checkout, so a PR cannot relax the
+age applied to itself. Plain `deno audit` runs only on the schedule and on
+manual dispatch, as a disclosure detector, so it never blocks an unrelated PR.
+Only the scheduled `advisory-tracking` job (and the failure notifier) hold
+`issues: write`; there is no `pull_request_target` trigger in either workflow.
+See [Advisory Lifecycle](docs/ADVISORY-LIFECYCLE.md).
 
 The scheduled Deno audit **fails closed**:
 the canonical `audit` task in `worker/deno/deno.json` is a bare `deno audit`,

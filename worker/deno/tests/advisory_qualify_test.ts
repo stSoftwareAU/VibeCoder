@@ -245,6 +245,31 @@ Deno.test("the report is appended to the summary file", async () => {
   assertStringIncludes(summary, "1 JSR packages are not covered");
 });
 
+Deno.test("the summary file report has secrets redacted and the rest kept", async () => {
+  const token = `ghp_${"a1B2c3D4e5".repeat(4).slice(0, 36)}`;
+  const appended: Record<string, string> = {};
+  const files = {
+    "base.lock": lock([]),
+    "cand.lock": lock([], ["@std/path@1.0.0"]),
+    "deno.json": CONFIG,
+  };
+  const r = await runAdvisoryQualify(
+    {
+      ...OPTIONS,
+      inventory: `worker/${token}/deno.lock`,
+      summaryFile: "summary.md",
+    },
+    makeDeps(files, fakeOsv({}), appended),
+  );
+  assertEquals(r.success, true);
+  const summary = appended["summary.md"] ?? "";
+  assertEquals(summary.includes(token), false);
+  assertStringIncludes(summary, "***REDACTED***");
+  assertStringIncludes(summary, "### Advisory qualification (worker/");
+  assertStringIncludes(summary, "- advisory-qualify verdict: pass");
+  assertStringIncludes(summary, "1 JSR packages are not covered");
+});
+
 Deno.test("a missing required flag fails naming it", async () => {
   const r = await runAdvisoryQualify(
     { ...OPTIONS, candidateLock: undefined },

@@ -20,6 +20,7 @@ import {
   type OsvScanDeps,
   scanNpmPackagesWithOsv,
 } from "./osv_advisory_scan.ts";
+import { redactSecrets } from "./secret_redaction.ts";
 
 export interface AdvisoryQualifyOptions {
   baseLock?: string;
@@ -28,7 +29,10 @@ export interface AdvisoryQualifyOptions {
   config?: string;
   /** Inventory label recorded on findings. */
   inventory?: string;
-  /** A Markdown file to append the report to (`$GITHUB_STEP_SUMMARY`). */
+  /**
+   * A Markdown file to append the report to (`$GITHUB_STEP_SUMMARY`); the
+   * report is passed through `redactSecrets` before it is written.
+   */
   summaryFile?: string;
 }
 
@@ -250,9 +254,11 @@ export async function runAdvisoryQualify(
   }
 
   if (options.summaryFile !== undefined && options.summaryFile !== "") {
-    const report = `### Advisory qualification (${inventory})\n\n${
-      lines.map((l) => `- ${l}`).join("\n")
-    }\n`;
+    const report = redactSecrets(
+      `### Advisory qualification (${inventory})\n\n${
+        lines.map((l) => `- ${l}`).join("\n")
+      }\n`,
+    );
     try {
       await deps.appendTextFile(options.summaryFile, report);
     } catch (error: unknown) {

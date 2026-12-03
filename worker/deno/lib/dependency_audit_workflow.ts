@@ -142,6 +142,11 @@ export function checkQualificationJob(workflow: Workflow): string[] {
     out.push("advisory-qualification does not run advisory-qualify");
   } else if (!/--base-lock\s+"?base\//.test(run)) {
     out.push("advisory-qualify --base-lock must be under the base/ checkout");
+  } else if (!/--config\s+"?base\//.test(run)) {
+    // A PR's own edit to the minimum age must not decide its qualification.
+    out.push(
+      "advisory-qualify --config must be read from the base/ checkout, not the candidate",
+    );
   }
   return out;
 }
@@ -158,6 +163,17 @@ export function checkTrackingJob(workflow: Workflow): string[] {
   }
   if (cond.includes("pull_request") || cond.includes("push")) {
     out.push("advisory-tracking must not run for pull_request or push");
+  }
+  if (/github\.event_name\s*!=|!\s*github\.event_name/.test(cond)) {
+    out.push("advisory-tracking must not use a negated event condition");
+  }
+  if (
+    !/github\.ref\s*==\s*format\(\s*'refs\/heads\/\{0\}'\s*,\s*github\.event\.repository\.default_branch\s*\)/
+      .test(cond)
+  ) {
+    out.push(
+      "advisory-tracking must guard workflow_dispatch to the default branch ref",
+    );
   }
   if (job.permissions?.issues !== "write") {
     out.push("advisory-tracking must have issues: write");

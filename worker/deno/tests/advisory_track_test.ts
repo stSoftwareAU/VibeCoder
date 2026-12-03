@@ -130,7 +130,14 @@ function harness(opts: {
       return Promise.resolve({ code: 1, stdout: "", stderr: "unsupported" });
     }
     if (args[1] === "list") {
-      const open = [...store.values()].filter((i) => i.state === "open")
+      // Mirrors `gh issue list`: no search support, honours --state and
+      // returns at most --limit issues.
+      const state = flagValue(args, "--state") ?? "open";
+      const limit = Number(flagValue(args, "--limit") ?? "30");
+      const open = [...store.values()].filter((i) =>
+        state === "all" || i.state === state
+      )
+        .slice(0, limit)
         .map(({ number, body, author }) => ({ number, body, author }));
       return Promise.resolve(ok(JSON.stringify(open)));
     }
@@ -368,4 +375,51 @@ Deno.test("invalid options fail with a message naming the flag", async () => {
   );
   assertStringIncludes(badInterval.message, "--review-interval-hours");
   assert(h.untouched());
+});
+
+Deno.test("an issue listing that fills the limit fails naming it and writes nothing", async () => {
+  const filler: ListedIssue[] = Array.from({ length: 1000 }, (_, i) => ({
+    number: i + 1,
+    body: "unrelated",
+    author: BOT,
+  }));
+  const h = harness({ issues: filler });
+  const r = await runAdvisoryTrack(OPTIONS, h.deps);
+  assertEquals(r.success, false);
+  assertStringIncludes(r.message, "limit of 1000");
+  assert(h.untouched());
+});
+
+Deno.test("a listing below the limit ignores non-tracker issues", async () => {
+  const h = harness({
+    issues: [
+      { number: 3, body: "just a bug report", author: BOT },
+      { number: 4, body: null as unknown as string, author: BOT },
+      { number: 7, body: MARKER, author: BOT },
+    ],
+  });
+  const r = await runAdvisoryTrack(OPTIONS, h.deps);
+  assertEquals(r.success, true);
+  assertEquals(h.store.get(3)!.body, "just a bug report");
+  assertEquals(h.store.size, 3);
+  assert(h.store.get(7)!.body !== MARKER);
+});
+
+Deno.test("issue bodies have secrets redacted, keep the marker and the rest of the text", async () => {
+  const token = `ghp_${"a1B2c3D4e5".repeat(4).slice(0, 36)}`;
+  const lock = `worker/${token}/deno.lock`;
+  const h = harness({
+    files: {
+      [lock]: lockText(["lodash@4.17.20"]),
+      [`worker/${token}/deno.json`]: CONFIG,
+    },
+  });
+  const r = await runAdvisoryTrack({ ...OPTIONS, locks: lock }, h.deps);
+  assertEquals(r.success, true);
+  const body = h.store.get(1)!.body;
+  assertEquals(body.includes(token), false);
+  assertStringIncludes(body, "***REDACTED***");
+  assertStringIncludes(body, "- Severity:");
+  assertEquals(parseTrackingMarker(body)!.state, "deferred");
+  assertEquals(parseTrackingMarker(body)!.dependencyKey, "npm:lodash");
 });

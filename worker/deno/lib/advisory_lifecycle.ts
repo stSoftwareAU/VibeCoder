@@ -9,11 +9,11 @@
 import type { FixSuitability } from "./advisory_fix_suitability.ts";
 import {
   type AdvisoryGroup,
+  compareStrings,
   groupByAdvisory,
-  maxSeverity,
+  mergeGroupFields,
   normaliseAdvisoryId,
   sharesAdvisory,
-  uniqSorted,
 } from "./advisory_identity.ts";
 import { scrubUntrustedText } from "./prompt_delimiter.ts";
 
@@ -410,24 +410,13 @@ export function mergeExposureFindings(
     merged.push({
       group: {
         dependencyKey: groups[0]!.dependencyKey,
-        aliases: uniqSorted(groups.flatMap((g) => g.aliases)),
-        resolvedVersions: uniqSorted(groups.flatMap((g) => g.resolvedVersions)),
-        inventories: uniqSorted(groups.flatMap((g) => g.inventories)),
-        severity: maxSeverity(groups.map((g) => g.severity)),
-        sourceUrls: uniqSorted(groups.flatMap((g) => g.sourceUrls)),
-        sources: uniqSorted(groups.flatMap((g) => g.sources)),
-        knownExploited: groups.some((g) => g.knownExploited),
+        ...mergeGroupFields(groups),
       },
       suitability: worstSuitability(members.map((m) => m.suitability))!,
     });
   }
   return merged.sort((a, b) =>
-    a.group.dependencyKey < b.group.dependencyKey
-      ? -1
-      : a.group.dependencyKey > b.group.dependencyKey
-      ? 1
-      : (a.group.aliases[0] ?? "") < (b.group.aliases[0] ?? "")
-      ? -1
-      : 1
+    compareStrings(a.group.dependencyKey, b.group.dependencyKey) ||
+    compareStrings(a.group.aliases[0] ?? "", b.group.aliases[0] ?? "")
   );
 }

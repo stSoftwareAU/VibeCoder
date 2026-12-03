@@ -5,7 +5,12 @@
  * exactly one issue, kept current and closed when no longer found.
  *
  * Fails closed: a failed scan or `gh` read returns before any write, and a
- * failed `gh` write stops the run. All I/O is injected through
+ * failed `gh` write stops the run. Open issues are listed without GitHub
+ * search (which can lag) and filtered client-side by their marker; a listing
+ * that fills {@link ISSUE_LIST_LIMIT} may be truncated, so it fails loud
+ * rather than risk missing a tracker. Every outbound issue body and comment is
+ * passed through `redactSecrets` at the point of writing (the marker line is
+ * kept verbatim so it stays parseable). All I/O is injected through
  * {@link AdvisoryTrackDeps}.
  */
 import type { AdvisoryGroup } from "./advisory_identity.ts";
@@ -26,6 +31,7 @@ import {
 } from "./advisory_qualify.ts";
 import { spawnGh } from "./gh_spawn.ts";
 import type { OsvScanDeps } from "./osv_advisory_scan.ts";
+import { redactSecrets } from "./secret_redaction.ts";
 
 export interface GhResult {
   code: number;
@@ -83,6 +89,20 @@ function stderrLine(r: GhResult): string {
 }
 
 class TrackFailure extends Error {}
+
+/** Most open issues one listing reads; a full page is treated as truncated. */
+export const ISSUE_LIST_LIMIT = 1000;
+
+/**
+ * Redact secrets from outbound text. The first line (the tracking marker) is
+ * left untouched so it stays parseable; everything after it is redacted.
+ */
+function redactOutbound(text: string): string {
+  const i = text.indexOf("\n");
+  return i === -1
+    ? redactSecrets(text)
+    : text.slice(0, i) + "\n" + redactSecrets(text.slice(i + 1));
+}
 
 function describe(action: ReconcileAction): string {
   switch (action.kind) {
@@ -192,12 +212,10 @@ export async function runAdvisoryTrack(
       repo,
       "--state",
       "open",
-      "--search",
-      "vibe-advisory-track in:body",
       "--json",
       "number,body,author",
       "--limit",
-      "1000",
+      String(ISSUE_LIST_LIMIT),
     ]);
     if (listed.code !== 0) {
       throw new TrackFailure(`gh issue list failed: ${stderrLine(listed)}`);
@@ -210,6 +228,11 @@ export async function runAdvisoryTrack(
         author?: { login?: string } | null;
       }[];
       if (!Array.isArray(issues)) throw new Error("not an array");
+      if (issues.length >= ISSUE_LIST_LIMIT) {
+        throw new TrackFailure(
+          `gh issue list returned ${issues.length} open issues, reaching the limit of ${ISSUE_LIST_LIMIT}; the listing may be truncated, so no tracking issue was changed`,
+        );
+      }
       for (const issue of issues) {
         if (!trusted.includes(issue.author?.login ?? "")) continue;
         const marker = parseTrackingMarker(issue.body ?? "");
@@ -218,6 +241,7 @@ export async function runAdvisoryTrack(
         }
       }
     } catch (error: unknown) {
+      if (error instanceof TrackFailure) throw error;
       throw new TrackFailure(
         `gh issue list returned unusable output: ${errorText(error)}`,
       );
@@ -275,14 +299,14 @@ export async function runAdvisoryTrack(
               "--body-file",
               "-",
             ],
-            renderTrackingIssueBody({
+            redactOutbound(renderTrackingIssueBody({
               group: action.group,
               suitability,
               state: action.state,
               firstSeen: nowIso,
               recheckAt: action.recheckAt,
               publicRepository,
-            }),
+            })),
           );
           break;
         }
@@ -301,14 +325,14 @@ export async function runAdvisoryTrack(
               "--body-file",
               "-",
             ],
-            renderTrackingIssueBody({
+            redactOutbound(renderTrackingIssueBody({
               group: action.group,
               suitability: suitabilityOf(action.group),
               state: action.kind === "promote" ? "actionable" : action.state,
               firstSeen: keep.firstSeen,
               recheckAt: action.kind === "promote" ? null : action.recheckAt,
               publicRepository,
-            }),
+            })),
           );
           break;
         }
@@ -320,7 +344,9 @@ export async function runAdvisoryTrack(
             "--repo",
             repo,
             "--comment",
-            `Duplicate of #${action.duplicateOf} (Issue #5717 advisory tracking).`,
+            redactSecrets(
+              `Duplicate of #${action.duplicateOf} (Issue #5717 advisory tracking).`,
+            ),
           ]);
           break;
         case "close-resolved":
@@ -331,7 +357,9 @@ export async function runAdvisoryTrack(
             "--repo",
             repo,
             "--comment",
-            "A fresh, complete default-branch scan no longer finds this advisory (Issue #5717).",
+            redactSecrets(
+              "A fresh, complete default-branch scan no longer finds this advisory (Issue #5717).",
+            ),
           ]);
           break;
       }
