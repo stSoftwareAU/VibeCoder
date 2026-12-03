@@ -10,10 +10,9 @@ eligibility. The guidelines, reviewer brief, best-practices audit,
 agree. The generated `deno-outdated` workflow no longer shortens a longer
 configured age to one day. The CI-failure classifier now has a deterministic
 `dependency-age` category (a `vibe-dependency-age:` line or pnpm's
-`ERR_PNPM_NO_MATURE_MATCHING_VERSION`). It ranks below `infrastructure` and
-above code-fix. The CI-fix lane stands down on it before the agent, spends no
-attempt and gives back the poll's local retry, so polling never reaches the
-rerun path. No CI script emits the token yet. Per-dependency incident/recheck
+`ERR_PNPM_NO_MATURE_MATCHING_VERSION`). Independent security and test failures retain their normal routing. A dated
+age-only failure stands down before eligibility and requests fresh CI once
+due; an undated failure is diagnosed rather than held indefinitely. No CI script emits the token yet. Per-dependency incident/recheck
 state and end-to-end native resolution are not built.
 
 Part of #5751.
@@ -244,3 +243,11 @@ Issue numbers cited as provenance:
   checks)` — config integration and checkov
   skipped; deno tests, lint, type check, fmt, markdownlint, mermaid and semgrep
   passed.
+
+## Integration follow-up
+
+Merged main after #5752 delivered the organisation-wide selection and fix-aware
+qualification wording. Retained that policy, its prompt-contract tests and
+its required checks. The worker change and native Deno update workflow remain
+in this PR. Added a deterministic eligibility clock and mixed failure tests;
+the full quality gate on the integrated head has not been independently run.

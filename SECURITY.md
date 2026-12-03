@@ -195,22 +195,10 @@ supplied by anything outside the worker gets `fetchPublicUrl`, not `fetch`.
 
 ### ⏳ Release-Age Quarantine — Dependencies *and* Host Toolchains
 
-Minimum release age is a **version-selection rule** (Issue #5751): a dependency
-version is adopted only once it is outside the configured window
-(`minimumDependencyAge`, `minimumReleaseAge`, `VIBE_BUMP_QUARANTINE_HOURS`),
-and a release inside it is never adopted to finish a bump or turn a check
-green. Where the tooling selects versions itself — Deno's `deno outdated` /
-`deno update` under `minimumDependencyAge`, Renovate under `minimumReleaseAge`
-— it takes the newest release outside the window; the `bump-deps.sh` path
-instead reverts a bump that wrote a release inside it
-(`rejected_by_quarantine`, below), keeping the current versions. The CI-fix agent applies no automatic
-exemption, even to a release that clears an advisory (`prompts/ci_fix/prompt.md`,
-"Dependency audit failures"); the only exception for an external release is the
-maintainer-authorised [emergency dependency override](#emergency-dependency-override).
+**Organisation-wide dependency selection rule (Issue #5751).** Minimum release age is a constraint on selecting versions, not a reason to hold a substantive PR open for the newest release. Choose the newest compatible, verified, non-yanked release whose age satisfies the repository's configured minimum (24 hours by default in this repository). If none improves on the existing eligible version, keep that version and omit or revert the optional bump. Resolve the complete dependency graph with native tooling, including transitive versions and parent constraints; never adopt a too-young release, lower the minimum age, disable an audit or falsify a quality result to get CI green. Existing documented internal exemptions remain; the narrowly scoped emergency override below requires explicit maintainer authorisation, not an automatic agent decision. **Existing exposure is not a PR regression.** For a confirmed advisory with no suitable compatible, verified, age-eligible fix, compare fresh successful scans and the complete resolved dependency graphs of the current base and exact PR merge candidate. If the affected version and exposure are unchanged, the required dependency qualification check must pass with an explicit tracked-risk finding (Issue #5717), not hold unrelated PRs open or claim the scan found no vulnerability. File or update one tracking issue, record fix feasibility, mitigation and reassessment, and enforce due eligible fixes. Newly introduced or increased exposure, newly introduced immature releases, verified compromised artefacts, or unknown or failed scan/registry results still fail. An unchanged yanked pin is a separate registry finding: retention is eligible for tracked-risk qualification only with verified exact base identity, no suitable replacement and no evidence of compromise; suspected compromise or unknown integrity must be escalated, not treated as harmless. If no compliant dependency graph can genuinely be resolved (for example, every compatible older release is yanked), record the evidence, try a safe tested replacement or removal, and avoid repeated repair attempts until an input changes; never merge a failing required gate. Separate optional dependency refreshes from substantive delivery when needed.
 
-The release-age embargo (24 hours unless a repository configures longer) on
-newly-published external code is not limited to dependency manifests. It
-applies in **two** places, and both must hold:
+The 24-hour embargo on newly-published external code is not limited to
+dependency manifests. It applies in **two** places, and both must hold:
 
 1. **Declared dependencies** — `renovate.json` `minimumReleaseAge`,
    `worker/deno/deno.json` `minimumDependencyAge`, `VIBE_BUMP_QUARANTINE_HOURS`
@@ -2560,8 +2548,7 @@ Precedent:
 
 ### Emergency dependency override
 
-New dependency releases are quarantined for the configured window (**24 hours**
-by default) before adoption
+New dependency releases are quarantined for **24 hours** before adoption
 (`renovate.json` `minimumReleaseAge`, `deno.json` `minimumDependencyAge`,
 `VIBE_BUMP_QUARANTINE_HOURS`). When a CVE in a current dependency is being
 **actively exploited** and upstream ships a fix inside that window, a maintainer
@@ -2573,14 +2560,6 @@ bypass and revert the temporary rule. Both the blocking Semgrep check
 external package, so merging the security PR directly is preferred. The full,
 pre-agreed procedure (who, when, how, and the cleanup step) is in
 [docs/security-advisory-triage.md → Emergency dependency override](docs/security-advisory-triage.md#emergency-dependency-override).
-
-Risk triage weighs verified exposure, active exploitation (CISA KEV or upstream
-evidence), severity, available mitigations, and whether a compatible patched
-release outside the window exists. An immature patch alone is not an emergency
-authorisation: the maintainer approves the exact package and version, with the
-evidence recorded, and no agent run applies the exception on its own — the
-CI-fix agent writes a no-change reply instead (Issue #5751). There is no
-automatic exemption and no numerical deadline.
 
 ## 📚 Known upstream advisories
 

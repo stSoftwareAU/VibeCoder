@@ -27,19 +27,8 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    `prompts/coding_guidelines/prompt.md`, "Dependency Bumps and Supply
    Chain") is not unrelated: it is part of the PR, so do not ask for it to be
    reverted as unrelated to the issue. Review it for correctness like any
-   other change. A dependency version a change adopts must be outside the
-   repository's configured minimum-age window
-   (`prompts/coding_guidelines/prompt.md`, "Dependency Bumps and Supply
-   Chain"): an external release inside it, including one that clears an
-   advisory, is a blocking finding unless the PR records a maintainer's
-   explicit emergency authorisation for that exact package and version
-   (`SECURITY.md`, "Emergency dependency override"). Internal
-   `stSoftwareAU/*` dependencies are exempt. Keeping an eligible existing
-   version, or dropping an optional refresh because no upgrade is eligible yet,
-   is not a finding. A change that clears a dependency audit that is red on this PR
-   is not unrelated: every PR red on an advisory fixes it itself, even when another
-   PR carries the same fix (`prompts/ci_fix/prompt.md`, "Dependency
-   audit failures"). Review it for correctness like any other change.
+   other change. A change that clears a dependency audit that is red on this PR
+   is not unrelated: a suitable fix due under policy belongs in the PR even when another PR carries it. Apply the canonical [release-age selection rule](https://github.com/stSoftwareAU/VibeCoder/blob/main/SECURITY.md#-release-age-quarantine--dependencies-and-host-toolchains) (Issue #5751) and fix-aware advisory policy (Issue #5717). Reject automatic age bypasses, unverified or yanked pins, or fake green checks. Prefer the previous eligible version over an immature optional upgrade; do not demand waiting for the newest release. Confirmed unchanged base exposure with no suitable fix must pass dependency qualification with an explicit tracked-risk finding, not be repeatedly repaired or counted as a new regression. Verify resolved dependency identity and exposure; reject new or worsened exposure and unknown results. Review for correctness like any other change.
    A change to existing production behaviour (what running code computes or
    does for inputs it already handled) that the change's description does not
    call out plainly as a behaviour change is a blocking finding.

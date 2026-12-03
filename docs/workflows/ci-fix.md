@@ -605,20 +605,14 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   all; if that marker's blocker has since **closed** and the agent names it
   again, the deferral is refused and the ordinary path runs, so the loop fails
   loud through the attempt cap rather than parking the PR for ever.
-- **Dependency age (`dependency-age`):** A failing check whose log carries a
-  line starting `vibe-dependency-age:`, or pnpm's
-  `ERR_PNPM_NO_MATURE_MATCHING_VERSION`, failed only because every candidate
-  release is inside the configured minimum release age (Issue #5751). The
-  classifier ranks it below `infrastructure`, so an unknown registry failure is
-  never read as an age verdict, and above `code-fix-required`, so the
-  skipped-setup lint and test noise after the failed install never drives a
-  repair. The CI-fix lane stands down before the agent: no model call, no
-  attempt, no comment, no label and no rerun. The local retry each poll records
-  is given back (`releaseCiCheckRetry`), so polling never reaches
-  `maxCiRetries` and its rerun path. The next poll re-reads the check at no
-  cost. No CI script prints the `vibe-dependency-age:` token yet, and the
-  agent's own in-window no-change reply on an advisory is still charged as an
-  attempt.
+- **Dependency age (`dependency-age`):** A recognised release-age failure
+  stands down without an agent attempt when a valid future eligibility time
+  is supplied. The local retry is refunded until that time. At eligibility,
+  fresh CI is requested through the existing rerun path. Undated resolver
+  errors remain actionable for diagnosis of eligible alternatives. Independent
+  security and test failures retain their normal routing. No CI script emits
+  the declaration yet; durable incident and registry-change tracking remain
+  outstanding (Issue #5751).
 - **Human gate (`human-gate`):** A repository's check declares that only a
   person can clear it by printing a line whose content starts `vibe-human-gate:`
   — for example

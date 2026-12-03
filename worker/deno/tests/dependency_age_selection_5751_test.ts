@@ -15,10 +15,10 @@ Deno.test("Issue #5751 - guidelines state the selection rule", async () => {
   const text = flat(section(doc, SUPPLY_CHAIN));
   for (
     const phrase of [
-      "newest **eligible** version",
-      "keep the current version or drop the optional refresh",
-      "lower the configured age",
-      "emergency override",
+      "newest compatible, verified, non-yanked release",
+      "Keep the existing eligible version if no suitable upgrade exists",
+      "Never automatically waive the age",
+      "release-age selection rule",
     ]
   ) {
     assertStringIncludes(text, phrase);
@@ -45,8 +45,8 @@ Deno.test("Issue #5751 - review brief blocks an immature external release withou
   const text = flat(section(doc, "Review Mode"));
   for (
     const phrase of [
-      "an external release inside it, including one that clears an advisory, is a blocking finding unless the PR records a maintainer's explicit emergency authorisation for that exact package and version",
-      "Keeping an eligible existing version, or dropping an optional refresh because no upgrade is eligible yet, is not a finding",
+      "Reject automatic age bypasses, unverified or yanked pins, or fake green checks",
+      "Prefer the previous eligible version over an immature optional upgrade; do not demand waiting for the newest release",
     ]
   ) {
     assertStringIncludes(text, phrase);

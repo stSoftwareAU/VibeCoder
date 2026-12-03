@@ -14,8 +14,8 @@ Deno.test("Issue #4435 - review brief step 2 does not treat a change that clears
   for (
     const phrase of [
       "A change that clears a dependency audit that is red on this PR is not unrelated",
-      "every PR red on an advisory fixes it itself, even when another PR carries the same fix",
-      '"Dependency audit failures"). Review it for correctness like any other change',
+      "a suitable fix due under policy belongs in the PR even when another PR carries it",
+      "Review for correctness like any other change",
     ]
   ) {
     assertStringIncludes(text, phrase);
@@ -35,6 +35,6 @@ Deno.test("Issue #4435 - ci_fix Dependency audit failures section says every red
   );
   assertStringIncludes(
     flat(audit),
-    "Every open PR that is red on the same advisory fixes it itself",
+    "fix it in this PR when a suitable eligible fix is due under policy",
   );
 });
