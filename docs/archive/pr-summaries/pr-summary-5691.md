@@ -164,17 +164,12 @@ flowchart TD
 - **Targeted runs on this head:** `pr_branch_update*`, `pr_maintenance_command`,
   `trial_merge`, `clean_merge`: 132 passed, 0 failed. Overlap, duplicate, guard
   and sweep coverage: 114 passed, 0 failed. `deno task check:manifests` passed.
-- **Full gate:** `./quality.sh < /dev/null` passed on `299c52e91`
-  (`Result: PASSED (with skipped checks)`; config integration and checkov were
-  skipped). It was re-run after the last fix commit; the result is under Merge
-  verification.
+- **Full gate:** `./quality.sh < /dev/null` passed on `299c52e91`, and again on
+  the last code commit `d59082e9a` (`Result: PASSED (with skipped checks)`;
+  config integration and checkov were skipped).
 - **Not checked:**
   - no test drives the run-core wiring in `createProductionRunCoreDeps`; only
     the `pr-maintenance` command path is tested end to end;
   - no live run against GitHub;
   - the duplicate shape-table test can exceed the 10 s unit-test target on a
     loaded host.
-
-## Merge verification
-
-- Full gate on the final head: pending until observed.
