@@ -63,7 +63,9 @@ export const DELIVERED_FIX_GUARD_COMMAND = "delivered-fix guard (Issue #5691)";
  * The repair rule every prompt that can meet a guard finding, or a test the
  * base branch has outgrown, carries: the gate-repair section and the
  * declined-rebase pass (both reach guard findings) and the CI-fix prompt
- * (a failing test whose expectation a delivered fix changed).
+ * (a failing test whose expectation a delivered fix changed). The merge-time
+ * repair round (`merge_fast_checks.ts`) is handed the findings through
+ * {@link describeDeliveredFixFindings}, whose last line states the same rule.
  */
 export const DELIVERED_FIX_REPAIR_RULE =
   `When the failure or decline names the delivered-fix guard (\`${DELIVERED_FIX_GUARD_COMMAND}\`), or a failing test expects a value or behaviour the base branch changed after this branch's merge base with it, the base branch's delivered behaviour is the current approved intent: update this branch's stale tests and consumers to it, and never restore the obsolete value or revert the delivered fix to make an old test pass; a later change only supersedes a delivered fix once it is approved onto the base branch, and neither this branch's priority nor its commit dates authorise reverting it.`;
