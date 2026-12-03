@@ -16,6 +16,14 @@
  *                          e.g. ETIMEDOUT, ENOTFOUND, 502/503/504 — and runtime "Error:"
  *                          prefixes from such failures should not be misread as
  *                          lint findings).
+ *   1b. dependency-age    (a known age-only verdict: a `vibe-dependency-age:`
+ *                          line, or pnpm's ERR_PNPM_NO_MATURE_MATCHING_VERSION —
+ *                          every candidate release is inside the configured
+ *                          minimum release age; Issue #5751). Ranked below
+ *                          infrastructure so an unknown registry failure is
+ *                          never mistaken for one, and above code-fix so the
+ *                          skipped-setup noise downstream of the failed install
+ *                          never drives a repair.
  *   2. history-rewrite-required
  *                         (secret scanners judge the COMMIT RANGE, not the
  *                          working tree — see below. Ranked above code-fix
@@ -61,6 +69,13 @@ export type CiFailureCategory =
    * human action clears it (Issue #2726). The step is in `humanStep`.
    */
   | "human-gate"
+  /**
+   * Every candidate release is still inside the configured minimum release
+   * age (Issue #5751). No commit can change that until a release becomes
+   * eligible, so no CI-fix attempt is spent and no model is called. The
+   * declared detail is in `ageDetail`.
+   */
+  | "dependency-age"
   | "unknown";
 
 /** Result of classifying a CI failure. */
@@ -77,6 +92,11 @@ export interface CiFailureClassification {
    * influence the log it came from. Absent for every other category.
    */
   humanStep?: string;
+  /**
+   * The detail a `dependency-age` verdict declared (bounded and neutralised
+   * like {@link humanStep}). Absent for every other category.
+   */
+  ageDetail?: string;
 }
 
 /** Annotation shape — a subset of the GitHub check annotation payload. */
@@ -97,6 +117,20 @@ import { redactSecrets } from "./secret_redaction.ts";
 export const HUMAN_STEP_MAX_LENGTH = 300;
 
 const HUMAN_GATE_TOKEN = "vibe-human-gate:";
+
+/**
+ * Line token an age-aware repo script prints when every candidate release is
+ * inside the configured minimum release age (Issue #5751).
+ */
+export const DEPENDENCY_AGE_TOKEN = "vibe-dependency-age:";
+
+/**
+ * Lower-cased registry error codes that mean "only too-young releases match"
+ * and nothing else (Issue #5751).
+ */
+const DEPENDENCY_AGE_TEXT_PATTERNS: ReadonlyArray<string> = [
+  "err_pnpm_no_mature_matching_version",
+];
 
 /** GitHub Actions' per-line ISO-8601 timestamp, e.g. `2026-09-27T03:18:00.0000000Z`. */
 const LOG_TIMESTAMP_PREFIX =
@@ -361,7 +395,8 @@ export function classifyCiFailure(
   const lowerName = checkName.toLowerCase();
 
   // ---- Human gate (Issue #2726) — the check's own declaration wins ----
-  const humanStep = findHumanStep(annotationTexts(annotations, logExcerpt));
+  const texts = annotationTexts(annotations, logExcerpt);
+  const humanStep = findDeclaredLine(texts, HUMAN_GATE_TOKEN);
   if (humanStep !== undefined) {
     return {
       category: "human-gate",
@@ -383,6 +418,28 @@ export function classifyCiFailure(
       category: "infrastructure",
       reason: `infrastructure failure: ${matchedInfra[0]}`,
       signals: [`check:${lowerName}`, ...matchedInfra.map((m) => `text:${m}`)],
+    };
+  }
+
+  // ---- Dependency-age signals (Issue #5751) ----
+  // Below infrastructure: a registry outage is not an age verdict. Above
+  // code-fix: the install failed, so the test/lint noise after it is skipped
+  // setup, not a defect to repair.
+  const ageDetail = findDeclaredLine(texts, DEPENDENCY_AGE_TOKEN);
+  const matchedAgeText = DEPENDENCY_AGE_TEXT_PATTERNS.filter((p) =>
+    haystack.includes(p)
+  );
+  if (ageDetail !== undefined || matchedAgeText.length > 0) {
+    return {
+      category: "dependency-age",
+      reason:
+        "every candidate release is inside the configured minimum release age",
+      signals: [
+        `check:${lowerName}`,
+        ...(ageDetail !== undefined ? [`text:${DEPENDENCY_AGE_TOKEN}`] : []),
+        ...matchedAgeText.map((m) => `text:${m}`),
+      ],
+      ...(ageDetail !== undefined ? { ageDetail } : {}),
     };
   }
 
@@ -529,7 +586,10 @@ function buildHaystack(
  * Prefixes are peeled procedurally rather than by one regex so that runs of
  * whitespace cannot make the match backtrack.
  */
-function findHumanStep(texts: ReadonlyArray<string>): string | undefined {
+function findDeclaredLine(
+  texts: ReadonlyArray<string>,
+  token: string,
+): string | undefined {
   for (const text of texts) {
     for (const line of text.split("\n")) {
       let content = line.trimStart();
@@ -538,9 +598,9 @@ function findHumanStep(texts: ReadonlyArray<string>): string | undefined {
       if (errorPrefix !== undefined) {
         content = content.slice(errorPrefix.length).trimStart();
       }
-      if (!content.startsWith(HUMAN_GATE_TOKEN)) continue;
+      if (!content.startsWith(token)) continue;
       const step = flattenControlCharacters(
-        content.slice(HUMAN_GATE_TOKEN.length),
+        content.slice(token.length),
       ).trim();
       if (step.length === 0) continue;
       return truncateWholeCharacters(

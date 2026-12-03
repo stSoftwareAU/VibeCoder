@@ -908,3 +908,62 @@ Deno.test("ci_failure_classifier - bare 500 and 4xx download responses stay code
     assertEquals(result.category, "code-fix-required", message);
   }
 });
+
+// ---------------------------------------------------------------------------
+// Issue #5751 — known age-only failures are their own category
+// ---------------------------------------------------------------------------
+
+Deno.test("Issue #5751 - a declared vibe-dependency-age line classifies as dependency-age with its detail", () => {
+  const result = classifyCiFailure(
+    "test",
+    [],
+    [
+      "2026-12-03T01:00:00.0000000Z ##[error]vibe-dependency-age: serde 1.0.300 " +
+      "is inside the 72h window; earliest eligibility 2026-12-05T00:00:00Z",
+    ].join("\n"),
+  );
+  assertEquals(result.category, "dependency-age");
+  assertEquals(
+    result.ageDetail,
+    "serde 1.0.300 is inside the 72h window; earliest eligibility 2026-12-05T00:00:00Z",
+  );
+  assertEquals(result.humanStep, undefined);
+});
+
+Deno.test("Issue #5751 - pnpm's no-mature-version code classifies as dependency-age", () => {
+  const result = classifyCiFailure("install", [
+    {
+      message:
+        "ERR_PNPM_NO_MATURE_MATCHING_VERSION  No matching version found for left-pad@^2.0.0",
+    },
+  ]);
+  assertEquals(result.category, "dependency-age");
+  assertEquals(result.ageDetail, undefined);
+});
+
+Deno.test("Issue #5751 - downstream skipped-setup lint/test noise does not outrank an age verdict", () => {
+  const result = classifyCiFailure(
+    "deno check",
+    [{ message: "error: TS2307 Cannot find module 'npm:left-pad'" }],
+    "vibe-dependency-age: left-pad 2.0.0 is inside the 24h window\nProcess completed with exit code 1",
+  );
+  assertEquals(result.category, "dependency-age");
+});
+
+Deno.test("Issue #5751 - an unknown registry failure stays infrastructure, never an age verdict", () => {
+  const result = classifyCiFailure(
+    "install",
+    [],
+    "getaddrinfo ENOTFOUND registry.npmjs.org\nvibe-dependency-age: left-pad 2.0.0",
+  );
+  assertEquals(result.category, "infrastructure");
+});
+
+Deno.test("Issue #5751 - a real test failure without an age signal is not an age verdict", () => {
+  const result = classifyCiFailure(
+    "test",
+    [],
+    "FAILED tests/foo_test.ts\nminimum release age mentioned in a test name\nProcess completed with exit code 1",
+  );
+  assertEquals(result.category, "code-fix-required");
+});

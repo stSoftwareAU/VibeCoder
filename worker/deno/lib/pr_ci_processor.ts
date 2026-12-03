@@ -1863,6 +1863,31 @@ async function _processCiWithHeartbeat(
     };
   }
 
+  // Issue #5751: an age-only verdict cannot be fixed by any commit until a
+  // release ages into eligibility. Stand down before the agent and the cap:
+  // no model call, no attempt, no comment, no rerun. The next poll re-reads
+  // the check deterministically, so the recheck after eligibility (or after a
+  // registry or base change) is free.
+  if (failureClassification.category === "dependency-age") {
+    logger.info(
+      "CI fix stood down: every candidate release is inside the configured " +
+        "minimum release age (Issue #5751)",
+      { repo, prNumber, checkName, signature },
+    );
+    return {
+      ok: true,
+      value: {
+        processed: false,
+        changesPushed: false,
+        annotationCount: annotations.length,
+        retryCount: newRetryCount,
+        summary:
+          `PR #${prNumber} (${checkName}) — every candidate release is inside ` +
+          `the configured minimum release age; no CI-fix attempt spent`,
+      },
+    };
+  }
+
   const priorAttempts = markerState.markers.attempts.get(signature) ?? [];
   const attemptCount = countAttempts(markerState.markers, signature);
   logger.info("Auto-fix failure signature", {

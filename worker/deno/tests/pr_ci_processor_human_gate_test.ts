@@ -471,3 +471,31 @@ Deno.test("human gate - a non-gate failure on the same PR still takes the cap-an
     "expected the history-rewrite escalation",
   );
 });
+
+// ---------------------------------------------------------------------------
+// Issue #5751 — an age-only verdict stands the lane down with no model call
+// ---------------------------------------------------------------------------
+
+Deno.test("Issue #5751 - an age-only CI failure spends no agent run, attempt, comment or label across passes", async () => {
+  const state = newPrState();
+  const input = makeInput(
+    "test",
+    "vibe-dependency-age: left-pad 1.4.0 is inside the 72h minimum release " +
+      "age; earliest eligibility 2026-12-05T00:00:00Z\n" +
+      "error: TS2345 skipped setup - module not installed",
+  );
+  for (const head of ["a".repeat(40), "b".repeat(40), "a".repeat(40)]) {
+    const result = await runPass(state, input, head);
+    assertEquals(result.processed, false);
+    assertEquals(result.changesPushed, false);
+    assertStringIncludes(result.summary, "minimum release age");
+  }
+  assertEquals(
+    state.agentRuns,
+    0,
+    "no model call while no release is eligible",
+  );
+  assertEquals(state.posted, [], "no PR churn");
+  assertEquals(state.labelCalls, [], "no needs-human escalation");
+  assertEquals(state.errors, []);
+});
