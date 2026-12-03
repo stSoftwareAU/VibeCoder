@@ -715,6 +715,8 @@ export interface MilestoneScope {
    * `isMilestoneOpen.isDependencyLanded` when omitted.
    */
   isDependencyLanded?: (issueNumber: number) => Promise<boolean>;
+  /** Successful production deployment of the prerequisite revision. */
+  isDependencyDeployed?: DependencyLandedLookup;
 }
 
 /**
@@ -724,7 +726,10 @@ export interface MilestoneScope {
  */
 export type OpenMilestoneLookup =
   & ((title: string) => Promise<boolean> | boolean)
-  & { isDependencyLanded?: DependencyLandedLookup };
+  & {
+    isDependencyLanded?: DependencyLandedLookup;
+    isDependencyDeployed?: DependencyLandedLookup;
+  };
 
 /**
  * Build the lazy open-milestone lookup behind {@link MilestoneScope}
@@ -770,6 +775,12 @@ export function createOpenMilestoneLookup(
     repo,
     undefined,
     ghFn ?? runGhCommand,
+  );
+  lookup.isDependencyDeployed = createDependencyLandedLookup(
+    repo,
+    undefined,
+    ghFn ?? runGhCommand,
+    { requireDeployment: true },
   );
   return lookup;
 }
@@ -852,9 +863,8 @@ export function describeDependencyBlockers(
  *
  * Unlike the cross-milestone hold, a closed prerequisite in the candidate's own
  * milestone is not satisfied on close: its code may sit only on the milestone
- * branch. It is satisfied only when its code is on the default branch — the
- * same rule as a closed prerequisite with no milestone, or one whose milestone
- * has closed or whose landed lookup confirms it.
+ * branch. It is satisfied only by successful production deployment evidence
+ * for the delivered revision, including closed or absent milestones.
  */
 async function deploymentPrerequisiteBlocker(
   repo: string,
@@ -880,18 +890,24 @@ async function deploymentPrerequisiteBlocker(
   }
   if (state.state === "OPEN") return pending();
   const milestone = state.milestone;
-  // A closed prerequisite with no milestone went straight to the default
-  // branch. Without a scope, the pre-#2173 rule applies.
-  if (!milestone || !milestoneScope) return undefined;
+  const deployed = milestoneScope?.isDependencyDeployed ??
+    milestoneScope?.isMilestoneOpen.isDependencyDeployed;
   try {
-    if (!(await milestoneScope.isMilestoneOpen(milestone))) return undefined;
-    const landed = milestoneScope.isDependencyLanded ??
-      milestoneScope.isMilestoneOpen.isDependencyLanded;
-    if (landed && await landed(dep)) return undefined;
+    if (deployed && await deployed(dep)) return undefined;
   } catch {
-    // An unreadable open-milestone or landed lookup fails safe — blocked.
+    // Missing or unreadable deployment evidence fails safe — blocked.
   }
-  return pending(milestone);
+  // Only describe an open milestone as holding deployment when confirmed.
+  if (milestone && milestoneScope) {
+    try {
+      if (await milestoneScope.isMilestoneOpen(milestone)) {
+        return pending(milestone);
+      }
+    } catch {
+      return pending(milestone);
+    }
+  }
+  return pending();
 }
 
 /**
@@ -932,14 +948,11 @@ async function deploymentPrerequisiteBlocker(
  * `Depends on deployment of #N`, same repo only). Such a prerequisite is held
  * even when it is closed and sits in the candidate's own milestone — its code
  * may exist only on the milestone branch, and a claimed verification would
- * then find nothing to verify and repeat forever. It is satisfied only once
- * its code is on the default branch: closed with no milestone, its milestone
- * closed, or the landed lookup confirming it. An open prerequisite, an
- * unreadable one, or an unreadable open-milestone or landed lookup stays
- * blocked. The blocker is marked `deploymentPending` and, when a milestone
- * holds it, `heldByMilestone`. Without `milestoneScope` a closed prerequisite
- * is satisfied, as the pre-#2173 hold already does. The body read is reused,
- * not repeated.
+ * then find nothing to verify and repeat forever. It is satisfied only by
+ * successful production deployment of the delivered revision. Closure,
+ * merge ancestry alone, or missing/unreadable deployment evidence never
+ * releases this hold. The blocker is marked `deploymentPending` and, when
+ * a milestone holds it, `heldByMilestone`. The body read is reused.
  */
 export async function isDependencyBlocked(
   repo: string,
