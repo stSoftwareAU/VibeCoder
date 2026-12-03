@@ -157,8 +157,12 @@ recovery. That all-met `narrow-scope` uses a closing-only note, not the slice
 note: it tells the run no new feature work remains, to verify each `met` entry
 and finish the closing deliverables (targeted tests, quality gate, PR summary),
 and on further unchanged repeats it says to commit, run only the targeted tests,
-write the summary and stop. At claim time there is no checkout, so that override
-does not apply. One timeout still resumes and none still proceeds whatever the
+write the summary and stop. At claim time there is no checkout, so before a
+`decompose` verdict drops the floor the claim lookup reads the same PR summary
+from the exact issue branch through the GitHub API, and the same override turns
+an all-met branch into `narrow-scope`, which keeps the floor. When that read
+fails, or more than one issue branch exists, the floor stays and the reason is
+logged. One timeout still resumes and none still proceeds whatever the
 clarity verdict, so scope alone never splits an approved issue. It reuses
 the attempt tally, WIP preservation, the adaptive claim runway, the transient
 cooldown, the dependency gate and the audited planning hand-off. It adds no

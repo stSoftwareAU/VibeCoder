@@ -248,3 +248,122 @@ Deno.test("claim evidence #5726 - a too_complex body with two fingerprint-less t
   const control = await lookup(mk("Fix the typo in the README heading."));
   assertEquals("decomposeBeforeAgentCall" in control.evidence, false);
 });
+
+/**
+ * A `gh` double that answers the issue view from `payload` and the branch
+ * reads from `refs` and `summary` (Issue #5726). A string `summary` is the
+ * file; an Error is thrown as the `gh api` failure.
+ */
+function ghWithBranch(
+  p: unknown,
+  refs: string,
+  summary: string | Error,
+): { fn: (args: string[]) => Promise<string>; calls: string[][] } {
+  const issue = ghReturning(p);
+  const calls: string[][] = [];
+  return {
+    calls,
+    fn: (args: string[]) => {
+      calls.push(args);
+      if (args[0] !== "api") return issue.fn(args);
+      const path = args.find((a) => a.startsWith("repos/")) ?? "";
+      if (path.includes("/git/matching-refs/heads/issue-5726")) {
+        return Promise.resolve(refs);
+      }
+      if (
+        path.includes(
+          "/contents/docs/archive/pr-summaries/pr-summary-5726.md?ref=",
+        )
+      ) {
+        return summary instanceof Error
+          ? Promise.reject(summary)
+          : Promise.resolve(summary);
+      }
+      return Promise.reject(new Error(`unexpected gh call: ${args.join(" ")}`));
+    },
+  };
+}
+const BRANCH_REFS =
+  "refs/heads/issue-5726-self-heal\nrefs/heads/issue-57260-x\n";
+const closure = (statuses: string[]) =>
+  `## Acceptance Criteria\n\n<!-- vibe-spec-review inputs="diff+issue-body" -->\n\n${
+    statuses.map((s, i) => `- **${s}** — Criterion ${i + 1} — reviewer: ${s}`)
+      .join("\n")
+  }\n`;
+const lookupWith = (gh: { fn: (args: string[]) => Promise<string> }) =>
+  fetchIssueClaimEvidence({
+    repo: "stSoftwareAU/VibeCoder",
+    issueNumber: 5726,
+    ghCommandFn: gh.fn,
+    fleetAuthors: FLEET,
+  });
+
+Deno.test("claim evidence #5726 - a branch whose PR summary records every criterion met keeps the floor instead of decomposing", async () => {
+  const gh = ghWithBranch(payload({}), BRANCH_REFS, closure(["met", "met"]));
+  const result = await lookupWith(gh);
+  assertEquals(result.lookupError, undefined);
+  assertEquals(result.warning, undefined);
+  assertEquals(result.evidence.previousExecuteTimeout, true);
+  assertEquals("decomposeBeforeAgentCall" in result.evidence, false);
+  const read = gh.calls.find((c) => c.some((a) => a.includes("/contents/")));
+  assert(read !== undefined, "the branch summary must be read");
+  assertStringIncludes(read!.join(" "), "ref=issue-5726-self-heal");
+});
+
+Deno.test("claim evidence #5726 - a branch with remaining criteria still decomposes before any agent call", async () => {
+  const gh = ghWithBranch(
+    payload({}),
+    BRANCH_REFS,
+    closure(["met", "partial"]),
+  );
+  const result = await lookupWith(gh);
+  assertEquals(result.warning, undefined);
+  assertEquals(result.evidence.decomposeBeforeAgentCall, true);
+});
+
+Deno.test("claim evidence #5726 - a branch without a PR summary decomposes as before", async () => {
+  const gh = ghWithBranch(
+    payload({}),
+    BRANCH_REFS,
+    new Error("gh: Not Found (HTTP 404)"),
+  );
+  const result = await lookupWith(gh);
+  assertEquals(result.warning, undefined);
+  assertEquals(result.evidence.decomposeBeforeAgentCall, true);
+});
+
+Deno.test("claim evidence #5726 - a failed branch summary read keeps the floor and is reported", async () => {
+  const gh = ghWithBranch(
+    payload({}),
+    BRANCH_REFS,
+    new Error("gh: API rate limit exceeded (HTTP 403)"),
+  );
+  const result = await lookupWith(gh);
+  assertEquals(result.lookupError, undefined);
+  assert(result.warning !== undefined);
+  assertStringIncludes(result.warning!, "rate limit");
+  assertStringIncludes(result.warning!, "keeping the runway floor");
+  assertEquals(result.evidence.previousExecuteTimeout, true);
+  assertEquals("decomposeBeforeAgentCall" in result.evidence, false);
+});
+
+Deno.test("claim evidence #5726 - two issue branches make the exact branch ambiguous, so the floor stays", async () => {
+  const gh = ghWithBranch(
+    payload({}),
+    `${BRANCH_REFS}refs/heads/issue-5726\n`,
+    closure(["met", "partial"]),
+  );
+  const result = await lookupWith(gh);
+  assertStringIncludes(result.warning ?? "", "ambiguous");
+  assertEquals("decomposeBeforeAgentCall" in result.evidence, false);
+});
+
+Deno.test("claim evidence #5726 - the branch is read only for a decompose verdict", async () => {
+  const gh = ghWithBranch(
+    payload({ fps: [FP1, FP2] }),
+    BRANCH_REFS,
+    closure(["met"]),
+  );
+  await lookupWith(gh);
+  assertEquals(gh.calls.filter((c) => c[0] === "api").length, 0);
+});

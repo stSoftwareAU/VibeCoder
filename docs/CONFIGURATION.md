@@ -2486,7 +2486,12 @@ before any billed agent call and needs no execute runway. The claim logs one
 `[adaptive-floor] o/r#222: no adaptive floor — repeated no-progress timeouts:
 the next run hands the issue to planning before any agent call (Issue #5726)`.
 Every other verdict (`resume`, `narrow-scope`, `proceed`, `defer-external`)
-leaves the floor as above. A reply without a `body` string, or without a
+leaves the floor as above. Before a `decompose` verdict is used, the lookup
+reads the exact issue branch's PR summary (two `gh api` calls, made only for
+that verdict). A branch whose summary records every assessed criterion met
+narrows instead, so it keeps the floor. When that read fails for any reason
+other than a missing summary, or more than one issue branch exists, the floor
+stays and a `Claim-evidence branch summary unread` warning is logged. A reply without a `body` string, or without a
 `title` string, is a lookup error: it is logged and the claim proceeds on the plain runway floor. The claim-time
 read can be stale, so the execute phase re-reads the decision and is what
 actually hands off; if that hand-off is refused or fails it falls back to

@@ -184,7 +184,7 @@ export interface SelfHealInput {
   oversizedByClarity: boolean;
   /**
    * Acceptance criteria the branch's PR summary assesses, and how many remain
-   * `partial` or `missing`; null when unknown (e.g. at claim time).
+   * `partial` or `missing`; null when unknown (no branch or no summary yet).
    */
   branchCriteria: BranchCriteria | null;
 }
