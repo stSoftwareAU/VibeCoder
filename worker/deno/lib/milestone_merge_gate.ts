@@ -283,7 +283,8 @@ export type TypeCheckRunner = (
  * so the manifest is stripped before parsing rather than quietly losing the
  * repo's own task to a `JSON.parse` failure. A manifest that still cannot be
  * read falls back to a whole-tree `deno check`, which type-checks the same
- * files with default flags.
+ * files with default flags. {@link findTypeCheckProjects} withholds that
+ * fallback from a project with a nested Deno project (Issue #5749).
  */
 async function resolveCheckArgs(manifestPath: string): Promise<string[]> {
   return (await readManifestTasks(manifestPath)).includes("check")
@@ -347,7 +348,12 @@ export async function readManifestTasks(
 }
 
 /**
- * The type check to run for every Deno project in a tree.
+ * The type check to run for every project in a tree.
+ *
+ * A Deno project with no `check` task and another Deno project beneath it is
+ * omitted (Issue #5749): Deno applies the cwd's config to every file, so the
+ * invented whole-tree check could only misapply the outer config to the nested
+ * project, which is checked with its own configuration instead.
  *
  * @param repoDir - Root of the merged working tree
  * @returns Every project to check; empty when the tree defines none
@@ -356,14 +362,22 @@ export async function findTypeCheckProjects(
   repoDir: string,
 ): Promise<TypeCheckProject[]> {
   const found: TypeCheckProject[] = [];
-  for (const project of await findProjectManifests(repoDir)) {
-    found.push({
-      dir: project.dir,
-      kind: project.kind,
-      args: project.kind === "cargo"
-        ? await cargoCheckArgs(project.dir)
-        : await resolveCheckArgs(project.manifest),
-    });
+  const manifests = await findProjectManifests(repoDir);
+  for (const project of manifests) {
+    if (project.kind === "cargo") {
+      found.push({
+        dir: project.dir,
+        kind: project.kind,
+        args: await cargoCheckArgs(project.dir),
+      });
+      continue;
+    }
+    const args = await resolveCheckArgs(project.manifest);
+    const hasNestedDeno = manifests.some((other) =>
+      other.kind === "deno" && other.dir.startsWith(`${project.dir}/`)
+    );
+    if (args[0] === "check" && hasNestedDeno) continue;
+    found.push({ dir: project.dir, kind: project.kind, args });
   }
   return found;
 }
