@@ -2,14 +2,13 @@
 
 ## Summary
 
-Before this change, two or more execute-phase timeouts with unknown progress
-on an issue with no size signal returned `proceed`. Progress is unknown when the
+Before this change, two or more execute-phase timeouts with unknown progress on
+an issue with no size signal returned `proceed`. Progress is unknown when the
 newest two did not record two different work fingerprints, usually because one
 recorded none. `proceed` sends the same full-size prompt to another host, which
 criterion 4 rules out. `decideSelfHealRecovery` now returns `narrow-scope` for
-this case. It never returns `decompose`, because unknown progress is no
-evidence for a split. Further such timeouts climb the existing narrow-scope
-rungs.
+this case. It never returns `decompose`, because unknown progress is no evidence
+for a split. Further such timeouts climb the existing narrow-scope rungs.
 
 The rule compares execute-phase timeouts only, so a check-phase timeout between
 them cannot hide progress. When the two execute fingerprints on either side of a
@@ -26,8 +25,8 @@ external stalls is still not done. Part of #5726.
   that protection (Issue #4147: scope alone never splits) and still avoids
   repeating the same prompt.
 - A timeout that preserves work or resumes a branch records a fingerprint
-  (`run_wip_preservation.ts`). A fingerprint-less execute timeout is therefore
-  a fresh run that kept nothing, a failed `git ls-tree`, a token cut by the
+  (`run_wip_preservation.ts`). A fingerprint-less execute timeout is therefore a
+  fresh run that kept nothing, a failed `git ls-tree`, a token cut by the
   900-character bound, or a tally entry from before fingerprints shipped.
 
 ### Essential Design Decisions
@@ -42,9 +41,9 @@ external stalls is still not done. Part of #5726.
 - For this rule the escalation paragraph is headed "Earlier timeouts showed no
   progress", not "Earlier narrowed runs changed nothing". Timeouts from before
   this change ran as `proceed`, not narrowed. The shared rung text (for example
-  "The smaller slice changed nothing either") is unchanged, so on the first
-  run after deploy it can name a narrowed run that never happened. That costs
-  prompt text only.
+  "The smaller slice changed nothing either") is unchanged, so on the first run
+  after deploy it can name a narrowed run that never happened. That costs prompt
+  text only.
 - Criterion 4's event-driven backoff for external stalls is not in this diff.
   `defer-external` is still decided and logged only.
 
@@ -86,9 +85,9 @@ flowchart TD
   `worker/deno/tests/claim_evidence_lookup_test.ts` — reviewer: partial —
   reason: the reviewer gave two reasons. First, the decision runs only after the
   claim. But `claim_evidence_lookup.ts` already reads it before claiming,
-  through `decideSelfHealFromThread` (covered by `claim_evidence_lookup_test.ts`).
-  Second, productive runs were classed as unknown progress behind a check-phase
-  timeout. Commit 6ad5ad993 fixed that.
+  through `decideSelfHealFromThread` (covered by
+  `claim_evidence_lookup_test.ts`). Second, productive runs were classed as
+  unknown progress behind a check-phase timeout. Commit 6ad5ad993 fixed that.
 - **met** — Resume useful checkpoints from the exact issue branch; never restart
   from scratch when valid WIP exists. Give productive runs the existing bounded
   runway where available; do not remove hard limits or multiply token budgets
@@ -128,8 +127,8 @@ flowchart TD
   `worker/deno/tests/self_heal_concurrent_claim_5726_test.ts`,
   `worker/deno/tests/self_heal_completion_5726_test.ts` — reviewer: partial —
   reason: the reviewer found one untruthful piece of evidence, which is now
-  fixed. A false escalation claim behind a check-phase timeout is covered by
-  the check-phase test. The heading claim is covered by the rungs test, which
+  fixed. A false escalation claim behind a check-phase timeout is covered by the
+  check-phase test. The heading claim is covered by the rungs test, which
   asserts "Earlier timeouts showed no progress".
 - **met** — Update canonical design/workflow guidance. Coordinate with #5725
   (dependency deadlocks); no second scheduler or duplicate retry mechanism. —
@@ -146,36 +145,35 @@ flowchart TD
 - **violation** — A new case re-reads the text it now reaches: the
   unknown-progress decision reached the "Earlier narrowed runs changed nothing"
   heading and the "previous slice was still too large" verdict, and both can be
-  false for it — evidence: `worker/deno/lib/self_heal_recovery.ts:588` —
-  reason: fixed in this diff (6ad5ad993 gives `progressUnknown` its own heading
-  and verdict, and the rungs test asserts both)
+  false for it — evidence: `worker/deno/lib/self_heal_recovery.ts:588` — reason:
+  fixed in this diff (6ad5ad993 gives `progressUnknown` its own heading and
+  verdict, and the rungs test asserts both)
 - **clean** — These review-enforced rules were checked and found compliant:
-  Australian English; nothing exists only for a test to read
-  (`progressUnknown` is read by `buildNarrowScopeBaseNote`); a new branch must
-  be reachable by the input it exists for; a new path to an existing outcome
-  keeps its guards (the all-met override through `narrowOrSplit`); every
-  changed call site has a test that goes red without it; replacing a rule
-  deletes the old one, and both docs and the module header were updated; no
-  dummy or "how" tests. The reviewer confirmed that each edited expectation
-  still fails without the new code. It also noted optionally that the `stalled`
-  loop restated the "both defined and different" rule. That is fixed:
-  `progressed()` is shared.
+  Australian English; nothing exists only for a test to read (`progressUnknown`
+  is read by `buildNarrowScopeBaseNote`); a new branch must be reachable by the
+  input it exists for; a new path to an existing outcome keeps its guards (the
+  all-met override through `narrowOrSplit`); every changed call site has a test
+  that goes red without it; replacing a rule deletes the old one, and both docs
+  and the module header were updated; no dummy or "how" tests. The reviewer
+  confirmed that each edited expectation still fails without the new code. It
+  also noted optionally that the `stalled` loop restated the "both defined and
+  different" rule. That is fixed: `progressed()` is shared.
 
 ## Test Plan
 
 - Added, in `worker/deno/tests/self_heal_recovery_5726_test.ts`:
   - "two execute-phase timeouts with unknown progress narrow instead of
     re-running the same prompt (Issue #5726)". The planning hand-off is
-    available, so a wrong split would show as `decompose`. Controls: one
-    timeout resumes, FP1→FP2 resumes, FP1→FP1 decomposes.
+    available, so a wrong split would show as `decompose`. Controls: one timeout
+    resumes, FP1→FP2 resumes, FP1→FP1 decomposes.
   - "unknown-progress timeouts climb the rungs from the last pair that showed
     progress (Issue #5726)".
-  - "a check-phase timeout between execute timeouts does not hide their
-    progress (Issue #5726)".
+  - "a check-phase timeout between execute timeouts does not hide their progress
+    (Issue #5726)".
   - "an all-met branch with unknown-progress timeouts narrows to the closing
     deliverables (Issue #5726)".
-  - "a slow check stays a resume and a size signal still decomposes
-    (Issue #5726)".
+  - "a slow check stays a resume and a size signal still decomposes (Issue
+    #5726)".
 - Added, in `worker/deno/tests/execute_phase_self_heal_5726_test.ts`:
   "execute_phase self-heal - two fingerprint-less timeouts with no size signal
   narrow the scope without a hand-off (Issue #5726)". It goes through
@@ -205,8 +203,8 @@ flowchart TD
   - The self-heal test files (`self_heal_recovery_5726_test.ts`,
     `execute_phase_self_heal_5726_test.ts`, `claim_evidence_lookup_test.ts`,
     `self_heal_claim_gates_5726_test.ts`, `self_heal_completion_5726_test.ts`,
-    `self_heal_concurrent_claim_5726_test.ts`, `run_core_adaptive_claim_test.ts`)
-    passed.
+    `self_heal_concurrent_claim_5726_test.ts`,
+    `run_core_adaptive_claim_test.ts`) passed.
   - The full `./quality.sh < /dev/null` passed with skipped checks. Config
     integration and checkov were skipped because neither is configured in the
     container.
