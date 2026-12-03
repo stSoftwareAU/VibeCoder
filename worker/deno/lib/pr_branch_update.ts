@@ -388,16 +388,31 @@ export interface PrBranchExecutionDeps {
    *
    * GitHub's update-branch merge happens server-side, where the delivered-fix
    * guard never sees it. When this is set, a behind PR whose own files overlap
-   * what the base delivered — or whose overlap could not be checked — is
-   * updated through the guarded local merge instead of `requestReadyRefresh`;
-   * an independent PR keeps the GitHub refresh. Omit it and every behind PR
-   * takes the GitHub refresh exactly as before.
+   * what the base delivered — or whose overlap could not be checked — must
+   * pass {@link trialMergeDeliveredFixCheck} before `requestReadyRefresh`
+   * runs; an independent PR goes straight to the refresh. Omit it and every
+   * behind PR takes the GitHub refresh exactly as before.
    */
   deliveredFixOverlap?: (
     repo: string,
     baseBranch: string,
     headBranch: string,
   ) => Promise<DeliveredFixOverlap>;
+  /**
+   * Local, no-push trial merge checked by the delivered-fix guard
+   * (Issue #5691).
+   *
+   * Runs in the repository `setupRepo` prepared, for a behind PR that
+   * overlaps a delivered fix or could not be checked. `ok` lets the GitHub
+   * refresh run with all its gates; otherwise the PR is held this cycle with
+   * `detail` as the evidence. Omit it and such a PR is refreshed unchecked,
+   * with a warning.
+   */
+  trialMergeDeliveredFixCheck?: (params: {
+    repoPath: string;
+    branchName: string;
+    baseBranch: string;
+  }) => Promise<{ ok: true } | { ok: false; detail: string }>;
 }
 
 /**
@@ -1026,6 +1041,55 @@ async function resolvePrLiveState(
   }
 }
 
+/**
+ * Run the Issue #5691 trial merge for a behind PR that overlaps a delivered
+ * fix, returning why it must be held, or undefined when the refresh may run.
+ *
+ * A repository setup that lost a race with another lane (Issue #394) is
+ * reported as contention; any other setup failure, a conflicting trial merge
+ * or a delivered-fix finding holds the PR. Never throws.
+ */
+async function trialMergeHold(
+  deps: PrBranchExecutionDeps,
+  action: PrBranchUpdateAction,
+): Promise<{ contended: boolean; detail: string } | undefined> {
+  const trial = deps.trialMergeDeliveredFixCheck;
+  if (!trial) return undefined;
+  const setup = await deps.setupRepo(action.repo, deps.workDir);
+  if (!setup.ok) {
+    const contention = classifyCloneContention(setup.error);
+    return contention
+      ? {
+        contended: true,
+        detail: `trial merge could not run — ${
+          describeCloneContention(contention)
+        }`,
+      }
+      : {
+        contended: false,
+        detail:
+          `trial merge could not run — repository setup: ${setup.error.message}`,
+      };
+  }
+  try {
+    const verdict = await trial({
+      repoPath: setup.value,
+      branchName: action.branchName,
+      baseBranch: action.baseBranch,
+    });
+    return verdict.ok
+      ? undefined
+      : { contended: false, detail: verdict.detail };
+  } catch (err) {
+    return {
+      contended: false,
+      detail: `trial merge could not run: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    };
+  }
+}
+
 /** True when the PR is finished, so its branch update has nothing left to do. */
 function isFinishedPrState(state: PrLiveState): boolean {
   return state === "MERGED" || state === "CLOSED";
@@ -1227,15 +1291,13 @@ export async function executePrBranchUpdates(
       continue;
     }
 
-    // A plain behind update is not conflict repair. Route it through the
-    // shared ready-check and per-base owner; actual conflicts keep the local
-    // repair path below as the explicit exception.
     // Issue #5691: GitHub's update-branch merge is server-side and never
     // passes the delivered-fix guard. A PR that overlaps a fix the base
-    // delivered — or that could not be checked — keeps the lock it holds and
-    // falls through to the guarded local merge below; an independent PR keeps
-    // the GitHub refresh.
-    let routeThroughGuardedMerge = false;
+    // delivered — or whose overlap could not be checked — keeps the GitHub
+    // refresh and every gate of it, but first a local, no-push trial merge
+    // must clear the delivered-fix guard. A refused trial holds the PR with
+    // the evidence; the next cycle retries it. An independent PR goes
+    // straight to the refresh.
     if (
       action.reason === "behind" && deps.requestReadyRefresh &&
       deps.deliveredFixOverlap
@@ -1245,34 +1307,78 @@ export async function executePrBranchUpdates(
         action.baseBranch,
         action.branchName,
       );
-      if (overlap.status === "overlap") {
-        routeThroughGuardedMerge = true;
-        const shown = overlap.files.slice(0, 5).join(", ");
-        const extra = overlap.files.length > 5
-          ? ` and ${overlap.files.length - 5} more`
-          : "";
-        deps.logger.info(
-          `PR #${action.prNumber} (${action.branchName}) overlaps a fix the ` +
-            `base delivered (${shown}${extra}) — updating through the guarded ` +
-            `local merge so the delivered-fix guard checks the result ` +
-            `(Issue #5691)`,
-          { repo: action.repo, prNumber: action.prNumber },
-        );
-      } else if (overlap.status === "unknown") {
-        routeThroughGuardedMerge = true;
-        deps.logger.info(
-          `PR #${action.prNumber} (${action.branchName}) could not be checked ` +
-            `against delivered fixes (${overlap.detail}) — updating through ` +
-            `the guarded local merge (Issue #5691)`,
-          { repo: action.repo, prNumber: action.prNumber },
-        );
+      if (overlap.status !== "independent") {
+        let why: string;
+        if (overlap.status === "overlap") {
+          const shown = overlap.files.slice(0, 5).join(", ");
+          const extra = overlap.files.length > 5
+            ? ` and ${overlap.files.length - 5} more`
+            : "";
+          why = `overlaps a fix the base delivered (${shown}${extra})`;
+          deps.logger.info(
+            `PR #${action.prNumber} (${action.branchName}) ${why} — ` +
+              `trial-merging locally before the refresh (Issue #5691)`,
+            { repo: action.repo, prNumber: action.prNumber },
+          );
+        } else {
+          why = `could not be checked against delivered fixes ` +
+            `(${overlap.detail})`;
+          deps.logger.warn(
+            `PR #${action.prNumber} (${action.branchName}) ${why} — ` +
+              `trial-merging locally before the refresh (Issue #5691)`,
+            { repo: action.repo, prNumber: action.prNumber },
+          );
+        }
+        if (deps.trialMergeDeliveredFixCheck) {
+          const held = await trialMergeHold(deps, action);
+          if (held !== undefined) {
+            if (held.contended) {
+              contendedCount++;
+            } else {
+              failedCount++;
+            }
+            deps.logger.warn(
+              `PR #${action.prNumber} (${action.branchName}) ${why} — ` +
+                `branch refresh held (Issue #5691): ${held.detail}`,
+              { repo: action.repo, prNumber: action.prNumber },
+            );
+            details.push({
+              repo: action.repo,
+              prNumber: action.prNumber,
+              branchName: action.branchName,
+              status: held.contended ? "contended" : "failed",
+              message: `Held: ${held.detail}`,
+            });
+            if (lockCommentId !== undefined) {
+              await doReleaseLock({
+                repo: action.repo,
+                prNumber: action.prNumber,
+                lockCommentId,
+              });
+            }
+            continue;
+          }
+          deps.logger.info(
+            `PR #${action.prNumber} (${action.branchName}) trial merge ` +
+              `cleared the delivered-fix guard — requesting the refresh ` +
+              `(Issue #5691)`,
+            { repo: action.repo, prNumber: action.prNumber },
+          );
+        } else {
+          deps.logger.warn(
+            `PR #${action.prNumber} (${action.branchName}) ${why} — no trial ` +
+              `merge is wired, so the refresh runs unchecked by the ` +
+              `delivered-fix guard (Issue #5691)`,
+            { repo: action.repo, prNumber: action.prNumber },
+          );
+        }
       }
     }
 
-    if (
-      action.reason === "behind" && deps.requestReadyRefresh &&
-      !routeThroughGuardedMerge
-    ) {
+    // A plain behind update is not conflict repair. Route it through the
+    // shared ready-check and per-base owner; actual conflicts keep the local
+    // repair path below as the explicit exception.
+    if (action.reason === "behind" && deps.requestReadyRefresh) {
       // The shared policy takes its own per-base lock on the repository's
       // oldest PR, which can be this very PR. Release this PR's lock first
       // so the policy never contends with the lane that called it.

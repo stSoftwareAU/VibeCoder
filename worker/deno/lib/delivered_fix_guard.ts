@@ -101,9 +101,12 @@ export function deliveredFixGitFrom(
  *   nor a binding deleted together with its consumers.
  * - `duplicates-delivered-line`: a clean merge kept two copies of a declaration
  *   whose duplicate in one block is a compile error (`static`/`const` items and
- *   `use` lines in `.rs` files; `import` lines and unindented top-level
- *   `const`/`let`/`function`/`class`/`type` declarations in JS/TS files; no
- *   other file type) because the base and the branch each added the same line
+ *   `use` lines in `.rs` files; `import` lines that bind a name (not
+ *   side-effect `import "x";` lines) and unindented top-level
+ *   `const`/`let`/`class`/`type` declarations in JS/TS files; unindented
+ *   top-level `function` declarations only in `.ts`, `.tsx`, `.mts`, `.cts`
+ *   and `.mjs` files, since a duplicated `function` is legal in script-mode
+ *   `.js`, `.jsx` and `.cjs`; no other file type) because the base and the branch each added the same line
  *   at different places, so the result holds more copies than either parent
  *   and two of them sit at the same indentation in the same block. Copies in
  *   separate scopes and repeated statement boilerplate are not reported.
@@ -245,13 +248,21 @@ const LOCKFILE_NAMES: ReadonlySet<string> = new Set([
   "yarn.lock",
   "pnpm-lock.yaml",
 ]);
-// A line whose duplicate in one block is a compile error: `.rs` static/const items and `use` lines; JS/TS `import` lines and unindented top-level const/let/function/class/type declarations; nothing in other file types.
+// A line whose duplicate in one block is a compile error: `.rs` static/const
+// items and `use` lines; JS/TS `import` lines that bind a name (not
+// side-effect `import "x";` lines) and unindented top-level
+// const/let/class/type declarations; unindented top-level `function`
+// declarations only in `.ts`, `.tsx`, `.mts`, `.cts` and `.mjs` (a duplicated
+// `function` is legal in script-mode `.js`, `.jsx` and `.cjs`); nothing in
+// other file types.
 const DUPLICABLE_RUST_ITEM =
   /^(?:pub(?:\([^)]*\))?\s+)?(?:static|const)\s+(?:mut\s+)?[A-Z][A-Z0-9_]*\s*:/;
 const DUPLICABLE_RUST_USE = /^(?:pub(?:\([^)]*\))?\s+)?use\s+\S.*;$/;
-const DUPLICABLE_IMPORT = /^import\s/;
+const DUPLICABLE_IMPORT = /^import\s+(?!["'])\S/;
 const DUPLICABLE_TOP_LEVEL =
-  /^(?:export\s+)?(?:const|let|function|class|type)\s+[A-Za-z_$]/;
+  /^(?:export\s+)?(?:const|let|class|type)\s+[A-Za-z_$]/;
+const DUPLICABLE_FUNCTION = /^(?:export\s+)?function\s+[A-Za-z_$]/;
+const MODULE_FUNCTION_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".mjs"];
 const JS_TS_EXTENSIONS = [
   ".ts",
   ".tsx",
@@ -903,8 +914,11 @@ function isDuplicableDeclaration(raw: string, path: string): boolean {
     return DUPLICABLE_RUST_ITEM.test(text) || DUPLICABLE_RUST_USE.test(text);
   }
   if (!JS_TS_EXTENSIONS.some((ext) => path.endsWith(ext))) return false;
-  return DUPLICABLE_IMPORT.test(text) ||
-    (raw === text && DUPLICABLE_TOP_LEVEL.test(text));
+  if (DUPLICABLE_IMPORT.test(text)) return true;
+  if (raw !== text) return false;
+  if (DUPLICABLE_TOP_LEVEL.test(text)) return true;
+  return DUPLICABLE_FUNCTION.test(text) &&
+    MODULE_FUNCTION_EXTENSIONS.some((ext) => path.endsWith(ext));
 }
 
 /** The working-tree lines of a changed file, rebuilt from a whole-file diff against the base. */

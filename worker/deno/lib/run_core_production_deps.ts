@@ -244,7 +244,7 @@ import {
   ensureLaneWorktree,
   PR_BRANCH_UPDATE_LANE_ID,
 } from "./lane_worktree.ts";
-import { updatePrBranch } from "./git_pull.ts";
+import { trialMergeDeliveredFixCheck, updatePrBranch } from "./git_pull.ts";
 import { runGitCommand } from "./git_timeout.ts";
 import {
   assertSafeGitRef,
@@ -3371,9 +3371,23 @@ export async function createProductionRunCoreDeps(
               workDir,
             ),
           // Issue #5691: a behind PR overlapping a fix the base delivered (or
-          // uncheckable) takes the guarded local merge, not update-branch.
+          // uncheckable) must pass a local, no-push trial merge checked by
+          // the delivered-fix guard before update-branch runs.
           deliveredFixOverlap: (repo, base, head) =>
             fetchDeliveredFixOverlap(repo, base, head, runGhCommand),
+          trialMergeDeliveredFixCheck: async (
+            { repoPath, branchName, baseBranch },
+          ) => {
+            const verdict = await trialMergeDeliveredFixCheck(
+              branchName,
+              baseBranch,
+              { cwd: repoPath },
+            );
+            // Issue #394: leave the lane's worktree detached, as
+            // performBranchUpdate does.
+            await detachLaneWorktreeHead(repoPath);
+            return verdict;
+          },
           // Issue #394: this lane works in its **own** worktree, never in the
           // shared `${WORK_DIR}/<repo>` clone. `setupRepo` opens with
           // `reset --hard` + `clean -fd` + `checkout <default>`, so running it

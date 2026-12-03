@@ -79,18 +79,18 @@ Deno.test("classify: unrelated branch and excluded docs are independent", () => 
       ],
       complete: true,
     }),
-    { status: "independent", deliveredFiles: 5 },
+    { status: "independent" },
   );
 });
 
-Deno.test("classify: delivered prose and lockfiles only is independent with 0", () => {
+Deno.test("classify: delivered prose and lockfiles only is independent", () => {
   assertEquals(
     classifyDeliveredFixOverlap({
       deliveredFiles: ["README.md", "deno.lock"],
       branchFiles: ["README.md", "deno.lock", "worker/deno/lib/x_thing.ts"],
       complete: true,
     }),
-    { status: "independent", deliveredFiles: 0 },
+    { status: "independent" },
   );
 });
 
@@ -101,7 +101,7 @@ Deno.test("classify: short and common stems never match by stem", () => {
       branchFiles: ["src/b/mod.rs"],
       complete: true,
     }),
-    { status: "independent", deliveredFiles: 1 },
+    { status: "independent" },
   );
   assertEquals(
     classifyDeliveredFixOverlap({
@@ -109,7 +109,7 @@ Deno.test("classify: short and common stems never match by stem", () => {
       branchFiles: ["tests/index_test.ts"],
       complete: true,
     }),
-    { status: "independent", deliveredFiles: 1 },
+    { status: "independent" },
   );
 });
 
@@ -136,28 +136,32 @@ Deno.test("classify: incomplete lists with overlap still report overlap", () => 
 
 const DELIVERED_URL = "repos/o/r/compare/feature...main";
 const BRANCH_URL = "repos/o/r/compare/main...feature";
-const JQ = ["--jq", "[.files[]?.filename]"];
+const JQ = [
+  "--jq",
+  'if (.files|type) == "array" then [.files[].filename] else "missing files" end',
+];
 
+/** Answers only the exact `gh api <url> --jq <filter>` args; anything else rejects. */
 function fakeGh(
   answers: Record<string, string | Error>,
-): { gh: (args: string[]) => Promise<string>; calls: string[][] } {
-  const calls: string[][] = [];
-  const gh = (args: string[]): Promise<string> => {
-    calls.push(args);
+): (args: string[]) => Promise<string> {
+  return (args: string[]): Promise<string> => {
     const url = args[1] ?? "";
-    assertEquals(args, ["api", url, ...JQ]);
     const answer = answers[url];
-    if (answer === undefined) {
-      return Promise.reject(new Error(`unexpected URL ${url}`));
+    if (
+      answer === undefined ||
+      JSON.stringify(args) !== JSON.stringify(["api", url, ...JQ])
+    ) {
+      return Promise.reject(new Error(`unexpected gh args ${args.join(" ")}`));
     }
     if (answer instanceof Error) return Promise.reject(answer);
     return Promise.resolve(answer);
   };
-  return { gh, calls };
 }
 
-Deno.test("fetch: queries delivered and branch compares in the right orientation", async () => {
-  const { gh, calls } = fakeGh({
+Deno.test("fetch: reads the delivered and branch compares in the right orientation", async () => {
+  // Swapping the two sides would report prompt_builder.ts instead.
+  const gh = fakeGh({
     [DELIVERED_URL]: JSON.stringify(REAL_DELIVERED),
     [BRANCH_URL]: JSON.stringify(["worker/deno/tests/prompt_builder_test.ts"]),
   });
@@ -165,22 +169,20 @@ Deno.test("fetch: queries delivered and branch compares in the right orientation
     status: "overlap",
     files: ["worker/deno/tests/prompt_builder_test.ts"],
   });
-  assertEquals(calls.map((c) => c[1]).sort(), [DELIVERED_URL, BRANCH_URL]);
 });
 
 Deno.test("fetch: independent branch is independent", async () => {
-  const { gh } = fakeGh({
+  const gh = fakeGh({
     [DELIVERED_URL]: JSON.stringify(REAL_DELIVERED),
     [BRANCH_URL]: JSON.stringify(["worker/deno/lib/unrelated_feature.ts"]),
   });
   assertEquals(await fetchDeliveredFixOverlap("o/r", "main", "feature", gh), {
     status: "independent",
-    deliveredFiles: 5,
   });
 });
 
 Deno.test("fetch: malformed JSON is unknown naming the cause", async () => {
-  const { gh } = fakeGh({
+  const gh = fakeGh({
     [DELIVERED_URL]: "not json",
     [BRANCH_URL]: "[]",
   });
@@ -189,8 +191,18 @@ Deno.test("fetch: malformed JSON is unknown naming the cause", async () => {
   assert(result.status === "unknown" && result.detail.includes("JSON"));
 });
 
+Deno.test("fetch: a compare answer without a files key is unknown naming files", async () => {
+  const gh = fakeGh({
+    [DELIVERED_URL]: JSON.stringify("missing files"),
+    [BRANCH_URL]: "[]",
+  });
+  const result = await fetchDeliveredFixOverlap("o/r", "main", "feature", gh);
+  assertEquals(result.status, "unknown");
+  assert(result.status === "unknown" && result.detail.includes("files"));
+});
+
 Deno.test("fetch: non-string array member is unknown", async () => {
-  const { gh } = fakeGh({
+  const gh = fakeGh({
     [DELIVERED_URL]: "[1]",
     [BRANCH_URL]: "[]",
   });
@@ -201,7 +213,7 @@ Deno.test("fetch: non-string array member is unknown", async () => {
 });
 
 Deno.test("fetch: a gh error is unknown carrying the HTTP status", async () => {
-  const { gh } = fakeGh({
+  const gh = fakeGh({
     [DELIVERED_URL]: new Error(
       "HTTP 404: Not Found (https://api.github.com/repos/o/r/compare/x...y)",
     ),
@@ -215,8 +227,9 @@ Deno.test("fetch: a gh error is unknown carrying the HTTP status", async () => {
   );
 });
 
-Deno.test("fetch: invalid repo and option-shaped ref never call gh", async () => {
-  const { gh, calls } = fakeGh({});
+Deno.test("fetch: invalid repo and option-shaped refs are unknown naming the validation", async () => {
+  const sentinel = "SENTINEL gh was called";
+  const gh = (): Promise<string> => Promise.reject(new Error(sentinel));
   const badRepo = await fetchDeliveredFixOverlap("o/r;rm", "main", "f", gh);
   assertEquals(badRepo.status, "unknown");
   assert(badRepo.status === "unknown" && badRepo.detail.includes("repo"));
@@ -236,7 +249,9 @@ Deno.test("fetch: invalid repo and option-shaped ref never call gh", async () =>
   );
   assertEquals(badHead.status, "unknown");
   assert(badHead.status === "unknown" && badHead.detail.includes("head"));
-  assertEquals(calls.length, 0);
+  for (const result of [badRepo, badBase, badHead]) {
+    assert(result.status === "unknown" && !result.detail.includes(sentinel));
+  }
 });
 
 Deno.test("fetch: exactly 300 delivered files with no overlap is unknown", async () => {
@@ -245,7 +260,7 @@ Deno.test("fetch: exactly 300 delivered files with no overlap is unknown", async
     (_, i) => `src/generated_module_${i}.ts`,
   );
   assertEquals(COMPARE_FILE_LIMIT, 300);
-  const { gh } = fakeGh({
+  const gh = fakeGh({
     [DELIVERED_URL]: JSON.stringify(delivered),
     [BRANCH_URL]: JSON.stringify(["worker/deno/lib/unrelated_feature.ts"]),
   });
@@ -253,4 +268,51 @@ Deno.test("fetch: exactly 300 delivered files with no overlap is unknown", async
     (await fetchDeliveredFixOverlap("o/r", "main", "feature", gh)).status,
     "unknown",
   );
+});
+
+Deno.test("classify: hostile test-marker-shaped paths return promptly with the right result", () => {
+  const run = 20_000;
+  // A long run of test markers ending in a rejecting character: no marker is
+  // stripped, and the two identical stems overlap.
+  const noMarker = `${"_test".repeat(run)}x.ts`;
+  assertEquals(
+    classifyDeliveredFixOverlap({
+      deliveredFiles: [`a/${noMarker}`],
+      branchFiles: [`b/${noMarker}`],
+      complete: true,
+    }),
+    { status: "overlap", files: [`b/${noMarker}`] },
+  );
+  // A long run of the shared marker character then a rejecting one.
+  assertEquals(
+    classifyDeliveredFixOverlap({
+      deliveredFiles: [`a/x${"_".repeat(run)}!.ts`],
+      branchFiles: ["b/unrelated_feature.ts"],
+      complete: true,
+    }),
+    { status: "independent" },
+  );
+  // Exactly one trailing marker is stripped from each side, so both reduce
+  // to `_test` repeated run - 1 times and share a stem.
+  const spec = `tests/${"_test".repeat(run - 1)}.spec.ts`;
+  assertEquals(
+    classifyDeliveredFixOverlap({
+      deliveredFiles: [`lib/${"_test".repeat(run)}.ts`],
+      branchFiles: [spec],
+      complete: true,
+    }),
+    { status: "overlap", files: [spec] },
+  );
+});
+
+Deno.test("fetch: a hostile repo name is rejected promptly as unknown", async () => {
+  const gh = (): Promise<string> => Promise.reject(new Error("SENTINEL"));
+  const result = await fetchDeliveredFixOverlap(
+    `${"a".repeat(20_000)}/${"b".repeat(20_000)}!`,
+    "main",
+    "feature",
+    gh,
+  );
+  assertEquals(result.status, "unknown");
+  assert(result.status === "unknown" && result.detail.includes("invalid repo"));
 });

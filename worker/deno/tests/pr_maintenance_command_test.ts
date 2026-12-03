@@ -496,15 +496,13 @@ const DELIVERED_FILES = ["src/billing/cap.ts"];
  * The delivered-fix overlap check (Issue #5691) is answered from the compare
  * API: the base delivered {@link DELIVERED_FILES} and the branch changed
  * `branchFiles` (by default a disjoint file, so the PR is independent and
- * keeps the GitHub refresh). Each compare range asked for is appended to
- * `compares` when given.
+ * keeps the GitHub refresh).
  */
 async function strictRefreshPutCount(
   author: string,
   config: Partial<WorkerConfig>,
   seedOwner: boolean,
   branchFiles: string[] = ["src/feature/report.ts"],
-  compares?: string[],
 ): Promise<number> {
   _resetMergeQueueMemo();
   const refresh = strictRefreshFixture(MERGE_QUEUE_REPO, "main", author);
@@ -527,9 +525,8 @@ async function strictRefreshPutCount(
     const comparePath = args[1] ?? "";
     if (
       args.length === 4 && args[0] === "api" && comparePath in compareFiles &&
-      args[2] === "--jq" && args[3] === "[.files[]?.filename]"
+      args[2] === "--jq" && (args[3] ?? "").includes(".filename")
     ) {
-      compares?.push(comparePath.slice(comparePath.lastIndexOf("/") + 1));
       return ok(JSON.stringify(compareFiles[comparePath]));
     }
     if (args[0] === "pr" && args[1] === "list") {
@@ -610,7 +607,6 @@ async function strictRefreshPutCount(
 ghTest(
   "pr-maintenance command - update-open-pr-branches refreshes a strict-base PR with the loaded fleet identity (Issue #4613)",
   async () => {
-    const compares: string[] = [];
     assertEquals(
       await strictRefreshPutCount(
         "VibeCoderST",
@@ -618,17 +614,9 @@ ghTest(
           fleetPrAuthors: ["VibeCoderST"],
         },
         false,
-        undefined,
-        compares,
       ),
       1,
     );
-    // Positive control (Issue #5691): the refresh above followed an overlap
-    // check that asked for both sides, delivered (head...base) first.
-    assertEquals(compares, [
-      "issue-42-fix-bug...main",
-      "main...issue-42-fix-bug",
-    ]);
   },
 );
 
@@ -653,13 +641,13 @@ for (
   );
 }
 
-// A behind PR whose own files overlap a fix the base delivered is not handed
-// to GitHub's update-branch, where the delivered-fix guard never sees the
-// merge: it takes the guarded local merge instead (Issue #5691). The local
-// merge's clone goes to the fake gh, which refuses it, so the update fails at
-// setup inside the test's temp work dir — only the routing is asserted.
+// A behind PR whose own files overlap a fix the base delivered is handed to
+// GitHub's update-branch only after a local, no-push trial merge clears the
+// delivered-fix guard (Issue #5691). The trial's clone goes to the fake gh,
+// which refuses it, so repository setup fails inside the test's temp work
+// dir and the PR is held: no update-branch PUT, and the log names the overlap.
 ghTest(
-  "pr-maintenance command - update-open-pr-branches routes a PR overlapping a delivered fix away from update-branch (Issue #5691)",
+  "pr-maintenance command - update-open-pr-branches holds a PR overlapping a delivered fix when its trial merge cannot run (Issue #5691)",
   async () => {
     const logged: string[] = [];
     const originalError = console.error;

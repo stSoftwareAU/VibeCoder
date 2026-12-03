@@ -52,7 +52,10 @@ import { enableAutoMerge } from "../lib/pr_auto_merge.ts";
 import { directMergePr } from "../lib/direct_merge.ts";
 import { getRepoConfig } from "../lib/repo_config.ts";
 import { setupRepo } from "./git_operations.ts";
-import { updatePrBranch } from "../lib/git_pull.ts";
+import {
+  trialMergeDeliveredFixCheck,
+  updatePrBranch,
+} from "../lib/git_pull.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
 import { getWorkerUniqueId } from "../lib/worker_identity.ts";
 import { resolveRunId } from "../lib/audit_journal.ts";
@@ -497,9 +500,14 @@ export const prMaintenanceCommand: PrMaintenanceCommand = {
             workDir || undefined,
           ),
         // Issue #5691: a behind PR overlapping a fix the base delivered (or
-        // uncheckable) takes the guarded local merge, not update-branch.
+        // uncheckable) must pass a local, no-push trial merge checked by the
+        // delivered-fix guard before update-branch runs.
         deliveredFixOverlap: (repo, base, head) =>
           fetchDeliveredFixOverlap(repo, base, head, runGhCommand),
+        trialMergeDeliveredFixCheck: ({ repoPath, branchName, baseBranch }) =>
+          trialMergeDeliveredFixCheck(branchName, baseBranch, {
+            cwd: repoPath,
+          }),
         setupRepo: async (repo: string, wd: string) => {
           const cmdResult = await setupRepo(repo, wd);
           if (!cmdResult.success) {

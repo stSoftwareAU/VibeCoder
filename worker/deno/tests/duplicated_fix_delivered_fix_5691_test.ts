@@ -462,7 +462,7 @@ Deno.test("an indented TS const is not reported, nor an indented Rust const whos
   assertEquals(findings, []);
 });
 
-Deno.test("legal duplicates are not reported: TS interface/enum/var, Python and Java imports, Python classes", async () => {
+Deno.test("legal duplicates are not reported: TS interface/enum/var, side-effect imports, script-mode functions, Python and Java imports, Python classes", async () => {
   const { status, findings } = await findingsForDuplicatedLines([
     { path: "src/options.ts", line: "interface Options {" },
     { path: "src/mode.ts", line: "enum Mode {" },
@@ -470,6 +470,8 @@ Deno.test("legal duplicates are not reported: TS interface/enum/var, Python and 
     { path: "src/tool.py", line: "import os" },
     { path: "src/Tool.java", line: "import java.util.List;" },
     { path: "src/helper.py", line: "class Helper:" },
+    { path: "src/setup_imports.ts", line: 'import "./setup.ts";' },
+    { path: "src/helper.cjs", line: "function helper() {" },
   ]);
   assertEquals(status, "clear");
   assertEquals(findings, []);
@@ -490,10 +492,13 @@ Deno.test("hostile declaration-lookalike lines reach their pattern and are rejec
     { ext: "rs", line: `pub(crate) use ${"a".repeat(run)} x` },
     // DUPLICABLE_IMPORT
     { ext: "ts", line: `import${"a".repeat(run)}` },
+    { ext: "ts", line: `import${" ".repeat(run)}"x";` },
     // DUPLICABLE_TOP_LEVEL
     { ext: "ts", line: `export${" ".repeat(run)}!` },
     { ext: "ts", line: `const${" ".repeat(run)}!` },
     { ext: "ts", line: `export ${" ".repeat(run)}const ${" ".repeat(run)}!` },
+    // DUPLICABLE_FUNCTION
+    { ext: "ts", line: `function${" ".repeat(run)}!` },
   ];
   const lines = hostile.map(({ ext, line }, i) => ({
     path: `src/hostile${i}.${ext}`,

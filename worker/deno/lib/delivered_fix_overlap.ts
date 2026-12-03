@@ -15,8 +15,8 @@ import { assertSafeGitRef } from "./git_ref_args.ts";
 export type DeliveredFixOverlap =
   /** Branch paths that overlap a delivered change, sorted and deduplicated. */
   | { status: "overlap"; files: string[] }
-  /** No overlap; `deliveredFiles` counts the delivered paths considered. */
-  | { status: "independent"; deliveredFiles: number }
+  /** No overlap between the delivered and branch changes. */
+  | { status: "independent" }
   /** The overlap could not be decided. */
   | { status: "unknown"; detail: string };
 
@@ -36,6 +36,13 @@ const COMMON_STEMS = new Set([
   "README",
 ]);
 const DETAIL_LIMIT = 200;
+/**
+ * jq filter for the compare API: the changed filenames, or the string
+ * `"missing files"` when the response has no `files` array, so a response
+ * without the key fails loud instead of reading as "no files changed".
+ */
+const COMPARE_FILES_JQ =
+  'if (.files|type) == "array" then [.files[].filename] else "missing files" end';
 
 /**
  * The module stem of a path: its basename without the last extension and
@@ -99,7 +106,7 @@ export function classifyDeliveredFixOverlap(input: {
         `${COMPARE_FILE_LIMIT}-file limit; no overlap found in what was listed`,
     };
   }
-  return { status: "independent", deliveredFiles: delivered.length };
+  return { status: "independent" };
 }
 
 function firstLine(message: string): string {
@@ -125,7 +132,7 @@ async function compareFiles(
       "api",
       `repos/${repo}/compare/${range}`,
       "--jq",
-      "[.files[]?.filename]",
+      COMPARE_FILES_JQ,
     ]);
   } catch (error) {
     return {
@@ -142,10 +149,14 @@ async function compareFiles(
       }`,
     };
   }
-  if (
-    !Array.isArray(parsed) ||
-    !parsed.every((item) => typeof item === "string")
-  ) {
+  if (!Array.isArray(parsed)) {
+    return {
+      detail: `compare ${range} response has no files array: ${
+        firstLine(output)
+      }`,
+    };
+  }
+  if (!parsed.every((item) => typeof item === "string")) {
     return {
       detail: `compare ${range} did not return a JSON array of strings: ${
         firstLine(output)

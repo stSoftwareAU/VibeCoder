@@ -638,8 +638,11 @@ a regression is undone and the branch is left behind, with the evidence in
 the log. Nothing holds it there: a GitHub-side `update-branch` refresh (the
 branch-update loop and the `behind_target` escalation) merges the base without
 the guard, so the guard covers the worker's own merges only. The branch-update
-loop uses that refresh unless the PR overlaps a delivered fix (Issue #5691):
-an overlapping or uncheckable PR is merged locally through the guard instead. `enforcePreMergeRequirements` (`direct_merge.ts`)
+loop keeps that refresh for every behind PR, but a PR that overlaps a
+delivered fix, or whose overlap could not be checked, must first pass a local,
+no-push trial merge that clears the guard (Issue #5691); a refused trial holds
+the PR with the evidence in the log, and the next cycle retries it.
+`enforcePreMergeRequirements` (`direct_merge.ts`)
 then refuses the merge while CI is pending or failing, while the branch is
 still behind (`behind_target`), or while the head moved since the CI read
 (`head_moved`) — so it merges only once the required checks are green on that
@@ -1380,9 +1383,11 @@ owner while its refreshed checks and merge are pending; a later pass releases
 it after merge, closure, required-check failure or the six-hour expiry. A
 merge-queue base is not refreshed merely for being behind. Conflict resolution
 continues through the explicit conflict-repair path. The branch-update loop
-requests this refresh unless the PR overlaps a delivered fix (Issue #5691); an
-overlapping or uncheckable PR is updated through the guarded local merge
-instead.
+requests this refresh for every behind PR. A PR that overlaps a delivered fix,
+or whose overlap could not be checked, keeps the refresh and its gates, but
+first a local, no-push trial merge must clear the delivered-fix guard
+(Issue #5691); a refused trial holds the PR with the evidence in the log and the
+update details, and the next cycle retries it.
 
 ### Repair merges and refresh attribution (Issue #4943)
 
@@ -1402,8 +1407,10 @@ does not authorise a base merge during its final commit and push. The CI lane
 rechecks its historical failure evidence at that boundary.
 
 Behind-only refreshes continue through `requestReadyBranchUpdate()` and the
-shared owner above, unless the PR overlaps a delivered fix (Issue #5691). Required checks and valid review approval remain gates for
-that request. A merge queue still tests the proposed head and does not need a
+shared owner above. A PR that overlaps a delivered fix, or cannot be checked,
+must first clear a local, no-push trial merge through the delivered-fix guard
+(Issue #5691), and is held until the trial clears. Required checks and valid
+review approval remain gates for that request. A merge queue still tests the proposed head and does not need a
 behind-only refresh. Genuine conflict repairs remain on their conflict-repair
 path.
 

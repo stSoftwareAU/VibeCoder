@@ -1,8 +1,11 @@
 /**
- * Issue #5691: a behind PR that overlaps a fix the base delivered is updated
- * through the guarded local merge rather than GitHub's update-branch refresh,
- * which merges server-side where the delivered-fix guard never looks. An
- * independent PR keeps the GitHub refresh exactly as before.
+ * Issue #5691: GitHub's update-branch refresh merges server-side, where the
+ * delivered-fix guard never looks. A behind PR that overlaps a fix the base
+ * delivered — or whose overlap could not be checked — keeps the #4613
+ * refresh and all its gates, but must first pass a local, no-push trial
+ * merge checked by the guard. A refused trial holds the PR with the evidence;
+ * an independent PR goes straight to the refresh. No behind PR ever takes the
+ * local merge-and-push path.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
@@ -17,6 +20,9 @@ import type { BranchUpdateLockResult } from "../lib/pr_branch_lock.ts";
 import type { DeliveredFixOverlap } from "../lib/delivered_fix_overlap.ts";
 import type { Logger, Result } from "../types.ts";
 
+const REFUSAL =
+  "Delivered-fix guard (Issue #5691): 1 finding(s) — src/replay.ts carries the obsolete value 30840";
+
 interface Recorder {
   infos: string[];
   warnings: string[];
@@ -24,8 +30,10 @@ interface Recorder {
   refreshed: string[];
   /** `performBranchUpdate` calls, as `branch<-base:reason`. */
   localUpdates: string[];
-  /** Ordered lock/update events, for the lock-held assertion. */
-  events: string[];
+  /** Trial merges run, as `repoPath:branch<-base`. */
+  trials: string[];
+  /** Locks released, by lock comment id. */
+  released: number[];
 }
 
 function makeLogger(rec: Recorder): Logger {
@@ -61,49 +69,60 @@ function makeAction(
   };
 }
 
+const INDEPENDENT: DeliveredFixOverlap = { status: "independent" };
+
+/**
+ * Deps whose fakes answer by input: the overlap check answers per head
+ * branch, and the trial refuses exactly the branches in `refusedTrials`.
+ */
 function makeDeps(
   rec: Recorder,
-  overlapByBranch: Record<string, DeliveredFixOverlap> | undefined,
+  overlapByBranch: Record<string, DeliveredFixOverlap>,
+  refusedTrials: ReadonlySet<string>,
   overrides?: Partial<PrBranchExecutionDeps>,
 ): PrBranchExecutionDeps {
   return {
     workDir: "/tmp/work",
     logger: makeLogger(rec),
-    setupRepo: async (repo: string, _workDir: string) =>
-      ({ ok: true, value: `/tmp/work/${repo}` }) as Result<string>,
+    setupRepo: async (repo: string, workDir: string) =>
+      ({ ok: true, value: `${workDir}/${repo}` }) as Result<string>,
     getDefaultBranch: async () => "main",
     performBranchUpdate: async (params) => {
       rec.localUpdates.push(
         `${params.branchName}<-${params.baseBranch}:${params.reason}`,
       );
-      rec.events.push(`local:${params.branchName}`);
-      return {
-        ok: true,
-        value: `Merged ${params.baseBranch} into ${params.branchName}`,
-      };
+      return { ok: true, value: "merged" };
     },
     requestReadyRefresh: async (repo, prNumber, base) => {
       rec.refreshed.push(`${repo}#${prNumber}@${base}`);
-      rec.events.push(`refresh:${prNumber}`);
       return { ok: true, value: undefined };
     },
-    ...(overlapByBranch
-      ? {
-        deliveredFixOverlap: async (
-          repo: string,
-          base: string,
-          head: string,
-        ) => {
-          // Answers by input: an unexpected repo/base/head gets an answer
-          // that sends the PR the wrong way, so miswiring fails the test.
-          if (repo !== "org/repo" || base !== "main") {
-            return { status: "independent", deliveredFiles: 0 } as const;
-          }
-          return overlapByBranch[head] ??
-            ({ status: "independent", deliveredFiles: 0 } as const);
-        },
-      }
-      : {}),
+    deliveredFixOverlap: async (repo, base, head) => {
+      // An unexpected repo or base gets the answer that skips the trial, so
+      // miswiring fails the test.
+      if (repo !== "org/repo" || base !== "main") return INDEPENDENT;
+      return overlapByBranch[head] ?? INDEPENDENT;
+    },
+    trialMergeDeliveredFixCheck: async (
+      { repoPath, branchName, baseBranch },
+    ) => {
+      rec.trials.push(`${repoPath}:${branchName}<-${baseBranch}`);
+      return refusedTrials.has(branchName)
+        ? { ok: false, detail: REFUSAL }
+        : { ok: true };
+    },
+    workerId: "w1",
+    acquireLock: async ({ prNumber }) => ({
+      ok: true,
+      value: {
+        acquired: true,
+        lockCommentId: 700 + prNumber,
+      } as BranchUpdateLockResult,
+    }),
+    releaseLock: async ({ lockCommentId }) => {
+      rec.released.push(lockCommentId);
+      return { ok: true, value: undefined };
+    },
     ...overrides,
   };
 }
@@ -114,176 +133,157 @@ function newRecorder(): Recorder {
     warnings: [],
     refreshed: [],
     localUpdates: [],
-    events: [],
+    trials: [],
+    released: [],
   };
 }
 
-Deno.test("Issue #5691: an overlapping behind PR takes the guarded local merge, not the GitHub refresh", async () => {
+const OVERLAP: DeliveredFixOverlap = {
+  status: "overlap",
+  files: ["lib/a.ts", "lib/b.ts"],
+};
+
+Deno.test("Issue #5691: an overlapping behind PR whose trial merge clears the guard keeps the GitHub refresh", async () => {
   const rec = newRecorder();
-  const deps = makeDeps(rec, {
-    "issue-42-fix-bug": {
-      status: "overlap",
-      files: ["lib/a.ts", "lib/b.ts"],
-    },
-  }, {
-    workerId: "w1",
-    acquireLock: async () => ({
-      ok: true,
-      value: { acquired: true, lockCommentId: 777 } as BranchUpdateLockResult,
-    }),
-    releaseLock: async ({ lockCommentId }) => {
-      rec.events.push(`release:${lockCommentId}`);
-      return { ok: true, value: undefined };
-    },
-  });
+  const deps = makeDeps(rec, { "issue-42-fix-bug": OVERLAP }, new Set());
 
   const result = await executePrBranchUpdates([makeAction()], deps);
 
   assertEquals(result.ok, true);
   if (!result.ok) return;
-  assertEquals(rec.refreshed, []);
-  assertEquals(rec.localUpdates, ["issue-42-fix-bug<-main:behind"]);
-  // The PR's lock is still held through the local merge and released after.
-  assertEquals(rec.events, ["local:issue-42-fix-bug", "release:777"]);
-  assertEquals(result.value.details, [{
-    repo: "org/repo",
-    prNumber: 42,
-    branchName: "issue-42-fix-bug",
-    status: "updated",
-    message: "Merged main into issue-42-fix-bug",
-  }]);
-  const line = rec.infos.find((m) => m.includes("overlaps a fix"));
-  assertEquals(line !== undefined, true, rec.infos.join(" | "));
-  assertStringIncludes(
-    line!,
-    "overlaps a fix the base delivered (lib/a.ts, lib/b.ts)",
-  );
-  assertStringIncludes(line!, "guarded local merge");
-});
-
-Deno.test("Issue #5691: a long overlap list is trimmed to five files and a count", async () => {
-  const rec = newRecorder();
-  const files = ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts", "g.ts"];
-  const deps = makeDeps(rec, {
-    "issue-42-fix-bug": { status: "overlap", files },
-  });
-
-  await executePrBranchUpdates([makeAction()], deps);
-
-  const line = rec.infos.find((m) => m.includes("overlaps a fix"));
-  assertStringIncludes(
-    line ?? "",
-    "(a.ts, b.ts, c.ts, d.ts, e.ts and 2 more)",
-  );
-});
-
-Deno.test("Issue #5691: an independent behind PR keeps the GitHub refresh", async () => {
-  const rec = newRecorder();
-  const deps = makeDeps(rec, {
-    "issue-42-fix-bug": { status: "independent", deliveredFiles: 4 },
-  });
-
-  const result = await executePrBranchUpdates([makeAction()], deps);
-
-  assertEquals(result.ok, true);
-  if (!result.ok) return;
+  assertEquals(rec.trials, ["/tmp/work/org/repo:issue-42-fix-bug<-main"]);
   assertEquals(rec.refreshed, ["org/repo#42@main"]);
   assertEquals(rec.localUpdates, []);
   assertEquals(result.value.details[0]?.status, "updated");
-  assertEquals(
-    result.value.details[0]?.message,
-    "GitHub branch refresh requested",
+  assertEquals(rec.released, [742]);
+  const cleared = rec.infos.find((m) => m.includes("trial merge cleared"));
+  assertStringIncludes(cleared ?? "", "PR #42");
+});
+
+Deno.test("Issue #5691: an overlapping behind PR whose trial merge is refused is held with the evidence", async () => {
+  const rec = newRecorder();
+  const deps = makeDeps(
+    rec,
+    { "issue-42-fix-bug": OVERLAP },
+    new Set(["issue-42-fix-bug"]),
   );
-});
-
-Deno.test("Issue #5691: an uncheckable behind PR takes the guarded local merge and logs why", async () => {
-  const rec = newRecorder();
-  const deps = makeDeps(rec, {
-    "issue-42-fix-bug": {
-      status: "unknown",
-      detail: "compare API returned 502",
-    },
-  });
 
   const result = await executePrBranchUpdates([makeAction()], deps);
 
   assertEquals(result.ok, true);
   if (!result.ok) return;
   assertEquals(rec.refreshed, []);
-  assertEquals(rec.localUpdates, ["issue-42-fix-bug<-main:behind"]);
-  assertEquals(result.value.details[0]?.status, "updated");
-  const line = rec.infos.find((m) => m.includes("could not be checked"));
-  assertStringIncludes(line ?? "", "(compare API returned 502)");
-  assertStringIncludes(line ?? "", "PR #42 (issue-42-fix-bug)");
-});
-
-Deno.test("Issue #5691: a guard refusal on the local merge is reported as a failed update", async () => {
-  const rec = newRecorder();
-  const refusal = "Merging 'origin/main' into 'issue-42-fix-bug' was undone: " +
-    "Delivered-fix guard (Issue #5691): 1 finding(s) — lib/a.ts re-adds a " +
-    "line the base removed";
-  const deps = makeDeps(rec, {
-    "issue-42-fix-bug": { status: "overlap", files: ["lib/a.ts"] },
-  }, {
-    performBranchUpdate: async (params) => {
-      rec.localUpdates.push(
-        `${params.branchName}<-${params.baseBranch}:${params.reason}`,
-      );
-      return { ok: false, error: new Error(refusal) };
-    },
-    getPrState: async () => "OPEN",
-  });
-
-  const result = await executePrBranchUpdates([makeAction()], deps);
-
-  assertEquals(result.ok, true);
-  if (!result.ok) return;
-  assertEquals(rec.refreshed, []);
-  assertEquals(rec.localUpdates, ["issue-42-fix-bug<-main:behind"]);
-  assertEquals(result.value.failedCount, 1);
+  assertEquals(rec.localUpdates, []);
+  assertEquals(result.value.details.length, 1);
   assertEquals(result.value.details[0]?.status, "failed");
   assertStringIncludes(
     result.value.details[0]?.message ?? "",
-    "was undone: Delivered-fix guard (Issue #5691): 1 finding(s)",
+    "Held: Delivered-fix guard (Issue #5691)",
   );
-  assertStringIncludes(
-    rec.warnings.find((w) => w.includes("PR #42")) ?? "",
-    "Delivered-fix guard (Issue #5691)",
-  );
+  assertEquals(rec.released, [742]);
+  const warning = rec.warnings.find((m) => m.includes("held")) ?? "";
+  assertStringIncludes(warning, "PR #42");
+  assertStringIncludes(warning, "lib/a.ts, lib/b.ts");
+  assertStringIncludes(warning, "30840");
 });
 
-Deno.test("Issue #5691: in one pass an overlapping PR merges locally while an independent one is refreshed", async () => {
+Deno.test("Issue #5691: an uncheckable behind PR is trial-merged with its own branch and base, and held when refused", async () => {
   const rec = newRecorder();
-  const deps = makeDeps(rec, {
-    "issue-7-touches-fix": { status: "overlap", files: ["lib/fix.ts"] },
-    "issue-8-elsewhere": { status: "independent", deliveredFiles: 1 },
+  const action = makeAction({
+    prNumber: 9,
+    branchName: "issue-9-big",
+    baseBranch: "main",
   });
+  const deps = makeDeps(
+    rec,
+    { "issue-9-big": { status: "unknown", detail: "compare timed out" } },
+    new Set(["issue-9-big"]),
+  );
 
-  const result = await executePrBranchUpdates([
-    makeAction({ prNumber: 7, branchName: "issue-7-touches-fix" }),
-    makeAction({ prNumber: 8, branchName: "issue-8-elsewhere" }),
-  ], deps);
+  const result = await executePrBranchUpdates([action], deps);
 
   assertEquals(result.ok, true);
   if (!result.ok) return;
-  assertEquals(rec.localUpdates, ["issue-7-touches-fix<-main:behind"]);
-  assertEquals(rec.refreshed, ["org/repo#8@main"]);
-  assertEquals(
-    result.value.details.map((d) => [d.prNumber, d.status, d.message]),
-    [
-      [7, "updated", "Merged main into issue-7-touches-fix"],
-      [8, "updated", "GitHub branch refresh requested"],
-    ],
-  );
+  assertEquals(rec.trials, ["/tmp/work/org/repo:issue-9-big<-main"]);
+  assertEquals(rec.refreshed, []);
+  assertEquals(result.value.details[0]?.status, "failed");
+  assertStringIncludes(result.value.details[0]?.message ?? "", REFUSAL);
+  const unknown = rec.warnings.find((m) => m.includes("compare timed out"));
+  assertStringIncludes(unknown ?? "", "PR #9");
 });
 
-Deno.test("Issue #5691: without the overlap check every behind PR keeps the GitHub refresh", async () => {
+Deno.test("Issue #5691: an independent behind PR is refreshed with no trial merge", async () => {
   const rec = newRecorder();
-  const deps = makeDeps(rec, undefined);
+  const deps = makeDeps(rec, {}, new Set(["issue-42-fix-bug"]));
 
   const result = await executePrBranchUpdates([makeAction()], deps);
 
   assertEquals(result.ok, true);
+  if (!result.ok) return;
+  assertEquals(rec.trials, []);
   assertEquals(rec.refreshed, ["org/repo#42@main"]);
   assertEquals(rec.localUpdates, []);
+});
+
+Deno.test("Issue #5691: an overlapping PR whose repository setup fails is held, not refreshed", async () => {
+  const rec = newRecorder();
+  const deps = makeDeps(rec, { "issue-42-fix-bug": OVERLAP }, new Set(), {
+    setupRepo: async () => ({
+      ok: false,
+      error: new Error("clone failed: disk full"),
+    }),
+  });
+
+  const result = await executePrBranchUpdates([makeAction()], deps);
+
+  assertEquals(result.ok, true);
+  if (!result.ok) return;
+  assertEquals(rec.trials, []);
+  assertEquals(rec.refreshed, []);
+  assertEquals(rec.localUpdates, []);
+  assertEquals(result.value.details[0]?.status, "failed");
+  assertStringIncludes(
+    result.value.details[0]?.message ?? "",
+    "Held: trial merge could not run — repository setup: clone failed: disk full",
+  );
+  assertEquals(rec.released, [742]);
+});
+
+Deno.test("Issue #5691: in one pass only the independent PR is refreshed when the overlapping one is refused", async () => {
+  const rec = newRecorder();
+  const deps = makeDeps(
+    rec,
+    { "issue-42-fix-bug": OVERLAP },
+    new Set(["issue-42-fix-bug"]),
+  );
+  const actions = [
+    makeAction(),
+    makeAction({ prNumber: 43, branchName: "issue-43-docs" }),
+  ];
+
+  const result = await executePrBranchUpdates(actions, deps);
+
+  assertEquals(result.ok, true);
+  if (!result.ok) return;
+  assertEquals(rec.trials, ["/tmp/work/org/repo:issue-42-fix-bug<-main"]);
+  assertEquals(rec.refreshed, ["org/repo#43@main"]);
+  assertEquals(rec.localUpdates, []);
+  const statuses = result.value.details.map((d) => `${d.prNumber}:${d.status}`);
+  assertEquals(statuses, ["42:failed", "43:updated"]);
+});
+
+Deno.test("Issue #5691: without a trial merge wired, an overlapping PR is refreshed with a warning that it is unchecked", async () => {
+  const rec = newRecorder();
+  const deps = makeDeps(rec, { "issue-42-fix-bug": OVERLAP }, new Set(), {
+    trialMergeDeliveredFixCheck: undefined,
+  });
+
+  const result = await executePrBranchUpdates([makeAction()], deps);
+
+  assertEquals(result.ok, true);
+  if (!result.ok) return;
+  assertEquals(rec.refreshed, ["org/repo#42@main"]);
+  assertEquals(rec.localUpdates, []);
+  const unchecked = rec.warnings.find((m) => m.includes("unchecked"));
+  assertStringIncludes(unchecked ?? "", "PR #42");
 });
