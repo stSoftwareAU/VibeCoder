@@ -1782,7 +1782,7 @@ Deno.test("classifyIssues - a closed deployment prerequisite holds the issue in 
   assertEquals(verdicts[0]!.excludedBy, "dependency_blocked");
 });
 
-Deno.test("classifyIssues - no open milestone means no deployment hold (Issue #5725)", () => {
+Deno.test("classifyIssues - closed milestone without deployment evidence remains blocked (Issue #5725)", () => {
   const verdicts = classifyIssues(
     [
       {
@@ -1800,8 +1800,8 @@ Deno.test("classifyIssues - no open milestone means no deployment hold (Issue #5
       openMilestones: new Set<string>(),
     },
   );
-  assertEquals(verdicts[0]!.claimable, true);
-  assertEquals(verdicts[0]!.excludedBy, undefined);
+  assertEquals(verdicts[0]!.claimable, false);
+  assertEquals(verdicts[0]!.excludedBy, "dependency_blocked");
 });
 
 Deno.test("classifyIssues - an open deployment prerequisite holds the issue without milestone context (Issue #5725)", () => {
@@ -1841,6 +1841,27 @@ Deno.test("classifyIssues - a plain dependency does not hold the issue in its ow
       repo: "org/r",
       openIssueNumbers: new Set([20]),
       openMilestones: new Set(["M"]),
+    },
+  );
+  assertEquals(verdicts[0]!.claimable, true);
+  assertEquals(verdicts[0]!.excludedBy, undefined);
+});
+
+Deno.test("classifyIssues - verified deployment releases the hold despite open milestones (Issue #5725)", () => {
+  const verdicts = classifyIssues(
+    [{
+      number: 20,
+      labels: ["top-priority"],
+      assignees: [],
+      milestone: "M",
+      body: "Requires deployment of #10",
+    }],
+    {
+      workerUser: "vibebot",
+      repo: "org/r",
+      openIssueNumbers: new Set([20]),
+      openMilestones: new Set(["M", "Other"]),
+      deployedPrerequisites: new Set([10]),
     },
   );
   assertEquals(verdicts[0]!.claimable, true);

@@ -119,6 +119,7 @@ import { IDLE_TASK_LABEL } from "./idle_task_issue.ts";
 // Issue #4037: the audit's per-repo probe also feeds the access store.
 import { recordRepoProbeBestEffort } from "./monitored_repo_access.ts";
 import { extractDeploymentPrerequisites } from "./deployment_prerequisites.ts";
+import { collectDeployedPrerequisites } from "./dependency_landed.ts";
 import { extractDependencyReferencesDetailed } from "./issue_dependencies.ts";
 import { isTimeDeferred } from "./time_deferral.ts";
 
@@ -561,6 +562,8 @@ export interface ClassifyOptions {
    * the same fail-safe as `openPRs`.
    */
   openMilestones?: ReadonlySet<string>;
+  /** Closed prerequisites with successful deployment evidence this scan. */
+  deployedPrerequisites?: ReadonlySet<number>;
   /**
    * Issue numbers whose priority label an untrusted author added (Issue
    * #4212). The claim scan refuses those as `label-author-not-allowed`.
@@ -605,14 +608,8 @@ export interface ClassifyOptions {
  * because `isDependencyBlocked` (Issue #2173) refuses it until that milestone
  * merges. Empty means "no data" and no hold is applied.
  *
- * The deployment-prerequisite hold (Issue #5725) is modelled alongside it. A
- * body line `Requires deployment of #N` (or `Depends on deployment of #N`)
- * holds the issue while #N is open, or while #N is closed and **any** milestone
- * of the repo is open, the candidate's own included: a deployment prerequisite
- * is satisfied only once its code reaches the default branch, so the
- * own-milestone exemption above does not apply. Empty `openMilestones` is "no
- * data" and a closed prerequisite does not hold, as for the cross-milestone
- * rule.
+ * Deployment prerequisites remain held until positive deployment evidence,
+ * independently of milestone state (Issue #5725). Missing evidence holds.
  */
 function isDependencyBlockedByOpenIssue(
   body: string | undefined,
@@ -621,14 +618,11 @@ function isDependencyBlockedByOpenIssue(
   knownRepos: ReadonlySet<string>,
   candidateMilestone: string,
   openMilestones: ReadonlySet<string> = new Set<string>(),
+  deployedPrerequisites: ReadonlySet<number> = new Set<number>(),
 ): boolean {
   if (body === undefined) return false;
-  // Issue #5725: a deployment prerequisite holds on any open milestone of the
-  // repo, the candidate's own included, so it is checked before the
-  // per-milestone rule below. SIMPLE-ON-PURPOSE, as for the cross-milestone
-  // hold: it over-holds towards "not claimable" and never invents a claim.
   const deploymentHeld = extractDeploymentPrerequisites(body).some(
-    (num) => openIssueNumbers.has(num) || openMilestones.size > 0,
+    (num) => openIssueNumbers.has(num) || !deployedPrerequisites.has(num),
   );
   if (deploymentHeld) return true;
   const refs = extractDependencyReferencesDetailed(body);
@@ -884,7 +878,8 @@ export function classifyIssues(
     // suppressed the case it exists to catch.
     if (
       repo !== "" &&
-      (openIssueNumbers.size > 0 || openMilestones.size > 0) &&
+      (openIssueNumbers.size > 0 || openMilestones.size > 0 ||
+        extractDeploymentPrerequisites(issue.body ?? "").length > 0) &&
       isDependencyBlockedByOpenIssue(
         issue.body,
         repo,
@@ -892,6 +887,7 @@ export function classifyIssues(
         knownRepos,
         issue.milestone,
         openMilestones,
+        opts.deployedPrerequisites,
       )
     ) {
       result.push({
@@ -1441,6 +1437,11 @@ export async function auditClaimableState(
       }
     }
 
+    const deployedPrerequisites = await collectDeployedPrerequisites(
+      repo,
+      issues,
+      ghFn,
+    );
     const verdicts = classifyIssues(issues, {
       workerUser: opts.workerUser,
       pushCapableAuthors: opts.pushCapableAuthors,
@@ -1453,6 +1454,7 @@ export async function auditClaimableState(
       // Issue #2533: a dependency closed inside another open milestone is
       // held by the scan until that milestone merges.
       openMilestones,
+      deployedPrerequisites,
       // Issue #1249: the audit already knows which repositories the fleet
       // monitors, so a dependency on anything else is not a blocker it can
       // be silenced by.

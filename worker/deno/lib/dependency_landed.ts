@@ -34,6 +34,7 @@
  */
 
 import { createMilestoneBranchName } from "./git_branch.ts";
+import { extractDeploymentPrerequisites } from "./deployment_prerequisites.ts";
 import { issueNumberFromBranch } from "./issue_branch_candidates.ts";
 import { isValidBranchName } from "./repo_rulesets.ts";
 import { isValidRepoSlug } from "./repo_slug.ts";
@@ -394,4 +395,37 @@ export function createDependencyLandedLookup(
     }
     return cached;
   };
+}
+
+/** Resolve only the deployment prerequisites mentioned by this scan's issues. */
+export async function collectDeployedPrerequisites(
+  repo: string,
+  issues: readonly { number: number; body?: string | null }[],
+  ghFn: GhCommandFn,
+): Promise<ReadonlySet<number>> {
+  const open = new Set(issues.map((issue) => issue.number));
+  const candidates = new Set(
+    issues.flatMap((issue) => extractDeploymentPrerequisites(issue.body ?? "")),
+  );
+  const lookup = createDependencyLandedLookup(repo, undefined, ghFn, {
+    requireDeployment: true,
+  });
+  const deployed = new Set<number>();
+  for (const number of candidates) {
+    if (open.has(number) || !Number.isSafeInteger(number) || number <= 0) {
+      continue;
+    }
+    try {
+      const state = (await ghFn([
+        "api",
+        `repos/${repo}/issues/${number}`,
+        "--jq",
+        ".state",
+      ])).trim().toLowerCase();
+      if (state === "closed" && await lookup(number)) deployed.add(number);
+    } catch {
+      // Missing evidence retains the hold.
+    }
+  }
+  return deployed;
 }
