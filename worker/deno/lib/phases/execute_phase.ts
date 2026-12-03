@@ -36,7 +36,9 @@ import {
   buildNarrowScopePromptNote,
   buildSelfHealPlanningReason,
   loadSelfHealDecision,
+  remainingCriteriaFromSummary,
 } from "../self_heal_recovery.ts";
+import { loadPrSummary } from "../pr_summary_loader.ts";
 import { hasAnalysisOnlyMarker } from "../analysis_only.ts";
 import { tokenEconomizerSpawnOptions } from "../token_economizer_plugin.ts";
 import { summariseTokenEconomizerRun } from "../token_economizer_run_stats.ts";
@@ -1195,6 +1197,23 @@ async function executeClaudeBody(
       noProgressRepeats: selfHeal.decision.noProgressRepeats,
       latestFingerprint: selfHeal.decision.latestFingerprint,
     });
+    let remainingCriteria: string[] = [];
+    let remainingSource = "";
+    if (
+      selfHeal.decision.action === "decompose" ||
+      selfHeal.decision.action === "narrow-scope"
+    ) {
+      const summary = await loadPrSummary(state.repoPath, issueNumber);
+      if (summary.ok) {
+        remainingCriteria = remainingCriteriaFromSummary(summary.value.content);
+        remainingSource = summary.value.source;
+      } else {
+        logger.warn(
+          "Self-heal could not read the PR summary — recovery proceeds without remaining criteria (Issue #5726)",
+          { repo, issueNumber, error: summary.error.message },
+        );
+      }
+    }
     if (selfHeal.decision.action === "decompose") {
       const handoff = await handOffOversizedIssueToPlanning({
         ghClient: deps.github.createClient(logger),
@@ -1205,6 +1224,7 @@ async function executeClaudeBody(
         reason: buildSelfHealPlanningReason(
           selfHeal.decision,
           state.branchName,
+          remainingCriteria.length,
         ),
         logger,
         ensureLabelExists: deps.github.ensureLabelExists,
@@ -1222,7 +1242,11 @@ async function executeClaudeBody(
       selfHeal.decision.action === "narrow-scope" ||
       selfHeal.decision.action === "decompose"
     ) {
-      selfHealNote = buildNarrowScopePromptNote(selfHeal.decision, issueNumber);
+      selfHealNote = buildNarrowScopePromptNote(
+        selfHeal.decision,
+        issueNumber,
+        { source: remainingSource, criteria: remainingCriteria },
+      );
     }
   }
   let userPrompt = applyRunLines(basePrompt);
