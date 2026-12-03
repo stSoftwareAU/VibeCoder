@@ -459,16 +459,30 @@ export function classifyCiFailure(
   const matchedAgeText = DEPENDENCY_AGE_TEXT_PATTERNS.filter((p) =>
     haystack.includes(p)
   );
+  // A generic exit verdict can belong to the failed install. A separate
+  // scanner diagnostic, test failure or concrete compiler error cannot.
   const independentFailure = texts.some((text) =>
     text.split("\n").some((line) => {
-      const lower = peelLogLine(line).content.toLowerCase();
+      const lower = peelLogLine(line).content;
       if (
-        lower.includes(DEPENDENCY_AGE_TOKEN) ||
+        lower.startsWith(DEPENDENCY_AGE_TOKEN) ||
         DEPENDENCY_AGE_TEXT_PATTERNS.some((p) => lower.includes(p)) ||
-        lower.includes("skipped setup") ||
-        lower.includes("cannot find module")
+        /^(?:process completed with )?exit(?:ed)? (?:with )?(?:code|status)[: ]+\d+\.?$/
+          .test(lower)
       ) return false;
-      return CODE_FIX_TEXT_PATTERNS.some((p) => lower.includes(p));
+      // Only known missing-install diagnostics are setup noise, not an
+      // arbitrary error merely mentioning setup or a module.
+      if (
+        /^(?:error: )?ts2307\b.*cannot find module\b/.test(lower) ||
+        /^(?:error: )?ts2345\b.*skipped setup - module not installed$/
+          .test(lower)
+      ) return false;
+      return CODE_FIX_TEXT_PATTERNS.some((p) => lower.includes(p)) ||
+        CODE_FIX_REGEX_PATTERNS.some((re) => re.test(lower)) ||
+        /(?:^|\s)(?:failed|fail|not ok|panic:|fatal:)(?:\s|$)/.test(lower) ||
+        /\b(?:semgrep|dangerous-subprocess-use|findings? found|blocking findings?)\b/
+          .test(lower) ||
+        /(?:❱|❯|✖|✗|●)/.test(lower);
     })
   );
   if (

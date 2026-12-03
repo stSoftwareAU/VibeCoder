@@ -986,3 +986,29 @@ Deno.test("Issue #5751 - an age error does not hide an independent assertion fai
   );
   assertEquals(result.category, "code-fix-required");
 });
+
+Deno.test("Issue #5751 - age errors cannot park independent scanner and test diagnostics", () => {
+  const age =
+    "vibe-dependency-age: package 2.0.0; earliest eligibility 2099-01-01T00:00:00Z";
+  for (
+    const diagnostic of [
+      "Semgrep dangerous-subprocess-use finding: src/runner.py",
+      "FAILED tests/test_invoice.py::test_total - ValueError: invalid total",
+      "error: invalid configuration",
+      "not ok 1 - invoice total",
+      "src/runner.py:12: dangerous-subprocess-use",
+    ]
+  ) {
+    const result = classifyCiFailure(
+      "quality",
+      [],
+      [age, diagnostic, "Process completed with exit code 1"].join("\n"),
+    );
+    assertEquals(result.category, "code-fix-required", diagnostic);
+  }
+  assertEquals(
+    classifyCiFailure("install", [], age + "\nProcess completed with exit code 1")
+      .category,
+    "dependency-age",
+  );
+});

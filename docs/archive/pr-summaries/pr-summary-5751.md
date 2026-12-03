@@ -251,3 +251,10 @@ qualification wording. Retained that policy, its prompt-contract tests and
 its required checks. The worker change and native Deno update workflow remain
 in this PR. Added a deterministic eligibility clock and mixed failure tests;
 the full quality gate on the integrated head has not been independently run.
+
+## Mixed failure review follow-up
+
+Preserve concrete code-error, scanner and test-failure diagnostics alongside an
+age declaration. A generic exit verdict is not independent evidence by itself.
+Tests include Semgrep, pytest, TAP and a genuine configuration error alongside
+a dated age failure, plus the age-only control. Full CI remains required.
