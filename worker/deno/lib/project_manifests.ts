@@ -8,8 +8,13 @@
  * checkout holds a cargo project without importing the merge gate, which
  * already imports `heavy_build_gate.ts` (an import cycle).
  *
+ * A Deno manifest covers nested Deno projects only when it declares a
+ * `workspace` (Issue #5749); otherwise each nested manifest is its own project.
+ *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
+
+import { stripJsonc } from "./jsonc.ts";
 
 /** Directory levels searched below the repo root for a Deno project. */
 export const MERGE_GATE_MAX_DEPTH = 2;
@@ -64,6 +69,21 @@ async function manifestsIn(dir: string): Promise<ProjectManifest[]> {
 }
 
 /**
+ * Whether a Deno manifest declares a workspace (a top-level `workspace` key).
+ * An unreadable or unparseable manifest is not one, so discovery errs towards
+ * finding more projects, never hiding one.
+ */
+async function declaresDenoWorkspace(manifest: string): Promise<boolean> {
+  try {
+    const parsed = JSON.parse(stripJsonc(await Deno.readTextFile(manifest)));
+    return parsed !== null && typeof parsed === "object" &&
+      "workspace" in parsed;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Locate every Deno project in the tree, breadth-first from the repo root.
  *
  * **All** of them, not the first one found: this repository carries
@@ -75,8 +95,11 @@ async function manifestsIn(dir: string): Promise<ProjectManifest[]> {
  *
  * A manifest covers nested projects of its own toolchain only. Keep looking
  * for the other toolchain: Cargo cannot verify a nested Deno project, nor
- * Deno a nested Cargo workspace. Each level is sorted, so the same tree
- * yields the same order on every host.
+ * Deno a nested Cargo workspace. A Cargo manifest covers nested Cargo
+ * projects, but a Deno manifest covers nested Deno projects only when it
+ * declares a `workspace`: Deno applies the nearest config from the cwd, so a
+ * nested `deno.json` is its own project otherwise (Issue #5749). Each level is
+ * sorted, so the same tree yields the same order on every host.
  *
  * Shared by the type-check gate (Issue #974) and the conflict-resolution gate
  * (Issue #1559) so both judge the same set of projects.
@@ -101,7 +124,15 @@ export async function findProjectManifests(
       const manifests = await manifestsIn(dir);
       found.push(...manifests.filter((project) => !covered.has(project.kind)));
       const childCoverage = new Set(covered);
-      for (const project of manifests) childCoverage.add(project.kind);
+      for (const project of manifests) {
+        if (
+          project.kind === "deno" &&
+          !await declaresDenoWorkspace(project.manifest)
+        ) {
+          continue;
+        }
+        childCoverage.add(project.kind);
+      }
       if (childCoverage.has("cargo") && childCoverage.has("deno")) continue;
       if (depth === MERGE_GATE_MAX_DEPTH) continue;
       try {

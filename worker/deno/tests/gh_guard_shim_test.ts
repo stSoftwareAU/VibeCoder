@@ -136,6 +136,8 @@ async function runShim(
     args,
     env,
     clearEnv: true,
+    // Never inherit the test runner's stdin: `--body-file -` reads it.
+    stdin: "null",
     stdout: "piped",
     stderr: "piped",
   });
