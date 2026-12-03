@@ -9,8 +9,8 @@ one agent provider.
 
 ## This attempt
 
-- 2026-12-03T03:55:09Z — execute was parked at the host disk floor after 851s; 0
-  uncommitted file(s) preserved; 1 commit(s) added to the branch
+- 2026-12-03T06:10:52Z — execute was parked at the host disk floor after 941s; 0
+  uncommitted file(s) preserved; 3 commit(s) added to the branch
 - Branch: `issue-5726-self-heal-oversized-issues-and-repeated-timeouts-u`
 - Wind-down notice: not delivered — the interruption arrived without warning
 
@@ -18,18 +18,21 @@ one agent provider.
 
 Commits this run added to the branch, newest first:
 
-- Classify a self-heal timeout by the phase it stopped in (Issue #5726)
+- Merge origin/main into the #5726 branch (Issue #5726)
+- Protect delivered fixes from semantic regressions in older PRs and milestone
+  rollups (Issue #5691) (#5722)
+- Apply minimum dependency age during version selection, not PR waiting (#5752)
 
 The working tree was clean at the interruption — the work above is already
 committed on this branch.
 
 ## What remains
 
-The run was interrupted after 851s, so it never reported completion: whatever
+The run was interrupted after 941s, so it never reported completion: whatever
 the issue still asks for beyond the changes above is outstanding.
 
 Diff `issue-5726-self-heal-oversized-issues-and-repeated-timeouts-u` against its
-base branch to see the 1 commit(s) and 0 preserved file(s) named above, continue
+base branch to see the 3 commit(s) and 0 preserved file(s) named above, continue
 from them, and do not revert them unless they are wrong.
 
 The closing deliverables are outstanding too unless the list above names them:
@@ -46,6 +49,8 @@ a blocker it reported.
 
 Earlier runs on this issue were interrupted too:
 
+- 2026-12-03T03:55:09Z — execute was parked at the host disk floor after 851s; 0
+  uncommitted file(s) preserved; 1 commit(s) added to the branch
 - 2026-12-03T01:33:30Z — execute was parked at the host disk floor after 611s; 0
   uncommitted file(s) preserved; 1 commit(s) added to the branch
 - 2026-12-03T00:54:52Z — execute was parked at the host disk floor after 524s; 0
