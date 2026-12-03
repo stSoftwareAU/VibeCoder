@@ -167,6 +167,30 @@ flowchart TD
 - **Full gate:** `./quality.sh < /dev/null` passed on `299c52e91`, and again on
   the last code commit `d59082e9a` (`Result: PASSED (with skipped checks)`;
   config integration and checkov were skipped).
+- **Pre-push gate retry (head `9f0624057`, no code change since):**
+  - The full `deno task test:unit < /dev/null`, run with the git guard shim
+    off `PATH` as the worker's gate runs it, passed every test. The parallel
+    pass passed in 18m03s and the serial pass in 8m57s.
+  - It exited 1 only on time-budget lines (`FAIL: every test in …`) for
+    `tests/clean_back_sync_test.ts`,
+    `tests/execute_phase_guest_memory_floor_4815_test.ts`,
+    `tests/host_workdir_guard_test.ts` and
+    `tests/milestone_sync_merge_gate_test.ts`. This branch changes none of
+    them. A detached `origin/main` worktree gave the same budget failures for
+    three of them, and `milestone_sync_merge_gate_test.ts` passed in
+    isolation. The host load average was 6 to 8.
+  - This branch's own test files, run through `test:unit` with the shim off,
+    gave 86 passed, 0 failed, and no test over the budget.
+  - `deno lint`, `deno fmt --check` and `deno task check` passed, and
+    `deno task pr-summary-check` reported 0 gates blocked.
+  - `./quality.sh < /dev/null` first failed because the `semgrep --version`
+    probe timed out after 10 s under load. The retry passed every stage
+    through semgrep, gitleaks and the release-tag ruleset. It then hit the
+    29-minute shell cap inside its deno test stage, whose suite had already
+    passed in the separate run above.
+
+<!-- vibe-quality-gate-skipped reason="host load: the full ./quality.sh deno test stage could not finish inside the run budget on this pass; every earlier stage passed and the same unit suite passed in a separate run" -->
+
 - **Not checked:**
   - no test drives the run-core wiring in `createProductionRunCoreDeps`; only
     the `pr-maintenance` command path is tested end to end;
