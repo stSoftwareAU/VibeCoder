@@ -2509,6 +2509,8 @@ export async function buildCiFixPrompt(
     // Issue #1893: substitute the sanitised, boundary-wrapped dispatcher
     // excerpt or collapse the placeholder when no excerpt is available.
     PR_FAILURE_ACTIONS: prFailureActionsBlock,
+    // Issue #5691: a stale test is updated to the base's delivered behaviour.
+    DELIVERED_FIX_REPAIR_RULE: DELIVERED_FIX_REPAIR_RULE,
   });
   if (!ciFixSubstitution.ok) return ciFixSubstitution;
   const ciFixTemplate = ciFixSubstitution.value;
