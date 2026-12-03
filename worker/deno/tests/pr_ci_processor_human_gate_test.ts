@@ -496,7 +496,8 @@ Deno.test("Issue #5751 - an age-only CI failure spends no agent run, attempt, co
   const input = makeInput(
     "test",
     "vibe-dependency-age: left-pad 1.4.0 is inside the 72h minimum release " +
-      "age; earliest eligibility 2026-12-05T00:00:00Z\n" +
+      "age; eligible alternatives exhausted; " +
+      "earliest eligibility 2026-12-05T00:00:00Z\n" +
       "error: TS2345 skipped setup - module not installed",
   );
   for (const head of ["a".repeat(40), "b".repeat(40), "a".repeat(40)]) {
@@ -530,7 +531,8 @@ Deno.test("Issue #5751 - a dated age-only failure rechecks when eligibility arri
   try {
     const input = makeInput(
       "install",
-      "vibe-dependency-age: left-pad 2.0.0; earliest eligibility 2026-12-05T00:00:00Z",
+      "vibe-dependency-age: left-pad 2.0.0; eligible alternatives exhausted; " +
+        "earliest eligibility 2026-12-05T00:00:00Z",
       "777",
     );
     // Well past the default maxCiRetries on one check-run id.
@@ -576,7 +578,8 @@ Deno.test("Issue #5751 - a dated age-only failure rechecks when eligibility arri
 Deno.test("Issue #5751 - clean Semgrep output stands down but a ShellCheck finding does not", async () => {
   const now = () => Date.parse("2026-12-04T00:00:00Z");
   const age =
-    "vibe-dependency-age: package 2.0.0; earliest eligibility 2026-12-05T00:00:00Z\n";
+    "vibe-dependency-age: package 2.0.0; eligible alternatives exhausted; " +
+    "earliest eligibility 2026-12-05T00:00:00Z\n";
   const clean = newPrState();
   const result = await runPass(
     clean,
@@ -607,4 +610,20 @@ Deno.test("Issue #5751 - clean Semgrep output stands down but a ShellCheck findi
     now,
   );
   assertEquals(failed.agentRuns, 1);
+});
+
+Deno.test("Issue #5751 - a dated age error without exhausted alternatives is diagnosed", async () => {
+  const state = newPrState();
+  await runPass(
+    state,
+    makeInput(
+      "install",
+      "vibe-dependency-age: package 2.0.0; earliest eligibility 2026-12-05T00:00:00Z",
+    ),
+    "a".repeat(40),
+    [FLEET_LOGIN],
+    undefined,
+    () => Date.parse("2026-12-04T00:00:00Z"),
+  );
+  assertEquals(state.agentRuns, 1);
 });
