@@ -14,6 +14,13 @@ import {
   RED_DEFAULT_BRANCH_REPAIR_NOTE,
 } from "../lib/prompt_builder.ts";
 import type { CiAnnotation } from "../lib/ci_failure_classifier.ts";
+import {
+  buildMilestone,
+  CAP_FIX_STEP,
+  git,
+  REPLAY_STEP,
+  withTempDir,
+} from "./support/delivered_fix_fixture.ts";
 
 const PROMPTS_DIR = new URL("../../../prompts", import.meta.url).pathname;
 
@@ -274,4 +281,69 @@ Deno.test("buildCiFixPrompt - a repair PR for a red default branch is told not t
       false,
     );
   }
+});
+
+Deno.test("ci_fix - a test the base branch has outgrown is reconciled to the delivered fix, never by reverting it (Issue #5691)", async () => {
+  const result = await buildCiFixPrompt({
+    repo: "owner/repo",
+    prNumber: "46",
+    checkName: "test",
+    annotationDetails: "assertion expects the old value",
+    annotations: [],
+    promptsDir: PROMPTS_DIR,
+  });
+  assertEquals(result.ok, true);
+  if (!result.ok) throw new Error("ci_fix prompt failed to build");
+  assertStringIncludes(
+    result.value.prompt,
+    "a failing test expects a value or behaviour contradicted by a delivered fix on the current trusted base, including when that base is already an ancestor of the PR head",
+  );
+  assertStringIncludes(
+    result.value.prompt,
+    "never restore the obsolete value or revert the delivered fix to make an old test pass",
+  );
+  assertStringIncludes(
+    result.value.prompt,
+    "An empty compare is not evidence that the stale expectation is approved.",
+  );
+  assertEquals(
+    result.value.prompt.includes("{{DELIVERED_FIX_REPAIR_RULE}}"),
+    false,
+  );
+});
+
+Deno.test("ci_fix - an already-synchronised branch still checks stale expectations against the trusted base (Issue #5691)", async () => {
+  await withTempDir(async (dir) => {
+    await buildMilestone(dir, [REPLAY_STEP, CAP_FIX_STEP]);
+    assertEquals(await git(dir, ["diff", "HEAD...main"]), "");
+    const stale = await git(dir, ["show", "HEAD:src/replay_test.ts"]);
+    const current = await git(dir, ["show", "main:src/caps_test.ts"]);
+    assertStringIncludes(stale, "30_840");
+    assertStringIncludes(current, "2_200");
+    const result = await buildCiFixPrompt({
+      repo: "owner/repo",
+      prNumber: "46",
+      checkName: "test",
+      annotationDetails: "Stale expectation: " + stale + "\nCurrent base: " +
+        current,
+      annotations: [],
+      promptsDir: PROMPTS_DIR,
+    });
+    assertEquals(result.ok, true);
+    if (!result.ok) throw new Error("ci_fix prompt failed to build");
+    for (
+      const phrase of [
+        "including when that base is already an ancestor of the PR head",
+        "a later change only supersedes a delivered fix once it is approved onto the base branch",
+        "a deliberate new contract change requires explicit trusted authorisation and independent review",
+        "Always read the failing expectation and relevant implementation/tests at the current trusted base",
+        "contents/<path>?ref=<base-branch>",
+        "commits?sha=<base-branch>&path=<path>",
+        "An empty compare is not evidence that the stale expectation is approved.",
+        "unless the governing issue explicitly authorises a new contract change",
+      ]
+    ) {
+      assertStringIncludes(result.value.prompt, phrase);
+    }
+  });
 });
