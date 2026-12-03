@@ -635,7 +635,30 @@ ${CHECKOUT_NO_CREDENTIALS}
           set -euo pipefail
           # The repo's own minimumDependencyAge wins; the canonical floor applies
           # only where deno.json / deno.jsonc sets none (Issue #5751).
-          if grep -qs '"minimumDependencyAge"' deno.json deno.jsonc; then
+          mode=$(deno eval --no-config --no-lock '
+            let source;
+            for (const path of ["deno.json", "deno.jsonc"]) {
+              try {
+                source = Deno.readTextFileSync(path);
+                break;
+              } catch (error) {
+                if (!(error instanceof Deno.errors.NotFound)) throw error;
+              }
+            }
+            const withoutComments = (source ?? "{}").replace(
+              /"(?:\\\\.|[^"\\\\])*"|\\/\\/[^\\r\\n]*|\\/\\*[\\s\\S]*?\\*\\//g,
+              token => token.startsWith("\\"") ? token : " ",
+            );
+            const config = JSON.parse(withoutComments.replace(
+              /"(?:\\\\.|[^"\\\\])*"|,(?=\\s*[}\\]])/g,
+              token => token === "," ? "" : token,
+            ));
+            const value = config.minimumDependencyAge;
+            const age = typeof value === "object" && value !== null ? value.age : value;
+            console.log(typeof age === "string" && age.length > 0 ||
+              typeof age === "number" ? "configured" : "default");
+          ')
+          if [ "$mode" = configured ]; then
             deno outdated --update --latest
           else
             deno outdated --update --latest --minimum-dependency-age=${CANONICAL_MINIMUM_DEPENDENCY_AGE}
