@@ -759,17 +759,21 @@ Deno.test("checkMergedTree - the incident shape passes: the root config is never
       JSON.stringify({ tasks: { check: "deno check" } }),
     );
     await writeFile(`${dir}/e2e/broken.ts`, "const x: number = 'a';\n");
-    const calls: string[] = [];
-    const outcome = await checkMergedTree(dir, (project) => {
-      calls.push(`${project.dir}:${project.args.join(" ")}`);
-      return Promise.resolve(
-        project.dir === dir && project.args[1] === "**/*.ts"
+    const outcome = await checkMergedTree(dir, (project) =>
+      Promise.resolve(
+        project.dir === dir
           ? { code: 1, output: "Found 1352 errors." }
           : { code: 0, output: "" },
-      );
-    });
+      ));
     assertEquals(outcome.status, "passed", outcome.detail);
-    assertEquals(calls, [`${dir}/web:task check`]);
+    const brokenWeb = await checkMergedTree(dir, (project) =>
+      Promise.resolve(
+        project.dir === `${dir}/web`
+          ? { code: 1, output: "TS2322: nested type error" }
+          : { code: 0, output: "" },
+      ));
+    assertEquals(brokenWeb.status, "failed");
+    assertStringIncludes(brokenWeb.output, "TS2322: nested type error");
   });
 });
 
@@ -1850,5 +1854,28 @@ Deno.test("checkMergedTree - a mixed tree whose Deno half is left to CI and whos
     );
     assertEquals(outcome.status, "skipped", outcome.detail);
     assertEquals(outcome.landUnverified, undefined);
+  });
+});
+
+Deno.test("checkMergedTree - an independent outer application's type error still blocks (Issue #5749)", async () => {
+  await withTempDir(async (dir) => {
+    await writeFile(
+      `${dir}/deno.json`,
+      JSON.stringify({ compilerOptions: { strict: true } }),
+    );
+    await writeFile(`${dir}/main.ts`, "const x: number = 'a';\n");
+    await writeFile(
+      `${dir}/web/deno.json`,
+      JSON.stringify({ tasks: { check: "deno check" } }),
+    );
+    const outcome = await checkMergedTree(dir, (project) =>
+      Promise.resolve(
+        project.dir === dir && project.args.includes("**/*.ts") &&
+          project.args.includes("!web/**")
+          ? { code: 1, output: "TS2322: outer type error" }
+          : { code: 0, output: "" },
+      ));
+    assertEquals(outcome.status, "failed");
+    assertStringIncludes(outcome.output, "TS2322: outer type error");
   });
 });
