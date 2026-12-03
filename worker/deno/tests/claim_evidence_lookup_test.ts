@@ -287,7 +287,11 @@ const BRANCH_REFS =
   "refs/heads/issue-5726-self-heal\nrefs/heads/issue-57260-x\n";
 const closure = (statuses: string[]) =>
   `## Acceptance Criteria\n\n<!-- vibe-spec-review inputs="diff+issue-body" -->\n\n${
-    statuses.map((s, i) => `- **${s}** — Criterion ${i + 1} — evidence: a.ts — reviewer: ${s} — reason: remaining`)
+    statuses.map((s, i) =>
+      `- **${s}** — Criterion ${
+        i + 1
+      } — evidence: a.ts — reviewer: ${s} — reason: remaining`
+    )
       .join("\n")
   }\n`;
 const lookupWith = (gh: { fn: (args: string[]) => Promise<string> }) =>
@@ -387,7 +391,8 @@ Deno.test("claim evidence #5726 - a legacy summary path on the branch is read, a
 Deno.test("claim evidence #5726 - stale all-met summary does not suppress decomposition", async () => {
   const gh = ghWithBranch(
     payload({
-      body: "## Acceptance Criteria\n- Criterion 1\n- Criterion 2\n- Criterion 3",
+      body:
+        "## Acceptance Criteria\n- Criterion 1\n- Criterion 2\n- Criterion 3",
       fps: [FP1, FP1, FP1],
     }),
     BRANCH_REFS,
