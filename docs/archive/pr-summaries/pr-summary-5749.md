@@ -2,13 +2,13 @@
 
 ## Summary
 
-The milestone merge gate no longer refuses every resolution in a tree that
-has a configuration-only root Deno manifest above a nested Deno project.
+The milestone merge gate no longer refuses every resolution in a tree that has a
+configuration-only root Deno manifest above a nested Deno project.
 `findProjectManifests` now treats a Deno manifest as covering nested Deno
-projects only when it declares a `workspace`. `findTypeCheckProjects` no
-longer invents a whole-tree `deno check **/*.ts` for an outer manifest that has
-no `check` task when a nested Deno project sits beneath it. The nested project
-is checked with its own configuration and its own `check` task. Closes #5749.
+projects only when it declares a `workspace`. `findTypeCheckProjects` no longer
+invents a whole-tree `deno check **/*.ts` for an outer manifest that has no
+`check` task when a nested Deno project sits beneath it. The nested project is
+checked with its own configuration and its own `check` task. Closes #5749.
 
 ## Spec
 
@@ -19,9 +19,9 @@ is checked with its own configuration and its own `check` task. Closes #5749.
   `check` task). The gate treated the root manifest as covering the nested one,
   found no `check` task at the root, and ran `deno check **/*.ts` from the root.
   Deno takes its configuration from the directory it runs in, not from each
-  file, so every web file was checked without its own configuration. The
-  result was "Found 1352 errors", whatever the resolution contained. Repair
-  rounds could change nothing, so three refused cycles became the fallback.
+  file, so every web file was checked without its own configuration. The result
+  was "Found 1352 errors", whatever the resolution contained. Repair rounds
+  could change nothing, so three refused cycles became the fallback.
 - I also tried excluding nested project directories from the root check, using
   `'!web/**'` globs, which Deno 2.9.8 accepts. That still fails, on root-level
   files the repository's own `quality.sh` never type-checks, one of them a
@@ -33,8 +33,8 @@ is checked with its own configuration and its own `check` task. Closes #5749.
 - Deno coverage requires a top-level `workspace` key. An unreadable or
   unparseable manifest counts as not a workspace, so discovery errs towards
   finding more projects and never hides one. Cargo coverage is unchanged.
-- A Deno manifest with its own `check` task is always kept. A lone manifest
-  with no `check` task and no nested Deno project keeps the existing
+- A Deno manifest with its own `check` task is always kept. A lone manifest with
+  no `check` task and no nested Deno project keeps the existing
   `deno check **/*.ts` fallback.
 - Trade-off: in a tree with a non-workspace outer manifest and a nested Deno
   project, `.ts` files outside the nested project are no longer type-checked by
@@ -116,8 +116,8 @@ flowchart TD
   - `findTypeCheckProjects - toolchain coverage cannot hide a nested project of the other kind (PR #4343)`:
     the outer `deno.json` is `{"workspace":["./member"]}`.
   - The `withTree` helper accepts optional per-file contents.
-- Red on base: 5 failed and 1 passed (the lone-root pin), with
-  `--filter 5749` and the base lib files restored.
+- Red on base: 5 failed and 1 passed (the lone-root pin), with `--filter 5749`
+  and the base lib files restored.
 - Green at the head: `project_manifests_4413`, `milestone_merge_gate`,
   `milestone_merge_only_4326`, `heavy_build_gate_3178`,
   `milestone_sync_conflict_resolution` and `milestone_gate_repair` gave 201
@@ -139,6 +139,6 @@ during the unit-test stage. Every stage before it passed: benchmark audit,
 chokepoints, completeness, mermaid, markdownlint, semgrep, gitleaks and the
 release-tag ruleset. The worker re-runs the gate before the PR is raised.
 
-Not checked: a live milestone sync against the private repository; the full
-unit suite; and whether the 83865 host's incident is the same tree. That last
-point is inferred from this host's matching refusals.
+Not checked: a live milestone sync against the private repository; the full unit
+suite; and whether the 83865 host's incident is the same tree. That last point
+is inferred from this host's matching refusals.
