@@ -223,29 +223,31 @@ flowchart TD
 - **Full gate:** `./quality.sh < /dev/null` passed on `299c52e91`, and again on
   the last code commit `d59082e9a` (`Result: PASSED (with skipped checks)`;
   config integration and checkov were skipped).
-- **Pre-push gate retry (head `9f0624057`, no code change since):**
-  - The full `deno task test:unit < /dev/null`, run with the git guard shim off
-    `PATH` as the worker's gate runs it, passed every test. The parallel pass
-    passed in 18m03s and the serial pass in 8m57s.
-  - It exited 1 only on time-budget lines (`FAIL: every test in …`) for
-    `tests/clean_back_sync_test.ts`,
-    `tests/execute_phase_guest_memory_floor_4815_test.ts`,
-    `tests/host_workdir_guard_test.ts` and
-    `tests/milestone_sync_merge_gate_test.ts`. This branch changes none of them.
-    A detached `origin/main` worktree gave the same budget failures for three of
-    them, and `milestone_sync_merge_gate_test.ts` passed in isolation. The host
-    load average was 6 to 8.
-  - This branch's own test files, run through `test:unit` with the shim off,
-    gave 86 passed, 0 failed, and no test over the budget.
-  - `deno lint`, `deno fmt --check` and `deno task check` passed, and
-    `deno task pr-summary-check` reported 0 gates blocked.
-  - `./quality.sh < /dev/null` first failed because the `semgrep --version`
-    probe timed out after 10 s under load. The retry passed every stage through
-    semgrep, gitleaks and the release-tag ruleset. It then hit the 29-minute
-    shell cap inside its deno test stage, whose suite had already passed in the
+- **Pre-push gate checks on the head after the `origin/main` merge
+  (`6a28465d7`):**
+  - The full `deno task test:unit < /dev/null` was run with the git guard shim
+    off `PATH`, as the worker's gate runs it. Every test passed: the parallel
+    pass in 11m58s and the serial pass in 8m25s.
+  - It still exited 1, only on the time-budget line for
+    `tests/standalone_turn_limit_3701_test.ts` (4 tests, 4.88 s). This branch
+    does not change that file. It spawns `mod.ts`, and run alone it takes about
+    1 s with no budget failure. The host load average was 4 to 5.
+  - An earlier attempt on this branch hit the same budget failure on four other
+    files this branch does not change. Three of them fail the same way on
+    `origin/main` under load, and all four passed the budget at load 3 in this
+    run. The budget gate blocks even when the base fails the same way, so
+    whether it passes depends on host load.
+  - The issue's test files, run through `test:unit` with the shim off, gave 141
+    passed and 0 failed. The only slow tests were four #4613 tests in
+    `tests/pr_maintenance_command_test.ts`, which take the same 9 to 18 s each
+    on `origin/main`.
+  - `deno lint`, `deno fmt --check` and `deno task check` passed.
+  - `./quality.sh < /dev/null` passed every stage through semgrep, gitleaks and
+    the release-tag ruleset. It then hit the 29-minute shell cap inside its deno
+    test stage. That stage runs the same unit suite, which passed in the
     separate run above.
 
-<!-- vibe-quality-gate-skipped reason="host load: the full ./quality.sh deno test stage could not finish inside the run budget on this pass; every earlier stage passed and the same unit suite passed in a separate run" -->
+<!-- vibe-quality-gate-skipped reason="run budget: the full ./quality.sh deno test stage could not finish inside the shell cap on this host; every earlier stage passed and the same unit suite passed in a separate run" -->
 
 - **Not checked:**
   - no test drives the run-core wiring in `createProductionRunCoreDeps`; only
