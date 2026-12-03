@@ -511,7 +511,7 @@ Deno.test("escalation names the missing fingerprint instead of a work code span 
     { source: "", criteria: [] },
   );
   assertStringIncludes(note, "### Earlier narrowed runs changed nothing");
-  assertStringIncludes(note, "no fingerprint");
+  assertStringIncludes(note, "recorded no work fingerprint");
   assert(!note.includes("work="));
 });
 
@@ -977,7 +977,9 @@ Deno.test("the closing-only note drops the slice paragraph and its escalation av
     7,
     none,
   );
-  assertStringIncludes(esc, "3 consecutive timeouts ended on the same work");
+  assertStringIncludes(esc, "3 consecutive timeouts");
+  assertStringIncludes(esc, "the earlier closing-only run did not finish");
+  assert(!esc.includes("previous slice was still too large"));
   assertStringIncludes(esc, "Earlier closing-only runs changed nothing");
   assert(!esc.includes("strictly smaller slice"));
   assert(!esc.includes("change the method"));
@@ -987,6 +989,29 @@ Deno.test("the closing-only note drops the slice paragraph and its escalation av
     buildNarrowScopePromptNote(NARROW_DECISION, 7, none),
     "smallest independently testable",
   );
+});
+
+Deno.test("the escalation note states only what the evidence shows (Issue #5726)", () => {
+  const none = { source: "", criteria: [] };
+  const bare = decide({
+    attempts: [gateTimeout(), gateTimeout(), gateTimeout()],
+    planningHandoffAvailable: false,
+  });
+  assertEquals(bare.action, "narrow-scope");
+  const bareNote = buildNarrowScopePromptNote(bare, 7, none);
+  assertStringIncludes(
+    bareNote,
+    "3 consecutive timeouts recorded no work fingerprint",
+  );
+  assert(!bareNote.includes("ended on the same work"));
+  const fp = decide({
+    attempts: [timeout(FP1), timeout(FP1), timeout(FP1)],
+    planningHandoffAvailable: false,
+  });
+  assertEquals(fp.action, "narrow-scope");
+  const fpNote = buildNarrowScopePromptNote(fp, 7, none);
+  assertStringIncludes(fpNote, "ended on the same work");
+  assertStringIncludes(fpNote, "previous slice was still too large");
 });
 
 Deno.test("the size-rule evidence counts execute-phase timeouts only (Issue #5726)", () => {

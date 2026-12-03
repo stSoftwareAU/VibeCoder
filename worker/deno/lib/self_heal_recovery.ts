@@ -336,9 +336,7 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
   }
   // Productive progress outranks the size label: give such runs the existing
   // bounded runway (Issue #5726).
-  const productive = run.length >= 2 && !!prev!.fingerprint &&
-    !!last!.fingerprint && prev!.fingerprint !== last!.fingerprint;
-  if (productive) {
+  if (demonstrated) {
     return done(
       "resume",
       [
@@ -504,9 +502,13 @@ Earlier attempts on this issue: ${
 ${deliverable}
 `;
   if (decision.noProgressRepeats < NARROW_SCOPE_ESCALATION_REPEATS) return note;
-  const onWork = decision.latestFingerprint
-    ? `\`work=${decision.latestFingerprint}\``
-    : "no fingerprint";
+  const n = decision.noProgressRepeats + 1;
+  const basis = decision.latestFingerprint
+    ? `${n} consecutive timeouts ended on the same work (\`work=${decision.latestFingerprint}\`)`
+    : `${n} consecutive timeouts recorded no work fingerprint, so none showed progress`;
+  const verdict = decision.closingOnly
+    ? ", so the earlier closing-only run did not finish."
+    : ", so the previous slice was still too large.";
   const rung = decision.closingOnly
     ? "Earlier closing-only runs changed nothing either. Do not re-verify or rework anything: commit what is on the branch, run only the targeted tests for the files changed, write the PR summary from the closure block as it stands, and stop."
     : NARROW_SCOPE_RUNGS[
@@ -518,9 +520,7 @@ ${deliverable}
   return `${note}
 ### Earlier narrowed runs changed nothing
 
-${
-    decision.noProgressRepeats + 1
-  } consecutive timeouts ended on the same work (${onWork}), so the previous slice was still too large. ${rung}
+${basis}${verdict} ${rung}
 `;
 }
 

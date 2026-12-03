@@ -2472,8 +2472,9 @@ recorded outcome was `timeout` in `execute`, or a label from
 `claim_long_job_labels`. It is read once per candidate from the issue's labels
 and the fleet's own release comments — comments from other authors are ignored,
 so a marker cannot be forged to keep an issue from being claimed. The one
-`gh issue view` call requests `labels,comments,body`: the body carries the
-analysis-only marker the self-heal decision needs.
+`gh issue view` call requests `labels,comments,body,title`: the body carries
+the analysis-only marker the self-heal decision needs, and the body and title
+together feed the clarity `too_complex` size verdict.
 
 One verdict removes the floor instead of raising it (Issue #5726). The floor
 also reads the self-heal decision the execute phase uses
@@ -2485,8 +2486,8 @@ before any billed agent call and needs no execute runway. The claim logs one
 `[adaptive-floor] o/r#222: no adaptive floor — repeated no-progress timeouts:
 the next run hands the issue to planning before any agent call (Issue #5726)`.
 Every other verdict (`resume`, `narrow-scope`, `proceed`, `defer-external`)
-leaves the floor as above. A reply without a `body` string is a lookup error:
-it is logged and the claim proceeds on the plain runway floor. The claim-time
+leaves the floor as above. A reply without a `body` string, or without a
+`title` string, is a lookup error: it is logged and the claim proceeds on the plain runway floor. The claim-time
 read can be stale, so the execute phase re-reads the decision and is what
 actually hands off; if that hand-off is refused or fails it falls back to
 `narrow-scope` on whatever runway is left, and the hard-cap kill preserves the
