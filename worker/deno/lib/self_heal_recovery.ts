@@ -61,7 +61,11 @@ import {
   parseReleaseAttemptFromBody,
   type ReleaseAttempt,
 } from "./heartbeat_storage.ts";
-import { parseClosureEntries } from "./acceptance_criteria_gate.ts";
+import {
+  parseClosureEntries,
+  validateAcceptanceClosure,
+} from "./acceptance_criteria_gate.ts";
+import { ENTRY_FIELD_LABEL_RE } from "./closure_entry_grammar.ts";
 import { analyseIssueClarity } from "../commands/assess_clarity.ts";
 import { parseWorkFingerprint } from "./work_fingerprint.ts";
 import { DEFAULT_LONG_JOB_LABELS } from "./claim_runway_evidence.ts";
@@ -163,7 +167,12 @@ const NARROW_SCOPE_RUNGS = [
 ] as const;
 
 /** Criteria the branch's PR summary assesses, and how many remain unmet. */
-export type BranchCriteria = { assessed: number; remaining: number };
+export type BranchCriteria = {
+  assessed: number;
+  remaining: number;
+  /** Original summary, needed to reconcile against the current issue. */
+  summary?: string;
+};
 
 export type SelfHealAction =
   | "proceed"
@@ -422,7 +431,42 @@ export function branchCriteriaFromSummary(
   return {
     assessed: entries.length,
     remaining: remainingCriteriaFromSummary(summary).length,
+    summary,
   };
+}
+
+/**
+ * Counts alone cannot establish that the current issue is complete. Require
+ * valid closure evidence and a one-to-one match of current criterion texts.
+ * Non-matching paraphrases conservatively retain ordinary recovery.
+ */
+function reconcileBranchCriteria(
+  criteria: BranchCriteria | null,
+  issueBody: string,
+): BranchCriteria | null {
+  if (!criteria || criteria.summary === undefined) return null;
+  const closure = validateAcceptanceClosure({
+    issueBody,
+    prSummaryContent: criteria.summary,
+  });
+  if (!closure.applicable || !closure.valid) return null;
+  const assessments = closure.entries.filter((e) => e.status !== "unrequested");
+  if (assessments.length !== closure.criteria.length) return null;
+  const normalise = (value: string) =>
+    value.replace(/\s+/g, " ").trim().replace(/^[“”"']|[“”"']$/g, "");
+  const unmatched = closure.criteria.map(normalise);
+  for (const entry of assessments) {
+    const field = entry.text.search(ENTRY_FIELD_LABEL_RE);
+    const subject = normalise(
+      (field < 0 ? entry.text : entry.text.slice(0, field))
+        .replace(/^[*_`]*(?:met|partial|missing)[*_`]*\s*[:—–-]?\s*/i, "")
+        .replace(/[\s(—–-]+$/, ""),
+    );
+    const index = unmatched.indexOf(subject);
+    if (index < 0) return null;
+    unmatched.splice(index, 1);
+  }
+  return criteria;
 }
 
 /** Reason for the planning hand-off that decomposes the issue. */
@@ -510,7 +554,7 @@ ${deliverable}
     ? ", so the earlier closing-only run did not finish."
     : ", so the previous slice was still too large.";
   const rung = decision.closingOnly
-    ? "Earlier closing-only runs changed nothing either. Do not re-verify or rework anything: commit what is on the branch, run only the targeted tests for the files changed, write the PR summary from the closure block as it stands, and stop."
+    ? "Earlier closing-only runs changed nothing either. Reconcile the closure block with the current issue and verify its evidence; if any criterion is missing or no longer met, deliver the smallest verified slice as Part of the issue. Otherwise commit what is on the branch, run the targeted tests for the files changed, finish the PR summary, and stop."
     : NARROW_SCOPE_RUNGS[
       Math.min(
         decision.noProgressRepeats - NARROW_SCOPE_ESCALATION_REPEATS,
@@ -571,7 +615,10 @@ export function decideSelfHealFromThread(options: {
       options.issueBody,
       labels,
     ),
-    branchCriteria: options.branchCriteria,
+    branchCriteria: reconcileBranchCriteria(
+      options.branchCriteria,
+      options.issueBody,
+    ),
   });
 }
 
