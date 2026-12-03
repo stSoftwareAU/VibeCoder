@@ -1425,7 +1425,6 @@ Deno.test("an independent branch can merge a changed submodule pointer", async (
   });
 });
 
-
 Deno.test("removing a delivered cap and one use cannot expose a shadowed obsolete cap", async () => {
   const seed = "const cap = 30_840;\nfunction budget() {\n" +
     "  const cap = legacyBudget();\n  report(cap);\n  return cap;\n}\n";
@@ -1462,10 +1461,28 @@ Deno.test("removing a validation initializer is not justified by deleting its la
 Deno.test("a read-only local binding can disappear despite an unrelated same-name declaration", async () => {
   const unrelated = "function other() {\n  const home = elsewhere();\n" +
     "  return home;\n}\n";
-  const seed = unrelated + "function start(deps: Deps) {\n  begin();\n}\n";
-  const fixed = unrelated + "function start(deps: Deps) {\n" +
-    '  const home = (deps.env ?? Deno.env.get)("HOME");\n' +
-    "  begin();\n  report(home);\n}\n";
+  const seed = unrelated + "function start(deps: Deps) {\n" +
+    "  const home = legacyHome();\n  begin();\n  report(home);\n}\n";
+  const fixed = seed.replace(
+    "legacyHome()",
+    '(deps.env ?? Deno.env.get)("HOME")',
+  );
   const result = unrelated + "function start(deps: Deps) {\n  begin();\n}\n";
   expectStatus(await guardRewrittenFile(seed, fixed, result), "clear");
+});
+
+Deno.test("a newly delivered report is not exempt merely because its binding disappears", async () => {
+  const seed = "function start(deps: Deps) {\n  begin();\n}\n";
+  const fixed = "function start(deps: Deps) {\n" +
+    '  const home = (deps.env ?? Deno.env.get)("HOME");\n' +
+    "  begin();\n  report(home);\n}\n";
+  const outcome = expectStatus(
+    await guardRewrittenFile(seed, fixed, seed),
+    "regressed",
+  );
+  assertEquals(
+    findingOf(outcome.findings, "drops-delivered-line", "lib/launch.ts")
+      .evidence,
+    "report(home);",
+  );
 });
