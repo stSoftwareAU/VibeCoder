@@ -305,3 +305,9 @@ Not done or not checked:
 - a check that planning's coverage table lists every original criterion;
 - splitting two fingerprint-less execute-phase timeouts that carry no size
   signal (deliberately not done; see Essential Design Decisions).
+
+## Recovery closure review follow-up
+
+Both claim and execute recovery now reconcile the tracked summary with the current issue using the existing acceptance-closure validator and a one-to-one criterion-text match. Missing, stale, duplicate, or invalid assessments cannot select closing-only recovery; conservative text mismatches retain normal decomposition or narrowed implementation. Third-timeout escalation retains implementation when coverage is uncertain and rechecks closure evidence rather than freezing the old block.
+
+Added regressions in `self_heal_recovery_5726_test.ts` for incomplete, stale, duplicate, and evidence-free summaries, including the third-timeout escalation and a complete control; `claim_evidence_lookup_test.ts` covers the stale summary at claim time. The execute-path complete control now supplies actual current criteria and evidence. These changes were made through the connector; targeted tests and full quality have not been run locally. The independent gates remain required.
