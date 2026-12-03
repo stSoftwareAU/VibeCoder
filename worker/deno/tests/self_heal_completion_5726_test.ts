@@ -70,7 +70,7 @@ Deno.test("a second host after a self-heal hand-off narrows instead of handing o
     longJobLabels: [],
     planningHandoffAvailable: true,
   });
-  const reason = buildSelfHealPlanningReason(decision, "issue-7-x");
+  const reason = buildSelfHealPlanningReason(decision, "issue-7-x", 0);
   const handOff = () =>
     handOffOversizedIssueToPlanning({
       ghClient: client,
