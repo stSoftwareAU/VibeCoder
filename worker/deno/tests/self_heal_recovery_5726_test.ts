@@ -455,3 +455,35 @@ Deno.test("escalation names the missing fingerprint instead of a work code span 
   assertStringIncludes(note, "no fingerprint");
   assert(!note.includes("work="));
 });
+
+Deno.test("a worker quality-gate failure is a slow or failing check, not a no-progress timeout (Issue #5726)", () => {
+  const outcome: RunOutcome = {
+    kind: "no_pr",
+    category: "quality_check",
+    phase: "quality_gate",
+    elapsedSeconds: 900,
+    message: "gate failed",
+    workFingerprint: FP1,
+  };
+  const gateText = describeAttemptOutcome(outcome);
+  const gate = att(gateText);
+  // The producer's text is an other stop, never a timeout.
+  const classified = classifyAttemptText(gateText);
+  assertEquals(classified.kind, "other");
+  assertEquals(classified.category, "quality-failure");
+  // A newest gate stop after one timeout is not a repeat: nothing decomposes.
+  assertEquals(
+    decide({ attempts: [timeout(FP1), gate], planningHandoffAvailable: true })
+      .action,
+    "proceed",
+  );
+  // The gate stop breaks the run of consecutive timeouts.
+  const broken = decide({ attempts: [timeout(FP1), gate, timeout(FP1)] });
+  assertEquals(broken.action, "resume");
+  assertEquals(broken.noProgressRepeats, 0);
+  // Control: two unchanged timeouts in a row still decompose.
+  assertEquals(
+    decide({ attempts: [timeout(FP1), timeout(FP1)] }).action,
+    "decompose",
+  );
+});
