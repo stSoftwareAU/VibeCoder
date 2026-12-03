@@ -334,6 +334,8 @@ Deno.test("ci_fix - an already-synchronised branch still checks stale expectatio
     for (
       const phrase of [
         "including when that base is already an ancestor of the PR head",
+        "a later change only supersedes a delivered fix once it is approved onto the base branch",
+        "a deliberate new contract change requires explicit trusted authorisation and independent review",
         "Always read the failing expectation and relevant implementation/tests at the current trusted base",
         "contents/<path>?ref=<base-branch>",
         "commits?sha=<base-branch>&path=<path>",

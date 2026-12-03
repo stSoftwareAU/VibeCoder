@@ -213,3 +213,12 @@ changes. Added a real temporary-Git fixture with an empty base comparison, stale
 expectation and current base test, and checked the rendered repair instructions.
 This is guidance, not proof that an arbitrary agent follows it; no deterministic
 CI-repair enforcement is claimed. Full CI has not been independently rerun here.
+
+## CI repair follow-up
+
+Quality shard 2 failed the existing milestone repair prompt contract: the
+shared wording had lost the explicit statement that a later change supersedes
+a delivered fix only once approved onto the base branch. Restored that clause
+without removing the new explicit authorisation and independent review rule;
+the CI-fix prompt regression now checks both requirements too. The existing
+milestone assertion is unchanged. Fresh CI is required.
