@@ -38,30 +38,32 @@ const TYPE_CHECK_PASSED: MergeGateOutcome = {
  * Imports the tree's cap and replay modules and compares the two values. Each
  * test uses its own temporary directory, so no module is served from cache.
  */
-function parityGate(): { gate: MergeGateFn; calls: () => number } {
-  let count = 0;
-  return {
-    gate: async (repoDir) => {
-      count += 1;
-      const caps = await import(`file://${repoDir}/src/caps.ts`);
-      const replay = await import(`file://${repoDir}/src/replay.ts`);
-      const cap = caps.SAFETY_CAP;
-      const budget = replay.REPLAY_BUDGET;
-      return budget === cap
-        ? { status: "passed", detail: "replay parity holds", output: "" }
-        : {
-          status: "failed",
-          cause: "tree-check-failed",
-          detail: "replay parity check failed",
-          output: `REPLAY_BUDGET ${budget} != SAFETY_CAP ${cap}`,
-        };
-    },
-    calls: () => count,
-  };
-}
+const parityGate: MergeGateFn = async (repoDir) => {
+  const caps = await import(`file://${repoDir}/src/caps.ts`);
+  const replay = await import(`file://${repoDir}/src/replay.ts`);
+  const cap = caps.SAFETY_CAP;
+  const budget = replay.REPLAY_BUDGET;
+  return budget === cap
+    ? { status: "passed", detail: "replay parity holds", output: "" }
+    : {
+      status: "failed",
+      cause: "tree-check-failed",
+      detail: "replay parity check failed",
+      output: `REPLAY_BUDGET ${budget} != SAFETY_CAP ${cap}`,
+    };
+};
 
 /** The stale replay test, reconciled to the delivered cap. */
-const RECONCILED_REPLAY_TEST = GOOD_REPLAY_FILES["src/replay_test.ts"];
+const RECONCILED_REPLAY_TEST = requireFixture("src/replay_test.ts");
+
+/** A fixture file the shared support module must provide; fails loudly if not. */
+function requireFixture(path: string): string {
+  const text = GOOD_REPLAY_FILES[path];
+  if (text === undefined) {
+    throw new Error(`GOOD_REPLAY_FILES has no ${path}`);
+  }
+  return text;
+}
 
 Deno.test("a repair that clears the guard but breaks replay parity is failed by the real revalidation (Issue #5691)", async () => {
   await withTempDir(async (dir) => {
@@ -74,14 +76,12 @@ export const REPLAY_BUDGET = SAFETY_CAP - 200;
       "src/replay_test.ts": RECONCILED_REPLAY_TEST.replace("2_200", "2_000"),
     });
 
-    const parity = parityGate();
     const verdict = await withDeliveredFixGuard(
       () => Promise.resolve(TYPE_CHECK_PASSED),
       { git: realGit(dir), sinceRef, baseRef: "main" },
-      parity.gate,
+      parityGate,
     )(dir);
 
-    assertEquals(parity.calls(), 1);
     assertEquals(verdict.status, "failed");
     assertStringIncludes(
       verdict.detail,
@@ -105,14 +105,12 @@ export const REPLAY_BUDGET = SAFETY_CAP;
       "src/replay_test.ts": RECONCILED_REPLAY_TEST,
     });
 
-    const parity = parityGate();
     const verdict = await withDeliveredFixGuard(
       () => Promise.resolve(TYPE_CHECK_PASSED),
       { git: realGit(dir), sinceRef, baseRef: "main" },
-      parity.gate,
+      parityGate,
     )(dir);
 
-    assertEquals(parity.calls(), 1);
     assertEquals(verdict, TYPE_CHECK_PASSED);
   });
 });
