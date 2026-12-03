@@ -68,7 +68,7 @@ export const DELIVERED_FIX_GUARD_COMMAND = "delivered-fix guard (Issue #5691)";
  * {@link describeDeliveredFixFindings}, whose last line states the same rule.
  */
 export const DELIVERED_FIX_REPAIR_RULE =
-  `When the failure or decline names the delivered-fix guard (\`${DELIVERED_FIX_GUARD_COMMAND}\`), or a failing test expects a value or behaviour the base branch changed after this branch's merge base with it, the base branch's delivered behaviour is the current approved intent: update this branch's stale tests and consumers to it, and never restore the obsolete value or revert the delivered fix to make an old test pass; a later change only supersedes a delivered fix once it is approved onto the base branch, and neither this branch's priority nor its commit dates authorise reverting it.`;
+  `When the failure or decline names the delivered-fix guard (\`${DELIVERED_FIX_GUARD_COMMAND}\`), or a failing test expects a value or behaviour contradicted by a delivered fix on the current trusted base, including when that base is already an ancestor of the PR head, the base branch's delivered behaviour is the current approved intent: update this branch's stale tests and consumers to it, and never restore the obsolete value or revert the delivered fix to make an old test pass; a deliberate new contract change requires explicit trusted authorisation and independent review, and otherwise only supersedes a delivered fix once approved onto the base branch, and neither this branch's priority nor its commit dates authorise reverting it.`;
 
 /**
  * Adapts a house git runner to the guard's git shape. A runner that could not

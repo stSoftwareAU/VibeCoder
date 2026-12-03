@@ -16,9 +16,7 @@ The changes:
 - `buildCiFixPrompt` (`worker/deno/lib/prompt_builder.ts`) substitutes the rule
   into the new `{{DELIVERED_FIX_REPAIR_RULE}}` slot of
   `prompts/ci_fix/prompt.md`.
-- That slot's paragraph tells the agent to read the base's changes since the
-  merge base through `gh api …/compare/<pr-head-sha>...<base-branch>`, because
-  the worker's checkout is shallow.
+- That paragraph instructs the agent to read current trusted base files and relevant history even when the compare is empty; the worker checkout is shallow.
 
 The gate-repair section and the declined-rebase pass already carry the constant,
 so they get the wider wording too.
@@ -53,9 +51,7 @@ The other gaps the earlier review recorded remain open, so this is Part of
 
 ### Essential Design Decisions
 
-- The new clause applies only when the **base** changed the value after the
-  branch's merge base. A PR's own deliberate change to a value the base never
-  touched is unaffected.
+- CI repair compares against the current trusted base and delivered-fix history even when the base is already merged. An explicitly authorised new contract change still requires independent review. This is prompt guidance, not an additional deterministic CI-repair gate.
 - `DELIVERED_FIX_REPAIR_RULE` is registered as an optional `ci_fix` placeholder
   (`worker/deno/lib/prompt_manager.ts`), so an operator's override template
   written before this change is still valid.
@@ -210,3 +206,11 @@ regressions in older PRs and milestone rollups.
   optional ci_fix placeholder; tests are Deno-only, build a real temporary Git
   repository per test and call the real withDeliveredFixGuard entry point; tests
   a
+
+## Review follow-up
+
+The repair rule now covers already-synchronised PRs. The prompt directs comparison
+with current base files and delivered-fix history, not just post-merge-base
+changes. Added a rendered-prompt regression for the already-synchronised case.
+This is guidance, not proof that an arbitrary agent follows it; no deterministic
+CI-repair enforcement is claimed. Full CI has not been independently rerun here.

@@ -289,7 +289,7 @@ Deno.test("ci_fix - a test the base branch has outgrown is reconciled to the del
   if (!result.ok) throw new Error("ci_fix prompt failed to build");
   assertStringIncludes(
     result.value.prompt,
-    "a failing test expects a value or behaviour the base branch changed after this branch's merge base with it",
+    "a failing test expects a value or behaviour contradicted by a delivered fix on the current trusted base, including when that base is already an ancestor of the PR head",
   );
   assertStringIncludes(
     result.value.prompt,
@@ -297,10 +297,35 @@ Deno.test("ci_fix - a test the base branch has outgrown is reconciled to the del
   );
   assertStringIncludes(
     result.value.prompt,
-    "compare/<pr-head-sha>...<base-branch>",
+    "An empty compare is not evidence that the stale expectation is approved.",
   );
   assertEquals(
     result.value.prompt.includes("{{DELIVERED_FIX_REPAIR_RULE}}"),
     false,
   );
+});
+
+Deno.test("ci_fix - an already-synchronised branch still checks stale expectations against the trusted base (Issue #5691)", async () => {
+  const result = await buildCiFixPrompt({
+    repo: "owner/repo",
+    prNumber: "46",
+    checkName: "test",
+    annotationDetails: "base already merged; stale replay expects 30840, current cap 2200",
+    annotations: [],
+    promptsDir: PROMPTS_DIR,
+  });
+  assertEquals(result.ok, true);
+  if (!result.ok) throw new Error("ci_fix prompt failed to build");
+  for (
+    const phrase of [
+      "including when that base is already an ancestor of the PR head",
+      "Always read the failing expectation and relevant implementation/tests at the current trusted base",
+      "contents/<path>?ref=<base-branch>",
+      "commits?sha=<base-branch>&path=<path>",
+      "An empty compare is not evidence that the stale expectation is approved.",
+      "unless the governing issue explicitly authorises a new contract change",
+    ]
+  ) {
+    assertStringIncludes(result.value.prompt, phrase);
+  }
 });
