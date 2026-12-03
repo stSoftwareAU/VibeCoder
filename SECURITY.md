@@ -195,11 +195,15 @@ supplied by anything outside the worker gets `fetchPublicUrl`, not `fetch`.
 
 ### ⏳ Release-Age Quarantine — Dependencies *and* Host Toolchains
 
-Minimum release age is a **version-selection rule** (Issue #5751): a bump takes
-the newest compatible, non-yanked release already outside the configured window
+Minimum release age is a **version-selection rule** (Issue #5751): a dependency
+version is adopted only once it is outside the configured window
 (`minimumDependencyAge`, `minimumReleaseAge`, `VIBE_BUMP_QUARANTINE_HOURS`),
-keeps the current version when none is eligible, and never holds a pull request
-open waiting for a release to age. The CI-fix agent applies no automatic
+and a release inside it is never adopted to finish a bump or turn a check
+green. Where the tooling selects versions itself — Deno's `deno outdated` /
+`deno update` under `minimumDependencyAge`, Renovate under `minimumReleaseAge`
+— it takes the newest release outside the window; the `bump-deps.sh` path
+instead reverts a bump that wrote a release inside it
+(`rejected_by_quarantine`, below), keeping the current versions. The CI-fix agent applies no automatic
 exemption, even to a release that clears an advisory (`prompts/ci_fix/prompt.md`,
 "Dependency audit failures"); the only exception for an external release is the
 maintainer-authorised [emergency dependency override](#emergency-dependency-override).

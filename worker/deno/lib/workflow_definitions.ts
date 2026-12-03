@@ -625,11 +625,21 @@ ${CHECKOUT_NO_CREDENTIALS}
         with:
           deno-version: v2.x
       # Supply-chain quarantine via native Deno tooling (Issues #2540, #2539):
-      # external Deno deps must be at least 24h old (${CANONICAL_MINIMUM_DEPENDENCY_AGE} floor).
+      # external Deno deps must be at least 24h old (${CANONICAL_MINIMUM_DEPENDENCY_AGE} floor),
+      # but the floor is passed only where the repo configures no age of its own.
       # Internal stSoftwareAU scopes (${INTERNAL_SCOPE_EXCLUDES.join(", ")})
       # update immediately (0h) — exempt via this repo's deno.json
       # minimumDependencyAge.exclude list. No custom quarantine script.
-      - run: deno outdated --update --latest --minimum-dependency-age=${CANONICAL_MINIMUM_DEPENDENCY_AGE}
+      - name: Update Deno dependencies outside the minimum-age window
+        run: |
+          set -euo pipefail
+          # The repo's own minimumDependencyAge wins; the canonical floor applies
+          # only where deno.json / deno.jsonc sets none (Issue #5751).
+          if grep -qs '"minimumDependencyAge"' deno.json deno.jsonc; then
+            deno outdated --update --latest
+          else
+            deno outdated --update --latest --minimum-dependency-age=${CANONICAL_MINIMUM_DEPENDENCY_AGE}
+          fi
       - uses: ${pinnedAction("peter-evans/create-pull-request")}
         with:
           # Org-level PAT (Issue #1636); falls back to GITHUB_TOKEN when

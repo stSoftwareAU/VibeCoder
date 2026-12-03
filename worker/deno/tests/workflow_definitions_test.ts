@@ -1120,6 +1120,60 @@ Deno.test(
 );
 
 Deno.test(
+  "workflow_definitions - deno-outdated template lets a configured minimumDependencyAge win over the canonical floor (Issue #5751)",
+  async () => {
+    const spec = WORKFLOW_SPECS.find((s) => s.id === "deno-outdated");
+    assertNotEquals(spec, undefined, "deno-outdated spec missing");
+    // deno-lint-ignore no-explicit-any
+    const doc = parseYaml(spec!.template) as any;
+    // deno-lint-ignore no-explicit-any
+    const step = (doc.jobs.outdated.steps as any[]).find((s) =>
+      typeof s.run === "string" && s.run.includes("deno outdated")
+    );
+    assertNotEquals(step, undefined, "deno outdated step missing");
+    const run: string = step.run;
+    const probe = `grep -qs '"minimumDependencyAge"' deno.json deno.jsonc`;
+    assertEquals(run.startsWith("set -euo pipefail"), true);
+    assertEquals(run.includes(probe), true);
+    const lines = run.split("\n").map((l) => l.trim());
+    assertEquals(lines.includes("deno outdated --update --latest"), true);
+    assertEquals(
+      lines.some((l) =>
+        l.startsWith("deno outdated") &&
+        l.includes(
+          `--minimum-dependency-age=${CANONICAL_MINIMUM_DEPENDENCY_AGE}`,
+        )
+      ),
+      true,
+    );
+
+    // Behavioural: the probe picks the right branch.
+    const exitFor = async (files: Record<string, string>) => {
+      const dir = await Deno.makeTempDir();
+      try {
+        for (const [n, c] of Object.entries(files)) {
+          await Deno.writeTextFile(`${dir}/${n}`, c);
+        }
+        const { code } = await new Deno.Command("bash", {
+          args: ["-c", probe],
+          cwd: dir,
+          stdin: "null",
+          stdout: "null",
+          stderr: "null",
+        }).output();
+        return code;
+      } finally {
+        await Deno.remove(dir, { recursive: true });
+      }
+    };
+    const configured = `{"minimumDependencyAge": {"age": "P3D"}}`;
+    assertEquals(await exitFor({ "deno.json": configured }), 0);
+    assertNotEquals(await exitFor({ "deno.json": "{}" }), 0);
+    assertEquals(await exitFor({ "deno.jsonc": configured }), 0);
+  },
+);
+
+Deno.test(
   "workflow_definitions - deno-outdated template exempts internal stSoftwareAU scopes (Issue #2540)",
   () => {
     const spec = WORKFLOW_SPECS.find((s) => s.id === "deno-outdated");

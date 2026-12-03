@@ -946,7 +946,10 @@ exception for a check already red on the base branch with the same failure as th
 deferral never covers a dependency-audit check (`deno audit`, `cargo audit`,
 or a `GHSA-`/`RUSTSEC-` advisory): a CI-fix run fixes it in the PR
 (`prompts/ci_fix/prompt.md`, "Dependency audit failures"), even when the base
-branch is red.
+branch is red — unless every release that clears the advisory is still inside
+the minimum-age window, when the run makes no dependency change and its reply
+names the advisory, the oldest fixing release and when that release leaves the
+window.
 
 Use a same-repo `Depends on #N` when the dependency lives in the repo you are
 working; use the full `owner/repo#N` form for any other repo. Name the

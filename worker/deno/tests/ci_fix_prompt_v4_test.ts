@@ -14,6 +14,7 @@ import {
   RED_DEFAULT_BRANCH_REPAIR_NOTE,
 } from "../lib/prompt_builder.ts";
 import type { CiAnnotation } from "../lib/ci_failure_classifier.ts";
+import { CANONICAL_MINIMUM_DEPENDENCY_AGE_HOURS } from "../lib/deno_minimum_dependency_age.ts";
 
 const PROMPTS_DIR = new URL("../../../prompts", import.meta.url).pathname;
 
@@ -192,6 +193,7 @@ const REMOVED_BYPASS = [
   "regardless of its publish age",
   "Apply the zero age",
   "keeps the 24h floor",
+  "**That advisory-clearing bump is applied regardless of the fixed version's publish age.**",
 ];
 
 Deno.test("ci_fix - minimum release age is a selection rule with no automatic bypass (Issue #5751)", async () => {
@@ -248,7 +250,7 @@ Deno.test("ci_fix - the window is the configured age and a yanked release is nev
   );
   assertStringIncludes(
     prompt,
-    "a longer configured age is never shortened to 24h",
+    `a longer configured age is never shortened to ${CANONICAL_MINIMUM_DEPENDENCY_AGE_HOURS}h`,
   );
   assertStringIncludes(prompt, "Never take a yanked release.");
   assertStringIncludes(
@@ -268,7 +270,6 @@ Deno.test("ci_fix - when every fixed release is inside the window, make no depen
     prompt,
     "An immature patch alone is not an emergency authorisation",
   );
-  assertStringIncludes(prompt, "`SECURITY.md`");
   assertStringIncludes(prompt, "this run never grants it");
   assertStringIncludes(
     prompt,
@@ -285,8 +286,10 @@ Deno.test("ci_fix - when every fixed release is inside the window, make no depen
   // The base-branch rule agrees with it.
   assertStringIncludes(
     prompt,
-    "The exception is an advisory whose every fixed release is still inside the minimum-age window: see below.",
+    'The one case with no fix to make is an advisory whose every fixed release is still inside the minimum-age window: that run makes no change and replies as "When every release that clears the advisory is still inside the window" below says',
   );
+  assertStringIncludes(prompt, "it is not a `Depends on` deferral either");
+  assertStringIncludes(prompt, "there is no fixing commit to carry");
   assertStringIncludes(
     prompt,
     'as "Still track a base-branch failure" above describes',
@@ -322,7 +325,6 @@ Deno.test("ci_fix - every other bump in the run keeps the same window (Issue #57
     prompt,
     "Do not sweep unrelated dependencies forward while you are in the manifest",
   );
-  assertEquals(prompt.includes("keeps the 24h floor"), false);
 
   // No template placeholder survives rendering.
   assertEquals(

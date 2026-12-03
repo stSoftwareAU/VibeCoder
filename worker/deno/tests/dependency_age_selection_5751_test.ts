@@ -5,6 +5,7 @@
  */
 
 import { assert, assertStringIncludes } from "@std/assert";
+import { CANONICAL_MINIMUM_DEPENDENCY_AGE_HOURS } from "../lib/deno_minimum_dependency_age.ts";
 import { flat, readRepoDoc, section } from "./support/markdown_docs.ts";
 
 const SUPPLY_CHAIN = "Dependency Bumps and Supply Chain";
@@ -28,14 +29,14 @@ Deno.test("Issue #5751 - guidelines state the selection rule", async () => {
 Deno.test("Issue #5751 - Deno bullet passes the 24h flag only without a configured age", async () => {
   const doc = await readRepoDoc("prompts/coding_guidelines/prompt.md");
   const text = flat(section(doc, SUPPLY_CHAIN));
+  const flag =
+    `--minimum-dependency-age=${CANONICAL_MINIMUM_DEPENDENCY_AGE_HOURS}h`;
   assertStringIncludes(
     text,
-    "Only when `deno.json` sets no `minimumDependencyAge`, add `--minimum-dependency-age=24h`",
+    `Only when \`deno.json\` sets no \`minimumDependencyAge\`, add \`${flag}\``,
   );
   assert(
-    !text.includes(
-      "Run `deno outdated --update --latest --minimum-dependency-age=24h`",
-    ),
+    !text.includes(`Run \`deno outdated --update --latest ${flag}\``),
   );
 });
 

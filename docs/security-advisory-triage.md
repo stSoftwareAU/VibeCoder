@@ -123,7 +123,7 @@ is a deliberate, recorded exception, not a routine merge.
 - The advisory is confirmed **Exposed** by the triage above (we actually use the
   affected component on a reachable path).
 - The CVE is under **active exploitation** (upstream advisory, CISA KEV, or
-  credible public reports), so the 24h delay carries real risk.
+  credible public reports), so waiting out the window carries real risk.
 - Upstream has published a **fixed release** and you have read its changelog —
   the fix is a genuine patch, not an unrelated republish.
 - No compatible patched release outside the window exists, and the risk cannot

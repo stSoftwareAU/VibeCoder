@@ -2170,7 +2170,10 @@ on a `Depends on owner/repo#N` line (`prompts/ci_fix/prompt.md`, "Base-branch fa
 deferral never covers a dependency-audit check (`deno audit`, `cargo audit`,
 or a `GHSA-`/`RUSTSEC-` advisory): a CI-fix run fixes it in the PR
 (`prompts/ci_fix/prompt.md`, "Dependency audit failures"), even when the base
-branch is red. A PR-feedback or CI-fix hand-off in `.pr_response_message`
+branch is red — unless every release that clears the advisory is still inside
+the minimum-age window, when the run makes no dependency change and its reply
+names the advisory, the oldest fixing release and when that release leaves the
+window. A PR-feedback or CI-fix hand-off in `.pr_response_message`
 that names a follow-up issue is still recognised on a committed PR branch,
 although `prompts/pr_feedback/prompt.md` no longer offers one (Issue #4304). Any later commit on the branch — a
 review fix, a PR feedback, CI-fix or merge-conflict run — refreshes the summary

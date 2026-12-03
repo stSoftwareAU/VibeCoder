@@ -2701,10 +2701,10 @@ never overlap:
   `minimumDependencyAge`. Only a repo whose `deno.json` omits the field adds
   `--minimum-dependency-age=24h` as the default floor, and no bump passes an
   age below the configured one. The scheduled Deno update workflow the worker
-  provisions (`deno outdated --update --latest --minimum-dependency-age=P1D`
-  in `worker/deno/lib/workflow_definitions.ts`) still passes the canonical
-  one-day floor on its command line, so a repository that configures a longer
-  age is not yet held to it by that workflow. No `--unstable-*` flag is needed
+  provisions (`deno-outdated` in `worker/deno/lib/workflow_definitions.ts`)
+  follows the same rule: it runs `deno outdated --update --latest` when
+  `deno.json` or `deno.jsonc` sets `minimumDependencyAge`, and adds
+  `--minimum-dependency-age=P1D` only when neither does. No `--unstable-*` flag is needed
   on Deno v2.x. Do **not** write bespoke quarantine / age-gating code for Deno
   deps.
 
