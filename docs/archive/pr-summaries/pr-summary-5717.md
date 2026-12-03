@@ -144,26 +144,28 @@ flowchart TD
   `worker/deno/tests/advisory_lifecycle_test.ts`,
   `worker/deno/tests/advisory_qualify_test.ts`,
   `worker/deno/tests/audit_config_test.ts` — reviewer: partial — reason: no
-  deadline-transition test (no deadline policy), and no demonstration on a
-  Deno/Rust fleet repo.
+  deadline-transition test (no deadline policy), no clear stale-results test,
+  and no demonstration on VibeCoder or a Deno/Rust fleet repo.
 - **partial** — A published patched version is not necessarily a suitable fix —
   evidence: `worker/deno/tests/advisory_fix_suitability_test.ts` (too-young,
   threshold crossing, older eligible, incompatible, no patch, authorised
   exception) — reviewer: partial — reason: no command reads an authorised
-  exception, and compatibility is a same-major semver rule rather than a
-  resolver check.
+  exception, compatibility is a same-major semver rule rather than a resolver
+  check, and the newest eligible candidate is always chosen.
 - **partial** — First reconcile the standards and agree any numerical
   remediation deadlines with the owner; then implement the scanner/lifecycle
   against that single contract — evidence: `prompts/ci_fix/prompt.md`,
-  `SECURITY.md`, `docs/ADVISORY-LIFECYCLE.md` — reviewer: missing — reason: the
-  reviewer saw `CODING-STANDARDS.md` untouched in this diff, but #5752 already
-  put the fix-aware rule there on main. Still open: no numerical deadline has
-  been agreed, and fleet workflow/ruleset detection is not implemented.
+  `SECURITY.md`, `docs/ADVISORY-LIFECYCLE.md` — reviewer: partial — reason:
+  #5752 put the fix-aware rule into `CODING-STANDARDS.md` on main and this
+  branch implements against it, but no numerical deadline has been agreed with
+  the owner, and deterministic workflow/ruleset detection is not implemented.
 - **partial** — Non-regression qualification is mandatory, not merely a
   recommendation — evidence: `worker/deno/tests/advisory_qualify_test.ts`,
   `worker/deno/tests/advisory_lifecycle_test.ts` — reviewer: partial — reason:
   exposure is compared per package version and inventory, not through transitive
-  paths; yanked pins are not handled; no live demonstration on an unrelated PR.
+  paths; yanked pins are not handled; "a suitable due fix not applied fails"
+  cannot trigger while no deadline exists; no live demonstration on an unrelated
+  PR.
 - **unrequested** — `--trusted-author` filtering of tracking issues in
   `advisory-track` — reviewer: unrequested — reason: an issue body forged by an
   untrusted author must not be adopted as a tracker.
