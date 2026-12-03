@@ -5430,6 +5430,16 @@ push, the merged tree is type-checked with the repository's own gate — its
 found: this repository carries `container/deno-seed/deno.json` beside
 `worker/deno/deno.json`, and checking whichever the filesystem returned first
 would pass a broken worker tree behind a one-file seed project.
+A nested Deno project is its own project unless an outer manifest declares a
+`workspace`: Deno takes its configuration from the directory it runs in, not
+from each file. So an outer manifest with no `check` task above a nested Deno
+project gets no whole-tree `deno check` of its own, which would apply the outer
+configuration to the nested project's files; the nested project is checked with
+its own (Issue #5749). The conflict-resolution gate and the merge fast checks
+share that project list, so they now also run a nested project's own tasks
+(its `test`, `check:manifests` and so on) in its own directory. The fast checks
+still run `fmt --check` and `lint` for the omitted outer project, but no type
+check.
 
 ```mermaid
 flowchart TD
