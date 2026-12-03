@@ -1115,3 +1115,27 @@ Deno.test("spawnFastCheck parent credentials do not reach a real child", async (
   assertEquals(result.code, 0, new TextDecoder().decode(result.stderr));
   assertEquals(new TextDecoder().decode(result.stdout).trim(), "absent");
 });
+
+Deno.test("runMergeFastChecks: an independent outer application retains its failing type check (Issue #5749)", async () => {
+  await withTree({
+    "deno.json": JSON.stringify({ compilerOptions: { strict: true } }),
+    "main.ts": "const x: number = 'a';\n",
+    "web/deno.json": JSON.stringify({ tasks: { check: "deno check" } }),
+  }, async (root) => {
+    const result = await runMergeFastChecks(
+      root,
+      ["main.ts", "web/main.ts"],
+      (check) => Promise.resolve(
+        check.dir === root && check.args[0] === "check" &&
+          check.args.includes("!web/**")
+          ? { code: 1, output: "TS2322: outer type error" }
+          : { code: 0, output: "" },
+      ),
+      manualClock().now,
+    );
+    assertEquals(result.status, "failed");
+    if (result.status === "failed") {
+      assertStringIncludes(result.output, "TS2322: outer type error");
+    }
+  });
+});
