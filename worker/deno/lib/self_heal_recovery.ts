@@ -15,7 +15,10 @@
  * the run of timeouts for fingerprinting, so equal fingerprints across any mix
  * of execute and check timeouts are unchanged work. The newest slow check
  * `resume`s unless its fingerprint repeats the previous attempt's, and never
- * counts as no progress. Two or more consecutive timeouts with an unchanged
+ * counts as no progress. The quality-gate path records no fingerprint, so two
+ * or more trailing slow checks without demonstrated progress (not both
+ * fingerprints present and different) split too, rather than resuming the same
+ * prompt forever. Two or more consecutive timeouts with an unchanged
  * fingerprint decompose (or narrow the scope when planning cannot take it);
  * timeouts whose newest two fingerprints are both present and different are
  * productive and `resume`; an issue with a long-job label, or one the clarity
@@ -155,6 +158,9 @@ const NARROW_SCOPE_RUNGS = [
   "Several different narrowed recoveries changed nothing. Do not attempt the same change again, and do not stop to ask. Where the blocker is a design choice you can make, pick the alternative that best fits the issue's goal, record it and the alternatives you rejected under `### Essential Design Decisions`, and deliver it. Only where the decision needs authority you do not have, record that criterion `missing` in the closure block with a reason that names the decision and at least two concrete alternatives with their trade-offs; the pull request carries it to the owner. This is not a hand-off: add no label. Deliver what is committed as `Part of #N` and stop.",
 ] as const;
 
+/** Criteria the branch's PR summary assesses, and how many remain unmet. */
+export type BranchCriteria = { assessed: number; remaining: number };
+
 export type SelfHealAction =
   | "proceed"
   | "resume"
@@ -176,7 +182,7 @@ export interface SelfHealInput {
    * Acceptance criteria the branch's PR summary assesses, and how many remain
    * `partial` or `missing`; null when unknown (e.g. at claim time).
    */
-  branchCriteria: { assessed: number; remaining: number } | null;
+  branchCriteria: BranchCriteria | null;
 }
 
 /** Whether the clarity assessment rates the issue `too_complex`. */
@@ -195,6 +201,11 @@ export interface SelfHealDecision {
   evidence: string[];
   noProgressRepeats: number;
   latestFingerprint?: string;
+  /**
+   * Set only on the `narrow-scope` decision made because the PR summary records
+   * every assessed criterion met: the run only closes out the deliverables.
+   */
+  closingOnly?: true;
 }
 
 /** Decide the recovery for the next run from durable evidence. */
@@ -250,20 +261,6 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
     repeats++;
   }
   const latest = run.at(-1)?.fingerprint;
-  // A newest check-phase timeout is a slow check, not a no-progress run: it
-  // resumes unless its fingerprint repeats the previous attempt's, in which
-  // case the work is unchanged and the repeat rule below applies (Issue #5726).
-  const newestRun = run.at(-1);
-  if (newestRun?.kind === "slow-check" && repeats === 0) {
-    return done(
-      "resume",
-      [
-        `the newest attempt timed out in phase \`${newestRun.phase}\` after the execute turn ended: a slow or stuck check, not a no-progress run; resuming the exact branch`,
-      ],
-      repeats,
-      latest,
-    );
-  }
   const split: SelfHealAction = input.planningHandoffAvailable
     ? "decompose"
     : "narrow-scope";
@@ -273,13 +270,17 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
   // criterion met, but unchanged work must still change the recovery.
   const bc = input.branchCriteria;
   const allMet = bc !== null && bc.assessed > 0 && bc.remaining === 0;
+  const closing = (d: SelfHealDecision): SelfHealDecision => ({
+    ...d,
+    closingOnly: true,
+  });
   const splitDecision = (
     evidence: string,
     noProgressRepeats: number,
     latestFp: string | undefined,
   ): SelfHealDecision =>
     allMet
-      ? done(
+      ? closing(done(
         "narrow-scope",
         [
           evidence,
@@ -287,7 +288,7 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
         ],
         noProgressRepeats,
         latestFp,
-      )
+      ))
       : done(split, [evidence], noProgressRepeats, latestFp);
 
   if (repeats >= NO_PROGRESS_REPEAT_LIMIT) {
@@ -300,6 +301,35 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
     );
   }
   const [prev, last] = run.slice(-2);
+  // The quality-gate path records no fingerprint, so repeated slow checks
+  // usually carry none: two trailing ones without demonstrated progress split
+  // instead of resuming the same prompt forever.
+  let slowRun = 0;
+  for (let i = run.length - 1; i >= 0 && run[i]!.kind === "slow-check"; i--) {
+    slowRun++;
+  }
+  const demonstrated = run.length >= 2 && !!prev!.fingerprint &&
+    !!last!.fingerprint && prev!.fingerprint !== last!.fingerprint;
+  if (slowRun >= 2 && !demonstrated) {
+    return splitDecision(
+      `${slowRun} consecutive check-phase timeouts without demonstrated progress`,
+      Math.max(repeats, slowRun - 1),
+      latest,
+    );
+  }
+  // A newest check-phase timeout is a slow check, not a no-progress run: it
+  // resumes (Issue #5726).
+  const newestRun = run.at(-1);
+  if (newestRun?.kind === "slow-check") {
+    return done(
+      "resume",
+      [
+        `the newest attempt timed out in phase \`${newestRun.phase}\` after the execute turn ended: a slow or stuck check, not a no-progress run; resuming the exact branch`,
+      ],
+      repeats,
+      latest,
+    );
+  }
   // Productive progress outranks the size label: give such runs the existing
   // bounded runway (Issue #5726).
   const productive = run.length >= 2 && !!prev!.fingerprint &&
@@ -333,7 +363,7 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
         : []),
     ];
     return splitDecision(
-      `${run.length} timeouts without demonstrated progress on an issue ${
+      `${executeTimeouts} execute-phase timeouts without demonstrated progress on an issue ${
         signals.join(" and ")
       }`,
       repeats,
@@ -383,15 +413,13 @@ export function remainingCriteriaFromSummary(summary: string): string[] {
  */
 export function branchCriteriaFromSummary(
   summary: string,
-): { assessed: number; remaining: number } {
+): BranchCriteria {
   const entries = parseClosureEntries(summary).filter((e) =>
     e.status !== "unrequested"
   );
   return {
     assessed: entries.length,
-    remaining:
-      entries.filter((e) => e.status === "partial" || e.status === "missing")
-        .length,
+    remaining: remainingCriteriaFromSummary(summary).length,
   };
 }
 
@@ -460,24 +488,29 @@ function buildNarrowScopeBaseNote(
   decision: SelfHealDecision,
   issueNumber: number,
 ): string {
+  const deliverable = decision.closingOnly
+    ? `The PR summary in the checkout records every assessed acceptance criterion met, so no new feature work remains. Verify each \`met\` entry against the code; where one is not actually met, fix only that. Then finish the closing deliverables (the targeted tests, the quality gate and the PR summary) and raise the pull request. Record every original acceptance criterion in the closure block so none is dropped, and write \`Part of #${issueNumber}\` instead of \`Closes #${issueNumber}\` only if an entry proves not met. Do not file follow-up issues or hand the issue to a human.`
+    : `Deliver the smallest independently testable and mergeable slice that fits this run. Raise it as \`Part of #${issueNumber}\` and record every original acceptance criterion in the closure block (\`met\`/\`partial\`/\`missing\`) so none is dropped. Do not split a mandatory atomic change across unsafe intermediate states. Do not file follow-up issues or hand the issue to a human.`;
   const note = `\n\n## Recovery — narrow this run's scope
 
 Earlier attempts on this issue: ${
     decision.evidence.join("; ")
   }. Repeating the full-size task is not recovery. Resume from the checked-out issue branch; never restart.
 
-Deliver the smallest independently testable and mergeable slice that fits this run. Raise it as \`Part of #${issueNumber}\` and record every original acceptance criterion in the closure block (\`met\`/\`partial\`/\`missing\`) so none is dropped. Do not split a mandatory atomic change across unsafe intermediate states. Do not file follow-up issues or hand the issue to a human.
+${deliverable}
 `;
   if (decision.noProgressRepeats < NARROW_SCOPE_ESCALATION_REPEATS) return note;
   const onWork = decision.latestFingerprint
     ? `\`work=${decision.latestFingerprint}\``
     : "no fingerprint";
-  const rung = NARROW_SCOPE_RUNGS[
-    Math.min(
-      decision.noProgressRepeats - NARROW_SCOPE_ESCALATION_REPEATS,
-      NARROW_SCOPE_RUNGS.length - 1,
-    )
-  ]!.replace("#N", `#${issueNumber}`);
+  const rung = decision.closingOnly
+    ? "Earlier closing-only runs changed nothing either. Do not re-verify or rework anything: commit what is on the branch, run only the targeted tests for the files changed, write the PR summary from the closure block as it stands, and stop."
+    : NARROW_SCOPE_RUNGS[
+      Math.min(
+        decision.noProgressRepeats - NARROW_SCOPE_ESCALATION_REPEATS,
+        NARROW_SCOPE_RUNGS.length - 1,
+      )
+    ]!.replace("#N", `#${issueNumber}`);
   return `${note}
 ### Earlier narrowed runs changed nothing
 
@@ -506,7 +539,7 @@ export function decideSelfHealFromThread(options: {
   longJobLabels?: readonly string[];
   issueTitle: string;
   issueBody: string;
-  branchCriteria: { assessed: number; remaining: number } | null;
+  branchCriteria: BranchCriteria | null;
 }): SelfHealDecision {
   const { labels, comments } = options;
   const fleet = new Set(
@@ -548,7 +581,7 @@ export async function loadSelfHealDecision(options: {
   longJobLabels?: readonly string[];
   issueTitle: string;
   issueBody: string;
-  branchCriteria: { assessed: number; remaining: number } | null;
+  branchCriteria: BranchCriteria | null;
 }): Promise<SelfHealLookup> {
   const failed = (lookupError: string): SelfHealLookup => ({
     decision: { action: "proceed", evidence: [], noProgressRepeats: 0 },

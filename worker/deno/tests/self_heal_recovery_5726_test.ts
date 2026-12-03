@@ -902,3 +902,93 @@ Deno.test("branchCriteriaFromSummary counts assessed and remaining entries (Issu
     remaining: 0,
   });
 });
+
+Deno.test("fingerprint-less repeated slow checks split instead of resuming forever (Issue #5726)", () => {
+  const two = decide({ attempts: [gateTimeout(), gateTimeout()] });
+  assertEquals(two.action, "decompose");
+  assertStringIncludes(
+    two.evidence.join(" "),
+    "2 consecutive check-phase timeouts",
+  );
+  const narrowed = decide({
+    attempts: [gateTimeout(), gateTimeout()],
+    planningHandoffAvailable: false,
+  });
+  assertEquals(narrowed.action, "narrow-scope");
+  assertEquals(
+    decide({ attempts: [gateTimeout(), gateTimeout(), gateTimeout()] })
+      .noProgressRepeats,
+    2,
+  );
+  // Controls: demonstrated progress, and a single slow check, resume.
+  assertEquals(
+    decide({ attempts: [gateTimeout(FP1), gateTimeout(FP2)] }).action,
+    "resume",
+  );
+  assertEquals(decide({ attempts: [gateTimeout()] }).action, "resume");
+  // All-met still narrows through the split.
+  const allMet = decide({
+    attempts: [gateTimeout(), gateTimeout()],
+    branchCriteria: { assessed: 2, remaining: 0 },
+  });
+  assertEquals(allMet.action, "narrow-scope");
+  assertEquals(allMet.closingOnly, true);
+});
+
+Deno.test("the all-met narrow-scope decision is closing-only; other splits are not (Issue #5726)", () => {
+  const attempts = [timeout(FP1), timeout(FP1)];
+  const met = decide({
+    attempts,
+    branchCriteria: { assessed: 3, remaining: 0 },
+  });
+  assertEquals(met.closingOnly, true);
+  const split = decide({
+    attempts,
+    branchCriteria: { assessed: 3, remaining: 1 },
+  });
+  assertEquals(split.action, "decompose");
+  assert(!("closingOnly" in split));
+  assert(
+    !("closingOnly" in decide({ attempts, planningHandoffAvailable: false })),
+  );
+});
+
+Deno.test("the closing-only note drops the slice paragraph and its escalation avoids the rungs (Issue #5726)", () => {
+  const none = { source: "", criteria: [] };
+  const closing: SelfHealDecision = {
+    action: "narrow-scope",
+    evidence: ["2 consecutive timeouts left the work unchanged"],
+    noProgressRepeats: 1,
+    closingOnly: true,
+  };
+  const note = buildNarrowScopePromptNote(closing, 7, none);
+  assert(!note.includes("smallest independently testable"));
+  assertStringIncludes(note, "no new feature work remains");
+  assertStringIncludes(note, "write `Part of #7` instead of `Closes #7`");
+  const esc = buildNarrowScopePromptNote(
+    { ...closing, noProgressRepeats: 2 },
+    7,
+    none,
+  );
+  assertStringIncludes(esc, "3 consecutive timeouts ended on the same work");
+  assertStringIncludes(esc, "Earlier closing-only runs changed nothing");
+  assert(!esc.includes("strictly smaller slice"));
+  assert(!esc.includes("change the method"));
+  assert(!esc.includes("Several different narrowed recoveries"));
+  // Control: a non-closing decision keeps the slice paragraph.
+  assertStringIncludes(
+    buildNarrowScopePromptNote(NARROW_DECISION, 7, none),
+    "smallest independently testable",
+  );
+});
+
+Deno.test("the size-rule evidence counts execute-phase timeouts only (Issue #5726)", () => {
+  const d = decide({
+    attempts: [timeout(), timeout()],
+    longJobLabels: ["long-job"],
+  });
+  assertStringIncludes(
+    d.evidence.join(" "),
+    "2 execute-phase timeouts without demonstrated progress",
+  );
+});

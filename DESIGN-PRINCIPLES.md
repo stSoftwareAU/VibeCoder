@@ -128,7 +128,14 @@ timeout, and a setup fault carries no cooldown (it is released unlabelled). A
 `timeout` in a check phase (`quality_gate`, `quality_fix`) is a slow or stuck
 check after the execute turn ended: it resumes the exact branch only when its
 fingerprint does not repeat the previous counted attempt's, and otherwise
-counts as unchanged work like any other. An attempt without a fingerprint (a
+counts as unchanged work like any other. Repeated check-phase timeouts also
+escalate: when two or more consecutive check-phase timeouts are the newest
+attempts and the newest two show no demonstrated progress (their fingerprints
+are not both defined and different, the usual case when the quality-gate path
+records no fingerprint), the verdict is the split (`decompose`, or
+`narrow-scope` when planning is unavailable), and further repeats climb the
+rungs. A lone newest check-phase timeout, or one whose fingerprint changed,
+still resumes. An attempt without a fingerprint (a
 tally written before this shipped, or a token cut by the outcome block's
 900-character bound) never counts as a repeat of identical work, but on a
 issue with a size signal (a long-job label, or a clarity verdict of
@@ -146,8 +153,12 @@ execute phase the checkout's PR summary is read first: when its closure block
 assesses at least one criterion and records none as `partial` or `missing`, a
 verdict that would split becomes `narrow-scope`, never `decompose` or
 `resume`, because nothing is left to split but unchanged work still changes the
-recovery. At claim time there is no checkout, so that override does
-not apply. One timeout still resumes and none still proceeds whatever the
+recovery. That all-met `narrow-scope` uses a closing-only note, not the slice
+note: it tells the run no new feature work remains, to verify each `met` entry
+and finish the closing deliverables (targeted tests, quality gate, PR summary),
+and on further unchanged repeats it says to commit, run only the targeted tests,
+write the summary and stop. At claim time there is no checkout, so that override
+does not apply. One timeout still resumes and none still proceeds whatever the
 clarity verdict, so scope alone never splits an approved issue. It reuses
 the attempt tally, WIP preservation, the adaptive claim runway, the transient
 cooldown, the dependency gate and the audited planning hand-off. It adds no
@@ -164,6 +175,7 @@ flowchart TD
     X -->|no| N{"Timeouts since last delivery"}
     N -->|"execute phase, PR summary criteria all met (none partial or missing), and a split would fire"| NS["Narrow scope"]
     N -->|"two or more execute or check-phase timeouts, same defined fingerprint"| P["Decompose via planning hand-off<br/>(else narrow scope)"]
+    N -->|"two or more newest check-phase timeouts, no demonstrated progress (fingerprints not both defined and different)"| P
     N -->|"newest two fingerprints defined and different"| R["Resume the exact branch"]
     N -->|"two or more, long-job label or too_complex clarity, no demonstrated progress"| P
     N -->|"exactly one"| R

@@ -550,6 +550,8 @@ Deno.test("execute_phase self-heal - a branch whose summary records every criter
       h.agent.prompts[0]!,
       "## Recovery — narrow this run's scope",
     );
+    assertStringIncludes(h.agent.prompts[0]!, "no new feature work remains");
+    assert(!h.agent.prompts[0]!.includes("Deliver the smallest"));
     assertEquals(h.calls.addLabel, [], "no planning hand-off");
     assertEquals(h.calls.postComment, []);
   } finally {
