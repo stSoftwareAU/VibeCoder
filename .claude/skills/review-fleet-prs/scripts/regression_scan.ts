@@ -444,6 +444,10 @@ export function compareFile(
     base.filter((s) => s.kind === "declaration").map((s) => s.owner)
       .filter((owner) => owner !== undefined),
   );
+  const previouslySkippedNames = new Set(
+    base.filter((s) => s.kind === "skip").map((s) => s.owner)
+      .filter((owner) => owner !== undefined),
+  );
   const movedSkips = new Map<string, number>();
   for (const o of others) {
     const beforeStatements = statementsOf(o.base, o.path ?? "");
@@ -451,6 +455,9 @@ export function compareFile(
     for (const statement of beforeStatements) {
       if (statement.kind === "declaration" && statement.owner !== undefined) {
         existingNames.add(statement.owner);
+      }
+      if (statement.kind === "skip" && statement.owner !== undefined) {
+        previouslySkippedNames.add(statement.owner);
       }
     }
     const before = countOf(beforeStatements);
@@ -525,6 +532,13 @@ export function compareFile(
         newDeclarations = Math.max(0, newDeclarations - 1);
         continue;
       }
+      // A changed predicate on an already conditional test is not proof
+      // that protection was lost. Leave it to semantic review, except
+      // when the test is now unconditionally ignored.
+      if (
+        previouslySkippedNames.has(marker.owner) &&
+        squash(marker.text) !== "ignore:true"
+      ) continue;
     } else if (!focus && newDeclarations > 0) {
       newDeclarations--;
       continue;
