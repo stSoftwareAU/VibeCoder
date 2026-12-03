@@ -49,12 +49,29 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 const errorText = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-/** A glob where only `*` is a wildcard, anchored at both ends. */
-function globToRegExp(glob: string): RegExp {
-  const escaped = glob.split("*").map((part) =>
-    part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")
-  ).join(".*");
-  return new RegExp(`^${escaped}$`);
+/**
+ * A glob where only `*` is a wildcard, anchored at both ends. Matched by
+ * segments (prefix, ordered middles, suffix) rather than a built regular
+ * expression, so config text never becomes a pattern.
+ */
+function globMatcher(glob: string): (name: string) => boolean {
+  const parts = glob.split("*");
+  if (parts.length === 1) return (name) => name === glob;
+  const first = parts[0]!;
+  const last = parts[parts.length - 1]!;
+  const middles = parts.slice(1, -1);
+  return (name) => {
+    if (name.length < first.length + last.length) return false;
+    if (!name.startsWith(first) || !name.endsWith(last)) return false;
+    let at = first.length;
+    const end = name.length - last.length;
+    for (const middle of middles) {
+      const found = name.indexOf(middle, at);
+      if (found === -1 || found + middle.length > end) return false;
+      at = found + middle.length;
+    }
+    return true;
+  };
 }
 
 /**
@@ -75,7 +92,7 @@ export function minimumAgeResolverFromConfig(
   if (setting === undefined) return () => null;
 
   let ageValue: unknown = setting;
-  let excludes: RegExp[] = [];
+  let excludes: ((name: string) => boolean)[] = [];
   if (isRecord(setting)) {
     ageValue = setting.age;
     const exclude = setting.exclude ?? [];
@@ -89,7 +106,7 @@ export function minimumAgeResolverFromConfig(
         "deno.json minimumDependencyAge.exclude must be a list of npm:/jsr: globs",
       );
     }
-    excludes = (exclude as string[]).map(globToRegExp);
+    excludes = (exclude as string[]).map(globMatcher);
   }
   if (typeof ageValue !== "string" && typeof ageValue !== "number") {
     throw new Error("deno.json minimumDependencyAge age is missing or invalid");
@@ -103,7 +120,7 @@ export function minimumAgeResolverFromConfig(
     );
   }
   return (packageName) =>
-    excludes.some((re) => re.test(`npm:${packageName}`)) ? 0 : hours;
+    excludes.some((matches) => matches(`npm:${packageName}`)) ? 0 : hours;
 }
 
 /** Scan one lockfile text; a parse problem is a failed scan, never a clean one. */

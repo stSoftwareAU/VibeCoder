@@ -267,6 +267,23 @@ Deno.test("a bad config fails closed", async () => {
   assertStringIncludes(r.message, "not a supported duration");
 });
 
+Deno.test("minimumAgeResolverFromConfig exclude globs match exactly, by prefix and across several wildcards", () => {
+  const resolver = minimumAgeResolverFromConfig(JSON.stringify({
+    minimumDependencyAge: {
+      age: "P1D",
+      exclude: ["npm:exact-pkg", "npm:@stsoftware/*", "npm:@a/*-core-*"],
+    },
+  }));
+  assertEquals(resolver("exact-pkg"), 0);
+  assertEquals(resolver("exact-pkg-2"), 24);
+  assertEquals(resolver("@stsoftware/anything"), 0);
+  assertEquals(resolver("@stsoftware"), 24);
+  assertEquals(resolver("@a/x-core-y"), 0);
+  assertEquals(resolver("@a/x-core"), 24);
+  assertEquals(resolver("@a/core-"), 24);
+  assertEquals(resolver("@b/x-core-y"), 24);
+});
+
 Deno.test("minimumAgeResolverFromConfig handles each form", () => {
   assertEquals(minimumAgeResolverFromConfig("{}")("lodash"), null);
   assertEquals(minimumAgeResolverFromConfig(CONFIG)("lodash"), 24);

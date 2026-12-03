@@ -70,6 +70,10 @@ export const ISSUE_CREATE_ROUTING_ALLOWLIST: ReadonlyMap<string, string> =
       "#1963 idle-task filer CLI; files into the picked monitored repo (targetRepo) with guarded labels; not yet routed",
     ],
     [
+      "worker/deno/lib/advisory_track.ts",
+      "#5717 scheduled advisory-tracking job; files one deduplicated tracking issue per advisory in the workflow's own repository; not routed",
+    ],
+    [
       "worker/deno/lib/alert_feeds/alert_feed_enable_issue.ts",
       "#3396 feed-unavailable enable/authorise issue, filed in the monitored repo it describes; not yet routed",
     ],

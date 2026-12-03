@@ -24,6 +24,7 @@ import {
   minimumAgeResolverFromConfig,
   scanLockText,
 } from "./advisory_qualify.ts";
+import { spawnGh } from "./gh_spawn.ts";
 import type { OsvScanDeps } from "./osv_advisory_scan.ts";
 
 export interface GhResult {
@@ -60,29 +61,19 @@ const DEFAULT_TRUSTED_AUTHORS = ["app/github-actions", "github-actions[bot]"];
 const errorText = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-/** The production `gh` runner. */
+/** Budget for one `gh` call; the chokepoint clamps it to the run timeline. */
+const GH_TIMEOUT_MS = 60_000;
+
+/** The production `gh` runner, through the worker's `gh` chokepoint. */
 export async function runGh(
   args: string[],
   stdin?: string,
 ): Promise<GhResult> {
-  const child = new Deno.Command("gh", {
-    args,
-    stdin: stdin === undefined ? "null" : "piped",
-    stdout: "piped",
-    stderr: "piped",
-  }).spawn();
-  if (stdin !== undefined) {
-    const writer = child.stdin.getWriter();
-    await writer.write(new TextEncoder().encode(stdin));
-    await writer.close();
-  }
-  const out = await child.output();
-  const decoder = new TextDecoder();
-  return {
-    code: out.code,
-    stdout: decoder.decode(out.stdout),
-    stderr: decoder.decode(out.stderr),
-  };
+  const r = await spawnGh(args, {
+    timeoutMs: GH_TIMEOUT_MS,
+    ...(stdin === undefined ? {} : { stdin }),
+  });
+  return { code: r.code, stdout: r.stdout, stderr: r.stderr };
 }
 
 /** The first non-empty stderr line, which names the cause. */
