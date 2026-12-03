@@ -1016,3 +1016,28 @@ Deno.test("Issue #5751 - age errors cannot park independent scanner and test dia
     "dependency-age",
   );
 });
+
+Deno.test("Issue #5751 - clean Semgrep output does not hide an age-only failure", () => {
+  const age = "vibe-dependency-age: package 2.0.0; earliest eligibility 2099-01-01T00:00:00Z";
+  for (const line of ["Semgrep scan summary: 0 findings.", "Run semgrep ci", "0 findings found"]) {
+    assertEquals(
+      classifyCiFailure("quality", [], age + "\n" + line + "\nProcess completed with exit code 1").category,
+      "dependency-age",
+      line,
+    );
+  }
+});
+
+Deno.test("Issue #5751 - a concrete ShellCheck diagnostic outranks an age error", () => {
+  assertEquals(
+    classifyCiFailure(
+      "shellcheck",
+      [],
+      "vibe-dependency-age: package 2.0.0; earliest eligibility 2099-01-01T00:00:00Z\n" +
+        "In scripts/deploy.sh line 3:\necho $files\n" +
+        "     ^----^ SC2086 (info): Double quote to prevent globbing and word splitting.\n" +
+        "Process completed with exit code 1",
+    ).category,
+    "code-fix-required",
+  );
+});
