@@ -69,10 +69,9 @@ intent. No scan runs when a fix lands on the default branch, so this is Part of
   `deleting unrelated code that shares a line with a delivered addition is clear`).
   Lines are judged per hunk. A rewrite of a delivered line into new code is a
   reconciliation and is not reported (`git_pull_conflict_test.ts`, Issue #2006
-  case). A pure deletion of a line that only declares a name (an import, a
-  `const`, a function, an entry of an import list) is also a reconciliation when
-  the same diff removes a use of that name too (and, for an import, leaves none),
-  because the branch then removed the functionality the binding served (tests:
+  case). A pure deletion of a recognised TS/JS import or read-only local
+  binding is a reconciliation only if the same diff removes its consumers
+  from the original scope. Unknown initializer effects are not exempt (tests:
   `removing a delivered local binding together with its consumer is a reconciliation, not a drop`,
   `removing a delivered import when its call is replaced is a reconciliation, not a drop`,
   `removing a delivered constant together with the loop that read it is a reconciliation, not a drop`).
@@ -345,3 +344,9 @@ gate-repair section it extends).
 - **Not checked:** no live fleet run; no end-to-end parity run; the
   `mergeBaseIntoBranch` unread-tip refusal has no test; the GitHub-side branch
   refresh is not guarded; merges absent from this checkout were not replayed.
+
+## Latest review follow-up
+
+- The reviewer independently replayed 700 merges on f325bb5e: 699 clear and one genuine regression. That result applies to the prior head, not this repair.
+- Scope the binding exemption to its original lexical block, using the existing lexer and old-side hunk coordinates. Imports and var bindings use the whole file; unknown initializer calls remain protected. Added negative shadowed-cap and removed-validation fixtures and a same-name independent-scope control.
+- Connector edits only; the Deno test suite and historical replay have not been independently executed on this revision.

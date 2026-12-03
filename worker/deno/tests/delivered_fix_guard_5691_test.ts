@@ -1424,3 +1424,48 @@ Deno.test("an independent branch can merge a changed submodule pointer", async (
     assertEquals(outcome.deliveredFiles, 0);
   });
 });
+
+
+Deno.test("removing a delivered cap and one use cannot expose a shadowed obsolete cap", async () => {
+  const seed = "const cap = 30_840;\nfunction budget() {\n" +
+    "  const cap = legacyBudget();\n  report(cap);\n  return cap;\n}\n";
+  const fixed = seed.replace("legacyBudget()", "2_200");
+  const dropped = "const cap = 30_840;\nfunction budget() {\n" +
+    "  return cap;\n}\n";
+  const outcome = expectStatus(
+    await guardRewrittenFile(seed, fixed, dropped),
+    "regressed",
+  );
+  assertEquals(
+    findingOf(outcome.findings, "drops-delivered-line", "lib/launch.ts")
+      .evidence,
+    "const cap = 2_200;",
+  );
+});
+
+Deno.test("removing a validation initializer is not justified by deleting its last consumer", async () => {
+  const seed = "function start(input: Input) {\n  begin(input);\n}\n";
+  const fixed = "function start(input: Input) {\n" +
+    "  const checked = validate(input);\n  report(checked);\n" +
+    "  begin(input);\n}\n";
+  const outcome = expectStatus(
+    await guardRewrittenFile(seed, fixed, seed),
+    "regressed",
+  );
+  assertEquals(
+    findingOf(outcome.findings, "drops-delivered-line", "lib/launch.ts")
+      .evidence,
+    "const checked = validate(input);",
+  );
+});
+
+Deno.test("a read-only local binding can disappear despite an unrelated same-name declaration", async () => {
+  const unrelated = "function other() {\n  const home = elsewhere();\n" +
+    "  return home;\n}\n";
+  const seed = unrelated + "function start(deps: Deps) {\n  begin();\n}\n";
+  const fixed = unrelated + "function start(deps: Deps) {\n" +
+    '  const home = (deps.env ?? Deno.env.get)("HOME");\n' +
+    "  begin();\n  report(home);\n}\n";
+  const result = unrelated + "function start(deps: Deps) {\n  begin();\n}\n";
+  expectStatus(await guardRewrittenFile(seed, fixed, result), "clear");
+});

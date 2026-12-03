@@ -3613,11 +3613,11 @@ what the trusted base tip changed since the branch's merge base with it (the
   delivered line into new code, or re-wraps it, is a reconciliation and is
   not reported (the delivered text still occurs in the hunk's new text once
   line breaks and indentation are collapsed). Comment-only lines are excluded.
-  A pure deletion of a line that only declares a name (an import, a `const`, a
-  function, an entry of an import list) is also a reconciliation when the same
-  diff removes a use of that name too, and, for an import, leaves none: the
-  branch removed the functionality the binding served. The same deletion with a
-  consumer left in place is still a drop. A drop requires fewer copies in the
+  A pure deletion of a recognised TS/JS import or read-only local binding
+  is a reconciliation only if its consumers also disappear from the original
+  scope. Arbitrary initializer calls are not exempt. Literal data and the
+  worker's environment-read form are recognised; this is a conservative
+  textual check rather than proof of semantic equivalence. A drop requires fewer copies in the
   result than the branch's own copies plus the delivered copies.
 
 Each finding cites the file, the line and up to three delivering commits. A git

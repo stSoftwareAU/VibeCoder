@@ -22,10 +22,10 @@
  * pre-fix line). A hunk that replaces the delivered line with new code is a
  * reconciliation of a conflict, not a regression, so overlap alone never
  * rejects a result. A pure deletion of a line that only declares a name (an
- * import, a `const`, a function, an entry of an import list) is likewise a
- * reconciliation when the same diff also removes a use of that name, and for an
- * import leaves no use of it: the branch removed the functionality the binding
- * served. The same deletion with a consumer left in place is still a drop. The
+ * import or a read-only local binding) is a reconciliation only when the diff
+ * removes its consumers from the original scope. Unknown initializer effects
+ * are not exempt. This is a conservative textual check, not a proof of
+ * behavioural equivalence. The
  * result must also carry fewer copies of the line than
  * the branch's own copies plus the ones the fix delivered, so deleting
  * unrelated code that shares the line's text is not a drop.
@@ -48,6 +48,7 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
+import { sourceProseLines } from "./doc_prose_scope.ts";
 import type { GitRunner } from "./git_base_ref.ts";
 import type { MergeGateFn } from "./milestone_merge_gate.ts";
 
@@ -246,6 +247,8 @@ class Unverified extends Error {}
 
 /** The `+` and `-` lines of one `@@` hunk of a `--unified=0` diff. */
 interface PatchHunk {
+  /** One-based old-side start; an empty range is an insertion after it. */
+  oldStart: number;
   added: string[];
   removed: string[];
 }
@@ -354,7 +357,9 @@ function parsePatch(patch: string): PatchSection[] {
       hunk = undefined;
       sections.push(current);
     } else if (current !== undefined && line.startsWith("@@")) {
-      hunk = { added: [], removed: [] };
+      const header = /^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@/.exec(line);
+      if (header === null) throw new Unverified("could not read a diff hunk");
+      hunk = { oldStart: Number(header[1]), added: [], removed: [] };
       current.hunks.push(hunk);
     } else if (
       current !== undefined && hunk !== undefined && line.startsWith("+")
@@ -571,53 +576,46 @@ function isContractMatch(
   return false;
 }
 
-const IDENTIFIER = "[A-Za-z_$][\\w$]*";
-const RESERVED_WORDS: ReadonlySet<string> = new Set([
-  ...COMMON_WORDS,
-  "break",
-  "continue",
-  "default",
-  "do",
-  "finally",
-  "try",
-]);
-
 /**
- * The local names a removed line binds: a single-line import, a plain
- * `const`/`let`/`var`/function/class/type declaration, or one entry of a
- * multi-line import list. A line that binds nothing, or that exports its
- * binding, yields none.
+ * Identify the brace-delimited scope containing a TS/JS declaration using
+ * the existing source lexer. An incomplete lexical scan cannot exempt a drop.
  */
-function declaredNames(text: string): { names: string[]; fileScoped: boolean } {
-  const imported = new RegExp(`^import\\s+(?:type\\s+)?(.+?)\\s+from\\s+["']`)
-    .exec(text);
-  if (imported !== null) {
-    const names = [
-      ...imported[1]!.matchAll(
-        new RegExp(`(?:\\bas\\s+)?(${IDENTIFIER})(?=\\s*(?:,|\\}|$))`, "g"),
-      ),
-    ].map((match) => match[1]!).filter((name) => name !== "type");
-    return { names, fileScoped: true };
+function bindingScope(
+  tipText: string,
+  path: string,
+  declarationLine: number,
+): { start: number; end: number } | undefined {
+  const lexed = sourceProseLines(tipText, path);
+  if (lexed.unterminatedFrom >= 0) return undefined;
+  const stack: number[] = [];
+  let openerDepth = 0;
+  let opener: number | undefined;
+  for (let i = 0; i < lexed.lines.length; i++) {
+    if (i === declarationLine) {
+      openerDepth = stack.length;
+      opener = stack.at(-1);
+    }
+    for (const ch of lexed.lines[i]!.code) {
+      if (ch === "{") stack.push(i);
+      else if (ch === "}") {
+        if (stack.length === 0) return undefined;
+        if (
+          i >= declarationLine && opener !== undefined &&
+          stack.length === openerDepth
+        ) return { start: opener, end: i };
+        stack.pop();
+      }
+    }
   }
-  const declared = new RegExp(
-    `^(?:(?:const|let|var|class|interface|enum|type)\\s+|(?:async\\s+)?function\\s*\\*?\\s*)(${IDENTIFIER})`,
-  ).exec(text);
-  if (declared !== null) return { names: [declared[1]!], fileScoped: false };
-  const entry = new RegExp(
-    `^(?:type\\s+)?(?:${IDENTIFIER}\\s+as\\s+)?(${IDENTIFIER}),$`,
-  ).exec(text);
-  if (entry !== null && !RESERVED_WORDS.has(entry[1]!)) {
-    return { names: [entry[1]!], fileScoped: false };
-  }
-  return { names: [], fileScoped: false };
+  return opener === undefined && stack.length === 0
+    ? { start: 0, end: lexed.lines.length - 1 }
+    : undefined;
 }
 
-/** How many times a name occurs in the code lines (comments excluded). */
+/** Match whole identifier tokens; the name is data, never a regexp. */
 function occurrencesOf(lines: readonly string[], name: string): number {
   return lines.reduce((n, line) => {
     if (COMMENT_LINE.test(line.trim())) return n;
-    // Match whole identifier tokens with a fixed expression. The name is
-    // compared as data, never interpolated into an executable pattern.
     for (const token of line.matchAll(/[\w$]+/g)) {
       if (token[0] === name) n++;
     }
@@ -626,25 +624,91 @@ function occurrencesOf(lines: readonly string[], name: string): number {
 }
 
 /**
- * True when the removed line only declared names that the same change took
- * out of use: each name loses its declaration and at least one consumer in
- * the diff, and an import is left with no use at all. That is the
- * reconciliation of functionality the branch removed, not a lost delivered
- * fix; a delivered binding dropped while its consumers stay is not.
+ * Literal data and the worker's environment-read contract can be removed
+ * with their consumers. Unknown calls may themselves carry validation or
+ * other delivered effects, so do not exempt their deletion.
+ */
+function isReadOnlyInitialiser(value: string, path: string): boolean {
+  if (
+    /^(?:Deno\.env\.get|\(deps\.env\s*\?\?\s*Deno\.env\.get\))\(\s*["'][A-Z_][A-Z0-9_]*["']\s*\)$/
+      .test(value)
+  ) return true;
+  if (value.includes("\x60")) return false;
+  const masked = sourceProseLines(value, path);
+  if (masked.unterminatedFrom >= 0) return false;
+  const code = masked.lines.map((line) => line.code).join(" ").trim()
+    .replace(/\s+as const$/, "");
+  return /^(?:true|false|null|undefined|[\d_]+|["']\s*["']|\[[\d_,"'\s]*\])$/
+    .test(code);
+}
+
+/**
+ * Exempt a pure declaration deletion only if its consumers also disappear
+ * from the original scope. The original lines and hunk coordinates prevent
+ * deletions of unrelated same-name bindings from hiding a surviving use.
  */
 function bindingWentOutOfUse(
   text: string,
   section: PatchSection,
   tipText: string,
+  declarationLine: number,
 ): boolean {
-  const { names, fileScoped } = declaredNames(text);
+  if (!/\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/.test(section.path)) {
+    return false;
+  }
+  const lines = tipText.split("\n");
+  if (lines[declarationLine]?.trim() !== text) return false;
+  const scope = bindingScope(tipText, section.path, declarationLine);
+  if (scope === undefined) return false;
+  let names: string[];
+  let range = scope;
+  const imported = /^import\s+(?:type\s+)?(.+?)\s+from\s+["']/.exec(text);
+  const local = /^(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(.+);$/
+    .exec(text);
+  const entry = /^(?:type\s+)?(?:[A-Za-z_$][\w$]*\s+as\s+)?([A-Za-z_$][\w$]*),$/
+    .exec(text);
+  if (imported !== null) {
+    names = [...imported[1]!.matchAll(
+      /(?:\bas\s+)?([A-Za-z_$][\w$]*)(?=\s*(?:,|\}|$))/g,
+    )].map((match) => match[1]!).filter((name) => name !== "type");
+    range = { start: 0, end: lines.length - 1 };
+  } else if (
+    entry !== null &&
+    /^\s*import\b/.test(lines[scope.start] ?? "") &&
+    /^\s*\}\s*from\b/.test(lines[scope.end] ?? "")
+  ) {
+    names = [entry[1]!];
+    range = { start: 0, end: lines.length - 1 };
+  } else if (local !== null && isReadOnlyInitialiser(local[2]!, section.path)) {
+    names = [local[1]!];
+    // var is function-scoped, not block-scoped; count the whole file.
+    if (text.startsWith("var ")) range = { start: 0, end: lines.length - 1 };
+  } else return false;
   if (names.length === 0) return false;
+
+  const removed: string[] = [];
+  const added: string[] = [];
+  for (const hunk of section.hunks) {
+    const first = hunk.oldStart - 1;
+    const last = first + hunk.removed.length - 1;
+    if (hunk.removed.length === 0) {
+      if (first >= range.start - 1 && first <= range.end) {
+        added.push(...hunk.added);
+      }
+      continue;
+    }
+    if (last < range.start || first > range.end) continue;
+    // At a boundary, count all added uses rather than assume they are outside.
+    removed.push(...hunk.removed.slice(
+      Math.max(0, range.start - first),
+      Math.min(hunk.removed.length, range.end - first + 1),
+    ));
+    added.push(...hunk.added);
+  }
+  const original = lines.slice(range.start, range.end + 1);
   return names.every((name) => {
-    const net = occurrencesOf(section.removed, name) -
-      occurrencesOf(section.added, name);
-    if (net < 2) return false;
-    return !fileScoped ||
-      occurrencesOf(tipText.split("\n"), name) - net <= 0;
+    const net = occurrencesOf(removed, name) - occurrencesOf(added, name);
+    return net >= 2 && occurrencesOf(original, name) === net;
   });
 }
 
@@ -715,7 +779,7 @@ async function regressionFindings(
         file.obsoleteLines.has(added.trim())
       );
       if (hunk.added.length > 0 && !restores) continue;
-      for (const line of hunk.removed) {
+      for (const [index, line] of hunk.removed.entries()) {
         const text = line.trim();
         // A line moved within the result is not a drop.
         if (!file.deliveredLines.has(text) || addedAnywhere.has(text)) continue;
@@ -724,7 +788,14 @@ async function regressionFindings(
         // A pure deletion of a binding whose consumers went with it.
         if (hunk.added.length === 0) {
           tipText ??= await textAt(git, baseRef, section.path);
-          if (bindingWentOutOfUse(text, section, tipText)) continue;
+          if (
+            bindingWentOutOfUse(
+              text,
+              section,
+              tipText,
+              hunk.oldStart - 1 + index,
+            )
+          ) continue;
         }
         const deliveredCount = file.deliveredCounts.get(text) ?? 0;
         if (deliveredCount <= 0) continue;
