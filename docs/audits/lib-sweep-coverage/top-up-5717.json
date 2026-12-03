@@ -1,0 +1,14 @@
+{
+  "issue": 5717,
+  "chunk": "top-up-5717",
+  "title": "top-up: fix-aware advisory lifecycle",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5717",
+  "definition": "modules added for fix-aware dependency advisories: advisory_identity.ts, advisory_fix_suitability.ts, advisory_lifecycle.ts (#5717)",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/advisory_fix_suitability.ts",
+    "worker/deno/lib/advisory_identity.ts",
+    "worker/deno/lib/advisory_lifecycle.ts"
+  ],
+  "sweptAt": "015d6a37e8e0dea8ead436b12b7e8ba2728d339b"
+}

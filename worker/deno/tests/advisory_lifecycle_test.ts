@@ -1,0 +1,513 @@
+/**
+ * Tests for advisory_lifecycle.ts — the deduplicated advisory tracking-issue
+ * lifecycle and release qualification (Issue #5717).
+ *
+ * Covers: the tracking marker round-trip and its first-line-only, bounded
+ * parsing; the tracking-issue body render (public-repository withholding,
+ * `none`/`unknown` fix states, escalation, marker neutralisation);
+ * reconciliation across repeated, cross-feed, unfixable, too-young, newly
+ * fixable, duplicate, failed-feed and empty scans; and release qualification.
+ *
+ * Uses Australian English throughout (behaviour, neutralised, normalise, etc.).
+ */
+import { assert, assertEquals, assertThrows } from "@std/assert";
+import type { AdvisoryGroup } from "../lib/advisory_identity.ts";
+import type { FixSuitability } from "../lib/advisory_fix_suitability.ts";
+import {
+  parseTrackingMarker,
+  qualifyRelease,
+  type ReconcileAction,
+  reconcileAdvisories,
+  renderTrackingIssueBody,
+  renderTrackingMarker,
+  type ScanOutcome,
+  type TrackedAdvisory,
+} from "../lib/advisory_lifecycle.ts";
+
+const NOW = new Date("2026-12-03T00:00:00.000Z");
+const INTERVAL_HOURS = 168;
+const WEEK_LATER = "2026-12-10T00:00:00.000Z";
+const FIRST_SEEN = "2026-12-01T00:00:00.000Z";
+
+const MARKER =
+  '<!-- vibe-advisory-track key="npm:lodash" aliases="CVE-2026-1234,GHSA-7p2c-4hm3-jw9x" state="deferred" first-seen="2026-12-01T00:00:00.000Z" recheck="2026-12-08T00:00:00.000Z" -->';
+
+const LODASH: AdvisoryGroup = {
+  dependencyKey: "npm:lodash",
+  aliases: ["CVE-2026-1234", "GHSA-7p2c-4hm3-jw9x"],
+  resolvedVersions: ["4.17.20"],
+  inventories: ["worker/deno/deno.lock"],
+  severity: "high",
+  sourceUrls: ["https://github.com/advisories/GHSA-7p2c-4hm3-jw9x"],
+  sources: ["github-advisory"],
+  knownExploited: false,
+};
+
+const MINIMIST: AdvisoryGroup = {
+  dependencyKey: "npm:minimist",
+  aliases: ["CVE-2026-5555"],
+  resolvedVersions: ["1.2.5"],
+  inventories: ["worker/deno/deno.lock"],
+  severity: "low",
+  sourceUrls: [],
+  sources: ["osv"],
+  knownExploited: false,
+};
+
+const NO_PATCH: FixSuitability = {
+  kind: "no-suitable-fix",
+  reason: "no-patch",
+  candidate: null,
+  candidatePublishedAt: null,
+  eligibleAt: null,
+};
+
+const TOO_YOUNG: FixSuitability = {
+  kind: "no-suitable-fix",
+  reason: "too-young",
+  candidate: "4.17.21",
+  candidatePublishedAt: "2026-12-02T00:00:00.000Z",
+  eligibleAt: "2026-12-09T00:00:00.000Z",
+};
+
+const SUITABLE: FixSuitability = {
+  kind: "suitable",
+  version: "4.17.21",
+  publishedAt: "2026-11-01T00:00:00.000Z",
+  via: "age-eligible",
+};
+
+const UNKNOWN: FixSuitability = {
+  kind: "unknown",
+  reason: "registry unreachable",
+};
+
+const complete = (
+  groups: AdvisoryGroup[],
+  defaultBranch = true,
+): ScanOutcome => ({
+  kind: "complete",
+  groups,
+  defaultBranch,
+});
+
+function tracked(
+  issueNumber: number,
+  over: Partial<TrackedAdvisory> = {},
+): TrackedAdvisory {
+  return {
+    issueNumber,
+    dependencyKey: "npm:lodash",
+    aliases: ["CVE-2026-1234"],
+    state: "deferred",
+    firstSeen: FIRST_SEEN,
+    recheckAt: WEEK_LATER,
+    ...over,
+  };
+}
+
+function run(
+  scan: ScanOutcome,
+  trackedList: TrackedAdvisory[],
+  suitabilityOf: (g: AdvisoryGroup) => FixSuitability,
+): ReconcileAction[] {
+  const result = reconcileAdvisories({
+    scan,
+    tracked: trackedList,
+    suitabilityOf,
+    now: NOW,
+    reviewIntervalHours: INTERVAL_HOURS,
+  });
+  if (!result.ok) throw new Error(result.reason);
+  return result.actions;
+}
+
+Deno.test("renderTrackingMarker and parseTrackingMarker round-trip", () => {
+  const rendered = renderTrackingMarker({
+    dependencyKey: "npm:lodash",
+    aliases: ["CVE-2026-1234", "GHSA-7p2c-4hm3-jw9x"],
+    state: "deferred",
+    firstSeen: FIRST_SEEN,
+    recheckAt: "2026-12-08T00:00:00.000Z",
+  });
+  assertEquals(rendered, MARKER);
+  assertEquals(parseTrackingMarker(rendered), {
+    dependencyKey: "npm:lodash",
+    aliases: ["CVE-2026-1234", "GHSA-7p2c-4hm3-jw9x"],
+    state: "deferred",
+    firstSeen: FIRST_SEEN,
+    recheckAt: "2026-12-08T00:00:00.000Z",
+  });
+});
+
+Deno.test("renderTrackingMarker writes an empty recheck for a null recheckAt", () => {
+  const rendered = renderTrackingMarker({
+    dependencyKey: "npm:lodash",
+    aliases: ["CVE-2026-1234"],
+    state: "actionable",
+    firstSeen: FIRST_SEEN,
+    recheckAt: null,
+  });
+  assert(rendered.includes('recheck="" -->'));
+  assertEquals(parseTrackingMarker(rendered)?.recheckAt, null);
+});
+
+Deno.test("parseTrackingMarker ignores a marker quoted on a later line", () => {
+  assertEquals(parseTrackingMarker(`Intro text\n${MARKER}`), null);
+});
+
+Deno.test("parseTrackingMarker rejects an invalid alias", () => {
+  const rendered = renderTrackingMarker({
+    dependencyKey: "npm:lodash",
+    aliases: ["CVE-2026-1234", "NOT-AN-ID"],
+    state: "deferred",
+    firstSeen: FIRST_SEEN,
+    recheckAt: null,
+  });
+  assertEquals(parseTrackingMarker(rendered), null);
+});
+
+Deno.test("parseTrackingMarker rejects an empty aliases attribute", () => {
+  assertEquals(
+    parseTrackingMarker(
+      MARKER.replace(
+        'aliases="CVE-2026-1234,GHSA-7p2c-4hm3-jw9x"',
+        'aliases=""',
+      ),
+    ),
+    null,
+  );
+});
+
+Deno.test("parseTrackingMarker rejects a dependency key containing a space", () => {
+  assertEquals(
+    parseTrackingMarker(MARKER.replace('key="npm:lodash"', 'key="npm:a b"')),
+    null,
+  );
+});
+
+Deno.test("renderTrackingMarker throws naming a dependency key that would break the comment", () => {
+  const hostileKey = 'npm:evil" -->';
+  assertThrows(
+    () =>
+      renderTrackingMarker({
+        dependencyKey: hostileKey,
+        aliases: ["CVE-2026-1234"],
+        state: "deferred",
+        firstSeen: FIRST_SEEN,
+        recheckAt: null,
+      }),
+    Error,
+    hostileKey,
+  );
+});
+
+Deno.test("renderTrackingMarker throws on an empty aliases list", () => {
+  assertThrows(() =>
+    renderTrackingMarker({
+      dependencyKey: "npm:lodash",
+      aliases: [],
+      state: "deferred",
+      firstSeen: FIRST_SEEN,
+      recheckAt: null,
+    })
+  );
+});
+
+Deno.test("renderTrackingMarker and parseTrackingMarker round-trip a scoped npm key", () => {
+  const rendered = renderTrackingMarker({
+    dependencyKey: "npm:@scope/pkg",
+    aliases: ["CVE-2026-1234"],
+    state: "actionable",
+    firstSeen: FIRST_SEEN,
+    recheckAt: null,
+  });
+  assertEquals(parseTrackingMarker(rendered)?.dependencyKey, "npm:@scope/pkg");
+});
+
+Deno.test("parseTrackingMarker rejects an unknown state", () => {
+  assertEquals(
+    parseTrackingMarker(MARKER.replace('state="deferred"', 'state="closed"')),
+    null,
+  );
+});
+
+Deno.test("parseTrackingMarker rejects a marker missing an attribute", () => {
+  const missing =
+    '<!-- vibe-advisory-track key="npm:lodash" aliases="CVE-2026-1234" state="deferred" first-seen="2026-12-01T00:00:00.000Z" -->';
+  assertEquals(parseTrackingMarker(missing), null);
+});
+
+Deno.test("parseTrackingMarker returns null promptly for a hostile unclosed marker", () => {
+  const hostile = `<!-- vibe-advisory-track key="${"a".repeat(50000)}`;
+  assertEquals(parseTrackingMarker(hostile), null);
+});
+
+Deno.test("reconcileAdvisories updates, not creates, a repeated scan of a tracked advisory", () => {
+  const actions = run(complete([LODASH]), [tracked(10)], () => NO_PATCH);
+  assertEquals(actions, [
+    {
+      kind: "update",
+      issueNumber: 10,
+      group: LODASH,
+      state: "deferred",
+      recheckAt: WEEK_LATER,
+      escalate: false,
+    },
+  ]);
+});
+
+Deno.test("reconcileAdvisories matches across feeds via a shared alias", () => {
+  const actions = run(
+    complete([LODASH]),
+    [tracked(10, { aliases: ["GHSA-7p2c-4hm3-jw9x"] })],
+    () => NO_PATCH,
+  );
+  assertEquals(
+    actions.map((a) => [a.kind, "issueNumber" in a ? a.issueNumber : null]),
+    [
+      ["update", 10],
+    ],
+  );
+});
+
+Deno.test("reconcileAdvisories creates a deferred record for an unfixable advisory and qualifies the release", () => {
+  const scan = complete([LODASH]);
+  const actions = run(scan, [], () => NO_PATCH);
+  assertEquals(actions, [
+    {
+      kind: "create",
+      group: LODASH,
+      state: "deferred",
+      recheckAt: WEEK_LATER,
+      escalate: false,
+    },
+  ]);
+  assertEquals(qualifyRelease(scan, [NO_PATCH]), {
+    verdict: "pass",
+    trackedWithoutSuitableFix: 1,
+  });
+});
+
+Deno.test("reconcileAdvisories sets recheckAt to the eligibility date for a too-young fix", () => {
+  const actions = run(complete([LODASH]), [], () => TOO_YOUNG);
+  assertEquals(actions, [
+    {
+      kind: "create",
+      group: LODASH,
+      state: "deferred",
+      recheckAt: "2026-12-09T00:00:00.000Z",
+      escalate: false,
+    },
+  ]);
+});
+
+Deno.test("reconcileAdvisories promotes the same issue when a fix becomes available", () => {
+  const actions = run(complete([LODASH]), [tracked(10)], () => SUITABLE);
+  assertEquals(actions, [{
+    kind: "promote",
+    issueNumber: 10,
+    group: LODASH,
+    escalate: false,
+  }]);
+});
+
+Deno.test("reconcileAdvisories keeps fixable and unfixable advisories separate in one scan", () => {
+  const scan = complete([LODASH, MINIMIST]);
+  const suitabilityOf = (g: AdvisoryGroup): FixSuitability =>
+    g.dependencyKey === "npm:lodash" ? SUITABLE : NO_PATCH;
+  const actions = run(scan, [
+    tracked(10),
+    tracked(11, { dependencyKey: "npm:minimist", aliases: ["CVE-2026-5555"] }),
+  ], suitabilityOf);
+  assertEquals(actions, [
+    { kind: "promote", issueNumber: 10, group: LODASH, escalate: false },
+    {
+      kind: "update",
+      issueNumber: 11,
+      group: MINIMIST,
+      state: "deferred",
+      recheckAt: WEEK_LATER,
+      escalate: false,
+    },
+  ]);
+  assertEquals(qualifyRelease(scan, [SUITABLE, NO_PATCH]), {
+    verdict: "fail",
+    reasons: ["suitable fix available: 4.17.21 — remediate before merge"],
+  });
+});
+
+Deno.test("qualifyRelease fails on an unknown fix status", () => {
+  assertEquals(qualifyRelease(complete([LODASH]), [UNKNOWN]), {
+    verdict: "fail",
+    reasons: ["unknown fix status: registry unreachable"],
+  });
+});
+
+Deno.test("reconcileAdvisories on a failed feed returns ok:false with no actions and qualifyRelease fails", () => {
+  const failed: ScanOutcome = { kind: "failed", reason: "GitHub API 503" };
+  const result = reconcileAdvisories({
+    scan: failed,
+    tracked: [tracked(10)],
+    suitabilityOf: () => NO_PATCH,
+    now: NOW,
+    reviewIntervalHours: INTERVAL_HOURS,
+  });
+  assertEquals(result, { ok: false, reason: "GitHub API 503" });
+  assertEquals(qualifyRelease(failed, []).verdict, "fail");
+});
+
+Deno.test("reconcileAdvisories closes a tracked record on an empty complete default-branch scan", () => {
+  assertEquals(run(complete([]), [tracked(10)], () => NO_PATCH), [
+    { kind: "close-resolved", issueNumber: 10 },
+  ]);
+});
+
+Deno.test("reconcileAdvisories closes nothing on an empty PR/branch scan", () => {
+  assertEquals(run(complete([], false), [tracked(10)], () => NO_PATCH), []);
+});
+
+Deno.test("reconcileAdvisories keeps the lowest issue and closes concurrent duplicates", () => {
+  const actions = run(
+    complete([LODASH]),
+    [tracked(12), tracked(10, { aliases: ["GHSA-7p2c-4hm3-jw9x"] })],
+    () => NO_PATCH,
+  );
+  assertEquals(actions, [
+    {
+      kind: "update",
+      issueNumber: 10,
+      group: LODASH,
+      state: "deferred",
+      recheckAt: WEEK_LATER,
+      escalate: false,
+    },
+    { kind: "close-duplicate", issueNumber: 12, duplicateOf: 10 },
+  ]);
+});
+
+Deno.test("reconcileAdvisories escalates a known-exploited advisory with no fix", () => {
+  const exploited: AdvisoryGroup = { ...LODASH, knownExploited: true };
+  assertEquals(run(complete([exploited]), [], () => NO_PATCH), [
+    {
+      kind: "create",
+      group: exploited,
+      state: "deferred",
+      recheckAt: WEEK_LATER,
+      escalate: true,
+    },
+  ]);
+});
+
+Deno.test("reconcileAdvisories rejects a non-positive or non-finite review interval", () => {
+  for (const reviewIntervalHours of [0, Number.NaN]) {
+    assertThrows(() =>
+      reconcileAdvisories({
+        scan: complete([]),
+        tracked: [],
+        suitabilityOf: () => NO_PATCH,
+        now: NOW,
+        reviewIntervalHours,
+      })
+    );
+  }
+});
+
+Deno.test("renderTrackingIssueBody withholds inventories in a public repository", () => {
+  const body = renderTrackingIssueBody({
+    group: LODASH,
+    suitability: NO_PATCH,
+    state: "deferred",
+    firstSeen: FIRST_SEEN,
+    recheckAt: WEEK_LATER,
+    publicRepository: true,
+  });
+  assert(body.includes("- Inventories: withheld in a public repository"));
+  assert(!body.includes("worker/deno/deno.lock"));
+});
+
+Deno.test("renderTrackingIssueBody lists inventories in a private repository", () => {
+  const body = renderTrackingIssueBody({
+    group: LODASH,
+    suitability: NO_PATCH,
+    state: "deferred",
+    firstSeen: FIRST_SEEN,
+    recheckAt: WEEK_LATER,
+    publicRepository: false,
+  });
+  assert(body.includes("- Inventories: worker/deno/deno.lock"));
+});
+
+Deno.test("renderTrackingIssueBody renders none for no-patch and unknown for unknown", () => {
+  const base = {
+    group: LODASH,
+    state: "deferred" as const,
+    firstSeen: FIRST_SEEN,
+    recheckAt: WEEK_LATER,
+    publicRepository: false,
+  };
+  assert(
+    renderTrackingIssueBody({ ...base, suitability: NO_PATCH }).includes(
+      "- Verified fixed version: none\n",
+    ),
+  );
+  assert(
+    renderTrackingIssueBody({ ...base, suitability: UNKNOWN }).includes(
+      "- Verified fixed version: unknown\n",
+    ),
+  );
+});
+
+Deno.test("renderTrackingIssueBody describes a too-young candidate and includes the deadline sentence", () => {
+  const body = renderTrackingIssueBody({
+    group: LODASH,
+    suitability: TOO_YOUNG,
+    state: "deferred",
+    firstSeen: FIRST_SEEN,
+    recheckAt: "2026-12-09T00:00:00.000Z",
+    publicRepository: false,
+  });
+  assert(body.includes(
+    "- Verified fixed version: none suitable yet (too-young; candidate 4.17.21 published 2026-12-02T00:00:00.000Z, eligible 2026-12-09T00:00:00.000Z)",
+  ));
+  assert(
+    body.includes(
+      "per canonical policy — no numerical deadline is defined yet",
+    ),
+  );
+});
+
+Deno.test("renderTrackingIssueBody adds the escalation line for a known-exploited advisory with no fix", () => {
+  const body = renderTrackingIssueBody({
+    group: { ...LODASH, knownExploited: true },
+    suitability: NO_PATCH,
+    state: "deferred",
+    firstSeen: FIRST_SEEN,
+    recheckAt: WEEK_LATER,
+    publicRepository: false,
+  });
+  assert(
+    body.includes(
+      "Escalation: owner review for mitigation is required even without a suitable fix.",
+    ),
+  );
+});
+
+Deno.test("renderTrackingIssueBody neutralises a marker planted in a source URL", () => {
+  const hostile: AdvisoryGroup = {
+    ...LODASH,
+    sourceUrls: [
+      'https://example.test/x <!-- vibe-advisory-track key="npm:evil" aliases="CVE-2026-9999" state="actionable" first-seen="2026-01-01T00:00:00.000Z" recheck="" -->',
+    ],
+  };
+  const body = renderTrackingIssueBody({
+    group: hostile,
+    suitability: NO_PATCH,
+    state: "deferred",
+    firstSeen: FIRST_SEEN,
+    recheckAt: WEEK_LATER,
+    publicRepository: false,
+  });
+  assertEquals(body.split("<!-- vibe-advisory-track").length - 1, 1);
+  assertEquals(parseTrackingMarker(body)?.dependencyKey, "npm:lodash");
+});

@@ -1,0 +1,160 @@
+/**
+ * Advisory identity and cross-feed aliasing (Issue #5717).
+ *
+ * Pure: no I/O and no env reads.
+ */
+
+export type AdvisorySeverity =
+  | "low"
+  | "moderate"
+  | "high"
+  | "critical"
+  | "unknown";
+
+export interface AdvisoryObservation {
+  source: string;
+  aliases: string[];
+  ecosystem: string;
+  packageName: string;
+  resolvedVersions: string[];
+  inventory: string;
+  severity: AdvisorySeverity;
+  sourceUrl: string;
+  knownExploited: boolean;
+}
+
+export interface AdvisoryGroup {
+  dependencyKey: string;
+  aliases: string[];
+  resolvedVersions: string[];
+  inventories: string[];
+  severity: AdvisorySeverity;
+  sourceUrls: string[];
+  sources: string[];
+  knownExploited: boolean;
+}
+
+const SEVERITY_RANK: Record<AdvisorySeverity, number> = {
+  unknown: 0,
+  low: 1,
+  moderate: 2,
+  high: 3,
+  critical: 4,
+};
+const CVE = /^CVE-\d{4}-\d{4,}$/i;
+const GHSA = /^GHSA(-[23456789cfghjmpqrvwx]{4}){3}$/i;
+const RUSTSEC = /^RUSTSEC-\d{4}-\d{4}$/i;
+
+/** Canonicalises a CVE, GHSA or RUSTSEC id; anything else is null. */
+export function normaliseAdvisoryId(raw: string): string | null {
+  const id = raw.trim();
+  if (id.length > 64) return null;
+  if (CVE.test(id)) return id.toUpperCase();
+  if (GHSA.test(id)) return "GHSA-" + id.slice(5).toLowerCase();
+  if (RUSTSEC.test(id)) return id.toUpperCase();
+  return null;
+}
+
+/** Builds the `ecosystem:package` key used to group observations. */
+export function dependencyKey(ecosystem: string, packageName: string): string {
+  const eco = ecosystem.trim().toLowerCase();
+  const pkg = packageName.trim();
+  if (!eco) throw new Error("dependencyKey: ecosystem is empty");
+  if (!pkg) throw new Error("dependencyKey: packageName is empty");
+  return `${eco}:${pkg}`;
+}
+
+function normaliseAll(ids: readonly string[]): string[] {
+  return ids.map((id) => normaliseAdvisoryId(id)).filter((id): id is string =>
+    id !== null
+  );
+}
+
+/** True when any recognised advisory id appears in both lists. */
+export function sharesAdvisory(
+  a: readonly string[],
+  b: readonly string[],
+): boolean {
+  const left = new Set(normaliseAll(a));
+  return normaliseAll(b).some((id) => left.has(id));
+}
+
+const uniqSorted = (values: Iterable<string>): string[] =>
+  [...new Set(values)].sort();
+const compareStrings = (
+  x: string,
+  y: string,
+): number => (x < y ? -1 : x > y ? 1 : 0);
+
+interface Member {
+  observation: AdvisoryObservation;
+  key: string;
+  aliases: string[];
+}
+
+function toGroup(key: string, members: readonly Member[]): AdvisoryGroup {
+  const observations = members.map((m) => m.observation);
+  const severity = observations.reduce<AdvisorySeverity>(
+    (
+      top,
+      o,
+    ) => (SEVERITY_RANK[o.severity] > SEVERITY_RANK[top] ? o.severity : top),
+    "unknown",
+  );
+  return {
+    dependencyKey: key,
+    aliases: uniqSorted(members.flatMap((m) => m.aliases)),
+    resolvedVersions: uniqSorted(
+      observations.flatMap((o) => o.resolvedVersions),
+    ),
+    inventories: uniqSorted(observations.map((o) => o.inventory)),
+    severity,
+    sourceUrls: uniqSorted(observations.map((o) => o.sourceUrl)),
+    sources: uniqSorted(observations.map((o) => o.source)),
+    knownExploited: observations.some((o) => o.knownExploited),
+  };
+}
+
+/** Merges observations of the same dependency that share an advisory id, transitively. */
+export function mergeObservations(
+  observations: readonly AdvisoryObservation[],
+): AdvisoryGroup[] {
+  const items: Member[] = observations.map((observation) => {
+    const aliases = normaliseAll(observation.aliases);
+    if (aliases.length === 0) {
+      throw new Error(
+        `advisory observation from ${observation.source} for ${observation.packageName} has no recognised advisory id`,
+      );
+    }
+    const key = dependencyKey(observation.ecosystem, observation.packageName);
+    return { observation, key, aliases };
+  });
+
+  const parent = items.map((_, i) => i);
+  const find = (
+    i: number,
+  ): number => (parent[i] === i ? i : (parent[i] = find(parent[i]!)));
+  for (let i = 0; i < items.length; i++) {
+    for (let j = i + 1; j < items.length; j++) {
+      const [a, b] = [items[i]!, items[j]!];
+      if (a.key === b.key && sharesAdvisory(a.aliases, b.aliases)) {
+        parent[find(i)] = find(j);
+      }
+    }
+  }
+
+  const buckets = new Map<number, { key: string; members: Member[] }>();
+  items.forEach((item, i) => {
+    const root = find(i);
+    const bucket = buckets.get(root) ?? { key: item.key, members: [] };
+    bucket.members.push(item);
+    buckets.set(root, bucket);
+  });
+
+  return [...buckets.values()]
+    .map(({ key, members }) => toGroup(key, members))
+    .sort((a, b) =>
+      compareStrings(a.dependencyKey, b.dependencyKey) ||
+      compareStrings(a.aliases[0] ?? "", b.aliases[0] ?? "")
+    );
+}
