@@ -251,7 +251,7 @@ const LOCKFILE_NAMES: ReadonlySet<string> = new Set([
 // A line whose duplicate in one block is a compile error: `.rs` static/const
 // items and `use` lines; JS/TS `import` lines that bind a name (not
 // side-effect `import "x";` lines; an import is a duplicate only when its
-// whole declaration repeats, not its opening `import {` line) and unindented top-level
+// complete declaration proves a repeated local binding, not its opening `import {` line) and unindented top-level
 // const/let/class/type declarations; unindented top-level `function`
 // declarations only in `.ts`, `.tsx`, `.mts`, `.cts` and `.mjs` (a duplicated
 // `function` is legal in script-mode `.js`, `.jsx` and `.cjs`); nothing in
@@ -871,33 +871,54 @@ async function regressionFindings(
   for (const section of sections) {
     const file = deliveredByPath.get(section.path);
     if (file === undefined) continue;
-    let tipLines: string[] | undefined;
-    let branchLines: string[] | undefined;
-    let result: ResultSource | undefined;
-    for (const line of section.added) {
+    const path = section.path;
+    const js = JS_TS_EXTENSIONS.some((ext) => path.endsWith(ext));
+    const checkImports = js && section.added.some((line) =>
+      DUPLICABLE_IMPORT.test(line.trim())
+    ) && [...file.deliveredLines].some((line) =>
+      DUPLICABLE_IMPORT.test(line)
+    );
+    const candidates = section.added.filter((line) =>
+      file.deliveredLines.has(line.trim()) &&
+      isDuplicableDeclaration(line, path)
+    );
+    if (!checkImports && candidates.length === 0) continue;
+    const tip = lexResultSource(
+      (await gitOut(git, ["show", `${baseRef}:${path}`])).split("\n"),
+      path,
+    );
+    const branch = lexResultSource(
+      (await textAt(git, sinceRef, path)).split("\n"),
+      path,
+    );
+    const result = lexResultSource(
+      await resultTextLines(git, baseRef, path),
+      path,
+    );
+    // A lexer that cannot establish executable declarations is not proof of
+    // duplication. Leave such syntax to the existing compilation gates.
+    if (!tip || !branch || !result) continue;
+    if (checkImports) {
+      for (const evidence of duplicatedImports(tip, branch, result, file.deliveredLines)) {
+        if (!firstSeen(`dup\0${path}\0${evidence}`)) continue;
+        findings.push({
+          kind: "duplicates-delivered-line",
+          path,
+          fixPath: path,
+          evidence: clip(evidence),
+          fixCommits: [],
+        });
+      }
+    }
+    for (const line of candidates) {
       const text = line.trim();
-      if (
-        !file.deliveredLines.has(text) ||
-        !isDuplicableDeclaration(line, section.path)
-      ) {
+      if (!firstSeen(`dup\0${path}\0${text}`)) continue;
+      const tipCount = executableCount(tip, text);
+      const resultCount = executableCount(result, text);
+      if (tipCount === 0 ||
+        resultCount <= Math.max(tipCount, executableCount(branch, text))) {
         continue;
       }
-      if (!firstSeen(`dup\0${section.path}\0${text}`)) continue;
-      // The delivered file is at the base tip, so a failed read is unverified.
-      tipLines ??= (await gitOut(git, ["show", `${baseRef}:${section.path}`]))
-        .split("\n");
-      // The branch may lack the file; absence counts zero, toward reporting.
-      branchLines ??= (await textAt(git, sinceRef, section.path)).split("\n");
-      const tipCount = countOf(tipLines, text);
-      const resultCount = tipCount - countOf(section.removed, text) +
-        countOf(section.added, text);
-      if (resultCount <= Math.max(tipCount, countOf(branchLines, text))) {
-        continue;
-      }
-      result ??= lexResultSource(
-        await resultTextLines(git, baseRef, section.path),
-        section.path,
-      );
       if (!hasSameBlockCopies(result, line)) continue;
       findings.push({
         kind: "duplicates-delivered-line",
@@ -918,7 +939,6 @@ function isDuplicableDeclaration(raw: string, path: string): boolean {
     return DUPLICABLE_RUST_ITEM.test(text) || DUPLICABLE_RUST_USE.test(text);
   }
   if (!JS_TS_EXTENSIONS.some((ext) => path.endsWith(ext))) return false;
-  if (DUPLICABLE_IMPORT.test(text)) return true;
   if (raw !== text) return false;
   if (DUPLICABLE_TOP_LEVEL.test(text)) return true;
   return DUPLICABLE_FUNCTION.test(text) &&
@@ -973,12 +993,15 @@ interface ResultSource {
 
 /**
  * Lex the merged file so declaration look-alikes in comments and literals
- * are not read as declarations. A file the lexer cannot close (it ends inside
- * a literal) is read unmasked, as before: the masks are not trustworthy.
+ * are not read as declarations. An incomplete lexical scan cannot establish
+ * a duplicate; never fall back to matching unmasked source.
  */
-function lexResultSource(raw: readonly string[], path: string): ResultSource {
+function lexResultSource(
+  raw: readonly string[],
+  path: string,
+): ResultSource | undefined {
   const lexed = sourceCodeLines(raw.join("\n"), path);
-  if (lexed.unterminatedFrom >= 0) return { raw, code: raw, stripped: raw };
+  if (lexed.unterminatedFrom >= 0) return undefined;
   return {
     raw,
     code: lexed.lines.map((line) => line.code),
@@ -986,60 +1009,144 @@ function lexResultSource(raw: readonly string[], path: string): ResultSource {
   };
 }
 
-const IMPORT_FROM_CLAUSE = /\bfrom\s*["'`][^"'`]*["'`]/;
-const MAX_IMPORT_LINES = 200;
 
-/**
- * The whole declaration that starts at `index`. An import's opening line
- * (`import {`) says nothing about what it binds, so an import is read to its
- * `from "module"` clause; any other declaration is identified by its line.
- * A multi-line import that never closes is unique: it cannot be a duplicate.
- */
-function declarationSignature(
-  result: ResultSource,
-  index: number,
-  isImport: boolean,
-): string {
-  if (!isImport) return collapseSpace(result.stripped[index]!);
-  const parts: string[] = [];
-  const last = Math.min(result.stripped.length, index + MAX_IMPORT_LINES);
-  for (let i = index; i < last; i++) {
-    parts.push(result.stripped[i]!);
-    const joined = parts.join(" ");
-    if (IMPORT_FROM_CLAUSE.test(joined) || /;\s*$/.test(joined)) {
-      return collapseSpace(joined);
+/** Only executable copies contribute to snapshot counts. */
+function executableCount(source: ResultSource, text: string): number {
+  const first = text.split(/\s/, 1)[0]!;
+  return source.raw.reduce((count, line, index) =>
+    count + (line.trim() === text &&
+        source.code[index]!.trimStart().startsWith(first)
+      ? 1
+      : 0), 0);
+}
+
+const MAX_IMPORT_LINES = 200;
+const IMPORT_FROM_CLAUSE = /\bfrom\s*(?:" *"|' *')/;
+const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+
+/** Local identifiers bound by a complete static import clause. */
+function importBindings(clause: string): string[] {
+  let remaining = clause.trim().replace(/^type\s+/, "");
+  const names: string[] = [];
+  if (!remaining.startsWith("{") && !remaining.startsWith("*")) {
+    const comma = remaining.indexOf(",");
+    const name = (comma < 0 ? remaining : remaining.slice(0, comma)).trim();
+    if (!IDENTIFIER.test(name)) return [];
+    names.push(name);
+    if (comma < 0) return names;
+    remaining = remaining.slice(comma + 1).trim();
+  }
+  if (remaining.startsWith("*")) {
+    const match = /^\*\s+as\s+([A-Za-z_$][\w$]*)$/.exec(remaining);
+    return match ? [...names, match[1]!] : [];
+  }
+  if (!remaining.startsWith("{") || !remaining.endsWith("}")) return [];
+  for (const item of remaining.slice(1, -1).split(",")) {
+    const entry = item.trim();
+    if (entry === "") continue;
+    const words = entry.split(/\s+/);
+    if (words[0] === "type" && words.length > 1 && words[1] !== "as") {
+      words.shift();
+    }
+    const name = words.length === 1
+      ? words[0]!
+      : words.length === 3 && words[1] === "as"
+      ? words[2]!
+      : "";
+    if (!IDENTIFIER.test(name)) return [];
+    names.push(name);
+  }
+  return names;
+}
+
+interface ImportDeclaration {
+  names: string[];
+  lines: readonly string[];
+  evidence: string;
+}
+
+/** Read full static imports from the shared lexer's executable view. */
+function importsOf(source: ResultSource): ImportDeclaration[] {
+  const imports: ImportDeclaration[] = [];
+  for (const [index, line] of source.code.entries()) {
+    if (!DUPLICABLE_IMPORT.test(line.trim())) continue;
+    const parts: string[] = [];
+    const last = Math.min(source.code.length, index + MAX_IMPORT_LINES);
+    for (let i = index; i < last; i++) {
+      parts.push(source.code[i]!.trim());
+      const joined = parts.join(" ");
+      const from = IMPORT_FROM_CLAUSE.exec(joined);
+      if (from) {
+        const names = importBindings(
+          joined.slice(0, from.index).replace(/^import\s+/, ""),
+        );
+        const lines = source.raw.slice(index, i + 1);
+        if (names.length > 0) {
+          imports.push({
+            names,
+            lines,
+            evidence: collapseSpace(lines.join(" ")),
+          });
+        }
+        break;
+      }
+      if (/;/.test(source.code[i]!) ||
+        (i > index && /^import\s+/.test(source.code[i]!.trim()))) break;
     }
   }
-  return `unterminated\0${index}`;
+  return imports;
+}
+
+/** A collision is evidence about local bindings, not shared opening lines. */
+function duplicatedImports(
+  tip: ResultSource,
+  branch: ResultSource,
+  result: ResultSource,
+  delivered: ReadonlySet<string>,
+): string[] {
+  const tipImports = importsOf(tip);
+  const counts = (imports: readonly ImportDeclaration[]) => {
+    const count = new Map<string, number>();
+    for (const item of imports) {
+      for (const name of item.names) {
+        count.set(name, (count.get(name) ?? 0) + 1);
+      }
+    }
+    return count;
+  };
+  const tipCounts = counts(tipImports);
+  const branchCounts = counts(importsOf(branch));
+  const resultCounts = counts(importsOf(result));
+  return tipImports.filter((item) =>
+    item.lines.some((line) => delivered.has(line.trim())) &&
+    item.names.some((name) =>
+      (resultCounts.get(name) ?? 0) > Math.max(
+        tipCounts.get(name) ?? 0,
+        branchCounts.get(name) ?? 0,
+      )
+    )
+  ).map((item) => item.evidence);
 }
 
 /**
- * True when two copies of the declaration sit at its indentation in one
- * block: no non-blank code line between them is indented less (a closing `}`
- * or `mod` boundary there means separate scopes, which is legal). Copies
- * inside a comment or string literal are not declarations, and comment or
- * literal text between copies does not decide the scope. Two import copies
- * count only when their whole declarations, not just their opening lines,
- * are identical.
+ * Two executable copies in the same indentation-delimited block. A line
+ * inside a comment or literal cannot be a declaration or a scope boundary.
  */
 function hasSameBlockCopies(result: ResultSource, raw: string): boolean {
   const text = raw.trim();
   const indent = indentOf(raw);
   const firstToken = text.split(/\s/, 1)[0]!;
-  const isImport = DUPLICABLE_IMPORT.test(text);
-  const copies: Array<{ index: number; signature: string }> = [];
+  const previous = new Map<string, number>();
   for (const [index, line] of result.raw.entries()) {
     if (line.trim() !== text || indentOf(line) !== indent) continue;
     if (!result.code[index]!.trimStart().startsWith(firstToken)) continue;
-    const signature = declarationSignature(result, index, isImport);
-    const sameBlock = copies.some((earlier) =>
-      earlier.signature === signature &&
-      result.code.slice(earlier.index + 1, index).every((between) =>
+    const signature = collapseSpace(result.stripped[index]!);
+    const earlier = previous.get(signature);
+    if (earlier !== undefined &&
+      result.code.slice(earlier + 1, index).every((between) =>
         between.trim() === "" || indentOf(between) >= indent
-      )
-    );
-    if (sameBlock) return true;
-    copies.push({ index, signature });
+      )) return true;
+    previous.set(signature, index);
   }
   return false;
 }
