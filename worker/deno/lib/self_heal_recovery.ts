@@ -36,10 +36,11 @@
  * consecutive unchanged timeouts (`NARROW_SCOPE_ESCALATION_REPEATS`) also says
  * the earlier narrowed runs changed nothing and climbs one rung of
  * `NARROW_SCOPE_RUNGS` per further unchanged timeout (smaller slice, then one
- * test-first criterion, then a terminal rung that names only an authority
- * decision for the owner, with concrete alternatives, which then repeats), so
- * the next host gets a different prompt until that terminal rung (Issue
- * #5726). Both recoveries also take the criteria the checkout's PR summary
+ * test-first criterion, then an owner-decision rung that records a design
+ * choice and names only an authority decision, with at least two concrete
+ * alternatives, then a terminal rung that stops implementing and delivers what
+ * is committed as `Part of #N`, which then repeats), so the next host gets a
+ * different prompt until that terminal rung (Issue #5726). Both recoveries also take the criteria the checkout's PR summary
  * records `partial` or `missing` as input (Issue #5726).
  *
  * The decision is read in two places: at claim time by the adaptive
@@ -147,15 +148,18 @@ const NARROW_SCOPE_ESCALATION_REPEATS = 2;
 /**
  * Escalation rungs, one per further unchanged timeout from
  * {@link NARROW_SCOPE_ESCALATION_REPEATS}: the next host gets a different
- * recovery until the last rung, which is terminal and then repeats: the
- * run makes any design choice it can and records the rejected alternatives,
- * and names only a decision that needs the owner's authority, with at least
- * two concrete alternatives, on the pull request (Issue #5726).
+ * recovery until the last rung, which is terminal and then repeats. The
+ * rungs are a smaller slice, one test-first criterion, an owner-decision rung
+ * (a design choice is made and recorded; only an authority decision is
+ * recorded `missing` with at least two concrete alternatives), then a
+ * terminal rung that stops implementing and delivers what is committed as
+ * `Part of #N` (Issue #5726).
  */
 const NARROW_SCOPE_RUNGS = [
   "Choose a strictly smaller slice than the work already on the branch suggests, commit it as soon as its own targeted tests pass, and only then run the full quality gate. Stop after that one slice.",
   "The smaller slice changed nothing either, so change the method, not only the size. Take one remaining criterion only: write its failing test, make that test pass, and commit at once. Run no full quality gate and touch nothing else before that commit. Stop after it.",
   "Several different narrowed recoveries changed nothing. Do not attempt the same change again, and do not stop to ask. Where the blocker is a design choice you can make, pick the alternative that best fits the issue's goal, record it and the alternatives you rejected under `### Essential Design Decisions`, and deliver it. Only where the decision needs authority you do not have, record that criterion `missing` in the closure block with a reason that names the decision and at least two concrete alternatives with their trade-offs; the pull request carries it to the owner. This is not a hand-off: add no label. Deliver what is committed as `Part of #N` and stop.",
+  "The owner-decision run changed nothing either, so stop implementing. Make no further code or test change: commit what is already on the branch, run only the targeted tests for the files it changed, write the PR summary with every original acceptance criterion recorded `met`, `partial` or `missing` as it stands, raise it as `Part of #N`, and stop. This is not a hand-off: add no label.",
 ] as const;
 
 /** Criteria the branch's PR summary assesses, and how many remain unmet. */

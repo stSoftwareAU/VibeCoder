@@ -447,7 +447,7 @@ Deno.test("narrow-scope escalates after three unchanged timeouts with no hand-of
   assertStringIncludes(note, "Part of #7");
 });
 
-Deno.test("each further unchanged timeout gets a different narrowed recovery, ending in an owner decision (Issue #5726)", () => {
+Deno.test("each further unchanged timeout gets a different narrowed recovery, ending in delivering what is committed (Issue #5726)", () => {
   const noteAfter = (n: number) => {
     const d = decide({
       attempts: Array.from({ length: n }, () => timeout(FP1)),
@@ -457,7 +457,7 @@ Deno.test("each further unchanged timeout gets a different narrowed recovery, en
     assertEquals(d.noProgressRepeats, n - 1);
     return buildNarrowScopePromptNote(d, 7, { source: "", criteria: [] });
   };
-  const [three, four, five, six] = [3, 4, 5, 6].map(noteAfter);
+  const [three, four, five, six, seven] = [3, 4, 5, 6, 7].map(noteAfter);
   const rung = (note: string) =>
     note.split("### Earlier narrowed runs changed nothing")[1]!
       .replace(/\d+ consecutive timeouts/, "");
@@ -473,10 +473,17 @@ Deno.test("each further unchanged timeout gets a different narrowed recovery, en
   assertStringIncludes(five!, "at least two concrete alternatives");
   assertStringIncludes(five!, "Part of #7");
   assert(!five!.includes("#N"));
-  const rungs = new Set([three, four, five].map((n) => rung(n!)));
-  assertEquals(rungs.size, 3);
-  // The owner rung is terminal: later runs keep asking for the decision.
-  assertEquals(rung(six!), rung(five!));
+  // Six: the owner-decision run changed nothing, so stop implementing and
+  // deliver what is committed.
+  assertStringIncludes(six!, "stop implementing");
+  assertStringIncludes(six!, "Make no further code or test change");
+  assertStringIncludes(six!, "Part of #7");
+  assert(!six!.includes("#N"));
+  assert(!six!.includes("needs authority you do not have"));
+  const rungs = new Set([three, four, five, six].map((n) => rung(n!)));
+  assertEquals(rungs.size, 4);
+  // The deliver-what-is-committed rung is terminal: later runs repeat it.
+  assertEquals(rung(seven!), rung(six!));
 });
 
 Deno.test("narrow-scope does not escalate after two unchanged timeouts (Issue #5726)", () => {

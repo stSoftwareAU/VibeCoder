@@ -190,13 +190,16 @@ later or restarted run cannot hand the issue off a second time. When it is
 refused or fails, the run gets the narrow-scope note instead. From the third
 unchanged timeout that note climbs one rung per further unchanged timeout, so
 the next host gets a different prompt: a strictly smaller slice, then one
-criterion test-first, then a terminal rung that stops attempting the same
-change. The terminal rung then repeats for every later unchanged timeout. On
-that rung the run makes any design choice it can, recording the rejected
-alternatives under `### Essential Design Decisions`, and records `missing` only
-a decision that needs the owner's authority, with at least two concrete
-alternatives, so the owner chooses on the pull request. No label is added and
-the issue is not handed to a person. Details, owners and the action table:
+criterion test-first, then an owner-decision rung that stops attempting the
+same change. On that rung (five unchanged timeouts) the run makes any design
+choice it can, recording the rejected alternatives under
+`### Essential Design Decisions`, and records `missing` only a decision that
+needs the owner's authority, with at least two concrete alternatives, so the
+owner chooses on the pull request. From six, the terminal rung makes no
+further code or test change: it commits what is on the branch, runs only the
+targeted tests, writes the PR summary with every criterion as it stands and
+raises it as `Part of #N`. That terminal rung then repeats for every later
+unchanged timeout. No label is added and the issue is not handed to a person. Details, owners and the action table:
 [Repeated timeouts change the recovery](docs/workflows/issue-processing.md#repeated-timeouts-change-the-recovery-issue-5726).
 
 ### Generous resources, strict boundary
