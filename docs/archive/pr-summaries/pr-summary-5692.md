@@ -152,7 +152,9 @@ flowchart LR
   integration (no `.config.json`) and checkov (not installed) were skipped. The
   run before it failed only the lib-sweep coverage ledger, because the new
   module was unregistered. `docs/audits/lib-sweep-coverage/top-up-5692.json`
-  registers it.
+  registers it, with `sweptAt` set to the base merge-base `d2588320e` (an
+  ancestor of `origin/main`, as the `sweep-drift` CI step requires). The
+  `sweep-drift` step now exits 0 locally.
 
 Not checked:
 
