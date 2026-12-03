@@ -13,6 +13,7 @@
  */
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import { FakeTime } from "@std/testing/time";
 import {
   type CiFixInput,
   type CiFixResult,
@@ -62,6 +63,8 @@ interface PrState {
   edited: number[];
   /** When set, `updateComment` fails. */
   failEdit?: boolean;
+  /** Workflow runs requested through the Actions fake. */
+  reruns: string[];
 }
 
 function newPrState(overrides: Partial<PrState> = {}): PrState {
@@ -72,6 +75,7 @@ function newPrState(overrides: Partial<PrState> = {}): PrState {
     agentRuns: 0,
     errors: [],
     edited: [],
+    reruns: [],
     ...overrides,
   };
 }
@@ -104,6 +108,13 @@ function makeLogger(state: PrState): Logger {
 function makeGhRunner(state: PrState): (args: string[]) => Promise<string> {
   return (args: string[]): Promise<string> => {
     if (isPrLiveStateRead(args)) return Promise.resolve("OPEN");
+    if (args[0] === "api" && args[1] === "repos/org/repo/actions/jobs/777") {
+      return Promise.resolve(JSON.stringify({ run_id: 42 }));
+    }
+    if (args[0] === "run" && args[1] === "rerun") {
+      state.reruns.push(args[2]!);
+      return Promise.resolve("");
+    }
     if (args[0] === "label" && args[1] === "list") return Promise.resolve("[]");
     // A label mutation: `gh label …`, an `--add-label`/`--remove-label` flag,
     // or a REST call on a `/labels` endpoint — never a body's wording.
@@ -479,6 +490,7 @@ Deno.test("human gate - a non-gate failure on the same PR still takes the cap-an
 // ---------------------------------------------------------------------------
 
 Deno.test("Issue #5751 - an age-only CI failure spends no agent run, attempt, comment or label across passes", async () => {
+  using _time = new FakeTime("2026-12-04T00:00:00Z");
   const state = newPrState();
   const input = makeInput(
     "test",
@@ -502,13 +514,14 @@ Deno.test("Issue #5751 - an age-only CI failure spends no agent run, attempt, co
   assertEquals(state.errors, []);
 });
 
-Deno.test("Issue #5751 - polling an age-only failure never reaches the retry cap or its rerun path", async () => {
+Deno.test("Issue #5751 - a dated age-only failure rechecks when eligibility arrives", async () => {
+  using time = new FakeTime("2026-12-04T00:00:00Z");
   const state = newPrState();
   const stateDir = await Deno.makeTempDir();
   try {
     const input = makeInput(
       "install",
-      "ERR_PNPM_NO_MATURE_MATCHING_VERSION No matching version found for left-pad@^2.0.0",
+      "vibe-dependency-age: left-pad 2.0.0; earliest eligibility 2026-12-05T00:00:00Z",
       "777",
     );
     // Well past the default maxCiRetries on one check-run id.
@@ -531,6 +544,19 @@ Deno.test("Issue #5751 - polling an age-only failure never reaches the retry cap
     assertEquals(state.agentRuns, 0);
     assertEquals(state.posted, []);
     assertEquals(state.labelCalls, []);
+    assertEquals(state.reruns, []);
+    time.tick(24 * 60 * 60 * 1000);
+    const due = await runPass(
+      state,
+      input,
+      "a".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+    );
+    assertEquals(due.processed, true);
+    assertStringIncludes(due.summary, "eligibility reached");
+    assertEquals(state.reruns, ["42"]);
+    assertEquals(state.agentRuns, 0);
   } finally {
     await Deno.remove(stateDir, { recursive: true });
   }
