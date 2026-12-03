@@ -75,11 +75,13 @@ escalation.
    test-file deletion is never by itself a reason to hold a PR. The worker's
    pre-PR verifier applies the same brief
    (`prompts/pr_review_brief/prompt.md`, step 5).
-   The fleet's deterministic checks for step 5 live in
-   `scripts/regression_scan.ts` and `scripts/test_change_policy.ts` (Issue #5692).
-   The scan prioritises the head and merge-base pair of each edited file
-   within its 60-content-read budget. The pre-PR verifier does not execute
-   these fleet checks. See the shared brief for the decision rule.
+   The shared comparison and finding rule for step 5 live in
+   `worker/deno/lib/test_protection_scan.ts` (Issue #5692). The fleet reads
+   files through `scripts/regression_scan.ts`, prioritising the head and
+   merge-base pair of each edited file within its 60-content-read budget. The
+   worker's pre-PR verifier applies check (a) on its local checkout; check (b)
+   (`scripts/test_change_policy.ts`) runs only in the fleet reviewer. See the
+   shared brief for the decision rule.
    - An unjustified removal, skip, weakening or lowered threshold, deletion of
      a failing useful test, or a test changed to make the build pass is a
      blocking finding: the PR goes back to the fleet with a request for
