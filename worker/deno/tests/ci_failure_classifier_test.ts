@@ -1007,7 +1007,11 @@ Deno.test("Issue #5751 - age errors cannot park independent scanner and test dia
     assertEquals(result.category, "code-fix-required", diagnostic);
   }
   assertEquals(
-    classifyCiFailure("install", [], age + "\nProcess completed with exit code 1")
+    classifyCiFailure(
+      "install",
+      [],
+      age + "\nProcess completed with exit code 1",
+    )
       .category,
     "dependency-age",
   );
