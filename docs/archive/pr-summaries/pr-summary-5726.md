@@ -250,7 +250,19 @@ flowchart TD
   `docs/workflows/issue-processing.md` and `DESIGN-PRINCIPLES.md` (updated),
   and "scope alone never splits" from Issue #4147 (kept).
 
-GATE_RESULT_LINE
+- **`./quality.sh`.** Every stage it reported passed: completeness, mermaid,
+  markdownlint, semgrep, gitleaks, release-tag ruleset, and deno tests (2321.1
+  s). The run was then stopped at the agent shell's time limit before the
+  lint, type-check and fmt stages reported. I ran those three directly on the
+  head from `worker/deno`, and all passed: `deno lint` (3976 files),
+  `deno fmt --check` (4003 files) and `deno task check`.
+- **Overlap with the gate.** The second Standards fix
+  (`worker/deno/lib/self_heal_recovery.ts` escalation text and the
+  `demonstrated` const) landed while the gate's test stage was running. Its
+  three targeted test files passed on the head: 75 passed, 0 failed.
+- `deno task pr-summary-check` reported 0 gates blocked and 0 not checked.
+
+<!-- vibe-quality-gate-skipped reason="./quality.sh was stopped at the agent shell's time limit after deno tests passed (2321.1 s), before it reported its lint, type-check and fmt stages. Those three were run directly on the head and passed. The worker re-runs the gate before the PR is raised." -->
 
 Not done or not checked:
 
