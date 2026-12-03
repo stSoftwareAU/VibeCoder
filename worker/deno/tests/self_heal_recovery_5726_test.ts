@@ -7,6 +7,7 @@ import {
   buildNarrowScopePromptNote,
   buildSelfHealPlanningReason,
   classifyAttemptText,
+  decideSelfHealFromThread,
   decideSelfHealRecovery,
   loadSelfHealDecision,
   readAttemptsFromComments,
@@ -392,5 +393,25 @@ Deno.test("a fleet-stopped run is never counted as a no-progress timeout (Issue 
   assertEquals(
     decide({ attempts: [timeout(FP1), released(FP1), timeout(FP1)] }).action,
     "decompose",
+  );
+});
+
+Deno.test("decideSelfHealFromThread: decompose with the anchor, narrow-scope without", () => {
+  const comments = [{
+    body: tallyBody([timeout(FP1), timeout(FP1)]),
+    author: { login: "vibe-bot" },
+  }];
+  const thread = {
+    comments,
+    fleetAuthors: ["Vibe-Bot"],
+    analysisOnly: false,
+  };
+  assertEquals(
+    decideSelfHealFromThread({ ...thread, labels: ["work-on"] }).action,
+    "decompose",
+  );
+  assertEquals(
+    decideSelfHealFromThread({ ...thread, labels: [] }).action,
+    "narrow-scope",
   );
 });
