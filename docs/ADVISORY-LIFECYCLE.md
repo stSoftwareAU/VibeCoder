@@ -1,9 +1,62 @@
 # Advisory lifecycle contract (Issue #5717)
 
-> **Not wired yet.** The pure modules, the lockfile inventory, the OSV scanner
-> and the merge qualification all exist and are tested. Wiring them into the
-> commands and the dependency-audit workflow is in progress in this same PR, so
-> nothing in the running worker calls them yet.
+## Wiring
+
+Two worker commands apply the contract, and
+`.github/workflows/dependency-audit.yml` runs them.
+
+| Command             | Purpose                                                                                                                                                                                                                                       |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `advisory-qualify`  | Read-only PR gate. Takes `--base-lock`, `--candidate-lock`, `--config` and `--inventory` (and optionally `--summary-file`), scans both lockfiles through OSV and applies `qualifyMergeCandidate`. Exits non-zero when qualification fails. |
+| `advisory-track`    | Scheduled tracker. Takes `--repo` and `--locks`, scans each lockfile and files, updates, promotes or closes one tracking issue per advisory and dependency (marker `vibe-advisory-track`). Fails closed: no writes when a scan fails.        |
+
+```mermaid
+flowchart TD
+    PR["Pull request (non-draft)<br/>no paths filter"] --> Q["advisory-qualification<br/>matrix: worker/deno, container/deno-seed<br/>contents: read"]
+    Q --> QC["advisory-qualify<br/>base lock vs candidate lock"]
+    QC -->|"unchanged, no suitable fix"| P["Pass as tracked risk"]
+    QC -->|"new or increased, unknown,<br/>suitable fix unapplied, scan failed"| F["Fail the PR"]
+    S["Schedule or default-branch dispatch"] --> T["advisory-tracking<br/>contents: read, issues: write"]
+    T --> TC["advisory-track<br/>both lockfiles"]
+    TC -->|"scan complete"| I["Create, update, promote,<br/>close tracking issues"]
+    TC -->|"scan failed"| N["No writes"]
+    S --> D["deno-audit<br/>second feed, disclosure detector"]
+```
+
+Behaviour of each job:
+
+- `advisory-qualification` runs on every non-draft pull request, with no `paths`
+  filter, so a release-bound PR is qualified against fresh advisory data even
+  when no lockfile changed. The inventories run in parallel as a matrix. Each
+  job checks out the candidate and the base commit (into `base/`) and compares
+  the two lockfiles.
+- `advisory-tracking` runs only on the schedule, or on a manual dispatch from
+  the default branch.
+- `deno-audit` (plain `deno audit`) is retained as a second advisory feed, but
+  runs only on the schedule and on manual dispatch. It fails on unchanged
+  exposure that has no suitable fix, so it is a between-merge disclosure
+  detector and no longer a PR gate. Its failure notifier is unchanged.
+- JSR packages have no advisory feed. Both commands report them as not covered
+  by any feed, never as clean.
+
+### Least privilege
+
+- The PR job has `contents: read` only and no token with write access to issues.
+- Issue writes happen only in the scheduled, trusted `advisory-tracking` job
+  (and the existing `deno-audit` failure notifier), never in a job that runs PR
+  code.
+- The workflow has no `pull_request_target` trigger.
+- `worker/deno/tests/audit_config_test.ts` checks these properties against the
+  real workflow, using `worker/deno/lib/dependency_audit_workflow.ts`.
+
+### Not done yet
+
+- The Dependabot alert feed and the alert-feed idle task do not feed this
+  lifecycle. Only OSV (and `deno audit` on the schedule) are used.
+- Rust and cargo inventories are not scanned.
+- There is no numerical remediation deadline, because the policy defines none.
+- `assessFixSuitability` accepts an authorised emergency exception, but no
+  command reads one yet.
 
 The modules live in `worker/deno/lib/`. Apart from the OSV scanner, which
 receives its network access as injected dependencies, they do no I/O and read no

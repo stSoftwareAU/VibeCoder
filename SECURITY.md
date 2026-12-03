@@ -273,12 +273,22 @@ strictly better than dating a stale release tag that is never installed.
 
 `.github/workflows/dependency-audit.yml` re-audits the committed dependency
 trees weekly (Mondays 04:17 UTC), because a package can turn known-vulnerable
-long after it lands in a lockfile. That scheduled run is the *only* thing that
-re-examines an unchanged `worker/deno/deno.lock` — Renovate's `deno` manager is
-deliberately disabled so it never overlaps the
+long after it lands in a lockfile. Outside a pull request, that scheduled run is
+the *only* thing that re-examines an unchanged `worker/deno/deno.lock` —
+Renovate's `deno` manager is deliberately disabled so it never overlaps the
 `minimumDependencyAge` window.
 
-The Deno audit therefore **fails closed**:
+Pull requests are gated separately (Issue #5717): the read-only
+`advisory-qualification` job runs on every non-draft PR, with no `paths` filter,
+for each of `worker/deno` and `container/deno-seed`, and passes unchanged
+exposure that has no suitable fix as a tracked risk while failing new or
+increased exposure. Plain `deno audit` runs only on the schedule and on manual
+dispatch, as a disclosure detector, so it never blocks an unrelated PR. Only the
+scheduled `advisory-tracking` job (and the failure notifier) hold
+`issues: write`; there is no `pull_request_target` trigger. See
+[Advisory Lifecycle](docs/ADVISORY-LIFECYCLE.md).
+
+The scheduled Deno audit **fails closed**:
 the canonical `audit` task in `worker/deno/deno.json` is a bare `deno audit`,
 with no `--ignore-registry-errors`. That flag is documented as *"Return exit
 code 0 if remote service(s) responds with an error"*, so an advisory-service

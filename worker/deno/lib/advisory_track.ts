@@ -1,0 +1,366 @@
+/**
+ * Trusted scheduled advisory tracking (Issue #5717). The only writer of
+ * advisory tracking issues: it scans every lockfile, merges the findings, and
+ * reconciles them against the open tracking issues so each advisory has
+ * exactly one issue, kept current and closed when no longer found.
+ *
+ * Fails closed: a failed scan or `gh` read returns before any write, and a
+ * failed `gh` write stops the run. All I/O is injected through
+ * {@link AdvisoryTrackDeps}.
+ */
+import type { AdvisoryGroup } from "./advisory_identity.ts";
+import { sharesAdvisory } from "./advisory_identity.ts";
+import type { FixSuitability } from "./advisory_fix_suitability.ts";
+import {
+  type ExposureFinding,
+  mergeExposureFindings,
+  parseTrackingMarker,
+  type ReconcileAction,
+  reconcileAdvisories,
+  renderTrackingIssueBody,
+  type TrackedAdvisory,
+} from "./advisory_lifecycle.ts";
+import {
+  minimumAgeResolverFromConfig,
+  scanLockText,
+} from "./advisory_qualify.ts";
+import type { OsvScanDeps } from "./osv_advisory_scan.ts";
+
+export interface GhResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+export type GhRunner = (args: string[], stdin?: string) => Promise<GhResult>;
+
+export interface AdvisoryTrackOptions {
+  repo?: string;
+  /** Comma-separated deno.lock paths; each lock's config is deno.json beside it. */
+  locks?: string;
+  reviewIntervalHours?: number;
+  trustedAuthor?: string;
+}
+
+export interface AdvisoryTrackDeps {
+  readTextFile: (path: string) => Promise<string>;
+  osv: OsvScanDeps;
+  gh: GhRunner;
+  now: Date;
+}
+
+export interface AdvisoryTrackResult {
+  success: boolean;
+  message: string;
+}
+
+export const DEFAULT_REVIEW_INTERVAL_HOURS = 168;
+const DEFAULT_TRUSTED_AUTHORS = ["app/github-actions", "github-actions[bot]"];
+
+const errorText = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+/** The production `gh` runner. */
+export async function runGh(
+  args: string[],
+  stdin?: string,
+): Promise<GhResult> {
+  const child = new Deno.Command("gh", {
+    args,
+    stdin: stdin === undefined ? "null" : "piped",
+    stdout: "piped",
+    stderr: "piped",
+  }).spawn();
+  if (stdin !== undefined) {
+    const writer = child.stdin.getWriter();
+    await writer.write(new TextEncoder().encode(stdin));
+    await writer.close();
+  }
+  const out = await child.output();
+  const decoder = new TextDecoder();
+  return {
+    code: out.code,
+    stdout: decoder.decode(out.stdout),
+    stderr: decoder.decode(out.stderr),
+  };
+}
+
+/** The first non-empty stderr line, which names the cause. */
+function stderrLine(r: GhResult): string {
+  return r.stderr.split("\n").map((l) => l.trim()).find((l) => l !== "") ??
+    `exit code ${r.code}`;
+}
+
+class TrackFailure extends Error {}
+
+function describe(action: ReconcileAction): string {
+  switch (action.kind) {
+    case "create":
+      return `created issue for ${action.group.dependencyKey} ${
+        action.group.aliases.join(",")
+      } (${action.state})`;
+    case "update":
+      return `updated #${action.issueNumber} for ${action.group.dependencyKey} (${action.state})`;
+    case "promote":
+      return `promoted #${action.issueNumber} for ${action.group.dependencyKey} to actionable`;
+    case "close-duplicate":
+      return `closed #${action.issueNumber} as duplicate of #${action.duplicateOf}`;
+    case "close-resolved":
+      return `closed #${action.issueNumber} as resolved`;
+  }
+}
+
+/** Scan, reconcile and write the tracking issues. */
+export async function runAdvisoryTrack(
+  options: AdvisoryTrackOptions,
+  deps: AdvisoryTrackDeps,
+): Promise<AdvisoryTrackResult> {
+  const repo = options.repo?.trim() ?? "";
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
+    return {
+      success: false,
+      message: "advisory-track: --repo is required (owner/repo)",
+    };
+  }
+  const locks = (options.locks ?? "").split(",").map((l) => l.trim()).filter(
+    (l) => l !== "",
+  );
+  if (locks.length === 0) {
+    return {
+      success: false,
+      message: "advisory-track: --locks is required (comma-separated paths)",
+    };
+  }
+  const interval = options.reviewIntervalHours ??
+    DEFAULT_REVIEW_INTERVAL_HOURS;
+  if (!Number.isFinite(interval) || interval <= 0) {
+    return {
+      success: false,
+      message: "advisory-track: --review-interval-hours must be greater than 0",
+    };
+  }
+  const trusted = options.trustedAuthor !== undefined &&
+      options.trustedAuthor.trim() !== ""
+    ? [options.trustedAuthor.trim()]
+    : DEFAULT_TRUSTED_AUTHORS;
+
+  try {
+    // 1. Scan every lock; any failure stops before a single write.
+    const findings: ExposureFinding[] = [];
+    for (const lock of locks) {
+      const configPath = lock.includes("/")
+        ? `${lock.slice(0, lock.lastIndexOf("/"))}/deno.json`
+        : "deno.json";
+      let lockText: string;
+      let resolver: (packageName: string) => number | null;
+      try {
+        lockText = await deps.readTextFile(lock);
+        resolver = minimumAgeResolverFromConfig(
+          await deps.readTextFile(configPath),
+        );
+      } catch (error: unknown) {
+        throw new TrackFailure(
+          `scan failed for ${lock}: ${errorText(error)}`,
+        );
+      }
+      const { scan } = await scanLockText(lockText, lock, resolver, deps.osv);
+      if (scan.kind === "failed") {
+        throw new TrackFailure(`scan failed for ${lock}: ${scan.reason}`);
+      }
+      findings.push(...scan.findings);
+    }
+    const merged = mergeExposureFindings(findings);
+
+    // 2. Repository visibility and the open tracking issues (reads).
+    const view = await deps.gh([
+      "repo",
+      "view",
+      repo,
+      "--json",
+      "visibility",
+    ]);
+    if (view.code !== 0) {
+      throw new TrackFailure(`gh repo view failed: ${stderrLine(view)}`);
+    }
+    let publicRepository: boolean;
+    try {
+      const parsed = JSON.parse(view.stdout) as { visibility?: unknown };
+      if (typeof parsed.visibility !== "string") {
+        throw new Error("no visibility");
+      }
+      publicRepository = parsed.visibility.toUpperCase() === "PUBLIC";
+    } catch (error: unknown) {
+      throw new TrackFailure(
+        `gh repo view returned unusable output: ${errorText(error)}`,
+      );
+    }
+    const listed = await deps.gh([
+      "issue",
+      "list",
+      "--repo",
+      repo,
+      "--state",
+      "open",
+      "--search",
+      "vibe-advisory-track in:body",
+      "--json",
+      "number,body,author",
+      "--limit",
+      "1000",
+    ]);
+    if (listed.code !== 0) {
+      throw new TrackFailure(`gh issue list failed: ${stderrLine(listed)}`);
+    }
+    const tracked: TrackedAdvisory[] = [];
+    try {
+      const issues = JSON.parse(listed.stdout) as {
+        number: number;
+        body: string | null;
+        author?: { login?: string } | null;
+      }[];
+      if (!Array.isArray(issues)) throw new Error("not an array");
+      for (const issue of issues) {
+        if (!trusted.includes(issue.author?.login ?? "")) continue;
+        const marker = parseTrackingMarker(issue.body ?? "");
+        if (marker !== null) {
+          tracked.push({ issueNumber: issue.number, ...marker });
+        }
+      }
+    } catch (error: unknown) {
+      throw new TrackFailure(
+        `gh issue list returned unusable output: ${errorText(error)}`,
+      );
+    }
+
+    // 3. Reconcile.
+    const suitabilityOf = (g: AdvisoryGroup): FixSuitability => {
+      const hit = merged.find((m) =>
+        m.group.dependencyKey === g.dependencyKey &&
+        sharesAdvisory(m.group.aliases, g.aliases)
+      );
+      if (hit === undefined) {
+        throw new Error(`no finding for ${g.dependencyKey}`);
+      }
+      return hit.suitability;
+    };
+    const plan = reconcileAdvisories({
+      scan: {
+        kind: "complete",
+        groups: merged.map((m) => m.group),
+        defaultBranch: true,
+      },
+      tracked,
+      suitabilityOf,
+      now: deps.now,
+      reviewIntervalHours: interval,
+    });
+    if (!plan.ok) throw new TrackFailure(`scan failed: ${plan.reason}`);
+
+    // 4. Writes, in order; the first failure stops the run.
+    const write = async (args: string[], stdin?: string): Promise<void> => {
+      const r = await deps.gh(args, stdin);
+      if (r.code !== 0) {
+        throw new TrackFailure(
+          `gh ${args[0]} ${args[1]} failed: ${stderrLine(r)}`,
+        );
+      }
+    };
+    const taken: string[] = [];
+    const nowIso = deps.now.toISOString();
+    for (const action of plan.actions) {
+      switch (action.kind) {
+        case "create": {
+          const suitability = suitabilityOf(action.group);
+          await write(
+            [
+              "issue",
+              "create",
+              "--repo",
+              repo,
+              "--title",
+              `Dependency advisory ${
+                action.group.aliases[0]
+              } in ${action.group.dependencyKey}`,
+              "--body-file",
+              "-",
+            ],
+            renderTrackingIssueBody({
+              group: action.group,
+              suitability,
+              state: action.state,
+              firstSeen: nowIso,
+              recheckAt: action.recheckAt,
+              publicRepository,
+            }),
+          );
+          break;
+        }
+        case "update":
+        case "promote": {
+          const keep = tracked.find((t) =>
+            t.issueNumber === action.issueNumber
+          )!;
+          await write(
+            [
+              "issue",
+              "edit",
+              String(action.issueNumber),
+              "--repo",
+              repo,
+              "--body-file",
+              "-",
+            ],
+            renderTrackingIssueBody({
+              group: action.group,
+              suitability: suitabilityOf(action.group),
+              state: action.kind === "promote" ? "actionable" : action.state,
+              firstSeen: keep.firstSeen,
+              recheckAt: action.kind === "promote" ? null : action.recheckAt,
+              publicRepository,
+            }),
+          );
+          break;
+        }
+        case "close-duplicate":
+          await write([
+            "issue",
+            "close",
+            String(action.issueNumber),
+            "--repo",
+            repo,
+            "--comment",
+            `Duplicate of #${action.duplicateOf} (Issue #5717 advisory tracking).`,
+          ]);
+          break;
+        case "close-resolved":
+          await write([
+            "issue",
+            "close",
+            String(action.issueNumber),
+            "--repo",
+            repo,
+            "--comment",
+            "A fresh, complete default-branch scan no longer finds this advisory (Issue #5717).",
+          ]);
+          break;
+      }
+      taken.push(describe(action));
+    }
+    return {
+      success: true,
+      message: taken.length === 0
+        ? "advisory-track: no tracking issue changes needed"
+        : `advisory-track: ${taken.length} action(s)\n${
+          taken.map((t) => `- ${t}`).join("\n")
+        }`,
+    };
+  } catch (error: unknown) {
+    if (error instanceof TrackFailure) {
+      return { success: false, message: `advisory-track: ${error.message}` };
+    }
+    return {
+      success: false,
+      message: `advisory-track: unexpected error: ${errorText(error)}`,
+    };
+  }
+}

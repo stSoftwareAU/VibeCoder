@@ -10,7 +10,6 @@
  * Network access is injected through {@link OsvScanDeps}.
  */
 import {
-  type AdvisoryGroup,
   type AdvisoryObservation,
   type AdvisorySeverity,
   mergeObservations,

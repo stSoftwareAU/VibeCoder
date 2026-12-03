@@ -6,8 +6,25 @@
 # advisories. This workflow closes that gap: it scans the committed
 # dependency trees for known-vulnerable packages.
 #
-# One ecosystem is present and gets its native scanner:
-#   - Deno (worker/deno/deno.lock) -> `deno audit`
+# Layout (Issue #5717 — fix-aware dependency audit):
+#   - `advisory-qualification` is the PR gate. It runs in parallel for each
+#     lockfile inventory (worker/deno, container/deno-seed), is read-only,
+#     and compares the exact PR merge candidate with the base through the
+#     `advisory-qualify` command. Unchanged exposure with no suitable fix
+#     passes as a tracked risk; new or increased exposure, an unknown fix
+#     status, an unapplied suitable fix or a failed scan fails. It runs on
+#     every non-draft PR (no `paths:` filter) so a release-bound PR is always
+#     qualified with fresh advisory data, even when no lockfile changed.
+#   - `deno-audit` (plain `deno audit`, a second advisory feed) runs only on
+#     the weekly schedule and on manual dispatch. It is the between-merge
+#     disclosure detector, not the PR gate: it fails on unchanged exposure
+#     that has no suitable fix, which must not block unrelated PRs.
+#   - `advisory-tracking` is the only job that files or updates tracking
+#     issues for advisories (`advisory-track`). It runs on the schedule and
+#     on manual dispatch from the default branch, never for a PR, so no
+#     issue-writing token is reachable from PR-controlled code. There is no
+#     `pull_request_target` trigger anywhere in this workflow.
+#   - Scheduled runs never substitute for the PR gate.
 #
 # A Ruby/Jekyll tree (Gemfile.lock -> `bundle-audit`) sat beside it until
 # the Pages site was removed (Issues #1344, #1376).
@@ -20,11 +37,11 @@
 # detect-and-react posture gap the supply-chain readiness audit measures,
 # distinct from the active-vulnerability scans above.
 #
-# The weekly `schedule:` trigger is the important half — a package can
-# turn known-vulnerable after it lands in a lockfile, so a PR-only check
-# would never re-examine an unchanged tree. The schedule re-audits the
-# existing dependencies against freshly-published advisories; a failing
-# scheduled run notifies the repo.
+# The weekly `schedule:` trigger is still essential — a package can turn
+# known-vulnerable after it lands in a lockfile, so a PR-only check would
+# never re-examine an unchanged tree. The schedule re-audits the existing
+# dependencies against freshly-published advisories and tracks them; a
+# failing scheduled run notifies the repo.
 #
 # Third-party actions are pinned to 40-character commit SHAs (Issue
 # #2123) so a hijacked tag cannot inject code into the workflow. The
@@ -41,29 +58,17 @@ on:
     # `milestone/<name>` branch (Issue #1300); include it so the quality
     # gate runs before those PRs merge, not only on Develop/main PRs.
     branches: [Develop, main, milestone/*]
-    paths:
-      - 'worker/deno/deno.json'
-      - 'worker/deno/deno.lock'
-      - 'container/deno-seed/deno.json'
-      - 'container/deno-seed/deno.lock'
-      - '.github/workflows/dependency-audit.yml'
   push:
     branches: [Develop, main]
-    paths:
-      - 'worker/deno/deno.json'
-      - 'worker/deno/deno.lock'
-      - 'container/deno-seed/deno.json'
-      - 'container/deno-seed/deno.lock'
-      - '.github/workflows/dependency-audit.yml'
   schedule:
     # Weekly, Mondays 04:17 UTC — re-audit unchanged trees against newly
     # published advisories. Off-the-hour to avoid the cron rush.
     - cron: '17 4 * * 1'
   workflow_dispatch:
 
-# Rule of Two (Issue #2382): the scans are read-only static checks; no
-# step needs to push, comment, or label, so the token is narrowed to
-# read-only contents.
+# Rule of Two (Issue #2382): the scans are read-only static checks; the
+# token is narrowed to read-only contents by default. Only the scheduled
+# jobs below that file tracking issues add `issues: write`.
 permissions:
   contents: read
 
@@ -76,8 +81,67 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deno-audit:
+  advisory-qualification:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    name: Qualify dependency advisories (${{ matrix.inventory }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Read-only: the qualification never files or edits an issue.
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        inventory: [worker/deno, container/deno-seed]
+    env:
+      # Issue #606: opt into Node.js 24 to avoid deprecation warnings for
+      # actions still bundled with Node.js 20 (e.g. denoland/setup-deno).
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    steps:
+      - name: Checkout candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The base commit supplies the lockfile the candidate is compared with.
+      - name: Checkout base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          path: base
+          persist-credentials: false
+
+      - name: Install deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          # Issue #4403 (GHA-SUPPLY-019): exact toolchain from the repo's single source of
+          # truth (.deno-version, tied to the container image's Deno by test), never a
+          # floating range resolved at run time.
+          deno-version-file: .deno-version
+
+      # Network is limited to the OSV advisory API and the npm registry
+      # (publication dates for the minimum-age rule). Read/write cover the
+      # lockfiles and the step summary; env is read by the worker bootstrap.
+      - name: Qualify advisories
+        env:
+          INVENTORY: ${{ matrix.inventory }}
+        run: |
+          set -euo pipefail
+          deno run --frozen --lock=worker/deno/deno.lock \
+            --allow-net=api.osv.dev,registry.npmjs.org \
+            --allow-read --allow-write --allow-env \
+            worker/deno/mod.ts advisory-qualify \
+            --base-lock "base/$INVENTORY/deno.lock" \
+            --candidate-lock "$INVENTORY/deno.lock" \
+            --config "$INVENTORY/deno.json" \
+            --inventory "$INVENTORY/deno.lock" \
+            --summary-file "$GITHUB_STEP_SUMMARY"
+
+  deno-audit:
+    # Disclosure detector only (Issue #5717): plain `deno audit` fails on
+    # unchanged exposure that has no suitable fix, so it must not gate
+    # unrelated PRs. The PR gate is `advisory-qualification` above.
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     name: Audit Deno dependencies
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -172,6 +236,46 @@ jobs:
             worker/deno/mod.ts notify-audit-failure \
             --repo "$REPO" --ecosystem deno --run-url "$RUN_URL" \
             --audit-log "$AUDIT_LOG"
+
+  advisory-tracking:
+    # Only a trusted, scheduled (or default-branch manual) run may write
+    # issues; a PR never reaches this job.
+    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}
+    name: Track dependency advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    env:
+      # Issue #606: opt into Node.js 24 to avoid deprecation warnings for
+      # actions still bundled with Node.js 20.
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version-file: .deno-version
+
+      # `--allow-run=gh` is the only subprocess: tracking issues are filed
+      # through the gh CLI. Scans use the OSV API and npm registry.
+      - name: Track advisories
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          deno run --frozen --lock=worker/deno/deno.lock \
+            --allow-net=api.osv.dev,registry.npmjs.org \
+            --allow-run=gh --allow-read --allow-env \
+            worker/deno/mod.ts advisory-track \
+            --repo "$REPO" \
+            --locks worker/deno/deno.lock,container/deno-seed/deno.lock
 
   generate-sbom:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
