@@ -430,6 +430,38 @@ Deno.test("narrow-scope escalates after three unchanged timeouts with no hand-of
   assertStringIncludes(note, "Part of #7");
 });
 
+Deno.test("each further unchanged timeout gets a different narrowed recovery, ending in an owner decision (Issue #5726)", () => {
+  const noteAfter = (n: number) => {
+    const d = decide({
+      attempts: Array.from({ length: n }, () => timeout(FP1)),
+      planningHandoffAvailable: false,
+    });
+    assertEquals(d.action, "narrow-scope");
+    assertEquals(d.noProgressRepeats, n - 1);
+    return buildNarrowScopePromptNote(d, 7, { source: "", criteria: [] });
+  };
+  const [three, four, five, six] = [3, 4, 5, 6].map(noteAfter);
+  const rung = (note: string) =>
+    note.split("### Earlier narrowed runs changed nothing")[1]!
+      .replace(/\d+ consecutive timeouts/, "");
+  // Three unchanged timeouts: a strictly smaller slice.
+  assertStringIncludes(three!, "strictly smaller slice");
+  // Four: a different method, not the same prompt again.
+  assertStringIncludes(four!, "change the method, not only the size");
+  assertStringIncludes(four!, "write its failing test");
+  // Five: a design choice is made and recorded; only an authority decision
+  // goes to the owner, with concrete alternatives.
+  assertStringIncludes(five!, "### Essential Design Decisions");
+  assertStringIncludes(five!, "needs authority you do not have");
+  assertStringIncludes(five!, "at least two concrete alternatives");
+  assertStringIncludes(five!, "Part of #7");
+  assert(!five!.includes("#N"));
+  const rungs = new Set([three, four, five].map((n) => rung(n!)));
+  assertEquals(rungs.size, 3);
+  // The owner rung is terminal: later runs keep asking for the decision.
+  assertEquals(rung(six!), rung(five!));
+});
+
 Deno.test("narrow-scope does not escalate after two unchanged timeouts (Issue #5726)", () => {
   const attempts = [timeout(FP1), timeout(FP1)];
   const d = decide({ attempts, planningHandoffAvailable: false });
