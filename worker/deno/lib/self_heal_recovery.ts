@@ -21,11 +21,17 @@
  * prompt forever. Two or more consecutive timeouts with an unchanged
  * fingerprint decompose (or narrow the scope when planning cannot take it);
  * timeouts whose newest two fingerprints are both present and different are
- * productive and `resume`; an issue with a long-job label, or one the clarity
+ * productive and `resume`, as are timeouts whose newest two execute-phase
+ * fingerprints are (a check-phase timeout between them normally records
+ * none), checked before the size rule so progress outranks a size signal;
+ * an issue with a long-job label, or one the clarity
  * assessment rates `too_complex` (the existing `analyseIssueClarity`, not a
  * second detector), with at least two execute-phase timeouts and no
  * demonstrated progress decomposes (or narrows); exactly one execute-phase
- * timeout resumes; otherwise `proceed`. Whenever the result would be a split
+ * timeout resumes; two or more execute-phase timeouts whose progress is
+ * unknown (the newest two execute-phase timeouts did not record two different work fingerprints) on an issue
+ * with no size signal `narrow-scope` (never decompose) and climb the rungs on
+ * further such timeouts; otherwise `proceed`. Whenever the result would be a split
  * but the branch's PR summary records every assessed acceptance criterion met
  * (none `partial` or `missing`), nothing is left to split into sub-issues, so
  * it `narrow-scope`s to the closing deliverables instead (unchanged work must
@@ -219,6 +225,8 @@ export interface SelfHealDecision {
    * every assessed criterion met: the run only closes out the deliverables.
    */
   closingOnly?: true;
+  /** Set only on the `narrow-scope` decided because two or more execute-phase timeouts recorded too few work fingerprints to show progress (Issue #5726). */
+  progressUnknown?: true;
 }
 
 /** Decide the recovery for the next run from durable evidence. */
@@ -287,7 +295,8 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
     ...d,
     closingOnly: true,
   });
-  const splitDecision = (
+  const narrowOrSplit = (
+    action: SelfHealAction,
     evidence: string,
     noProgressRepeats: number,
     latestFp: string | undefined,
@@ -302,7 +311,13 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
         noProgressRepeats,
         latestFp,
       ))
-      : done(split, [evidence], noProgressRepeats, latestFp);
+      : done(action, [evidence], noProgressRepeats, latestFp);
+  const splitDecision = (
+    evidence: string,
+    noProgressRepeats: number,
+    latestFp: string | undefined,
+  ): SelfHealDecision =>
+    narrowOrSplit(split, evidence, noProgressRepeats, latestFp);
 
   if (repeats >= NO_PROGRESS_REPEAT_LIMIT) {
     return splitDecision(
@@ -321,8 +336,9 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
   for (let i = run.length - 1; i >= 0 && run[i]!.kind === "slow-check"; i--) {
     slowRun++;
   }
-  const demonstrated = run.length >= 2 && !!prev!.fingerprint &&
-    !!last!.fingerprint && prev!.fingerprint !== last!.fingerprint;
+  const progressed = (a?: string, b?: string) => !!a && !!b && a !== b;
+  const demonstrated = run.length >= 2 &&
+    progressed(prev!.fingerprint, last!.fingerprint);
   if (slowRun >= 2 && !demonstrated) {
     return splitDecision(
       `${slowRun} consecutive check-phase timeouts without demonstrated progress`,
@@ -357,6 +373,25 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
       latest,
     );
   }
+  // Check-phase timeouts normally carry no fingerprint, so one between two
+  // execute-phase timeouts hides their progress from `demonstrated`. Compare
+  // the newest two execute-phase timeouts too, before the size rule, so a
+  // productive run on a long-job or `too_complex` issue resumes instead of
+  // splitting (Issue #5726). The newest attempt is an execute-phase timeout
+  // here: a newest check-phase timeout has already returned above.
+  const execRun = run.filter((s) => s.kind === "timeout");
+  const execPrevFp = execRun.at(-2)?.fingerprint;
+  const execLastFp = execRun.at(-1)?.fingerprint;
+  if (progressed(execPrevFp, execLastFp)) {
+    return done(
+      "resume",
+      [
+        `${execRun.length} execute-phase timeouts changed the work (${execPrevFp} to ${execLastFp}) around a check-phase timeout; resuming the exact branch`,
+      ],
+      repeats,
+      latest,
+    );
+  }
   // A size signal alone never decomposes on one timeout: the adaptive claim
   // runway gives that run the full budget. It takes a size signal (a long-job
   // label, or the clarity assessment rating the issue `too_complex`) plus two
@@ -380,6 +415,34 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
       repeats,
       latest,
     );
+  }
+  // Two or more execute-phase timeouts with neither demonstrated progress nor
+  // an unchanged fingerprint: the newest two execute-phase timeouts did not
+  // record two different work fingerprints (usually because one recorded
+  // none), so progress is unknown (execute-phase progress around a
+  // check-phase timeout already resumed above). Sending the same prompt to another
+  // host is not recovery, but unknown progress is no evidence for a split
+  // (scope alone never splits, Issue #4147), so the scope narrows; further
+  // such timeouts climb the narrow-scope rungs.
+  if (executeTimeouts >= 2) {
+    let stalled = 0;
+    for (let i = execRun.length - 1; i > 0; i--) {
+      if (progressed(execRun[i - 1]!.fingerprint, execRun[i]!.fingerprint)) {
+        break;
+      }
+      stalled++;
+    }
+    return {
+      ...narrowOrSplit(
+        "narrow-scope",
+        `${
+          stalled + 1
+        } consecutive execute-phase timeouts without demonstrated progress (the newest two did not record two different work fingerprints) on an issue with no size signal`,
+        stalled,
+        latest,
+      ),
+      progressUnknown: true,
+    };
   }
   if (executeTimeouts === 1) {
     return done(
@@ -547,11 +610,15 @@ ${deliverable}
 `;
   if (decision.noProgressRepeats < NARROW_SCOPE_ESCALATION_REPEATS) return note;
   const n = decision.noProgressRepeats + 1;
-  const basis = decision.latestFingerprint
+  const basis = decision.progressUnknown
+    ? `${n} consecutive timeouts did not record two different work fingerprints in a row, so none showed progress`
+    : decision.latestFingerprint
     ? `${n} consecutive timeouts ended on the same work (\`work=${decision.latestFingerprint}\`)`
     : `${n} consecutive timeouts recorded no work fingerprint, so none showed progress`;
   const verdict = decision.closingOnly
     ? ", so the earlier closing-only run did not finish."
+    : decision.progressUnknown
+    ? ", so this run's slice must be smaller still."
     : ", so the previous slice was still too large.";
   const rung = decision.closingOnly
     ? "Earlier closing-only runs changed nothing either. Reconcile the closure block with the current issue and verify its evidence; if any criterion is missing or no longer met, deliver the smallest verified slice as Part of the issue. Otherwise commit what is on the branch, run the targeted tests for the files changed, finish the PR summary, and stop."
@@ -562,7 +629,11 @@ ${deliverable}
       )
     ]!.replace("#N", `#${issueNumber}`);
   return `${note}
-### Earlier narrowed runs changed nothing
+### ${
+    decision.progressUnknown
+      ? "Earlier timeouts showed no progress"
+      : "Earlier narrowed runs changed nothing"
+  }
 
 ${basis}${verdict} ${rung}
 `;

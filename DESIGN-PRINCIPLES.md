@@ -135,12 +135,18 @@ are not both defined and different, the usual case when the quality-gate path
 records no fingerprint), the verdict is the split (`decompose`, or
 `narrow-scope` when planning is unavailable), and further repeats climb the
 rungs. A lone newest check-phase timeout, or one whose fingerprint changed,
-still resumes. An attempt without a fingerprint (a
+still resumes. A check-phase timeout between two execute-phase timeouts
+does not hide their progress: when the newest two execute-phase fingerprints
+are both defined and different the run resumes, even on an issue with a size
+signal. An attempt without a fingerprint (a
 tally written before this shipped, or a token cut by the outcome block's
-900-character bound) never counts as a repeat of identical work, but on a
+900-character bound) never counts as a repeat of identical work, but on an
 issue with a size signal (a long-job label, or a clarity verdict of
 `too_complex` from `analyseIssueClarity`, the verdict the clarity phase
-computes) it counts as no demonstrated progress. An open draft
+computes) it counts as no demonstrated progress. Without a size signal, two or
+more execute-phase timeouts (check-phase timeouts between them are skipped) whose progress is unknown narrow the scope
+(`narrow-scope`, never a split) rather than send the same prompt to another
+host. An open draft
 continuation PR does not hide a repeated unchanged timeout: the run fails as a
 timeout so the tally records it. The attempts are read from the fullest tally
 on the thread, not the newest comment.
@@ -180,8 +186,9 @@ flowchart TD
     N -->|"execute phase, PR summary criteria all met (none partial or missing), and a split would fire"| NS["Narrow scope"]
     N -->|"two or more execute or check-phase timeouts, same defined fingerprint"| P["Decompose via planning hand-off<br/>(else narrow scope)"]
     N -->|"two or more newest check-phase timeouts, no demonstrated progress (fingerprints not both defined and different)"| P
-    N -->|"newest two fingerprints defined and different"| R["Resume the exact branch"]
+    N -->|"newest two fingerprints, or newest two execute-phase fingerprints, defined and different"| R["Resume the exact branch"]
     N -->|"two or more, long-job label or too_complex clarity, no demonstrated progress"| P
+    N -->|"two or more execute-phase, no size signal, progress unknown (newest two execute-phase timeouts lack two different fingerprints)"| NS
     N -->|"exactly one"| R
     N -->|"otherwise"| G["Proceed"]
 ```
