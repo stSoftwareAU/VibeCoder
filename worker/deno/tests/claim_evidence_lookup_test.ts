@@ -258,6 +258,7 @@ function ghWithBranch(
   p: unknown,
   refs: string,
   summary: string | Error,
+  summaryPath = "docs/archive/pr-summaries/pr-summary-5726.md",
 ): { fn: (args: string[]) => Promise<string>; calls: string[][] } {
   const issue = ghReturning(p);
   const calls: string[][] = [];
@@ -270,14 +271,13 @@ function ghWithBranch(
       if (path.includes("/git/matching-refs/heads/issue-5726")) {
         return Promise.resolve(refs);
       }
-      if (
-        path.includes(
-          "/contents/docs/archive/pr-summaries/pr-summary-5726.md?ref=",
-        )
-      ) {
+      if (path.includes(`/contents/${summaryPath}?ref=`)) {
         return summary instanceof Error
           ? Promise.reject(summary)
           : Promise.resolve(summary);
+      }
+      if (path.includes("/contents/")) {
+        return Promise.reject(new Error("gh: Not Found (HTTP 404)"));
       }
       return Promise.reject(new Error(`unexpected gh call: ${args.join(" ")}`));
     },
@@ -366,4 +366,16 @@ Deno.test("claim evidence #5726 - the branch is read only for a decompose verdic
   );
   await lookupWith(gh);
   assertEquals(gh.calls.filter((c) => c[0] === "api").length, 0);
+});
+
+Deno.test("claim evidence #5726 - a legacy summary path on the branch is read, as the execute phase reads it", async () => {
+  const gh = ghWithBranch(
+    payload({}),
+    BRANCH_REFS,
+    closure(["met", "met"]),
+    "docs/pr-summary-5726.md",
+  );
+  const result = await lookupWith(gh);
+  assertEquals(result.warning, undefined);
+  assertEquals("decomposeBeforeAgentCall" in result.evidence, false);
 });

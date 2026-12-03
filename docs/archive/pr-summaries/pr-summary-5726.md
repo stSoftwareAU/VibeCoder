@@ -19,8 +19,13 @@ This continues the self-heal work that #5732, #5750 and #5756 merged.
 - **A last rung on the narrow-scope ladder.** A sixth unchanged timeout no
   longer gets the fifth's prompt again. The new terminal rung stops
   implementation and delivers what is already committed as `Part of #N`.
+- **The claim reads the branch's summary too.** Before a claim-time `decompose`
+  verdict drops the runway floor, the claim lookup reads the exact issue
+  branch's PR summary through `gh api`. An all-met branch then narrows and
+  keeps the floor, as it does in the execute phase. If the read fails, or there
+  is more than one issue branch, the floor stays and a warning is logged.
 
-Criteria 2 and 4 are still partial. Part of #5726.
+Criterion 4 is still partial. Part of #5726.
 
 ## Spec
 
@@ -48,7 +53,11 @@ Criteria 2 and 4 are still partial. Part of #5726.
   slices.
 - **The summary read may be stale.** It reads whatever `pr-summary-<N>.md` the
   checkout holds, which can be a copy an earlier merged PR left on the default
-  branch. At claim time there is no checkout, so the criteria are unknown.
+  branch. At claim time there is no checkout, so the lookup reads the same paths,
+  in the same order, from the exact issue branch (`git/matching-refs/heads/issue-<N>`). It does
+  this only for a `decompose` verdict, so other verdicts make no extra call. No
+  branch, or no summary on it (HTTP 404), leaves the criteria unknown. Any
+  other failure, or two issue branches, keeps the floor rather than guessing.
 - **The terminal rung repeats by design.** It makes no code change, so it ends
   in a pull request rather than another timeout.
 
@@ -98,16 +107,16 @@ flowchart TD
   `worker/deno/tests/self_heal_recovery_5726_test.ts::a timeout is classified by the phase it stopped in (Issue #5726)`,
   `worker/deno/tests/self_heal_recovery_5726_test.ts::clarity too_complex plus two fingerprint-less timeouts decomposes; a plain body proceeds (Issue #5726)`,
   `worker/deno/tests/claim_evidence_lookup_test.ts` — reviewer: met
-- **partial** — Resume useful checkpoints from the exact issue branch; never
+- **met** — Resume useful checkpoints from the exact issue branch; never
   restart from scratch when valid WIP exists. Give productive runs the existing
   bounded runway where available; do not remove hard limits or multiply token
   budgets indiscriminately. — evidence:
   `worker/deno/tests/self_heal_recovery_5726_test.ts::productive timeout with WIP resumes`,
-  `worker/deno/tests/self_heal_recovery_5726_test.ts::a check-phase timeout resumes unless its fingerprint repeats (Issue #5726)`
-  — reviewer: partial — reason: at claim time the branch's criteria are unknown
-  (`branchCriteria: null` in `worker/deno/lib/claim_evidence_lookup.ts`). A
-  claim-time `decompose` drops the runway floor, and the execute phase can then
-  narrow an all-met branch on whatever runway is left.
+  `worker/deno/tests/self_heal_recovery_5726_test.ts::a check-phase timeout resumes unless its fingerprint repeats (Issue #5726)`,
+  `worker/deno/tests/claim_evidence_lookup_test.ts::claim evidence #5726 - a branch whose PR summary records every criterion met keeps the floor instead of decomposing`,
+  `worker/deno/tests/claim_evidence_lookup_test.ts::claim evidence #5726 - a failed branch summary read keeps the floor and is reported`,
+  `worker/deno/tests/run_core_adaptive_claim_test.ts::adaptive claim #5726 - an unread branch summary is logged and the floor still defers`
+  — reviewer: met
 - **met** — If remaining work cannot reasonably fit, automatically construct
   small independently testable/mergeable steps via the existing planning and
   dependency mechanism, preserve every original acceptance criterion and
@@ -235,6 +244,21 @@ flowchart TD
     on another host.
   - Still covered: `[timeout(FP1), gateTimeout(FP2)] → resume` proves the
     slow-check resume.
+- **New tests for the claim-time branch read
+  (`worker/deno/tests/claim_evidence_lookup_test.ts`,
+  `worker/deno/tests/run_core_adaptive_claim_test.ts`):**
+  - an all-met branch keeps the floor and reads `ref=issue-5726-self-heal`,
+    not `issue-57260-x`;
+  - a branch with remaining criteria still decomposes;
+  - a branch without a summary (HTTP 404) decomposes as before;
+  - a failed read (HTTP 403) keeps the floor and reports a warning;
+  - two issue branches are ambiguous, so the floor stays;
+  - the branch is read only for a `decompose` verdict;
+  - a legacy `docs/pr-summary-5726.md` on the branch is read, in the execute
+    phase's path order (`prSummaryCandidatePaths`);
+  - the run loop logs `Claim-evidence branch summary unread` and still defers.
+  - Red on the previous implementation: the all-met, failed-read and ambiguous
+    tests failed (3 failed, 16 passed).
 - **Fixture-only edits.** Other existing tests changed only their fixtures, to
   supply the new required inputs: `oversizedByClarity`, `branchCriteria`, and a
   title and body. These are in `self_heal_claim_gates_5726_test.ts`,
@@ -242,7 +266,15 @@ flowchart TD
   `self_heal_concurrent_claim_5726_test.ts`,
   `work_fingerprint_recording_5726_test.ts` and `claim_evidence_lookup_test.ts`.
   No expectation changed.
-- **Results at the head.** `deno test` on
+- **Results for the claim-time read.** `deno test` on
+  `claim_evidence_lookup_test.ts`, `run_core_adaptive_claim_test.ts`,
+  `self_heal_recovery_5726_test.ts`, `self_heal_claim_gates_5726_test.ts`,
+  `self_heal_concurrent_claim_5726_test.ts` and `run_core_slot_pool_test.ts`
+  gave 145 passed, 0 failed. After the legacy-path change,
+  `claim_evidence_lookup_test.ts` and `run_core_adaptive_claim_test.ts` gave 35
+  passed, 0 failed. `deno fmt --check`, `deno lint` and `deno check`
+  are clean on the changed files.
+- **Results at the earlier head.** `deno test` on
   `worker/deno/tests/self_heal_recovery_5726_test.ts`,
   `worker/deno/tests/execute_phase_self_heal_5726_test.ts` and
   `worker/deno/tests/claim_evidence_lookup_test.ts` gave 75 passed, 0 failed.
@@ -269,7 +301,6 @@ flowchart TD
 Not done or not checked:
 
 - event-driven backoff for external stalls other than setup faults;
-- reading the branch's PR summary at claim time;
 - a check that planning's coverage table lists every original criterion;
 - splitting two fingerprint-less execute-phase timeouts that carry no size
   signal (deliberately not done; see Essential Design Decisions).

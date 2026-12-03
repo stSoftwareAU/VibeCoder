@@ -37,6 +37,7 @@ import {
   decideSelfHealFromThread,
 } from "./self_heal_recovery.ts";
 import { isIssueBranchRef } from "./stranded_issue_branch.ts";
+import { prSummaryCandidatePaths } from "./pr_summary_loader.ts";
 
 /** What {@link fetchIssueClaimEvidence} found — and why, when it found nothing. */
 export interface ClaimEvidenceLookup {
@@ -93,24 +94,29 @@ export async function readBranchCriteria(options: {
       }), so the exact branch is ambiguous`,
     };
   }
-  const path = `docs/archive/pr-summaries/pr-summary-${issueNumber}.md`;
-  let summary: string;
-  try {
-    summary = await ghCommandFn([
-      "api",
-      "-H",
-      "Accept: application/vnd.github.raw",
-      `repos/${repo}/contents/${path}?ref=${encodeURIComponent(branches[0]!)}`,
-    ]);
-  } catch (err) {
-    if (isNotFound(message(err))) return { criteria: null };
-    return {
-      error: `could not read \`${path}\` on \`${branches[0]}\`: ${
-        message(err)
-      }`,
-    };
+  // The execute phase's precedence, so the two readers cannot drift apart:
+  // the first non-empty candidate wins; a missing one (HTTP 404) is skipped.
+  const branch = branches[0]!;
+  for (const path of prSummaryCandidatePaths(issueNumber)) {
+    let summary: string;
+    try {
+      summary = await ghCommandFn([
+        "api",
+        "-H",
+        "Accept: application/vnd.github.raw",
+        `repos/${repo}/contents/${path}?ref=${encodeURIComponent(branch)}`,
+      ]);
+    } catch (err) {
+      if (isNotFound(message(err))) continue;
+      return {
+        error: `could not read \`${path}\` on \`${branch}\`: ${message(err)}`,
+      };
+    }
+    if (summary.trim().length > 0) {
+      return { criteria: branchCriteriaFromSummary(summary) };
+    }
   }
-  return { criteria: branchCriteriaFromSummary(summary) };
+  return { criteria: null };
 }
 
 /** Fetch an issue's claim-time evidence. Never throws. */
