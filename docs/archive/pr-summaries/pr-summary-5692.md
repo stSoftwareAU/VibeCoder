@@ -375,5 +375,27 @@ Not checked:
 Normalise redundant parentheses around literal true and false before comparing
 named Deno ignore options. Equivalent unconditional skips no longer produce a
 loss finding; an enabled-to-disabled transition remains blocking. Added assessor
-regressions in both directions, including a parenthesised false control. Recent
-merged-diff corpus replay remains outstanding; no replay result is claimed.
+regressions in both directions, including a parenthesised false control. A targeted historical replay is recorded below.
+
+## Historical skip-marker replay (targeted sample)
+
+Read both full snapshots of the three merged test-file pairs the reviewer
+identified, using the first parent and merge commit. Replayed the pure scanner
+logic from `069d2d1` in a read-only JavaScript transcription (TypeScript
+annotations removed; not an imported Deno module). No repository files were
+modified by the replay.
+
+| Merge commit | Test file | Skip markers before/after | Skip findings |
+| --- | --- | --- | --- |
+| `08419e699` | `issue_executor_enforcement_test.ts` | 2 / 3 | 0 |
+| `1f30d8dbd` | `pid_guard_identity_501_test.ts` | 0 / 2 | 0 |
+| `da0a5edb5` | `container_entrypoint_test.ts` | 1 / 2 | 0 |
+
+All three complete historical file pairs produced zero removal findings,
+including zero false skip-loss findings. Five explicit controls also matched
+expectations: equivalent true, equivalent false, and narrowing a conditional
+skip produced no findings; enabled-to-disabled and conditional-to-unconditional
+skip changes both produced findings (zero false negatives in those two
+controls). This is a targeted sample, not a fleet-wide replay or a claim that
+the Deno module itself was executed locally. The checked-in Deno assessor tests
+and independent CI/review remain the authoritative verification.
