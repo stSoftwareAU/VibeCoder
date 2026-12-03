@@ -480,7 +480,11 @@ export function classifyCiFailure(
       return CODE_FIX_TEXT_PATTERNS.some((p) => lower.includes(p)) ||
         CODE_FIX_REGEX_PATTERNS.some((re) => re.test(lower)) ||
         /(?:^|\s)(?:failed|fail|not ok|panic:|fatal:)(?:\s|$)/.test(lower) ||
-        /\b(?:semgrep|dangerous-subprocess-use|findings? found|blocking findings?)\b/
+        /\b(?:dangerous-subprocess-use|blocking findings?)\b/.test(lower) ||
+        /\b(?:[1-9]\d* findings?(?: found)?|findings? found:\s*[1-9]\d*)\b/
+          .test(lower) ||
+        /\bsc\d{4}\s*\((?:info|style|warning|error)\)\s*:/.test(lower) ||
+        /\bsemgrep\b[^\n]{0,100}\b(?:finding:|findings?:\s*[1-9]\d*\b)/
           .test(lower) ||
         /(?:❱|❯|✖|✗|●)/.test(lower);
     })
