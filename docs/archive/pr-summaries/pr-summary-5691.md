@@ -59,19 +59,19 @@ Some criteria are still partial (see below), so this is Part of #5691.
   - Rust: `static`/`const` items and `use` lines, in `.rs` files.
   - JS/TS:
     - an `import` with a binding (side-effect imports are not checked). The
-      whole declaration, read to its `from "module"` clause, must repeat: two
-      multiline imports that share only the opening `import {` line are
-      different declarations and are not reported;
+      complete declaration identifies its bound local identifiers. Distinct
+      multiline imports sharing only the opening `import {` line are not
+      reported; imports from different modules binding the same local name are;
     - an unindented `const`, `let`, `class` or `type`;
     - an unindented `function`, but only in `.ts`, `.tsx`, `.mts`, `.cts` and
       `.mjs` files.
 
-  The merged file is lexed with the shared source lexer
+  All three snapshots are lexed with the shared source lexer
   (`sourceCodeLines` in `worker/deno/lib/doc_prose_scope.ts`) before copies are
   counted. A copy inside a comment or a string or template literal is not a
   declaration, and comment or literal text between two copies does not decide
-  whether they share a block. If the lexer cannot close the file (it ends inside
-  a literal), the file is read unmasked, as it was before.
+  whether they share a block. If the lexer cannot close the file, no duplicate
+  is claimed from unmasked source; compilation checks remain required.
 - **Joined `format!` argument lists are not detected.** This was the owner's
   second shape. Only whole declaration lines are matched.
 
@@ -278,3 +278,9 @@ flowchart TD
   - no live run against GitHub;
   - the duplicate shape-table test can exceed the 10 s unit-test target on a
     loaded host.
+
+## Lexical duplicate review follow-up
+
+The duplicate-declaration path now lexes all three snapshots (base tip, branch, merged result) before counting executable declarations. It extracts local bindings from complete static import clauses, so different imports that bind the same local identifier are rejected but different imports sharing only an opening line are not. Incomplete lexical scans are not matched against raw text; existing compilation checks remain required. The stateful GitHub refresh and lock regression suite from ebd2c54 is retained.
+
+Added regressions for different imports with the same aliased local binding and for an incomplete lexical scan containing comment look-alikes. The new changes were made through the GitHub connector; the new tests have not been executed locally. Fresh CI and independent review remain required.
