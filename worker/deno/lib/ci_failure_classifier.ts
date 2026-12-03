@@ -421,28 +421,6 @@ export function classifyCiFailure(
     };
   }
 
-  // ---- Dependency-age signals (Issue #5751) ----
-  // Below infrastructure: a registry outage is not an age verdict. Above
-  // code-fix: the install failed, so the test/lint noise after it is skipped
-  // setup, not a defect to repair.
-  const ageDetail = findDeclaredLine(texts, DEPENDENCY_AGE_TOKEN);
-  const matchedAgeText = DEPENDENCY_AGE_TEXT_PATTERNS.filter((p) =>
-    haystack.includes(p)
-  );
-  if (ageDetail !== undefined || matchedAgeText.length > 0) {
-    return {
-      category: "dependency-age",
-      reason:
-        "every candidate release is inside the configured minimum release age",
-      signals: [
-        `check:${lowerName}`,
-        ...(ageDetail !== undefined ? [`text:${DEPENDENCY_AGE_TOKEN}`] : []),
-        ...matchedAgeText.map((m) => `text:${m}`),
-      ],
-      ...(ageDetail !== undefined ? { ageDetail } : {}),
-    };
-  }
-
   // ---- History-rewrite signals (Issue #630) ----
   // Deliberately ahead of code-fix: a gitleaks log contains "error:"-shaped
   // text, and routing it to a code fix produces a loop that cannot terminate.
@@ -471,6 +449,42 @@ export function classifyCiFailure(
         ...matchedHistoryText.map((m) => `text:${m}`),
         ...matchedHistoryRegex.map((re) => `regex:${re.source}`),
       ],
+    };
+  }
+
+  // ---- Dependency-age signals (Issue #5751) ----
+  // A registry outage or commit-range secret finding takes precedence. Only
+  // disregard setup noise, not independent scanner or assertion failures.
+  const ageDetail = findDeclaredLine(texts, DEPENDENCY_AGE_TOKEN);
+  const matchedAgeText = DEPENDENCY_AGE_TEXT_PATTERNS.filter((p) =>
+    haystack.includes(p)
+  );
+  const independentFailure = texts.some((text) =>
+    text.split("\n").some((line) => {
+      const lower = peelLogLine(line).content.toLowerCase();
+      if (
+        lower.includes(DEPENDENCY_AGE_TOKEN) ||
+        DEPENDENCY_AGE_TEXT_PATTERNS.some((p) => lower.includes(p)) ||
+        lower.includes("skipped setup") ||
+        lower.includes("cannot find module")
+      ) return false;
+      return CODE_FIX_TEXT_PATTERNS.some((p) => lower.includes(p));
+    })
+  );
+  if (
+    !independentFailure &&
+    (ageDetail !== undefined || matchedAgeText.length > 0)
+  ) {
+    return {
+      category: "dependency-age",
+      reason:
+        "every candidate release is inside the configured minimum release age",
+      signals: [
+        `check:${lowerName}`,
+        ...(ageDetail !== undefined ? [`text:${DEPENDENCY_AGE_TOKEN}`] : []),
+        ...matchedAgeText.map((m) => `text:${m}`),
+      ],
+      ...(ageDetail !== undefined ? { ageDetail } : {}),
     };
   }
 
