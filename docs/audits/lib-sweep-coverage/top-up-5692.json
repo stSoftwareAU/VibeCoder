@@ -1,0 +1,12 @@
+{
+  "issue": 5692,
+  "chunk": "top-up-5692",
+  "title": "top-up: test-protection scan",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5692",
+  "definition": "modules added for the shared regression test-protection scan the fleet reviewer and the pre-PR verifier apply: test_protection_scan.ts (#5692)",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/test_protection_scan.ts"
+  ],
+  "sweptAt": "e19725ea2d17f50612c6ccad959b6f0c81a6f002"
+}

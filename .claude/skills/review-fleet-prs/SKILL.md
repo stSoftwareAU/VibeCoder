@@ -80,8 +80,8 @@ escalation.
    files through `scripts/regression_scan.ts`, prioritising the head and
    merge-base pair of each edited file within its 60-content-read budget. The
    worker's pre-PR verifier applies check (a) on its local checkout; check (b)
-   (`scripts/test_change_policy.ts`) runs only in the fleet reviewer. See the shared brief for the decision
-   rule.
+   (`scripts/test_change_policy.ts`) runs only in the fleet reviewer. See the
+   shared brief for the decision rule.
    - An unjustified removal, skip, weakening or lowered threshold, deletion of
      a failing useful test, or a test changed to make the build pass is a
      blocking finding: the PR goes back to the fleet with a request for

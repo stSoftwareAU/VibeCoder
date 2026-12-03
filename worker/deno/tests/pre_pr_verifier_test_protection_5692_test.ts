@@ -303,6 +303,26 @@ Deno.test("a merge-base that cannot run fails closed as not checked", async () =
   }
 });
 
+Deno.test("a removed Kotlin @Test in FooTest.kt (not under test/) is blocked, as the fleet reviewer does", async () => {
+  const kotlin = "app/FooTest.kt";
+  const body = (extra: string) =>
+    `class FooTest {\n    @Test\n    fun adds() {\n        assertEquals(3, add(1, 2))\n    }\n${extra}}\n`;
+  const rejects =
+    "\n    @Test\n    fun rejectsNegative() {\n        assertFailsWith<IllegalArgumentException> { add(-1, 1) }\n    }\n";
+  const { repo, g, commit } = await newRepo();
+  try {
+    const base = await commit({ [kotlin]: body(rejects) }, "base");
+    await g(["checkout", "--quiet", "-b", "feature"]);
+    await commit({ [kotlin]: body("") }, "drop the test");
+    const result = await verify(repo, base, reply(), [kotlin]);
+    assertEquals(prePrVerifierBlocked(checked(result)), true);
+    const found = scanFindings(result, kotlin, PROBLEM);
+    assertEquals(found.length, 1);
+  } finally {
+    await Deno.remove(repo, { recursive: true });
+  }
+});
+
 Deno.test("protectionLossFindings: a note suppresses, none flags an in-place change, tightened does not", () => {
   const files = new Map<string, FileLoss>([
     ["a_test.ts", { lost: ["assert(a)"], removed: ["assert(a)"] }],

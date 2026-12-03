@@ -47,12 +47,14 @@ import {
 } from "./regression_scan.ts";
 import {
   codeSpan,
+  isTestPath,
   protectionLossFindings,
 } from "../../../../worker/deno/lib/test_protection_scan.ts";
 
-// Re-exported so existing importers keep one stable path.
-export { codeSpan };
 import { MAX_GOVERNING_ISSUES } from "../../../../worker/deno/lib/governing_issue_limits.ts";
+
+// Re-exported so existing importers keep one stable path.
+export { codeSpan, isTestPath };
 
 const DEFAULT_CONFIG = new URL("../../../../.config.json", import.meta.url);
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -68,24 +70,6 @@ const TRUSTED_ASSOCIATIONS: ReadonlySet<string> = new Set([
   "MEMBER",
   "COLLABORATOR",
 ]);
-// Test files across the fleet's languages: Deno/TS, JS, Python, shell,
-// PowerShell, Go, Rust integration tests, Java/Kotlin. Inline Rust
-// #[cfg(test)] modules cannot be seen from a path; the model review checks
-// those.
-const TEST_PATH_PATTERNS: RegExp[] = [
-  /(^|\/)(tests?|__tests__|spec|specs)\//,
-  /(^|\/)src\/test\//,
-  /[._-](test|spec)\.[cm]?[jt]sx?$/,
-  /_test\.(go|py|rs|sh|ps1)$/,
-  /(^|\/)test_[^/]+\.(py|sh|ps1)$/,
-  /\.(Tests?)\.ps1$/,
-  /Test\.(java|kt)$/,
-];
-
-export function isTestPath(path: string): boolean {
-  return TEST_PATH_PATTERNS.some((re) => re.test(path));
-}
-
 const PART_OF_SCAN_LINES = 200;
 const MAX_PATH_LENGTH = 300;
 const FETCH_FAILED = "fetch failed:";

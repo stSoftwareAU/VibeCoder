@@ -17,6 +17,24 @@
 // Fail closed: a read that cannot run is a `retry`, never a clean pass. git is
 // always called with an argument array, never a shell.
 
+// Test files across the fleet's languages: Deno/TS, JS, Python, shell,
+// PowerShell, Go, Rust integration tests, Java/Kotlin. Inline Rust
+// #[cfg(test)] modules cannot be seen from a path; the model review checks
+// those.
+export const TEST_PATH_PATTERNS: RegExp[] = [
+  /(^|\/)(tests?|__tests__|spec|specs)\//,
+  /(^|\/)src\/test\//,
+  /[._-](test|spec)\.[cm]?[jt]sx?$/,
+  /_test\.(go|py|rs|sh|ps1)$/,
+  /(^|\/)test_[^/]+\.(py|sh|ps1)$/,
+  /\.(Tests?)\.ps1$/,
+  /Test\.(java|kt)$/,
+];
+
+export function isTestPath(path: string): boolean {
+  return TEST_PATH_PATTERNS.some((re) => re.test(path));
+}
+
 const MAX_ASSERTION_LINES = 40;
 const MAX_DECLARATION_LINES = 5;
 const DECLARATION =
@@ -678,7 +696,6 @@ export async function scanCheckoutTestProtection(
   cwd: string,
   baseSha: string,
   headSha: string,
-  isTest: (path: string) => boolean,
 ): Promise<{ files: Map<string, FileLoss> } | { retry: string }> {
   const git = async (
     what: string,
@@ -743,7 +760,7 @@ export async function scanCheckoutTestProtection(
   };
   const sides: { path: string; base: string; head: string }[] = [];
   for (const c of changes) {
-    if (!isTest(c.path) && !isTest(c.basePath)) continue;
+    if (!isTestPath(c.path) && !isTestPath(c.basePath)) continue;
     let base = "";
     let head = "";
     if (c.status !== "A") {

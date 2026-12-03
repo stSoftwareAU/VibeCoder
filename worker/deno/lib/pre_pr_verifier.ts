@@ -1137,7 +1137,6 @@ async function verifyInCheckout(
     checkout,
     baseSha,
     headSha,
-    isTestFilePath,
   );
   if ("retry" in protectionScan) {
     return notChecked(

@@ -22,7 +22,7 @@ import {
   validBaseRef,
 } from "./gh_contents.ts";
 import type { RunGh } from "./needs_human.ts";
-import { isTestPath } from "./test_change_policy.ts";
+import { isTestPath } from "../../../../worker/deno/lib/test_protection_scan.ts";
 import {
   compareFile,
   type FileLoss,
