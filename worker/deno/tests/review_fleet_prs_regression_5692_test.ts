@@ -1498,3 +1498,22 @@ Deno.test("equivalent parenthesised boolean ignores preserve the existing skip s
   });
   assertFinding(r, "test protection removed with no review note");
 });
+
+Deno.test("same Deno test name in two modules does not share skip state", async () => {
+  const a = "tests/a_test.ts";
+  const b = "tests/b_test.ts";
+  const running =
+    'Deno.test({\n  name: "fee",\n  fn() {\n    assertEquals(fee(), 5);\n  },\n});\n';
+  const ignored = running.replace("  fn()", "  ignore: shouldSkip,\n  fn()");
+  const pr = { testChanges: { removed: [], edited: [a, b] } };
+  const added = await assess({
+    base: { [a]: ONE_TEST, [b]: running },
+    head: { [a]: ONE_TEST + ignored, [b]: running + "\n// edited\n" },
+  }, { pr });
+  assertEquals(added.findings, []);
+  const disabled = await assess({
+    base: { [a]: running, [b]: ignored },
+    head: { [a]: ignored, [b]: ignored + "\n// edited\n" },
+  }, { pr });
+  assertFinding(disabled, "test protection removed with no review note");
+});
