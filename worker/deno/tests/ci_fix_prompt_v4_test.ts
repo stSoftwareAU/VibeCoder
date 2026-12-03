@@ -14,6 +14,13 @@ import {
   RED_DEFAULT_BRANCH_REPAIR_NOTE,
 } from "../lib/prompt_builder.ts";
 import type { CiAnnotation } from "../lib/ci_failure_classifier.ts";
+import {
+  buildMilestone,
+  CAP_FIX_STEP,
+  git,
+  REPLAY_STEP,
+  withTempDir,
+} from "./support/delivered_fix_fixture.ts";
 
 const PROMPTS_DIR = new URL("../../../prompts", import.meta.url).pathname;
 
@@ -113,15 +120,16 @@ Deno.test("formatCiFailureClassification - other categories carry no rebuild ins
 // --- Issue #2467: the supply-chain-gate inventory remedy is mechanical ---
 
 /** Render the CI-fix prompt for a failing `supply-chain-gate` check. */
-async function renderInventoryStaleFailure(): Promise<string> {
-  const annotations: CiAnnotation[] = [
+async function renderInventoryStaleFailure(
+  annotations: CiAnnotation[] = [
     {
       message:
         "[inventory-stale] dependency inventory is stale — run supply-chain-gate --write-inventory and commit the result",
       title: "supply-chain-gate",
       path: "docs/audits/dependency-inventory.md",
     },
-  ];
+  ],
+): Promise<string> {
   const result = await buildCiFixPrompt({
     repo: "owner/repo",
     prNumber: "45",
@@ -146,6 +154,23 @@ Deno.test("ci_fix - an inventory-stale supply-chain-gate failure is fixed by reg
   assertStringIncludes(prompt, "never disable");
 });
 
+Deno.test("ci_fix - an action-pin-comment-drift finding is fixed by deleting the stale leading comment (Issue #5673)", async () => {
+  const prompt = (await renderInventoryStaleFailure([
+    {
+      message:
+        "[action-pin-comment-drift] leading comment names peter-evans/create-pull-request@v8.1.1 but the trailing comment says v8.1.3",
+      title: "supply-chain-gate",
+      path: ".github/workflows/cargo-upgrade.yml",
+    },
+  ])).toLowerCase();
+
+  assertStringIncludes(prompt, "action-pin-comment-drift");
+  // The stale leading comment is deleted; the trailing one is Dependabot's.
+  assertStringIncludes(prompt, "delete the leading comment");
+  // The bumped SHA is checked against the trailing comment's release.
+  assertStringIncludes(prompt, "gh api repos/");
+});
+
 /** Render the CI-fix prompt for a failing `deno audit` check. */
 async function renderAuditFailure(): Promise<string> {
   const annotations: CiAnnotation[] = [
@@ -168,143 +193,70 @@ async function renderAuditFailure(): Promise<string> {
   return result.value.prompt;
 }
 
-Deno.test("ci_fix - an advisory-clearing bump is exempt from the publish-age floor (Issue #1847)", async () => {
-  const prompt = (await renderAuditFailure()).toLowerCase();
-
-  // The exemption itself, and the audits it applies to.
-  assertStringIncludes(prompt, "dependency audit failures");
-  assertStringIncludes(prompt, "deno audit");
-  assertStringIncludes(prompt, "cargo audit");
-  assertStringIncludes(prompt, "ghsa");
-  assertStringIncludes(prompt, "rustsec");
-  assertStringIncludes(
-    prompt,
-    "goes to the newest release outside the 24h window that clears the advisory",
-  );
-  assertStringIncludes(
-    prompt,
-    "only when every release that clears the advisory is still inside the window is the fix applied regardless of its publish age",
-  );
-
-  // The mechanism: an explicit zero age for that package, never a config edit.
-  assertStringIncludes(prompt, "--minimum-dependency-age=0");
-  assertStringIncludes(prompt, "edit the repository's");
-  assertStringIncludes(prompt, "minimumdependencyage` config or its `exclude`");
-});
-
-Deno.test("ci_fix - the advisory-clearing bump takes an aged fixed release over a newer in-window one (Issue #4471)", async () => {
+Deno.test("ci_fix - dependency age selects an eligible graph rather than a waiting period (Issue #5751)", async () => {
   const prompt = await renderAuditFailure();
-
-  // An older release outside the window is taken in preference to a newer one
-  // still inside it; the zero age is only for the all-in-window case.
-  assertStringIncludes(prompt, "a choice, not a necessity");
-  assertStringIncludes(
-    prompt,
-    "when an older release outside the window already clears the same advisory",
-  );
-  assertStringIncludes(
-    prompt,
-    "Apply the zero age to the advisory-clearing version only, and only in that all-in-window case",
-  );
-  // The old unconditional sentence must not survive.
-  assertEquals(
-    prompt.includes(
-      "**That advisory-clearing bump is applied regardless of the fixed version's publish age.**",
-    ),
-    false,
-    "the unconditional advisory-clearing bump sentence remains in the prompt",
-  );
+  for (
+    const phrase of [
+      "Minimum age selects the version, not a waiting period for an unrelated PR",
+      "newest compatible, verified, non-yanked release outside",
+      "including every changed transitive dependency",
+      "retaining the previous compliant graph or reverting an optional refresh",
+      "Do not use an unverified pin, lower the age, alter exclusions, or add an automatic age exemption",
+      "Emergency exceptions require explicit maintainer authorisation",
+    ]
+  ) {
+    assertStringIncludes(prompt, phrase);
+  }
+  assertEquals(prompt.includes("--minimum-dependency-age=0"), false);
 });
 
-Deno.test("ci_fix - the audit exemption names all three override mechanisms (Issue #1847)", async () => {
-  const prompt = (await renderAuditFailure()).toLowerCase();
-
-  // Direct bump; npm override for a transitive `deno.lock` entry; Cargo
-  // `[patch]` or parent-crate bump for a transitive crate.
-  assertStringIncludes(prompt, "direct bump");
-  assertStringIncludes(prompt, "deno.json` or `package.json`");
-  assertStringIncludes(prompt, "override");
-  assertStringIncludes(prompt, "deno.lock");
-  assertStringIncludes(prompt, "cargo.toml` `[patch]`");
-  assertStringIncludes(prompt, "parent crate");
-
-  // The reproduction loop is the audit command itself.
-  assertStringIncludes(prompt, "red-capable command");
-  assertStringIncludes(prompt, "watch it go green before you push");
-});
-
-Deno.test("ci_fix - every other bump in the run keeps the 24h floor (Issue #1847)", async () => {
+Deno.test("ci_fix - actionable advisory repair uses eligible versions and verifies every lockfile (Issues #5751 and #5717)", async () => {
   const prompt = await renderAuditFailure();
-
-  assertStringIncludes(
-    prompt,
-    "Any other bump you make in the same run keeps the 24h floor",
-  );
-  assertStringIncludes(prompt, "VIBE_BUMP_QUARANTINE_HOURS");
-  assertStringIncludes(
-    prompt,
-    "reaches no further than the advisory-clearing change",
-  );
-
-  // No template placeholder survives rendering.
-  assertEquals(
-    /\{\{[A-Z_]+\}\}/.test(prompt),
-    false,
-    "an unsubstituted {{PLACEHOLDER}} remains in the rendered prompt",
-  );
-});
-
-Deno.test("ci_fix - the zero age covers the advisory-clearing version only, not the crates a parent bump pulls in (Issue #4437)", async () => {
-  const prompt = await renderAuditFailure();
-
-  assertStringIncludes(
-    prompt,
-    "Apply the zero age to the advisory-clearing version only",
-  );
-  assertStringIncludes(prompt, "cargo update -p <parent> --precise <version>");
-  assertStringIncludes(
-    prompt,
-    "including the crates a parent bump pulls in, keeps the 24h floor",
-  );
-  assertStringIncludes(prompt, "cargo update -p <crate> --precise <version>");
-  // PR #4450 review: a bare `Cargo.lock deno.lock` pathspec matches only the
-  // root lockfiles, so a nested one (worker/deno/deno.lock, fuzz/Cargo.lock)
-  // showed no moved version to hold. The wildcard pathspec reads every depth.
-  assertStringIncludes(
-    prompt,
-    "run `git diff -- '*Cargo.lock' '*deno.lock'` from the repository root after the update",
-  );
-  assertStringIncludes(
-    prompt,
-    "so this reads every lockfile at any depth",
-  );
+  for (
+    const phrase of [
+      "deno audit",
+      "cargo audit",
+      "GHSA-",
+      "RUSTSEC-",
+      "fix it in this PR when a suitable eligible fix is due under policy",
+      "direct bump",
+      "deno.json",
+      "package.json",
+      "override",
+      "deno.lock",
+      "Cargo.toml",
+      "parent crate",
+      "red-capable command",
+      "rerun the audit and age gate before pushing",
+      "VIBE_BUMP_QUARANTINE_HOURS",
+      "minimumDependencyAge",
+      "git diff -- '*Cargo.lock' '*deno.lock'",
+      "so this reads every lockfile at any depth",
+    ]
+  ) {
+    assertStringIncludes(prompt, phrase);
+  }
   assertEquals(
     prompt.includes("read `git diff -- Cargo.lock deno.lock`"),
     false,
-    "the root-only lockfile diff misses a nested lockfile",
   );
-  // PR #4450 review: a required version with no release outside the window
-  // (crates published together) cannot be held back, so it joins the
-  // advisory-clearing change at its oldest satisfying release, named in the
-  // reply, rather than leaving the advisory red until the window passes.
-  assertStringIncludes(
-    prompt,
-    "Hold a version back only when an older release satisfies what the advisory-clearing version requires",
-  );
-  assertStringIncludes(
-    prompt,
-    "and that has no release outside the window meeting that requirement",
-  );
-  assertStringIncludes(
-    prompt,
-    "is part of the advisory-clearing change: take the oldest release that satisfies the requirement, and name it with its age in the `.pr_response_message` reply",
-  );
-  // The old sentence let "edit the manifest and lockfile directly" stand as
-  // the whole mechanism for the exemption.
-  assertEquals(
-    prompt.includes("or by editing the manifest and lockfile directly"),
-    false,
-  );
+  assertEquals(/\{\{[A-Z_]+\}\}/.test(prompt), false);
+});
+
+Deno.test("ci_fix - no eligible advisory fix is tracked without bypass or repeated repair (Issues #5751 and #5717)", async () => {
+  const prompt = await renderAuditFailure();
+  for (
+    const phrase of [
+      "If no suitable fix exists (including a patch that is too young)",
+      "recheck when eligibility changes",
+      "do not block solely on that advisory",
+      "Unknown or failed scans are not no-fix findings",
+      "never merge red",
+      "Do not churn pins, repeatedly run AI repair or rerun an unchanged failing check",
+    ]
+  ) {
+    assertStringIncludes(prompt, phrase);
+  }
 });
 
 Deno.test("buildCiFixPrompt - a repair PR for a red default branch is told not to defer to its base, and an ordinary PR is not (Issue #5437)", async () => {
@@ -329,4 +281,69 @@ Deno.test("buildCiFixPrompt - a repair PR for a red default branch is told not t
       false,
     );
   }
+});
+
+Deno.test("ci_fix - a test the base branch has outgrown is reconciled to the delivered fix, never by reverting it (Issue #5691)", async () => {
+  const result = await buildCiFixPrompt({
+    repo: "owner/repo",
+    prNumber: "46",
+    checkName: "test",
+    annotationDetails: "assertion expects the old value",
+    annotations: [],
+    promptsDir: PROMPTS_DIR,
+  });
+  assertEquals(result.ok, true);
+  if (!result.ok) throw new Error("ci_fix prompt failed to build");
+  assertStringIncludes(
+    result.value.prompt,
+    "a failing test expects a value or behaviour contradicted by a delivered fix on the current trusted base, including when that base is already an ancestor of the PR head",
+  );
+  assertStringIncludes(
+    result.value.prompt,
+    "never restore the obsolete value or revert the delivered fix to make an old test pass",
+  );
+  assertStringIncludes(
+    result.value.prompt,
+    "An empty compare is not evidence that the stale expectation is approved.",
+  );
+  assertEquals(
+    result.value.prompt.includes("{{DELIVERED_FIX_REPAIR_RULE}}"),
+    false,
+  );
+});
+
+Deno.test("ci_fix - an already-synchronised branch still checks stale expectations against the trusted base (Issue #5691)", async () => {
+  await withTempDir(async (dir) => {
+    await buildMilestone(dir, [REPLAY_STEP, CAP_FIX_STEP]);
+    assertEquals(await git(dir, ["diff", "HEAD...main"]), "");
+    const stale = await git(dir, ["show", "HEAD:src/replay_test.ts"]);
+    const current = await git(dir, ["show", "main:src/caps_test.ts"]);
+    assertStringIncludes(stale, "30_840");
+    assertStringIncludes(current, "2_200");
+    const result = await buildCiFixPrompt({
+      repo: "owner/repo",
+      prNumber: "46",
+      checkName: "test",
+      annotationDetails: "Stale expectation: " + stale + "\nCurrent base: " +
+        current,
+      annotations: [],
+      promptsDir: PROMPTS_DIR,
+    });
+    assertEquals(result.ok, true);
+    if (!result.ok) throw new Error("ci_fix prompt failed to build");
+    for (
+      const phrase of [
+        "including when that base is already an ancestor of the PR head",
+        "a later change only supersedes a delivered fix once it is approved onto the base branch",
+        "a deliberate new contract change requires explicit trusted authorisation and independent review",
+        "Always read the failing expectation and relevant implementation/tests at the current trusted base",
+        "contents/<path>?ref=<base-branch>",
+        "commits?sha=<base-branch>&path=<path>",
+        "An empty compare is not evidence that the stale expectation is approved.",
+        "unless the governing issue explicitly authorises a new contract change",
+      ]
+    ) {
+      assertStringIncludes(result.value.prompt, phrase);
+    }
+  });
 });

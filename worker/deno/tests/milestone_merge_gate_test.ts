@@ -677,7 +677,10 @@ Deno.test("findTypeCheckProjects - toolchain coverage cannot hide a nested proje
         `${cargoDir}/member/Cargo.toml`,
         '[package]\nname = "member"\n',
       );
-      await writeFile(`${denoDir}/deno.json`, "{}");
+      await writeFile(
+        `${denoDir}/deno.json`,
+        JSON.stringify({ workspace: ["./member"] }),
+      );
       await writeFile(`${denoDir}/member/deno.json`, "{}");
       const projects = await findTypeCheckProjects(dir);
       assertEquals(
@@ -688,6 +691,90 @@ Deno.test("findTypeCheckProjects - toolchain coverage cannot hide a nested proje
       );
     });
   }
+});
+
+Deno.test("findTypeCheckProjects - a fmt-only root manifest above a nested project with a `check` task gets no whole-tree check (Issue #5749)", async () => {
+  await withTempDir(async (dir) => {
+    await writeFile(
+      `${dir}/deno.jsonc`,
+      '{\n  // fmt only\n  "fmt": { "exclude": ["docs/archive/"] }\n}\n',
+    );
+    await writeFile(
+      `${dir}/web/deno.json`,
+      JSON.stringify({ tasks: { check: "deno check" } }),
+    );
+    await writeFile(`${dir}/Cargo.toml`, '[package]\nname = "x"\n');
+    const projects = await findTypeCheckProjects(dir);
+    assertEquals(
+      projects.map((p) => ({
+        kind: p.kind,
+        dir: p.dir,
+        args: p.kind === "deno" ? p.args : undefined,
+      })),
+      [
+        { kind: "cargo", dir, args: undefined },
+        { kind: "deno", dir: `${dir}/web`, args: ["task", "check"] },
+      ],
+    );
+  });
+});
+
+Deno.test("findTypeCheckProjects - a root manifest WITH a `check` task is kept above a nested project (Issue #5749)", async () => {
+  await withTempDir(async (dir) => {
+    await writeFile(
+      `${dir}/deno.json`,
+      JSON.stringify({ tasks: { check: "deno check" } }),
+    );
+    await writeFile(`${dir}/web/deno.json`, "{}");
+    const projects = await findTypeCheckProjects(dir);
+    assertEquals(
+      projects.map((p) => ({ dir: p.dir, args: p.args })),
+      [
+        { dir, args: ["task", "check"] },
+        { dir: `${dir}/web`, args: ["check", "**/*.ts"] },
+      ],
+    );
+  });
+});
+
+Deno.test("findTypeCheckProjects - a lone root manifest with no check task and no nested project keeps the whole-tree check (Issue #5749)", async () => {
+  await withTempDir(async (dir) => {
+    await writeFile(`${dir}/deno.json`, "{}");
+    const projects = await findTypeCheckProjects(dir);
+    assertEquals(
+      projects.map((p) => ({ dir: p.dir, args: p.args })),
+      [{ dir, args: ["check", "**/*.ts"] }],
+    );
+  });
+});
+
+Deno.test("checkMergedTree - the incident shape passes: the root config is never applied to nested files (Issue #5749)", async () => {
+  await withTempDir(async (dir) => {
+    await writeFile(
+      `${dir}/deno.jsonc`,
+      '{\n  // fmt only\n  "fmt": { "exclude": ["docs/archive/"] }\n}\n',
+    );
+    await writeFile(
+      `${dir}/web/deno.json`,
+      JSON.stringify({ tasks: { check: "deno check" } }),
+    );
+    await writeFile(`${dir}/e2e/broken.ts`, "const x: number = 'a';\n");
+    const outcome = await checkMergedTree(dir, (project) =>
+      Promise.resolve(
+        project.dir === dir
+          ? { code: 1, output: "Found 1352 errors." }
+          : { code: 0, output: "" },
+      ));
+    assertEquals(outcome.status, "passed", outcome.detail);
+    const brokenWeb = await checkMergedTree(dir, (project) =>
+      Promise.resolve(
+        project.dir === `${dir}/web`
+          ? { code: 1, output: "TS2322: nested type error" }
+          : { code: 0, output: "" },
+      ));
+    assertEquals(brokenWeb.status, "failed");
+    assertStringIncludes(brokenWeb.output, "TS2322: nested type error");
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1767,5 +1854,28 @@ Deno.test("checkMergedTree - a mixed tree whose Deno half is left to CI and whos
     );
     assertEquals(outcome.status, "skipped", outcome.detail);
     assertEquals(outcome.landUnverified, undefined);
+  });
+});
+
+Deno.test("checkMergedTree - an independent outer application's type error still blocks (Issue #5749)", async () => {
+  await withTempDir(async (dir) => {
+    await writeFile(
+      `${dir}/deno.json`,
+      JSON.stringify({ compilerOptions: { strict: true } }),
+    );
+    await writeFile(`${dir}/main.ts`, "const x: number = 'a';\n");
+    await writeFile(
+      `${dir}/web/deno.json`,
+      JSON.stringify({ tasks: { check: "deno check" } }),
+    );
+    const outcome = await checkMergedTree(dir, (project) =>
+      Promise.resolve(
+        project.dir === dir && project.args.includes("**/*.ts") &&
+          project.args.includes("!web/**")
+          ? { code: 1, output: "TS2322: outer type error" }
+          : { code: 0, output: "" },
+      ));
+    assertEquals(outcome.status, "failed");
+    assertStringIncludes(outcome.output, "TS2322: outer type error");
   });
 });

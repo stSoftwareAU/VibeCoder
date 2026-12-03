@@ -4,7 +4,10 @@ import { neutraliseAgentMarkers } from "../lib/agent_marker_neutralisation.ts";
 import { isFleetAuthor } from "../lib/fleet_authors.ts";
 import { BABYSITTER_HANDOFF_MARKER } from "../lib/babysitter_retry_state.ts";
 import { isBabysitterReady } from "../lib/babysitter_ready.ts";
-import { isGateInfrastructureResponse } from "../lib/babysitter_tree_gate.ts";
+import {
+  gateBlockedReason,
+  isGateInfrastructureResponse,
+} from "../lib/babysitter_tree_gate.ts";
 import {
   type BaseFailureDecision,
   classifyBaseRedFailures,
@@ -129,6 +132,7 @@ import {
   resolveMaxAutoFixAttempts,
 } from "../lib/auto_fix_attempt_tracker.ts";
 import {
+  BABYSITTER_HANDOFF_KEY_PREFIX,
   BabysitterFailure,
   babysitterFailureSignature,
   BabysitterNeedsHuman,
@@ -2803,16 +2807,30 @@ export interface FixDeps {
 const EVIDENCE_LINES = 5;
 const EVIDENCE_LINE_CHARS = 300;
 
-/** Keep the newest bounded, redacted diagnostics for a stuck repair. */
+/** The host's preamble to a reply that did not report READY (Issue #5700). */
+export const NO_READY_EXPLANATION_PREFIX =
+  "agent did not report that its fix was ready; refusing to push. " +
+  "Untrusted agent explanation: ";
+
+/**
+ * Keep the newest bounded, redacted diagnostics for a stuck repair. A reply the
+ * in-container gate withheld keeps the gate's bounded message, not the host and
+ * gate preambles, so the failed-test summary reaches the next attempt
+ * (Issue #5700).
+ */
 export function appendEvidence(
   previous: readonly string[] | undefined,
   head: string,
   message: string,
   now = new Date(),
 ): string[] {
-  const line = `${now.toISOString()} head ${head.slice(0, 12)}: ${
-    redactSecrets(message).replace(/\s+/g, " ").slice(0, EVIDENCE_LINE_CHARS)
-  }`;
+  const redacted = redactSecrets(message);
+  const gateReason = redacted.startsWith(NO_READY_EXPLANATION_PREFIX)
+    ? gateBlockedReason(redacted.slice(NO_READY_EXPLANATION_PREFIX.length))
+    : null;
+  const text = (gateReason ?? redacted).replace(/\s+/g, " ");
+  const kept = gateReason === null ? text.slice(0, EVIDENCE_LINE_CHARS) : text;
+  const line = `${now.toISOString()} head ${head.slice(0, 12)}: ${kept}`;
   return [...(previous ?? []), line].slice(-EVIDENCE_LINES);
 }
 
@@ -2859,7 +2877,9 @@ export async function escalateStuckRepair(
   const signature = babysitterFailureSignature(repo, prNumber, failureIdentity);
   const marker = buildDedupMarker(
     `${
-      failureIdentity === "failed CI" ? "auto-fix-cap" : "babysitter-handoff"
+      failureIdentity === "failed CI"
+        ? "auto-fix-cap"
+        : BABYSITTER_HANDOFF_KEY_PREFIX
     }:${signature}:${record.observedHead}`,
   );
   const pages: unknown = JSON.parse(
@@ -3605,9 +3625,7 @@ export async function fix(
         );
       }
       throw new BabysitterNeedsHuman(
-        "agent did not report that its fix was ready; refusing to push. " +
-          "Untrusted agent explanation: " +
-          redactSecrets(response).slice(0, 2000),
+        NO_READY_EXPLANATION_PREFIX + redactSecrets(response).slice(0, 2000),
       );
     }
     await (deps.resetGitConfig ?? resetRepairCloneGitConfig)(dir, repo);

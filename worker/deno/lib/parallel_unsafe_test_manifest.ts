@@ -471,6 +471,13 @@ const ELAPSED_BOUND =
 export const SUBPROCESS_TIMING_TEST_FILES: ReadonlyMap<string, string> =
   new Map([
     [
+      "tests/capability_security_eval_container_test.ts",
+      "spawns a real fake container runtime and races it against a 250ms " +
+      "execution timeout; the pre-push gate's --parallel pass failed " +
+      "`execution timeouts and output limits preserve proof …` (Issue #5691 " +
+      "run), and four isolated re-runs passed in about 800ms",
+    ],
+    [
       "tests/base_refresh_production_paths_4943_test.ts",
       "Two real Deno updater hosts compete through one stateful GitHub boundary (#4943). " +
       "Independent process state is the contract under test; keep process admission away " +
@@ -487,6 +494,14 @@ export const SUBPROCESS_TIMING_TEST_FILES: ReadonlyMap<string, string> =
       "QUERY_TIMEOUT_MS; under --parallel the create timed out in both " +
       "trials (`Could not create the throwaway volume …`, 30s), and passed " +
       "in the sequential run between them",
+    ],
+    [
+      "tests/git_operations_subprocess_test.ts",
+      "each test spawns a real child `deno test` of the milestone command " +
+      "suite under a clean environment; the pre-push gate's --parallel " +
+      "pass measured both tests over 1s (2.48s total), and an isolated " +
+      "re-run took 1.52s and 1.46s, so the child's start-up is the cost " +
+      "under test and it competes with parallel workers",
     ],
     [
       "tests/launcher_signal_readiness_test.ts",

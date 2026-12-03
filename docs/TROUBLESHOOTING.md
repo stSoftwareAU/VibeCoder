@@ -239,7 +239,7 @@ answers is never reaped early, however long the log is silent. If the early reap
 only: `run.ps1` keeps the deadline alone (it also captures no hard-kill
 evidence). Issue #5161.
 
-When the deadline passes and the client is still running, `run.sh` first reads the guest's uptime with `<runtime> exec <name> cat /proc/uptime` (bounded to 10 seconds). If that uptime is at least `VIBE_WATCHDOG_SUSPEND_MIN_SECONDS` (default 120) below the elapsed time, the host suspended the VM for that long while its clock ran on, so the watchdog extends its deadline by the suspended time and keeps waiting. It logs `[run.sh] watchdog: <name>'s guest was suspended for <n>s (its uptime is below the <m>s elapsed) - extending the deadline to <d>s (Issue #5544)`, and the early silent-guest check still runs meanwhile. The total extension is at most one more watchdog deadline, so a guest that stays suspended is still reaped, and the hard-kill reason then names the extended deadline. No probe runs without a host timeout command, when the setting is `0`, or when less than the minimum has elapsed, and an exec failure or unparsable output gives no credit. On Docker and Podman `/proc/uptime` is the host kernel's uptime, so the credit is zero there. `run.ps1` gives no credit.
+When the deadline passes and the client is still running, `run.sh` first reads the guest's uptime with `<runtime> exec <name> cat /proc/uptime` (bounded to 10 seconds). If that uptime is at least `VIBE_WATCHDOG_SUSPEND_MIN_SECONDS` (default 120) below the elapsed time, the host suspended the VM for that long while its clock ran on, so the watchdog extends its deadline by the suspended time and keeps waiting. It logs `[run.sh] watchdog: <name>'s guest was suspended for <n>s (its uptime is below the <m>s elapsed) - extending the deadline to <d>s (Issue #5544)`, and the early silent-guest check still runs meanwhile. The total extension is at most one more watchdog deadline, so a guest that stays suspended is still reaped, and the hard-kill reason then names the extended deadline. No probe runs without a host timeout command, when the setting is `0`, or when less than the minimum has elapsed, and an exec failure or unparsable output gives no credit. On Docker and Podman `/proc/uptime` is the host kernel's uptime, so the credit is zero there. `run.ps1` gives no credit. The filed issue's **Silent before capture** line measures from the last log line's own timestamp, written by the guest's clock. The evidence also records the worker log's modified time as the host sees it, the clock the early silent-guest check uses; when the two give silences a minute or more apart, or the line's timestamp is later than the capture, the line gives the host-clock figure first and names the disagreement. When no usable last-line timestamp was read (the worker log was listed but unreadable or empty, or its stamp is not a UTC time) and the log's modified time is known, the line gives the host-clock figure alone, as `<duration> by the log file's modified time (host clock)` (Issue #5674).
 
 Nothing to do by hand: the next cycle launches a fresh container, and any
 leftover `vibe-coder-*` container is reaped before it. On `run.sh`, the reap
@@ -1217,8 +1217,13 @@ agent output does not. When the park stops an issue run's agent in the execute
 phase, it is logged at WARNING and the run is released as `host_disk` (outcome
 `no_pr:host_disk:execute`), not `internal_error`. The work stays on the issue
 branch in a `wip:` commit with a handover note, so the next claim resumes it
-(Issue #5077). An externally orchestrated role call parked this way is not
-retried and is released the same way (Issue #5618).
+(Issue #5077). A park at the quality gate below the floor, including a
+quality-fix agent stopped by the guard, is released the same way, as
+`host_disk` with the work kept (Issue #5739). Above the floor, a quality gate
+short only of the cargo headroom is not parked: it records a skipped
+`cargo builds` stage (`cargo builds wait for CI`) and the PR is raised. An
+externally orchestrated role call parked this way is not retried and is
+released the same way (Issue #5618).
 
 A reason that opens with `[GUEST_MEMORY_FLOOR]` means the worker stopped the
 agent because the guest's available memory stayed below its floor for two

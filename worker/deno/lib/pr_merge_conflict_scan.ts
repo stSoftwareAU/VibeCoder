@@ -299,6 +299,16 @@ export type ConflictSkipReason =
    */
   | { kind: "repo-leased"; deferralStreak?: number }
   /**
+   * The PR carries an authorised, non-empty `CHANGES_REQUESTED` review left on
+   * its current head (Issue #5697), so the claim point leaves the conflict to
+   * the review repair — which merges the base and answers the findings in one
+   * push — rather than pushing a merge-only commit that reruns CI and sends the
+   * reviewer back over unfixed findings. `headSha` is the head the review was
+   * left on and `reviewIds` names the reviews the hold rests on. Not a
+   * deferral: the PR keeps its place and no deferral streak is counted.
+   */
+  | { kind: "open-change-request"; headSha: string; reviewIds: number[] }
+  /**
    * Left in the queue by a pass-level bound before any attempt started
    * (Issue #1111) — the deadline arrived, or the cap was full. Distinct from
    * the pass-level `deadline`/`cap` stops below: this one is about one PR, and
@@ -343,6 +353,7 @@ const CONFLICT_SKIP_REASON_KIND_SET: Record<ConflictSkipReasonKind, true> = {
   "lock-held": true,
   "pr-not-open": true,
   "repo-leased": true,
+  "open-change-request": true,
   "deferred-bound": true,
   "queue-empty": true,
   "deadline": true,
@@ -412,6 +423,9 @@ export function isQueuedConflictReason(kind: ConflictSkipReasonKind): boolean {
     case "lock-held":
     case "pr-not-open":
     case "repo-leased":
+    // Issue #5697: the sent-back PR keeps its queue label while the review
+    // repair answers its change request.
+    case "open-change-request":
     // Issue #1111: a PR the deadline or the cap left behind is queued and
     // labelled, unlike the pass-level stop of the same name.
     case "deferred-bound":
@@ -472,6 +486,11 @@ export function conflictReasonOperands(
       return reason.deferralStreak !== undefined
         ? { deferralStreak: reason.deferralStreak }
         : {};
+    case "open-change-request":
+      return {
+        headSha: reason.headSha,
+        reviewIds: reason.reviewIds.join(","),
+      };
     case "deferred-bound":
       return { bound: reason.bound, deferralStreak: reason.deferralStreak };
     case "queue-empty":

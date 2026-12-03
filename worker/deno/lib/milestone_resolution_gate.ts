@@ -13,9 +13,11 @@
  * its `check:manifests` and its unit suite — and only a tree that passes all
  * of them is pushed. A repository whose suite runs through its own
  * `quality.sh` rather than a manifest task is verified with that script
- * (Issue #2388). A tree that defines none of them is reported `skipped`,
- * and the sync treats that as a refusal: a resolution that cannot be verified
- * is not a resolution.
+ * (Issue #2388). A tree with no Deno or Cargo project at all (a Node
+ * repository, say) is verified by its `quality.sh` alone, since the type check
+ * has nothing to check (Issue #5731). A tree that defines none of them is
+ * reported `skipped`, and the sync treats that as a refusal: a resolution that
+ * cannot be verified is not a resolution.
  *
  * A Cargo project's `cargo check` or `cargo test` step carries through the
  * same toolchain-gap detection as `milestone_merge_gate.ts`: a host `rustc`
@@ -116,6 +118,9 @@ export const RESOLUTION_GATE_TASKS = [
  * without its executable bit still verifies. It is the merged tree of two of
  * the repository's own protected branches — the same trust the `deno task`
  * and `cargo test` branches above already extend.
+ *
+ * It is also the whole verification of a tree with no Deno or Cargo project
+ * (Issue #5731).
  */
 export const QUALITY_SCRIPT = "quality.sh";
 
@@ -291,8 +296,9 @@ function stepFailureCause(timedOut: boolean | undefined): MergeGateCause {
  *   left to CI the same way and named as timed out in the passed detail; a Cargo
  *   step that could not reach its crate registry even on an offline retry
  *   (Issue #4786) is left to CI likewise and named in the passed detail; a Deno
- *   task that times out is still a failure. `skipped` when the
- *   tree defines nothing to run, which the caller must treat as a refusal. That
+ *   task that times out is still a failure. A tree with no Deno or Cargo
+ *   project is verified by its `quality.sh` alone (Issue #5731). `skipped` when
+ *   the tree defines nothing to run, which the caller must treat as a refusal. That
  *   refusal is fail closed: an all-left-to-CI tree where no unit suite or
  *   quality script ran is still `skipped`, and the early `skipped` return (the
  *   type check did not pass) never carries `checkLeftToCi`
@@ -338,13 +344,22 @@ export async function verifyResolvedTree(
   // Re-implementing it here would quietly drop that fallback, and a
   // resolution pushed without any type check is the state #974 exists to end.
   const typed = await typeCheck(repoDir);
+  const projects = await findProjectManifests(repoDir);
+  let noTypeCheckProject = false;
   if (typed.status !== "passed") {
-    return typed.status === "failed" ? typed : {
-      status: "skipped",
-      detail: `${typed.detail} — the Issue #974 type check did not run`,
-      output: typed.output,
-      ...(typed.cargoSkipped ? { cargoSkipped: true } : {}),
-    };
+    if (typed.status === "failed") return typed;
+    // Issue #5731: a tree with no Deno or Cargo project gives the type check
+    // nothing to check, so its own quality.sh is the verification, if any.
+    if (projects.length === 0 && await hasQualityScript(repoDir)) {
+      noTypeCheckProject = true;
+    } else {
+      return {
+        status: "skipped",
+        detail: `${typed.detail} — the Issue #974 type check did not run`,
+        output: typed.output,
+        ...(typed.cargoSkipped ? { cargoSkipped: true } : {}),
+      };
+    }
   }
 
   // The budget starts after the type check, which has its own limit, so a long
@@ -352,7 +367,7 @@ export async function verifyResolvedTree(
   // #4787).
   const deadline = now() + RESOLUTION_GATE_BUDGET_MS;
 
-  const ran: string[] = [typed.detail];
+  const ran: string[] = noTypeCheckProject ? [] : [typed.detail];
   // Tasks the host could not run for want of remote modules (Issue #4422).
   const leftToCi: string[] = [];
   let unitSuiteRan = false;
@@ -362,7 +377,6 @@ export async function verifyResolvedTree(
   // between the two gates (Issue #4326). The type check's own `cargoSkipped`
   // is honoured as well: a `cargo check` that timed out (Issue #4786) fills
   // the same cold target as `cargo test`, so the suite waits for CI too.
-  const projects = await findProjectManifests(repoDir);
   const skipCargo = projects.some((project) => project.kind === "cargo") &&
     (typed.cargoSkipped === true || await skipCargoBuild());
   let skippedCargoSuite = false;
@@ -586,6 +600,20 @@ export async function verifyResolvedTree(
     }
   }
 
+  // Nothing else verified a tree with no type-check project, so a quality.sh
+  // left to CI leaves it unverified: fail closed (Issue #5731).
+  if (noTypeCheckProject && !unitSuiteRan) {
+    return {
+      status: "skipped",
+      detail: `no deno.json(c) or Cargo.toml under '${repoDir}' and ` +
+        `./${QUALITY_SCRIPT} did not run — nothing verified the resolution` +
+        (leftToCi.length > 0
+          ? `; ${leftToCi.join("; ")} — left to the milestone PR's CI`
+          : ""),
+      output: "",
+    };
+  }
+
   // A unit suite left to CI for want of remote modules is not "nothing ran the
   // cases" either: it was not run because the host could not, and the report
   // names it (Issue #4422).
@@ -612,9 +640,14 @@ export async function verifyResolvedTree(
   const cargoLeftNote = cargoLeftNotes.map((note) =>
     `; ${note} — left to CI (Issue #4786)`
   ).join("");
+  const noTypeCheckNote = noTypeCheckProject
+    ? `; no deno.json(c) or Cargo.toml, so no Issue #974 type check ran — ` +
+      `./${QUALITY_SCRIPT} is the whole verification (Issue #5731)`
+    : "";
   return {
     status: "passed",
-    detail: `${ran.join("; ")} passed${cargoNote}${cargoLeftNote}${suiteNote}`,
+    detail: `${ran.join("; ")} passed${cargoNote}${cargoLeftNote}${suiteNote}` +
+      noTypeCheckNote,
     output: "",
     ...(cargoLeftToCi ? { cargoSkipped: true } : {}),
     ...(leftToCi.length > 0 ? { suiteLeftToCi: leftToCi.join("; ") } : {}),

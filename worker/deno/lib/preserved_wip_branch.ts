@@ -47,6 +47,11 @@ export interface PreservedWip {
   handoverPath?: string;
   /** Browsable link to that file, when the repository slug was known. */
   handoverUrl?: string;
+  /**
+   * Hash of the branch tree after preservation, minus the worker's handover
+   * note (Issue #5726). Equal values across runs mean no new work.
+   */
+  workFingerprint?: string;
 }
 
 /** `https://github.com/<repo>/blob/<branch>/<path>` for a committed file. */

@@ -276,6 +276,32 @@ Deno.test("adaptive claim #245 - a long job on a doomed slice is skipped and the
   );
 });
 
+Deno.test("adaptive claim #5726 - a doomed slice still claims when the next run decomposes before any agent call", async () => {
+  const { claimed, logs } = await runScenario({
+    evidenceByIssue: {
+      222: {
+        previousExecuteTimeout: true,
+        longJobLabels: ["size/L"],
+        decomposeBeforeAgentCall: true,
+      },
+    },
+    remainingSeconds: 933,
+  });
+
+  assertEquals(claimed[0], 222);
+  assert(
+    !logs.some((m) =>
+      m.includes("o/r#222") && m.includes("leaving it for the next cycle")
+    ),
+    `#222 must not be deferred, got: ${logs.join(" | ")}`,
+  );
+  const evidenceLines = logs.filter((m) =>
+    m.includes("o/r#222") &&
+    m.includes("hands the issue to planning before any agent call")
+  );
+  assertEquals(evidenceLines.length, 1, `got: ${logs.join(" | ")}`);
+});
+
 Deno.test("adaptive claim #245 - a fresh issue with no evidence still claims late in the cycle", async () => {
   const { claimed } = await runScenario({
     evidenceByIssue: {},
@@ -285,13 +311,14 @@ Deno.test("adaptive claim #245 - a fresh issue with no evidence still claims lat
 });
 
 Deno.test("adaptive claim #245 - an evidenced issue claims once the runway can host an execute", async () => {
-  const { claimed } = await runScenario({
+  const { claimed, logs } = await runScenario({
     evidenceByIssue: {
       222: { preservedWip: true },
     },
     remainingSeconds: 3400,
   });
   assertEquals(claimed[0], 222);
+  assert(!logs.some((m) => m.includes("no adaptive floor")));
 });
 
 Deno.test("adaptive claim #245 - a failed evidence lookup is logged and the claim proceeds", async () => {

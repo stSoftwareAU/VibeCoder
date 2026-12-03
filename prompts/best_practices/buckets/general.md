@@ -126,6 +126,30 @@ Canonical guides — link, do not restate:
     markers) or a Deno-only repo (no root `package.json` runtime
     dependencies) is not a mixed-runtime repo — file nothing.
 
+## Release pipeline and deployable default branch
+
+Apply the organisation-wide
+[default-branch release standard](https://github.com/stSoftwareAU/VibeCoder/blob/main/CODING-STANDARDS.md#the-default-branch-is-always-releasable).
+For repositories that deploy or publish, statically inspect the committed
+workflows, called workflows, scripts and ruleset definitions together. Flag
+release qualification deferred until after merge, duplicate post-merge
+tests, lint, advisory scans or reviews, and routine bypasses of required
+pre-merge checks. Flag unnecessary serial independent jobs and clearly
+redundant builds of already approved artefacts. Distinguish actual delivery
+operations, digest and provenance verification, operational safety and
+minimal deployment health checks from duplicate code-quality validation.
+Do not recommend weakening the former.
+
+File one deduplicated finding per coherent remediation, with exact
+file/line evidence and the existing finding-ID recipe; reuse existing open
+findings and respect the scan's cap. Where live rulesets or timings cannot
+be determined statically, report the limitation rather than assert that a
+setting is disabled or invent a performance result. Do not run tests,
+deployments or benchmarks during the scan. Recommend measured before/after
+delivery times for the implementation PR. Libraries that publish releases
+follow the same standard; do not invent a deployment for a non-deploying
+repository.
+
 ## GitHub-native security scanning
 
 12. **GitHub-native security scanning is enabled.** Complement the
@@ -188,19 +212,26 @@ Canonical guides — link, do not restate:
     phrase the finding as a **recommendation**, not an assertion
     that the setting is off.
 
-    **Fleet policy — code-owner review stays off.** On every fleet
-    repository the one required approval comes from the fleet reviewer,
-    a GitHub App, which can never be a code owner. Setup therefore turns
-    "Require review from Code Owners" **off** in every ruleset, on
-    purpose. A PR that removes or loosens tests is judged by the reviewer,
-    which decides whether meaningful regression protection remains: an
+    **Fleet policy — code-owner review stays off, except on VibeCoder.**
+    On every fleet repository other than `stSoftwareAU/VibeCoder`, the
+    one required approval comes from the fleet reviewer, a GitHub App,
+    which can never be a code owner. Setup therefore turns "Require
+    review from Code Owners" **off** in those rulesets, on purpose. A PR
+    that removes or loosens tests is judged by the reviewer, which
+    decides whether meaningful regression protection remains: an
     unjustified removal or loosening is sent back for changes, and only an
     unclear product contract (or an explicit per-repo override) is held for
-    the owner. **Never** recommend enabling code-owner review, never treat
-    it being off as a gap, and never describe CODEOWNERS as the control
-    that blocks a malicious workflow edit: CODEOWNERS only routes review
-    requests. Recommending it would undo the setting on the next setup
-    run and the two would oscillate.
+    the owner.
+    **Never** recommend enabling code-owner review on any other fleet repository,
+    never treat it being off there as a gap, and never describe CODEOWNERS
+    there as the control that blocks a malicious workflow edit: on those
+    repositories CODEOWNERS only routes review requests. Recommending it
+    would undo the setting on the next setup run and the two would
+    oscillate.
+    `stSoftwareAU/VibeCoder` is the one exception (stSoftwareAU/VibeCoder#5676):
+    its committed `infra/rulesets/main.json` requires code-owner review, so a
+    PR there that touches a path in `.github/CODEOWNERS` waits for a human
+    code owner. Never recommend turning it off there.
 
     Inspect, for a repo with a meaningful surface (any repo with
     `.github/workflows/` or `.github/actions/`):

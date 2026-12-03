@@ -599,6 +599,24 @@ The setup is idempotent — running it multiple times produces identical results
 
 ## 🔄 Running as a Background Service
 
+### 😴 Each launch keeps the host awake
+
+Every launch holds an idle-sleep assertion for its own lifetime (Issue #5738).
+Without it, macOS idle sleep suspended the container mid-run and each run hit
+its deadline before the issue scan:
+
+- **macOS** — `run.sh` starts `caffeinate -i -w <launcher PID>` in the
+  background and logs `holding an idle-sleep assertion for this launch`.
+  `caffeinate` exits by itself when the launcher does, so the host sleeps
+  normally between runs. Only idle sleep is held off: closing the lid or
+  pressing the power button still sleeps the machine.
+- **Windows** — `run.ps1` calls `SetThreadExecutionState(ES_CONTINUOUS |
+  ES_SYSTEM_REQUIRED)`. Windows releases it when the launcher's process exits.
+- **Linux** — no change.
+
+It is best-effort. A missing `caffeinate` or a failed call logs one warning
+line and the launch carries on with the same exit status.
+
 ### ⏰ Recommended: Using cron (5-minute intervals)
 
 The script is designed to be run from cron every 5 minutes. It will:

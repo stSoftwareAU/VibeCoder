@@ -315,6 +315,8 @@ export const KNOWN_CONFIG_KEYS: ReadonlySet<string> = new Set([
   "host_cache_reclaim_min_age_hours",
   "host_cache_reclaim_headroom_gb",
   "host_cache_reclaim_roots",
+  // The routine sweep's idle age (Issue #5744).
+  "host_cache_reclaim_routine_age_hours",
 ]);
 
 /**

@@ -36,7 +36,6 @@ import { stripContainerfile } from "../lib/containerfile_strip.ts";
 import { activeAgentProvider } from "../lib/agent_provider.ts";
 import { parseContainerManifest } from "../lib/container_manifest.ts";
 import { appleChildOutput } from "../lib/apple_egress_launch.ts";
-import { EPHEMERAL_CARGO_HEADROOM_BYTES } from "../lib/heavy_build_gate.ts";
 import { resolveContainerImageReference } from "../lib/container_image_hash.ts";
 import {
   buildCount,
@@ -1349,15 +1348,13 @@ async function tempDriveFreeGb(): Promise<number | null> {
 }
 
 const DRIVE_FREE_GB = ignore ? null : await tempDriveFreeGb();
-const CARGO_HEADROOM_GB = EPHEMERAL_CARGO_HEADROOM_BYTES / 1_073_741_824;
 
 Deno.test({
   name:
-    "run.ps1 - a host with the floor plus the cargo build headroom free does not run the host cache reclaim (Issues #4498, #4540)",
-  // A floor of zero: the reclaim stays quiet only where the drive itself has
-  // the cargo headroom free, with a margin for writes during the test.
-  ignore: ignore || DRIVE_FREE_GB === null ||
-    DRIVE_FREE_GB < CARGO_HEADROOM_GB + 5,
+    "run.ps1 - a host with the floor plus the cargo build headroom free still runs the host cache reclaim for its routine sweep (Issue #5744)",
+  // A floor of zero: whatever the drive has free, the reclaim runs every
+  // launch, and the command alone decides whether the host is short.
+  ignore,
   fn: async () => {
     const harness = await setupHarness({
       STUB_IMAGE_INSPECT_EXIT: "0",
@@ -1367,12 +1364,9 @@ Deno.test({
     try {
       const outcome = await runLauncher(harness);
       assertEquals(outcome.code, 0, outcome.stderr);
-      assertEquals(
-        await recorded(harness, "reclaim-host-caches"),
-        null,
-        "a host with the cargo headroom free must not reclaim",
-      );
-      assertEquals(outcome.stderr.includes("[HOST_CACHE_RECLAIM]"), false);
+      const args = await recorded(harness, "reclaim-host-caches");
+      assert(args, "every launch must run the routine sweep");
+      assertEquals(argAfter(args, "--floor-kb"), "0");
     } finally {
       await harness.cleanup();
     }
@@ -1816,6 +1810,42 @@ Deno.test({
     } finally {
       await harness.cleanup();
       await Deno.remove(bundle, { recursive: true });
+    }
+  },
+});
+
+Deno.test("run.ps1 - holds ES_SYSTEM_REQUIRED on Windows for its lifetime (Issue #5738)", async () => {
+  // The Windows twin of run.sh's caffeinate: SetThreadExecutionState with
+  // ES_CONTINUOUS | ES_SYSTEM_REQUIRED keeps idle sleep away until the
+  // launcher's process exits. Windows only, and best-effort. Runs everywhere,
+  // PowerShell or not: it is the contract that is asserted.
+  const source = executableLines(
+    await Deno.readTextFile(`${REPO_ROOT}/run.ps1`),
+    "powershell",
+  ).join("\n");
+  const call = source.indexOf("SetThreadExecutionState(");
+  assert(call !== -1, "run.ps1 must call SetThreadExecutionState");
+  const guard = source.lastIndexOf("if ($script:VibeIsWindows)", call);
+  assert(guard !== -1, "the call must be guarded by $script:VibeIsWindows");
+  assertStringIncludes(source, "2147483648"); // ES_CONTINUOUS, 0x80000000
+  assertStringIncludes(source, "Add-Type");
+});
+
+Deno.test({
+  name: "run.ps1 - takes no sleep assertion off Windows (Issue #5738)",
+  ignore: ignore || Deno.build.os === "windows",
+  fn: async () => {
+    const harness = await setupHarness({ STUB_IMAGE_INSPECT_EXIT: "0" });
+    try {
+      const outcome = await runLauncher(harness);
+      assertEquals(outcome.code, 0, outcome.stderr);
+      assertEquals(
+        (outcome.stdout + outcome.stderr).includes("idle-sleep"),
+        false,
+        "a non-Windows run.ps1 must leave sleep alone",
+      );
+    } finally {
+      await harness.cleanup();
     }
   },
 });

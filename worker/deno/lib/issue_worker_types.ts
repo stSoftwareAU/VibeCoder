@@ -83,6 +83,13 @@ export interface IssueContext {
    * milestone parent or the parent carries no owner direction.
    */
   parentOwnerDirection?: string;
+  /**
+   * The worker's per-claim revalidation record (Issue #5690), rendered by
+   * `intent_revalidation.ts`: the commits dated since the issue opened
+   * (by commit date, not merge time) that touch a file it names or INTENT.md.
+   * Absent where no route computed it.
+   */
+  intentRevalidation?: string;
   /** Milestone number (API ID) for session branching (Issue #1322). */
   milestoneNumber?: number;
   config: WorkerConfig;
@@ -369,6 +376,12 @@ export interface PhaseState {
    * file on it) instead of a generic "WIP preserved".
    */
   preservedWip?: PreservedWip;
+  /**
+   * Fingerprint of a resumed branch this run left unchanged (Issue #5726),
+   * set by `preserveRunWip` when there was nothing to preserve. Carried onto
+   * the `no_pr` outcome so the attempt tally shows the run made no progress.
+   */
+  workFingerprint?: string;
   /**
    * Security-fix gate verdicts observed during THIS run (Issue #1575), oldest
    * first.

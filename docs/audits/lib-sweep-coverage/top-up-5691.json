@@ -1,0 +1,12 @@
+{
+  "issue": 5691,
+  "chunk": "top-up-5691",
+  "title": "top-up: delivered-fix guard",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5691",
+  "definition": "module added so a merge never silently restores behaviour the base branch has already replaced: delivered_fix_guard.ts (#5691)",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/delivered_fix_guard.ts"
+  ],
+  "sweptAt": "c3061b3ec2960614ebe0f1f8e2d55fbbcef529c4"
+}

@@ -13,8 +13,8 @@ Deno.test("Issue #3140 - ci_fix Dependency audit failures section covers the bas
   const text = flat(section(doc, "Dependency audit failures"));
   for (
     const phrase of [
-      "is fixed in this PR even when the same advisory is red on the base branch",
-      "Never end the reply with `Depends on owner/repo#N` for it",
+      "fix it in this PR when a suitable eligible fix is due under policy, even if the base is red",
+      "Never end an actionable repair with `Depends on owner/repo#N`",
       "`deno audit`, `cargo audit`, or any check whose log reports a `GHSA-` or `RUSTSEC-` advisory",
     ]
   ) {
@@ -27,8 +27,8 @@ Deno.test("Issue #3140 - ci_fix Dependency audit failures section covers what co
   const text = flat(section(doc, "Dependency audit failures"));
   for (
     const phrase of [
-      "upgraded to a patched release",
-      "the dependency edge that pulls the vulnerable package in was removed or replaced",
+      "tested removal/replacement of the vulnerable edge",
+      "Check compatibility, publication age and all resolved versions",
       "An `--ignore` flag or allow-list entry never counts as fixed, and neither does editing the audit workflow or the audit command",
     ]
   ) {
@@ -41,10 +41,10 @@ Deno.test("Issue #4304 - ci_fix Dependency audit failures section replaces or ve
   const text = flat(section(doc, "Dependency audit failures"));
   for (
     const phrase of [
-      "Only when no edge can be upgraded, removed or replaced",
-      "replace it with a maintained alternative, or vendor the part of it the code uses",
-      "Never add `needs-human` for an audit",
-      "naming the advisory ID",
+      "If no suitable fix exists (including a patch that is too young)",
+      "Consider a maintained alternative or tested removal",
+      "Never add `needs-human` merely for an advisory with no eligible fix",
+      "track the advisory ID and its eligibility evidence",
     ]
   ) {
     assertStringIncludes(text, phrase);
@@ -70,7 +70,7 @@ Deno.test("Issue #3140 - ci_fix Dependency audit failures section covers the tra
       "The worker's merged-PR sweep reads the pull request body only",
       "only a same-repo `#N`",
       "`Fixes owner/repo#N` is not",
-      "Every open PR that is red on the same advisory fixes it itself; none waits for another",
+      "even if the base is red or another PR carries the fix",
     ]
   ) {
     assertStringIncludes(text, phrase);
@@ -82,7 +82,7 @@ Deno.test("Issue #3140 - ci_fix Base-branch failures section excludes dependency
   const text = flat(section(doc, "Base-branch failures"));
   for (
     const phrase of [
-      "This deferral does not apply to a dependency-audit check",
+      "Not for an actionable dependency audit.",
       "Dependency audit failures",
       "When the same check fails on the **base branch**",
       "Depends on owner/repo#N",
@@ -111,16 +111,16 @@ async function assertCiFixAuditScoping(
   for (
     const phrase of [
       "A CI-fix run is the exception",
-      "That CI-fix deferral never covers a dependency-audit check",
-      "a CI-fix run fixes it in the PR",
-      "Dependency audit failures",
+      "deferral never excuses a dependency-audit finding with a suitable fix due under policy",
+      "even when the base branch is red",
+      "track",
     ]
   ) {
     assertStringIncludes(text, phrase);
   }
   const exceptionIndex = text.indexOf("A CI-fix run is the exception");
   const carveOutIndex = text.indexOf(
-    "That CI-fix deferral never covers a dependency-audit check",
+    "deferral never excuses a dependency-audit finding with a suitable fix due under policy",
   );
   assert(
     carveOutIndex > exceptionIndex,

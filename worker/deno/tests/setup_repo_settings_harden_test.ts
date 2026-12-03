@@ -711,8 +711,8 @@ Deno.test("runRepoSettingsHarden - a public repo's secret-scanning write is made
 });
 
 // ---------------------------------------------------------------------------
-// Code-owner review is turned off, never on: the fleet reviewer App cannot be
-// a code owner, so its approval is the gate
+// Code-owner review is turned off (except on VibeCoder, Issue #5676), never
+// on: the fleet reviewer App cannot be a code owner, so its approval is the gate
 // ---------------------------------------------------------------------------
 
 Deno.test("runRepoSettingsHarden - code-owner review is turned off, with or without CODEOWNERS on the default branch", async () => {

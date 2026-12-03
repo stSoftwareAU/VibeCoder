@@ -46,7 +46,9 @@ to complete that issue; nothing more from a person is needed or wanted.
   production deploy, a reading days later) is recorded as an owner step, never
   as a criterion. The issue run has no escape hatch: it finishes, or it ends on
   one of the defined markers (already resolved, blocked on an open issue,
-  deferred for data, sent to planning) and is otherwise retried.
+  deferred for data, sent to planning) and is otherwise retried. Two or more
+  consecutive timeouts that left the work unchanged are themselves sent to planning, or have the
+  run's scope narrowed, rather than retried the same way (see below).
 - **A crash is not an answer.** A run that failed, made no model turn, or
   stopped early is retried on the normal ladder. It is never read as "nothing
   to do".
@@ -108,6 +110,66 @@ every existing recovery path already satisfies them. A gap needs a concrete
 automated remedy and observable recovery evidence. The rejected supervised
 test proposal is recorded in
 [the containment analysis](docs/security/agent-containment-gap-analysis.md).
+
+### Repeated timeouts change the recovery, not the host
+
+A timeout that repeats on identical work is evidence the issue is too large for
+one run, so the worker changes the recovery instead of repeating the run
+(Issue #5726). The evidence is durable and structured, not elapsed time: the
+attempt tally on the release comments plus a `work=<hex>` fingerprint of the
+branch tree, recorded when the worker preserves the work (including a resumed
+run that changed nothing, which records the unchanged branch's fingerprint in
+a separate field, so it names no WIP branch and opens no draft PR; a
+non-resumed clean run records none). Only `timeout` outcomes count: a run the
+fleet itself stopped (`scheduled-release`) is skipped like an external stall,
+never counted as a no-progress timeout. An attempt without a fingerprint (a
+tally written before this shipped, or a token cut by the outcome block's
+900-character bound) never counts as a repeat of identical work, but on a
+long-job-labelled issue it counts as no demonstrated progress. An open draft
+continuation PR does not hide a repeated unchanged timeout: the run fails as a
+timeout so the tally records it. The attempts are read from the fullest tally
+on the thread, not the newest comment.
+The decision is read in the execute phase after the prompt is built and before
+the billed agent call. It is also read at claim time by the adaptive claim
+floor, where only a `decompose` verdict counts and it drops the floor (the next
+run hands the issue to planning before any agent call, so it needs no execute
+runway); the execute phase re-reads it and is what actually hands off. It reuses
+the attempt tally, WIP preservation, the adaptive claim runway, the transient
+cooldown, the dependency gate and the audited planning hand-off. It adds no
+scheduler, label, cooldown or retry ladder; the narrow-scope rungs below change
+only the prompt text. Dependency-blocked issues are refused before claim by the
+dependency gate (`isDependencyBlocked`), so self-heal never sees them;
+dependency and milestone deadlocks belong to Issue #5725.
+
+```mermaid
+flowchart TD
+    A["Attempt tally + work fingerprints"] --> X{"Analysis-only<br/>or newest attempt an external stall?"}
+    X -->|"analysis-only"| D["Proceed (never decomposed)"]
+    X -->|"external stall"| E["Defer-external: decided and logged only,<br/>the run proceeds"]
+    X -->|no| N{"Timeouts since last delivery"}
+    N -->|"two or more, same defined fingerprint"| P["Decompose via planning hand-off<br/>(else narrow scope)"]
+    N -->|"newest two fingerprints defined and different"| R["Resume the exact branch"]
+    N -->|"two or more, long-job label, no demonstrated progress"| P
+    N -->|"exactly one"| R
+    N -->|"otherwise"| G["Proceed"]
+```
+
+The decompose hand-off asks planning to carry every original criterion into the
+sub-issues, reuse the branch, PRs and children, keep atomic changes whole and
+file no further follow-ups; the code does not verify that. The hand-off is
+refused when a `vibe-planning-handoff` marker is already on the thread, so a
+later or restarted run cannot hand the issue off a second time. When it is
+refused or fails, the run gets the narrow-scope note instead. From the third
+unchanged timeout that note climbs one rung per further unchanged timeout, so
+the next host gets a different prompt: a strictly smaller slice, then one
+criterion test-first, then a terminal rung that stops attempting the same
+change. The terminal rung then repeats for every later unchanged timeout. On
+that rung the run makes any design choice it can, recording the rejected
+alternatives under `### Essential Design Decisions`, and records `missing` only
+a decision that needs the owner's authority, with at least two concrete
+alternatives, so the owner chooses on the pull request. No label is added and
+the issue is not handed to a person. Details, owners and the action table:
+[Repeated timeouts change the recovery](docs/workflows/issue-processing.md#repeated-timeouts-change-the-recovery-issue-5726).
 
 ### Generous resources, strict boundary
 
@@ -1000,6 +1062,7 @@ values are guarded down to `0` by `getRepoNice()` in
   [issue-processing manual](docs/workflows/issue-processing.md#-weekly-claude-quota-pace-gate-tiers-3-and-4).
 - **The GitHub GraphQL quota parks the tail and defers the idle tier (Issue #3628).** Once per scan the worker probes the account's GraphQL quota with a free `{ rateLimit { … } }` query. Below `quota_poll_park_floor` (default 1500) repos with `nice >= quota_poll_park_nice` (default 99) are skipped whole for the cycle — no PR fetches, no timeline batch, no collectors — and below `quota_poll_idle_floor` (default 500) idle-task collection is deferred fleet-wide, the idle-task filer's repo walk included. Both boundaries are strict less-than, each cycle re-probes so recovery is automatic, floors of `0` disable a tier, and an unreadable quota defers nothing — the gate fails open. The scan-only shape matches the pace gate above: Priority 1.x in-flight maintenance is never reordered, and the idle-detect audit models both deferrals as the fleet's own deliberate refusals so neither parks into a `mis_classification` alert. See the [configuration manual](docs/CONFIGURATION.md#quota-poll-gate--park-the-tail-defer-the-idle-tier-issue-3628).
 - **Low-priority repos are polled less often, always (Issue #3667).** The quota gate only sees the hourly quota running low; the fleet's shared account kept tripping GitHub's burst limit with most of it unspent, because every Priority 1.x pass walked every monitored repo every cycle. Those passes now poll a repo every cycle at `nice <= 0`, every `poll_cadence_low_cycles` (3) cycles below `quota_poll_park_nice`, and every `poll_cadence_park_cycles` (10) at or above it. Upkeep slows, never stops — the Issue #2776 rule that in-flight work in a deprioritised repo must not rot still holds — first polls are staggered so the tier never bursts on one cycle, and a burst refusal holds due low-priority repos one more cycle, bounded at twice their cadence. See the [configuration manual](docs/CONFIGURATION.md#poll-cadence--poll-low-priority-repos-less-often-issue-3667).
+- **A burst cool-down is waited out, never drained (Issue #5743).** GitHub's secondary (burst) limit arms a one-minute cool-down through the same rate-limit signal a spent hourly quota does, and the issue slots' pre-claim guard used to drain the pool for it — GRQ-23 then made no claims for an hour with 4,900 points left. A slot now waits out the named reset and claims again when the account still holds the hour's quota (the Issue #1888 probe and threshold) and the reset falls before the cycle deadline; a spent quota, a reset beyond the runway, or a probe that cannot run still drains. The `gh` chokepoint also runs at most four processes at once, so the per-repository sweeps cannot burst in the first place. See [INTERNALS.md](docs/INTERNALS.md).
 - **New-work selection only.** The tiering gates the Priority 2 new-issue scan
   (`find_oldest_issue.ts`), the label scan (`find_issues_by_label.ts`), and the
   planning scan (`find_planning_issues.ts`). It does **not** reorder Priority
@@ -3127,8 +3190,17 @@ does not defer a second time — the gate plainly did not hold (the dependency
 closed and the work is still reported blocked, or the record was lost), and
 re-deferring would spend a full agent run on every scan. The repeat returns
 a not-finished failure on the normal retry ladder; it is still never closed
-(Issue #4227). The marker is looked up in the issue's full comment thread (fetched via
-the GitHub client, every author), not the budgeted prompt comments (20
+and never handed to a human (Issue #4227). One repeat is not a loop: when the
+issue body does not declare the dependency, the earlier deferral never reached
+the gate (its body edit failed and only the `blocked` visibility label landed),
+so it is deferred again, up to `MAX_UNRECORDED_DEFERRALS` (3) times, then takes
+the retry ladder (Issue #5684). A blocked declaration is never classified
+`interrupted` either: that check is a wording guess, and a finished answer's
+`Not done:` line matched it, retrying the issue at once and reporting the host
+as faulty (Issue #5684). The marker is looked up in the issue's full comment
+thread (fetched via the GitHub client), and only markers a fleet account posted
+count — this host, its `fleet_pr_authors` siblings and the `service_accounts` —
+because anyone who can comment can paste the marker. The full thread is used rather than the budgeted prompt comments (20
 comments / 12,000 characters): on a busy issue that budget could drop the
 marker, so the guard never fired and the same dependency was re-deferred on
 every scan (Issue #2936). The prompt comments are used only as a fallback,
@@ -3151,6 +3223,9 @@ flowchart TD
     C -- no --> A{"Issue marked analysis-only?"}
     A -- yes --> H["Post the analysis,<br/>close as completed (#4298)"]
     A -- no --> R["Not finished: retry on the failure ladder (#4227)"]
+    D --> L{"Back again on the same<br/>dependency?"}
+    L -- "body declares it,<br/>or 3 unrecorded tries" --> R
+    L -- "body never got the line" --> D
 ```
 
 ### A time-gated analysis run is parked, not escalated (Issue #2873)

@@ -243,6 +243,21 @@ if [[ "${1:-}" == "upgrade" ]]; then
   exit "${upgrade_status}"
 fi
 
+# Keep the host awake for this launch, and only this launch (Issue #5738).
+# GRQ-23 slept through its hourly runs: macOS idle sleep suspended the
+# container mid-run, every timer fired late by the length of the sleep, and
+# each run reached its deadline before the issue scan. `caffeinate -i -w $$`
+# prevents idle system sleep until this shell exits, then exits by itself; a
+# closed lid or the power button still sleeps the machine. Best-effort: its
+# status is never collected (no `wait` here names it), so a caffeinate that
+# fails changes nothing. Linux has no caffeinate and is left alone.
+if command -v caffeinate >/dev/null 2>&1; then
+  caffeinate -i -w "$$" </dev/null >/dev/null 2>&1 &
+  echo "[run.sh] holding an idle-sleep assertion for this launch (caffeinate, PID $!)" >&2
+elif [[ "$(uname -s)" == "Darwin" ]]; then
+  echo "[run.sh] warning: caffeinate not found - this launch holds no idle-sleep assertion" >&2
+fi
+
 # Self-heal accounting (Issue #4072). Under cron / launchd / systemd / Task
 # Scheduler there is no supervising process between runs, so the launcher
 # records its own outcome: consecutive failures grow the backoff and, past the
@@ -1276,6 +1291,11 @@ volume_store_kb() {
 # this shell runs it once per launch, logs what it says, and carries on
 # whatever it finds.
 #
+# Issue #5744: it runs on every launch, not only on a host already short. A
+# host with room gets the command's routine sweep, which removes only caches
+# idle past host_cache_reclaim_routine_age_hours (a week by default), so the
+# caches never pile up into the next disk-floor wedge.
+#
 # Its stdout lines are prefixed [HOST_CACHE_RECLAIM]. The last one, present
 # only when the host is still below the floor, names the largest host
 # directories; the text after `largest host directories: ` is kept in
@@ -1308,7 +1328,11 @@ reclaim_host_caches() {
     host_cache_reclaim_failed "there is no Deno runtime to run reclaim-host-caches"
     return 0
   fi
-  log_run_core "host-cache-reclaim: $((avail_kb / 1024)) MB free on ${disk_gate_path} is short of the claiming floor of $((floor_kb / 1024)) MB plus the $((CARGO_BUILD_HEADROOM_KB / 1024)) MB cargo build headroom - reclaiming regenerable build caches before any work volume is touched (Issues #4498, #4540)"
+  if ((avail_kb < floor_kb + CARGO_BUILD_HEADROOM_KB)); then
+    log_run_core "host-cache-reclaim: $((avail_kb / 1024)) MB free on ${disk_gate_path} is short of the claiming floor of $((floor_kb / 1024)) MB plus the $((CARGO_BUILD_HEADROOM_KB / 1024)) MB cargo build headroom - reclaiming regenerable build caches before any work volume is touched (Issues #4498, #4540)"
+  else
+    log_run_core "host-cache-reclaim: $((avail_kb / 1024)) MB free on ${disk_gate_path} clears the claiming floor of $((floor_kb / 1024)) MB plus the $((CARGO_BUILD_HEADROOM_KB / 1024)) MB cargo build headroom - routine sweep of build caches idle past the routine age (Issue #5744)"
+  fi
   out="$(bounded 600 "${DENO_CMD}" run \
     --frozen --lock="${BASE_DIR}/worker/deno/deno.lock" \
     --allow-env --allow-read --allow-write --allow-run \
@@ -1336,24 +1360,22 @@ reclaim_host_caches() {
 # The free space a cargo build needs above the claiming floor, in kilobytes:
 # EPHEMERAL_CARGO_HEADROOM_BYTES (25 GiB) in worker/deno/lib/heavy_build_gate.ts.
 # Short of it, the worker claims nothing it can build in a cargo repository
-# (Issue #4540), so the reclaim starts there and not only below the floor.
+# (Issue #4540), so the command reclaims there and not only below the floor.
+# Here it only words the log line: the command applies the headroom itself.
 CARGO_BUILD_HEADROOM_KB=26214400
 
-# Runs the reclaim only when the host is short of its claiming floor plus the
-# cargo build headroom (Issue #4540). Called before the heal decides anything,
-# so a launch whose pre-build reset was never reached (the image already
-# exists) still reclaims first. Volume recreation keeps its own floor-only
-# test. Always returns 0.
-reclaim_host_caches_if_short() {
-  local avail_kb total_kb floor_kb
+# Runs the reclaim on every launch (Issue #5744): short of the claiming floor
+# plus the cargo build headroom (Issue #4540) the command reclaims toward that
+# target, and with room to spare it runs only its routine sweep. Called before
+# the heal decides anything, so a launch whose pre-build reset was never
+# reached (the image already exists) still reclaims first. Volume recreation
+# keeps its own floor-only test. Always returns 0.
+reclaim_host_caches_each_launch() {
+  local avail_kb total_kb
   avail_kb="$(host_disk_field_kb 2)"
   total_kb="$(host_disk_field_kb 4)"
   [[ "${avail_kb}" =~ ^[0-9]+$ && "${total_kb}" =~ ^[1-9][0-9]*$ ]] || return 0
-  floor_kb="$(claim_floor_kb "${total_kb}")"
-  if ((avail_kb < floor_kb + CARGO_BUILD_HEADROOM_KB)); then
-    reclaim_host_caches "${floor_kb}"
-  fi
-  return 0
+  reclaim_host_caches "$(claim_floor_kb "${total_kb}")"
 }
 
 # The host is above its floor, so no unrecovered report is outstanding and the
@@ -1945,9 +1967,10 @@ run_volume_init
 
 heal_untrimmable_volumes() {
   # Issue #4498: a host below its floor reclaims its build caches before this
-  # heal may destroy anything. Normally a no-op: the pre-build reset has already
-  # reclaimed this launch, and reclaim_host_caches runs once per launch.
-  reclaim_host_caches_if_short
+  # heal may destroy anything, and every launch runs the routine sweep
+  # (Issue #5744). A no-op when the pre-build reset has already reclaimed this
+  # launch: reclaim_host_caches runs once per launch.
+  reclaim_host_caches_each_launch
   ((${#trim_refused_volumes[@]})) || return 0
 
   local avail_kb total_kb floor_kb volume

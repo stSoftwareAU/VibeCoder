@@ -325,7 +325,8 @@ export async function scanRepoSettings(
     }
     // Code-owner review being off is deliberate, never a finding: the fleet
     // reviewer App cannot be a code owner, so repo-settings-harden turns it
-    // off and a finding would only turn it back on.
+    // off on every fleet repo except VibeCoder (which requires it, Issue
+    // #5676), and a finding would only turn it back on.
   }
 
   // 4. Secret scanning and push protection (GHA-MONITOR-004).

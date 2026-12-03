@@ -2807,10 +2807,10 @@ Deno.test("run.sh - a host above its claiming floor but short of the cargo build
   }
 });
 
-Deno.test("run.sh - a host above its claiming floor does not run the cache reclaim (Issue #4498)", async () => {
-  // Above the floor nothing is short, so the reclaim is never asked to remove
-  // anything - even on the build path, where the pre-build reset is the one
-  // that would otherwise look.
+Deno.test("run.sh - a host well above its claiming floor still runs the cache reclaim for its routine sweep (Issue #5744)", async () => {
+  // Above the floor plus the cargo headroom nothing is short, but the reclaim
+  // still runs every launch: its routine sweep removes caches idle past the
+  // routine age before they pile up into the next disk-floor wedge.
   const harness = await setupHarness({
     STUB_IMAGE_INSPECT_EXIT: "1",
     STUB_DF_AVAIL_KB: String(100 * 1024 * 1024),
@@ -2821,12 +2821,10 @@ Deno.test("run.sh - a host above its claiming floor does not run the cache recla
   try {
     const outcome = await runLauncher(harness);
     assertEquals(outcome.code, 0, outcome.stderr);
-    assertEquals(
-      await recorded(harness, "reclaim-host-caches"),
-      null,
-      "a host above its floor must not reclaim",
-    );
-    assertEquals(outcome.stderr.includes("[HOST_CACHE_RECLAIM]"), false);
+    const args = await recorded(harness, "reclaim-host-caches");
+    assert(args, "every launch must run the routine sweep");
+    assertEquals(argAfter(args, "--floor-kb"), String(15 * 1024 * 1024));
+    assertStringIncludes(await runCoreLog(harness), "routine sweep");
   } finally {
     await harness.cleanup();
   }
@@ -4828,4 +4826,97 @@ Deno.test("run.sh - a failed egress sidecar and its retry leave the work volumes
       await Deno.remove(bundle, { recursive: true });
     }
   }
+});
+
+/** A stand-in caffeinate that records its arguments, then exits with `status`. */
+async function installCaffeinateStub(harness: Harness, status: number) {
+  const path = `${harness.tmpDir}/bin/caffeinate`;
+  await Deno.writeTextFile(
+    path,
+    "#!/bin/sh\n" +
+      'printf "%s\\0" "$@" > "$VIBE_STUB_RECORD/caffeinate.args"\n' +
+      `exit ${status}\n`,
+  );
+  await Deno.chmod(path, 0o755);
+}
+
+Deno.test("run.sh - holds an idle-sleep assertion tied to its own PID (Issue #5738)", async () => {
+  // GRQ-23 slept through its hourly runs: macOS idle sleep suspended the
+  // container mid-run, so every run reached its deadline before the issue
+  // scan. `caffeinate -i -w <launcher PID>` keeps the host awake for exactly
+  // the launch's lifetime and ends by itself when the launcher does.
+  const harness = await setupHarness({ STUB_IMAGE_INSPECT_EXIT: "0" });
+  try {
+    await installCaffeinateStub(harness, 0);
+    const child = spawnLauncher(harness);
+    const output = await child.output();
+    const stderr = new TextDecoder().decode(output.stderr);
+    assertEquals(output.code, 0, stderr);
+    assert(
+      await waitForRecord(harness, "caffeinate", 10_000),
+      `caffeinate was never started: ${stderr}`,
+    );
+    assertEquals(await recorded(harness, "caffeinate"), [
+      "-i",
+      "-w",
+      String(child.pid),
+    ]);
+    assertStringIncludes(
+      new TextDecoder().decode(output.stdout) + stderr,
+      "idle-sleep assertion",
+    );
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+Deno.test("run.sh - a failing caffeinate never changes the launch (Issue #5738)", async () => {
+  // Best-effort: the assertion is a convenience, so a caffeinate that fails
+  // must neither stop the launch nor change its exit status.
+  const harness = await setupHarness({
+    STUB_IMAGE_INSPECT_EXIT: "0",
+    STUB_RUN_EXIT: "0",
+  });
+  try {
+    await installCaffeinateStub(harness, 1);
+    const outcome = await runLauncher(harness);
+    assertEquals(outcome.code, 0, outcome.stderr);
+    assert(await recorded(harness, "run"), "the container must still launch");
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+Deno.test({
+  name:
+    "run.sh - the real caffeinate assertion ends with the launcher (Issue #5738)",
+  ignore: Deno.build.os !== "darwin",
+  fn: async () => {
+    // No stub: the host's own caffeinate runs, and must be gone once the
+    // launcher has exited, so an owner's laptop sleeps normally between runs.
+    const harness = await setupHarness({ STUB_IMAGE_INSPECT_EXIT: "0" });
+    try {
+      const child = spawnLauncher(harness);
+      const output = await child.output();
+      assertEquals(
+        output.code,
+        0,
+        new TextDecoder().decode(output.stderr),
+      );
+      const pattern = `caffeinate -i -w ${child.pid}$`;
+      let alive = true;
+      for (let attempt = 0; attempt < 50 && alive; attempt++) {
+        const probe = await new Deno.Command("pgrep", {
+          args: ["-f", pattern],
+          stdout: "null",
+          stderr: "null",
+        }).output();
+        alive = probe.code === 0;
+        if (alive) await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      assertEquals(alive, false, "caffeinate outlived the launcher");
+    } finally {
+      await harness.cleanup();
+    }
+  },
 });

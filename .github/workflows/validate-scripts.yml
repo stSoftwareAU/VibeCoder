@@ -42,8 +42,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        # actions/checkout@v7.0.1
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # Issue #1891: the empty-array-expansion check below diffs the PR
@@ -184,8 +183,7 @@ jobs:
           echo "✅ No unexpectedly large files found"
 
       - name: Install deno
-        # denoland/setup-deno@v2.0.5
-        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           # Issue #4403 (GHA-SUPPLY-019): exact toolchain from the repo's single source of
           # truth (.deno-version, tied to the container image's Deno by test), never a
@@ -196,8 +194,7 @@ jobs:
       # every dependency and type-check the whole ~1,600-file worker graph
       # from zero. Keyed on the lockfile so a dependency bump invalidates it.
       - name: Cache Deno modules
-        # actions/cache@v6.1.0
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/deno
           key: deno-${{ runner.os }}-${{ hashFiles('worker/deno/deno.lock') }}
@@ -472,14 +469,12 @@ jobs:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
     steps:
       - name: Checkout code
-        # actions/checkout@v7.0.1
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Install deno
-        # denoland/setup-deno@v2.0.5
-        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           # Issue #4403 (GHA-SUPPLY-019): exact toolchain from the repo's single source of
           # truth (.deno-version, tied to the container image's Deno by test), never a
@@ -487,8 +482,7 @@ jobs:
           deno-version-file: .deno-version
 
       - name: Cache Deno modules
-        # actions/cache@v6.1.0
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/deno
           key: deno-${{ runner.os }}-${{ hashFiles('worker/deno/deno.lock') }}
@@ -540,14 +534,12 @@ jobs:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
     steps:
       - name: Checkout code
-        # actions/checkout@v7.0.1
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Install deno
-        # denoland/setup-deno@v2.0.5
-        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           # Issue #4403 (GHA-SUPPLY-019): exact toolchain from the repo's single source of
           # truth (.deno-version, tied to the container image's Deno by test), never a
@@ -555,8 +547,7 @@ jobs:
           deno-version-file: .deno-version
 
       - name: Cache Deno modules
-        # actions/cache@v6.1.0
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/deno
           key: deno-${{ runner.os }}-${{ hashFiles('worker/deno/deno.lock') }}
@@ -624,14 +615,12 @@ jobs:
 
     steps:
       - name: Checkout code
-        # actions/checkout@v7.0.1
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Install deno
-        # denoland/setup-deno@v2.0.5
-        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           # Issue #4403 (GHA-SUPPLY-019): exact toolchain from the repo's single source of
           # truth (.deno-version, tied to the container image's Deno by test), never a
@@ -642,8 +631,7 @@ jobs:
       # every dependency and type-check the whole ~1,600-file worker graph
       # from zero. Keyed on the lockfile so a dependency bump invalidates it.
       - name: Cache Deno modules
-        # actions/cache@v6.1.0
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/deno
           key: deno-${{ runner.os }}-${{ hashFiles('worker/deno/deno.lock') }}
@@ -747,14 +735,12 @@ jobs:
 
     steps:
       - name: Checkout code
-        # actions/checkout@v7.0.1
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Install deno
-        # denoland/setup-deno@v2.0.5
-        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           # Issue #4403 (GHA-SUPPLY-019): exact toolchain from the repo's single source of
           # truth (.deno-version, tied to the container image's Deno by test), never a
@@ -763,8 +749,7 @@ jobs:
 
       # Issue #2619: warm the Deno module cache across runs, as the validate job does.
       - name: Cache Deno modules
-        # actions/cache@v6.1.0
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/deno
           key: deno-${{ runner.os }}-${{ hashFiles('worker/deno/deno.lock') }}
@@ -803,8 +788,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        # actions/checkout@v7.0.1
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # The check compares the PR head against the whole history of the
@@ -812,8 +796,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install deno
-        # denoland/setup-deno@v2.0.5
-        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           # Issue #4403 (GHA-SUPPLY-019): exact toolchain from the repo's single source of
           # truth (.deno-version, tied to the container image's Deno by test), never a
@@ -822,8 +805,7 @@ jobs:
 
       # Issue #2619: warm the Deno module cache across runs, as the validate job does.
       - name: Cache Deno modules
-        # actions/cache@v6.1.0
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/deno
           key: deno-${{ runner.os }}-${{ hashFiles('worker/deno/deno.lock') }}

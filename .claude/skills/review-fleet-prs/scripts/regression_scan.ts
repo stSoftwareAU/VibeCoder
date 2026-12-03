@@ -335,12 +335,16 @@ function denoOptions(
 
 /** The test declarations and assertions of a test file, as statements. */
 export function protectedStatements(text: string, path = ""): string[] {
-  return statementsOf(text, path).filter((s) => s.kind !== "skip").map((s) => s.text);
+  return statementsOf(text, path).filter((s) => s.kind !== "skip").map((s) =>
+    s.text
+  );
 }
 
 /** The skip and focus markers of a test file. */
 export function skipMarkers(text: string, path = ""): string[] {
-  return statementsOf(text, path).filter((s) => s.kind === "skip").map((s) => s.text);
+  return statementsOf(text, path).filter((s) => s.kind === "skip").map((s) =>
+    s.text
+  );
 }
 
 function statementsOf(source: string, path: string): Statement[] {
@@ -451,12 +455,12 @@ export function compareFile(
   const headCount = countOf(head);
   const existingNames = new Set(
     base.filter((s) => s.kind === "declaration").map((s) => s.owner)
-      .filter((owner) => owner !== undefined),
+      .filter((owner): owner is string => owner !== undefined),
   );
   const localNames = new Set(existingNames);
   const previouslySkippedNames = new Set(
     base.filter((s) => s.kind === "skip").map((s) => s.owner)
-      .filter((owner) => owner !== undefined),
+      .filter((owner): owner is string => owner !== undefined),
   );
   const movedSkips = new Map<string, number>();
   for (const o of others) {
@@ -473,7 +477,9 @@ export function compareFile(
       beforeStatements.filter((s) =>
         s.kind === "declaration" && s.owner !== undefined &&
         !retainedNames.has(s.owner) && !localNames.has(s.owner)
-      ).map((s) => s.owner),
+      ).map((s) => s.owner).filter((owner): owner is string =>
+        owner !== undefined
+      ),
     );
     for (const owner of removedNames) {
       existingNames.add(owner);
@@ -492,7 +498,9 @@ export function compareFile(
       )
     ) {
       const removed = count - (after.get(key) ?? 0);
-      if (removed > 0) movedSkips.set(key, (movedSkips.get(key) ?? 0) + removed);
+      if (removed > 0) {
+        movedSkips.set(key, (movedSkips.get(key) ?? 0) + removed);
+      }
     }
     for (const [sq, n] of after) {
       const gained = n - (before.get(sq) ?? 0);

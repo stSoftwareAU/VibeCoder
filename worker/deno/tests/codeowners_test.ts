@@ -1,7 +1,8 @@
 /**
  * Tests for the CODEOWNERS parser and the committed `.github/CODEOWNERS`
  * coverage (Issue #2606): the privileged paths name a human owner, so they
- * are requested as reviewers (code-owner review itself is off: R14).
+ * are requested as reviewers (code-owner review is required on VibeCoder's
+ * main, Issue #5676, so they must approve).
  */
 
 import { assertEquals, assertThrows } from "@std/assert";

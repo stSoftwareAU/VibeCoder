@@ -39,6 +39,7 @@ import {
   CONFLICT_RESOLUTION_BUDGET,
   readResolutionAttempts,
 } from "../lib/merge_conflict_markers.ts";
+import { reviewHoldNeverCalled } from "./support/pr_live_state_stub.ts";
 import type { LogContext, Logger } from "../types.ts";
 
 const WORK_DIR = "/work";
@@ -193,6 +194,7 @@ Deno.test("drain fairness - a PR the lease deferred leads the next pass", async 
   const firstResolved: number[] = [];
   const first = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -217,6 +219,7 @@ Deno.test("drain fairness - a PR the lease deferred leads the next pass", async 
   const secondResolved: number[] = [];
   await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -236,6 +239,7 @@ Deno.test("drain fairness - a PR the lease deferred leads the next pass", async 
   const control: number[] = [];
   await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -260,6 +264,7 @@ Deno.test("drain fairness - a PR the deadline left behind leads the next pass", 
 
   const first = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -288,6 +293,7 @@ Deno.test("drain fairness - a PR the deadline left behind leads the next pass", 
   const resolved: number[] = [];
   await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -311,6 +317,7 @@ Deno.test("drain fairness - a PR the cap left behind leads the next pass", async
 
   const first = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -334,6 +341,7 @@ Deno.test("drain fairness - a PR the cap left behind leads the next pass", async
   const resolved: number[] = [];
   await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -357,6 +365,7 @@ Deno.test("drain fairness - the cursor is on the volume, not in the process", as
 
   await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -385,6 +394,7 @@ Deno.test("drain fairness - an attempt clears the streak", async () => {
   for (let pass = 0; pass < 2; pass++) {
     await drainConflictingPrs({
       // Issue #1774: this PR is still open at the claim point.
+      reviewHold: reviewHoldNeverCalled,
       prLiveState: () =>
         Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
       logger: makeSilentLogger(),
@@ -404,6 +414,7 @@ Deno.test("drain fairness - an attempt clears the streak", async () => {
   // The lease frees up and the PR is finally attempted.
   const attempted = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -436,6 +447,7 @@ Deno.test("drain fairness - an attempt that never ran leaves the streak standing
 
   await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -448,6 +460,7 @@ Deno.test("drain fairness - an attempt that never ran leaves the streak standing
 
   const stillborn = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -476,6 +489,7 @@ Deno.test("drain fairness - an attempt the watchdog cut short keeps its streak",
 
   await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -488,6 +502,7 @@ Deno.test("drain fairness - an attempt the watchdog cut short keeps its streak",
 
   const cutShort = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: makeSilentLogger(),
@@ -521,6 +536,7 @@ Deno.test("drain visibility - a starved PR gets exactly one comment per streak",
   const runPass = () =>
     drainConflictingPrs({
       // Issue #1774: this PR is still open at the claim point.
+      reviewHold: reviewHoldNeverCalled,
       prLiveState: () =>
         Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
       logger: makeSilentLogger(),
@@ -567,6 +583,7 @@ Deno.test("drain visibility - a starved PR gets exactly one comment per streak",
   for (let pass = 0; pass < 3; pass++) {
     await drainConflictingPrs({
       // Issue #1774: this PR is still open at the claim point.
+      reviewHold: reviewHoldNeverCalled,
       prLiveState: () =>
         Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
       logger: makeSilentLogger(),
@@ -596,6 +613,7 @@ Deno.test("drain visibility - five deferrals spend neither budget", async () => 
   for (let pass = 0; pass < 5; pass++) {
     const result = await drainConflictingPrs({
       // Issue #1774: this PR is still open at the claim point.
+      reviewHold: reviewHoldNeverCalled,
       prLiveState: () =>
         Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
       logger: makeSilentLogger(),
@@ -660,6 +678,7 @@ Deno.test("drain visibility - the summary carries the streak, not just the stop"
   for (let pass = 0; pass < 2; pass++) {
     await drainConflictingPrs({
       // Issue #1774: this PR is still open at the claim point.
+      reviewHold: reviewHoldNeverCalled,
       prLiveState: () =>
         Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
       logger: makeSilentLogger(),
@@ -675,6 +694,7 @@ Deno.test("drain visibility - the summary carries the streak, not just the stop"
   const log = makeRecordingLogger();
   const result = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: log,
@@ -710,6 +730,7 @@ Deno.test("drain fairness - a broken volume costs fairness, never the pass", asy
 
   const failed = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: log,
@@ -750,6 +771,7 @@ Deno.test("drain visibility - a notice that cannot be posted warns and is retrie
 
   const result = await drainConflictingPrs({
     // Issue #1774: this PR is still open at the claim point.
+    reviewHold: reviewHoldNeverCalled,
     prLiveState: () =>
       Promise.resolve({ open: true, mergeable: "CONFLICTING" }),
     logger: log,

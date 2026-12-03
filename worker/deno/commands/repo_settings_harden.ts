@@ -13,7 +13,8 @@
  * secret scanning + push protection; a private or internal repository needs
  * the paid GitHub Secret Protection add-on, so that step is skipped and the
  * skip printed (Issue #2225). Code-owner review is turned **off** wherever a
- * ruleset requires it: the fleet reviewer App cannot be a code owner, and its
+ * ruleset requires it, except on VibeCoder, whose own ruleset requires it
+ * (Issue #5676): the fleet reviewer App cannot be a code owner, and its
  * approval is the gate. `--require-code-owner-review` and its older spelling
  * `--require-reviews` are retired and refused, so a script still passing
  * them learns why rather than having the flag silently ignored.
@@ -74,7 +75,7 @@ export function parseAllowActionArg(value: unknown): string[] {
 export const repoSettingsHardenCommand: Command = {
   name: "repo-settings-harden",
   description:
-    "Plan (default) or apply (--apply) the repository-settings hardening the Actions audit reports: read-only token, no approve-PRs, SHA-pin enforcement, action allow-list, secret scanning, one approving review on the default branch (never on a direct-push branch), and code-owner review turned off (the fleet reviewer App cannot be a code owner); the allow-list follows composite actions' own uses: and --allow-action adds more (Issues #4397 #4398 #4401 #4424 #2680)",
+    "Plan (default) or apply (--apply) the repository-settings hardening the Actions audit reports: read-only token, no approve-PRs, SHA-pin enforcement, action allow-list, secret scanning, one approving review on the default branch (never on a direct-push branch), and code-owner review turned off (the fleet reviewer App cannot be a code owner), except on VibeCoder, whose own ruleset requires it; the allow-list follows composite actions' own uses: and --allow-action adds more (Issues #4397 #4398 #4401 #4424 #2680)",
   execute(
     args: Record<string, unknown>,
     _config: WorkerConfig,
@@ -108,7 +109,8 @@ export async function runHardenCommand(
     return {
       success: false,
       message: "--require-code-owner-review / --require-reviews are " +
-        "retired: code-owner review is now turned off, never on, because " +
+        "retired: code-owner review is now turned off, never on, " +
+        "except on VibeCoder, whose own ruleset requires it, because " +
         "the fleet reviewer App cannot be a code owner and its approval " +
         "is the gate",
     };

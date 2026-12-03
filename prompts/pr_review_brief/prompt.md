@@ -28,15 +28,19 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    Chain") is not unrelated: it is part of the PR, so do not ask for it to be
    reverted as unrelated to the issue. Review it for correctness like any
    other change. A change that clears a dependency audit that is red on this PR
-   is not unrelated: every PR red on an advisory fixes it itself, even when another
-   PR carries the same fix (`prompts/ci_fix/prompt.md`, "Dependency
-   audit failures"). Review it for correctness like any other change.
+   is not unrelated: a suitable fix due under policy belongs in the PR even when another PR carries it. Apply the canonical [release-age selection rule](https://github.com/stSoftwareAU/VibeCoder/blob/main/SECURITY.md#-release-age-quarantine--dependencies-and-host-toolchains) (Issue #5751) and fix-aware advisory policy (Issue #5717). Reject automatic age bypasses, unverified or yanked pins, or fake green checks. Prefer the previous eligible version over an immature optional upgrade; do not demand waiting for the newest release. Confirmed unchanged base exposure with no suitable fix must pass dependency qualification with an explicit tracked-risk finding, not be repeatedly repaired or counted as a new regression. Verify resolved dependency identity and exposure; reject new or worsened exposure and unknown results. Review for correctness like any other change.
    A change to existing production behaviour (what running code computes or
    does for inputs it already handled) that the change's description does not
    call out plainly as a behaviour change is a blocking finding.
 3. Look for correctness bugs, unhandled edge cases, security problems
    (injection, secrets, unsafe permissions in workflows), race conditions
-   and regressions for existing callers.
+   and regressions for existing callers. For CI, release and deployment
+   changes apply the organisation-wide
+   [default-branch release standard](https://github.com/stSoftwareAU/VibeCoder/blob/main/CODING-STANDARDS.md#the-default-branch-is-always-releasable):
+   release qualification and independent reviews are pre-merge; delivery is
+   automatic after merge, without a second Quality or CVE gate. Flag a
+   skipped required pre-merge check, bypass, duplicate post-merge
+   validation or unverified artefact reuse. Preserve delivery safety.
 4. Check the tests against the repository's canonical testing guidance.
    New behaviour and real bug fixes usually need a test that would fail on
    the externally meaningful regression; existing coverage may suffice.
