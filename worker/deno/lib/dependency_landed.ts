@@ -156,10 +156,12 @@ async function productionRevision(
   branch: string,
   ghFn: GhCommandFn,
 ): Promise<string | undefined> {
-  const deployments = JSON.parse(await ghFn([
-    "api",
-    `repos/${repo}/deployments?environment=production&per_page=1`,
-  ])) as {
+  const deployments = JSON.parse(
+    await ghFn([
+      "api",
+      `repos/${repo}/deployments?environment=production&per_page=1`,
+    ]),
+  ) as {
     id?: number;
     sha?: string;
     environment?: string;
@@ -173,10 +175,12 @@ async function productionRevision(
     !Number.isSafeInteger(deployment.id) || deployment.id! <= 0 ||
     typeof deployment.sha !== "string" || !SHA_PATTERN.test(deployment.sha)
   ) return undefined;
-  const statuses = JSON.parse(await ghFn([
-    "api",
-    `repos/${repo}/deployments/${deployment.id}/statuses?per_page=1`,
-  ])) as { state?: string }[];
+  const statuses = JSON.parse(
+    await ghFn([
+      "api",
+      `repos/${repo}/deployments/${deployment.id}/statuses?per_page=1`,
+    ]),
+  ) as { state?: string }[];
   if (!Array.isArray(statuses) || statuses[0]?.state !== "success") {
     return undefined;
   }
@@ -195,14 +199,14 @@ async function mergedFinalRollupRevisions(
   const milestoneBranch = createMilestoneBranchName(milestone);
   if (!isValidBranchName(milestoneBranch)) return [];
   const owner = repo.split("/")[0]!;
-  const pulls = JSON.parse(await ghFn([
-    "api",
-    `repos/${repo}/pulls?state=closed&base=${
-      encodeURIComponent(branch)
-    }&head=${
-      encodeURIComponent(owner + ":" + milestoneBranch)
-    }&per_page=100`,
-  ])) as {
+  const pulls = JSON.parse(
+    await ghFn([
+      "api",
+      `repos/${repo}/pulls?state=closed&base=${
+        encodeURIComponent(branch)
+      }&head=${encodeURIComponent(owner + ":" + milestoneBranch)}&per_page=100`,
+    ]),
+  ) as {
     head?: { sha?: string };
     merged_at?: string;
     merge_commit_sha?: string;

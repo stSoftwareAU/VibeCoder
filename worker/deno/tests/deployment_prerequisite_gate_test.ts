@@ -315,11 +315,11 @@ Deno.test("a deployment lookup that rejects keeps the prerequisite held", async 
       fetcher,
       undefined,
       makeScope(
-      "M",
-      ["M"],
-      () => Promise.resolve(true),
-      () => Promise.reject(new Error("gh api failed")),
-    ),
+        "M",
+        ["M"],
+        () => Promise.resolve(true),
+        () => Promise.reject(new Error("gh api failed")),
+      ),
     ),
     true,
   );
@@ -356,23 +356,34 @@ function makeLiveGh(state: { rollupMerged: boolean; deploymentState: string }) {
       return Promise.resolve("main\n");
     }
     if (url === `repos/${REPO}/deployments?environment=production&per_page=1`) {
-      return Promise.resolve(JSON.stringify(state.rollupMerged ? [{
-        id: 42,
-        sha: LIVE_DEPLOYED_SHA,
-        environment: "production",
-        production_environment: true,
-      }] : []));
+      return Promise.resolve(JSON.stringify(
+        state.rollupMerged
+          ? [{
+            id: 42,
+            sha: LIVE_DEPLOYED_SHA,
+            environment: "production",
+            production_environment: true,
+          }]
+          : [],
+      ));
     }
     if (url === `repos/${REPO}/deployments/42/statuses?per_page=1`) {
-      return Promise.resolve(JSON.stringify([{ state: state.deploymentState }]));
+      return Promise.resolve(
+        JSON.stringify([{ state: state.deploymentState }]),
+      );
     }
     if (url === `repos/${REPO}/compare/main...${LIVE_DEPLOYED_SHA}`) {
       return Promise.resolve("behind");
     }
-    if (url === `repos/${REPO}/compare/${LIVE_DEPLOYED_SHA}...${LIVE_MERGED_SHA}`) {
+    if (
+      url === `repos/${REPO}/compare/${LIVE_DEPLOYED_SHA}...${LIVE_MERGED_SHA}`
+    ) {
       return Promise.resolve("diverged");
     }
-    if (url === `repos/${REPO}/compare/${LIVE_DEPLOYED_SHA}...${LIVE_DEPLOYED_SHA}`) {
+    if (
+      url ===
+        `repos/${REPO}/compare/${LIVE_DEPLOYED_SHA}...${LIVE_DEPLOYED_SHA}`
+    ) {
       return Promise.resolve("identical");
     }
     if (url.startsWith(`repos/${REPO}/pulls?state=closed&base=main&head=`)) {
@@ -480,7 +491,13 @@ Deno.test("a partial rollup must be successfully deployed before verification is
 
   state.rollupMerged = true;
   for (
-    const deploymentState of ["pending", "failure", "queued", "in_progress", "waiting"]
+    const deploymentState of [
+      "pending",
+      "failure",
+      "queued",
+      "in_progress",
+      "waiting",
+    ]
   ) {
     state.deploymentState = deploymentState;
     assertEquals(
