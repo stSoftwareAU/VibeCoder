@@ -229,7 +229,10 @@ Deno.test("ci_fix - actionable advisory repair uses eligible versions and verifi
   ) {
     assertStringIncludes(prompt, phrase);
   }
-  assertEquals(prompt.includes("read `git diff -- Cargo.lock deno.lock`"), false);
+  assertEquals(
+    prompt.includes("read `git diff -- Cargo.lock deno.lock`"),
+    false,
+  );
   assertEquals(/\{\{[A-Z_]+\}\}/.test(prompt), false);
 });
 
