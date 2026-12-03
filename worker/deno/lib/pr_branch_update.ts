@@ -41,6 +41,7 @@ import {
   logBaseRefreshDecision,
   persistBaseRefreshCounter,
 } from "./repair_base_merge_4943.ts";
+import type { DeliveredFixOverlap } from "./delivered_fix_overlap.ts";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -382,6 +383,21 @@ export interface PrBranchExecutionDeps {
     prNumber: number,
     baseBranch: string,
   ) => Promise<Result<void>>;
+  /**
+   * Delivered-fix overlap check for behind-only updates (Issue #5691).
+   *
+   * GitHub's update-branch merge happens server-side, where the delivered-fix
+   * guard never sees it. When this is set, a behind PR whose own files overlap
+   * what the base delivered — or whose overlap could not be checked — is
+   * updated through the guarded local merge instead of `requestReadyRefresh`;
+   * an independent PR keeps the GitHub refresh. Omit it and every behind PR
+   * takes the GitHub refresh exactly as before.
+   */
+  deliveredFixOverlap?: (
+    repo: string,
+    baseBranch: string,
+    headBranch: string,
+  ) => Promise<DeliveredFixOverlap>;
 }
 
 /**
@@ -1214,7 +1230,49 @@ export async function executePrBranchUpdates(
     // A plain behind update is not conflict repair. Route it through the
     // shared ready-check and per-base owner; actual conflicts keep the local
     // repair path below as the explicit exception.
-    if (action.reason === "behind" && deps.requestReadyRefresh) {
+    // Issue #5691: GitHub's update-branch merge is server-side and never
+    // passes the delivered-fix guard. A PR that overlaps a fix the base
+    // delivered — or that could not be checked — keeps the lock it holds and
+    // falls through to the guarded local merge below; an independent PR keeps
+    // the GitHub refresh.
+    let routeThroughGuardedMerge = false;
+    if (
+      action.reason === "behind" && deps.requestReadyRefresh &&
+      deps.deliveredFixOverlap
+    ) {
+      const overlap = await deps.deliveredFixOverlap(
+        action.repo,
+        action.baseBranch,
+        action.branchName,
+      );
+      if (overlap.status === "overlap") {
+        routeThroughGuardedMerge = true;
+        const shown = overlap.files.slice(0, 5).join(", ");
+        const extra = overlap.files.length > 5
+          ? ` and ${overlap.files.length - 5} more`
+          : "";
+        deps.logger.info(
+          `PR #${action.prNumber} (${action.branchName}) overlaps a fix the ` +
+            `base delivered (${shown}${extra}) — updating through the guarded ` +
+            `local merge so the delivered-fix guard checks the result ` +
+            `(Issue #5691)`,
+          { repo: action.repo, prNumber: action.prNumber },
+        );
+      } else if (overlap.status === "unknown") {
+        routeThroughGuardedMerge = true;
+        deps.logger.info(
+          `PR #${action.prNumber} (${action.branchName}) could not be checked ` +
+            `against delivered fixes (${overlap.detail}) — updating through ` +
+            `the guarded local merge (Issue #5691)`,
+          { repo: action.repo, prNumber: action.prNumber },
+        );
+      }
+    }
+
+    if (
+      action.reason === "behind" && deps.requestReadyRefresh &&
+      !routeThroughGuardedMerge
+    ) {
       // The shared policy takes its own per-base lock on the repository's
       // oldest PR, which can be this very PR. Release this PR's lock first
       // so the policy never contends with the lane that called it.

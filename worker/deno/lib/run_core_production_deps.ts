@@ -137,6 +137,7 @@ import {
 } from "./branch_refresh_refusal_streak.ts";
 import { checkPrBaseIntegrity } from "./pr_base_integrity.ts";
 import { requestReadyBranchUpdate } from "./required_branch_checks_4613.ts";
+import { fetchDeliveredFixOverlap } from "./delivered_fix_overlap.ts";
 import { readPrLiveState } from "./pr_live_state.ts";
 import { TimelineCache } from "./timeline_cache.ts";
 import { TimelineBatchRegistry } from "./timeline_batch_registry.ts";
@@ -3369,6 +3370,10 @@ export async function createProductionRunCoreDeps(
               "branch-update-loop",
               workDir,
             ),
+          // Issue #5691: a behind PR overlapping a fix the base delivered (or
+          // uncheckable) takes the guarded local merge, not update-branch.
+          deliveredFixOverlap: (repo, base, head) =>
+            fetchDeliveredFixOverlap(repo, base, head, runGhCommand),
           // Issue #394: this lane works in its **own** worktree, never in the
           // shared `${WORK_DIR}/<repo>` clone. `setupRepo` opens with
           // `reset --hard` + `clean -fd` + `checkout <default>`, so running it

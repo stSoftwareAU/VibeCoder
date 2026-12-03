@@ -59,6 +59,7 @@ import { resolveRunId } from "../lib/audit_journal.ts";
 import { prBranchFailureStatePath } from "../lib/pr_branch_update_failure_streak.ts";
 import { makeIsMergeQueueBase } from "../lib/merge_queue_runtime.ts";
 import { requestReadyBranchUpdate } from "../lib/required_branch_checks_4613.ts";
+import { fetchDeliveredFixOverlap } from "../lib/delivered_fix_overlap.ts";
 
 // Re-export library functions for external use
 export {
@@ -495,6 +496,10 @@ export const prMaintenanceCommand: PrMaintenanceCommand = {
             "pr-maintenance",
             workDir || undefined,
           ),
+        // Issue #5691: a behind PR overlapping a fix the base delivered (or
+        // uncheckable) takes the guarded local merge, not update-branch.
+        deliveredFixOverlap: (repo, base, head) =>
+          fetchDeliveredFixOverlap(repo, base, head, runGhCommand),
         setupRepo: async (repo: string, wd: string) => {
           const cmdResult = await setupRepo(repo, wd);
           if (!cmdResult.success) {

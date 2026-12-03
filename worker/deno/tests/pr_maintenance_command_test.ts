@@ -483,17 +483,28 @@ ghTest(
   },
 );
 
+/** What the base delivered since the strict-base PR's merge base (Issue #5691). */
+const DELIVERED_FILES = ["src/billing/cap.ts"];
+
 /**
  * Run `update-open-pr-branches` over one strict-base behind PR whose fleet
  * comments are authored by `author`. With `seedOwner` the base is already
  * owned by that author, so a refresh that trusts `author` is suppressed and
  * one that does not trust it pushes again. Returns the `update-branch` PUT
  * count, seed included.
+ *
+ * The delivered-fix overlap check (Issue #5691) is answered from the compare
+ * API: the base delivered {@link DELIVERED_FILES} and the branch changed
+ * `branchFiles` (by default a disjoint file, so the PR is independent and
+ * keeps the GitHub refresh). Each compare range asked for is appended to
+ * `compares` when given.
  */
 async function strictRefreshPutCount(
   author: string,
   config: Partial<WorkerConfig>,
   seedOwner: boolean,
+  branchFiles: string[] = ["src/feature/report.ts"],
+  compares?: string[],
 ): Promise<number> {
   _resetMergeQueueMemo();
   const refresh = strictRefreshFixture(MERGE_QUEUE_REPO, "main", author);
@@ -504,6 +515,23 @@ async function strictRefreshPutCount(
       stdout,
       stderr: "",
     });
+    // Issue #5691: the delivered-fix overlap check's two compare calls.
+    const compareFiles: Record<string, string[]> = {
+      // head...base: what the base delivered since the merge base.
+      [`repos/${MERGE_QUEUE_REPO}/compare/issue-42-fix-bug...main`]:
+        DELIVERED_FILES,
+      // base...head: the branch's own changes.
+      [`repos/${MERGE_QUEUE_REPO}/compare/main...issue-42-fix-bug`]:
+        branchFiles,
+    };
+    const comparePath = args[1] ?? "";
+    if (
+      args.length === 4 && args[0] === "api" && comparePath in compareFiles &&
+      args[2] === "--jq" && args[3] === "[.files[]?.filename]"
+    ) {
+      compares?.push(comparePath.slice(comparePath.lastIndexOf("/") + 1));
+      return ok(JSON.stringify(compareFiles[comparePath]));
+    }
     if (args[0] === "pr" && args[1] === "list") {
       return ok(JSON.stringify([{
         number: 42,
@@ -582,12 +610,25 @@ async function strictRefreshPutCount(
 ghTest(
   "pr-maintenance command - update-open-pr-branches refreshes a strict-base PR with the loaded fleet identity (Issue #4613)",
   async () => {
+    const compares: string[] = [];
     assertEquals(
-      await strictRefreshPutCount("VibeCoderST", {
-        fleetPrAuthors: ["VibeCoderST"],
-      }, false),
+      await strictRefreshPutCount(
+        "VibeCoderST",
+        {
+          fleetPrAuthors: ["VibeCoderST"],
+        },
+        false,
+        undefined,
+        compares,
+      ),
       1,
     );
+    // Positive control (Issue #5691): the refresh above followed an overlap
+    // check that asked for both sides, delivered (head...base) first.
+    assertEquals(compares, [
+      "issue-42-fix-bug...main",
+      "main...issue-42-fix-bug",
+    ]);
   },
 );
 
@@ -611,6 +652,44 @@ for (
     },
   );
 }
+
+// A behind PR whose own files overlap a fix the base delivered is not handed
+// to GitHub's update-branch, where the delivered-fix guard never sees the
+// merge: it takes the guarded local merge instead (Issue #5691). The local
+// merge's clone goes to the fake gh, which refuses it, so the update fails at
+// setup inside the test's temp work dir — only the routing is asserted.
+ghTest(
+  "pr-maintenance command - update-open-pr-branches routes a PR overlapping a delivered fix away from update-branch (Issue #5691)",
+  async () => {
+    const logged: string[] = [];
+    const originalError = console.error;
+    console.error = (...data: unknown[]) => {
+      logged.push(data.map(String).join(" "));
+    };
+    let puts: number;
+    try {
+      puts = await strictRefreshPutCount(
+        "VibeCoderST",
+        { fleetPrAuthors: ["VibeCoderST"] },
+        false,
+        ["src/billing/cap.ts", "tests/billing/cap_test.ts"],
+      );
+    } finally {
+      console.error = originalError;
+    }
+    assertEquals(puts, 0);
+    const overlapLine = logged.find((line) =>
+      line.includes("overlaps a fix the base delivered")
+    );
+    assertEquals(
+      overlapLine?.includes("src/billing/cap.ts"),
+      true,
+      `expected an overlap log naming src/billing/cap.ts, got: ${
+        JSON.stringify(logged)
+      }`,
+    );
+  },
+);
 
 // ============================================================================
 // Unknown operation

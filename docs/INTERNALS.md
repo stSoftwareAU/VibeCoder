@@ -3661,6 +3661,16 @@ branch that the guard finds clear is revalidated with the stricter resolution
 gate; only the milestone sync does this;
 no full CI runs per sync.
 
+The branch-update loop (`executePrBranchUpdates`, `pr_branch_update.ts`) asks
+the compare API (`fetchDeliveredFixOverlap`, `delivered_fix_overlap.ts`)
+whether the base delivered changes overlapping a behind PR's own files: the
+same path, or a shared module stem once test markers are stripped. An
+overlapping PR, or one the check could not read, is updated through the guarded
+local merge (`updatePrBranch`) instead of GitHub's `update-branch`, so a
+regression is undone and reported as a failed update with the evidence; an
+independent PR keeps the GitHub refresh. Milestone branches already pass
+through the guard on every sync. Issue #5691.
+
 ```mermaid
 flowchart TD
     M["merge of origin/base<br/>into the branch"] --> G{"checkDeliveredFixes"}
@@ -3679,7 +3689,7 @@ flowchart TD
 | Milestone sync (`syncMilestoneBranchWithDefault`, `git_pull.ts`), including the milestone to default rollup | `withDeliveredFixGuard` wraps the merge gate and the resolution gate, for clean merges and resolved conflicts. A regression fails the gate with evidence so the gate-repair rung (Issue #1965) reconciles it; the prompt says the base's delivered behaviour is the approved intent and stale tests are updated, never the obsolete value restored. An unverified guard fails as check-could-not-run (not charged). |
 | PR merge-conflict resolution (`verifyMergeBeforePush`, `merge_fast_checks.ts`) | After the fast checks pass, `verifyMergeBeforePush` calls `checkDeliveredFixes` directly (not the `withDeliveredFixGuard` wrapper); a regression spends a repair round like a failed check; a guard that cannot run defers the push. |
 | PR raise and pre-push repair merges (`mergeOntoBase`, `pr_raise_sync.ts`) | The merge is undone with `git reset --keep <pre-merge sha>` and declined with the evidence. At PR raise the decline goes to the one-pass agent merge (`runDeclinedRebasePass`), whose prompt carries the same rule; on a pre-push merge the fix is pushed without the base. |
-| `mergeBaseIntoBranch` (`git_pull.ts`): work-start sync, `updatePrBranch`, `ensurePrMergeable` | The same undo-and-fail, so the branch is left behind with the evidence in the error, rather than pushing the regression. A GitHub-side `update-branch` refresh is not guarded. |
+| `mergeBaseIntoBranch` (`git_pull.ts`): work-start sync, `updatePrBranch`, `ensurePrMergeable` | The same undo-and-fail, so the branch is left behind with the evidence in the error, rather than pushing the regression. A GitHub-side `update-branch` refresh is not guarded, so the branch-update loop sends a behind PR that overlaps a delivered fix (or cannot be checked) through `updatePrBranch` instead (Issue #5691). |
 | `runDeclinedRebasePass` (`branch_conflict_pass.ts`) | After the agent's pass the guard runs against the pre-attempt tip; a regression or unverified guard restores the tip and hands off. |
 
 The repair rule (`DELIVERED_FIX_REPAIR_RULE`) rides in the gate-repair prompt, the declined-rebase pass and the CI-fix prompt (`{{DELIVERED_FIX_REPAIR_RULE}}` in `prompts/ci_fix/prompt.md`). A CI-fix run on a branch already level with its base meets no guard, so the rule there covers a failing test that expects a value or behaviour contradicted by the current trusted base, even after synchronisation: the repair reads base files and history and preserves the delivered behaviour unless an explicitly authorised new contract change is independently reviewed.

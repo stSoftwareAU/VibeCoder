@@ -349,7 +349,7 @@ function baseName(path: string): string {
 }
 
 /** Prose, lockfiles and `docs/` never carry a fix's behaviour, so they are not checked. */
-function isExcludedPath(path: string): boolean {
+export function isExcludedPath(path: string): boolean {
   const lower = path.toLowerCase();
   if (EXCLUDED_EXTENSIONS.some((ext) => lower.endsWith(ext))) return true;
   const name = baseName(path);
