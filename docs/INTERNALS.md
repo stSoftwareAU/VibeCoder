@@ -3602,9 +3602,10 @@ flowchart TD
 
 A merge can be textually clean and still undo a fix the base delivered after a
 branch was cut or an issue was reviewed: a stale test expectation or an
-obsolete value comes back, or a line the fix added disappears. Labels and
-priority do not matter. `checkDeliveredFixes` compares the merged tree with
-what the trusted base tip changed since the branch's merge base with it (the
+obsolete value comes back, a line the fix added disappears, or a declaration
+the fix added is duplicated by a clean merge. Labels and priority do not
+matter. `checkDeliveredFixes` compares the merged tree with what the trusted
+base tip changed since the branch's merge base with it (the
 "delivered fixes"). Prose, lockfiles and `docs/` are not checked. Issue #5691.
 
 - **`restores-obsolete-value`**: a numeric value of three or more digits
@@ -3635,13 +3636,18 @@ what the trusted base tip changed since the branch's merge base with it (the
   result than the branch's own copies plus the delivered copies.
 - **`duplicates-delivered-line`**: a clean merge where the base and the branch
   each independently added the same declaration line at different places, so Git
-  kept both copies. The line must be one the fix added and declaration-shaped,
-  where a duplicate is a compile error. In `.rs` files only: a Rust `static` or
-  `const` item or a `use` line. In all other files only: a JS/TS `import`, or an
-  unindented top-level `const`, `let`, `var`, `function`, `class`, `interface`,
-  `enum` or `type`. It is reported when the result holds more copies than both
-  the base tip and the branch's own version. Repeated indented statement
-  boilerplate (`let dir = tempdir();` in two tests) is legitimate and not
+  kept both copies. The line must be one the fix added and of a shape whose
+  duplicate in one block is a compile error. In `.rs` files only: a Rust
+  `static` or `const` item or a `use` line, at any indentation. In JS/TS files
+  only (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`): an
+  `import` line, or an unindented top-level `const`, `let`, `function`, `class`
+  or `type` (optionally `export`ed). No other file type is checked, and `var`,
+  `interface` and `enum` are not (they may legally be redeclared or merged). It
+  is reported when the result holds more copies than both the base tip and the
+  branch's own version, and two copies sit at the same indentation in the same
+  block (no non-blank line between them is indented less). Copies in separate
+  scopes (two `mod` blocks or two function bodies) and repeated statement
+  boilerplate (`let dir = tempdir();` in two tests) are legitimate and not
   reported.
 
 Each finding cites the file, the line and up to three delivering commits. A git

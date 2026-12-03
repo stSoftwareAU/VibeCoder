@@ -878,7 +878,7 @@ Deno.test("describeDeliveredFixFindings lays out each finding and the closing in
   );
   assertEquals(
     lines[3],
-    "Reconcile this branch's stale tests and consumers to the delivered behaviour; never restore the obsolete value to make an old test pass.",
+    "Reconcile this branch's stale tests and consumers to the delivered behaviour; never restore the obsolete value to make an old test pass; where a declaration is duplicated, keep one copy.",
   );
 
   const many = Array.from(

@@ -28,6 +28,7 @@ import { mergeOntoBase } from "../lib/pr_raise_sync.ts";
 import {
   checkDeliveredFixes,
   type DeliveredFixFinding,
+  type DeliveredFixGuardOutcome,
 } from "../lib/delivered_fix_guard.ts";
 
 const BRANCH = "milestone/replay";
@@ -141,6 +142,132 @@ Deno.test("a clean merge that keeps two copies of a Rust static is regressed, na
   });
 });
 
+Deno.test("a repair commit that deletes one duplicated copy is clear and keeps the line once", async () => {
+  await withTempDir(async (dir) => {
+    const { merged, sinceRef } = await mergedOutcome(
+      dir,
+      RUST_PATH,
+      DUPLICATING_BASE,
+      DUPLICATING_BRANCH,
+    );
+    assertEquals(occurrences(merged, STATIC_LINE), 2, "fixture holds it twice");
+    const lines = merged.split("\n");
+    lines.splice(lines.lastIndexOf(STATIC_LINE), 1);
+    const repaired = lines.join("\n");
+    await Deno.writeTextFile(`${dir}/${RUST_PATH}`, repaired);
+    await git(dir, ["add", "-A"]);
+    await git(dir, [
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@example.com",
+      "commit",
+      "-q",
+      "-m",
+      "Keep one copy of the counter",
+    ]);
+
+    const outcome = await checkDeliveredFixes({
+      git: realGit(dir),
+      sinceRef,
+      baseRef: "main",
+    });
+
+    assertEquals(occurrences(repaired, STATIC_LINE), 1);
+    assertEquals(outcome.status, "clear");
+  });
+});
+
+/** Rust `mod a` and `mod b`, each with room for one inserted line at its top. */
+function twoMods(insideA = "", insideB = ""): string {
+  const block = (name: string, inside: string) => [
+    `mod ${name} {`,
+    ...(inside === "" ? [] : [inside]),
+    `    fn ${name}_one() {}`,
+    ...filler(`${name} body`).map((l) => `    ${l}`),
+    "}",
+  ];
+  return [
+    "// mods",
+    ...block("a", insideA),
+    ...filler("gap"),
+    ...block("b", insideB),
+  ].join("\n") + "\n";
+}
+
+/** One `mod tests` holding two test fns, each with room for a line above it. */
+function oneTestsMod(aboveOne = "", aboveTwo = ""): string {
+  const at = (line: string) => line === "" ? [] : [line];
+  return [
+    "mod tests {",
+    ...filler("lead").map((l) => `    ${l}`),
+    ...at(aboveOne),
+    "    fn test_one() {",
+    "        one();",
+    "    }",
+    ...filler("gap").map((l) => `    ${l}`),
+    ...at(aboveTwo),
+    "    fn test_two() {",
+    "        two();",
+    "    }",
+    "}",
+  ].join("\n") + "\n";
+}
+
+Deno.test("Rust duplicates are reported only when both copies share one block", async () => {
+  await withTempDir(async (dir) => {
+    const use = "    use super::*;";
+    const indented = `    ${STATIC_LINE}`;
+    const sinceRef = await buildMilestoneHistory(
+      dir,
+      [
+        {
+          onMain: true,
+          subject: BASE_SUBJECT,
+          files: {
+            "src/mods.rs": twoMods(use, ""),
+            "src/fns.rs": render({ insideFirst: indented, editFirst: true }),
+            "src/tests.rs": oneTestsMod(indented, ""),
+          },
+        },
+        {
+          onMain: false,
+          subject: "Name temp files uniquely in the branch",
+          files: {
+            "src/mods.rs": twoMods("", use),
+            "src/fns.rs": render({ insideSecond: indented, editSecond: true }),
+            "src/tests.rs": oneTestsMod("", indented),
+          },
+        },
+      ],
+      {
+        "src/mods.rs": twoMods(),
+        "src/fns.rs": render(),
+        "src/tests.rs": oneTestsMod(),
+      },
+    );
+    await git(dir, ["merge", "-q", "--no-edit", "main"]);
+    const read = (path: string) => Deno.readTextFile(`${dir}/${path}`);
+    assertEquals(occurrences(await read("src/mods.rs"), use), 2);
+    assertEquals(occurrences(await read("src/fns.rs"), indented), 2);
+    assertEquals(occurrences(await read("src/tests.rs"), indented), 2);
+
+    const outcome = await checkDeliveredFixes({
+      git: realGit(dir),
+      sinceRef,
+      baseRef: "main",
+    });
+
+    // Separate `mod` blocks and separate fn bodies are legal; one mod is not.
+    assertEquals(outcome.status, "regressed");
+    if (outcome.status !== "regressed") return;
+    assertEquals(
+      outcome.findings.map((f) => [f.kind, f.path, f.evidence]),
+      [["duplicates-delivered-line", "src/tests.rs", STATIC_LINE]],
+    );
+  });
+});
+
 Deno.test("the same line added at the same position by both sides merges to one copy and is clear", async () => {
   await withTempDir(async (dir) => {
     const { outcome, merged } = await mergedOutcome(
@@ -237,11 +364,19 @@ Deno.test("mergeOntoBase undoes a clean merge that duplicates a delivered declar
   });
 });
 
-/** One file per line, all in one history; returns the findings per path. */
+/** One file per line, all in one history; returns the status and findings. */
 async function findingsForDuplicatedLines(
   lines: Array<{ path: string; line: string }>,
-) {
-  let result: DeliveredFixFinding[] = [];
+): Promise<
+  {
+    status: DeliveredFixGuardOutcome["status"];
+    findings: DeliveredFixFinding[];
+  }
+> {
+  let result: {
+    status: DeliveredFixGuardOutcome["status"];
+    findings: DeliveredFixFinding[];
+  } = { status: "clear", findings: [] };
   await withTempDir(async (dir) => {
     const files = (v: (l: string) => Variant) =>
       Object.fromEntries(
@@ -269,7 +404,10 @@ async function findingsForDuplicatedLines(
       sinceRef,
       baseRef: "main",
     });
-    result = outcome.status === "regressed" ? outcome.findings : [];
+    result = {
+      status: outcome.status,
+      findings: outcome.status === "regressed" ? outcome.findings : [],
+    };
   });
   return result;
 }
@@ -299,7 +437,11 @@ Deno.test("each declaration shape is recognised when duplicated, scoped by file 
     { path: "src/scoped.rs", line: 'import { unique } from "./unique.ts";' },
     { path: "src/scoped2.rs", line: "class TempNamer {}" },
   ];
-  const findings = await findingsForDuplicatedLines([...lines, ...scoped]);
+  const { status, findings } = await findingsForDuplicatedLines([
+    ...lines,
+    ...scoped,
+  ]);
+  assertEquals(status, "regressed");
   assertEquals(
     findings.map((f) => `${f.path}\0${f.evidence}`).sort(),
     expected.sort(),
@@ -307,35 +449,65 @@ Deno.test("each declaration shape is recognised when duplicated, scoped by file 
   assert(findings.every((f) => f.kind === "duplicates-delivered-line"));
 });
 
-Deno.test("an indented TS const is not reported but the same Rust shape is", async () => {
+Deno.test("an indented TS const is not reported, nor an indented Rust const whose copies sit in separate scopes", async () => {
   const line = "    const MAX_SIZE: number = 3;";
   const rustLine = "    const MAX_SIZE: usize = 3;";
-  const findings = await findingsForDuplicatedLines([
+  // Each copy sits above a different top-level `fn`, so an unindented
+  // `fn first() {` lies between them: separate blocks, not a redefinition.
+  const { status, findings } = await findingsForDuplicatedLines([
     { path: "src/indented.ts", line },
     { path: "src/indented.rs", line: rustLine },
   ]);
-  assertEquals(
-    findings.map((f) => [f.path, f.evidence]),
-    [["src/indented.rs", rustLine.trim()]],
-  );
+  assertEquals(status, "clear");
+  assertEquals(findings, []);
 });
 
-Deno.test("hostile declaration-lookalike lines are rejected", async () => {
-  const run = 20_000;
-  const hostile = [
-    `static${" ".repeat(run)}!`,
-    `pub(${"a".repeat(run)}`,
-    `pub(crate)${" ".repeat(run)}const x`,
-    `const ${" ".repeat(run)}!`,
-    `use ${"a".repeat(run)}`,
-    `import${" ".repeat(run)}`.trimEnd() + "!",
-    `export${" ".repeat(run)}!`,
-    `const${" ".repeat(run)}!`,
-  ];
-  const lines = hostile.flatMap((line, i) => [
-    { path: `src/hostile${i}.ts`, line },
-    { path: `src/hostile${i}.rs`, line },
+Deno.test("legal duplicates are not reported: TS interface/enum/var, Python and Java imports, Python classes", async () => {
+  const { status, findings } = await findingsForDuplicatedLines([
+    { path: "src/options.ts", line: "interface Options {" },
+    { path: "src/mode.ts", line: "enum Mode {" },
+    { path: "src/counter.ts", line: "var counter = 0;" },
+    { path: "src/tool.py", line: "import os" },
+    { path: "src/Tool.java", line: "import java.util.List;" },
+    { path: "src/helper.py", line: "class Helper:" },
   ]);
+  assertEquals(status, "clear");
+  assertEquals(findings, []);
+});
+
+Deno.test("hostile declaration-lookalike lines reach their pattern and are rejected", async () => {
+  const run = 20_000;
+  // Each line is a delivered line (>= 8 chars after trimming) in a file type
+  // whose pattern applies, so it reaches that regex and is rejected by it.
+  const hostile = [
+    // DUPLICABLE_RUST_ITEM
+    { ext: "rs", line: `static${" ".repeat(run)}!` },
+    { ext: "rs", line: `pub(${"a".repeat(run)}` },
+    { ext: "rs", line: `pub(crate)${" ".repeat(run)}const x` },
+    { ext: "rs", line: `const ${" ".repeat(run)}!` },
+    // DUPLICABLE_RUST_USE
+    { ext: "rs", line: `use ${"a".repeat(run)}` },
+    { ext: "rs", line: `pub(crate) use ${"a".repeat(run)} x` },
+    // DUPLICABLE_IMPORT
+    { ext: "ts", line: `import${"a".repeat(run)}` },
+    // DUPLICABLE_TOP_LEVEL
+    { ext: "ts", line: `export${" ".repeat(run)}!` },
+    { ext: "ts", line: `const${" ".repeat(run)}!` },
+    { ext: "ts", line: `export ${" ".repeat(run)}const ${" ".repeat(run)}!` },
+  ];
+  const lines = hostile.map(({ ext, line }, i) => ({
+    path: `src/hostile${i}.${ext}`,
+    line,
+  }));
+  const control = { path: "src/control.rs", line: STATIC_LINE };
   // The output assertion is the guard: catastrophic backtracking would never return.
-  assertEquals(await findingsForDuplicatedLines(lines), []);
+  const { status, findings } = await findingsForDuplicatedLines([
+    ...lines,
+    control,
+  ]);
+  assertEquals(status, "regressed");
+  assertEquals(
+    findings.map((f) => [f.kind, f.path, f.evidence]),
+    [["duplicates-delivered-line", control.path, control.line]],
+  );
 });

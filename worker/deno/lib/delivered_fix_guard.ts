@@ -100,11 +100,13 @@ export function deliveredFixGitFrom(
  *   reconciliation and is not reported; neither is a line re-added elsewhere,
  *   nor a binding deleted together with its consumers.
  * - `duplicates-delivered-line`: a clean merge kept two copies of a declaration
- *   (Rust static/const/use in `.rs` files; import and unindented top-level
- *   declarations in other files) because the base and the branch each added the
- *   same line at different places, so the result holds more copies than either
- *   parent and defines the name twice. Repeated statement boilerplate is not
- *   reported.
+ *   whose duplicate in one block is a compile error (`static`/`const` items and
+ *   `use` lines in `.rs` files; `import` lines and unindented top-level
+ *   `const`/`let`/`function`/`class`/`type` declarations in JS/TS files; no
+ *   other file type) because the base and the branch each added the same line
+ *   at different places, so the result holds more copies than either parent
+ *   and two of them sit at the same indentation in the same block. Copies in
+ *   separate scopes and repeated statement boilerplate are not reported.
  */
 export type DeliveredFixFindingKind =
   | "restores-obsolete-value"
@@ -243,13 +245,23 @@ const LOCKFILE_NAMES: ReadonlySet<string> = new Set([
   "yarn.lock",
   "pnpm-lock.yaml",
 ]);
-// A line whose duplicate is a compile error. In `.rs` files: static/const items and `use` lines. In other files: JS/TS `import` and unindented top-level declarations. Repeated statements are legitimate.
+// A line whose duplicate in one block is a compile error: `.rs` static/const items and `use` lines; JS/TS `import` lines and unindented top-level const/let/function/class/type declarations; nothing in other file types.
 const DUPLICABLE_RUST_ITEM =
   /^(?:pub(?:\([^)]*\))?\s+)?(?:static|const)\s+(?:mut\s+)?[A-Z][A-Z0-9_]*\s*:/;
 const DUPLICABLE_RUST_USE = /^(?:pub(?:\([^)]*\))?\s+)?use\s+\S.*;$/;
 const DUPLICABLE_IMPORT = /^import\s/;
 const DUPLICABLE_TOP_LEVEL =
-  /^(?:export\s+)?(?:const|let|var|function|class|interface|enum|type)\s+[A-Za-z_$]/;
+  /^(?:export\s+)?(?:const|let|function|class|type)\s+[A-Za-z_$]/;
+const JS_TS_EXTENSIONS = [
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+];
 const TEST_PATH =
   /(^|\/)(tests?|__tests__|specs?)\/|[._-](test|spec)s?\.[^/]+$/i;
 const DIFF_FLAGS = [
@@ -849,6 +861,7 @@ async function regressionFindings(
     if (file === undefined) continue;
     let tipLines: string[] | undefined;
     let branchLines: string[] | undefined;
+    let resultLines: string[] | undefined;
     for (const line of section.added) {
       const text = line.trim();
       if (
@@ -858,7 +871,10 @@ async function regressionFindings(
         continue;
       }
       if (!firstSeen(`dup\0${section.path}\0${text}`)) continue;
-      tipLines ??= (await textAt(git, baseRef, section.path)).split("\n");
+      // The delivered file is at the base tip, so a failed read is unverified.
+      tipLines ??= (await gitOut(git, ["show", `${baseRef}:${section.path}`]))
+        .split("\n");
+      // The branch may lack the file; absence counts zero, toward reporting.
       branchLines ??= (await textAt(git, sinceRef, section.path)).split("\n");
       const tipCount = countOf(tipLines, text);
       const resultCount = tipCount - countOf(section.removed, text) +
@@ -866,6 +882,8 @@ async function regressionFindings(
       if (resultCount <= Math.max(tipCount, countOf(branchLines, text))) {
         continue;
       }
+      resultLines ??= await resultTextLines(git, baseRef, section.path);
+      if (!hasSameBlockCopies(resultLines, line)) continue;
       findings.push({
         kind: "duplicates-delivered-line",
         path: section.path,
@@ -884,8 +902,70 @@ function isDuplicableDeclaration(raw: string, path: string): boolean {
   if (path.endsWith(".rs")) {
     return DUPLICABLE_RUST_ITEM.test(text) || DUPLICABLE_RUST_USE.test(text);
   }
+  if (!JS_TS_EXTENSIONS.some((ext) => path.endsWith(ext))) return false;
   return DUPLICABLE_IMPORT.test(text) ||
     (raw === text && DUPLICABLE_TOP_LEVEL.test(text));
+}
+
+/** The working-tree lines of a changed file, rebuilt from a whole-file diff against the base. */
+async function resultTextLines(
+  git: DeliveredFixGit,
+  baseRef: string,
+  path: string,
+): Promise<string[]> {
+  const patch = await gitOut(git, [
+    "-c",
+    "core.quotePath=false",
+    "diff",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-renames",
+    "--unified=100000000",
+    baseRef,
+    "--",
+    path,
+  ]);
+  const lines: string[] = [];
+  let inHunk = false;
+  for (const line of patch.split("\n")) {
+    if (line.startsWith("@@")) {
+      inHunk = true;
+    } else if (inHunk && (line.startsWith(" ") || line.startsWith("+"))) {
+      lines.push(line.slice(1));
+    }
+  }
+  if (!inHunk) {
+    throw new Unverified(`git diff showed no hunk for ${path}`);
+  }
+  return lines;
+}
+
+function indentOf(line: string): number {
+  return line.length - line.trimStart().length;
+}
+
+/**
+ * True when two copies of the line sit at its indentation in one block: no
+ * non-blank line between them is indented less (a closing `}` or `mod`
+ * boundary there means separate scopes, which is legal).
+ */
+function hasSameBlockCopies(lines: readonly string[], raw: string): boolean {
+  const text = raw.trim();
+  const indent = indentOf(raw);
+  let previous = -1;
+  for (const [index, line] of lines.entries()) {
+    if (line.trim() !== text || indentOf(line) !== indent) continue;
+    if (
+      previous >= 0 &&
+      lines.slice(previous + 1, index).every((between) =>
+        between.trim() === "" || indentOf(between) >= indent
+      )
+    ) {
+      return true;
+    }
+    previous = index;
+  }
+  return false;
 }
 
 /** The delivered commits touching one fix file, newest first. */
@@ -1083,7 +1163,7 @@ export function describeDeliveredFixFindings(
     lines.push(`- and ${findings.length - MAX_PRINTED_FINDINGS} more`);
   }
   lines.push(
-    "Reconcile this branch's stale tests and consumers to the delivered behaviour; never restore the obsolete value to make an old test pass.",
+    "Reconcile this branch's stale tests and consumers to the delivered behaviour; never restore the obsolete value to make an old test pass; where a declaration is duplicated, keep one copy.",
   );
   return lines.join("\n");
 }
