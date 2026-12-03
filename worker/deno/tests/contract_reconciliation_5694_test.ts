@@ -27,12 +27,17 @@ import {
 } from "../lib/merge_conflict_agent.ts";
 import type { ClaudeRunResult } from "../lib/claude_runner.ts";
 import type { Logger, Result } from "../types.ts";
-import { flatWholeFile, readRepoDoc } from "./support/markdown_docs.ts";
+import {
+  excerpt,
+  flat,
+  flatWholeFile,
+  readRepoDoc,
+  section,
+  splitSection,
+} from "./support/markdown_docs.ts";
 
 const PROMPTS_DIR = new URL("../../../prompts", import.meta.url).pathname;
 const RULE = "the sizing rule is owned by sizeOrder and nothing else";
-
-const collapse = (s: string) => s.replace(/\s+/g, " ").trim();
 
 // ---- the fleet gate, with a CI-green PR -----------------------------------
 
@@ -139,7 +144,7 @@ const post = (entry: Entry, raw: unknown) =>
 // ---- the pre-PR verifier prompt, rendered from the shared brief ------------
 
 async function verifierPrompt(): Promise<string> {
-  return collapse(buildPrePrVerifierPrompt({
+  return flatWholeFile(buildPrePrVerifierPrompt({
     template: await readRepoDoc("prompts/pr_review_brief/prompt.md"),
     repo: "owner/repo",
     issueNumber: 5694,
@@ -232,7 +237,7 @@ Deno.test("a green but contradictory PR is blocked on the intent checklist (Issu
   assertEquals(entry.checklistState.problem, null);
   assertStringIncludes(entry.reviewChecklists, RULE);
   assertStringIncludes(
-    collapse(entry.reviewChecklists),
+    flatWholeFile(entry.reviewChecklists),
     "A `missing` verdict needs that concrete evidence",
   );
 
@@ -277,27 +282,32 @@ Deno.test("an approved supersession is not a contradiction (Issue #5694)", async
     "a change that follows such an approval is not a contradiction",
   );
   assertStringIncludes(
-    collapse((await ciFixPrompt()).prompt),
-    collapse(CONTRACT_TRIAGE_REPAIR_RULE),
+    flatWholeFile((await ciFixPrompt()).prompt),
+    flatWholeFile(CONTRACT_TRIAGE_REPAIR_RULE),
+  );
+  assertStringIncludes(
+    flatWholeFile((await ciFixPrompt()).prompt),
+    "explicitly authorised by this branch's governing issue and not changed again on the base since that issue was filed",
   );
 });
 
 Deno.test("an old failing test is triaged, not reverted over the current rule (Issue #5694)", async () => {
-  const rule = collapse(CONTRACT_TRIAGE_REPAIR_RULE);
+  const rule = flatWholeFile(CONTRACT_TRIAGE_REPAIR_RULE);
 
   const ciFix = await ciFixPrompt();
   assert(!ciFix.prompt.includes("{{CONTRACT_TRIAGE_REPAIR_RULE}}"));
-  const ciFlat = collapse(ciFix.prompt);
+  const ciFlat = flatWholeFile(ciFix.prompt);
   assertStringIncludes(ciFlat, rule);
   assert(
-    ciFlat.indexOf(rule) > ciFlat.indexOf(collapse(DELIVERED_FIX_REPAIR_RULE)),
+    ciFlat.indexOf(rule) >
+      ciFlat.indexOf(flatWholeFile(DELIVERED_FIX_REPAIR_RULE)),
     "the CI-fix prompt orders the triage rule after the delivered-fix rule",
   );
 
-  const repair = collapse(await mergePrompt(true));
+  const repair = flatWholeFile(await mergePrompt(true));
   assertStringIncludes(repair, `4. ${rule}`);
   const at = repair.indexOf(rule);
-  assert(at > repair.indexOf(collapse(DELIVERED_FIX_REPAIR_RULE)));
+  assert(at > repair.indexOf(flatWholeFile(DELIVERED_FIX_REPAIR_RULE)));
   assert(at < repair.indexOf("5. Add or update the tests"));
 
   const rebase = buildRebasePassPrompt({
@@ -305,12 +315,12 @@ Deno.test("an old failing test is triaged, not reverted over the current rule (I
     baseRef: "origin/main",
     detail: "declined",
   });
-  assertStringIncludes(collapse(rebase), `- ${rule}`);
+  assertStringIncludes(flatWholeFile(rebase), `- ${rule}`);
 });
 
 Deno.test("a non-repair merge-conflict run does not carry the repair triage rule (Issue #5694)", async () => {
-  const prompt = collapse(await mergePrompt(false));
-  assert(!prompt.includes(collapse(CONTRACT_TRIAGE_REPAIR_RULE)));
+  const prompt = flatWholeFile(await mergePrompt(false));
+  assert(!prompt.includes(flatWholeFile(CONTRACT_TRIAGE_REPAIR_RULE)));
   assert(!prompt.includes("Repair Mode"));
 });
 
@@ -320,7 +330,7 @@ Deno.test("a duplicated calculation is caught: consumers serve the decision valu
     "So is a new or changed consumer, display or report that computes a business rule itself instead of calling the rule's owner, or shows a value other than the one the decision path uses.",
   );
 
-  const guidelines = collapse((await ciFixPrompt()).systemPrompt);
+  const guidelines = flatWholeFile((await ciFixPrompt()).systemPrompt);
   assertStringIncludes(
     guidelines,
     "**Consumers and displays serve the decision value.**",
@@ -330,19 +340,22 @@ Deno.test("a duplicated calculation is caught: consumers serve the decision valu
     "a parity test drives each affected production entry point with the same inputs",
   );
 
-  const bulletOf = (text: string) => {
-    const lines = text.split("\n");
-    const start = lines.findIndex((l) =>
-      l.startsWith("- **Consumers and displays serve the decision value.**")
+  const bulletOf = (text: string, heading: string) => {
+    const body = section(text, heading);
+    const start = body.indexOf(
+      "- **Consumers and displays serve the decision value.**",
     );
     assert(start >= 0, "the bullet is present");
-    let end = start + 1;
-    while (end < lines.length && !lines[end]!.startsWith("- **")) end++;
-    return collapse(flatWholeFile(lines.slice(start, end).join("\n")));
+    const [bullet] = splitSection(excerpt(body, start), /\n- \*\*/);
+    return flat(bullet!);
   };
-  const standards = bulletOf(await readRepoDoc("CODING-STANDARDS.md"));
+  const standards = bulletOf(
+    await readRepoDoc("CODING-STANDARDS.md"),
+    "Coding Principles",
+  );
   const template = bulletOf(
     await readRepoDoc("prompts/coding_guidelines/prompt.md"),
+    "General Coding Principles",
   );
   assertEquals(standards, template);
 });
@@ -350,8 +363,12 @@ Deno.test("a duplicated calculation is caught: consumers serve the decision valu
 Deno.test("an independent feature is not rejected as a contradiction (Issue #5694)", async () => {
   const entry = await gateEntry();
   assertStringIncludes(
-    collapse(entry.reviewChecklists),
+    flatWholeFile(entry.reviewChecklists),
     "never `missing`",
+  );
+  assertStringIncludes(
+    flatWholeFile(entry.reviewChecklists),
+    "item 2 is still judged on its own",
   );
   const sent = post(
     entry,
