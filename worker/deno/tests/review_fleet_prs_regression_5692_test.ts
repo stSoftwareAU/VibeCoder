@@ -1478,3 +1478,23 @@ Deno.test("changing an existing conditional ignore is not proof of lost protecti
   });
   assertFinding(r, "test protection removed with no review note");
 });
+
+Deno.test("equivalent parenthesised boolean ignores preserve the existing skip state", async () => {
+  const path = "tests/fee_test.ts";
+  const base =
+    'Deno.test({\n  name: "fee",\n  ignore: (true),\n  fn() {\n    assertEquals(fee(), 5);\n  },\n});\n';
+  const literal = base.replace("(true)", "true");
+  for (const [before, after] of [[base, literal], [literal, base]] as const) {
+    const r = await assess({
+      base: { [path]: before },
+      head: { [path]: after },
+    });
+    assertEquals(r.findings, []);
+  }
+  const enabled = base.replace("(true)", "((false))");
+  const r = await assess({
+    base: { [path]: enabled },
+    head: { [path]: literal },
+  });
+  assertFinding(r, "test protection removed with no review note");
+});

@@ -316,8 +316,8 @@ function denoOptions(
       if (field[1] === "name" && value) owner = value;
       if (
         field[1] === "ignore" && value &&
-        source.slice(valueStart, end).trim() !== "false"
-      ) skip = "ignore: " + value.replace(/\s+/g, " ");
+        normaliseIgnoreLiteral(source.slice(valueStart, end)) !== "false"
+      ) skip = "ignore: " + normaliseIgnoreLiteral(value).replace(/\s+/g, " ");
     };
     for (let i = start; i < source.length; i++) {
       const ch = source[i];
@@ -396,6 +396,15 @@ function statementsOf(source: string, path: string): Statement[] {
 /** Whitespace and commas removed: a re-wrap or trailing comma is no change. */
 export function squash(s: string): string {
   return s.replace(/[\s,]+/g, "");
+}
+
+/** Canonicalise only boolean literals wrapped in balanced parentheses. */
+function normaliseIgnoreLiteral(value: string): string {
+  let text = value.trim();
+  while (text.startsWith("(") && text.endsWith(")")) {
+    text = text.slice(1, -1).trim();
+  }
+  return text === "true" || text === "false" ? text : value;
 }
 
 function statementKey(statement: Statement): string {

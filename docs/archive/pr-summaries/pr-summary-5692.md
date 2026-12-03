@@ -369,3 +369,11 @@ Not checked:
 - Add assessor fixtures for conditional additions, moves, ordinary/nested argument properties, mixed new-and-disabled-existing, and `.only(`.
 - Remove duplicated review-brief guidance from SKILL.md. No quality check is disabled.
 - Prepared via connector; local Deno/Quality and recent merged-diff replay not run. Independent CI and review remain required.
+
+## Boolean skip-state review follow-up
+
+Normalise redundant parentheses around literal true and false before comparing
+named Deno ignore options. Equivalent unconditional skips no longer produce a
+loss finding; an enabled-to-disabled transition remains blocking. Added assessor
+regressions in both directions, including a parenthesised false control. Recent
+merged-diff corpus replay remains outstanding; no replay result is claimed.
