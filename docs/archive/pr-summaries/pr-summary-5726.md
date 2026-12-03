@@ -61,8 +61,8 @@ Criteria 2 and 4 are still partial. Part of #5726.
   delivered part of the issue, and this PR builds on them.
 - The quality-gate path records no work fingerprint, so a real `quality_gate`
   timeout usually carries no `work=`.
-- The defined `spec-reviewer` and `standards-reviewer` agents failed with "You've
-  reached your Fable limit" (HTTP 429). The same briefs then ran as
+- The defined `spec-reviewer` and `standards-reviewer` agents failed with
+  "You've reached your Fable limit" (HTTP 429). The same briefs then ran as
   general-purpose `opus` agents.
 - `docs/archive/handover/issue-5726.md` is a worker-written handover note,
   committed when an earlier run was parked at the host disk floor.
@@ -125,11 +125,11 @@ flowchart TD
   alternatives. — evidence:
   `worker/deno/tests/self_heal_recovery_5726_test.ts::each further unchanged timeout gets a different narrowed recovery, ending in delivering what is committed (Issue #5726)`,
   `worker/deno/tests/self_heal_recovery_5726_test.ts::fingerprint-less repeated slow checks split instead of resuming forever (Issue #5726)`
-  — reviewer: partial — reason: three things are still outstanding.
-  External stalls other than setup faults keep the time-based transient
-  cooldown, with no event-driven backoff. Two fingerprint-less execute-phase
-  timeouts with no size signal still `proceed` (see Essential Design
-  Decisions). The terminal rung repeats by design.
+  — reviewer: partial — reason: three things are still outstanding. External
+  stalls other than setup faults keep the time-based transient cooldown, with no
+  event-driven backoff. Two fingerprint-less execute-phase timeouts with no size
+  signal still `proceed` (see Essential Design Decisions). The terminal rung
+  repeats by design.
 - **met** — Deterministic tests: productive timeout with WIP, repeated
   no-progress timeout, genuinely oversized work, analysis-only issue,
   dependency-blocked issue, restart/concurrent claim idempotence, and final
@@ -145,9 +145,9 @@ flowchart TD
   `docs/CONFIGURATION.md` — reviewer: met
 - **unrequested** — the closing-only `narrow-scope` (`closingOnly`,
   `branchCriteriaFromSummary`) — reviewer: unrequested — reason: a split with no
-  criterion left to split must still change the recovery. Decomposing an
-  all-met branch would file sub-issues for finished work, which goes against
-  "ensure the parent can complete".
+  criterion left to split must still change the recovery. Decomposing an all-met
+  branch would file sub-issues for finished work, which goes against "ensure the
+  parent can complete".
 - **unrequested** — setup timeouts recorded as "no cooldown" in the
   `defer-external` evidence text — reviewer: unrequested — reason: the evidence
   states what `coding_failure_ladder.ts` already does for a setup fault, so the
@@ -162,8 +162,8 @@ flowchart TD
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
 - **violation** — A new case re-reads the text it now reaches: the escalation
-  said "ended on the same work …, so the previous slice was still too large"
-  for closing-only runs and for fingerprint-less slow checks — evidence:
+  said "ended on the same work …, so the previous slice was still too large" for
+  closing-only runs and for fingerprint-less slow checks — evidence:
   `worker/deno/lib/self_heal_recovery.ts:506` — reason: fixed in this diff (the
   sentence now depends on the case: "recorded no work fingerprint" without a
   fingerprint, and "the earlier closing-only run did not finish" for
@@ -201,9 +201,9 @@ flowchart TD
   - the closing-only note;
   - the size-rule evidence counts execute-phase timeouts only;
   - "the escalation note states only what the evidence shows (Issue #5726)":
-    fingerprint-less runs say "recorded no
-    work fingerprint", and fingerprinted ones still say "ended on the same work"
-    and "previous slice was still too large".
+    fingerprint-less runs say "recorded no work fingerprint", and fingerprinted
+    ones still say "ended on the same work" and "previous slice was still too
+    large".
 - **New tests in `worker/deno/tests/execute_phase_self_heal_5726_test.ts` and
   `worker/deno/tests/claim_evidence_lookup_test.ts`:**
   - a `too_complex` issue hands off, with a plain-body control;
@@ -223,13 +223,13 @@ flowchart TD
   fingerprint instead of a work code span".**
   - Changed: the expected text moves from "ended on the same work …, so the
     previous slice was still too large" and "no fingerprint" to the
-    case-specific wording. A Standards finding showed the old text was false
-    for these cases.
+    case-specific wording. A Standards finding showed the old text was false for
+    these cases.
   - The tests still assert that the run count and the missing fingerprint
     appear. Both failed against the unedited implementation, with the note
     reading "ended on the same work (no fingerprint)".
-- **Edited: "a check-phase timeout resumes unless its fingerprint repeats"
-  (from an earlier commit on this branch).**
+- **Edited: "a check-phase timeout resumes unless its fingerprint repeats" (from
+  an earlier commit on this branch).**
   - Before: `[timeout(FP1), gateTimeout(FP1)]` resumed.
   - Now: that sequence decomposes, because the issue rules out the same prompt
     on another host.
@@ -238,7 +238,8 @@ flowchart TD
 - **Fixture-only edits.** Other existing tests changed only their fixtures, to
   supply the new required inputs: `oversizedByClarity`, `branchCriteria`, and a
   title and body. These are in `self_heal_claim_gates_5726_test.ts`,
-  `self_heal_completion_5726_test.ts`, `self_heal_concurrent_claim_5726_test.ts`,
+  `self_heal_completion_5726_test.ts`,
+  `self_heal_concurrent_claim_5726_test.ts`,
   `work_fingerprint_recording_5726_test.ts` and `claim_evidence_lookup_test.ts`.
   No expectation changed.
 - **Results at the head.** `deno test` on
@@ -247,21 +248,22 @@ flowchart TD
   `worker/deno/tests/claim_evidence_lookup_test.ts` gave 75 passed, 0 failed.
   `deno fmt`, `deno lint` and `deno check` on the changed `.ts` files are clean.
 - **Related rules checked.** "Repeated timeouts change the recovery" in
-  `docs/workflows/issue-processing.md` and `DESIGN-PRINCIPLES.md` (updated),
-  and "scope alone never splits" from Issue #4147 (kept).
+  `docs/workflows/issue-processing.md` and `DESIGN-PRINCIPLES.md` (updated), and
+  "scope alone never splits" from Issue #4147 (kept).
 
 - **`./quality.sh`.** Run once on the head after merging `origin/main`
-  (`f46d43c42`): "Result: PASSED (with skipped checks)". Config integration
-  (no `.config.json`) and checkov (not installed) were skipped.
+  (`f46d43c42`): "Result: PASSED (with skipped checks)". Config integration (no
+  `.config.json`) and checkov (not installed) were skipped.
 - **Pre-push gate failure from the previous run.** That run's pre-push gate
   failed `deno task test:unit` with exit code 1. The failing test was not
   quoted, and the failure did not reproduce here. On the merged head the full
   `deno task test:unit` passed. The 17 files whose time-budget check the git
   guard shim marks "NOT ENFORCED" were re-run without the shim: 98 passed, and
-  no time-budget failure was reported. The slowest test this PR's files
-  contain, `execute_phase self-heal - a resumed timeout that changed nothing
-  opens no draft PR`, takes 15 s on `origin/main` too. That is a warning only,
-  because the budget fails a file only when every test in it is slow.
+  no time-budget failure was reported. The slowest test this PR's files contain,
+  `execute_phase self-heal - a resumed timeout that changed nothing
+  opens no draft PR`,
+  takes 15 s on `origin/main` too. That is a warning only, because the budget
+  fails a file only when every test in it is slow.
 - `deno task pr-summary-check` reported 0 gates blocked and 0 not checked.
 
 Not done or not checked:
