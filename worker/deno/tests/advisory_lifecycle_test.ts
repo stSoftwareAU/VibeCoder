@@ -15,6 +15,7 @@ import type { AdvisoryGroup } from "../lib/advisory_identity.ts";
 import type { FixSuitability } from "../lib/advisory_fix_suitability.ts";
 import {
   type ExposureFinding,
+  mergeExposureFindings,
   parseTrackingMarker,
   type QualificationScan,
   qualifyMergeCandidate,
@@ -705,4 +706,70 @@ Deno.test("qualifyMergeCandidate treats a shared alias across feeds as unchanged
     }),
     { verdict: "pass", trackedRisks: [LODASH_RISK] },
   );
+});
+
+Deno.test("mergeExposureFindings merges inventories of a shared advisory into one finding", () => {
+  const a: ExposureFinding = {
+    group: {
+      ...LODASH,
+      aliases: ["CVE-2026-1234"],
+      inventories: ["b/deno.lock"],
+      resolvedVersions: ["4.17.20"],
+      severity: "low",
+      sources: ["osv"],
+      sourceUrls: ["https://osv.dev/x"],
+    },
+    suitability: NO_PATCH,
+  };
+  const b: ExposureFinding = {
+    group: {
+      ...LODASH,
+      aliases: ["CVE-2026-1234", "GHSA-7p2c-4hm3-jw9x"],
+      inventories: ["a/deno.lock"],
+      resolvedVersions: ["4.17.19"],
+      severity: "critical",
+      knownExploited: true,
+    },
+    suitability: SUITABLE,
+  };
+  const other: ExposureFinding = {
+    group: MINIMIST,
+    suitability: NO_PATCH,
+  };
+  assertEquals(mergeExposureFindings([a, other, b]), [
+    {
+      group: {
+        dependencyKey: "npm:lodash",
+        aliases: ["CVE-2026-1234", "GHSA-7p2c-4hm3-jw9x"],
+        resolvedVersions: ["4.17.19", "4.17.20"],
+        inventories: ["a/deno.lock", "b/deno.lock"],
+        severity: "critical",
+        sourceUrls: [
+          "https://github.com/advisories/GHSA-7p2c-4hm3-jw9x",
+          "https://osv.dev/x",
+        ],
+        sources: ["github-advisory", "osv"],
+        knownExploited: true,
+      },
+      suitability: SUITABLE,
+    },
+    other,
+  ]);
+});
+
+Deno.test("mergeExposureFindings lets unknown win over suitable and keeps the first no-suitable-fix", () => {
+  const f = (suitability: FixSuitability): ExposureFinding => ({
+    group: LODASH,
+    suitability,
+  });
+  assertEquals(
+    mergeExposureFindings([f(NO_PATCH), f(SUITABLE), f(UNKNOWN)])[0]!
+      .suitability,
+    UNKNOWN,
+  );
+  assertEquals(
+    mergeExposureFindings([f(TOO_YOUNG), f(NO_PATCH)])[0]!.suitability,
+    TOO_YOUNG,
+  );
+  assertEquals(mergeExposureFindings([]), []);
 });

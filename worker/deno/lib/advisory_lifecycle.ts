@@ -9,6 +9,7 @@
 import type { FixSuitability } from "./advisory_fix_suitability.ts";
 import {
   type AdvisoryGroup,
+  type AdvisorySeverity,
   normaliseAdvisoryId,
   sharesAdvisory,
 } from "./advisory_identity.ts";
@@ -378,5 +379,86 @@ function isUnchangedExposure(
     sharesAdvisory(b.aliases, group.aliases) &&
     group.resolvedVersions.every((v) => b.resolvedVersions.includes(v)) &&
     group.inventories.every((i) => b.inventories.includes(i))
+  );
+}
+
+/** Unknown member wins, then a suitable one, else the first no-suitable-fix; undefined when empty. */
+export function worstSuitability(
+  members: readonly FixSuitability[],
+): FixSuitability | undefined {
+  return members.find((s) => s.kind === "unknown") ??
+    members.find((s) => s.kind === "suitable") ?? members[0];
+}
+
+const SEVERITY_ORDER: readonly AdvisorySeverity[] = [
+  "unknown",
+  "low",
+  "moderate",
+  "high",
+  "critical",
+];
+
+const uniqSorted = (values: Iterable<string>): string[] =>
+  [...new Set(values)].sort();
+
+/**
+ * Merge findings from several inventories into one per dependency key and
+ * shared advisory (transitively), so one advisory yields one tracking record.
+ */
+export function mergeExposureFindings(
+  findings: readonly ExposureFinding[],
+): ExposureFinding[] {
+  const parent = findings.map((_, i) => i);
+  const find = (i: number): number =>
+    parent[i] === i ? i : (parent[i] = find(parent[i]!));
+  for (let i = 0; i < findings.length; i++) {
+    for (let j = i + 1; j < findings.length; j++) {
+      const a = findings[i]!.group;
+      const b = findings[j]!.group;
+      if (
+        a.dependencyKey === b.dependencyKey &&
+        sharesAdvisory(a.aliases, b.aliases)
+      ) {
+        parent[find(i)] = find(j);
+      }
+    }
+  }
+  const buckets = new Map<number, ExposureFinding[]>();
+  findings.forEach((f, i) => {
+    const root = find(i);
+    buckets.set(root, [...(buckets.get(root) ?? []), f]);
+  });
+  const merged: ExposureFinding[] = [];
+  for (const members of buckets.values()) {
+    const groups = members.map((m) => m.group);
+    const severity = groups.reduce<AdvisorySeverity>(
+      (top, g) =>
+        SEVERITY_ORDER.indexOf(g.severity) > SEVERITY_ORDER.indexOf(top)
+          ? g.severity
+          : top,
+      "unknown",
+    );
+    merged.push({
+      group: {
+        dependencyKey: groups[0]!.dependencyKey,
+        aliases: uniqSorted(groups.flatMap((g) => g.aliases)),
+        resolvedVersions: uniqSorted(groups.flatMap((g) => g.resolvedVersions)),
+        inventories: uniqSorted(groups.flatMap((g) => g.inventories)),
+        severity,
+        sourceUrls: uniqSorted(groups.flatMap((g) => g.sourceUrls)),
+        sources: uniqSorted(groups.flatMap((g) => g.sources)),
+        knownExploited: groups.some((g) => g.knownExploited),
+      },
+      suitability: worstSuitability(members.map((m) => m.suitability))!,
+    });
+  }
+  return merged.sort((a, b) =>
+    a.group.dependencyKey < b.group.dependencyKey
+      ? -1
+      : a.group.dependencyKey > b.group.dependencyKey
+      ? 1
+      : (a.group.aliases[0] ?? "") < (b.group.aliases[0] ?? "")
+      ? -1
+      : 1
   );
 }

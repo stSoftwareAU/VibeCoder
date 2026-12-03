@@ -22,9 +22,10 @@ import {
   type FixSuitability,
   type PatchCandidate,
 } from "./advisory_fix_suitability.ts";
-import type {
-  ExposureFinding,
-  QualificationScan,
+import {
+  type ExposureFinding,
+  type QualificationScan,
+  worstSuitability,
 } from "./advisory_lifecycle.ts";
 import type { LockPackage } from "./deno_lock_inventory.ts";
 import { fetchNpmTimeData } from "./npm_package_age.ts";
@@ -442,21 +443,12 @@ async function scan(
       `npm:${obs.packageName}` === group.dependencyKey &&
       sharesAdvisory(group.aliases, obs.aliases)
     ).map((m) => m.s);
-    return { group, suitability: worstSuitability(group, members) };
+    const suitability = worstSuitability(members);
+    if (suitability === undefined) {
+      throw new ScanFailure(`no assessment for ${group.dependencyKey}`);
+    }
+    return { group, suitability };
   });
-}
-
-/** Unknown member wins, then a suitable one, else the first no-suitable-fix. */
-function worstSuitability(
-  group: AdvisoryGroup,
-  members: readonly FixSuitability[],
-): FixSuitability {
-  const pick = members.find((s) => s.kind === "unknown") ??
-    members.find((s) => s.kind === "suitable") ?? members[0];
-  if (pick === undefined) {
-    throw new ScanFailure(`no assessment for ${group.dependencyKey}`);
-  }
-  return pick;
 }
 
 /** Production deps: real fetch, the npm registry time map and the system clock. */
