@@ -2,8 +2,8 @@
 
 ## Summary
 
-This continues the self-heal work that #5732, #5750 and #5756 merged. It
-closes the gaps the last summary left in criteria 1 and 4:
+This continues the self-heal work that #5732, #5750 and #5756 merged. It closes
+the gaps the last summary left in criteria 1 and 4:
 
 - The clarity assessment's `too_complex` verdict (the existing
   `analyseIssueClarity`) is now a size signal next to the long-job labels.
@@ -38,11 +38,11 @@ Part of #5726.
   send the same prompt to another host, which the issue rules out. The
   closing-only note has its own escalation text, because the slice rungs assume
   work remains.
-- The summary read is whatever `pr-summary-<N>.md` the checkout holds, which
-  can be a copy an earlier merged PR left on the default branch. At claim time
-  there is no checkout, so the criteria are unknown. A claim-time `decompose`
-  that the execute phase narrows runs on whatever runway is left, like the
-  existing stale-read fallback.
+- The summary read is whatever `pr-summary-<N>.md` the checkout holds, which can
+  be a copy an earlier merged PR left on the default branch. At claim time there
+  is no checkout, so the criteria are unknown. A claim-time `decompose` that the
+  execute phase narrows runs on whatever runway is left, like the existing
+  stale-read fallback.
 - A claim-time reply without a `title` string is a lookup error, as a missing
   `body` already was. The claim then proceeds on the plain runway floor, which
   follows "Never Fail Silently".
@@ -57,9 +57,9 @@ Part of #5726.
 - The quality-gate path records no work fingerprint, so a real `quality_gate`
   timeout usually carries no `work=`. That is why repeated fingerprint-less
   check-phase timeouts get their own escalation rule.
-- The two independent reviewers had to run as general-purpose `opus` agents.
-  The defined `spec-reviewer` and `standards-reviewer` agents failed with
-  "You've reached your Fable limit" (HTTP 429).
+- The two independent reviewers had to run as general-purpose `opus` agents. The
+  defined `spec-reviewer` and `standards-reviewer` agents failed with "You've
+  reached your Fable limit" (HTTP 429).
 
 ## Evidence
 
@@ -97,15 +97,15 @@ flowchart TD
   budgets indiscriminately. — evidence:
   `worker/deno/tests/self_heal_recovery_5726_test.ts::productive timeout with WIP resumes`,
   `worker/deno/tests/self_heal_recovery_5726_test.ts::a check-phase timeout resumes unless its fingerprint repeats (Issue #5726)`
-  — reviewer: partial — reason: at claim time the branch criteria are unknown.
-  A claim-time `decompose` drops the runway floor, and the execute phase can
-  then narrow an all-met branch on the reduced runway that is left.
-- **partial** — If remaining work cannot reasonably fit, automatically
-  construct small independently testable/mergeable steps via the existing
-  planning and dependency mechanism, preserve every original acceptance
-  criterion and existing work, and ensure the parent can complete. Do not split
-  a mandatory atomic change across unsafe intermediate states. Reuse existing
-  children/PRs; do not create duplicates or unbounded follow-ups. — evidence:
+  — reviewer: partial — reason: at claim time the branch criteria are unknown. A
+  claim-time `decompose` drops the runway floor, and the execute phase can then
+  narrow an all-met branch on the reduced runway that is left.
+- **partial** — If remaining work cannot reasonably fit, automatically construct
+  small independently testable/mergeable steps via the existing planning and
+  dependency mechanism, preserve every original acceptance criterion and
+  existing work, and ensure the parent can complete. Do not split a mandatory
+  atomic change across unsafe intermediate states. Reuse existing children/PRs;
+  do not create duplicates or unbounded follow-ups. — evidence:
   `worker/deno/tests/execute_phase_self_heal_5726_test.ts::execute_phase self-heal - a too_complex issue with two fingerprint-less timeouts decomposes (Issue #5726)`,
   `worker/deno/tests/self_heal_recovery_5726_test.ts::the closing-only note drops the slice paragraph and its escalation avoids the rungs (Issue #5726)`
   — reviewer: partial — reason: the reviewer found that the all-met branch
@@ -121,9 +121,9 @@ flowchart TD
   `worker/deno/tests/self_heal_recovery_5726_test.ts::fingerprint-less repeated slow checks split instead of resuming forever (Issue #5726)`,
   `worker/deno/tests/self_heal_recovery_5726_test.ts::a check-phase timeout resumes unless its fingerprint repeats (Issue #5726)`
   — reviewer: partial — reason: the reviewer found that repeated
-  fingerprint-less check-phase timeouts resumed forever; this is fixed in
-  this diff. Still outstanding: `defer-external` keeps the time-based cooldown,
-  with no event-driven backoff, and the terminal rung (or the closing-only
+  fingerprint-less check-phase timeouts resumed forever; this is fixed in this
+  diff. Still outstanding: `defer-external` keeps the time-based cooldown, with
+  no event-driven backoff, and the terminal rung (or the closing-only
   escalation) repeats for every later host.
 - **met** — Deterministic tests: productive timeout with WIP, repeated
   no-progress timeout, genuinely oversized work, analysis-only issue,
@@ -149,9 +149,9 @@ flowchart TD
 - **unrequested** — a claim-time reply without `title` is a lookup error —
   reviewer: unrequested — reason: the title is an input to the clarity verdict,
   and a missing key the request guarantees must fail loud.
-- **unrequested** — the shortened `DESIGN-PRINCIPLES.md` chart label ("Analysis-only
-  or external stall?") — reviewer: unrequested — reason: the check-phase edge
-  moved off that node, so the old label became false.
+- **unrequested** — the shortened `DESIGN-PRINCIPLES.md` chart label
+  ("Analysis-only or external stall?") — reviewer: unrequested — reason: the
+  check-phase edge moved off that node, so the old label became false.
 
 ## Standards Review
 
@@ -159,8 +159,8 @@ flowchart TD
 
 - **violation** — A Code Change Owes a Docs Change: the doc said the execute
   phase requests `labels,comments,body,title` — evidence:
-  `docs/workflows/issue-processing.md` — reason: fixed in this diff (the
-  execute phase requests `labels,comments`; only the claim-time lookup asks for
+  `docs/workflows/issue-processing.md` — reason: fixed in this diff (the execute
+  phase requests `labels,comments`; only the claim-time lookup asks for
   `body,title`)
 - **violation** — A new case re-reads the text it now reaches: the all-met case
   reused the slice note — evidence: `worker/deno/lib/self_heal_recovery.ts` —
@@ -172,8 +172,8 @@ flowchart TD
   evidence counted check-phase timeouts — evidence:
   `worker/deno/lib/self_heal_recovery.ts` — reason: fixed in this diff (it
   counts execute-phase timeouts only)
-- **clean** — the reviewer checked the setup and check-phase classification
-  (the setup no-cooldown claim matches `coding_failure_ladder.ts`), the
+- **clean** — the reviewer checked the setup and check-phase classification (the
+  setup no-cooldown claim matches `coding_failure_ladder.ts`), the
   `assessed > 0` guard, the fail-loud `title` check and its fixtures, production
   wiring at both callers, and the persisted attempt-text shape (unchanged). It
   checked these review-enforced rules: Australian English, avoid
@@ -196,9 +196,9 @@ flowchart TD
   - the closing-only decision and its note;
   - the size-rule evidence counts execute-phase timeouts only.
 - New tests in `worker/deno/tests/execute_phase_self_heal_5726_test.ts`: a
-  `too_complex` issue hands off to planning, with a plain-body control that
-  runs the agent. An all-met branch gets the closing-only narrow-scope note and
-  no hand-off.
+  `too_complex` issue hands off to planning, with a plain-body control that runs
+  the agent. An all-met branch gets the closing-only narrow-scope note and no
+  hand-off.
 - New tests in `worker/deno/tests/claim_evidence_lookup_test.ts`: a reply
   without `title` is rejected naming `title`, and a `too_complex` body sets
   `decomposeBeforeAgentCall`, with a plain-body control.
@@ -211,9 +211,9 @@ flowchart TD
     `[timeout(FP1), gateTimeout(FP2)] → resume`, with `quality_gate` in the
     evidence, still proves the slow-check resume.
   - **Kept:** the long-job assertions and the unchanged-execute control.
-- Other existing tests changed only their fixtures, for the new required
-  inputs: `oversizedByClarity: false`, `branchCriteria: null`, an issue title
-  and body, and a `title` in the claim-lookup replies. These are in
+- Other existing tests changed only their fixtures, for the new required inputs:
+  `oversizedByClarity: false`, `branchCriteria: null`, an issue title and body,
+  and a `title` in the claim-lookup replies. These are in
   `self_heal_claim_gates_5726_test.ts`, `self_heal_completion_5726_test.ts`,
   `self_heal_concurrent_claim_5726_test.ts`,
   `work_fingerprint_recording_5726_test.ts` and `claim_evidence_lookup_test.ts`.
@@ -227,18 +227,21 @@ flowchart TD
   `claim_evidence_lookup`, `self_heal_claim_gates_5726`,
   `self_heal_completion_5726`, `self_heal_concurrent_claim_5726`,
   `work_fingerprint_recording_5726`, `self_heal_events`,
-  `milestone_branch_self_heal` and `claim_runway_evidence`. `deno check`, `deno
+  `milestone_branch_self_heal` and `claim_runway_evidence`. `deno check`,
+  `deno
   fmt --check` and `deno lint` on the changed files are clean.
 - I checked these existing rules: "Repeated timeouts change the recovery" in
-  `docs/workflows/issue-processing.md` and `DESIGN-PRINCIPLES.md` (updated),
-  and Issue #4147's "scope alone never splits" in
-  `clarity_assessment_phase.ts` (kept).
+  `docs/workflows/issue-processing.md` and `DESIGN-PRINCIPLES.md` (updated), and
+  Issue #4147's "scope alone never splits" in `clarity_assessment_phase.ts`
+  (kept).
 
-<!-- vibe-quality-gate-skipped reason="./quality.sh ran in the foreground and was stopped by its 1500 s timeout (exit 124) in the unit-test stage, after every earlier stage passed: completeness, mermaid, markdownlint, semgrep, gitleaks, release-tag ruleset; the worker re-runs the gate before the PR is raised" -->
+<!-- vibe-quality-gate-skipped reason="./quality.sh ran on the head and every stage passed except deno tests: its parallel unit pass hit the gate's own 1800 s subprocess cap on this host with no test reported failing, so the serial pass never ran; completeness, mermaid, markdownlint, semgrep, gitleaks, release-tag ruleset, deno lint, deno type check and deno fmt passed; the worker re-runs the gate before the PR is raised" -->
 
 Not done or not checked:
 
 - event-driven backoff for external stalls;
 - a check that planning's coverage table lists every original criterion;
 - a bound on the terminal rung repeating;
-- the full unit suite inside `./quality.sh`, because of the timeout above.
+- the full unit suite inside `./quality.sh`, because of the timeout above. The
+  branch's changed test files plus `worker/deno/tests/gh_guard_shim_test.ts`
+  passed through `deno task test:unit` (121 passed, 0 failed).
