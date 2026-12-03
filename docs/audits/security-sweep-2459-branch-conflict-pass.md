@@ -41,7 +41,9 @@ refusal, so a failed pass leaves the branch exactly as it found it. A
 hand-off carries exactly one comment (`buildBranchConflictComment`), naming
 the conflicting paths (capped at `MAX_NAMED_CONFLICT_PATHS`) and stating
 that the conflict ladder owns the PR from here — the ladder is never raced
-or duplicated.
+or duplicated. The one exception is a delivered-fix hand-off, whose comment
+instead says the branch's stale tests and consumers must be reconciled to the
+delivered behaviour and does not name the ladder.
 
 No `sleep`, retry loop or polling appears anywhere in the module: it is one
 bounded attempt, re-measured, then a decision. It is unit-tested in

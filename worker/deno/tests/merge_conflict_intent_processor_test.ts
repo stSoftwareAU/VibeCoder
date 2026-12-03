@@ -159,6 +159,14 @@ function makeGit(script: Script, captured: Captured): Partial<GitDeps> {
             : { code: 1, stdout: "", stderr: "" },
         });
       }
+      if (args[0] === "merge-base" && !args.includes("--is-ancestor")) {
+        // The delivered-fix guard (Issue #5691) reads the merge base; with
+        // nothing delivered since it, the guard clears.
+        return Promise.resolve({
+          ok: true,
+          value: { code: 0, stdout: "3".repeat(40) + "\n", stderr: "" },
+        });
+      }
       if (args[0] === "merge-base") {
         return Promise.resolve({
           ok: true,
