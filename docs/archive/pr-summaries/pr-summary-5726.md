@@ -8,10 +8,11 @@ path and the narrow-scope note. This slice adds four things:
 
 - The narrow-scope note escalates once three consecutive timeouts have left the
   work unchanged, and climbs one rung per further unchanged timeout, so the next
-  host gets a different prompt until the terminal rung, which then repeats. The rungs are a smaller slice, then one
-  criterion test-first, then a terminal rung. On it the run makes any design
-  choice it can and names only a decision that needs the owner's authority,
-  with at least two concrete alternatives, on the pull request.
+  host gets a different prompt until the terminal rung, which then repeats. The
+  rungs are a smaller slice, then one criterion test-first, then a terminal
+  rung. On it the run makes any design choice it can and names only a decision
+  that needs the owner's authority, with at least two concrete alternatives, on
+  the pull request.
 - Both recoveries now use the issue's remaining acceptance criteria as input.
   These are the `partial` and `missing` entries in the PR summary already in the
   checkout. The narrow-scope note lists them as fenced data. The planning
@@ -30,12 +31,12 @@ Several criteria are still partial (see below). Part of #5726.
 
 - Repeating the same narrowed prompt after it has already failed twice is not a
   different recovery. From the third unchanged timeout the note adds an "Earlier
-  narrowed runs changed nothing" paragraph naming the unchanged fingerprint.
-  Its text is one rung of `NARROW_SCOPE_RUNGS`, chosen by the repeat count. At
-  three timeouts it asks for a strictly smaller slice. At four it asks for a
-  change of method: one criterion, test-first, committed at once. From five it
-  uses the terminal rung: no further attempt at the same change. On that rung a
-  design choice the run can make is made and recorded under
+  narrowed runs changed nothing" paragraph naming the unchanged fingerprint. Its
+  text is one rung of `NARROW_SCOPE_RUNGS`, chosen by the repeat count. At three
+  timeouts it asks for a strictly smaller slice. At four it asks for a change of
+  method: one criterion, test-first, committed at once. From five it uses the
+  terminal rung: no further attempt at the same change. On that rung a design
+  choice the run can make is made and recorded under
   `### Essential Design Decisions`. Only a decision that needs the owner's
   authority is recorded `missing`, with at least two concrete alternatives, so
   the pull request carries it to the owner. No label is added, which keeps the
@@ -190,31 +191,31 @@ flowchart TD
   fail — evidence: `worker/deno/lib/self_heal_recovery.ts:311` — reason: fixed
   in this diff (the note names `value.source`; the doc names all three paths and
   the read-failure case)
-- **violation** — Prompt Engineering Guidance, "Check the existing rules
-  before you add one": the first wording of the terminal rung asked the agent to
-  leave a decision for the owner and stop, which conflicts with the issue
-  prompt's "never stop to ask" and "do not ask a person to take over" (rules
-  checked: `prompts/issue/prompt.md` "Unclear requirements → state your
-  assumptions" and "This issue is never handed back", and the note's own base
-  text) — evidence: `worker/deno/lib/self_heal_recovery.ts` (`NARROW_SCOPE_RUNGS`)
-  — reason: fixed in this diff (the rung makes any design choice it can and
-  records it under `### Essential Design Decisions`; only an authority
-  decision is recorded `missing`; no label)
+- **violation** — Prompt Engineering Guidance, "Check the existing rules before
+  you add one": the first wording of the terminal rung asked the agent to leave
+  a decision for the owner and stop, which conflicts with the issue prompt's
+  "never stop to ask" and "do not ask a person to take over" (rules checked:
+  `prompts/issue/prompt.md` "Unclear requirements → state your assumptions" and
+  "This issue is never handed back", and the note's own base text) — evidence:
+  `worker/deno/lib/self_heal_recovery.ts` (`NARROW_SCOPE_RUNGS`) — reason: fixed
+  in this diff (the rung makes any design choice it can and records it under
+  `### Essential Design Decisions`; only an authority decision is recorded
+  `missing`; no label)
 - **violation** — Dummy tests are refused: the race test posted the hand-off
   comment itself and then counted it — evidence:
-  `worker/deno/tests/self_heal_concurrent_claim_5726_test.ts` — reason: fixed
-  in this diff (that tail is gone and the test is renamed; the refused second
+  `worker/deno/tests/self_heal_concurrent_claim_5726_test.ts` — reason: fixed in
+  this diff (that tail is gone and the test is renamed; the refused second
   hand-off stays pinned in `self_heal_completion_5726_test.ts`)
 - **violation** — TDD "control clocks" / "Rendezvous, never sleep, to prove
-  concurrency": the fake stamped comments with a fixed date while the claim
-  code compares them with the real clock, and the race relied on
-  `setTimeout(0)` ordering — evidence:
-  `worker/deno/tests/self_heal_concurrent_claim_5726_test.ts` — reason: fixed
-  in this diff (stamps come from `Date.now()` plus a counter; two
+  concurrency": the fake stamped comments with a fixed date while the claim code
+  compares them with the real clock, and the race relied on `setTimeout(0)`
+  ordering — evidence:
+  `worker/deno/tests/self_heal_concurrent_claim_5726_test.ts` — reason: fixed in
+  this diff (stamps come from `Date.now()` plus a counter; two
   `createRendezvous(2)` points hold both hosts before posting and before
   re-reading)
-- **violation** — A Code Change Owes a Docs Change: this summary still
-  described one escalation and the old reviewer reasons — evidence:
+- **violation** — A Code Change Owes a Docs Change: this summary still described
+  one escalation and the old reviewer reasons — evidence:
   `docs/archive/pr-summaries/pr-summary-5726.md` — reason: fixed in this diff
 - **violation** — Boy Scout Rule: an edited module-header line was 129
   characters — evidence: `worker/deno/lib/self_heal_recovery.ts:23` — reason:
@@ -238,8 +239,8 @@ flowchart TD
     cuts it first; hostile whitespace and tilde runs; the escalation after three
     unchanged timeouts but not after two, and naming a missing fingerprint; a
     quality-gate stop is not a no-progress timeout; each further unchanged
-    timeout gets a different rung (three, four and five pairwise different,
-    six equal to five, `#N` replaced by the issue number).
+    timeout gets a different rung (three, four and five pairwise different, six
+    equal to five, `#N` replaced by the issue number).
   - Edited test: "completion retains all criteria in the plan reason and prompt
     note" gains only the new arguments (`0`, and an empty criteria list). Every
     assertion is unchanged, and with those inputs the builders produce the same
@@ -271,10 +272,10 @@ flowchart TD
 - This turn: the five self-heal test files that cover the change
   (`self_heal_recovery_5726_test.ts`, `self_heal_concurrent_claim_5726_test.ts`,
   `execute_phase_self_heal_5726_test.ts`, `self_heal_completion_5726_test.ts`,
-  `self_heal_claim_gates_5726_test.ts`) were run with stdin from `/dev/null`:
-  53 passed, 0 failed. `claim_evidence_lookup_test.ts`, which imports the
-  module, also passed: 11 passed. The worker re-runs the full quality gate over
-  this tree.
+  `self_heal_claim_gates_5726_test.ts`) were run with stdin from `/dev/null`: 53
+  passed, 0 failed. `claim_evidence_lookup_test.ts`, which imports the module,
+  also passed: 11 passed. The worker re-runs the full quality gate over this
+  tree.
 - `./quality.sh < /dev/null` on 8fef497a9:
   `Result: PASSED (with skipped
   checks)`. The skipped checks were config
