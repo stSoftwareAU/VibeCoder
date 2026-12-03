@@ -118,17 +118,27 @@ Deno.test("verifyResolvedTree - an fmt-only root runs the nested Deno project's 
       `${dir}/web/deno.json`,
       JSON.stringify({ tasks: { check: "deno check", test: "deno test" } }),
     );
-    const ran: string[] = [];
     const outcome = await verifyResolvedTree(
       dir,
-      (task) => {
-        ran.push(`${task.task} in ${task.dir}`);
-        return Promise.resolve({ code: 0, output: "" });
-      },
+      (task) => Promise.resolve(
+        task.dir === dir
+          ? { code: 1, output: "unexpected root suite" }
+          : { code: 0, output: "" },
+      ),
       passingTypeCheck,
     );
     assertEquals(outcome.status, "passed");
-    assertEquals(ran, [`test in ${dir}/web`]);
+    const broken = await verifyResolvedTree(
+      dir,
+      (task) => Promise.resolve(
+        task.dir === `${dir}/web` && task.task === "test"
+          ? { code: 1, output: "nested suite failed" }
+          : { code: 0, output: "" },
+      ),
+      passingTypeCheck,
+    );
+    assertEquals(broken.status, "failed");
+    assertStringIncludes(broken.output, "nested suite failed");
   } finally {
     await Deno.remove(dir, { recursive: true });
   }
