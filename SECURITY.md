@@ -195,8 +195,18 @@ supplied by anything outside the worker gets `fetchPublicUrl`, not `fetch`.
 
 ### ⏳ Release-Age Quarantine — Dependencies *and* Host Toolchains
 
-The 24-hour embargo on newly-published external code is not limited to
-dependency manifests. It applies in **two** places, and both must hold:
+Minimum release age is a **version-selection rule** (Issue #5751): a bump takes
+the newest compatible, non-yanked release already outside the configured window
+(`minimumDependencyAge`, `minimumReleaseAge`, `VIBE_BUMP_QUARANTINE_HOURS`),
+keeps the current version when none is eligible, and never holds a pull request
+open waiting for a release to age. The CI-fix agent applies no automatic
+exemption, even to a release that clears an advisory (`prompts/ci_fix/prompt.md`,
+"Dependency audit failures"); the only exception for an external release is the
+maintainer-authorised [emergency dependency override](#emergency-dependency-override).
+
+The release-age embargo (24 hours unless a repository configures longer) on
+newly-published external code is not limited to dependency manifests. It
+applies in **two** places, and both must hold:
 
 1. **Declared dependencies** — `renovate.json` `minimumReleaseAge`,
    `worker/deno/deno.json` `minimumDependencyAge`, `VIBE_BUMP_QUARANTINE_HOURS`
@@ -2546,7 +2556,8 @@ Precedent:
 
 ### Emergency dependency override
 
-New dependency releases are quarantined for **24 hours** before adoption
+New dependency releases are quarantined for the configured window (**24 hours**
+by default) before adoption
 (`renovate.json` `minimumReleaseAge`, `deno.json` `minimumDependencyAge`,
 `VIBE_BUMP_QUARANTINE_HOURS`). When a CVE in a current dependency is being
 **actively exploited** and upstream ships a fix inside that window, a maintainer
@@ -2558,6 +2569,14 @@ bypass and revert the temporary rule. Both the blocking Semgrep check
 external package, so merging the security PR directly is preferred. The full,
 pre-agreed procedure (who, when, how, and the cleanup step) is in
 [docs/security-advisory-triage.md → Emergency dependency override](docs/security-advisory-triage.md#emergency-dependency-override).
+
+Risk triage weighs verified exposure, active exploitation (CISA KEV or upstream
+evidence), severity, available mitigations, and whether a compatible patched
+release outside the window exists. An immature patch alone is not an emergency
+authorisation: the maintainer approves the exact package and version, with the
+evidence recorded, and no agent run applies the exception on its own — the
+CI-fix agent writes a no-change reply instead (Issue #5751). There is no
+automatic exemption and no numerical deadline.
 
 ## 📚 Known upstream advisories
 

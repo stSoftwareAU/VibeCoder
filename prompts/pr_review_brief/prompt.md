@@ -27,7 +27,16 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    `prompts/coding_guidelines/prompt.md`, "Dependency Bumps and Supply
    Chain") is not unrelated: it is part of the PR, so do not ask for it to be
    reverted as unrelated to the issue. Review it for correctness like any
-   other change. A change that clears a dependency audit that is red on this PR
+   other change. A dependency version a change adopts must be outside the
+   repository's configured minimum-age window
+   (`prompts/coding_guidelines/prompt.md`, "Dependency Bumps and Supply
+   Chain"): an external release inside it, including one that clears an
+   advisory, is a blocking finding unless the PR records a maintainer's
+   explicit emergency authorisation for that exact package and version
+   (`SECURITY.md`, "Emergency dependency override"). Internal
+   `stSoftwareAU/*` dependencies are exempt. Keeping an eligible existing
+   version, or dropping an optional refresh because no upgrade is eligible yet,
+   is not a finding. A change that clears a dependency audit that is red on this PR
    is not unrelated: every PR red on an advisory fixes it itself, even when another
    PR carries the same fix (`prompts/ci_fix/prompt.md`, "Dependency
    audit failures"). Review it for correctness like any other change.

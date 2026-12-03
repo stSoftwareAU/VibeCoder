@@ -2696,12 +2696,17 @@ never overlap:
   `age: "P1D"` is the ISO-8601 one-day (**24h**) floor for **external** Deno
   deps; `"24 hours"` is rejected by `deno check`. The `exclude` globs give
   **internal** `stSoftwareAU` Deno deps a **0h** window so they update
-  immediately. Bumps run through Deno's own CLI —
-  `deno update --minimum-dependency-age=24h` or
-  `deno outdated --update --latest --minimum-dependency-age=24h` — which
-  enforces the 24h floor even when a repo's `deno.json` omits the field. No
-  `--unstable-*` flag is needed on Deno v2.x. Do **not** write bespoke
-  quarantine / age-gating code for Deno deps.
+  immediately. Bumps run through Deno's own CLI
+  (`deno outdated --update --latest`), which applies the repo's configured
+  `minimumDependencyAge`. Only a repo whose `deno.json` omits the field adds
+  `--minimum-dependency-age=24h` as the default floor, and no bump passes an
+  age below the configured one. The scheduled Deno update workflow the worker
+  provisions (`deno outdated --update --latest --minimum-dependency-age=P1D`
+  in `worker/deno/lib/workflow_definitions.ts`) still passes the canonical
+  one-day floor on its command line, so a repository that configures a longer
+  age is not yet held to it by that workflow. No `--unstable-*` flag is needed
+  on Deno v2.x. Do **not** write bespoke quarantine / age-gating code for Deno
+  deps.
 
 - **npm / cargo / GitHub Actions → Renovate + `VIBE_BUMP_QUARANTINE_HOURS`
   (unchanged).** These ecosystems keep the existing 24h quarantine: Renovate's
