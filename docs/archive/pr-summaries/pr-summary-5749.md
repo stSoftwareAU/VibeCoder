@@ -123,15 +123,15 @@ flowchart TD
   `milestone_sync_conflict_resolution` and `milestone_gate_repair` gave 201
   passed and 0 failed. `deno fmt --check`, `deno lint` and `deno check` are
   clean on the four changed TypeScript files.
-- `worker/deno/tests/gh_guard_shim_test.ts`: `runShim` now spawns the shim
-  with `stdin: "null"`. The shim's `--body-file -` path reads stdin, so the
-  test must never wait on the runner's stdin. No assertion changed. This was
-  added after an earlier full gate timed out at 1500 s in the unit-test
-  stage; that it was the cause is an inference, not a reproduction.
+- `worker/deno/tests/gh_guard_shim_test.ts`: `runShim` now spawns the shim with
+  `stdin: "null"`. The shim's `--body-file -` path reads stdin, so the test must
+  never wait on the runner's stdin. No assertion changed. This was added after
+  an earlier full gate timed out at 1500 s in the unit-test stage; that it was
+  the cause is an inference, not a reproduction.
 - Full gate on the final head (after merging `origin/main` at c126bcd1d):
   `./quality.sh < /dev/null` exited 0 with "Result: PASSED (with skipped
-  checks)". Config integration and checkov were skipped; deno tests, lint,
-  type check and fmt all passed.
+  checks)". Config integration and checkov were skipped; deno tests, lint, type
+  check and fmt all passed.
 
 Not checked: a live milestone sync against the private repository, and whether
 the 83865 host's incident is the same tree. That last point is inferred from
