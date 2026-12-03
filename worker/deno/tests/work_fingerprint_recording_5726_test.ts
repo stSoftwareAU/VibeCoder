@@ -330,6 +330,8 @@ Deno.test("an unchanged resumed timeout reaches the release and drives decompose
       analysisOnly: false,
       longJobLabels: [],
       planningHandoffAvailable: true,
+      oversizedByClarity: false,
+      branchCriteria: null,
     });
     assertEquals(decision.action, "decompose");
   } finally {
