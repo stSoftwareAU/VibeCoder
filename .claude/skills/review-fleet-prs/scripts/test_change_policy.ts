@@ -45,6 +45,13 @@ import {
   scanRemovedProtection,
   squash,
 } from "./regression_scan.ts";
+import {
+  codeSpan,
+  protectionLossFindings,
+} from "../../../../worker/deno/lib/test_protection_scan.ts";
+
+// Re-exported so existing importers keep one stable path.
+export { codeSpan };
 import { MAX_GOVERNING_ISSUES } from "../../../../worker/deno/lib/governing_issue_limits.ts";
 
 const DEFAULT_CONFIG = new URL("../../../../.config.json", import.meta.url);
@@ -1009,27 +1016,6 @@ async function checkNote(
   };
 }
 
-const STATEMENT_LIST_MAX = 3;
-
-// Source text as a Markdown code span, quoted as it is: angle brackets are
-// kept, and the fence is one backtick longer than any run inside (CommonMark),
-// so no character can leave the span. One line, capped.
-export function codeSpan(text: string): string {
-  const one = text.replace(/\s+/g, " ").trim().slice(0, 300);
-  const longest = Math.max(0, ...(one.match(/`+/g) ?? []).map((r) => r.length));
-  const fence = "`".repeat(longest + 1);
-  const pad = one.startsWith("`") || one.endsWith("`") ? " " : "";
-  return `${fence}${pad}${one}${pad}${fence}`;
-}
-
-// Up to three statements as code spans, then how many more there are.
-function statementList(statements: readonly string[]): string {
-  const shown = statements.slice(0, STATEMENT_LIST_MAX).map(codeSpan)
-    .join(", ");
-  const more = statements.length - STATEMENT_LIST_MAX;
-  return more > 0 ? `${shown} (and ${more} more)` : shown;
-}
-
 const SUPERSEDED_FIX =
   "Keep the newer expectation, or link a governing issue filed after that change that requires the new value";
 
@@ -1234,7 +1220,9 @@ async function checkSuperseded(
     !holding.some((i) => citesIssue(c.message, i, ctx.pr.repo))
   );
   if (foreign.length === 0) return { problems: [] };
-  const pending = new Map(lost.map((statement) => [squash(statement), statement]));
+  const pending = new Map(
+    lost.map((statement) => [squash(statement), statement]),
+  );
   pending.delete("");
   const problems: Problem[] = [];
   for (const commit of all) {
@@ -1265,7 +1253,11 @@ async function checkSuperseded(
       }
       problems.push({
         problem:
-          `the test change replaces an expectation the base branch set after ${issueRef} was filed (${issueTime}), introduced by ${commit.sha.slice(0, 7)} (${commit.date}), one of ${foreign.length} base commits since that do not cite it: issue text alone does not authorise replacing a newer contract — ${codeSpan(statement)}`,
+          `the test change replaces an expectation the base branch set after ${issueRef} was filed (${issueTime}), introduced by ${
+            commit.sha.slice(0, 7)
+          } (${commit.date}), one of ${foreign.length} base commits since that do not cite it: issue text alone does not authorise replacing a newer contract — ${
+            codeSpan(statement)
+          }`,
         fix: SUPERSEDED_FIX,
       });
     }
@@ -1311,36 +1303,11 @@ export async function assessTestChanges(
   const scan = await scanRemovedProtection(pr, runGh);
   if (scan.retry !== undefined) return retryOf(plain(scan.retry));
   const hasNote = (file: string) => notes.some((n) => n.file === file);
-  const scanFindings: Finding[] = [];
-  for (const [file, loss] of scan.files) {
-    if (hasNote(file)) continue;
-    if (loss.removed.length > 0) {
-      // Demonstrated loss: fewer declarations or assertions, or a skip added.
-      scanFindings.push({
-        file,
-        line: 0,
-        problem:
-          `test protection removed with no review note: the head has fewer test declarations or assertions, or evidence an existing test is newly disabled, and these are gone (not moved to another changed test file): ${
-            statementList(loss.removed)
-          }`,
-        fix:
-          "Restore them, or say in the pull request which behaviour is obsolete and which test still covers it, so the review records a test-change note",
-      });
-    } else if (review.testChanges === "none") {
-      // Changed in place while the review reported no test change at all: the
-      // review never judged it, so the floor stands.
-      scanFindings.push({
-        file,
-        line: 0,
-        problem:
-          `test declarations or assertions changed but the review reported no test change: ${
-            statementList(loss.lost)
-          }`,
-        fix:
-          "Restore them, or say in the pull request what changed in this test and why, so the review classifies the change",
-      });
-    }
-  }
+  const scanFindings: Finding[] = protectionLossFindings(
+    scan.files,
+    notes,
+    review.testChanges,
+  );
   for (const n of scan.notScanned) {
     if (hasNote(n.file)) continue;
     scanFindings.push({

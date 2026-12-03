@@ -226,7 +226,8 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    a base commit since that issue was created that does not cite a governing
    issue holding the quote (parent snapshots walked newest first, renames
    followed), or when that check cannot run.
-   The pre-PR verifier does not run these code checks.
+   The pre-PR verifier runs check (a) on its local checkout; check (b) runs only in
+   the fleet reviewer.
 6. {{PREVIOUS_FINDINGS}}
 7. Repo review checklists: {{REVIEW_CHECKLISTS}}
    When that is empty, the repo has no checklist that applies to this
