@@ -88,111 +88,6 @@ flowchart LR
 Issue numbers the diff cites: #5691: Protect delivered fixes from semantic
 regressions in older PRs and milestone rollups.
 
-## Acceptance Criteria
-
-<!-- vibe-spec-review inputs="diff+issue-body" -->
-
-- **partial** — On default-branch delivery of a behaviour fix (especially
-  top-priority), cheaply identify affected in-flight PRs, milestone branches and
-  active issues by relevant contract/changed tests/dependency/code overlap;
-  revalidate only those affected before continuing or merging. Include fixes
-  delivered since branch/issue review even if labels have changed. Independent
-  work continues. — evidence:
-  `worker/deno/tests/delivered_fix_guard_5691_test.ts::an independent branch is clear with no overlaps`
-  — reviewer: partial — reason: the guard runs only when a branch syncs or
-  merges. Nothing runs when a fix lands on the default branch to find and
-  revalidate affected PRs, milestone branches and active issues.
-- **met** — Compare against current trusted default behaviour and tests;
-  preserve delivered fix unless a later explicitly authorised contract change
-  supersedes it. Neither priority nor chronology alone authorises override. Cite
-  concrete evidence, use existing sync, review, repair and hold paths; no new
-  blanket approval gate. — evidence:
-  `worker/deno/tests/delivered_fix_guard_5691_test.ts::an approved replacement on the base supersedes the earlier fix`,
-  `worker/deno/tests/delivered_fix_guard_5691_test.ts::a priority subject and a later author date do not authorise restoring a delivered fix`
-  — reviewer: met
-- **partial** — Cover feature PRs, milestone child work, sync/CI repair,
-  conflict resolution and final rollups including clean Git merges. Ensure stale
-  tests are reconciled to current approved intent rather than reverting current
-  code to make old tests green. — evidence:
-  `worker/deno/tests/clean_merge_delivered_fix_5691_test.ts`,
-  `worker/deno/tests/ci_fix_prompt_v4_test.ts::ci_fix - a test the base branch has outgrown is reconciled to the delivered fix, never by reverting it (Issue #5691)`
-  — reviewer: partial — reason: CI-fix repair is protected only by the prompt
-  rule, with no guard on what is pushed, and the GitHub-side `update-branch`
-  refresh is unguarded.
-- **partial** — Deterministic temporary-Git fixture: old milestone introduces a
-  replay consumer/tests with old budget 30,840; default changes approved safety
-  cap to 2,200; sync yields stale expectations. Assert repair/rollup retains the
-  cap, revalidates parity and preserves independent feature. Second fixture: a
-  clean merge silently restores obsolete behaviour via another file and is
-  detected by the existing contract test/review mechanism. Also cover
-  non-overlap and explicitly approved replacement. — evidence:
-  `worker/deno/tests/delivered_fix_parity_5691_test.ts::a repair that clears the guard but breaks replay parity is failed by the real revalidation (Issue #5691)`,
-  `worker/deno/tests/delivered_fix_parity_5691_test.ts::a repair that reads the delivered cap passes the real revalidation (Issue #5691)`,
-  `worker/deno/tests/milestone_sync_delivered_fix_5691_test.ts`,
-  `worker/deno/tests/clean_merge_delivered_fix_5691_test.ts` — reviewer: partial
-  — reason: parity is now revalidated by a real check, but the hand-written
-  repair is passed straight to `withDeliveredFixGuard`, not run through the sync
-  repair loop or a rollup. The clean-merge fixture is caught by the #5722
-  textual guard, not by an existing contract test.
-- **partial** — No full CI on every sync-back, no rebase/force push, no blanket
-  rejection based on file overlap. Run existing required combined-result checks
-  before delivery; record concrete evidence for any blocking finding. Use TDD
-  and keep public issue/log evidence anonymised. — evidence:
-  `worker/deno/tests/delivered_fix_guard_5691_test.ts::a branch that does not overlap a delivered fix is never revalidated`
-  — reviewer: partial — reason: at review time the new parity test file was not
-  yet committed. The earlier gaps are still open: an `unverified` result holds
-  work without a finding, and `mergeBaseIntoBranch` evidence reaches the log and
-  the error but not the PR.
-
-Note on the criterion-4 reason: the sync repair loop's gate at
-`worker/deno/lib/git_pull.ts:953` is `resolutionGate` itself. That is the gate
-the first round uses as its revalidation, so every repair round already runs the
-full check. Only the wiring of the fixture through that loop is untested.
-
-## Standards Review
-
-<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
-
-- **violation** — Avoid over-engineering: the new test retyped the fixture's
-  reconciled replay test and feature text — evidence:
-  `worker/deno/tests/delivered_fix_parity_5691_test.ts` — reason: fixed in this
-  diff (it now reuses `GOOD_REPLAY_FILES` from the fixture).
-- **violation** — A test must be able to fail: the "keeps the cap / keeps its
-  feature" assertions only re-read what the fixture wrote — evidence:
-  `worker/deno/tests/delivered_fix_parity_5691_test.ts` — reason: fixed in this
-  diff (removed).
-- **violation** — A test earns its maintenance cost: two tests repeated existing
-  non-overlap and stale-merge coverage — evidence:
-  `worker/deno/tests/delivered_fix_parity_5691_test.ts` — reason: fixed in this
-  diff (removed).
-- **violation** — "How" tests: the passing-parity test tells revalidation from
-  no revalidation only by the gate's call count — evidence:
-  `worker/deno/tests/delivered_fix_parity_5691_test.ts` — reason: not changed. A
-  passing revalidation returns the gate's own verdict by design, so the count is
-  the only observable sign the real parity check ran. The failing-parity test
-  asserts the outcome.
-- **violation** — Prose about the PR's own change (closed list): the doc comment
-  left out the merge-time repair round — evidence:
-  `worker/deno/lib/delivered_fix_guard.ts:62` — reason: fixed in this diff.
-- **violation** — Write precise instructions: the CI-fix prompt pointed at a
-  patch its `gh api` call did not return — evidence:
-  `prompts/ci_fix/prompt.md:104` — reason: fixed in this diff.
-- **violation** — Commit Messages: commit `17ba47c60` ("style: apply repository
-  formatters") cites no issue — evidence: `git log` — reason: not fixed; a
-  reword would need a history rewrite and force push.
-- **violation** — PR Summary and Evidence: the summary said no fixture was added
-  and that parity was tested only against stub gates — evidence:
-  `docs/archive/pr-summaries/pr-summary-5691.md` — reason: fixed in this diff.
-- **clean** — Checked and compliant:
-  - Australian English.
-  - DRY: the prompt substitutes the live constant, which has one owner.
-  - The optional-placeholder registration.
-  - Deno-only tests, with real Git built per test in `makeTempDir`, behind the
-    host-config shield, and no shallow-history assumption.
-  - The real production entry point (`withDeliveredFixGuard`) is tested.
-  - Issue citations.
-  - No existing test was edited.
-
 ## Test Plan
 
 - **New test:**
@@ -227,3 +122,25 @@ full check. Only the wiring of the fixture through that loop is untested.
   - whether an agent follows the prompt rule (nothing enforces it
     deterministically);
   - the open gaps listed under Acceptance Criteria.
+
+## Acceptance Criteria
+
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **partial** — On default-branch delivery of a behaviour fix (especially top-priority), cheaply identify affected in-flight PRs, milestone branches and active issues by relevant contract/changed tests/dependency/code overlap; revalidate only those affected before continuing or merging. Include fixes delivered sinc — evidence: `worker/deno/tests/delivered_fix_guard_5691_test.ts::an independent branch is clear with no overlaps` — reviewer: partial — reason: The guard only runs when a branch syncs or merges. Nothing runs when a fix lands on the default branch to find and revalidate the affected PRs, milestone branches and active issues.
+- **met** — Compare against current trusted default behaviour and tests; preserve delivered fix unless a later explicitly authorised contract change supersedes it. Neither priority nor chronology alone authorises override. Cite concrete evidence, use existing sync, review, repair and hold paths; no new blanket — evidence: `worker/deno/tests/delivered_fix_guard_5691_test.ts::an approved replacement on the base supersedes the earlier fix; worker/deno/tests/delivered_fix_guard_5691_test.ts::a priority subject and a later author date do not authorise restoring a delivered fix; worker/deno/lib/delivered_fix_guard.ts (DELIV` — reviewer: met
+- **partial** — Cover feature PRs, milestone child work, sync/CI repair, conflict resolution and final rollups including clean Git merges. Ensure stale tests are reconciled to current approved intent rather than reverting current code to make old tests green. — evidence: `worker/deno/tests/ci_fix_prompt_v4_test.ts::ci_fix - a test the base branch has outgrown is reconciled to the delivered fix, never by reverting it (Issue #5691); worker/deno/tests/clean_merge_delivered_fix_5691_test.ts` — reviewer: partial — reason: Only the prompt rule protects CI-fix repair, with no guard on what gets pushed, and the GitHub-side update-branch refresh is unguarded.
+- **partial** — Deterministic temporary-Git fixture: old milestone introduces a replay consumer/tests with old budget 30,840; default changes approved safety cap to 2,200; sync yields stale expectations. Assert repair/rollup retains the cap, revalidates parity and preserves independent feature. Second fixture: a cl — evidence: `worker/deno/tests/delivered_fix_parity_5691_test.ts::a repair that clears the guard but breaks replay parity is failed by the real revalidation (Issue #5691); worker/deno/tests/delivered_fix_parity_5691_test.ts::a repair that reads the delivered cap passes the real revalidation (Issue #5691); worker` — reviewer: partial — reason: A real check now revalidates parity, but the test passes the hand-written repair straight to withDeliveredFixGuard instead of running it through the sync repair loop or a rollup, and the #5722 text guard catches the clean-merge fixture, not an existing contract test.
+- **partial** — No full CI on every sync-back, no rebase/force push, no blanket rejection based on file overlap. Run existing required combined-result checks before delivery; record concrete evidence for any blocking finding. Use TDD and keep public issue/log evidence anonymised. — evidence: `worker/deno/tests/delivered_fix_guard_5691_test.ts::a branch that does not overlap a delivered fix is never revalidated` — reviewer: partial — reason: An unverified result still holds work without recording a finding, and mergeBaseIntoBranch evidence reaches the log and the error but not the PR.
+
+## Standards Review
+
+<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+- **violation** — Dummy tests and "how" tests are refused: both parity tests asserted the injected revalidation gate's call count (assertEquals(parity.calls(), 1)) — evidence: `worker/deno/tests/delivered_fix_parity_5691_test.ts:38` — reason: fixed in this diff (commit 8e9644c34): the call counter and both call-count assertions are gone. The failing test proves the revalidation ran from its verdict (status failed, the parity detail, and 'REPLAY_BUDGET 2000 != SAFETY_CAP 2200'), and the passing test asserts that a correct repair is accept
+- **violation** — Quality gates: the new parity test file failed deno check under noUncheckedIndexedAccess (RECONCILED_REPLAY_TEST was possibly undefined), so its tests could not run — evidence: `worker/deno/tests/delivered_fix_parity_5691_test.ts:59` — reason: fixed in this diff (commit 8e9644c34): the fixture is now looked up through requireFixture, which throws if the file is missing. deno check, deno lint and both tests pass
+- **violation** — Commit Messages: the worker's automatic formatter commit 17ba47c60 ("style: apply repository formatters") cites no issue. The subject comes from the unchanged FORMATTER_COMMIT_MESSAGE constant, and the commit is already on the remote branch, so rewording it would need a force push — evidence: `worker/deno/lib/repo_formatters.ts:67` — reason: pre-existing, filed #5759
+- **violation** — Avoid over-engineering: the parity test retyped the fixture's reconciled replay test and feature text — evidence: `worker/deno/tests/delivered_fix_parity_5691_test.ts:62` — reason: fixed in this diff
+- **violation** — Prose about the PR's own change: the doc comment on DELIVERED_FIX_REPAIR_RULE left out the merge-time repair round — evidence: `worker/deno/lib/delivered_fix_guard.ts:62` — reason: fixed in this diff
+- **violation** — Write precise instructions: the CI-fix prompt pointed at a patch that its gh api compare call did not return — evidence: `prompts/ci_fix/prompt.md:104` — reason: fixed in this diff
+- **clean** — Checked and compliant: Australian English; DRY (the CI-fix prompt substitutes the one DELIVERED_FIX_REPAIR_RULE constant); registration of the optional ci_fix placeholder; tests are Deno-only, build a real temporary Git repository per test and call the real withDeliveredFixGuard entry point; tests a
