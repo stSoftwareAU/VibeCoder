@@ -321,7 +321,7 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
   // label, or the clarity assessment rating the issue `too_complex`) plus two
   // full attempts without demonstrated progress; scope alone never splits.
   if (
-    (input.longJobLabels.length > 0) &&
+    (input.longJobLabels.length > 0 || input.oversizedByClarity) &&
     executeTimeouts >= 2
   ) {
     const signals = [
