@@ -312,7 +312,6 @@ Deno.test("ci_fix - a test the base branch has outgrown is reconciled to the del
   );
 });
 
-
 Deno.test("ci_fix - an already-synchronised branch still checks stale expectations against the trusted base (Issue #5691)", async () => {
   await withTempDir(async (dir) => {
     await buildMilestone(dir, [REPLAY_STEP, CAP_FIX_STEP]);
@@ -325,7 +324,8 @@ Deno.test("ci_fix - an already-synchronised branch still checks stale expectatio
       repo: "owner/repo",
       prNumber: "46",
       checkName: "test",
-      annotationDetails: "Stale expectation: " + stale + "\nCurrent base: " + current,
+      annotationDetails: "Stale expectation: " + stale + "\nCurrent base: " +
+        current,
       annotations: [],
       promptsDir: PROMPTS_DIR,
     });
