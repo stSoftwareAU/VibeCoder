@@ -29,6 +29,10 @@
 import { createMilestoneBranchName } from "./git_branch.ts";
 import { extractDependencyReferencesDetailed } from "./issue_dependencies.ts";
 import { extractDeploymentPrerequisites } from "./deployment_prerequisites.ts";
+import {
+  createDependencyLandedLookup,
+  type DependencyLandedLookup,
+} from "./dependency_landed.ts";
 import { fetchAllClosedIssues, fetchAllIssues } from "./issue_query.ts";
 import type { IssueCache } from "./issue_cache.ts";
 import type { AlertDedupAuthorOptions } from "./alert_dedup_authors.ts";
@@ -77,6 +81,7 @@ export async function buildMilestoneDependencyGraph(
   ghCommandFn: GhCommandFn,
   log: (m: string) => void,
   cache?: IssueCache,
+  isDependencyLanded?: DependencyLandedLookup,
 ): Promise<MilestoneDependencyGraph> {
   const openIssuesRaw = await fetchAllIssues(
     repo,
@@ -157,6 +162,23 @@ export async function buildMilestoneDependencyGraph(
     }
     if (looked.state === "closed") {
       lookedUpClosed.push({ number, milestone: looked.milestone });
+    }
+  }
+
+  // A deployment wait can only justify another rollup while the prerequisite
+  // is absent from the default branch. Deployment itself is a separate gate.
+  if (isDependencyLanded) {
+    const deploymentNumbers = new Set(
+      openIssues.flatMap((issue) => issue.requiresDeploymentOf),
+    );
+    for (const dep of [...closedDependencies, ...lookedUpClosed]) {
+      if (
+        deploymentNumbers.has(dep.number) && dep.milestone &&
+        openMilestones.includes(dep.milestone) &&
+        await isDependencyLanded(dep.number)
+      ) {
+        landedDependencies.push(dep.number);
+      }
     }
   }
 
@@ -361,6 +383,10 @@ export async function raiseDeadlockPartialRollups(
     o.ghCommandFn,
     o.log,
     o.cache,
+    createDependencyLandedLookup(o.repo, o.defaultBranch, o.ghCommandFn, {
+      log: o.log,
+      rollupLookup: o.authorOptions,
+    }),
   );
   const deadlocks = detectMilestoneDeadlocks(graph);
 
