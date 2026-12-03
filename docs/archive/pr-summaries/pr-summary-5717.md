@@ -9,10 +9,10 @@ Dependency audit is now fix-aware, and each advisory is tracked once. Part of
   scans the base lockfile and the exact PR candidate through OSV. Unchanged
   exposure passes as a tracked risk; new or increased exposure, an unknown fix
   status and a failed scan fail. It has no `paths` filter, so a PR whose
-  lockfiles did not change is qualified too. The two inventories
-  (`worker/deno`, `container/deno-seed`) run in parallel as a matrix. The
-  minimum dependency age is read from the base checkout, so a PR cannot relax
-  the age applied to itself.
+  lockfiles did not change is qualified too. The two inventories (`worker/deno`,
+  `container/deno-seed`) run in parallel as a matrix. The minimum dependency age
+  is read from the base checkout, so a PR cannot relax the age applied to
+  itself.
 - **One tracking issue per advisory and dependency.** `advisory-track` runs only
   in the scheduled `advisory-tracking` job (`issues: write`) of
   `.github/workflows/dependency-audit.yml`. It creates, updates, promotes or
@@ -23,8 +23,8 @@ Dependency audit is now fix-aware, and each advisory is tracked once. Part of
 - **Suitable fix.** `assessFixSuitability` chooses the newest compatible
   candidate that clears the repository's own `minimumDependencyAge`. A
   too-young, incompatible or missing patch gives `no-suitable-fix`, with the
-  candidate, its publication time and when it becomes eligible. An
-  indeterminate candidate gives `unknown`, never no-fix.
+  candidate, its publication time and when it becomes eligible. An indeterminate
+  candidate gives `unknown`, never no-fix.
 - **Existing feeds.**
   - Plain `deno audit` stays as a scheduled detector of disclosures between
     merges. Its notifier runs with `--outage-only`, so an advisory no longer
@@ -44,9 +44,8 @@ the fleet demonstration are still open (see Acceptance Criteria).
 - The owner asked that existing exposure with no viable upgrade must not fail
   unrelated PRs or build a PR backlog. So the gate compares a fresh base scan
   with a fresh candidate scan, instead of failing on any advisory.
-- OSV `querybatch` gives structured results with fix ranges, so no free-text
-  log parsing is needed. Registry publication times come from the npm `time`
-  map.
+- OSV `querybatch` gives structured results with fix ranges, so no free-text log
+  parsing is needed. Registry publication times come from the npm `time` map.
 - Qualification runs inside `gate`, so no new required check or ruleset change
   is needed.
 
@@ -56,18 +55,17 @@ the fleet demonstration are still open (see Acceptance Criteria).
   to apply a remediation deadline "per canonical policy" and not to "infer a new
   SLA". No policy defines a number, so no fix is ever due at merge time; the
   scheduled tracker promotes the issue to actionable instead. The tracking-issue
-  body says
-  `per canonical policy — no numerical deadline is defined yet`.
+  body says `per canonical policy — no numerical deadline is defined yet`.
 - **JSR packages are reported as "not covered by any advisory feed", never as
   clean, and they do not fail the PR.** No advisory feed covers JSR. Failing
   every PR on them would block all work, which the owner's "I don't want a
   backlog of PRs" rules out.
-- **Exposure is compared per package version and inventory, not through the
-  full graph path.** A version or inventory that is new for an advisory key
-  counts as increased exposure and fails.
+- **Exposure is compared per package version and inventory, not through the full
+  graph path.** A version or inventory that is new for an advisory key counts as
+  increased exposure and fails.
 - **The authorised emergency exception is accepted by `assessFixSuitability`,
-  but no command reads one yet.** The issue asks for its regression test. Only
-  a maintainer can grant one, so it is not wired to any CLI flag.
+  but no command reads one yet.** The issue asks for its regression test. Only a
+  maintainer can grant one, so it is not wired to any CLI flag.
 
 ### Undiscoverable Facts
 
@@ -101,8 +99,8 @@ numbers the diff cites:
 - #2619: Seven jobs install Deno with no module cache, unlike
   validate-scripts.yml's own pattern
 - #4403: Add measured Apple egress containment before worker claims
-- #4404: Merge milestone 'Agent containment: egress and credential isolation'
-  to main
+- #4404: Merge milestone 'Agent containment: egress and credential isolation' to
+  main
 
 ```mermaid
 flowchart TD
@@ -163,9 +161,8 @@ flowchart TD
 - **partial** — Non-regression qualification is mandatory, not merely a
   recommendation — evidence: `worker/deno/tests/advisory_qualify_test.ts`,
   `worker/deno/tests/advisory_lifecycle_test.ts` — reviewer: partial — reason:
-  exposure is compared per package version and inventory, not through
-  transitive paths; yanked pins are not handled; no live demonstration on an
-  unrelated PR.
+  exposure is compared per package version and inventory, not through transitive
+  paths; yanked pins are not handled; no live demonstration on an unrelated PR.
 - **unrequested** — `--trusted-author` filtering of tracking issues in
   `advisory-track` — reviewer: unrequested — reason: an issue body forged by an
   untrusted author must not be adopted as a tracker.
@@ -190,9 +187,9 @@ flowchart TD
   (guard required, negated event conditions rejected, base-side `--config`
   required; negative tests added)
 - **violation** — A stub mirrors the real callee: the fake `gh` ignored
-  `--search` and `--limit` — evidence: `worker/deno/tests/advisory_track_test.ts`
-  — reason: fixed in this diff (no search; a full page fails loud; the fake
-  honours `--state` and `--limit`)
+  `--search` and `--limit` — evidence:
+  `worker/deno/tests/advisory_track_test.ts` — reason: fixed in this diff (no
+  search; a full page fails loud; the fake honours `--state` and `--limit`)
 - **violation** — Secret redaction on every outbound sink — evidence:
   `worker/deno/lib/advisory_track.ts`, `worker/deno/lib/advisory_qualify.ts` —
   reason: fixed in this diff
