@@ -2,10 +2,10 @@
 
 This PR adds the delivered-fix repair rule to the CI-fix prompt and widens the
 rule so it covers a failing test that the base branch has outgrown. The
-delivered-fix guard from #5722 runs only around a merge of the base. A CI-fix run
-on a branch already level with its base meets no guard. Before this change, its
-prompt said nothing about delivered fixes, so the agent was free to make a stale
-test green by reverting the base's fix.
+delivered-fix guard from #5722 runs only around a merge of the base. A CI-fix
+run on a branch already level with its base meets no guard. Before this change,
+its prompt said nothing about delivered fixes, so the agent was free to make a
+stale test green by reverting the base's fix.
 
 The changes:
 
@@ -14,7 +14,8 @@ The changes:
   a value or behaviour the base branch changed after this branch's merge base
   with it".
 - `buildCiFixPrompt` (`worker/deno/lib/prompt_builder.ts`) substitutes the rule
-  into the new `{{DELIVERED_FIX_REPAIR_RULE}}` slot of `prompts/ci_fix/prompt.md`.
+  into the new `{{DELIVERED_FIX_REPAIR_RULE}}` slot of
+  `prompts/ci_fix/prompt.md`.
 - That slot's paragraph tells the agent to read the base's changes since the
   merge base through `gh api …/compare/<pr-head-sha>...<base-branch>`, because
   the worker's checkout is shallow.
@@ -45,8 +46,8 @@ The other gaps the earlier review recorded remain open, so this is Part of
 - `DELIVERED_FIX_REPAIR_RULE` is registered as an optional `ci_fix` placeholder
   (`worker/deno/lib/prompt_manager.ts`), so an operator's override template
   written before this change is still valid.
-- The prompt points the agent at the GitHub compare API, not
-  `git merge-base`, because the worker's checkout is `--depth=1`.
+- The prompt points the agent at the GitHub compare API, not `git merge-base`,
+  because the worker's checkout is `--depth=1`.
 
 ### Undiscoverable Facts
 
@@ -159,9 +160,9 @@ regressions in older PRs and milestone rollups.
   - the rendered prompt carries the widened clause;
   - it carries the never-revert rule and the compare-API instruction;
   - no `{{DELIVERED_FIX_REPAIR_RULE}}` placeholder is left.
-- **Red without the change:** against the base production code the file gave
-  11 passed and 1 failed (the new test, on the missing clause). After the change
-  it gave 12 passed and 0 failed.
+- **Red without the change:** against the base production code the file gave 11
+  passed and 1 failed (the new test, on the missing clause). After the change it
+  gave 12 passed and 0 failed.
 - **Existing tests:** none was edited. The widened constant keeps the phrase
   that `worker/deno/tests/milestone_gate_repair_prompt_test.ts` pins.
   `worker/deno/tests/clean_merge_delivered_fix_5691_test.ts` imports the live
