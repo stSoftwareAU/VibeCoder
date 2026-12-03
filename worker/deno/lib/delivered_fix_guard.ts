@@ -99,11 +99,18 @@ export function deliveredFixGitFrom(
  *   the tip no longer carries (restore). Replacing it with new code is a
  *   reconciliation and is not reported; neither is a line re-added elsewhere,
  *   nor a binding deleted together with its consumers.
+ * - `duplicates-delivered-line`: a clean merge kept two copies of a declaration
+ *   (Rust static/const/use in `.rs` files; import and unindented top-level
+ *   declarations in other files) because the base and the branch each added the
+ *   same line at different places, so the result holds more copies than either
+ *   parent and defines the name twice. Repeated statement boilerplate is not
+ *   reported.
  */
 export type DeliveredFixFindingKind =
   | "restores-obsolete-value"
   | "stale-test-expectation"
-  | "drops-delivered-line";
+  | "drops-delivered-line"
+  | "duplicates-delivered-line";
 
 export interface DeliveredFixFinding {
   kind: DeliveredFixFindingKind;
@@ -236,6 +243,13 @@ const LOCKFILE_NAMES: ReadonlySet<string> = new Set([
   "yarn.lock",
   "pnpm-lock.yaml",
 ]);
+// A line whose duplicate is a compile error. In `.rs` files: static/const items and `use` lines. In other files: JS/TS `import` and unindented top-level declarations. Repeated statements are legitimate.
+const DUPLICABLE_RUST_ITEM =
+  /^(?:pub(?:\([^)]*\))?\s+)?(?:static|const)\s+(?:mut\s+)?[A-Z][A-Z0-9_]*\s*:/;
+const DUPLICABLE_RUST_USE = /^(?:pub(?:\([^)]*\))?\s+)?use\s+\S.*;$/;
+const DUPLICABLE_IMPORT = /^import\s/;
+const DUPLICABLE_TOP_LEVEL =
+  /^(?:export\s+)?(?:const|let|var|function|class|interface|enum|type)\s+[A-Za-z_$]/;
 const TEST_PATH =
   /(^|\/)(tests?|__tests__|specs?)\/|[._-](test|spec)s?\.[^/]+$/i;
 const DIFF_FLAGS = [
@@ -828,7 +842,50 @@ async function regressionFindings(
       }
     }
   }
+
+  // Both sides added the same declaration at different places: git kept both.
+  for (const section of sections) {
+    const file = deliveredByPath.get(section.path);
+    if (file === undefined) continue;
+    let tipLines: string[] | undefined;
+    let branchLines: string[] | undefined;
+    for (const line of section.added) {
+      const text = line.trim();
+      if (
+        !file.deliveredLines.has(text) ||
+        !isDuplicableDeclaration(line, section.path)
+      ) {
+        continue;
+      }
+      if (!firstSeen(`dup\0${section.path}\0${text}`)) continue;
+      tipLines ??= (await textAt(git, baseRef, section.path)).split("\n");
+      branchLines ??= (await textAt(git, sinceRef, section.path)).split("\n");
+      const tipCount = countOf(tipLines, text);
+      const resultCount = tipCount - countOf(section.removed, text) +
+        countOf(section.added, text);
+      if (resultCount <= Math.max(tipCount, countOf(branchLines, text))) {
+        continue;
+      }
+      findings.push({
+        kind: "duplicates-delivered-line",
+        path: section.path,
+        fixPath: section.path,
+        evidence: clip(text),
+        fixCommits: [],
+      });
+    }
+  }
   return findings;
+}
+
+/** True when a duplicate of this added line is a redefinition, not repeated boilerplate. */
+function isDuplicableDeclaration(raw: string, path: string): boolean {
+  const text = raw.trim();
+  if (path.endsWith(".rs")) {
+    return DUPLICABLE_RUST_ITEM.test(text) || DUPLICABLE_RUST_USE.test(text);
+  }
+  return DUPLICABLE_IMPORT.test(text) ||
+    (raw === text && DUPLICABLE_TOP_LEVEL.test(text));
 }
 
 /** The delivered commits touching one fix file, newest first. */
@@ -1010,7 +1067,7 @@ export function describeDeliveredFixFindings(
   findings: readonly DeliveredFixFinding[],
 ): string {
   const lines = [
-    `Delivered-fix guard (Issue #5691): ${findings.length} finding(s) — this branch restores behaviour the base branch has already replaced.`,
+    `Delivered-fix guard (Issue #5691): ${findings.length} finding(s) — this branch restores behaviour the base branch has already replaced or duplicates a line it delivered.`,
   ];
   for (const finding of findings.slice(0, MAX_PRINTED_FINDINGS)) {
     const value = finding.value === undefined

@@ -866,7 +866,7 @@ Deno.test("describeDeliveredFixFindings lays out each finding and the closing in
   const lines = describeDeliveredFixFindings(findings).split("\n");
   assertEquals(
     lines[0],
-    "Delivered-fix guard (Issue #5691): 2 finding(s) — this branch restores behaviour the base branch has already replaced.",
+    "Delivered-fix guard (Issue #5691): 2 finding(s) — this branch restores behaviour the base branch has already replaced or duplicates a line it delivered.",
   );
   assertEquals(
     lines[1],
