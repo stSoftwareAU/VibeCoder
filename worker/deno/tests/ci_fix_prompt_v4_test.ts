@@ -275,3 +275,32 @@ Deno.test("buildCiFixPrompt - a repair PR for a red default branch is told not t
     );
   }
 });
+
+Deno.test("ci_fix - a test the base branch has outgrown is reconciled to the delivered fix, never by reverting it (Issue #5691)", async () => {
+  const result = await buildCiFixPrompt({
+    repo: "owner/repo",
+    prNumber: "46",
+    checkName: "test",
+    annotationDetails: "assertion expects the old value",
+    annotations: [],
+    promptsDir: PROMPTS_DIR,
+  });
+  assertEquals(result.ok, true);
+  if (!result.ok) throw new Error("ci_fix prompt failed to build");
+  assertStringIncludes(
+    result.value.prompt,
+    "a failing test expects a value or behaviour the base branch changed after this branch's merge base with it",
+  );
+  assertStringIncludes(
+    result.value.prompt,
+    "never restore the obsolete value or revert the delivered fix to make an old test pass",
+  );
+  assertStringIncludes(
+    result.value.prompt,
+    "compare/<pr-head-sha>...<base-branch>",
+  );
+  assertEquals(
+    result.value.prompt.includes("{{DELIVERED_FIX_REPAIR_RULE}}"),
+    false,
+  );
+});
