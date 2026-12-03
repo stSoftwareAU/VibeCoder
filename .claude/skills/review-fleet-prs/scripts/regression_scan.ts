@@ -453,6 +453,7 @@ export function compareFile(
     base.filter((s) => s.kind === "declaration").map((s) => s.owner)
       .filter((owner) => owner !== undefined),
   );
+  const localNames = new Set(existingNames);
   const previouslySkippedNames = new Set(
     base.filter((s) => s.kind === "skip").map((s) => s.owner)
       .filter((owner) => owner !== undefined),
@@ -461,19 +462,33 @@ export function compareFile(
   for (const o of others) {
     const beforeStatements = statementsOf(o.base, o.path ?? "");
     const afterStatements = statementsOf(o.head, o.path ?? "");
-    for (const statement of beforeStatements) {
-      if (statement.kind === "declaration" && statement.owner !== undefined) {
-        existingNames.add(statement.owner);
-      }
-      if (statement.kind === "skip" && statement.owner !== undefined) {
-        previouslySkippedNames.add(statement.owner);
-      }
+    // Names are module-local. Only a registration removed from another
+    // module can supply prior state for a newly added registration here.
+    const retainedNames = new Set(
+      afterStatements.filter((s) => s.kind === "declaration").map((s) =>
+        s.owner
+      ),
+    );
+    const removedNames = new Set(
+      beforeStatements.filter((s) =>
+        s.kind === "declaration" && s.owner !== undefined &&
+        !retainedNames.has(s.owner) && !localNames.has(s.owner)
+      ).map((s) => s.owner),
+    );
+    for (const owner of removedNames) {
+      existingNames.add(owner);
+      if (
+        beforeStatements.some((s) => s.kind === "skip" && s.owner === owner)
+      ) previouslySkippedNames.add(owner);
     }
     const before = countOf(beforeStatements);
     const after = countOf(afterStatements);
     for (
       const [key, count] of countOf(
-        beforeStatements.filter((s) => s.kind === "skip"),
+        beforeStatements.filter((s) =>
+          s.kind === "skip" &&
+          (s.owner === undefined || removedNames.has(s.owner))
+        ),
       )
     ) {
       const removed = count - (after.get(key) ?? 0);
