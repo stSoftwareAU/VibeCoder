@@ -130,12 +130,16 @@ continuation PR does not hide a repeated unchanged timeout: the run fails as a
 timeout so the tally records it. The attempts are read from the fullest tally
 on the thread, not the newest comment.
 The decision is read in the execute phase after the prompt is built and before
-the billed agent call. It reuses the attempt tally, WIP preservation, the
-adaptive claim runway, the transient cooldown, the dependency gate and the
-audited planning hand-off. It adds no scheduler, label, cooldown or retry
-ladder. Dependency-blocked issues are refused before claim by the dependency
-gate (`isDependencyBlocked`), so self-heal never sees them; dependency and
-milestone deadlocks belong to Issue #5725.
+the billed agent call. It is also read at claim time by the adaptive claim
+floor, where only a `decompose` verdict counts and it drops the floor (the next
+run hands the issue to planning before any agent call, so it needs no execute
+runway); the execute phase re-reads it and is what actually hands off. It reuses
+the attempt tally, WIP preservation, the adaptive claim runway, the transient
+cooldown, the dependency gate and the audited planning hand-off. It adds no
+scheduler, label, cooldown or retry ladder. Dependency-blocked issues are
+refused before claim by the dependency gate (`isDependencyBlocked`), so
+self-heal never sees them; dependency and milestone deadlocks belong to
+Issue #5725.
 
 ```mermaid
 flowchart TD
