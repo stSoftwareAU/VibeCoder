@@ -1183,7 +1183,8 @@ Deno.test(
     );
     assertEquals(
       await resolveFor({
-        "deno.jsonc": '{"description":"minimumDependencyAge", "nested": {"minimumDependencyAge": "P3D"}}',
+        "deno.jsonc":
+          '{"description":"minimumDependencyAge", "nested": {"minimumDependencyAge": "P3D"}}',
       }),
       fallback,
     );
