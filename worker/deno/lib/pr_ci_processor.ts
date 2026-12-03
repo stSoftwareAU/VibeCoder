@@ -393,6 +393,8 @@ export interface CiProcessorDeps {
     request: AbandonRestartRequest,
     deps: AbandonRestartDeps,
   ) => Promise<AbandonRestartOutcome>;
+  /** Clock for deterministic dependency eligibility checks. */
+  now?: () => number;
   /**
    * State directory for CI retry tracking. Defaults to
    * {@link resolveCiCheckStateDir} — an absolute path inside the work
@@ -1883,7 +1885,7 @@ async function _processCiWithHeartbeat(
   // Only a dated age-only verdict warrants a timed stand-down. Once due,
   // request fresh CI; polling the same completed log cannot recheck a registry.
   if (failureClassification.category === "dependency-age") {
-    if (Date.now() >= eligibilityMs) {
+    if ((processorDeps.now ?? Date.now)() >= eligibilityMs) {
       const rerun = await rerunFailedJobsOfCheck({
         repo,
         prNumber,
