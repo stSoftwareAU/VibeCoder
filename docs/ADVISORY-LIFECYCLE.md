@@ -2,8 +2,12 @@
 
 ## Wiring
 
-Two worker commands apply the contract, and
-`.github/workflows/dependency-audit.yml` runs them.
+Two worker commands apply the contract. `advisory-qualify` runs from
+`.github/workflows/advisory-qualification.yml`, a reusable workflow
+(`on: workflow_call`) that `.github/workflows/quality.yml` calls, so it is
+covered by the one required check `gate`. `advisory-track` runs from
+`.github/workflows/dependency-audit.yml`, which stays path-filtered on
+`pull_request` and contributes no required check.
 
 | Command            | Purpose                                                                                                                                                                                                                                    |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -12,11 +16,12 @@ Two worker commands apply the contract, and
 
 ```mermaid
 flowchart TD
-    PR["Pull request (non-draft)<br/>no paths filter"] --> Q["advisory-qualification<br/>matrix: worker/deno, container/deno-seed<br/>contents: read"]
+    PR["Pull request (non-draft)<br/>quality.yml, no paths filter"] --> G["gate<br/>(the one required check)"]
+    G --> Q["advisory-qualification.yml<br/>matrix: worker/deno, container/deno-seed<br/>contents: read"]
     Q --> QC["advisory-qualify<br/>base lock vs candidate lock"]
     QC -->|"unchanged exposure,<br/>fixable or not"| P["Pass as tracked risk"]
     QC -->|"new or increased, unknown,<br/>scan failed"| F["Fail the PR"]
-    S["Schedule or default-branch dispatch"] --> T["advisory-tracking<br/>contents: read, issues: write"]
+    S["Schedule or default-branch dispatch<br/>dependency-audit.yml"] --> T["advisory-tracking<br/>contents: read, issues: write"]
     T --> TC["advisory-track<br/>both lockfiles"]
     TC -->|"scan complete"| I["Create, update, promote,<br/>close tracking issues"]
     TC -->|"scan failed"| N["No writes"]
@@ -25,9 +30,10 @@ flowchart TD
 
 Behaviour of each job:
 
-- `advisory-qualification` runs on every non-draft pull request, with no `paths`
-  filter, so a release-bound PR is qualified against fresh advisory data even
-  when no lockfile changed. The inventories run in parallel as a matrix. Each
+- `advisory-qualification` (in `advisory-qualification.yml`) runs on every
+  non-draft pull request through `quality.yml`, whose `pull_request` trigger
+  carries no `paths` filter and whose `gate` job `needs` it, so a release-bound
+  PR is qualified against fresh advisory data even when no lockfile changed. The inventories run in parallel as a matrix. Each
   job checks out the candidate and the base commit (into `base/`) and compares
   the two lockfiles.
 - `advisory-tracking` runs only on the schedule, or on a manual dispatch from
@@ -41,13 +47,15 @@ Behaviour of each job:
 
 ### Least privilege
 
-- The PR job has `contents: read` only and no token with write access to issues.
+- The PR job (`advisory-qualification.yml`) has `contents: read` only and no token with write access to issues.
 - Issue writes happen only in the scheduled, trusted `advisory-tracking` job
   (and the existing `deno-audit` failure notifier), never in a job that runs PR
   code.
-- The workflow has no `pull_request_target` trigger.
+- Neither `advisory-qualification.yml` (which has no trigger but
+  `workflow_call`) nor `dependency-audit.yml` has a `pull_request_target`
+  trigger.
 - `worker/deno/tests/audit_config_test.ts` checks these properties against the
-  real workflow, using `worker/deno/lib/dependency_audit_workflow.ts`.
+  real workflows and `quality.yml`, using `worker/deno/lib/dependency_audit_workflow.ts`.
 
 ### Not done yet
 

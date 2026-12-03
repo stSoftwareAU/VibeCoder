@@ -279,16 +279,19 @@ Renovate's `deno` manager is deliberately disabled so it never overlaps the
 `minimumDependencyAge` window.
 
 Pull requests are gated separately (Issue #5717): the read-only
-`advisory-qualification` job runs on every non-draft pull request (the
-`pull_request` trigger carries no `paths` filter; `push` keeps its lockfile
-filter and is not re-gated), for each of `worker/deno` and
-`container/deno-seed`. Its two contexts are required checks on `main`. It passes unchanged
-exposure that has no suitable fix as a tracked risk while failing new or
-increased exposure. Plain `deno audit` runs only on the schedule and on manual
-dispatch, as a disclosure detector, so it never blocks an unrelated PR. Only the
-scheduled `advisory-tracking` job (and the failure notifier) hold
-`issues: write`; there is no `pull_request_target` trigger. See
-[Advisory Lifecycle](docs/ADVISORY-LIFECYCLE.md).
+`advisory-qualification` job in `.github/workflows/advisory-qualification.yml`
+runs on every non-draft pull request, for each of `worker/deno` and
+`container/deno-seed`. `quality.yml` calls it and its `gate` job `needs` it, so
+it is covered by the one required check `gate` rather than required on its own;
+`quality.yml`'s `pull_request` trigger carries no `paths` filter, so an
+unchanged lockfile is still qualified. `dependency-audit.yml` itself keeps its
+lockfile `paths` filter on `pull_request` and push, and contributes no required
+check. The qualification passes unchanged exposure that has no suitable fix as a
+tracked risk while failing new or increased exposure. Plain `deno audit` runs
+only on the schedule and on manual dispatch, as a disclosure detector, so it
+never blocks an unrelated PR. Only the scheduled `advisory-tracking` job (and
+the failure notifier) hold `issues: write`; there is no `pull_request_target`
+trigger in either workflow. See [Advisory Lifecycle](docs/ADVISORY-LIFECYCLE.md).
 
 The scheduled Deno audit **fails closed**:
 the canonical `audit` task in `worker/deno/deno.json` is a bare `deno audit`,

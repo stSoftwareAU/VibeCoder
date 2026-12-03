@@ -1063,15 +1063,10 @@ tags:
   payload or carries a recorded reason in `EXEMPT_CONTEXTS`. A new CI job that
   nobody adds to the ruleset fails the test suite, which is what closes the
   class rather than the two names that were missing.
-- **A path-filtered workflow never contributes.** Requiring a context from a
-  workflow that does not report on every PR would leave the merge box waiting
-  for a check that never arrives — the same trap the reported-check-name
-  intersection avoids above. `dependency-audit` carries no `pull_request` path
-  filter (Issue #5717), so `Qualify dependency advisories (worker/deno)`,
-  `Qualify dependency advisories (container/deno-seed)` and
-  `Generate CycloneDX SBOM` are required; its schedule/dispatch-only jobs
-  (`Audit Deno dependencies`, `Track dependency advisories`) are exempt with
-  recorded reasons.
+- **A path-filtered workflow never contributes.** `dependency-audit` runs only
+  when a lockfile changes, so requiring one of its contexts would leave the
+  merge box waiting for a check that never arrives — the same trap the
+  reported-check-name intersection avoids above.
 
 ```mermaid
 flowchart LR

@@ -1,0 +1,89 @@
+# Fix-aware dependency-advisory qualification (Issue #5717).
+#
+# Called by quality.yml, so it runs under the one required check `gate` on
+# every non-draft pull request (unchanged lockfiles included, so a
+# release-bound PR is always qualified with fresh advisory data). For each
+# lockfile inventory (worker/deno, container/deno-seed) it compares the exact
+# PR merge candidate with the base through the `advisory-qualify` command:
+# unchanged exposure with no suitable fix passes as a tracked risk; new or
+# increased exposure, an unknown fix status, an unapplied suitable fix or a
+# failed scan fails.
+#
+# Read-only: it never files or edits an issue. Issue writes come only from
+# dependency-audit.yml's scheduled `advisory-tracking` job. There is no
+# `pull_request_target` trigger and no trigger of its own besides
+# `workflow_call`; the caller's pull_request event context is what the job
+# guard below reads.
+
+name: Advisory Qualification
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  advisory-qualification:
+    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+    name: Qualify dependency advisories (${{ matrix.inventory }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Read-only: the qualification never files or edits an issue.
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        inventory: [worker/deno, container/deno-seed]
+    env:
+      # Issue #606: opt into Node.js 24 to avoid deprecation warnings for
+      # actions still bundled with Node.js 20 (e.g. denoland/setup-deno).
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    steps:
+      - name: Checkout candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The base commit supplies the lockfile the candidate is compared with.
+      - name: Checkout base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+
+      - name: Install deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          # Issue #4403 (GHA-SUPPLY-019): exact toolchain from the repo's single source of
+          # truth (.deno-version, tied to the container image's Deno by test), never a
+          # floating range resolved at run time.
+          deno-version-file: .deno-version
+
+      # Issue #2619: warm the Deno module cache across runs, as the validate job does.
+      - name: Cache Deno modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/deno
+          key: deno-${{ runner.os }}-${{ hashFiles('worker/deno/deno.lock') }}
+          # Exact key only, no restore-keys (Issue #4404, GHA-SUPPLY-010).
+
+      # Network is limited to the OSV advisory API and the npm registry
+      # (publication dates for the minimum-age rule). Read/write cover the
+      # lockfiles and the step summary; env is read by the worker bootstrap.
+      - name: Qualify advisories
+        env:
+          INVENTORY: ${{ matrix.inventory }}
+        run: |
+          set -euo pipefail
+          deno run --frozen --lock=worker/deno/deno.lock \
+            --allow-net=api.osv.dev,registry.npmjs.org \
+            --allow-read --allow-write --allow-env \
+            worker/deno/mod.ts advisory-qualify \
+            --base-lock "base/$INVENTORY/deno.lock" \
+            --candidate-lock "$INVENTORY/deno.lock" \
+            --config "$INVENTORY/deno.json" \
+            --inventory "$INVENTORY/deno.lock" \
+            --summary-file "$GITHUB_STEP_SUMMARY"

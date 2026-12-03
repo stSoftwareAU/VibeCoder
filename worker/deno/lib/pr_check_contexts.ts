@@ -10,13 +10,10 @@
  * deriving the set from the workflows closes the class.
  *
  * The rule is deliberately narrow: only a workflow that runs on **every** PR
- * into the branch contributes. A path-filtered workflow does not report on
- * every PR, and requiring one of its contexts would leave the merge box
- * waiting for a check that never arrives — the exact failure
+ * into the branch contributes. A path-filtered workflow (`dependency-audit`)
+ * does not report on every PR, and requiring one of its contexts would leave
+ * the merge box waiting for a check that never arrives — the exact failure
  * `default_branch_ruleset.ts` avoids by intersecting with reported names.
- * `dependency-audit` carries no `pull_request` path filter (Issue #5717), so
- * its qualification and SBOM contexts are required; its schedule/dispatch-only
- * jobs are exempt below.
  *
  * Anything this module cannot resolve — a job name carrying a non-matrix
  * expression, a matrix `include`/`exclude`, a reusable-workflow job — throws
@@ -98,20 +95,6 @@ export const EXEMPT_CONTEXTS: readonly ExemptContext[] = [
       "every pull request, but making it block a merge is a ruleset change " +
       "only a human administrator can make; the ruleset requires `gate` alone " +
       "and `quality.yml` does not gate this workflow",
-  },
-  {
-    context: "Audit Deno dependencies",
-    reason: "schedule/dispatch-only (Issue #5717) — the plain `deno audit` " +
-      "disclosure detector; its `if:` skips every pull request, so requiring " +
-      "it would gate merges on a job that never reports. The PR gate is " +
-      "`Qualify dependency advisories`",
-  },
-  {
-    context: "Track dependency advisories",
-    reason:
-      "schedule/default-branch-dispatch-only (Issue #5717) — the only job " +
-      "that files advisory tracking issues; its `if:` skips every pull " +
-      "request, so requiring it would gate merges on a job that never reports",
   },
 ];
 

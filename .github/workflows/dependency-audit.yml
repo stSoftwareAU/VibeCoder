@@ -7,19 +7,14 @@
 # dependency trees for known-vulnerable packages.
 #
 # Layout (Issue #5717 — fix-aware dependency audit):
-#   - `advisory-qualification` is the PR gate. It runs in parallel for each
-#     lockfile inventory (worker/deno, container/deno-seed), is read-only,
-#     and compares the exact PR merge candidate with the base through the
-#     `advisory-qualify` command. Unchanged exposure with no suitable fix
-#     passes as a tracked risk; new or increased exposure, an unknown fix
-#     status, an unapplied suitable fix or a failed scan fails. It runs on
-#     every non-draft PR (`pull_request` carries no `paths:` filter) so a
-#     release-bound PR is always qualified with fresh advisory data, even
-#     when no lockfile changed. It runs only for pull requests: a push to
-#     Develop/main, which keeps its `paths:` filter, is not re-gated by it.
+#   - The PR gate is NOT here. The fix-aware non-regression qualification
+#     lives in advisory-qualification.yml, called by quality.yml and so
+#     covered by the one required check `gate` on every non-draft PR
+#     (unchanged lockfiles included). This workflow stays path-filtered on
+#     `pull_request`, so it contributes no required check of its own.
 #   - `deno-audit` (plain `deno audit`, a second advisory feed) runs only on
 #     the weekly schedule and on manual dispatch. It is the between-merge
-#     disclosure detector, not the PR gate: it fails on unchanged exposure
+#     disclosure detector, not a PR gate: it fails on unchanged exposure
 #     that has no suitable fix, which must not block unrelated PRs.
 #   - `advisory-tracking` is the only job that files or updates tracking
 #     issues for advisories (`advisory-track`). It runs on the schedule and
@@ -60,6 +55,12 @@ on:
     # `milestone/<name>` branch (Issue #1300); include it so the quality
     # gate runs before those PRs merge, not only on Develop/main PRs.
     branches: [Develop, main, milestone/*]
+    paths:
+      - 'worker/deno/deno.json'
+      - 'worker/deno/deno.lock'
+      - 'container/deno-seed/deno.json'
+      - 'container/deno-seed/deno.lock'
+      - '.github/workflows/dependency-audit.yml'
   push:
     branches: [Develop, main]
     paths:
@@ -89,74 +90,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  advisory-qualification:
-    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
-    name: Qualify dependency advisories (${{ matrix.inventory }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    # Read-only: the qualification never files or edits an issue.
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        inventory: [worker/deno, container/deno-seed]
-    env:
-      # Issue #606: opt into Node.js 24 to avoid deprecation warnings for
-      # actions still bundled with Node.js 20 (e.g. denoland/setup-deno).
-      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-    steps:
-      - name: Checkout candidate
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # The base commit supplies the lockfile the candidate is compared with.
-      - name: Checkout base
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: base
-          persist-credentials: false
-
-      - name: Install deno
-        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
-        with:
-          # Issue #4403 (GHA-SUPPLY-019): exact toolchain from the repo's single source of
-          # truth (.deno-version, tied to the container image's Deno by test), never a
-          # floating range resolved at run time.
-          deno-version-file: .deno-version
-
-      # Issue #2619: warm the Deno module cache across runs, as the validate job does.
-      - name: Cache Deno modules
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/deno
-          key: deno-${{ runner.os }}-${{ hashFiles('worker/deno/deno.lock') }}
-          # Exact key only, no restore-keys (Issue #4404, GHA-SUPPLY-010).
-
-      # Network is limited to the OSV advisory API and the npm registry
-      # (publication dates for the minimum-age rule). Read/write cover the
-      # lockfiles and the step summary; env is read by the worker bootstrap.
-      - name: Qualify advisories
-        env:
-          INVENTORY: ${{ matrix.inventory }}
-        run: |
-          set -euo pipefail
-          deno run --frozen --lock=worker/deno/deno.lock \
-            --allow-net=api.osv.dev,registry.npmjs.org \
-            --allow-read --allow-write --allow-env \
-            worker/deno/mod.ts advisory-qualify \
-            --base-lock "base/$INVENTORY/deno.lock" \
-            --candidate-lock "$INVENTORY/deno.lock" \
-            --config "$INVENTORY/deno.json" \
-            --inventory "$INVENTORY/deno.lock" \
-            --summary-file "$GITHUB_STEP_SUMMARY"
-
   deno-audit:
     # Disclosure detector only (Issue #5717): plain `deno audit` fails on
     # unchanged exposure that has no suitable fix, so it must not gate
-    # unrelated PRs. The PR gate is `advisory-qualification` above.
+    # unrelated PRs. The PR gate is advisory-qualification.yml (via quality.yml).
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     name: Audit Deno dependencies
     runs-on: ubuntu-latest

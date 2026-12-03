@@ -1,6 +1,8 @@
 /**
- * Structural invariants of `.github/workflows/dependency-audit.yml`
- * (Issue #5717 — fix-aware dependency audit).
+ * Structural invariants of the fix-aware dependency audit (Issue #5717):
+ * `.github/workflows/advisory-qualification.yml` (the PR qualification, called
+ * by `quality.yml` under `gate`) and `.github/workflows/dependency-audit.yml`
+ * (scheduled detection and tracking).
  *
  * Pure helpers over the parsed YAML (no I/O). Each returns a list of
  * violation messages; an empty list means the invariant holds.
@@ -34,18 +36,63 @@ function stepRuns(job: any): string[] {
   );
 }
 
-/** (a) `pull_request` must carry no `paths` filter (`push` may). */
-export function findPathFilters(workflow: Workflow): string[] {
-  const t = triggers(workflow)["pull_request"] as
-    | Record<string, unknown>
-    | null
-    | undefined;
-  return t && typeof t === "object" && ("paths" in t || "paths-ignore" in t)
-    ? ["pull_request must not carry a paths filter"]
+/** The reusable workflow quality.yml must call for the qualification. */
+export const QUALIFICATION_WORKFLOW_USES =
+  "./.github/workflows/advisory-qualification.yml";
+
+/**
+ * (a) quality.yml wires the qualification under the one required check:
+ * its `pull_request` trigger carries no `paths` filter (so every PR is
+ * qualified, unchanged lockfiles included), the `advisory-qualification` job
+ * calls the reusable workflow, and `gate` lists it in `needs`.
+ */
+export function checkQualityWiring(quality: Workflow): string[] {
+  const out: string[] = [];
+  const all = triggers(quality);
+  const t = all["pull_request"] as Record<string, unknown> | null | undefined;
+  if (!("pull_request" in all)) {
+    out.push("quality.yml must trigger on pull_request");
+  } else if (
+    t && typeof t === "object" && ("paths" in t || "paths-ignore" in t)
+  ) {
+    out.push("quality.yml pull_request must not carry a paths filter");
+  }
+  const call = quality?.jobs?.["advisory-qualification"];
+  if (!call) {
+    out.push("quality.yml advisory-qualification job is missing");
+  } else if (call.uses !== QUALIFICATION_WORKFLOW_USES) {
+    out.push(
+      `quality.yml advisory-qualification must use ${QUALIFICATION_WORKFLOW_USES}`,
+    );
+  }
+  const needs = quality?.jobs?.gate?.needs;
+  const list: unknown[] = Array.isArray(needs)
+    ? needs
+    : typeof needs === "string"
+    ? [needs]
     : [];
+  if (!list.includes("advisory-qualification")) {
+    out.push("quality.yml gate must need advisory-qualification");
+  }
+  return out;
 }
 
-/** (g) advisory-qualification runs only on non-draft pull_request. */
+/** (h) The called workflow is `workflow_call`-only: no trigger of its own. */
+export function checkQualificationTriggers(workflow: Workflow): string[] {
+  const names = Object.keys(triggers(workflow));
+  const out: string[] = [];
+  if (!names.includes("workflow_call")) {
+    out.push("advisory-qualification.yml must be on: workflow_call");
+  }
+  for (const name of names) {
+    if (name !== "workflow_call") {
+      out.push(`advisory-qualification.yml must not trigger on ${name}`);
+    }
+  }
+  return out;
+}
+
+/** (g) advisory-qualification.yml's job runs only on non-draft pull_request. */
 export function checkQualificationPrOnly(workflow: Workflow): string[] {
   const job = workflow?.jobs?.["advisory-qualification"];
   if (!job) return ["advisory-qualification job is missing"];
