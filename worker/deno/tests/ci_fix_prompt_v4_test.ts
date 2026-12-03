@@ -186,143 +186,70 @@ async function renderAuditFailure(): Promise<string> {
   return result.value.prompt;
 }
 
-Deno.test("ci_fix - an advisory-clearing bump is exempt from the publish-age floor (Issue #1847)", async () => {
-  const prompt = (await renderAuditFailure()).toLowerCase();
-
-  // The exemption itself, and the audits it applies to.
-  assertStringIncludes(prompt, "dependency audit failures");
-  assertStringIncludes(prompt, "deno audit");
-  assertStringIncludes(prompt, "cargo audit");
-  assertStringIncludes(prompt, "ghsa");
-  assertStringIncludes(prompt, "rustsec");
-  assertStringIncludes(
-    prompt,
-    "goes to the newest release outside the 24h window that clears the advisory",
-  );
-  assertStringIncludes(
-    prompt,
-    "only when every release that clears the advisory is still inside the window is the fix applied regardless of its publish age",
-  );
-
-  // The mechanism: an explicit zero age for that package, never a config edit.
-  assertStringIncludes(prompt, "--minimum-dependency-age=0");
-  assertStringIncludes(prompt, "edit the repository's");
-  assertStringIncludes(prompt, "minimumdependencyage` config or its `exclude`");
-});
-
-Deno.test("ci_fix - the advisory-clearing bump takes an aged fixed release over a newer in-window one (Issue #4471)", async () => {
+Deno.test("ci_fix - dependency age selects an eligible graph rather than a waiting period (Issue #5751)", async () => {
   const prompt = await renderAuditFailure();
-
-  // An older release outside the window is taken in preference to a newer one
-  // still inside it; the zero age is only for the all-in-window case.
-  assertStringIncludes(prompt, "a choice, not a necessity");
-  assertStringIncludes(
-    prompt,
-    "when an older release outside the window already clears the same advisory",
-  );
-  assertStringIncludes(
-    prompt,
-    "Apply the zero age to the advisory-clearing version only, and only in that all-in-window case",
-  );
-  // The old unconditional sentence must not survive.
-  assertEquals(
-    prompt.includes(
-      "**That advisory-clearing bump is applied regardless of the fixed version's publish age.**",
-    ),
-    false,
-    "the unconditional advisory-clearing bump sentence remains in the prompt",
-  );
+  for (
+    const phrase of [
+      "Minimum age selects the version, not a waiting period for an unrelated PR",
+      "newest compatible, verified, non-yanked release outside",
+      "including every changed transitive dependency",
+      "retaining the previous compliant graph or reverting an optional refresh",
+      "Do not use an unverified pin, lower the age, alter exclusions, or add an automatic age exemption",
+      "Emergency exceptions require explicit maintainer authorisation",
+    ]
+  ) {
+    assertStringIncludes(prompt, phrase);
+  }
+  assertEquals(prompt.includes("--minimum-dependency-age=0"), false);
 });
 
-Deno.test("ci_fix - the audit exemption names all three override mechanisms (Issue #1847)", async () => {
-  const prompt = (await renderAuditFailure()).toLowerCase();
-
-  // Direct bump; npm override for a transitive `deno.lock` entry; Cargo
-  // `[patch]` or parent-crate bump for a transitive crate.
-  assertStringIncludes(prompt, "direct bump");
-  assertStringIncludes(prompt, "deno.json` or `package.json`");
-  assertStringIncludes(prompt, "override");
-  assertStringIncludes(prompt, "deno.lock");
-  assertStringIncludes(prompt, "cargo.toml` `[patch]`");
-  assertStringIncludes(prompt, "parent crate");
-
-  // The reproduction loop is the audit command itself.
-  assertStringIncludes(prompt, "red-capable command");
-  assertStringIncludes(prompt, "watch it go green before you push");
-});
-
-Deno.test("ci_fix - every other bump in the run keeps the 24h floor (Issue #1847)", async () => {
+Deno.test("ci_fix - actionable advisory repair uses eligible versions and verifies every lockfile (Issues #5751 and #5717)", async () => {
   const prompt = await renderAuditFailure();
-
-  assertStringIncludes(
-    prompt,
-    "Any other bump you make in the same run keeps the 24h floor",
-  );
-  assertStringIncludes(prompt, "VIBE_BUMP_QUARANTINE_HOURS");
-  assertStringIncludes(
-    prompt,
-    "reaches no further than the advisory-clearing change",
-  );
-
-  // No template placeholder survives rendering.
-  assertEquals(
-    /\{\{[A-Z_]+\}\}/.test(prompt),
-    false,
-    "an unsubstituted {{PLACEHOLDER}} remains in the rendered prompt",
-  );
-});
-
-Deno.test("ci_fix - the zero age covers the advisory-clearing version only, not the crates a parent bump pulls in (Issue #4437)", async () => {
-  const prompt = await renderAuditFailure();
-
-  assertStringIncludes(
-    prompt,
-    "Apply the zero age to the advisory-clearing version only",
-  );
-  assertStringIncludes(prompt, "cargo update -p <parent> --precise <version>");
-  assertStringIncludes(
-    prompt,
-    "including the crates a parent bump pulls in, keeps the 24h floor",
-  );
-  assertStringIncludes(prompt, "cargo update -p <crate> --precise <version>");
-  // PR #4450 review: a bare `Cargo.lock deno.lock` pathspec matches only the
-  // root lockfiles, so a nested one (worker/deno/deno.lock, fuzz/Cargo.lock)
-  // showed no moved version to hold. The wildcard pathspec reads every depth.
-  assertStringIncludes(
-    prompt,
-    "run `git diff -- '*Cargo.lock' '*deno.lock'` from the repository root after the update",
-  );
-  assertStringIncludes(
-    prompt,
-    "so this reads every lockfile at any depth",
-  );
+  for (
+    const phrase of [
+      "deno audit",
+      "cargo audit",
+      "GHSA-",
+      "RUSTSEC-",
+      "fix it in this PR when a suitable eligible fix is due under policy",
+      "direct bump",
+      "deno.json",
+      "package.json",
+      "override",
+      "deno.lock",
+      "Cargo.toml",
+      "parent crate",
+      "red-capable command",
+      "rerun the audit and age gate before pushing",
+      "VIBE_BUMP_QUARANTINE_HOURS",
+      "minimumDependencyAge",
+      "git diff -- '*Cargo.lock' '*deno.lock'",
+      "so this reads every lockfile at any depth",
+    ]
+  ) {
+    assertStringIncludes(prompt, phrase);
+  }
   assertEquals(
     prompt.includes("read `git diff -- Cargo.lock deno.lock`"),
     false,
-    "the root-only lockfile diff misses a nested lockfile",
   );
-  // PR #4450 review: a required version with no release outside the window
-  // (crates published together) cannot be held back, so it joins the
-  // advisory-clearing change at its oldest satisfying release, named in the
-  // reply, rather than leaving the advisory red until the window passes.
-  assertStringIncludes(
-    prompt,
-    "Hold a version back only when an older release satisfies what the advisory-clearing version requires",
-  );
-  assertStringIncludes(
-    prompt,
-    "and that has no release outside the window meeting that requirement",
-  );
-  assertStringIncludes(
-    prompt,
-    "is part of the advisory-clearing change: take the oldest release that satisfies the requirement, and name it with its age in the `.pr_response_message` reply",
-  );
-  // The old sentence let "edit the manifest and lockfile directly" stand as
-  // the whole mechanism for the exemption.
-  assertEquals(
-    prompt.includes("or by editing the manifest and lockfile directly"),
-    false,
-  );
+  assertEquals(/\{\{[A-Z_]+\}\}/.test(prompt), false);
+});
+
+Deno.test("ci_fix - no eligible advisory fix is tracked without bypass or repeated repair (Issues #5751 and #5717)", async () => {
+  const prompt = await renderAuditFailure();
+  for (
+    const phrase of [
+      "If no suitable fix exists (including a patch that is too young)",
+      "recheck when eligibility changes",
+      "do not block solely on that advisory",
+      "Unknown or failed scans are not no-fix findings",
+      "never merge red",
+      "Do not churn pins, repeatedly run AI repair or rerun an unchanged failing check",
+    ]
+  ) {
+    assertStringIncludes(prompt, phrase);
+  }
 });
 
 Deno.test("buildCiFixPrompt - a repair PR for a red default branch is told not to defer to its base, and an ordinary PR is not (Issue #5437)", async () => {

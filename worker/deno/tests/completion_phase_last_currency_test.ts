@@ -177,6 +177,9 @@ function deps(
           joined.includes("^{commit}")
         ) {
           stdout = "a".repeat(40) + "\n";
+        } else if (args[0] === "merge-base") {
+          // The delivered-fix guard (Issue #5691) finds nothing the base delivered.
+          stdout = "b".repeat(40) + "\n";
         }
         return Promise.resolve({
           ok: true as const,
