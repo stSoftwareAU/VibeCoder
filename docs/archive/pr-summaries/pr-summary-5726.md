@@ -218,7 +218,7 @@ flowchart TD
 - Red run for the size-signal fix: the same command with the head test files
   against the previous head's lib (05a2a063a) gave `FAILED | 68 passed | 1
   failed`, and the failing test is the check-phase test.
-- Green run on the final head (88484a02d):
+- Green run on the final head (c88b67971, code as of 88484a02d):
   - The self-heal test files (`self_heal_recovery_5726_test.ts`,
     `execute_phase_self_heal_5726_test.ts`, `claim_evidence_lookup_test.ts`,
     `self_heal_claim_gates_5726_test.ts`, `self_heal_completion_5726_test.ts`,
