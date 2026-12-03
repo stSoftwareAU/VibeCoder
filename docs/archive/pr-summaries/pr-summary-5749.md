@@ -45,7 +45,7 @@ checked with its own configuration and its own `check` task. Closes #5749.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@5d2fd4e20e17 — since
+- Intent revalidation: clear — reviewed main@c126bcd1d435 — since
   2026-12-02T22:26:38Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
   delivered by this issue. Classification: **actionable**.
 - The refusal text came from this host's `self-heal.jsonl`
@@ -123,22 +123,16 @@ flowchart TD
   `milestone_sync_conflict_resolution` and `milestone_gate_repair` gave 201
   passed and 0 failed. `deno fmt --check`, `deno lint` and `deno check` are
   clean on the four changed TypeScript files.
-- Executor-reported, not re-run by me:
-  - `milestone_sync_gate_repair_test.ts` has one failure: "a clean merge's
-    compiler failure is repaired before delivery", with "Found 1 not formatted
-    file". It fails the same way with the base lib files, so this change does
-    not cause it.
-  - Other suites (all passed): `milestone_merge_gate_cause`,
-    `milestone_gate_output_tail_5637`, `milestone_env_fault_not_charged`,
-    `milestone_gate_repair_land_unverified_4326`.
+- `worker/deno/tests/gh_guard_shim_test.ts`: `runShim` now spawns the shim
+  with `stdin: "null"`. The shim's `--body-file -` path reads stdin, so the
+  test must never wait on the runner's stdin. No assertion changed. This was
+  added after an earlier full gate timed out at 1500 s in the unit-test
+  stage; that it was the cause is an inference, not a reproduction.
+- Full gate on the final head (after merging `origin/main` at c126bcd1d):
+  `./quality.sh < /dev/null` exited 0 with "Result: PASSED (with skipped
+  checks)". Config integration and checkov were skipped; deno tests, lint,
+  type check and fmt all passed.
 
-<!-- vibe-quality-gate-skipped reason="./quality.sh hit its 1500 s timeout (exit 124) in the unit-test stage; every earlier stage passed" -->
-
-`./quality.sh` did not complete. It was bounded at 1500 s and exited with 124
-during the unit-test stage. Every stage before it passed: benchmark audit,
-chokepoints, completeness, mermaid, markdownlint, semgrep, gitleaks and the
-release-tag ruleset. The worker re-runs the gate before the PR is raised.
-
-Not checked: a live milestone sync against the private repository; the full unit
-suite; and whether the 83865 host's incident is the same tree. That last point
-is inferred from this host's matching refusals.
+Not checked: a live milestone sync against the private repository, and whether
+the 83865 host's incident is the same tree. That last point is inferred from
+this host's matching refusals.
