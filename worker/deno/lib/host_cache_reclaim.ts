@@ -17,8 +17,9 @@
  *   reported: it has not been touched within the minimum age, no running
  *   process holds it open, it holds no `.git` entry, and it neither contains
  *   nor equals a protected path (the launcher's base directory, the cwd).
- * - The walk never follows symlinks, never descends into a tagged directory,
- *   never treats a root as a candidate, and stops at a fixed depth.
+ * - The walk never follows symlinks, never descends into a tagged directory
+ *   or a hidden one other than `.claude` (agent worktrees), never treats a
+ *   root as a candidate, and stops at a fixed depth (Issue #5744).
  * - The reclaim acts when free space is below floor + headroom, where the
  *   headroom is the larger of the configured one and the cargo build headroom
  *   (Issue #4540): above the floor but short of the cargo headroom, the worker
@@ -27,6 +28,10 @@
  *   first and stops once observed host free space reaches that target.
  *   Without a probe it retains the explicitly labelled size estimate.
  *   A failed probe stops further removals and is reported separately.
+ * - The routine sweep (Issue #5744) runs on every launch, whatever the free
+ *   space: past the target, a cache idle longer than the routine age (a week
+ *   by default) is still removed, under every guard above. Caches pile up
+ *   between crises otherwise, and the host parks before the reclaim acts.
  * - If the process table cannot be read, nothing is removed. A cache that
  *   cannot be proven idle is not deleted. On POSIX the table includes lsof's
  *   open-file names, so an lsof that cannot run or times out removes nothing
@@ -64,10 +69,22 @@ export const DEFAULT_MIN_AGE_HOURS = 24;
 export const DEFAULT_HEADROOM_GB = 10;
 
 /**
- * How deep under each root candidates are sought: a root's children are depth
- * 1, so `root/a/b/c/d` is a candidate at depth 4 and nothing deeper is seen.
+ * Default for the routine sweep's idle age (Issue #5744): a cache untouched
+ * for a week is removed on any launch, whatever the free space.
  */
-export const DEFAULT_WALK_DEPTH = 4;
+export const DEFAULT_ROUTINE_AGE_HOURS = 168;
+
+/**
+ * How deep under each root candidates are sought: a root's children are depth
+ * 1, so `root/a/b/c/d/e/f` is a candidate at depth 6 and nothing deeper is
+ * seen. Six reaches an agent worktree's target,
+ * `~/src/<repo>/.claude/worktrees/<name>/target` (depth 5), with one level
+ * to spare (Issue #5744).
+ */
+export const DEFAULT_WALK_DEPTH = 6;
+
+/** A hidden directory the walk still descends into: agent worktrees live there. */
+export const WALKED_HIDDEN_DIRECTORY = ".claude";
 
 /** Per-call budget for `du` and for the portable walk; over it is unmeasured. */
 export const DU_TIMEOUT_MS = 60_000;
@@ -89,6 +106,8 @@ export const HOST_CACHE_RECLAIM_MIN_AGE_KEY =
   "host_cache_reclaim_min_age_hours";
 export const HOST_CACHE_RECLAIM_HEADROOM_KEY = "host_cache_reclaim_headroom_gb";
 export const HOST_CACHE_RECLAIM_ROOTS_KEY = "host_cache_reclaim_roots";
+export const HOST_CACHE_RECLAIM_ROUTINE_AGE_KEY =
+  "host_cache_reclaim_routine_age_hours";
 
 /** One entry of a directory listing. Symlinks are never followed. */
 export interface FsEntry {
@@ -170,6 +189,12 @@ export interface HostCacheReclaimOptions {
   cargoHeadroomBytes?: number;
   /** A cache touched more recently than this is fresh and kept. */
   minAgeMs: number;
+  /**
+   * The routine sweep (Issue #5744): a cache idle at least this long is
+   * removed whatever the free space, after any removals the target needs.
+   * Omitted: no routine sweep, so a host at or above its target is left alone.
+   */
+  routineMinAgeMs?: number;
   /** Directories to walk for caches. */
   roots: string[];
   /** Paths a candidate may not contain or equal. */
@@ -185,6 +210,11 @@ export interface HostCacheRemoval {
   bytes: number | null;
   /** Time since the cache was last touched, in ms. */
   idleMs: number;
+  /**
+   * True when the routine sweep removed it: the target was already met and
+   * it had been idle past the routine age (Issue #5744).
+   */
+  routine: boolean;
 }
 
 /** One candidate or root the reclaim declined, and why. */
@@ -664,6 +694,17 @@ async function lastTouchedMs(
 }
 
 /**
+ * Whether the walk descends into a directory with this name (Issue #5744). A
+ * hidden directory (`.git`, `.cache`, `.venv`) holds tool state, not cargo
+ * output, and can hold hundreds of thousands of directories, so it is checked
+ * for a tag like any other but not walked, except `.claude`, whose
+ * `worktrees` hold agent checkouts with their own `target` directories.
+ */
+function descends(name: string): boolean {
+  return !name.startsWith(".") || name === WALKED_HIDDEN_DIRECTORY;
+}
+
+/**
  * Walk `root` to `maxDepth` and collect the cargo cache directories found.
  *
  * Symlinks are never followed. A tagged directory is a cache or is not, and
@@ -718,7 +759,9 @@ async function collectCandidates(
         }
         continue;
       }
-      if (depth < maxDepth) await visit(child, depth + 1);
+      if (depth < maxDepth && descends(entry.name)) {
+        await visit(child, depth + 1);
+      }
     }
   }
 
@@ -945,7 +988,9 @@ export async function reclaimHostCaches(
     Math.max(options.headroomBytes, options.cargoHeadroomBytes ?? 0);
   const skipped: HostCacheSkip[] = [];
 
-  if (options.freeBytes >= targetBytes) {
+  if (
+    options.freeBytes >= targetBytes && options.routineMinAgeMs === undefined
+  ) {
     return {
       removed: [],
       skipped,
@@ -1016,7 +1061,16 @@ export async function reclaimHostCaches(
   let measuredFreeBytesAfter: number | undefined;
   let diskProbeError: string | undefined;
   for (const cache of eligible) {
-    if ((measuredFreeBytesAfter ?? freeBytes) >= targetBytes) break;
+    // Past the target only the routine sweep acts, and oldest first means
+    // every cache after the first one short of the routine age is short too.
+    const routine = (measuredFreeBytesAfter ?? freeBytes) >= targetBytes;
+    if (
+      routine &&
+      (options.routineMinAgeMs === undefined ||
+        cache.idleMs < options.routineMinAgeMs)
+    ) {
+      break;
+    }
     const bytes = await safeDirSize(deps, cache.path);
     // The path is resolved afresh by the kernel at removal, long after the
     // walk and a possible minute of `du`, so it is vouched for again now.
@@ -1034,7 +1088,7 @@ export async function reclaimHostCaches(
       });
       continue;
     }
-    removed.push({ path: cache.path, bytes, idleMs: cache.idleMs });
+    removed.push({ path: cache.path, bytes, idleMs: cache.idleMs, routine });
     freeBytes += bytes ?? 0;
     if (deps.readFreeBytes) {
       try {
@@ -1228,6 +1282,8 @@ export function defaultCacheRoots(
 export interface HostCacheReclaimConfig {
   enabled: boolean;
   minAgeHours: number;
+  /** The routine sweep's idle age, in hours (Issue #5744). */
+  routineAgeHours: number;
   headroomGb: number;
   /** Extra roots to walk, absolute paths. */
   extraRoots: string[];
@@ -1236,6 +1292,7 @@ export interface HostCacheReclaimConfig {
 export const DEFAULT_HOST_CACHE_RECLAIM_CONFIG: HostCacheReclaimConfig = {
   enabled: true,
   minAgeHours: DEFAULT_MIN_AGE_HOURS,
+  routineAgeHours: DEFAULT_ROUTINE_AGE_HOURS,
   headroomGb: DEFAULT_HEADROOM_GB,
   extraRoots: [],
 };
@@ -1279,6 +1336,19 @@ export function parseHostCacheReclaimConfig(
     );
   }
 
+  const routineAgeRaw = record[HOST_CACHE_RECLAIM_ROUTINE_AGE_KEY];
+  if (
+    routineAgeRaw !== undefined &&
+    (typeof routineAgeRaw !== "number" || !Number.isFinite(routineAgeRaw) ||
+      routineAgeRaw <= 0)
+  ) {
+    throw settingError(
+      HOST_CACHE_RECLAIM_ROUTINE_AGE_KEY,
+      "a positive number of hours",
+      routineAgeRaw,
+    );
+  }
+
   const headroomRaw = record[HOST_CACHE_RECLAIM_HEADROOM_KEY];
   if (
     headroomRaw !== undefined &&
@@ -1311,6 +1381,8 @@ export function parseHostCacheReclaimConfig(
   return {
     enabled: enabledRaw ?? DEFAULT_HOST_CACHE_RECLAIM_CONFIG.enabled,
     minAgeHours: minAgeRaw ?? DEFAULT_HOST_CACHE_RECLAIM_CONFIG.minAgeHours,
+    routineAgeHours: routineAgeRaw ??
+      DEFAULT_HOST_CACHE_RECLAIM_CONFIG.routineAgeHours,
     headroomGb: headroomRaw ?? DEFAULT_HOST_CACHE_RECLAIM_CONFIG.headroomGb,
     extraRoots: rootsRaw ?? [],
   };

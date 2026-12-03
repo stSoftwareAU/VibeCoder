@@ -1217,8 +1217,13 @@ agent output does not. When the park stops an issue run's agent in the execute
 phase, it is logged at WARNING and the run is released as `host_disk` (outcome
 `no_pr:host_disk:execute`), not `internal_error`. The work stays on the issue
 branch in a `wip:` commit with a handover note, so the next claim resumes it
-(Issue #5077). An externally orchestrated role call parked this way is not
-retried and is released the same way (Issue #5618).
+(Issue #5077). A park at the quality gate below the floor, including a
+quality-fix agent stopped by the guard, is released the same way, as
+`host_disk` with the work kept (Issue #5739). Above the floor, a quality gate
+short only of the cargo headroom is not parked: it records a skipped
+`cargo builds` stage (`cargo builds wait for CI`) and the PR is raised. An
+externally orchestrated role call parked this way is not retried and is
+released the same way (Issue #5618).
 
 A reason that opens with `[GUEST_MEMORY_FLOOR]` means the worker stopped the
 agent because the guest's available memory stayed below its floor for two

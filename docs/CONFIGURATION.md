@@ -3777,7 +3777,9 @@ heal at one floor and claim at another.
 A host short of its claiming floor plus the 25 GB cargo build headroom
 (Issue #4540) first reclaims regenerable build caches (stale `target/`
 directories and their kind), before any work volume is considered for
-recreation. The reclaim is on by default and is configured only in
+recreation. Every launch, whatever the free space, also runs a routine sweep
+that removes caches idle past `host_cache_reclaim_routine_age_hours`
+(Issue #5744). The reclaim is on by default and is configured only in
 `.config.json`; there is no environment variable for it. See
 [Host build caches are reclaimed before a work volume is touched](CONTAINER.md#host-build-caches-are-reclaimed-before-a-work-volume-is-touched-issue-4498)
 for what is removed and where.
@@ -3786,6 +3788,7 @@ for what is removed and where.
 | --- | --- | --- |
 | `host_cache_reclaim_enabled` | `true` | `false` switches the reclaim off entirely. |
 | `host_cache_reclaim_min_age_hours` | `24` | A candidate cache must be at least this many hours old. |
+| `host_cache_reclaim_routine_age_hours` | `168` | On every launch, a cache idle at least this many hours is removed whatever the free space (Issue #5744). |
 | `host_cache_reclaim_headroom_gb` | `10` | Free space, beyond the claiming floor, the reclaim aims for before it stops. The 25 GB cargo build headroom applies when it is larger (Issue #4540). |
 | `host_cache_reclaim_roots` | none | Extra absolute directories to search, in addition to the built-in locations. |
 
@@ -3793,6 +3796,7 @@ for what is removed and where.
 {
   "host_cache_reclaim_enabled": true,
   "host_cache_reclaim_min_age_hours": 24,
+  "host_cache_reclaim_routine_age_hours": 168,
   "host_cache_reclaim_headroom_gb": 10,
   "host_cache_reclaim_roots": ["/Volumes/scratch/builds"]
 }
