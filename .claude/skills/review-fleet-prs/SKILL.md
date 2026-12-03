@@ -228,7 +228,10 @@ escalation.
     the owner's acceptance and the evidence the intent requires, and a
     production behaviour change the PR does not call out is a finding. An
     `INTENT.md` that exists but cannot be read is skipped as
-    `intent-unreadable`: retried next pass, never approved.
+    `intent-unreadable`: retried next pass, never approved. The review also
+    reconciles the change with the base's other current contracts and
+    approved changes, on concrete evidence only (step 1 of the
+    [review brief](../../../prompts/pr_review_brief/prompt.md), Issue #5694).
 
 ## Keeping private repos private
 
