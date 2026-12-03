@@ -284,7 +284,7 @@ export type TypeCheckRunner = (
  * repo's own task to a `JSON.parse` failure. A manifest that still cannot be
  * read falls back to a whole-tree `deno check`, which type-checks the same
  * files with default flags. {@link findTypeCheckProjects} withholds that
- * fallback from a project with a nested Deno project (Issue #5749).
+ * fallback from a formatting-only manifest above a nested Deno project (Issue #5749).
  */
 async function resolveCheckArgs(manifestPath: string): Promise<string[]> {
   return (await readManifestTasks(manifestPath)).includes("check")
@@ -348,12 +348,31 @@ export async function readManifestTasks(
 }
 
 /**
+ * An explicitly formatting-only manifest is not an application configuration.
+ * Unreadable, empty or other manifests retain their fallback type check.
+ */
+export async function isFormattingOnlyDenoManifest(
+  manifestPath: string,
+): Promise<boolean> {
+  try {
+    const parsed = JSON.parse(
+      stripJsonc(await Deno.readTextFile(manifestPath)),
+    );
+    return parsed !== null && typeof parsed === "object" &&
+      !Array.isArray(parsed) && parsed.fmt !== null &&
+      typeof parsed.fmt === "object" && !Array.isArray(parsed.fmt) &&
+      Object.keys(parsed).every((key) => key === "fmt" || key === "$schema");
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The type check to run for every project in a tree.
  *
- * A Deno project with no `check` task and another Deno project beneath it is
- * omitted (Issue #5749): Deno applies the cwd's config to every file, so the
- * invented whole-tree check could only misapply the outer config to the nested
- * project, which is checked with its own configuration instead.
+ * Only a formatting-only manifest above a nested Deno project is omitted.
+ * Other outer projects retain the fallback, excluding independent nested
+ * projects from their source glob so each is checked with its own config.
  *
  * @param repoDir - Root of the merged working tree
  * @returns Every project to check; empty when the tree defines none
@@ -373,10 +392,15 @@ export async function findTypeCheckProjects(
       continue;
     }
     const args = await resolveCheckArgs(project.manifest);
-    const hasNestedDeno = manifests.some((other) =>
+    const nestedDeno = manifests.filter((other) =>
       other.kind === "deno" && other.dir.startsWith(`${project.dir}/`)
     );
-    if (args[0] === "check" && hasNestedDeno) continue;
+    if (args[0] === "check" && nestedDeno.length > 0) {
+      if (await isFormattingOnlyDenoManifest(project.manifest)) continue;
+      for (const nested of nestedDeno) {
+        args.push(`!${nested.dir.slice(project.dir.length + 1)}/**`);
+      }
+    }
     found.push({ dir: project.dir, kind: project.kind, args });
   }
   return found;
