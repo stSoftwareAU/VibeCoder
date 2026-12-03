@@ -1,17 +1,21 @@
 # Advisory lifecycle contract (Issue #5717)
 
-> **Not wired yet.** These are pure, tested modules that define the contract.
-> Nothing calls them yet: the dependency-audit workflow, the Dependabot feed and
-> the alert-feed idle task do not use them yet, and the worker files no tracking
-> issue from them yet. Wiring them in is the remaining work of #5717.
+> **Not wired yet.** The pure modules, the lockfile inventory, the OSV scanner
+> and the merge qualification all exist and are tested. Wiring them into the
+> commands and the dependency-audit workflow is in progress in this same PR, so
+> nothing in the running worker calls them yet.
 
-The modules live in `worker/deno/lib/`. They do no I/O and read no environment.
+The modules live in `worker/deno/lib/`. Apart from the OSV scanner, which
+receives its network access as injected dependencies, they do no I/O and read no
+environment.
 
 | Module                        | Responsibility                                                              |
 | ----------------------------- | --------------------------------------------------------------------------- |
 | `advisory_identity.ts`        | Advisory id normalisation, the `ecosystem:package` key, cross-feed grouping |
 | `advisory_fix_suitability.ts` | Chooses the fix that the repository's minimum dependency age allows         |
-| `advisory_lifecycle.ts`       | Tracking-issue marker, body, reconciliation and release qualification       |
+| `advisory_lifecycle.ts`       | Tracking-issue marker, body, reconciliation and merge qualification         |
+| `deno_lock_inventory.ts`      | Reads the npm packages and uncovered JSR entries from `deno.lock`           |
+| `osv_advisory_scan.ts`        | Scans npm packages through OSV and fails closed                             |
 
 ## Identity and cross-feed aliasing
 
@@ -155,14 +159,80 @@ order:
 Free-text values pass through `scrubUntrustedText`, and newlines are collapsed
 so each value stays on one bullet.
 
-## Release qualification
+## Merge qualification
 
-`qualifyRelease` takes the scan and each group's suitability:
+`qualifyMergeCandidate({ base, candidate })` compares a fresh scan of the base
+with a fresh scan of the exact PR candidate. Each scan is either
+`{ kind: "complete", findings }` (advisory groups, each with a fix suitability)
+or `{ kind: "failed", reason }`. It returns `pass` or `fail`, and both carry
+`trackedRisks`.
 
-- A failed scan fails, with the reason `advisory scan failed: <reason>`.
-- Any `unknown` fails, with the reason `unknown fix status: <reason>`.
-- Any `suitable` fix fails, with the reason
-  `suitable fix available: <version> — remediate before merge`.
-- Otherwise the release passes, with `trackedWithoutSuitableFix` set to the
-  count of `no-suitable-fix` results. Unfixable advisories never block a release
-  on their own.
+The rules:
+
+- A failed base scan fails with `base advisory scan failed: <reason>`. A failed
+  candidate scan fails with `candidate advisory scan failed: <reason>`. Both
+  reasons appear when both failed.
+- For each candidate finding:
+  - `unknown` fails with `unknown fix status for <key> (<aliases>): <reason>`.
+  - `suitable` fails with
+    `suitable fix available for <key> (<aliases>): <version> — remediate before merge`,
+    even when the exposure is unchanged.
+  - `no-suitable-fix` is unchanged exposure when a base finding has the same
+    dependency key, shares an advisory alias, and lists every resolved version
+    and every inventory of the candidate finding. Unchanged exposure passes and
+    is listed as a tracked risk. Anything else fails with
+    `new or increased exposure for <key> (<aliases>): <versions> not on the base`.
+- A finding only on the base, which the PR removed, is fine.
+- The verdict is `pass` only when there are no reasons.
+
+An unfixable advisory the PR does not make worse is therefore reported, not
+blocking. Free text in reasons passes through `scrubUntrustedText` with newlines
+collapsed.
+
+## Lockfile inventory
+
+`parseDenoLockInventory(text)` reads `deno.lock` versions `4` and `5` and
+returns `{ packages, uncoveredJsr }`.
+
+- `npm` keys are `name@version` or `@scope/name@version`. A peer suffix after
+  `_` (for example `foo@1.2.3_bar@4.5.6`) is removed. Packages are de-duplicated
+  and sorted.
+- `jsr` keys go to `uncoveredJsr`, sorted. No advisory feed covers JSR, so these
+  are reported as not scanned and never as clean.
+- Invalid JSON, a missing or unsupported version, a non-object section or an
+  unparseable key throws an `Error` that names the cause.
+
+## OSV scanner
+
+`scanNpmPackagesWithOsv(packages, { inventory, minimumAgeHoursFor }, deps)`
+returns a `QualificationScan`. `deps` holds the `fetch` for `api.osv.dev`, a
+`fetchTimeData` for the npm registry `time` map, and `now`.
+`defaultOsvScanDeps()` supplies the real ones. Tests inject all three.
+
+- Packages are sent to `POST /v1/querybatch` in chunks of at most 1000. The
+  result count must equal the query count. An empty `{}` entry means no
+  vulnerabilities.
+- Each distinct advisory id is fetched once from `GET /v1/vulns/<id>`.
+- **Fails closed.** A network rejection, a non-2xx status, a malformed body, a
+  `next_page_token` (pagination is not supported) or a missing `results` field
+  returns `failed` with a reason naming the cause. A partial result is never
+  `complete`.
+- An advisory whose id and aliases include no id that `normaliseAdvisoryId`
+  recognises (for example a `MAL-` malicious-package record) fails the scan,
+  naming the id and the package. A possibly compromised artefact must not pass.
+- One observation is made per package version and advisory, with source `osv`,
+  the advisory id and its aliases, and the lockfile as inventory.
+- Fix candidates are the distinct `fixed` versions for that npm package that are
+  semver-greater than the resolved version. A version that does not parse is
+  kept as a candidate with unknown compatibility, so it surfaces as `unknown`.
+  Patch status is `patched` with any candidate, `no-patch` when an affected
+  entry has ranges but no candidate, and `unknown` when no affected entry has
+  ranges or none names the package.
+- A candidate is compatible when it is greater, not a prerelease, and in the
+  same major (or the same major and minor for `0.x`). Publication dates come
+  from the registry `time` map, fetched only when the patch status is `patched`;
+  a failed lookup leaves every date null, which becomes `unknown` when a minimum
+  age applies.
+- Observations merge with `mergeObservations`. A group takes the suitability of
+  an `unknown` member if there is one, else of a `suitable` member, else the
+  first `no-suitable-fix`. The most demanding member decides.

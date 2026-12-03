@@ -1,12 +1,12 @@
 /**
  * Tests for advisory_lifecycle.ts — the deduplicated advisory tracking-issue
- * lifecycle and release qualification (Issue #5717).
+ * lifecycle and merge qualification (Issue #5717).
  *
  * Covers: the tracking marker round-trip and its first-line-only, bounded
  * parsing; the tracking-issue body render (public-repository withholding,
  * `none`/`unknown` fix states, escalation, marker neutralisation);
  * reconciliation across repeated, cross-feed, unfixable, too-young, newly
- * fixable, duplicate, failed-feed and empty scans; and release qualification.
+ * fixable, duplicate, failed-feed and empty scans; and merge qualification.
  *
  * Uses Australian English throughout (behaviour, neutralised, normalise, etc.).
  */
@@ -14,8 +14,10 @@ import { assert, assertEquals, assertThrows } from "@std/assert";
 import type { AdvisoryGroup } from "../lib/advisory_identity.ts";
 import type { FixSuitability } from "../lib/advisory_fix_suitability.ts";
 import {
+  type ExposureFinding,
   parseTrackingMarker,
-  qualifyRelease,
+  type QualificationScan,
+  qualifyMergeCandidate,
   type ReconcileAction,
   reconcileAdvisories,
   renderTrackingIssueBody,
@@ -283,10 +285,6 @@ Deno.test("reconcileAdvisories creates a deferred record for an unfixable adviso
       escalate: false,
     },
   ]);
-  assertEquals(qualifyRelease(scan, [NO_PATCH]), {
-    verdict: "pass",
-    trackedWithoutSuitableFix: 1,
-  });
 });
 
 Deno.test("reconcileAdvisories sets recheckAt to the eligibility date for a too-young fix", () => {
@@ -331,20 +329,9 @@ Deno.test("reconcileAdvisories keeps fixable and unfixable advisories separate i
       escalate: false,
     },
   ]);
-  assertEquals(qualifyRelease(scan, [SUITABLE, NO_PATCH]), {
-    verdict: "fail",
-    reasons: ["suitable fix available: 4.17.21 — remediate before merge"],
-  });
 });
 
-Deno.test("qualifyRelease fails on an unknown fix status", () => {
-  assertEquals(qualifyRelease(complete([LODASH]), [UNKNOWN]), {
-    verdict: "fail",
-    reasons: ["unknown fix status: registry unreachable"],
-  });
-});
-
-Deno.test("reconcileAdvisories on a failed feed returns ok:false with no actions and qualifyRelease fails", () => {
+Deno.test("reconcileAdvisories on a failed feed returns ok:false with no actions", () => {
   const failed: ScanOutcome = { kind: "failed", reason: "GitHub API 503" };
   const result = reconcileAdvisories({
     scan: failed,
@@ -354,7 +341,6 @@ Deno.test("reconcileAdvisories on a failed feed returns ok:false with no actions
     reviewIntervalHours: INTERVAL_HOURS,
   });
   assertEquals(result, { ok: false, reason: "GitHub API 503" });
-  assertEquals(qualifyRelease(failed, []).verdict, "fail");
 });
 
 Deno.test("reconcileAdvisories closes a tracked record on an empty complete default-branch scan", () => {
@@ -510,4 +496,213 @@ Deno.test("renderTrackingIssueBody neutralises a marker planted in a source URL"
   });
   assertEquals(body.split("<!-- vibe-advisory-track").length - 1, 1);
   assertEquals(parseTrackingMarker(body)?.dependencyKey, "npm:lodash");
+});
+
+const found = (
+  group: AdvisoryGroup,
+  suitability: FixSuitability,
+): ExposureFinding => ({ group, suitability });
+const done = (...findings: ExposureFinding[]): QualificationScan => ({
+  kind: "complete",
+  findings,
+});
+const LODASH_LABEL = "npm:lodash (CVE-2026-1234, GHSA-7p2c-4hm3-jw9x)";
+const LODASH_RISK = {
+  dependencyKey: "npm:lodash",
+  aliases: ["CVE-2026-1234", "GHSA-7p2c-4hm3-jw9x"],
+  resolvedVersions: ["4.17.20"],
+  inventories: ["worker/deno/deno.lock"],
+  suitability: NO_PATCH,
+};
+
+Deno.test("qualifyMergeCandidate passes unchanged unfixable exposure and reports it as a tracked risk", () => {
+  assertEquals(
+    qualifyMergeCandidate({
+      base: done(found(LODASH, NO_PATCH)),
+      candidate: done(found(LODASH, NO_PATCH)),
+    }),
+    { verdict: "pass", trackedRisks: [LODASH_RISK] },
+  );
+});
+
+Deno.test("qualifyMergeCandidate fails the same advisory on a new resolved version", () => {
+  const moved: AdvisoryGroup = { ...LODASH, resolvedVersions: ["4.17.19"] };
+  assertEquals(
+    qualifyMergeCandidate({
+      base: done(found(LODASH, NO_PATCH)),
+      candidate: done(found(moved, NO_PATCH)),
+    }),
+    {
+      verdict: "fail",
+      reasons: [
+        `new or increased exposure for ${LODASH_LABEL}: 4.17.19 not on the base`,
+      ],
+      trackedRisks: [],
+    },
+  );
+});
+
+Deno.test("qualifyMergeCandidate fails the same advisory in a new inventory", () => {
+  const spread: AdvisoryGroup = {
+    ...LODASH,
+    inventories: ["worker/deno/deno.lock", "other/deno.lock"],
+  };
+  const result = qualifyMergeCandidate({
+    base: done(found(LODASH, NO_PATCH)),
+    candidate: done(found(spread, NO_PATCH)),
+  });
+  assertEquals(result, {
+    verdict: "fail",
+    reasons: [
+      `new or increased exposure for ${LODASH_LABEL}: 4.17.20 not on the base`,
+    ],
+    trackedRisks: [],
+  });
+});
+
+Deno.test("qualifyMergeCandidate fails an advisory absent from the base", () => {
+  assertEquals(
+    qualifyMergeCandidate({
+      base: done(found(MINIMIST, NO_PATCH)),
+      candidate: done(found(LODASH, NO_PATCH)),
+    }),
+    {
+      verdict: "fail",
+      reasons: [
+        `new or increased exposure for ${LODASH_LABEL}: 4.17.20 not on the base`,
+      ],
+      trackedRisks: [],
+    },
+  );
+});
+
+Deno.test("qualifyMergeCandidate fails a suitable fix on unchanged exposure", () => {
+  assertEquals(
+    qualifyMergeCandidate({
+      base: done(found(LODASH, SUITABLE)),
+      candidate: done(found(LODASH, SUITABLE)),
+    }),
+    {
+      verdict: "fail",
+      reasons: [
+        `suitable fix available for ${LODASH_LABEL}: 4.17.21 — remediate before merge`,
+      ],
+      trackedRisks: [],
+    },
+  );
+});
+
+Deno.test("qualifyMergeCandidate fails an unknown fix status", () => {
+  assertEquals(
+    qualifyMergeCandidate({
+      base: done(found(LODASH, NO_PATCH)),
+      candidate: done(found(LODASH, UNKNOWN)),
+    }),
+    {
+      verdict: "fail",
+      reasons: [`unknown fix status for ${LODASH_LABEL}: registry unreachable`],
+      trackedRisks: [],
+    },
+  );
+});
+
+Deno.test("qualifyMergeCandidate fails when the base scan failed", () => {
+  assertEquals(
+    qualifyMergeCandidate({
+      base: { kind: "failed", reason: "OSV 503" },
+      candidate: done(),
+    }),
+    {
+      verdict: "fail",
+      reasons: ["base advisory scan failed: OSV 503"],
+      trackedRisks: [],
+    },
+  );
+});
+
+Deno.test("qualifyMergeCandidate fails when the candidate scan failed, and names both when both failed", () => {
+  assertEquals(
+    qualifyMergeCandidate({
+      base: done(),
+      candidate: { kind: "failed", reason: "timeout" },
+    }),
+    {
+      verdict: "fail",
+      reasons: ["candidate advisory scan failed: timeout"],
+      trackedRisks: [],
+    },
+  );
+  assertEquals(
+    qualifyMergeCandidate({
+      base: { kind: "failed", reason: "a" },
+      candidate: { kind: "failed", reason: "b" },
+    }),
+    {
+      verdict: "fail",
+      reasons: [
+        "base advisory scan failed: a",
+        "candidate advisory scan failed: b",
+      ],
+      trackedRisks: [],
+    },
+  );
+});
+
+Deno.test("qualifyMergeCandidate names only the fixable advisory in a mixed set and still lists the tracked risk", () => {
+  const minimistRisk = {
+    dependencyKey: "npm:minimist",
+    aliases: ["CVE-2026-5555"],
+    resolvedVersions: ["1.2.5"],
+    inventories: ["worker/deno/deno.lock"],
+    suitability: NO_PATCH,
+  };
+  assertEquals(
+    qualifyMergeCandidate({
+      base: done(found(LODASH, NO_PATCH), found(MINIMIST, NO_PATCH)),
+      candidate: done(found(LODASH, SUITABLE), found(MINIMIST, NO_PATCH)),
+    }),
+    {
+      verdict: "fail",
+      reasons: [
+        `suitable fix available for ${LODASH_LABEL}: 4.17.21 — remediate before merge`,
+      ],
+      trackedRisks: [minimistRisk],
+    },
+  );
+});
+
+Deno.test("qualifyMergeCandidate passes an empty candidate with no tracked risks", () => {
+  assertEquals(
+    qualifyMergeCandidate({ base: done(), candidate: done() }),
+    { verdict: "pass", trackedRisks: [] },
+  );
+});
+
+Deno.test("qualifyMergeCandidate passes when the PR removes a base finding", () => {
+  assertEquals(
+    qualifyMergeCandidate({
+      base: done(found(LODASH, NO_PATCH)),
+      candidate: done(),
+    }),
+    { verdict: "pass", trackedRisks: [] },
+  );
+});
+
+Deno.test("qualifyMergeCandidate treats a shared alias across feeds as unchanged", () => {
+  const baseGhsa: AdvisoryGroup = {
+    ...LODASH,
+    aliases: ["GHSA-7p2c-4hm3-jw9x"],
+  };
+  const candidateCve: AdvisoryGroup = {
+    ...LODASH,
+    aliases: ["CVE-2026-1234", "GHSA-7p2c-4hm3-jw9x"],
+    sources: ["osv"],
+  };
+  assertEquals(
+    qualifyMergeCandidate({
+      base: done(found(baseGhsa, NO_PATCH)),
+      candidate: done(found(candidateCve, NO_PATCH)),
+    }),
+    { verdict: "pass", trackedRisks: [LODASH_RISK] },
+  );
 });

@@ -1,5 +1,5 @@
 /**
- * Deduplicated advisory tracking-issue lifecycle and release qualification (Issue #5717).
+ * Deduplicated advisory tracking-issue lifecycle and merge qualification (Issue #5717).
  *
  * One tracking issue per advisory-and-dependency, found again by its first-line
  * marker, so a repeated or cross-feed scan updates it instead of filing another.
@@ -63,10 +63,30 @@ type CloseAction = Extract<
   { kind: "close-duplicate" | "close-resolved" }
 >;
 
-/** The release verdict: fails on any unknown or suitable fix, passes when only unfixable advisories remain. */
-export type ReleaseQualification =
-  | { verdict: "pass"; trackedWithoutSuitableFix: number }
-  | { verdict: "fail"; reasons: string[] };
+/** One advisory group on a scanned ref, with its fix assessment. */
+export interface ExposureFinding {
+  group: AdvisoryGroup;
+  suitability: FixSuitability;
+}
+
+/** A fresh scan of one ref; a failed scan never counts as clean. */
+export type QualificationScan =
+  | { kind: "complete"; findings: readonly ExposureFinding[] }
+  | { kind: "failed"; reason: string };
+
+/** Existing exposure the PR leaves unchanged and that has no suitable fix. */
+export interface TrackedRisk {
+  dependencyKey: string;
+  aliases: string[];
+  resolvedVersions: string[];
+  inventories: string[];
+  suitability: Extract<FixSuitability, { kind: "no-suitable-fix" }>;
+}
+
+/** The merge verdict; tracked risks are listed on both outcomes. */
+export type MergeQualification =
+  | { verdict: "pass"; trackedRisks: TrackedRisk[] }
+  | { verdict: "fail"; reasons: string[]; trackedRisks: TrackedRisk[] };
 
 /** Marker on the body's first line; values are quote-free and bounded to avoid backtracking. */
 const MARKER_PATTERN =
@@ -295,32 +315,68 @@ export function reconcileAdvisories(input: {
 }
 
 /**
- * Qualify a release against the advisory scan. Unfixable advisories never block
- * on their own; only an unknown or a suitable fix does.
+ * Qualify a merge candidate against the base branch. Existing exposure that the
+ * PR leaves exactly as it was, and that has no suitable fix, passes and is
+ * reported as a tracked risk. New or increased exposure, an unknown fix status,
+ * a suitable fix not applied, or a failed scan on either side fails.
  */
-export function qualifyRelease(
-  scan: ScanOutcome,
-  suitabilities: readonly FixSuitability[],
-): ReleaseQualification {
-  if (scan.kind === "failed") {
-    return {
-      verdict: "fail",
-      reasons: [`advisory scan failed: ${scan.reason}`],
-    };
-  }
+export function qualifyMergeCandidate(input: {
+  base: QualificationScan;
+  candidate: QualificationScan;
+}): MergeQualification {
+  const { base, candidate } = input;
   const reasons: string[] = [];
-  for (const s of suitabilities) {
-    if (s.kind === "unknown") reasons.push(`unknown fix status: ${s.reason}`);
-    else if (s.kind === "suitable") {
-      reasons.push(
-        `suitable fix available: ${s.version} — remediate before merge`,
-      );
+  const trackedRisks: TrackedRisk[] = [];
+  if (base.kind === "failed") {
+    reasons.push(`base advisory scan failed: ${inline(base.reason)}`);
+  }
+  if (candidate.kind === "failed") {
+    reasons.push(`candidate advisory scan failed: ${inline(candidate.reason)}`);
+  }
+  if (base.kind === "complete" && candidate.kind === "complete") {
+    for (const { group, suitability } of candidate.findings) {
+      const label = `${inline(group.dependencyKey)} (${list(group.aliases)})`;
+      if (suitability.kind === "unknown") {
+        reasons.push(
+          `unknown fix status for ${label}: ${inline(suitability.reason)}`,
+        );
+      } else if (suitability.kind === "suitable") {
+        reasons.push(
+          `suitable fix available for ${label}: ${
+            inline(suitability.version)
+          } — remediate before merge`,
+        );
+      } else if (isUnchangedExposure(group, base.findings)) {
+        trackedRisks.push({
+          dependencyKey: group.dependencyKey,
+          aliases: group.aliases,
+          resolvedVersions: group.resolvedVersions,
+          inventories: group.inventories,
+          suitability,
+        });
+      } else {
+        reasons.push(
+          `new or increased exposure for ${label}: ${
+            list(group.resolvedVersions)
+          } not on the base`,
+        );
+      }
     }
   }
-  if (reasons.length > 0) return { verdict: "fail", reasons };
-  return {
-    verdict: "pass",
-    trackedWithoutSuitableFix:
-      suitabilities.filter((s) => s.kind === "no-suitable-fix").length,
-  };
+  return reasons.length > 0
+    ? { verdict: "fail", reasons, trackedRisks }
+    : { verdict: "pass", trackedRisks };
+}
+
+/** True when a base finding covers the same dependency and advisory, versions and inventories. */
+function isUnchangedExposure(
+  group: AdvisoryGroup,
+  baseFindings: readonly ExposureFinding[],
+): boolean {
+  return baseFindings.some(({ group: b }) =>
+    b.dependencyKey === group.dependencyKey &&
+    sharesAdvisory(b.aliases, group.aliases) &&
+    group.resolvedVersions.every((v) => b.resolvedVersions.includes(v)) &&
+    group.inventories.every((i) => b.inventories.includes(i))
+  );
 }
