@@ -943,10 +943,7 @@ raises no PR and retries the issue as not finished. A CI-fix run is the
 exception for a check already red on the base branch with the same failure as the pull request's log (or the tree-equivalent merged-PR run of the same workflow): `prompts/ci_fix/prompt.md`
 "Base-branch failures" still ends with
 `Depends on owner/repo#N`, and that line defers that check. That CI-fix
-deferral never covers a dependency-audit check (`deno audit`, `cargo audit`,
-or a `GHSA-`/`RUSTSEC-` advisory): a CI-fix run fixes it in the PR
-(`prompts/ci_fix/prompt.md`, "Dependency audit failures"), even when the base
-branch is red.
+deferral never excuses a dependency-audit finding with a suitable fix due under policy, even when the base branch is red. Follow the release-age selection and fix-aware advisory rules below; track confirmed no-suitable-fix advisories instead of repeatedly repairing them.
 
 Use a same-repo `Depends on #N` when the dependency lives in the repo you are
 working; use the full `owner/repo#N` form for any other repo. Name the
@@ -1767,8 +1764,7 @@ with worked examples; read it before you change AWS behaviour. In short:
 
 ## Dependency Bumps and Supply Chain
 
-Default to the latest version of every dependency on every PR. Two defences
-against supply-chain attacks apply:
+Follow the canonical [release-age selection rule](https://github.com/stSoftwareAU/VibeCoder/blob/main/SECURITY.md#-release-age-quarantine--dependencies-and-host-toolchains) (Issue #5751). Select the newest compatible, verified, non-yanked release already outside the configured minimum-age window. Keep the existing eligible version if no suitable upgrade exists; omit or revert optional bumps rather than hold the substantive PR open. Never automatically waive the age for a CI fix, including transitives. Track confirmed unchanged base exposures without a suitable fix (Issue #5717); the required qualification check must pass with the explicit finding rather than stall the PR. Compare resolved base and PR graphs, not just dependency names. New or increased exposure, newly adopted immature versions and unknown scan results remain failures. Two defences against supply-chain attacks apply:
 
 **Internal vs external classification.** Deps whose source repo is under
 `stSoftwareAU/*` are _internal_ — bump to the latest commit/release immediately,
@@ -1785,7 +1781,7 @@ honour the repo's `deno.json` `minimumDependencyAge` config — do **not** write
 custom age-gating or quarantine code for Deno deps.
 
 - Run `deno outdated --update --latest --minimum-dependency-age=24h` (or
-  `deno update --minimum-dependency-age=24h`). The flag enforces the 24h floor
+  `deno update --minimum-dependency-age=24h`). Use the repository's configured minimum if stricter than 24h. The flag enforces the 24h floor
   for **external** Deno deps even when the repo's `deno.json` has no
   `minimumDependencyAge`; when the config is present, the CLI already honours
   it.
@@ -1813,7 +1809,7 @@ vulnerability introduced by the bump, revert the bump and continue without it.
 (`uses: actions/checkout@<40-char SHA>` not `@v4`) — this is where the worst
 supply-chain attacks have historically landed.
 
-**The bump and the substantive change land in the same PR.** Reviewers see the
+**An eligible optional bump and the substantive change may land in the same PR.** If the bump cannot pass the age or quality gate, omit it and continue with the substantive change on the existing compliant graph. Reviewers see the
 fully-built state. In an issue run, if a per-repo `bump-deps.sh` exists, the
 worker invokes it after the initial agent turn, before `./quality.sh`; its `chore: bump dependencies via bump-deps.sh`
 commit is part of the PR: do not revert it as unrelated to the issue. The bump
