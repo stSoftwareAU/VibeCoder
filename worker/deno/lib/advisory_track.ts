@@ -9,8 +9,9 @@
  * search (which can lag) and filtered client-side by their marker; a listing
  * that fills {@link ISSUE_LIST_LIMIT} may be truncated, so it fails loud
  * rather than risk missing a tracker. Every outbound issue body and comment is
- * passed through `redactSecrets` at the point of writing (the marker line is
- * kept verbatim so it stays parseable). All I/O is injected through
+ * passed through `redactSecrets` at the point of writing (the whole body is
+ * redacted; the marker line survives because it holds only a dependency key,
+ * advisory ids, a state and dates, no secret-shaped text). All I/O is injected through
  * {@link AdvisoryTrackDeps}.
  */
 import type { AdvisoryGroup } from "./advisory_identity.ts";
@@ -92,17 +93,6 @@ class TrackFailure extends Error {}
 
 /** Most open issues one listing reads; a full page is treated as truncated. */
 export const ISSUE_LIST_LIMIT = 1000;
-
-/**
- * Redact secrets from outbound text. The first line (the tracking marker) is
- * left untouched so it stays parseable; everything after it is redacted.
- */
-function redactOutbound(text: string): string {
-  const i = text.indexOf("\n");
-  return i === -1
-    ? redactSecrets(text)
-    : text.slice(0, i) + "\n" + redactSecrets(text.slice(i + 1));
-}
 
 function describe(action: ReconcileAction): string {
   switch (action.kind) {
@@ -299,7 +289,7 @@ export async function runAdvisoryTrack(
               "--body-file",
               "-",
             ],
-            redactOutbound(renderTrackingIssueBody({
+            redactSecrets(renderTrackingIssueBody({
               group: action.group,
               suitability,
               state: action.state,
@@ -325,7 +315,7 @@ export async function runAdvisoryTrack(
               "--body-file",
               "-",
             ],
-            redactOutbound(renderTrackingIssueBody({
+            redactSecrets(renderTrackingIssueBody({
               group: action.group,
               suitability: suitabilityOf(action.group),
               state: action.kind === "promote" ? "actionable" : action.state,
@@ -344,9 +334,7 @@ export async function runAdvisoryTrack(
             "--repo",
             repo,
             "--comment",
-            redactSecrets(
-              `Duplicate of #${action.duplicateOf} (Issue #5717 advisory tracking).`,
-            ),
+            `Duplicate of #${action.duplicateOf} (Issue #5717 advisory tracking).`,
           ]);
           break;
         case "close-resolved":
@@ -357,9 +345,7 @@ export async function runAdvisoryTrack(
             "--repo",
             repo,
             "--comment",
-            redactSecrets(
-              "A fresh, complete default-branch scan no longer finds this advisory (Issue #5717).",
-            ),
+            "A fresh, complete default-branch scan no longer finds this advisory (Issue #5717).",
           ]);
           break;
       }
