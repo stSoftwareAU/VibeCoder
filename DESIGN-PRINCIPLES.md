@@ -120,9 +120,13 @@ attempt tally on the release comments plus a `work=<hex>` fingerprint of the
 branch tree, recorded when the worker preserves the work (including a resumed
 run that changed nothing, which records the unchanged branch's fingerprint in
 a separate field, so it names no WIP branch and opens no draft PR; a
-non-resumed clean run records none). Only `timeout` outcomes count: a run the
-fleet itself stopped (`scheduled-release`) is skipped like an external stall,
-never counted as a no-progress timeout. An attempt without a fingerprint (a
+non-resumed clean run records none). Only execute-phase `timeout` outcomes
+count. A `timeout` in phase `setup` (the setup deadline, before any agent turn)
+is skipped like an external stall, as is a run the fleet itself stopped
+(`scheduled-release`); neither counts as a no-progress timeout. A `timeout` in
+a check phase (`quality_gate`, `quality_fix`) is a slow or stuck check after the
+execute turn ended: it resumes the branch and breaks a run of timeouts, and it
+never counts as a no-progress timeout. An attempt without a fingerprint (a
 tally written before this shipped, or a token cut by the outcome block's
 900-character bound) never counts as a repeat of identical work, but on a
 long-job-labelled issue it counts as no demonstrated progress. An open draft
@@ -143,9 +147,10 @@ dependency and milestone deadlocks belong to Issue #5725.
 
 ```mermaid
 flowchart TD
-    A["Attempt tally + work fingerprints"] --> X{"Analysis-only<br/>or newest attempt an external stall?"}
+    A["Attempt tally + work fingerprints"] --> X{"Analysis-only, external stall<br/>or check-phase timeout?"}
     X -->|"analysis-only"| D["Proceed (never decomposed)"]
     X -->|"external stall"| E["Defer-external: decided and logged only,<br/>the run proceeds"]
+    X -->|"newest attempt is a check-phase timeout"| R
     X -->|no| N{"Timeouts since last delivery"}
     N -->|"two or more, same defined fingerprint"| P["Decompose via planning hand-off<br/>(else narrow scope)"]
     N -->|"newest two fingerprints defined and different"| R["Resume the exact branch"]

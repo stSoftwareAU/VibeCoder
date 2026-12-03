@@ -649,3 +649,92 @@ Deno.test("narrow-scope note neutralises a hostile tilde run (Issue #5726)", () 
   assertEquals(listed.length, 1);
   assert(!listed[0]!.includes("~~~"));
 });
+
+/** A timeout the producer writes, stopped in `phase` (Issue #5726). */
+const timeoutOutcome = (phase: string, fp?: string): RunOutcome => ({
+  kind: "no_pr",
+  category: "timeout",
+  phase,
+  elapsedSeconds: 3600,
+  message: "timed out",
+  ...(fp ? { workFingerprint: fp } : {}),
+});
+const phaseTimeout = (phase: string, fp?: string): ReleaseAttempt =>
+  att(describeAttemptOutcome(timeoutOutcome(phase, fp)));
+const gateTimeout = (fp?: string) => phaseTimeout("quality_gate", fp);
+const setupTimeout = phaseTimeout("setup");
+
+Deno.test("a timeout is classified by the phase it stopped in (Issue #5726)", () => {
+  assertEquals(
+    classifyAttemptText(
+      describeAttemptOutcome(timeoutOutcome("quality_gate", FP1)),
+    ),
+    {
+      kind: "slow-check",
+      category: "timeout",
+      phase: "quality_gate",
+      fingerprint: FP1,
+    },
+  );
+  assertEquals(
+    classifyAttemptText(
+      describeAttemptOutcome(timeoutOutcome("quality_fix", FP1)),
+    ),
+    {
+      kind: "slow-check",
+      category: "timeout",
+      phase: "quality_fix",
+      fingerprint: FP1,
+    },
+  );
+  assertEquals(
+    classifyAttemptText(describeAttemptOutcome(timeoutOutcome("setup"))),
+    { kind: "external", category: "timeout", phase: "setup" },
+  );
+  // Control: an execute-phase timeout keeps the no-progress classification.
+  assertEquals(
+    classifyAttemptText(describeAttemptOutcome(timeoutOutcome("execute", FP1))),
+    { kind: "timeout", category: "timeout", fingerprint: FP1 },
+  );
+});
+
+Deno.test("a check-phase timeout resumes instead of decomposing (Issue #5726)", () => {
+  const resumed = decide({ attempts: [timeout(FP1), gateTimeout(FP1)] });
+  assertEquals(resumed.action, "resume");
+  assertStringIncludes(resumed.evidence.join(" "), "quality_gate");
+  assertEquals(resumed.noProgressRepeats, 0);
+  // The slow check breaks the run: a later unchanged timeout is not a repeat.
+  const broken = decide({
+    attempts: [timeout(FP1), gateTimeout(FP1), timeout(FP1)],
+  });
+  assertEquals(broken.action, "resume");
+  assertEquals(broken.noProgressRepeats, 0);
+  // Control: two unchanged execute timeouts in a row still decompose.
+  assertEquals(
+    decide({ attempts: [timeout(FP1), timeout(FP1)] }).action,
+    "decompose",
+  );
+  // Long-job label: a check-phase timeout is not a no-progress run either.
+  assertEquals(
+    decide({ attempts: [timeout(), gateTimeout()], longJobLabels: ["size/xl"] })
+      .action,
+    "resume",
+  );
+  assertEquals(
+    decide({ attempts: [timeout(), timeout()], longJobLabels: ["size/xl"] })
+      .action,
+    "decompose",
+  );
+});
+
+Deno.test("a setup-phase timeout is an external stall, skipped between timeouts (Issue #5726)", () => {
+  const deferred = decide({ attempts: [timeout(FP1), setupTimeout] });
+  assertEquals(deferred.action, "defer-external");
+  assertStringIncludes(deferred.evidence.join(" "), "phase `setup`");
+  // Skipped like other external stalls: it neither breaks nor adds to the run.
+  const between = decide({
+    attempts: [timeout(FP1), setupTimeout, timeout(FP1)],
+  });
+  assertEquals(between.action, "decompose");
+  assertEquals(between.noProgressRepeats, 1);
+});

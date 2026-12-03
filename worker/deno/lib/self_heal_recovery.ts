@@ -6,9 +6,13 @@
  * comments and decides the recovery for the next run. Actions: `proceed`,
  * `resume`, `defer-external`, `decompose` and `narrow-scope`. Rules, in order:
  * analysis-only issues proceed; a fleet-stopped run (`scheduled-release`) is
- * skipped, never counted as a timeout; a newest attempt that stalled externally is
- * `defer-external` (decided and logged only: the existing transient cooldown
- * already paced the claim, and the run then proceeds); two or more consecutive
+ * skipped, never counted as a timeout; a newest attempt that stalled
+ * externally is `defer-external` (decided and logged only: the existing
+ * transient cooldown already paced the claim, and the run then proceeds), and
+ * a timeout in phase `setup` counts as such an external stall, the setup
+ * deadline before any agent turn; a newest timeout in a check phase
+ * (`quality_gate`, `quality_fix`) is a slow check that resumes and breaks a
+ * run of timeouts, never counting as no progress; two or more consecutive
  * timeouts with an unchanged fingerprint decompose (or narrow the scope when
  * planning cannot take it); timeouts whose newest two fingerprints are both
  * present and different are productive and `resume`; a long-job-labelled issue
@@ -21,8 +25,9 @@
  * `NARROW_SCOPE_RUNGS` per further unchanged timeout (smaller slice, then one
  * test-first criterion, then a terminal rung that names only an authority
  * decision for the owner, with concrete alternatives, which then repeats), so
- * the next host gets a different prompt until that terminal rung (Issue #5726). Both recoveries also take the criteria the
- * checkout's PR summary records `partial` or `missing` as input (Issue #5726).
+ * the next host gets a different prompt until that terminal rung (Issue
+ * #5726). Both recoveries also take the criteria the checkout's PR summary
+ * records `partial` or `missing` as input (Issue #5726).
  *
  * The decision is read in two places: at claim time by the adaptive
  * claim-runway floor (`claim_evidence_lookup.ts`, Issue #245), which uses only
@@ -53,6 +58,7 @@ import {
 
 export type AttemptKind =
   | "timeout"
+  | "slow-check"
   | "external"
   | "released"
   | "delivered"
@@ -62,9 +68,15 @@ export interface AttemptSignal {
   kind: AttemptKind;
   category?: string;
   fingerprint?: string;
+  /** Phase a timeout stopped in; set only on `slow-check` and phase `setup`. */
+  phase?: string;
 }
 
 const TIMEOUT_CATEGORIES = new Set(["timeout"]);
+/** Checks after the execute turn: a timeout here is a slow check. */
+const CHECK_PHASES = new Set(["quality_gate", "quality_fix"]);
+/** Setup deadline before any agent turn: an external stall (Issue #5726). */
+const SETUP_PHASE = "setup";
 /**
  * Runs the fleet itself stopped (finish deadline, worker shutdown). The issue
  * did not cause the stop and nothing shows the run used its budget, so such
@@ -94,6 +106,13 @@ export function classifyAttemptText(text: string): AttemptSignal {
   }
   const category = /^no PR \(`([^`]+)`/.exec(trimmed)?.[1];
   if (category && TIMEOUT_CATEGORIES.has(category)) {
+    const phase = /^no PR \(`[^`]+`, phase `([^`]+)`\)/.exec(trimmed)?.[1];
+    if (phase && CHECK_PHASES.has(phase)) {
+      return withFp({ kind: "slow-check", category, phase });
+    }
+    if (phase === SETUP_PHASE) {
+      return withFp({ kind: "external", category, phase });
+    }
     return withFp({ kind: "timeout", category });
   }
   if (category && EXTERNAL_CATEGORIES.has(category)) {
@@ -175,8 +194,9 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
   const streak = signals.slice(lastDelivered + 1);
   const newest = streak.at(-1);
   if (newest?.kind === "external") {
+    const where = newest.phase ? ` in phase \`${newest.phase}\`` : "";
     return done("defer-external", [
-      `the newest attempt stalled on \`${newest.category}\`, which the issue did not cause; the transient cooldown paces it`,
+      `the newest attempt stalled on \`${newest.category}\`${where}, which the issue did not cause; the transient cooldown paces it`,
     ]);
   }
 
@@ -188,6 +208,14 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
   for (const s of streak.filter((s) => !skipped(s)).reverse()) {
     if (s.kind !== "timeout") break;
     run.unshift(s);
+  }
+  // A newest check-phase timeout is a slow check, not a no-progress run: it
+  // resumes and breaks the run of timeouts (Issue #5726).
+  const newestCounted = streak.filter((s) => !skipped(s)).at(-1);
+  if (newestCounted?.kind === "slow-check") {
+    return done("resume", [
+      `the newest attempt timed out in phase \`${newestCounted.phase}\` after the execute turn ended: a slow or stuck check, not a no-progress run; resuming the exact branch`,
+    ]);
   }
 
   let repeats = 0;
