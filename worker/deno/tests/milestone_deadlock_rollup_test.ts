@@ -11,6 +11,7 @@ import {
   buildMilestoneDependencyGraph,
   raiseDeadlockPartialRollups,
 } from "../lib/milestone_deadlock_rollup.ts";
+import { collectDeployedPrerequisites } from "../lib/dependency_landed.ts";
 import { partialRollupMarker } from "../lib/milestone_partial_rollup.ts";
 
 const REPO = "owner/repo";
@@ -332,6 +333,8 @@ interface FakeRollupPr {
 function deploymentGh(): {
   gh: (args: string[]) => Promise<string>;
   prs: FakeRollupPr[];
+  delivery: { merged: boolean; deployed: boolean };
+  advanceTip: () => void;
   verification: { state: "OPEN" | "CLOSED"; body: string; milestone: string };
   armCreatedPr: (url: string, snapshot: string) => Promise<void>;
 } {
@@ -345,6 +348,7 @@ function deploymentGh(): {
     milestone: "M",
   };
   const prs: FakeRollupPr[] = [];
+  const delivery = { merged: false, deployed: false };
   const refs = new Map<string, string>([[M_BRANCH, M_TIP]]);
   const gh = (args: string[]): Promise<string> => {
     const flag = (name: string) => args[args.indexOf(name) + 1] ?? "";
@@ -407,6 +411,34 @@ function deploymentGh(): {
       return Promise.resolve("{}");
     }
     const path = args[1] ?? "";
+    if (args[0] === "api" && path === "graphql") {
+      return Promise.resolve(JSON.stringify({
+        data: { repository: { issue: {
+          milestone: { title: "M" },
+          closedByPullRequestsReferences: { nodes: [{
+            merged: true,
+            mergeCommit: { oid: M_TIP },
+          }] },
+        } } },
+      }));
+    }
+    if (args[0] === "api" && path === `repos/${REPO}`) {
+      return Promise.resolve("main");
+    }
+    if (args[0] === "api" && path === `repos/${REPO}/issues/10`) {
+      return Promise.resolve("closed");
+    }
+    if (args[0] === "api" && path.includes("/deployments?")) {
+      return Promise.resolve(JSON.stringify(delivery.deployed ? [{
+        id: 1,
+        sha: M_TIP,
+        environment: "production",
+        production_environment: true,
+      }] : []));
+    }
+    if (args[0] === "api" && path.includes("/deployments/1/statuses")) {
+      return Promise.resolve(JSON.stringify([{ state: "success" }]));
+    }
     if (args[0] === "api" && path.includes("/git/ref/heads/")) {
       const sha = refs.get(path.split("/git/ref/heads/")[1] ?? "");
       return sha
@@ -414,6 +446,9 @@ function deploymentGh(): {
         : Promise.reject(new Error("Not Found (HTTP 404)"));
     }
     if (args[0] === "api" && path.includes("/compare/")) {
+      if (args.includes(".status")) {
+        return Promise.resolve(delivery.merged ? "behind" : "ahead");
+      }
       return Promise.resolve(
         JSON.stringify({ behind_by: 0, ahead_by: 3, files: 5 }),
       );
@@ -423,6 +458,10 @@ function deploymentGh(): {
   return {
     gh,
     prs,
+    delivery,
+    advanceTip: () => {
+      refs.set(M_BRANCH, "1234567890abcdef1234567890abcdef12345678");
+    },
     verification,
     armCreatedPr: (url, snapshot) => {
       const pr = prs.find((pr) =>
@@ -530,4 +569,28 @@ Deno.test("raiseDeadlockPartialRollups - a second scan with the PR already open 
         `(snapshot ${M_SNAPSHOT})`,
     },
   ]);
+});
+
+Deno.test("raiseDeadlockPartialRollups - merged prerequisite never triggers another rollup while waiting for or after deployment", async () => {
+  const fake = deploymentGh();
+  const { log } = captureLog();
+  const options = raiseOptions(fake.gh, log, fake.armCreatedPr);
+  await raiseDeadlockPartialRollups(options);
+  assertPersistedDeploymentRollup(fake);
+  fake.prs[0]!.state = "MERGED";
+  fake.delivery.merged = true;
+  fake.advanceTip();
+  const issues = [{ number: 20, body: fake.verification.body }];
+  await raiseDeadlockPartialRollups(options);
+  assertEquals(await collectDeployedPrerequisites(REPO, issues, fake.gh), new Set());
+  assertEquals(fake.prs.map((pr) => pr.state), ["MERGED"]);
+  fake.delivery.deployed = true;
+  await raiseDeadlockPartialRollups(options);
+  assertEquals(await collectDeployedPrerequisites(REPO, issues, fake.gh), new Set([10]));
+  assertEquals(fake.prs.map((pr) => pr.state), ["MERGED"]);
+  assertEquals(fake.verification, {
+    state: "OPEN",
+    body: "Requires deployment of #10",
+    milestone: "M",
+  });
 });
