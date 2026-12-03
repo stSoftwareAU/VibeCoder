@@ -385,7 +385,7 @@ export async function raiseDeadlockPartialRollups(
     o.cache,
     createDependencyLandedLookup(o.repo, o.defaultBranch, o.ghCommandFn, {
       log: o.log,
-      rollupLookup: o.authorOptions,
+      rollupLookup: { authorOptions: o.authorOptions, log: o.log },
     }),
   );
   const deadlocks = detectMilestoneDeadlocks(graph);
