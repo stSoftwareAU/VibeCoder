@@ -9,9 +9,9 @@ one agent provider.
 
 ## This attempt
 
-- 2026-12-03T10:16:57Z — execute was released on schedule (cycle ended, finish
-  deadline reached, or run hard cap reached) after 4242s; 0 uncommitted file(s)
-  preserved; 6 commit(s) added to the branch
+- 2026-12-03T14:36:07Z — execute was released on schedule (cycle ended, finish
+  deadline reached, or run hard cap reached) after 6319s; 0 uncommitted file(s)
+  preserved; 4 commit(s) added to the branch
 - Branch: `issue-5691-protect-delivered-fixes-from-semantic-regressions-redo-1`
 - Wind-down notice: not delivered — the interruption arrived without warning
 
@@ -19,24 +19,23 @@ one agent provider.
 
 Commits this run added to the branch, newest first:
 
+- Merge remote-tracking branch 'origin/main' into
+  issue-5691-protect-delivered-fixes-from-semantic-regressions-redo-1
 - style: apply repository formatters
-- PR summary for Issue #5691: duplicated-declaration finding
-- WIP checkpoint: periodic agent progress snapshot
-- Restore INTERNALS.md wrapping; keep only the new finding bullet (Issue #5691)
-- Delivered-fix guard: report a declaration a clean merge duplicated (Issue
-  #5691)
-- WIP checkpoint: periodic agent progress snapshot
+- PR summary for Issue #5691: record the pre-push gate retry
+- Merge fallback: the merge gate refused the resolution (the repository's check
+  failed) (Issue #5749) (#5762)
 
 The working tree was clean at the interruption — the work above is already
 committed on this branch.
 
 ## What remains
 
-The run was interrupted after 4242s, so it never reported completion: whatever
+The run was interrupted after 6319s, so it never reported completion: whatever
 the issue still asks for beyond the changes above is outstanding.
 
 Diff `issue-5691-protect-delivered-fixes-from-semantic-regressions-redo-1`
-against its base branch to see the 6 commit(s) and 0 preserved file(s) named
+against its base branch to see the 4 commit(s) and 0 preserved file(s) named
 above, continue from them, and do not revert them unless they are wrong.
 
 The closing deliverables are outstanding too unless the list above names them:
@@ -48,3 +47,11 @@ run that finishes without it fails at the gate however complete the code is.
 
 None were recorded. The run was stopped by the interruption named above, not by
 a blocker it reported.
+
+## Previous attempts
+
+Earlier runs on this issue were interrupted too:
+
+- 2026-12-03T10:16:57Z — execute was released on schedule (cycle ended, finish
+  deadline reached, or run hard cap reached) after 4242s; 0 uncommitted file(s)
+  preserved; 6 commit(s) added to the branch
