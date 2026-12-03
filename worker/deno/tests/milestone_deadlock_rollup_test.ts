@@ -335,7 +335,11 @@ function deploymentGh(): {
   verification: { state: "OPEN" | "CLOSED"; body: string; milestone: string };
   armCreatedPr: (url: string, snapshot: string) => Promise<void>;
 } {
-  const verification: { state: "OPEN" | "CLOSED"; body: string; milestone: string } = {
+  const verification: {
+    state: "OPEN" | "CLOSED";
+    body: string;
+    milestone: string;
+  } = {
     state: "OPEN",
     body: "Requires deployment of #10",
     milestone: "M",
@@ -346,9 +350,11 @@ function deploymentGh(): {
     const flag = (name: string) => args[args.indexOf(name) + 1] ?? "";
     if (args[0] === "issue" && args[1] === "list" && args.includes("open")) {
       return Promise.resolve(
-        JSON.stringify(verification.state === "OPEN"
-          ? [openIssue(20, verification.body, verification.milestone)]
-          : []),
+        JSON.stringify(
+          verification.state === "OPEN"
+            ? [openIssue(20, verification.body, verification.milestone)]
+            : [],
+        ),
       );
     }
     if (args[0] === "issue" && args[2] === "20") {
@@ -450,17 +456,20 @@ function raiseOptions(
 function assertPersistedDeploymentRollup(
   fake: ReturnType<typeof deploymentGh>,
 ): void {
-  assertEquals(fake.prs.map(({ number, headRefName, state, armed }) => ({
-    number,
-    headRefName,
-    state,
-    armed,
-  })), [{
-    number: 500,
-    headRefName: M_SNAPSHOT,
-    state: "OPEN",
-    armed: true,
-  }]);
+  assertEquals(
+    fake.prs.map(({ number, headRefName, state, armed }) => ({
+      number,
+      headRefName,
+      state,
+      armed,
+    })),
+    [{
+      number: 500,
+      headRefName: M_SNAPSHOT,
+      state: "OPEN",
+      armed: true,
+    }],
+  );
   assertStringIncludes(fake.prs[0]!.body, partialRollupMarker("M"));
   assertEquals(fake.verification, {
     state: "OPEN",
