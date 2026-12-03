@@ -39,6 +39,10 @@
  * `met`, which the verifier judges independently, Issue #3766) are listed in
  * {@link REVIEW_BRIEF_FIELDS}.
  *
+ * Deterministic floors apply whatever the model replies: the dummy-test scan
+ * (Issue #5016) and the removed-test-protection scan the fleet reviewer also
+ * applies (Issue #5692, `test_protection_scan.ts`).
+ *
  * A pass that cannot run is "not checked", never clean.
  *
  * @module
@@ -96,6 +100,10 @@ import {
   REVIEW_CHECKLISTS_FILE,
 } from "./review_checklists.ts";
 import { isTestFilePath } from "./security_fix_gate.ts";
+import {
+  protectionLossFindings,
+  scanCheckoutTestProtection,
+} from "./test_protection_scan.ts";
 import {
   applyDummyTestScan,
   dummyTestNotesReview,
@@ -1121,6 +1129,20 @@ async function verifyInCheckout(
   }
   const capabilityJudgement = judgeCapabilityFixtures(diffResult.stdout);
   const dummyTestScan = scanDummyTests(diffResult.stdout);
+  // The deterministic "test protection removed" floor the fleet reviewer
+  // applies (Issue #5692): read here, before the model runs, so a read that
+  // cannot run is "not checked" rather than a clean pass.
+  const protectionScan = await scanCheckoutTestProtection(
+    deps.runGit,
+    checkout,
+    baseSha,
+    headSha,
+  );
+  if ("retry" in protectionScan) {
+    return notChecked(
+      `test-protection scan could not run: ${protectionScan.retry}`,
+    );
+  }
   const capabilityReview = renderCapabilityReview(
     capabilityLoad,
     capabilityContextFromChange({
@@ -1293,9 +1315,19 @@ async function verifyInCheckout(
       ),
       ...callerGapFindings(callers.state, callerVerdicts),
     ];
-    const withGaps = gaps.length === 0
-      ? parsed
-      : { ...parsed, findings: [...parsed.findings, ...gaps] };
+    const protectionFindings = protectionLossFindings(
+      protectionScan.files,
+      parsed.testChangeNotes,
+      parsed.testChanges,
+    ).filter((p) =>
+      !parsed.findings.some((f) =>
+        f.file === p.file && f.line === p.line && f.problem === p.problem
+      )
+    );
+    const withGaps = gaps.length + protectionFindings.length === 0 ? parsed : {
+      ...parsed,
+      findings: [...parsed.findings, ...gaps, ...protectionFindings],
+    };
     return {
       status: "checked",
       review: applyDummyTestScan(
