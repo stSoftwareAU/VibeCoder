@@ -6,6 +6,11 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { fetchIssueClaimEvidence } from "../lib/claim_evidence_lookup.ts";
+import {
+  formatAttemptBlock,
+  type ReleaseAttempt,
+} from "../lib/heartbeat_storage.ts";
+import { buildPlanningHandoffMarker } from "../lib/planning_handoff.ts";
 
 const FLEET = ["vibe-coder-bot"];
 
@@ -18,13 +23,21 @@ function ghReturning(payload: unknown): {
     calls,
     fn: (args: string[]) => {
       calls.push(args);
-      return Promise.resolve(JSON.stringify(payload));
+      const fields = args[args.indexOf("--json") + 1]?.split(",") ?? [];
+      const data = payload as Record<string, unknown>;
+      return Promise.resolve(JSON.stringify(Object.fromEntries(
+        fields.filter((field) => Object.hasOwn(data, field)).map((field) => [
+          field,
+          data[field],
+        ]),
+      )));
     },
   };
 }
 
 Deno.test("claim evidence #245 - one gh call answers all three evidence sources", async () => {
   const gh = ghReturning({
+    body: "Refactor the loader.",
     labels: [{ name: "size/L" }, { name: "enhancement" }],
     comments: [
       {
@@ -55,6 +68,7 @@ Deno.test("claim evidence #245 - one gh call answers all three evidence sources"
 
 Deno.test("claim evidence #245 - a marker forged by an untrusted author is ignored", async () => {
   const gh = ghReturning({
+    body: "",
     labels: [],
     comments: [
       {
@@ -77,6 +91,7 @@ Deno.test("claim evidence #245 - a marker forged by an untrusted author is ignor
 
 Deno.test("claim evidence #245 - configured long-job labels replace the defaults", async () => {
   const gh = ghReturning({
+    body: "",
     labels: [{ name: "size/L" }, { name: "needs-a-week" }],
     comments: [],
   });
@@ -115,4 +130,90 @@ Deno.test("claim evidence #245 - unparseable output is reported as a lookup erro
 
   assert(result.lookupError !== undefined);
   assertStringIncludes(result.lookupError!, "unparseable");
+});
+
+const FP1 = "0123456789ab";
+const FP2 = "ba9876543210";
+const timeoutAttempt = (fp: string): ReleaseAttempt => ({
+  epoch: 0,
+  host: "h",
+  text: `no PR (\`timeout\`, phase \`execute\`) work=${fp}`,
+});
+const tally = (fps: string[]) =>
+  `released\n${
+    formatAttemptBlock({
+      total: fps.length,
+      attempts: fps.map(timeoutAttempt),
+    })
+  }`;
+const payload = (over: {
+  body?: string;
+  labels?: string[];
+  tallyAuthor?: string;
+  fps?: string[];
+  extra?: Array<{ body: string; login: string }>;
+}) => ({
+  body: over.body ?? "Do the big thing.",
+  labels: (over.labels ?? ["work-on"]).map((name) => ({ name })),
+  comments: [
+    {
+      author: { login: over.tallyAuthor ?? "vibe-coder-bot" },
+      body: tally(over.fps ?? [FP1, FP1]),
+    },
+    ...(over.extra ?? []).map((c) => ({
+      author: { login: c.login },
+      body: c.body,
+    })),
+  ],
+});
+const lookup = (p: unknown) =>
+  fetchIssueClaimEvidence({
+    repo: "stSoftwareAU/VibeCoder",
+    issueNumber: 5726,
+    ghCommandFn: ghReturning(p).fn,
+    fleetAuthors: FLEET,
+  });
+
+Deno.test("claim evidence #5726 - two unchanged timeouts with the planning anchor decompose before any agent call", async () => {
+  const result = await lookup(payload({}));
+  assertEquals(result.lookupError, undefined);
+  assertEquals(result.evidence.previousExecuteTimeout, true);
+  assertEquals(result.evidence.decomposeBeforeAgentCall, true);
+});
+
+Deno.test("claim evidence #5726 - a prior planning hand-off narrows scope, so the floor stays", async () => {
+  const result = await lookup(payload({
+    extra: [{ body: buildPlanningHandoffMarker(), login: "someone-else" }],
+  }));
+  assertEquals(result.evidence.previousExecuteTimeout, true);
+  assertEquals("decomposeBeforeAgentCall" in result.evidence, false);
+});
+
+Deno.test("claim evidence #5726 - an analysis-only issue is never decomposed", async () => {
+  const result = await lookup(
+    payload({ body: "Report only.\n<!-- no-pr -->" }),
+  );
+  assertEquals(result.lookupError, undefined);
+  assertEquals(result.evidence.previousExecuteTimeout, true);
+  assertEquals("decomposeBeforeAgentCall" in result.evidence, false);
+});
+
+Deno.test("claim evidence #5726 - a tally from an untrusted author is ignored", async () => {
+  const result = await lookup(payload({ tallyAuthor: "mallory" }));
+  assertEquals(result.evidence.previousExecuteTimeout, false);
+  assertEquals("decomposeBeforeAgentCall" in result.evidence, false);
+});
+
+Deno.test("claim evidence #5726 - a reply without a body is reported as malformed", async () => {
+  const { body: _body, ...noBody } = payload({});
+  const result = await lookup(noBody);
+  assert(result.lookupError !== undefined);
+  assertStringIncludes(result.lookupError!, "body");
+  assertEquals(result.evidence, {});
+});
+
+Deno.test("claim evidence #5726 - productive timeouts (changing fingerprints) keep the floor", async () => {
+  const result = await lookup(payload({ fps: [FP1, FP2] }));
+  assertEquals(result.evidence.previousExecuteTimeout, true);
+  assertEquals("decomposeBeforeAgentCall" in result.evidence, false);
 });

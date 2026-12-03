@@ -86,6 +86,12 @@ import {
   type MergeGateFn,
   type MergeGateOutcome,
 } from "./milestone_merge_gate.ts";
+import {
+  deliveredFixGitFrom,
+  type DeliveredFixGuardInput,
+  undoMergeThatRegressesDeliveredFixes,
+  withDeliveredFixGuard,
+} from "./delivered_fix_guard.ts";
 
 /**
  * Describe a failed `git checkout` with git's own output (Issues #49, #335).
@@ -543,6 +549,10 @@ async function readRef(
  * {@link mergeWithUnshallowRetry} — before falling through to the ordinary
  * conflict / non-conflict handling below.
  *
+ * A clean or resolved merge is also checked against the fixes the default
+ * branch delivered since the milestone branch's merge base with it (Issue
+ * #5691), so a restored obsolete value is repaired rather than pushed.
+ *
  * @param milestoneBranch - The milestone branch name
  * @param defaultBranch - The default branch to sync from
  * @param options - Git command options
@@ -900,6 +910,15 @@ async function syncMilestoneBranchWithDefaultBody(
     };
   }
 
+  // Issue #5691: a clean or resolved merge can restore behaviour a delivered
+  // fix replaced. The guard fails the gate with evidence, so the repair rung
+  // reconciles it; an overlapping branch is revalidated with the stricter gate.
+  const deliveredFixInput: DeliveredFixGuardInput = {
+    git: deliveredFixGitFor(options),
+    sinceRef: preMergeSha,
+    baseRef: await readRef(defaultBranch, options),
+  };
+
   // Merge default into milestone (preserve commit history). A refusal naming
   // "unrelated histories" is retried once after unshallowing when the clone
   // is shallow (Issue #2896) — see {@link mergeWithUnshallowRetry} — because
@@ -913,7 +932,11 @@ async function syncMilestoneBranchWithDefaultBody(
       return await adoptRemoteSync(milestoneBranch, defaultBranch, options);
     }
     timer.start("gate");
-    const firstGate = await mergeGate(options.cwd ?? ".");
+    const firstGate = await withDeliveredFixGuard(
+      mergeGate,
+      deliveredFixInput,
+      resolutionGate,
+    )(options.cwd ?? ".");
     const defaultSha = await readRef(defaultBranch, options);
     const mergeSha = await readRef("HEAD", options);
     // A clean textual merge can still break a contract across files. Reuse
@@ -926,7 +949,10 @@ async function syncMilestoneBranchWithDefaultBody(
         defaultSha && mergeSha && mergeSha !== defaultSha
       ? await runGateWithRepair({
         firstGate,
-        gate: () => resolutionGate(options.cwd ?? "."),
+        gate: () =>
+          withDeliveredFixGuard(resolutionGate, deliveredFixInput)(
+            options.cwd ?? ".",
+          ),
         agentFn: timedRepairAgent,
         options,
         milestoneBranch,
@@ -1315,7 +1341,9 @@ async function syncMilestoneBranchWithDefaultBody(
   // merge-only gate's `skipped` marked `landUnverified` (Issue #4326), which is
   // pushed with the `UNGATED:` note.
   const runResolutionGate = (): Promise<MergeGateOutcome> =>
-    resolutionGate(options.cwd ?? ".");
+    withDeliveredFixGuard(resolutionGate, deliveredFixInput)(
+      options.cwd ?? ".",
+    );
 
   // Issue #1965: a gate failure after a resolution is usually a semantic
   // conflict git never reported — the default branch changed an interface
@@ -1511,13 +1539,23 @@ async function resolvePublishedBaseRef(
   return resolved.ok && resolved.value.code === 0 ? trackingRef : baseBranch;
 }
 
+/** The delivered-fix guard's git, run with this module's command options. */
+function deliveredFixGitFor(options: GitCommandOptions) {
+  return deliveredFixGitFrom((args, extra) =>
+    runGitCommand(args, { ...options, ...extra })
+  );
+}
+
 /**
  * Merge `baseRef` into the checked-out branch, never picking a side
  * (Issues #4373, #2807).
  *
  * A conflicting merge is aborted and returned as {@link prBranchConflictError}
  * so the conflict ladder takes over with the branch exactly as it was. Any
- * other merge failure is a failure carrying git's own output.
+ * other merge failure is a failure carrying git's own output. A merge that
+ * lands cleanly but restores behaviour the base delivered (Issue #5691) is
+ * undone back to the tip read before it and fails with the evidence; that is
+ * not a conflict, so it is not a {@link prBranchConflictError}.
  *
  * @param branchName - The checked-out branch being updated
  * @param baseBranch - The base branch's name, for the operator-facing verdict
@@ -1531,11 +1569,40 @@ async function mergeBaseIntoBranch(
   baseRef: string,
   options: GitCommandOptions,
 ): Promise<Result<void>> {
+  const tip = await runGitCommand(
+    ["rev-parse", "--verify", "HEAD^{commit}"],
+    options,
+  );
+  const preMergeSha = tip.ok && tip.value.code === 0
+    ? tip.value.stdout.trim()
+    : "";
+  if (preMergeSha === "") {
+    return {
+      ok: false,
+      error: new Error(
+        `Could not read the tip of '${branchName}' before merging '${baseRef}' into it`,
+      ),
+    };
+  }
+
   const mergeResult = await runGitCommand(
     ["merge", "--no-edit", "--end-of-options", baseRef],
     options,
   );
   if (mergeResult.ok && mergeResult.value.code === 0) {
+    const kept = await undoMergeThatRegressesDeliveredFixes({
+      git: deliveredFixGitFor(options),
+      preMergeSha,
+      baseRef,
+    });
+    if (!kept.ok) {
+      return {
+        ok: false,
+        error: new Error(
+          `Merging '${baseRef}' into '${branchName}' was undone: ${kept.detail}`,
+        ),
+      };
+    }
     return { ok: true, value: undefined };
   }
 

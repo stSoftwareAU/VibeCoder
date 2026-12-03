@@ -130,12 +130,16 @@ continuation PR does not hide a repeated unchanged timeout: the run fails as a
 timeout so the tally records it. The attempts are read from the fullest tally
 on the thread, not the newest comment.
 The decision is read in the execute phase after the prompt is built and before
-the billed agent call. It reuses the attempt tally, WIP preservation, the
-adaptive claim runway, the transient cooldown, the dependency gate and the
-audited planning hand-off. It adds no scheduler, label, cooldown or retry
-ladder. Dependency-blocked issues are refused before claim by the dependency
-gate (`isDependencyBlocked`), so self-heal never sees them; dependency and
-milestone deadlocks belong to Issue #5725.
+the billed agent call. It is also read at claim time by the adaptive claim
+floor, where only a `decompose` verdict counts and it drops the floor (the next
+run hands the issue to planning before any agent call, so it needs no execute
+runway); the execute phase re-reads it and is what actually hands off. It reuses
+the attempt tally, WIP preservation, the adaptive claim runway, the transient
+cooldown, the dependency gate and the audited planning hand-off. It adds no
+scheduler, label, cooldown or retry ladder; the narrow-scope rungs below change
+only the prompt text. Dependency-blocked issues are refused before claim by the
+dependency gate (`isDependencyBlocked`), so self-heal never sees them;
+dependency and milestone deadlocks belong to Issue #5725.
 
 ```mermaid
 flowchart TD
@@ -155,8 +159,16 @@ sub-issues, reuse the branch, PRs and children, keep atomic changes whole and
 file no further follow-ups; the code does not verify that. The hand-off is
 refused when a `vibe-planning-handoff` marker is already on the thread, so a
 later or restarted run cannot hand the issue off a second time. When it is
-refused or fails, the run gets the narrow-scope note instead. Nothing is handed
-to a person. Details, owners and the action table:
+refused or fails, the run gets the narrow-scope note instead. From the third
+unchanged timeout that note climbs one rung per further unchanged timeout, so
+the next host gets a different prompt: a strictly smaller slice, then one
+criterion test-first, then a terminal rung that stops attempting the same
+change. The terminal rung then repeats for every later unchanged timeout. On
+that rung the run makes any design choice it can, recording the rejected
+alternatives under `### Essential Design Decisions`, and records `missing` only
+a decision that needs the owner's authority, with at least two concrete
+alternatives, so the owner chooses on the pull request. No label is added and
+the issue is not handed to a person. Details, owners and the action table:
 [Repeated timeouts change the recovery](docs/workflows/issue-processing.md#repeated-timeouts-change-the-recovery-issue-5726).
 
 ### Generous resources, strict boundary

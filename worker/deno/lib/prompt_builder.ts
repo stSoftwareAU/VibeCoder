@@ -21,6 +21,7 @@ import {
 } from "./custom_prompt_loader.ts";
 import { loadPrompt } from "./prompt_manager.ts";
 import { resolvePromptTemplate } from "./prompt_override_resolver.ts";
+import { DELIVERED_FIX_REPAIR_RULE } from "./delivered_fix_guard.ts";
 import {
   type AgentIdentity,
   type CodingGuidelinesLayer,
@@ -2508,6 +2509,8 @@ export async function buildCiFixPrompt(
     // Issue #1893: substitute the sanitised, boundary-wrapped dispatcher
     // excerpt or collapse the placeholder when no excerpt is available.
     PR_FAILURE_ACTIONS: prFailureActionsBlock,
+    // Issue #5691: a stale test is updated to the base's delivered behaviour.
+    DELIVERED_FIX_REPAIR_RULE: DELIVERED_FIX_REPAIR_RULE,
   });
   if (!ciFixSubstitution.ok) return ciFixSubstitution;
   const ciFixTemplate = ciFixSubstitution.value;
@@ -2703,9 +2706,10 @@ What to do, in order:
 
 1. Read the failure above in full — every error it reports, not the first — and read both sides of whatever it names (\`git log\`, \`git show\`) before changing anything.
 2. Fix it under the same contract as any other conflict: **both sides survive**. Carry this branch's intent through the default branch's new interface. Deleting one side's behaviour, stubbing a method to \`unimplemented!()\`/\`throw\`, weakening an assertion, or reverting either side's commits to make the check pass are all forbidden — they are the side-pick this mode exists to prevent, arriving by another route.
-3. Add or update the tests the repair needs, so the reconciliation is covered rather than merely compiling.
-4. ${stepFoldIn}
-5. ${stepHandOff}
+3. ${DELIVERED_FIX_REPAIR_RULE}
+4. Add or update the tests the repair needs, so the reconciliation is covered rather than merely compiling.
+5. ${stepFoldIn}
+6. ${stepHandOff}
 `;
 }
 

@@ -383,3 +383,139 @@ Deno.test("execute_phase self-heal - an open draft PR does not excuse a repeated
     "continue",
   );
 });
+
+/** A narrow-scope run whose checkout may hold a PR summary (Issue #5726). */
+async function narrowRunPrompt(summary?: string): Promise<string> {
+  const repoPath = await Deno.makeTempDir({ prefix: "sh5726-crit-" });
+  try {
+    if (summary !== undefined) {
+      await Deno.mkdir(`${repoPath}/docs/archive/pr-summaries`, {
+        recursive: true,
+      });
+      await Deno.writeTextFile(
+        `${repoPath}/docs/archive/pr-summaries/pr-summary-${ISSUE}.md`,
+        summary,
+      );
+    }
+    const h = harness(() =>
+      Promise.resolve(issueThread([FP1, FP1], [{
+        author: { login: "someone" },
+        body: buildPlanningHandoffMarker(),
+      }]))
+    );
+    const result = await workOnIssueExecuteClaude(
+      ctxFor(),
+      { ...stateFor(), repoPath },
+      h.deps,
+    );
+    assertEquals(result.status, "continue");
+    assertEquals(h.agent.prompts.length, 1);
+    return h.agent.prompts[0]!;
+  } finally {
+    await Deno.remove(repoPath, { recursive: true });
+  }
+}
+
+Deno.test("execute_phase self-heal - the narrow-scope note lists the PR summary's remaining criteria (Issue #5726)", async () => {
+  const prompt = await narrowRunPrompt(
+    `# Summary
+
+## Acceptance Criteria
+
+- met: Alpha criterion is done (evidence: a.ts)
+- missing: Beta criterion is outstanding (reason: ran out of time)
+`,
+  );
+  assertStringIncludes(prompt, "### Remaining acceptance criteria");
+  assertStringIncludes(prompt, "Beta criterion is outstanding");
+  assert(!prompt.includes("Alpha criterion is done"));
+});
+
+Deno.test("execute_phase self-heal - no PR summary adds no remaining-criteria section (Issue #5726)", async () => {
+  const prompt = await narrowRunPrompt();
+  assertStringIncludes(prompt, "## Recovery");
+  assert(!prompt.includes("### Remaining acceptance criteria"));
+});
+
+/** A decompose run whose checkout may hold a PR summary; returns the posted hand-off comments. */
+async function decomposeRunComments(summary?: string): Promise<string[]> {
+  const repoPath = await Deno.makeTempDir({ prefix: "sh5726-dec-" });
+  try {
+    if (summary !== undefined) {
+      await Deno.mkdir(`${repoPath}/docs/archive/pr-summaries`, {
+        recursive: true,
+      });
+      await Deno.writeTextFile(
+        `${repoPath}/docs/archive/pr-summaries/pr-summary-${ISSUE}.md`,
+        summary,
+      );
+    }
+    const h = harness(() => Promise.resolve(issueThread([FP1, FP1])));
+    const result = await workOnIssueExecuteClaude(
+      ctxFor(),
+      { ...stateFor(), repoPath },
+      h.deps,
+    );
+    assertEquals(result.status, "early_exit");
+    assertEquals(h.agent.prompts.length, 0, "no billed invocation");
+    return h.calls.postComment;
+  } finally {
+    await Deno.remove(repoPath, { recursive: true });
+  }
+}
+
+Deno.test("execute_phase self-heal - the decompose reason counts the PR summary's remaining criteria (Issue #5726)", async () => {
+  const comments = await decomposeRunComments(
+    `# Summary
+
+## Acceptance Criteria
+
+- met: Alpha criterion is done (evidence: a.ts)
+- missing: Beta criterion is outstanding (reason: ran out of time)
+`,
+  );
+  assertEquals(comments.length, 1);
+  assertStringIncludes(
+    comments[0]!,
+    "1 acceptance criterion is still partial or missing",
+  );
+
+  // Control: no summary, no count.
+  const control = await decomposeRunComments();
+  assertEquals(control.length, 1);
+  assert(!control[0]!.includes("still partial or missing"));
+});
+
+Deno.test("execute_phase self-heal - an unreadable PR summary warns and adds no criteria section (Issue #5726)", async () => {
+  const repoPath = await Deno.makeTempDir({ prefix: "sh5726-err-" });
+  try {
+    // A directory where the file should be: reading it fails with a
+    // non-NotFound error.
+    await Deno.mkdir(
+      `${repoPath}/docs/archive/pr-summaries/pr-summary-${ISSUE}.md`,
+      { recursive: true },
+    );
+    const h = harness(() =>
+      Promise.resolve(issueThread([FP1, FP1], [{
+        author: { login: "someone" },
+        body: buildPlanningHandoffMarker(),
+      }]))
+    );
+    const result = await workOnIssueExecuteClaude(
+      ctxFor(),
+      { ...stateFor(), repoPath },
+      h.deps,
+    );
+    assertEquals(result.status, "continue");
+    assertEquals(h.agent.prompts.length, 1, "the agent still runs");
+    assertStringIncludes(h.agent.prompts[0]!, "## Recovery");
+    assert(!h.agent.prompts[0]!.includes("### Remaining acceptance criteria"));
+    assert(
+      h.warns.some((w) =>
+        w.includes("Self-heal could not read the PR summary")
+      ),
+    );
+  } finally {
+    await Deno.remove(repoPath, { recursive: true });
+  }
+});
