@@ -26,7 +26,7 @@
  * second detector), with at least two execute-phase timeouts and no
  * demonstrated progress decomposes (or narrows); exactly one execute-phase
  * timeout resumes; two or more execute-phase timeouts whose progress is
- * unknown (one of the newest two recorded no work fingerprint) on an issue
+ * unknown (the newest two execute-phase timeouts did not record two different work fingerprints) on an issue
  * with no size signal `narrow-scope` (never decompose) and climb the rungs on
  * further such timeouts; otherwise `proceed`. Whenever the result would be a split
  * but the branch's PR summary records every assessed acceptance criterion met
@@ -333,8 +333,9 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
   for (let i = run.length - 1; i >= 0 && run[i]!.kind === "slow-check"; i--) {
     slowRun++;
   }
-  const demonstrated = run.length >= 2 && !!prev!.fingerprint &&
-    !!last!.fingerprint && prev!.fingerprint !== last!.fingerprint;
+  const progressed = (a?: string, b?: string) => !!a && !!b && a !== b;
+  const demonstrated = run.length >= 2 &&
+    progressed(prev!.fingerprint, last!.fingerprint);
   if (slowRun >= 2 && !demonstrated) {
     return splitDecision(
       `${slowRun} consecutive check-phase timeouts without demonstrated progress`,
@@ -394,17 +395,33 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
     );
   }
   // Two or more execute-phase timeouts with neither demonstrated progress nor
-  // an unchanged fingerprint: one of the newest two recorded no work
-  // fingerprint, so progress is unknown. Sending the same prompt to another
+  // an unchanged fingerprint: the newest two execute-phase timeouts did not
+  // record two different work fingerprints (usually because one recorded
+  // none), so progress is unknown. Check-phase timeouts are skipped for this
+  // comparison (they normally carry no fingerprint and would hide the
+  // execute-phase progress around them). Sending the same prompt to another
   // host is not recovery, but unknown progress is no evidence for a split
   // (scope alone never splits, Issue #4147), so the scope narrows; further
   // such timeouts climb the narrow-scope rungs.
   if (executeTimeouts >= 2) {
+    const execRun = run.filter((s) => s.kind === "timeout");
+    const prevFp = execRun.at(-2)!.fingerprint;
+    const lastFp = execRun.at(-1)!.fingerprint;
+    if (progressed(prevFp, lastFp)) {
+      return done(
+        "resume",
+        [
+          `${execRun.length} execute-phase timeouts changed the work (${prevFp} to ${lastFp}) around a check-phase timeout; resuming the exact branch`,
+        ],
+        repeats,
+        latest,
+      );
+    }
     let stalled = 0;
-    for (let i = run.length - 1; i > 0; i--) {
-      const a = run[i]!.fingerprint;
-      const b = run[i - 1]!.fingerprint;
-      if (a && b && a !== b) break;
+    for (let i = execRun.length - 1; i > 0; i--) {
+      if (progressed(execRun[i - 1]!.fingerprint, execRun[i]!.fingerprint)) {
+        break;
+      }
       stalled++;
     }
     return {
@@ -412,7 +429,7 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
         "narrow-scope",
         `${
           stalled + 1
-        } consecutive timeouts without demonstrated progress (the newest two did not both record a work fingerprint) on an issue with no size signal`,
+        } consecutive execute-phase timeouts without demonstrated progress (the newest two did not record two different work fingerprints) on an issue with no size signal`,
         stalled,
         latest,
       ),
@@ -592,6 +609,8 @@ ${deliverable}
     : `${n} consecutive timeouts recorded no work fingerprint, so none showed progress`;
   const verdict = decision.closingOnly
     ? ", so the earlier closing-only run did not finish."
+    : decision.progressUnknown
+    ? ", so this run's slice must be smaller still."
     : ", so the previous slice was still too large.";
   const rung = decision.closingOnly
     ? "Earlier closing-only runs changed nothing either. Reconcile the closure block with the current issue and verify its evidence; if any criterion is missing or no longer met, deliver the smallest verified slice as Part of the issue. Otherwise commit what is on the branch, run the targeted tests for the files changed, finish the PR summary, and stop."
@@ -602,7 +621,11 @@ ${deliverable}
       )
     ]!.replace("#N", `#${issueNumber}`);
   return `${note}
-### Earlier narrowed runs changed nothing
+### ${
+    decision.progressUnknown
+      ? "Earlier timeouts showed no progress"
+      : "Earlier narrowed runs changed nothing"
+  }
 
 ${basis}${verdict} ${rung}
 `;

@@ -1104,17 +1104,18 @@ Deno.test("unknown-progress timeouts climb the rungs from the last pair that sho
   const one = decide({ attempts: [timeout(FP1), timeout(FP2), timeout()] });
   assertEquals(one.action, "narrow-scope");
   assertEquals(one.noProgressRepeats, 1);
-  assert(
-    !buildNarrowScopePromptNote(one, 7, empty).includes(
-      "### Earlier narrowed runs changed nothing",
-    ),
-  );
+  const oneNote = buildNarrowScopePromptNote(one, 7, empty);
+  assert(!oneNote.includes("### Earlier narrowed runs changed nothing"));
+  assert(!oneNote.includes("### Earlier timeouts showed no progress"));
   const four = decide({
     attempts: [timeout(), timeout(), timeout(), timeout()],
   });
   assertEquals(four.noProgressRepeats, 3);
   const note = buildNarrowScopePromptNote(four, 7, empty);
-  assertStringIncludes(note, "### Earlier narrowed runs changed nothing");
+  assertStringIncludes(note, "### Earlier timeouts showed no progress");
+  assert(!note.includes("### Earlier narrowed runs changed nothing"));
+  assert(!note.includes("previous slice was still too large"));
+  assertStringIncludes(note, "this run's slice must be smaller still.");
   assertStringIncludes(
     note,
     "did not record two different work fingerprints in a row",
@@ -1126,6 +1127,31 @@ Deno.test("unknown-progress timeouts climb the rungs from the last pair that sho
   const mixedNote = buildNarrowScopePromptNote(mixed, 7, empty);
   assert(!mixedNote.includes("ended on the same work"));
   assert(!mixedNote.includes("work="));
+});
+
+Deno.test("a check-phase timeout between execute timeouts does not hide their progress (Issue #5726)", () => {
+  const empty = { source: "", criteria: [] };
+  const qg = att("no PR (`timeout`, phase `quality_gate`)");
+  assertEquals(
+    decide({ attempts: [timeout(FP1), qg, timeout(FP2)] }).action,
+    "resume",
+  );
+  const a = decide({ attempts: [timeout(FP1), timeout(FP2), qg, timeout()] });
+  assertEquals(a.action, "narrow-scope");
+  assertEquals(a.noProgressRepeats, 1);
+  const note = buildNarrowScopePromptNote(a, 7, empty);
+  assert(!note.includes("### Earlier timeouts showed no progress"));
+  assert(!note.includes("### Earlier narrowed runs changed nothing"));
+  const b = decide({ attempts: [timeout(), qg, timeout()] });
+  assertEquals(b.action, "narrow-scope");
+  assertEquals(b.progressUnknown, true);
+  const c = decide({ attempts: [timeout(FP1), qg, timeout(FP1)] });
+  assertEquals(c.action, "narrow-scope");
+  assert(
+    c.evidence.join(" ").includes(
+      "did not record two different work fingerprints",
+    ),
+  );
 });
 
 Deno.test("an all-met branch with unknown-progress timeouts narrows to the closing deliverables (Issue #5726)", () => {

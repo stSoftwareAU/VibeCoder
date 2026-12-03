@@ -141,7 +141,7 @@ tally written before this shipped, or a token cut by the outcome block's
 issue with a size signal (a long-job label, or a clarity verdict of
 `too_complex` from `analyseIssueClarity`, the verdict the clarity phase
 computes) it counts as no demonstrated progress. Without a size signal, two or
-more execute-phase timeouts whose progress is unknown narrow the scope
+more execute-phase timeouts (check-phase timeouts between them are skipped) whose progress is unknown narrow the scope
 (`narrow-scope`, never a split) rather than send the same prompt to another
 host. An open draft
 continuation PR does not hide a repeated unchanged timeout: the run fails as a
@@ -185,7 +185,7 @@ flowchart TD
     N -->|"two or more newest check-phase timeouts, no demonstrated progress (fingerprints not both defined and different)"| P
     N -->|"newest two fingerprints defined and different"| R["Resume the exact branch"]
     N -->|"two or more, long-job label or too_complex clarity, no demonstrated progress"| P
-    N -->|"two or more execute-phase, no size signal, progress unknown (one of the newest two has no fingerprint)"| NS
+    N -->|"two or more execute-phase, no size signal, progress unknown (newest two execute-phase timeouts lack two different fingerprints)"| NS
     N -->|"exactly one"| R
     N -->|"otherwise"| G["Proceed"]
 ```
