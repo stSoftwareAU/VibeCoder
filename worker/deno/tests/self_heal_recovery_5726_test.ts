@@ -1136,6 +1136,22 @@ Deno.test("a check-phase timeout between execute timeouts does not hide their pr
     decide({ attempts: [timeout(FP1), qg, timeout(FP2)] }).action,
     "resume",
   );
+  // A size signal does not outrank that progress: it resumes, not splits.
+  for (
+    const sized of [
+      { longJobLabels: ["long-job"] },
+      { oversizedByClarity: true },
+    ]
+  ) {
+    assertEquals(
+      decide({ ...sized, attempts: [timeout(FP1), qg, timeout(FP2)] }).action,
+      "resume",
+    );
+    assertEquals(
+      decide({ ...sized, attempts: [timeout(FP1), qg, timeout(FP1)] }).action,
+      "decompose",
+    );
+  }
   const a = decide({ attempts: [timeout(FP1), timeout(FP2), qg, timeout()] });
   assertEquals(a.action, "narrow-scope");
   assertEquals(a.noProgressRepeats, 1);

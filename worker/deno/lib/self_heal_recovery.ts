@@ -21,7 +21,10 @@
  * prompt forever. Two or more consecutive timeouts with an unchanged
  * fingerprint decompose (or narrow the scope when planning cannot take it);
  * timeouts whose newest two fingerprints are both present and different are
- * productive and `resume`; an issue with a long-job label, or one the clarity
+ * productive and `resume`, as are timeouts whose newest two execute-phase
+ * fingerprints are (a check-phase timeout between them normally records
+ * none), checked before the size rule so progress outranks a size signal;
+ * an issue with a long-job label, or one the clarity
  * assessment rates `too_complex` (the existing `analyseIssueClarity`, not a
  * second detector), with at least two execute-phase timeouts and no
  * demonstrated progress decomposes (or narrows); exactly one execute-phase
@@ -370,6 +373,25 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
       latest,
     );
   }
+  // Check-phase timeouts normally carry no fingerprint, so one between two
+  // execute-phase timeouts hides their progress from `demonstrated`. Compare
+  // the newest two execute-phase timeouts too, before the size rule, so a
+  // productive run on a long-job or `too_complex` issue resumes instead of
+  // splitting (Issue #5726). The newest attempt is an execute-phase timeout
+  // here: a newest check-phase timeout has already returned above.
+  const execRun = run.filter((s) => s.kind === "timeout");
+  const execPrevFp = execRun.at(-2)?.fingerprint;
+  const execLastFp = execRun.at(-1)?.fingerprint;
+  if (progressed(execPrevFp, execLastFp)) {
+    return done(
+      "resume",
+      [
+        `${execRun.length} execute-phase timeouts changed the work (${execPrevFp} to ${execLastFp}) around a check-phase timeout; resuming the exact branch`,
+      ],
+      repeats,
+      latest,
+    );
+  }
   // A size signal alone never decomposes on one timeout: the adaptive claim
   // runway gives that run the full budget. It takes a size signal (a long-job
   // label, or the clarity assessment rating the issue `too_complex`) plus two
@@ -397,26 +419,12 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
   // Two or more execute-phase timeouts with neither demonstrated progress nor
   // an unchanged fingerprint: the newest two execute-phase timeouts did not
   // record two different work fingerprints (usually because one recorded
-  // none), so progress is unknown. Check-phase timeouts are skipped for this
-  // comparison (they normally carry no fingerprint and would hide the
-  // execute-phase progress around them). Sending the same prompt to another
+  // none), so progress is unknown (execute-phase progress around a
+  // check-phase timeout already resumed above). Sending the same prompt to another
   // host is not recovery, but unknown progress is no evidence for a split
   // (scope alone never splits, Issue #4147), so the scope narrows; further
   // such timeouts climb the narrow-scope rungs.
   if (executeTimeouts >= 2) {
-    const execRun = run.filter((s) => s.kind === "timeout");
-    const prevFp = execRun.at(-2)!.fingerprint;
-    const lastFp = execRun.at(-1)!.fingerprint;
-    if (progressed(prevFp, lastFp)) {
-      return done(
-        "resume",
-        [
-          `${execRun.length} execute-phase timeouts changed the work (${prevFp} to ${lastFp}) around a check-phase timeout; resuming the exact branch`,
-        ],
-        repeats,
-        latest,
-      );
-    }
     let stalled = 0;
     for (let i = execRun.length - 1; i > 0; i--) {
       if (progressed(execRun[i - 1]!.fingerprint, execRun[i]!.fingerprint)) {
