@@ -106,6 +106,34 @@ Deno.test("verifyResolvedTree - runs the repo's type check, manifest check and u
   assertStringIncludes(outcome.detail, "check:manifests");
 });
 
+Deno.test("verifyResolvedTree - an fmt-only root runs the nested Deno project's own tasks there and nothing at the root (Issue #5749)", async () => {
+  const dir = await makeAgentReachableTempDir("issue-5749-gate-");
+  try {
+    await Deno.writeTextFile(
+      `${dir}/deno.jsonc`,
+      JSON.stringify({ fmt: { lineWidth: 80 } }),
+    );
+    await Deno.mkdir(`${dir}/web`);
+    await Deno.writeTextFile(
+      `${dir}/web/deno.json`,
+      JSON.stringify({ tasks: { check: "deno check", test: "deno test" } }),
+    );
+    const ran: string[] = [];
+    const outcome = await verifyResolvedTree(
+      dir,
+      (task) => {
+        ran.push(`${task.task} in ${task.dir}`);
+        return Promise.resolve({ code: 0, output: "" });
+      },
+      passingTypeCheck,
+    );
+    assertEquals(outcome.status, "passed");
+    assertEquals(ran, [`test in ${dir}/web`]);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
 Deno.test("verifyResolvedTree - falls back to the 'test' task when there is no unit task", async () => {
   const ran: string[] = [];
   const { outcome } = await gate(

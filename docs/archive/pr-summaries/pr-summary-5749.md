@@ -8,7 +8,10 @@ configuration-only root Deno manifest above a nested Deno project.
 projects only when it declares a `workspace`. `findTypeCheckProjects` no longer
 invents a whole-tree `deno check **/*.ts` for an outer manifest that has no
 `check` task when a nested Deno project sits beneath it. The nested project is
-checked with its own configuration and its own `check` task. Closes #5749.
+checked with its own configuration and its own `check` task. `planFastChecks`
+(the PR merge-conflict fast checks) no longer throws on that tree. For the
+omitted outer project it runs `fmt --check` and `lint` but no type check. Closes
+#5749.
 
 ## Spec
 
@@ -42,6 +45,20 @@ checked with its own configuration and its own `check` task. Closes #5749.
   at all, and the repository's own `quality.sh` does not check them either. A
   nested project deeper than `MERGE_GATE_MAX_DEPTH` (2) is not found, so its
   outer manifest still gets the old fallback.
+- Behaviour change for the other callers of `findProjectManifests`: below a
+  non-workspace Deno root, a nested Deno project is now its own project for
+  every caller, not only the type check. So the conflict-resolution gate (Issue
+  #1559, `verifyResolvedTree`) and the merge fast checks (`planFastChecks`) now
+  run that nested project's own tasks, as named by `resolutionTasksFor` (for
+  example `web`'s `test`), in its own directory. On the incident tree the
+  resolution gate runs `test` in `web` and nothing at the root. Before, the root
+  hid `web`, so its suite never ran. The same applies to any fixture `deno.json`
+  within depth 2 below a non-workspace root.
+- `planFastChecks` relies on `findTypeCheckProjects` and `findProjectManifests`
+  listing the same Deno projects. A miss is still an error, except for the one
+  deliberate omission: a Deno project with no type check and a Deno project
+  nested below it. That project keeps its `fmt --check`, `lint` and tasks, and
+  only the type-check step is skipped.
 
 ### Undiscoverable Facts
 
@@ -75,6 +92,7 @@ flowchart TD
     E -- yes --> F[deno task check at outer dir]
     E -- "no, nested Deno project below" --> G[Outer omitted: nested checked with own config]
     E -- "no, nothing nested" --> H["deno check **/*.ts (unchanged fallback)"]
+    G --> I[Fast checks: outer fmt and lint only; nested runs its own tasks]
 ```
 
 ## Reproduction
@@ -100,6 +118,16 @@ flowchart TD
     `task check` runs.
   - A lone root manifest keeps the whole-tree check. This one pins existing
     behaviour and is expected to pass on base.
+- `worker/deno/tests/merge_fast_checks_test.ts::planFastChecks: an fmt-only root above a nested Deno project plans no root type check and does not throw (Issue #5749)`
+  uses the incident tree: an fmt-only root `deno.jsonc` and a `web/deno.json`
+  with `check` and `test` tasks. It asserts the full plan: root `fmt --check`
+  and `lint`, then `web`'s `fmt --check`, `lint`, `task check` and `task test`.
+  Run against the head's previous `lib/merge_fast_checks.ts`, it failed with
+  `no type check resolved for <root>`, which is the verifier's reproduction.
+- `worker/deno/tests/milestone_resolution_gate_test.ts::verifyResolvedTree - an fmt-only root runs the nested Deno project's own tasks there and nothing at the root (Issue #5749)`
+  uses the same tree and asserts that the only task run is `test` in `web`. Run
+  against the base `lib/project_manifests.ts`, it failed: there the root hides
+  `web`, so nothing ran.
 - New tests in `worker/deno/tests/project_manifests_4413_test.ts`:
   - A non-workspace root does not hide a nested project.
   - A workspace root covers its nested project, and an unparseable root does
@@ -128,7 +156,12 @@ flowchart TD
   never wait on the runner's stdin. No assertion changed. This was added after
   an earlier full gate timed out at 1500 s in the unit-test stage; that it was
   the cause is an inference, not a reproduction.
-- Full gate on the final head (after merging `origin/main` at c126bcd1d):
+- After the verifier fixes: `merge_fast_checks*`, `milestone_resolution_gate*`,
+  `milestone_merge_gate`, `project_manifests_4413`, `milestone_merge_only_4326`,
+  `milestone_sync_conflict_resolution` and `milestone_gate_repair*` gave 322
+  passed and 0 failed. `deno fmt --check`, `deno lint` and `deno check` are
+  clean on the three files changed in that round.
+- Full gate on the earlier head (after merging `origin/main` at c126bcd1d):
   `./quality.sh < /dev/null` exited 0 with "Result: PASSED (with skipped
   checks)". Config integration and checkov were skipped; deno tests, lint, type
   check and fmt all passed.

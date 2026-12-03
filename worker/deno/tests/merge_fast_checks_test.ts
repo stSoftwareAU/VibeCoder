@@ -169,6 +169,27 @@ Deno.test("planFastChecks: a Deno project with no check task type-checks the who
   });
 });
 
+Deno.test("planFastChecks: an fmt-only root above a nested Deno project plans no root type check and does not throw (Issue #5749)", async () => {
+  const root = JSON.stringify({ fmt: { lineWidth: 80 } });
+  const web = JSON.stringify({
+    tasks: { check: "deno check main.ts", test: "deno test" },
+  });
+  await withTree(
+    { "deno.jsonc": root, "web/deno.json": web },
+    async (dir) => {
+      const plan = await planFastChecks(dir, ["web/main.ts"]);
+      assertEquals(plan.map((c) => c.label), [
+        `deno fmt --check in ${dir}`,
+        `deno lint in ${dir}`,
+        `deno fmt --check in ${dir}/web`,
+        `deno lint in ${dir}/web`,
+        `deno task check in ${dir}/web`,
+        `deno task test in ${dir}/web`,
+      ]);
+    },
+  );
+});
+
 Deno.test("planFastChecks: object-form manifest tasks are included in the plan (Issue #4811)", async () => {
   const manifest = JSON.stringify({
     tasks: {
