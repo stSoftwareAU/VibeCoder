@@ -580,7 +580,11 @@ Deno.test("Issue #5751 - clean Semgrep output stands down but a ShellCheck findi
   const clean = newPrState();
   const result = await runPass(
     clean,
-    makeInput("quality", age + "Semgrep scan summary: 0 findings.\nProcess completed with exit code 1"),
+    makeInput(
+      "quality",
+      age +
+        "Semgrep scan summary: 0 findings.\nProcess completed with exit code 1",
+    ),
     "a".repeat(40),
     [FLEET_LOGIN],
     undefined,
