@@ -613,8 +613,10 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   never read as an age verdict, and above `code-fix-required`, so the
   skipped-setup lint and test noise after the failed install never drives a
   repair. The CI-fix lane stands down before the agent: no model call, no
-  attempt, no comment, no label and no rerun. The next poll re-reads the check
-  at no cost. No CI script prints the `vibe-dependency-age:` token yet, and the
+  attempt, no comment, no label and no rerun. The local retry each poll records
+  is given back (`releaseCiCheckRetry`), so polling never reaches
+  `maxCiRetries` and its rerun path. The next poll re-reads the check at no
+  cost. No CI script prints the `vibe-dependency-age:` token yet, and the
   agent's own in-window no-change reply on an advisory is still charged as an
   attempt.
 - **Human gate (`human-gate`):** A repository's check declares that only a

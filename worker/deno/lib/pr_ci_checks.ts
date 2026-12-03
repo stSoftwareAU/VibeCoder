@@ -120,6 +120,39 @@ export async function recordCiCheckRetry(
 }
 
 /**
+ * Give back one retry {@link recordCiCheckRetry} charged (Issue #5751).
+ *
+ * An age-only failure is recorded as a retry before it is classified; no
+ * commit or rerun can clear it until a release ages into eligibility, so the
+ * retry is returned rather than letting repeated polls reach `maxCiRetries`
+ * and rerun the job. Fails open like the recorder: a lost write only
+ * degrades the bound.
+ *
+ * @returns The retry count after release (never below 0)
+ */
+export async function releaseCiCheckRetry(
+  stateDir: string,
+  repo: string,
+  checkId: string,
+): Promise<number> {
+  const current = await getCiCheckRetryCount(stateDir, repo, checkId);
+  const next = Math.max(0, current - 1);
+  if (next === current) return current;
+  const stateFile = `${stateDir}/${sanitiseRepoName(repo)}_${checkId}.retries`;
+  try {
+    await Deno.writeTextFile(stateFile, String(next));
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error);
+    console.error(
+      `[ci-check] could not release the CI check retry for ${repo} check ` +
+        `${checkId} in '${stateDir}': ${msg} (Issue #5751).`,
+    );
+    return current;
+  }
+  return next;
+}
+
+/**
  * Get the current retry count for a CI check (Issue #563).
  *
  * @param stateDir - Directory for retry state files

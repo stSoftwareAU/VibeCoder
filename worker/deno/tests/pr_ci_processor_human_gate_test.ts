@@ -29,6 +29,7 @@ import type {
 } from "../lib/issue_worker_wiring.ts";
 import { buildCiHumanGateMarker } from "../lib/ci_fix_attempt_markers.ts";
 import { isPrLiveStateRead } from "./support/pr_live_state_stub.ts";
+import { getCiCheckRetryCount } from "../lib/pr_ci_checks.ts";
 
 // Prompts resolve against this checkout, never the worker host's (Issue #844).
 const PROMPTS_DIR = new URL("../../../prompts", import.meta.url).pathname;
@@ -165,6 +166,7 @@ async function runPass(
   input: CiFixInput,
   head = "a".repeat(40),
   fleetLogins: string[] = [FLEET_LOGIN],
+  sharedStateDir?: string,
 ): Promise<CiFixResult> {
   const tmpDir = await Deno.makeTempDir();
   try {
@@ -233,7 +235,7 @@ async function runPass(
       promptsDir: PROMPTS_DIR,
       logger: makeLogger(state),
       deps,
-      stateDir: `${tmpDir}/.ci_check_state`,
+      stateDir: sharedStateDir ?? `${tmpDir}/.ci_check_state`,
       workDir: tmpDir,
       workRoot: tmpDir,
       ghCommandFn: runGh,
@@ -498,4 +500,38 @@ Deno.test("Issue #5751 - an age-only CI failure spends no agent run, attempt, co
   assertEquals(state.posted, [], "no PR churn");
   assertEquals(state.labelCalls, [], "no needs-human escalation");
   assertEquals(state.errors, []);
+});
+
+Deno.test("Issue #5751 - polling an age-only failure never reaches the retry cap or its rerun path", async () => {
+  const state = newPrState();
+  const stateDir = await Deno.makeTempDir();
+  try {
+    const input = makeInput(
+      "install",
+      "ERR_PNPM_NO_MATURE_MATCHING_VERSION No matching version found for left-pad@^2.0.0",
+      "777",
+    );
+    // Well past the default maxCiRetries on one check-run id.
+    for (let pass = 0; pass < 8; pass++) {
+      const result = await runPass(
+        state,
+        input,
+        "a".repeat(40),
+        [FLEET_LOGIN],
+        stateDir,
+      );
+      assertEquals(result.processed, false);
+      assertStringIncludes(result.summary, "minimum release age");
+    }
+    assertEquals(
+      await getCiCheckRetryCount(stateDir, "org/repo", "777"),
+      0,
+      "the retry each poll records is given back",
+    );
+    assertEquals(state.agentRuns, 0);
+    assertEquals(state.posted, []);
+    assertEquals(state.labelCalls, []);
+  } finally {
+    await Deno.remove(stateDir, { recursive: true });
+  }
 });

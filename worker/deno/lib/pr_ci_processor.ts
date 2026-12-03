@@ -45,7 +45,11 @@ import {
   withGraftContext,
 } from "./graft_context.ts";
 import { prTitleForGraftQuery } from "./pr_title_read.ts";
-import { getCiCheckRetryCount, recordCiCheckRetry } from "./pr_ci_checks.ts";
+import {
+  getCiCheckRetryCount,
+  recordCiCheckRetry,
+  releaseCiCheckRetry,
+} from "./pr_ci_checks.ts";
 import {
   type CheckAnnotation,
   decodeAnnotations,
@@ -1869,6 +1873,9 @@ async function _processCiWithHeartbeat(
   // the check deterministically, so the recheck after eligibility (or after a
   // registry or base change) is free.
   if (failureClassification.category === "dependency-age") {
+    // The retry recorded above is given back, so polling never reaches
+    // `maxCiRetries` and its rerun path while no release is eligible.
+    await releaseCiCheckRetry(stateDir, repo, checkRunId);
     logger.info(
       "CI fix stood down: every candidate release is inside the configured " +
         "minimum release age (Issue #5751)",
@@ -1880,7 +1887,7 @@ async function _processCiWithHeartbeat(
         processed: false,
         changesPushed: false,
         annotationCount: annotations.length,
-        retryCount: newRetryCount,
+        retryCount: newRetryCount - 1,
         summary:
           `PR #${prNumber} (${checkName}) — every candidate release is inside ` +
           `the configured minimum release age; no CI-fix attempt spent`,
