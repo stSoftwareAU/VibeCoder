@@ -12,8 +12,10 @@ for a split. Further such timeouts climb the existing narrow-scope rungs.
 
 The rule compares execute-phase timeouts only, so a check-phase timeout between
 them cannot hide progress. When the two execute fingerprints on either side of a
-check-phase timeout differ, the result is `resume`. Event-driven backoff for
-external stalls is still not done. Part of #5726.
+check-phase timeout differ, the result is `resume`. That check now runs before
+the size rule, so it holds on a long-job or `too_complex` issue too: those
+issues used to decompose. Event-driven backoff for external stalls is still not
+done. Part of #5726.
 
 ## Spec
 
@@ -31,8 +33,11 @@ external stalls is still not done. Part of #5726.
 
 ### Essential Design Decisions
 
-- The new rule runs after the size-signal rule, so a long-job label or a
-  `too_complex` verdict still decomposes. The all-met override still turns it
+- Execute-phase progress around a check-phase timeout (`[FP1, quality_gate,
+  FP2]`) resumes before the size rule is read, the same as for `demonstrated`
+  progress: productive progress outranks a size signal. The new unknown-progress
+  rule runs after the size-signal rule, so a long-job label or a `too_complex`
+  verdict with no demonstrated progress still decomposes. The all-met override still turns it
   into the closing-only `narrow-scope` (`narrowOrSplit`).
 - The rung count is the number of consecutive pairs of execute-phase timeouts,
   counted back from the newest, that did not record two different fingerprints.
@@ -56,7 +61,8 @@ external stalls is still not done. Part of #5726.
 - The defined `spec-reviewer` and `standards-reviewer` agents failed with
   "You've reached your Fable limit" (HTTP 429). The same briefs then ran as
   general-purpose `opus` agents, on the diff before the review-fix commit
-  6ad5ad993.
+  6ad5ad993. After the pre-PR verifier's findings, a general-purpose `opus`
+  spec reviewer re-reviewed criteria 1, 2 and 4 at head 88484a02d.
 
 ## Evidence
 
@@ -65,9 +71,11 @@ deterministic unit tests and one execute-phase wiring test.
 
 ```mermaid
 flowchart TD
-    T["2+ execute-phase timeouts, no unchanged pair, no size signal"] --> C{"newest two execute fingerprints both defined and different?"}
-    C -->|yes, progress behind a check-phase timeout| R["resume the exact branch"]
-    C -->|no, progress unknown| A{"PR summary all met?"}
+    T["2+ execute-phase timeouts, no unchanged pair"] --> C{"newest two execute fingerprints both defined and different?"}
+    C -->|yes, progress behind a check-phase timeout, size signal or not| R["resume the exact branch"]
+    C -->|no| S{"long-job label or too_complex?"}
+    S -->|yes| D["decompose (existing size rule)"]
+    S -->|no, progress unknown| A{"PR summary all met?"}
     A -->|yes| CL["closing-only narrow-scope"]
     A -->|no| N["narrow-scope, never decompose; rungs climb per stalled pair"]
 ```
@@ -82,21 +90,20 @@ flowchart TD
   checks, productive progress and repeated no-progress runs using structured
   outcomes, checkpoints and remaining acceptance criteria. — evidence:
   `worker/deno/tests/self_heal_recovery_5726_test.ts::a check-phase timeout between execute timeouts does not hide their progress (Issue #5726)`,
-  `worker/deno/tests/claim_evidence_lookup_test.ts` — reviewer: partial —
-  reason: the reviewer gave two reasons. First, the decision runs only after the
-  claim. But `claim_evidence_lookup.ts` already reads it before claiming,
-  through `decideSelfHealFromThread` (covered by
-  `claim_evidence_lookup_test.ts`). Second, productive runs were classed as
-  unknown progress behind a check-phase timeout. Commit 6ad5ad993 fixed that.
+  `worker/deno/tests/self_heal_recovery_5726_test.ts::clarity too_complex plus two fingerprint-less timeouts decomposes; a plain body narrows (Issue #5726)`,
+  `worker/deno/tests/claim_evidence_lookup_test.ts` — reviewer: met (re-review
+  of head 88484a02d; the earlier review said partial because productive
+  progress behind a check-phase timeout was misread, and that case now resumes
+  with and without a size signal)
 - **met** — Resume useful checkpoints from the exact issue branch; never restart
   from scratch when valid WIP exists. Give productive runs the existing bounded
   runway where available; do not remove hard limits or multiply token budgets
   indiscriminately. — evidence:
   `worker/deno/tests/self_heal_recovery_5726_test.ts::a check-phase timeout between execute timeouts does not hide their progress (Issue #5726)`,
   `worker/deno/tests/self_heal_recovery_5726_test.ts::two execute-phase timeouts with unknown progress narrow instead of re-running the same prompt (Issue #5726)`
-  — reviewer: partial — reason: the reviewer's one finding was that
-  `[exec A, quality_gate, exec B]` narrowed. In this diff it now resumes, and
-  that test asserts it.
+  — reviewer: met (re-review of head 88484a02d: `[FP1, quality_gate, FP2]`
+  resumes with a long-job label, with `too_complex` and with neither, and the
+  test asserts all three)
 - **met** — If remaining work cannot reasonably fit, automatically construct
   small independently testable/mergeable steps via the existing planning and
   dependency mechanism, preserve every original acceptance criterion and
@@ -114,7 +121,9 @@ flowchart TD
   `worker/deno/tests/self_heal_recovery_5726_test.ts::two execute-phase timeouts with unknown progress narrow instead of re-running the same prompt (Issue #5726)`,
   `worker/deno/tests/self_heal_recovery_5726_test.ts::unknown-progress timeouts climb the rungs from the last pair that showed progress (Issue #5726)`,
   `worker/deno/tests/execute_phase_self_heal_5726_test.ts::execute_phase self-heal - two fingerprint-less timeouts with no size signal narrow the scope without a hand-off (Issue #5726)`
-  — reviewer: partial — reason: external stalls other than setup faults
+  — reviewer: met (re-review of head 88484a02d; the earlier review and the
+  pre-PR verifier said partial) — reason: kept `partial` because the event-driven
+  part is not delivered. External stalls other than setup faults
   (`defer-external`) are still only logged and left to the existing time-based
   cooldown. Event-driven backoff for them is not done.
 - **met** — Deterministic tests: productive timeout with WIP, repeated
@@ -195,16 +204,26 @@ flowchart TD
   - The clarity test was renamed from "… a plain body proceeds" to "… a plain
     body narrows". The plain body changed from `proceed` to `narrow-scope`. The
     `too_complex` body still asserts `decompose`.
-- Red run: all seven new or edited tests failed against the base-branch lib
-  (fc8837cda) with the new test files: `FAILED | 61 passed | 7 failed`. The
-  check-phase test's cases were confirmed red by the executor against the
-  pre-fix lib.
-- Green run on the final head (6ad5ad993):
+- The check-phase test now also runs `[FP1, quality_gate, FP2]` with a
+  long-job label and with a `too_complex` verdict and asserts `resume`. It also
+  runs `[FP1, quality_gate, FP1]` under each and asserts `decompose`, so
+  unchanged work still splits.
+- Red run against the base-branch lib (fc8837cda), using the head test files:
+  `deno test -A --no-check tests/self_heal_recovery_5726_test.ts tests/execute_phase_self_heal_5726_test.ts`
+  gave `FAILED | 61 passed | 8 failed`. There are nine new or edited tests:
+  three edited and five new in `self_heal_recovery_5726_test.ts`, and one new
+  in `execute_phase_self_heal_5726_test.ts`. Eight fail on the base. The ninth,
+  "a slow check stays a resume and a size signal still decomposes", is a control
+  that passes on the base by design.
+- Red run for the size-signal fix: the same command with the head test files
+  against the previous head's lib (05a2a063a) gave `FAILED | 68 passed | 1
+  failed`, and the failing test is the check-phase test.
+- Green run on the final head (88484a02d):
   - The self-heal test files (`self_heal_recovery_5726_test.ts`,
     `execute_phase_self_heal_5726_test.ts`, `claim_evidence_lookup_test.ts`,
     `self_heal_claim_gates_5726_test.ts`, `self_heal_completion_5726_test.ts`,
     `self_heal_concurrent_claim_5726_test.ts`,
-    `run_core_adaptive_claim_test.ts`) passed.
+    `run_core_adaptive_claim_test.ts`) passed: `ok | 111 passed | 0 failed`.
   - The full `./quality.sh < /dev/null` passed with skipped checks. Config
     integration and checkov were skipped because neither is configured in the
     container.
