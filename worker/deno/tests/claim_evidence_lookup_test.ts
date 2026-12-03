@@ -287,7 +287,7 @@ const BRANCH_REFS =
   "refs/heads/issue-5726-self-heal\nrefs/heads/issue-57260-x\n";
 const closure = (statuses: string[]) =>
   `## Acceptance Criteria\n\n<!-- vibe-spec-review inputs="diff+issue-body" -->\n\n${
-    statuses.map((s, i) => `- **${s}** — Criterion ${i + 1} — reviewer: ${s}`)
+    statuses.map((s, i) => `- **${s}** — Criterion ${i + 1} — evidence: a.ts — reviewer: ${s} — reason: remaining`)
       .join("\n")
   }\n`;
 const lookupWith = (gh: { fn: (args: string[]) => Promise<string> }) =>
@@ -299,7 +299,11 @@ const lookupWith = (gh: { fn: (args: string[]) => Promise<string> }) =>
   });
 
 Deno.test("claim evidence #5726 - a branch whose PR summary records every criterion met keeps the floor instead of decomposing", async () => {
-  const gh = ghWithBranch(payload({}), BRANCH_REFS, closure(["met", "met"]));
+  const gh = ghWithBranch(
+    payload({ body: "## Acceptance Criteria\n- Criterion 1\n- Criterion 2" }),
+    BRANCH_REFS,
+    closure(["met", "met"]),
+  );
   const result = await lookupWith(gh);
   assertEquals(result.lookupError, undefined);
   assertEquals(result.warning, undefined);
@@ -370,7 +374,7 @@ Deno.test("claim evidence #5726 - the branch is read only for a decompose verdic
 
 Deno.test("claim evidence #5726 - a legacy summary path on the branch is read, as the execute phase reads it", async () => {
   const gh = ghWithBranch(
-    payload({}),
+    payload({ body: "## Acceptance Criteria\n- Criterion 1\n- Criterion 2" }),
     BRANCH_REFS,
     closure(["met", "met"]),
     "docs/pr-summary-5726.md",
@@ -378,4 +382,17 @@ Deno.test("claim evidence #5726 - a legacy summary path on the branch is read, a
   const result = await lookupWith(gh);
   assertEquals(result.warning, undefined);
   assertEquals("decomposeBeforeAgentCall" in result.evidence, false);
+});
+
+Deno.test("claim evidence #5726 - stale all-met summary does not suppress decomposition", async () => {
+  const gh = ghWithBranch(
+    payload({
+      body: "## Acceptance Criteria\n- Criterion 1\n- Criterion 2\n- Criterion 3",
+      fps: [FP1, FP1, FP1],
+    }),
+    BRANCH_REFS,
+    closure(["met"]),
+  );
+  const result = await lookupWith(gh);
+  assertEquals(result.evidence.decomposeBeforeAgentCall, true);
 });
