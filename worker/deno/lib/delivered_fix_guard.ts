@@ -875,9 +875,7 @@ async function regressionFindings(
     const js = JS_TS_EXTENSIONS.some((ext) => path.endsWith(ext));
     const checkImports = js && section.added.some((line) =>
       DUPLICABLE_IMPORT.test(line.trim())
-    ) && [...file.deliveredLines].some((line) =>
-      DUPLICABLE_IMPORT.test(line)
-    );
+    ) && [...file.deliveredLines].some((line) => DUPLICABLE_IMPORT.test(line));
     const candidates = section.added.filter((line) =>
       file.deliveredLines.has(line.trim()) &&
       isDuplicableDeclaration(line, path)
@@ -899,7 +897,14 @@ async function regressionFindings(
     // duplication. Leave such syntax to the existing compilation gates.
     if (!tip || !branch || !result) continue;
     if (checkImports) {
-      for (const evidence of duplicatedImports(tip, branch, result, file.deliveredLines)) {
+      for (
+        const evidence of duplicatedImports(
+          tip,
+          branch,
+          result,
+          file.deliveredLines,
+        )
+      ) {
         if (!firstSeen(`dup\0${path}\0${evidence}`)) continue;
         findings.push({
           kind: "duplicates-delivered-line",
@@ -915,8 +920,10 @@ async function regressionFindings(
       if (!firstSeen(`dup\0${path}\0${text}`)) continue;
       const tipCount = executableCount(tip, text);
       const resultCount = executableCount(result, text);
-      if (tipCount === 0 ||
-        resultCount <= Math.max(tipCount, executableCount(branch, text))) {
+      if (
+        tipCount === 0 ||
+        resultCount <= Math.max(tipCount, executableCount(branch, text))
+      ) {
         continue;
       }
       if (!hasSameBlockCopies(result, line)) continue;
@@ -1009,15 +1016,17 @@ function lexResultSource(
   };
 }
 
-
 /** Only executable copies contribute to snapshot counts. */
 function executableCount(source: ResultSource, text: string): number {
   const first = text.split(/\s/, 1)[0]!;
-  return source.raw.reduce((count, line, index) =>
-    count + (line.trim() === text &&
-        source.code[index]!.trimStart().startsWith(first)
-      ? 1
-      : 0), 0);
+  return source.raw.reduce(
+    (count, line, index) =>
+      count + (line.trim() === text &&
+          source.code[index]!.trimStart().startsWith(first)
+        ? 1
+        : 0),
+    0,
+  );
 }
 
 const MAX_IMPORT_LINES = 200;
@@ -1090,8 +1099,10 @@ function importsOf(source: ResultSource): ImportDeclaration[] {
         }
         break;
       }
-      if (/;/.test(source.code[i]!) ||
-        (i > index && /^import\s+/.test(source.code[i]!.trim()))) break;
+      if (
+        /;/.test(source.code[i]!) ||
+        (i > index && /^import\s+/.test(source.code[i]!.trim()))
+      ) break;
     }
   }
   return imports;
@@ -1142,10 +1153,12 @@ function hasSameBlockCopies(result: ResultSource, raw: string): boolean {
     if (!result.code[index]!.trimStart().startsWith(firstToken)) continue;
     const signature = collapseSpace(result.stripped[index]!);
     const earlier = previous.get(signature);
-    if (earlier !== undefined &&
+    if (
+      earlier !== undefined &&
       result.code.slice(earlier + 1, index).every((between) =>
         between.trim() === "" || indentOf(between) >= indent
-      )) return true;
+      )
+    ) return true;
     previous.set(signature, index);
   }
   return false;
