@@ -175,6 +175,39 @@ Deno.test("external stall defers and is skipped between timeouts", () => {
   );
 });
 
+Deno.test("an external stall after unproductive timeouts keeps their recovery instead of re-sending the prompt (Issue #5726)", () => {
+  const hostDisk = att("no PR (`host-disk`, phase `execute`) work=" + FP1);
+  const hostDiskNoFp = att("no PR (`host-disk`, phase `execute`)");
+  const rate = att("no PR (`rate-limit`, phase `execute`)");
+  const same = decide({ attempts: [timeout(FP1), timeout(FP1), hostDisk] });
+  assertEquals(same.action, "decompose");
+  assertEquals(same.noProgressRepeats, 1);
+  const text = same.evidence.join(" ");
+  assertStringIncludes(text, "`host-disk`");
+  assertStringIncludes(text, "did not cause");
+  const unknown = decide({
+    attempts: [timeout(), timeout(), hostDiskNoFp],
+  });
+  assertEquals(unknown.action, "narrow-scope");
+  assertEquals(unknown.progressUnknown, true);
+  assertEquals(
+    decide({
+      attempts: [timeout(FP1), timeout(FP1), rate, setupTimeout],
+    }).action,
+    "decompose",
+  );
+  // Controls: productive, a single timeout, and a delivered reset stay deferred.
+  for (
+    const attempts of [
+      [timeout(FP1), timeout(FP2), hostDisk],
+      [timeout(FP1), hostDisk],
+      [timeout(FP1), timeout(FP1), att("raised #12"), hostDisk],
+    ]
+  ) {
+    assertEquals(decide({ attempts }).action, "defer-external");
+  }
+});
+
 Deno.test("old-shape attempts without a fingerprint never decompose", () => {
   assertEquals(
     decide({ attempts: [timeout(), timeout()] }).action,

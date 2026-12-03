@@ -9,7 +9,9 @@
  * skipped, never counted as a timeout; a newest attempt that stalled
  * externally is `defer-external` (decided and logged only: a setup fault
  * carries no cooldown, so the run then proceeds; other external stalls are
- * paced by the transient cooldown), and a timeout in phase `setup` counts as
+ * paced by the transient cooldown) unless the attempts before it (trailing
+ * external stalls and fleet-stopped runs skipped) call for `decompose` or
+ * `narrow-scope`, which then stands, and a timeout in phase `setup` counts as
  * such an external stall, the setup deadline before any agent turn. A timeout
  * in a check phase (`quality_gate`, `quality_fix`) is a slow check: it joins
  * the run of timeouts for fingerprinting, so equal fingerprints across any mix
@@ -257,11 +259,33 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
     const where = newest.phase ? ` in phase \`${newest.phase}\`` : "";
     const lead = `the newest attempt stalled on \`${newest.category}\`${where}`;
     // A setup fault is released unlabelled with no cooldown (Issue #2954).
-    return done("defer-external", [
+    const deferred = done("defer-external", [
       newest.phase === "setup"
         ? `${lead} (the setup deadline before any agent turn), which the issue did not cause; a setup fault carries no cooldown, so the run proceeds`
         : `${lead}, which the issue did not cause; the transient cooldown paces it`,
     ]);
+    // An external stall is skipped, so unchanged work is not re-sent the same
+    // prompt behind a host fault (Issue #5726).
+    let end = input.attempts.length;
+    while (
+      end > lastDelivered + 1 &&
+      (signals[end - 1]!.kind === "external" ||
+        signals[end - 1]!.kind === "released")
+    ) end--;
+    const prior = decideSelfHealRecovery({
+      ...input,
+      attempts: input.attempts.slice(0, end),
+    });
+    if (prior.action === "decompose" || prior.action === "narrow-scope") {
+      return {
+        ...prior,
+        evidence: [
+          ...prior.evidence,
+          `${lead}, which the issue did not cause; it is skipped, so the recovery the earlier attempts call for stands`,
+        ],
+      };
+    }
+    return deferred;
   }
 
   const run: AttemptSignal[] = [];

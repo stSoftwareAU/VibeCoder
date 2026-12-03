@@ -146,7 +146,16 @@ issue with a size signal (a long-job label, or a clarity verdict of
 computes) it counts as no demonstrated progress. Without a size signal, two or
 more execute-phase timeouts (check-phase timeouts between them are skipped) whose progress is unknown narrow the scope
 (`narrow-scope`, never a split) rather than send the same prompt to another
-host. An open draft
+host. A newest attempt that is an external stall (`rate-limit`, `host-disk`,
+`killed`, `no-output`, a setup-phase timeout and the like) does not hide that
+evidence: the worker first decides the recovery the earlier attempts call for,
+skipping the trailing external stalls and fleet-stopped runs, and when that is
+`decompose` or `narrow-scope` it stands (with one evidence line naming the
+skipped stall), so unchanged or unknown-progress work is not sent the same
+full-size prompt again behind a host fault. Otherwise the decision is
+`defer-external`, decided and logged only, and the run proceeds. No new
+cooldown, backoff or retry is added: the transient cooldown and the host's own
+claim gates still pace external stalls. An open draft
 continuation PR does not hide a repeated unchanged timeout: the run fails as a
 timeout so the tally records it. The attempts are read from the fullest tally
 on the thread, not the newest comment.
@@ -181,7 +190,9 @@ dependency and milestone deadlocks belong to Issue #5725.
 flowchart TD
     A["Attempt tally + work fingerprints"] --> X{"Analysis-only or external stall?"}
     X -->|"analysis-only"| D["Proceed (never decomposed)"]
-    X -->|"external stall"| E["Defer-external: decided and logged only,<br/>the run proceeds"]
+    X -->|"external stall"| Q{"Earlier attempts call for<br/>decompose or narrow-scope?"}
+    Q -->|"yes"| K["That recovery stands<br/>(one evidence line names the skipped stall)"]
+    Q -->|"no"| E["Defer-external: decided and logged only,<br/>the run proceeds"]
     X -->|no| N{"Timeouts since last delivery"}
     N -->|"execute phase, PR summary criteria all met (none partial or missing), and a split would fire"| NS["Narrow scope"]
     N -->|"two or more execute or check-phase timeouts, same defined fingerprint"| P["Decompose via planning hand-off<br/>(else narrow scope)"]
