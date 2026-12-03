@@ -447,7 +447,9 @@ function raiseOptions(
   };
 }
 
-function assertPersistedDeploymentRollup(fake: ReturnType<typeof deploymentGh>): void {
+function assertPersistedDeploymentRollup(
+  fake: ReturnType<typeof deploymentGh>,
+): void {
   assertEquals(fake.prs.map(({ number, headRefName, state, armed }) => ({
     number,
     headRefName,
@@ -471,7 +473,9 @@ Deno.test("raiseDeadlockPartialRollups - a same-milestone deployment deadlock ra
   const fake = deploymentGh();
   const { log, lines } = captureLog();
 
-  await raiseDeadlockPartialRollups(raiseOptions(fake.gh, log, fake.armCreatedPr));
+  await raiseDeadlockPartialRollups(
+    raiseOptions(fake.gh, log, fake.armCreatedPr),
+  );
 
   assertPersistedDeploymentRollup(fake);
   assertEquals(lines, [
@@ -496,8 +500,12 @@ Deno.test("raiseDeadlockPartialRollups - a second scan with the PR already open 
   const first = captureLog();
   const second = captureLog();
 
-  await raiseDeadlockPartialRollups(raiseOptions(fake.gh, first.log, fake.armCreatedPr));
-  await raiseDeadlockPartialRollups(raiseOptions(fake.gh, second.log, fake.armCreatedPr));
+  await raiseDeadlockPartialRollups(
+    raiseOptions(fake.gh, first.log, fake.armCreatedPr),
+  );
+  await raiseDeadlockPartialRollups(
+    raiseOptions(fake.gh, second.log, fake.armCreatedPr),
+  );
 
   assertPersistedDeploymentRollup(fake);
   assertEquals(second.lines, [

@@ -262,7 +262,8 @@ checks the deployed revision against the default branch, and checks ancestry
 of the prerequisite or the actual merge revision of its squash rollup.
 The test covers pending, failed, queued, waiting and successful states.
 Repositories without GitHub production deployment records remain blocked;
-alternative deployment evidence adapters and census alignment are not included.
+alternative deployment evidence adapters are not included. Census alignment is
+covered by the subsequent review follow-up.
 The changes have not been independently run through the full quality gate.
 
 ## Idle diagnostics and rollup review follow-up

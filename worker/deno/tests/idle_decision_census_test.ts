@@ -76,6 +76,7 @@ function repoInput(
     runLocalHolds: partial.runLocalHolds,
     deferredHolds: partial.deferredHolds,
     openMilestones: partial.openMilestones,
+    deployedPrerequisites: partial.deployedPrerequisites,
     blankStreamHeld: partial.blankStreamHeld,
   };
 }
@@ -2324,13 +2325,8 @@ Deno.test("census - blank-stream work-on is claimable when the blank stream is n
 // Issue #5725 — the census must model the deployment-prerequisite hold
 // ===========================================================================
 //
-// `isDependencyBlocked` also holds a dependant whose body says
-// `Requires deployment of #N` while #N is closed in a still-open milestone of
-// the repo, the candidate's own milestone included: a deployment prerequisite
-// is satisfied only once its code has reached the default branch. The census
-// modelled only the cross-milestone rule (Issue #2455), so it counted such a
-// dependant claimable and filed a false inversion. It models the hold with the
-// same precondition: the repo has any open milestone.
+// A deployment prerequisite is satisfied only by successful deployment evidence,
+// not by the absence of open milestones.
 
 Deno.test("#5725 - a closed deployment prerequisite holds the candidate even in its own open milestone", () => {
   const census = buildIdleDecisionCensus({
