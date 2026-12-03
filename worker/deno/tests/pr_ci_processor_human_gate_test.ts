@@ -572,3 +572,35 @@ Deno.test("Issue #5751 - a dated age-only failure rechecks when eligibility arri
     await Deno.remove(stateDir, { recursive: true });
   }
 });
+
+Deno.test("Issue #5751 - clean Semgrep output stands down but a ShellCheck finding does not", async () => {
+  const now = () => Date.parse("2026-12-04T00:00:00Z");
+  const age =
+    "vibe-dependency-age: package 2.0.0; earliest eligibility 2026-12-05T00:00:00Z\n";
+  const clean = newPrState();
+  const result = await runPass(
+    clean,
+    makeInput("quality", age + "Semgrep scan summary: 0 findings.\nProcess completed with exit code 1"),
+    "a".repeat(40),
+    [FLEET_LOGIN],
+    undefined,
+    now,
+  );
+  assertEquals(result.processed, false);
+  assertEquals(clean.agentRuns, 0);
+  const failed = newPrState();
+  await runPass(
+    failed,
+    makeInput(
+      "shellcheck",
+      age + "In scripts/deploy.sh line 3:\necho $files\n" +
+        "     ^----^ SC2086 (info): Double quote to prevent globbing and word splitting.\n" +
+        "Process completed with exit code 1",
+    ),
+    "a".repeat(40),
+    [FLEET_LOGIN],
+    undefined,
+    now,
+  );
+  assertEquals(failed.agentRuns, 1);
+});
