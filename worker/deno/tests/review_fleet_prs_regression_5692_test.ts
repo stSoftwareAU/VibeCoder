@@ -1464,7 +1464,7 @@ Deno.test("changing an existing conditional ignore is not proof of lost protecti
     '=== "windows"',
     '=== "windows" || Deno.build.os === "darwin"',
   );
-  for (const [before, after] of [[base, reworded], [wider, base]]) {
+  for (const [before, after] of [[base, reworded], [wider, base]] as const) {
     const r = await assess({
       base: { [path]: before },
       head: { [path]: after },
