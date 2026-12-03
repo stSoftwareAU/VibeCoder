@@ -5,8 +5,8 @@
  * default branch*, not just merged into a milestone branch. `Depends on #N`
  * is satisfied when #N closes (or, for a closed #N in a different open
  * milestone, when it lands — Issue #2173/#2834). A deployment prerequisite
- * is stricter: it is satisfied only once #N's code has reached the default
- * branch, even when #N sits in the dependant's own milestone.
+ * is stricter: it needs successful production deployment evidence for the
+ * delivered revision, even when #N sits in the dependant's own milestone.
  */
 
 import { stripCodeSpans } from "./issue_dependencies.ts";

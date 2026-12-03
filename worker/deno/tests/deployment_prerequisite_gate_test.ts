@@ -479,7 +479,9 @@ Deno.test("a partial rollup must be successfully deployed before verification is
   }]);
 
   state.rollupMerged = true;
-  for (const deploymentState of ["pending", "failure", "queued", "in_progress", "waiting"]) {
+  for (
+    const deploymentState of ["pending", "failure", "queued", "in_progress", "waiting"]
+  ) {
     state.deploymentState = deploymentState;
     assertEquals(
       await isDependencyBlocked(

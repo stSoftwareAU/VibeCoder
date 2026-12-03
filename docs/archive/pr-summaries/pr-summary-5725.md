@@ -2,8 +2,8 @@
 
 Adds a deployment prerequisite, `Requires deployment of #N` (also accepted:
 `Depends on deployment of #N`). A verification-only issue uses it to say it
-needs another issue's code on the default branch, not just merged into the
-milestone branch.
+needs another issue's code successfully deployed in production, not just
+merged into the milestone or default branch.
 
 - **Claim gate.** `isDependencyBlocked` holds the issue until that code has
   landed on the default branch, including when #N sits in the issue's own
@@ -60,12 +60,10 @@ Some asks are not done; see Acceptance Criteria. Part of #5725.
 - **A separate declaration.** A deployment prerequisite is its own line, not a
   change to `Depends on`. Making every same-milestone `Depends on` wait for the
   default branch would serialise ordinary milestone work behind rollups.
-- **When it is satisfied.** It is satisfied when the prerequisite is closed with
-  no milestone, its milestone has closed, or the landed lookup confirms its code
-  is on the default branch. The issue stays held while the prerequisite is open
-  or any lookup fails. A merged-into-milestone prerequisite has no closing
-  reference, so it is found by its merged `issue-<N>-…` PR into the milestone
-  branch.
+- **When it is satisfied.** The latest production deployment must succeed and
+  contain the delivered revision on the default branch. For a squash rollup,
+  compare both its head and its actual merge revision. Missing or unreadable
+  evidence retains the hold, regardless of issue or milestone closure.
 - **Where the hand-off applies.** Only the no-changes path records a deployment
   hand-off, and only under the run's `## Blocked:` heading. A bare
   `Requires deployment of #N` line opens no blocked section, on the no-changes
@@ -255,3 +253,14 @@ Issue numbers the diff cites as provenance:
   `Result: PASSED (with skipped
   checks)`. Only config integration and checkov
   were skipped.
+
+## Deployment evidence review follow-up
+
+The claim gate now distinguishes successful production deployment from merge
+ancestry. It reads the latest GitHub `production` deployment and status,
+checks the deployed revision against the default branch, and checks ancestry
+of the prerequisite or the actual merge revision of its squash rollup.
+The test covers pending, failed, queued, waiting and successful states.
+Repositories without GitHub production deployment records remain blocked;
+alternative deployment evidence adapters and census alignment are not included.
+The changes have not been independently run through the full quality gate.

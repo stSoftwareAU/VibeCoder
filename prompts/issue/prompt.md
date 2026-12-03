@@ -547,8 +547,8 @@ prompt defines:
   because verification needs another same-repo issue's code on the default
   branch (the issue is closed and merged into a milestone branch, but not yet
   deployed), end with a `## Blocked:` heading and a `Requires deployment of #N`
-  line. The worker records it and holds the issue until #N's code reaches the
-  default branch. This applies only when nothing is committed.
+  line. The worker records it and holds the issue until successful production
+  deployment evidence contains #N's delivered revision. This applies only when nothing is committed.
 - **Waiting for data that cannot exist yet:** the `vibe-defer-until` marker.
 - **Several independent PRs:** the planning marker below.
 
