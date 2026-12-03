@@ -1018,10 +1018,21 @@ Deno.test("Issue #5751 - age errors cannot park independent scanner and test dia
 });
 
 Deno.test("Issue #5751 - clean Semgrep output does not hide an age-only failure", () => {
-  const age = "vibe-dependency-age: package 2.0.0; earliest eligibility 2099-01-01T00:00:00Z";
-  for (const line of ["Semgrep scan summary: 0 findings.", "Run semgrep ci", "0 findings found"]) {
+  const age =
+    "vibe-dependency-age: package 2.0.0; earliest eligibility 2099-01-01T00:00:00Z";
+  for (
+    const line of [
+      "Semgrep scan summary: 0 findings.",
+      "Run semgrep ci",
+      "0 findings found",
+    ]
+  ) {
     assertEquals(
-      classifyCiFailure("quality", [], age + "\n" + line + "\nProcess completed with exit code 1").category,
+      classifyCiFailure(
+        "quality",
+        [],
+        age + "\n" + line + "\nProcess completed with exit code 1",
+      ).category,
       "dependency-age",
       line,
     );
