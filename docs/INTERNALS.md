@@ -847,7 +847,16 @@ flowchart TD
   latch is a one-minute cool-down (or GitHub's `retry-after`, whichever is
   longer) instead of a hold until the hourly reset. Observed in production:
   the refusal arrived with 4,700 of 5,000 points untouched, and the old
-  latch idled the host for the rest of the hour.
+  latch idled the host for the rest of the hour. The issue slots draw the same
+  line (Issue #5743): a slot that meets the cool-down's signal at its pre-claim
+  guard waits out the reset and claims again, rather than draining the pool for
+  the cycle. Only a spent quota, or a reset past the cycle deadline, drains.
+- **At most four `gh` processes run at once (Issue #5743).** The chokepoint
+  queues any call beyond `MAX_CONCURRENT_GH_PROCESSES`, so a sweep that walks
+  every monitored repository, running beside the slots and the maintenance
+  lane, cannot put twenty calls on the wire in one second and trip the burst
+  limit. A queued call's timeout starts when its process does. `gh repo
+  clone`, a long git transfer rather than an API request, is not counted.
 - **The numbers are the account's, not the host's.** GitHub meters the
   primary quota per user, so `used` climbs when a sibling host on the same
   GitHub account spends. That is why the gate asks GitHub rather than
@@ -1904,7 +1913,12 @@ run wall seconds` — against which four non-overlapping spans are booked:
   `.rate_limit_signal` file. Booked from the loop-level pauses, where the
   waiting actually happens; a slot that meets an active signal at its pre-claim
   guard drains the pool at once rather than waiting in the slot, and that stop
-  is counted per reason in `blocked_stops`.
+  is counted per reason in `blocked_stops`. The exception is a GitHub
+  secondary (burst) cool-down (Issue #5743): when the account still holds the
+  hour's quota and the reset falls before the cycle deadline, the slot waits
+  out the reset itself, books those seconds as `rate_limited`, and claims
+  again. Draining for a one-minute cool-down stopped every claim for the rest
+  of the hour.
 - **`idle`** — slot-seconds a live slot spent looking for work and not finding
   any, **per slot**. This is the number that must stay near zero, and the
   number that read as zero for 47 minutes.
@@ -5094,8 +5108,23 @@ with `cargo check --workspace --all-targets` and `cargo test --workspace`,
 verified with `deno task`. A repository whose suite runs through its own
 `quality.sh` rather than a manifest task — `node --test …` behind the script,
 say — is verified with that script (Issue #2388): it is the fleet's own
-quality-gate convention and runs a superset of a unit suite. A tree that
-defines none of the three is still refused, as the next paragraph says.
+quality-gate convention and runs a superset of a unit suite. A tree with no
+Deno or Cargo project at all (a Node repository, say) has nothing for the
+Issue #974 type check to check, so when it carries `quality.sh` that script is
+the whole verification (Issue #5731): it runs inside the same 15-minute budget,
+and a pass lets the resolution be pushed. The gate's `passed` detail notes that
+no Issue #974 type check ran, but `gateThenPushMilestoneBranch` builds a sync
+note only for `skipped`, `checkLeftToCi`, `suiteLeftToCi` and `cargoSkipped`,
+and the conflict record has no field for this case, so the sync note, the
+resolution commit message and the conflict comment do not say it. A failure
+refuses it with the script's output. A script left to CI because the gate
+account was unavailable leaves the tree `skipped`; a script that could not be
+run, or was not reached or did not finish within the budget, is `failed`
+(`check-could-not-run` or `check-timed-out`). All of them are refused. A tree
+that has a
+Deno or Cargo project whose type check was skipped is unchanged, and a tree
+with no Deno or Cargo project and no `quality.sh` is still refused as
+unverifiable, as the next paragraph says.
 
 **A red tree goes back to the agent rung before it goes to a human**
 (Issue #1965, [milestone_gate_repair.ts](../worker/deno/lib/milestone_gate_repair.ts)).
@@ -7064,6 +7093,8 @@ All business logic lives here. Shell tooling invokes them directly with
 |                             | [pr_branch_lock.ts](../worker/deno/lib/pr_branch_lock.ts)                                                         | Distributed lock for PR branch updates and CI fixes — acquire, renew, release                                                                                                                                                   |
 |                             | [stale_branch_lineage.ts](../worker/deno/lib/stale_branch_lineage.ts)                                             | Detect a branch whose work the base already carries as a squash, and rebase it past that merge before the push                                                                                                                  |
 |                             | [branch_conflict_pass.ts](../worker/deno/lib/branch_conflict_pass.ts)                                             | One agent merge-and-fix pass when the pre-PR merge declines — re-measured, restored on failure, handed to the conflict ladder with one comment                                                                                  |
+|                             | [work_fingerprint.ts](../worker/deno/lib/work_fingerprint.ts)                                                     | 12-hex hash of the branch's tracked tree minus the worker's own handover note, carried as `work=<hex>` on release comments (Issue #5726)                                                                                        |
+|                             | [self_heal_recovery.ts](../worker/deno/lib/self_heal_recovery.ts)                                                 | `decideSelfHealRecovery`: reads the attempt tally and picks resume, decompose, narrow-scope, defer or proceed for repeated timeouts (Issue #5726)                                                                               |
 | **Security scan**           |                                                                                                                   |                                                                                                                                                                                                                                 |
 |                             | [security_scanner.ts](../worker/deno/lib/security_scanner.ts)                                                     | Four-phase scan executor — loads + substitutes the prompt, runs Claude with Write/Edit disallowed and Bash allowed so Claude can call `gh issue create` (outcome-only contract,)                                                |
 |                             | [idle_task_templates/security_scan_template.ts](../worker/deno/lib/idle_task_templates/security_scan_template.ts) | Idle-task template wrapper — snapshots open `security`-labelled issues before and after the scan, diffs to compute newly-filed issues, renders the close-comment summary                                                        |

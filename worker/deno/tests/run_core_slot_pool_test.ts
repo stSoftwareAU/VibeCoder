@@ -694,6 +694,129 @@ Deno.test("slot pool - a primary rate limit thrown in one slot drains the pool a
 });
 
 // ============================================================================
+// Secondary (burst) cool-down at the pre-claim guard (Issue #5743)
+// ============================================================================
+
+/**
+ * A rate-limit signal armed by the first completed claim, lasting
+ * `signalSeconds`, with the account's GraphQL balance as `quotaRemaining`.
+ * Returns the deps plus counters the tests read.
+ */
+function signalAfterFirstClaim(
+  signalSeconds: number,
+  quotaRemaining: number,
+  issues = 6,
+) {
+  const logs: string[] = [];
+  let processed = 0;
+  let now = 0;
+  let signalUntilMs = 0;
+  const deps = createMockDeps({
+    now: () => now,
+    log: (m) => {
+      logs.push(m);
+    },
+    sleep: (ms?: number) => {
+      now += ms ?? 30_000;
+      return Promise.resolve();
+    },
+    findNextIssue: issueQueue(
+      Array.from({ length: issues }, (_, i) => issue(`o/r${i}`, i)),
+    ),
+    isRateLimitActive: () => Promise.resolve(now < signalUntilMs),
+    getRateLimitRemainingSeconds: () =>
+      Promise.resolve(Math.max(0, Math.ceil((signalUntilMs - now) / 1000))),
+    getRateLimitBlockKind: () => Promise.resolve("github"),
+    readGraphqlQuota: () =>
+      Promise.resolve({
+        limit: 5000,
+        remaining: quotaRemaining,
+        reset: Math.floor(now / 1000) + 1800,
+      }),
+    processIssue: async () => {
+      const first = ++processed === 1;
+      await new Promise((r) => setTimeout(r, 5));
+      if (first) signalUntilMs = now + signalSeconds * 1000;
+      now += 1_000;
+      // A failure, so no settle sleep (Issue #178) outlasts the signal.
+      return { ok: true, value: { success: false } };
+    },
+  });
+  return { deps, logs, processed: () => processed };
+}
+
+Deno.test("slot pool - a secondary cool-down 60 s away with runway left: the slot waits it out and claims; the pool does not drain (Issue #5743)", async () => {
+  const { deps, logs, processed } = signalAfterFirstClaim(60, 4900);
+  await runOneCycle(deps, 2);
+  assertEquals(
+    processed(),
+    6,
+    `every queued issue is claimed after the cool-down; logs: ${
+      logs.join(" | ")
+    }`,
+  );
+  assert(
+    !logs.some((m) => m.includes("draining the pool")),
+    `a burst cool-down drained the pool; logs: ${logs.join(" | ")}`,
+  );
+  assert(
+    logs.some((m) => m.includes("secondary (burst) cool-down")),
+    `the wait is not named in the log; logs: ${logs.join(" | ")}`,
+  );
+});
+
+Deno.test("slot pool - the primary quota latched past the cycle deadline still drains the pool (Issue #5743)", async () => {
+  const config = createDefaultRunCoreConfig();
+  const { deps, logs, processed } = signalAfterFirstClaim(
+    config.runDurationSeconds * 2,
+    0,
+  );
+  await runOneCycle(deps, 2);
+  assert(
+    processed() <= 2,
+    `processed ${processed()} — claimed after the quota ran out; logs: ${
+      logs.join(" | ")
+    }`,
+  );
+  assert(
+    logs.some((m) => m.includes("draining the pool")),
+    `the pool did not drain; logs: ${logs.join(" | ")}`,
+  );
+});
+
+Deno.test("slot pool - a spent hourly quota drains the pool even when its reset falls inside the cycle (Issue #5743)", async () => {
+  const { deps, logs } = signalAfterFirstClaim(600, 0);
+  await runOneCycle(deps, 2);
+  assert(
+    logs.some((m) => m.includes("draining the pool")),
+    `the pool did not drain; logs: ${logs.join(" | ")}`,
+  );
+  assert(
+    !logs.some((m) => m.includes("secondary (burst) cool-down")),
+    "a spent quota is not waited out in the slot",
+  );
+});
+
+Deno.test("slot pool - a cool-down whose reset is beyond the cycle's runway drains the pool (Issue #5743)", async () => {
+  const config = createDefaultRunCoreConfig();
+  const { deps, logs, processed } = signalAfterFirstClaim(
+    config.runDurationSeconds * 2,
+    4900,
+  );
+  await runOneCycle(deps, 2);
+  assert(
+    processed() <= 2,
+    `processed ${processed()} — a slot waited past the deadline; logs: ${
+      logs.join(" | ")
+    }`,
+  );
+  assert(
+    logs.some((m) => m.includes("draining the pool")),
+    `the pool did not drain; logs: ${logs.join(" | ")}`,
+  );
+});
+
+// ============================================================================
 // Memory-pressure slot ceiling (Issue #4179)
 // ============================================================================
 

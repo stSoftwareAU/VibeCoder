@@ -114,6 +114,12 @@ export type RunOutcome =
        * comment can name that branch instead of a generic "WIP preserved".
        */
       preservedWip?: PreservedWip;
+      /**
+       * Fingerprint of a resumed branch the run left unchanged (Issue #5726).
+       * Set only when {@link preservedWip} is absent; a preserved branch
+       * carries its own `workFingerprint`.
+       */
+      workFingerprint?: string;
     }
     | { kind: "no_pr_expected"; phase: string; summary: string }
     /**
@@ -253,6 +259,8 @@ export interface RunOutcomeSource {
    * comment names it; ignored when the run raised a PR.
    */
   preservedWip?: PreservedWip;
+  /** `PhaseState.workFingerprint`: a resumed, unchanged branch (Issue #5726). */
+  workFingerprint?: string;
 }
 
 /** PR number parsed from a GitHub PR URL, or 0. */
@@ -319,6 +327,9 @@ export function deriveRunOutcome(source: RunOutcomeSource): RunOutcome {
     // Only when the work reached a pushed branch (Issue #770) — the source
     // field is set by preservation itself, never guessed from the title.
     ...(source.preservedWip ? { preservedWip: source.preservedWip } : {}),
+    ...(!source.preservedWip && source.workFingerprint
+      ? { workFingerprint: source.workFingerprint }
+      : {}),
   };
 }
 

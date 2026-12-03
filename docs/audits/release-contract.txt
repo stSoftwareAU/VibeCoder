@@ -66,6 +66,7 @@ config host_cache_reclaim_enabled
 config host_cache_reclaim_headroom_gb
 config host_cache_reclaim_min_age_hours
 config host_cache_reclaim_roots
+config host_cache_reclaim_routine_age_hours
 config host_disk_low_floor_gb
 config host_disk_low_floor_percent
 config idle_task_cadence

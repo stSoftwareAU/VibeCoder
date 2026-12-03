@@ -2834,6 +2834,14 @@ async function deferClaimForAdaptiveFloor(
   if (decision.claim) {
     // The floor no longer defers this issue, so its starvation streak ends.
     await deps.clearAdaptiveFloorDeferral?.(key);
+    // Issue #5726: a claim with no floor at all is otherwise silent.
+    if (evidence.decomposeBeforeAgentCall) {
+      log(
+        `[adaptive-floor] ${key}: no adaptive floor — ${
+          decision.evidence.join("; ")
+        }`,
+      );
+    }
     return false;
   }
 
@@ -4498,7 +4506,12 @@ async function runSlot(
       // slots re-checking between claims would otherwise let a ceiling hit
       // during slot A's run go unnoticed by slot B's next claim. A tripped
       // guard drains the whole pool — running slots finish, nobody claims.
-      if (await slotPreClaimGuardTripped(slotId, deps, pool)) return;
+      const guard = await slotPreClaimGuard(slotId, deps, pool, endTime);
+      if (guard === "tripped") return;
+      // A burst cool-down was waited out (Issue #5743): re-run every check —
+      // the deadline, a drain a sibling started, and the guards themselves —
+      // before claiming.
+      if (guard === "waited") continue;
 
       // Memory-pressure ceiling (Issue #4179): when it has dropped below this
       // slot's index, the slot stops before its next claim — the pool shrinks
@@ -5043,14 +5056,22 @@ async function invalidateRepoIssueCache(
  *   and the cycle-level check pauses until reset, as for the serial loop.
  * - GitHub preflight: a limited API refuses the claim the same way.
  *
+ * - A GitHub secondary (burst) cool-down (Issue #5743) does not drain: the
+ *   slot waits out the named reset and re-checks. Only a spent hourly quota,
+ *   or a reset the cycle would not live to see, drains.
+ *
  * A guard that itself throws is reported and treated as "not tripped" — a
  * monitoring fault must not silently halt the fleet.
+ *
+ * @returns `tripped` when the pool must drain, `waited` when the slot waited
+ *   out a burst cool-down and must re-check before claiming, `clear` to claim
  */
-async function slotPreClaimGuardTripped(
+async function slotPreClaimGuard(
   slotId: string,
   deps: RunCoreDeps,
   pool: SlotPoolState,
-): Promise<boolean> {
+  endTime: number,
+): Promise<"clear" | "tripped" | "waited"> {
   try {
     if (deps.checkSpendCeiling) {
       const ceiling = await deps.checkSpendCeiling();
@@ -5064,7 +5085,7 @@ async function slotPreClaimGuardTripped(
         }
         pool.spendCeilingReached = true;
         pool.draining = true;
-        return true;
+        return "tripped";
       }
     }
     // Host disk (Issue #226): a host short of room must not start more
@@ -5082,7 +5103,7 @@ async function slotPreClaimGuardTripped(
         }
         pool.hostDiskLow = true;
         pool.draining = true;
-        return true;
+        return "tripped";
       }
     }
     // Work-volume fault (Issue #229): a broken filesystem under the clones
@@ -5098,10 +5119,24 @@ async function slotPreClaimGuardTripped(
         }
         pool.workVolumeFaulted = true;
         pool.draining = true;
-        return true;
+        return "tripped";
       }
     }
     if (await deps.isRateLimitActive()) {
+      // Issue #5743: a GitHub burst cool-down is a minute's pause, not the
+      // hour's quota — wait it out in the slot rather than drain the pool
+      // for the rest of the cycle.
+      const burstWaitSeconds = await burstCooldownWaitSeconds(deps, endTime);
+      if (burstWaitSeconds !== null) {
+        deps.log(
+          `[${slotId}] GitHub secondary (burst) cool-down — the hourly quota ` +
+            `is still available; waiting ${burstWaitSeconds}s for the reset, ` +
+            `then re-checking; the pool keeps claiming (Issue #5743).`,
+        );
+        await deps.sleep(burstWaitSeconds * 1000);
+        recordBlockedSlotSeconds("rate_limited", burstWaitSeconds);
+        return "waited";
+      }
       // Issue #925: a slot that stops here is blocked, not idle. Which
       // quota ran out matters — "no GitHub calls left" and "no model tokens
       // left" are different faults — so the signal's own kind
@@ -5116,7 +5151,7 @@ async function slotPreClaimGuardTripped(
         `[${slotId}] Rate limit signal active — no further claims; draining the pool.`,
       );
       pool.draining = true;
-      return true;
+      return "tripped";
     }
     const preflight = await deps.preflightGitHubRateLimit();
     if (preflight.rateLimited) {
@@ -5126,7 +5161,7 @@ async function slotPreClaimGuardTripped(
         `[${slotId}] GitHub preflight rate-limited (${preflight.message}) — draining the pool.`,
       );
       pool.draining = true;
-      return true;
+      return "tripped";
     }
   } catch (err) {
     deps.log(
@@ -5135,7 +5170,45 @@ async function slotPreClaimGuardTripped(
       }`,
     );
   }
-  return false;
+  return "clear";
+}
+
+/**
+ * How long a slot should wait out an active rate-limit signal instead of
+ * draining the pool, or null when it must drain (Issue #5743).
+ *
+ * A GitHub secondary (burst) cool-down writes the same signal as a spent
+ * hourly quota, with a reset about a minute out. Draining the pool for it
+ * stopped every claim for the rest of the cycle: GRQ-23 made no claims in an
+ * hour with 4,900 points left. The signal is waited out only when all three
+ * hold:
+ *
+ * - it is a GitHub signal, not a model usage limit;
+ * - its reset falls before the cycle's deadline;
+ * - the account still holds the hour's quota, by the same free probe and
+ *   threshold the Issue #1888 stale-latch check uses. A probe that cannot run
+ *   answers "drain", the behaviour before this change.
+ */
+async function burstCooldownWaitSeconds(
+  deps: RunCoreDeps,
+  endTime: number,
+): Promise<number | null> {
+  const kind = await deps.getRateLimitBlockKind?.() ?? "github";
+  if (kind !== "github") return null;
+  const remaining = await deps.getRateLimitRemainingSeconds();
+  if (remaining <= 0) return null;
+  if (deps.now() + remaining * 1000 >= endTime) return null;
+  if (!deps.readGraphqlQuota) return null;
+  let reading: { remaining: number } | null;
+  try {
+    reading = await deps.readGraphqlQuota();
+  } catch {
+    return null;
+  }
+  if (reading === null || reading.remaining < QUOTA_REOPENED_MIN_REMAINING) {
+    return null;
+  }
+  return remaining;
 }
 
 /** The pressure-derived slot ceiling, or the configured count when absent. */

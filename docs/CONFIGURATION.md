@@ -2471,7 +2471,26 @@ is any one of: preserved WIP on the issue branch, a previous attempt whose
 recorded outcome was `timeout` in `execute`, or a label from
 `claim_long_job_labels`. It is read once per candidate from the issue's labels
 and the fleet's own release comments — comments from other authors are ignored,
-so a marker cannot be forged to keep an issue from being claimed.
+so a marker cannot be forged to keep an issue from being claimed. The one
+`gh issue view` call requests `labels,comments,body`: the body carries the
+analysis-only marker the self-heal decision needs.
+
+One verdict removes the floor instead of raising it (Issue #5726). The floor
+also reads the self-heal decision the execute phase uses
+(`decideSelfHealRecovery`, through `decideSelfHealFromThread`). Only a
+`decompose` verdict is used at claim time: the issue is then claimed with no
+adaptive floor (required runway 0), because the next run hands it to planning
+before any billed agent call and needs no execute runway. The claim logs one
+`[adaptive-floor]` line naming the issue and that evidence, for example
+`[adaptive-floor] o/r#222: no adaptive floor — repeated no-progress timeouts:
+the next run hands the issue to planning before any agent call (Issue #5726)`.
+Every other verdict (`resume`, `narrow-scope`, `proceed`, `defer-external`)
+leaves the floor as above. A reply without a `body` string is a lookup error:
+it is logged and the claim proceeds on the plain runway floor. The claim-time
+read can be stale, so the execute phase re-reads the decision and is what
+actually hands off; if that hand-off is refused or fails it falls back to
+`narrow-scope` on whatever runway is left, and the hard-cap kill preserves the
+work as usual.
 
 ```mermaid
 flowchart TD
@@ -3758,7 +3777,9 @@ heal at one floor and claim at another.
 A host short of its claiming floor plus the 25 GB cargo build headroom
 (Issue #4540) first reclaims regenerable build caches (stale `target/`
 directories and their kind), before any work volume is considered for
-recreation. The reclaim is on by default and is configured only in
+recreation. Every launch, whatever the free space, also runs a routine sweep
+that removes caches idle past `host_cache_reclaim_routine_age_hours`
+(Issue #5744). The reclaim is on by default and is configured only in
 `.config.json`; there is no environment variable for it. See
 [Host build caches are reclaimed before a work volume is touched](CONTAINER.md#host-build-caches-are-reclaimed-before-a-work-volume-is-touched-issue-4498)
 for what is removed and where.
@@ -3767,6 +3788,7 @@ for what is removed and where.
 | --- | --- | --- |
 | `host_cache_reclaim_enabled` | `true` | `false` switches the reclaim off entirely. |
 | `host_cache_reclaim_min_age_hours` | `24` | A candidate cache must be at least this many hours old. |
+| `host_cache_reclaim_routine_age_hours` | `168` | On every launch, a cache idle at least this many hours is removed whatever the free space (Issue #5744). |
 | `host_cache_reclaim_headroom_gb` | `10` | Free space, beyond the claiming floor, the reclaim aims for before it stops. The 25 GB cargo build headroom applies when it is larger (Issue #4540). |
 | `host_cache_reclaim_roots` | none | Extra absolute directories to search, in addition to the built-in locations. |
 
@@ -3774,6 +3796,7 @@ for what is removed and where.
 {
   "host_cache_reclaim_enabled": true,
   "host_cache_reclaim_min_age_hours": 24,
+  "host_cache_reclaim_routine_age_hours": 168,
   "host_cache_reclaim_headroom_gb": 10,
   "host_cache_reclaim_roots": ["/Volumes/scratch/builds"]
 }

@@ -47,7 +47,9 @@ Deno.test("the plain shared harness answers reclaim-host-caches itself on a host
   }
 });
 
-Deno.test("the plain shared harness does not reclaim on a host above its floor (#4500 review)", async () => {
+Deno.test("the plain shared harness answers reclaim-host-caches itself on a host above its floor too (Issue #5744)", async () => {
+  // Every launch now runs the routine sweep, so the stub must answer on a
+  // roomy host as well: the real command would sweep this host's own /tmp.
   const harness = await setupHarness({
     STUB_IMAGE_INSPECT_EXIT: "1",
     STUB_DF_AVAIL_KB: String(100 * 1024 * 1024),
@@ -59,8 +61,8 @@ Deno.test("the plain shared harness does not reclaim on a host above its floor (
   try {
     const outcome = await runLauncher(harness, BASH_LAUNCHER);
     assertEquals(outcome.code, 0, outcome.stderr);
-    assertEquals(outcome.stderr.includes(SENTINEL), false);
-    assertEquals(await recorded(harness, "reclaim-host-caches"), null);
+    assertStringIncludes(outcome.stderr, SENTINEL);
+    assert(await recorded(harness, "reclaim-host-caches"));
   } finally {
     await harness.cleanup();
   }
