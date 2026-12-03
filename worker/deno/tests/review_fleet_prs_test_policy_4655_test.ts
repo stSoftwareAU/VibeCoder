@@ -49,6 +49,8 @@ import {
 import { postTestPolicy } from "../../../.claude/skills/review-fleet-prs/scripts/post.ts";
 
 const SHA = "a".repeat(40);
+// The compare answer's merge base (Issue #5692); contents read there are base contents.
+const MERGE_BASE = "b".repeat(40);
 const REQUIRED = "Retries must run three times before the job is marked failed";
 const ISSUE_BODY =
   `Acceptance:\n- ${REQUIRED}.\n- The old two-retry default is gone.`;
@@ -100,6 +102,8 @@ const PR_VIEW = {
 };
 
 interface Fx {
+  // Files the compare answer lists (Issue #5692); default none.
+  compareFiles?: { filename: string; status: string }[];
   pr?: Record<string, unknown>;
   prError?: Error;
   issues?: Record<string, Record<string, unknown> | Error>;
@@ -195,6 +199,12 @@ function answer(args: string[], fx: Fx): string {
     if (v instanceof Error) throw v;
     return JSON.stringify(v);
   }
+  if (/^repos\/[^/]+\/[^/]+\/compare\//.test(endpoint)) {
+    return JSON.stringify({
+      merge_base: MERGE_BASE,
+      files: fx.compareFiles ?? [],
+    });
+  }
   const file = /^repos\/([^/]+\/[^/]+)\/contents\/(.+)\?ref=(.+)$/.exec(
     endpoint,
   );
@@ -204,7 +214,7 @@ function answer(args: string[], fx: Fx): string {
     );
     const ref = decodeURIComponent(file[3]!);
     // A sha reads the head; anything else is a base branch name.
-    const contents = /^[0-9a-f]{40}$/.test(ref)
+    const contents = /^[0-9a-f]{40}$/.test(ref) && ref !== MERGE_BASE
       ? { ...DEFAULT_CONTENTS, ...fx.contents }
       : { ...DEFAULT_BASE, ...fx.base };
     const v = contents[path];
@@ -1880,15 +1890,22 @@ Deno.test("negative: a head commit id that is not 40 hex characters", async () =
 
 Deno.test("negative: a meaningful change with no note at all is sent back, not approved", async () => {
   const pr = { testChanges: { removed: [], edited: ["tests/retry_test.ts"] } };
-  const { result, calls } = await assess([], { pr });
+  const fx = {
+    compareFiles: [{ filename: "tests/retry_test.ts", status: "modified" }],
+  };
+  const { result, calls } = await assess([], { pr, fx });
   assertEquals(result.checked, true);
   assertEquals(result.approved, []);
   assertEquals(result.findings.length, 1);
   assertEquals(result.findings[0]!.file, "tests/retry_test.ts");
   assertFinding(result, "meaningful test change has no review note");
-  assertEquals(calls, []);
+  // Only the regression scan reads (compare and contents); no issue is resolved.
+  assertEquals(
+    calls.filter((c) => !/\/(compare|contents)\//.test(c[1] ?? "")),
+    [],
+  );
   // Legal: the same change with one valid note.
-  assertApproved((await assess([note()], { pr })).result);
+  assertApproved((await assess([note()], { pr, fx })).result);
 });
 
 Deno.test("negative: a meaningful change whose only note was malformed (no file) has no usable note", async () => {
