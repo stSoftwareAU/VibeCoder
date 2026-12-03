@@ -204,6 +204,29 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    The code verifies the cited coverage and the governing issue at the head;
    a claim you make alone never approves a change. The worker's pre-PR
    verifier applies this same policy, because it uses this brief.
+   Judge test changes against the base, including tests the branch gained or
+   lost when it merged the base branch: a merge resolution that drops or
+   rewrites a base test is meaningful. Issue text alone does not justify an
+   `expected-value` change when the base branch changed that expectation after
+   the issue was filed; that is unjustified unless a newer governing issue
+   requires it (Issue #5692). The fleet reviewer's code checks, whatever you
+   classified the change as: (a) each edited test file is compared at the head
+   with the merge base. Fewer recognised declarations or assertions at the
+   head, or new evidence an existing test is disabled, is a finding without a
+   `testChangeNotes` entry. New conditional cases and moved skip markers are
+   not losses; ambiguous skip changes require judgement. Another changed
+   test file's gains count, so moving or re-wrapping a statement is not a
+   loss, but commenting it out is. A
+   statement changed in place is left to your classification above: a rename
+   is `trivial` and a stricter expectation `tightened`, needing no entry, but
+   a change you report as `none` is a finding. An edited file it cannot read is
+   reported as not scanned, also a finding without an entry. (b) For an
+   `expected-value` note whose quote is found in a governing issue and whose
+   file lost statements, a finding when a replaced statement was introduced by
+   a base commit since that issue was created that does not cite a governing
+   issue holding the quote (parent snapshots walked newest first, renames
+   followed), or when that check cannot run.
+   The pre-PR verifier does not run these code checks.
 6. {{PREVIOUS_FINDINGS}}
 7. Repo review checklists: {{REVIEW_CHECKLISTS}}
    When that is empty, the repo has no checklist that applies to this
