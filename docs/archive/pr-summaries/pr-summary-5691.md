@@ -10,9 +10,8 @@ stale test green by reverting the base's fix.
 The changes:
 
 - `DELIVERED_FIX_REPAIR_RULE` (`worker/deno/lib/delivered_fix_guard.ts`) is
-  still the rule's only owner. It now also applies when "a failing test expects
-  a value or behaviour the base branch changed after this branch's merge base
-  with it".
+  still the rule's only owner. It now applies to stale expectations contradicted
+  by the current trusted base, even after that base has been merged.
 - `buildCiFixPrompt` (`worker/deno/lib/prompt_builder.ts`) substitutes the rule
   into the new `{{DELIVERED_FIX_REPAIR_RULE}}` slot of
   `prompts/ci_fix/prompt.md`.
@@ -28,9 +27,8 @@ imports the merged tree's own `src/caps.ts` and `src/replay.ts` and requires
 `REPLAY_BUDGET` to equal the delivered `SAFETY_CAP` of 2,200. Two smaller fixes
 came from the standards review:
 
-- the CI-fix prompt's `gh api …/compare` command now asks for each file's patch
-  (`--jq '.files[] | {filename, patch}'`), where before it listed only file
-  names and pointed at a patch the call did not return;
+- the CI-fix prompt now reads current base files and history rather than relying
+  on an API comparison that can be empty after synchronization;
 - the doc comment on `DELIVERED_FIX_REPAIR_RULE` now names the merge-time repair
   round, which gets the rule through `describeDeliveredFixFindings`.
 
@@ -211,6 +209,7 @@ regressions in older PRs and milestone rollups.
 
 The repair rule now covers already-synchronised PRs. The prompt directs comparison
 with current base files and delivered-fix history, not just post-merge-base
-changes. Added a rendered-prompt regression for the already-synchronised case.
+changes. Added a real temporary-Git fixture with an empty base comparison, stale replay
+expectation and current base test, and checked the rendered repair instructions.
 This is guidance, not proof that an arbitrary agent follows it; no deterministic
 CI-repair enforcement is claimed. Full CI has not been independently rerun here.
