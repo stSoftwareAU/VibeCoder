@@ -57,9 +57,10 @@ the fleet demonstration are still open (see Acceptance Criteria).
   scheduled tracker promotes the issue to actionable instead. The tracking-issue
   body says `per canonical policy — no numerical deadline is defined yet`.
 - **JSR packages are reported as "not covered by any advisory feed", never as
-  clean, and they do not fail the PR.** No advisory feed covers JSR. Failing
-  every PR on them would block all work, which the owner's "I don't want a
-  backlog of PRs" rules out.
+  clean, and they do not fail the PR.** Both `advisory-qualify` (in the job
+  summary) and `advisory-track` (in its result message) give the count. No
+  advisory feed covers JSR. Failing every PR on them would block all work, which
+  the owner's "I don't want a backlog of PRs" rules out.
 - **Exposure is compared per package version and inventory, not through the full
   graph path.** A version or inventory that is new for an advisory key counts as
   increased exposure and fails.
@@ -226,7 +227,8 @@ flowchart TD
   - `worker/deno/tests/advisory_lifecycle_test.ts`
   - `worker/deno/tests/advisory_qualify_test.ts`
   - `worker/deno/tests/advisory_track_test.ts` (redaction, full-page listing,
-    non-tracker issues ignored)
+    non-tracker issues ignored, uncovered JSR packages reported in the result
+    message)
   - `worker/deno/tests/osv_advisory_scan_test.ts`
   - `worker/deno/tests/deno_lock_inventory_test.ts`
 - **Edited tests:**
@@ -253,7 +255,10 @@ flowchart TD
   - No behaviour assertion was removed.
 - **Targeted run on the head:** the advisory, OSV, audit-config, release-age and
   echo-consumer tests gave 300 passed, 0 failed. The alert-feed tests gave 77
-  passed, 0 failed.
+  passed, 0 failed. After the JSR fix, `advisory_track_test.ts`,
+  `advisory_qualify_test.ts` and `advisory_lifecycle_test.ts` gave 77 passed, 0
+  failed. The new JSR test was red-checked: with the `advisory_track.ts` change
+  removed it fails.
 - **Full gate:** `./quality.sh < /dev/null` on `e43fcecad` gave
   `Result: PASSED (with skipped checks)`. Config integration and checkov were
   skipped. An earlier run on `2a9806d24` failed "redact before truncate"; that

@@ -148,6 +148,7 @@ export async function runAdvisoryTrack(
   try {
     // 1. Scan every lock; any failure stops before a single write.
     const findings: ExposureFinding[] = [];
+    const uncoveredJsr: string[] = [];
     for (const lock of locks) {
       const configPath = lock.includes("/")
         ? `${lock.slice(0, lock.lastIndexOf("/"))}/deno.json`
@@ -164,11 +165,13 @@ export async function runAdvisoryTrack(
           `scan failed for ${lock}: ${errorText(error)}`,
         );
       }
-      const { scan } = await scanLockText(lockText, lock, resolver, deps.osv);
+      const scanned = await scanLockText(lockText, lock, resolver, deps.osv);
+      const { scan } = scanned;
       if (scan.kind === "failed") {
         throw new TrackFailure(`scan failed for ${lock}: ${scan.reason}`);
       }
       findings.push(...scan.findings);
+      uncoveredJsr.push(...scanned.uncoveredJsr);
     }
     const merged = mergeExposureFindings(findings);
 
@@ -351,13 +354,17 @@ export async function runAdvisoryTrack(
       }
       taken.push(describe(action));
     }
+    // JSR has no advisory feed: say so, never imply the packages are clean.
+    const jsrNote = uncoveredJsr.length > 0
+      ? `\n${uncoveredJsr.length} JSR packages are not covered by any advisory feed and were not scanned`
+      : "";
     return {
       success: true,
-      message: taken.length === 0
+      message: (taken.length === 0
         ? "advisory-track: no tracking issue changes needed"
         : `advisory-track: ${taken.length} action(s)\n${
           taken.map((t) => `- ${t}`).join("\n")
-        }`,
+        }`) + jsrNote,
     };
   } catch (error: unknown) {
     if (error instanceof TrackFailure) {

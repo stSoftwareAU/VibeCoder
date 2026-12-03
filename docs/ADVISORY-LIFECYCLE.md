@@ -46,8 +46,9 @@ Behaviour of each job:
   gate. Its failure notifier runs with `--outage-only`: an advisory finding
   files no generic issue (`advisory-tracking` tracks it per advisory), while an
   outage or an unclassifiable log still files one.
-- JSR packages have no advisory feed. Both commands report them as not covered
-  by any feed, never as clean.
+- JSR packages have no advisory feed. Both commands report how many there are as
+  not covered by any feed, never as clean: `advisory-qualify` in its verdict and
+  job summary, `advisory-track` in its result message.
 
 ### Least privilege
 

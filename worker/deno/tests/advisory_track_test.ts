@@ -423,3 +423,29 @@ Deno.test("issue bodies have secrets redacted, keep the marker and the rest of t
   assertEquals(parseTrackingMarker(body)!.state, "deferred");
   assertEquals(parseTrackingMarker(body)!.dependencyKey, "npm:lodash");
 });
+
+Deno.test("JSR packages are reported as not covered by any feed, never as clean", async () => {
+  const h = harness({
+    files: {
+      [LOCK]: JSON.stringify({
+        version: "5",
+        npm: { "lodash@4.17.20": {} },
+        jsr: { "@std/assert@1.0.13": {}, "@std/path@1.1.0": {} },
+      }),
+      "worker/deno/deno.json": CONFIG,
+    },
+  });
+  const r = await runAdvisoryTrack(OPTIONS, h.deps);
+  assertEquals(r.success, true);
+  assertStringIncludes(
+    r.message,
+    "2 JSR packages are not covered by any advisory feed and were not scanned",
+  );
+});
+
+Deno.test("a lock with no JSR section adds no JSR line", async () => {
+  const h = harness({});
+  const r = await runAdvisoryTrack(OPTIONS, h.deps);
+  assertEquals(r.success, true);
+  assertEquals(r.message.includes("JSR"), false);
+});
