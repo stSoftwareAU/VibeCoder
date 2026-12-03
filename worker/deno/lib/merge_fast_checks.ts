@@ -40,6 +40,7 @@ import {
   detectRemoteModuleGap,
   detectRustToolchainGap,
   findTypeCheckProjects,
+  isFormattingOnlyDenoManifest,
   keepOutputTail,
   readManifestTasks,
 } from "./milestone_merge_gate.ts";
@@ -356,11 +357,10 @@ export async function planFastChecks(
       continue;
     }
     const typeCheck = typeCheckArgs.get(project.dir);
-    // findTypeCheckProjects omits only a Deno project with no `check` task
-    // above a nested Deno project, which is checked with its own config
-    // (Issue #5749). Any other miss is a bug: a silent skip here would be a
-    // check that never ran.
+    // Only the formatting-only outer manifest is intentionally omitted.
+    // Any other miss is a bug, not permission to skip a check.
     const omittedOuter = typeCheck === undefined &&
+      await isFormattingOnlyDenoManifest(project.manifest) &&
       manifests.some((other) =>
         other.kind === "deno" && other.dir.startsWith(`${project.dir}/`)
       );
