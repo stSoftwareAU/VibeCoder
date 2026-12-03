@@ -1454,3 +1454,27 @@ Deno.test("adding a conditional test cannot mask disabling an existing named Den
   assertFinding(r, "test protection removed with no review note");
   assertFinding(r, "ignore: true");
 });
+
+Deno.test("changing an existing conditional ignore is not proof of lost protection", async () => {
+  const path = "tests/fee_test.ts";
+  const base =
+    'Deno.test({\n  name: "fee",\n  ignore: Deno.build.os === "windows",\n  fn() {\n    assertEquals(fee(), 5);\n  },\n});\n';
+  const reworded = base.replace('=== "windows"', "=== 'windows'");
+  const wider = base.replace(
+    '=== "windows"',
+    '=== "windows" || Deno.build.os === "darwin"',
+  );
+  for (const [before, after] of [[base, reworded], [wider, base]]) {
+    const r = await assess({
+      base: { [path]: before },
+      head: { [path]: after },
+    });
+    assertEquals(r.findings, []);
+  }
+  const disabled = base.replace('Deno.build.os === "windows"', "true");
+  const r = await assess({
+    base: { [path]: base },
+    head: { [path]: disabled },
+  });
+  assertFinding(r, "test protection removed with no review note");
+});
