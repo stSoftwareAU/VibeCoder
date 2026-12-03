@@ -430,7 +430,10 @@ the owner is separately scoped work; do not attach it to ordinary PR runs.
    block the pull request for this was removed (Issue #4234). The requirement
    shows the new value is right, not that the edited test still checks
    anything: each edited expectation must preserve meaningful protection under
-   **An edited expectation must still go red without its guard** below.
+   **An edited expectation must still go red without its guard** below. The
+   rule holds on every path that changes a test, including tests gained by
+   merging the base branch; see **Every path that changes a test keeps the base's protection** below
+   (Issue #5692).
 4. Every test must exercise real code: source a module, call a function with
    test data, and assert on results, exit codes, or side effects. Tests should
    continue to pass when the implementation is refactored without changing its
@@ -944,6 +947,42 @@ and positive and negative cases; restore a lost assertion or move the lost
 check to a test that still covers it. Record the remaining coverage in the
 Test Plan. Losing meaningful regression protection is a blocking self-review
 finding; a synthetic break of each edited expectation is not required.
+
+**Every path that changes a test keeps the base's protection (Issue #5692).**
+The test-change rule applies on issue implementation, review-fix, CI repair,
+conflict resolution and milestone rollup alike, and covers tests the branch
+gained by merging the base branch: a merge resolution that drops or rewrites a
+base test is lost protection. An issue's text authorises a new expected value
+only while no newer trusted contract supersedes it: when the base branch
+changed that expectation after the issue was filed, keep the newer expectation
+or cite a newer governing issue that requires the change. The fleet reviewer
+checks this deterministically, whatever the model classified the test change
+as. (a) Each edited test file is compared at the PR head with the merge base.
+Declarations, assertions and skip markers it recognises (Deno/JS, Python, Go,
+Rust, Java/Kotlin, bats/shell and Pester shapes) are matched with comments
+blanked and string, template and regex contents masked. Another changed test
+file is credited only with what it gained over its own merge base, so a
+re-wrapped or moved statement is not lost, but a commented-out one is. A
+demonstrated loss (fewer declarations or fewer assertions at the head, or
+new evidence an existing test is disabled) is a finding without a test-change
+note. New conditional tests and moved skip markers are not losses. Named
+Deno object registrations are matched by name; ambiguous skip changes in
+other recognised forms remain for model review. A statement changed in place (a rename, a reworded or
+tightened assertion) is left to the review's classification; it is a finding
+only when the review reported no test change at all. An edited file it cannot
+read (over its read cap, unreadable, or missing from the compare list) is
+reported as not scanned, also a finding when the file has no note. A file with
+no recognised statements has nothing to lose and passes unreported. Known
+limits, left to the model's review: an assertion disabled by dead code
+(`if (false)`) or an early `return`, and a removal offset by an added
+statement of the same kind in the same file. (b) For an `expected-value` note whose quote
+is found in a governing issue and whose file lost statements, it is a finding
+when the current replaced statement was introduced by a base commit since the
+issue was created that does not cite a governing issue holding the quote.
+Walk parent snapshots newest first, following base renames; when that check cannot run, it
+is a finding too. Identical source lines or call counts are never demanded; a
+moved or replacement test, and removal of a "how" assertion, stay allowed with
+a note.
 
 **A test must be able to fail on the wrong input.** An assertion that
 something does *not* happen needs a fixture containing the forbidden thing:
