@@ -536,7 +536,7 @@ Deno.test("distinct multiline imports added on both sides share an opening line 
   });
 });
 
-Deno.test("the same multiline import added on both sides is regressed, naming its opening line", async () => {
+Deno.test("the same multiline import added on both sides is regressed, naming its declaration", async () => {
   await withTempDir(async (dir) => {
     const { outcome, merged } = await mergedOutcome(
       dir,
@@ -550,7 +550,7 @@ Deno.test("the same multiline import added on both sides is regressed, naming it
     if (outcome.status !== "regressed") return;
     assertEquals(
       outcome.findings.map((f) => [f.kind, f.evidence]),
-      [["duplicates-delivered-line", "import {"]],
+      [["duplicates-delivered-line", 'import { readFile, } from "node:fs/promises";']],
     );
   });
 });
@@ -613,5 +613,38 @@ Deno.test("a comment between two real copies does not hide the duplicated declar
       outcome.findings.map((f) => [f.kind, f.evidence]),
       [["duplicates-delivered-line", declaration]],
     );
+  });
+});
+
+Deno.test("different complete imports binding the same local identifier are regressed", async () => {
+  await withTempDir(async (dir) => {
+    const { outcome } = await mergedOutcome(
+      dir,
+      TS_PATH,
+      { aboveFirst: FS_IMPORT, editFirst: true },
+      {
+        aboveSecond: 'import {\n  resolve as readFile,\n} from "node:path";',
+        editSecond: true,
+      },
+    );
+    assertEquals(outcome.status, "regressed");
+    if (outcome.status !== "regressed") return;
+    assertEquals(outcome.findings.map((f) => f.kind), [
+      "duplicates-delivered-line",
+    ]);
+    assertStringIncludes(outcome.findings[0]!.evidence, "readFile");
+  });
+});
+
+Deno.test("an unterminated lexical scan never falls back to raw comment examples", async () => {
+  await withTempDir(async (dir) => {
+    const sample = "/*\nconst SAMPLE = true;\n*/";
+    const { outcome } = await mergedOutcome(
+      dir,
+      TS_PATH,
+      { aboveFirst: sample, editFirst: true },
+      { aboveSecond: sample + "\nconst example = \x60", editSecond: true },
+    );
+    assertEquals(outcome.status, "clear");
   });
 });
