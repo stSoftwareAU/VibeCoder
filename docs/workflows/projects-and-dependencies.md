@@ -100,6 +100,8 @@ A deployment prerequisite can wait in a loop that is not a cycle of `Depends on`
 2. **Raise the partial rollup** — The worker raises the milestone's partial rollup (Issue #2830) through the normal review, CI and merge gates. An already-open marked partial rollup is reused, so restarts and concurrent scans do not raise a second one.
 3. **Hold, then resume** — The waiting issue stays open and is held without agent runs. Once the rollup lands and the delivered revision has a successful production deployment, the gate is satisfied at the next scan and the issue resumes. Nothing is closed and no protected environment is bypassed.
 
+A prerequisite already merged into the default branch does not justify another partial rollup while deployment is pending. Verification still requires successful GitHub production deployment evidence. Repositories that publish only a release tag or manifest (including VibeCoder tooling) must not automatically declare this hold until an authoritative production delivery signal is available; a release tag alone is not evidence that the tooling is deployed.
+
 True open-issue cycles keep the circular-dependency handling above.
 
 ```mermaid
