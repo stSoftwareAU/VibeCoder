@@ -264,3 +264,13 @@ The test covers pending, failed, queued, waiting and successful states.
 Repositories without GitHub production deployment records remain blocked;
 alternative deployment evidence adapters and census alignment are not included.
 The changes have not been independently run through the full quality gate.
+
+## Idle diagnostics and rollup review follow-up
+
+The claim gate, idle census and diagnostics now use the same production
+revision lookup. Missing evidence keeps the deployment prerequisite held,
+independent of milestone closure; successful evidence releases it. The
+pure census and classifier tests cover both states. The rollup test fake now
+persists the verification issue, the created PR and its arming state; assertions
+check those outcomes after repeated scans, not mock calls. Full CI remains
+required. Repositories without production deployment records remain blocked.

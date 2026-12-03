@@ -286,7 +286,7 @@ Deno.test("buildMilestoneDependencyGraph - a direct lookup that is not JSON fail
 });
 
 Deno.test("buildMilestoneDependencyGraph - a deployment prerequisite is read and resolved through the closed listing (Issue #5725)", async () => {
-  const { gh, calls } = scriptedGh(
+  const { gh } = scriptedGh(
     [openIssue(20, "Requires deployment of #10", "M")],
     [{
       number: 10,
@@ -309,13 +309,12 @@ Deno.test("buildMilestoneDependencyGraph - a deployment prerequisite is read and
   assertEquals(graph.closedDependencies, [{ number: 10, milestone: "M" }]);
   assertEquals(graph.landedDependencies, []);
   assertEquals(lines, []);
-  assertEquals(apiCalls(calls), []);
 });
 
 /** A fake `gh` for one same-milestone deployment deadlock: V=20 in "M"
  * requires deployment of closed #10 in "M", and "M" has a milestone branch
  * with no partial rollup yet. It models the partial rollup's ref, compare,
- * PR list and PR create, and records every call so no issue edit is missed. */
+ * PR list, PR create, auto-merge arming, and the verification issue's state. */
 const M_BRANCH = "milestone/m";
 const M_TIP = "abcdef1234567890abcdef1234567890abcdef12";
 const M_SNAPSHOT = "partial-rollup/m-abcdef1";
@@ -326,24 +325,41 @@ interface FakeRollupPr {
   headRefName: string;
   body: string;
   state: "OPEN" | "MERGED";
+  armed: boolean;
   author: { login: string };
 }
 
 function deploymentGh(): {
   gh: (args: string[]) => Promise<string>;
-  calls: string[][];
   prs: FakeRollupPr[];
+  verification: { state: "OPEN" | "CLOSED"; body: string; milestone: string };
+  armCreatedPr: (url: string, snapshot: string) => Promise<void>;
 } {
-  const calls: string[][] = [];
+  const verification: { state: "OPEN" | "CLOSED"; body: string; milestone: string } = {
+    state: "OPEN",
+    body: "Requires deployment of #10",
+    milestone: "M",
+  };
   const prs: FakeRollupPr[] = [];
   const refs = new Map<string, string>([[M_BRANCH, M_TIP]]);
   const gh = (args: string[]): Promise<string> => {
-    calls.push(args);
     const flag = (name: string) => args[args.indexOf(name) + 1] ?? "";
     if (args[0] === "issue" && args[1] === "list" && args.includes("open")) {
       return Promise.resolve(
-        JSON.stringify([openIssue(20, "Requires deployment of #10", "M")]),
+        JSON.stringify(verification.state === "OPEN"
+          ? [openIssue(20, verification.body, verification.milestone)]
+          : []),
       );
+    }
+    if (args[0] === "issue" && args[2] === "20") {
+      if (args[1] === "close") verification.state = "CLOSED";
+      if (args[1] === "edit" && args.includes("--body")) {
+        verification.body = flag("--body");
+      }
+      if (args[1] === "edit" && args.includes("--milestone")) {
+        verification.milestone = flag("--milestone");
+      }
+      return Promise.resolve("");
     }
     if (args[0] === "issue" && args[1] === "list" && args.includes("closed")) {
       return Promise.resolve(JSON.stringify([{
@@ -367,6 +383,7 @@ function deploymentGh(): {
         headRefName: flag("--head"),
         body: flag("--body"),
         state: "OPEN",
+        armed: false,
         author: { login: "bot" },
       });
       return Promise.resolve(`https://github.com/${REPO}/pull/${number}\n`);
@@ -397,13 +414,26 @@ function deploymentGh(): {
     }
     return Promise.reject(new Error(`unexpected gh call: ${args.join(" ")}`));
   };
-  return { gh, calls, prs };
+  return {
+    gh,
+    prs,
+    verification,
+    armCreatedPr: (url, snapshot) => {
+      const pr = prs.find((pr) =>
+        url === `https://github.com/${REPO}/pull/${pr.number}` &&
+        snapshot === pr.headRefName
+      );
+      if (!pr) return Promise.reject(new Error("PR does not exist"));
+      pr.armed = true;
+      return Promise.resolve();
+    },
+  };
 }
 
 function raiseOptions(
   gh: (args: string[]) => Promise<string>,
   log: (message: string, level?: string) => void,
-  armed: string[][],
+  armCreatedPr: ReturnType<typeof deploymentGh>["armCreatedPr"],
 ) {
   return {
     repo: REPO,
@@ -412,32 +442,38 @@ function raiseOptions(
     ghCommandFn: gh,
     log,
     authorOptions: { fleetAuthors: ["bot"] },
-    armCreatedPr: (prUrl: string, snapshotBranch: string) => {
-      armed.push([prUrl, snapshotBranch]);
-      return Promise.resolve();
-    },
+    armCreatedPr,
     readDeliveredIssues: () => Promise.resolve([]),
   };
 }
 
-function isCreate(args: string[]): boolean {
-  return args[0] === "pr" && args[1] === "create";
-}
-
-function isIssueMutation(args: string[]): boolean {
-  return args[0] === "issue" && (args[1] === "close" || args[1] === "edit");
+function assertPersistedDeploymentRollup(fake: ReturnType<typeof deploymentGh>): void {
+  assertEquals(fake.prs.map(({ number, headRefName, state, armed }) => ({
+    number,
+    headRefName,
+    state,
+    armed,
+  })), [{
+    number: 500,
+    headRefName: M_SNAPSHOT,
+    state: "OPEN",
+    armed: true,
+  }]);
+  assertStringIncludes(fake.prs[0]!.body, partialRollupMarker("M"));
+  assertEquals(fake.verification, {
+    state: "OPEN",
+    body: "Requires deployment of #10",
+    milestone: "M",
+  });
 }
 
 Deno.test("raiseDeadlockPartialRollups - a same-milestone deployment deadlock raises one partial rollup for M (Issue #5725)", async () => {
   const fake = deploymentGh();
   const { log, lines } = captureLog();
-  const armed: string[][] = [];
 
-  await raiseDeadlockPartialRollups(raiseOptions(fake.gh, log, armed));
+  await raiseDeadlockPartialRollups(raiseOptions(fake.gh, log, fake.armCreatedPr));
 
-  assertEquals(fake.calls.filter(isCreate).length, 1);
-  assertEquals(fake.prs.map((pr) => pr.headRefName), [M_SNAPSHOT]);
-  assertEquals(armed, [[M_PR_URL, M_SNAPSHOT]]);
+  assertPersistedDeploymentRollup(fake);
   assertEquals(lines, [
     {
       message:
@@ -453,20 +489,17 @@ Deno.test("raiseDeadlockPartialRollups - a same-milestone deployment deadlock ra
   ]);
   assertStringIncludes(lines[0]?.message ?? "", `in ${REPO}: #20 requires`);
   assertStringIncludes(lines[0]?.message ?? "", "requires deployment of #10");
-  assertEquals(fake.calls.filter(isIssueMutation), []);
 });
 
 Deno.test("raiseDeadlockPartialRollups - a second scan with the PR already open creates nothing and never touches issue V (Issue #5725)", async () => {
   const fake = deploymentGh();
   const first = captureLog();
   const second = captureLog();
-  const armed: string[][] = [];
 
-  await raiseDeadlockPartialRollups(raiseOptions(fake.gh, first.log, armed));
-  await raiseDeadlockPartialRollups(raiseOptions(fake.gh, second.log, armed));
+  await raiseDeadlockPartialRollups(raiseOptions(fake.gh, first.log, fake.armCreatedPr));
+  await raiseDeadlockPartialRollups(raiseOptions(fake.gh, second.log, fake.armCreatedPr));
 
-  assertEquals(fake.calls.filter(isCreate).length, 1);
-  assertEquals(armed, [[M_PR_URL, M_SNAPSHOT]]);
+  assertPersistedDeploymentRollup(fake);
   assertEquals(second.lines, [
     {
       message:
@@ -480,5 +513,4 @@ Deno.test("raiseDeadlockPartialRollups - a second scan with the PR already open 
         `(snapshot ${M_SNAPSHOT})`,
     },
   ]);
-  assertEquals(fake.calls.filter(isIssueMutation), []);
 });
