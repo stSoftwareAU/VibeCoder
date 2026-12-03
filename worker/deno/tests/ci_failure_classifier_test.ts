@@ -967,3 +967,22 @@ Deno.test("Issue #5751 - a real test failure without an age signal is not an age
   );
   assertEquals(result.category, "code-fix-required");
 });
+
+Deno.test("Issue #5751 - an age error does not hide an independent commit-range secret finding", () => {
+  const result = classifyCiFailure(
+    "quality",
+    [],
+    "ERR_PNPM_NO_MATURE_MATCHING_VERSION\nFingerprint: " +
+      "a".repeat(40) + ":src/config.ts:generic-api-key:12",
+  );
+  assertEquals(result.category, "history-rewrite-required");
+});
+
+Deno.test("Issue #5751 - an age error does not hide an independent assertion failure", () => {
+  const result = classifyCiFailure(
+    "quality",
+    [],
+    "ERR_PNPM_NO_MATURE_MATCHING_VERSION\nAssertionError: expected 5, got 7",
+  );
+  assertEquals(result.category, "code-fix-required");
+});
