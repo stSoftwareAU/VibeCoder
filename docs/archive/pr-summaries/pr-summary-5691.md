@@ -11,8 +11,8 @@ makes three changes.
   such a merge with the evidence.
 - **Affected PRs are found cheaply.** `fetchDeliveredFixOverlap`
   (`worker/deno/lib/delivered_fix_overlap.ts`) reads the GitHub compare API and
-  needs no clone. It compares what the base changed since a PR's merge base
-  with what the PR itself changed, matching by path or by shared module stem.
+  needs no clone. It compares what the base changed since a PR's merge base with
+  what the PR itself changed, matching by path or by shared module stem.
 - **Overlapping PRs are revalidated before GitHub's refresh.** The branch-update
   loop (`executePrBranchUpdates` in `worker/deno/lib/pr_branch_update.ts`) used
   to refresh every behind PR through GitHub's `update-branch`, which the guard
@@ -46,8 +46,8 @@ Some criteria are still partial (see below), so this is Part of #5691.
 - **Overlap is a pre-filter, not a verdict.** A branch file overlaps when its
   path equals a delivered path, or when the two share a module stem once test
   markers are stripped. Stems shorter than 4 characters and common stems
-  (`index`, `main`, `mod`, `lib`, `types`, `utils`, `README`) match by exact path
-  only.
+  (`index`, `main`, `mod`, `lib`, `types`, `utils`, `README`) match by exact
+  path only.
   - An `unknown` answer counts as overlap, which fails closed. That covers a
     compare failure, a missing `files` key and the 300-file limit.
 - **The trial merge leaves no trace.** It detaches at `origin/<branch>`, deepens
@@ -97,25 +97,78 @@ flowchart TD
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — On default-branch delivery of a behaviour fix (especially top-priority), cheaply identify affected in-flight PRs, milestone branches and active issues by relevant contract/changed tests/dependency/code overlap; revalidate only those affected before continuing or merging — evidence: `worker/deno/tests/pr_branch_update_delivered_fix_5691_test.ts`, `worker/deno/tests/delivered_fix_overlap_5691_test.ts` — reviewer: partial — reason: behind PRs are checked by path and stem overlap, and milestone branches pass the guard on every sync; active issues without a branch and contract-level dependency overlap are not identified.
-- **partial** — Compare against current trusted default behaviour and tests; preserve delivered fix unless a later explicitly authorised contract change supersedes it — evidence: `worker/deno/tests/delivered_fix_guard_5691_test.ts::a priority subject and a later author date do not authorise restoring a delivered fix` — reviewer: partial — reason: a PR the trial merge holds is recorded and escalated through the #335 streak, but no repair lane is handed the reconciliation.
-- **partial** — Cover feature PRs, milestone child work, sync/CI repair, conflict resolution and final rollups including clean Git merges — evidence: `worker/deno/tests/trial_merge_delivered_fix_5691_test.ts`, `worker/deno/tests/duplicated_fix_delivered_fix_5691_test.ts::mergeOntoBase undoes a clean merge that duplicates a delivered declaration, and names it` — reviewer: partial — reason: the `behind_target` escalation, the stall-repair sync and the auto-merge sweep still use GitHub's unguarded refresh, and CI-fix repair is covered by prompt wording only.
-- **met** — Deterministic temporary-Git fixture: old milestone introduces a replay consumer/tests with old budget 30,840; default changes approved safety cap to 2,200 — evidence: `worker/deno/tests/delivered_fix_parity_5691_test.ts`, `worker/deno/tests/clean_merge_delivered_fix_5691_test.ts`, `worker/deno/tests/trial_merge_delivered_fix_5691_test.ts` — reviewer: met
-- **met** — No full CI on every sync-back, no rebase/force push, no blanket rejection based on file overlap — evidence: `worker/deno/tests/pr_branch_update_delivered_fix_5691_test.ts` (overlap only triggers a no-push trial; only a guard finding, conflict or unverified result holds) — reviewer: met
-- **partial** — A regression fixture should cover independently implemented equivalent fixes that Git merges into invalid/duplicated source — evidence: `worker/deno/tests/duplicated_fix_delivered_fix_5691_test.ts::a clean merge that keeps two copies of a Rust static is regressed, naming the line and the base fix` — reviewer: partial — reason: joined `format!` argument lists, and declarations whose text differs, are not detected.
-- **unrequested** — without a trial merge wired, an overlapping PR is refreshed with only a warning — reviewer: unrequested — reason: it keeps a caller that omits the dependency working; both production callers wire it.
+- **partial** — On default-branch delivery of a behaviour fix (especially
+  top-priority), cheaply identify affected in-flight PRs, milestone branches and
+  active issues by relevant contract/changed tests/dependency/code overlap;
+  revalidate only those affected before continuing or merging — evidence:
+  `worker/deno/tests/pr_branch_update_delivered_fix_5691_test.ts`,
+  `worker/deno/tests/delivered_fix_overlap_5691_test.ts` — reviewer: partial —
+  reason: behind PRs are checked by path and stem overlap, and milestone
+  branches pass the guard on every sync; active issues without a branch and
+  contract-level dependency overlap are not identified.
+- **partial** — Compare against current trusted default behaviour and tests;
+  preserve delivered fix unless a later explicitly authorised contract change
+  supersedes it — evidence:
+  `worker/deno/tests/delivered_fix_guard_5691_test.ts::a priority subject and a later author date do not authorise restoring a delivered fix`
+  — reviewer: partial — reason: a PR the trial merge holds is recorded and
+  escalated through the #335 streak, but no repair lane is handed the
+  reconciliation.
+- **partial** — Cover feature PRs, milestone child work, sync/CI repair,
+  conflict resolution and final rollups including clean Git merges — evidence:
+  `worker/deno/tests/trial_merge_delivered_fix_5691_test.ts`,
+  `worker/deno/tests/duplicated_fix_delivered_fix_5691_test.ts::mergeOntoBase undoes a clean merge that duplicates a delivered declaration, and names it`
+  — reviewer: partial — reason: the `behind_target` escalation, the stall-repair
+  sync and the auto-merge sweep still use GitHub's unguarded refresh, and CI-fix
+  repair is covered by prompt wording only.
+- **met** — Deterministic temporary-Git fixture: old milestone introduces a
+  replay consumer/tests with old budget 30,840; default changes approved safety
+  cap to 2,200 — evidence:
+  `worker/deno/tests/delivered_fix_parity_5691_test.ts`,
+  `worker/deno/tests/clean_merge_delivered_fix_5691_test.ts`,
+  `worker/deno/tests/trial_merge_delivered_fix_5691_test.ts` — reviewer: met
+- **met** — No full CI on every sync-back, no rebase/force push, no blanket
+  rejection based on file overlap — evidence:
+  `worker/deno/tests/pr_branch_update_delivered_fix_5691_test.ts` (overlap only
+  triggers a no-push trial; only a guard finding, conflict or unverified result
+  holds) — reviewer: met
+- **partial** — A regression fixture should cover independently implemented
+  equivalent fixes that Git merges into invalid/duplicated source — evidence:
+  `worker/deno/tests/duplicated_fix_delivered_fix_5691_test.ts::a clean merge that keeps two copies of a Rust static is regressed, naming the line and the base fix`
+  — reviewer: partial — reason: joined `format!` argument lists, and
+  declarations whose text differs, are not detected.
+- **unrequested** — without a trial merge wired, an overlapping PR is refreshed
+  with only a warning — reviewer: unrequested — reason: it keeps a caller that
+  omits the dependency working; both production callers wire it.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — A new path to an existing outcome keeps that outcome's guards: the trial merge did not deepen the shallow clone before merging — evidence: `worker/deno/lib/git_pull.ts` — reason: fixed in this diff (`ensureHistoryDepth` runs before the merge; a non-conflict merge failure is reported as failed, not conflicted).
-- **violation** — Never Fail Silently: the result of `git merge --abort` was discarded — evidence: `worker/deno/lib/git_pull.ts` — reason: fixed in this diff
-- **violation** — A new path keeps that outcome's guards: the command path left its clone detached after the trial — evidence: `worker/deno/commands/pr_maintenance.ts` — reason: fixed in this diff
-- **violation** — A new path keeps that outcome's guards: a hold skipped the fault event and the #335 streak — evidence: `worker/deno/lib/pr_branch_update.ts` — reason: fixed in this diff (the shared `recordBranchFailureStreak` helper)
-- **violation** — "How" tests are refused: assertions on the fake trial's recorded calls — evidence: `worker/deno/tests/pr_branch_update_delivered_fix_5691_test.ts` — reason: fixed in this diff
-- **violation** — Never Fail Silently: a compare response without `files` read as `[]` — evidence: `worker/deno/lib/delivered_fix_overlap.ts` — reason: fixed in this diff
-- **violation** — Gate over text: side-effect imports and script-mode `function` were reported as duplicates — evidence: `worker/deno/lib/delivered_fix_guard.ts` — reason: fixed in this diff
+- **violation** — A new path to an existing outcome keeps that outcome's guards:
+  the trial merge did not deepen the shallow clone before merging — evidence:
+  `worker/deno/lib/git_pull.ts` — reason: fixed in this diff
+  (`ensureHistoryDepth` runs before the merge; a non-conflict merge failure is
+  reported as failed, not conflicted).
+- **violation** — Never Fail Silently: the result of `git merge --abort` was
+  discarded — evidence: `worker/deno/lib/git_pull.ts` — reason: fixed in this
+  diff
+- **violation** — A new path keeps that outcome's guards: the command path left
+  its clone detached after the trial — evidence:
+  `worker/deno/commands/pr_maintenance.ts` — reason: fixed in this diff
+- **violation** — A new path keeps that outcome's guards: a hold skipped the
+  fault event and the #335 streak — evidence:
+  `worker/deno/lib/pr_branch_update.ts` — reason: fixed in this diff (the shared
+  `recordBranchFailureStreak` helper)
+- **violation** — "How" tests are refused: assertions on the fake trial's
+  recorded calls — evidence:
+  `worker/deno/tests/pr_branch_update_delivered_fix_5691_test.ts` — reason:
+  fixed in this diff
+- **violation** — Never Fail Silently: a compare response without `files` read
+  as `[]` — evidence: `worker/deno/lib/delivered_fix_overlap.ts` — reason: fixed
+  in this diff
+- **violation** — Gate over text: side-effect imports and script-mode `function`
+  were reported as duplicates — evidence:
+  `worker/deno/lib/delivered_fix_guard.ts` — reason: fixed in this diff
 - **clean** — checked:
   - fail-loud overlap reads;
   - ref validation before any git command runs;
@@ -124,9 +177,12 @@ flowchart TD
   - docs that match the code;
   - Australian English.
 
-  Review-enforced rules checked: "Check where you insert", dummy and "how" tests, and "A named test must exist".
+  Review-enforced rules checked: "Check where you insert", dummy and "how"
+  tests, and "A named test must exist".
 
-  The reviewer also flagged, as borderline, that the duplicate regexes run on raw text: a look-alike in a literal or comment is not masked out (see Essential Design Decisions).
+  The reviewer also flagged, as borderline, that the duplicate regexes run on
+  raw text: a look-alike in a literal or comment is not masked out (see
+  Essential Design Decisions).
 
 ## Test Plan
 
@@ -168,26 +224,26 @@ flowchart TD
   the last code commit `d59082e9a` (`Result: PASSED (with skipped checks)`;
   config integration and checkov were skipped).
 - **Pre-push gate retry (head `9f0624057`, no code change since):**
-  - The full `deno task test:unit < /dev/null`, run with the git guard shim
-    off `PATH` as the worker's gate runs it, passed every test. The parallel
-    pass passed in 18m03s and the serial pass in 8m57s.
+  - The full `deno task test:unit < /dev/null`, run with the git guard shim off
+    `PATH` as the worker's gate runs it, passed every test. The parallel pass
+    passed in 18m03s and the serial pass in 8m57s.
   - It exited 1 only on time-budget lines (`FAIL: every test in …`) for
     `tests/clean_back_sync_test.ts`,
     `tests/execute_phase_guest_memory_floor_4815_test.ts`,
     `tests/host_workdir_guard_test.ts` and
-    `tests/milestone_sync_merge_gate_test.ts`. This branch changes none of
-    them. A detached `origin/main` worktree gave the same budget failures for
-    three of them, and `milestone_sync_merge_gate_test.ts` passed in
-    isolation. The host load average was 6 to 8.
+    `tests/milestone_sync_merge_gate_test.ts`. This branch changes none of them.
+    A detached `origin/main` worktree gave the same budget failures for three of
+    them, and `milestone_sync_merge_gate_test.ts` passed in isolation. The host
+    load average was 6 to 8.
   - This branch's own test files, run through `test:unit` with the shim off,
     gave 86 passed, 0 failed, and no test over the budget.
   - `deno lint`, `deno fmt --check` and `deno task check` passed, and
     `deno task pr-summary-check` reported 0 gates blocked.
   - `./quality.sh < /dev/null` first failed because the `semgrep --version`
-    probe timed out after 10 s under load. The retry passed every stage
-    through semgrep, gitleaks and the release-tag ruleset. It then hit the
-    29-minute shell cap inside its deno test stage, whose suite had already
-    passed in the separate run above.
+    probe timed out after 10 s under load. The retry passed every stage through
+    semgrep, gitleaks and the release-tag ruleset. It then hit the 29-minute
+    shell cap inside its deno test stage, whose suite had already passed in the
+    separate run above.
 
 <!-- vibe-quality-gate-skipped reason="host load: the full ./quality.sh deno test stage could not finish inside the run budget on this pass; every earlier stage passed and the same unit suite passed in a separate run" -->
 
