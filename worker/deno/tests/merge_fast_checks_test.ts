@@ -1125,12 +1125,13 @@ Deno.test("runMergeFastChecks: an independent outer application retains its fail
     const result = await runMergeFastChecks(
       root,
       ["main.ts", "web/main.ts"],
-      (check) => Promise.resolve(
-        check.dir === root && check.args[0] === "check" &&
-          check.args.includes("!web/**")
-          ? { code: 1, output: "TS2322: outer type error" }
-          : { code: 0, output: "" },
-      ),
+      (check) =>
+        Promise.resolve(
+          check.dir === root && check.args[0] === "check" &&
+            check.args.includes("!web/**")
+            ? { code: 1, output: "TS2322: outer type error" }
+            : { code: 0, output: "" },
+        ),
       manualClock().now,
     );
     assertEquals(result.status, "failed");
