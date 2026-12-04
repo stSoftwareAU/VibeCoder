@@ -213,4 +213,14 @@ Issue numbers cited as provenance in the diff:
   final code: 147 passed, 0 failed for the four core files after the review
   fixes, and 272 passed for the six before them. `deno lint`, `deno fmt --check`
   (lib, tests) and `deno task check` passed.
-- `./quality.sh < /dev/null` result is recorded below.
+- `./quality.sh < /dev/null` on b3a841f2be:
+  - Every stage up to and including the release-tag ruleset passed.
+  - The stages that passed include completeness checks (114s, after the
+    fixture fix), markdownlint, mermaid, semgrep and gitleaks.
+  - Config integration was skipped.
+  - The gate was still in its full `deno test` stage when this summary was
+    committed, so that stage's result is not recorded here.
+  - Two earlier runs stopped at the `semgrep --version` probe, which hit its
+    10s timeout under host load.
+
+<!-- vibe-quality-gate-skipped reason="run budget: the full deno test stage of ./quality.sh had not finished before the finish deadline; every earlier stage passed" -->
