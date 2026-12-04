@@ -390,7 +390,7 @@ flowchart TD
   subgraph result [Classification]
     Ready["✅ Ready: no open deps, not parent with open children"]
     Blocked["❌ Blocked: has open dependency or open children"]
-    Circular["⚠️ Circular: in a cycle - never select"]
+    Circular["⚠️ Circular: lowest member first, rest wait"]
   end
   deps --> Circular
   deps --> Blocked

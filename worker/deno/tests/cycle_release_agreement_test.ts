@@ -192,34 +192,52 @@ function graphGh(fixtures: Fixture[]): (args: string[]) => Promise<string> {
 /** Members work selection releases from the cycle (its candidates). */
 async function releasedByCollect(
   fixtures: Fixture[],
-  config: WorkerConfig = makeConfig(),
+  suppliedConfig?: WorkerConfig,
 ): Promise<number[]> {
+  const config = suppliedConfig ?? makeConfig();
   const gh = collectGh(fixtures);
-  const cache = new IssueCache(
-    Deno.makeTempDirSync({ prefix: "cycle-release-agreement-cache-" }),
-    600,
-  );
+  const cacheDir = Deno.makeTempDirSync({
+    prefix: "cycle-release-agreement-cache-",
+  });
+  const cache = new IssueCache(cacheDir, 600);
   const options: FindIssuesOptions = {
     githubUser: "bot",
     ghCommandFn: gh,
     cache,
   };
-  const result = await collectWorkOnCandidates(
-    REPO,
-    config,
-    options,
-    [],
-    fixtures.map(toFilterable),
-    createIssueFetcher(gh),
-    [],
-  );
-  return sortNumeric(result.candidates.map((c) => c.number));
+  try {
+    const result = await collectWorkOnCandidates(
+      REPO,
+      config,
+      options,
+      [],
+      fixtures.map(toFilterable),
+      createIssueFetcher(gh),
+      [],
+    );
+    return sortNumeric(result.candidates.map((c) => c.number));
+  } finally {
+    Deno.removeSync(cacheDir, { recursive: true });
+    if (!suppliedConfig) Deno.removeSync(config.workDir, { recursive: true });
+  }
 }
 
 /** Members the milestone deadlock scan releases from the cycle. */
 async function releasedByOrdering(
   fixtures: Fixture[],
-  config: WorkerConfig = makeConfig(),
+  suppliedConfig?: WorkerConfig,
+): Promise<number[]> {
+  const config = suppliedConfig ?? makeConfig();
+  try {
+    return await orderedFor(fixtures, config);
+  } finally {
+    if (!suppliedConfig) Deno.removeSync(config.workDir, { recursive: true });
+  }
+}
+
+async function orderedFor(
+  fixtures: Fixture[],
+  config: WorkerConfig,
 ): Promise<number[]> {
   const graph = await buildMilestoneDependencyGraph(
     REPO,
@@ -295,11 +313,15 @@ Deno.test(
         labels: ["work-on", "human-review"],
       },
     ];
-    const collected = await releasedByCollect(loop, config);
-    const ordered = await releasedByOrdering(loop, config);
+    try {
+      const collected = await releasedByCollect(loop, config);
+      const ordered = await releasedByOrdering(loop, config);
 
-    assertEquals(collected, []);
-    assertEquals(ordered, []);
-    assertEquals(ordered, collected, "both copies release the same member");
+      assertEquals(collected, []);
+      assertEquals(ordered, []);
+      assertEquals(ordered, collected, "both copies release the same member");
+    } finally {
+      Deno.removeSync(config.workDir, { recursive: true });
+    }
   },
 );

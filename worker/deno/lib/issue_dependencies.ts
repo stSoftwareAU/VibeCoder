@@ -849,8 +849,8 @@ export function findCyclePath(
 /**
  * The cycle members work selection releases now (Issues #4298 and #5725): the
  * lowest-numbered member of each cycle in `nodes` whose every blocker is a
- * same-repo member of that cycle other than the issue itself, with no deployment
- * prerequisite still pending. `blockersOf` answers an issue's blockers, or
+ * same-repo member of a cycle in `nodes` other than the issue itself, with no
+ * deployment prerequisite still pending. `blockersOf` answers an issue's blockers, or
  * `undefined` when work selection refuses the issue outright, so such an issue
  * is never released. This is the single owner of the rule:
  * `collectWorkOnCandidates` and `orderingReleasable` both call it.

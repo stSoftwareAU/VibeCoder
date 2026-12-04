@@ -389,9 +389,9 @@ function isRefused(
  * deployment prerequisites that are open or not in `deployedDependencies`, and
  * cross-repo references still open or unreadable. An issue carrying a label
  * work selection refuses (the configured names in `refusedLabels`) is
- * never released, and is left out of the graph as work selection leaves it
- * out of its cycle graph (`filterAndSort` drops it), so a wait on it is an
- * off-cycle blocker. The scan reads every open issue rather than work selection's
+ * never released because it is not a node: it is left out of the graph as work
+ * selection leaves it out of its cycle graph (`filterAndSort` drops it), so a
+ * wait on it is an off-cycle blocker. The scan reads every open issue rather than work selection's
  * candidate set, so the pickup label, assignees, PR, deferral and in-flight
  * gates are not modelled. Sub-issues are not modelled. A cross-repo dependency
  * blocks while it is open or its state cannot be read, as in work selection.
@@ -425,7 +425,6 @@ export function orderingReleasable(
   const blockersOf = (issueNumber: number): DependencyBlocker[] | undefined => {
     const issue = byNumber.get(issueNumber);
     if (!issue) return undefined;
-    if (isRefused(issue, refusedLabels)) return undefined;
     const blockers: DependencyBlocker[] = [];
     for (const d of new Set(issue.dependsOn)) {
       if (open.has(d)) {
