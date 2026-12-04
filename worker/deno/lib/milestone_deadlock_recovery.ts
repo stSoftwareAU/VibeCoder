@@ -43,6 +43,7 @@ import { logAt } from "./log_sink.ts";
 import {
   type DependencyNode,
   detectDependencyCycles,
+  findCyclePath,
 } from "./issue_dependencies.ts";
 import type {
   MilestoneDeadlock,
@@ -344,8 +345,46 @@ export interface StalledCycle {
 }
 
 /**
- * Find loops among open issues that include a deployment edge. A pure
- * `Depends on` loop is left to the lowest-member rule in work selection.
+ * The open issues work selection's ordering rule releases now
+ * (`collectWorkOnCandidates`, Issues #4298 and #5725): the lowest-numbered
+ * member of a `Depends on` cycle, when every open issue it waits on is itself
+ * on a `Depends on` cycle and it has no deployment prerequisite on an open
+ * issue. Such a member is an eligible next action, so a loop holding it is
+ * not stalled.
+ */
+export function orderingReleasable(
+  graph: MilestoneDependencyGraph,
+): Set<number> {
+  const open = new Set(graph.openIssues.map((i) => i.number));
+  const nodes: DependencyNode[] = graph.openIssues.map((i) => ({
+    issueNumber: i.number,
+    dependsOn: [...new Set(i.dependsOn)].filter((d) => open.has(d)),
+    state: "OPEN",
+  }));
+  const cycleSet = new Set(detectDependencyCycles(nodes));
+  const released = new Set<number>();
+  for (const issue of graph.openIssues) {
+    if (!cycleSet.has(issue.number)) continue;
+    const path = findCyclePath(nodes, issue.number);
+    if (path.length === 0 || Math.min(...path) !== issue.number) continue;
+    const deploymentHeld = (issue.requiresDeploymentOf ?? []).some((d) =>
+      open.has(d)
+    );
+    if (deploymentHeld) continue;
+    const onlyCycle = issue.dependsOn.every((d) =>
+      !open.has(d) || (d !== issue.number && cycleSet.has(d))
+    );
+    if (onlyCycle) released.add(issue.number);
+  }
+  return released;
+}
+
+/**
+ * Find loops among open issues that include a deployment edge and that the
+ * ordering rule cannot move: a loop is reported only when none of its members
+ * is released by `orderingReleasable`. A pure `Depends on` loop, or a
+ * deployment loop whose lowest `Depends on` member can still be worked, is
+ * left to work selection, and is checked again once that member closes.
  */
 export function detectDeploymentCycles(
   graph: MilestoneDependencyGraph,
@@ -375,6 +414,7 @@ export function detectDeploymentCycles(
     state: "OPEN",
   }));
   const onCycle = new Set(detectDependencyCycles(nodes));
+  const releasable = orderingReleasable(graph);
 
   const successors = new Map<number, number[]>();
   for (const e of edges) {
@@ -415,7 +455,10 @@ export function detectDeploymentCycles(
       .sort((a, b) =>
         a.from - b.from || a.to - b.to || a.kind.localeCompare(b.kind)
       );
-    if (componentEdges.some((e) => e.kind === "deployment")) {
+    if (
+      componentEdges.some((e) => e.kind === "deployment") &&
+      !members.some((m) => releasable.has(m))
+    ) {
       cycles.push({ members, edges: componentEdges });
     }
   }

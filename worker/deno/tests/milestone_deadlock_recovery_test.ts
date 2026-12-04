@@ -12,6 +12,7 @@ import {
   deadlockCanonical,
   detectDeploymentCycles,
   isDetachCandidate,
+  orderingReleasable,
   parseRecoveryMarker,
   postRecoveryComment,
   recoveryMarker,
@@ -145,6 +146,58 @@ Deno.test("detectDeploymentCycles - finds loops with a deployment edge only", ()
     [],
   );
   assertStringIncludes(cycleCanonical(cycle[0]!), "cycle|#20>#21:deployment");
+});
+
+Deno.test("detectDeploymentCycles - a loop the ordering rule can still move is not stalled (Issue #5725)", () => {
+  // #340 is the lowest member of the `Depends on` cycle #340 <-> #341 and has
+  // no deployment prerequisite, so work selection releases it.
+  const movable = graphOf([
+    { number: 340, milestone: null, dependsOn: [341] },
+    {
+      number: 341,
+      milestone: null,
+      dependsOn: [340],
+      requiresDeploymentOf: [342],
+    },
+    { number: 342, milestone: null, dependsOn: [341] },
+  ]);
+  assertEquals([...orderingReleasable(movable)], [340]);
+  assertEquals(detectDeploymentCycles(movable), []);
+
+  // When the lowest member itself waits on a deployment, ordering cannot
+  // release it, so the loop is stalled.
+  const held = graphOf([
+    {
+      number: 340,
+      milestone: null,
+      dependsOn: [341],
+      requiresDeploymentOf: [342],
+    },
+    { number: 341, milestone: null, dependsOn: [340] },
+    { number: 342, milestone: null, dependsOn: [340] },
+  ]);
+  assertEquals([...orderingReleasable(held)], []);
+  assertEquals(detectDeploymentCycles(held).map((c) => c.members), [[
+    340,
+    341,
+    342,
+  ]]);
+
+  // A lowest member that also waits on an open issue off the cycle is a real
+  // wait, so it is not released either.
+  const offCycle = graphOf([
+    { number: 340, milestone: null, dependsOn: [341, 399] },
+    {
+      number: 341,
+      milestone: null,
+      dependsOn: [340],
+      requiresDeploymentOf: [342],
+    },
+    { number: 342, milestone: null, dependsOn: [341] },
+    { number: 399, milestone: null, dependsOn: [] },
+  ]);
+  assertEquals([...orderingReleasable(offCycle)], []);
+  assertEquals(detectDeploymentCycles(offCycle).length, 1);
 });
 
 Deno.test("isDetachCandidate - lone held issue in the deadlocked milestone only", () => {
@@ -615,6 +668,43 @@ Deno.test("raiseDeadlockPartialRollups - a deployment loop gets one owner questi
   assertEquals(fake.byNumber.get(21)!.comments, []);
   assertEquals(fake.byNumber.get(20)!.body, "Requires deployment of #21");
   assertEquals(fake.byNumber.get(20)!.state, "OPEN");
+  assertEquals(fake.prs.length, 0);
+});
+
+Deno.test("raiseDeadlockPartialRollups - no owner question while ordering can still release a loop member (Issue #5725)", async () => {
+  const fake = makeFake([
+    {
+      number: 340,
+      body: "Depends on #341",
+      milestone: null,
+      state: "OPEN",
+      comments: [],
+    },
+    {
+      number: 341,
+      body: "Depends on #340\nRequires deployment of #342",
+      milestone: null,
+      state: "OPEN",
+      comments: [],
+    },
+    {
+      number: 342,
+      body: "Depends on #341",
+      milestone: null,
+      state: "OPEN",
+      comments: [],
+    },
+  ]);
+  const { log, lines } = capture();
+  await raiseDeadlockPartialRollups(options(fake.gh, log));
+
+  for (const n of [340, 341, 342]) {
+    assertEquals(fake.byNumber.get(n)!.comments, []);
+  }
+  assertEquals(
+    lines.some((l) => l.message.includes("owner question")),
+    false,
+  );
   assertEquals(fake.prs.length, 0);
 });
 

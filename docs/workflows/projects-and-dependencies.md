@@ -230,7 +230,11 @@ When open issues wait on each other in a loop that includes a
 `Requires deployment of #N` edge between two open issues (for example V requires
 deployment of N, and N depends on V), no eligible next action exists: the
 deployment edge can only be met after N closes and deploys, and N waits on the
-loop. Choosing which prerequisite goes is a product decision, so the worker
+loop. The loop is reported only when the ordering rule above can release
+none of its members: while its lowest-numbered `Depends on` cycle member has no
+deployment prerequisite on an open issue and waits only on that cycle, that
+member is worked first and the loop is checked again once it closes. Choosing
+which prerequisite goes is a product decision, so the worker
 posts one question comment on the loop's lowest-numbered issue (marker action
 `owner-question`) listing the edges and alternatives: remove a deployment line,
 remove a `Depends on` line that is not a real prerequisite, or split the

@@ -20,12 +20,15 @@ finishes most of the remaining scope in the milestone deadlock scan
   scans settle to one comment.
 - **No eligible next action → one owner question.** A loop of open issues
   through a `Requires deployment of #N` edge (for example V requires deployment
-  of N, and N depends on V) cannot be ordered. The worker posts one question,
-  with no label, on the lowest-numbered member and removes no prerequisite. It
-  asks again only if the loop changes, and it does so whether or not the repo
-  has an open milestone. The lowest-member cycle rule (Issue #4298) no longer
-  releases a member held by a deployment prerequisite, so such a loop gets no
-  agent runs.
+  of N, and N depends on V) cannot be ordered. It is reported only when work
+  selection's ordering rule can release none of its members
+  (`orderingReleasable`); otherwise the lowest `Depends on` member is worked
+  first and the loop is checked again once it closes. The worker posts one
+  question, with no label, on the lowest-numbered member and removes no
+  prerequisite. It asks again only if the loop changes, and it does so whether
+  or not the repo has an open milestone. The lowest-member cycle rule (Issue
+  #4298) no longer releases a member held by a deployment prerequisite, so such
+  a loop gets no agent runs.
 
 True `Depends on` cycles still get only the existing ordering, with no intent
 reconciliation or evidence record (see Acceptance Criteria). Part of #5725.
@@ -104,17 +107,21 @@ Issue numbers the diff cites as provenance:
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — Extend the existing dependency graph and partial-rollup path
+- **partial** — Extend the existing dependency graph and partial-rollup path
   (#2830/#2834); represent prerequisites on merge/deployment/production
   evidence, including within the same milestone. Detect direct and transitive
   cycles and the absence of an eligible next action. Prefer deterministic graph
   analysis over repeated agent calls. — evidence:
   `worker/deno/tests/milestone_deadlock_recovery_test.ts::detectDeploymentCycles - finds loops with a deployment edge only`,
+  `worker/deno/tests/milestone_deadlock_recovery_test.ts::detectDeploymentCycles - a loop the ordering rule can still move is not stalled (Issue #5725)`,
+  `worker/deno/tests/milestone_deadlock_recovery_test.ts::raiseDeadlockPartialRollups - no owner question while ordering can still release a loop member (Issue #5725)`,
   `worker/deno/tests/milestone_deadlock_recovery_test.ts::raiseDeadlockPartialRollups - a deployment loop is asked about even when no milestone is open (Issue #5725)`,
   `worker/deno/tests/milestone_deadlock_test.ts` — reviewer: partial — reason:
-  the reviewer's gap was that the loop check sat behind the no-open-milestone
-  early return. 59a168d59 fixes that, and the test above covers it. The
-  200-issue open listing is the bound the existing detector already had.
+  loop detection now skips a loop that ordering can release, but
+  `orderingReleasable` does not fully mirror work selection: it ignores a
+  closed-but-undeployed prerequisite on the lowest member, scores all open
+  issues rather than only claimable dependency-blocked candidates, and does not
+  check repo, so a real stall of those shapes is not reported.
 - **met** — When already-merged milestone work is necessary for a verification
   issue, automatically raise a deduplicated partial rollup through normal
   freshness, review and CI gates. Keep verification open and resume after
@@ -214,6 +221,9 @@ Issue numbers the diff cites as provenance:
   - first-line-only marker parsing, including a 50,000-space hostile input;
   - loop detection: a deployment loop, a pure `Depends on` loop (not returned),
     an acyclic chain, a three-member loop, and edges to closed issues;
+  - a deployment loop the ordering rule can still move (#340/#341/#342) is not
+    reported, while one whose lowest member is deployment-held or waits off the
+    cycle is;
   - `isDetachCandidate` and `canDetachVerification`.
 
   Through the real `raiseDeadlockPartialRollups` with a stateful fake `gh`
@@ -222,6 +232,7 @@ Issue numbers the diff cites as provenance:
   - a recorded detach falling back to the rollup;
   - an untrusted marker;
   - one owner question, with a re-ask only on a changed loop;
+  - no owner question while ordering can still release a loop member;
   - unreadable or non-JSON threads;
   - the per-milestone veto, an unparseable listing, and the issue already moved;
   - a marker on the second page;
@@ -244,6 +255,9 @@ Issue numbers the diff cites as provenance:
   - Edit-failure fallback failed (16 passed, 1 failed).
   - Already-moved issue failed (20 passed, 1 failed).
   - Concurrent tests failed with the delete step disabled (18 passed, 2 failed).
+  - With the `orderingReleasable` check disabled, the two movable-loop tests
+    failed (21 passed, 2 failed); with it, the recovery file gives 23 passed,
+    and the recovery, deadlock and rollup files give 54 passed, 0 failed.
 - Earlier final-head run, before the concurrency and already-moved commits:
   `deno task test:unit` over the recovery, rollup, deadlock, collect-escalation,
   lib-sweep-coverage and both milestone-completion test files reported
