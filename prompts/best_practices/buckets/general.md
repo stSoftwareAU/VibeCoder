@@ -48,6 +48,12 @@ Canonical guides — link, do not restate:
    repos with no auto-update tooling, or with a quarantine that
    gates managed internal dependencies. A boolean `minimumReleaseAge`
    is invalid config.
+   Also flag automation that adopts an external release inside the
+   window on its own judgement — a CI-fix prompt, bump script or
+   workflow that passes a zero or lowered minimum age, or a
+   `minimumReleaseAge: "0"` rule left standing — because minimum
+   release age is a selection rule whose only exception is a
+   maintainer-authorised emergency override.
 6. **Error handling / logging / observability posture.** A library
    surfaces structured errors (no string-typed errors crossing
    public APIs); a service emits structured logs with a

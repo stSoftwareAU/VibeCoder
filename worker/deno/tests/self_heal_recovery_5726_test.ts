@@ -175,12 +175,86 @@ Deno.test("external stall defers and is skipped between timeouts", () => {
   );
 });
 
+Deno.test("an external stall that changed the work shows progress, so the earlier split no longer applies (Issue #5726)", () => {
+  const killedB = att("no PR (`killed`, phase `execute`) work=" + FP2);
+  const hostDiskA = att("no PR (`host-disk`, phase `execute`) work=" + FP1);
+  const changed = decide({ attempts: [timeout(FP1), timeout(FP1), killedB] });
+  assertEquals(changed.action, "defer-external");
+  assertEquals(changed.latestFingerprint, FP2);
+  assertEquals(changed.noProgressRepeats, 0);
+  assertStringIncludes(changed.evidence.join(" "), "changed the work");
+  const single = decide({ attempts: [timeout(FP1), killedB] });
+  assertEquals(single.action, "defer-external");
+  assertEquals(single.latestFingerprint, FP2);
+  const unknown = decide({ attempts: [timeout(), timeout(), hostDiskA] });
+  assertEquals(unknown.action, "narrow-scope");
+  assertEquals(unknown.progressUnknown, true);
+  assertEquals(unknown.latestFingerprint, FP1);
+  // Control: the stall repeats the timeouts' fingerprint, so the split stands.
+  assertEquals(
+    decide({ attempts: [timeout(FP1), timeout(FP1), hostDiskA] }).action,
+    "decompose",
+  );
+});
+
+Deno.test("an external stall after unproductive timeouts keeps their recovery instead of re-sending the prompt (Issue #5726)", () => {
+  const hostDisk = att("no PR (`host-disk`, phase `execute`) work=" + FP1);
+  const hostDiskNoFp = att("no PR (`host-disk`, phase `execute`)");
+  const rate = att("no PR (`rate-limit`, phase `execute`)");
+  const same = decide({ attempts: [timeout(FP1), timeout(FP1), hostDisk] });
+  assertEquals(same.action, "decompose");
+  assertEquals(same.noProgressRepeats, 1);
+  const text = same.evidence.join(" ");
+  assertStringIncludes(text, "`host-disk`");
+  assertStringIncludes(text, "did not cause");
+  const unknown = decide({
+    attempts: [timeout(), timeout(), hostDiskNoFp],
+  });
+  assertEquals(unknown.action, "narrow-scope");
+  assertEquals(unknown.progressUnknown, true);
+  assertEquals(
+    decide({
+      attempts: [timeout(FP1), timeout(FP1), rate, setupTimeout],
+    }).action,
+    "decompose",
+  );
+  // A single timeout then a stall defers but keeps the timeout's fingerprint.
+  const single = decide({ attempts: [timeout(FP1), hostDisk] });
+  assertEquals(single.action, "defer-external");
+  assertEquals(single.latestFingerprint, FP1);
+  assertEquals(single.noProgressRepeats, 0);
+  assertEquals(
+    decide({
+      attempts: [
+        timeout(FP1),
+        timeout(FP1),
+        att("no PR (`scheduled-release`, phase `execute`)"),
+        hostDisk,
+      ],
+    }).action,
+    "decompose",
+  );
+  // Controls: productive, a single timeout, and a delivered reset stay deferred.
+  for (
+    const attempts of [
+      [timeout(FP1), timeout(FP2), hostDisk],
+      [timeout(FP1), hostDisk],
+      [timeout(FP1), timeout(FP1), att("raised #12"), hostDisk],
+    ]
+  ) {
+    assertEquals(decide({ attempts }).action, "defer-external");
+  }
+});
+
 Deno.test("old-shape attempts without a fingerprint never decompose", () => {
-  assertEquals(decide({ attempts: [timeout(), timeout()] }).action, "proceed");
+  assertEquals(
+    decide({ attempts: [timeout(), timeout()] }).action,
+    "narrow-scope",
+  );
   assertEquals(decide({ attempts: [timeout()] }).action, "resume");
   assertEquals(
     decide({ attempts: [timeout(), timeout(FP1)] }).action,
-    "proceed",
+    "narrow-scope",
   );
 });
 
@@ -412,6 +486,43 @@ Deno.test("a fleet-stopped run is never counted as a no-progress timeout (Issue 
   );
 });
 
+Deno.test("productive external stalls followed by fleet releases keep their progress (Issue #5726)", () => {
+  for (
+    const tail of [
+      [released(FP2)],
+      [released()],
+      [released(FP2), released()],
+    ]
+  ) {
+    const attempts = [timeout(FP1), timeout(FP1), killed(FP2), ...tail];
+    const decision = decideSelfHealFromThread({
+      comments: [{
+        body: tallyBody(attempts),
+        author: { login: "vibe-bot" },
+      }],
+      fleetAuthors: ["Vibe-Bot"],
+      labels: ["work-on"],
+      analysisOnly: false,
+      issueTitle: "T",
+      issueBody: "plain body",
+      branchCriteria: null,
+    });
+    assertEquals(decision.action, "resume");
+    assertEquals(decision.latestFingerprint, FP2);
+    assertEquals(decision.noProgressRepeats, 0);
+  }
+  const unchanged = decide({
+    attempts: [timeout(FP1), timeout(FP1), killed(FP1), released()],
+  });
+  assertEquals(unchanged.action, "decompose");
+  assertEquals(unchanged.latestFingerprint, FP1);
+  const releasedProgress = decide({
+    attempts: [timeout(FP1), timeout(FP1), released(FP2), released()],
+  });
+  assertEquals(releasedProgress.action, "resume");
+  assertEquals(releasedProgress.latestFingerprint, FP2);
+});
+
 Deno.test("decideSelfHealFromThread: decompose with the anchor, narrow-scope without", () => {
   const comments = [{
     body: tallyBody([timeout(FP1), timeout(FP1)]),
@@ -497,13 +608,14 @@ Deno.test("narrow-scope does not escalate after two unchanged timeouts (Issue #5
 });
 
 Deno.test("escalation names the missing fingerprint instead of a work code span (Issue #5726)", () => {
-  // Three fingerprint-less timeouts never count as repeats, so they are not narrow.
+  // Three fingerprint-less timeouts never count as unchanged repeats, but their
+  // progress is unknown, so the scope narrows (never decomposes).
   const d = decide({
     attempts: [timeout(), timeout(), timeout()],
     planningHandoffAvailable: false,
   });
-  assertEquals(d.action, "proceed");
-  assertEquals(d.noProgressRepeats, 0);
+  assertEquals(d.action, "narrow-scope");
+  assertEquals(d.noProgressRepeats, 2);
   // A hand-built decision with repeats but no fingerprint names its absence.
   const note = buildNarrowScopePromptNote(
     { action: "narrow-scope", evidence: ["x"], noProgressRepeats: 2 },
@@ -808,7 +920,7 @@ const threadFor = (
   branchCriteria: null,
 });
 
-Deno.test("clarity too_complex plus two fingerprint-less timeouts decomposes; a plain body proceeds (Issue #5726)", () => {
+Deno.test("clarity too_complex plus two fingerprint-less timeouts decomposes; a plain body narrows (Issue #5726)", () => {
   assertEquals(clarityRatesTooComplex("Big job", TOO_COMPLEX_BODY, []), true);
   assertEquals(clarityRatesTooComplex("Typo", PLAIN_BODY, []), false);
   const attempts = [timeout(), timeout()];
@@ -817,7 +929,7 @@ Deno.test("clarity too_complex plus two fingerprint-less timeouts decomposes; a 
   assertStringIncludes(d.evidence.join(" "), "too_complex");
   assertEquals(
     decideSelfHealFromThread(threadFor(PLAIN_BODY, attempts)).action,
-    "proceed",
+    "narrow-scope",
   );
 });
 
@@ -1069,4 +1181,129 @@ Deno.test("current issue criteria must all be validly assessed before closing-on
     ),
   });
   assertEquals(complete.closingOnly, true);
+});
+
+Deno.test("two execute-phase timeouts with unknown progress narrow instead of re-running the same prompt (Issue #5726)", () => {
+  const d = decide({ attempts: [timeout(), timeout()] });
+  assertEquals(d.action, "narrow-scope");
+  assertEquals(d.progressUnknown, true);
+  assertEquals(d.noProgressRepeats, 1);
+  assertStringIncludes(d.evidence.join(" "), "without demonstrated progress");
+  assertEquals(
+    decide({ attempts: [timeout(FP1), timeout()] }).action,
+    "narrow-scope",
+  );
+  assertEquals(
+    decide({ attempts: [timeout(), timeout(FP1)] }).action,
+    "narrow-scope",
+  );
+  assertEquals(decide({ attempts: [timeout()] }).action, "resume");
+  assertEquals(
+    decide({ attempts: [timeout(FP1), timeout(FP2)] }).action,
+    "resume",
+  );
+  const same = decide({ attempts: [timeout(FP1), timeout(FP1)] });
+  assertEquals(same.action, "decompose");
+  assertEquals(same.progressUnknown, undefined);
+});
+
+Deno.test("unknown-progress timeouts climb the rungs from the last pair that showed progress (Issue #5726)", () => {
+  const empty = { source: "", criteria: [] };
+  const one = decide({ attempts: [timeout(FP1), timeout(FP2), timeout()] });
+  assertEquals(one.action, "narrow-scope");
+  assertEquals(one.noProgressRepeats, 1);
+  const oneNote = buildNarrowScopePromptNote(one, 7, empty);
+  assert(!oneNote.includes("### Earlier narrowed runs changed nothing"));
+  assert(!oneNote.includes("### Earlier timeouts showed no progress"));
+  const four = decide({
+    attempts: [timeout(), timeout(), timeout(), timeout()],
+  });
+  assertEquals(four.noProgressRepeats, 3);
+  const note = buildNarrowScopePromptNote(four, 7, empty);
+  assertStringIncludes(note, "### Earlier timeouts showed no progress");
+  assert(!note.includes("### Earlier narrowed runs changed nothing"));
+  assert(!note.includes("previous slice was still too large"));
+  assertStringIncludes(note, "this run's slice must be smaller still.");
+  assertStringIncludes(
+    note,
+    "did not record two different work fingerprints in a row",
+  );
+  assertStringIncludes(note, "change the method");
+  assert(!note.includes("work="));
+  const mixed = decide({ attempts: [timeout(), timeout(), timeout(FP1)] });
+  assertEquals(mixed.action, "narrow-scope");
+  const mixedNote = buildNarrowScopePromptNote(mixed, 7, empty);
+  assert(!mixedNote.includes("ended on the same work"));
+  assert(!mixedNote.includes("work="));
+});
+
+Deno.test("a check-phase timeout between execute timeouts does not hide their progress (Issue #5726)", () => {
+  const empty = { source: "", criteria: [] };
+  const qg = att("no PR (`timeout`, phase `quality_gate`)");
+  assertEquals(
+    decide({ attempts: [timeout(FP1), qg, timeout(FP2)] }).action,
+    "resume",
+  );
+  // A size signal does not outrank that progress: it resumes, not splits.
+  for (
+    const sized of [
+      { longJobLabels: ["long-job"] },
+      { oversizedByClarity: true },
+    ]
+  ) {
+    assertEquals(
+      decide({ ...sized, attempts: [timeout(FP1), qg, timeout(FP2)] }).action,
+      "resume",
+    );
+    assertEquals(
+      decide({ ...sized, attempts: [timeout(FP1), qg, timeout(FP1)] }).action,
+      "decompose",
+    );
+  }
+  const a = decide({ attempts: [timeout(FP1), timeout(FP2), qg, timeout()] });
+  assertEquals(a.action, "narrow-scope");
+  assertEquals(a.noProgressRepeats, 1);
+  const note = buildNarrowScopePromptNote(a, 7, empty);
+  assert(!note.includes("### Earlier timeouts showed no progress"));
+  assert(!note.includes("### Earlier narrowed runs changed nothing"));
+  const b = decide({ attempts: [timeout(), qg, timeout()] });
+  assertEquals(b.action, "narrow-scope");
+  assertEquals(b.progressUnknown, true);
+  const c = decide({ attempts: [timeout(FP1), qg, timeout(FP1)] });
+  assertEquals(c.action, "narrow-scope");
+  assert(
+    c.evidence.join(" ").includes(
+      "did not record two different work fingerprints",
+    ),
+  );
+});
+
+Deno.test("an all-met branch with unknown-progress timeouts narrows to the closing deliverables (Issue #5726)", () => {
+  const d = decide({
+    attempts: [timeout(), timeout()],
+    branchCriteria: { assessed: 2, remaining: 0 } as SelfHealInput[
+      "branchCriteria"
+    ],
+  });
+  assertEquals(d.action, "narrow-scope");
+  assertEquals(d.closingOnly, true);
+});
+
+Deno.test("a slow check stays a resume and a size signal still decomposes (Issue #5726)", () => {
+  assertEquals(
+    decide({
+      attempts: [
+        timeout(),
+        att("no PR (`timeout`, phase `quality_gate`)"),
+      ],
+    }).action,
+    "resume",
+  );
+  assertEquals(
+    decide({
+      attempts: [timeout(), timeout()],
+      longJobLabels: ["long-job"],
+    }).action,
+    "decompose",
+  );
 });

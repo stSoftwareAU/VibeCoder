@@ -1818,11 +1818,11 @@ present), bump Deno deps with the Deno CLI's built-in minimum-age support and
 honour the repo's `deno.json` `minimumDependencyAge` config — do **not** write
 custom age-gating or quarantine code for Deno deps.
 
-- Run `deno outdated --update --latest --minimum-dependency-age=24h` (or
-  `deno update --minimum-dependency-age=24h`). Use the repository's configured minimum if stricter than 24h. The flag enforces the 24h floor
-  for **external** Deno deps even when the repo's `deno.json` has no
-  `minimumDependencyAge`; when the config is present, the CLI already honours
-  it.
+- Run `deno outdated --update --latest`: the CLI applies the repo's
+  `minimumDependencyAge`. Only when `deno.json` sets no `minimumDependencyAge`,
+  add `--minimum-dependency-age=24h` (or run
+  `deno update --minimum-dependency-age=24h`) as the default floor for external
+  Deno deps. Never pass an age below the configured one.
 - The canonical `deno.json` shape (from) is the object form:
 
   ```json
@@ -1837,7 +1837,7 @@ custom age-gating or quarantine code for Deno deps.
   Deno deps (`jsr:@stsoftware/*`, `npm:@stsoftware/*`) **0h** quarantine so they
   update immediately. No `--unstable-*` flag is needed on Deno v2.x.
 - Internal `@stsoftware/*` Deno deps update at **0h**; all other (external) Deno
-  deps respect the **24h** floor.
+  deps respect the configured floor (24h, `P1D`, by default).
 
 **Audit gate.** After bumping, run the per-tool audit (`cargo audit`,
 `npm audit --audit-level=high`, `deno check`, etc.). If the audit reports a new

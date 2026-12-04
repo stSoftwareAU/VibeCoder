@@ -21,6 +21,7 @@ import {
   WORKER_RECORD_START,
 } from "../lib/worker_record_block.ts";
 import { extractDependencyReferencesDetailed } from "../lib/issue_dependencies.ts";
+import { extractDeploymentPrerequisites } from "../lib/deployment_prerequisites.ts";
 
 Deno.test("worker record block - stripping is the exact inverse of writing", () => {
   for (
@@ -166,4 +167,43 @@ Deno.test("worker record block - replaces Deferred until while keeping Depends o
     "Depends on #1",
     "Deferred until 2026-11-01T00:00:00Z",
   ]);
+});
+
+Deno.test("worker record block - a deployment line is machine-owned and strips byte-exactly (Issue #5725)", () => {
+  const line = "Requires deployment of #20";
+  assertEquals(isMachineOwnedContent(line), true);
+  for (
+    const body of ["The approved specification.", "Trailing newline.\n", ""]
+  ) {
+    const written = upsertWorkerRecordLine(body, line);
+    assertEquals(stripWorkerRecordBlocks(written), body, `body: ${body}`);
+    assertEquals(extractDeploymentPrerequisites(written), [20]);
+  }
+});
+
+Deno.test("worker record block - a block mixing dependency and deployment lines is machine-owned (Issue #5725)", () => {
+  assertEquals(
+    isMachineOwnedContent("Depends on #5\nRequires deployment of #20"),
+    true,
+  );
+});
+
+Deno.test("worker record block - malformed deployment lines are not machine-owned (Issue #5725)", () => {
+  assertEquals(isMachineOwnedContent("Requires deployment of #20"), true);
+  for (
+    const bad of [
+      "Requires deployment of owner/repo#20",
+      "Requires deployment of #20 now",
+      "requires deployment of #20",
+      "Requires  deployment of #20",
+      "Depends on deployment of #20",
+    ]
+  ) {
+    assertEquals(isMachineOwnedContent(bad), false, bad);
+    assertEquals(
+      isMachineOwnedContent(`Requires deployment of #20\n${bad}`),
+      false,
+      `mixed: ${bad}`,
+    );
+  }
 });

@@ -299,6 +299,7 @@ async function resumedTimeoutRun(
   fps: string[],
   openPr: boolean,
   scheduled = false,
+  thread?: string,
 ): Promise<{ result: { status: string }; state: PhaseState }> {
   const repoPath = await Deno.makeTempDir({ prefix: "sh5726-open-" });
   try {
@@ -307,7 +308,7 @@ async function resumedTimeoutRun(
         createClient: () => stubClient({ addLabel: [], postComment: [] }),
         runGhCommand: (args: string[]) =>
           args[0] === "issue" && args[1] === "view"
-            ? Promise.resolve(issueThread(fps))
+            ? Promise.resolve(thread ?? issueThread(fps))
             : args[0] === "pr" && args[1] === "view"
             ? Promise.resolve(JSON.stringify({ state: "OPEN" }))
             : Promise.resolve("[]"),
@@ -384,6 +385,67 @@ Deno.test("execute_phase self-heal - an open draft PR does not excuse a repeated
     (await resumedTimeoutRun([FP2, fp], true, true)).result.status,
     "continue",
   );
+});
+
+Deno.test("execute_phase self-heal - an external stall does not let an open draft PR excuse a repeated unchanged timeout (Issue #5726)", async () => {
+  const fp = (await resumedTimeoutRun([], false)).state.workFingerprint!;
+  // Two timeouts, then an external stall, then a prior hand-off (narrow-scope).
+  const stalledThread = (
+    timeoutFp: string,
+    timeouts = 2,
+    stallFp?: string,
+  ) => {
+    const attempts: ReleaseAttempt[] = [
+      ...Array.from({ length: timeouts }, () => timeoutAttempt(timeoutFp)),
+      {
+        epoch: 0,
+        host: "h",
+        text: "no PR (`host-disk`, phase `execute`)" +
+          (stallFp ? ` work=${stallFp}` : ""),
+      },
+    ];
+    return JSON.stringify({
+      labels: [{ name: "work-on" }],
+      comments: [
+        {
+          author: { login: "testbot" },
+          body: `Released\n${
+            formatAttemptBlock({ total: attempts.length, attempts })
+          }`,
+        },
+        { author: { login: "someone" }, body: buildPlanningHandoffMarker() },
+      ],
+    });
+  };
+
+  // The unchanged-branch fingerprint behind the stall is still seen, so the
+  // open draft PR does not excuse the repeated timeout.
+  const repeat = await resumedTimeoutRun([], true, false, stalledThread(fp));
+  assertEquals(repeat.result.status, "failure");
+
+  // Positive control: the earlier timeouts had other work, so the PR excuses.
+  const changed = await resumedTimeoutRun([], true, false, stalledThread(FP1));
+  assertEquals(changed.result.status, "continue");
+
+  // One timeout then the stall defers, yet still carries the timeout's fingerprint.
+  const single = await resumedTimeoutRun([], true, false, stalledThread(fp, 1));
+  assertEquals(single.result.status, "failure");
+  const singleChanged = await resumedTimeoutRun(
+    [],
+    true,
+    false,
+    stalledThread(FP1, 1),
+  );
+  assertEquals(singleChanged.result.status, "continue");
+
+  // The stall recorded the run's own work, which the unchanged run repeats.
+  const stallRepeat = await resumedTimeoutRun(
+    [],
+    true,
+    false,
+    stalledThread(FP1, 1, fp),
+  );
+  assertEquals(stallRepeat.result.status, "failure");
 });
 
 /** A narrow-scope run whose checkout may hold a PR summary (Issue #5726). */
@@ -588,4 +650,57 @@ Deno.test("execute_phase self-heal - a too_complex issue with two fingerprint-le
   assertEquals(c.agent.prompts.length, 1);
   assertEquals(c.calls.addLabel, []);
   assertEquals(c.calls.postComment, []);
+});
+
+Deno.test("execute_phase self-heal - two fingerprint-less timeouts with no size signal narrow the scope without a hand-off (Issue #5726)", async () => {
+  const ctx = ctxFor();
+  // Positive control: the plain body carries no size signal.
+  assert(!clarityRatesTooComplex(ctx.issueTitle, ctx.issueBody, ["work-on"]));
+  const h = harness(() => Promise.resolve(issueThread(["", ""])));
+  const result = await workOnIssueExecuteClaude(ctx, stateFor(), h.deps);
+  assertEquals(result.status, "continue");
+  assertEquals(h.agent.prompts.length, 1, "the agent runs once");
+  assertStringIncludes(
+    h.agent.prompts[0]!,
+    "## Recovery — narrow this run's scope",
+  );
+  assertStringIncludes(h.agent.prompts[0]!, "without demonstrated progress");
+  assertEquals(h.calls.addLabel, [], "no planning hand-off");
+  assertEquals(h.calls.postComment, []);
+  // Control: one fingerprint-less timeout does not narrow the scope.
+  const c = harness(() => Promise.resolve(issueThread([""])));
+  const ran = await workOnIssueExecuteClaude(ctxFor(), stateFor(), c.deps);
+  assertEquals(ran.status, "continue");
+  assertEquals(c.agent.prompts.length, 1);
+  assert(
+    !c.agent.prompts[0]!.includes("## Recovery — narrow this run's scope"),
+  );
+});
+
+Deno.test("execute_phase self-heal - an external stall after fingerprint-less timeouts still narrows the scope (Issue #5726)", async () => {
+  const attempts: ReleaseAttempt[] = [
+    timeoutAttempt(""),
+    timeoutAttempt(""),
+    { epoch: 0, host: "h", text: "no PR (`host-disk`, phase `execute`)" },
+  ];
+  const thread = JSON.stringify({
+    labels: [{ name: "work-on" }],
+    comments: [{
+      author: { login: "testbot" },
+      body: `Released\n${
+        formatAttemptBlock({ total: attempts.length, attempts })
+      }`,
+    }],
+  });
+  const h = harness(() => Promise.resolve(thread));
+  const result = await workOnIssueExecuteClaude(ctxFor(), stateFor(), h.deps);
+  assertEquals(result.status, "continue");
+  assertEquals(h.agent.prompts.length, 1, "the agent runs once");
+  assertStringIncludes(
+    h.agent.prompts[0]!,
+    "## Recovery — narrow this run's scope",
+  );
+  assertStringIncludes(h.agent.prompts[0]!, "`host-disk`");
+  assertEquals(h.calls.addLabel, [], "no planning hand-off");
+  assertEquals(h.calls.postComment, []);
 });

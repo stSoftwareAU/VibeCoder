@@ -127,7 +127,7 @@ flowchart LR
 
 ### Dependencies between sub-issues
 
-When one task must finish before another can begin, record it — in the draft, as `Depends on: <working title>` in the dependent sub-issue's body. The published issue carries `Depends on #N`, which the worker uses to order work and skip blocked issues until their dependencies close; the self-critique turn substitutes the real `#N` when it publishes, so no issue number exists for you to write in this turn. Add a dependency only when task B would fail to compile, test, or function without task A (schema before code using it, shared utility before its importers, config before features reading it, test infrastructure before tests). Do not add dependencies between truly independent tasks that touch different files — unnecessary dependencies serialise work and slow delivery.
+When one task must finish before another can begin, record it — in the draft, as `Depends on: <working title>` in the dependent sub-issue's body. The published issue carries `Depends on #N`, which the worker uses to order work and skip blocked issues until their dependencies close; the self-critique turn substitutes the real `#N` when it publishes, so no issue number exists for you to write in this turn. Add a dependency only when task B would fail to compile, test, or function without task A (schema before code using it, shared utility before its importers, config before features reading it, test infrastructure before tests). When a verification-only task needs another task's code running on the default branch (not merely merged into the milestone branch), record `Requires deployment of: <working title>` in its body instead, which publishes as `Requires deployment of #N` and holds the verification issue until successful production deployment evidence contains that delivered revision, while the worker rolls up the milestone's merged work so the wait can end. Do not add dependencies between truly independent tasks that touch different files — unnecessary dependencies serialise work and slow delivery.
 
 ### Group sub-issues by file area
 
@@ -182,7 +182,7 @@ Before finishing the draft, confirm every ask on your list is either covered by 
 Produce your draft plan as text in this turn. **Do not run `gh issue create`, and do not close this issue.** For each proposed sub-issue, give:
 
 - a title,
-- the full body using the structure above (including `Part of #{{ISSUE_NUMBER}}` and any `Depends on: <working title>` lines — symbolic, never an invented `#N`),
+- the full body using the structure above (including `Part of #{{ISSUE_NUMBER}}` and any `Depends on: <working title>` or `Requires deployment of: <working title>` lines — symbolic, never an invented `#N`),
 - the descriptive labels you would apply.
 
 Then give the ask list — each ask with the proposed sub-issue covering it, or `Out of scope` and the reason — followed by the suggested implementation order (dependencies first), the dependency relationships, any assumptions you made, and finally the `## Milestones` grouping described above. This draft is internal working material — it is **not** posted to the issue. The next turn will adversarially critique and revise it before anything is published.
