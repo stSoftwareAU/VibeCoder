@@ -14,8 +14,9 @@ releases with an unchanged `work=6b32728e3da0`.
 fleet-stopped runs and decides the recovery the earlier attempts call for. When
 that recovery is `decompose` or `narrow-scope`, it stands. When the stalled run
 recorded a work fingerprint different from the earlier timeouts' newest one,
-that is progress, so the decision is `defer-external`. Every stall decision
-carries the newest work fingerprint recorded, so an open draft PR cannot excuse
+that is progress, so the decision is `defer-external`, or `resume` when a
+fleet-stopped release is last. The recovery carries the newest work fingerprint
+recorded, so an open draft PR cannot excuse
 the next unchanged timeout. No new cooldown, backoff or retry is added. Closes
 #5726.
 
@@ -61,17 +62,18 @@ the next unchanged timeout. No new cooldown, backoff or retry is added. Closes
 
 ## Evidence
 
-Backend-only change; the evidence is the tests below, all run on the final head.
+Backend-only change. Earlier test results below apply to the named revisions;
+the scheduled-release regression is added in the review follow-up and awaits CI.
 
 ```mermaid
 flowchart TD
-    S["Newest attempt is an external stall"] --> T["Trim trailing external and<br/>fleet-stopped attempts"]
+    S["Newest attempt is an external stall or fleet release"] --> T["Trim trailing external and<br/>fleet-stopped attempts"]
     T --> P["prior = decision on the earlier attempts"]
     P --> G{"Stall recorded a different<br/>work fingerprint?"}
-    G -->|"yes: progress"| D["defer-external,<br/>carries the stall's fingerprint"]
+    G -->|"yes: progress"| D["defer-external or resume,<br/>carries the newest fingerprint"]
     G -->|"no"| Q{"prior is decompose<br/>or narrow-scope?"}
     Q -->|"yes"| K["prior stands, plus one evidence line<br/>naming the skipped stall"]
-    Q -->|"no"| D2["defer-external,<br/>carries the newest fingerprint"]
+    Q -->|"no"| D2["defer-external or prior decision,<br/>carries the newest fingerprint"]
 ```
 
 ## Acceptance Criteria
@@ -85,6 +87,7 @@ flowchart TD
   outcomes, checkpoints and remaining acceptance criteria. — evidence:
   `worker/deno/tests/self_heal_recovery_5726_test.ts::an external stall that changed the work shows progress, so the earlier split no longer applies (Issue #5726)`,
   `worker/deno/tests/self_heal_recovery_5726_test.ts::an external stall after unproductive timeouts keeps their recovery instead of re-sending the prompt (Issue #5726)`,
+  `worker/deno/tests/self_heal_recovery_5726_test.ts::productive external stalls followed by fleet releases keep their progress (Issue #5726)`,
   `worker/deno/tests/claim_evidence_lookup_test.ts` — reviewer: partial —
   reason: the re-review's only gap was that progress recorded by a trailing
   stall was ignored. 392ca13df fixes it, and the first test above asserts it
@@ -95,7 +98,9 @@ flowchart TD
   indiscriminately. — evidence:
   `worker/deno/tests/self_heal_recovery_5726_test.ts::productive timeout with WIP resumes`,
   `worker/deno/tests/self_heal_recovery_5726_test.ts::an external stall after unproductive timeouts keeps their recovery instead of re-sending the prompt (Issue #5726)`
-  (productive control stays `defer-external`) — reviewer: met
+  (productive control stays `defer-external`), plus
+  `worker/deno/tests/self_heal_recovery_5726_test.ts::productive external stalls followed by fleet releases keep their progress (Issue #5726)`
+  (shared thread decision resumes) — reviewer: met
 - **met** — If remaining work cannot reasonably fit, automatically construct
   small independently testable/mergeable steps via the existing planning and
   dependency mechanism, preserve every original acceptance criterion and
