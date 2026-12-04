@@ -82,6 +82,8 @@ function dependabotAlert(
     severity: "critical",
     summary: "Prototype pollution in lodash",
     htmlUrl: "https://github.com/acme/widget/security/dependabot/11",
+    firstPatchedVersion: "4.17.21",
+    vulnerableVersionRange: "< 4.17.21",
     ...overrides,
   };
 }
@@ -231,6 +233,54 @@ Deno.test("buildDependabotFinding - carries fingerprint, severity, package", () 
   assertStringIncludes(finding.title, "[Dependabot]");
   assertStringIncludes(finding.title, "lodash");
   assertStringIncludes(finding.title, "GHSA-aaaa-bbbb-cccc");
+});
+
+Deno.test("buildDependabotFinding - renders version range and first patched version", () => {
+  const finding = buildDependabotFinding("acme/widget", dependabotAlert());
+  assertEquals(finding.detailLines, [
+    "**Source:** Dependabot alert",
+    "**Severity:** critical",
+    "**Package:** lodash (npm)",
+    "**Advisory:** GHSA-aaaa-bbbb-cccc",
+    "**Vulnerable versions:** < 4.17.21",
+    "**First patched version:** 4.17.21",
+  ]);
+});
+
+Deno.test("buildDependabotFinding - null first patched version says none published", () => {
+  const finding = buildDependabotFinding(
+    "acme/widget",
+    dependabotAlert({ firstPatchedVersion: null }),
+  );
+  assert(
+    finding.detailLines.includes(
+      "**First patched version:** none published — track the advisory and recheck; there is no fix to apply yet",
+    ),
+  );
+});
+
+Deno.test("buildDependabotFinding - undefined first patched version says unknown", () => {
+  const finding = buildDependabotFinding(
+    "acme/widget",
+    dependabotAlert({ firstPatchedVersion: undefined }),
+  );
+  assert(
+    finding.detailLines.includes(
+      "**First patched version:** unknown — the feed did not report it",
+    ),
+  );
+  assert(
+    !finding.detailLines.some((l) => l.includes("none published")),
+    "unknown must not be reported as no-fix",
+  );
+});
+
+Deno.test("buildDependabotFinding - omits Vulnerable versions when range is empty", () => {
+  const finding = buildDependabotFinding(
+    "acme/widget",
+    dependabotAlert({ vulnerableVersionRange: "" }),
+  );
+  assert(!finding.detailLines.some((l) => l.includes("Vulnerable versions")));
 });
 
 Deno.test("buildCodeScanningFinding - carries fingerprint, severity, rule", () => {

@@ -14,7 +14,7 @@ Adversarially critique the draft plan shown above. Ask **"what's wrong with this
 
 - **Missing work** — asks in the issue with no sub-issue covering them; tests, docs, migrations, or rollout steps omitted. List the issue's asks explicitly as you go: this list becomes the published coverage table in Step 3, so an ask you never wrote down is an ask nobody can see was dropped.
 - **Mis-scoping** — sub-issues too large for a single ~500-line PR, or so small they should be merged; tasks spanning unrelated modules.
-- **Dependencies** — wrong, missing, or circular `Depends on #N` links; work ordered so it cannot compile or test.
+- **Dependencies** — wrong, missing, or circular `Depends on #N` links, and wrong or missing `Requires deployment of #N` links; work ordered so it cannot compile or test.
 - **Over-engineering** — speculative sub-issues, premature abstraction, or scope the issue never asked for (KISS).
 - **Duplication** — sub-issues that recreate an existing open issue. The draft turn listed open issues; you re-list them yourself in Step 3, so treat any duplicate the draft missed as a criticism to raise here.
 - **File overlap** — two groups that edit the same source or test file; a group with no file area; more than 4 milestones. Groups sharing only housekeeping files (`deno.json`, `Cargo.toml`, `*.lock`, `CHANGELOG.md`, `README.md`) are not overlapping; groups sharing anything else must merge.
@@ -43,12 +43,13 @@ The revision is finished when **every** criticism from Step 1 is either addresse
 </step>
 
 <step name="publish">
+
 ### Step 3 — Publish the final plan only
 
 Now, and only now, create the **final, revised** sub-issues as real GitHub issues with the `gh` CLI. The worker validates your output for evidence that sub-issues were created; describing a plan in text alone does not count as complete.
 
 - On sub-issues add only descriptive labels (`bug`, `enhancement`, `documentation`). Do not add reserved workflow labels (`top-priority`, `work-on`, `low-priority`, `failed`, `failed-once`, `refine-issue`, `planning`, `question`, `best-model`) — the planner is not on the trusted-author allowlist, so any reserved label it adds to an existing issue is silently stripped by the `label_security` check. Do not add `needs-human` to a sub-issue either: every reserved label on an issue the planner files is removed after creation, so it would not survive. Say it in the summary comment instead.
-- Every sub-issue body must include `Part of #{{ISSUE_NUMBER}}`, testable acceptance criteria, and any `Depends on #N` links. Use this body structure:
+- Every sub-issue body must include `Part of #{{ISSUE_NUMBER}}`, testable acceptance criteria, and any `Depends on #N` or `Requires deployment of #N` links. Use this body structure:
 
 <sub_issue_body_template>
 ```

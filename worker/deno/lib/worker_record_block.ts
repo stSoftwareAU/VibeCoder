@@ -19,9 +19,13 @@
  *   `Depends on owner/repo#N` line, whose sole effect is to make the
  *   dependency gate *skip* the issue, or (Issue #2873) a
  *   `Deferred until YYYY-MM-DDTHH:MM:SSZ` line, whose sole effect is to make
- *   discovery skip the issue until that time. Both are denials, never a path
- *   to processing unapproved content — the direction the gate already fails
- *   in.
+ *   discovery skip the issue until that time, or (Issue #5725) a
+ *   `Requires deployment of #N` line, whose sole effect is to make the
+ *   dependency gate hold the issue until #N's code reaches the default branch
+ *   (and lets the milestone deadlock scan raise a partial rollup of
+ *   already-merged milestone work through the normal review and CI gates). All
+ *   three are denials, never a path to processing unapproved content — the
+ *   direction the gate already fails in.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
@@ -47,8 +51,9 @@ const BLOCK_SEPARATOR = "\n\n";
 
 /**
  * The only line shapes permitted inside the block: the dependency line
- * `buildDependencyLine` writes, with or without an `owner/repo` prefix, and
- * (Issue #2873) the time-deferral line `buildTimeDeferralLine` writes.
+ * `buildDependencyLine` writes, with or without an `owner/repo` prefix,
+ * (Issue #2873) the time-deferral line `buildTimeDeferralLine` writes, and
+ * (Issue #5725) the {@link REQUIRES_DEPLOYMENT_LINE} deployment prerequisite.
  */
 const PERMITTED_LINE =
   /^Depends on (?:[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._-]+)?#\d+$/;
@@ -56,6 +61,13 @@ const PERMITTED_LINE =
 /** Strict `Deferred until <ISO-8601 UTC>` line — no fractional seconds. */
 const DEFERRED_UNTIL_LINE =
   /^Deferred until \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+
+/**
+ * Strict `Requires deployment of #N` line (Issue #5725), same-repo only (the
+ * gate reads same-repo only). Its sole effect is to hold the issue until #N's
+ * code reaches the default branch — a denial, never a path to unapproved work.
+ */
+const REQUIRES_DEPLOYMENT_LINE = /^Requires deployment of #\d+$/;
 
 /** Matches a delimited block, capturing its content; tolerates CRLF. */
 function blockPattern(): RegExp {
@@ -90,7 +102,8 @@ export function isMachineOwnedContent(content: string): boolean {
   const meaningful = lines.filter((line) => line.trim() !== "");
   if (meaningful.length === 0) return false;
   return meaningful.every((line) =>
-    PERMITTED_LINE.test(line) || DEFERRED_UNTIL_LINE.test(line)
+    PERMITTED_LINE.test(line) || DEFERRED_UNTIL_LINE.test(line) ||
+    REQUIRES_DEPLOYMENT_LINE.test(line)
   );
 }
 

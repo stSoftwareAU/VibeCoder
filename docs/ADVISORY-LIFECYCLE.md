@@ -1,0 +1,328 @@
+# Advisory lifecycle contract (Issue #5717)
+
+## Wiring
+
+Two worker commands apply the contract. `advisory-qualify` runs from
+`.github/workflows/advisory-qualification.yml`, a reusable workflow
+(`on: workflow_call`) that `.github/workflows/quality.yml` calls, so it is
+covered by the one required check `gate`. `advisory-track` runs from
+`.github/workflows/dependency-audit.yml`, which stays path-filtered on
+`pull_request` and contributes no required check.
+
+| Command            | Purpose                                                                                                                                                                                                                                    |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `advisory-qualify` | Read-only PR gate. Takes `--base-lock`, `--candidate-lock`, `--config` and `--inventory` (and optionally `--summary-file`), scans both lockfiles through OSV and applies `qualifyMergeCandidate`. Exits non-zero when qualification fails. |
+| `advisory-track`   | Scheduled tracker. Takes `--repo` and `--locks`, scans each lockfile and files, updates, promotes or closes one tracking issue per advisory and dependency (marker `vibe-advisory-track`). Fails closed: no writes when a scan fails.      |
+
+```mermaid
+flowchart TD
+    PR["Pull request (non-draft)<br/>quality.yml, no paths filter"] --> G["gate<br/>(the one required check)"]
+    G --> Q["advisory-qualification.yml<br/>matrix: worker/deno, container/deno-seed<br/>contents: read"]
+    Q --> QC["advisory-qualify<br/>base lock vs candidate lock"]
+    QC -->|"unchanged exposure,<br/>fixable or not"| P["Pass as tracked risk"]
+    QC -->|"new or increased, unknown,<br/>scan failed"| F["Fail the PR"]
+    S["Schedule or default-branch dispatch<br/>dependency-audit.yml"] --> T["advisory-tracking<br/>contents: read, issues: write"]
+    T --> TC["advisory-track<br/>both lockfiles"]
+    TC -->|"scan complete"| I["Create, update, promote,<br/>close tracking issues"]
+    TC -->|"scan failed"| N["No writes"]
+    S --> D["deno-audit<br/>second feed, disclosure detector"]
+```
+
+Behaviour of each job:
+
+- `advisory-qualification` (in `advisory-qualification.yml`) runs on every
+  non-draft pull request through `quality.yml`, whose `pull_request` trigger
+  carries no `paths` filter and whose `gate` job `needs` it, so a release-bound
+  PR is qualified against fresh advisory data even when no lockfile changed. The
+  inventories run in parallel as a matrix. Each job checks out the candidate and
+  the base commit (into `base/`) and compares the two lockfiles. `--config` is
+  read from the base checkout (`base/<inventory>/deno.json`), so a PR's own edit
+  to `minimumDependencyAge` cannot decide its own qualification.
+- `advisory-tracking` runs only on the schedule, or on a manual dispatch from
+  the default branch.
+- `deno-audit` (plain `deno audit`) is retained as a second advisory feed, but
+  runs only on the schedule and on manual dispatch. It fails on unchanged
+  exposure, so it is a between-merge disclosure detector and no longer a PR
+  gate. Its failure notifier runs with `--outage-only`: an advisory finding
+  files no generic issue (`advisory-tracking` tracks it per advisory), while an
+  outage or an unclassifiable log still files one.
+- Qualification compares the resolved npm instance keys (including peer
+  contexts), integrity and reverse-reachable dependency edges for each affected
+  version, including direct specifier and workspace roots. A newly reachable
+  path or changed instance is increased exposure even if the OSV query set
+  is unchanged. Unresolvable graph references fail closed rather than silently
+  treating the inventory as unchanged.
+- JSR packages have no advisory feed. Both commands report how many there are as
+  not covered by any feed, never as clean: `advisory-qualify` in its verdict and
+  job summary, `advisory-track` in its result message.
+
+### Least privilege
+
+- The PR job (`advisory-qualification.yml`) has `contents: read` only and no
+  token with write access to issues.
+- Issue writes happen only in the scheduled, trusted `advisory-tracking` job
+  (and the existing `deno-audit` failure notifier), never in a job that runs PR
+  code.
+- Neither `advisory-qualification.yml` (which has no trigger but
+  `workflow_call`) nor `dependency-audit.yml` has a `pull_request_target`
+  trigger.
+- `worker/deno/tests/audit_config_test.ts` checks these properties against the
+  real workflows and `quality.yml`, using
+  `worker/deno/lib/dependency_audit_workflow.ts`.
+
+### Not done yet
+
+- The Dependabot alert feed (`worker/deno/lib/alert_feeds/dependabot_alerts.ts`)
+  now keeps the first patched version and the vulnerable range, and the
+  alert-feed finding shows them, but it still does not feed this lifecycle: it
+  reads high and critical alerts only and files its own issues. Only OSV (and
+  `deno audit` on the schedule) feed the lifecycle.
+- Rust and cargo inventories are not scanned.
+- There is no numerical remediation deadline, because the policy defines none.
+- `assessFixSuitability` accepts an authorised emergency exception, but no
+  command reads one yet, so no command can currently grant one.
+
+The modules live in `worker/deno/lib/`. All I/O is injected: the OSV scanner
+receives its network access as dependencies, `advisory_qualify.ts` receives its
+file readers and writers, and `advisory_track.ts` receives a `gh` runner. The
+other modules do no I/O and read no environment.
+
+| Module                         | Responsibility                                                              |
+| ------------------------------ | --------------------------------------------------------------------------- |
+| `advisory_identity.ts`         | Advisory id normalisation, the `ecosystem:package` key, cross-feed grouping |
+| `advisory_fix_suitability.ts`  | Chooses the fix that the repository's minimum dependency age allows         |
+| `advisory_lifecycle.ts`        | Tracking-issue marker, body, reconciliation and merge qualification         |
+| `advisory_qualify.ts`          | `advisory-qualify` command: scans base and candidate locks, reports verdict |
+| `advisory_track.ts`            | `advisory-track` command: reconciles scans with tracking issues via `gh`    |
+| `dependency_audit_workflow.ts` | Pure checks of the workflow invariants, run by `audit_config_test.ts`       |
+| `deno_lock_inventory.ts`       | Reads the npm packages and uncovered JSR entries from `deno.lock`           |
+| `osv_advisory_scan.ts`         | Scans npm packages through OSV and fails closed                             |
+
+## Identity and cross-feed aliasing
+
+`normaliseAdvisoryId` trims the id, rejects anything over 64 characters and
+returns a canonical form or `null`:
+
+- CVE ids (`CVE-YYYY-NNNN` or longer) and RUSTSEC ids are upper-cased.
+- GHSA ids keep an upper-case `GHSA-` prefix and lower-case the three
+  four-character groups. Each group uses only the characters
+  `23456789cfghjmpqrvwx`.
+
+`dependencyKey(ecosystem, packageName)` returns `ecosystem:package`. It
+lower-cases the ecosystem, trims both parts, and throws when either is empty.
+
+`mergeObservations` groups observations that share a dependency key and at least
+one recognised advisory id. Grouping is transitive: if A shares an id with B and
+B with C, all three form one group. Each group reports:
+
+- sorted, de-duplicated aliases, resolved versions, inventories, sources and
+  source URLs;
+- the highest severity, ranked `unknown` < `low` < `moderate` < `high` <
+  `critical`;
+- `knownExploited` when any member sets it.
+
+Malformed input throws. An observation with no recognised advisory id throws in
+`mergeObservations`. Unrecognised aliases alongside a recognised one are
+ignored. `sharesAdvisory` reports whether two alias lists have a recognised id
+in common.
+
+## Suitable fix
+
+`assessFixSuitability` takes the patch status, the candidate patch versions, and
+the repository's own minimum dependency age in hours. The caller must pass that
+minimum; the module supplies no default of its own. `null` or `0` means no
+minimum, and a negative or non-finite value throws.
+
+The rules run in this order, and the first that applies decides:
+
+1. Patch status `unknown` gives `unknown`.
+2. Status `no-patch` with no candidates gives `no-suitable-fix`
+   (`reason: "no-patch"`). With candidates listed, it gives `unknown`.
+3. Status `patched` with no candidates gives `unknown`.
+4. The newest eligible candidate wins. Eligible means compatible and, when a
+   minimum applies, published at least that long ago. The result is `suitable`
+   with `via: "age-eligible"`. Newest means by publication time, then by
+   version.
+5. An authorised scoped exception gives `suitable` with
+   `via: "authorised-exception"`. The exception needs a `scope` equal to the
+   dependency key, non-blank `authorisedBy` and `evidenceUrl`, and an
+   `evidenceUrl` starting with `https://`. It waives the age rule only: the
+   candidate must still be `compatible: true` and dated.
+6. A candidate whose compatibility is unknown, or whose publication date is
+   unknown while a minimum applies, gives `unknown`. This check precedes rule 7,
+   so an indeterminate candidate is never reported as a no-fix result.
+7. Compatible candidates that are too young give `no-suitable-fix` with
+   `reason: "too-young"`. The result names the soonest such candidate and sets
+   `eligibleAt` to its publication time plus the minimum age.
+8. Otherwise every remaining candidate is incompatible. The result is
+   `no-suitable-fix` with `reason: "incompatible"`, the newest such candidate,
+   and `eligibleAt: null`.
+
+## Tracking state and marker
+
+There is one tracking issue per advisory and dependency. The worker finds it
+again by the marker on the body's first line:
+
+```text
+<!-- vibe-advisory-track key="npm:left-pad" aliases="GHSA-7p2c-4hm3-jw9x" state="deferred" first-seen="2026-12-01T00:00:00.000Z" recheck="2026-12-10T00:00:00.000Z" -->
+```
+
+The fields are `key`, `aliases` (comma-separated, normalised), `state`,
+`first-seen` and `recheck` (empty when no review date applies). Values are
+quote-free and at most 200 characters. `parseTrackingMarker` reads only the
+first line, tolerates a trailing carriage return, and returns `null` for any
+malformed marker.
+
+`stateFor` maps the suitability to a state:
+
+- `actionable`: a suitable fix exists.
+- `deferred`: no suitable fix yet (too young, incompatible or no patch).
+- `unknown`: the fix status cannot be determined.
+
+`recheckFor` sets the review date for a deferred advisory. Too-young advisories
+are reviewed on their `eligibleAt` date. Others are reviewed one
+`reviewIntervalHours` after the scan, which must be finite and above zero.
+Actionable and unknown advisories carry no review date.
+
+`reconcileAdvisories` decides the actions for a scan:
+
+- A failed scan returns `{ ok: false, reason }` with no actions.
+- In a complete scan, each group matches the tracked issues with the same
+  dependency key that share an alias. The lowest issue number is kept.
+- With no match, the action is `create`.
+- With a match, where the group is actionable and the kept issue is not, the
+  action is `promote`. The same issue moves to actionable, from deferred or
+  unknown.
+- Otherwise the action is `update`, which refreshes the state, review date and
+  escalation in place.
+- Other matches of the same group are `close-duplicate`, pointing at the kept
+  issue.
+- A tracked issue that no group claims is `close-resolved`. This happens only on
+  a complete default-branch scan.
+
+Escalation applies when `knownExploited` is set, or when severity is `critical`
+and the state is not actionable. The body renderer decides this; reconciliation
+actions carry no escalation flag.
+
+```mermaid
+stateDiagram-v2
+    [*] --> deferred: create, no suitable fix yet
+    [*] --> actionable: create, suitable fix
+    [*] --> unknown: create, fix status unknown
+    deferred --> actionable: promote
+    unknown --> actionable: promote
+    deferred --> closed: close-resolved or close-duplicate
+    actionable --> closed: close-resolved or close-duplicate
+    unknown --> closed: close-resolved or close-duplicate
+    closed --> [*]
+```
+
+`update` changes an open issue in place and is not drawn.
+
+## Issue body fields
+
+`renderTrackingIssueBody` writes the marker on line one, then these bullets in
+order:
+
+- `Advisory aliases`, `Dependency`, `Affected resolved versions`.
+- `Inventories`: in a public repository this reads
+  `withheld in a public repository`, and the inventories are not listed.
+- `Severity`, `Sources`, `Source URLs`, `First seen`.
+- `Verified fixed version`: `<version> via <via>` when suitable; `unknown`;
+  `none` for no-patch; otherwise
+  `none suitable yet (<reason>; candidate <version> published <date>, eligible <date>)`.
+- `Fix available since`: the publication date of the suitable fix, else `n/a`.
+- `Remediation deadline`:
+  `per canonical policy — no numerical deadline is defined yet`.
+- `Next review`: the review date, or `next scan`.
+- `Escalation`, only when escalation applies:
+  `owner review for mitigation is required even without a suitable fix.`
+
+Free-text values pass through `scrubUntrustedText`, and newlines are collapsed
+so each value stays on one bullet.
+
+## Merge qualification
+
+`qualifyMergeCandidate({ base, candidate })` compares a fresh scan of the base
+with a fresh scan of the exact PR candidate. Each scan is either
+`{ kind: "complete", findings }` (advisory groups, each with a fix suitability)
+or `{ kind: "failed", reason }`. It returns `pass` or `fail`, and both carry
+`trackedRisks`.
+
+The rules:
+
+- A failed base scan fails with `base advisory scan failed: <reason>`. A failed
+  candidate scan fails with `candidate advisory scan failed: <reason>`. Both
+  reasons appear when both failed.
+- For each candidate finding:
+  - `unknown` fails with `unknown fix status for <key> (<aliases>): <reason>`.
+  - `suitable` and `no-suitable-fix` findings are unchanged exposure when a base
+    finding has the same dependency key, shares an advisory alias, and lists
+    every resolved version and every inventory of the candidate finding.
+    Unchanged exposure passes and is listed as a tracked risk. Anything else
+    fails with
+    `new or increased exposure for <key> (<aliases>): <versions> not on the base`,
+    so a suitable fix on new or increased exposure still fails.
+  - A tracked risk with a `suitable` fix is reported as "suitable fix available,
+    not yet due — no remediation deadline is defined by policy; the tracking
+    issue is promoted to actionable". The policy is to enforce due eligible
+    fixes and defines no numerical remediation deadline, so the merge gate does
+    not invent one; the scheduled tracker promotes the issue to actionable
+    instead.
+- A finding only on the base, which the PR removed, is fine.
+- The verdict is `pass` only when there are no reasons.
+
+An advisory the PR does not make worse, fixable or not, is therefore reported,
+not blocking. Free text in reasons passes through `scrubUntrustedText` with
+newlines collapsed.
+
+## Lockfile inventory
+
+`parseDenoLockInventory(text)` reads `deno.lock` versions `4` and `5` and
+returns `{ packages, uncoveredJsr }`.
+
+- `npm` keys are `name@version` or `@scope/name@version`. A peer suffix after
+  `_` (for example `foo@1.2.3_bar@4.5.6`) is removed. Packages are de-duplicated
+  and sorted.
+- `jsr` keys go to `uncoveredJsr`, sorted. No advisory feed covers JSR, so these
+  are reported as not scanned and never as clean.
+- Invalid JSON, a missing or unsupported version, a non-object section or an
+  unparseable key throws an `Error` that names the cause.
+
+## OSV scanner
+
+`scanNpmPackagesWithOsv(packages, { inventory, minimumAgeHoursFor }, deps)`
+returns a `QualificationScan`. `deps` holds the `fetch` for `api.osv.dev`, a
+`fetchTimeData` for the npm registry `time` map, and `now`.
+`defaultOsvScanDeps()` supplies the real ones. Tests inject all three.
+
+- Packages are sent to `POST /v1/querybatch` in chunks of at most 1000. The
+  result count must equal the query count. An empty `{}` entry means no
+  vulnerabilities.
+- Each distinct advisory id is fetched once from `GET /v1/vulns/<id>`.
+- **Fails closed.** A network rejection, a non-2xx status, a malformed body, a
+  `next_page_token` (pagination is not supported) or a missing `results` field
+  returns `failed` with a reason naming the cause. A partial result is never
+  `complete`.
+- An advisory whose id and aliases include no id that `normaliseAdvisoryId`
+  recognises (for example a `MAL-` malicious-package record) fails the scan,
+  naming the id and the package. A possibly compromised artefact must not pass.
+- One observation is made per package version and advisory, with source `osv`,
+  the advisory id and its aliases, and the lockfile as inventory.
+- Fix candidates are the distinct `fixed` versions for that npm package that are
+  semver-greater than the resolved version. A version that does not parse is
+  kept as a candidate with unknown compatibility, so it surfaces as `unknown`.
+  Patch status is `patched` with any candidate, `no-patch` when an affected
+  entry has ranges but no candidate, and `unknown` when no affected entry has
+  ranges or none names the package.
+- A candidate is compatible when it is greater, not a prerelease, and in the
+  same major (or the same major and minor for `0.x`). Publication dates come
+  from the registry `time` map, fetched only when the patch status is `patched`;
+  a failed lookup leaves every date null, which becomes `unknown` when a minimum
+  age applies, with the reason
+  `publication dates unavailable for <package>:
+  <registry error>` so the cause
+  is named in the qualification report.
+- Observations merge with `mergeObservations`. A group takes the suitability of
+  an `unknown` member if there is one, else of a `suitable` member, else the
+  first `no-suitable-fix`. The most demanding member decides.

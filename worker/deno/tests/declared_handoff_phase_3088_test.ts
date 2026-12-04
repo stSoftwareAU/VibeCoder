@@ -1030,3 +1030,37 @@ Deno.test("declared handoff retains network and token causes through the failure
     assertEquals(emitted?.category, category);
   }
 });
+
+// Issue #5725: the committed path keeps its pre-#5725 behaviour. A
+// `Requires deployment of #N` line is not a declaration there, so a run that
+// committed work continues to a PR whether #N is open or closed, and the
+// issue body is not edited.
+const DEPLOYMENT_OUTPUT = `## Blocked: the tooling is not deployed yet
+
+Requires deployment of #20
+`;
+
+for (const state of ["OPEN", "CLOSED"] as const) {
+  Deno.test(
+    `declared_handoff_phase - a deployment line with #N ${state.toLowerCase()} continues on the committed path (Issue #5725)`,
+    async () => {
+      const calls = makeCalls();
+      const deps = createMockDeps({
+        github: { createClient: () => makeClient(calls, [], state) },
+      });
+
+      const result = await workOnIssueDeclaredHandoff(
+        makeContext(),
+        makeState(DEPLOYMENT_OUTPUT),
+        deps,
+      );
+
+      assertEquals(result.status, "continue");
+      assertEquals(calls.postComment, []);
+      assertEquals(calls.editIssue, 0);
+      assertEquals(calls.addLabel, []);
+      assertEquals(calls.closeIssue, 0);
+      assertEquals(calls.unassignIssue, 0);
+    },
+  );
+}

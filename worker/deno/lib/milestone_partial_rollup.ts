@@ -145,6 +145,7 @@ interface RawPartialRollupPr {
   number: number;
   headRefName: string;
   headRefOid?: unknown;
+  mergeCommit?: { oid?: unknown } | null;
   body: string;
   author?: { login?: string | null } | null;
 }
@@ -165,6 +166,7 @@ async function listPartialRollupPrs(
   state: "open" | "merged",
   ghFn: GhCommandFn,
   lookup: PartialRollupLookupOptions,
+  includeMergeCommit = false,
 ): Promise<RawPartialRollupPr[]> {
   // SIMPLE-ON-PURPOSE: one page of 100 partial rollups per state, full page throws — upgrade when a repo accumulates 100
   const raw = await ghFn([
@@ -177,7 +179,9 @@ async function listPartialRollupPrs(
     "--search",
     `"${MARKER_NAME}" in:body`,
     "--json",
-    "number,headRefName,headRefOid,body,author",
+    includeMergeCommit
+      ? "number,headRefName,headRefOid,body,author,mergeCommit"
+      : "number,headRefName,headRefOid,body,author",
     "--limit",
     String(LIST_LIMIT),
   ]);
@@ -526,22 +530,51 @@ export async function listMergedPartialRollupHeads(
   ghFn: GhCommandFn,
   lookup: PartialRollupLookupOptions = {},
 ): Promise<string[]> {
+  const merged = await mergedRollups(repo, milestone, ghFn, lookup, false);
+  return merged
+    .map((pr) => pr.headRefOid)
+    .filter((sha): sha is string =>
+      typeof sha === "string" && SHA_PATTERN.test(sha)
+    );
+}
+
+/** Merged rollup head and its actual default-branch merge revision. */
+export async function listMergedPartialRollupRevisions(
+  repo: string,
+  milestone: string,
+  ghFn: GhCommandFn,
+  lookup: PartialRollupLookupOptions = {},
+): Promise<{ head: string; merge: string }[]> {
+  const merged = await mergedRollups(repo, milestone, ghFn, lookup, true);
+  return merged.flatMap((pr) => {
+    const head = pr.headRefOid;
+    const merge = pr.mergeCommit?.oid;
+    return typeof head === "string" && SHA_PATTERN.test(head) &&
+        typeof merge === "string" && SHA_PATTERN.test(merge)
+      ? [{ head, merge }]
+      : [];
+  });
+}
+
+async function mergedRollups(
+  repo: string,
+  milestone: string,
+  ghFn: GhCommandFn,
+  lookup: PartialRollupLookupOptions,
+  includeMergeCommit: boolean,
+): Promise<RawPartialRollupPr[]> {
   if (!isValidRepoSlug(repo)) {
     throw new Error("repo name failed the argument allowlist");
   }
   if (!TITLE_PATTERN.test(milestone)) {
     throw new Error("milestone title cannot be matched against the marker");
   }
-  const merged = await listPartialRollupPrs(
+  return await listPartialRollupPrs(
     repo,
     milestone,
     "merged",
     ghFn,
     lookup,
+    includeMergeCommit,
   );
-  return merged
-    .map((pr) => pr.headRefOid)
-    .filter((sha): sha is string =>
-      typeof sha === "string" && SHA_PATTERN.test(sha)
-    );
 }

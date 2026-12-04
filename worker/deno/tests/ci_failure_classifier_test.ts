@@ -908,3 +908,160 @@ Deno.test("ci_failure_classifier - bare 500 and 4xx download responses stay code
     assertEquals(result.category, "code-fix-required", message);
   }
 });
+
+// ---------------------------------------------------------------------------
+// Issue #5751 — known age-only failures are their own category
+// ---------------------------------------------------------------------------
+
+Deno.test("Issue #5751 - a declared vibe-dependency-age line classifies as dependency-age with its detail", () => {
+  const result = classifyCiFailure(
+    "test",
+    [],
+    [
+      "2026-12-03T01:00:00.0000000Z ##[error]vibe-dependency-age: serde 1.0.300 " +
+      "is inside the 72h window; earliest eligibility 2026-12-05T00:00:00Z",
+    ].join("\n"),
+  );
+  assertEquals(result.category, "dependency-age");
+  assertEquals(
+    result.ageDetail,
+    "serde 1.0.300 is inside the 72h window; earliest eligibility 2026-12-05T00:00:00Z",
+  );
+  assertEquals(result.humanStep, undefined);
+});
+
+Deno.test("Issue #5751 - pnpm's no-mature-version code classifies as dependency-age", () => {
+  const result = classifyCiFailure("install", [
+    {
+      message:
+        "ERR_PNPM_NO_MATURE_MATCHING_VERSION  No matching version found for left-pad@^2.0.0",
+    },
+  ]);
+  assertEquals(result.category, "dependency-age");
+  assertEquals(result.ageDetail, undefined);
+});
+
+Deno.test("Issue #5751 - downstream skipped-setup lint/test noise does not outrank an age verdict", () => {
+  const result = classifyCiFailure(
+    "deno check",
+    [{ message: "error: TS2307 Cannot find module 'npm:left-pad'" }],
+    "vibe-dependency-age: left-pad 2.0.0 is inside the 24h window\nProcess completed with exit code 1",
+  );
+  assertEquals(result.category, "dependency-age");
+});
+
+Deno.test("Issue #5751 - an unknown registry failure stays infrastructure, never an age verdict", () => {
+  const result = classifyCiFailure(
+    "install",
+    [],
+    "getaddrinfo ENOTFOUND registry.npmjs.org\nvibe-dependency-age: left-pad 2.0.0",
+  );
+  assertEquals(result.category, "infrastructure");
+});
+
+Deno.test("Issue #5751 - a real test failure without an age signal is not an age verdict", () => {
+  const result = classifyCiFailure(
+    "test",
+    [],
+    "FAILED tests/foo_test.ts\nminimum release age mentioned in a test name\nProcess completed with exit code 1",
+  );
+  assertEquals(result.category, "code-fix-required");
+});
+
+Deno.test("Issue #5751 - an age error does not hide an independent commit-range secret finding", () => {
+  const result = classifyCiFailure(
+    "quality",
+    [],
+    "ERR_PNPM_NO_MATURE_MATCHING_VERSION\nFingerprint: " +
+      "a".repeat(40) + ":src/config.ts:generic-api-key:12",
+  );
+  assertEquals(result.category, "history-rewrite-required");
+});
+
+Deno.test("Issue #5751 - an age error does not hide an independent assertion failure", () => {
+  const result = classifyCiFailure(
+    "quality",
+    [],
+    "ERR_PNPM_NO_MATURE_MATCHING_VERSION\nAssertionError: expected 5, got 7",
+  );
+  assertEquals(result.category, "code-fix-required");
+});
+
+Deno.test("Issue #5751 - age errors cannot park independent scanner and test diagnostics", () => {
+  const age =
+    "vibe-dependency-age: package 2.0.0; earliest eligibility 2099-01-01T00:00:00Z";
+  for (
+    const diagnostic of [
+      "Semgrep dangerous-subprocess-use finding: src/runner.py",
+      "FAILED tests/test_invoice.py::test_total - ValueError: invalid total",
+      "error: invalid configuration",
+      "not ok 1 - invoice total",
+      "src/runner.py:12: dangerous-subprocess-use",
+    ]
+  ) {
+    const result = classifyCiFailure(
+      "quality",
+      [],
+      [age, diagnostic, "Process completed with exit code 1"].join("\n"),
+    );
+    assertEquals(result.category, "code-fix-required", diagnostic);
+  }
+  assertEquals(
+    classifyCiFailure(
+      "install",
+      [],
+      age + "\nProcess completed with exit code 1",
+    )
+      .category,
+    "dependency-age",
+  );
+});
+
+Deno.test("Issue #5751 - clean Semgrep output does not hide an age-only failure", () => {
+  const age =
+    "vibe-dependency-age: package 2.0.0; earliest eligibility 2099-01-01T00:00:00Z";
+  for (
+    const line of [
+      "Semgrep scan summary: 0 findings.",
+      "Run semgrep ci",
+      "0 findings found",
+    ]
+  ) {
+    assertEquals(
+      classifyCiFailure(
+        "quality",
+        [],
+        age + "\n" + line + "\nProcess completed with exit code 1",
+      ).category,
+      "dependency-age",
+      line,
+    );
+  }
+});
+
+Deno.test("Issue #5751 - a concrete ShellCheck diagnostic outranks an age error", () => {
+  assertEquals(
+    classifyCiFailure(
+      "shellcheck",
+      [],
+      "vibe-dependency-age: package 2.0.0; earliest eligibility 2099-01-01T00:00:00Z\n" +
+        "In scripts/deploy.sh line 3:\necho $files\n" +
+        "     ^----^ SC2086 (info): Double quote to prevent globbing and word splitting.\n" +
+        "Process completed with exit code 1",
+    ).category,
+    "code-fix-required",
+  );
+});
+
+Deno.test("Issue #5751 - a concrete Deno lint diagnostic outranks an age error", () => {
+  assertEquals(
+    classifyCiFailure(
+      "deno lint",
+      [],
+      "vibe-dependency-age: package 2.0.0; earliest eligibility 2099-01-01T00:00:00Z\n" +
+        "error[no-explicit-any]: any type is not allowed\n --> a.ts:12:20\n" +
+        "Process completed with exit code 1",
+    ).category,
+    "code-fix-required",
+  );
+});

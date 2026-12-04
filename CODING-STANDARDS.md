@@ -129,6 +129,7 @@ summarise, authorised.
   copy, because every change still has to land twice. Duplicated text is not
   duplicated knowledge: extract only what every copy would need the same edit
   for if the rule changed.
+- **Dead code and dead tests are hazards, not safety nets.** On every change, remove superseded or unreachable code, obsolete tests and assertions, and unused configuration in the affected paths. Never keep an old/wrong calculation as a fallback, shadow path or compatibility copy merely to "play safe". Git preserves history. Keep only demonstrably required compatibility behaviour, with an explicit current contract and tests. Apply this rule to coding, reviews and idle-task clean-ups alike.
 - **Replacing a rule deletes the old one.** When an issue changes a rule, the
   new rule replaces the old one in the same PR. Do not keep the old rule as a
   fallback, and do not combine the two (`min`, `max`, "whichever is
