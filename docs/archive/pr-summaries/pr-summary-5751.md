@@ -44,8 +44,8 @@ matrix are still open. Part of #5751.
   `@stsoftware/*` packages stay exempt through the audit's existing
   internal-package skip. A repo-specific external exclusion is therefore audited
   at the full window, which is the stricter direction.
-- An RFC3339 cutoff is turned into the age it implies at run time, so every
-  form Deno accepts produces a window.
+- An RFC3339 cutoff is turned into the age it implies at run time, so every form
+  Deno accepts produces a window.
 
 ### Undiscoverable Facts
 
@@ -58,9 +58,9 @@ matrix are still open. Part of #5751.
   and contradict nothing here. This PR implements part of the independent
   remainder.
 - The `spec-reviewer` and `standards-reviewer` agents failed with HTTP 429
-  ("You've reached your Fable limit", requests
-  `req_011ChgHZFGi485AvgAwUxJ4h` and `req_011ChgHZUXvHEoybcSrsEcZT`). Both
-  reviews were re-run with the same briefs on general-purpose Opus agents.
+  ("You've reached your Fable limit", requests `req_011ChgHZFGi485AvgAwUxJ4h`
+  and `req_011ChgHZUXvHEoybcSrsEcZT`). Both reviews were re-run with the same
+  briefs on general-purpose Opus agents.
 - `./quality.sh` failed its completeness stage on this branch because of a test
   #5755 added: `workflow_definitions_test.ts` was put in the read-only
   completeness family (see Test Plan). The same lines are on main at
@@ -109,23 +109,23 @@ Issue numbers cited as provenance in the diff:
   into a prohibited advisory or use an unverified/yanked release as a supposed
   fix. Use age-aware repo scripts and deterministic checks; avoid duplicated
   resolver logic. — evidence: `worker/deno/lib/bump_deps.ts` (the repo script
-  gets the effective window, and a too-young graph is rolled back) —
-  reviewer: partial — reason: no code yet searches for an older eligible
-  parent or transitive version, keeps independently qualifying upgrades, or
-  checks yanked releases and advisories on a replacement.
+  gets the effective window, and a too-young graph is rolled back) — reviewer:
+  partial — reason: no code yet searches for an older eligible parent or
+  transitive version, keeps independently qualifying upgrades, or checks yanked
+  releases and advisories on a replacement.
 - **partial** — Deterministically classify known age-only failures separately
   from unknown registry failure, scanner failures, and real test failures;
   downstream skipped-setup noise must not drive repairs. Reuse one verified
   incident/recheck state per affected dependency/constraint; no repeated model
   calls, PR churn, generic needs-human escalation, or CI reruns while no
-  eligible version can change the outcome. Recheck after earliest eligibility
-  or material registry/base change. Pure optional bump PRs can be
+  eligible version can change the outcome. Recheck after earliest eligibility or
+  material registry/base change. Pure optional bump PRs can be
   withdrawn/recreated later; preserve substantive work. — evidence:
   `worker/deno/tests/bump_age_audit_test.ts::Issue #5751 - a too-young version's reason names its earliest eligibility`
   (the classifier and the eligibility recheck came from #5755) — reviewer:
   partial — reason: there is still no deduplicated per-dependency incident
-  state, no recheck on a material registry or base change, and no withdrawal
-  of optional bump PRs.
+  state, no recheck on a material registry or base change, and no withdrawal of
+  optional bump PRs.
 - **partial** — Best-practices/workflow audit finds violations fleet-wide and
   files deduplicated issues; normal reviewed rollout, no direct protected-branch
   edits. Test too-young latest with aged predecessor, transitive/parent
@@ -140,12 +140,11 @@ Issue numbers cited as provenance in the diff:
   issue filing is not shown.
 - **met** — This issue owns age-selection and retry mechanics; #5717 owns
   advisory qualification and CVE issue lifecycle. — evidence: no file in the
-  diff touches advisory qualification or the CVE issue lifecycle — reviewer:
-  met
+  diff touches advisory qualification or the CVE issue lifecycle — reviewer: met
 - **unrequested** — an unreadable or unparseable root `deno.json`/`deno.jsonc`,
   or an unrecognised `minimumDependencyAge`, refuses the bump without running
-  the script — reviewer: unrequested — reason: an unknown window must fail
-  loud instead of falling back to the shorter fleet floor.
+  the script — reviewer: unrequested — reason: an unknown window must fail loud
+  instead of falling back to the shorter fleet floor.
 - **unrequested** — an RFC3339 `minimumDependencyAge` cutoff is turned into
   hours of age — reviewer: unrequested — reason: Deno accepts that form, and
   without the conversion it would be refused as unrecognised.
@@ -156,18 +155,18 @@ Issue numbers cited as provenance in the diff:
 
 - **violation** — Prose about the PR's own change: the docs said the bump fails
   closed only when `minimumDependencyAge` "is present but cannot be read", but
-  an unreadable or unparseable config file triggers it whether or not the key
-  is present — evidence: `SECURITY.md`, `docs/TROUBLESHOOTING.md`,
+  an unreadable or unparseable config file triggers it whether or not the key is
+  present — evidence: `SECURITY.md`, `docs/TROUBLESHOOTING.md`,
   `worker/deno/lib/bump_deps.ts` — reason: fixed in this diff (74bb6e7376: the
   docs now name the real trigger)
 - **clean** — Australian English; check where you insert (the new helpers and
   paragraphs sit outside other items' doc comments); tests don't inherit host
   state (`Deno.makeTempDir`, injected clock); fail loud (the read error and
   parse message are quoted); adding a member owes a docs change
-  (`readConfiguredAge` and the new `rejected_by_quarantine` use are
-  documented); DRY (`parseMinimumDependencyAgeHours` and `stripJsonc` reused,
-  `effectiveQuarantineHours` owns the window rule); no dummy or "how" tests.
-  The optional notes were also fixed in 74bb6e7376: the "reverted or refused"
+  (`readConfiguredAge` and the new `rejected_by_quarantine` use are documented);
+  DRY (`parseMinimumDependencyAgeHours` and `stripJsonc` reused,
+  `effectiveQuarantineHours` owns the window rule); no dummy or "how" tests. The
+  optional notes were also fixed in 74bb6e7376: the "reverted or refused"
   symptom, the `VIBE_BUMP_QUARANTINE_HOURS` floor wording, the
   `docs/INTERNALS.md` caveat and the quoted parse error.
 
@@ -182,8 +181,8 @@ Issue numbers cited as provenance in the diff:
   assert both the script's `VIBE_BUMP_QUARANTINE_HOURS` and the window the audit
   receives. A 168h config gives 168 and a 1h config keeps 24, so the result
   would differ if the code used the configured value alone. 36.5h gives 37, no
-  config keeps 24, and an unreadable config never runs the script (call
-  counter 0). There is also an `effectiveQuarantineHours` test.
+  config keeps 24, and an unreadable config never runs the script (call counter
+  0). There is also an `effectiveQuarantineHours` test.
 - `worker/deno/tests/bump_deps_phase_test.ts`: production
   `createBumpDepsRuntimeDeps().readConfiguredAge` against a temp directory
   (deno.jsonc object form, `deno.json` precedence, neither file, unparseable).
@@ -192,30 +191,32 @@ Issue numbers cited as provenance in the diff:
   checks the status, that the script never ran, and the reworded warning.
 - `worker/deno/tests/bump_age_audit_test.ts`: new
   `Issue #5751 - a too-young version's reason names its earliest eligibility`.
-  It uses 24h and 168h windows, and an aged version as the negative control.
-  It failed against the unfixed `evaluateSpecifierAge` and passes after.
-  The `runBumpDeps`/reader tests were first red as type errors (the new
-  members did not exist) before the implementation.
+  It uses 24h and 168h windows, and an aged version as the negative control. It
+  failed against the unfixed `evaluateSpecifierAge` and passes after. The
+  `runBumpDeps`/reader tests were first red as type errors (the new members did
+  not exist) before the implementation.
 - Existing tests edited: `bump_deps_test.ts`, `bump_deps_phase_test.ts` and
   `deno_path_docs_test.ts` fakes only gained `readConfiguredAge` returning
   absent. No assertion was removed or changed.
-- `worker/deno/tests/workflow_definitions_test.ts` (#5755's deno-outdated
-  test): the `deno.jsonc` fixture's block comment became a line comment.
+- `worker/deno/tests/workflow_definitions_test.ts` (#5755's deno-outdated test):
+  the `deno.jsonc` fixture's block comment became a line comment.
   `'tests/**.bats'` earlier in the file opened a fake block comment for the
   gate's comment stripper (`stripComments`), and the fixture's `*/` closed it.
   The test's temp directory and subprocess were therefore hidden, and the gate
   ran the file under `--allow-read --allow-env`. There it failed with
-  `NotCapable: Requires write access`. The fixture still holds a comment and
-  the key. All assertions are unchanged. The file is no longer in the derived
+  `NotCapable: Requires write access`. The fixture still holds a comment and the
+  key. All assertions are unchanged. The file is no longer in the derived
   completeness family, and it passes: 73 passed.
 - The touched suites (`software_updates`, `bump_age_audit`, `bump_deps_phase`,
   `bump_deps`, `deno_minimum_dependency_age`, `deno_path_docs`) passed on the
   final code: 147 passed, 0 failed for the four core files after the review
   fixes, and 272 passed for the six before them. `deno lint`, `deno fmt --check`
   (lib, tests) and `deno task check` passed.
-- `./quality.sh < /dev/null` on b3a841f2be: `Result: PASSED (with skipped
-  checks)`. Config integration was skipped. Every other stage passed, among
-  them completeness checks (after the fixture fix), deno tests (1617s), lint,
-  type check, fmt, markdownlint, mermaid, semgrep and gitleaks. Two earlier
-  runs stopped at the `semgrep --version` probe, which hit its 10s timeout
-  under host load. Only this summary file changed after that commit.
+- `./quality.sh < /dev/null` on b3a841f2be:
+  `Result: PASSED (with skipped
+  checks)`. Config integration was skipped.
+  Every other stage passed, among them completeness checks (after the fixture
+  fix), deno tests (1617s), lint, type check, fmt, markdownlint, mermaid,
+  semgrep and gitleaks. Two earlier runs stopped at the `semgrep --version`
+  probe, which hit its 10s timeout under host load. Only this summary file
+  changed after that commit.
