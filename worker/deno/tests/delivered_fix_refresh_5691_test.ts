@@ -127,6 +127,11 @@ function recordingLogger(warnings: string[]): Logger {
   } as Logger;
 }
 
+// The independent path of the default updater is not driven here because its
+// ownership step reads the host's fleet identity (CONFIG_PATH / GITHUB_USER).
+// Independent refreshes through requestDeliveredFixCheckedRefresh are covered
+// by "an independent PR is refreshed as before" in this file, and by the
+// production-lane tests in tests/base_refresh_call_sites_4943_test.ts.
 Deno.test("Issue #5691: the merge-block behind_target default holds an overlapping PR", async () => {
   const fleet = new FakeFleet([readyPr(PR)]);
   deliver(fleet, "lib/replay.ts");
@@ -148,31 +153,4 @@ Deno.test("Issue #5691: the merge-block behind_target default holds an overlappi
   assertEquals(warnings.length, 1);
   assertStringIncludes(warnings[0]!, "branch refresh is held");
   assertStringIncludes(warnings[0]!, "lib/replay.ts");
-});
-
-Deno.test("Issue #5691: the merge-block behind_target default: an independent PR is not held and goes on to the refresh", async () => {
-  const fleet = new FakeFleet([readyPr(PR)]);
-  deliver(fleet, "lib/unrelated_feature.ts");
-  const warnings: string[] = [];
-
-  const handled = await handleMergeAttempt({
-    repo: REPO,
-    prNumber: PR,
-    outcome: { kind: "behind_target" },
-    logger: recordingLogger(warnings),
-    ghFn: fleet.gh,
-  });
-
-  // The default updater passes no author options, so the base-refresh
-  // ownership step resolves the fleet identity from the host's CONFIG_PATH /
-  // GITHUB_USER. Whether the refresh is granted is therefore host-dependent;
-  // only "not held by the delivered-fix check" is asserted here. The overlap
-  // test above (same fixture, different compare answer) shows the hold fires.
-  for (const warning of warnings) {
-    assertEquals(warning.includes("branch refresh is held"), false);
-  }
-  if (!handled.branchUpdateRequested) {
-    assertEquals(warnings.length, 1);
-    assertStringIncludes(warnings[0]!, "the branch update failed");
-  }
 });
