@@ -12,6 +12,7 @@ import {
   isSpellingCheck,
   isSpellingStep,
   recordCiCheckRetry,
+  releaseCiCheckRetry,
   resolveCheckFixRoute,
   sanitiseRepoName,
 } from "../lib/pr_ci_checks.ts";
@@ -283,3 +284,16 @@ function makeCapturingLogger(sink: string[]): Logger {
     workerSummary: noop,
   };
 }
+
+Deno.test("Issue #5751 - releaseCiCheckRetry gives back one retry and never goes below zero", async () => {
+  const tmpDir = await Deno.makeTempDir();
+  try {
+    assertEquals(await releaseCiCheckRetry(tmpDir, "owner/repo", "9"), 0);
+    await recordCiCheckRetry(tmpDir, "owner/repo", "9");
+    await recordCiCheckRetry(tmpDir, "owner/repo", "9");
+    assertEquals(await releaseCiCheckRetry(tmpDir, "owner/repo", "9"), 1);
+    assertEquals(await getCiCheckRetryCount(tmpDir, "owner/repo", "9"), 1);
+  } finally {
+    await Deno.remove(tmpDir, { recursive: true });
+  }
+});

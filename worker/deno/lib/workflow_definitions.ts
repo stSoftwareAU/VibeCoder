@@ -625,11 +625,44 @@ ${CHECKOUT_NO_CREDENTIALS}
         with:
           deno-version: v2.x
       # Supply-chain quarantine via native Deno tooling (Issues #2540, #2539):
-      # external Deno deps must be at least 24h old (${CANONICAL_MINIMUM_DEPENDENCY_AGE} floor).
+      # external Deno deps must be at least 24h old (${CANONICAL_MINIMUM_DEPENDENCY_AGE} floor),
+      # but the floor is passed only where the repo configures no age of its own.
       # Internal stSoftwareAU scopes (${INTERNAL_SCOPE_EXCLUDES.join(", ")})
       # update immediately (0h) — exempt via this repo's deno.json
       # minimumDependencyAge.exclude list. No custom quarantine script.
-      - run: deno outdated --update --latest --minimum-dependency-age=${CANONICAL_MINIMUM_DEPENDENCY_AGE}
+      - name: Update Deno dependencies outside the minimum-age window
+        run: |
+          set -euo pipefail
+          # The repo's own minimumDependencyAge wins; the canonical floor applies
+          # only where deno.json / deno.jsonc sets none (Issue #5751).
+          mode=$(deno eval --no-config --no-lock '
+            let source;
+            for (const path of ["deno.json", "deno.jsonc"]) {
+              try {
+                source = Deno.readTextFileSync(path);
+                break;
+              } catch (error) {
+                if (!(error instanceof Deno.errors.NotFound)) throw error;
+              }
+            }
+            const withoutComments = (source ?? "{}").replace(
+              /"(?:\\\\.|[^"\\\\])*"|\\/\\/[^\\r\\n]*|\\/\\*[\\s\\S]*?\\*\\//g,
+              token => token.startsWith("\\"") ? token : " ",
+            );
+            const config = JSON.parse(withoutComments.replace(
+              /"(?:\\\\.|[^"\\\\])*"|,(?=\\s*[}\\]])/g,
+              token => token === "," ? "" : token,
+            ));
+            const value = config.minimumDependencyAge;
+            const age = typeof value === "object" && value !== null ? value.age : value;
+            console.log(typeof age === "string" && age.length > 0 ||
+              typeof age === "number" ? "configured" : "default");
+          ')
+          if [ "$mode" = configured ]; then
+            deno outdated --update --latest
+          else
+            deno outdated --update --latest --minimum-dependency-age=${CANONICAL_MINIMUM_DEPENDENCY_AGE}
+          fi
       - uses: ${pinnedAction("peter-evans/create-pull-request")}
         with:
           # Org-level PAT (Issue #1636); falls back to GITHUB_TOKEN when
