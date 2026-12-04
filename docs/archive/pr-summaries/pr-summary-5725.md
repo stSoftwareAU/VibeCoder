@@ -55,9 +55,9 @@ Closes #5725.
 ### Essential Design Decisions
 
 - **Where the record lives.** The record always goes on the loop's lowest
-  member, never on the released member. The released member can change while
-  the loop stays the same (for example when a refused label is removed). With
-  the record on one fixed issue, a changed order adds a record there instead of
+  member, never on the released member. The released member can change while the
+  loop stays the same (for example when a refused label is removed). With the
+  record on one fixed issue, a changed order adds a record there instead of
   leaving a stale one on another issue. If the released member flips back to an
   earlier one, nothing new is written, because that combination is already
   recorded.
@@ -67,10 +67,10 @@ Closes #5725.
   that throws counts as undeployed. For these reasons the record says which
   member "the ordering rule" puts first. It does not claim work selection will
   work it now.
-- **Required inputs.** `refusedLabels` is a required field on both option
-  types, so no caller can silently fall back to default label names. The two
-  production callers (`run_core_production_deps.ts` and
-  `commands/milestone_completion.ts`) pass `refusedLabelNames(config)`.
+- **Required inputs.** `refusedLabels` is a required field on both option types,
+  so no caller can silently fall back to default label names. The two production
+  callers (`run_core_production_deps.ts` and `commands/milestone_completion.ts`)
+  pass `refusedLabelNames(config)`.
 - **Cost.** Each scan pass makes one `gh api` call per distinct cross-repo
   dependency among open issues, and none when there are none.
 
@@ -138,8 +138,7 @@ Issue numbers the diff cites as provenance:
   required merge/deployment; do not close it or bypass protected environments.
   If a standalone verification task can safely be detached, use existing
   milestone APIs and preserve its dependencies and acceptance criteria. —
-  evidence:
-  `worker/deno/tests/milestone_deadlock_rollup_test.ts`,
+  evidence: `worker/deno/tests/milestone_deadlock_rollup_test.ts`,
   `worker/deno/tests/milestone_deadlock_recovery_test.ts::raiseDeadlockPartialRollups - a lone verification issue is detached, not rolled up, and a restart changes nothing (Issue #5725)`
   — reviewer: met
 - **met** — For true issue dependency cycles, reconcile against current trusted
@@ -187,13 +186,13 @@ Issue numbers the diff cites as provenance:
   (`resolveOpenExternalRefs` in `worker/deno/lib/milestone_deadlock_rollup.ts`
   reads each reference's state; commit `866598c54`)
 - **violation** — DRY, one owner per rule: the scan read default label names
-  (`BLOCKING_LABELS`) while `filterAndSort` reads the configured ones — evidence:
-  `worker/deno/lib/milestone_deadlock_recovery.ts` — reason: fixed in this diff
-  (`refusedLabelNames` in `worker/deno/lib/issue_filter.ts` is the single owner,
-  threaded from config; commit `866598c54`)
+  (`BLOCKING_LABELS`) while `filterAndSort` reads the configured ones —
+  evidence: `worker/deno/lib/milestone_deadlock_recovery.ts` — reason: fixed in
+  this diff (`refusedLabelNames` in `worker/deno/lib/issue_filter.ts` is the
+  single owner, threaded from config; commit `866598c54`)
 - **clean** — These areas were checked and found compliant:
-  - Check where you insert (review-enforced), and the drift-test whole-file
-    rule (review-enforced).
+  - Check where you insert (review-enforced), and the drift-test whole-file rule
+    (review-enforced).
   - Nothing exists only for a test to read; no dummy or "how" tests; refusal
     tests carry a released control.
   - Persisted marker set widened additively.
@@ -215,7 +214,8 @@ Issue numbers the diff cites as provenance:
     Both resolve, post nothing, and warn with
     `could not record the ordering of the loop <#60, #61>` and the cause;
   - `orderingReleasable` blockers: an undeployed prerequisite, a blocking label,
-    a refused non-lowest member, a cross-repo dependency, a cross-milestone hold;
+    a refused non-lowest member, a cross-repo dependency, a cross-milestone
+    hold;
   - `buildMilestoneDependencyGraph`: cross-repo state (closed dropped, open
     kept, unreadable kept with its cause, no lookup when there are no refs), and
     the deployment lookup;
@@ -239,9 +239,8 @@ Issue numbers the diff cites as provenance:
     `milestone_branch_deliveries_5458_test.ts`,
     `milestone_sync_pr_retirement_test.ts`,
     `milestone_summary_pr_auto_merge_test.ts`,
-    `milestone_tracker_identity_test.ts` and
-    `open_milestone_pages_3609_test.ts` only pass the new required
-    `refusedLabels`. No assertion changed.
+    `milestone_tracker_identity_test.ts` and `open_milestone_pages_3609_test.ts`
+    only pass the new required `refusedLabels`. No assertion changed.
   - The untrusted-marker cycle-order test now fingerprints with
     `orderedCycleCanonical`, so the quoted marker still matches the real
     fingerprint. That keeps the test showing that an untrusted author's matching
@@ -263,8 +262,8 @@ Issue numbers the diff cites as provenance:
 - `./quality.sh < /dev/null` at `1d3869fb6` (1123 s):
   - Passed: Deno tests, lint, type check, fmt, semgrep, gitleaks, mermaid,
     markdownlint, release-tag ruleset and every chokepoint stage.
-  - Failed: `completeness checks`, only on the base-branch `workflow_definitions`
-    test described under Undiscoverable Facts.
+  - Failed: `completeness checks`, only on the base-branch
+    `workflow_definitions` test described under Undiscoverable Facts.
   - Skipped: config integration (no `.config.json`) and checkov (not on PATH).
 
 Not checked: the Spec and Standards reviews ran on `4b4bdb666`. The later fixes
