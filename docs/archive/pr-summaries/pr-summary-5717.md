@@ -7,8 +7,8 @@ lifecycle as `deno.lock`. Part of #5717.
   (`worker/deno/lib/cargo_lock_inventory.ts`) reads Cargo's generated lockfile
   (versions 3 and 4). It returns:
   - the crates.io packages;
-  - a reverse-reachability exposure set for each package, built from
-    dependency edges and checksums;
+  - a reverse-reachability exposure set for each package, built from dependency
+    edges and checksums;
   - git and other-registry crates as not covered.
 
   It fails closed on anything outside the generated shape.
@@ -22,9 +22,9 @@ lifecycle as `deno.lock`. Part of #5717.
   - A fix whose yanked status cannot be confirmed gives `unknown`.
 - **Commands.** `advisory-qualify` and `advisory-track` accept a `Cargo.lock`.
   Cargo has no native minimum release age, so the age is passed explicitly
-  (`--minimum-age-hours`, `--cargo-minimum-age-hours`). There is no default,
-  and `--config` is refused for a `Cargo.lock`. The lockfile-kind and hours
-  rules each have one owner in `worker/deno/lib/advisory_qualify.ts`.
+  (`--minimum-age-hours`, `--cargo-minimum-age-hours`). There is no default, and
+  `--config` is refused for a `Cargo.lock`. The lockfile-kind and hours rules
+  each have one owner in `worker/deno/lib/advisory_qualify.ts`.
 - **Not done yet.** No workflow or fleet template runs these commands on a
   `Cargo.lock` yet. The other open items are listed under Acceptance Criteria.
 
@@ -43,15 +43,15 @@ lifecycle as `deno.lock`. Part of #5717.
 
 - **The Cargo minimum age is an explicit flag with no default.** The owner said
   not to hard-code 24 hours for every repository, and Cargo has no setting to
-  read, so the caller must state it. A missing or negative value refuses the
-  run before any scan or issue write.
+  read, so the caller must state it. A missing or negative value refuses the run
+  before any scan or issue write.
 - **Yanked handling stays inside the suitability contract.** A yanked fix is
   passed as `compatible: false`, so the reason recorded is `incompatible`, and
   `docs/ADVISORY-LIFECYCLE.md` says so. An unconfirmed yanked status is
   `compatible: null`, which gives `unknown`, even when the minimum age is 0.
-- **Path crates (no `source`) are the repository's own code.** They are
-  exposure roots but are neither scanned nor counted as uncovered. Git and
-  other-registry crates are counted as not covered, never as clean.
+- **Path crates (no `source`) are the repository's own code.** They are exposure
+  roots but are neither scanned nor counted as uncovered. Git and other-registry
+  crates are counted as not covered, never as clean.
 
 ### Undiscoverable Facts
 
@@ -59,16 +59,15 @@ lifecycle as `deno.lock`. Part of #5717.
   2026-12-01T18:58:25Z (issue opened) — 6 overlapping, 0 cited by an owner, 1
   delivered by this issue. Classification: **partially superseded**.
   - #5765 delivered the Deno lifecycle and is kept as is.
-  - #5752 and #5755 put the minimum-age selection rule in
-    `CODING-STANDARDS.md` and reworded the notifier's advice. Neither
-    contradicts this change.
+  - #5752 and #5755 put the minimum-age selection rule in `CODING-STANDARDS.md`
+    and reworded the notifier's advice. Neither contradicts this change.
   - The record's INCOMPLETE item is at
     `worker/deno/commands/notify_audit_failure.ts`. This PR does not touch it.
-- The crates.io response shape was observed live on 4 December 2026: `versions[]`
-  with `num`, `created_at` and `yanked`, plus `meta.total` and a relative
-  `meta.next_page`. `api.osv.dev` was blocked by this host's egress proxy (HTTP
-  403), so the OSV `crates.io` ecosystem name comes from the OSV schema
-  documentation.
+- The crates.io response shape was observed live on 4 December 2026:
+  `versions[]` with `num`, `created_at` and `yanked`, plus `meta.total` and a
+  relative `meta.next_page`. `api.osv.dev` was blocked by this host's egress
+  proxy (HTTP 403), so the OSV `crates.io` ecosystem name comes from the OSV
+  schema documentation.
 - The `Cargo.lock` fixture shapes are copied from real fleet lockfiles
   (GRQ-AutoTrader, NEAT-AI-Forests). The parser read GRQ-AutoTrader's lockfile
   without error: 343 crates.io packages and 0 uncovered.
@@ -127,8 +126,8 @@ flowchart TD
 - **partial** — A published patched version is not necessarily a suitable fix —
   evidence: `worker/deno/tests/osv_advisory_scan_test.ts` (crates.io too-young,
   yanked, older non-yanked eligible, unconfirmed yanked status) — reviewer:
-  partial — reason: no command reads an authorised exception, compatibility is
-  a semver rule rather than a resolver check, and a yanked fix is reported as
+  partial — reason: no command reads an authorised exception, compatibility is a
+  semver rule rather than a resolver check, and a yanked fix is reported as
   `incompatible` rather than under a reason of its own.
 - **partial** — First reconcile the standards and agree any numerical
   remediation deadlines with the owner; then implement the scanner/lifecycle
@@ -137,8 +136,8 @@ flowchart TD
   owner, and this diff changes no standard or prompt.
 - **partial** — Non-regression qualification is mandatory, not merely a
   recommendation — evidence: `worker/deno/tests/advisory_qualify_test.ts`
-  (unchanged vulnerable crate passes as a tracked risk; a newly added
-  vulnerable crate fails) — reviewer: partial — reason: still to do for Rust:
+  (unchanged vulnerable crate passes as a tracked risk; a newly added vulnerable
+  crate fails) — reviewer: partial — reason: still to do for Rust:
   - qualification is not wired into a workflow;
   - a yanked resolved pin and a too-young newly introduced crate are not yet
     findings;
@@ -174,13 +173,13 @@ flowchart TD
   (the fakes answer by ecosystem, refuse a missing User-Agent with 403 and serve
   page 2 only at the returned `next_page`)
 - **violation** — Every outcome of a new branch needs a test — evidence:
-  `worker/deno/lib/advisory_qualify.ts`, `worker/deno/lib/cargo_lock_inventory.ts`
-  — reason: fixed in this diff (refusal tests for every parser, flag and
-  crates.io throw path; the "no exposure recorded" guard is a documented
-  invariant guard)
-- **violation** — DRY: the lockfile-kind and hours rules were stated three
-  times — evidence: `worker/deno/lib/advisory_track.ts` — reason: fixed in this
-  diff (`lockKind`, `unsupportedLockMessage` and `parseMinimumAgeHours` in
+  `worker/deno/lib/advisory_qualify.ts`,
+  `worker/deno/lib/cargo_lock_inventory.ts` — reason: fixed in this diff
+  (refusal tests for every parser, flag and crates.io throw path; the "no
+  exposure recorded" guard is a documented invariant guard)
+- **violation** — DRY: the lockfile-kind and hours rules were stated three times
+  — evidence: `worker/deno/lib/advisory_track.ts` — reason: fixed in this diff
+  (`lockKind`, `unsupportedLockMessage` and `parseMinimumAgeHours` in
   `worker/deno/lib/advisory_qualify.ts`)
 - **violation** — Vet every regex on untrusted text — evidence:
   `worker/deno/lib/cargo_lock_inventory.ts` — reason: fixed in this diff (one
@@ -231,11 +230,11 @@ flowchart TD
   - The `osv_advisory_scan_test.ts` call rename and the `vuln()` ecosystem
     parameter leave the assertions unchanged.
   - Request-body, URL and User-Agent assertions were removed. The fake now
-    models each rule, so a wrong ecosystem, a missing header or wrong
-    pagination fails the outcome assertion.
-  - In `advisory_track_test.ts`, the "unsupported lock basename" test no
-    longer proves that no read-only `gh` call happens; `h.untouched()` proves
-    that no issue is written.
+    models each rule, so a wrong ecosystem, a missing header or wrong pagination
+    fails the outcome assertion.
+  - In `advisory_track_test.ts`, the "unsupported lock basename" test no longer
+    proves that no read-only `gh` call happens; `h.untouched()` proves that no
+    issue is written.
   - `workflow_definitions_test.ts`: the line-comment fixture is the same as in
     PR #5778, and an added escaped block-comment assertion restores the lost
     coverage.
@@ -245,10 +244,10 @@ flowchart TD
     files.
   - Result: 290 passed, 0 failed.
   - `deno task check:manifests` passed.
-- **Full gate:** `./quality.sh < /dev/null` on `3242fc40` (this branch's
-  head) gave `Result: PASSED (with skipped checks)`. Deno tests passed in
-  1055.8s. Config integration and checkov were skipped because neither is
-  available on this host.
+- **Full gate:** `./quality.sh < /dev/null` on `3242fc40` (this branch's head)
+  gave `Result: PASSED (with skipped checks)`. Deno tests passed in 1055.8s.
+  Config integration and checkov were skipped because neither is available on
+  this host.
 - **Earlier pre-push refusal:** the previous attempt's pre-push gate reported
   `deno task test:unit (2157 files)` exiting 1 on another host. That host's log
   is not available here, and the same suite passed on this head inside the full
