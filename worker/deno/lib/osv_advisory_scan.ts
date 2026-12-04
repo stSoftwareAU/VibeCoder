@@ -1,5 +1,5 @@
 /**
- * Structured advisory scan of npm packages through OSV (Issue #5717).
+ * Structured advisory scan of npm and crates.io packages through OSV (Issue #5717).
  *
  * Queries api.osv.dev for each locked package version, fetches each distinct
  * advisory record once, and turns the result into advisory groups with a fix
@@ -34,6 +34,10 @@ export interface OsvScanDeps {
   fetch: typeof fetch;
   /** The npm registry `time` map (version to publication timestamp). */
   fetchTimeData: (pkg: string) => Promise<Record<string, string>>;
+  /** crates.io versions of a crate: publication time and yanked flag by version. */
+  fetchCrateVersions: (
+    name: string,
+  ) => Promise<Record<string, { publishedAt: string; yanked: boolean }>>;
   now: Date;
 }
 
@@ -48,6 +52,12 @@ const OSV_API = "https://api.osv.dev/v1";
 const BATCH_SIZE = 1000;
 const VULN_CONCURRENCY = 8;
 const REQUEST_TIMEOUT_MS = 30_000;
+const CRATES_API = "https://crates.io/api/v1/crates";
+const CRATES_USER_AGENT =
+  "VibeCoder advisory scan (https://github.com/stSoftwareAU/VibeCoder)";
+const CRATES_PAGE_SIZE = 100;
+const CRATES_MAX_PAGES = 50;
+const CRATE_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** A scan problem that must fail the whole scan. */
 class ScanFailure extends Error {}
@@ -183,7 +193,7 @@ interface VulnRecord {
   id: string;
   aliases: string[];
   severity: AdvisorySeverity;
-  /** Affected entries by npm package name. */
+  /** Affected entries by `${ecosystem}:${name}`, ecosystem lower case (npm and crates.io only). */
   affected: Map<string, AffectedPackage[]>;
 }
 
@@ -222,7 +232,8 @@ function parseVuln(requestedId: string, body: unknown): VulnRecord {
     if (typeof ecosystem !== "string" || typeof name !== "string") {
       throw malformed(what, `affected[${i}].package.ecosystem/name`);
     }
-    if (ecosystem.toLowerCase() !== "npm") continue;
+    const ecosystemKey = ecosystem.toLowerCase();
+    if (ecosystemKey !== "npm" && ecosystemKey !== "crates.io") continue;
     if (entry.ranges !== undefined && !Array.isArray(entry.ranges)) {
       throw malformed(what, `affected[${i}].ranges`);
     }
@@ -244,9 +255,10 @@ function parseVuln(requestedId: string, body: unknown): VulnRecord {
         }
       }
     }
-    const list = affected.get(name) ?? [];
+    const key = `${ecosystemKey}:${name}`;
+    const list = affected.get(key) ?? [];
     list.push({ hasRanges: ranges.length > 0, fixed });
-    affected.set(name, list);
+    affected.set(key, list);
   }
   return {
     id: body.id,
@@ -295,8 +307,8 @@ async function fetchVulns(
   return records;
 }
 
-/** Scan npm packages for known advisories; any problem fails the whole scan. */
-export async function scanNpmPackagesWithOsv(
+/** Scan npm and crates.io packages for known advisories; any problem fails the whole scan. */
+export async function scanPackagesWithOsv(
   packages: readonly LockPackage[],
   options: OsvScanOptions,
   deps: OsvScanDeps,
@@ -338,7 +350,7 @@ async function scan(
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           queries: chunk.map((p) => ({
-            package: { ecosystem: "npm", name: p.name },
+            package: { ecosystem: p.ecosystem, name: p.name },
             version: p.version,
           })),
         }),
@@ -365,18 +377,30 @@ async function scan(
   const records = await fetchVulns([...new Set(hits.map((h) => h.id))], deps);
 
   // 3. One observation and one suitability per (package version, advisory).
-  type TimeData = { times: Record<string, string> } | { error: string };
+  type VersionInfo = { publishedAt: string; yanked: boolean };
+  type TimeData = { times: Record<string, VersionInfo> } | { error: string };
   const timeCache = new Map<string, Promise<TimeData>>();
-  const timeData = (name: string): Promise<TimeData> => {
-    let cached = timeCache.get(name);
+  const timeData = (pkg: LockPackage): Promise<TimeData> => {
+    const cacheKey = `${pkg.ecosystem}:${pkg.name}`;
+    let cached = timeCache.get(cacheKey);
     if (cached === undefined) {
-      cached = deps.fetchTimeData(name).then(
+      const lookup: Promise<Record<string, VersionInfo>> =
+        pkg.ecosystem === "crates.io"
+          ? deps.fetchCrateVersions(pkg.name)
+          : deps.fetchTimeData(pkg.name).then((times) =>
+            Object.fromEntries(
+              Object.entries(times ?? {}).map((
+                [version, publishedAt],
+              ) => [version, { publishedAt, yanked: false }]),
+            )
+          );
+      cached = lookup.then(
         (times): TimeData => ({ times: times ?? {} }),
         (error: unknown): TimeData => ({
           error: error instanceof Error ? error.message : String(error),
         }),
       );
-      timeCache.set(name, cached);
+      timeCache.set(cacheKey, cached);
     }
     return cached;
   };
@@ -396,7 +420,7 @@ async function scan(
     const obs: AdvisoryObservation = {
       source: "osv",
       aliases,
-      ecosystem: "npm",
+      ecosystem: pkg.ecosystem,
       packageName: pkg.name,
       resolvedVersions: [pkg.version],
       inventory: options.inventory,
@@ -406,7 +430,8 @@ async function scan(
     };
     observations.push(obs);
 
-    const entries = record.affected.get(pkg.name) ?? [];
+    const dependencyKey = `${pkg.ecosystem}:${pkg.name}`;
+    const entries = record.affected.get(dependencyKey) ?? [];
     const fixed = fixCandidates(entries, pkg.version);
     const patchStatus = entries.length === 0
       ? "unknown"
@@ -418,7 +443,7 @@ async function scan(
     let candidates: PatchCandidate[] = [];
     let registryError: string | undefined;
     if (patchStatus === "patched") {
-      const data = await timeData(pkg.name);
+      const data = await timeData(pkg);
       const times = "times" in data ? data.times : null;
       registryError = "error" in data ? data.error : undefined;
       const resolved = parseSemver(pkg.version);
@@ -426,15 +451,18 @@ async function scan(
         const parsed = parseSemver(version);
         return {
           version,
-          publishedAt: times?.[version] ?? null,
-          compatible: resolved === null || parsed === null
+          publishedAt: times?.[version]?.publishedAt ?? null,
+          // A yanked crates.io release is never a suitable fix.
+          compatible: times?.[version]?.yanked === true
+            ? false
+            : resolved === null || parsed === null
             ? null
             : isCompatible(resolved, parsed),
         };
       });
     }
     const assessed = assessFixSuitability({
-      dependencyKey: `npm:${pkg.name}`,
+      dependencyKey,
       patchStatus,
       candidates,
       minimumAgeHours: options.minimumAgeHoursFor(pkg.name),
@@ -456,7 +484,7 @@ async function scan(
   // 4. Group; a group is as bad as its worst member: unknown, then suitable, else the first no-suitable-fix.
   return mergeObservations(observations).map((group) => {
     const members = suitabilities.filter(({ obs }) =>
-      `npm:${obs.packageName}` === group.dependencyKey &&
+      `${obs.ecosystem}:${obs.packageName}` === group.dependencyKey &&
       sharesAdvisory(group.aliases, obs.aliases)
     ).map((m) => m.s);
     const suitability = worstSuitability(members);
@@ -467,11 +495,88 @@ async function scan(
   });
 }
 
-/** Production deps: real fetch, the npm registry time map and the system clock. */
+function crateFailure(name: string, problem: string): Error {
+  return new Error(`crates.io versions for ${name}: ${problem}`);
+}
+
+/** Every version of a crate from the crates.io API, following pagination. */
+export async function fetchCrateVersions(
+  name: string,
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<Record<string, { publishedAt: string; yanked: boolean }>> {
+  if (!CRATE_NAME.test(name)) {
+    throw new Error(`invalid crate name: ${JSON.stringify(name)}`);
+  }
+  const base = `${CRATES_API}/${encodeURIComponent(name)}/versions`;
+  const out: Record<string, { publishedAt: string; yanked: boolean }> = {};
+  let query: string | null = `?per_page=${CRATES_PAGE_SIZE}`;
+  let total: number | null = null;
+  let count = 0;
+  let pages = 0;
+  while (query !== null) {
+    if (++pages > CRATES_MAX_PAGES) {
+      throw crateFailure(name, `more than ${CRATES_MAX_PAGES} pages`);
+    }
+    const response = await fetchImpl(`${base}${query}`, {
+      headers: { "user-agent": CRATES_USER_AGENT },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      throw crateFailure(name, `HTTP ${response.status}`);
+    }
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch (error: unknown) {
+      throw crateFailure(
+        name,
+        `body is not valid JSON: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+    if (!isRecord(body) || !Array.isArray(body.versions)) {
+      throw crateFailure(name, "malformed body: versions");
+    }
+    if (!isRecord(body.meta) || typeof body.meta.total !== "number") {
+      throw crateFailure(name, "malformed body: meta.total");
+    }
+    total = body.meta.total;
+    for (const [i, v] of (body.versions as unknown[]).entries()) {
+      if (
+        !isRecord(v) || typeof v.num !== "string" ||
+        typeof v.created_at !== "string" || typeof v.yanked !== "boolean"
+      ) {
+        throw crateFailure(name, `malformed body: versions[${i}]`);
+      }
+      out[v.num] = { publishedAt: v.created_at, yanked: v.yanked };
+      count++;
+    }
+    const next: unknown = body.meta.next_page;
+    if (next === undefined || next === null) {
+      query = null;
+    } else if (typeof next === "string" && next.startsWith("?")) {
+      query = next;
+    } else {
+      throw crateFailure(name, "malformed body: meta.next_page");
+    }
+  }
+  if (count !== total) {
+    throw crateFailure(
+      name,
+      `collected ${count} versions but meta.total is ${total}`,
+    );
+  }
+  return out;
+}
+
+/** Production deps: real fetch, the npm and crates.io registries and the system clock. */
 export function defaultOsvScanDeps(): OsvScanDeps {
   return {
     fetch: globalThis.fetch,
     fetchTimeData: (pkg) => fetchNpmTimeData(pkg),
+    fetchCrateVersions: (name) => fetchCrateVersions(name),
     now: new Date(),
   };
 }

@@ -7,8 +7,9 @@
  */
 import { assert, assertEquals } from "@std/assert";
 import {
+  fetchCrateVersions,
   type OsvScanDeps,
-  scanNpmPackagesWithOsv,
+  scanPackagesWithOsv,
 } from "../lib/osv_advisory_scan.ts";
 import type { LockPackage } from "../lib/deno_lock_inventory.ts";
 import type { QualificationScan } from "../lib/advisory_lifecycle.ts";
@@ -28,19 +29,30 @@ const pkg = (name: string, version: string): LockPackage => ({
   version,
 });
 
+const crate = (name: string, version: string): LockPackage => ({
+  ecosystem: "crates.io",
+  name,
+  version,
+});
+
+const RUSTSEC = "RUSTSEC-2026-0009";
+
+type CrateVersions = Record<string, { publishedAt: string; yanked: boolean }>;
+
 /** An OSV vulnerability record with one npm affected entry. */
 function vuln(
   id: string,
   name: string,
   events: Record<string, string>[],
   extra: Record<string, unknown> = {},
+  ecosystem = "npm",
 ): Record<string, unknown> {
   return {
     id,
     aliases: [],
     database_specific: { severity: "HIGH" },
     affected: [{
-      package: { ecosystem: "npm", name },
+      package: { ecosystem, name },
       ranges: [{ type: "SEMVER", events }],
     }],
     ...extra,
@@ -56,6 +68,7 @@ interface FakeOsv {
 }
 
 function fakeOsv(config: FakeOsv) {
+  const queries: { ecosystem: string; name: string; version: string }[] = [];
   const fake = (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     if (url === "https://api.osv.dev/v1/querybatch") {
@@ -65,6 +78,13 @@ function fakeOsv(config: FakeOsv) {
           version: string;
         }[];
       };
+      for (const q of body.queries) {
+        queries.push({
+          ecosystem: q.package.ecosystem,
+          name: q.package.name,
+          version: q.version,
+        });
+      }
       // The real API rejects a batch of more than 1000 queries.
       if (body.queries.length > 1000) {
         return Promise.resolve(
@@ -93,12 +113,13 @@ function fakeOsv(config: FakeOsv) {
     }
     return Promise.reject(new Error(`unexpected URL ${url}`));
   };
-  return { fetch: fake as typeof fetch };
+  return { fetch: fake as typeof fetch, queries };
 }
 
 function deps(
   fetchFn: typeof fetch,
   times: Record<string, Record<string, string>> = {},
+  crates: Record<string, CrateVersions> = {},
 ): OsvScanDeps {
   return {
     fetch: fetchFn,
@@ -106,6 +127,10 @@ function deps(
       name in times
         ? Promise.resolve(times[name]!)
         : Promise.reject(new Error(`registry down for ${name}`)),
+    fetchCrateVersions: (name) =>
+      name in crates
+        ? Promise.resolve(crates[name]!)
+        : Promise.reject(new Error(`crates.io down for ${name}`)),
     now: NOW,
   };
 }
@@ -119,13 +144,13 @@ Deno.test("scan with no packages is complete even when OSV is down", async () =>
   const osv = fakeOsv({
     querybatch: () => new Response("down", { status: 503 }),
   });
-  const scan = await scanNpmPackagesWithOsv([], OPTIONS, deps(osv.fetch));
+  const scan = await scanPackagesWithOsv([], OPTIONS, deps(osv.fetch));
   assertEquals(scan, { kind: "complete", findings: [] });
 });
 
 Deno.test("scan with no vulnerabilities is complete and empty", async () => {
   const osv = fakeOsv({});
-  const scan = await scanNpmPackagesWithOsv(
+  const scan = await scanPackagesWithOsv(
     [pkg("left-pad", "1.3.0")],
     OPTIONS,
     deps(osv.fetch),
@@ -147,7 +172,7 @@ Deno.test("an old eligible fix is suitable, with severity and source details", a
       ),
     },
   });
-  const scan = await scanNpmPackagesWithOsv(
+  const scan = await scanPackagesWithOsv(
     [pkg("lodash", "4.17.20")],
     OPTIONS,
     deps(osv.fetch, { lodash: { "4.17.21": "2026-11-01T00:00:00.000Z" } }),
@@ -182,7 +207,7 @@ Deno.test("a fix younger than the minimum age is no-suitable-fix too-young", asy
       [GHSA]: vuln(GHSA, "lodash", [{ introduced: "0" }, { fixed: "4.17.21" }]),
     },
   });
-  const scan = await scanNpmPackagesWithOsv(
+  const scan = await scanPackagesWithOsv(
     [pkg("lodash", "4.17.20")],
     OPTIONS,
     deps(osv.fetch, { lodash: { "4.17.21": "2026-12-02T12:00:00.000Z" } }),
@@ -201,7 +226,7 @@ Deno.test("an advisory with no fixed event is no-suitable-fix no-patch and needs
     hits: { "lodash@4.17.20": [GHSA] },
     vulns: { [GHSA]: vuln(GHSA, "lodash", [{ introduced: "0" }]) },
   });
-  const scan = await scanNpmPackagesWithOsv(
+  const scan = await scanPackagesWithOsv(
     [pkg("lodash", "4.17.20")],
     OPTIONS,
     deps(osv.fetch), // fetchTimeData would reject; a lookup would turn this into unknown
@@ -222,7 +247,7 @@ Deno.test("a fix only in a newer major is no-suitable-fix incompatible", async (
       [GHSA]: vuln(GHSA, "lodash", [{ introduced: "0" }, { fixed: "5.0.0" }]),
     },
   });
-  const scan = await scanNpmPackagesWithOsv(
+  const scan = await scanPackagesWithOsv(
     [pkg("lodash", "4.17.20")],
     OPTIONS,
     deps(osv.fetch, { lodash: { "5.0.0": "2026-10-01T00:00:00.000Z" } }),
@@ -247,7 +272,7 @@ Deno.test("a fix older than the resolved version is not a candidate", async () =
       ]),
     },
   });
-  const scan = await scanNpmPackagesWithOsv(
+  const scan = await scanPackagesWithOsv(
     [pkg("lodash", "4.17.20")],
     OPTIONS,
     deps(osv.fetch),
@@ -265,7 +290,7 @@ Deno.test("a registry time-data rejection with a minimum age gives unknown", asy
       [GHSA]: vuln(GHSA, "lodash", [{ introduced: "0" }, { fixed: "4.17.21" }]),
     },
   });
-  const scan = await scanNpmPackagesWithOsv(
+  const scan = await scanPackagesWithOsv(
     [pkg("lodash", "4.17.20")],
     OPTIONS,
     deps(osv.fetch), // rejects
@@ -282,7 +307,7 @@ Deno.test("an advisory that does not name the package gives unknown fix status",
     hits: { "lodash@4.17.20": [GHSA] },
     vulns: { [GHSA]: vuln(GHSA, "some-other-package", [{ fixed: "1.0.1" }]) },
   });
-  const scan = await scanNpmPackagesWithOsv(
+  const scan = await scanPackagesWithOsv(
     [pkg("lodash", "4.17.20")],
     OPTIONS,
     deps(osv.fetch),
@@ -297,7 +322,7 @@ Deno.test("HTTP 500 from querybatch fails the scan naming the status", async () 
   const osv = fakeOsv({
     querybatch: () => new Response("boom", { status: 500 }),
   });
-  const scan = await scanNpmPackagesWithOsv(
+  const scan = await scanPackagesWithOsv(
     [pkg("lodash", "4.17.20")],
     OPTIONS,
     deps(osv.fetch),
@@ -307,7 +332,7 @@ Deno.test("HTTP 500 from querybatch fails the scan naming the status", async () 
 
 Deno.test("HTTP 404 from a vulnerability record fails the scan naming the status and id", async () => {
   const osv = fakeOsv({ hits: { "lodash@4.17.20": [GHSA] } });
-  const scan = await scanNpmPackagesWithOsv(
+  const scan = await scanPackagesWithOsv(
     [pkg("lodash", "4.17.20")],
     OPTIONS,
     deps(osv.fetch),
@@ -319,7 +344,7 @@ Deno.test("HTTP 404 from a vulnerability record fails the scan naming the status
 });
 
 Deno.test("a network rejection fails the scan with the error message", async () => {
-  const scan = await scanNpmPackagesWithOsv(
+  const scan = await scanPackagesWithOsv(
     [pkg("lodash", "4.17.20")],
     OPTIONS,
     deps((() => Promise.reject(new Error("connection reset"))) as typeof fetch),
@@ -332,7 +357,7 @@ Deno.test("a network rejection fails the scan with the error message", async () 
 
 Deno.test("malformed JSON fails the scan", async () => {
   const osv = fakeOsv({ querybatch: () => new Response("{not json") });
-  const scan = await scanNpmPackagesWithOsv(
+  const scan = await scanPackagesWithOsv(
     [pkg("lodash", "4.17.20")],
     OPTIONS,
     deps(osv.fetch),
@@ -344,7 +369,7 @@ Deno.test("malformed JSON fails the scan", async () => {
 
 Deno.test("a body without results fails the scan as malformed", async () => {
   const osv = fakeOsv({ querybatch: () => Response.json({}) });
-  const scan = await scanNpmPackagesWithOsv(
+  const scan = await scanPackagesWithOsv(
     [pkg("lodash", "4.17.20")],
     OPTIONS,
     deps(osv.fetch),
@@ -354,7 +379,7 @@ Deno.test("a body without results fails the scan as malformed", async () => {
 
 Deno.test("a results length mismatch fails the scan", async () => {
   const osv = fakeOsv({ querybatch: () => Response.json({ results: [{}] }) });
-  const scan = await scanNpmPackagesWithOsv(
+  const scan = await scanPackagesWithOsv(
     [pkg("a", "1.0.0"), pkg("b", "1.0.0")],
     OPTIONS,
     deps(osv.fetch),
@@ -375,7 +400,7 @@ Deno.test("a next_page_token fails the scan as unsupported", async () => {
         }],
       }),
   });
-  const scan = await scanNpmPackagesWithOsv(
+  const scan = await scanPackagesWithOsv(
     [pkg("lodash", "4.17.20")],
     OPTIONS,
     deps(osv.fetch),
@@ -389,7 +414,7 @@ Deno.test("a malicious-package MAL- record fails the scan naming the id and pack
     hits: { "evil-pkg@1.0.0": ["MAL-2026-0001"] },
     vulns: { "MAL-2026-0001": vuln("MAL-2026-0001", "evil-pkg", []) },
   });
-  const scan = await scanNpmPackagesWithOsv(
+  const scan = await scanPackagesWithOsv(
     [pkg("evil-pkg", "1.0.0")],
     OPTIONS,
     deps(osv.fetch),
@@ -404,7 +429,7 @@ Deno.test("the same advisory on two versions of a package is one group with both
     hits: { "lodash@4.17.19": [GHSA], "lodash@4.17.20": [GHSA] },
     vulns: { [GHSA]: vuln(GHSA, "lodash", [{ introduced: "0" }]) },
   });
-  const scan = await scanNpmPackagesWithOsv(
+  const scan = await scanPackagesWithOsv(
     [pkg("lodash", "4.17.19"), pkg("lodash", "4.17.20")],
     OPTIONS,
     deps(osv.fetch),
@@ -425,7 +450,7 @@ Deno.test("a GHSA and a CVE record that reference each other dedupe to one group
       [CVE]: vuln(CVE, "lodash", [{ introduced: "0" }], { aliases: [GHSA] }),
     },
   });
-  const scan = await scanNpmPackagesWithOsv(
+  const scan = await scanPackagesWithOsv(
     [pkg("lodash", "4.17.20")],
     OPTIONS,
     deps(osv.fetch),
@@ -452,7 +477,7 @@ Deno.test("a suitable member outranks a no-patch member in the same group", asyn
       }),
     },
   });
-  const scan = await scanNpmPackagesWithOsv(
+  const scan = await scanPackagesWithOsv(
     [pkg("lodash", "4.17.20")],
     OPTIONS,
     deps(osv.fetch, { lodash: { "4.17.21": "2026-11-01T00:00:00.000Z" } }),
@@ -472,7 +497,7 @@ Deno.test("1001 packages scan completely against an OSV that rejects batches ove
     { length: 1001 },
     (_, i) => pkg(`pkg-${i}`, "1.0.0"),
   );
-  const scan = await scanNpmPackagesWithOsv(packages, OPTIONS, deps(osv.fetch));
+  const scan = await scanPackagesWithOsv(packages, OPTIONS, deps(osv.fetch));
   assert(scan.kind === "complete");
   assertEquals(scan.findings.length, 1);
   assertEquals(scan.findings[0]!.group.dependencyKey, "npm:pkg-1000");
@@ -494,7 +519,7 @@ Deno.test("an unknown member outranks a suitable member in the same group", asyn
       }),
     },
   });
-  const scan = await scanNpmPackagesWithOsv(
+  const scan = await scanPackagesWithOsv(
     [pkg("lodash", "4.17.20")],
     OPTIONS,
     deps(osv.fetch, { lodash: { "4.17.21": "2026-11-01T00:00:00.000Z" } }),
@@ -505,4 +530,298 @@ Deno.test("an unknown member outranks a suitable member in the same group", asyn
     kind: "unknown",
     reason: "patch status unknown",
   });
+});
+
+const crateVuln = (
+  name: string,
+  events: Record<string, string>[],
+  extra: Record<string, unknown> = {},
+) => vuln(RUSTSEC, name, events, extra, "crates.io");
+
+const FIX_EVENTS: Record<string, string>[] = [{ introduced: "0" }, {
+  fixed: "0.3.55",
+}];
+
+Deno.test("a crates.io hit is queried as crates.io and keyed crates.io:<name> with the RUSTSEC id kept", async () => {
+  const osv = fakeOsv({
+    hits: { "time@0.3.40": [RUSTSEC] },
+    vulns: { [RUSTSEC]: crateVuln("time", FIX_EVENTS, { aliases: [CVE] }) },
+  });
+  const scan = await scanPackagesWithOsv(
+    [crate("time", "0.3.40")],
+    OPTIONS,
+    deps(osv.fetch, {}, {
+      time: {
+        "0.3.55": { publishedAt: "2026-08-01T08:08:34Z", yanked: false },
+      },
+    }),
+  );
+  assertEquals(osv.queries, [
+    { ecosystem: "crates.io", name: "time", version: "0.3.40" },
+  ]);
+  assert(scan.kind === "complete");
+  assertEquals(scan.findings.length, 1);
+  assertEquals(scan.findings[0]!.group.dependencyKey, "crates.io:time");
+  assertEquals(scan.findings[0]!.group.aliases, [CVE, RUSTSEC]);
+});
+
+Deno.test("a crates.io patched advisory with an age-eligible fix is suitable", async () => {
+  const osv = fakeOsv({
+    hits: { "time@0.3.40": [RUSTSEC] },
+    vulns: { [RUSTSEC]: crateVuln("time", FIX_EVENTS) },
+  });
+  const scan = await scanPackagesWithOsv(
+    [crate("time", "0.3.40")],
+    OPTIONS,
+    deps(osv.fetch, {}, {
+      time: {
+        "0.3.55": { publishedAt: "2026-08-01T08:08:34Z", yanked: false },
+      },
+    }),
+  );
+  assertEquals(scan.kind === "complete" && scan.findings[0]?.suitability, {
+    kind: "suitable",
+    version: "0.3.55",
+    publishedAt: "2026-08-01T08:08:34Z",
+    via: "age-eligible",
+  });
+});
+
+Deno.test("a crates.io fix younger than the minimum age is no-suitable-fix too-young", async () => {
+  const osv = fakeOsv({
+    hits: { "time@0.3.40": [RUSTSEC] },
+    vulns: { [RUSTSEC]: crateVuln("time", FIX_EVENTS) },
+  });
+  const scan = await scanPackagesWithOsv(
+    [crate("time", "0.3.40")],
+    OPTIONS,
+    deps(osv.fetch, {}, {
+      time: {
+        "0.3.55": { publishedAt: "2026-12-02T12:00:00.000Z", yanked: false },
+      },
+    }),
+  );
+  assertEquals(scan.kind === "complete" && scan.findings[0]?.suitability, {
+    kind: "no-suitable-fix",
+    reason: "too-young",
+    candidate: "0.3.55",
+    candidatePublishedAt: "2026-12-02T12:00:00.000Z",
+    eligibleAt: "2026-12-03T12:00:00.000Z",
+  });
+});
+
+Deno.test("a yanked newer crates.io fix is skipped for an older non-yanked eligible fix", async () => {
+  const osv = fakeOsv({
+    hits: { "time@0.3.40": [RUSTSEC] },
+    vulns: {
+      [RUSTSEC]: crateVuln("time", [
+        { introduced: "0" },
+        { fixed: "0.3.45" },
+        { fixed: "0.3.50" },
+      ]),
+    },
+  });
+  const scan = await scanPackagesWithOsv(
+    [crate("time", "0.3.40")],
+    OPTIONS,
+    deps(osv.fetch, {}, {
+      time: {
+        "0.3.45": { publishedAt: "2026-07-01T00:00:00Z", yanked: false },
+        "0.3.50": { publishedAt: "2026-08-01T00:00:00Z", yanked: true },
+      },
+    }),
+  );
+  const suitability = scan.kind === "complete"
+    ? scan.findings[0]?.suitability
+    : undefined;
+  assert(suitability?.kind === "suitable");
+  assertEquals(suitability.version, "0.3.45");
+});
+
+Deno.test("a crates.io fix that is only yanked is no-suitable-fix incompatible", async () => {
+  const osv = fakeOsv({
+    hits: { "time@0.3.40": [RUSTSEC] },
+    vulns: { [RUSTSEC]: crateVuln("time", FIX_EVENTS) },
+  });
+  const scan = await scanPackagesWithOsv(
+    [crate("time", "0.3.40")],
+    OPTIONS,
+    deps(osv.fetch, {}, {
+      time: { "0.3.55": { publishedAt: "2026-08-01T08:08:34Z", yanked: true } },
+    }),
+  );
+  const suitability = scan.kind === "complete"
+    ? scan.findings[0]?.suitability
+    : undefined;
+  assert(suitability?.kind === "no-suitable-fix");
+  assertEquals(suitability.reason, "incompatible");
+});
+
+Deno.test("an npm-only affected entry does not apply to a crates.io package of the same name", async () => {
+  const osv = fakeOsv({
+    hits: { "time@0.3.40": [RUSTSEC] },
+    vulns: { [RUSTSEC]: vuln(RUSTSEC, "time", FIX_EVENTS) }, // npm entry only
+  });
+  const scan = await scanPackagesWithOsv(
+    [crate("time", "0.3.40")],
+    OPTIONS,
+    deps(osv.fetch), // a crates.io lookup would reject and change the reason
+  );
+  assertEquals(scan.kind === "complete" && scan.findings[0]?.suitability, {
+    kind: "unknown",
+    reason: "patch status unknown",
+  });
+});
+
+Deno.test("a crates.io registry rejection gives unknown naming the crate and the error", async () => {
+  const osv = fakeOsv({
+    hits: { "time@0.3.40": [RUSTSEC] },
+    vulns: { [RUSTSEC]: crateVuln("time", FIX_EVENTS) },
+  });
+  const scan = await scanPackagesWithOsv(
+    [crate("time", "0.3.40")],
+    OPTIONS,
+    deps(osv.fetch),
+  );
+  assertEquals(scan.kind === "complete" && scan.findings[0]?.suitability, {
+    kind: "unknown",
+    reason: "publication dates unavailable for time: crates.io down for time",
+  });
+});
+
+Deno.test("npm and crates.io packages in one scan both produce correctly keyed findings", async () => {
+  const osv = fakeOsv({
+    hits: { "lodash@4.17.20": [GHSA], "time@0.3.40": [RUSTSEC] },
+    vulns: {
+      [GHSA]: vuln(GHSA, "lodash", [{ introduced: "0" }, { fixed: "4.17.21" }]),
+      [RUSTSEC]: crateVuln("time", FIX_EVENTS),
+    },
+  });
+  const scan = await scanPackagesWithOsv(
+    [pkg("lodash", "4.17.20"), crate("time", "0.3.40")],
+    OPTIONS,
+    deps(
+      osv.fetch,
+      { lodash: { "4.17.21": "2026-11-01T00:00:00.000Z" } },
+      {
+        time: {
+          "0.3.55": { publishedAt: "2026-08-01T08:08:34Z", yanked: false },
+        },
+      },
+    ),
+  );
+  assert(scan.kind === "complete");
+  assertEquals(
+    scan.findings.map((f) => [f.group.dependencyKey, f.suitability.kind])
+      .sort(),
+    [["crates.io:time", "suitable"], ["npm:lodash", "suitable"]],
+  );
+});
+
+function cratesPage(
+  versions: { num: string; created_at: string; yanked: boolean }[],
+  total: number,
+  nextPage: string | null,
+): Response {
+  return Response.json({
+    versions,
+    meta: { total, next_page: nextPage },
+  });
+}
+
+Deno.test("fetchCrateVersions follows next_page, sends the user-agent and keeps yanked flags", async () => {
+  const calls: { url: string; userAgent: string | null }[] = [];
+  const fake = ((input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    calls.push({
+      url,
+      userAgent: new Headers(init?.headers).get("user-agent"),
+    });
+    return Promise.resolve(
+      url.includes("seek=")
+        ? cratesPage(
+          [{ num: "0.3.54", created_at: "2026-07-01T00:00:00Z", yanked: true }],
+          2,
+          null,
+        )
+        : cratesPage(
+          [{
+            num: "0.3.55",
+            created_at: "2026-08-01T00:00:00Z",
+            yanked: false,
+          }],
+          2,
+          "?per_page=100&seek=abc",
+        ),
+    );
+  }) as typeof fetch;
+  const versions = await fetchCrateVersions("time", fake);
+  assertEquals(versions, {
+    "0.3.55": { publishedAt: "2026-08-01T00:00:00Z", yanked: false },
+    "0.3.54": { publishedAt: "2026-07-01T00:00:00Z", yanked: true },
+  });
+  assertEquals(calls.map((c) => c.url), [
+    "https://crates.io/api/v1/crates/time/versions?per_page=100",
+    "https://crates.io/api/v1/crates/time/versions?per_page=100&seek=abc",
+  ]);
+  for (const c of calls) {
+    assertEquals(
+      c.userAgent,
+      "VibeCoder advisory scan (https://github.com/stSoftwareAU/VibeCoder)",
+    );
+  }
+});
+
+Deno.test("fetchCrateVersions throws on HTTP 404 naming the status and crate", async () => {
+  const fake =
+    (() =>
+      Promise.resolve(new Response("nope", { status: 404 }))) as typeof fetch;
+  const error = await fetchCrateVersions("time", fake).then(
+    () => "",
+    (e: Error) => e.message,
+  );
+  assert(error.includes("404"));
+  assert(error.includes("time"));
+});
+
+Deno.test("fetchCrateVersions throws on a malformed body", async () => {
+  const fake = (() =>
+    Promise.resolve(
+      Response.json({ versions: [{ num: "1.0.0" }], meta: { total: 1 } }),
+    )) as typeof fetch;
+  const error = await fetchCrateVersions("time", fake).then(
+    () => "",
+    (e: Error) => e.message,
+  );
+  assert(error.includes("time"));
+  assert(error.includes("malformed"));
+});
+
+Deno.test("fetchCrateVersions throws when the collected count differs from meta.total", async () => {
+  const fake = (() =>
+    Promise.resolve(cratesPage(
+      [{ num: "0.3.55", created_at: "2026-08-01T00:00:00Z", yanked: false }],
+      135,
+      null,
+    ))) as typeof fetch;
+  const error = await fetchCrateVersions("time", fake).then(
+    () => "",
+    (e: Error) => e.message,
+  );
+  assert(error.includes("time"));
+  assert(error.includes("135"));
+});
+
+Deno.test("fetchCrateVersions rejects an invalid crate name without a request", async () => {
+  let calls = 0;
+  const fake = (() => {
+    calls++;
+    return Promise.reject(new Error("must not be called"));
+  }) as typeof fetch;
+  const error = await fetchCrateVersions("../evil", fake).then(
+    () => "",
+    (e: Error) => e.message,
+  );
+  assert(error.includes("invalid crate name"));
+  assertEquals(calls, 0);
 });

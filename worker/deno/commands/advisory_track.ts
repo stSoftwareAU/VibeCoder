@@ -5,7 +5,10 @@
  * Usage:
  *   deno run --allow-read --allow-run --allow-net --allow-env worker/deno/mod.ts advisory-track \
  *     --repo owner/repo --locks worker/deno/deno.lock[,more] \
- *     [--review-interval-hours 168] [--trusted-author <login>]
+ *     [--cargo-minimum-age-hours <hours>] [--review-interval-hours 168] [--trusted-author <login>]
+ *
+ * --cargo-minimum-age-hours is required when --locks includes a Cargo.lock
+ * (Cargo has no native minimum release age). Locks are deno.lock or Cargo.lock.
  *
  * Config-optional. Exits non-zero (success false) if a scan or `gh` call fails.
  */
@@ -40,10 +43,24 @@ export const advisoryTrackCommand: Command = {
           "advisory-track: --review-interval-hours must be a number greater than 0",
       };
     }
+    const rawCargoAge = str(args["cargo-minimum-age-hours"]);
+    const cargoAge = rawCargoAge === undefined || rawCargoAge === ""
+      ? undefined
+      : Number(rawCargoAge);
+    if (
+      cargoAge !== undefined && !(Number.isFinite(cargoAge) && cargoAge >= 0)
+    ) {
+      return {
+        success: false,
+        message:
+          "advisory-track: --cargo-minimum-age-hours must be a non-negative number",
+      };
+    }
     const result = await runAdvisoryTrack({
       repo: str(args["repo"]),
       locks: str(args["locks"]),
       reviewIntervalHours: interval,
+      cargoMinimumAgeHours: cargoAge,
       trustedAuthor: str(args["trusted-author"]),
     }, {
       readTextFile: (path) => Deno.readTextFile(path),

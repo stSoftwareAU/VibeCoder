@@ -3,8 +3,12 @@
  *
  * Usage:
  *   deno run --allow-read --allow-write --allow-net worker/deno/mod.ts advisory-qualify \
- *     --base-lock <path> --candidate-lock <path> --config <deno.json> \
+ *     --base-lock <path> --candidate-lock <path> [--config <deno.json>] \
+ *     [--minimum-age-hours <hours>] \
  *     --inventory <label> [--summary-file <path>]
+ *   (deno.lock: --config <deno.json> is required. Cargo.lock: --config is
+ *   refused and --minimum-age-hours <hours> is required, as Cargo has no
+ *   native minimum release age.)
  *
  * Config-optional. Exits non-zero (success false) unless the verdict is pass.
  */
@@ -29,6 +33,7 @@ export const advisoryQualifyCommand: Command = {
       baseLock: str(args["base-lock"]),
       candidateLock: str(args["candidate-lock"]),
       config: str(args["config"]),
+      minimumAgeHours: str(args["minimum-age-hours"]),
       inventory: str(args["inventory"]),
       summaryFile: str(args["summary-file"]),
     }, {
