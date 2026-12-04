@@ -366,3 +366,87 @@ Deno.test("notifyAuditFailure - a failed lookup is logged, not swallowed", async
   assertEquals(logged.length, 1);
   assertStringIncludes(logged[0] ?? "", "rate limited");
 });
+
+// ---------------------------------------------------------------------------
+// --outage-only (Issue #5717)
+// ---------------------------------------------------------------------------
+
+const ADVISORY_LOG = "Found 1 vulnerability\nnpm:foo 1.0.0 GHSA-xxxx-yyyy-zzzz";
+const OUTAGE_LOG = "error: Failed to get data from the registry";
+
+Deno.test("notifyAuditFailure - outageOnly with an advisory log files nothing", async () => {
+  const { gh, calls } = makeFakeGh(() => "");
+  const result = await notifyAuditFailure({
+    repo: "o/r",
+    ecosystem: "deno",
+    auditLogPath: "/log",
+    outageOnly: true,
+    readTextFileFn: () => Promise.resolve(ADVISORY_LOG),
+    ghCommandFn: gh,
+    warnFn: () => {},
+  });
+  assertEquals(result.action, "not-applicable");
+  assertEquals(calls.length, 0);
+});
+
+Deno.test("notifyAuditFailure - outageOnly with an outage log still files", async () => {
+  const { gh, calls } = makeFakeGh((args) =>
+    args[0] === "issue" && args[1] === "create"
+      ? CREATE_URL
+      : args[0] === "issue"
+      ? "[]"
+      : ""
+  );
+  const result = await notifyAuditFailure({
+    repo: "o/r",
+    ecosystem: "deno",
+    auditLogPath: "/log",
+    outageOnly: true,
+    readTextFileFn: () => Promise.resolve(OUTAGE_LOG),
+    ghCommandFn: gh,
+    warnFn: () => {},
+  });
+  assertEquals(result.action, "filed");
+  assert(calls.some((c) => c[0] === "issue" && c[1] === "create"));
+});
+
+Deno.test("notifyAuditFailure - outageOnly with an unreadable log still files (fail loud)", async () => {
+  const { gh, calls } = makeFakeGh((args) =>
+    args[0] === "issue" && args[1] === "create"
+      ? CREATE_URL
+      : args[0] === "issue"
+      ? "[]"
+      : ""
+  );
+  const result = await notifyAuditFailure({
+    repo: "o/r",
+    ecosystem: "deno",
+    auditLogPath: "/missing",
+    outageOnly: true,
+    readTextFileFn: () => Promise.reject(new Error("ENOENT")),
+    ghCommandFn: gh,
+    warnFn: () => {},
+  });
+  assertEquals(result.action, "filed");
+  assert(calls.some((c) => c[0] === "issue" && c[1] === "create"));
+});
+
+Deno.test("notifyAuditFailure - an advisory log without outageOnly files as before", async () => {
+  const { gh, calls } = makeFakeGh((args) =>
+    args[0] === "issue" && args[1] === "create"
+      ? CREATE_URL
+      : args[0] === "issue"
+      ? "[]"
+      : ""
+  );
+  const result = await notifyAuditFailure({
+    repo: "o/r",
+    ecosystem: "deno",
+    auditLogPath: "/log",
+    readTextFileFn: () => Promise.resolve(ADVISORY_LOG),
+    ghCommandFn: gh,
+    warnFn: () => {},
+  });
+  assertEquals(result.action, "filed");
+  assert(calls.some((c) => c[0] === "issue" && c[1] === "create"));
+});
