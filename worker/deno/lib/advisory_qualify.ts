@@ -155,11 +155,13 @@ export async function scanLockText(
         findings: scan.findings.map((finding) => ({
           ...finding,
           exposure: [
-            ...new Set(finding.group.resolvedVersions.flatMap((version) =>
-              parsed.exposureByPackage.get(
-                `${finding.group.dependencyKey.slice(4)}@${version}`,
-              )!
-            )),
+            ...new Set(
+              finding.group.resolvedVersions.flatMap((version) =>
+                parsed.exposureByPackage.get(
+                  `${finding.group.dependencyKey.slice(4)}@${version}`,
+                )!
+              ),
+            ),
           ].sort(),
         })),
       },
