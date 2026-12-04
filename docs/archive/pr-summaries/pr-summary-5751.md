@@ -199,14 +199,20 @@ Issue numbers cited as provenance in the diff:
   `deno_path_docs_test.ts` fakes only gained `readConfiguredAge` returning
   absent. No assertion was removed or changed.
 - `worker/deno/tests/workflow_definitions_test.ts` (#5755's deno-outdated test):
-  the `deno.jsonc` fixture's block comment became a line comment.
   `'tests/**.bats'` earlier in the file opened a fake block comment for the
-  gate's comment stripper (`stripComments`), and the fixture's `*/` closed it.
-  The test's temp directory and subprocess were therefore hidden, and the gate
-  ran the file under `--allow-read --allow-env`. There it failed with
-  `NotCapable: Requires write access`. The fixture still holds a comment and the
-  key. All assertions are unchanged. The file is no longer in the derived
-  completeness family, and it passes: 73 passed.
+  gate's comment stripper (`stripComments`), and the `deno.jsonc` fixture's
+  literal `*/` closed it. The test's temp directory and subprocess were
+  therefore hidden, and the gate ran the file under `--allow-read --allow-env`.
+  There it failed with `NotCapable: Requires write access`. The block-comment
+  fixture is kept, but its comment is now spelled with `\u002a` escapes, so the
+  source holds no literal comment marker and the runtime string is unchanged. A
+  new line-comment case sits beside it. All other assertions are unchanged. The
+  file is no longer in the derived completeness family
+  (`deriveCompletenessTestFiles` excludes it), and it passes: 73 passed.
+  Mutation check: with the template's block-comment branch removed from the
+  comment-stripping regex in `lib/workflow_definitions.ts`, the test fails with
+  `SyntaxError: Expected property name or '}'`. With the branch restored, it
+  passes.
 - The touched suites (`software_updates`, `bump_age_audit`, `bump_deps_phase`,
   `bump_deps`, `deno_minimum_dependency_age`, `deno_path_docs`) passed on the
   final code: 147 passed, 0 failed for the four core files after the review

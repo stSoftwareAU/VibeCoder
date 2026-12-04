@@ -1182,6 +1182,15 @@ Deno.test(
       }),
       native,
     );
+    // Block comment, spelled with \u002a so this source holds no literal
+    // comment opener for the completeness gate's comment stripper.
+    assertEquals(
+      await resolveFor({
+        "deno.jsonc":
+          '{"minimumDependencyAge": {/\u002a comment \u002a/"age":"P3D",},}',
+      }),
+      native,
+    );
     assertEquals(
       await resolveFor({
         "deno.jsonc":
