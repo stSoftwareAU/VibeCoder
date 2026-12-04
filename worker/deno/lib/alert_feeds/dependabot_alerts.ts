@@ -19,6 +19,9 @@
  *   - `error`             — any other hard failure (network, 5xx, malformed
  *                           response). Surfaced, never swallowed.
  *
+ * Each alert also carries `firstPatchedVersion` and `vulnerableVersionRange`
+ * so the fix status is visible downstream (Issue #5717).
+ *
  * Free-text advisory fields (e.g. `summary`) are carried verbatim as data,
  * never interpreted as instructions.
  *
@@ -52,6 +55,19 @@ export interface DependabotAlert {
   summary: string;
   /** Canonical GitHub URL for the alert. */
   htmlUrl: string;
+  /**
+   * First patched version. A string is the version GitHub names in
+   * `security_vulnerability.first_patched_version.identifier`; `null` means the
+   * API explicitly returned `first_patched_version: null` (no patched release
+   * published); `undefined` means the field was absent or malformed, so the fix
+   * status is unknown — never treat unknown as no-fix (Issue #5717).
+   */
+  firstPatchedVersion: string | null | undefined;
+  /**
+   * Affected version range from
+   * `security_vulnerability.vulnerable_version_range` ("" when absent).
+   */
+  vulnerableVersionRange: string;
 }
 
 /**
@@ -135,7 +151,10 @@ function asRecord(value: unknown): Record<string, unknown> | null {
  * The raw shape follows the GitHub REST Dependabot alerts response:
  * `security_advisory.{ghsa_id,severity,summary}`,
  * `security_vulnerability.package.{ecosystem,name}` (falling back to
- * `dependency.package`), and `html_url`.
+ * `dependency.package`), and `html_url`. It also retains the fix status:
+ * `security_vulnerability.first_patched_version.identifier` (string, `null` when
+ * explicitly unpublished, `undefined` when absent or malformed) and
+ * `security_vulnerability.vulnerable_version_range` (Issue #5717).
  *
  * Throws when the payload is not a JSON array (a hard, surfaced error — the
  * caller must not treat a malformed response as "no alerts"). Individual
@@ -177,6 +196,19 @@ export function normaliseDependabotAlerts(raw: unknown): DependabotAlert[] {
     const numberRaw = record.number;
     const number = typeof numberRaw === "number" ? numberRaw : 0;
 
+    let firstPatchedVersion: string | null | undefined = undefined;
+    if ("first_patched_version" in vulnerability) {
+      const patched = vulnerability.first_patched_version;
+      if (patched === null) {
+        firstPatchedVersion = null;
+      } else {
+        const identifier = asRecord(patched)?.identifier;
+        if (typeof identifier === "string" && identifier.trim() !== "") {
+          firstPatchedVersion = identifier.trim();
+        }
+      }
+    }
+
     alerts.push({
       number,
       ghsaId: str(advisory, "ghsa_id"),
@@ -185,6 +217,8 @@ export function normaliseDependabotAlerts(raw: unknown): DependabotAlert[] {
       severity: severityRaw as AlertSeverity,
       summary: str(advisory, "summary"),
       htmlUrl: str(record, "html_url"),
+      firstPatchedVersion,
+      vulnerableVersionRange: str(vulnerability, "vulnerable_version_range"),
     });
   }
   return alerts;

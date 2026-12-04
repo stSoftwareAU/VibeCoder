@@ -45,6 +45,10 @@ Deno.test("Issue #4304 - ci_fix Dependency audit failures section replaces or ve
       "Consider a maintained alternative or tested removal",
       "Never add `needs-human` merely for an advisory with no eligible fix",
       "track the advisory ID and its eligibility evidence",
+      "An unchanged advisory with no suitable fix is not a repair for this PR: it is passed as a tracked risk, so make no dependency change",
+      "reply naming the advisory ID, the dependency and version, and why no suitable fix exists",
+      "do not retry repairs",
+      "Newly introduced or worsened exposure still fails",
     ]
   ) {
     assertStringIncludes(text, phrase);
@@ -88,6 +92,8 @@ Deno.test("Issue #3140 - ci_fix Base-branch failures section excludes dependency
       "Depends on owner/repo#N",
       "Search before you file",
       "Every other check already red on the base branch defers as below",
+      "never excuses a dependency-audit finding with a suitable fix due under policy, even when the base branch is red",
+      "is passed as a tracked risk and is not repaired or retried",
     ]
   ) {
     assertStringIncludes(text, phrase);
