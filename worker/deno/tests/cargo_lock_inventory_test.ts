@@ -103,7 +103,6 @@ Deno.test("exposure for a transitive crate includes the workspace root edge", ()
       JSON.stringify([
         "dependencies",
         "app",
-        "aead",
         `aead@0.5.2 (${CRATES})`,
       ]),
     ),

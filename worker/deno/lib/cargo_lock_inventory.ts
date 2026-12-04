@@ -205,7 +205,10 @@ function cargoExposure(packages: CargoPackage[]): Map<string, string[]> {
       const edges = incoming.get(target.id) ?? [];
       edges.push({
         parent: pkg.id,
-        edge: JSON.stringify(["dependencies", pkg.token, raw, target.token]),
+        // The raw string is left out: it resolves to exactly one target, and
+        // Cargo writes it as "name version" when a name is ambiguous, which
+        // would bring a path crate's version back into the token.
+        edge: JSON.stringify(["dependencies", pkg.token, target.token]),
       });
       incoming.set(target.id, edges);
     }

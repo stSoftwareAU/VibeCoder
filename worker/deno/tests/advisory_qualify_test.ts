@@ -503,6 +503,34 @@ Deno.test("bumping only the workspace crate's own version keeps an unchanged vul
   );
 });
 
+Deno.test("a bump of a path crate that Cargo names with its version keeps unchanged exposure a tracked risk", async () => {
+  // Cargo writes "name version" for a dependency whose name is ambiguous;
+  // here a path crate "util" shares its name with a crates.io crate.
+  const lockWith = (utilVersion: string) =>
+    cargoLock([SMALLVEC]).replace(
+      ' "smallvec",',
+      ` "smallvec",\n "util ${utilVersion}",\n "util 2.0.0",`,
+    ) + `
+[[package]]
+name = "util"
+version = "${utilVersion}"
+dependencies = [
+ "smallvec",
+]
+
+${crateBlock("util", "2.0.0")}`;
+  const files = {
+    "base/Cargo.lock": lockWith("0.1.0"),
+    "cand/Cargo.lock": lockWith("0.1.1"),
+  };
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, cargoDeps(files));
+  assertEquals(r.success, true, r.message);
+  assertStringIncludes(
+    r.message,
+    `tracked risk (passes, not a clean scan): crates.io:smallvec ${CRATE_GHSA} 1.6.0`,
+  );
+});
+
 Deno.test("a version bump plus a new workspace crate depending on a vulnerable crate still fails", async () => {
   const base = cargoLock([SMALLVEC]);
   const files = {
