@@ -503,6 +503,7 @@ function raiseOptions(
       "question",
       "needs-human",
     ],
+    monitoredRepos: [REPO],
     repo: REPO,
     defaultBranch: "main",
     openMilestones: ["M"],

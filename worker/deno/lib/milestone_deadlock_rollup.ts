@@ -82,21 +82,45 @@ import {
 const OPEN_ISSUES_LIMIT = 200;
 
 /**
+ * The most cross-repo dependency states one scan pass reads. References past
+ * the cap are not read and stay blocking, with one warn line (Issue #5725).
+ */
+export const MAX_CROSS_REPO_STATE_READS = 20;
+
+/**
  * The cross-repo `owner/repo#N` references that still block: open, or whose
  * state cannot be read (fail safe, as work selection's `getIssueState` gate
- * does). Each distinct reference is read once; a `closed` answer drops it. A
- * failed or unrecognised answer keeps it with one warn line (Issue #5725).
+ * does). Any open issue body can name any repository, so a state is read only
+ * for a reference to a monitored repository (`monitoredRepos`, compared
+ * case-insensitively), and at most {@link MAX_CROSS_REPO_STATE_READS} distinct
+ * references are read per pass. Every other reference stays blocking without
+ * a read, so its state never changes what the scan posts. Each read reference
+ * is read once; a `closed` answer drops it. A failed or unrecognised answer
+ * keeps it with one warn line (Issue #5725).
  */
 async function resolveOpenExternalRefs(
   refs: readonly string[],
+  monitoredRepos: readonly string[],
   ghCommandFn: GhCommandFn,
   log: (m: string) => void,
 ): Promise<Set<string>> {
+  const monitored = new Map(
+    monitoredRepos.map((r) => [r.toLowerCase(), r] as const),
+  );
   const blocking = new Set<string>();
+  const overCap: string[] = [];
+  let reads = 0;
   for (const ref of new Set(refs)) {
     const at = ref.lastIndexOf("#");
-    const slug = ref.slice(0, at);
+    const slug = monitored.get(ref.slice(0, at).toLowerCase());
     const number = ref.slice(at + 1);
+    blocking.add(ref);
+    if (slug === undefined) continue;
+    if (reads >= MAX_CROSS_REPO_STATE_READS) {
+      overCap.push(ref);
+      continue;
+    }
+    reads++;
     let cause: string | undefined;
     try {
       const state = (await ghCommandFn([
@@ -105,7 +129,10 @@ async function resolveOpenExternalRefs(
         "--jq",
         ".state",
       ])).trim();
-      if (state === "closed") continue;
+      if (state === "closed") {
+        blocking.delete(ref);
+        continue;
+      }
       if (state !== "open") cause = `unexpected state ${JSON.stringify(state)}`;
     } catch (err) {
       cause = err instanceof Error ? err.message : String(err);
@@ -118,7 +145,15 @@ async function resolveOpenExternalRefs(
           `treating it as blocking: ${cause} (Issue #5725)`,
       );
     }
-    blocking.add(ref);
+  }
+  if (overCap.length > 0) {
+    logAt(
+      log,
+      "warn",
+      `read ${MAX_CROSS_REPO_STATE_READS} cross-repo dependency states this ` +
+        `pass; treating ${overCap.join(", ")} as blocking without a read ` +
+        `(Issue #5725)`,
+    );
   }
   return blocking;
 }
@@ -132,11 +167,14 @@ async function resolveOpenExternalRefs(
  * cross-repo `Depends on owner/repo#N` reference is dropped here exactly as
  * `isDependencyBlocked` drops it in `issue_finder_common.ts`. Those references
  * are kept, as `owner/repo#N`, in each open issue's `externalDependsOn`, where
- * the ordering rule reads them (Issue #5725). Each distinct reference is read
- * once with `gh api repos/<owner>/<repo>/issues/<n> --jq .state`: a closed one
- * is dropped, an open or unreadable one is kept (and an unreadable one is
- * warned about), so it blocks as in work selection. Each open issue also
- * carries its label names, which the ordering rule reads.
+ * the ordering rule reads them (Issue #5725). A reference to a repository in
+ * `monitoredRepos` is read once with
+ * `gh api repos/<owner>/<repo>/issues/<n> --jq .state`, up to
+ * {@link MAX_CROSS_REPO_STATE_READS} per pass: a closed one is dropped, an
+ * open or unreadable one is kept (and an unreadable one is warned about), so
+ * it blocks as in work selection. A reference to any other repository, or past
+ * the cap, is kept without a read. Each open issue also carries its label
+ * names, which the ordering rule reads.
  *
  * `Requires deployment of #N` and `Depends on deployment of #N` lines are read
  * into each open issue's `requiresDeploymentOf` (Issue #5725). They resolve
@@ -168,6 +206,7 @@ export async function buildMilestoneDependencyGraph(
   cache?: IssueCache,
   isDependencyLanded?: DependencyLandedLookup,
   isDependencyDeployed?: DependencyLandedLookup,
+  monitoredRepos: readonly string[] = [],
 ): Promise<MilestoneDependencyGraph> {
   const openIssuesRaw = await fetchAllIssues(
     repo,
@@ -201,6 +240,7 @@ export async function buildMilestoneDependencyGraph(
 
   const openExternal = await resolveOpenExternalRefs(
     openIssuesWithRefs.flatMap((i) => i.externalDependsOn),
+    monitoredRepos,
     ghCommandFn,
     log,
   );
@@ -483,6 +523,12 @@ export interface DeadlockRollupOptions {
    * the ordering the scan reports agrees with work selection (Issue #5725).
    */
   refusedLabels: readonly string[];
+  /**
+   * The monitored repositories (the fleet `repos` list). Only a cross-repo
+   * dependency on one of these has its state read; any other stays blocking
+   * unread (Issue #5725).
+   */
+  monitoredRepos: readonly string[];
 }
 
 /**
@@ -535,6 +581,7 @@ export async function raiseDeadlockPartialRollups(
       log: o.log,
       requireDeployment: true,
     }),
+    o.monitoredRepos,
   );
   // A deadlock is a milestone hold, so none exists without an open milestone.
   const deadlocks = o.openMilestones.length === 0

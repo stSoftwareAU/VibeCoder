@@ -27,6 +27,7 @@ import type {
 } from "../lib/milestone_deadlock.ts";
 import {
   buildMilestoneDependencyGraph,
+  MAX_CROSS_REPO_STATE_READS,
   raiseDeadlockPartialRollups,
 } from "../lib/milestone_deadlock_rollup.ts";
 import { partialRollupMarker } from "../lib/milestone_partial_rollup.ts";
@@ -593,6 +594,7 @@ function options(
 ) {
   return {
     refusedLabels: REFUSED_LABELS,
+    monitoredRepos: [REPO, "other/repo"],
     repo: REPO,
     defaultBranch: "main",
     openMilestones: ["M"],
@@ -1768,6 +1770,10 @@ Deno.test("buildMilestoneDependencyGraph - a closed cross-repo dependency is dro
       return fake.gh(args);
     },
     log,
+    undefined,
+    undefined,
+    undefined,
+    ["other/repo"],
   );
 
   assertEquals(graph.openIssues.map((i) => i.externalDependsOn), [
@@ -1788,7 +1794,16 @@ Deno.test("buildMilestoneDependencyGraph - an unreadable cross-repo dependency i
     new Error("gh: HTTP 403 forbidden"),
   );
   const { log, lines } = capture();
-  const graph = await buildMilestoneDependencyGraph(REPO, [], fake.gh, log);
+  const graph = await buildMilestoneDependencyGraph(
+    REPO,
+    [],
+    fake.gh,
+    log,
+    undefined,
+    undefined,
+    undefined,
+    ["other/repo"],
+  );
 
   assertEquals(graph.openIssues[0]!.externalDependsOn, ["other/repo#9"]);
   const warns = lines.filter((l) => l.level === "warn");
@@ -1806,6 +1821,73 @@ Deno.test("buildMilestoneDependencyGraph - no cross-repo lookup is made when no 
     return fake.gh(args);
   }, log);
   assertEquals(seen.some((c) => c.includes("--jq .state")), false);
+});
+
+Deno.test("buildMilestoneDependencyGraph - a cross-repo dependency on an unmonitored repository is kept without a read, and a monitored one is still read (Issue #5725)", async () => {
+  const fake = makeFake([
+    externalRefIssue(
+      "Depends on stranger/repo#5\nDepends on other/repo#7",
+    ),
+  ]);
+  fake.state.externalStates.set("repos/stranger/repo/issues/5", "closed");
+  fake.state.externalStates.set("repos/other/repo/issues/7", "closed");
+  const reads: string[] = [];
+  const { log, lines } = capture();
+  const graph = await buildMilestoneDependencyGraph(
+    REPO,
+    [],
+    (args) => {
+      if (args.includes(".state")) reads.push(args[1]!);
+      return fake.gh(args);
+    },
+    log,
+    undefined,
+    undefined,
+    undefined,
+    [REPO, "other/repo"],
+  );
+
+  assertEquals(reads, ["repos/other/repo/issues/7"]);
+  assertEquals(graph.openIssues[0]!.externalDependsOn, ["stranger/repo#5"]);
+  assertEquals(lines.filter((l) => l.level === "warn"), []);
+});
+
+Deno.test("buildMilestoneDependencyGraph - cross-repo state reads stop at the per-pass cap, and the rest stay blocking with one warn line (Issue #5725)", async () => {
+  const total = MAX_CROSS_REPO_STATE_READS + 2;
+  const refs = Array.from({ length: total }, (_, i) => i + 1);
+  const fake = makeFake([
+    externalRefIssue(refs.map((n) => `Depends on other/repo#${n}`).join("\n")),
+  ]);
+  for (const n of refs) {
+    fake.state.externalStates.set(`repos/other/repo/issues/${n}`, "closed");
+  }
+  let reads = 0;
+  const { log, lines } = capture();
+  const graph = await buildMilestoneDependencyGraph(
+    REPO,
+    [],
+    (args) => {
+      if (args.includes(".state")) reads++;
+      return fake.gh(args);
+    },
+    log,
+    undefined,
+    undefined,
+    undefined,
+    ["other/repo"],
+  );
+
+  assertEquals(reads, MAX_CROSS_REPO_STATE_READS);
+  assertEquals(graph.openIssues[0]!.externalDependsOn, [
+    `other/repo#${total - 1}`,
+    `other/repo#${total}`,
+  ]);
+  const warns = lines.filter((l) => l.level === "warn");
+  assertEquals(warns.length, 1);
+  assertStringIncludes(
+    warns[0]!.message,
+    `other/repo#${total - 1}, other/repo#${total}`,
+  );
 });
 
 function externalLoopIssues(): FakeIssue[] {
@@ -1850,6 +1932,40 @@ Deno.test("raiseDeadlockPartialRollups - a deployment loop whose lowest member w
     open.byNumber.get(30)!.comments[0]!.body.split("\n")[0]!,
     /action="owner-question"/,
   );
+});
+
+function strangerLoopIssues(): FakeIssue[] {
+  return externalLoopIssues().map((issue) => ({
+    ...issue,
+    body: issue.body.replace("other/repo#7", "stranger/repo#7"),
+  }));
+}
+
+Deno.test("raiseDeadlockPartialRollups - an unmonitored cross-repo dependency is never read, and the comments are the same whether it is open or closed (Issue #5725)", async () => {
+  const posted: string[][] = [];
+  for (const state of ["open", "closed"]) {
+    const fake = makeFake(strangerLoopIssues());
+    fake.state.externalStates.set("repos/stranger/repo/issues/7", state);
+    const reads: string[] = [];
+    const { log } = capture();
+    await raiseDeadlockPartialRollups({
+      ...options((args) => {
+        if (args.includes(".state")) reads.push(args[1]!);
+        return fake.gh(args);
+      }, log),
+      openMilestones: [],
+    });
+    assertEquals(reads, []);
+    posted.push(
+      [30, 40].flatMap((n) =>
+        fake.byNumber.get(n)!.comments.map((c) => `#${n} ${c.body}`)
+      ),
+    );
+  }
+  assertEquals(posted[0], posted[1]);
+  // Unread, the reference blocks, so the loop gets its owner question.
+  assertEquals(posted[0]!.length, 1);
+  assertMatch(posted[0]![0]!, /^#30 .*action="owner-question"/);
 });
 
 // ---- Refused labels reach the scan (Issue #5725) ---------------------------

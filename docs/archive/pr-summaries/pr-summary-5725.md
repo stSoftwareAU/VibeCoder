@@ -19,9 +19,13 @@ that PR's review findings.
     field.
   - A closed dependency held in another open milestone blocks. This is the
     cross-milestone hold, now owned by `crossMilestoneHeldDependencies`.
-  - Each cross-repo dependency is read once with
-    `gh api repos/<owner>/<repo>/issues/<n>`. A closed one no longer blocks; an
-    open or unreadable one does, with a warn line naming the cause.
+  - A cross-repo dependency on a monitored repository is read once with
+    `gh api repos/<owner>/<repo>/issues/<n> --jq .state`, at most 20 distinct
+    references per pass (`MAX_CROSS_REPO_STATE_READS`). A closed one no longer
+    blocks; an open or unreadable one does, with a warn line naming the cause. A
+    reference to an unmonitored repository, or one past the cap, is never read
+    and keeps blocking. The monitored list (the scanned `repos`) reaches the
+    scan through the new required `DeadlockRollupOptions.monitoredRepos`.
   - Issues carrying a label work selection refuses are left out of the ordering
     graph, as `filterAndSort` leaves them out. The label names are the
     configured ones, from a new `refusedLabelNames(config)` in
@@ -71,8 +75,15 @@ Closes #5725.
   so no caller can silently fall back to default label names. The two production
   callers (`run_core_production_deps.ts` and `commands/milestone_completion.ts`)
   pass `refusedLabelNames(config)`.
+- **Who decides a cross-repo read.** Any issue author can write
+  `Depends on owner/repo#N`, so the body alone never decides what the worker
+  reads with its credentials. The slug must match a monitored repository
+  (case-insensitive), and the read path uses the monitored list's spelling. An
+  unmatched reference is treated as blocking without a read, as the base did, so
+  its real state cannot change a posted comment.
 - **Cost.** Each scan pass makes one `gh api` call per distinct cross-repo
-  dependency among open issues, and none when there are none.
+  dependency on a monitored repository, capped at 20. It makes none when there
+  are none. References past the cap are named in one warn line.
 
 ### Undiscoverable Facts
 
@@ -217,10 +228,14 @@ Issue numbers the diff cites as provenance:
     a refused non-lowest member, a cross-repo dependency, a cross-milestone
     hold;
   - `buildMilestoneDependencyGraph`: cross-repo state (closed dropped, open
-    kept, unreadable kept with its cause, no lookup when there are no refs), and
-    the deployment lookup;
+    kept, unreadable kept with its cause, no lookup when there are no refs), an
+    unmonitored reference kept with no `gh api` call while a monitored control
+    in the same body is still read, the per-pass read cap with its one warn
+    line, and the deployment lookup;
   - `raiseDeadlockPartialRollups`: deployed and undeployed deployment loops, a
-    closed and an open cross-repo dependency, and the configured refused labels.
+    closed and an open cross-repo dependency, an unmonitored cross-repo
+    dependency (no read, and the same comments whether it is open or closed),
+    and the configured refused labels.
 - `worker/deno/tests/cycle_release_agreement_test.ts` (new): runs both
   `collectWorkOnCandidates` and `orderingReleasable` on one fixture and asserts
   the same released set. Cases: a pure loop, a deployment-held loop, a refused
@@ -230,6 +245,10 @@ Issue numbers the diff cites as provenance:
   `worker/deno/tests/milestone_deadlock_test.ts`: new tests for
   `releasedCycleMembers` and `crossMilestoneHeldDependencies`.
 - Existing tests edited:
+  - The two cross-repo graph tests pass `other/repo` as a monitored repository,
+    and the recovery test's `options()` and `raiseOptions()` in
+    `milestone_deadlock_rollup_test.ts` pass the new required `monitoredRepos`.
+    No assertion changed.
   - `milestone_deadlock_rollup_test.ts`: the expected open issue gains
     `labels: []` and `externalDependsOn: []`, because the graph now carries
     them. The assertion stays a strict `assertEquals` including
@@ -254,11 +273,15 @@ Issue numbers the diff cites as provenance:
     refused non-lowest agreement test and the `orderingReleasable` unit test).
   - With `orderingReleasable` given the default label names: the renamed-label
     agreement test failed (4 passed, 1 failed).
+  - With `resolveOpenExternalRefs` reading every slug from the body, uncapped:
+    the three monitored-repo and cap tests failed (0 passed, 3 failed).
 - Every touched test file, plus `milestone_deadlock_test.ts`,
   `issue_dependencies_test.ts`, `collect_work_on_candidates_escalation_test.ts`
   and `lib_sweep_coverage_test.ts`, ran through `deno task test:unit` at
   `866598c54`: 504 passed, 0 failed. After the cleanup commit, the agreement,
-  recovery and dependency files gave 164 passed, 0 failed.
+  recovery and dependency files gave 164 passed, 0 failed. After the
+  monitored-repo fix, the 12 touched test files gave 455 passed, 0 failed
+  (`deno test`), and `deno check` passed on both production callers.
 - `./quality.sh < /dev/null` at `1d3869fb6` (1123 s):
   - Passed: Deno tests, lint, type check, fmt, semgrep, gitleaks, mermaid,
     markdownlint, release-tag ruleset and every chokepoint stage.
@@ -266,6 +289,7 @@ Issue numbers the diff cites as provenance:
     `workflow_definitions` test described under Undiscoverable Facts.
   - Skipped: config integration (no `.config.json`) and checkov (not on PATH).
 
-Not checked: the Spec and Standards reviews ran on `4b4bdb666`. The later fixes
-for their findings were not re-reviewed independently. No run against live
+Not checked: `./quality.sh` was not re-run after the monitored-repo fix; the
+worker re-runs it. The Spec and Standards reviews ran on `4b4bdb666`. The later
+fixes for their findings were not re-reviewed independently. No run against live
 GitHub.

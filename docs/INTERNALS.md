@@ -4280,7 +4280,10 @@ detects two classes and resolves both itself:
   same list `filterAndSort` uses, e.g. `needs-human`) out of the ordering
   graph, so a wait on one counts as a wait outside the cycle. A cross-repo
   `Depends on owner/repo#N` blocks while it is open or its state cannot be read
-  (closed references are dropped), as in work selection.
+  (closed references are dropped), as in work selection. Only a reference to a
+  monitored repository is read, at most `MAX_CROSS_REPO_STATE_READS` (20) per
+  pass; any other reference blocks unread, so an issue author cannot make the
+  worker read another repository or change what the scan posts.
 - **Self-suppressing dead label** — a milestone-tracking issue carrying the
   `work-on` label, which the worker never actions (`filterAndSort` drops it).
   The worker strips the dead label.

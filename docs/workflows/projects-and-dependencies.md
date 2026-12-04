@@ -20,9 +20,9 @@ member, which the ordering rule puts first; work selection picks it up only when
 it is otherwise claimable. The milestone deadlock scan records that order in an
 evidence comment on the loop's lowest member, with no label, written once per
 loop shape and released member: a combination not yet recorded gets a new
-record, and one already recorded is not written again. Only a loop
-through a deployment prerequisite gets an owner question. All workflow labels
-are **auto-created** with consistent colours and descriptions.
+record, and one already recorded is not written again. Only a loop through a
+deployment prerequisite gets an owner question. All workflow labels are
+**auto-created** with consistent colours and descriptions.
 
 ```mermaid
 flowchart TD
@@ -170,12 +170,12 @@ because each is waiting on another in the cycle.
    loop's `Depends on` edges, the released member and the order, and states that
    no prerequisite was removed. The record is written once per loop shape and
    released member: a combination not yet recorded gets a new record, and one
-   already recorded is not written again. Restarts and concurrent scans settle to one
-   comment. The order is re-derived each scan from the current issue bodies, and
-   the worker never removes a `Depends on` line itself. The record adds no
-   label, no question and no hand-back. The only owner question is for a loop
-   through a deployment prerequisite, which still gets one question comment and
-   no label or hand-back (see
+   already recorded is not written again. Restarts and concurrent scans settle
+   to one comment. The order is re-derived each scan from the current issue
+   bodies, and the worker never removes a `Depends on` line itself. The record
+   adds no label, no question and no hand-back. The only owner question is for a
+   loop through a deployment prerequisite, which still gets one question comment
+   and no label or hand-back (see
    [Deployment deadlocks](#-deployment-deadlocks-issue-5725)).
 
 **Summary:** Detect circular dependencies; order the loop with the
@@ -249,8 +249,7 @@ the dependency gate already refuses held issues.
 circular-dependency handling above: its order is recorded as a `cycle-order`
 evidence record on the loop's lowest member, written once per loop shape and
 released member (a combination already recorded is not written again), and it
-gets no question. When
-open issues wait on each other in a loop that includes a
+gets no question. When open issues wait on each other in a loop that includes a
 `Requires deployment of #N` edge between two open issues (for example V requires
 deployment of N, and N depends on V), no eligible next action exists: the
 deployment edge can only be met after N closes and deploys, and N waits on the
@@ -263,25 +262,29 @@ closed but lacks production deployment evidence, when it has a closed
 `Depends on` dependency held in a different still-open milestone that has not
 landed (the cross-milestone hold, Issue #2173), when it carries a label that
 work selection refuses (for example `needs-human`), or when it has a cross-repo
-dependency that is open or whose state cannot be read (the scan reads each
-distinct reference once, a closed one is dropped, and an unreadable one is
-warned about, as in work selection). The refused labels are the configured names
-(needs-revision, refine-issue, planning, question and needs-human labels, as
-configured), read through the same
-`refusedLabelNames` helper `filterAndSort` uses. Issues carrying such a label
-are also left out of the ordering graph, as work selection does, so a wait on such an issue counts as a wait
-outside the cycle and holds the waiting member back. The scan reads every open
-issue rather than work selection's candidate set, so the pickup-label, assignee,
-pull-request, deferral and in-flight gates are not modelled, and nor are
-sub-issues; a cross-repo dependency blocks while it is open or its state cannot be read.
-The loop is reported only when that rule releases none of its members. Otherwise
-the lowest releasable member is the one the ordering rule puts first, and work
-selection picks it up only when it is otherwise claimable; the loop is checked
-again once it closes. Choosing which prerequisite goes is a product decision, so
-when the loop is reported the worker posts one question comment on the loop's
-lowest-numbered issue (marker action `owner-question`) listing the edges and
-alternatives: remove a deployment line, remove a `Depends on` line that is not a
-real prerequisite, or split the verification into its own issue. It removes no
+dependency that is open, unread or unreadable. The scan reads the state only of
+a reference to a monitored repository (the fleet `repos` list), each distinct
+reference once and at most 20 per pass. A closed one is dropped, and an
+unreadable one is warned about, as in work selection. Any issue body can name
+any repository, so a reference to an unmonitored repository, or one past the
+cap, is never read and keeps blocking; its state cannot change what the scan
+posts. The refused labels are the configured names (needs-revision,
+refine-issue, planning, question and needs-human labels, as configured), read
+through the same `refusedLabelNames` helper `filterAndSort` uses. Issues
+carrying such a label are also left out of the ordering graph, as work selection
+does, so a wait on such an issue counts as a wait outside the cycle and holds
+the waiting member back. The scan reads every open issue rather than work
+selection's candidate set, so the pickup-label, assignee, pull-request, deferral
+and in-flight gates are not modelled, and nor are sub-issues; a cross-repo
+dependency blocks while it is open or unread. The loop is reported only when
+that rule releases none of its members. Otherwise the lowest releasable member
+is the one the ordering rule puts first, and work selection picks it up only
+when it is otherwise claimable; the loop is checked again once it closes.
+Choosing which prerequisite goes is a product decision, so when the loop is
+reported the worker posts one question comment on the loop's lowest-numbered
+issue (marker action `owner-question`) listing the edges and alternatives:
+remove a deployment line, remove a `Depends on` line that is not a real
+prerequisite, or split the verification into its own issue. It removes no
 prerequisite itself, adds no label (no `needs-human`), leaves the issues open
 and held, carries on with unrelated work, re-checks every scan, and asks again
 only if the loop changes.

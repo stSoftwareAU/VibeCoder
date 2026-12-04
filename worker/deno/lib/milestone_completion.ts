@@ -103,7 +103,10 @@ export type DefaultBranchFn = (repo: string) => Promise<Result<string>>;
 
 /** Dependencies for the milestone completion orchestration. */
 export interface MilestoneCompletionDeps {
-  /** Repositories to scan (owner/repo format). */
+  /**
+   * Repositories to scan (owner/repo format). The deadlock scan also reads
+   * cross-repo dependency states only in these (Issue #5725).
+   */
   repos: string[];
   /**
    * The labels work selection refuses, from `refusedLabelNames(config)`, so
@@ -2345,6 +2348,7 @@ export async function checkAndHandleMilestoneCompletions(
           summaryPrsCreated += count;
         },
         deps.refusedLabels,
+        repos,
         deps.cache,
         deps.authorOptions,
         {
@@ -2377,6 +2381,7 @@ async function processRepoMilestones(
   log: (message: string) => void,
   onPrCreated: (count: number) => void,
   refusedLabels: readonly string[],
+  monitoredRepos: readonly string[],
   cache?: IssueCache,
   authorOptions?: AlertDedupAuthorOptions,
   arming: SummaryPrArmingInputs = { skipAutoMerge: false },
@@ -2928,6 +2933,7 @@ async function processRepoMilestones(
     await raiseDeadlockPartialRollups({
       repo,
       refusedLabels,
+      monitoredRepos,
       defaultBranch,
       openMilestones: milestones.map((m) => m.title),
       ghCommandFn,
