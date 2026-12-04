@@ -207,6 +207,19 @@ export function normaliseQuarantineHours(
 }
 
 /**
+ * The one owner of the minimum-release-age comparison: true when a release
+ * published at `publishedAtMs` is at least `minimumHours` old at `nowMs`.
+ * Callers normalise or validate the hours themselves.
+ */
+export function clearsMinimumAge(
+  publishedAtMs: number,
+  nowMs: number,
+  minimumHours: number,
+): boolean {
+  return nowMs - publishedAtMs >= minimumHours * 3_600_000;
+}
+
+/**
  * Pure age evaluator: decide whether a resolved candidate clears the window.
  *
  * An unknown version, a missing publish time, or an unparseable timestamp are
@@ -247,7 +260,7 @@ export function evaluateReleaseAge(
   }
 
   const ageHours = (now.getTime() - publishedMs) / 3_600_000;
-  const eligible = ageHours >= floor;
+  const eligible = clearsMinimumAge(publishedMs, now.getTime(), floor);
   const ageText = `${ageHours.toFixed(1)}h old`;
   return {
     source,

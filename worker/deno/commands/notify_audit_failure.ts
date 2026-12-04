@@ -11,7 +11,7 @@
  *   deno run --allow-run --allow-env --allow-read \
  *     worker/deno/mod.ts notify-audit-failure \
  *       --repo owner/repo --ecosystem deno --run-url <url> \
- *       --audit-log <path to the captured audit output>
+ *       --audit-log <path to the captured audit output> [--outage-only]
  *
  * Config-optional: the command needs only `gh` and its arguments, no
  * worker config.
@@ -45,6 +45,11 @@ export const notifyAuditFailureCommand: Command = {
       ? args["audit-log"].trim()
       : undefined;
 
+    // Issue #5717: advisory findings are tracked per advisory by
+    // `advisory-track`; with this flag only an outage files an issue.
+    const outageOnly = args["outage-only"] === true ||
+      args["outage-only"] === "true";
+
     if (repo === "") {
       return {
         success: false,
@@ -57,9 +62,14 @@ export const notifyAuditFailureCommand: Command = {
       ecosystem,
       runUrl,
       auditLogPath,
+      outageOnly,
     });
 
-    const message = result.action === "filed"
+    const message = result.action === "not-applicable"
+      ? `[audit-notify] repo=${repo} ecosystem=${ecosystem} ` +
+        `action=not-applicable reason=advisory findings are tracked per ` +
+        `advisory by advisory-track (Issue #5717)`
+      : result.action === "filed"
       ? `[audit-notify] repo=${repo} ecosystem=${ecosystem} action=filed ` +
         `issue=${result.issueNumber ?? "unknown"} label=${
           result.labelApplied ? "applied" : "skipped"

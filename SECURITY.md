@@ -283,12 +283,31 @@ strictly better than dating a stale release tag that is never installed.
 
 `.github/workflows/dependency-audit.yml` re-audits the committed dependency
 trees weekly (Mondays 04:17 UTC), because a package can turn known-vulnerable
-long after it lands in a lockfile. That scheduled run is the *only* thing that
-re-examines an unchanged `worker/deno/deno.lock` — Renovate's `deno` manager is
-deliberately disabled so it never overlaps the
+long after it lands in a lockfile. Outside a pull request, that scheduled run is
+the *only* thing that re-examines an unchanged `worker/deno/deno.lock` —
+Renovate's `deno` manager is deliberately disabled so it never overlaps the
 `minimumDependencyAge` window.
 
-The Deno audit therefore **fails closed**:
+Pull requests are gated separately (Issue #5717): the read-only
+`advisory-qualification` job in `.github/workflows/advisory-qualification.yml`
+runs on every non-draft pull request, for each of `worker/deno` and
+`container/deno-seed`. `quality.yml` calls it and its `gate` job `needs` it, so
+it is covered by the one required check `gate` rather than required on its own;
+`quality.yml`'s `pull_request` trigger carries no `paths` filter, so an
+unchanged lockfile is still qualified. `dependency-audit.yml` itself keeps its
+lockfile `paths` filter on `pull_request` and push, and contributes no required
+check. The qualification passes unchanged exposure as a tracked risk whether
+or not a suitable fix exists — no numerical remediation deadline is defined,
+so none is due yet, and the scheduled tracker promotes the issue to actionable
+when a suitable fix exists — while failing new or increased exposure. It reads
+the minimum dependency age from the base checkout, so a PR cannot relax the
+age applied to itself. Plain `deno audit` runs only on the schedule and on
+manual dispatch, as a disclosure detector, so it never blocks an unrelated PR.
+Only the scheduled `advisory-tracking` job (and the failure notifier) hold
+`issues: write`; there is no `pull_request_target` trigger in either workflow.
+See [Advisory Lifecycle](docs/ADVISORY-LIFECYCLE.md).
+
+The scheduled Deno audit **fails closed**:
 the canonical `audit` task in `worker/deno/deno.json` is a bare `deno audit`,
 with no `--ignore-registry-errors`. That flag is documented as *"Return exit
 code 0 if remote service(s) responds with an error"*, so an advisory-service
@@ -300,7 +319,10 @@ which has no equivalent opt-out.
 
 The notification distinguishes the two failures. The audit step tees its output
 to a log; on a failing scheduled run the notifier classifies it
-(`worker/deno/lib/audit_fail_closed.ts`) and files the matching tracking issue:
+(`worker/deno/lib/audit_fail_closed.ts`). It runs with `--outage-only`, so an
+advisory finding files no generic issue (`advisory-track` already tracks each
+advisory, Issue #5717), while an outage or an unclassifiable log still files the
+matching tracking issue (fail loud):
 
 ```mermaid
 flowchart TD

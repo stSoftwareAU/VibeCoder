@@ -1,0 +1,42 @@
+/**
+ * advisory-qualify command (Issue #5717): the read-only pull-request gate.
+ *
+ * Usage:
+ *   deno run --allow-read --allow-write --allow-net worker/deno/mod.ts advisory-qualify \
+ *     --base-lock <path> --candidate-lock <path> --config <deno.json> \
+ *     --inventory <label> [--summary-file <path>]
+ *
+ * Config-optional. Exits non-zero (success false) unless the verdict is pass.
+ */
+import type { Command, CommandResult } from "../types.ts";
+import {
+  type AdvisoryQualifyResult,
+  runAdvisoryQualify,
+} from "../lib/advisory_qualify.ts";
+import { defaultOsvScanDeps } from "../lib/osv_advisory_scan.ts";
+
+const str = (v: unknown): string | undefined =>
+  typeof v === "string" ? v.trim() : undefined;
+
+export const advisoryQualifyCommand: Command = {
+  name: "advisory-qualify",
+  description:
+    "Qualify a PR's lockfile against its base for unfixed advisories (Issue #5717)",
+  async execute(
+    args: Record<string, unknown>,
+  ): Promise<CommandResult<AdvisoryQualifyResult>> {
+    const result = await runAdvisoryQualify({
+      baseLock: str(args["base-lock"]),
+      candidateLock: str(args["candidate-lock"]),
+      config: str(args["config"]),
+      inventory: str(args["inventory"]),
+      summaryFile: str(args["summary-file"]),
+    }, {
+      readTextFile: (path) => Deno.readTextFile(path),
+      appendTextFile: (path, text) =>
+        Deno.writeTextFile(path, text, { append: true }),
+      osv: defaultOsvScanDeps(),
+    });
+    return { success: result.success, message: result.message, data: result };
+  },
+};
