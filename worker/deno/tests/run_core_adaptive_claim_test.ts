@@ -155,6 +155,8 @@ async function runScenario(options: {
   /** Seconds of runway left to the supervisor hard cap at scan time. */
   remainingSeconds: number;
   gatherFails?: boolean;
+  /** Issue #5726: the lookup returns its evidence with this warning. */
+  gatherWarning?: string;
   maxConcurrentIssues?: number;
   /** Issue #375: consecutive cycles the floor has already deferred each issue. */
   deferredCycles?: Record<number, number>;
@@ -209,6 +211,7 @@ async function runScenario(options: {
         ? Promise.resolve({ evidence: {}, lookupError: "gh: rate limited" })
         : Promise.resolve({
           evidence: options.evidenceByIssue[candidate.issueNumber] ?? {},
+          ...(options.gatherWarning ? { warning: options.gatherWarning } : {}),
         }),
     processIssue: (candidate) => {
       claimed.push(candidate.issueNumber);
@@ -339,6 +342,30 @@ Deno.test("adaptive claim #245 - a failed evidence lookup is logged and the clai
     `the handled lookup failure must not be an error, got: ${
       errors.join(" | ")
     }`,
+  );
+});
+
+Deno.test("adaptive claim #5726 - an unread branch summary is logged and the floor still defers", async () => {
+  const { claimed, logs, warnings } = await runScenario({
+    evidenceByIssue: {
+      222: { previousExecuteTimeout: true, longJobLabels: ["size/L"] },
+    },
+    remainingSeconds: 933,
+    gatherWarning: "could not read the summary — keeping the runway floor",
+  });
+  assert(!claimed.includes(222), `got ${claimed.join(", ")}`);
+  assert(
+    logs.some((m) =>
+      m.includes("o/r#222") && m.includes("leaving it for the next cycle")
+    ),
+    `#222 must be deferred, got: ${logs.join(" | ")}`,
+  );
+  assert(
+    warnings.some((m) =>
+      m.includes("Claim-evidence branch summary unread for o/r#222") &&
+      m.includes("keeping the runway floor")
+    ),
+    `expected the unread summary to be logged, got: ${warnings.join(" | ")}`,
   );
 });
 

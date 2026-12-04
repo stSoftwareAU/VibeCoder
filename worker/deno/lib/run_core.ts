@@ -1202,7 +1202,9 @@ export interface RunCoreDeps {
    */
   gatherIssueClaimEvidence?: (
     issue: DiscoveredIssue,
-  ) => Promise<{ evidence: IssueClaimEvidence; lookupError?: string }>;
+  ) => Promise<
+    { evidence: IssueClaimEvidence; lookupError?: string; warning?: string }
+  >;
 
   /**
    * Record that the adaptive floor deferred an issue this cycle, and return
@@ -2813,7 +2815,13 @@ async function deferClaimForAdaptiveFloor(
   const hardCap = floor.hardCap;
   if (!hardCap) return false;
 
-  const { evidence, lookupError } = await deps.gatherIssueClaimEvidence(issue);
+  const { evidence, lookupError, warning } = await deps
+    .gatherIssueClaimEvidence(issue);
+  if (warning !== undefined) {
+    warnOf(deps)(
+      `Claim-evidence branch summary unread for ${issue.repo}#${issue.issueNumber}: ${warning}.`,
+    );
+  }
   if (lookupError !== undefined) {
     warnOf(deps)(
       `Claim-evidence lookup failed for ${issue.repo}#${issue.issueNumber}: ` +

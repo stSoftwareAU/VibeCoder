@@ -37,6 +37,7 @@ function ghReturning(payload: unknown): {
 
 Deno.test("claim evidence #245 - one gh call answers all three evidence sources", async () => {
   const gh = ghReturning({
+    title: "Loader",
     body: "Refactor the loader.",
     labels: [{ name: "size/L" }, { name: "enhancement" }],
     comments: [
@@ -68,6 +69,7 @@ Deno.test("claim evidence #245 - one gh call answers all three evidence sources"
 
 Deno.test("claim evidence #245 - a marker forged by an untrusted author is ignored", async () => {
   const gh = ghReturning({
+    title: "T",
     body: "",
     labels: [],
     comments: [
@@ -91,6 +93,7 @@ Deno.test("claim evidence #245 - a marker forged by an untrusted author is ignor
 
 Deno.test("claim evidence #245 - configured long-job labels replace the defaults", async () => {
   const gh = ghReturning({
+    title: "T",
     body: "",
     labels: [{ name: "size/L" }, { name: "needs-a-week" }],
     comments: [],
@@ -148,11 +151,13 @@ const tally = (fps: string[]) =>
   }`;
 const payload = (over: {
   body?: string;
+  title?: string;
   labels?: string[];
   tallyAuthor?: string;
   fps?: string[];
   extra?: Array<{ body: string; login: string }>;
 }) => ({
+  title: over.title ?? "Big thing",
   body: over.body ?? "Do the big thing.",
   labels: (over.labels ?? ["work-on"]).map((name) => ({ name })),
   comments: [
@@ -216,4 +221,183 @@ Deno.test("claim evidence #5726 - productive timeouts (changing fingerprints) ke
   const result = await lookup(payload({ fps: [FP1, FP2] }));
   assertEquals(result.evidence.previousExecuteTimeout, true);
   assertEquals("decomposeBeforeAgentCall" in result.evidence, false);
+});
+
+Deno.test("claim evidence #5726 - a reply without a title is reported as malformed", async () => {
+  const { title: _title, ...noTitle } = payload({});
+  const result = await lookup(noTitle);
+  assert(result.lookupError !== undefined);
+  assertStringIncludes(result.lookupError!, "title");
+  assertEquals(result.evidence, {});
+});
+
+Deno.test("claim evidence #5726 - a too_complex body with two fingerprint-less timeouts decomposes before any agent call", async () => {
+  const body = `## Acceptance Criteria\n\n${
+    Array.from({ length: 12 }, (_, i) => `- [ ] Deliver part ${i + 1}`).join(
+      "\n",
+    )
+  }\n`;
+  const timeouts = tally(["", ""]).replaceAll(" work=", "");
+  const mk = (b: string) => ({
+    ...payload({ body: b }),
+    comments: [{ author: { login: "vibe-coder-bot" }, body: timeouts }],
+  });
+  const result = await lookup(mk(body));
+  assertEquals(result.lookupError, undefined);
+  assertEquals(result.evidence.decomposeBeforeAgentCall, true);
+  const control = await lookup(mk("Fix the typo in the README heading."));
+  assertEquals("decomposeBeforeAgentCall" in control.evidence, false);
+});
+
+/**
+ * A `gh` double that answers the issue view from `payload` and the branch
+ * reads from `refs` and `summary` (Issue #5726). A string `summary` is the
+ * file; an Error is thrown as the `gh api` failure.
+ */
+function ghWithBranch(
+  p: unknown,
+  refs: string,
+  summary: string | Error,
+  summaryPath = "docs/archive/pr-summaries/pr-summary-5726.md",
+): { fn: (args: string[]) => Promise<string>; calls: string[][] } {
+  const issue = ghReturning(p);
+  const calls: string[][] = [];
+  return {
+    calls,
+    fn: (args: string[]) => {
+      calls.push(args);
+      if (args[0] !== "api") return issue.fn(args);
+      const path = args.find((a) => a.startsWith("repos/")) ?? "";
+      if (path.includes("/git/matching-refs/heads/issue-5726")) {
+        return Promise.resolve(refs);
+      }
+      if (path.includes(`/contents/${summaryPath}?ref=`)) {
+        return summary instanceof Error
+          ? Promise.reject(summary)
+          : Promise.resolve(summary);
+      }
+      if (path.includes("/contents/")) {
+        return Promise.reject(new Error("gh: Not Found (HTTP 404)"));
+      }
+      return Promise.reject(new Error(`unexpected gh call: ${args.join(" ")}`));
+    },
+  };
+}
+const BRANCH_REFS =
+  "refs/heads/issue-5726-self-heal\nrefs/heads/issue-57260-x\n";
+const closure = (statuses: string[]) =>
+  `## Acceptance Criteria\n\n<!-- vibe-spec-review inputs="diff+issue-body" -->\n\n${
+    statuses.map((s, i) =>
+      `- **${s}** — Criterion ${
+        i + 1
+      } — evidence: a.ts — reviewer: ${s} — reason: remaining`
+    )
+      .join("\n")
+  }\n`;
+const lookupWith = (gh: { fn: (args: string[]) => Promise<string> }) =>
+  fetchIssueClaimEvidence({
+    repo: "stSoftwareAU/VibeCoder",
+    issueNumber: 5726,
+    ghCommandFn: gh.fn,
+    fleetAuthors: FLEET,
+  });
+
+Deno.test("claim evidence #5726 - a branch whose PR summary records every criterion met keeps the floor instead of decomposing", async () => {
+  const gh = ghWithBranch(
+    payload({ body: "## Acceptance Criteria\n- Criterion 1\n- Criterion 2" }),
+    BRANCH_REFS,
+    closure(["met", "met"]),
+  );
+  const result = await lookupWith(gh);
+  assertEquals(result.lookupError, undefined);
+  assertEquals(result.warning, undefined);
+  assertEquals(result.evidence.previousExecuteTimeout, true);
+  assertEquals("decomposeBeforeAgentCall" in result.evidence, false);
+  const read = gh.calls.find((c) => c.some((a) => a.includes("/contents/")));
+  assert(read !== undefined, "the branch summary must be read");
+  assertStringIncludes(read!.join(" "), "ref=issue-5726-self-heal");
+});
+
+Deno.test("claim evidence #5726 - a branch with remaining criteria still decomposes before any agent call", async () => {
+  const gh = ghWithBranch(
+    payload({}),
+    BRANCH_REFS,
+    closure(["met", "partial"]),
+  );
+  const result = await lookupWith(gh);
+  assertEquals(result.warning, undefined);
+  assertEquals(result.evidence.decomposeBeforeAgentCall, true);
+});
+
+Deno.test("claim evidence #5726 - a branch without a PR summary decomposes as before", async () => {
+  const gh = ghWithBranch(
+    payload({}),
+    BRANCH_REFS,
+    new Error("gh: Not Found (HTTP 404)"),
+  );
+  const result = await lookupWith(gh);
+  assertEquals(result.warning, undefined);
+  assertEquals(result.evidence.decomposeBeforeAgentCall, true);
+});
+
+Deno.test("claim evidence #5726 - a failed branch summary read keeps the floor and is reported", async () => {
+  const gh = ghWithBranch(
+    payload({}),
+    BRANCH_REFS,
+    new Error("gh: API rate limit exceeded (HTTP 403)"),
+  );
+  const result = await lookupWith(gh);
+  assertEquals(result.lookupError, undefined);
+  assert(result.warning !== undefined);
+  assertStringIncludes(result.warning!, "rate limit");
+  assertStringIncludes(result.warning!, "keeping the runway floor");
+  assertEquals(result.evidence.previousExecuteTimeout, true);
+  assertEquals("decomposeBeforeAgentCall" in result.evidence, false);
+});
+
+Deno.test("claim evidence #5726 - two issue branches make the exact branch ambiguous, so the floor stays", async () => {
+  const gh = ghWithBranch(
+    payload({}),
+    `${BRANCH_REFS}refs/heads/issue-5726\n`,
+    closure(["met", "partial"]),
+  );
+  const result = await lookupWith(gh);
+  assertStringIncludes(result.warning ?? "", "ambiguous");
+  assertEquals("decomposeBeforeAgentCall" in result.evidence, false);
+});
+
+Deno.test("claim evidence #5726 - the branch is read only for a decompose verdict", async () => {
+  const gh = ghWithBranch(
+    payload({ fps: [FP1, FP2] }),
+    BRANCH_REFS,
+    closure(["met"]),
+  );
+  await lookupWith(gh);
+  assertEquals(gh.calls.filter((c) => c[0] === "api").length, 0);
+});
+
+Deno.test("claim evidence #5726 - a legacy summary path on the branch is read, as the execute phase reads it", async () => {
+  const gh = ghWithBranch(
+    payload({ body: "## Acceptance Criteria\n- Criterion 1\n- Criterion 2" }),
+    BRANCH_REFS,
+    closure(["met", "met"]),
+    "docs/pr-summary-5726.md",
+  );
+  const result = await lookupWith(gh);
+  assertEquals(result.warning, undefined);
+  assertEquals("decomposeBeforeAgentCall" in result.evidence, false);
+});
+
+Deno.test("claim evidence #5726 - stale all-met summary does not suppress decomposition", async () => {
+  const gh = ghWithBranch(
+    payload({
+      body:
+        "## Acceptance Criteria\n- Criterion 1\n- Criterion 2\n- Criterion 3",
+      fps: [FP1, FP1, FP1],
+    }),
+    BRANCH_REFS,
+    closure(["met"]),
+  );
+  const result = await lookupWith(gh);
+  assertEquals(result.evidence.decomposeBeforeAgentCall, true);
 });
