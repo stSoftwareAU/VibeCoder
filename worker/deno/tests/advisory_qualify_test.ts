@@ -770,5 +770,8 @@ Deno.test("a supported candidate lock with an unsupported base basename is refus
     cargoDeps({ "cand/Cargo.lock": cargoLock([]) }),
   );
   assertEquals(r.success, false);
-  assertStringIncludes(r.message, "unsupported lockfile base/package-lock.json");
+  assertStringIncludes(
+    r.message,
+    "unsupported lockfile base/package-lock.json",
+  );
 });
