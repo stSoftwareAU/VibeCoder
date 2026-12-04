@@ -33,6 +33,7 @@ import { HostDiskParkError } from "../heavy_build_gate.ts";
 
 import { redactSecrets } from "../secret_redaction.ts";
 import {
+  branchCriteriaFromSummary,
   buildNarrowScopePromptNote,
   buildSelfHealPlanningReason,
   loadSelfHealDecision,
@@ -1164,6 +1165,12 @@ async function executeClaudeBody(
   // unchanged mean the same prompt will time out again, so decompose through
   // planning, or narrow this run's scope when planning cannot take it. A
   // lookup outage never invents a decomposition.
+  // The branch's PR summary is read first: its remaining criteria feed both
+  // the decision (nothing left to split) and the recovery below.
+  const prSummary = await loadPrSummary(state.repoPath, issueNumber);
+  const branchCriteria = prSummary.ok
+    ? branchCriteriaFromSummary(prSummary.value.content)
+    : null;
   const selfHeal = await loadSelfHealDecision({
     repo,
     issueNumber,
@@ -1178,6 +1185,9 @@ async function executeClaudeBody(
     }),
     analysisOnly: hasAnalysisOnlyMarker(issueBody),
     longJobLabels: config.claimLongJobLabels,
+    issueTitle,
+    issueBody,
+    branchCriteria,
   });
   if (selfHeal.lookupError) {
     logger.warn(
@@ -1203,14 +1213,15 @@ async function executeClaudeBody(
       selfHeal.decision.action === "decompose" ||
       selfHeal.decision.action === "narrow-scope"
     ) {
-      const summary = await loadPrSummary(state.repoPath, issueNumber);
-      if (summary.ok) {
-        remainingCriteria = remainingCriteriaFromSummary(summary.value.content);
-        remainingSource = summary.value.source;
+      if (prSummary.ok) {
+        remainingCriteria = remainingCriteriaFromSummary(
+          prSummary.value.content,
+        );
+        remainingSource = prSummary.value.source;
       } else {
         logger.warn(
           "Self-heal could not read the PR summary — recovery proceeds without remaining criteria (Issue #5726)",
-          { repo, issueNumber, error: summary.error.message },
+          { repo, issueNumber, error: prSummary.error.message },
         );
       }
     }

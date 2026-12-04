@@ -120,12 +120,45 @@ attempt tally on the release comments plus a `work=<hex>` fingerprint of the
 branch tree, recorded when the worker preserves the work (including a resumed
 run that changed nothing, which records the unchanged branch's fingerprint in
 a separate field, so it names no WIP branch and opens no draft PR; a
-non-resumed clean run records none). Only `timeout` outcomes count: a run the
-fleet itself stopped (`scheduled-release`) is skipped like an external stall,
-never counted as a no-progress timeout. An attempt without a fingerprint (a
+non-resumed clean run records none). Only `timeout` outcomes in the execute
+and check phases count. A `timeout` in phase `setup` (the setup
+deadline, before any agent turn) is skipped like an external stall, as is a run
+the fleet itself stopped (`scheduled-release`); neither counts as a no-progress
+timeout, and a setup fault carries no cooldown (it is released unlabelled). A
+`timeout` in a check phase (`quality_gate`, `quality_fix`) is a slow or stuck
+check after the execute turn ended: it resumes the exact branch only when its
+fingerprint does not repeat the previous counted attempt's, and otherwise
+counts as unchanged work like any other. Repeated check-phase timeouts also
+escalate: when two or more consecutive check-phase timeouts are the newest
+attempts and the newest two show no demonstrated progress (their fingerprints
+are not both defined and different, the usual case when the quality-gate path
+records no fingerprint), the verdict is the split (`decompose`, or
+`narrow-scope` when planning is unavailable), and further repeats climb the
+rungs. A lone newest check-phase timeout, or one whose fingerprint changed,
+still resumes. A check-phase timeout between two execute-phase timeouts
+does not hide their progress: when the newest two execute-phase fingerprints
+are both defined and different the run resumes, even on an issue with a size
+signal. An attempt without a fingerprint (a
 tally written before this shipped, or a token cut by the outcome block's
-900-character bound) never counts as a repeat of identical work, but on a
-long-job-labelled issue it counts as no demonstrated progress. An open draft
+900-character bound) never counts as a repeat of identical work, but on an
+issue with a size signal (a long-job label, or a clarity verdict of
+`too_complex` from `analyseIssueClarity`, the verdict the clarity phase
+computes) it counts as no demonstrated progress. Without a size signal, two or
+more execute-phase timeouts (check-phase timeouts between them are skipped) whose progress is unknown narrow the scope
+(`narrow-scope`, never a split) rather than send the same prompt to another
+host. A newest attempt that is an external stall (`rate-limit`, `host-disk`,
+`killed`, `no-output`, a setup-phase timeout and the like) does not hide that
+evidence: the worker first decides the recovery the earlier attempts call for,
+skipping the trailing external stalls and fleet-stopped runs, and when that is
+`decompose` or `narrow-scope` it stands (with one evidence line naming the
+skipped stall), so unchanged or unknown-progress work is not sent the same
+full-size prompt again behind a host fault. The exception is progress: a stall
+that recorded a work fingerprint different from the earlier timeouts' newest one
+changed the work, so the earlier recovery no longer applies and the decision is
+`defer-external`, carrying the stall's own fingerprint. Otherwise the decision is
+`defer-external`, decided and logged only, and the run proceeds. No new
+cooldown, backoff or retry is added: the transient cooldown and the host's own
+claim gates still pace external stalls. An open draft
 continuation PR does not hide a repeated unchanged timeout: the run fails as a
 timeout so the tally records it. The attempts are read from the fullest tally
 on the thread, not the newest comment.
@@ -133,7 +166,22 @@ The decision is read in the execute phase after the prompt is built and before
 the billed agent call. It is also read at claim time by the adaptive claim
 floor, where only a `decompose` verdict counts and it drops the floor (the next
 run hands the issue to planning before any agent call, so it needs no execute
-runway); the execute phase re-reads it and is what actually hands off. It reuses
+runway); the execute phase re-reads it and is what actually hands off. In the
+execute phase the checkout's PR summary is read first: when its closure block
+assesses at least one criterion and records none as `partial` or `missing`, a
+verdict that would split becomes `narrow-scope`, never `decompose` or
+`resume`, because nothing is left to split but unchanged work still changes the
+recovery. That all-met `narrow-scope` uses a closing-only note, not the slice
+note: it tells the run no new feature work remains, to verify each `met` entry
+and finish the closing deliverables (targeted tests, quality gate, PR summary),
+and on further unchanged repeats it says to commit, run only the targeted tests,
+write the summary and stop. At claim time there is no checkout, so before a
+`decompose` verdict drops the floor the claim lookup reads the same PR summary
+from the exact issue branch through the GitHub API, and the same override turns
+an all-met branch into `narrow-scope`, which keeps the floor. When that read
+fails, or more than one issue branch exists, the floor stays and the reason is
+logged. One timeout still resumes and none still proceeds whatever the
+clarity verdict, so scope alone never splits an approved issue. It reuses
 the attempt tally, WIP preservation, the adaptive claim runway, the transient
 cooldown, the dependency gate and the audited planning hand-off. It adds no
 scheduler, label, cooldown or retry ladder; the narrow-scope rungs below change
@@ -143,13 +191,18 @@ dependency and milestone deadlocks belong to Issue #5725.
 
 ```mermaid
 flowchart TD
-    A["Attempt tally + work fingerprints"] --> X{"Analysis-only<br/>or newest attempt an external stall?"}
+    A["Attempt tally + work fingerprints"] --> X{"Analysis-only or external stall?"}
     X -->|"analysis-only"| D["Proceed (never decomposed)"]
-    X -->|"external stall"| E["Defer-external: decided and logged only,<br/>the run proceeds"]
+    X -->|"external stall"| Q{"Earlier attempts call for<br/>decompose or narrow-scope,<br/>and the stall changed no work?"}
+    Q -->|"yes"| K["That recovery stands<br/>(one evidence line names the skipped stall)"]
+    Q -->|"no"| E["Defer-external: decided and logged only,<br/>the run proceeds"]
     X -->|no| N{"Timeouts since last delivery"}
-    N -->|"two or more, same defined fingerprint"| P["Decompose via planning hand-off<br/>(else narrow scope)"]
-    N -->|"newest two fingerprints defined and different"| R["Resume the exact branch"]
-    N -->|"two or more, long-job label, no demonstrated progress"| P
+    N -->|"execute phase, PR summary criteria all met (none partial or missing), and a split would fire"| NS["Narrow scope"]
+    N -->|"two or more execute or check-phase timeouts, same defined fingerprint"| P["Decompose via planning hand-off<br/>(else narrow scope)"]
+    N -->|"two or more newest check-phase timeouts, no demonstrated progress (fingerprints not both defined and different)"| P
+    N -->|"newest two fingerprints, or newest two execute-phase fingerprints, defined and different"| R["Resume the exact branch"]
+    N -->|"two or more, long-job label or too_complex clarity, no demonstrated progress"| P
+    N -->|"two or more execute-phase, no size signal, progress unknown (newest two execute-phase timeouts lack two different fingerprints)"| NS
     N -->|"exactly one"| R
     N -->|"otherwise"| G["Proceed"]
 ```
@@ -162,13 +215,16 @@ later or restarted run cannot hand the issue off a second time. When it is
 refused or fails, the run gets the narrow-scope note instead. From the third
 unchanged timeout that note climbs one rung per further unchanged timeout, so
 the next host gets a different prompt: a strictly smaller slice, then one
-criterion test-first, then a terminal rung that stops attempting the same
-change. The terminal rung then repeats for every later unchanged timeout. On
-that rung the run makes any design choice it can, recording the rejected
-alternatives under `### Essential Design Decisions`, and records `missing` only
-a decision that needs the owner's authority, with at least two concrete
-alternatives, so the owner chooses on the pull request. No label is added and
-the issue is not handed to a person. Details, owners and the action table:
+criterion test-first, then an owner-decision rung that stops attempting the
+same change. On that rung (five unchanged timeouts) the run makes any design
+choice it can, recording the rejected alternatives under
+`### Essential Design Decisions`, and records `missing` only a decision that
+needs the owner's authority, with at least two concrete alternatives, so the
+owner chooses on the pull request. From six, the terminal rung makes no
+further code or test change: it commits what is on the branch, runs only the
+targeted tests, writes the PR summary with every criterion as it stands and
+raises it as `Part of #N`. That terminal rung then repeats for every later
+unchanged timeout. No label is added and the issue is not handed to a person. Details, owners and the action table:
 [Repeated timeouts change the recovery](docs/workflows/issue-processing.md#repeated-timeouts-change-the-recovery-issue-5726).
 
 ### Generous resources, strict boundary

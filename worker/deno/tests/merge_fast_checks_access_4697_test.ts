@@ -301,6 +301,10 @@ Deno.test("merge checks: unwritable project leaves a writing check to CI", async
         headBeforeMerge: "abc",
         baseBranch: "main",
         git: gitListing,
+        // The fake git lists files only; the delivered-fix guard (Issue #5691)
+        // is not under test here.
+        checkDeliveredFixes: () =>
+          Promise.resolve({ status: "clear", deliveredFiles: 0, overlaps: [] }),
         park: () => Promise.resolve(null),
         runChecks,
         runRepairAgent: () => {

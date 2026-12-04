@@ -12,7 +12,10 @@
  * probe of {@link runRepositoryCommand} finds before each check runs (Issue
  * #4697): the check is unverified, not failed, so no repair round is spent on
  * it. A manifest the worker can see is absent from the merged tree is a
- * failing check, and a repair round can answer it.
+ * failing check, and a repair round can answer it. A merge whose checks all
+ * pass is then run through the delivered-fix guard (Issue #5691): a regression
+ * of a fix the base delivered spends a repair round, and a guard that cannot
+ * run defers the push.
  *
  * The checks reuse the helpers the resolution gate already uses, so both gates
  * judge the same commands.
@@ -24,12 +27,20 @@ import type { Logger, Result } from "../types.ts";
 import type { MergeConflictAgentOutcome } from "./merge_conflict_agent.ts";
 import type { MergeConflictRepairContext } from "./prompt_builder.ts";
 import {
+  checkDeliveredFixes,
+  DELIVERED_FIX_GUARD_COMMAND,
+  type DeliveredFixGuardInput,
+  type DeliveredFixGuardOutcome,
+  describeDeliveredFixFindings,
+} from "./delivered_fix_guard.ts";
+import {
   denoCheckLeavesDirUntouched,
   denoLockfileWriteRefused,
   describeRustToolchainGap,
   detectRemoteModuleGap,
   detectRustToolchainGap,
   findTypeCheckProjects,
+  isFormattingOnlyDenoManifest,
   keepOutputTail,
   readManifestTasks,
 } from "./milestone_merge_gate.ts";
@@ -119,6 +130,13 @@ export interface VerifyBeforePushOptions {
     repoDir: string,
     touchedPaths: readonly string[],
   ) => Promise<MergeFastChecksOutcome>;
+  /**
+   * Override the delivered-fix guard (tests). Defaults to checkDeliveredFixes
+   * (Issue #5691).
+   */
+  checkDeliveredFixes?: (
+    input: DeliveredFixGuardInput,
+  ) => Promise<DeliveredFixGuardOutcome>;
   /** Runs one repair round of the merge-conflict agent. */
   runRepairAgent: (
     repair: MergeConflictRepairContext,
@@ -280,7 +298,8 @@ export async function readCiClippyArgs(
  * The checks to run for every project the merge touched, in order.
  *
  * A Deno project runs `fmt --check`, `lint`, its type check (the repository's
- * own `check` task where one is defined) and each task that
+ * own `check` task where one is defined; none for an outer project
+ * {@link findTypeCheckProjects} omits, Issue #5749) and each task that
  * {@link resolutionTasksFor} names. A Cargo project runs `fmt`, `clippy` with
  * the arguments the repository's CI passes ({@link readCiClippyArgs}, else
  * `--workspace --all-targets -- -D warnings` when CI omits warnings denial), and {@link cargoTestArgs}. Every planned check leaves
@@ -310,7 +329,8 @@ export async function planFastChecks(
       )
       ? declaredClippyArgs
       : DEFAULT_CLIPPY_ARGS;
-  for (const project of await findProjectManifests(repoDir)) {
+  const manifests = await findProjectManifests(repoDir);
+  for (const project of manifests) {
     const rel = relativeDir(repoDir, project.dir);
     if (!isTouched(rel, touchedPaths)) continue;
     if (project.kind === "cargo") {
@@ -337,16 +357,23 @@ export async function planFastChecks(
       continue;
     }
     const typeCheck = typeCheckArgs.get(project.dir);
-    if (typeCheck === undefined) {
-      // findTypeCheckProjects walks the same manifests, so a miss is a bug. A
-      // silent skip here would be a check that never ran.
+    // Only the formatting-only outer manifest is intentionally omitted.
+    // Any other miss is a bug, not permission to skip a check.
+    const omittedOuter = typeCheck === undefined &&
+      await isFormattingOnlyDenoManifest(project.manifest) &&
+      manifests.some((other) =>
+        other.kind === "deno" && other.dir.startsWith(`${project.dir}/`)
+      );
+    if (typeCheck === undefined && !omittedOuter) {
       throw new Error(`no type check resolved for ${project.dir}`);
     }
     checks.push(
       plannedCheck("deno", project.dir, ["fmt", "--check"]),
       plannedCheck("deno", project.dir, ["lint"]),
-      plannedCheck("deno", project.dir, typeCheck),
     );
+    if (typeCheck !== undefined) {
+      checks.push(plannedCheck("deno", project.dir, typeCheck));
+    }
     for (
       const task of resolutionTasksFor(
         await readManifestTasks(project.manifest),
@@ -663,7 +690,29 @@ export async function verifyMergeBeforePush(
   for (;;) {
     const parked = await (opts.park ?? parkInFlightBuild)(repoDir);
     if (parked) return { kind: "deferred", detail: parked };
-    const outcome = await runChecks(repoDir, touched);
+    const checked = await runChecks(repoDir, touched);
+    let outcome: MergeFastChecksOutcome = checked;
+    if (checked.status === "passed") {
+      const guard = await (opts.checkDeliveredFixes ?? checkDeliveredFixes)({
+        git,
+        sinceRef: headBeforeMerge,
+        baseRef: `origin/${baseBranch}`,
+      });
+      if (guard.status === "unverified") {
+        return {
+          kind: "deferred",
+          detail:
+            `${DELIVERED_FIX_GUARD_COMMAND} could not run: ${guard.detail}`,
+        };
+      }
+      if (guard.status === "regressed") {
+        outcome = {
+          status: "failed",
+          failingCommand: DELIVERED_FIX_GUARD_COMMAND,
+          output: describeDeliveredFixFindings(guard.findings),
+        };
+      }
+    }
     if (outcome.status === "passed") {
       return {
         kind: "passed",

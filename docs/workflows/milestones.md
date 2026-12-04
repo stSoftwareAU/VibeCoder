@@ -132,6 +132,14 @@ and a plain push — never a rebase, never a force-push** (Issues #2807, #2809).
    until CI is green on that synced head, and `directMergePr` pins it with
    `--match-head-commit`. See [MERGE.md](../MERGE.md#the-pre-merge-sync-point).
 
+Each of the three sync points runs the
+[delivered-fix guard](../INTERNALS.md#-delivered-fix-guard-delivered_fix_guardts)
+on the merge the worker makes itself: a merge that regresses a fix the base
+delivered is undone and the branch is left behind, rather than pushed. The
+guard does not cover a GitHub-side `update-branch` refresh, which merges the
+base without it. The milestone sync's gate repair
+reconciles a regressed tree to the base's delivered behaviour.
+
 ```mermaid
 sequenceDiagram
     participant D as default branch
