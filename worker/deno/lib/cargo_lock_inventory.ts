@@ -175,12 +175,20 @@ function resolver(packages: CargoPackage[]) {
   return (raw: string, parent: string): CargoPackage => {
     const match = /^(\S+)(?: (\S+))?(?: \((.+)\))?$/.exec(raw);
     const candidates = match === null ? [] : byName.get(match[1]!) ?? [];
-    const found = match === null
+    let found = match === null
       ? []
       : candidates.filter((c) =>
         (match[2] === undefined || c.version === match[2]) &&
-        (match[3] === undefined || c.source === match[3])
+        (match[3] === undefined ||
+          (c.source?.startsWith("git+")
+            ? c.source.split("#", 1)[0]
+            : c.source) === match[3])
       );
+    // Cargo omits a path package's source even when a registry package
+    // shares its name and version. A qualified reference must match exactly.
+    if (found.length > 1 && match?.[2] !== undefined && match[3] === undefined) {
+      found = found.filter((c) => c.source === undefined);
+    }
     if (found.length !== 1) {
       throw new Error(
         `unresolved Cargo.lock dependency: ${raw} (from ${parent})`,

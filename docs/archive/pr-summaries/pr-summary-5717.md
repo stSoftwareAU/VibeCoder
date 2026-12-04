@@ -314,7 +314,7 @@ flowchart TD
   fix. It has not been re-run on this head here; the worker re-runs it.
 - **Earlier pre-push refusal:** the previous attempt's pre-push gate reported
   `deno task test:unit (2157 files)` exiting 1 on another host. That host's log
-  is not available here, and the same suite passed on this head inside the full
+  is not available here, and the same suite passed on `3242fc40` inside the full
   gate above, so the failing test is not identified.
 - **Not checked:**
   - no live OSV call (egress returned HTTP 403);

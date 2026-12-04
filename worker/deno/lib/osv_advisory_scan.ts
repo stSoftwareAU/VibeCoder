@@ -28,6 +28,7 @@ import {
 } from "./advisory_lifecycle.ts";
 import type { LockPackage } from "./deno_lock_inventory.ts";
 import { fetchNpmTimeData } from "./npm_package_age.ts";
+import { readTextBounded } from "./bounded_fetch.ts";
 
 export interface OsvScanDeps {
   /** Used for api.osv.dev. */
@@ -57,6 +58,7 @@ const CRATES_USER_AGENT =
   "VibeCoder advisory scan (https://github.com/stSoftwareAU/VibeCoder)";
 const CRATES_PAGE_SIZE = 100;
 const CRATES_MAX_PAGES = 50;
+const CRATES_MAX_PAGE_BYTES = 1024 * 1024;
 const CRATE_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** A scan problem that must fail the whole scan. */
@@ -530,9 +532,11 @@ export async function fetchCrateVersions(
       await response.body?.cancel().catch(() => undefined);
       throw crateFailure(name, `HTTP ${response.status}`);
     }
+    const page = await readTextBounded(response, CRATES_MAX_PAGE_BYTES);
+    if (!page.ok) throw crateFailure(name, page.error);
     let body: unknown;
     try {
-      body = await response.json();
+      body = JSON.parse(page.value);
     } catch (error: unknown) {
       throw crateFailure(
         name,

@@ -641,3 +641,44 @@ Deno.test("through parseArgs, the command accepts --cargo-minimum-age-hours 24 a
     await Deno.remove(dir, { recursive: true });
   }
 });
+
+Deno.test("Cargo tracking defers a young fix until its configured eligibility time", async () => {
+  const fixed = {
+    ...crateVuln,
+    affected: [{
+      package: { ecosystem: "crates.io", name: "smallvec" },
+      ranges: [{
+        type: "SEMVER",
+        events: [{ introduced: "0" }, { fixed: "1.6.1" }],
+      }],
+    }],
+  };
+  const h = harness({
+    files: { [CARGO_LOCK]: cargoLockText },
+    osvFetch: ((input: string | URL | Request, init?: RequestInit) =>
+      String(input).endsWith(`/vulns/${CRATE_GHSA}`)
+        ? Promise.resolve(Response.json(fixed))
+        : crateOsv(input, init)) as typeof fetch,
+  });
+  h.deps.osv.fetchCrateVersions = () =>
+    Promise.resolve({
+      "1.6.1": { publishedAt: "2026-12-02T12:00:00.000Z", yanked: false },
+    });
+  const deferred = await runAdvisoryTrack(
+    { repo: REPO, locks: CARGO_LOCK, cargoMinimumAgeHours: 24 },
+    h.deps,
+  );
+  assertEquals(deferred.success, true);
+  const marker = parseTrackingMarker(h.store.get(1)!.body)!;
+  assertEquals(marker.state, "deferred");
+  assertEquals(marker.recheckAt, "2026-12-03T12:00:00.000Z");
+  const eligible = await runAdvisoryTrack(
+    { repo: REPO, locks: CARGO_LOCK, cargoMinimumAgeHours: 0 },
+    h.deps,
+  );
+  assertEquals(eligible.success, true);
+  assertEquals(h.store.size, 1);
+  const promoted = parseTrackingMarker(h.store.get(1)!.body)!;
+  assertEquals(promoted.state, "actionable");
+  assertEquals(promoted.recheckAt, null);
+});

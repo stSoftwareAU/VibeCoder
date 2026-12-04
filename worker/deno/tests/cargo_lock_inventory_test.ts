@@ -314,3 +314,82 @@ Deno.test("hostile input: long dependency reference stays linear", () => {
     "unresolved Cargo.lock dependency: xxxx",
   );
 });
+
+Deno.test("Cargo resolves a git reference without its precise commit fragment", () => {
+  const text = header + `
+[[package]]
+name = "foo"
+version = "1.0.0"
+source = "${GIT}"
+dependencies = ["bar"]
+
+[[package]]
+name = "foo"
+version = "1.0.0"
+source = "${CRATES}"
+checksum = "aaaa"
+
+[[package]]
+name = "bar"
+version = "1.0.0"
+source = "${CRATES}"
+checksum = "bbbb"
+
+[[package]]
+name = "app"
+version = "0.1.0"
+dependencies = ["foo 1.0.0 (${GIT.split("#", 1)[0]})"]
+`;
+  const { exposureByPackage } = parseCargoLockInventory(text);
+  assertEquals(
+    exposureByPackage.get("bar@1.0.0")!.includes(
+      JSON.stringify(["dependencies", "app", `foo@1.0.0 (${GIT})`]),
+    ),
+    true,
+  );
+  assertEquals(
+    exposureByPackage.get("foo@1.0.0")!.includes(
+      JSON.stringify(["dependencies", "app", `foo@1.0.0 (${CRATES})`]),
+    ),
+    false,
+  );
+});
+
+Deno.test("Cargo resolves a source-less versioned reference to its path package", () => {
+  const text = header + `
+[[package]]
+name = "foo"
+version = "1.0.0"
+dependencies = ["bar"]
+
+[[package]]
+name = "foo"
+version = "1.0.0"
+source = "${CRATES}"
+checksum = "aaaa"
+
+[[package]]
+name = "bar"
+version = "1.0.0"
+source = "${CRATES}"
+checksum = "bbbb"
+
+[[package]]
+name = "app"
+version = "0.1.0"
+dependencies = ["foo 1.0.0"]
+`;
+  const { exposureByPackage } = parseCargoLockInventory(text);
+  assertEquals(
+    exposureByPackage.get("bar@1.0.0")!.includes(
+      JSON.stringify(["dependencies", "app", "foo"]),
+    ),
+    true,
+  );
+  assertEquals(
+    exposureByPackage.get("foo@1.0.0")!.includes(
+      JSON.stringify(["dependencies", "app", `foo@1.0.0 (${CRATES})`]),
+    ),
+    false,
+  );
+});

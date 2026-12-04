@@ -731,3 +731,35 @@ Deno.test("through parseArgs, the command scans a Cargo.lock for --minimum-age-h
     await Deno.remove(dir, { recursive: true });
   }
 });
+
+Deno.test("Cargo qualification respects the configured minimum age for a published fix", async () => {
+  const text = cargoLock([SMALLVEC]);
+  const files = { "base/Cargo.lock": text, "cand/Cargo.lock": text };
+  const fixed = {
+    ...crateVuln,
+    affected: [{
+      package: { ecosystem: "crates.io", name: "smallvec" },
+      ranges: [{
+        type: "SEMVER",
+        events: [{ introduced: "0" }, { fixed: "1.6.1" }],
+      }],
+    }],
+  };
+  const deps = makeDeps(files, fakeOsv(CRATE_HITS, 200, fixed));
+  deps.osv.fetchCrateVersions = () =>
+    Promise.resolve({
+      "1.6.1": { publishedAt: "2026-12-02T12:00:00.000Z", yanked: false },
+    });
+  const deferred = await runAdvisoryQualify(CARGO_OPTIONS, deps);
+  assertEquals(deferred.success, true);
+  assertStringIncludes(
+    deferred.message,
+    "no suitable fix: too-young, candidate 1.6.1 published 2026-12-02T12:00:00.000Z, eligible 2026-12-03T12:00:00.000Z",
+  );
+  const eligible = await runAdvisoryQualify(
+    { ...CARGO_OPTIONS, minimumAgeHours: "0" },
+    deps,
+  );
+  assertEquals(eligible.success, true);
+  assertStringIncludes(eligible.message, "suitable fix 1.6.1 available");
+});

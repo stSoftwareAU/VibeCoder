@@ -914,3 +914,23 @@ Deno.test("fetchCrateVersions rejects an invalid crate name without a request", 
     "invalid crate name",
   );
 });
+
+Deno.test("fetchCrateVersions rejects an oversized page and cancels its stream", async () => {
+  let cancelled = false;
+  const response = new Response(
+    new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(64 * 1024));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    }),
+  );
+  await assertRejects(
+    () => fetchCrateVersions("time", respondWith(() => response)),
+    Error,
+    "crates.io versions for time: Response body exceeded the 1048576-byte limit",
+  );
+  assertEquals(cancelled, true);
+});
