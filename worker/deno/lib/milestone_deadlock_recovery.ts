@@ -35,7 +35,11 @@ import {
   type AlertDedupAuthorOptions,
   selectFleetAuthoredComments,
 } from "./alert_dedup_authors.ts";
-import { fetchMarkerComments } from "./marker_comment_pages.ts";
+import {
+  deleteIssueComment,
+  fetchMarkerComments,
+} from "./marker_comment_pages.ts";
+import { logAt } from "./log_sink.ts";
 import {
   type DependencyNode,
   detectDependencyCycles,
@@ -106,19 +110,23 @@ export function parseRecoveryMarker(
   };
 }
 
+/** A trusted recovery record with the id of the comment that carries it. */
+interface IdentifiedRecord extends RecoveryRecord {
+  id: number;
+}
+
 /**
- * Read the fleet-authored recovery records on one issue. The comments are read
- * across every page with `fetchMarkerComments`, which throws on a failed or
- * malformed page; that failure propagates, so the caller logs it and skips the
- * item, never acting without knowing what was already done.
+ * Read the fleet-authored recovery records on one issue, with comment ids.
+ * The comments are read across every page with `fetchMarkerComments`, which
+ * throws on a failed or malformed page; that failure propagates.
  */
-export async function readRecoveryRecords(
+async function readIdentifiedRecords(
   repo: string,
   issue: number,
   ghCommandFn: GhCommandFn,
   authorOptions: AlertDedupAuthorOptions,
   log: (message: string) => void,
-): Promise<RecoveryRecord[]> {
+): Promise<IdentifiedRecord[]> {
   const comments = await fetchMarkerComments(
     repo,
     issue,
@@ -126,7 +134,7 @@ export async function readRecoveryRecords(
     ghCommandFn,
   );
   const rows = comments
-    .map((c) => ({ author: c.author, value: c.body }))
+    .map((c) => ({ author: c.author, value: c.body, id: c.id }))
     .filter((row) => parseRecoveryMarker(row.value) !== undefined);
 
   const fleetRows = await selectFleetAuthoredComments(
@@ -137,12 +145,111 @@ export async function readRecoveryRecords(
     "the deadlock recovery is applied again — a marker anyone can quote " +
       "must not suppress it",
   );
-  const records: RecoveryRecord[] = [];
+  const records: IdentifiedRecord[] = [];
   for (const row of fleetRows) {
     const record = parseRecoveryMarker(row.value);
-    if (record) records.push(record);
+    if (record) records.push({ ...record, id: row.id });
   }
   return records;
+}
+
+/**
+ * Read the fleet-authored recovery records on one issue. A failed read
+ * propagates, so the caller logs it and skips the item, never acting without
+ * knowing what was already done.
+ */
+export async function readRecoveryRecords(
+  repo: string,
+  issue: number,
+  ghCommandFn: GhCommandFn,
+  authorOptions: AlertDedupAuthorOptions,
+  log: (message: string) => void,
+): Promise<RecoveryRecord[]> {
+  const records = await readIdentifiedRecords(
+    repo,
+    issue,
+    ghCommandFn,
+    authorOptions,
+    log,
+  );
+  return records.map(({ fingerprint, action }) => ({ fingerprint, action }));
+}
+
+/**
+ * Post a recovery comment, then settle against a concurrent scan: two hosts
+ * can both read "no record" and both post. After the write, if a trusted
+ * record with the same fingerprint and action and a lower comment id exists,
+ * this scan lost the race and removes only the comment it created. A failure
+ * of the post itself throws; a failure of the settle step leaves the comment
+ * (a duplicate is better than none).
+ */
+export async function postRecoveryComment(
+  repo: string,
+  issue: number,
+  body: string,
+  fingerprint: string,
+  action: RecoveryAction,
+  ghCommandFn: GhCommandFn,
+  authorOptions: AlertDedupAuthorOptions,
+  log: (message: string, level?: string) => void,
+): Promise<void> {
+  const output = await ghCommandFn([
+    "issue",
+    "comment",
+    String(issue),
+    "--repo",
+    repo,
+    "--body",
+    body,
+  ]);
+  const idMatch = /#issuecomment-(\d+)/.exec(output);
+  if (!idMatch) {
+    logAt(
+      log,
+      "warn",
+      `could not read the id of the ${action} comment posted on ` +
+        `${repo}#${issue} from '${output.trim()}'; a concurrent duplicate ` +
+        `cannot be removed (Issue #5725)`,
+    );
+    return;
+  }
+  const ownId = Number(idMatch[1]);
+  try {
+    const records = await readIdentifiedRecords(
+      repo,
+      issue,
+      ghCommandFn,
+      authorOptions,
+      log,
+    );
+    const earlier = records.some((r) =>
+      r.fingerprint === fingerprint && r.action === action && r.id < ownId
+    );
+    if (!earlier) return;
+    const error = await deleteIssueComment(repo, ownId, ghCommandFn);
+    if (error) {
+      logAt(
+        log,
+        "warn",
+        `could not remove this scan's duplicate ${action} comment ${ownId} ` +
+          `on ${repo}#${issue}: ${error.message} (Issue #5725)`,
+      );
+      return;
+    }
+    log(
+      `a concurrent scan already recorded ${action} for blocker ` +
+        `${fingerprint} on ${repo}#${issue}; removed this scan's duplicate ` +
+        `comment ${ownId} (Issue #5725)`,
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    logAt(
+      log,
+      "warn",
+      `could not check ${repo}#${issue} for a concurrent ${action} comment: ` +
+        `${message}; leaving comment ${ownId} in place (Issue #5725)`,
+    );
+  }
 }
 
 /**

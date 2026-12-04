@@ -64,6 +64,7 @@ import {
   detectDeploymentCycles,
   isDetachCandidate,
   listOpenMilestoneIssueNumbers,
+  postRecoveryComment,
   readRecoveryRecords,
   renderDetachComment,
   renderOwnerQuestion,
@@ -487,15 +488,16 @@ export async function raiseDeadlockPartialRollups(
           }
           if (removed) {
             try {
-              await o.ghCommandFn([
-                "issue",
-                "comment",
-                String(deadlock.heldIssue),
-                "--repo",
+              await postRecoveryComment(
                 o.repo,
-                "--body",
+                deadlock.heldIssue,
                 renderDetachComment(deadlock, fingerprint),
-              ]);
+                fingerprint,
+                "detach",
+                o.ghCommandFn,
+                o.authorOptions ?? {},
+                o.log,
+              );
             } catch (err) {
               const message = err instanceof Error ? err.message : String(err);
               logAt(
@@ -595,15 +597,16 @@ export async function raiseDeadlockPartialRollups(
         );
         continue;
       }
-      await o.ghCommandFn([
-        "issue",
-        "comment",
-        String(askOn),
-        "--repo",
+      await postRecoveryComment(
         o.repo,
-        "--body",
+        askOn,
         renderOwnerQuestion(cycle, fingerprint),
-      ]);
+        fingerprint,
+        "owner-question",
+        o.ghCommandFn,
+        o.authorOptions ?? {},
+        o.log,
+      );
       logAt(
         o.log,
         "warn",

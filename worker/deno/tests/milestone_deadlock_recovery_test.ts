@@ -13,6 +13,7 @@ import {
   detectDeploymentCycles,
   isDetachCandidate,
   parseRecoveryMarker,
+  postRecoveryComment,
   recoveryMarker,
 } from "../lib/milestone_deadlock_recovery.ts";
 import type {
@@ -223,11 +224,18 @@ interface FakeIssue {
   body: string;
   milestone: string | null;
   state: "OPEN" | "CLOSED";
-  comments: { author: string; body: string }[];
+  comments: { author: string; body: string; id?: number }[];
 }
 
 function makeFake(issues: FakeIssue[]) {
   const byNumber = new Map(issues.map((i) => [i.number, i]));
+  let nextCommentId = 1;
+  for (const i of issues) {
+    for (const c of i.comments) c.id ??= nextCommentId++;
+  }
+  // Ids of comments the fake was asked to delete, and of those a scan created.
+  const deletedIds: number[] = [];
+  const createdIds: number[] = [];
   const calls: string[][] = [];
   const prs: { number: number; headRefName: string; body: string }[] = [];
   const refs = new Map<string, string>([[M_BRANCH, M_TIP]]);
@@ -303,9 +311,22 @@ function makeFake(issues: FakeIssue[]) {
         if (state.failDetachComment !== undefined) {
           return Promise.reject(new Error(state.failDetachComment));
         }
-        issue.comments.push({ author: "bot", body: flag("--body") });
-        return Promise.resolve("");
+        const id = nextCommentId++;
+        createdIds.push(id);
+        issue.comments.push({ author: "bot", body: flag("--body"), id });
+        return Promise.resolve(
+          `https://github.com/${REPO}/issues/${issue.number}#issuecomment-${id}\n`,
+        );
       }
+    }
+    if (args[0] === "api" && args[1] === "-X" && args[2] === "DELETE") {
+      const id = Number(/comments\/(\d+)$/.exec(args[3] ?? "")?.[1]);
+      for (const issue of byNumber.values()) {
+        const at = issue.comments.findIndex((c) => c.id === id);
+        if (at !== -1) issue.comments.splice(at, 1);
+      }
+      deletedIds.push(id);
+      return Promise.resolve("");
     }
     if (args[0] === "api" && args.includes("--paginate")) {
       const m = /issues\/(\d+)\/comments/.exec(args[1] ?? "");
@@ -316,8 +337,8 @@ function makeFake(issues: FakeIssue[]) {
         return Promise.resolve(state.commentsRaw);
       }
       const issue = byNumber.get(Number(m?.[1]));
-      const all = (issue?.comments ?? []).map((c, i) => ({
-        id: i + 1,
+      const all = (issue?.comments ?? []).map((c) => ({
+        id: c.id,
         body: c.body,
         created_at: "2024-01-01T00:00:00Z",
         updated_at: null,
@@ -399,7 +420,7 @@ function makeFake(issues: FakeIssue[]) {
     }
     return Promise.reject(new Error(`unexpected gh call: ${args.join(" ")}`));
   };
-  return { gh, calls, prs, byNumber, state };
+  return { gh, calls, prs, byNumber, state, deletedIds, createdIds };
 }
 
 function capture() {
@@ -784,4 +805,94 @@ Deno.test("raiseDeadlockPartialRollups - a detach whose comment fails stays deta
     l.level === "warn" && l.message.includes("could not record it")
   );
   assertStringIncludes(warn?.message ?? "", "HTTP 403 rate limit");
+});
+
+// ---- Concurrent scans (Issue #5725) ----------------------------------------
+
+Deno.test("raiseDeadlockPartialRollups - two concurrent scans leave exactly one owner question and delete only a scan's own comment", async () => {
+  const fake = makeFake([
+    {
+      number: 20,
+      body: "Requires deployment of #21",
+      milestone: null,
+      state: "OPEN",
+      comments: [],
+    },
+    {
+      number: 21,
+      body: "Depends on #20",
+      milestone: null,
+      state: "OPEN",
+      comments: [],
+    },
+  ]);
+  const { log, lines } = capture();
+  await Promise.all([
+    raiseDeadlockPartialRollups(options(fake.gh, log)),
+    raiseDeadlockPartialRollups(options(fake.gh, log)),
+  ]);
+
+  const asked = fake.byNumber.get(20)!;
+  assertEquals(asked.comments.length, 1);
+  assertMatch(asked.comments[0]!.body.split("\n")[0]!, /owner-question/);
+  assertEquals(fake.createdIds.length, 2);
+  assertEquals(fake.deletedIds.length, 1);
+  assertEquals(fake.createdIds.includes(fake.deletedIds[0]!), true);
+  assertEquals(asked.comments[0]!.id, Math.min(...fake.createdIds));
+  assertEquals(
+    lines.some((l) =>
+      l.message.includes("a concurrent scan already recorded owner-question")
+    ),
+    true,
+  );
+});
+
+Deno.test("raiseDeadlockPartialRollups - two concurrent scans detach a lone issue once and leave one detach comment", async () => {
+  const fake = makeFake([{
+    number: 20,
+    body: VERIFY_BODY,
+    milestone: "M",
+    state: "OPEN",
+    comments: [],
+  }]);
+  const { log } = capture();
+  await Promise.all([
+    raiseDeadlockPartialRollups(options(fake.gh, log)),
+    raiseDeadlockPartialRollups(options(fake.gh, log)),
+  ]);
+
+  const v = fake.byNumber.get(20)!;
+  assertEquals(v.milestone, null);
+  assertEquals(v.body, VERIFY_BODY);
+  assertEquals(v.comments.length, 1);
+  assertMatch(v.comments[0]!.body.split("\n")[0]!, /action="detach"/);
+  assertEquals(fake.deletedIds.length, fake.createdIds.length - 1);
+  for (const id of fake.deletedIds) {
+    assertEquals(fake.createdIds.includes(id), true);
+  }
+  assertEquals(fake.prs.length, 0);
+});
+
+Deno.test("postRecoveryComment - an earlier marker by an untrusted author is not a prior record and is not deleted", async () => {
+  const fp = await blockerFingerprint(deadlockCanonical(deadlock));
+  const fake = makeFake([{
+    number: 20,
+    body: VERIFY_BODY,
+    milestone: "M",
+    state: "OPEN",
+    comments: [{ author: "mallory", body: recoveryMarker(fp, "detach") }],
+  }]);
+  const { log } = capture();
+  await postRecoveryComment(
+    REPO,
+    20,
+    recoveryMarker(fp, "detach") + "\nx",
+    fp,
+    "detach",
+    fake.gh,
+    { fleetAuthors: ["bot"] },
+    log,
+  );
+  assertEquals(fake.deletedIds, []);
+  assertEquals(fake.byNumber.get(20)!.comments.length, 2);
 });
