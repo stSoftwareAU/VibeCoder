@@ -62,6 +62,15 @@ Behaviour of each job:
   `advisory-track`) and there is no default. A yanked crates.io fix version is
   never a suitable fix: it is reported with reason `incompatible`. A crates.io
   fix whose yanked status cannot be confirmed gives `unknown`.
+- In `Cargo.lock` exposure, a path crate (no `source`: a workspace member or
+  local path crate) is identified by its name alone. Bumping the repository's
+  own crate version therefore leaves unchanged exposure unchanged, while a new
+  crate that depends on an affected one is still increased exposure. Registry
+  and git crates keep `name@version (source)`.
+- The CLI JSON-parses flag values, so a numeric flag such as
+  `--minimum-age-hours 24` arrives as a number. Both commands accept a number
+  or a string for `--minimum-age-hours`, `--cargo-minimum-age-hours` and
+  `--review-interval-hours`, and refuse any other type naming the flag.
 
 ### Least privilege
 

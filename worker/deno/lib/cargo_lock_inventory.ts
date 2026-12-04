@@ -38,7 +38,15 @@ interface CargoPackage {
   source?: string;
   checksum?: string;
   dependencies: string[];
+  /** Full identity, `name@version` plus ` (source)` when there is one. */
   id: string;
+  /**
+   * Identity used in exposure tokens. A path crate (no `source`) is the
+   * repository's own code, named by `name` alone so a bump of its own version
+   * does not change the exposure of every dependency beneath it. Registry and
+   * git crates keep the full `id`.
+   */
+  token: string;
 }
 
 const fail = (line: number, reason: string): never => {
@@ -93,6 +101,7 @@ function parsePackages(text: string): CargoPackage[] {
       checksum,
       dependencies: (current.dependencies as string[] | undefined) ?? [],
       id,
+      token: source === undefined ? name! : id,
     });
     current = undefined;
   };
@@ -196,7 +205,7 @@ function cargoExposure(packages: CargoPackage[]): Map<string, string[]> {
       const edges = incoming.get(target.id) ?? [];
       edges.push({
         parent: pkg.id,
-        edge: JSON.stringify(["dependencies", pkg.id, raw, target.id]),
+        edge: JSON.stringify(["dependencies", pkg.token, raw, target.token]),
       });
       incoming.set(target.id, edges);
     }
@@ -212,8 +221,13 @@ function cargoExposure(packages: CargoPackage[]): Map<string, string[]> {
       const node = pending.pop()!;
       if (visited.has(node)) continue;
       visited.add(node);
+      const instance = byId.get(node);
       tokens.add(
-        JSON.stringify(["instance", node, byId.get(node)?.checksum ?? null]),
+        JSON.stringify([
+          "instance",
+          instance?.token ?? node,
+          instance?.checksum ?? null,
+        ]),
       );
       for (const { parent, edge } of incoming.get(node) ?? []) {
         tokens.add(edge);

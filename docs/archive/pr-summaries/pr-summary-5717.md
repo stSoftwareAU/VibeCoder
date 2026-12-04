@@ -25,6 +25,9 @@ lifecycle as `deno.lock`. Part of #5717.
   (`--minimum-age-hours`, `--cargo-minimum-age-hours`). There is no default, and
   `--config` is refused for a `Cargo.lock`. The lockfile-kind and hours rules
   each have one owner in `worker/deno/lib/advisory_qualify.ts`.
+  - `mod.ts` JSON-parses flag values, so `--minimum-age-hours 24` arrives as a
+    number. `numericFlagText` accepts a number or a string for the two age flags
+    and `--review-interval-hours`, and refuses any other type naming the flag.
 - **Not done yet.** No workflow or fleet template runs these commands on a
   `Cargo.lock` yet. The other open items are listed under Acceptance Criteria.
 
@@ -52,6 +55,11 @@ lifecycle as `deno.lock`. Part of #5717.
 - **Path crates (no `source`) are the repository's own code.** They are exposure
   roots but are neither scanned nor counted as uncovered. Git and other-registry
   crates are counted as not covered, never as clean.
+- **A path crate is named by its name alone in exposure tokens.** With
+  `name@version`, bumping the repository's own crate version changed every
+  token beneath it, so each existing advisory failed qualification as new
+  exposure. Registry and git crates keep `name@version (source)`, and a new
+  crate depending on an affected one still fails.
 
 ### Undiscoverable Facts
 
@@ -168,6 +176,15 @@ flowchart TD
 - **violation** — "How" tests: call-count assertions on a `gh` recorder —
   evidence: `worker/deno/tests/advisory_track_test.ts` — reason: fixed in this
   diff (`h.untouched()` outcome assertions)
+- **violation** — "How" tests: a call counter on the fetch fake in
+  "fetchCrateVersions rejects an invalid crate name without a request" —
+  evidence: `worker/deno/tests/osv_advisory_scan_test.ts` — reason: fixed in
+  this diff (the counter is gone; the fake rejects with "must not be called",
+  so the "invalid crate name" rejection alone proves no request was made)
+- **violation** — Never Fail Silently: the commands read a JSON-parsed number
+  flag as absent — evidence: `worker/deno/commands/advisory_qualify.ts`,
+  `worker/deno/commands/advisory_track.ts` — reason: fixed in this diff
+  (`numericFlagText`; tests drive `parseArgs` into each command)
 - **violation** — Fake the service, do not assert the request — evidence:
   `worker/deno/tests/osv_advisory_scan_test.ts` — reason: fixed in this diff
   (the fakes answer by ecosystem, refuse a missing User-Agent with 403 and serve
@@ -213,12 +230,22 @@ flowchart TD
     - the flag refusals (`--config` for deno.lock, `--minimum-age-hours`
       missing, negative, non-numeric or misplaced);
     - a basename mismatch;
-    - an unsupported lockfile, including through `scanLockText` directly.
+    - an unsupported lockfile, including through `scanLockText` directly;
+    - a bump of only the workspace crate's version passing as a tracked risk,
+      and a bump plus a new workspace crate depending on the affected crate
+      still failing;
+    - `parseArgs([...])` driven into `advisoryQualifyCommand.execute`:
+      `--minimum-age-hours 24` and `0` scan and pass, `-1` and a flag with no
+      value are refused naming the flag.
   - `worker/deno/tests/advisory_track_test.ts` adds:
     - a Cargo.lock filing;
     - a missing or negative Cargo age refused with no issue writes;
     - the command-level `--cargo-minimum-age-hours` validation;
-    - an unsupported basename.
+    - an unsupported basename;
+    - `parseArgs([...])` driven into `advisoryTrackCommand.execute`:
+      `--cargo-minimum-age-hours 24` and `0` reach the scan, `-1` is refused,
+      and a numeric `--review-interval-hours` of `0` is refused while `168`
+      reaches the scan.
 - **Edited tests:**
   - The `advisory_qualify_test.ts` lock paths `base.lock` and `cand.lock` became
     `base/deno.lock` and `cand/deno.lock`, because the parser is now chosen by
@@ -238,16 +265,26 @@ flowchart TD
   - `workflow_definitions_test.ts`: the line-comment fixture is the same as in
     PR #5778, and an added escaped block-comment assertion restores the lost
     coverage.
-- **Targeted run on the head:**
-  - Command: `deno task test:unit` over the cargo, deno-lock, OSV, qualify,
-    track, lifecycle, suitability, audit-config and workflow-definitions test
-    files.
-  - Result: 290 passed, 0 failed.
-  - `deno task check:manifests` passed.
-- **Full gate:** `./quality.sh < /dev/null` on `3242fc40` (this branch's head)
-  gave `Result: PASSED (with skipped checks)`. Deno tests passed in 1055.8s.
-  Config integration and checkov were skipped because neither is available on
-  this host.
+  - `cargo_lock_inventory_test.ts` "exposure for a transitive crate includes
+    the workspace root edge": the root's token changed from `app@0.1.0` to
+    `app`, the new name-only identity for a path crate. It still asserts the
+    root edge and instance are present.
+  - `osv_advisory_scan_test.ts` "fetchCrateVersions rejects an invalid crate
+    name without a request": the call counter was removed; the rejection
+    message is the outcome.
+- **Red check:** with the three production files reverted to `86038df5` and
+  the new tests kept, four tests fail: the version-bump qualification test, both
+  `parseArgs` command tests, and the edited root-edge expectation. All pass with
+  the fix.
+- **CLI reproduction:** `deno run … mod.ts advisory-qualify --base-lock
+  b/Cargo.lock --candidate-lock c/Cargo.lock --minimum-age-hours <h>
+  --inventory Cargo.lock` prints `advisory-qualify verdict: pass` for 24 and 0
+  and `--minimum-age-hours must be a non-negative number of hours` for -1.
+- **Targeted run on the head:** `deno test` over the qualify, track, Cargo
+  inventory, OSV, lifecycle and deno-lock inventory test files, stdin from
+  `/dev/null`: 173 passed, 0 failed.
+- **Full gate:** `./quality.sh < /dev/null` passed on `3242fc40` before this
+  fix. It has not been re-run on this head here; the worker re-runs it.
 - **Earlier pre-push refusal:** the previous attempt's pre-push gate reported
   `deno task test:unit (2157 files)` exiting 1 on another host. That host's log
   is not available here, and the same suite passed on this head inside the full

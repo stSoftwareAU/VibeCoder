@@ -13,6 +13,7 @@ import {
 import { parseTrackingMarker } from "../lib/advisory_lifecycle.ts";
 import type { WorkerConfig } from "../types.ts";
 import { advisoryTrackCommand } from "../commands/advisory_track.ts";
+import { parseArgs } from "../mod.ts";
 
 const NOW = new Date("2026-12-03T00:00:00.000Z");
 const GHSA = "GHSA-7p2c-4hm3-jw9x";
@@ -575,5 +576,55 @@ Deno.test("the command rejects a negative or non-numeric --cargo-minimum-age-hou
       r.message,
       "advisory-track: --cargo-minimum-age-hours must be a non-negative number",
     );
+  }
+});
+
+Deno.test("through parseArgs, the command accepts --cargo-minimum-age-hours 24 and 0 and refuses -1", async () => {
+  // The lock path does not exist, so an accepted flag reaches the scan and
+  // fails reading the lock, before any gh call.
+  const dir = await Deno.makeTempDir();
+  const lock = `${dir}/missing/Cargo.lock`;
+  try {
+    const run = (extra: string[]) => {
+      const { args } = parseArgs([
+        "advisory-track",
+        "--repo",
+        REPO,
+        "--locks",
+        lock,
+        ...extra,
+      ]);
+      return advisoryTrackCommand.execute(args, {} as unknown as WorkerConfig);
+    };
+    for (const hours of ["24", "0"]) {
+      const r = await run(["--cargo-minimum-age-hours", hours]);
+      assertEquals(r.success, false);
+      assertStringIncludes(r.message, `scan failed for ${lock}`);
+    }
+    const negative = await run(["--cargo-minimum-age-hours", "-1"]);
+    assertEquals(
+      negative.message,
+      "advisory-track: --cargo-minimum-age-hours must be a non-negative number",
+    );
+    // --review-interval-hours arrives as a number too: 0 is refused, 168 runs.
+    const zero = await run([
+      "--cargo-minimum-age-hours",
+      "24",
+      "--review-interval-hours",
+      "0",
+    ]);
+    assertEquals(
+      zero.message,
+      "advisory-track: --review-interval-hours must be a number greater than 0",
+    );
+    const weekly = await run([
+      "--cargo-minimum-age-hours",
+      "24",
+      "--review-interval-hours",
+      "168",
+    ]);
+    assertStringIncludes(weekly.message, `scan failed for ${lock}`);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
   }
 });

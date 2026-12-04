@@ -15,6 +15,7 @@
 import type { Command, CommandResult } from "../types.ts";
 import {
   type AdvisoryQualifyResult,
+  numericFlagText,
   runAdvisoryQualify,
 } from "../lib/advisory_qualify.ts";
 import { defaultOsvScanDeps } from "../lib/osv_advisory_scan.ts";
@@ -29,11 +30,19 @@ export const advisoryQualifyCommand: Command = {
   async execute(
     args: Record<string, unknown>,
   ): Promise<CommandResult<AdvisoryQualifyResult>> {
+    const minimumAgeHours = numericFlagText(args["minimum-age-hours"]);
+    if (minimumAgeHours === null) {
+      return {
+        success: false,
+        message:
+          "advisory-qualify: --minimum-age-hours must be a non-negative number of hours",
+      };
+    }
     const result = await runAdvisoryQualify({
       baseLock: str(args["base-lock"]),
       candidateLock: str(args["candidate-lock"]),
       config: str(args["config"]),
-      minimumAgeHours: str(args["minimum-age-hours"]),
+      minimumAgeHours,
       inventory: str(args["inventory"]),
       summaryFile: str(args["summary-file"]),
     }, {

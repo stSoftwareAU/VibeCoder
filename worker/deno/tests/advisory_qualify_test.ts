@@ -9,6 +9,9 @@ import {
   assertStringIncludes,
   assertThrows,
 } from "@std/assert";
+import { parseArgs } from "../mod.ts";
+import { advisoryQualifyCommand } from "../commands/advisory_qualify.ts";
+import type { WorkerConfig } from "../types.ts";
 import {
   type AdvisoryQualifyDeps,
   minimumAgeResolverFromConfig,
@@ -484,6 +487,44 @@ Deno.test("a candidate Cargo.lock that adds a vulnerable crate fails", async () 
   );
 });
 
+Deno.test("bumping only the workspace crate's own version keeps an unchanged vulnerable crate a tracked risk", async () => {
+  const base = cargoLock([SMALLVEC]);
+  const files = {
+    "base/Cargo.lock": base,
+    "cand/Cargo.lock": base.replace('version = "0.1.0"', 'version = "0.1.1"'),
+  };
+  assert(files["cand/Cargo.lock"] !== base);
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, cargoDeps(files));
+  assertEquals(r.success, true, r.message);
+  assertStringIncludes(r.message, "advisory-qualify verdict: pass");
+  assertStringIncludes(
+    r.message,
+    `tracked risk (passes, not a clean scan): crates.io:smallvec ${CRATE_GHSA} 1.6.0`,
+  );
+});
+
+Deno.test("a version bump plus a new workspace crate depending on a vulnerable crate still fails", async () => {
+  const base = cargoLock([SMALLVEC]);
+  const files = {
+    "base/Cargo.lock": base,
+    "cand/Cargo.lock": base.replace('version = "0.1.0"', 'version = "0.1.1"') +
+      `
+[[package]]
+name = "tool"
+version = "0.1.0"
+dependencies = [
+ "smallvec",
+]
+`,
+  };
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, cargoDeps(files));
+  assertEquals(r.success, false);
+  assertStringIncludes(
+    r.message,
+    "new or increased exposure for crates.io:smallvec",
+  );
+});
+
 Deno.test("a Cargo.lock without --minimum-age-hours fails naming the flag, and passes with it", async () => {
   const files = {
     "base/Cargo.lock": cargoLock([SMALLVEC]),
@@ -619,4 +660,46 @@ Deno.test("scanLockText fails closed on an unsupported lockfile basename", async
     (scan as { reason: string }).reason,
     "unsupported lockfile x/package-lock.json",
   );
+});
+
+Deno.test("through parseArgs, the command scans a Cargo.lock for --minimum-age-hours 24 and 0 and refuses -1", async () => {
+  // A lock with only the path crate has no crates.io package, so the scan
+  // makes no request and the verdict proves the flag reached the scan.
+  const dir = await Deno.makeTempDir();
+  try {
+    await Deno.mkdir(`${dir}/b`);
+    await Deno.mkdir(`${dir}/c`);
+    await Deno.writeTextFile(`${dir}/b/Cargo.lock`, cargoLock([]));
+    await Deno.writeTextFile(`${dir}/c/Cargo.lock`, cargoLock([]));
+    const run = (hours: string[]) => {
+      const { args } = parseArgs([
+        "advisory-qualify",
+        "--base-lock",
+        `${dir}/b/Cargo.lock`,
+        "--candidate-lock",
+        `${dir}/c/Cargo.lock`,
+        "--minimum-age-hours",
+        ...hours,
+        "--inventory",
+        "Cargo.lock",
+      ]);
+      return advisoryQualifyCommand.execute(args, {} as WorkerConfig);
+    };
+    for (const hours of ["24", "0"]) {
+      const r = await run([hours]);
+      assertEquals(r.success, true, r.message);
+      assertStringIncludes(r.message, "advisory-qualify verdict: pass");
+    }
+    for (const bad of [["-1"], []]) {
+      // [] leaves the flag with no value, which parseArgs delivers as true.
+      const r = await run(bad);
+      assertEquals(r.success, false);
+      assertStringIncludes(
+        r.message,
+        "--minimum-age-hours must be a non-negative number of hours",
+      );
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
 });

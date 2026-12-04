@@ -144,6 +144,20 @@ export const unsupportedLockMessage = (path: string): string =>
   `unsupported lockfile ${path}: expected deno.lock or Cargo.lock`;
 
 /**
+ * A numeric flag as `mod.ts` `parseArgs` delivers it, as text. The parser
+ * JSON-parses every value, so `--minimum-age-hours 24` arrives as the number
+ * 24, while a quoted or non-JSON value stays a string. Returns undefined when
+ * the flag is absent and null for any other type (such as `true` for a flag
+ * given no value), which the caller refuses by naming the flag.
+ */
+export function numericFlagText(value: unknown): string | undefined | null {
+  if (value === undefined) return undefined;
+  if (typeof value === "number") return String(value);
+  if (typeof value === "string") return value.trim();
+  return null;
+}
+
+/**
  * Parse a minimum age in hours: a non-negative finite number from trimmed
  * text, else null.
  */

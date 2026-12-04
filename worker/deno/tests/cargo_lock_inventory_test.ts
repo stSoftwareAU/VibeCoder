@@ -102,7 +102,7 @@ Deno.test("exposure for a transitive crate includes the workspace root edge", ()
     tokens.includes(
       JSON.stringify([
         "dependencies",
-        "app@0.1.0",
+        "app",
         "aead",
         `aead@0.5.2 (${CRATES})`,
       ]),
@@ -110,7 +110,7 @@ Deno.test("exposure for a transitive crate includes the workspace root edge", ()
     true,
   );
   assertEquals(
-    tokens.includes(JSON.stringify(["instance", "app@0.1.0", null])),
+    tokens.includes(JSON.stringify(["instance", "app", null])),
     true,
   );
   assertEquals(

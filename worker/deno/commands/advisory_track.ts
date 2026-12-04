@@ -18,7 +18,10 @@ import {
   runAdvisoryTrack,
   runGh,
 } from "../lib/advisory_track.ts";
-import { parseMinimumAgeHours } from "../lib/advisory_qualify.ts";
+import {
+  numericFlagText,
+  parseMinimumAgeHours,
+} from "../lib/advisory_qualify.ts";
 import { defaultOsvScanDeps } from "../lib/osv_advisory_scan.ts";
 
 const str = (v: unknown): string | undefined =>
@@ -31,9 +34,11 @@ export const advisoryTrackCommand: Command = {
   async execute(
     args: Record<string, unknown>,
   ): Promise<CommandResult<AdvisoryTrackResult>> {
-    const rawInterval = str(args["review-interval-hours"]);
+    const rawInterval = numericFlagText(args["review-interval-hours"]);
     const interval = rawInterval === undefined || rawInterval === ""
       ? undefined
+      : rawInterval === null
+      ? NaN
       : Number(rawInterval);
     if (
       interval !== undefined && !(Number.isFinite(interval) && interval > 0)
@@ -44,9 +49,11 @@ export const advisoryTrackCommand: Command = {
           "advisory-track: --review-interval-hours must be a number greater than 0",
       };
     }
-    const rawCargoAge = str(args["cargo-minimum-age-hours"]);
+    const rawCargoAge = numericFlagText(args["cargo-minimum-age-hours"]);
     const cargoAge = rawCargoAge === undefined || rawCargoAge === ""
       ? undefined
+      : rawCargoAge === null
+      ? null
       : parseMinimumAgeHours(rawCargoAge);
     if (cargoAge === null) {
       return {

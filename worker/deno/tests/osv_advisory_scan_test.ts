@@ -905,15 +905,12 @@ Deno.test("fetchCrateVersions throws when the collected count differs from meta.
 });
 
 Deno.test("fetchCrateVersions rejects an invalid crate name without a request", async () => {
-  let calls = 0;
-  const fake = (() => {
-    calls++;
-    return Promise.reject(new Error("must not be called"));
-  }) as typeof fetch;
+  // A request would surface the fake's error instead of the refusal.
+  const fake =
+    (() => Promise.reject(new Error("must not be called"))) as typeof fetch;
   await assertRejects(
     () => fetchCrateVersions("../evil", fake),
     Error,
     "invalid crate name",
   );
-  assertEquals(calls, 0);
 });
