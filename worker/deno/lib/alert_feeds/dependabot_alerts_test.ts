@@ -131,6 +131,8 @@ Deno.test("normaliseDependabotAlerts - maps every field", () => {
     severity: "high",
     summary: "Advisory for lodash",
     htmlUrl: "https://github.com/o/r/security/dependabot/7",
+    firstPatchedVersion: undefined,
+    vulnerableVersionRange: "",
   };
   assertEquals(alert, expected);
 });
@@ -294,4 +296,58 @@ Deno.test("fetchDependabotAlerts - returns all pages (no truncation)", async () 
   );
   assertEquals(result.alerts[0]?.number, 1);
   assertEquals(result.alerts[149]?.number, 150);
+});
+
+// ---------------------------------------------------------------------------
+// Fix status retention (Issue #5717)
+// ---------------------------------------------------------------------------
+
+/** A raw alert whose `security_vulnerability` is extended with `extra`. */
+function rawAlertWithVulnerability(
+  extra: Record<string, unknown>,
+): Record<string, unknown> {
+  const base = rawAlert(9, "high", "lodash");
+  return {
+    ...base,
+    security_vulnerability: {
+      package: { ecosystem: "npm", name: "lodash" },
+      ...extra,
+    },
+  };
+}
+
+Deno.test("normaliseDependabotAlerts - retains first patched version and range", () => {
+  const [alert] = normaliseDependabotAlerts([
+    rawAlertWithVulnerability({
+      vulnerable_version_range: "< 4.17.21",
+      first_patched_version: { identifier: "4.17.21" },
+    }),
+  ]);
+  assertEquals(alert?.firstPatchedVersion, "4.17.21");
+  assertEquals(alert?.vulnerableVersionRange, "< 4.17.21");
+});
+
+Deno.test("normaliseDependabotAlerts - explicit null first_patched_version is null", () => {
+  const [alert] = normaliseDependabotAlerts([
+    rawAlertWithVulnerability({
+      vulnerable_version_range: "< 4.17.21",
+      first_patched_version: null,
+    }),
+  ]);
+  assertEquals(alert?.firstPatchedVersion, null);
+});
+
+Deno.test("normaliseDependabotAlerts - absent first_patched_version is undefined", () => {
+  const [alert] = normaliseDependabotAlerts([
+    rawAlertWithVulnerability({ vulnerable_version_range: "< 4.17.21" }),
+  ]);
+  assertEquals(alert?.firstPatchedVersion, undefined);
+});
+
+Deno.test("normaliseDependabotAlerts - malformed identifier is undefined", () => {
+  const [alert] = normaliseDependabotAlerts([
+    rawAlertWithVulnerability({ first_patched_version: { identifier: 42 } }),
+  ]);
+  assertEquals(alert?.firstPatchedVersion, undefined);
+  assertEquals(alert?.vulnerableVersionRange, "");
 });

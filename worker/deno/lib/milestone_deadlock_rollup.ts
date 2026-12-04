@@ -17,7 +17,17 @@
  *   D -- exists --> F[log PR number]
  *   D -- deferred --> G[log reason]
  *   D -- failed --> H[log WARNING]
+ *   C -- lone held verification issue --> I[detach from milestone + marker comment]
+ *   B --> J[detectDeploymentCycles]
+ *   J -- loop of open issues --> K[one owner question]
  * ```
+ *
+ * A deployment deadlock whose held issue is its milestone's only open issue is
+ * cleared by detaching that issue instead of raising a rollup, and a loop of
+ * open issues that wait on each other through a deployment prerequisite gets
+ * one owner question (Issue #5725; see `milestone_deadlock_recovery.ts`). The
+ * loop question runs whether or not the repository has an open milestone; only
+ * the milestone deadlock scan needs one.
  *
  * Deliberately does **not** import `milestone_completion.ts` — that module
  * imports this one to wire the scan into `processRepoMilestones`, and a
@@ -46,6 +56,19 @@ import {
   type MilestoneDependencyGraph,
 } from "./milestone_deadlock.ts";
 import { logAt } from "./log_sink.ts";
+import {
+  blockerFingerprint,
+  canDetachVerification,
+  cycleCanonical,
+  deadlockCanonical,
+  detectDeploymentCycles,
+  isDetachCandidate,
+  listOpenMilestoneIssueNumbers,
+  postRecoveryComment,
+  readRecoveryRecords,
+  renderDetachComment,
+  renderOwnerQuestion,
+} from "./milestone_deadlock_recovery.ts";
 
 /** Same page size `fetchOpenIssuesByMilestone` uses, so the two share a cache entry. */
 const OPEN_ISSUES_LIMIT = 200;
@@ -374,9 +397,10 @@ function deadlockWarning(repo: string, deadlock: MilestoneDeadlock): string {
 export async function raiseDeadlockPartialRollups(
   o: DeadlockRollupOptions,
 ): Promise<void> {
-  // No open milestone means no deadlock is possible — skip the open-issue
-  // listing call.
-  if (o.openMilestones.length === 0) return;
+  // The graph is always built: a deployment loop among milestone-less issues
+  // needs its owner question even when no milestone is open. The open listing
+  // is the shared cached one, and closed issues are fetched only when a
+  // dependency candidate exists.
   const graph = await buildMilestoneDependencyGraph(
     o.repo,
     o.openMilestones,
@@ -388,11 +412,105 @@ export async function raiseDeadlockPartialRollups(
       rollupLookup: { authorOptions: o.authorOptions, log: o.log },
     }),
   );
-  const deadlocks = detectMilestoneDeadlocks(graph);
+  // A deadlock is a milestone hold, so none exists without an open milestone.
+  const deadlocks = o.openMilestones.length === 0
+    ? []
+    : detectMilestoneDeadlocks(graph);
 
   for (const deadlock of deadlocks) {
     try {
       logAt(o.log, "warn", deadlockWarning(o.repo, deadlock));
+      const fingerprint = await blockerFingerprint(
+        deadlockCanonical(deadlock),
+      );
+      if (isDetachCandidate(deadlock, graph)) {
+        let detach = false;
+        try {
+          const records = await readRecoveryRecords(
+            o.repo,
+            deadlock.heldIssue,
+            o.ghCommandFn,
+            o.authorOptions ?? {},
+            o.log,
+          );
+          if (canDetachVerification(deadlock, graph, records, fingerprint)) {
+            // The repo-wide listing is capped, so confirm against the
+            // milestone's own listing; a failure here detaches nothing.
+            const open = await listOpenMilestoneIssueNumbers(
+              o.repo,
+              deadlock.milestone,
+              o.ghCommandFn,
+            );
+            if (!open.includes(deadlock.heldIssue)) {
+              o.log(
+                `#${deadlock.heldIssue} is no longer in ` +
+                  `'${deadlock.milestone}' in ${o.repo}; another scan or a ` +
+                  `person already moved it (Issue #5725)`,
+              );
+              continue;
+            }
+            const others = open.filter((n) => n !== deadlock.heldIssue);
+            if (others.length > 0) {
+              o.log(
+                `Not detaching #${deadlock.heldIssue} from ` +
+                  `'${deadlock.milestone}' in ${o.repo}: the milestone still ` +
+                  `has open issue(s) ${
+                    others.map((n) => "#" + n).join(", ")
+                  } (Issue #5725)`,
+              );
+            }
+            detach = open.length === 1 && others.length === 0;
+          }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          logAt(
+            o.log,
+            "warn",
+            `could not check whether #${deadlock.heldIssue} can be detached ` +
+              `from '${deadlock.milestone}' in ${o.repo}: ${message} ` +
+              `(Issue #5725)`,
+          );
+        }
+        if (detach) {
+          try {
+            const ownsAttempt = await postRecoveryComment(
+              o.repo,
+              deadlock.heldIssue,
+              renderDetachComment(deadlock, fingerprint),
+              fingerprint,
+              "detach",
+              o.ghCommandFn,
+              o.authorOptions ?? {},
+              o.log,
+            );
+            if (!ownsAttempt) continue;
+            await o.ghCommandFn([
+              "issue",
+              "edit",
+              String(deadlock.heldIssue),
+              "--repo",
+              o.repo,
+              "--remove-milestone",
+            ]);
+            o.log(
+              `Detached #${deadlock.heldIssue} from milestone ` +
+                `'${deadlock.milestone}' in ${o.repo}: its only open issue ` +
+                `waits on deployment of #${deadlock.closedDependency}; the ` +
+                `milestone now completes normally (blocker ${fingerprint}, ` +
+                `Issue #5725)`,
+            );
+            continue;
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            logAt(
+              o.log,
+              "warn",
+              `could not detach #${deadlock.heldIssue} from '${deadlock.milestone}' ` +
+                `in ${o.repo}: ${message}; raising the partial rollup instead (Issue #5725)`,
+            );
+          }
+        }
+      }
       const milestoneBranch = createMilestoneBranchName(deadlock.milestone);
       const result = await createPartialRollup({
         repo: o.repo,
@@ -444,6 +562,56 @@ export async function raiseDeadlockPartialRollups(
         "warn",
         `could not raise a partial rollup for milestone ` +
           `'${deadlock.milestone}' in ${o.repo}: ${message} (Issue #2835)`,
+      );
+    }
+  }
+  for (const cycle of detectDeploymentCycles(graph)) {
+    const loop = cycle.members.map((n) => `#${n}`).join(", ");
+    try {
+      const fingerprint = await blockerFingerprint(cycleCanonical(cycle));
+      const askOn = cycle.members[0]!;
+      const records = await readRecoveryRecords(
+        o.repo,
+        askOn,
+        o.ghCommandFn,
+        o.authorOptions ?? {},
+        o.log,
+      );
+      if (
+        records.some((r) =>
+          r.action === "owner-question" && r.fingerprint === fingerprint
+        )
+      ) {
+        o.log(
+          `Owner question for the deployment loop <${loop}> in ${o.repo} ` +
+            `already asked (blocker ${fingerprint}); waiting (Issue #5725)`,
+        );
+        continue;
+      }
+      await postRecoveryComment(
+        o.repo,
+        askOn,
+        renderOwnerQuestion(cycle, fingerprint),
+        fingerprint,
+        "owner-question",
+        o.ghCommandFn,
+        o.authorOptions ?? {},
+        o.log,
+      );
+      logAt(
+        o.log,
+        "warn",
+        `Deployment loop <${loop}> in ${o.repo} has no eligible next ` +
+          `action; asked one owner question on #${askOn} (blocker ` +
+          `${fingerprint}, Issue #5725)`,
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      logAt(
+        o.log,
+        "warn",
+        `could not handle the deployment loop <${loop}> in ${o.repo}: ` +
+          `${message} (Issue #5725)`,
       );
     }
   }
