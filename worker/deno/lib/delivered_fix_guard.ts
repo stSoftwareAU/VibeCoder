@@ -48,7 +48,7 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
-import { sourceProseLines } from "./doc_prose_scope.ts";
+import { sourceCodeLines, sourceProseLines } from "./doc_prose_scope.ts";
 import type { GitRunner } from "./git_base_ref.ts";
 import type { MergeGateFn } from "./milestone_merge_gate.ts";
 
@@ -99,11 +99,23 @@ export function deliveredFixGitFrom(
  *   the tip no longer carries (restore). Replacing it with new code is a
  *   reconciliation and is not reported; neither is a line re-added elsewhere,
  *   nor a binding deleted together with its consumers.
+ * - `duplicates-delivered-line`: a clean merge kept two copies of a declaration
+ *   whose duplicate in one block is a compile error (`static`/`const` items and
+ *   `use` lines in `.rs` files; `import` lines that bind a name (not
+ *   side-effect `import "x";` lines) and unindented top-level
+ *   `const`/`let`/`class`/`type` declarations in JS/TS files; unindented
+ *   top-level `function` declarations only in `.ts`, `.tsx`, `.mts`, `.cts`
+ *   and `.mjs` files, since a duplicated `function` is legal in script-mode
+ *   `.js`, `.jsx` and `.cjs`; no other file type) because the base and the branch each added the same line
+ *   at different places, so the result holds more copies than either parent
+ *   and two of them sit at the same indentation in the same block. Copies in
+ *   separate scopes and repeated statement boilerplate are not reported.
  */
 export type DeliveredFixFindingKind =
   | "restores-obsolete-value"
   | "stale-test-expectation"
-  | "drops-delivered-line";
+  | "drops-delivered-line"
+  | "duplicates-delivered-line";
 
 export interface DeliveredFixFinding {
   kind: DeliveredFixFindingKind;
@@ -236,6 +248,32 @@ const LOCKFILE_NAMES: ReadonlySet<string> = new Set([
   "yarn.lock",
   "pnpm-lock.yaml",
 ]);
+// A line whose duplicate in one block is a compile error: `.rs` static/const
+// items and `use` lines; JS/TS `import` lines that bind a name (not
+// side-effect `import "x";` lines; an import is a duplicate only when its
+// complete declaration proves a repeated local binding, not its opening `import {` line) and unindented top-level
+// const/let/class/type declarations; unindented top-level `function`
+// declarations only in `.ts`, `.tsx`, `.mts`, `.cts` and `.mjs` (a duplicated
+// `function` is legal in script-mode `.js`, `.jsx` and `.cjs`); nothing in
+// other file types.
+const DUPLICABLE_RUST_ITEM =
+  /^(?:pub(?:\([^)]*\))?\s+)?(?:static|const)\s+(?:mut\s+)?[A-Z][A-Z0-9_]*\s*:/;
+const DUPLICABLE_RUST_USE = /^(?:pub(?:\([^)]*\))?\s+)?use\s+\S.*;$/;
+const DUPLICABLE_IMPORT = /^import\s+(?!["'])\S/;
+const DUPLICABLE_TOP_LEVEL =
+  /^(?:export\s+)?(?:const|let|class|type)\s+[A-Za-z_$]/;
+const DUPLICABLE_FUNCTION = /^(?:export\s+)?function\s+[A-Za-z_$]/;
+const MODULE_FUNCTION_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".mjs"];
+const JS_TS_EXTENSIONS = [
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+];
 const TEST_PATH =
   /(^|\/)(tests?|__tests__|specs?)\/|[._-](test|spec)s?\.[^/]+$/i;
 const DIFF_FLAGS = [
@@ -323,7 +361,7 @@ function baseName(path: string): string {
 }
 
 /** Prose, lockfiles and `docs/` never carry a fix's behaviour, so they are not checked. */
-function isExcludedPath(path: string): boolean {
+export function isExcludedPath(path: string): boolean {
   const lower = path.toLowerCase();
   if (EXCLUDED_EXTENSIONS.some((ext) => lower.endsWith(ext))) return true;
   const name = baseName(path);
@@ -828,7 +866,324 @@ async function regressionFindings(
       }
     }
   }
+
+  // Both sides added the same declaration at different places: git kept both.
+  for (const section of sections) {
+    const file = deliveredByPath.get(section.path);
+    if (file === undefined) continue;
+    const path = section.path;
+    const js = JS_TS_EXTENSIONS.some((ext) => path.endsWith(ext));
+    const checkImports = js && section.added.some((line) =>
+      DUPLICABLE_IMPORT.test(line.trim())
+    ) && [...file.deliveredLines].some((line) => DUPLICABLE_IMPORT.test(line));
+    const candidates = section.added.filter((line) =>
+      file.deliveredLines.has(line.trim()) &&
+      isDuplicableDeclaration(line, path)
+    );
+    if (!checkImports && candidates.length === 0) continue;
+    const tip = lexResultSource(
+      (await gitOut(git, ["show", `${baseRef}:${path}`])).split("\n"),
+      path,
+    );
+    const branch = lexResultSource(
+      (await textAt(git, sinceRef, path)).split("\n"),
+      path,
+    );
+    const result = lexResultSource(
+      await resultTextLines(git, baseRef, path),
+      path,
+    );
+    // A lexer that cannot establish executable declarations is not proof of
+    // duplication. Leave such syntax to the existing compilation gates.
+    if (!tip || !branch || !result) continue;
+    if (checkImports) {
+      for (
+        const evidence of duplicatedImports(
+          tip,
+          branch,
+          result,
+          file.deliveredLines,
+        )
+      ) {
+        if (!firstSeen(`dup\0${path}\0${evidence}`)) continue;
+        findings.push({
+          kind: "duplicates-delivered-line",
+          path,
+          fixPath: path,
+          evidence: clip(evidence),
+          fixCommits: [],
+        });
+      }
+    }
+    for (const line of candidates) {
+      const text = line.trim();
+      if (!firstSeen(`dup\0${path}\0${text}`)) continue;
+      const tipCount = executableCount(tip, text);
+      const resultCount = executableCount(result, text);
+      if (
+        tipCount === 0 ||
+        resultCount <= Math.max(tipCount, executableCount(branch, text))
+      ) {
+        continue;
+      }
+      if (!hasSameBlockCopies(result, line)) continue;
+      findings.push({
+        kind: "duplicates-delivered-line",
+        path: section.path,
+        fixPath: section.path,
+        evidence: clip(text),
+        fixCommits: [],
+      });
+    }
+  }
   return findings;
+}
+
+/** True when a duplicate of this added line is a redefinition, not repeated boilerplate. */
+function isDuplicableDeclaration(raw: string, path: string): boolean {
+  const text = raw.trim();
+  if (path.endsWith(".rs")) {
+    return DUPLICABLE_RUST_ITEM.test(text) || DUPLICABLE_RUST_USE.test(text);
+  }
+  if (!JS_TS_EXTENSIONS.some((ext) => path.endsWith(ext))) return false;
+  if (raw !== text) return false;
+  if (DUPLICABLE_TOP_LEVEL.test(text)) return true;
+  // Only an unambiguous function body, not an overload signature or a
+  // complex return-type declaration. Compilation catches other shapes.
+  return DUPLICABLE_FUNCTION.test(text) &&
+    MODULE_FUNCTION_EXTENSIONS.some((ext) => path.endsWith(ext)) &&
+    /\)\s*(?::\s*[A-Za-z_$][\w$]*(?:\[\])?)?\s*\{(?:[^{}]*\})?\s*$/
+      .test(text);
+}
+
+/** The working-tree lines of a changed file, rebuilt from a whole-file diff against the base. */
+async function resultTextLines(
+  git: DeliveredFixGit,
+  baseRef: string,
+  path: string,
+): Promise<string[]> {
+  const patch = await gitOut(git, [
+    "-c",
+    "core.quotePath=false",
+    "diff",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-renames",
+    "--unified=100000000",
+    baseRef,
+    "--",
+    path,
+  ]);
+  const lines: string[] = [];
+  let inHunk = false;
+  for (const line of patch.split("\n")) {
+    if (line.startsWith("@@")) {
+      inHunk = true;
+    } else if (inHunk && (line.startsWith(" ") || line.startsWith("+"))) {
+      lines.push(line.slice(1));
+    }
+  }
+  if (!inHunk) {
+    throw new Unverified(`git diff showed no hunk for ${path}`);
+  }
+  return lines;
+}
+
+function indentOf(line: string): number {
+  return line.length - line.trimStart().length;
+}
+
+/** The merged file's lines beside their comment- and literal-masked forms. */
+interface ResultSource {
+  raw: readonly string[];
+  /** Comments and string contents blanked: what is left is executable. */
+  code: readonly string[];
+  /** Comments dropped, strings kept: the text of a declaration. */
+  stripped: readonly string[];
+}
+
+/**
+ * Lex the merged file so declaration look-alikes in comments and literals
+ * are not read as declarations. An incomplete lexical scan cannot establish
+ * a duplicate; never fall back to matching unmasked source.
+ */
+function lexResultSource(
+  raw: readonly string[],
+  path: string,
+): ResultSource | undefined {
+  const lexed = sourceCodeLines(raw.join("\n"), path);
+  if (lexed.unterminatedFrom >= 0) return undefined;
+  return {
+    raw,
+    code: lexed.lines.map((line) => line.code),
+    stripped: lexed.lines.map((line) => line.stripped),
+  };
+}
+
+/** Only executable copies contribute to snapshot counts. */
+function executableCount(source: ResultSource, text: string): number {
+  const first = text.split(/\s/, 1)[0]!;
+  return source.raw.reduce(
+    (count, line, index) =>
+      count + (line.trim() === text &&
+          source.code[index]!.trimStart().startsWith(first)
+        ? 1
+        : 0),
+    0,
+  );
+}
+
+const MAX_IMPORT_LINES = 200;
+const IMPORT_FROM_CLAUSE = /\bfrom\s*(?:" *"|' *')/;
+const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+
+/** Local identifiers bound by a complete static import clause. */
+function importBindings(clause: string): string[] {
+  let remaining = clause.trim().replace(/^type\s+/, "");
+  const names: string[] = [];
+  if (!remaining.startsWith("{") && !remaining.startsWith("*")) {
+    const comma = remaining.indexOf(",");
+    const name = (comma < 0 ? remaining : remaining.slice(0, comma)).trim();
+    if (!IDENTIFIER.test(name)) return [];
+    names.push(name);
+    if (comma < 0) return names;
+    remaining = remaining.slice(comma + 1).trim();
+  }
+  if (remaining.startsWith("*")) {
+    const match = /^\*\s+as\s+([A-Za-z_$][\w$]*)$/.exec(remaining);
+    return match ? [...names, match[1]!] : [];
+  }
+  if (!remaining.startsWith("{") || !remaining.endsWith("}")) return [];
+  for (const item of remaining.slice(1, -1).split(",")) {
+    const entry = item.trim();
+    if (entry === "") continue;
+    const words = entry.split(/\s+/);
+    if (words[0] === "type" && words.length > 1 && words[1] !== "as") {
+      words.shift();
+    }
+    const name = words.length === 1
+      ? words[0]!
+      : words.length === 3 && words[1] === "as"
+      ? words[2]!
+      : "";
+    if (!IDENTIFIER.test(name)) return [];
+    names.push(name);
+  }
+  return names;
+}
+
+interface ImportDeclaration {
+  names: string[];
+  lines: readonly string[];
+  evidence: string;
+}
+
+/** Read full static imports from the shared lexer's executable view. */
+function importsOf(source: ResultSource): ImportDeclaration[] {
+  const imports: ImportDeclaration[] = [];
+  for (const [index, line] of source.code.entries()) {
+    if (!DUPLICABLE_IMPORT.test(line.trim())) continue;
+    const parts: string[] = [];
+    const last = Math.min(source.code.length, index + MAX_IMPORT_LINES);
+    for (let i = index; i < last; i++) {
+      parts.push(source.code[i]!.trim());
+      const joined = parts.join(" ");
+      const from = IMPORT_FROM_CLAUSE.exec(joined);
+      if (from) {
+        const names = importBindings(
+          joined.slice(0, from.index).replace(/^import\s+/, ""),
+        );
+        const lines = source.raw.slice(index, i + 1);
+        if (names.length > 0) {
+          imports.push({
+            names,
+            lines,
+            evidence: collapseSpace(lines.join(" ")),
+          });
+        }
+        break;
+      }
+      if (
+        /;/.test(source.code[i]!) ||
+        (i > index && /^import\s+/.test(source.code[i]!.trim()))
+      ) break;
+    }
+  }
+  return imports;
+}
+
+/** A collision is evidence about local bindings, not shared opening lines. */
+function duplicatedImports(
+  tip: ResultSource,
+  branch: ResultSource,
+  result: ResultSource,
+  delivered: ReadonlySet<string>,
+): string[] {
+  const tipImports = importsOf(tip);
+  const counts = (imports: readonly ImportDeclaration[]) => {
+    const count = new Map<string, number>();
+    for (const item of imports) {
+      for (const name of item.names) {
+        count.set(name, (count.get(name) ?? 0) + 1);
+      }
+    }
+    return count;
+  };
+  const tipCounts = counts(tipImports);
+  const branchCounts = counts(importsOf(branch));
+  const resultCounts = counts(importsOf(result));
+  return tipImports.filter((item) =>
+    item.lines.some((line) => delivered.has(line.trim())) &&
+    item.names.some((name) =>
+      (resultCounts.get(name) ?? 0) > Math.max(
+        tipCounts.get(name) ?? 0,
+        branchCounts.get(name) ?? 0,
+      )
+    )
+  ).map((item) => item.evidence);
+}
+
+/**
+ * Require both executable copies to share the same brace scope. Track the
+ * identity of each opening brace, not just its depth: sibling scopes can have
+ * identical indentation. Keep the indentation check as an extra conservative
+ * guard for Rust and ambiguous declaration shapes.
+ */
+function hasSameBlockCopies(result: ResultSource, raw: string): boolean {
+  const text = raw.trim();
+  const indent = indentOf(raw);
+  const firstToken = text.split(/\s/, 1)[0]!;
+  const stack: number[] = [];
+  let nextScope = 0;
+  const previous = new Map<string, number>();
+  let duplicate = false;
+  for (const [index, line] of result.raw.entries()) {
+    const code = result.code[index]!;
+    if (
+      line.trim() === text && indentOf(line) === indent &&
+      code.trimStart().startsWith(firstToken)
+    ) {
+      const signature = stack.join(",") + "\0" +
+        collapseSpace(result.stripped[index]!);
+      const earlier = previous.get(signature);
+      if (
+        earlier !== undefined &&
+        result.code.slice(earlier + 1, index).every((between) =>
+          between.trim() === "" || indentOf(between) >= indent
+        )
+      ) duplicate = true;
+      previous.set(signature, index);
+    }
+    for (const char of code) {
+      if (char === "{") stack.push(++nextScope);
+      else if (char === "}") {
+        if (stack.length === 0) return false;
+        stack.pop();
+      }
+    }
+  }
+  // Do not claim duplication from a source whose scopes cannot be balanced.
+  return stack.length === 0 && duplicate;
 }
 
 /** The delivered commits touching one fix file, newest first. */
@@ -1010,7 +1365,7 @@ export function describeDeliveredFixFindings(
   findings: readonly DeliveredFixFinding[],
 ): string {
   const lines = [
-    `Delivered-fix guard (Issue #5691): ${findings.length} finding(s) — this branch restores behaviour the base branch has already replaced.`,
+    `Delivered-fix guard (Issue #5691): ${findings.length} finding(s) — this branch restores behaviour the base branch has already replaced or duplicates a line it delivered.`,
   ];
   for (const finding of findings.slice(0, MAX_PRINTED_FINDINGS)) {
     const value = finding.value === undefined
@@ -1026,7 +1381,7 @@ export function describeDeliveredFixFindings(
     lines.push(`- and ${findings.length - MAX_PRINTED_FINDINGS} more`);
   }
   lines.push(
-    "Reconcile this branch's stale tests and consumers to the delivered behaviour; never restore the obsolete value to make an old test pass.",
+    "Reconcile this branch's stale tests and consumers to the delivered behaviour; never restore the obsolete value to make an old test pass; where a declaration is duplicated, keep one copy.",
   );
   return lines.join("\n");
 }
