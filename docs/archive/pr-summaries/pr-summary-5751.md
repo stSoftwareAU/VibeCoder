@@ -44,7 +44,7 @@ matrix are still open. Part of #5751.
   `@stsoftware/*` packages stay exempt through the audit's existing
   internal-package skip. A repo-specific external exclusion is therefore audited
   at the full window, which is the stricter direction.
-- An RFC3339 cutoff is turned into the age it implies at run time, so every form
+- An RFC3339 cutoff keeps its timestamp as well as the age it implies at run time, so every form
   Deno accepts produces a window.
 
 ### Undiscoverable Facts
@@ -146,7 +146,7 @@ Issue numbers cited as provenance in the diff:
   the script — reviewer: unrequested — reason: an unknown window must fail loud
   instead of falling back to the shorter fleet floor.
 - **unrequested** — an RFC3339 `minimumDependencyAge` cutoff is turned into
-  hours of age — reviewer: unrequested — reason: Deno accepts that form, and
+  hours of age while retaining the absolute cutoff — reviewer: unrequested — reason: Deno accepts that form, and
   without the conversion it would be refused as unrecognised.
 
 ## Standards Review

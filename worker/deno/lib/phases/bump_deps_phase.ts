@@ -250,7 +250,7 @@ export function createBumpDepsRuntimeDeps(
       return { kind: "absent" };
     },
 
-    auditBumpedVersions: async (cwd, files, quarantineHours) => {
+    auditBumpedVersions: async (cwd, files, quarantineHours, cutoffMs) => {
       // Diff the bump's own files against HEAD so only the versions this
       // bump introduced are checked (Issue #3659).
       const diff = await deps.git.runGitCommand(
@@ -270,6 +270,7 @@ export function createBumpDepsRuntimeDeps(
         diff.value.stdout,
         quarantineHours,
         ageDeps,
+        cutoffMs,
       );
       for (const verdict of result.indeterminate) {
         deps.logger.warn("bump-deps: release age unverified", {

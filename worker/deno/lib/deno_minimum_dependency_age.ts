@@ -120,7 +120,7 @@ export function parseMinimumDependencyAgeHours(
 /** What a repository's own `minimumDependencyAge` setting asks for. */
 export type ConfiguredDependencyAge =
   | { kind: "absent" }
-  | { kind: "hours"; hours: number; source: string }
+  | { kind: "hours"; hours: number; source: string; cutoffMs?: number }
   | { kind: "invalid"; source: string; reason: string };
 
 /**
@@ -128,7 +128,7 @@ export type ConfiguredDependencyAge =
  * `deno.json`/`deno.jsonc` text (Issue #5751).
  *
  * Accepts the number, string and `{ age }` object forms. An RFC3339 cutoff
- * is converted to the age it implies at `now`. A setting that is present but
+ * keeps its absolute timestamp alongside the age it implies at `now`. A setting that is present but
  * cannot be understood is `invalid`, never `absent`, so the caller can fail
  * closed rather than silently fall back to a shorter window.
  *
@@ -181,6 +181,7 @@ export function readConfiguredMinimumDependencyAge(
       return {
         kind: "hours",
         hours: Math.max(0, (now.getTime() - cutoff) / 3_600_000),
+        cutoffMs: cutoff,
         source,
       };
     }

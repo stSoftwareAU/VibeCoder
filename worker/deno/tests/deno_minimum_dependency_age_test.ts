@@ -279,14 +279,19 @@ Deno.test("readConfiguredMinimumDependencyAge - parses JSONC", () => {
   );
 });
 
-Deno.test("readConfiguredMinimumDependencyAge - an RFC3339 cutoff becomes hours of age", () => {
+Deno.test("readConfiguredMinimumDependencyAge - an RFC3339 cutoff retains its absolute timestamp", () => {
   assertEquals(
     readConfiguredMinimumDependencyAge(
       '{"minimumDependencyAge":"2026-11-30T00:00:00Z"}',
       "deno.json",
       READ_NOW,
     ),
-    { kind: "hours", hours: 24, source: "deno.json" },
+    {
+      kind: "hours",
+      hours: 24,
+      source: "deno.json",
+      cutoffMs: Date.parse("2026-11-30T00:00:00Z"),
+    },
   );
 });
 

@@ -182,6 +182,7 @@ export interface BumpDepsDeps {
     cwd: string,
     files: string[],
     quarantineHours: number,
+    cutoffMs?: number,
   ) => Promise<BumpAgeAuditResult>;
 }
 
@@ -474,6 +475,7 @@ export async function runBumpDeps(
     params.repoPath,
     files,
     quarantineHours,
+    configured.kind === "hours" ? configured.cutoffMs : undefined,
   );
   if (!ages.ok) {
     await deps.revertWorkingTree(params.repoPath, files);

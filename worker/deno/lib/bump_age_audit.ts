@@ -185,6 +185,7 @@ export function evaluateSpecifierAge(
   publishedAt: string | undefined,
   quarantineHours: number,
   now: Date,
+  cutoffMs?: number,
 ): BumpAgeVerdict {
   const floor = Number.isFinite(quarantineHours) && quarantineHours > 0
     ? quarantineHours
@@ -205,7 +206,8 @@ export function evaluateSpecifierAge(
   }
 
   const ageHours = (now.getTime() - publishedMs) / 3_600_000;
-  const eligible = ageHours >= floor;
+  const afterCutoff = cutoffMs !== undefined && publishedMs > cutoffMs;
+  const eligible = ageHours >= floor && !afterCutoff;
   const ageText = `${ageHours.toFixed(1)}h old`;
   return {
     specifier: spec,
@@ -215,6 +217,10 @@ export function evaluateSpecifierAge(
     publishedAt: publishedAt ?? null,
     reason: eligible
       ? `${label(spec)} is ${ageText} (>= ${floor}h quarantine).`
+      : afterCutoff
+      ? `${label(spec)} was published after the configured absolute cutoff ${
+        new Date(cutoffMs!).toISOString()
+      }; this version is ineligible while that cutoff remains configured.`
       : `${label(spec)} is only ${ageText} (< ${floor}h quarantine); ` +
         `earliest eligibility ${
           new Date(publishedMs + floor * 3_600_000).toISOString()
@@ -235,6 +241,7 @@ export async function auditBumpedSpecifiers(
   specifiers: readonly BumpedSpecifier[],
   quarantineHours: number,
   deps: BumpAgeDeps,
+  cutoffMs?: number,
 ): Promise<BumpAgeAuditResult> {
   const verdicts: BumpAgeVerdict[] = [];
   for (const spec of specifiers) {
@@ -246,7 +253,13 @@ export async function auditBumpedSpecifiers(
       publishedAt = undefined;
     }
     verdicts.push(
-      evaluateSpecifierAge(spec, publishedAt, quarantineHours, deps.now()),
+      evaluateSpecifierAge(
+        spec,
+        publishedAt,
+        quarantineHours,
+        deps.now(),
+        cutoffMs,
+      ),
     );
   }
 
@@ -313,12 +326,14 @@ export async function auditBumpDiff(
   diff: string,
   quarantineHours: number,
   deps: BumpAgeDeps,
+  cutoffMs?: number,
 ): Promise<BumpAgeAuditResult> {
   const scan = scanBumpDiff(diff);
   const aged = await auditBumpedSpecifiers(
     scan.specifiers,
     quarantineHours,
     deps,
+    cutoffMs,
   );
   const deferred = deferredCrates(aged.indeterminate);
   return {
