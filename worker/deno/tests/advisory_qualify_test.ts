@@ -763,3 +763,12 @@ Deno.test("Cargo qualification respects the configured minimum age for a publish
   assertEquals(eligible.success, true);
   assertStringIncludes(eligible.message, "suitable fix 1.6.1 available");
 });
+
+Deno.test("a supported candidate lock with an unsupported base basename is refused", async () => {
+  const r = await runAdvisoryQualify(
+    { ...CARGO_OPTIONS, baseLock: "base/package-lock.json" },
+    cargoDeps({ "cand/Cargo.lock": cargoLock([]) }),
+  );
+  assertEquals(r.success, false);
+  assertStringIncludes(r.message, "unsupported lockfile base/package-lock.json");
+});

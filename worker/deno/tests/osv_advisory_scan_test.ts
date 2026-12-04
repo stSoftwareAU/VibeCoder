@@ -934,3 +934,17 @@ Deno.test("fetchCrateVersions rejects an oversized page and cancels its stream",
   );
   assertEquals(cancelled, true);
 });
+
+Deno.test("fetchCrateVersions refuses a body without a versions array", async () => {
+  for (const body of [null, {}, { versions: {} }]) {
+    await assertRejects(
+      () =>
+        fetchCrateVersions(
+          "time",
+          respondWith(() => Response.json(body)),
+        ),
+      Error,
+      "crates.io versions for time: malformed body: versions",
+    );
+  }
+});
