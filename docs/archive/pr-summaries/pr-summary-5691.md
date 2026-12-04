@@ -16,11 +16,11 @@ This PR routes all four through one new function,
 - An independent PR goes on to `requestReadyBranchUpdate()` exactly as before,
   with every #4613 gate.
 - A PR that overlaps a fix the base delivered is held. So is one whose overlap,
-  base or head could not be read; a missing or empty branch name is named in
-  the hold (`baseRefName` or `headRefName`). No `update-branch` request is made, and the
-  lane gets a `DeliveredFixRefreshHeld` error naming the PR and the overlapping
-  files. Only the branch-update loop's local trial merge (from #5768) may then
-  refresh it.
+  base or head could not be read; a missing or empty branch name is named in the
+  hold (`baseRefName` or `headRefName`). No `update-branch` request is made, and
+  the lane gets a `DeliveredFixRefreshHeld` error naming the PR and the
+  overlapping files. Only the branch-update loop's local trial merge (from
+  #5768) may then refresh it.
 - Each lane now reports a hold as a hold:
   - merge-block: "its branch refresh is held";
   - auto-merge sweep: the hold's own message;
@@ -139,9 +139,9 @@ flowchart TD
   `worker/deno/tests/merge_fast_checks_delivered_fix_5691_test.ts`,
   `worker/deno/tests/delivered_fix_parity_5691_test.ts`,
   `worker/deno/tests/base_refresh_call_sites_4943_test.ts` (babysitter, stall
-  repair and sweep holds) — reviewer: partial — reason: the same two gaps as
-  the first criterion. The review-fleet-prs refresh is unchecked, and an
-  overlapping PR outside the branch-update loop's set has no revalidation path.
+  repair and sweep holds) — reviewer: partial — reason: the same two gaps as the
+  first criterion. The review-fleet-prs refresh is unchecked, and an overlapping
+  PR outside the branch-update loop's set has no revalidation path.
 - **met** — Deterministic temporary-Git fixture: old milestone introduces a
   replay consumer/tests with old budget 30,840; default changes approved safety
   cap to 2,200; sync yields stale expectations. Assert repair/rollup retains the
@@ -181,10 +181,10 @@ flowchart TD
   production wiring, and nothing covered the `expectedHead` passthrough —
   evidence: `worker/deno/lib/run_core_production_deps.ts`,
   `worker/deno/commands/fleet_pr_babysitter.ts`,
-  `worker/deno/lib/delivered_fix_refresh.ts` — reason: fixed in this diff.
-  Three tests in `worker/deno/tests/base_refresh_call_sites_4943_test.ts` and
-  "an independent PR whose head moved since the caller read it is not
-  refreshed" each failed with their call site or passthrough reverted.
+  `worker/deno/lib/delivered_fix_refresh.ts` — reason: fixed in this diff. Three
+  tests in `worker/deno/tests/base_refresh_call_sites_4943_test.ts` and "an
+  independent PR whose head moved since the caller read it is not refreshed"
+  each failed with their call site or passthrough reverted.
 - **violation** — Fail-closed holds, each with a test: the missing or empty
   branch-name hold had none — evidence:
   `worker/deno/lib/delivered_fix_refresh.ts` — reason: fixed in this diff (two
@@ -244,10 +244,10 @@ flowchart TD
       "branch refresh is held" warning.
   - `worker/deno/tests/base_refresh_call_sites_4943_test.ts`: the babysitter's
     `fix()` behind path, stall repair and the auto-merge sweep (the last two
-    through `createProductionRunCoreDeps`), each with overlapping compares.
-    Each sends no `update-branch` PUT, writes no `[base-refresh]` line and
-    reports "branch refresh held (Issue #5691)". The existing tests in that file
-    are the independent controls.
+    through `createProductionRunCoreDeps`), each with overlapping compares. Each
+    sends no `update-branch` PUT, writes no `[base-refresh]` line and reports
+    "branch refresh held (Issue #5691)". The existing tests in that file are the
+    independent controls.
 - **Red before green:** each new test was run against a mutation:
   - both branch-name tests fail when the hold is replaced by a direct
     `requestReadyBranchUpdate` call;
@@ -262,14 +262,14 @@ flowchart TD
   - `worker/deno/tests/auto_merge_sweep_keeps_armed_test.ts`: returns
     `headRefName`; the new branch-name read does not consume a scripted
     mergeability reading.
-- **Targeted runs:** the two test files above pass (14 passed, 0 failed). All
-  62 test files matching `babysitter`, `base_refresh`, `delivered_fix`,
+- **Targeted runs:** the two test files above pass (14 passed, 0 failed). All 62
+  test files matching `babysitter`, `base_refresh`, `delivered_fix`,
   `auto_merge_sweep`, `stall_repair`, `merge_block_escalation` and
   `review_fleet_prs_dependabot` pass together (1072 passed, 0 failed).
-  `deno task check` on the changed files, `deno lint`,
-  `deno fmt --check` and markdownlint on the docs are clean.
-- **Full gate:** not re-run in this session; the worker re-runs
-  `./quality.sh` over the head. On `8abdd64da` its only failure was
+  `deno task check` on the changed files, `deno lint`, `deno fmt --check` and
+  markdownlint on the docs are clean.
+- **Full gate:** not re-run in this session; the worker re-runs `./quality.sh`
+  over the head. On `8abdd64da` its only failure was
   `tests/workflow_definitions_test.ts:1122` (Issue #5751), which this branch
   does not touch.
 - **Not checked:**
