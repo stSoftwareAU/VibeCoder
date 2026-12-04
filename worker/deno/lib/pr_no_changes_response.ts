@@ -174,6 +174,18 @@ export function buildCiNoChangesResponse(
           `(network, runner, or upstream service). No code change was applied. ` +
           `${RETRY_SENTENCE}${trailer}`,
       };
+    // Issue #5751: every candidate release is inside the configured minimum
+    // release age. No code change can help and no human is needed — the
+    // check passes once a release becomes eligible.
+    case "dependency-age":
+      return {
+        category,
+        addNeedsHuman: false,
+        body:
+          `I reviewed the CI check failure (**${name}**): every candidate release is still inside ` +
+          `the configured minimum release age. No dependency or code change was applied, and no ` +
+          `CI-fix attempt is charged; the check is rechecked once a release becomes eligible.${trailer}`,
+      };
     case "unknown":
       return {
         category: "unknown",

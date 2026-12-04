@@ -51,6 +51,14 @@ Deno.test("buildAuditFailureIssue - names the ecosystem and embeds the run URL",
   // The body must point a responder at the remediation path, not just
   // report a red cron.
   assertStringIncludes(issue.body.toLowerCase(), "deno task audit");
+  // Minimum release age is a selection rule: the configured window applies
+  // and an early adoption needs explicit maintainer approval (Issue #5751).
+  assertStringIncludes(issue.body, "which applies `minimumDependencyAge`");
+  assertStringIncludes(
+    issue.body,
+    "maintainer's explicit approval of that exact package and version",
+  );
+  assertEquals(issue.body.includes("--minimum-dependency-age=24h"), false);
 });
 
 Deno.test("buildAuditFailureIssue - falls back to a sensible ecosystem label", () => {
