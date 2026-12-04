@@ -87,8 +87,8 @@ partial (see below). Part of #5691.
   lookup. `run_core_production_deps.ts` passes those logins. A fork PR, one of
   unknown ownership and one from any other author stay out. A PR authored by
   someone else and explicitly scoped into the babysitter (an operator's choice)
-  is still outside the loop, and the babysitter holds it with the hold in its
-  log; that is the one residual case.
+  uses the same guarded trial merge in its temporary clone before the shared
+  refresh request. A failed trial or changed head keeps the PR held.
 - **The review-fleet-prs refresh was tried and backed out.** Routing
   `.claude/skills/review-fleet-prs/scripts/branch_update.ts` through the check
   made 11 Dependabot upkeep tests in
@@ -131,13 +131,15 @@ flowchart TD
   base unchecked. An overlapping PR from a fleet author or service account held
   by a clone-free lane is now trial-merged by the loop
   (`worker/deno/tests/pr_branch_update_fleet_author_5691_test.ts`).
-- **met** — Compare against current trusted default behaviour and tests;
+- **partial** — Compare against current trusted default behaviour and tests;
   preserve delivered fix unless a later explicitly authorised contract change
   supersedes it. Neither priority nor chronology alone authorises override. Cite
   concrete evidence, use existing sync, review, repair and hold paths; no new
   blanket approval gate — evidence:
   `worker/deno/tests/delivered_fix_guard_5691_test.ts` (from #5768),
-  `worker/deno/tests/delivered_fix_refresh_5691_test.ts` — reviewer: met
+  `worker/deno/tests/delivered_fix_refresh_5691_test.ts` — reviewer: partial —
+  reason: rejected trials still require reconciliation and the review-fleet-prs
+  refresh remains unchecked; neither path is claimed complete.
 - **partial** — Cover feature PRs, milestone child work, sync/CI repair,
   conflict resolution and final rollups including clean Git merges. Ensure stale
   tests are reconciled to current approved intent rather than reverting current
@@ -148,7 +150,7 @@ flowchart TD
   `worker/deno/tests/base_refresh_call_sites_4943_test.ts` (babysitter, stall
   repair and sweep holds) — reviewer: partial — reason: the review-fleet-prs refresh is
   unchecked; the other gap, a PR outside the branch-update loop's set, is closed
-  for fleet authors and service accounts.
+  for fleet authors and service accounts and operator-scoped babysitter PRs.
 - **met** — Deterministic temporary-Git fixture: old milestone introduces a
   replay consumer/tests with old budget 30,840; default changes approved safety
   cap to 2,200; sync yields stale expectations. Assert repair/rollup retains the

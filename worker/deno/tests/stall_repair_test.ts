@@ -23,6 +23,7 @@ import {
   type StallLane,
   type StallRepairDeps,
 } from "../lib/stall_repair.ts";
+import { DeliveredFixRefreshHeld } from "../lib/delivered_fix_refresh.ts";
 import { CONFLICT_RESTART_MARKER } from "../lib/conflict_abandon_restart.ts";
 import type { ConflictIssueContext } from "../lib/conflict_issue_context.ts";
 import type { Logger } from "../types.ts";
@@ -672,4 +673,29 @@ Deno.test("review handoff does not cap a later red-CI stall", async () => {
   assertEquals(await repairStalledPr(stallFor("red-ci"), deps), "first-trip");
   assertEquals(state.syncs, 1);
   assertEquals(state.prClosed, false);
+});
+
+Deno.test("a delivered-fix refresh hold is distinguished from ordinary sync failure and still reruns the lane", async () => {
+  for (const held of [true, false]) {
+    const { state, deps } = harness();
+    const warnings: string[] = [];
+    deps.logger = {
+      ...logger,
+      warn: (message) => warnings.push(message),
+    };
+    deps.syncBranch = () =>
+      Promise.resolve({
+        ok: false,
+        error: held
+          ? new DeliveredFixRefreshHeld("delivered fix requires trial merge")
+          : new Error("network failure"),
+      });
+    assertEquals(await repairStalledPr(stallFor("red-ci"), deps), "first-trip");
+    assertEquals(state.lanes, ["ci-fix"]);
+    assertEquals(warnings, [
+      held
+        ? "Stall repair: branch sync held for the delivered-fix check"
+        : "Stall repair: branch sync failed",
+    ]);
+  }
 });

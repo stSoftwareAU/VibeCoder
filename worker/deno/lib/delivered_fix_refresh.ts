@@ -45,9 +45,13 @@ export interface DeliveredFixCheckedRefreshOptions {
   /** Lane asking for the refresh, for the base-refresh diagnostics. */
   source: string;
   counterDir?: string;
+  /** Optional local trial for a PR outside the branch-update loop's set. */
+  trialMerge?: (head: string, base: string) => Promise<
+    { ok: true } | { ok: false; detail: string }
+  >;
 }
 
-const HOLD_SUFFIX = "only the branch-update loop's local trial merge, " +
+const HOLD_SUFFIX = "only a local trial merge, " +
   "checked by the delivered-fix guard, may refresh it";
 
 function held(prNumber: number, what: string): Result<void> {
@@ -126,7 +130,13 @@ export async function requestDeliveredFixCheckedRefresh(
     );
     const why = describeDeliveredFixOverlap(overlap);
     if (why !== undefined) {
-      return held(prNumber, `(${headRefName}) ${why}`);
+      if (!options.trialMerge) {
+        return held(prNumber, `(${headRefName}) ${why}`);
+      }
+      const trial = await options.trialMerge(headRefName, baseRefName);
+      if (!trial.ok) {
+        return held(prNumber, `(${headRefName}) ${why}: ${redactSecrets(trial.detail)}`);
+      }
     }
     // `expectedBase` goes through unchanged: the refresh refuses a PR whose
     // base is no longer the expected one.

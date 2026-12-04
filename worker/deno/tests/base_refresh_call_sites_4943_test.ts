@@ -184,7 +184,11 @@ Deno.test("babysitter behind path holds an overlapping PR instead of refreshing 
   const stateDir = await Deno.makeTempDir({
     prefix: "base_refresh_5691_babysitter_",
   });
-  const initial = { ...BEHIND_PR, headRefOid: fleet.head };
+  const initial = {
+    ...BEHIND_PR,
+    author: { login: "VibeCoderST" },
+    headRefOid: fleet.head,
+  };
   let puts = 0;
   const gh = async (args: string[]) => {
     if (
@@ -440,5 +444,69 @@ Deno.test("production auto-merge sweep holds an overlapping behind PR instead of
     );
   } finally {
     await Deno.remove(workDir, { recursive: true });
+  }
+});
+
+Deno.test("operator-scoped behind PR refreshes only after its guarded local trial clears", async () => {
+  for (const mode of ["overlap", "truncated", "regressed", "head-moved"]) {
+    const fleet = strictRefreshFixture("owner/repo", "main", "VibeCoderST", {
+      overlap: mode !== "truncated",
+    });
+    const stateDir = await Deno.makeTempDir({
+      prefix: "base_refresh_5691_operator_",
+    });
+    const initial = {
+      ...BEHIND_PR,
+      author: { login: "operator-scoped-author" },
+      headRefOid: fleet.head,
+    };
+    let updated = false;
+    const gh = async (args: string[]) => {
+      if (
+        args[0] === "pr" && args[1] === "view" &&
+        args.at(-1)?.includes("statusCheckRollup")
+      ) {
+        return JSON.stringify({
+          ...initial,
+          headRefOid: updated ? "d".repeat(40) : fleet.head,
+        });
+      }
+      if (mode === "truncated" && args[1]?.includes("/compare/")) {
+        return JSON.stringify(
+          args[1].endsWith("feature...main")
+            ? Array.from({ length: 300 }, (_, i) => `lib/delivered-${i}.ts`)
+            : ["lib/independent.ts"],
+        );
+      }
+      if (args.includes("PUT")) updated = true;
+      return await fleet.gh(args);
+    };
+    try {
+      await fix(
+        "owner/repo",
+        initial,
+        ["VibeCoderST"],
+        "VibeCoderST",
+        { appId: "1", installationId: "1", privateKeyPath: "/unused" },
+        "/unused",
+        gh,
+        async () => {},
+        3,
+        {
+          armAutoMerge: async () => {},
+          stateDir,
+          clone: async () => {},
+          trialMergeDeliveredFixCheck: () =>
+            Promise.resolve(mode === "regressed"
+              ? { ok: false, detail: "delivered fix regressed" }
+              : { ok: true }),
+          run: () =>
+            Promise.resolve(mode === "head-moved" ? "e".repeat(40) : fleet.head),
+        },
+      );
+      assertEquals(updated, mode === "overlap" || mode === "truncated");
+    } finally {
+      await Deno.remove(stateDir, { recursive: true });
+    }
   }
 });

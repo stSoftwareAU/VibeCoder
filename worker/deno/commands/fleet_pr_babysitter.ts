@@ -39,6 +39,7 @@ import { type EnvLookup, processEnvLookup } from "../lib/env_lookup.ts";
 import { installConsoleRedaction } from "../lib/console_redaction.ts";
 import { runGhCommand } from "../lib/github.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
+import { trialMergeDeliveredFixCheck } from "../lib/git_pull.ts";
 import { runGitArgv } from "../lib/git_timeout.ts";
 import {
   createWriteRepoAllowlistContext,
@@ -2788,6 +2789,7 @@ export interface FixDeps {
   startLockRenewal?: typeof startBranchUpdateLockRenewal;
   commit?: typeof validateAndCommit;
   mergeBase?: typeof mergeBaseForRepair;
+  trialMergeDeliveredFixCheck?: typeof trialMergeDeliveredFixCheck;
   env?: (name: string) => string | undefined;
   armAutoMerge?: typeof armBabysitterAutoMerge;
   /** Decides whether a failed-CI PR's failures are already red on its base (Issue #4921). */
@@ -3273,6 +3275,32 @@ export async function fix(
         authorOptions: { fleetAuthors: authors },
         source: "babysitter-behind",
         counterDir: deps.baseRefreshCounterDir,
+        ...(pr.isCrossRepository === false &&
+            !isFleetAuthor(pr.author.login, authors)
+          ? {
+            trialMerge: async (head: string, base: string) => {
+              if (head !== pr.headRefName || base !== pr.baseRefName) {
+                return { ok: false as const, detail: "PR refs changed before trial" };
+              }
+              dir = await Deno.makeTempDir({
+                prefix: `fleet-pr-babysitter-${Deno.pid}-`,
+              });
+              dir = await Deno.realPath(dir);
+              await (deps.clone ?? cloneForRepair)(repo, dir);
+              const verdict = await (deps.trialMergeDeliveredFixCheck ??
+                trialMergeDeliveredFixCheck)(head, base, { cwd: dir });
+              if (!verdict.ok) return verdict;
+              const checkedHead = (await exec("git", [
+                "rev-parse",
+                "--verify",
+                "HEAD^{commit}",
+              ], dir)).trim();
+              return checkedHead === pr.headRefOid
+                ? { ok: true as const }
+                : { ok: false as const, detail: "PR head changed before trial" };
+            },
+          }
+          : {}),
       });
       if (!update.ok) {
         console.log(
