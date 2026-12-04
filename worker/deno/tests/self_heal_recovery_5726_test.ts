@@ -486,6 +486,43 @@ Deno.test("a fleet-stopped run is never counted as a no-progress timeout (Issue 
   );
 });
 
+Deno.test("productive external stalls followed by fleet releases keep their progress (Issue #5726)", () => {
+  for (
+    const tail of [
+      [released(FP2)],
+      [released()],
+      [released(FP2), released()],
+    ]
+  ) {
+    const attempts = [timeout(FP1), timeout(FP1), killed(FP2), ...tail];
+    const decision = decideSelfHealFromThread({
+      comments: [{
+        body: tallyBody(attempts),
+        author: { login: "vibe-bot" },
+      }],
+      fleetAuthors: ["Vibe-Bot"],
+      labels: ["work-on"],
+      analysisOnly: false,
+      issueTitle: "T",
+      issueBody: "plain body",
+      branchCriteria: null,
+    });
+    assertEquals(decision.action, "resume");
+    assertEquals(decision.latestFingerprint, FP2);
+    assertEquals(decision.noProgressRepeats, 0);
+  }
+  const unchanged = decide({
+    attempts: [timeout(FP1), timeout(FP1), killed(FP1), released()],
+  });
+  assertEquals(unchanged.action, "decompose");
+  assertEquals(unchanged.latestFingerprint, FP1);
+  const releasedProgress = decide({
+    attempts: [timeout(FP1), timeout(FP1), released(FP2), released()],
+  });
+  assertEquals(releasedProgress.action, "resume");
+  assertEquals(releasedProgress.latestFingerprint, FP2);
+});
+
 Deno.test("decideSelfHealFromThread: decompose with the anchor, narrow-scope without", () => {
   const comments = [{
     body: tallyBody([timeout(FP1), timeout(FP1)]),

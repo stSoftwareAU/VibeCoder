@@ -265,9 +265,11 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
   // the issue caused (Issue #5726).
   const skipped = (s: AttemptSignal) =>
     s.kind === "external" || s.kind === "released";
-  if (newest?.kind === "external") {
+  if (newest && skipped(newest)) {
     const where = newest.phase ? ` in phase \`${newest.phase}\`` : "";
-    const lead = `the newest attempt stalled on \`${newest.category}\`${where}`;
+    const lead = newest.kind === "released"
+      ? `the newest attempt was a fleet-stopped release`
+      : `the newest attempt stalled on \`${newest.category}\`${where}`;
     // An external stall is skipped, so unchanged work is not re-sent the same
     // prompt behind a host fault (Issue #5726).
     let end = input.attempts.length;
@@ -285,17 +287,19 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
       ?.fingerprint;
     const priorFp = prior.latestFingerprint;
     const newestFp = stallFp ?? priorFp;
-    const stalledEvidence = newest.phase === "setup"
+    const stalledEvidence = newest.kind === "released"
+      ? `${lead}, which the issue did not cause`
+      : newest.phase === "setup"
       ? `${lead} (the setup deadline before any agent turn), which the issue did not cause; a setup fault carries no cooldown, so the run proceeds`
       : `${lead}, which the issue did not cause; the transient cooldown paces it`;
     if (progressed(stallFp, priorFp)) {
       // The stalled run changed the work, so the earlier timeouts' recovery
       // no longer applies.
       return done(
-        "defer-external",
+        newest.kind === "released" ? "resume" : "defer-external",
         [
           stalledEvidence,
-          `the stalled run changed the work (\`work=${stallFp}\`), so the earlier timeouts' recovery no longer applies`,
+          `the stalled or released run changed the work (\`work=${stallFp}\`), so the earlier timeouts' recovery no longer applies`,
         ],
         0,
         stallFp,
@@ -311,6 +315,15 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
         ],
         ...(newestFp ? { latestFingerprint: newestFp } : {}),
       };
+    }
+    // A fleet stop does not turn a normal resume or proceed into a stall.
+    if (newest.kind === "released") {
+      return done(
+        prior.action,
+        prior.evidence,
+        prior.noProgressRepeats,
+        newestFp,
+      );
     }
     // A setup fault is released unlabelled with no cooldown (Issue #2954).
     return done("defer-external", [stalledEvidence], 0, newestFp);
