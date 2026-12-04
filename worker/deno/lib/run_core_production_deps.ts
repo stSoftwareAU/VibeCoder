@@ -4424,6 +4424,7 @@ export async function createProductionRunCoreDeps(
           maintenanceAuthors,
           refusedLabelNames(config),
           issueCache,
+          (repo) => trustedAuthorsFor(config, repo),
         );
         return { ok: true, value: undefined };
       } catch (err) {
@@ -7672,6 +7673,7 @@ async function checkAndHandleMilestoneCompletionsFn(
   fleetAuthors: readonly string[],
   refusedLabels: readonly string[],
   cache?: IssueCache,
+  trustedAuthorsForRepo?: (repo: string) => readonly string[],
 ): Promise<void> {
   const { checkAndHandleMilestoneCompletions } = await import(
     "./milestone_completion.ts"
@@ -7680,6 +7682,7 @@ async function checkAndHandleMilestoneCompletionsFn(
   const result = await checkAndHandleMilestoneCompletions({
     repos,
     refusedLabels,
+    trustedAuthorsForRepo,
     ghCommandFn: runGhCommand,
     defaultBranchFn: getRepoDefaultBranch,
     cache,

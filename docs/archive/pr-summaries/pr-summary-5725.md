@@ -19,10 +19,9 @@ that PR's review findings.
     field.
   - A closed dependency held in another open milestone blocks. This is the
     cross-milestone hold, now owned by `crossMilestoneHeldDependencies`.
-  - A cross-repo dependency on a monitored repository is read once with
+  - A trusted author's cross-repo dependency on a monitored repository is read once with
     `gh api repos/<owner>/<repo>/issues/<n> --jq .state`, at most 20 distinct
-    references per pass (`MAX_CROSS_REPO_STATE_READS`). A closed one no longer
-    blocks; an open or unreadable one does, with a warn line naming the cause. A
+    references per pass (`MAX_CROSS_REPO_STATE_READS`). A closed one is dropped; an open or unreadable one blocks, with a warn line naming the cause. A
     reference to an unmonitored repository, or one past the cap, is never read
     and keeps blocking. The monitored list (the scanned `repos`) reaches the
     scan through the new required `DeadlockRollupOptions.monitoredRepos`.
@@ -78,9 +77,11 @@ Closes #5725.
 - **Who decides a cross-repo read.** Any issue author can write
   `Depends on owner/repo#N`, so the body alone never decides what the worker
   reads with its credentials. The slug must match a monitored repository
-  (case-insensitive), and the read path uses the monitored list's spelling. An
-  unmatched reference is treated as blocking without a read, as the base did, so
-  its real state cannot change a posted comment.
+  (case-insensitive), and the issue author must be in the source repository's
+  trusted author set. Unlike main, the scan now retains cross-repo references
+  as blockers. An untrusted or unmatched reference blocks without a read.
+  When pending external dependencies or off-loop deployment evidence alone
+  prevent a cycle from progressing, the scan waits rather than asking the owner.
 - **Cost.** Each scan pass makes one `gh api` call per distinct cross-repo
   dependency on a monitored repository, capped at 20. It makes none when there
   are none. References past the cap are named in one warn line.
@@ -140,8 +141,8 @@ Issue numbers the diff cites as provenance:
   evidence, including within the same milestone. Detect direct and transitive
   cycles and the absence of an eligible next action. Prefer deterministic graph
   analysis over repeated agent calls. — evidence:
-  `worker/deno/tests/milestone_deadlock_recovery_test.ts::raiseDeadlockPartialRollups - a deployment loop whose lowest member's prerequisite has no production deployment gets one owner question (Issue #5725)`,
-  `worker/deno/tests/milestone_deadlock_recovery_test.ts::raiseDeadlockPartialRollups - a deployment loop whose lowest member waits only on a closed cross-repo issue is released, and an open one is asked about (Issue #5725)`,
+  `worker/deno/tests/milestone_deadlock_recovery_test.ts::raiseDeadlockPartialRollups - a deployment loop whose lowest member awaits production deployment posts no owner question (Issue #5725)`,
+  `worker/deno/tests/milestone_deadlock_recovery_test.ts::raiseDeadlockPartialRollups - a deployment loop waits without an owner question for an open cross-repo issue (Issue #5725)`,
   `worker/deno/tests/cycle_release_agreement_test.ts` — reviewer: met
 - **met** — When already-merged milestone work is necessary for a verification
   issue, automatically raise a deduplicated partial rollup through normal

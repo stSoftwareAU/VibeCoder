@@ -609,7 +609,7 @@ export function renderCycleOrderRecord(
     recoveryMarker(fingerprint, "cycle-order"),
     "",
     `These open issues wait on each other in a \`Depends on\` loop. Under the ` +
-    `worker's ordering rule (Issue #4298), #${c.released} is the member to ` +
+    `worker's ordering rule, #${c.released} is the member to ` +
     `work first: the other members wait on it as ordinary dependencies and ` +
     `are unblocked as it closes. Work selection picks it up only when it is ` +
     `otherwise claimable (for example, it carries a pickup label and is ` +
@@ -622,7 +622,7 @@ export function renderCycleOrderRecord(
     `- The order is re-derived every scan from the current issue bodies. This ` +
     `record is written on the loop's lowest member once for each loop shape ` +
     `and released member, so it names the member the ordering rule put first ` +
-    `when it was written (Issue #5725).`,
+    `when it was written.`,
     `- To change the order, the owner edits a \`Depends on\` line. No ` +
     `question is asked and no label is set.`,
   ].join("\n");

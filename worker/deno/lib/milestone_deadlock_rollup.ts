@@ -71,6 +71,7 @@ import {
   isDetachCandidate,
   listOpenMilestoneIssueNumbers,
   orderedCycleCanonical,
+  orderingReleasable,
   postRecoveryComment,
   readRecoveryRecords,
   renderCycleOrderRecord,
@@ -90,7 +91,7 @@ export const MAX_CROSS_REPO_STATE_READS = 20;
 /**
  * The cross-repo `owner/repo#N` references that still block: open, or whose
  * state cannot be read (fail safe, as work selection's `getIssueState` gate
- * does). Any open issue body can name any repository, so a state is read only
+ * does). Only references from trusted issue authors reach this helper. A state is read only
  * for a reference to a monitored repository (`monitoredRepos`, compared
  * case-insensitively), and at most {@link MAX_CROSS_REPO_STATE_READS} distinct
  * references are read per pass. Every other reference stays blocking without
@@ -168,12 +169,12 @@ async function resolveOpenExternalRefs(
  * `isDependencyBlocked` drops it in `issue_finder_common.ts`. Those references
  * are kept, as `owner/repo#N`, in each open issue's `externalDependsOn`, where
  * the ordering rule reads them (Issue #5725). A reference to a repository in
- * `monitoredRepos` is read once with
+ * `monitoredRepos` from a trusted issue author is read once with
  * `gh api repos/<owner>/<repo>/issues/<n> --jq .state`, up to
  * {@link MAX_CROSS_REPO_STATE_READS} per pass: a closed one is dropped, an
  * open or unreadable one is kept (and an unreadable one is warned about), so
  * it blocks as in work selection. A reference to any other repository, or past
- * the cap, is kept without a read. Each open issue also carries its label
+ * the cap, or from an untrusted author, is kept without a read. Each open issue also carries its label
  * names, which the ordering rule reads.
  *
  * `Requires deployment of #N` and `Depends on deployment of #N` lines are read
@@ -207,6 +208,7 @@ export async function buildMilestoneDependencyGraph(
   isDependencyLanded?: DependencyLandedLookup,
   isDependencyDeployed?: DependencyLandedLookup,
   monitoredRepos: readonly string[] = [],
+  trustedAuthors: readonly string[] = [],
 ): Promise<MilestoneDependencyGraph> {
   const openIssuesRaw = await fetchAllIssues(
     repo,
@@ -215,6 +217,12 @@ export async function buildMilestoneDependencyGraph(
     ghCommandFn,
   );
 
+  const trusted = new Set(trustedAuthors.map((a) => a.toLowerCase()));
+  const trustedNumbers = new Set(
+    openIssuesRaw.filter((i) => trusted.has(i.author.toLowerCase())).map((i) =>
+      i.number
+    ),
+  );
   const openIssuesWithRefs = openIssuesRaw.map((issue) => {
     const body = issue.body ?? "";
     const refs = extractDependencyReferencesDetailed(body);
@@ -239,7 +247,9 @@ export async function buildMilestoneDependencyGraph(
   });
 
   const openExternal = await resolveOpenExternalRefs(
-    openIssuesWithRefs.flatMap((i) => i.externalDependsOn),
+    openIssuesWithRefs.filter((i) => trustedNumbers.has(i.number)).flatMap((i) =>
+      i.externalDependsOn
+    ),
     monitoredRepos,
     ghCommandFn,
     log,
@@ -247,7 +257,7 @@ export async function buildMilestoneDependencyGraph(
   const openIssues = openIssuesWithRefs.map((issue) => ({
     ...issue,
     externalDependsOn: issue.externalDependsOn.filter((r) =>
-      openExternal.has(r)
+      !trustedNumbers.has(issue.number) || openExternal.has(r)
     ),
   }));
 
@@ -529,6 +539,8 @@ export interface DeadlockRollupOptions {
    * unread (Issue #5725).
    */
   monitoredRepos: readonly string[];
+  /** Current repository-specific authors trusted to direct work. */
+  trustedAuthors?: readonly string[];
 }
 
 /**
@@ -582,6 +594,7 @@ export async function raiseDeadlockPartialRollups(
       requireDeployment: true,
     }),
     o.monitoredRepos,
+    o.trustedAuthors,
   );
   // A deadlock is a milestone hold, so none exists without an open milestone.
   const deadlocks = o.openMilestones.length === 0
@@ -736,8 +749,35 @@ export async function raiseDeadlockPartialRollups(
       );
     }
   }
+  // Re-evaluate with pending external reads and off-loop deployments resolved.
+  // If that alone releases a member, no product decision is needed yet.
+  const openNumbers = new Set(graph.openIssues.map((i) => i.number));
+  const afterPendingWaits: MilestoneDependencyGraph = {
+    ...graph,
+    openIssues: graph.openIssues.map((i) => ({
+      ...i,
+      externalDependsOn: [],
+    })),
+    deployedDependencies: [
+      ...new Set([
+        ...(graph.deployedDependencies ?? []),
+        ...graph.openIssues.flatMap((i) => i.requiresDeploymentOf ?? [])
+          .filter((n) => !openNumbers.has(n)),
+      ]),
+    ],
+  };
+  const releasableAfterWaits = orderingReleasable(
+    afterPendingWaits,
+    o.refusedLabels,
+  );
   for (const cycle of detectDeploymentCycles(graph, o.refusedLabels)) {
     const loop = cycle.members.map((n) => `#${n}`).join(", ");
+    if (cycle.members.some((n) => releasableAfterWaits.has(n))) {
+      o.log(
+        `Deployment loop <${loop}> in ${o.repo} awaits external dependency or deployment evidence; rechecking next scan`,
+      );
+      continue;
+    }
     try {
       const fingerprint = await blockerFingerprint(cycleCanonical(cycle));
       const askOn = cycle.members[0]!;

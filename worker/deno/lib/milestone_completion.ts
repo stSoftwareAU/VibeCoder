@@ -113,6 +113,8 @@ export interface MilestoneCompletionDeps {
    * the deadlock scan's ordering agrees with work selection (Issue #5725).
    */
   refusedLabels: readonly string[];
+  /** Current repository-specific authors trusted to direct work. */
+  trustedAuthorsForRepo?: (repo: string) => readonly string[];
   /** Function to execute gh CLI commands. */
   ghCommandFn: GhCommandFn;
   /**
@@ -2355,6 +2357,7 @@ export async function checkAndHandleMilestoneCompletions(
           skipAutoMerge: deps.skipAutoMerge?.(repo) ?? false,
           ...(deps.fleetAuthors ? { fleetAuthors: deps.fleetAuthors } : {}),
         },
+        deps.trustedAuthorsForRepo?.(repo) ?? [],
       );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -2385,6 +2388,7 @@ async function processRepoMilestones(
   cache?: IssueCache,
   authorOptions?: AlertDedupAuthorOptions,
   arming: SummaryPrArmingInputs = { skipAutoMerge: false },
+  trustedAuthors: readonly string[] = [],
 ): Promise<void> {
   // Issue #1246: one verification context for every tracker decision in this
   // repo's scan, so no call site can be left reading titles on their own.
