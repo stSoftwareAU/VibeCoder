@@ -9,7 +9,11 @@
  *   - a pure two-issue `work-on` loop releases the lowest member (#10) on both
  *     sides;
  *   - the same loop where #10 also awaits the deployment of an open issue (#12)
- *     releases nothing on either side.
+ *     releases nothing on either side;
+ *   - in a loop of two rings, a refused (`needs-human`) member is not a node on
+ *     either side, so a wait on it is an off-cycle blocker: a refused
+ *     non-lowest member holds the lowest member back, and a refused lowest
+ *     member leaves the next member released.
  *
  * Uses Australian English spelling (behaviour, colour, organisation, etc.)
  */
@@ -50,6 +54,28 @@ const DEPLOYMENT_HELD_LOOP: Fixture[] = [
   },
   { number: 11, body: "Depends on #10", labels: ["work-on"] },
   { number: 12, body: "Open prerequisite", labels: [] },
+];
+
+/** #10 waits on #11 and #12; #12 is refused, so it holds #10 back. */
+const REFUSED_NON_LOWEST_LOOP: Fixture[] = [
+  { number: 10, body: "Depends on #11\nDepends on #12", labels: ["work-on"] },
+  { number: 11, body: "Depends on #10", labels: ["work-on"] },
+  {
+    number: 12,
+    body: "Depends on #10",
+    labels: ["work-on", "needs-human"],
+  },
+];
+
+/** The rings #10 > #11 > #12 > #10 and #11 <-> #12, with #10 refused. */
+const REFUSED_LOWEST_LOOP: Fixture[] = [
+  {
+    number: 10,
+    body: "Depends on #11",
+    labels: ["work-on", "needs-human"],
+  },
+  { number: 11, body: "Depends on #12", labels: ["work-on"] },
+  { number: 12, body: "Depends on #11\nDepends on #10", labels: ["work-on"] },
 ];
 
 function sortNumeric(xs: number[]): number[] {
@@ -108,12 +134,12 @@ function listRow(f: Fixture): Record<string, unknown> {
 /** Fake `gh` serving the work-selection reads for the fixtures. */
 function collectGh(fixtures: Fixture[]): (args: string[]) => Promise<string> {
   const byNumber = new Map(fixtures.map((f) => [f.number, f]));
-  const timeline = [{
+  const timeline = ["work-on", "needs-human"].map((name) => ({
     event: "labeled",
-    label: { name: "work-on" },
+    label: { name },
     actor: { login: "alice" },
     created_at: "2024-05-01T00:00:00Z",
-  }];
+  }));
   return (args: string[]) => {
     const command = args.join(" ");
     if (args[0] === "issue" && args[1] === "list") {
@@ -214,6 +240,30 @@ Deno.test(
 
     assertEquals(collected, []);
     assertEquals(ordered, []);
+    assertEquals(ordered, collected, "both copies release the same member");
+  },
+);
+
+Deno.test(
+  "cycle release agreement - a refused non-lowest member of a two-ring loop holds the lowest member back on both sides (Issue #5725)",
+  async () => {
+    const collected = await releasedByCollect(REFUSED_NON_LOWEST_LOOP);
+    const ordered = await releasedByOrdering(REFUSED_NON_LOWEST_LOOP);
+
+    assertEquals(collected, []);
+    assertEquals(ordered, []);
+    assertEquals(ordered, collected, "both copies release the same member");
+  },
+);
+
+Deno.test(
+  "cycle release agreement - a refused lowest member of a two-ring loop leaves the next member released on both sides (Issue #5725)",
+  async () => {
+    const collected = await releasedByCollect(REFUSED_LOWEST_LOOP);
+    const ordered = await releasedByOrdering(REFUSED_LOWEST_LOOP);
+
+    assertEquals(collected, [11]);
+    assertEquals(ordered, [11]);
     assertEquals(ordered, collected, "both copies release the same member");
   },
 );

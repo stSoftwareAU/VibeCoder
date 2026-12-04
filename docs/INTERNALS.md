@@ -4271,9 +4271,14 @@ detects two classes and resolves both itself:
   cycle is a real wait and stays blocked. The release test is owned by
   `releasedCycleMembers` ([issue_dependencies.ts](../worker/deno/lib/issue_dependencies.ts)),
   which both `collectWorkOnCandidates` and the milestone deadlock scan's
-  `orderingReleasable` call. The scan records that order once per loop as a
-  `cycle-order` evidence comment on the released member, with no label or
-  question (Issue #5725).
+  `orderingReleasable` call. The scan records that order as a `cycle-order`
+  evidence comment on the loop's lowest member, once per loop shape and
+  released member (a combination already recorded is not written again), with no
+  label or question
+  (Issue #5725). `orderingReleasable` leaves issues carrying a label work
+  selection refuses (`BLOCKING_LABELS`, e.g. `needs-human`) out of the ordering
+  graph, as `filterAndSort` does, so a wait on one counts as a wait outside the
+  cycle.
 - **Self-suppressing dead label** — a milestone-tracking issue carrying the
   `work-on` label, which the worker never actions (`filterAndSort` drops it).
   The worker strips the dead label.

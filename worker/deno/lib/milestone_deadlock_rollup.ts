@@ -21,7 +21,7 @@
  *   B --> J[detectDeploymentCycles]
  *   J -- loop of open issues --> K[one owner question]
  *   B --> L[detectOrderedCycles]
- *   L -- pure Depends on loop, ordering releases a member --> M[one cycle-order record on the released issue]
+ *   L -- pure Depends on loop, ordering releases a member --> M[one cycle-order record on the loop's lowest member]
  * ```
  *
  * A deployment deadlock whose held issue is its milestone's only open issue is
@@ -29,10 +29,10 @@
  * open issues that wait on each other through a deployment prerequisite gets
  * one owner question (Issue #5725; see `milestone_deadlock_recovery.ts`). A
  * pure `Depends on` loop that work selection orders gets one cycle-order record
- * on the member it releases (Issues #4298 and #5725). It is written once per
- * loop, and nothing else is edited. The loop questions and records run whether
- * or not the repository has an open milestone; only the milestone deadlock scan
- * needs one.
+ * on the loop's lowest member (Issues #4298 and #5725). It is written once for
+ * each loop shape and released member, and nothing else is edited. The loop
+ * questions and records run whether or not the repository has an open
+ * milestone; only the milestone deadlock scan needs one.
  *
  * Deliberately does **not** import `milestone_completion.ts` — that module
  * imports this one to wire the scan into `processRepoMilestones`, and a
@@ -70,6 +70,7 @@ import {
   detectOrderedCycles,
   isDetachCandidate,
   listOpenMilestoneIssueNumbers,
+  orderedCycleCanonical,
   postRecoveryComment,
   readRecoveryRecords,
   renderCycleOrderRecord,
@@ -448,8 +449,8 @@ function deadlockWarning(repo: string, deadlock: MilestoneDeadlock): string {
  *
  * Loops of open issues are then handled without editing any issue: a stalled
  * deployment loop gets one owner question, and a pure `Depends on` loop that
- * the ordering rule releases gets one cycle-order record on its released
- * member (Issues #4298 and #5725).
+ * the ordering rule releases gets one cycle-order record on the loop's
+ * lowest member (Issues #4298 and #5725).
  */
 export async function raiseDeadlockPartialRollups(
   o: DeadlockRollupOptions,
@@ -679,10 +680,13 @@ export async function raiseDeadlockPartialRollups(
   for (const cycle of detectOrderedCycles(graph)) {
     const loop = cycle.members.map((n) => `#${n}`).join(", ");
     try {
-      const fingerprint = await blockerFingerprint(cycleCanonical(cycle));
+      const fingerprint = await blockerFingerprint(
+        orderedCycleCanonical(cycle),
+      );
+      const recordOn = Math.min(...cycle.members);
       const records = await readRecoveryRecords(
         o.repo,
-        cycle.released,
+        recordOn,
         o.ghCommandFn,
         o.authorOptions ?? {},
         o.log,
@@ -700,7 +704,7 @@ export async function raiseDeadlockPartialRollups(
       }
       const posted = await postRecoveryComment(
         o.repo,
-        cycle.released,
+        recordOn,
         renderCycleOrderRecord(cycle, fingerprint),
         fingerprint,
         "cycle-order",
@@ -711,8 +715,8 @@ export async function raiseDeadlockPartialRollups(
       if (posted) {
         o.log(
           `Recorded the ordering of the loop <${loop}> in ${o.repo}: the ` +
-            `ordering rule puts #${cycle.released} first (blocker ` +
-            `${fingerprint}, Issue #5725)`,
+            `ordering rule puts #${cycle.released} first, recorded on ` +
+            `#${recordOn} (blocker ${fingerprint}, Issue #5725)`,
         );
       }
     } catch (err) {

@@ -13,6 +13,7 @@ import {
   detectDeploymentCycles,
   detectOrderedCycles,
   isDetachCandidate,
+  orderedCycleCanonical,
   orderingReleasable,
   parseRecoveryMarker,
   postRecoveryComment,
@@ -1144,6 +1145,30 @@ Deno.test("orderingReleasable - a lowest member carrying a blocking label is not
   assertEquals(detectDeploymentCycles(withLabels(["bug"])), []);
 });
 
+Deno.test("orderingReleasable - a refused non-lowest member is left out of the graph, so a wait on it is an off-cycle blocker (Issue #5725)", () => {
+  const withLabels = (labels: string[]) =>
+    graphOf([
+      { number: 340, milestone: null, dependsOn: [341, 342] },
+      {
+        number: 341,
+        milestone: null,
+        dependsOn: [340],
+        requiresDeploymentOf: [342],
+      },
+      { number: 342, milestone: null, dependsOn: [340], labels },
+    ]);
+  const refused = withLabels(["needs-human"]);
+  assertEquals([...orderingReleasable(refused)], []);
+  assertEquals(
+    detectDeploymentCycles(refused).map((c) => c.members),
+    [[340, 341, 342]],
+  );
+
+  // Positive control: a label work selection does not refuse keeps the node.
+  assertEquals([...orderingReleasable(withLabels(["bug"]))], [340]);
+  assertEquals(detectDeploymentCycles(withLabels(["bug"])), []);
+});
+
 Deno.test("orderingReleasable - a lowest member with a cross-repo dependency is not released (Issue #5725)", () => {
   const withExternal = (externalDependsOn: string[]) =>
     graphOf([
@@ -1408,6 +1433,98 @@ Deno.test("raiseDeadlockPartialRollups - a pure Depends on loop gets one cycle-o
   );
 });
 
+Deno.test("raiseDeadlockPartialRollups - an unreadable comment thread is logged for a pure Depends on loop and posts nothing (Issue #5725)", async () => {
+  const fake = makeFake(pureLoopIssues());
+  fake.state.failComments = true;
+  const { log, lines } = capture();
+  await raiseDeadlockPartialRollups(options(fake.gh, log));
+
+  assertEquals(fake.byNumber.get(60)!.comments, []);
+  assertEquals(fake.byNumber.get(61)!.comments, []);
+  const warn = lines.find((l) =>
+    l.level === "warn" &&
+    l.message.includes("could not record the ordering of the loop <#60, #61>")
+  );
+  assertStringIncludes(warn?.message ?? "", "comments unavailable");
+});
+
+Deno.test("raiseDeadlockPartialRollups - a non-JSON comment payload is logged for a pure Depends on loop and posts nothing (Issue #5725)", async () => {
+  const fake = makeFake(pureLoopIssues());
+  fake.state.commentsRaw = "<html>502 Bad Gateway</html>";
+  const { log, lines } = capture();
+  await raiseDeadlockPartialRollups(options(fake.gh, log));
+
+  assertEquals(fake.byNumber.get(60)!.comments, []);
+  assertEquals(fake.byNumber.get(61)!.comments, []);
+  const warn = lines.find((l) =>
+    l.level === "warn" &&
+    l.message.includes("could not record the ordering of the loop <#60, #61>")
+  );
+  assertStringIncludes(warn?.message ?? "", "JSON");
+});
+
+Deno.test("raiseDeadlockPartialRollups - a changed released member writes the new record on the same lowest member, and an unchanged scan adds nothing (Issue #5725)", async () => {
+  // #60 -> #61 -> #62 -> #60 and #61 <-> #62: one loop of two rings. While #60
+  // carries a refused label it is not a graph node, so #61 is the released
+  // member; once the label goes, #60 is the lowest member and is released.
+  const fake = makeFake([
+    {
+      number: 60,
+      body: "Depends on #61",
+      milestone: null,
+      state: "OPEN",
+      comments: [],
+      labels: ["needs-human"],
+    },
+    {
+      number: 61,
+      body: "Depends on #62",
+      milestone: null,
+      state: "OPEN",
+      comments: [],
+    },
+    {
+      number: 62,
+      body: "Depends on #61\nDepends on #60",
+      milestone: null,
+      state: "OPEN",
+      comments: [],
+    },
+  ]);
+  const { log, lines } = capture();
+  await raiseDeadlockPartialRollups(options(fake.gh, log));
+
+  const lowest = fake.byNumber.get(60)!;
+  assertEquals(lowest.comments.length, 1);
+  assertStringIncludes(
+    lowest.comments[0]!.body,
+    "#61 is the member to work first",
+  );
+  assertEquals(fake.byNumber.get(61)!.comments, []);
+  assertEquals(fake.byNumber.get(62)!.comments, []);
+  assertEquals(
+    lines.some((l) =>
+      l.message.includes("the ordering rule puts #61 first, recorded on #60")
+    ),
+    true,
+  );
+
+  // The released member changes while the loop does not.
+  lowest.labels = [];
+  await raiseDeadlockPartialRollups(options(fake.gh, log));
+  assertEquals(lowest.comments.length, 2);
+  assertStringIncludes(
+    lowest.comments[1]!.body,
+    "#60 is the member to work first",
+  );
+  assertEquals(fake.byNumber.get(61)!.comments, []);
+  assertEquals(fake.byNumber.get(62)!.comments, []);
+
+  const recorded = snapshot(fake);
+  await raiseDeadlockPartialRollups(options(fake.gh, log));
+  assertEquals(snapshot(fake), recorded);
+});
+
 Deno.test("raiseDeadlockPartialRollups - two concurrent scans settle to one cycle-order record (Issue #5725)", async () => {
   const fake = makeFake(pureLoopIssues());
   fake.state.commentBarrier = 2;
@@ -1453,7 +1570,9 @@ Deno.test("raiseDeadlockPartialRollups - a changed loop writes a new cycle-order
 });
 
 Deno.test("raiseDeadlockPartialRollups - a cycle-order marker quoted by an untrusted author does not suppress the record (Issue #5725)", async () => {
-  const fp = await blockerFingerprint(cycleCanonical(PURE_LOOP));
+  const fp = await blockerFingerprint(
+    orderedCycleCanonical({ ...PURE_LOOP, released: 60 }),
+  );
   const issues = pureLoopIssues();
   issues[0]!.comments.push({
     author: "mallory",

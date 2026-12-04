@@ -19,9 +19,10 @@
  * A pure `Depends on` loop is different. Work selection's ordering rule
  * (`releasedCycleMembers`, shared with `orderingReleasable` here) releases its
  * lowest member, so the loop is not stalled. The worker writes one cycle-order
- * record on the released member that states the order. The record removes
- * nothing, asks nothing and sets no label, and the order is re-derived from the
- * issue bodies on every scan.
+ * record on the loop's lowest member for each loop shape and released member
+ * it has not yet recorded; a combination already recorded is not written
+ * again. The record removes nothing, asks nothing and sets no label, and the
+ * order is re-derived from the issue bodies on every scan.
  *
  * ```mermaid
  * flowchart TD
@@ -32,7 +33,7 @@
  *   F -- no --> G[one owner question with marker]
  *   F -- yes --> H[wait and re-check next scan]
  *   I[pure Depends on loop] --> J{ordering releases a member?}
- *   J -- yes, no record yet --> K[one cycle-order record on the released issue]
+ *   J -- yes, no record yet --> K[one cycle-order record on the loop's lowest member]
  *   J -- yes, record exists --> L[nothing new]
  * ```
  *
@@ -372,6 +373,11 @@ function externalBlocker(ref: string): DependencyBlocker {
   };
 }
 
+/** An issue carrying a label work selection refuses. */
+function isRefused(issue: DeadlockOpenIssue): boolean {
+  return (issue.labels ?? []).some((l) => BLOCKING_LABELS.includes(l));
+}
+
 /**
  * The open issues work selection's ordering rule releases now (Issues #4298 and
  * #5725). The rule itself is owned by `releasedCycleMembers`, which
@@ -380,7 +386,9 @@ function externalBlocker(ref: string): DependencyBlocker {
  * cross-milestone hold (Issue #2173, via `crossMilestoneHeldDependencies`),
  * deployment prerequisites that are open or not in `deployedDependencies`, and
  * cross-repo references. An issue carrying a label work selection refuses is
- * never released. The scan reads every open issue rather than work selection's
+ * never released, and is left out of the graph as work selection leaves it
+ * out of its cycle graph (`filterAndSort` drops it), so a wait on it is an
+ * off-cycle blocker. The scan reads every open issue rather than work selection's
  * candidate set, so the pickup label, assignees, PR, deferral and in-flight
  * gates are not modelled. Sub-issues are not modelled. A cross-repo dependency
  * is treated as blocking whatever its state. So the scan can call a member
@@ -398,17 +406,20 @@ export function orderingReleasable(
   const byNumber = new Map<number, DeadlockOpenIssue>(
     graph.openIssues.map((i) => [i.number, i]),
   );
-  const nodes: DependencyNode[] = graph.openIssues.map((i) => ({
+  const nodeSet = new Set(
+    graph.openIssues.filter((i) => !isRefused(i)).map((i) => i.number),
+  );
+  const nodes: DependencyNode[] = graph.openIssues.filter((i) =>
+    nodeSet.has(i.number)
+  ).map((i) => ({
     issueNumber: i.number,
-    dependsOn: [...new Set(i.dependsOn)].filter((d) => open.has(d)),
+    dependsOn: [...new Set(i.dependsOn)].filter((d) => nodeSet.has(d)),
     state: "OPEN",
   }));
   const blockersOf = (issueNumber: number): DependencyBlocker[] | undefined => {
     const issue = byNumber.get(issueNumber);
     if (!issue) return undefined;
-    if ((issue.labels ?? []).some((l) => BLOCKING_LABELS.includes(l))) {
-      return undefined;
-    }
+    if (isRefused(issue)) return undefined;
     const blockers: DependencyBlocker[] = [];
     for (const d of new Set(issue.dependsOn)) {
       if (open.has(d)) {
@@ -570,6 +581,14 @@ export function cycleCanonical(c: StalledCycle): string {
 }
 
 /**
+ * Canonical text of one ordered loop: the loop plus the member the ordering
+ * rule releases, so a record is written once for each such combination.
+ */
+export function orderedCycleCanonical(c: OrderedCycle): string {
+  return `${cycleCanonical(c)}|released#${c.released}`;
+}
+
+/**
  * The record written once for a pure `Depends on` loop that the ordering rule
  * releases (Issues #4298 and #5725). It removes nothing and asks nothing: it
  * states which member the ordering rule puts first.
@@ -594,8 +613,9 @@ export function renderCycleOrderRecord(
     `- No prerequisite was removed: every \`Depends on\` line stays in the ` +
     `issue bodies.`,
     `- The order is re-derived every scan from the current issue bodies. This ` +
-    `record is written once per loop, and again only if the loop changes ` +
-    `(Issue #5725).`,
+    `record is written on the loop's lowest member once for each loop shape ` +
+    `and released member, so it names the member the ordering rule put first ` +
+    `when it was written (Issue #5725).`,
     `- To change the order, the owner edits a \`Depends on\` line. No ` +
     `question is asked and no label is set.`,
   ].join("\n");
