@@ -143,6 +143,10 @@ export function lockKind(path: string): LockKind | null {
 export const unsupportedLockMessage = (path: string): string =>
   `unsupported lockfile ${path}: expected deno.lock or Cargo.lock`;
 
+/** The one refusal for a `--minimum-age-hours` value that is not usable. */
+export const MINIMUM_AGE_HOURS_REFUSAL =
+  "--minimum-age-hours must be a non-negative number of hours";
+
 /**
  * A numeric flag as `mod.ts` `parseArgs` delivers it, as text. The parser
  * JSON-parses every value, so `--minimum-age-hours 24` arrives as the number
@@ -351,9 +355,7 @@ export async function runAdvisoryQualify(
     }
     const hours = parseMinimumAgeHours(options.minimumAgeHours!);
     if (hours === null) {
-      return refuse(
-        "--minimum-age-hours must be a non-negative number of hours",
-      );
+      return refuse(MINIMUM_AGE_HOURS_REFUSAL);
     }
     resolver = () => hours;
   }

@@ -15,6 +15,7 @@
 import type { Command, CommandResult } from "../types.ts";
 import {
   type AdvisoryQualifyResult,
+  MINIMUM_AGE_HOURS_REFUSAL,
   numericFlagText,
   runAdvisoryQualify,
 } from "../lib/advisory_qualify.ts";
@@ -34,8 +35,7 @@ export const advisoryQualifyCommand: Command = {
     if (minimumAgeHours === null) {
       return {
         success: false,
-        message:
-          "advisory-qualify: --minimum-age-hours must be a non-negative number of hours",
+        message: `advisory-qualify: ${MINIMUM_AGE_HOURS_REFUSAL}`,
       };
     }
     const result = await runAdvisoryQualify({

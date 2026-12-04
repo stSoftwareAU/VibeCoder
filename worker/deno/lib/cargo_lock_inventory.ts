@@ -224,13 +224,10 @@ function cargoExposure(packages: CargoPackage[]): Map<string, string[]> {
       const node = pending.pop()!;
       if (visited.has(node)) continue;
       visited.add(node);
-      const instance = byId.get(node);
+      // Every node is a package id, so the lookup cannot miss.
+      const instance = byId.get(node)!;
       tokens.add(
-        JSON.stringify([
-          "instance",
-          instance?.token ?? node,
-          instance?.checksum ?? null,
-        ]),
+        JSON.stringify(["instance", instance.token, instance.checksum ?? null]),
       );
       for (const { parent, edge } of incoming.get(node) ?? []) {
         tokens.add(edge);

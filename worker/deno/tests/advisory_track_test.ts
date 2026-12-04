@@ -601,12 +601,25 @@ Deno.test("through parseArgs, the command accepts --cargo-minimum-age-hours 24 a
       assertEquals(r.success, false);
       assertStringIncludes(r.message, `scan failed for ${lock}`);
     }
-    const negative = await run(["--cargo-minimum-age-hours", "-1"]);
+    // -1, and the flag with no value (which parseArgs delivers as true).
+    for (const bad of [["-1"], []]) {
+      const r = await run(["--cargo-minimum-age-hours", ...bad]);
+      assertEquals(
+        r.message,
+        "advisory-track: --cargo-minimum-age-hours must be a non-negative number",
+      );
+    }
+    // --review-interval-hours arrives as a number too: 0 and no value are
+    // refused, rather than falling back to the default; 72 is accepted.
+    const noInterval = await run([
+      "--cargo-minimum-age-hours",
+      "24",
+      "--review-interval-hours",
+    ]);
     assertEquals(
-      negative.message,
-      "advisory-track: --cargo-minimum-age-hours must be a non-negative number",
+      noInterval.message,
+      "advisory-track: --review-interval-hours must be a number greater than 0",
     );
-    // --review-interval-hours arrives as a number too: 0 is refused, 168 runs.
     const zero = await run([
       "--cargo-minimum-age-hours",
       "24",
@@ -621,7 +634,7 @@ Deno.test("through parseArgs, the command accepts --cargo-minimum-age-hours 24 a
       "--cargo-minimum-age-hours",
       "24",
       "--review-interval-hours",
-      "168",
+      "72",
     ]);
     assertStringIncludes(weekly.message, `scan failed for ${lock}`);
   } finally {

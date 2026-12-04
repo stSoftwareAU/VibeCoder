@@ -191,6 +191,18 @@ flowchart TD
   flag as absent — evidence: `worker/deno/commands/advisory_qualify.ts`,
   `worker/deno/commands/advisory_track.ts` — reason: fixed in this diff
   (`numericFlagText`; tests drive `parseArgs` into each command)
+- **violation** — Every outcome of a new branch needs a test: a flag given with
+  no value in `advisory-track` was untested — evidence:
+  `worker/deno/commands/advisory_track.ts` — reason: fixed in this diff (no-value
+  cases for `--cargo-minimum-age-hours` and `--review-interval-hours`; the
+  accepted interval is 72, not the 168 default)
+- **violation** — Dead code / Never Fail Silently: an unreachable `?? node`
+  fallback for an instance token — evidence:
+  `worker/deno/lib/cargo_lock_inventory.ts` — reason: fixed in this diff
+  (`byId.get(node)!`)
+- **violation** — DRY: the `--minimum-age-hours` refusal text was written twice
+  — evidence: `worker/deno/commands/advisory_qualify.ts` — reason: fixed in this
+  diff (`MINIMUM_AGE_HOURS_REFUSAL`)
 - **violation** — Fake the service, do not assert the request — evidence:
   `worker/deno/tests/osv_advisory_scan_test.ts` — reason: fixed in this diff
   (the fakes answer by ecosystem, refuse a missing User-Agent with 403 and serve
@@ -214,7 +226,12 @@ flowchart TD
   - no workflow change;
   - no test-only production member;
   - Australian English;
-  - issue-number provenance.
+  - issue-number provenance;
+  - the edited `app` and edge-token expectations fail against the old token
+    shape, and the new `parseArgs` and version-bump tests fail on the base code;
+  - the Cargo.lock regexes each have a hostile-input test;
+  - `docs/ADVISORY-LIFECYCLE.md` documents the path-crate token and numeric
+    flag rules.
 
   Review-enforced rules checked: "Check where you insert", "A named test must
   exist", dummy and "how" tests, and documentation-drift scoping.
@@ -249,9 +266,9 @@ flowchart TD
     - the command-level `--cargo-minimum-age-hours` validation;
     - an unsupported basename;
     - `parseArgs([...])` driven into `advisoryTrackCommand.execute`:
-      `--cargo-minimum-age-hours 24` and `0` reach the scan, `-1` is refused,
-      and a numeric `--review-interval-hours` of `0` is refused while `168`
-      reaches the scan.
+      `--cargo-minimum-age-hours 24` and `0` reach the scan, while `-1` and no
+      value are refused. `--review-interval-hours` of `0` or with no value is
+      refused, and `72` reaches the scan.
 - **Edited tests:**
   - The `advisory_qualify_test.ts` lock paths `base.lock` and `cand.lock` became
     `base/deno.lock` and `cand/deno.lock`, because the parser is now chosen by
@@ -283,6 +300,7 @@ flowchart TD
   the new tests kept, four tests fail: the version-bump qualification test, both
   `parseArgs` command tests, and the edited root-edge expectation. With the
   raw string back in the edge token, the qualified path-crate bump test fails.
+  The no-value `advisory-track` cases fail against the command at `86038df5`.
   All pass with the fix.
 - **CLI reproduction:** `deno run … mod.ts advisory-qualify --base-lock
   b/Cargo.lock --candidate-lock c/Cargo.lock --minimum-age-hours <h>
