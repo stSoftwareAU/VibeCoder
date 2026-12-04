@@ -437,7 +437,8 @@ export async function runBumpDeps(
       status: "rejected_by_quarantine",
       files: [],
       output: "",
-      rejectionReason: "The effective release-age quarantine is invalid; the bump was not run.",
+      rejectionReason:
+        "The effective release-age quarantine is invalid; the bump was not run.",
     };
   }
 
