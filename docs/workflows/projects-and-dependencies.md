@@ -15,9 +15,11 @@ issues that share a branch: at most **one PR (Pull Request) per target branch**
 (default + one per milestone), so more milestones = more concurrent PRs. Issues
 can **depend** on others (`Depends on`) or be **parents** of sub-issues (task
 list in body); the worker only picks **ready** issues (deps closed, children
-closed). **Circular deps** (A→B→C→A): detected, never picked, and **reported**
-on GitHub with a comment + label so you can fix them. All workflow labels are
-**auto-created** with consistent colours and descriptions.
+closed). **Circular deps** (A→B→C→A): the lowest-numbered member is worked
+first and the rest wait on it; the milestone deadlock scan records that order
+once as an evidence comment on the released member, with no label. Only a loop
+through a deployment prerequisite gets an owner question. All workflow labels
+are **auto-created** with consistent colours and descriptions.
 
 ```mermaid
 flowchart TD
@@ -29,7 +31,7 @@ flowchart TD
   subgraph issueState [When selecting an issue]
     Ready["✅ Ready: pick this one"]
     Blocked["❌ Blocked: skip"]
-    Circular["⚠️ Circular: skip + comment + label"]
+    Circular["⚠️ Circular: lowest member worked, rest wait"]
   end
   oneRepo --> issueState
   style oneRepo fill:#c8e4f0,stroke:#1d4a6a,color:#1a1a1a
@@ -156,15 +158,24 @@ because each is waiting on another in the cycle.
    that also waits on an open issue _outside_ its cycle is a real wait and stays
    blocked. A member held by a deployment prerequisite stays blocked too: only a
    production deployment meets that wait (Issue #5725).
-3. **Never hand back** — A pure `Depends on` loop is ordered by the worker with
-   no label or comment: an issue the worker cannot order itself is a Vibe Coder
-   bug, not a human task (Issue #4298). The only exception is a loop through a
-   deployment prerequisite, which gets one owner question comment and still no
-   label or hand-back (see
+3. **Never hand back** — A pure `Depends on` loop is ordered by the worker and
+   is never handed to a human: an issue the worker cannot order itself is a
+   Vibe Coder bug, not a human task (Issue #4298). The milestone deadlock scan
+   writes one evidence record comment on the released member (the lowest
+   releasable member), opening with a `cycle-order` marker. It lists the loop's
+   `Depends on` edges and the order, and states that no prerequisite was
+   removed. The record is written once per loop shape and again only when the
+   loop changes, so restarts and concurrent scans settle to one comment. The
+   order is re-derived each scan from the current issue bodies, and the worker
+   never removes a `Depends on` line itself. The record adds no label, no
+   question and no hand-back. The only owner question is for a loop through a
+   deployment prerequisite, which still gets one question comment and no label
+   or hand-back (see
    [Deployment deadlocks](#-deployment-deadlocks-issue-5725)).
 
 **Summary:** Detect circular dependencies; work the lowest-numbered member
-first; let the rest follow as ordinary dependencies.
+first; let the rest follow as ordinary dependencies; record that order once as
+evidence.
 
 ### 🚚 Deployment deadlocks (Issue #5725)
 
@@ -213,11 +224,14 @@ available; a release tag alone is not evidence that the tooling is deployed.
 
 **Recovery state.** The blocker fingerprint is the first 12 hex characters of
 SHA-256 over the deadlock's kind, milestone, held issue, prerequisite and
-waiting issues (for a loop, its edges). The record is the marker comment on the
-issue, so it survives restarts. It is honoured only as the first line of a
-comment by a fleet account; a quoted or non-fleet marker is ignored and the
-recovery applies again. Two scans that race can both post; each re-reads the
-thread after posting and, when an earlier fleet-authored record for the same
+waiting issues (for a loop, its edges). The marker `action` is `detach`,
+`owner-question` or `cycle-order`. The `cycle-order` record for a pure
+`Depends on` loop has a fingerprint over the loop's edges alone. The record is
+the marker comment on the issue, so it survives restarts. It is honoured only
+as the first line of a comment by a fleet account; a quoted or non-fleet marker
+is ignored and the recovery applies again. Two scans that race can both post;
+each re-reads the thread after posting and, when an earlier fleet-authored
+record for the same
 blocker exists, deletes only the comment it just created, so one record remains.
 The scan re-checks on every pass, whether or not the repository has an open
 milestone: an unchanged fingerprint repeats no action, and a changed one is
@@ -225,22 +239,30 @@ handled afresh. No agent run is involved, because the dependency gate already
 refuses held issues.
 
 **Loops through a deployment edge.** A pure `Depends on` loop keeps the
-circular-dependency handling above (lowest-numbered member first, no question).
-When open issues wait on each other in a loop that includes a
-`Requires deployment of #N` edge between two open issues (for example V requires
-deployment of N, and N depends on V), no eligible next action exists: the
-deployment edge can only be met after N closes and deploys, and N waits on the
-loop. The loop is reported only when the ordering rule above can release
-none of its members: while its lowest-numbered `Depends on` cycle member has no
-deployment prerequisite on an open issue and waits only on that cycle, that
-member is worked first and the loop is checked again once it closes. Choosing
-which prerequisite goes is a product decision, so the worker
-posts one question comment on the loop's lowest-numbered issue (marker action
-`owner-question`) listing the edges and alternatives: remove a deployment line,
-remove a `Depends on` line that is not a real prerequisite, or split the
-verification into its own issue. It removes no prerequisite itself, adds no
-label (no `needs-human`), leaves the issues open and held, carries on with
-unrelated work, re-checks every scan, and asks again only if the loop changes.
+circular-dependency handling above: its order is recorded once as a
+`cycle-order` evidence record and it gets no question. When open issues wait on
+each other in a loop that includes a `Requires deployment of #N` edge between
+two open issues (for example V requires deployment of N, and N depends on V), no
+eligible next action exists: the deployment edge can only be met after N closes
+and deploys, and N waits on the loop. The deadlock scan decides whether the loop
+is reported using the same single rule work selection uses
+(`releasedCycleMembers` in
+[`issue_dependencies.ts`](../../worker/deno/lib/issue_dependencies.ts)), fed with
+blockers derived from the dependency graph. A member is not counted as
+releasable when it has a closed deployment prerequisite that lacks production
+deployment evidence, when it carries a label that work selection refuses (for
+example `needs-human`), or when it has a cross-repo dependency (treated as
+blocking because the scan does not read other repos). Sub-issues are not
+modelled by the scan. The loop is reported only when that rule releases none of
+its members; otherwise the lowest releasable member is worked first and the loop
+is checked again once it closes. Choosing which prerequisite goes is a product
+decision, so when the loop is reported the worker posts one question comment on
+the loop's lowest-numbered issue (marker action `owner-question`) listing the
+edges and alternatives: remove a deployment line, remove a `Depends on` line that
+is not a real prerequisite, or split the verification into its own issue. It
+removes no prerequisite itself, adds no label (no `needs-human`), leaves the
+issues open and held, carries on with unrelated work, re-checks every scan, and
+asks again only if the loop changes.
 
 ```mermaid
 flowchart TD

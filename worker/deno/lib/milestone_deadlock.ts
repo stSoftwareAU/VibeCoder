@@ -39,6 +39,13 @@ export interface DeadlockOpenIssue {
    * can land (Issue #5725 deployment prerequisites). Absent when there are none.
    */
   requiresDeploymentOf?: readonly number[];
+  /** Label names on the issue (Issue #5725). Absent when not read. */
+  labels?: readonly string[];
+  /**
+   * Cross-repo `owner/repo#N` dependency references (Issue #5725). The hold
+   * ignores them; the ordering rule treats each as blocking.
+   */
+  externalDependsOn?: readonly string[];
 }
 
 /** A closed issue that some open issue depends on. */
@@ -49,7 +56,8 @@ export interface DeadlockClosedDependency {
 }
 
 /** The issue data the detector reads. All numbers are same-repo: the hold
- * applies only to same-repo dependencies, so callers drop cross-repo refs. */
+ * applies only to same-repo dependencies, so callers drop cross-repo refs and
+ * carry them in each issue's `externalDependsOn` instead. */
 export interface MilestoneDependencyGraph {
   openIssues: readonly DeadlockOpenIssue[];
   closedDependencies: readonly DeadlockClosedDependency[];
@@ -61,6 +69,13 @@ export interface MilestoneDependencyGraph {
    * is still open. Absent on graphs built before that lookup.
    */
   landedDependencies?: readonly number[];
+  /**
+   * Closed deployment prerequisites with successful production deployment
+   * evidence (Issue #5725). Absent means none is treated as deployed, as the
+   * deployment gate does. The deadlock detector does not read it; the ordering
+   * rule in `milestone_deadlock_recovery.ts` does.
+   */
+  deployedDependencies?: readonly number[];
 }
 
 /** One deadlocked milestone. */

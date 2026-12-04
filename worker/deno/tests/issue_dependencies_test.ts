@@ -16,6 +16,7 @@ import { assertEquals, assertExists } from "@std/assert";
 import {
   buildDependencyGraph,
   checkParentBlocked,
+  type DependencyBlocker,
   type DependencyNode,
   extractDependencyReferences,
   extractSubIssueReferences,
@@ -25,6 +26,7 @@ import {
   type IssueState,
   normaliseIssueState,
   type ParentBlockedResult,
+  releasedCycleMembers,
   resolveWorkOrder,
   stripCodeSpans,
 } from "../lib/issue_dependencies.ts";
@@ -1569,3 +1571,103 @@ Deno.test(
     assertEquals(stateCalls.length, 0);
   },
 );
+
+// =============================================================================
+// releasedCycleMembers (Issues #4298 and #5725)
+// =============================================================================
+
+/** A same-repo `Depends on` blocker for `releasedCycleMembers` fixtures. */
+function sameRepoBlocker(
+  number: number,
+  extra: Partial<DependencyBlocker> = {},
+): DependencyBlocker {
+  return { repo: "owner/repo", number, kind: "depends-on", ...extra };
+}
+
+/** The two-member `Depends on` loop #10 <-> #11. */
+const PAIR_LOOP: DependencyNode[] = [
+  { issueNumber: 10, dependsOn: [11], state: "OPEN" },
+  { issueNumber: 11, dependsOn: [10], state: "OPEN" },
+];
+
+Deno.test("releasedCycleMembers - releases the lowest-numbered member of a pure loop", () => {
+  const blockers = new Map<number, DependencyBlocker[]>([
+    [10, [sameRepoBlocker(11)]],
+    [11, [sameRepoBlocker(10)]],
+  ]);
+  assertEquals(
+    releasedCycleMembers("owner/repo", PAIR_LOOP, (n) => blockers.get(n)),
+    [10],
+  );
+});
+
+Deno.test("releasedCycleMembers - a lowest member that also waits off the cycle is not released", () => {
+  const nodes: DependencyNode[] = [
+    { issueNumber: 10, dependsOn: [11, 99], state: "OPEN" },
+    { issueNumber: 11, dependsOn: [10], state: "OPEN" },
+    { issueNumber: 99, dependsOn: [], state: "OPEN" },
+  ];
+  const blockers = new Map<number, DependencyBlocker[]>([
+    [10, [sameRepoBlocker(11), sameRepoBlocker(99)]],
+    [11, [sameRepoBlocker(10)]],
+  ]);
+  assertEquals(
+    releasedCycleMembers("owner/repo", nodes, (n) => blockers.get(n)),
+    [],
+  );
+});
+
+Deno.test("releasedCycleMembers - a pending deployment prerequisite blocks release, and its control releases", () => {
+  const pending = new Map<number, DependencyBlocker[]>([
+    [10, [sameRepoBlocker(11, { deploymentPending: true })]],
+    [11, [sameRepoBlocker(10)]],
+  ]);
+  assertEquals(
+    releasedCycleMembers("owner/repo", PAIR_LOOP, (n) => pending.get(n)),
+    [],
+  );
+  const control = new Map<number, DependencyBlocker[]>([
+    [10, [sameRepoBlocker(11)]],
+    [11, [sameRepoBlocker(10)]],
+  ]);
+  assertEquals(
+    releasedCycleMembers("owner/repo", PAIR_LOOP, (n) => control.get(n)),
+    [10],
+  );
+});
+
+Deno.test("releasedCycleMembers - a blocker in another repository is not released, and its control releases", () => {
+  const foreign = new Map<number, DependencyBlocker[]>([
+    [10, [{ repo: "other/repo", number: 11, kind: "depends-on" }]],
+    [11, [sameRepoBlocker(10)]],
+  ]);
+  assertEquals(
+    releasedCycleMembers("owner/repo", PAIR_LOOP, (n) => foreign.get(n)),
+    [],
+  );
+  const control = new Map<number, DependencyBlocker[]>([
+    [10, [{ repo: "owner/repo", number: 11, kind: "depends-on" }]],
+    [11, [sameRepoBlocker(10)]],
+  ]);
+  assertEquals(
+    releasedCycleMembers("owner/repo", PAIR_LOOP, (n) => control.get(n)),
+    [10],
+  );
+});
+
+Deno.test("releasedCycleMembers - a member with no blocker list is not released (Issue #5725)", () => {
+  assertEquals(
+    releasedCycleMembers(
+      "owner/repo",
+      PAIR_LOOP,
+      (n) => n === 10 ? undefined : [sameRepoBlocker(10)],
+    ),
+    [],
+  );
+  assertEquals(
+    releasedCycleMembers("owner/repo", PAIR_LOOP, (n) => [
+      sameRepoBlocker(n === 10 ? 11 : 10),
+    ]),
+    [10],
+  );
+});
