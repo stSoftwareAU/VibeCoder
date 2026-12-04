@@ -1,12 +1,13 @@
 {
   "issue": 5725,
   "chunk": "top-up-5725",
-  "title": "top-up: deployment prerequisite parser",
+  "title": "top-up: deployment prerequisite parser and deadlock recovery",
   "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5725",
-  "definition": "module added so a verification issue can declare that another issue's code must be on the default branch: deployment_prerequisites.ts (#5725)",
+  "definition": "modules added so a verification issue can declare that another issue's code must be deployed, and so a deployment deadlock or loop is recovered without repeat agent runs: deployment_prerequisites.ts, milestone_deadlock_recovery.ts (#5725)",
   "status": "claimed",
   "paths": [
-    "worker/deno/lib/deployment_prerequisites.ts"
+    "worker/deno/lib/deployment_prerequisites.ts",
+    "worker/deno/lib/milestone_deadlock_recovery.ts"
   ],
   "sweptAt": "4b93102e90ca991e5427d68e7e381c4a9684a311"
 }
