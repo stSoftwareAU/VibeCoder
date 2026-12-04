@@ -860,3 +860,78 @@ Deno.test("effectiveQuarantineHours - takes the longer of fleet and configured, 
     49,
   );
 });
+
+Deno.test("runBumpDeps refuses overflowing or excessive configured ages before modifying files", async () => {
+  for (
+    const age of ["9".repeat(400), `P${"9".repeat(400)}D`, "P400000000D"]
+  ) {
+    const b = await bumpWithAge(
+      JSON.stringify({ minimumDependencyAge: age }),
+      "2026-11-30T23:55:00Z",
+    );
+    assertEquals(b.result.status, "rejected_by_quarantine");
+    assertStringIncludes(b.result.rejectionReason ?? "", "must be finite");
+    assertEquals(b.working, b.before);
+    assertEquals(b.committed, b.before);
+  }
+});
+
+Deno.test("runBumpDeps exports the configured window so the script selects an aged predecessor", async () => {
+  const now = new Date("2026-12-01T00:00:00Z");
+  const releases = [
+    { version: "5.6.2", publishedAt: "2026-11-29T00:00:00Z" },
+    { version: "5.6.1", publishedAt: "2026-11-24T00:00:00Z" },
+  ];
+  let working = "5.0.0";
+  let committed = working;
+  const result = await runBumpDeps(
+    { repoPath: "/tmp/repo" },
+    makeDeps({
+      readConfiguredAge: () =>
+        Promise.resolve(
+          readConfiguredMinimumDependencyAge(
+            '{"minimumDependencyAge":"P7D"}',
+            "deno.json",
+            now,
+          ),
+        ),
+      runScript: (_cwd, _path, env) => {
+        const hours = Number(env.VIBE_BUMP_QUARANTINE_HOURS);
+        const selected = releases.find((release) =>
+          now.getTime() - Date.parse(release.publishedAt) >= hours * 3_600_000
+        );
+        if (selected) working = selected.version;
+        return Promise.resolve({ exitCode: 0, output: "" });
+      },
+      getModifiedFiles: () =>
+        Promise.resolve(working === committed ? [] : ["deno.json"]),
+      auditBumpedVersions: (_cwd, _files, hours, cutoffMs) =>
+        auditBumpDiff(
+          `--- a/deno.json
++++ b/deno.json
++    "chalk": "npm:chalk@${working}"
+`,
+          hours,
+          {
+            now: () => now,
+            fetchPublishTime: (spec) =>
+              Promise.resolve(
+                releases.find((r) => r.version === spec.version)?.publishedAt,
+              ),
+          },
+          cutoffMs,
+        ),
+      revertWorkingTree: () => {
+        working = committed;
+        return Promise.resolve();
+      },
+      commitFiles: () => {
+        committed = working;
+        return Promise.resolve({ ok: true, value: "cafebabe" });
+      },
+    }),
+  );
+  assertEquals(result.status, "applied");
+  assertEquals(working, "5.6.1");
+  assertEquals(committed, "5.6.1");
+});

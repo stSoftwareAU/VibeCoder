@@ -42,6 +42,7 @@ import {
   withRequestTimeout,
 } from "./bounded_fetch.ts";
 import { fetchNpmTimeData } from "./npm_package_age.ts";
+import { isValidDependencyAgeHours } from "./deno_minimum_dependency_age.ts";
 import { scanBumpDiff } from "./bump_diff_scan.ts";
 import type {
   BumpedSpecifier,
@@ -187,9 +188,21 @@ export function evaluateSpecifierAge(
   now: Date,
   cutoffMs?: number,
 ): BumpAgeVerdict {
-  const floor = Number.isFinite(quarantineHours) && quarantineHours > 0
-    ? quarantineHours
-    : 0;
+  const floor = quarantineHours;
+  if (
+    !isValidDependencyAgeHours(floor) || floor === 0 ||
+    !Number.isFinite(now.getTime()) ||
+    (cutoffMs !== undefined && !Number.isFinite(new Date(cutoffMs).getTime()))
+  ) {
+    return {
+      specifier: spec,
+      eligible: false,
+      indeterminate: false,
+      ageHours: null,
+      publishedAt: publishedAt ?? null,
+      reason: `Invalid release-age quarantine or clock for ${label(spec)}.`,
+    };
+  }
 
   const publishedMs = publishedAt ? Date.parse(publishedAt) : Number.NaN;
   if (Number.isNaN(publishedMs)) {
@@ -209,6 +222,7 @@ export function evaluateSpecifierAge(
   const afterCutoff = cutoffMs !== undefined && publishedMs > cutoffMs;
   const eligible = ageHours >= floor && !afterCutoff;
   const ageText = `${ageHours.toFixed(1)}h old`;
+  const eligibility = new Date(publishedMs + floor * 3_600_000);
   return {
     specifier: spec,
     eligible,
@@ -222,9 +236,9 @@ export function evaluateSpecifierAge(
         new Date(cutoffMs!).toISOString()
       }; this version is ineligible while that cutoff remains configured.`
       : `${label(spec)} is only ${ageText} (< ${floor}h quarantine); ` +
-        `earliest eligibility ${
-          new Date(publishedMs + floor * 3_600_000).toISOString()
-        }.`,
+        (Number.isFinite(eligibility.getTime())
+          ? `earliest eligibility ${eligibility.toISOString()}.`
+          : "earliest eligibility is outside the supported date range."),
   };
 }
 

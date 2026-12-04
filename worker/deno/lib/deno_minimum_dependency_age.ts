@@ -117,6 +117,14 @@ export function parseMinimumDependencyAgeHours(
   return weeks * 168 + days * 24 + hours + minutes / 60 + seconds / 3600;
 }
 
+/** Technical input bound: a century is ample for a release-age window. */
+export const MAX_DEPENDENCY_AGE_HOURS = 100 * 366 * 24;
+
+export function isValidDependencyAgeHours(hours: number): boolean {
+  return Number.isFinite(hours) && hours >= 0 &&
+    hours <= MAX_DEPENDENCY_AGE_HOURS;
+}
+
 /** What a repository's own `minimumDependencyAge` setting asks for. */
 export type ConfiguredDependencyAge =
   | { kind: "absent" }
@@ -173,14 +181,27 @@ export function readConfiguredMinimumDependencyAge(
   }
 
   const hours = parseMinimumDependencyAgeHours(age);
-  if (hours !== null) return { kind: "hours", hours, source };
+  if (hours !== null) {
+    if (!isValidDependencyAgeHours(hours)) {
+      return invalid(
+        `the age must be finite and at most ${MAX_DEPENDENCY_AGE_HOURS} hours`,
+      );
+    }
+    return { kind: "hours", hours, source };
+  }
 
   if (typeof age === "string" && /^\d{4}-\d{2}-\d{2}/.test(age.trim())) {
     const cutoff = Date.parse(age.trim());
     if (Number.isFinite(cutoff)) {
+      const hours = Math.max(0, (now.getTime() - cutoff) / 3_600_000);
+      if (!isValidDependencyAgeHours(hours)) {
+        return invalid(
+          `the cutoff implies an age exceeding ${MAX_DEPENDENCY_AGE_HOURS} hours or an invalid clock`,
+        );
+      }
       return {
         kind: "hours",
-        hours: Math.max(0, (now.getTime() - cutoff) / 3_600_000),
+        hours,
         cutoffMs: cutoff,
         source,
       };

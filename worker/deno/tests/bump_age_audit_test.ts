@@ -788,3 +788,24 @@ Deno.test("unreadableBumpAgeAudit - a diff that cannot be read is not ok", () =>
   assertStringIncludes(result.reason, "could not be read");
   assertStringIncludes(result.reason, "no HEAD");
 });
+
+Deno.test("invalid quarantine windows fail closed even when the release time is unavailable", () => {
+  for (const hours of [Infinity, NaN, 0, -1, 400_000_000 * 24]) {
+    const verdict = evaluateSpecifierAge(CHALK, undefined, hours, NOW);
+    assertEquals(verdict.eligible, false);
+    assertEquals(verdict.indeterminate, false);
+    assertStringIncludes(verdict.reason, "Invalid release-age quarantine");
+  }
+});
+
+Deno.test("a release near the maximum representable date cannot crash the audit", () => {
+  const verdict = evaluateSpecifierAge(
+    CHALK,
+    new Date(8.64e15).toISOString(),
+    24,
+    NOW,
+  );
+  assertEquals(verdict.eligible, false);
+  assertEquals(verdict.indeterminate, false);
+  assertStringIncludes(verdict.reason, "outside the supported date range");
+});

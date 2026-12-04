@@ -43,7 +43,10 @@ import type { BumpAgeAuditResult } from "./bump_age_audit.ts";
 import { truncateLogTail } from "./log_tail.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 import { redactedTail } from "./redacted_text.ts";
-import type { ConfiguredDependencyAge } from "./deno_minimum_dependency_age.ts";
+import {
+  type ConfiguredDependencyAge,
+  isValidDependencyAgeHours,
+} from "./deno_minimum_dependency_age.ts";
 
 // =============================================================================
 // Types
@@ -428,6 +431,15 @@ export async function runBumpDeps(
     params.quarantineHours ?? DEFAULT_BUMP_QUARANTINE_HOURS,
     configured,
   );
+
+  if (!isValidDependencyAgeHours(quarantineHours) || quarantineHours === 0) {
+    return {
+      status: "rejected_by_quarantine",
+      files: [],
+      output: "",
+      rejectionReason: "The effective release-age quarantine is invalid; the bump was not run.",
+    };
+  }
 
   const env: Record<string, string> = {
     GH_TOKEN_HAS_WORKFLOW_SCOPE: params.hasWorkflowScope ? "true" : "false",
