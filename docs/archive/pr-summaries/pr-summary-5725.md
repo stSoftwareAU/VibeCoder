@@ -61,9 +61,10 @@ reconciliation or evidence record (see Acceptance Criteria). Part of #5725.
 - **Departures from existing rules.** The circular-dependency doc's "no label or
   comment asks a human" rule now names its one exception, the deployment loop
   question, which still adds no label.
-- **Failure handling.** A detach-check or edit failure falls back to the partial
-  rollup. If the comment fails after the edit, the worker logs a warn saying the
-  detach is unrecorded.
+- **Failure handling.** The worker verifies its trusted intent comment before removing
+  the milestone. A failed check, record write or edit falls back to the partial
+  rollup. If a scan stops after recording intent, the next scan preserves the
+  current assignment and uses the partial rollup when the issue is still in M.
 
 ### Undiscoverable Facts
 
@@ -87,7 +88,7 @@ Backend and docs only; no UI files.
 ```mermaid
 flowchart TD
   S["Milestone deadlock scan (every pass)"] --> D{"Deployment deadlock,<br/>V alone in its milestone?"}
-  D -->|"yes, per-milestone listing = [V],<br/>no detach recorded for this blocker"| X["Detach V + marker comment"]
+  D -->|"yes, per-milestone listing = [V],<br/>no detach recorded for this blocker"| X["Record intent then detach V"]
   D -->|"other open issues,<br/>or detach already recorded"| R["Partial rollup (existing dedup)"]
   D -->|"listing no longer holds V"| N["Nothing"]
   S --> L{"Open issues loop through<br/>a deployment edge?"}
@@ -149,7 +150,8 @@ Issue numbers the diff cites as provenance:
   mechanisms. — evidence:
   `worker/deno/tests/milestone_deadlock_recovery_test.ts::blockerFingerprint - 12 hex characters, stable, and sensitive to the blocker`,
   `worker/deno/tests/milestone_deadlock_recovery_test.ts::raiseDeadlockPartialRollups - a detach marker on the second comment page is still found, so the rollup applies (Issue #5725)`,
-  the concurrent-scan tests in that file,
+  the failed-intent-write, restart, re-attachment, failed-edit and concurrent-scan
+  regressions in that file,
   `worker/deno/tests/deployment_prerequisite_gate_test.ts` (held issues get no
   agent run) — reviewer: partial — reason: the reviewer's gaps were racing scans
   posting duplicate comments and fingerprints covering only detach and question.

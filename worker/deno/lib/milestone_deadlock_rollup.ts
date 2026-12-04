@@ -472,8 +472,18 @@ export async function raiseDeadlockPartialRollups(
           );
         }
         if (detach) {
-          let removed = true;
           try {
+            const ownsAttempt = await postRecoveryComment(
+              o.repo,
+              deadlock.heldIssue,
+              renderDetachComment(deadlock, fingerprint),
+              fingerprint,
+              "detach",
+              o.ghCommandFn,
+              o.authorOptions ?? {},
+              o.log,
+            );
+            if (!ownsAttempt) continue;
             await o.ghCommandFn([
               "issue",
               "edit",
@@ -482,41 +492,6 @@ export async function raiseDeadlockPartialRollups(
               o.repo,
               "--remove-milestone",
             ]);
-          } catch (err) {
-            // The milestone was not changed, so the rollup is the remedy.
-            removed = false;
-            const message = err instanceof Error ? err.message : String(err);
-            logAt(
-              o.log,
-              "warn",
-              `could not detach #${deadlock.heldIssue} from ` +
-                `'${deadlock.milestone}' in ${o.repo}: ${message}; raising ` +
-                `the partial rollup instead (Issue #5725)`,
-            );
-          }
-          if (removed) {
-            try {
-              await postRecoveryComment(
-                o.repo,
-                deadlock.heldIssue,
-                renderDetachComment(deadlock, fingerprint),
-                fingerprint,
-                "detach",
-                o.ghCommandFn,
-                o.authorOptions ?? {},
-                o.log,
-              );
-            } catch (err) {
-              const message = err instanceof Error ? err.message : String(err);
-              logAt(
-                o.log,
-                "warn",
-                `detached #${deadlock.heldIssue} from '${deadlock.milestone}' ` +
-                  `in ${o.repo} but could not record it: ${message}; a ` +
-                  `re-attachment would be detached again (Issue #5725)`,
-              );
-              continue;
-            }
             o.log(
               `Detached #${deadlock.heldIssue} from milestone ` +
                 `'${deadlock.milestone}' in ${o.repo}: its only open issue ` +
@@ -525,6 +500,14 @@ export async function raiseDeadlockPartialRollups(
                 `Issue #5725)`,
             );
             continue;
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            logAt(
+              o.log,
+              "warn",
+              `could not detach #${deadlock.heldIssue} from '${deadlock.milestone}' ` +
+                `in ${o.repo}: ${message}; raising the partial rollup instead (Issue #5725)`,
+            );
           }
         }
       }

@@ -17,7 +17,7 @@
  * ```mermaid
  * flowchart TD
  *   A[deadlock detected] --> B{only open issue in its milestone?}
- *   B -- yes, no detach recorded --> C[remove milestone + comment with marker]
+ *   B -- yes, no detach recorded --> C[record intent then remove milestone]
  *   B -- no, or already detached once --> D[partial rollup]
  *   E[open issues wait on each other via deployment] --> F{question already asked?}
  *   F -- no --> G[one owner question with marker]
@@ -181,8 +181,8 @@ export async function readRecoveryRecords(
  * can both read "no record" and both post. After the write, if a trusted
  * record with the same fingerprint and action and a lower comment id exists,
  * this scan lost the race and removes only the comment it created. A failure
- * of the post itself throws; a failure of the settle step leaves the comment
- * (a duplicate is better than none).
+ * to verify ownership throws, leaving the comment for a later scan. Only
+ * the owner of the earliest trusted record may perform the detach.
  */
 export async function postRecoveryComment(
   repo: string,
@@ -193,7 +193,7 @@ export async function postRecoveryComment(
   ghCommandFn: GhCommandFn,
   authorOptions: AlertDedupAuthorOptions,
   log: (message: string, level?: string) => void,
-): Promise<void> {
+): Promise<boolean> {
   const output = await ghCommandFn([
     "issue",
     "comment",
@@ -205,52 +205,47 @@ export async function postRecoveryComment(
   ]);
   const idMatch = /#issuecomment-(\d+)/.exec(output);
   if (!idMatch) {
-    logAt(
-      log,
-      "warn",
-      `could not read the id of the ${action} comment posted on ` +
-        `${repo}#${issue} from '${output.trim()}'; a concurrent duplicate ` +
-        `cannot be removed (Issue #5725)`,
+    throw new Error(
+      `could not verify the ${action} comment id on ${repo}#${issue}`,
     );
-    return;
   }
   const ownId = Number(idMatch[1]);
-  try {
-    const records = await readIdentifiedRecords(
-      repo,
-      issue,
-      ghCommandFn,
-      authorOptions,
-      log,
+  const records = await readIdentifiedRecords(
+    repo,
+    issue,
+    ghCommandFn,
+    authorOptions,
+    log,
+  );
+  if (
+    !records.some((r) =>
+      r.id === ownId && r.fingerprint === fingerprint && r.action === action
+    )
+  ) {
+    throw new Error(
+      `could not verify trusted ${action} comment ${ownId} on ${repo}#${issue}`,
     );
-    const earlier = records.some((r) =>
-      r.fingerprint === fingerprint && r.action === action && r.id < ownId
-    );
-    if (!earlier) return;
-    const error = await deleteIssueComment(repo, ownId, ghCommandFn);
-    if (error) {
-      logAt(
-        log,
-        "warn",
-        `could not remove this scan's duplicate ${action} comment ${ownId} ` +
-          `on ${repo}#${issue}: ${error.message} (Issue #5725)`,
-      );
-      return;
-    }
-    log(
-      `a concurrent scan already recorded ${action} for blocker ` +
-        `${fingerprint} on ${repo}#${issue}; removed this scan's duplicate ` +
-        `comment ${ownId} (Issue #5725)`,
-    );
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
+  }
+  const earlier = records.some((r) =>
+    r.fingerprint === fingerprint && r.action === action && r.id < ownId
+  );
+  if (!earlier) return true;
+  const error = await deleteIssueComment(repo, ownId, ghCommandFn);
+  if (error) {
     logAt(
       log,
       "warn",
-      `could not check ${repo}#${issue} for a concurrent ${action} comment: ` +
-        `${message}; leaving comment ${ownId} in place (Issue #5725)`,
+      `could not remove this scan's duplicate ${action} comment ${ownId} ` +
+        `on ${repo}#${issue}: ${error.message} (Issue #5725)`,
     );
+    return false;
   }
+  log(
+    `a concurrent scan already recorded ${action} for blocker ` +
+      `${fingerprint} on ${repo}#${issue}; removed this scan's duplicate ` +
+      `comment ${ownId} (Issue #5725)`,
+  );
+  return false;
 }
 
 /**
@@ -274,7 +269,7 @@ export function isDetachCandidate(
 /**
  * Whether the worker may detach the held issue from the milestone: a
  * {@link isDetachCandidate}, and no detach already recorded for this blocker (a
- * recorded detach means a person put the issue back; the rollup applies then).
+ * recorded attempt also covers an interrupted edit or a human re-attachment).
  */
 export function canDetachVerification(
   d: MilestoneDeadlock,
@@ -479,7 +474,7 @@ export function renderDetachComment(
   return [
     recoveryMarker(fingerprint, "detach"),
     "",
-    `The worker removed #${d.heldIssue} from milestone '${d.milestone}' ` +
+    `The worker reserved one attempt to remove #${d.heldIssue} from milestone '${d.milestone}' ` +
     `because it is that milestone's only open issue and it requires ` +
     `deployment of #${d.closedDependency}, which is merged into ` +
     `'${d.milestone}' but not yet deployed. The milestone could not complete ` +
@@ -490,11 +485,11 @@ export function renderDetachComment(
     `- The deployment gate keeps #${d.heldIssue} held, without agent runs, ` +
     `until successful production deployment evidence contains ` +
     `#${d.closedDependency}.`,
-    `- The milestone now completes through its normal rollup, review and CI ` +
+    `- After removal, the milestone can complete through its normal rollup, review and CI ` +
     `gates.`,
-    `- To undo this, put the issue back in the milestone. The worker will ` +
-    `not detach it again for the same blocker and raises the partial ` +
-    `rollup instead.`,
+    `- If the issue remains in the milestone or you put it back, the worker will ` +
+    `use the partial ` +
+    `rollup for this blocker.`,
   ].join("\n");
 }
 

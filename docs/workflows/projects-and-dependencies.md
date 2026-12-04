@@ -181,9 +181,9 @@ still open, and that milestone cannot close until the open issue is done.
    edges. This is deterministic, so no agent run is needed to find it.
 2. **Detach a lone verification issue** — When the held issue V is its milestone
    M's only open issue (checked against the repo-wide open listing, then
-   confirmed against a per-milestone open listing), the worker removes V from M
-   (`gh issue edit --remove-milestone`) instead of raising a rollup, and posts
-   one comment on V opening with
+   confirmed against a per-milestone open listing), the worker first records one detach attempt
+   in a fleet-authored comment on V. Only the scan that verifies ownership of
+   the earliest matching record removes V from M. The comment opens with
    `<!-- vibe-deadlock-recovery fingerprint="<12 hex>" action="detach" -->`. V's
    body, dependencies and acceptance criteria are untouched; the deployment gate
    keeps holding V without agent runs until successful production deployment
@@ -192,7 +192,7 @@ still open, and that milestone cannot close until the open issue is done.
    listing no longer holds V (another scan or a person already moved it), the
    worker neither detaches nor raises a rollup for it.
 3. **Respect re-attachment** — If a fleet-authored detach record with the same
-   fingerprint exists and V is back in M, the worker does not detach again; it
+   fingerprint exists and V is in M (after an interrupted attempt or re-attachment), the worker does not detach again; it
    raises the partial rollup instead.
 4. **Raise the partial rollup** — If M still has other open issues (or after a
    re-attachment), the worker raises the milestone's partial rollup (Issue
