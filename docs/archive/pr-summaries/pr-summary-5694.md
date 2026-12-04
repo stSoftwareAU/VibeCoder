@@ -24,7 +24,7 @@ Closes #5694.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@fc8837cda5a7, milestone/regression-contract-review-and-learning@2cf464411f30 — since 2026-12-01T00:55:55Z (issue opened) — 0 overlapping, 0 cited by an owner, 0 delivered by this issue. Classification: **actionable**. An earlier run deferred the issue on #5692; #5692 is now closed, and its PR #5696 merged and was synced into the milestone branch (commit f79b4bd71f).
+- Intent revalidation: clear — reviewed main@21c1d590f9b9, milestone/regression-contract-review-and-learning@444fbbb71a71 — since 2026-12-01T00:55:55Z (issue opened) — 0 overlapping, 0 cited by an owner, 0 delivered by this issue. Classification: **actionable**. The branch merges that milestone head (444fbbb71a) cleanly. An earlier run deferred the issue on #5692; #5692 is now closed, and its PR #5696 merged and was synced into the milestone branch (commit f79b4bd71f).
 - The defined `spec-reviewer` and `standards-reviewer` agents failed with HTTP 429 (`You've reached your Fable limit`). Both reviews were re-run as general-purpose sub-agents with the same brief and inputs.
 
 ## Evidence
@@ -84,6 +84,7 @@ flowchart LR
   - `review_fleet_prs_intent_5675_test.ts`, `pre_pr_verifier_intent_5675_test.ts`, `pre_pr_verifier_test_protection_5692_test.ts`
   - the `coding_guidelines_*` twin and layer tests
 - `deno task check:manifests` failed first, because `contract_triage_rule.ts` had no sweep slice. I added `top-up-5694.json`, and the completeness checks then passed inside `./quality.sh`.
+- `deno task test:unit` (the pre-push gate that blocked an earlier attempt) on the merged head: the parallel pass ran 37989 tests with 0 failed (22m19s), and `deno task test:unit --serial-only` ran 958 tests with 0 failed (5m02s), with slow-test budget notes only. The earlier block named two growth tests this diff does not touch (`worker/deno/tests/dummy_test_scan_growth_5236_test.ts`, `worker/deno/tests/agent_transcript_growth_3826_test.ts`). Both passed when re-run, so the earlier failure was host load, and no code change was made for it.
 - `./quality.sh` was run twice. On the final head every static stage passed: completeness checks, mermaid, markdownlint, semgrep, gitleaks, the release-tag ruleset and the chokepoint audits. The run stopped at my 1500 s cap before the full test-suite stage reported a result, so that stage's result is unknown.
 
 <!-- vibe-quality-gate-skipped reason="./quality.sh full test-suite stage did not finish within a 1500 s cap; every earlier stage passed on the final head; the worker re-runs the gate before the PR is raised" -->
