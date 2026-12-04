@@ -74,6 +74,8 @@ export interface DependencyBlocker {
    * cross-milestone hold", never as "milestone unknown".
    */
   heldByMilestone?: string;
+  /** Issue #5725: a deployment prerequisite, satisfied only once its code is on the default branch. */
+  deploymentPending?: true;
 }
 
 /**

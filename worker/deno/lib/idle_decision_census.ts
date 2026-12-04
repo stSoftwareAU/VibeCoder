@@ -264,6 +264,7 @@
 import { LABEL_DEFAULTS } from "./config_defaults.ts";
 import { IDLE_TASK_LABEL } from "./idle_task_issue.ts";
 import { BLOCKING_LABELS } from "./idle_detect_diagnostics.ts";
+import { extractDeploymentPrerequisites } from "./deployment_prerequisites.ts";
 import { extractDependencyReferencesDetailed } from "./issue_dependencies.ts";
 import type { SkipReason } from "./issue_finder_logger.ts";
 import {
@@ -715,6 +716,8 @@ export interface RepoCensusInput {
    * behaviour exactly as `openPRs` does.
    */
   openMilestones?: ReadonlySet<string>;
+  /** Closed prerequisites with successful deployment evidence this scan. */
+  deployedPrerequisites?: ReadonlySet<number>;
   /**
    * The repo's fleet PR cap on the default-branch stream (Issue #2663) —
    * `resolveFleetPrSlots(config, repo)`, the value the scan passes to
@@ -1044,6 +1047,9 @@ function isMergedPrBlocked(issue: CensusIssue, mergedPRs: ClosedPR[]): boolean {
  * milestone is open the hold cannot fire and the issue stays claimable, so a
  * genuine inversion is still reported.
  *
+ * Deployment prerequisites remain held until positive deployment evidence,
+ * independently of milestone state (Issue #5725). Missing evidence holds.
+ *
  * On stSoftwareAU/GRQ-AutoTrader #662 the unmodelled hold manufactured
  * `work_on=1 … inversion_signal=true` against a scan recording a permanent
  * `dependency-blocked`, for three consecutive cycles.
@@ -1053,8 +1059,13 @@ function isDependencyBlockedByOpenIssue(
   repo: string,
   openIssueNumbers: ReadonlySet<number>,
   openMilestones: ReadonlySet<string> = new Set<string>(),
+  deployedPrerequisites: ReadonlySet<number> = new Set<number>(),
 ): boolean {
   if (issue.body === undefined) return false;
+  const deploymentHeld = extractDeploymentPrerequisites(issue.body).some(
+    (num) => openIssueNumbers.has(num) || !deployedPrerequisites.has(num),
+  );
+  if (deploymentHeld) return true;
   const refs = extractDependencyReferencesDetailed(issue.body);
   const lowerRepo = repo.trim().toLowerCase();
   // The scan compares each dependency's milestone with the candidate's, so a
@@ -1160,6 +1171,7 @@ function hasSuppressingWorkOn(
   openIssueNumbers: ReadonlySet<number>,
   openMilestones: ReadonlySet<string>,
   nowMs: number = Date.now(),
+  deployedPrerequisites: ReadonlySet<number> = new Set<number>(),
 ): boolean {
   return issues.some((issue) => {
     if (!isUnblockedFor(issue, LABEL_DEFAULTS.workOnLabel)) return false;
@@ -1171,6 +1183,7 @@ function hasSuppressingWorkOn(
         openIssueNumbers,
         openMilestones,
         nowMs,
+        deployedPrerequisites,
       ),
     );
   });
@@ -1190,6 +1203,7 @@ function censusVisibleRefusal(
   openIssueNumbers: ReadonlySet<number>,
   openMilestones: ReadonlySet<string>,
   nowMs: number = Date.now(),
+  deployedPrerequisites: ReadonlySet<number> = new Set<number>(),
 ): SkipReason | undefined {
   if (isMergedPrBlocked(issue, mergedPRs)) return "merged-pr-permanent";
   if (isTimeDeferred(issue.body ?? "", nowMs)) return "time-deferred";
@@ -1202,6 +1216,7 @@ function censusVisibleRefusal(
       repo,
       openIssueNumbers,
       openMilestones,
+      deployedPrerequisites,
     )
   ) {
     return "dependency-blocked";
@@ -1225,6 +1240,7 @@ function countUnblocked(
   fleetPrSlots?: number,
   blankStreamHeld = false,
   nowMs: number = Date.now(),
+  deployedPrerequisites: ReadonlySet<number> = new Set<number>(),
 ): {
   counts: UnblockedCounts;
   prBlocked: number;
@@ -1266,6 +1282,7 @@ function countUnblocked(
     openIssueNumbers,
     openMilestones,
     nowMs,
+    deployedPrerequisites,
   );
   // Issue #2922: `selectHighestPriority`'s Priority 2 rule drops every
   // `work-on` candidate whose repo+milestone stream matches a PR-blocked
@@ -1391,6 +1408,7 @@ function countUnblocked(
         repo,
         openIssueNumbers,
         openMilestones,
+        deployedPrerequisites,
       )
     ) {
       dependencyBlocked += 1;
@@ -1556,6 +1574,8 @@ export function buildIdleDecisionCensus(opts: {
       input.untrustedLabelIssues ?? new Set<number>(),
       input.fleetPrSlots,
       input.blankStreamHeld ?? false,
+      Date.now(),
+      input.deployedPrerequisites,
     );
     const { verdict, availableStreams, occupiedStreams } = availabilityFor(
       input.issues,

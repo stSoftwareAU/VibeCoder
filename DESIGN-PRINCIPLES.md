@@ -104,6 +104,15 @@ of the design.
   disposable environments. Record unavailable coverage as not checked. Do
   not prescribe a human-supervised escape test or treat closing that proposal
   as proof that containment passed.
+- **Dependency and milestone deadlocks self-heal.** The worker must detect
+  from the dependency graph, deterministically and without repeated agent
+  runs, a dependency or milestone deadlock, including an issue that needs
+  merged milestone work deployed before it can be verified. It raises the
+  partial rollup that breaks the deadlock through the normal review, CI and
+  merge gates, holds the waiting issue open without agent runs until that
+  evidence exists, then resumes it. It never closes the issue or bypasses
+  protected environments. See
+  [projects and dependencies](docs/workflows/projects-and-dependencies.md#-deployment-deadlocks-issue-5725).
 
 These are requirements for implementation and issue triage, not a claim that
 every existing recovery path already satisfies them. A gap needs a concrete
@@ -146,7 +155,19 @@ issue with a size signal (a long-job label, or a clarity verdict of
 computes) it counts as no demonstrated progress. Without a size signal, two or
 more execute-phase timeouts (check-phase timeouts between them are skipped) whose progress is unknown narrow the scope
 (`narrow-scope`, never a split) rather than send the same prompt to another
-host. An open draft
+host. A newest attempt that is an external stall (`rate-limit`, `host-disk`,
+`killed`, `no-output`, a setup-phase timeout and the like) does not hide that
+evidence: the worker first decides the recovery the earlier attempts call for,
+skipping the trailing external stalls and fleet-stopped runs, and when that is
+`decompose` or `narrow-scope` it stands (with one evidence line naming the
+skipped stall), so unchanged or unknown-progress work is not sent the same
+full-size prompt again behind a host fault. The exception is progress: a stall
+that recorded a work fingerprint different from the earlier timeouts' newest one
+changed the work, so the earlier recovery no longer applies and the decision is
+`defer-external`, carrying the stall's own fingerprint. Otherwise the decision is
+`defer-external`, decided and logged only, and the run proceeds. No new
+cooldown, backoff or retry is added: the transient cooldown and the host's own
+claim gates still pace external stalls. An open draft
 continuation PR does not hide a repeated unchanged timeout: the run fails as a
 timeout so the tally records it. The attempts are read from the fullest tally
 on the thread, not the newest comment.
@@ -181,7 +202,9 @@ dependency and milestone deadlocks belong to Issue #5725.
 flowchart TD
     A["Attempt tally + work fingerprints"] --> X{"Analysis-only or external stall?"}
     X -->|"analysis-only"| D["Proceed (never decomposed)"]
-    X -->|"external stall"| E["Defer-external: decided and logged only,<br/>the run proceeds"]
+    X -->|"external stall"| Q{"Earlier attempts call for<br/>decompose or narrow-scope,<br/>and the stall changed no work?"}
+    Q -->|"yes"| K["That recovery stands<br/>(one evidence line names the skipped stall)"]
+    Q -->|"no"| E["Defer-external: decided and logged only,<br/>the run proceeds"]
     X -->|no| N{"Timeouts since last delivery"}
     N -->|"execute phase, PR summary criteria all met (none partial or missing), and a split would fire"| NS["Narrow scope"]
     N -->|"two or more execute or check-phase timeouts, same defined fingerprint"| P["Decompose via planning hand-off<br/>(else narrow scope)"]
@@ -2750,12 +2773,17 @@ never overlap:
   `age: "P1D"` is the ISO-8601 one-day (**24h**) floor for **external** Deno
   deps; `"24 hours"` is rejected by `deno check`. The `exclude` globs give
   **internal** `stSoftwareAU` Deno deps a **0h** window so they update
-  immediately. Bumps run through Deno's own CLI —
-  `deno update --minimum-dependency-age=24h` or
-  `deno outdated --update --latest --minimum-dependency-age=24h` — which
-  enforces the 24h floor even when a repo's `deno.json` omits the field. No
-  `--unstable-*` flag is needed on Deno v2.x. Do **not** write bespoke
-  quarantine / age-gating code for Deno deps.
+  immediately. Bumps run through Deno's own CLI
+  (`deno outdated --update --latest`), which applies the repo's configured
+  `minimumDependencyAge`. Only a repo whose `deno.json` omits the field adds
+  `--minimum-dependency-age=24h` as the default floor, and no bump passes an
+  age below the configured one. The scheduled Deno update workflow the worker
+  provisions (`deno-outdated` in `worker/deno/lib/workflow_definitions.ts`)
+  follows the same rule: it runs `deno outdated --update --latest` when
+  `deno.json` or `deno.jsonc` sets `minimumDependencyAge`, and adds
+  `--minimum-dependency-age=P1D` only when neither does. No `--unstable-*` flag is needed
+  on Deno v2.x. Do **not** write bespoke quarantine / age-gating code for Deno
+  deps.
 
 - **npm / cargo / GitHub Actions → Renovate + `VIBE_BUMP_QUARANTINE_HOURS`
   (unchanged).** These ecosystems keep the existing 24h quarantine: Renovate's
@@ -3217,8 +3245,9 @@ A blocked run is now **deferred**:
   YYYY-MM-DDTHH:MM:SSZ` — the line the time-gated deferral below writes — so
   nothing else can be smuggled past the gate,
   and a compromised agent running as the worker's own login gains nothing;
-- the claim is released with the outcome `deferred: depends on owner/repo#N`,
-  which the release comment states.
+- the claim is released with the outcome `deferred: depends on owner/repo#N`
+  (`deferred: requires deployment of #N` when the run declared a deployment
+  prerequisite, Issue #5725), which the release comment states.
 
 Detection needs **both** signals, so a passing mention of the word never defers
 an issue: a line opening a `Blocked` / `Depends on` section, **and** an issue

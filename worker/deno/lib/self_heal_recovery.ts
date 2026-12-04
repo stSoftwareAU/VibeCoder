@@ -9,8 +9,13 @@
  * skipped, never counted as a timeout; a newest attempt that stalled
  * externally is `defer-external` (decided and logged only: a setup fault
  * carries no cooldown, so the run then proceeds; other external stalls are
- * paced by the transient cooldown), and a timeout in phase `setup` counts as
- * such an external stall, the setup deadline before any agent turn. A timeout
+ * paced by the transient cooldown) unless the attempts before it (trailing
+ * external stalls and fleet-stopped runs skipped) call for `decompose` or
+ * `narrow-scope`, which then stands, and a timeout in phase `setup` counts as
+ * such an external stall, the setup deadline before any agent turn. Either way
+ * the decision carries the newest work fingerprint recorded (the stall's own,
+ * else the earlier timeouts'), and a stall whose own fingerprint differs from
+ * the earlier timeouts' shows progress, so the result is `defer-external`. A timeout
  * in a check phase (`quality_gate`, `quality_fix`) is a slow check: it joins
  * the run of timeouts for fingerprinting, so equal fingerprints across any mix
  * of execute and check timeouts are unchanged work. The newest slow check
@@ -229,6 +234,9 @@ export interface SelfHealDecision {
   progressUnknown?: true;
 }
 
+/** Progress is demonstrated only when both fingerprints are present and differ. */
+const progressed = (a?: string, b?: string) => !!a && !!b && a !== b;
+
 /** Decide the recovery for the next run from durable evidence. */
 export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
   const done = (
@@ -253,22 +261,75 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
   const lastDelivered = signals.map((s) => s.kind).lastIndexOf("delivered");
   const streak = signals.slice(lastDelivered + 1);
   const newest = streak.at(-1);
-  if (newest?.kind === "external") {
-    const where = newest.phase ? ` in phase \`${newest.phase}\`` : "";
-    const lead = `the newest attempt stalled on \`${newest.category}\`${where}`;
-    // A setup fault is released unlabelled with no cooldown (Issue #2954).
-    return done("defer-external", [
-      newest.phase === "setup"
-        ? `${lead} (the setup deadline before any agent turn), which the issue did not cause; a setup fault carries no cooldown, so the run proceeds`
-        : `${lead}, which the issue did not cause; the transient cooldown paces it`,
-    ]);
-  }
-
-  const run: AttemptSignal[] = [];
   // External stalls and fleet-stopped runs are skipped: neither is a timeout
   // the issue caused (Issue #5726).
   const skipped = (s: AttemptSignal) =>
     s.kind === "external" || s.kind === "released";
+  if (newest && skipped(newest)) {
+    const where = newest.phase ? ` in phase \`${newest.phase}\`` : "";
+    const lead = newest.kind === "released"
+      ? `the newest attempt was a fleet-stopped release`
+      : `the newest attempt stalled on \`${newest.category}\`${where}`;
+    // An external stall is skipped, so unchanged work is not re-sent the same
+    // prompt behind a host fault (Issue #5726).
+    let end = input.attempts.length;
+    while (
+      end > lastDelivered + 1 &&
+      skipped(signals[end - 1]!)
+    ) end--;
+    const prior = decideSelfHealRecovery({
+      ...input,
+      attempts: input.attempts.slice(0, end),
+    });
+    // The newest stalled attempt that recorded a fingerprint carries the work
+    // as the stalled run left it.
+    const stallFp = signals.slice(end).reverse().find((s) => s.fingerprint)
+      ?.fingerprint;
+    const priorFp = prior.latestFingerprint;
+    const newestFp = stallFp ?? priorFp;
+    const stalledEvidence = newest.kind === "released"
+      ? `${lead}, which the issue did not cause`
+      : newest.phase === "setup"
+      ? `${lead} (the setup deadline before any agent turn), which the issue did not cause; a setup fault carries no cooldown, so the run proceeds`
+      : `${lead}, which the issue did not cause; the transient cooldown paces it`;
+    if (progressed(stallFp, priorFp)) {
+      // The stalled run changed the work, so the earlier timeouts' recovery
+      // no longer applies.
+      return done(
+        newest.kind === "released" ? "resume" : "defer-external",
+        [
+          stalledEvidence,
+          `the stalled or released run changed the work (\`work=${stallFp}\`), so the earlier timeouts' recovery no longer applies`,
+        ],
+        0,
+        stallFp,
+      );
+    }
+    if (prior.action === "decompose" || prior.action === "narrow-scope") {
+      const { latestFingerprint: _drop, ...rest } = prior;
+      return {
+        ...rest,
+        evidence: [
+          ...prior.evidence,
+          `${lead}, which the issue did not cause; it is skipped, so the recovery the earlier attempts call for stands`,
+        ],
+        ...(newestFp ? { latestFingerprint: newestFp } : {}),
+      };
+    }
+    // A fleet stop does not turn a normal resume or proceed into a stall.
+    if (newest.kind === "released") {
+      return done(
+        prior.action,
+        prior.evidence,
+        prior.noProgressRepeats,
+        newestFp,
+      );
+    }
+    // A setup fault is released unlabelled with no cooldown (Issue #2954).
+    return done("defer-external", [stalledEvidence], 0, newestFp);
+  }
+
+  const run: AttemptSignal[] = [];
   for (const s of streak.filter((s) => !skipped(s)).reverse()) {
     if (s.kind !== "timeout" && s.kind !== "slow-check") break;
     run.unshift(s);
@@ -336,7 +397,6 @@ export function decideSelfHealRecovery(input: SelfHealInput): SelfHealDecision {
   for (let i = run.length - 1; i >= 0 && run[i]!.kind === "slow-check"; i--) {
     slowRun++;
   }
-  const progressed = (a?: string, b?: string) => !!a && !!b && a !== b;
   const demonstrated = run.length >= 2 &&
     progressed(prev!.fingerprint, last!.fingerprint);
   if (slowRun >= 2 && !demonstrated) {

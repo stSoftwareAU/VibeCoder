@@ -237,3 +237,7 @@ Deno.test("auto_fix_attempt_tracker - signature is stable across minute-length a
     sig("FAILED | 17451 passed | 3 failed (2m14s)"),
   );
 });
+
+Deno.test("Issue #5751 - an age-only failure consumes no CI-fix attempt", () => {
+  assertEquals(consumesAutoFixAttempt("dependency-age"), false);
+});

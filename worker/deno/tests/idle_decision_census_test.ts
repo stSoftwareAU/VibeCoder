@@ -76,6 +76,7 @@ function repoInput(
     runLocalHolds: partial.runLocalHolds,
     deferredHolds: partial.deferredHolds,
     openMilestones: partial.openMilestones,
+    deployedPrerequisites: partial.deployedPrerequisites,
     blankStreamHeld: partial.blankStreamHeld,
   };
 }
@@ -2318,4 +2319,104 @@ Deno.test("census - blank-stream work-on is claimable when the blank stream is n
     assertEquals(entry.streamOccupied, 0);
     assert(entry.inversionSignal);
   }
+});
+
+// ===========================================================================
+// Issue #5725 — the census must model the deployment-prerequisite hold
+// ===========================================================================
+//
+// A deployment prerequisite is satisfied only by successful deployment evidence,
+// not by the absence of open milestones.
+
+Deno.test("#5725 - a closed deployment prerequisite holds the candidate even in its own open milestone", () => {
+  const census = buildIdleDecisionCensus({
+    decisionPoint: "filing",
+    workerUser: "worker",
+    repos: [repoInput({
+      repo: "o/r",
+      issues: [
+        milestoneIssue(20, ["work-on"], "M", "Requires deployment of #10"),
+      ],
+      openMilestones: new Set(["M"]),
+    })],
+  });
+  const entry = census.perRepo[0];
+  assert(entry);
+  assertEquals(entry.unblocked.workOn, 0, "the scan refuses it, so must we");
+  assertEquals(entry.dependencyBlocked, 1);
+  assertEquals(entry.inversionSignal, false);
+  assertEquals(census.escalationRepos, []);
+});
+
+Deno.test("#5725 - closed milestone without deployment evidence remains blocked", () => {
+  const census = buildIdleDecisionCensus({
+    decisionPoint: "filing",
+    workerUser: "worker",
+    repos: [repoInput({
+      repo: "o/r",
+      issues: [
+        milestoneIssue(20, ["work-on"], "M", "Requires deployment of #10"),
+      ],
+      openMilestones: new Set<string>(),
+    })],
+  });
+  const entry = census.perRepo[0];
+  assert(entry);
+  assertEquals(entry.unblocked.workOn, 0);
+  assertEquals(entry.dependencyBlocked, 1);
+  assertEquals(entry.inversionSignal, false);
+});
+
+Deno.test("#5725 - an open deployment prerequisite keeps blocking without any milestone context", () => {
+  const census = buildIdleDecisionCensus({
+    decisionPoint: "filing",
+    workerUser: "worker",
+    repos: [repoInput({
+      repo: "o/r",
+      issues: [
+        milestoneIssue(20, ["work-on"], "", "Requires deployment of #10"),
+        issue(10, []),
+      ],
+    })],
+  });
+  const entry = census.perRepo[0];
+  assert(entry);
+  assertEquals(entry.unblocked.workOn, 0);
+  assertEquals(entry.dependencyBlocked, 1);
+});
+
+Deno.test("#5725 - a plain dependency still ignores the candidate's own open milestone", () => {
+  // The own-milestone extension applies to deployment prerequisites only.
+  const census = buildIdleDecisionCensus({
+    decisionPoint: "filing",
+    workerUser: "worker",
+    repos: [repoInput({
+      repo: "o/r",
+      issues: [milestoneIssue(20, ["work-on"], "M", "Depends on #10")],
+      openMilestones: new Set(["M"]),
+    })],
+  });
+  const entry = census.perRepo[0];
+  assert(entry);
+  assertEquals(entry.unblocked.workOn, 1);
+  assertEquals(entry.dependencyBlocked, 0);
+});
+
+Deno.test("#5725 - verified deployment releases the census hold despite open milestones", () => {
+  const census = buildIdleDecisionCensus({
+    decisionPoint: "filing",
+    workerUser: "worker",
+    repos: [repoInput({
+      repo: "o/r",
+      issues: [
+        milestoneIssue(20, ["work-on"], "M", "Requires deployment of #10"),
+      ],
+      openMilestones: new Set(["M", "Other"]),
+      deployedPrerequisites: new Set([10]),
+    })],
+  });
+  const entry = census.perRepo[0];
+  assert(entry);
+  assertEquals(entry.unblocked.workOn, 1);
+  assertEquals(entry.dependencyBlocked, 0);
 });
