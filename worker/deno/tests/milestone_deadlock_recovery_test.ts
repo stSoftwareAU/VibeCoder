@@ -1199,6 +1199,45 @@ Deno.test("detectOrderedCycles - deployment loops, acyclic chains and held loops
   );
 });
 
+Deno.test("orderingReleasable - a Depends on loop member held by a closed dependency in another open milestone is not released (Issue #2173)", () => {
+  // #10 and #11 form a pure Depends on loop in milestone A. #10 also depends on
+  // closed #5 in milestone B, which is still open and has not landed, so work
+  // selection holds #10 and the ordering rule must not release it.
+  const crossGraph = (
+    overrides: Partial<MilestoneDependencyGraph> = {},
+  ): MilestoneDependencyGraph => ({
+    openIssues: [
+      { number: 10, milestone: "A", dependsOn: [11, 5] },
+      { number: 11, milestone: "A", dependsOn: [10] },
+    ],
+    closedDependencies: [{ number: 5, milestone: "B" }],
+    openMilestones: new Set(["A", "B"]),
+    ...overrides,
+  });
+  assertEquals([...orderingReleasable(crossGraph())], []);
+  assertEquals(detectOrderedCycles(crossGraph()), []);
+
+  // Positive controls: each of these lifts the hold, so #10 is released.
+  // A landed dependency does not hold.
+  const landed = crossGraph({ landedDependencies: [5] });
+  assertEquals([...orderingReleasable(landed)], [10]);
+  assertEquals(detectOrderedCycles(landed).map((c) => c.released), [10]);
+  // A milestone that is not open does not hold.
+  const closedMilestone = crossGraph({ openMilestones: new Set(["A"]) });
+  assertEquals([...orderingReleasable(closedMilestone)], [10]);
+  assertEquals(detectOrderedCycles(closedMilestone).map((c) => c.released), [
+    10,
+  ]);
+  // A dependency in the dependant's own milestone does not hold.
+  const sameMilestone = crossGraph({
+    closedDependencies: [{ number: 5, milestone: "A" }],
+  });
+  assertEquals([...orderingReleasable(sameMilestone)], [10]);
+  assertEquals(detectOrderedCycles(sameMilestone).map((c) => c.released), [
+    10,
+  ]);
+});
+
 // ---- Graph built with the deployed-prerequisite lookup (Issue #5725) -------
 
 Deno.test("buildMilestoneDependencyGraph - carries labels and cross-repo refs, and reports deployed prerequisites from the lookup (Issue #5725)", async () => {

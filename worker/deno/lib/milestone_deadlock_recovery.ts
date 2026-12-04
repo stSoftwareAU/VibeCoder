@@ -58,10 +58,11 @@ import {
   detectDependencyCycles,
   releasedCycleMembers,
 } from "./issue_dependencies.ts";
-import type {
-  DeadlockOpenIssue,
-  MilestoneDeadlock,
-  MilestoneDependencyGraph,
+import {
+  crossMilestoneHeldDependencies,
+  type DeadlockOpenIssue,
+  type MilestoneDeadlock,
+  type MilestoneDependencyGraph,
 } from "./milestone_deadlock.ts";
 import type { GhCommandFn } from "./milestone_partial_rollup.ts";
 import { BLOCKING_LABELS } from "./idle_detect_diagnostics.ts";
@@ -375,17 +376,22 @@ function externalBlocker(ref: string): DependencyBlocker {
  * The open issues work selection's ordering rule releases now (Issues #4298 and
  * #5725). The rule itself is owned by `releasedCycleMembers`, which
  * `collectWorkOnCandidates` also calls. This restates the blockers from the
- * graph: open `Depends on` issues, deployment prerequisites that are open or
- * not in `deployedDependencies`, and cross-repo references. An issue carrying a
- * label work selection refuses is never released. Residual differences: a
- * sub-issue is not modelled, and assignees are not in the graph, so an
- * assigned issue that work selection skips may still be released here.
+ * graph: open `Depends on` issues, closed `Depends on` dependencies held by the
+ * cross-milestone hold (Issue #2173, via `crossMilestoneHeldDependencies`),
+ * deployment prerequisites that are open or not in `deployedDependencies`, and
+ * cross-repo references. An issue carrying a label work selection refuses is
+ * never released. Residual differences: a sub-issue is not modelled, and
+ * assignees are not in the graph, so an assigned issue that work selection
+ * skips may still be released here.
  */
 export function orderingReleasable(
   graph: MilestoneDependencyGraph,
 ): Set<number> {
   const open = new Set(graph.openIssues.map((i) => i.number));
   const deployed = new Set(graph.deployedDependencies ?? []);
+  const closedMilestone = new Map<number, string | null>(
+    graph.closedDependencies.map((dep) => [dep.number, dep.milestone]),
+  );
   const byNumber = new Map<number, DeadlockOpenIssue>(
     graph.openIssues.map((i) => [i.number, i]),
   );
@@ -405,6 +411,14 @@ export function orderingReleasable(
       if (open.has(d)) {
         blockers.push({ repo: GRAPH_REPO, number: d, kind: "depends-on" });
       }
+    }
+    for (const d of crossMilestoneHeldDependencies(graph, issue)) {
+      blockers.push({
+        repo: GRAPH_REPO,
+        number: d,
+        kind: "depends-on",
+        heldByMilestone: closedMilestone.get(d) ?? undefined,
+      });
     }
     for (const d of new Set(issue.requiresDeploymentOf ?? [])) {
       if (open.has(d) || !deployed.has(d)) {

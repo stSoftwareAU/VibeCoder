@@ -249,11 +249,14 @@ is reported using the same single rule work selection uses
 (`releasedCycleMembers` in
 [`issue_dependencies.ts`](../../worker/deno/lib/issue_dependencies.ts)), fed with
 blockers derived from the dependency graph. A member is not counted as
-releasable when it has a closed deployment prerequisite that lacks production
-deployment evidence, when it carries a label that work selection refuses (for
-example `needs-human`), or when it has a cross-repo dependency (treated as
-blocking because the scan does not read other repos). Sub-issues are not
-modelled by the scan. The loop is reported only when that rule releases none of
+releasable when it has a deployment prerequisite that is still open or that is
+closed but lacks production deployment evidence, when it has a closed
+`Depends on` dependency held in a different still-open milestone that has not
+landed (the cross-milestone hold, Issue #2173), when it carries a label that
+work selection refuses (for example `needs-human`), or when it has a cross-repo
+dependency (treated as blocking because the scan does not read other repos).
+Sub-issues and assignees are not modelled by the scan. The loop is reported only
+when that rule releases none of
 its members; otherwise the lowest releasable member is worked first and the loop
 is checked again once it closes. Choosing which prerequisite goes is a product
 decision, so when the loop is reported the worker posts one question comment on

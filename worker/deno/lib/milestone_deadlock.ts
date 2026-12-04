@@ -142,11 +142,41 @@ export function detectMilestoneDeadlocks(
 }
 
 /**
- * Held pairs. A cross-milestone pair mirrors the Issue #2173 hold: a closed
- * dependency carrying a milestone that differs from the dependant's (`""` when
- * it has none) and is still open. A deployment pair (Issue #5725) is a closed
- * deployment prerequisite whose milestone is still open, even when it equals
- * the dependant's own milestone. Sorted so the per-milestone pick is
+ * The closed same-repo dependencies that hold `issue` through the
+ * cross-milestone hold (Issue #2173, Issue #2834): each is closed, carries a
+ * milestone that differs from the issue's own (`""` when it has none), that
+ * milestone is still open, and the dependency has not landed. Deduplicated, in
+ * `dependsOn` order. This is the single owner of the rule: the detector and the
+ * ordering rule in `milestone_deadlock_recovery.ts` both read it from here.
+ */
+export function crossMilestoneHeldDependencies(
+  graph: MilestoneDependencyGraph,
+  issue: DeadlockOpenIssue,
+): number[] {
+  const closedMilestone = new Map<number, string | null>(
+    graph.closedDependencies.map((dep) => [dep.number, dep.milestone]),
+  );
+  const landed = new Set(graph.landedDependencies ?? []);
+  const held: number[] = [];
+  for (const dep of new Set(issue.dependsOn)) {
+    // A merged or closed pull request has landed; it does not hold.
+    if (landed.has(dep)) continue;
+    const milestone = closedMilestone.get(dep);
+    if (
+      milestone && milestone !== (issue.milestone ?? "") &&
+      graph.openMilestones.has(milestone)
+    ) {
+      held.push(dep);
+    }
+  }
+  return held;
+}
+
+/**
+ * Held pairs. A cross-milestone pair mirrors the Issue #2173 hold (see
+ * {@link crossMilestoneHeldDependencies}). A deployment pair (Issue #5725) is a
+ * closed deployment prerequisite whose milestone is still open, even when it
+ * equals the dependant's own milestone. Sorted so the per-milestone pick is
  * deterministic.
  */
 function findHeldPairs(graph: MilestoneDependencyGraph): HeldPair[] {
@@ -156,21 +186,13 @@ function findHeldPairs(graph: MilestoneDependencyGraph): HeldPair[] {
   const landed = new Set(graph.landedDependencies ?? []);
   const pairs: HeldPair[] = [];
   for (const issue of graph.openIssues) {
-    for (const dep of new Set(issue.dependsOn)) {
-      // A merged or closed pull request has landed; it does not hold.
-      if (landed.has(dep)) continue;
-      const milestone = closedMilestone.get(dep);
-      if (
-        milestone && milestone !== (issue.milestone ?? "") &&
-        graph.openMilestones.has(milestone)
-      ) {
-        pairs.push({
-          heldIssue: issue.number,
-          closedDependency: dep,
-          milestone,
-          kind: "cross-milestone",
-        });
-      }
+    for (const dep of crossMilestoneHeldDependencies(graph, issue)) {
+      pairs.push({
+        heldIssue: issue.number,
+        closedDependency: dep,
+        milestone: closedMilestone.get(dep) as string,
+        kind: "cross-milestone",
+      });
     }
     for (const dep of new Set(issue.requiresDeploymentOf ?? [])) {
       // As for a dependency, a merged or closed pull request has landed.
