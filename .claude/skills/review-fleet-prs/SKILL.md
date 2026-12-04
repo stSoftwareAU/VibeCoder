@@ -228,7 +228,10 @@ escalation.
     the owner's acceptance and the evidence the intent requires, and a
     production behaviour change the PR does not call out is a finding. An
     `INTENT.md` that exists but cannot be read is skipped as
-    `intent-unreadable`: retried next pass, never approved.
+    `intent-unreadable`: retried next pass, never approved. The review also
+    reconciles the change with the base's other current contracts and
+    approved changes, on concrete evidence only (step 1 of the
+    [review brief](../../../prompts/pr_review_brief/prompt.md), Issue #5694).
 
 ## Keeping private repos private
 
@@ -563,7 +566,11 @@ When filing:
    a product correctness or security finding into a VibeCoder task. When the
    finding matches the target pattern of guidance already filed (the
    `pattern` slugs in `guidance.ts due`'s output), record it with
-   `guidance.ts hit --pattern=<slug> --pr=<owner/repo#n>`.
+   `guidance.ts hit --pattern=<slug> --pr=<owner/repo#n>`. An entry in
+   `deno task regression-learning-report`'s `systemicPatterns` (see
+   [escaped regressions](../../../docs/ESCAPED-REGRESSIONS.md)) is recurrence
+   evidence too when it spans two independent fix issues; its `pattern` slug is
+   the one to `track` or `hit`. It does not bypass items 2 and 3.
 2. Check ownership and existing work before creating anything. Read the source
    PR's governing issue, posted findings and latest repair/review status. Search
    issues and PRs in both the source repository and `stSoftwareAU/VibeCoder`
