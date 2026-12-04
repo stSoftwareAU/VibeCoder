@@ -245,10 +245,14 @@ flowchart TD
     files.
   - Result: 290 passed, 0 failed.
   - `deno task check:manifests` passed.
-- **Full gate:** `./quality.sh < /dev/null` on `0bfedd7e67` gave
-  `Result: PASSED (with skipped checks)`. Deno tests passed in 1761.9s.
-  Config integration and checkov were skipped because neither is available on
-  this host.
+- **Full gate:** `./quality.sh < /dev/null` on `3242fc40` (this branch's
+  head) gave `Result: PASSED (with skipped checks)`. Deno tests passed in
+  1055.8s. Config integration and checkov were skipped because neither is
+  available on this host.
+- **Earlier pre-push refusal:** the previous attempt's pre-push gate reported
+  `deno task test:unit (2157 files)` exiting 1 on another host. That host's log
+  is not available here, and the same suite passed on this head inside the full
+  gate above, so the failing test is not identified.
 - **Not checked:**
   - no live OSV call (egress returned HTTP 403);
   - no workflow run in Actions;
