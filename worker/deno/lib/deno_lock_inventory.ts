@@ -73,14 +73,13 @@ function lockExposure(lock: Record<string, unknown>): Map<string, string[]> {
     }
   }
 
-  const specifiers = lock.specifiers ?? {};
-  if (!isRecord(specifiers)) {
+  const rawSpecifiers: unknown = lock.specifiers ?? {};
+  if (!isRecord(rawSpecifiers)) {
     throw new Error("deno.lock specifiers is not an object");
   }
+  const specifiers: Record<string, unknown> = rawSpecifiers;
   function resolve(raw: string, ecosystem: string): string {
-    const prefixed = /^(?:npm|jsr):/.test(raw)
-      ? raw
-      : `${ecosystem}:${raw}`;
+    const prefixed = /^(?:npm|jsr):/.test(raw) ? raw : `${ecosystem}:${raw}`;
     if (nodes.has(prefixed)) return prefixed;
     const colon = prefixed.indexOf(":");
     const key = prefixed.slice(colon + 1);
