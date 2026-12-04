@@ -721,11 +721,11 @@ Deno.test(
     );
     const content = await Deno.readTextFile(workflowUrl);
 
-    // (a) Path filter must not reference tests/**.bats — no such files exist.
+    // (a) Path filter must not reference a Bats glob under tests/ — no such files exist.
     assertEquals(
       /tests\/\*\*\.bats/.test(content),
       false,
-      "validate-scripts.yml must not filter on 'tests/**.bats' " +
+      "validate-scripts.yml must not filter on a .bats glob under tests/ " +
         "(Bats migrated to Deno; no .bats files exist)",
     );
 
