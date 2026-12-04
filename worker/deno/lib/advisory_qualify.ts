@@ -148,6 +148,24 @@ export async function scanLockText(
     { inventory, minimumAgeHoursFor },
     osv,
   );
+  if (scan.kind === "complete") {
+    return {
+      scan: {
+        kind: "complete",
+        findings: scan.findings.map((finding) => ({
+          ...finding,
+          exposure: [
+            ...new Set(finding.group.resolvedVersions.flatMap((version) =>
+              parsed.exposureByPackage.get(
+                `${finding.group.dependencyKey.slice(4)}@${version}`,
+              ) ?? []
+            )),
+          ].sort(),
+        })),
+      },
+      uncoveredJsr: parsed.uncoveredJsr,
+    };
+  }
   return { scan, uncoveredJsr: parsed.uncoveredJsr };
 }
 

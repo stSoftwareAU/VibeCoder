@@ -67,6 +67,8 @@ type CloseAction = Extract<
 export interface ExposureFinding {
   group: AdvisoryGroup;
   suitability: FixSuitability;
+  /** Resolved instances, integrity and upstream path edges, if scanned. */
+  exposure?: readonly string[];
 }
 
 /** A fresh scan of one ref; a failed scan never counts as clean. */
@@ -343,13 +345,13 @@ export function qualifyMergeCandidate(input: {
     reasons.push(`candidate advisory scan failed: ${inline(candidate.reason)}`);
   }
   if (base.kind === "complete" && candidate.kind === "complete") {
-    for (const { group, suitability } of candidate.findings) {
+    for (const { group, suitability, exposure } of candidate.findings) {
       const label = `${inline(group.dependencyKey)} (${list(group.aliases)})`;
       if (suitability.kind === "unknown") {
         reasons.push(
           `unknown fix status for ${label}: ${inline(suitability.reason)}`,
         );
-      } else if (isUnchangedExposure(group, base.findings)) {
+      } else if (isUnchangedExposure(group, exposure, base.findings)) {
         trackedRisks.push({
           dependencyKey: group.dependencyKey,
           aliases: group.aliases,
@@ -361,7 +363,7 @@ export function qualifyMergeCandidate(input: {
         reasons.push(
           `new or increased exposure for ${label}: ${
             list(group.resolvedVersions)
-          } not on the base`,
+          } or dependency paths/instances not on the base`,
         );
       }
     }
@@ -374,13 +376,17 @@ export function qualifyMergeCandidate(input: {
 /** True when a base finding covers the same dependency and advisory, versions and inventories. */
 function isUnchangedExposure(
   group: AdvisoryGroup,
+  exposure: readonly string[] | undefined,
   baseFindings: readonly ExposureFinding[],
 ): boolean {
-  return baseFindings.some(({ group: b }) =>
+  return baseFindings.some(({ group: b, exposure: baseExposure }) =>
     b.dependencyKey === group.dependencyKey &&
     sharesAdvisory(b.aliases, group.aliases) &&
     group.resolvedVersions.every((v) => b.resolvedVersions.includes(v)) &&
-    group.inventories.every((i) => b.inventories.includes(i))
+    group.inventories.every((i) => b.inventories.includes(i)) &&
+    (exposure === undefined ||
+      (baseExposure !== undefined &&
+        exposure.every((token) => baseExposure.includes(token))))
   );
 }
 

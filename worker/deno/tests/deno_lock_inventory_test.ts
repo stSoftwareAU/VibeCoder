@@ -6,7 +6,7 @@ import { parseDenoLockInventory } from "../lib/deno_lock_inventory.ts";
 
 const FIXTURE = JSON.stringify({
   version: "5",
-  specifiers: { "npm:commonmark@0.31.2": "0.31.2" },
+  specifiers: { "npm:@scope/pkg@2.0.0": "2.0.0" },
   jsr: {
     "@std/yaml@1.0.12": { integrity: "x" },
     "@std/assert@1.0.18": { integrity: "y" },
@@ -21,7 +21,10 @@ const FIXTURE = JSON.stringify({
 });
 
 Deno.test("parseDenoLockInventory reads scoped, peer-suffixed and jsr entries", () => {
-  assertEquals(parseDenoLockInventory(FIXTURE), {
+  const { packages, uncoveredJsr, exposureByPackage } = parseDenoLockInventory(
+    FIXTURE,
+  );
+  assertEquals({ packages, uncoveredJsr }, {
     packages: [
       { ecosystem: "npm", name: "@scope/other", version: "3.0.0-rc.1" },
       { ecosystem: "npm", name: "@scope/pkg", version: "2.0.0" },
@@ -30,12 +33,16 @@ Deno.test("parseDenoLockInventory reads scoped, peer-suffixed and jsr entries", 
     ],
     uncoveredJsr: ["@std/assert@1.0.18", "@std/yaml@1.0.12"],
   });
+  assertEquals(exposureByPackage.get("foo@1.2.3"), [
+    JSON.stringify(["instance", "npm:foo@1.2.3_bar@4.5.6", "c"]),
+    JSON.stringify(["instance", "npm:foo@1.2.3_baz@7.8.9", "d"]),
+  ]);
 });
 
 Deno.test("parseDenoLockInventory accepts version 4 and tolerates absent sections", () => {
   assertEquals(
     parseDenoLockInventory(JSON.stringify({ version: "4", npm: {} })),
-    { packages: [], uncoveredJsr: [] },
+    { packages: [], uncoveredJsr: [], exposureByPackage: new Map() },
   );
 });
 

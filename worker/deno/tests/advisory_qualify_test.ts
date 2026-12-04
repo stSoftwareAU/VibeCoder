@@ -345,3 +345,62 @@ Deno.test("minimumAgeResolverFromConfig handles each form", () => {
     "not valid JSON",
   );
 });
+
+Deno.test("same versions with a new upstream dependency path fail qualification", async () => {
+  const graph = (newPath: boolean, integrity = "a") =>
+    JSON.stringify({
+      version: "5",
+      npm: {
+        "lodash@4.17.20": { integrity },
+        "first@1.0.0": { dependencies: ["lodash"] },
+        "second@1.0.0": { dependencies: newPath ? ["lodash"] : [] },
+        "root@1.0.0": { dependencies: ["first", "second"] },
+      },
+    });
+  const base = graph(false);
+  for (
+    const [candidate, success] of [
+      [base, true],
+      [graph(true), false],
+      [graph(false, "changed"), false],
+    ] as const
+  ) {
+    const files = {
+      "base.lock": base,
+      "cand.lock": candidate,
+      "deno.json": CONFIG,
+    };
+    const r = await runAdvisoryQualify(OPTIONS, makeDeps(files, fakeOsv(HITS)));
+    assertEquals(r.success, success);
+    if (!success) {
+      assertStringIncludes(r.message, "new or increased exposure for npm:lodash");
+    }
+  }
+});
+
+Deno.test("a new peer context or direct workspace path increases exposure", async () => {
+  const graph = (peer: string, direct: boolean) =>
+    JSON.stringify({
+      version: "5",
+      npm: {
+        [`lodash@4.17.20_${peer}@1.0.0`]: { integrity: "a" },
+        "root@1.0.0": { dependencies: [`lodash@4.17.20_${peer}@1.0.0`] },
+      },
+      specifiers: {
+        "npm:lodash@4.17.20": `4.17.20_${peer}@1.0.0`,
+      },
+      workspace: {
+        dependencies: direct ? ["npm:lodash@4.17.20"] : [],
+      },
+    });
+  for (const candidate of [graph("peerB", false), graph("peerA", true)]) {
+    const files = {
+      "base.lock": graph("peerA", false),
+      "cand.lock": candidate,
+      "deno.json": CONFIG,
+    };
+    const r = await runAdvisoryQualify(OPTIONS, makeDeps(files, fakeOsv(HITS)));
+    assertEquals(r.success, false);
+    assertStringIncludes(r.message, "new or increased exposure for npm:lodash");
+  }
+});

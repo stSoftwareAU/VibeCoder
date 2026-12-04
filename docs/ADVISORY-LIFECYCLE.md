@@ -46,6 +46,12 @@ Behaviour of each job:
   gate. Its failure notifier runs with `--outage-only`: an advisory finding
   files no generic issue (`advisory-tracking` tracks it per advisory), while an
   outage or an unclassifiable log still files one.
+- Qualification compares the resolved npm instance keys (including peer
+  contexts), integrity and reverse-reachable dependency edges for each affected
+  version, including direct specifier and workspace roots. A newly reachable
+  path or changed instance is increased exposure even if the OSV query set
+  is unchanged. Unresolvable graph references fail closed rather than silently
+  treating the inventory as unchanged.
 - JSR packages have no advisory feed. Both commands report how many there are as
   not covered by any feed, never as clean: `advisory-qualify` in its verdict and
   job summary, `advisory-track` in its result message.
