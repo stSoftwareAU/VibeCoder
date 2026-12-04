@@ -41,6 +41,7 @@ import {
   logBaseRefreshDecision,
   persistBaseRefreshCounter,
 } from "./repair_base_merge_4943.ts";
+import type { DeliveredFixOverlap } from "./delivered_fix_overlap.ts";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -382,6 +383,38 @@ export interface PrBranchExecutionDeps {
     prNumber: number,
     baseBranch: string,
   ) => Promise<Result<void>>;
+  /**
+   * Delivered-fix overlap check for behind-only updates (Issue #5691).
+   *
+   * GitHub's update-branch merge happens server-side, where the delivered-fix
+   * guard never sees it. When this is set, a behind PR whose own files overlap
+   * what the base delivered — or whose overlap could not be checked — must
+   * pass {@link trialMergeDeliveredFixCheck} before `requestReadyRefresh`
+   * runs; an independent PR goes straight to the refresh. Omit it and every
+   * behind PR takes the GitHub refresh exactly as before.
+   */
+  deliveredFixOverlap?: (
+    repo: string,
+    baseBranch: string,
+    headBranch: string,
+  ) => Promise<DeliveredFixOverlap>;
+  /**
+   * Local, no-push trial merge checked by the delivered-fix guard
+   * (Issue #5691).
+   *
+   * Runs in the repository `setupRepo` prepared, for a behind PR that
+   * overlaps a delivered fix or could not be checked. `ok` lets the GitHub
+   * refresh run with all its gates; otherwise the PR is held this cycle with
+   * `detail` as the evidence. Omit it and such a PR is refreshed unchecked,
+   * with a warning.
+   */
+  trialMergeDeliveredFixCheck?: (params: {
+    repoPath: string;
+    branchName: string;
+    baseBranch: string;
+    /** Branch to check back out once the trial is done. */
+    defaultBranch: string;
+  }) => Promise<{ ok: true } | { ok: false; detail: string }>;
 }
 
 /**
@@ -1010,6 +1043,99 @@ async function resolvePrLiveState(
   }
 }
 
+/**
+ * Run the Issue #5691 trial merge for a behind PR that overlaps a delivered
+ * fix, returning why it must be held, or undefined when the refresh may run.
+ *
+ * A repository setup that lost a race with another lane (Issue #394) is
+ * reported as contention; any other setup failure, a conflicting trial merge
+ * or a delivered-fix finding holds the PR. Never throws.
+ */
+async function trialMergeHold(
+  deps: PrBranchExecutionDeps,
+  action: PrBranchUpdateAction,
+): Promise<{ contended: boolean; detail: string } | undefined> {
+  const trial = deps.trialMergeDeliveredFixCheck;
+  if (!trial) return undefined;
+  const setup = await deps.setupRepo(action.repo, deps.workDir);
+  if (!setup.ok) {
+    const contention = classifyCloneContention(setup.error);
+    return contention
+      ? {
+        contended: true,
+        detail: `trial merge could not run — ${
+          describeCloneContention(contention)
+        }`,
+      }
+      : {
+        contended: false,
+        detail:
+          `trial merge could not run — repository setup: ${setup.error.message}`,
+      };
+  }
+  let defaultBranch: string;
+  try {
+    defaultBranch = await deps.getDefaultBranch(action.repo);
+  } catch {
+    defaultBranch = "main"; // allow-hardcoded-branch — fallback after dynamic detection
+  }
+  try {
+    const verdict = await trial({
+      repoPath: setup.value,
+      branchName: action.branchName,
+      baseBranch: action.baseBranch,
+      defaultBranch,
+    });
+    return verdict.ok
+      ? undefined
+      : { contended: false, detail: verdict.detail };
+  } catch (err) {
+    return {
+      contended: false,
+      detail: `trial merge could not run: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    };
+  }
+}
+
+/**
+ * Issue #335: count this branch's consecutive failing cycles, and at the
+ * threshold file one issue naming the PR, the count and the error. A no-op
+ * when no streak tracking is wired.
+ */
+async function recordBranchFailureStreak(
+  streak: PrBranchFailureStreakDeps | undefined,
+  deps: PrBranchExecutionDeps,
+  action: PrBranchUpdateAction,
+  error: string,
+): Promise<void> {
+  if (!streak) return;
+  const decision = await recordPrBranchUpdateFailure({
+    statePath: streak.statePath,
+    cycleId: streak.cycleId,
+    threshold: streak.threshold,
+    ghFn: streak.ghFn,
+    report: {
+      repo: action.repo,
+      prNumber: action.prNumber,
+      branch: action.branchName,
+      baseBranch: action.baseBranch,
+      error,
+    },
+    log: (message: string) => deps.logger.warn(message),
+  });
+  if (decision.action === "filed") {
+    deps.logger.warn(
+      `PR #${action.prNumber} (${action.branchName}) branch update has ` +
+        `failed on ${decision.count} consecutive cycles — escalated as ` +
+        `#${decision.issueNumber}; the branch is now skipped until it ` +
+        `updates cleanly (Issue #335)`,
+      { repo: action.repo, prNumber: action.prNumber },
+    );
+  }
+}
+
 /** True when the PR is finished, so its branch update has nothing left to do. */
 function isFinishedPrState(state: PrLiveState): boolean {
   return state === "MERGED" || state === "CLOSED";
@@ -1209,6 +1335,107 @@ export async function executePrBranchUpdates(
         });
       }
       continue;
+    }
+
+    // Issue #5691: GitHub's update-branch merge is server-side and never
+    // passes the delivered-fix guard. A PR that overlaps a fix the base
+    // delivered — or whose overlap could not be checked — keeps the GitHub
+    // refresh and every gate of it, but first a local, no-push trial merge
+    // must clear the delivered-fix guard. A refused trial holds the PR with
+    // the evidence; the next cycle retries it. An independent PR goes
+    // straight to the refresh.
+    if (
+      action.reason === "behind" && deps.requestReadyRefresh &&
+      deps.deliveredFixOverlap
+    ) {
+      const overlap = await deps.deliveredFixOverlap(
+        action.repo,
+        action.baseBranch,
+        action.branchName,
+      );
+      if (overlap.status !== "independent") {
+        let why: string;
+        if (overlap.status === "overlap") {
+          const shown = overlap.files.slice(0, 5).join(", ");
+          const extra = overlap.files.length > 5
+            ? ` and ${overlap.files.length - 5} more`
+            : "";
+          why = `overlaps a fix the base delivered (${shown}${extra})`;
+          deps.logger.info(
+            `PR #${action.prNumber} (${action.branchName}) ${why} — ` +
+              `trial-merging locally before the refresh (Issue #5691)`,
+            { repo: action.repo, prNumber: action.prNumber },
+          );
+        } else {
+          why = `could not be checked against delivered fixes ` +
+            `(${overlap.detail})`;
+          deps.logger.warn(
+            `PR #${action.prNumber} (${action.branchName}) ${why} — ` +
+              `trial-merging locally before the refresh (Issue #5691)`,
+            { repo: action.repo, prNumber: action.prNumber },
+          );
+        }
+        if (deps.trialMergeDeliveredFixCheck) {
+          const held = await trialMergeHold(deps, action);
+          if (held !== undefined) {
+            const heldLine = `PR #${action.prNumber} (${action.branchName}) ` +
+              `${why} — branch refresh held (Issue #5691): ${held.detail}`;
+            if (held.contended) {
+              // Issue #394: contention says nothing about the PR — INFO, and
+              // never counted as a failure.
+              contendedCount++;
+              deps.logger.info(heldLine, {
+                repo: action.repo,
+                prNumber: action.prNumber,
+              });
+            } else {
+              failedCount++;
+              deps.logger.warn(heldLine, {
+                repo: action.repo,
+                prNumber: action.prNumber,
+              });
+              recordFaultEvent(
+                "catch_block_warning",
+                `pr-branch-update held ${action.repo}#${action.prNumber}: ${held.detail}`,
+              );
+              await recordBranchFailureStreak(
+                streak,
+                deps,
+                action,
+                `Held: ${held.detail}`,
+              );
+            }
+            details.push({
+              repo: action.repo,
+              prNumber: action.prNumber,
+              branchName: action.branchName,
+              status: held.contended ? "contended" : "failed",
+              message: `Held: ${held.detail}`,
+            });
+            if (lockCommentId !== undefined) {
+              await doReleaseLock({
+                repo: action.repo,
+                prNumber: action.prNumber,
+                lockCommentId,
+              });
+            }
+            continue;
+          }
+          deps.logger.info(
+            `PR #${action.prNumber} (${action.branchName}) trial merge ` +
+              `cleared the delivered-fix guard — requesting the refresh ` +
+              `(Issue #5691)`,
+            { repo: action.repo, prNumber: action.prNumber },
+          );
+        } else {
+          deps.logger.warn(
+            `PR #${action.prNumber} (${action.branchName}) ${why} — no trial ` +
+              `merge is wired, so the refresh runs unchecked by the ` +
+              `delivered-fix guard (Issue #5691)`,
+            { repo: action.repo, prNumber: action.prNumber },
+          );
+        }
+      }
     }
 
     // A plain behind update is not conflict repair. Route it through the
@@ -1485,33 +1712,12 @@ export async function executePrBranchUpdates(
         "catch_block_warning",
         `pr-branch-update failed ${action.repo}#${action.prNumber}: ${updateResult.error.message}`,
       );
-      // Issue #335: count this branch's consecutive failing cycles, and at the
-      // threshold file one issue naming the PR, the count and the git error.
-      if (streak) {
-        const decision = await recordPrBranchUpdateFailure({
-          statePath: streak.statePath,
-          cycleId: streak.cycleId,
-          threshold: streak.threshold,
-          ghFn: streak.ghFn,
-          report: {
-            repo: action.repo,
-            prNumber: action.prNumber,
-            branch: action.branchName,
-            baseBranch: action.baseBranch,
-            error: updateResult.error.message,
-          },
-          log: (message: string) => deps.logger.warn(message),
-        });
-        if (decision.action === "filed") {
-          deps.logger.warn(
-            `PR #${action.prNumber} (${action.branchName}) branch update has ` +
-              `failed on ${decision.count} consecutive cycles — escalated as ` +
-              `#${decision.issueNumber}; the branch is now skipped until it ` +
-              `updates cleanly (Issue #335)`,
-            { repo: action.repo, prNumber: action.prNumber },
-          );
-        }
-      }
+      await recordBranchFailureStreak(
+        streak,
+        deps,
+        action,
+        updateResult.error.message,
+      );
       details.push({
         repo: action.repo,
         prNumber: action.prNumber,
