@@ -15,16 +15,20 @@
  *     dependency closes (a `blocked` label is the fallback when the body
  *     cannot be edited);
  *   * the claim is released with the outcome
- *     `deferred: depends on owner/repo#N`, which the release comment states.
+ *     `deferred: depends on owner/repo#N` (or `deferred: requires deployment of
+ *     #N` for a deployment prerequisite, Issue #5725), which the release
+ *     comment states.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
 import {
+  type BlockedDependency,
   type BlockedOutcome,
   buildDependencyLine,
   formatDependencyRef,
 } from "./blocked_outcome.ts";
+import { extractDeploymentPrerequisites } from "./deployment_prerequisites.ts";
 import { extractDependencyReferencesDetailed } from "./issue_dependencies.ts";
 import { expectedNoPrOutcome, type RunOutcome } from "./run_outcome.ts";
 import { releaseClaim as defaultReleaseClaim } from "./claim_release.ts";
@@ -224,8 +228,20 @@ export interface DeferBlockedIssueResult {
 }
 
 /** The release-comment summary — the wording the acceptance criteria name. */
-export function buildDeferralSummary(ref: string): string {
-  return `deferred: depends on ${ref}`;
+export function buildDeferralSummary(dep: BlockedDependency): string {
+  if (dep.deployment) return `deferred: requires deployment of #${dep.number}`;
+  return `deferred: depends on ${formatDependencyRef(dep)}`;
+}
+
+/** The comment sentence naming the recorded line and when the gate releases. */
+function recordedSentence(blocked: BlockedOutcome, ref: string): string {
+  if (blocked.dependency.deployment) {
+    return `\`Requires deployment of ${ref}\` is recorded below, and the ` +
+      `dependency gate skips this issue until ${ref}'s code reaches the ` +
+      `default branch — no human action is needed.`;
+  }
+  return `\`Depends on ${ref}\` is recorded below, and the dependency gate ` +
+    `skips this issue until ${ref} closes — no human action is needed.`;
 }
 
 /** The public comment explaining the deferral, quoting the agent's reason. */
@@ -246,8 +262,8 @@ export function buildDeferralComment(
   return `## Deferred — blocked on ${ref}\n\n` +
     lead +
     `so the issue stays open and keeps its discovery label. ` +
-    `\`Depends on ${ref}\` is recorded below, and the dependency gate skips ` +
-    `this issue until ${ref} closes — no human action is needed.\n\n` +
+    recordedSentence(blocked, ref) +
+    `\n\n` +
     `**Reason given by the run:**\n\n` +
     `${blocked.reason.split("\n").map((l) => `> ${l}`).join("\n")}\n\n` +
     `<details>\n<summary>Full output</summary>\n\n` +
@@ -260,6 +276,13 @@ export function bodyDeclaresDependency(
   body: string,
   blocked: BlockedOutcome,
 ): boolean {
+  if (blocked.dependency.deployment) {
+    // A plain `Depends on #N` is released once #N closes, so it does not
+    // declare the deployment prerequisite (Issue #5725).
+    return extractDeploymentPrerequisites(body).includes(
+      blocked.dependency.number,
+    );
+  }
   const wanted = formatDependencyRef(blocked.dependency).toLowerCase();
   return extractDependencyReferencesDetailed(body).some((ref) =>
     `${ref.repo ?? ""}#${ref.number}`.toLowerCase() === wanted
@@ -402,7 +425,7 @@ export async function deferBlockedIssue(
 
   const outcome = expectedNoPrOutcome(
     committedBranch ? "declared_handoff" : "handle_no_changes",
-    buildDeferralSummary(ref),
+    buildDeferralSummary(blocked.dependency),
   );
   await releaseClaim(ghClient, repo, issueNumber, githubUser, logger, {
     outcome,

@@ -1750,3 +1750,120 @@ Deno.test(
     assertEquals(result.perRepo[0]!.reason, "dependency_blocked");
   },
 );
+
+// ---------------------------------------------------------------------------
+// Deployment-prerequisite hold (Issue #5725)
+// ---------------------------------------------------------------------------
+
+/**
+ * `Requires deployment of #N` holds the issue while #N is closed in any open
+ * milestone of the repo, including the issue's own: a deployment prerequisite
+ * is satisfied only once its code reaches the default branch.
+ */
+Deno.test("classifyIssues - a closed deployment prerequisite holds the issue in its own open milestone (Issue #5725)", () => {
+  const verdicts = classifyIssues(
+    [
+      {
+        number: 20,
+        labels: ["top-priority"],
+        assignees: [],
+        milestone: "M",
+        body: "Requires deployment of #10",
+      },
+    ],
+    {
+      workerUser: "vibebot",
+      repo: "org/r",
+      openIssueNumbers: new Set([20]),
+      openMilestones: new Set(["M"]),
+    },
+  );
+  assertEquals(verdicts[0]!.claimable, false);
+  assertEquals(verdicts[0]!.excludedBy, "dependency_blocked");
+});
+
+Deno.test("classifyIssues - closed milestone without deployment evidence remains blocked (Issue #5725)", () => {
+  const verdicts = classifyIssues(
+    [
+      {
+        number: 20,
+        labels: ["top-priority"],
+        assignees: [],
+        milestone: "M",
+        body: "Requires deployment of #10",
+      },
+    ],
+    {
+      workerUser: "vibebot",
+      repo: "org/r",
+      openIssueNumbers: new Set([20]),
+      openMilestones: new Set<string>(),
+    },
+  );
+  assertEquals(verdicts[0]!.claimable, false);
+  assertEquals(verdicts[0]!.excludedBy, "dependency_blocked");
+});
+
+Deno.test("classifyIssues - an open deployment prerequisite holds the issue without milestone context (Issue #5725)", () => {
+  const verdicts = classifyIssues(
+    [
+      {
+        number: 20,
+        labels: ["top-priority"],
+        assignees: [],
+        milestone: "",
+        body: "Depends on deployment of #10",
+      },
+    ],
+    {
+      workerUser: "vibebot",
+      repo: "org/r",
+      openIssueNumbers: new Set([10, 20]),
+    },
+  );
+  assertEquals(verdicts[0]!.claimable, false);
+  assertEquals(verdicts[0]!.excludedBy, "dependency_blocked");
+});
+
+Deno.test("classifyIssues - a plain dependency does not hold the issue in its own open milestone (Issue #5725)", () => {
+  const verdicts = classifyIssues(
+    [
+      {
+        number: 20,
+        labels: ["top-priority"],
+        assignees: [],
+        milestone: "M",
+        body: "Depends on #10",
+      },
+    ],
+    {
+      workerUser: "vibebot",
+      repo: "org/r",
+      openIssueNumbers: new Set([20]),
+      openMilestones: new Set(["M"]),
+    },
+  );
+  assertEquals(verdicts[0]!.claimable, true);
+  assertEquals(verdicts[0]!.excludedBy, undefined);
+});
+
+Deno.test("classifyIssues - verified deployment releases the hold despite open milestones (Issue #5725)", () => {
+  const verdicts = classifyIssues(
+    [{
+      number: 20,
+      labels: ["top-priority"],
+      assignees: [],
+      milestone: "M",
+      body: "Requires deployment of #10",
+    }],
+    {
+      workerUser: "vibebot",
+      repo: "org/r",
+      openIssueNumbers: new Set([20]),
+      openMilestones: new Set(["M", "Other"]),
+      deployedPrerequisites: new Set([10]),
+    },
+  );
+  assertEquals(verdicts[0]!.claimable, true);
+  assertEquals(verdicts[0]!.excludedBy, undefined);
+});

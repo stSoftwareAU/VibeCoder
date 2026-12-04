@@ -259,6 +259,7 @@ import {
   getRepoNice,
 } from "./repo_config.ts";
 import { fetchAllIssues } from "./issue_query.ts";
+import { collectDeployedPrerequisites } from "./dependency_landed.ts";
 import {
   createRepoPollCadence,
   formatRepoPollCadenceLine,
@@ -6801,6 +6802,11 @@ export async function createProductionRunCoreDeps(
         const perRepo = await Promise.all(
           repos.map(async (repo) => {
             const issues = await fetchAllIssues(repo, issueCache);
+            const deployedPrerequisites = await collectDeployedPrerequisites(
+              repo,
+              issues,
+              runGhCommand,
+            );
             // Issue #3526: read the repo's open PRs (through the shared
             // `prs_open_all` cache) so the census can exclude issues the
             // Priority 2 scan would refuse under getBlockingPRForIssue —
@@ -6949,6 +6955,7 @@ export async function createProductionRunCoreDeps(
                   .map((i) => i.number),
               ),
               openMilestones,
+              deployedPrerequisites,
               untrustedLabelIssues,
             };
           }),
