@@ -710,8 +710,8 @@ export async function raiseDeadlockPartialRollups(
       );
       if (posted) {
         o.log(
-          `Recorded the ordering of the loop <${loop}> in ${o.repo}: work ` +
-            `selection works #${cycle.released} first (blocker ` +
+          `Recorded the ordering of the loop <${loop}> in ${o.repo}: the ` +
+            `ordering rule puts #${cycle.released} first (blocker ` +
             `${fingerprint}, Issue #5725)`,
         );
       }

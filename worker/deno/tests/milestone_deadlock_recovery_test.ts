@@ -313,6 +313,13 @@ function makeFake(issues: FakeIssue[]) {
     extraMilestoneOpen: [] as number[],
     repoListingMilestones: new Map<number, string>(),
     milestoneListingRaw: undefined as string | undefined,
+    // The one production deployment the fake reports (id 42), with its latest
+    // status; unset means no production deployment.
+    productionDeployment: undefined as
+      | { sha: string; status: string }
+      | undefined,
+    // Compare statuses by endpoint path, for the `--jq .status` ancestry checks.
+    compareStatus: new Map<string, string>(),
   };
   const waiting: (() => void)[] = [];
   const gh = async (args: string[]): Promise<string> => {
@@ -480,7 +487,31 @@ function makeFake(issues: FakeIssue[]) {
       return Promise.resolve("closed");
     }
     if (args[0] === "api" && path.includes("/deployments?")) {
-      return Promise.resolve("[]");
+      const d = state.productionDeployment;
+      return Promise.resolve(JSON.stringify(
+        d
+          ? [{
+            id: 42,
+            sha: d.sha,
+            environment: "production",
+            production_environment: true,
+          }]
+          : [],
+      ));
+    }
+    if (
+      args[0] === "api" &&
+      path === `repos/${REPO}/deployments/42/statuses?per_page=1`
+    ) {
+      return Promise.resolve(JSON.stringify([{
+        state: state.productionDeployment?.status ?? "pending",
+      }]));
+    }
+    if (
+      args[0] === "api" && path.includes("/compare/") &&
+      args.includes(".status") && state.compareStatus.has(path)
+    ) {
+      return Promise.resolve(state.compareStatus.get(path)!);
     }
     if (args[0] === "api" && path.includes("/git/ref/heads/")) {
       const sha = refs.get(path.split("/git/ref/heads/")[1] ?? "");
@@ -1339,6 +1370,14 @@ Deno.test("raiseDeadlockPartialRollups - a pure Depends on loop gets one cycle-o
   assertStringIncludes(body, "- #60 depends on #61");
   assertStringIncludes(body, "- #61 depends on #60");
   assertStringIncludes(body, "Issue #4298");
+  assertStringIncludes(
+    body,
+    "#60 is the member to work first: the other members wait on it as ordinary dependencies",
+  );
+  assertStringIncludes(
+    body,
+    "Work selection picks it up only when it is otherwise claimable (for example, it carries a pickup label and is unassigned).",
+  );
   assertEquals(fake.byNumber.get(61)!.comments, []);
   for (const n of [60, 61]) {
     const issue = fake.byNumber.get(n)!;
@@ -1352,7 +1391,7 @@ Deno.test("raiseDeadlockPartialRollups - a pure Depends on loop gets one cycle-o
   assertEquals(
     lines.some((l) =>
       l.message.startsWith("Recorded the ordering of the loop <#60, #61>") &&
-      l.message.includes("work selection works #60 first")
+      l.message.includes("the ordering rule puts #60 first")
     ),
     true,
   );
@@ -1430,4 +1469,70 @@ Deno.test("raiseDeadlockPartialRollups - a cycle-order marker quoted by an untru
     parseRecoveryMarker(lowest.comments[1]!.body)?.action,
     "cycle-order",
   );
+});
+
+// ---- Deployment loops whose lowest member has a closed prerequisite (Issue #5725)
+
+const DEPLOYED_SHA = "5555555555555555555555555555555555555e55";
+
+/**
+ * The loop #30 <-> #40: #30 and #40 depend on each other (so the ordering rule
+ * can release #30), #40 also requires deployment of open #30, and the lowest
+ * member #30 requires deployment of the closed prerequisite #10.
+ */
+function deploymentLoopIssues(): FakeIssue[] {
+  return [
+    {
+      number: 30,
+      body: "Depends on #40\n\nRequires deployment of #10",
+      milestone: null,
+      state: "OPEN",
+      comments: [],
+    },
+    {
+      number: 40,
+      body: "Depends on #30\n\nRequires deployment of #30",
+      milestone: null,
+      state: "OPEN",
+      comments: [],
+    },
+  ];
+}
+
+Deno.test("raiseDeadlockPartialRollups - a deployment loop whose lowest member's prerequisite has no production deployment gets one owner question (Issue #5725)", async () => {
+  const fake = makeFake(deploymentLoopIssues());
+  const { log } = capture();
+  await raiseDeadlockPartialRollups({
+    ...options(fake.gh, log),
+    openMilestones: [],
+  });
+
+  const lowest = fake.byNumber.get(30)!;
+  assertEquals(lowest.comments.length, 1);
+  assertMatch(
+    lowest.comments[0]!.body.split("\n")[0]!,
+    /action="owner-question"/,
+  );
+  assertEquals(fake.byNumber.get(40)!.comments, []);
+});
+
+Deno.test("raiseDeadlockPartialRollups - a deployment loop whose lowest member's prerequisite is in a successful production deployment gets no owner question (Issue #5725)", async () => {
+  const fake = makeFake(deploymentLoopIssues());
+  fake.state.productionDeployment = { sha: DEPLOYED_SHA, status: "success" };
+  fake.state.compareStatus.set(
+    `repos/${REPO}/compare/main...${DEPLOYED_SHA}`,
+    "behind",
+  );
+  fake.state.compareStatus.set(
+    `repos/${REPO}/compare/${DEPLOYED_SHA}...${M_TIP}`,
+    "behind",
+  );
+  const { log } = capture();
+  await raiseDeadlockPartialRollups({
+    ...options(fake.gh, log),
+    openMilestones: [],
+  });
+
+  assertEquals(fake.byNumber.get(30)!.comments, []);
+  assertEquals(fake.byNumber.get(40)!.comments, []);
 });

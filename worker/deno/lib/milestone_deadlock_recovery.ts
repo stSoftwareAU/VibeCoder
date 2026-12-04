@@ -380,9 +380,12 @@ function externalBlocker(ref: string): DependencyBlocker {
  * cross-milestone hold (Issue #2173, via `crossMilestoneHeldDependencies`),
  * deployment prerequisites that are open or not in `deployedDependencies`, and
  * cross-repo references. An issue carrying a label work selection refuses is
- * never released. Residual differences: a sub-issue is not modelled, and
- * assignees are not in the graph, so an assigned issue that work selection
- * skips may still be released here.
+ * never released. The scan reads every open issue rather than work selection's
+ * candidate set, so the pickup label, assignees, PR, deferral and in-flight
+ * gates are not modelled. Sub-issues are not modelled. A cross-repo dependency
+ * is treated as blocking whatever its state. So the scan can call a member
+ * releasable that work selection does not yet pick up, or hold one back on a
+ * closed cross-repo dependency.
  */
 export function orderingReleasable(
   graph: MilestoneDependencyGraph,
@@ -537,7 +540,7 @@ export function detectDeploymentCycles(
  * (Issues #4298 and #5725).
  */
 export interface OrderedCycle extends StalledCycle {
-  /** The lowest member the ordering rule releases; work selection works it first. */
+  /** The lowest member the ordering rule releases; the ordering rule puts it first. */
   released: number;
 }
 
@@ -569,7 +572,7 @@ export function cycleCanonical(c: StalledCycle): string {
 /**
  * The record written once for a pure `Depends on` loop that the ordering rule
  * releases (Issues #4298 and #5725). It removes nothing and asks nothing: it
- * states which member work selection works first.
+ * states which member the ordering rule puts first.
  */
 export function renderCycleOrderRecord(
   c: OrderedCycle,
@@ -579,10 +582,12 @@ export function renderCycleOrderRecord(
   return [
     recoveryMarker(fingerprint, "cycle-order"),
     "",
-    `These open issues wait on each other in a \`Depends on\` loop. Work ` +
-    `selection works #${c.released} first, because the ordering rule releases ` +
-    `it. The other members wait on it as ordinary dependencies and are ` +
-    `unblocked as it closes (Issue #4298).`,
+    `These open issues wait on each other in a \`Depends on\` loop. Under the ` +
+    `worker's ordering rule (Issue #4298), #${c.released} is the member to ` +
+    `work first: the other members wait on it as ordinary dependencies and ` +
+    `are unblocked as it closes. Work selection picks it up only when it is ` +
+    `otherwise claimable (for example, it carries a pickup label and is ` +
+    `unassigned).`,
     "",
     ...edges,
     "",

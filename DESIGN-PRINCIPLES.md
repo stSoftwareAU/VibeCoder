@@ -116,10 +116,12 @@ of the design.
   milestone completes normally. Each blocker is fingerprinted and the recovery
   recorded in a marker comment, so an unchanged blocker repeats nothing. A true
   `Depends on` cycle is ordered deterministically by the same work-selection
-  rule that picks the next issue, with a one-time fingerprinted evidence record;
-  the worker never removes a real prerequisite, and stall detection uses that
-  same rule. For a loop through a deployment prerequisite that ordering cannot
-  move it asks one owner question, with no label, while unrelated work
+  rule that picks the next issue, and the order is recorded in a fingerprinted
+  evidence record, written once for each loop shape and again whenever the loop
+  changes. The worker never removes a real prerequisite. Stall detection applies
+  the same rule (`releasedCycleMembers`) to blockers it derives from the
+  dependency graph. For a loop through a deployment prerequisite that ordering
+  cannot move it asks one owner question, with no label, while unrelated work
   continues. It never closes the issue or bypasses protected environments. See
   [projects and dependencies](docs/workflows/projects-and-dependencies.md#-deployment-deadlocks-issue-5725).
 

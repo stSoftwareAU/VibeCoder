@@ -15,10 +15,12 @@ issues that share a branch: at most **one PR (Pull Request) per target branch**
 (default + one per milestone), so more milestones = more concurrent PRs. Issues
 can **depend** on others (`Depends on`) or be **parents** of sub-issues (task
 list in body); the worker only picks **ready** issues (deps closed, children
-closed). **Circular deps** (A→B→C→A): the lowest-numbered member is worked
-first and the rest wait on it; the milestone deadlock scan records that order
-once as an evidence comment on the released member, with no label. Only a loop
-through a deployment prerequisite gets an owner question. All workflow labels
+closed). **Circular deps** (A→B→C→A): the rest wait on the lowest-numbered
+member, which the ordering rule puts first; work selection picks it up only when
+it is otherwise claimable. The milestone deadlock scan records that order in an
+evidence comment on the released member, with no label, written once per loop
+shape and again when the loop changes. Only a loop through a deployment
+prerequisite gets an owner question. All workflow labels
 are **auto-created** with consistent colours and descriptions.
 
 ```mermaid
@@ -31,7 +33,7 @@ flowchart TD
   subgraph issueState [When selecting an issue]
     Ready["✅ Ready: pick this one"]
     Blocked["❌ Blocked: skip"]
-    Circular["⚠️ Circular: lowest member worked, rest wait"]
+    Circular["⚠️ Circular: lowest member first, rest wait"]
   end
   oneRepo --> issueState
   style oneRepo fill:#c8e4f0,stroke:#1d4a6a,color:#1a1a1a
@@ -153,8 +155,9 @@ because each is waiting on another in the cycle.
    `work-on` issues and detects cycles (DFS — Depth-First Search). Issues that
    participate in a cycle are classified as **circular**.
 2. **Break the cycle in issue-number order** — The lowest-numbered member of
-   each cycle becomes a candidate and is worked; the other members wait on it as
-   ordinary dependencies and are unblocked as it closes (Issue #4298). A member
+   each cycle becomes a candidate and is worked first once it is otherwise
+   claimable; the other members wait on it as ordinary dependencies and are
+   unblocked as it closes (Issue #4298). A member
    that also waits on an open issue _outside_ its cycle is a real wait and stays
    blocked. A member held by a deployment prerequisite stays blocked too: only a
    production deployment meets that wait (Issue #5725).
@@ -173,9 +176,10 @@ because each is waiting on another in the cycle.
    or hand-back (see
    [Deployment deadlocks](#-deployment-deadlocks-issue-5725)).
 
-**Summary:** Detect circular dependencies; work the lowest-numbered member
-first; let the rest follow as ordinary dependencies; record that order once as
-evidence.
+**Summary:** Detect circular dependencies; order the loop with the
+lowest-numbered member first, claimable work permitting; let the rest follow as
+ordinary dependencies; record that order as evidence, once per loop shape and
+again when the loop changes.
 
 ### 🚚 Deployment deadlocks (Issue #5725)
 
@@ -239,33 +243,36 @@ handled afresh. No agent run is involved, because the dependency gate already
 refuses held issues.
 
 **Loops through a deployment edge.** A pure `Depends on` loop keeps the
-circular-dependency handling above: its order is recorded once as a
-`cycle-order` evidence record and it gets no question. When open issues wait on
-each other in a loop that includes a `Requires deployment of #N` edge between
-two open issues (for example V requires deployment of N, and N depends on V), no
-eligible next action exists: the deployment edge can only be met after N closes
-and deploys, and N waits on the loop. The deadlock scan decides whether the loop
-is reported using the same single rule work selection uses
-(`releasedCycleMembers` in
-[`issue_dependencies.ts`](../../worker/deno/lib/issue_dependencies.ts)), fed with
-blockers derived from the dependency graph. A member is not counted as
+circular-dependency handling above: its order is recorded as a `cycle-order`
+evidence record, written once per loop shape and again when the loop changes,
+and it gets no question. When open issues wait on each other in a loop that
+includes a `Requires deployment of #N` edge between two open issues (for example
+V requires deployment of N, and N depends on V), no eligible next action exists:
+the deployment edge can only be met after N closes and deploys, and N waits on
+the loop. The deadlock scan decides whether the loop is reported using the same
+single rule work selection uses (`releasedCycleMembers` in
+[`issue_dependencies.ts`](../../worker/deno/lib/issue_dependencies.ts)), fed
+with blockers derived from the dependency graph. A member is not counted as
 releasable when it has a deployment prerequisite that is still open or that is
 closed but lacks production deployment evidence, when it has a closed
 `Depends on` dependency held in a different still-open milestone that has not
 landed (the cross-milestone hold, Issue #2173), when it carries a label that
 work selection refuses (for example `needs-human`), or when it has a cross-repo
-dependency (treated as blocking because the scan does not read other repos).
-Sub-issues and assignees are not modelled by the scan. The loop is reported only
-when that rule releases none of
-its members; otherwise the lowest releasable member is worked first and the loop
-is checked again once it closes. Choosing which prerequisite goes is a product
-decision, so when the loop is reported the worker posts one question comment on
-the loop's lowest-numbered issue (marker action `owner-question`) listing the
-edges and alternatives: remove a deployment line, remove a `Depends on` line that
-is not a real prerequisite, or split the verification into its own issue. It
-removes no prerequisite itself, adds no label (no `needs-human`), leaves the
-issues open and held, carries on with unrelated work, re-checks every scan, and
-asks again only if the loop changes.
+dependency (treated as blocking because the scan does not read other repos). The
+scan reads every open issue rather than work selection's candidate set, so the
+pickup-label, assignee, pull-request, deferral and in-flight gates are not
+modelled, and nor are sub-issues; a cross-repo dependency is treated as blocking
+whatever its state. The loop is reported only when that rule releases none of
+its members. Otherwise the lowest releasable member is the one the ordering rule
+puts first, and work selection picks it up only when it is otherwise claimable;
+the loop is checked again once it closes. Choosing which prerequisite goes is a
+product decision, so when the loop is reported the worker posts one question
+comment on the loop's lowest-numbered issue (marker action `owner-question`)
+listing the edges and alternatives: remove a deployment line, remove a
+`Depends on` line that is not a real prerequisite, or split the verification
+into its own issue. It removes no prerequisite itself, adds no label (no
+`needs-human`), leaves the issues open and held, carries on with unrelated work,
+re-checks every scan, and asks again only if the loop changes.
 
 ```mermaid
 flowchart TD
