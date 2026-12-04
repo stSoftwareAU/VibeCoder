@@ -441,6 +441,14 @@ export async function raiseDeadlockPartialRollups(
               deadlock.milestone,
               o.ghCommandFn,
             );
+            if (!open.includes(deadlock.heldIssue)) {
+              o.log(
+                `#${deadlock.heldIssue} is no longer in ` +
+                  `'${deadlock.milestone}' in ${o.repo}; another scan or a ` +
+                  `person already moved it (Issue #5725)`,
+              );
+              continue;
+            }
             const others = open.filter((n) => n !== deadlock.heldIssue);
             if (others.length > 0) {
               o.log(

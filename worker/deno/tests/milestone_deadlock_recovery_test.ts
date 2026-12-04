@@ -249,11 +249,31 @@ function makeFake(issues: FakeIssue[]) {
     commentsRaw: undefined as string | undefined,
     // Comments per page, as `gh api --paginate` pages through the thread.
     commentPageSize: 100,
+    // When set, each kind of write (`issue comment`, `issue edit`) waits until
+    // this many have arrived, so both concurrent scans read the same state
+    // before either one writes.
+    commentBarrier: 0,
     // Open issues the per-milestone listing returns beyond the fake's own.
     extraMilestoneOpen: [] as number[],
     milestoneListingRaw: undefined as string | undefined,
   };
-  const gh = (args: string[]): Promise<string> => {
+  const barriers = new Map<string, (() => void)[]>();
+  const gh = async (args: string[]): Promise<string> => {
+    const write = args[0] === "issue" &&
+      (args[1] === "comment" || args[1] === "edit");
+    if (write && state.commentBarrier) {
+      const waiting = barriers.get(args[1]!) ?? [];
+      barriers.set(args[1]!, waiting);
+      await new Promise<void>((resolve) => {
+        waiting.push(resolve);
+        if (waiting.length >= state.commentBarrier) {
+          waiting.splice(0).forEach((release) => release());
+        }
+      });
+    }
+    return ghSync(args);
+  };
+  const ghSync = (args: string[]): Promise<string> => {
     calls.push(args);
     const flag = (name: string) => args[args.indexOf(name) + 1] ?? "";
     if (
@@ -650,6 +670,28 @@ Deno.test("raiseDeadlockPartialRollups - the authoritative per-milestone listing
   assertStringIncludes(line?.message ?? "", "'M'");
 });
 
+Deno.test("raiseDeadlockPartialRollups - a held issue missing from the per-milestone listing is neither detached nor rolled up (Issue #5725)", async () => {
+  const fake = makeFake([{
+    number: 20,
+    body: VERIFY_BODY,
+    milestone: "M",
+    state: "OPEN",
+    comments: [],
+  }]);
+  // The repo-wide listing still shows #20 in M, but a concurrent scan has
+  // already moved it, so the authoritative listing is empty.
+  fake.state.milestoneListingRaw = "[]";
+  const { log, lines } = capture();
+  await raiseDeadlockPartialRollups(options(fake.gh, log));
+
+  assertEquals(fake.calls.some((c) => c.includes("--remove-milestone")), false);
+  assertEquals(fake.byNumber.get(20)!.comments, []);
+  assertEquals(fake.prs.length, 0);
+  const line = lines.find((l) => l.message.includes("is no longer in 'M'"));
+  assertStringIncludes(line?.message ?? "", "#20");
+  assertStringIncludes(line?.message ?? "", "another scan or a person");
+});
+
 Deno.test("raiseDeadlockPartialRollups - an unparseable per-milestone listing detaches nothing, and the scan completes (Issue #5725)", async () => {
   const fake = makeFake([{
     number: 20,
@@ -827,6 +869,7 @@ Deno.test("raiseDeadlockPartialRollups - two concurrent scans leave exactly one 
     },
   ]);
   const { log, lines } = capture();
+  fake.state.commentBarrier = 2;
   await Promise.all([
     raiseDeadlockPartialRollups(options(fake.gh, log)),
     raiseDeadlockPartialRollups(options(fake.gh, log)),
@@ -856,6 +899,7 @@ Deno.test("raiseDeadlockPartialRollups - two concurrent scans detach a lone issu
     comments: [],
   }]);
   const { log } = capture();
+  fake.state.commentBarrier = 2;
   await Promise.all([
     raiseDeadlockPartialRollups(options(fake.gh, log)),
     raiseDeadlockPartialRollups(options(fake.gh, log)),
