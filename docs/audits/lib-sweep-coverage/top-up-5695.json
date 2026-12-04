@@ -1,0 +1,14 @@
+{
+  "issue": 5695,
+  "chunk": "top-up-5695",
+  "title": "top-up: escaped-regression record and regression-learning report",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5695",
+  "definition": "Escaped-regression record parser and classifier, read-only regression learning report and its CLI, added after the preceding recorded module lists; supplied summary/ledger/snapshot inputs and shared output redaction.",
+  "status": "claimed",
+  "sweptAt": "0bfa79450e9ef92ae0e6d04d93b98e500b824643",
+  "paths": [
+    "worker/deno/lib/escaped_regression.ts",
+    "worker/deno/lib/regression_learning_report.ts",
+    "worker/deno/lib/regression_learning_report_cli.ts"
+  ]
+}
