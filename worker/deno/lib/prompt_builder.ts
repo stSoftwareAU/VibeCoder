@@ -2686,7 +2686,7 @@ function buildGateRepairSection(
   const mergeState = repair.mergeStaged
     ? "already resolved and staged (not yet committed)"
     : "already resolved and committed";
-  // Steps 4 and 5 name what happens to the merge next. A staged PR merge is
+  // Steps 6 and 7 name what happens to the merge next. A staged PR merge is
   // committed by the worker, and a refused check ends the attempt; the
   // committed milestone wording is unchanged.
   const stepFoldIn = repair.mergeStaged

@@ -270,7 +270,7 @@ Deno.test("merge conflict prompt - a repair whose merge is staged, not committed
     false,
     "a staged merge is not described as committed",
   );
-  // Steps 4 and 5 say what happens next for a staged merge: the worker
+  // Steps 6 and 7 say what happens next for a staged merge: the worker
   // commits it, and a refused check ends the attempt with nothing pushed.
   assertStringIncludes(
     prompt,

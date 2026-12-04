@@ -205,29 +205,34 @@ async function mergePrompt(withRepair: boolean): Promise<string> {
       value: { output: "ok", exitCode: 0, timedOut: false } as ClaudeRunResult,
     });
   };
-  const outcome = await runMergeConflictAgent({
-    repo: "acme/app",
-    target: { kind: "branch", intoBranch: "milestone/168-execution" },
-    baseBranch: "main",
-    conflictedFiles: withRepair ? [] : ["docs/development.md"],
-    workDir: "/tmp/nonexistent-5694",
-    promptsDir: PROMPTS_DIR,
-    logger: silentLogger(),
-    ...(withRepair
-      ? {
-        repair: {
-          round: 1,
-          maxRounds: 2,
-          failingCommand: "deno task test failed (exit 1)",
-          output: "size_test.ts: expected 10 but got 12",
-          mergedCommitSubjects: ["Issue #9: change the sizing rule"],
-        },
-      }
-      : {}),
-    runAgent,
-  });
-  assertEquals(outcome.ok, true);
-  return prompts[0]!;
+  const workDir = await Deno.makeTempDir();
+  try {
+    const outcome = await runMergeConflictAgent({
+      repo: "acme/app",
+      target: { kind: "branch", intoBranch: "milestone/168-execution" },
+      baseBranch: "main",
+      conflictedFiles: withRepair ? [] : ["docs/development.md"],
+      workDir,
+      promptsDir: PROMPTS_DIR,
+      logger: silentLogger(),
+      ...(withRepair
+        ? {
+          repair: {
+            round: 1,
+            maxRounds: 2,
+            failingCommand: "deno task test failed (exit 1)",
+            output: "size_test.ts: expected 10 but got 12",
+            mergedCommitSubjects: ["Issue #9: change the sizing rule"],
+          },
+        }
+        : {}),
+      runAgent,
+    });
+    assertEquals(outcome.ok, true);
+    return prompts[0]!;
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
 }
 
 // ---- scenarios -------------------------------------------------------------
@@ -316,6 +321,32 @@ Deno.test("an old failing test is triaged, not reverted over the current rule (I
     detail: "declined",
   });
   assertStringIncludes(flatWholeFile(rebase), `- ${rule}`);
+
+  // Literal expectations, not derived from the constant: each route must
+  // carry the requirement sentences the triage rule states.
+  const rebaseFlat = flatWholeFile(rebase);
+  const routes: [string, string][] = [
+    ["CI-fix", ciFlat],
+    ["merge repair", repair],
+    ["declined rebase", rebaseFlat],
+  ];
+  const requirements = [
+    "read the current trusted contracts — the base ref's INTENT.md where the repository has one, the contract identifiers and invariants its code, tests and docs already name",
+    "(1) an obsolete expectation",
+    "(2) a genuine production regression",
+    "(3) an infrastructure failure",
+    "never revert the current rule to make an old test pass",
+    "never delete an older feature's test",
+  ];
+  for (const [route, text] of routes) {
+    for (const requirement of requirements) {
+      assertStringIncludes(
+        text,
+        requirement,
+        `the ${route} route carries: ${requirement}`,
+      );
+    }
+  }
 });
 
 Deno.test("a non-repair merge-conflict run does not carry the repair triage rule (Issue #5694)", async () => {
