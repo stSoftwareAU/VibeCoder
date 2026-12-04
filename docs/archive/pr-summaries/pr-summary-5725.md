@@ -6,8 +6,8 @@ finishes most of the remaining scope in the milestone deadlock scan
 (`raiseDeadlockPartialRollups`) and a new module,
 `worker/deno/lib/milestone_deadlock_recovery.ts`:
 
-- **Detach a lone verification issue.** A deployment deadlock whose held issue
-  V is its milestone's only open issue now detaches V from the milestone
+- **Detach a lone verification issue.** A deployment deadlock whose held issue V
+  is its milestone's only open issue now detaches V from the milestone
   (`gh issue edit --remove-milestone`) instead of raising a partial rollup. The
   per-milestone open listing confirms V is alone first. V's body (its
   dependencies and acceptance criteria) is untouched. The deployment gate keeps
@@ -144,10 +144,10 @@ Issue numbers the diff cites as provenance:
   `worker/deno/tests/milestone_deadlock_recovery_test.ts::raiseDeadlockPartialRollups - a detach marker on the second comment page is still found, so the rollup applies (Issue #5725)`,
   the concurrent-scan tests in that file,
   `worker/deno/tests/deployment_prerequisite_gate_test.ts` (held issues get no
-  agent run) — reviewer: partial — reason: the reviewer's gaps were racing
-  scans posting duplicate comments and fingerprints covering only detach and
-  question. 2d6dbade4 settles races to one comment. Rollups keep their existing
-  PR-marker dedup, which the issue asks to reuse.
+  agent run) — reviewer: partial — reason: the reviewer's gaps were racing scans
+  posting duplicate comments and fingerprints covering only detach and question.
+  2d6dbade4 settles races to one comment. Rollups keep their existing PR-marker
+  dedup, which the issue asks to reuse.
 - **met** — Deterministic regression tests: same-milestone deployment cycle,
   multi-issue cycle, legitimate acyclic dependency, existing partial rollup,
   restart/concurrent scan idempotency, and verification remaining open until
@@ -185,13 +185,13 @@ Issue numbers the diff cites as provenance:
   surfaced as "could not raise a partial rollup" — evidence:
   `worker/deno/lib/milestone_deadlock_rollup.ts:530` — reason: fixed in this
   diff (each detach step now has its own warning)
-- **violation** — DRY, one owner per rule: the caller recomputed the
-  lone-issue rule — evidence: `worker/deno/lib/milestone_deadlock_rollup.ts:418`
-  — reason: fixed in this diff (`isDetachCandidate` owns it)
+- **violation** — DRY, one owner per rule: the caller recomputed the lone-issue
+  rule — evidence: `worker/deno/lib/milestone_deadlock_rollup.ts:418` — reason:
+  fixed in this diff (`isDetachCandidate` owns it)
 - **violation** — "How" tests refused: assertions counted or pinned `gh` calls —
-  evidence: `worker/deno/tests/milestone_deadlock_recovery_test.ts:414` — reason:
-  fixed in this diff (assertions now read the fake's issue, comment and PR
-  state)
+  evidence: `worker/deno/tests/milestone_deadlock_recovery_test.ts:414` —
+  reason: fixed in this diff (assertions now read the fake's issue, comment and
+  PR state)
 - **clean** — Areas checked and compliant:
   - Existing-test edit: only the `deploymentGh()` fixture in
     `milestone_deadlock_rollup_test.ts` gained an unrelated open #30, so those
@@ -212,9 +212,8 @@ Issue numbers the diff cites as provenance:
 - `worker/deno/tests/milestone_deadlock_recovery_test.ts` (new) covers:
   - fingerprint stability;
   - first-line-only marker parsing, including a 50,000-space hostile input;
-  - loop detection: a deployment loop, a pure `Depends on` loop (not
-    returned), an acyclic chain, a three-member loop, and edges to closed
-    issues;
+  - loop detection: a deployment loop, a pure `Depends on` loop (not returned),
+    an acyclic chain, a three-member loop, and edges to closed issues;
   - `isDetachCandidate` and `canDetachVerification`.
 
   Through the real `raiseDeadlockPartialRollups` with a stateful fake `gh`
@@ -224,8 +223,7 @@ Issue numbers the diff cites as provenance:
   - an untrusted marker;
   - one owner question, with a re-ask only on a changed loop;
   - unreadable or non-JSON threads;
-  - the per-milestone veto, an unparseable listing, and the issue already
-    moved;
+  - the per-milestone veto, an unparseable listing, and the issue already moved;
   - a marker on the second page;
   - no open milestone;
   - edit and comment failures;
@@ -242,12 +240,10 @@ Issue numbers the diff cites as provenance:
   - Lone detach, untrusted marker, owner question and unreadable thread failed
     on the base rollup module (4 of 9).
   - The cycle-member test failed (12 passed, 1 failed).
-  - No-open-milestone, second-page and non-JSON tests failed before their
-    fixes.
+  - No-open-milestone, second-page and non-JSON tests failed before their fixes.
   - Edit-failure fallback failed (16 passed, 1 failed).
   - Already-moved issue failed (20 passed, 1 failed).
-  - Concurrent tests failed with the delete step disabled (18 passed, 2
-    failed).
+  - Concurrent tests failed with the delete step disabled (18 passed, 2 failed).
 - Earlier final-head run, before the concurrency and already-moved commits:
   `deno task test:unit` over the recovery, rollup, deadlock, collect-escalation,
   lib-sweep-coverage and both milestone-completion test files reported
