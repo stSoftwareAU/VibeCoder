@@ -104,6 +104,15 @@ of the design.
   disposable environments. Record unavailable coverage as not checked. Do
   not prescribe a human-supervised escape test or treat closing that proposal
   as proof that containment passed.
+- **Dependency and milestone deadlocks self-heal.** The worker must detect
+  from the dependency graph, deterministically and without repeated agent
+  runs, a dependency or milestone deadlock, including an issue that needs
+  merged milestone work deployed before it can be verified. It raises the
+  partial rollup that breaks the deadlock through the normal review, CI and
+  merge gates, holds the waiting issue open without agent runs until that
+  evidence exists, then resumes it. It never closes the issue or bypasses
+  protected environments. See
+  [projects and dependencies](docs/workflows/projects-and-dependencies.md#-deployment-deadlocks-issue-5725).
 
 These are requirements for implementation and issue triage, not a claim that
 every existing recovery path already satisfies them. A gap needs a concrete
@@ -3231,8 +3240,9 @@ A blocked run is now **deferred**:
   YYYY-MM-DDTHH:MM:SSZ` — the line the time-gated deferral below writes — so
   nothing else can be smuggled past the gate,
   and a compromised agent running as the worker's own login gains nothing;
-- the claim is released with the outcome `deferred: depends on owner/repo#N`,
-  which the release comment states.
+- the claim is released with the outcome `deferred: depends on owner/repo#N`
+  (`deferred: requires deployment of #N` when the run declared a deployment
+  prerequisite, Issue #5725), which the release comment states.
 
 Detection needs **both** signals, so a passing mention of the word never defers
 an issue: a line opening a `Blocked` / `Depends on` section, **and** an issue
