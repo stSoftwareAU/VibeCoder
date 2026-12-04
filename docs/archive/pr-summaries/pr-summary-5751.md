@@ -1,260 +1,216 @@
 ## Summary
 
-Minimum release age is now stated everywhere as a version-selection rule. The
-CI-fix prompt no longer adopts a release inside the window to clear an advisory
-(the `--minimum-dependency-age=0` path from #1847/#4471 is gone). It takes the
-newest release outside the repository's configured window. When every fixed
-release is still too young, it makes no change and replies with the earliest
-eligibility. The guidelines, reviewer brief, best-practices audit,
-`SECURITY.md`, the triage runbook, `CODING-STANDARDS.md` and the workflow docs
-agree. The generated `deno-outdated` workflow no longer shortens a longer
-configured age to one day. The CI-failure classifier now has a deterministic
-`dependency-age` category (a `vibe-dependency-age:` line or pnpm's
-`ERR_PNPM_NO_MATURE_MATCHING_VERSION`). Independent security and test failures retain their normal routing. A dated
-age-only failure stands down before eligibility and requests fresh CI once
-due; an undated failure is diagnosed rather than held indefinitely. No CI script emits the token yet. Per-dependency incident/recheck
-state and end-to-end native resolution are not built.
+The worker's `bump-deps.sh` phase now uses the repository's own configured
+minimum release age, not only the fleet's 24h default. The window exported to
+the script as `VIBE_BUMP_QUARANTINE_HOURS`, and checked by the worker's
+release-age audit, is the fleet floor raised to the repo's
+`minimumDependencyAge` from its root `deno.json` (else `deno.jsonc`), rounded up
+to whole hours. A shorter configured age never lowers the floor. When that file
+cannot be read or parsed, or the age is unrecognised, the window is unknown. The
+bump then fails closed: the script never runs and the outcome is
+`rejected_by_quarantine`, with a reason naming the file and the problem. A
+too-young version's rejection reason now states its
+`earliest eligibility <ISO time>`, the phrase the CI recheck parser already
+reads. The docs (`SECURITY.md`, `DESIGN-PRINCIPLES.md`, `docs/DEPLOYMENT.md`,
+`docs/INTERNALS.md`, `docs/TROUBLESHOOTING.md`) describe the new window.
 
-Part of #5751.
+This builds on #5755 and #5752, which already merged. Native parent and
+transitive selection, per-dependency incident state and the remaining test
+matrix are still open. Part of #5751.
 
 ## Spec
 
 ### Intent and Rationale
 
-- The owner directive (3 December 2026) treats an immature release as
-  ineligible, not as something to wait for or bypass. The CI-fix prompt
-  instructed the opposite for audits, so the prompt and every restatement of it
-  had to change together.
-- "Use configured age, not hard-coded universal 24h": the deno-outdated
-  template's unconditional `--minimum-dependency-age=P1D` overrode a longer
-  `deno.json` age, so the flag is now passed only where no age is configured.
+- The issue says "Use configured age, not hard-coded universal 24h". The bump
+  phase audited every repo at the fleet floor, so a repo configured for `P7D`
+  could take a two-day-old release. Raising the window to the configured age
+  stops that without adding a second resolver. The repo's own script still
+  selects versions, and the worker verifies the result.
+- "Never lower the age": a configured age shorter than the fleet floor is
+  ignored, so a repo setting cannot loosen the fleet policy.
 
 ### Essential Design Decisions
 
-- In-window advisory case: the CI-fix run makes no dependency change and does
-  not remove, replace or vendor the dependency only because its fix is too
-  young. Removing or vendoring is the paid repair churn the issue forbids, and
-  the owner comment says to track and recheck a CVE rather than block on it.
-- Emergency adoption of an external in-window release needs a maintainer's
-  explicit approval of the exact package and version (`SECURITY.md`, "Emergency
-  dependency override"). Risk triage weighs exposure, active exploitation,
-  severity, mitigations and whether an aged patch exists. No numerical deadline
-  is set.
-- The workflow detects a configured age with
-  `grep -qs '"minimumDependencyAge"' deno.json deno.jsonc`. It does not parse
-  JSONC, so a commented-out key counts as configured. That is accepted because
-  the canonical config always carries the key.
-- The worker still charges a CI-fix attempt for each in-window no-change reply.
-  The prompt says so ("not yet: #5751 will suspend these retries"). The
-  suspension mechanics are the missing part of criterion 3.
+- Only the root `deno.json`/`deno.jsonc` is read, `deno.json` first, matching
+  Deno's own precedence. Renovate `minimumReleaseAge`, pnpm and cargo age
+  settings are not read yet. That remainder is recorded under criterion 1.
+- An unreadable, unparseable or non-object config, or an unrecognised age,
+  refuses the bump instead of falling back to the floor. Fail loud: an unknown
+  window must not pass as the default window. The refusal reuses
+  `rejected_by_quarantine` (no files, script not run), so the existing comment
+  and log paths carry it.
+- The config's `exclude` list is not applied by the worker audit. Internal
+  `@stsoftware/*` packages stay exempt through the audit's existing
+  internal-package skip. A repo-specific external exclusion is therefore audited
+  at the full window, which is the stricter direction.
+- An RFC3339 cutoff is turned into the age it implies at run time, so every
+  form Deno accepts produces a window.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@015d6a37e8e0 — since
-  2026-12-02T23:51:20Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
-  delivered by this issue. Classification: **actionable**.
-- The trusted owner comment on the issue keeps the authorised emergency
-  exception and rules out any automatic exemption or numerical SLA.
-- The Fable-tier reviewer sub-agents failed with HTTP 429 ("You've reached your
-  Fable limit"); both reviews were re-run on Opus.
+- Intent revalidation: review — reviewed main@139524257b6d — since
+  2026-12-02T23:51:20Z (issue opened) — 4 overlapping, 0 cited by an owner, 1
+  delivered by this issue. Classification: **partially superseded**. #5752
+  (`3d6165ced692`) and this issue's #5755 (`f3bbfe5c4a11`) delivered the
+  prompt/standards agreement, the age-only CI classification and the recheck at
+  eligibility. #5696, #5760 and #5769 touch the same prompts for other issues
+  and contradict nothing here. This PR implements part of the independent
+  remainder.
+- The `spec-reviewer` and `standards-reviewer` agents failed with HTTP 429
+  ("You've reached your Fable limit", requests
+  `req_011ChgHZFGi485AvgAwUxJ4h` and `req_011ChgHZUXvHEoybcSrsEcZT`). Both
+  reviews were re-run with the same briefs on general-purpose Opus agents.
+- `./quality.sh` failed its completeness stage on this branch because of a test
+  #5755 added: `workflow_definitions_test.ts` was put in the read-only
+  completeness family (see Test Plan). The same lines are on main at
+  `139524257b`.
 
 ## Evidence
 
-Prompt, documentation and workflow-template change; no UI file is touched.
+Backend/worker and documentation change; no UI file is touched.
 
 ```mermaid
 flowchart TD
-    A["Red dependency audit (CI-fix)"] --> B{"A fixing release outside<br/>the configured window?"}
-    B -->|yes| C["Bump to the newest eligible release;<br/>every moved lockfile version eligible too"]
-    B -->|no| D["No dependency change;<br/>reply: advisory, oldest fix, publish time,<br/>configured age, earliest eligibility"]
-    D --> E["Emergency adoption only with a maintainer's<br/>approval of the exact package and version"]
-    F["deno-outdated workflow"] --> G{"deno.json / deno.jsonc sets<br/>minimumDependencyAge?"}
-    G -->|yes| H["deno outdated --update --latest"]
-    G -->|no| I["... --minimum-dependency-age=P1D"]
+    A["bump-deps.sh present"] --> B{"root deno.json, else deno.jsonc"}
+    B -->|"neither file"| C["window = VIBE_BUMP_QUARANTINE_HOURS"]
+    B -->|"minimumDependencyAge readable"| D["window = ceil(max(floor, configured))"]
+    B -->|"unreadable / unparseable / unrecognised age"| E["rejected_by_quarantine<br/>script not run"]
+    C --> F["run script with the window"]
+    D --> F
+    F --> G{"age audit of bumped versions"}
+    G -->|"all aged"| H["commit bump"]
+    G -->|"too young"| I["revert; reason names<br/>earliest eligibility ISO"]
 ```
 
-Issue numbers cited as provenance:
+Issue numbers cited as provenance in the diff:
 
 - #5751: Enforce dependency minimum age at selection, not by stalling unrelated
   PRs
-- #5717: Implement fix-aware dependency audit and deduplicated CVE issue
-  lifecycle across the fleet (named here only, not in the diff)
 
 ## Acceptance Criteria
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — Canonical security rule, coding standards, injected guidelines,
+- **partial** — Canonical security rule, coding standards, injected guidelines,
   CI-fix and reviewer prompts agree; no automatic quarantine bypass or routine
   waiting for newest release. Use configured age, not hard-coded universal 24h.
   — evidence:
-  `worker/deno/tests/ci_fix_prompt_v4_test.ts::ci_fix - minimum release age is a selection rule with no automatic bypass (Issue #5751)`,
-  `worker/deno/tests/dependency_age_selection_5751_test.ts`,
-  `worker/deno/tests/workflow_definitions_test.ts::workflow_definitions - deno-outdated template lets a configured minimumDependencyAge win over the canonical floor (Issue #5751)`
-  — reviewer: partial — reason: the reviewer's only gap was the hard-coded `P1D`
-  in `worker/deno/lib/workflow_definitions.ts`. It was fixed after that review
-  (74f18c2e1), and the Standards findings on restatements were fixed too.
-- **missing** — Native resolution selects eligible direct and transitive
+  `worker/deno/tests/bump_deps_test.ts::runBumpDeps - a longer configured age raises the window for script and audit`,
+  `worker/deno/tests/bump_deps_test.ts::runBumpDeps - a shorter configured age never lowers the fleet window`,
+  `worker/deno/tests/bump_deps_phase_test.ts::createBumpDepsRuntimeDeps.readConfiguredAge - reads a deno.jsonc object-form age`
+  — reviewer: met — reason: I departed from the reviewer's verdict. It noted
+  that only Deno's `deno.json`/`deno.jsonc` age is read, and that Renovate
+  `minimumReleaseAge`, pnpm and cargo age settings still use the fleet floor.
+  Reading those configured ages is left to do.
+- **partial** — Native resolution selects eligible direct and transitive
   versions across Rust, Deno/npm, Actions and other managed ecosystems; retain
   eligible lock graph or roll back optional bumps if necessary. Never downgrade
   into a prohibited advisory or use an unverified/yanked release as a supposed
   fix. Use age-aware repo scripts and deterministic checks; avoid duplicated
-  resolver logic. — reviewer: missing — reason: no resolver code changed for
-  Rust, Actions or npm and `bump_deps.ts` is untouched; nothing searches for an
-  eligible parent or transitive version, keeps an eligible lock graph, or checks
-  yanked releases and advisories — only the deno-outdated workflow and the
-  prompt wording select by age.
+  resolver logic. — evidence: `worker/deno/lib/bump_deps.ts` (the repo script
+  gets the effective window, and a too-young graph is rolled back) —
+  reviewer: partial — reason: no code yet searches for an older eligible
+  parent or transitive version, keeps independently qualifying upgrades, or
+  checks yanked releases and advisories on a replacement.
 - **partial** — Deterministically classify known age-only failures separately
   from unknown registry failure, scanner failures, and real test failures;
   downstream skipped-setup noise must not drive repairs. Reuse one verified
   incident/recheck state per affected dependency/constraint; no repeated model
   calls, PR churn, generic needs-human escalation, or CI reruns while no
-  eligible version can change the outcome. Recheck after earliest eligibility or
-  material registry/base change. Pure optional bump PRs can be
+  eligible version can change the outcome. Recheck after earliest eligibility
+  or material registry/base change. Pure optional bump PRs can be
   withdrawn/recreated later; preserve substantive work. — evidence:
-  `worker/deno/tests/ci_failure_classifier_test.ts::Issue #5751 - downstream skipped-setup lint/test noise does not outrank an age verdict`,
-  `worker/deno/tests/ci_failure_classifier_test.ts::Issue #5751 - an unknown registry failure stays infrastructure, never an age verdict`,
-  `worker/deno/tests/pr_ci_processor_human_gate_test.ts::Issue #5751 - an age-only CI failure spends no agent run, attempt, comment or label across passes`,
-  `worker/deno/tests/pr_ci_processor_human_gate_test.ts::Issue #5751 - polling an age-only failure never reaches the retry cap or its rerun path`
-  — reviewer: partial — reason: no script prints `vibe-dependency-age:`, so only
-  pnpm's code triggers the category. There is no per-dependency incident/recheck
-  state, no recheck timed to earliest eligibility, no separate scanner-failure
-  class and no bump-PR withdrawal. A cap already filled by earlier non-age
-  retries still reruns, and the CI-fix agent's in-window no-change reply is
-  still charged.
+  `worker/deno/tests/bump_age_audit_test.ts::Issue #5751 - a too-young version's reason names its earliest eligibility`
+  (the classifier and the eligibility recheck came from #5755) — reviewer:
+  partial — reason: there is still no deduplicated per-dependency incident
+  state, no recheck on a material registry or base change, and no withdrawal
+  of optional bump PRs.
 - **partial** — Best-practices/workflow audit finds violations fleet-wide and
   files deduplicated issues; normal reviewed rollout, no direct protected-branch
   edits. Test too-young latest with aged predecessor, transitive/parent
   downgrade, no suitable version/yanked graph, older eligible fix, unknown age,
   different configured ages, threshold crossing, and no repeated paid repair.
   Preserve all quality and security gates. — evidence:
-  `worker/deno/tests/dependency_age_selection_5751_test.ts::Issue #5751 - general bucket flags automation adopting an in-window release`
-  `worker/deno/tests/pr_ci_processor_human_gate_test.ts::Issue #5751 - an age-only CI failure spends no agent run, attempt, comment or label across passes`,
-  `worker/deno/tests/workflow_definitions_test.ts::workflow_definitions - deno-outdated template lets a configured minimumDependencyAge win over the canonical floor (Issue #5751)`
-  — reviewer: partial — reason: no fleet-wide deduplicated issue filing is
-  shown; only "no repeated paid repair" and "different configured ages" are
-  tested. Too-young latest with aged predecessor, transitive downgrade, yanked
-  graph, older eligible fix, unknown age and threshold crossing have no tests.
+  `worker/deno/tests/bump_deps_test.ts::runBumpDeps - an unreadable configured age refuses the bump without running the script`,
+  `worker/deno/tests/bump_age_audit_test.ts::Issue #5751 - a too-young version's reason names its earliest eligibility`
+  (24h and 168h windows) — reviewer: partial — reason: there are still no tests
+  for too-young latest with an aged predecessor, a transitive or parent
+  downgrade, a yanked graph, or an older eligible fix. Fleet-wide deduplicated
+  issue filing is not shown.
 - **met** — This issue owns age-selection and retry mechanics; #5717 owns
   advisory qualification and CVE issue lifecycle. — evidence: no file in the
-  diff touches advisory qualification or the CVE issue lifecycle — reviewer: met
-- **unrequested** — the CI-fix prompt adds "Do not remove, replace or vendor the
-  dependency itself only because its fixed release is too young" — reviewer:
-  unrequested — reason: it covers the advisory case only (the yanked-pin path is
-  untouched). Removing or vendoring to dodge the window is the repeated paid
-  repair the issue and owner comment forbid.
+  diff touches advisory qualification or the CVE issue lifecycle — reviewer:
+  met
+- **unrequested** — an unreadable or unparseable root `deno.json`/`deno.jsonc`,
+  or an unrecognised `minimumDependencyAge`, refuses the bump without running
+  the script — reviewer: unrequested — reason: an unknown window must fail
+  loud instead of falling back to the shorter fleet floor.
+- **unrequested** — an RFC3339 `minimumDependencyAge` cutoff is turned into
+  hours of age — reviewer: unrequested — reason: Deno accepts that form, and
+  without the conversion it would be refused as unrecognised.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — An edited test lost the absence check for the old
-  unconditional bypass sentence — evidence:
-  `worker/deno/tests/ci_fix_prompt_v4_test.ts:199` — reason: fixed in this diff
-  (the sentence is back in `REMOVED_BYPASS`)
-- **violation** — Every restatement of a rule gives the same answer: the
-  in-window exception was missing from other restatements — evidence:
-  `CODING-STANDARDS.md:2170`, `docs/PROMPTS.md:35`,
-  `docs/workflows/ci-fix.md:464` — reason: fixed in this diff (the exception was
-  added there and in the guideline twin)
-- **violation** — Absolute claim contradicted by the workflow template —
-  evidence: `DESIGN-PRINCIPLES.md:2701` — reason: fixed in this diff (the
-  template now matches the claim, and the sentence describes it)
-- **violation** — Replacing a rule deletes the old one: the hard-coded `P1D`
-  floor stayed in the generated workflow — evidence:
-  `worker/deno/lib/workflow_definitions.ts:632` — reason: fixed in this diff
-- **violation** — Absolute claims not backed by code (bump-deps selecting older
-  versions; never holding a PR) — evidence: `SECURITY.md:198` — reason: fixed in
-  this diff (the paragraph now describes the revert path as it is)
-- **violation** — A drift pin retyped `24h` instead of reading the constant —
-  evidence: `worker/deno/tests/dependency_age_selection_5751_test.ts:33` —
-  reason: fixed in this diff (built from
-  `CANONICAL_MINIMUM_DEPENDENCY_AGE_HOURS`, also in the CI-fix test)
-- **clean** — check where you insert (lead-ins and following lists intact after
-  the `SECURITY.md` paragraph was moved under its heading), dummy and "how"
-  tests, documentation-drift section scoping in the new test file, named tests
-  exist, no workflow file under `.github/workflows/` changed, Australian
-  English, emergency-override wording agrees across `SECURITY.md`, the triage
-  runbook, the reviewer brief, the best-practices bucket, the guidelines and the
-  audit-failure issue body, no hidden files staged.
+- **violation** — Prose about the PR's own change: the docs said the bump fails
+  closed only when `minimumDependencyAge` "is present but cannot be read", but
+  an unreadable or unparseable config file triggers it whether or not the key
+  is present — evidence: `SECURITY.md`, `docs/TROUBLESHOOTING.md`,
+  `worker/deno/lib/bump_deps.ts` — reason: fixed in this diff (74bb6e7376: the
+  docs now name the real trigger)
+- **clean** — Australian English; check where you insert (the new helpers and
+  paragraphs sit outside other items' doc comments); tests don't inherit host
+  state (`Deno.makeTempDir`, injected clock); fail loud (the read error and
+  parse message are quoted); adding a member owes a docs change
+  (`readConfiguredAge` and the new `rejected_by_quarantine` use are
+  documented); DRY (`parseMinimumDependencyAgeHours` and `stripJsonc` reused,
+  `effectiveQuarantineHours` owns the window rule); no dummy or "how" tests.
+  The optional notes were also fixed in 74bb6e7376: the "reverted or refused"
+  symptom, the `VIBE_BUMP_QUARANTINE_HOURS` floor wording, the
+  `docs/INTERNALS.md` caveat and the quoted parse error.
 
 ## Test Plan
 
-- Age-only classification (`worker/deno/lib/ci_failure_classifier.ts`,
-  `auto_fix_attempt_tracker.ts`, `pr_ci_processor.ts`,
-  `pr_no_changes_response.ts`):
-  - `tests/ci_failure_classifier_test.ts`: five `Issue #5751 - …` tests. A
-    declared line and the pnpm code classify as `dependency-age`. Lint and test
-    noise does not outrank it. `ENOTFOUND` stays `infrastructure`. A real test
-    failure without an age signal stays `code-fix-required`.
-  - `tests/pr_ci_processor_human_gate_test.ts::Issue #5751 - an age-only CI failure spends no agent run, attempt, comment or label across passes`:
-    three passes over two heads run no agent, post nothing and touch no label.
-  - `tests/auto_fix_attempt_tracker_test.ts::Issue #5751 - an age-only failure consumes no CI-fix attempt`
-    and
-    `tests/pr_no_changes_response_test.ts::Issue #5751 - an age-only verdict adds no needs-human and charges no attempt`.
-  - `tests/pr_ci_processor_human_gate_test.ts::Issue #5751 - polling an age-only failure never reaches the retry cap or its rerun path`
-    (eight polls on one check id, retry count stays 0) and
-    `tests/pr_ci_checks_test.ts::Issue #5751 - releaseCiCheckRetry gives back one retry and never goes below zero`.
-    With the release call removed, the polling test fails with
-    `CI check 'install' exceeded max retries (3/3)`.
-  - All `pr_ci_processor_*` tests plus the classifier, checks, tracker and
-    no-changes suites: 272 passed, 0 failed.
-  - The four files first changed: 116 passed, 0 failed
-    (`deno test -A … < /dev/null`). The new tests do not compile against the
-    base, which has no `dependency-age` category.
-
-- `worker/deno/tests/ci_fix_prompt_v4_test.ts`: four tests that pinned the
-  removed bypass were rewritten. They now assert the new selection rule
-  (configured window sources, never shortened to the canonical hours, yanked
-  releases refused, parent/whole-graph check), the in-window "make no dependency
-  change" reply, and that it "is not a `Depends on` deferral". They also assert
-  that `--minimum-dependency-age=0`, `regardless of its publish
-  age`,
-  `Apply the zero age`, `keeps the 24h floor` and the old unconditional sentence
-  are absent.
-  - Obsolete by the issue ("`prompts/ci_fix/prompt.md` currently explicitly
-    instructs automatic age bypass ... contrary to owner direction"): the zero
-    age assertions and the "take the oldest release that satisfies the
-    requirement" pin for packages published together; that case is now the
-    in-window case.
-  - Still pinned: the audits covered, the any-depth `'*Cargo.lock' '*deno.lock'`
-    diff and its negative root-only check,
-    `cargo update -p <crate> --precise
-    <version>`, the config/`exclude` edit
-    ban, and no unsubstituted placeholder.
-  - The new assertions failed against the base prompt before the edit.
-- `worker/deno/tests/dependency_age_selection_5751_test.ts` (new): guidelines
-  selection rule, conditional Deno flag, reviewer-brief blocking finding and the
-  best-practices bucket rule; all four failed before the prompt edits.
-- `worker/deno/tests/workflow_definitions_test.ts`: new test parses the
-  deno-outdated template, checks `set -euo pipefail`, the unflagged configured
-  branch and the `P1D` fallback, and runs the template's real `grep -qs`
-  condition in temporary directories. The probe exits 0 for a `deno.json` with
-  the key, non-zero for one without it, and 0 for a `deno.jsonc` holding it. The
-  test failed before the template change. The existing #2540 assertion is
-  unchanged.
-- `worker/deno/tests/audit_failure_notifier_test.ts`: the existing "names the
-  ecosystem" test gains assertions that the body uses `deno update` with the
-  configured age and the maintainer-approval wording, and no longer contains
-  `--minimum-dependency-age=24h`. It failed before the notifier change, and no
-  existing assertion was removed.
-- `./quality.sh < /dev/null` on 74f18c2e1:
-  `Result: PASSED (with skipped
-  checks)` — config integration and checkov
-  skipped; deno tests, lint, type check, fmt, markdownlint, mermaid and semgrep
-  passed.
-
-## Integration follow-up
-
-Merged main after #5752 delivered the organisation-wide selection and fix-aware
-qualification wording. Retained that policy, its prompt-contract tests and
-its required checks. The worker change and native Deno update workflow remain
-in this PR. Added a deterministic eligibility clock and mixed failure tests;
-the full quality gate on the integrated head has not been independently run.
-
-## Mixed failure review follow-up
-
-Preserve concrete code-error, scanner and test-failure diagnostics alongside an
-age declaration. A generic exit verdict is not independent evidence by itself.
-Tests include Semgrep, pytest, TAP and a genuine configuration error alongside
-a dated age failure, plus the age-only control. Full CI remains required.
+- `worker/deno/tests/deno_minimum_dependency_age_test.ts`: ten new
+  `readConfiguredMinimumDependencyAge - …` tests. They cover an absent key, ISO
+  duration, object-form age, minutes as a number, JSONC, an RFC3339 cutoff
+  (injected clock), invalid JSON, a non-object top level, an unrecognised age
+  (quoted), and an object without an age.
+- `worker/deno/tests/bump_deps_test.ts`: five `runBumpDeps - …` tests that
+  assert both the script's `VIBE_BUMP_QUARANTINE_HOURS` and the window the audit
+  receives. A 168h config gives 168 and a 1h config keeps 24, so the result
+  would differ if the code used the configured value alone. 36.5h gives 37, no
+  config keeps 24, and an unreadable config never runs the script (call
+  counter 0). There is also an `effectiveQuarantineHours` test.
+- `worker/deno/tests/bump_deps_phase_test.ts`: production
+  `createBumpDepsRuntimeDeps().readConfiguredAge` against a temp directory
+  (deno.jsonc object form, `deno.json` precedence, neither file, unparseable).
+  The end-to-end
+  `workOnIssueBumpDeps - an unreadable configured age refuses the bump and says so`
+  checks the status, that the script never ran, and the reworded warning.
+- `worker/deno/tests/bump_age_audit_test.ts`: new
+  `Issue #5751 - a too-young version's reason names its earliest eligibility`.
+  It uses 24h and 168h windows, and an aged version as the negative control.
+  It failed against the unfixed `evaluateSpecifierAge` and passes after.
+  The `runBumpDeps`/reader tests were first red as type errors (the new
+  members did not exist) before the implementation.
+- Existing tests edited: `bump_deps_test.ts`, `bump_deps_phase_test.ts` and
+  `deno_path_docs_test.ts` fakes only gained `readConfiguredAge` returning
+  absent. No assertion was removed or changed.
+- `worker/deno/tests/workflow_definitions_test.ts` (#5755's deno-outdated
+  test): the `deno.jsonc` fixture's block comment became a line comment.
+  `'tests/**.bats'` earlier in the file opened a fake block comment for the
+  gate's comment stripper (`stripComments`), and the fixture's `*/` closed it.
+  The test's temp directory and subprocess were therefore hidden, and the gate
+  ran the file under `--allow-read --allow-env`. There it failed with
+  `NotCapable: Requires write access`. The fixture still holds a comment and
+  the key. All assertions are unchanged. The file is no longer in the derived
+  completeness family, and it passes: 73 passed.
+- The touched suites (`software_updates`, `bump_age_audit`, `bump_deps_phase`,
+  `bump_deps`, `deno_minimum_dependency_age`, `deno_path_docs`) passed on the
+  final code: 147 passed, 0 failed for the four core files after the review
+  fixes, and 272 passed for the six before them. `deno lint`, `deno fmt --check`
+  (lib, tests) and `deno task check` passed.
+- `./quality.sh < /dev/null` result is recorded below.
