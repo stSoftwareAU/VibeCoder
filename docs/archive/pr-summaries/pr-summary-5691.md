@@ -78,11 +78,17 @@ partial (see below). Part of #5691.
   `worker/deno/tests/base_refresh_call_sites_4943_test.ts` already noted this
   gap.
 - **A held PR is refreshed only if the branch-update loop selects it.** That
-  loop takes worker PRs (body marker or `issue-<n>-` branch) and bot PRs this
-  host pushed to. The babysitter also serves any author in an explicitly scoped
-  repo, and the sweep serves any fleet author. An overlapping PR outside the
-  loop's set stays held, cycle after cycle, with the hold in the lane's log,
-  until a human refreshes or rebases it.
+  loop took worker PRs (body marker or `issue-<n>-` branch) and bot PRs this
+  host pushed to, so a service-account PR with a plain branch name and no marker
+  (the shape of merged PR #5705) would have been held for ever. A PR review
+  found this. `selectBranchUpdatePrs` now has a third door: a same-repository
+  PR (`isCrossRepository` exactly `false`, safe head ref) whose author is this
+  host, a fleet PR author or a service account is selected, with no commit
+  lookup. `run_core_production_deps.ts` passes those logins. A fork PR, one of
+  unknown ownership and one from any other author stay out. A PR authored by
+  someone else and explicitly scoped into the babysitter (an operator's choice)
+  is still outside the loop, and the babysitter holds it with the hold in its
+  log; that is the one residual case.
 - **The review-fleet-prs refresh was tried and backed out.** Routing
   `.claude/skills/review-fleet-prs/scripts/branch_update.ts` through the check
   made 11 Dependabot upkeep tests in
@@ -122,8 +128,9 @@ flowchart TD
   `worker/deno/lib/intent_revalidation.ts` (#5690, active issues at claim) —
   reviewer: partial — reason: the review-fleet-prs refresh
   (`.claude/skills/review-fleet-prs/scripts/branch_update.ts`) still merges the
-  base unchecked. An overlapping PR held by a clone-free lane is revalidated
-  only if the branch-update loop selects it.
+  base unchecked. An overlapping PR from a fleet author or service account held
+  by a clone-free lane is now trial-merged by the loop
+  (`worker/deno/tests/pr_branch_update_fleet_author_5691_test.ts`).
 - **met** — Compare against current trusted default behaviour and tests;
   preserve delivered fix unless a later explicitly authorised contract change
   supersedes it. Neither priority nor chronology alone authorises override. Cite
@@ -139,9 +146,9 @@ flowchart TD
   `worker/deno/tests/merge_fast_checks_delivered_fix_5691_test.ts`,
   `worker/deno/tests/delivered_fix_parity_5691_test.ts`,
   `worker/deno/tests/base_refresh_call_sites_4943_test.ts` (babysitter, stall
-  repair and sweep holds) — reviewer: partial — reason: the same two gaps as the
-  first criterion. The review-fleet-prs refresh is unchecked, and an overlapping
-  PR outside the branch-update loop's set has no revalidation path.
+  repair and sweep holds) — reviewer: partial — reason: the review-fleet-prs refresh is
+  unchecked; the other gap, a PR outside the branch-update loop's set, is closed
+  for fleet authors and service accounts.
 - **met** — Deterministic temporary-Git fixture: old milestone introduces a
   replay consumer/tests with old budget 30,840; default changes approved safety
   cap to 2,200; sync yields stale expectations. Assert repair/rollup retains the
@@ -153,15 +160,17 @@ flowchart TD
   `worker/deno/tests/delivered_fix_parity_5691_test.ts`,
   `worker/deno/tests/trial_merge_delivered_fix_5691_test.ts` (from #5768) —
   reviewer: met
-- **partial** — No full CI on every sync-back, no rebase/force push, no blanket
+- **met** — No full CI on every sync-back, no rebase/force push, no blanket
   rejection based on file overlap. Run existing required combined-result checks
   before delivery; record concrete evidence for any blocking finding. Use TDD
   and keep public issue/log evidence anonymised — evidence:
   `worker/deno/tests/delivered_fix_refresh_5691_test.ts` (compare API only, no
-  clone or push; the hold names the PR and files) — reviewer: partial — reason:
-  a clone-free lane holds on file overlap and hands off to the trial merge. For
-  a PR the branch-update loop never selects, that hold has no end, which acts as
-  a rejection on file overlap alone.
+  clone or push; the hold names the PR and files),
+  `worker/deno/tests/pr_branch_update_fleet_author_5691_test.ts` (a held
+  service-account PR with a plain branch is refreshed after a clearing trial,
+  including a truncated compare) — reviewer: met — reason: a clone-free lane
+  holds on file overlap only until the loop's trial merge clears it, so overlap
+  alone is not a rejection for the PRs those lanes serve.
 - **unrequested** — `describeDeliveredFixOverlap` extracted from
   `pr_branch_update.ts` — reviewer: unrequested — reason: one owner of the
   overlap text, now shared by the loop and the new lanes; log text unchanged.
@@ -248,12 +257,23 @@ flowchart TD
     sends no `update-branch` PUT, writes no `[base-refresh]` line and reports
     "branch refresh held (Issue #5691)". The existing tests in that file are the
     independent controls.
+  - `worker/deno/tests/pr_branch_update_fleet_author_5691_test.ts`, over the
+    real selector, scan and executor and the stateful fake GitHub:
+    - a same-repository service-account or fleet PR with no marker and no
+      `issue-` branch is selected, with no commit lookup;
+    - a fork PR, unknown ownership, another author, an unsafe head ref and an
+      unconfigured fleet are not selected;
+    - an overlapping such PR is trial-merged and, once the trial clears,
+      refreshed (head moves);
+    - the same for a truncated compare (`unknown` overlap);
+    - a refused trial leaves the head unchanged.
 - **Red before green:** each new test was run against a mutation:
   - both branch-name tests fail when the hold is replaced by a direct
     `requestReadyBranchUpdate` call;
   - the babysitter test fails with its call site reverted, and so do the stall
     repair and sweep tests with theirs;
-  - the moved-head test fails with `expectedHead` dropped.
+  - the moved-head test fails with `expectedHead` dropped;
+  - the selection tests fail without the third door in `selectBranchUpdatePrs`.
 - **Edited fixtures, no assertion changed:**
   - `worker/deno/tests/support/strict_refresh_fixture.ts`: returns `headRefName`
     and answers branch-name compares, empty by default and with an `overlap`

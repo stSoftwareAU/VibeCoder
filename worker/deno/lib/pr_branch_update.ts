@@ -703,6 +703,14 @@ export interface SelectBranchUpdatePrsOptions {
   /** This host's GitHub login. */
   githubUser: string;
   /**
+   * Fleet PR authors and service accounts the lanes without a clone refresh
+   * PRs for (Issue #5691). A same-repository PR from one of them is selected
+   * even with no worker marker or `issue-<n>-` branch, so a PR those lanes
+   * hold for the delivered-fix check always has this loop's trial merge to
+   * refresh it. Omitted, only the two original doors apply.
+   */
+  fleetAuthors?: readonly string[];
+  /**
    * Commit-author lookup, issued **only** for bot-authored same-repository
    * PRs so a non-bot PR costs no extra API call. Rejects on failure.
    */
@@ -718,9 +726,10 @@ export interface SelectBranchUpdatePrsOptions {
  * Select the open PRs whose branches the scan should keep current
  * (Issue #1849).
  *
- * Two doors: the worker's own PRs ({@link isWorkerPr}, by body marker or
- * `issue-<n>-` branch), and bot PRs this host has pushed a commit to
- * ({@link isHostPushedBotPr}). Only the second door needs the per-PR commit
+ * Three doors: the worker's own PRs ({@link isWorkerPr}, by body marker or
+ * `issue-<n>-` branch), same-repository PRs from a fleet author or service
+ * account (Issue #5691), and bot PRs this host has pushed a commit to
+ * ({@link isHostPushedBotPr}). Only the third door needs the per-PR commit
  * lookup, and it is issued only after the cheap bot/same-repo checks pass.
  */
 export async function selectBranchUpdatePrs(
@@ -728,6 +737,7 @@ export async function selectBranchUpdatePrs(
 ): Promise<PrBranchEntry[]> {
   const { repo, prs, githubUser, fetchCommitAuthorLogins, log } = options;
   const host = (githubUser ?? "").trim();
+  const fleetAuthors = [...(options.fleetAuthors ?? [])];
   const selected: PrBranchEntry[] = [];
 
   for (const pr of prs) {
@@ -739,6 +749,19 @@ export async function selectBranchUpdatePrs(
     // Worker PRs are identified by body marker (not author) so identity
     // changes don't orphan existing PRs.
     if (isWorkerPr(pr.body, pr.headRefName)) {
+      selected.push(entry);
+      continue;
+    }
+
+    // Issue #5691: the clone-free lanes hold an overlapping PR for this
+    // loop's trial merge, so a same-repository PR from a fleet author or
+    // service account is theirs to refresh even with no worker marker. A
+    // fork head (or unknown ownership) and an unsafe ref stay out.
+    if (
+      pr.isCrossRepository === false &&
+      isFleetAuthor(pr.authorLogin, fleetAuthors) &&
+      isSafeGitRef(pr.headRefName)
+    ) {
       selected.push(entry);
       continue;
     }

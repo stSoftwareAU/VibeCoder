@@ -3247,6 +3247,13 @@ export async function createProductionRunCoreDeps(
                 repo,
                 prs,
                 githubUser,
+                fleetAuthors: [
+                  githubUser,
+                  ...resolveEffectiveFleetPrAuthors(
+                    config.fleetPrAuthors,
+                    config.serviceAccounts,
+                  ),
+                ],
                 fetchCommitAuthorLogins: (prRepo, prNumber) =>
                   fetchPrCommitAuthorLogins(prRepo, prNumber, runGhCommand),
                 log: (message: string) => logger.warn(message),

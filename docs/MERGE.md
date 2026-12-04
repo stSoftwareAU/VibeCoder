@@ -644,7 +644,10 @@ be checked, must first pass a local, no-push trial merge that clears the guard
 the next cycle retries it. The `behind_target` escalation, the stall-repair
 branch sync, the auto-merge sweep and the fleet PR babysitter's behind refresh
 run the same overlap check before they refresh and, for such a PR, request no
-refresh: they hold it for that trial instead.
+refresh: they hold it for that trial instead. The loop selects worker PRs, bot
+PRs the host pushed to and same-repository PRs from the host, a fleet PR author
+or a service account, so those PRs have the trial to refresh them; a PR from
+any other author scoped in by an operator stays held.
 `enforcePreMergeRequirements` (`direct_merge.ts`)
 then refuses the merge while CI is pending or failing, while the branch is
 still behind (`behind_target`), or while the head moved since the CI read

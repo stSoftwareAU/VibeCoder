@@ -3679,7 +3679,11 @@ commit out again; it moves no branch ref and pushes nothing. A refused trial (a
 finding, a conflict, an unverified guard or a failed repository setup) holds
 the PR: no refresh is requested, a warning names the PR, the overlapping files
 and the evidence, and the update details record `Held: <evidence>`. The next
-cycle retries it. An independent PR goes straight to the refresh. Milestone
+cycle retries it. An independent PR goes straight to the refresh. The loop
+selects worker PRs, bot PRs this host pushed to and same-repository PRs from
+this host, a fleet PR author or a service account (`fleetAuthors` in
+`selectBranchUpdatePrs`), so a PR the lanes below hold always has this trial
+merge to refresh it. Milestone
 branches already pass through the guard on every sync. Issue #5691.
 
 The `behind_target` escalation, the stall-repair branch sync, the auto-merge
