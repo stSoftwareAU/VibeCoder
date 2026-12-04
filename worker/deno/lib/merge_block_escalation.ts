@@ -35,7 +35,10 @@
 
 import type { Logger, Result } from "../types.ts";
 import { redactSecrets } from "./secret_redaction.ts";
-import { requestReadyBranchUpdate } from "./required_branch_checks_4613.ts";
+import {
+  DeliveredFixRefreshHeld,
+  requestDeliveredFixCheckedRefresh,
+} from "./delivered_fix_refresh.ts";
 
 /** Injectable gh command runner. */
 type GhFn = (args: string[]) => Promise<string>;
@@ -336,17 +339,13 @@ export async function handleMergeAttempt(
 
   const updateBranchFn = options.updateBranchFn ??
     ((r: string, n: number) =>
-      requestReadyBranchUpdate(
-        r,
-        n,
-        ghFn,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        "merge-block-escalation",
-        options.counterDir,
-      ));
+      requestDeliveredFixCheckedRefresh({
+        repo: r,
+        prNumber: n,
+        gh: ghFn,
+        source: "merge-block-escalation",
+        counterDir: options.counterDir,
+      }));
 
   if (disposition === "update_branch") {
     const update = await updateBranchFn(repo, prNumber);
@@ -360,8 +359,13 @@ export async function handleMergeAttempt(
     // The branch cannot be brought up to date automatically. Loud, and
     // retried next cycle; a conflict is the merge-conflict ladder's, which
     // finds the PR by its mergeable state (Issue #4304).
+    // Issue #5691: a refresh held for the delivered-fix guard is a decision,
+    // not a failure of the update.
+    const problem = update.error instanceof DeliveredFixRefreshHeld
+      ? "its branch refresh is held"
+      : "the branch update failed";
     logger.warn(
-      `PR #${prNumber} is behind its base and the branch update failed: ` +
+      `PR #${prNumber} is behind its base and ${problem}: ` +
         `${redactSecrets(update.error.message)} — retrying next cycle ` +
         `(Issue #4304)`,
       { repo, prNumber },

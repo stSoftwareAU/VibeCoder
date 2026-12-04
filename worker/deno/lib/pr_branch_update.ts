@@ -41,7 +41,10 @@ import {
   logBaseRefreshDecision,
   persistBaseRefreshCounter,
 } from "./repair_base_merge_4943.ts";
-import type { DeliveredFixOverlap } from "./delivered_fix_overlap.ts";
+import {
+  type DeliveredFixOverlap,
+  describeDeliveredFixOverlap,
+} from "./delivered_fix_overlap.ts";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -1353,27 +1356,18 @@ export async function executePrBranchUpdates(
         action.baseBranch,
         action.branchName,
       );
-      if (overlap.status !== "independent") {
-        let why: string;
+      const why = describeDeliveredFixOverlap(overlap);
+      if (why !== undefined) {
+        const trialLine = `PR #${action.prNumber} (${action.branchName}) ` +
+          `${why} — trial-merging locally before the refresh (Issue #5691)`;
+        const trialContext = {
+          repo: action.repo,
+          prNumber: action.prNumber,
+        };
         if (overlap.status === "overlap") {
-          const shown = overlap.files.slice(0, 5).join(", ");
-          const extra = overlap.files.length > 5
-            ? ` and ${overlap.files.length - 5} more`
-            : "";
-          why = `overlaps a fix the base delivered (${shown}${extra})`;
-          deps.logger.info(
-            `PR #${action.prNumber} (${action.branchName}) ${why} — ` +
-              `trial-merging locally before the refresh (Issue #5691)`,
-            { repo: action.repo, prNumber: action.prNumber },
-          );
+          deps.logger.info(trialLine, trialContext);
         } else {
-          why = `could not be checked against delivered fixes ` +
-            `(${overlap.detail})`;
-          deps.logger.warn(
-            `PR #${action.prNumber} (${action.branchName}) ${why} — ` +
-              `trial-merging locally before the refresh (Issue #5691)`,
-            { repo: action.repo, prNumber: action.prNumber },
-          );
+          deps.logger.warn(trialLine, trialContext);
         }
         if (deps.trialMergeDeliveredFixCheck) {
           const held = await trialMergeHold(deps, action);

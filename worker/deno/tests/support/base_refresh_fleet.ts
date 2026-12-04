@@ -66,6 +66,12 @@ export class FakeFleet {
   mergeQueue = false;
   /** Replace a PR's head on its Nth live read (a read that carries isDraft). */
   moveHead: { prNumber: number; atLiveRead: number; to: string } | null = null;
+  /**
+   * Branch-name compare answers (Issue #5691), keyed `<from>...<to>`: the
+   * changed filenames, or an error the compare API call fails with. A range
+   * with no entry lists no files, so a PR reads as independent of the base.
+   */
+  readonly compareFiles = new Map<string, string[] | Error>();
   private nextId = 100;
 
   constructor(prs: Pr[]) {
@@ -88,6 +94,16 @@ export class FakeFleet {
       const id = this.addComment(body, Number(args[2]));
       await this.afterComment?.(body);
       return `https://github.com/${REPO}/issues/10#issuecomment-${id}`;
+    }
+    const branchCompare = /^repos\/[^/]+\/[^/]+\/compare\/(.+\.\.\..+)$/
+      .exec(endpoint)?.[1];
+    if (
+      args[0] === "api" && branchCompare && args.includes("--jq") &&
+      !/^[0-9a-f]{40}\.\.\.[0-9a-f]{40}$/.test(branchCompare)
+    ) {
+      const answer = this.compareFiles.get(branchCompare) ?? [];
+      if (answer instanceof Error) throw answer;
+      return JSON.stringify(answer);
     }
     if (args.includes("PUT")) {
       const path = args.find((arg) => arg.endsWith("/update-branch")) ?? "";

@@ -109,6 +109,25 @@ export function classifyDeliveredFixOverlap(input: {
   return { status: "independent" };
 }
 
+/**
+ * The reason a PR cannot take a server-side refresh, or undefined when it is
+ * independent of the base's delivered fixes. One owner of this text for every
+ * lane that holds a refresh on it.
+ */
+export function describeDeliveredFixOverlap(
+  overlap: DeliveredFixOverlap,
+): string | undefined {
+  if (overlap.status === "independent") return undefined;
+  if (overlap.status === "overlap") {
+    const shown = overlap.files.slice(0, 5).join(", ");
+    const extra = overlap.files.length > 5
+      ? ` and ${overlap.files.length - 5} more`
+      : "";
+    return `overlaps a fix the base delivered (${shown}${extra})`;
+  }
+  return `could not be checked against delivered fixes (${overlap.detail})`;
+}
+
 function firstLine(message: string): string {
   return (message.split("\n")[0] ?? "").slice(0, DETAIL_LIMIT);
 }

@@ -136,6 +136,7 @@ import {
   updateBranchRefreshRefusals,
 } from "./branch_refresh_refusal_streak.ts";
 import { checkPrBaseIntegrity } from "./pr_base_integrity.ts";
+import { requestDeliveredFixCheckedRefresh } from "./delivered_fix_refresh.ts";
 import { requestReadyBranchUpdate } from "./required_branch_checks_4613.ts";
 import { fetchDeliveredFixOverlap } from "./delivered_fix_overlap.ts";
 import { readPrLiveState } from "./pr_live_state.ts";
@@ -3969,17 +3970,15 @@ export async function createProductionRunCoreDeps(
             nowSeconds: () => Math.floor(Date.now() / 1000),
             // Runs under the pass's lease on this repository.
             syncBranch: async (target) => {
-              const result = await requestReadyBranchUpdate(
-                target.repo,
-                target.prNumber,
-                options.stallRepairGhCommandFn ?? runGhCommand,
-                target.baseRefName,
-                undefined,
-                undefined,
-                { fleetAuthors: maintenanceAuthors },
-                "merge-block-repair",
-                workDir,
-              );
+              const result = await requestDeliveredFixCheckedRefresh({
+                repo: target.repo,
+                prNumber: target.prNumber,
+                gh: options.stallRepairGhCommandFn ?? runGhCommand,
+                expectedBase: target.baseRefName,
+                authorOptions: { fleetAuthors: maintenanceAuthors },
+                source: "merge-block-repair",
+                counterDir: workDir,
+              });
               return result.ok
                 ? { ok: true, value: "GitHub branch refresh requested" }
                 : result;
@@ -4099,17 +4098,15 @@ export async function createProductionRunCoreDeps(
         // and per-base ownership with the other updater lanes.
         updateBranchFn: (repo, prNumber, base) =>
           base
-            ? requestReadyBranchUpdate(
+            ? requestDeliveredFixCheckedRefresh({
               repo,
               prNumber,
               gh,
-              base,
-              undefined,
-              undefined,
-              { fleetAuthors: maintenanceAuthors },
-              "auto-merge-sweep",
-              workDir,
-            )
+              expectedBase: base,
+              authorOptions: { fleetAuthors: maintenanceAuthors },
+              source: "auto-merge-sweep",
+              counterDir: workDir,
+            })
             : Promise.resolve({
               ok: false,
               error: new Error("PR base is unknown"),
