@@ -356,7 +356,10 @@ function deploymentGh(): {
       return Promise.resolve(
         JSON.stringify(
           verification.state === "OPEN"
-            ? [openIssue(20, verification.body, verification.milestone)]
+            ? [
+              openIssue(20, verification.body, verification.milestone),
+              openIssue(30, "", verification.milestone),
+            ]
             : [],
         ),
       );
