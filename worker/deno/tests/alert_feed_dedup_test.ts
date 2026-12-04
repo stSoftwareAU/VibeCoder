@@ -43,6 +43,8 @@ function dependabotAlert(
     severity: "high",
     summary: `Advisory for ${pkg}`,
     htmlUrl: `https://github.com/o/r/security/dependabot/${number}`,
+    firstPatchedVersion: "4.17.21",
+    vulnerableVersionRange: "< 4.17.21",
   };
 }
 
