@@ -11,6 +11,7 @@ import {
   cycleCanonical,
   deadlockCanonical,
   detectDeploymentCycles,
+  isDetachCandidate,
   parseRecoveryMarker,
   recoveryMarker,
 } from "../lib/milestone_deadlock_recovery.ts";
@@ -145,6 +146,24 @@ Deno.test("detectDeploymentCycles - finds loops with a deployment edge only", ()
   assertStringIncludes(cycleCanonical(cycle[0]!), "cycle|#20>#21:deployment");
 });
 
+Deno.test("isDetachCandidate - lone held issue in the deadlocked milestone only", () => {
+  assertEquals(isDetachCandidate(deadlock, loneGraph), true);
+  assertEquals(
+    isDetachCandidate(
+      deadlock,
+      graphOf([
+        ...loneGraph.openIssues,
+        { number: 30, milestone: "M", dependsOn: [] },
+      ]),
+    ),
+    false,
+  );
+  assertEquals(
+    isDetachCandidate({ ...deadlock, kind: "cross-milestone" }, loneGraph),
+    false,
+  );
+});
+
 Deno.test("canDetachVerification - lone held issue only, and only once per blocker", () => {
   const fp = "0123456789ab";
   assertEquals(canDetachVerification(deadlock, loneGraph, [], fp), true);
@@ -214,6 +233,14 @@ function makeFake(issues: FakeIssue[]) {
   const refs = new Map<string, string>([[M_BRANCH, M_TIP]]);
   const state = {
     failComments: false,
+    // Error message the `--remove-milestone` edit rejects with, when set.
+    failDetachEdit: undefined as string | undefined,
+    // Error message the detach `issue comment` rejects with, when set.
+    failDetachComment: undefined as string | undefined,
+    // Raw stdout for the comment listing, replacing the paged JSON.
+    commentsRaw: undefined as string | undefined,
+    // Comments per page, as `gh api --paginate` pages through the thread.
+    commentPageSize: 100,
     // Open issues the per-milestone listing returns beyond the fake's own.
     extraMilestoneOpen: [] as number[],
     milestoneListingRaw: undefined as string | undefined,
@@ -266,21 +293,47 @@ function makeFake(issues: FakeIssue[]) {
       const issue = byNumber.get(Number(args[2]));
       if (!issue) return Promise.reject(new Error("no such issue"));
       if (args[1] === "edit" && args.includes("--remove-milestone")) {
+        if (state.failDetachEdit !== undefined) {
+          return Promise.reject(new Error(state.failDetachEdit));
+        }
         issue.milestone = null;
         return Promise.resolve("");
       }
       if (args[1] === "comment") {
+        if (state.failDetachComment !== undefined) {
+          return Promise.reject(new Error(state.failDetachComment));
+        }
         issue.comments.push({ author: "bot", body: flag("--body") });
         return Promise.resolve("");
       }
     }
     if (args[0] === "api" && args.includes("--paginate")) {
-      const m = /issues\/(\d+)\/comments/.exec(args[2] ?? "");
+      const m = /issues\/(\d+)\/comments/.exec(args[1] ?? "");
       if (state.failComments) {
         return Promise.reject(new Error("gh: HTTP 502 comments unavailable"));
       }
+      if (state.commentsRaw !== undefined) {
+        return Promise.resolve(state.commentsRaw);
+      }
       const issue = byNumber.get(Number(m?.[1]));
-      return Promise.resolve(JSON.stringify(issue?.comments ?? []));
+      const all = (issue?.comments ?? []).map((c, i) => ({
+        id: i + 1,
+        body: c.body,
+        created_at: "2024-01-01T00:00:00Z",
+        updated_at: null,
+        author: c.author,
+      }));
+      // `gh api --paginate --jq` applies the filter to each page in turn and
+      // prints one JSON array per page, one per line.
+      const pages: string[] = [];
+      for (let i = 0; i < Math.max(all.length, 1); i += state.commentPageSize) {
+        pages.push(JSON.stringify(
+          all.slice(i, i + state.commentPageSize).filter((c) =>
+            c.body.includes("vibe-deadlock-recovery")
+          ),
+        ));
+      }
+      return Promise.resolve(pages.join("\n"));
     }
     if (args[0] === "pr" && args[1] === "list") {
       const marker = partialRollupMarker("M");
@@ -377,8 +430,19 @@ function options(
 const VERIFY_BODY =
   "Requires deployment of #10\n\n## Acceptance criteria\n- measured in production";
 
-const writes = (calls: string[][]) =>
-  calls.filter((c) => c[0] === "issue" && c[1] !== "list");
+/** Observable state of every issue: milestone, body, state, comment heads. */
+function snapshot(fake: ReturnType<typeof makeFake>) {
+  return [...fake.byNumber.values()].map((i) => ({
+    number: i.number,
+    milestone: i.milestone,
+    body: i.body,
+    state: i.state,
+    comments: i.comments.map((c) => ({
+      author: c.author,
+      firstLine: c.body.split("\n")[0],
+    })),
+  }));
+}
 
 Deno.test("raiseDeadlockPartialRollups - a lone verification issue is detached, not rolled up, and a restart changes nothing (Issue #5725)", async () => {
   const fake = makeFake([
@@ -409,9 +473,9 @@ Deno.test("raiseDeadlockPartialRollups - a lone verification issue is detached, 
   );
 
   // Restart: the milestone no longer holds V, so nothing further happens.
-  const before = writes(fake.calls).length;
+  const before = snapshot(fake);
   await raiseDeadlockPartialRollups(options(fake.gh, log));
-  assertEquals(writes(fake.calls).length, before);
+  assertEquals(snapshot(fake), before);
   assertEquals(v.comments.length, 1);
   assertEquals(fake.prs.length, 0);
 });
@@ -505,10 +569,9 @@ Deno.test("raiseDeadlockPartialRollups - a deployment loop gets one owner questi
   await raiseDeadlockPartialRollups(options(fake.gh, log));
   assertEquals(asked.comments.length, 2);
 
-  for (const call of writes(fake.calls)) {
-    assertEquals(call[1], "comment");
-  }
-  assertEquals(fake.calls.some((c) => c.includes("--remove-milestone")), false);
+  assertEquals(fake.byNumber.get(20)!.milestone, null);
+  assertEquals(fake.byNumber.get(21)!.milestone, null);
+  assertEquals(fake.byNumber.get(21)!.comments, []);
   assertEquals(fake.byNumber.get(20)!.body, "Requires deployment of #21");
   assertEquals(fake.byNumber.get(20)!.state, "OPEN");
   assertEquals(fake.prs.length, 0);
@@ -535,7 +598,8 @@ Deno.test("raiseDeadlockPartialRollups - an unreadable comment thread is logged 
   const { log, lines } = capture();
   await raiseDeadlockPartialRollups(options(fake.gh, log));
 
-  assertEquals(writes(fake.calls), []);
+  assertEquals(fake.byNumber.get(20)!.comments, []);
+  assertEquals(fake.byNumber.get(21)!.comments, []);
   const warn = lines.find((l) =>
     l.level === "warn" &&
     l.message.includes("could not handle the deployment loop")
@@ -578,12 +642,146 @@ Deno.test("raiseDeadlockPartialRollups - an unparseable per-milestone listing de
   await raiseDeadlockPartialRollups(options(fake.gh, log));
 
   const warn = lines.find((l) =>
-    l.level === "warn" && l.message.includes("'M'") &&
-    l.message.includes("open issues")
+    l.level === "warn" &&
+    l.message.startsWith("could not check whether #20 can be detached")
   );
-  assertEquals(warn !== undefined, true);
-  assertEquals(fake.calls.some((c) => c.includes("--remove-milestone")), false);
+  assertStringIncludes(warn?.message ?? "", "'M'");
+  assertStringIncludes(
+    warn?.message ?? "",
+    "could not parse the open issues of milestone 'M'",
+  );
   assertEquals(fake.byNumber.get(20)!.milestone, "M");
-  assertEquals(fake.byNumber.get(20)!.comments.length, 0);
+  assertEquals(fake.byNumber.get(20)!.comments, []);
+  // The partial rollup is the fallback.
+  assertEquals(fake.prs.length, 1);
+});
+
+Deno.test("raiseDeadlockPartialRollups - a detach marker on the second comment page is still found, so the rollup applies (Issue #5725)", async () => {
+  const fp = await blockerFingerprint(deadlockCanonical(deadlock));
+  const fake = makeFake([{
+    number: 20,
+    body: VERIFY_BODY,
+    milestone: "M",
+    state: "OPEN",
+    comments: [
+      { author: "bot", body: "first" },
+      { author: "bot", body: "second" },
+      { author: "bot", body: recoveryMarker(fp, "detach") + "\nx" },
+    ],
+  }]);
+  fake.state.commentPageSize = 2;
+  const { log } = capture();
+  await raiseDeadlockPartialRollups(options(fake.gh, log));
+
+  assertEquals(fake.byNumber.get(20)!.milestone, "M");
+  assertEquals(fake.byNumber.get(20)!.comments.length, 3);
+  assertEquals(fake.prs.length, 1);
+});
+
+Deno.test("raiseDeadlockPartialRollups - a non-JSON comment payload is logged with its cause and posts nothing", async () => {
+  const fake = makeFake([
+    {
+      number: 20,
+      body: "Requires deployment of #21",
+      milestone: null,
+      state: "OPEN",
+      comments: [],
+    },
+    {
+      number: 21,
+      body: "Depends on #20",
+      milestone: null,
+      state: "OPEN",
+      comments: [],
+    },
+  ]);
+  fake.state.commentsRaw = "<html>502 Bad Gateway</html>";
+  const { log, lines } = capture();
+  await raiseDeadlockPartialRollups(options(fake.gh, log));
+
+  assertEquals(fake.byNumber.get(20)!.comments, []);
+  assertEquals(fake.byNumber.get(21)!.comments, []);
+  const warn = lines.find((l) =>
+    l.level === "warn" &&
+    l.message.includes("could not handle the deployment loop")
+  );
+  assertStringIncludes(warn?.message ?? "", "JSON");
+});
+
+Deno.test("raiseDeadlockPartialRollups - a deployment loop is asked about even when no milestone is open (Issue #5725)", async () => {
+  const fake = makeFake([
+    {
+      number: 20,
+      body: "Requires deployment of #21",
+      milestone: null,
+      state: "OPEN",
+      comments: [],
+    },
+    {
+      number: 21,
+      body: "Depends on #20",
+      milestone: null,
+      state: "OPEN",
+      comments: [],
+    },
+  ]);
+  const { log } = capture();
+  await raiseDeadlockPartialRollups({
+    ...options(fake.gh, log),
+    openMilestones: [],
+  });
+
+  assertEquals(fake.byNumber.get(20)!.comments.length, 1);
+  assertMatch(
+    fake.byNumber.get(20)!.comments[0]!.body.split("\n")[0]!,
+    /action="owner-question" -->$/,
+  );
+  assertEquals(fake.byNumber.get(21)!.comments, []);
+});
+
+Deno.test("raiseDeadlockPartialRollups - a failed detach edit falls back to the partial rollup without a misleading rollup error (Issue #5725)", async () => {
+  const fake = makeFake([{
+    number: 20,
+    body: VERIFY_BODY,
+    milestone: "M",
+    state: "OPEN",
+    comments: [],
+  }]);
+  fake.state.failDetachEdit = "HTTP 502 Bad Gateway";
+  const { log, lines } = capture();
+  await raiseDeadlockPartialRollups(options(fake.gh, log));
+
+  const v = fake.byNumber.get(20)!;
+  assertEquals(v.milestone, "M");
+  assertEquals(v.comments.length, 0);
+  assertEquals(fake.prs.length, 1);
+  const warn = lines.find((l) =>
+    l.level === "warn" && l.message.includes("could not detach #20")
+  );
+  assertStringIncludes(warn?.message ?? "", "HTTP 502 Bad Gateway");
+  assertStringIncludes(warn?.message ?? "", "raising the partial rollup");
+  assertEquals(
+    lines.some((l) => l.message.includes("could not raise a partial rollup")),
+    false,
+  );
+});
+
+Deno.test("raiseDeadlockPartialRollups - a detach whose comment fails stays detached and raises no rollup (Issue #5725)", async () => {
+  const fake = makeFake([{
+    number: 20,
+    body: VERIFY_BODY,
+    milestone: "M",
+    state: "OPEN",
+    comments: [],
+  }]);
+  fake.state.failDetachComment = "HTTP 403 rate limit";
+  const { log, lines } = capture();
+  await raiseDeadlockPartialRollups(options(fake.gh, log));
+
+  assertEquals(fake.byNumber.get(20)!.milestone, null);
   assertEquals(fake.prs.length, 0);
+  const warn = lines.find((l) =>
+    l.level === "warn" && l.message.includes("could not record it")
+  );
+  assertStringIncludes(warn?.message ?? "", "HTTP 403 rate limit");
 });

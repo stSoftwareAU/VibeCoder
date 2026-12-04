@@ -33,9 +33,9 @@
 
 import {
   type AlertDedupAuthorOptions,
-  parseAuthoredCommentRows,
   selectFleetAuthoredComments,
 } from "./alert_dedup_authors.ts";
+import { fetchMarkerComments } from "./marker_comment_pages.ts";
 import {
   type DependencyNode,
   detectDependencyCycles,
@@ -107,9 +107,10 @@ export function parseRecoveryMarker(
 }
 
 /**
- * Read the fleet-authored recovery records on one issue. A `gh` failure
- * propagates: the caller logs it and skips the item, never acting without
- * knowing what was already done.
+ * Read the fleet-authored recovery records on one issue. The comments are read
+ * across every page with `fetchMarkerComments`, which throws on a failed or
+ * malformed page; that failure propagates, so the caller logs it and skips the
+ * item, never acting without knowing what was already done.
  */
 export async function readRecoveryRecords(
   repo: string,
@@ -118,15 +119,14 @@ export async function readRecoveryRecords(
   authorOptions: AlertDedupAuthorOptions,
   log: (message: string) => void,
 ): Promise<RecoveryRecord[]> {
-  const raw = await ghCommandFn([
-    "api",
-    "--paginate",
-    `repos/${repo}/issues/${issue}/comments?per_page=100`,
-    "--jq",
-    "[.[] | {author: .user.login, body: .body}]",
-  ]);
-
-  const rows = parseAuthoredCommentRows(raw, "body")
+  const comments = await fetchMarkerComments(
+    repo,
+    issue,
+    "vibe-deadlock-recovery",
+    ghCommandFn,
+  );
+  const rows = comments
+    .map((c) => ({ author: c.author, value: c.body }))
     .filter((row) => parseRecoveryMarker(row.value) !== undefined);
 
   const fleetRows = await selectFleetAuthoredComments(
@@ -146,9 +146,26 @@ export async function readRecoveryRecords(
 }
 
 /**
- * Whether the worker may detach the held issue from the milestone. True only
- * for a deployment deadlock whose held issue is the milestone's only open
- * issue, and only when no detach was already recorded for this blocker (a
+ * Whether a deadlock is a detach candidate: a deployment deadlock whose held
+ * issue sits in the deadlocked milestone and is that milestone's only open
+ * issue in the graph. The single owner of the "lone verification issue" rule.
+ */
+export function isDetachCandidate(
+  d: MilestoneDeadlock,
+  graph: MilestoneDependencyGraph,
+): boolean {
+  if (d.kind !== "deployment") return false;
+  const held = graph.openIssues.find((i) => i.number === d.heldIssue);
+  if (!held || held.milestone !== d.milestone) return false;
+  const inMilestone = graph.openIssues
+    .filter((i) => i.milestone === d.milestone)
+    .map((i) => i.number);
+  return inMilestone.length === 1 && inMilestone[0] === d.heldIssue;
+}
+
+/**
+ * Whether the worker may detach the held issue from the milestone: a
+ * {@link isDetachCandidate}, and no detach already recorded for this blocker (a
  * recorded detach means a person put the issue back; the rollup applies then).
  */
 export function canDetachVerification(
@@ -157,16 +174,10 @@ export function canDetachVerification(
   records: readonly RecoveryRecord[],
   fingerprint: string,
 ): boolean {
-  if (d.kind !== "deployment") return false;
-  const held = graph.openIssues.find((i) => i.number === d.heldIssue);
-  if (!held || held.milestone !== d.milestone) return false;
-  const inMilestone = graph.openIssues
-    .filter((i) => i.milestone === d.milestone)
-    .map((i) => i.number);
-  if (inMilestone.length !== 1 || inMilestone[0] !== d.heldIssue) return false;
-  return !records.some((r) =>
-    r.action === "detach" && r.fingerprint === fingerprint
-  );
+  return isDetachCandidate(d, graph) &&
+    !records.some((r) =>
+      r.action === "detach" && r.fingerprint === fingerprint
+    );
 }
 
 /**
