@@ -181,12 +181,14 @@ function resolver(packages: CargoPackage[]) {
         (match[2] === undefined || c.version === match[2]) &&
         (match[3] === undefined ||
           (c.source?.startsWith("git+")
-            ? c.source.split("#", 1)[0]
-            : c.source) === match[3])
+              ? c.source.split("#", 1)[0]
+              : c.source) === match[3])
       );
     // Cargo omits a path package's source even when a registry package
     // shares its name and version. A qualified reference must match exactly.
-    if (found.length > 1 && match?.[2] !== undefined && match[3] === undefined) {
+    if (
+      found.length > 1 && match?.[2] !== undefined && match[3] === undefined
+    ) {
       found = found.filter((c) => c.source === undefined);
     }
     if (found.length !== 1) {
