@@ -254,8 +254,9 @@ Issue numbers the diff cites as provenance:
   `ok | 290 passed | 0 failed`.
 - After those commits, the recovery, rollup and marker-pages files gave 38
   passed, 0 failed. The recovery and rollup files then gave 33 passed, 0 failed.
-- `./quality.sh < /dev/null` on 60c662a79: Deno tests, lint, type check, fmt,
-  semgrep, gitleaks, mermaid and markdownlint passed. `completeness checks`
-  failed only on the base-branch `workflow_definitions` test described under
-  Undiscoverable Facts. Config integration and checkov were skipped (no
-  `.config.json`; checkov not on PATH).
+- `./quality.sh < /dev/null` on fb0408f33: Deno tests (`Deno tests: PASSED`),
+  lint, type check, fmt, semgrep, gitleaks, mermaid and markdownlint passed.
+  `completeness checks` failed only on the base-branch `workflow_definitions`
+  test described under Undiscoverable Facts; `deno task check:manifests` on the
+  head gives the same 923 passed, 1 failed as `origin/main`. Config integration
+  and checkov were skipped (no `.config.json`; checkov not on PATH).
