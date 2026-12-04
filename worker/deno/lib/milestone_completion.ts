@@ -2938,6 +2938,7 @@ async function processRepoMilestones(
       repo,
       refusedLabels,
       monitoredRepos,
+      trustedAuthors,
       defaultBranch,
       openMilestones: milestones.map((m) => m.title),
       ghCommandFn,
