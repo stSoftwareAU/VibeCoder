@@ -44,8 +44,9 @@ matrix are still open. Part of #5751.
   `@stsoftware/*` packages stay exempt through the audit's existing
   internal-package skip. A repo-specific external exclusion is therefore audited
   at the full window, which is the stricter direction.
-- An RFC3339 cutoff keeps its timestamp as well as the age it implies at run time, so every form
-  Deno accepts produces a window.
+- An RFC3339 cutoff retains its timestamp as well as the age it implies at
+  run time. The audit enforces that fixed timestamp even if the clock advances
+  during the bump.
 
 ### Undiscoverable Facts
 
@@ -96,8 +97,8 @@ Issue numbers cited as provenance in the diff:
   CI-fix and reviewer prompts agree; no automatic quarantine bypass or routine
   waiting for newest release. Use configured age, not hard-coded universal 24h.
   — evidence:
-  `worker/deno/tests/bump_deps_test.ts::runBumpDeps - a longer configured age raises the window for script and audit`,
-  `worker/deno/tests/bump_deps_test.ts::runBumpDeps - a shorter configured age never lowers the fleet window`,
+  `worker/deno/tests/bump_deps_test.ts::runBumpDeps enforces configured duration, fleet floor and rounded boundary`,
+  `worker/deno/tests/bump_deps_test.ts::runBumpDeps enforces configured duration, fleet floor and rounded boundary`,
   `worker/deno/tests/bump_deps_phase_test.ts::createBumpDepsRuntimeDeps.readConfiguredAge - reads a deno.jsonc object-form age`
   — reviewer: met — reason: I departed from the reviewer's verdict. It noted
   that only Deno's `deno.json`/`deno.jsonc` age is read, and that Renovate
@@ -132,7 +133,7 @@ Issue numbers cited as provenance in the diff:
   downgrade, no suitable version/yanked graph, older eligible fix, unknown age,
   different configured ages, threshold crossing, and no repeated paid repair.
   Preserve all quality and security gates. — evidence:
-  `worker/deno/tests/bump_deps_test.ts::runBumpDeps - an unreadable configured age refuses the bump without running the script`,
+  `worker/deno/tests/bump_deps_test.ts::runBumpDeps refuses unreadable configured age without changing files`,
   `worker/deno/tests/bump_age_audit_test.ts::Issue #5751 - a too-young version's reason names its earliest eligibility`
   (24h and 168h windows) — reviewer: partial — reason: there are still no tests
   for too-young latest with an aged predecessor, a transitive or parent
@@ -146,8 +147,8 @@ Issue numbers cited as provenance in the diff:
   the script — reviewer: unrequested — reason: an unknown window must fail loud
   instead of falling back to the shorter fleet floor.
 - **unrequested** — an RFC3339 `minimumDependencyAge` cutoff is turned into
-  hours of age while retaining the absolute cutoff — reviewer: unrequested — reason: Deno accepts that form, and
-  without the conversion it would be refused as unrecognised.
+  hours of age while retaining the absolute cutoff — reviewer: unrequested —
+  reason: Deno accepts that form, and the cutoff must not drift during a bump.
 
 ## Standards Review
 
@@ -177,12 +178,13 @@ Issue numbers cited as provenance in the diff:
   duration, object-form age, minutes as a number, JSONC, an RFC3339 cutoff
   (injected clock), invalid JSON, a non-object top level, an unrecognised age
   (quoted), and an object without an age.
-- `worker/deno/tests/bump_deps_test.ts`: five `runBumpDeps - …` tests that
-  assert both the script's `VIBE_BUMP_QUARANTINE_HOURS` and the window the audit
-  receives. A 168h config gives 168 and a 1h config keeps 24, so the result
-  would differ if the code used the configured value alone. 36.5h gives 37, no
-  config keeps 24, and an unreadable config never runs the script (call counter
-  0). There is also an `effectiveQuarantineHours` test.
+- `worker/deno/tests/bump_deps_test.ts`: outcome tests run the real audit
+  with fake registry times and a simulated working tree. They verify the
+  configured duration, fleet floor, fractional boundary, fixed cutoff across
+  different read/audit clocks, absent and invalid configuration, and that
+  rejected changes are rolled back rather than committed. The existing
+  `effectiveQuarantineHours` test remains. The new tests have not been run
+  locally; the updated head must pass CI.
 - `worker/deno/tests/bump_deps_phase_test.ts`: production
   `createBumpDepsRuntimeDeps().readConfiguredAge` against a temp directory
   (deno.jsonc object form, `deno.json` precedence, neither file, unparseable).
