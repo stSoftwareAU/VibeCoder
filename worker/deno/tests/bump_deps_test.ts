@@ -24,6 +24,7 @@ import {
   type BumpDepsDeps,
   type BumpInfo,
   DEFAULT_BUMP_QUARANTINE_HOURS,
+  effectiveQuarantineHours,
   formatBumpOutputTail,
   MILESTONE_CHILD_BUMP_NOTE,
   runBumpDeps,
@@ -32,6 +33,7 @@ import type {
   BumpAgeAuditResult,
   BumpAgeVerdict,
 } from "../lib/bump_age_audit.ts";
+import type { ConfiguredDependencyAge } from "../lib/deno_minimum_dependency_age.ts";
 import type { Result } from "../types.ts";
 
 /** An audit result with nothing to block. */
@@ -78,6 +80,7 @@ function makeDeps(overrides: Partial<BumpDepsDeps> = {}): BumpDepsDeps {
     commitFiles: (): Promise<Result<string>> =>
       Promise.resolve({ ok: true, value: "cafebabe" }),
     auditBumpedVersions: () => Promise.resolve(passingAudit()),
+    readConfiguredAge: () => Promise.resolve({ kind: "absent" }),
     ...overrides,
   };
 }
@@ -724,5 +727,108 @@ Deno.test("buildBumpSkipNote - stays empty for an applied bump", () => {
       sha: "deadbeef",
     }),
     "",
+  );
+});
+
+// =============================================================================
+// Configured minimumDependencyAge (Issue #5751)
+// =============================================================================
+
+/** Run a modifying bump and report the window the script and the audit saw. */
+async function windowsSeen(
+  quarantineHours: number | undefined,
+  configured: ConfiguredDependencyAge,
+): Promise<{ env: string | undefined; audited: number[]; runs: number }> {
+  const audited: number[] = [];
+  let env: string | undefined;
+  let runs = 0;
+  await runBumpDeps(
+    { repoPath: "/tmp/repo", quarantineHours },
+    makeDeps({
+      readConfiguredAge: () => Promise.resolve(configured),
+      runScript: (_cwd, _path, e) => {
+        runs++;
+        env = e.VIBE_BUMP_QUARANTINE_HOURS;
+        return Promise.resolve({ exitCode: 0, output: "" });
+      },
+      getModifiedFiles: () => Promise.resolve(["deno.json"]),
+      auditBumpedVersions: (_cwd, _files, h) => {
+        audited.push(h);
+        return Promise.resolve(passingAudit());
+      },
+    }),
+  );
+  return { env, audited, runs };
+}
+
+Deno.test("runBumpDeps - a longer configured age raises the window for script and audit", async () => {
+  const seen = await windowsSeen(24, {
+    kind: "hours",
+    hours: 168,
+    source: "deno.json",
+  });
+  assertEquals(seen.env, "168");
+  assertEquals(seen.audited, [168]);
+});
+
+Deno.test("runBumpDeps - a shorter configured age never lowers the fleet window", async () => {
+  const seen = await windowsSeen(24, {
+    kind: "hours",
+    hours: 1,
+    source: "deno.json",
+  });
+  assertEquals(seen.env, "24");
+  assertEquals(seen.audited, [24]);
+});
+
+Deno.test("runBumpDeps - a fractional configured age rounds up to whole hours", async () => {
+  const seen = await windowsSeen(24, {
+    kind: "hours",
+    hours: 36.5,
+    source: "deno.json",
+  });
+  assertEquals(seen.env, "37");
+  assertEquals(seen.audited, [37]);
+});
+
+Deno.test("runBumpDeps - an unreadable configured age refuses the bump without running the script", async () => {
+  const seen = await windowsSeen(24, {
+    kind: "invalid",
+    source: "deno.jsonc",
+    reason: "it cannot be parsed",
+  });
+  assertEquals(seen.runs, 0);
+  const result = await runBumpDeps(
+    { repoPath: "/tmp/repo" },
+    makeDeps({
+      readConfiguredAge: () =>
+        Promise.resolve({
+          kind: "invalid",
+          source: "deno.jsonc",
+          reason: "it cannot be parsed",
+        }),
+    }),
+  );
+  assertEquals(result.status, "rejected_by_quarantine");
+  assertEquals(result.files, []);
+  assertStringIncludes(result.rejectionReason ?? "", "deno.jsonc");
+  assertStringIncludes(result.rejectionReason ?? "", "it cannot be parsed");
+});
+
+Deno.test("runBumpDeps - no configured age leaves the fleet window unchanged", async () => {
+  const seen = await windowsSeen(undefined, { kind: "absent" });
+  assertEquals(seen.env, "24");
+  assertEquals(seen.audited, [24]);
+});
+
+Deno.test("effectiveQuarantineHours - takes the longer of fleet and configured, whole hours", () => {
+  assertEquals(effectiveQuarantineHours(24, { kind: "absent" }), 24);
+  assertEquals(
+    effectiveQuarantineHours(24, { kind: "hours", hours: 0, source: "x" }),
+    24,
+  );
+  assertEquals(
+    effectiveQuarantineHours(24, { kind: "hours", hours: 48.2, source: "x" }),
+    49,
   );
 });

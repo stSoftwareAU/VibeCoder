@@ -46,6 +46,7 @@ import {
   defaultBumpAgeDeps,
   unreadableBumpAgeAudit,
 } from "../bump_age_audit.ts";
+import { readConfiguredMinimumDependencyAge } from "../deno_minimum_dependency_age.ts";
 import { assertNever } from "../assert_never.ts";
 import type { Result } from "../../types.ts";
 import { detectTool } from "../quality_helpers.ts";
@@ -229,6 +230,24 @@ export function createBumpDepsRuntimeDeps(
         return { ok: false, error: head.error };
       }
       return { ok: true, value: head.value.stdout.trim() };
+    },
+
+    readConfiguredAge: async (repoPath) => {
+      for (const name of ["deno.json", "deno.jsonc"]) {
+        let text: string;
+        try {
+          text = await Deno.readTextFile(`${repoPath}/${name}`);
+        } catch (err) {
+          if (err instanceof Deno.errors.NotFound) continue;
+          return {
+            kind: "invalid",
+            source: name,
+            reason: err instanceof Error ? err.message : String(err),
+          };
+        }
+        return readConfiguredMinimumDependencyAge(text, name, new Date());
+      }
+      return { kind: "absent" };
     },
 
     auditBumpedVersions: async (cwd, files, quarantineHours) => {
@@ -506,11 +525,11 @@ export async function workOnIssueBumpDeps(
       }
       break;
     case "rejected_by_quarantine":
-      // The script did its job — the embargo rejected what it produced — so
-      // this is not a script-failure streak (Issue #207): leave it untouched.
+      // The script did not fail: either the embargo rejected its output, or
+      // it never ran because the configured minimum age could not be read
+      // (Issue #5751). Not a script-failure streak (Issue #207): leave it.
       deps.logger.warn(
-        "bump-deps: bump reverted — a dependency was published inside the " +
-          "quarantine window",
+        "bump-deps: bump refused by the release-age quarantine",
         { reason: info.rejectionReason, files: info.files.length },
       );
       break;

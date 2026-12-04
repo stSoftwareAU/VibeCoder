@@ -19,6 +19,7 @@ import {
   isValidExcludeEntry,
   type MinimumDependencyAgeConfig,
   parseMinimumDependencyAgeHours,
+  readConfiguredMinimumDependencyAge,
 } from "../lib/deno_minimum_dependency_age.ts";
 
 interface DenoConfig {
@@ -219,4 +220,119 @@ Deno.test("deno-seed - minimumDependencyAge enforces the same 24h floor", async 
       `exclude entry "${entry}" must satisfy deno's jsr:/npm: prefix rule`,
     );
   }
+});
+
+// =============================================================================
+// readConfiguredMinimumDependencyAge (Issue #5751)
+// =============================================================================
+
+const READ_NOW = new Date("2026-12-01T00:00:00Z");
+
+Deno.test("readConfiguredMinimumDependencyAge - absent key is absent", () => {
+  assertEquals(
+    readConfiguredMinimumDependencyAge('{"imports":{}}', "deno.json", READ_NOW),
+    { kind: "absent" },
+  );
+});
+
+Deno.test("readConfiguredMinimumDependencyAge - reads an ISO duration string", () => {
+  assertEquals(
+    readConfiguredMinimumDependencyAge(
+      '{"minimumDependencyAge":"P7D"}',
+      "deno.json",
+      READ_NOW,
+    ),
+    { kind: "hours", hours: 168, source: "deno.json" },
+  );
+});
+
+Deno.test("readConfiguredMinimumDependencyAge - reads the object form's age", () => {
+  assertEquals(
+    readConfiguredMinimumDependencyAge(
+      '{"minimumDependencyAge":{"age":"P2D","exclude":["jsr:@x/*"]}}',
+      "deno.json",
+      READ_NOW,
+    ),
+    { kind: "hours", hours: 48, source: "deno.json" },
+  );
+});
+
+Deno.test("readConfiguredMinimumDependencyAge - a number is minutes", () => {
+  assertEquals(
+    readConfiguredMinimumDependencyAge(
+      '{"minimumDependencyAge":2880}',
+      "deno.json",
+      READ_NOW,
+    ),
+    { kind: "hours", hours: 48, source: "deno.json" },
+  );
+});
+
+Deno.test("readConfiguredMinimumDependencyAge - parses JSONC", () => {
+  const text = `{
+    // keep a week back
+    "minimumDependencyAge": "P7D", /* trailing */
+  }`;
+  assertEquals(
+    readConfiguredMinimumDependencyAge(text, "deno.jsonc", READ_NOW),
+    { kind: "hours", hours: 168, source: "deno.jsonc" },
+  );
+});
+
+Deno.test("readConfiguredMinimumDependencyAge - an RFC3339 cutoff becomes hours of age", () => {
+  assertEquals(
+    readConfiguredMinimumDependencyAge(
+      '{"minimumDependencyAge":"2026-11-30T00:00:00Z"}',
+      "deno.json",
+      READ_NOW,
+    ),
+    { kind: "hours", hours: 24, source: "deno.json" },
+  );
+});
+
+Deno.test("readConfiguredMinimumDependencyAge - invalid JSON is invalid", () => {
+  const result = readConfiguredMinimumDependencyAge(
+    "{ not json",
+    "deno.json",
+    READ_NOW,
+  );
+  assertEquals(result.kind, "invalid");
+  if (result.kind === "invalid") {
+    assertEquals(result.source, "deno.json");
+    assertEquals(result.reason.includes("cannot be parsed"), true);
+  }
+});
+
+Deno.test("readConfiguredMinimumDependencyAge - a non-object top level is invalid", () => {
+  assertEquals(
+    readConfiguredMinimumDependencyAge("[1]", "deno.json", READ_NOW).kind,
+    "invalid",
+  );
+  assertEquals(
+    readConfiguredMinimumDependencyAge("null", "deno.json", READ_NOW).kind,
+    "invalid",
+  );
+});
+
+Deno.test("readConfiguredMinimumDependencyAge - an unrecognised age is invalid and quoted", () => {
+  const result = readConfiguredMinimumDependencyAge(
+    '{"minimumDependencyAge":"soon"}',
+    "deno.json",
+    READ_NOW,
+  );
+  assertEquals(result.kind, "invalid");
+  if (result.kind === "invalid") {
+    assertEquals(result.reason.includes("soon"), true);
+  }
+});
+
+Deno.test("readConfiguredMinimumDependencyAge - an object without an age is invalid", () => {
+  assertEquals(
+    readConfiguredMinimumDependencyAge(
+      '{"minimumDependencyAge":{"exclude":["jsr:@x/*"]}}',
+      "deno.json",
+      READ_NOW,
+    ).kind,
+    "invalid",
+  );
 });

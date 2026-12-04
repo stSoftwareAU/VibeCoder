@@ -1085,6 +1085,9 @@ claude "Take a screenshot of http://localhost:3000"
 > existing **24h** quarantine via Renovate's `minimumReleaseAge` and
 > `VIBE_BUMP_QUARANTINE_HOURS` (default `24`, numbers unchanged).
 >
+> For `bump-deps.sh`, a repo's longer `minimumDependencyAge` raises that window
+> above the `VIBE_BUMP_QUARANTINE_HOURS` floor and never lowers it (Issue #5751).
+>
 > `VIBE_BUMP_QUARANTINE_HOURS` must be a **positive whole number of hours**.
 > Anything else — `0`, a negative value, `0.5`, or a non-numeric string —
 > logs a `[bump-deps] Ignoring VIBE_BUMP_QUARANTINE_HOURS=…` line and falls

@@ -79,6 +79,7 @@ Deno.test("TROUBLESHOOTING.md documents the bump status a failed deno pre-flight
     getHeadSha: () => Promise.resolve({ ok: true, value: "deadbeef" }),
     commitFiles: () => Promise.resolve({ ok: true, value: "cafebabe" }),
     auditBumpedVersions: () => Promise.resolve(emptyBumpAgeAudit()),
+    readConfiguredAge: () => Promise.resolve({ kind: "absent" }),
   };
   const result = await runBumpDeps({ repoPath: "/tmp/repo" }, deps);
   assertEquals(result.status, "rejected_by_script");
