@@ -350,6 +350,9 @@ function makeFake(issues: FakeIssue[]) {
       | undefined,
     // Compare statuses by endpoint path, for the `--jq .status` ancestry checks.
     compareStatus: new Map<string, string>(),
+    // Answers for `gh api <path> --jq .state` on other repositories: the
+    // state string, or an Error to reject with (Issue #5725).
+    externalStates: new Map<string, string | Error>(),
   };
   const waiting: (() => void)[] = [];
   const gh = async (args: string[]): Promise<string> => {
@@ -509,6 +512,12 @@ function makeFake(issues: FakeIssue[]) {
           },
         },
       }));
+    }
+    if (args[0] === "api" && state.externalStates.has(path)) {
+      const answer = state.externalStates.get(path)!;
+      return answer instanceof Error
+        ? Promise.reject(answer)
+        : Promise.resolve(answer);
     }
     if (args[0] === "api" && path === `repos/${REPO}`) {
       return Promise.resolve("main");
@@ -1723,4 +1732,176 @@ Deno.test("raiseDeadlockPartialRollups - a deployment loop whose lowest member's
 
   assertEquals(fake.byNumber.get(30)!.comments, []);
   assertEquals(fake.byNumber.get(40)!.comments, []);
+});
+
+// ---- Cross-repo dependency state (Issue #5725) -----------------------------
+
+function externalRefIssue(body: string): FakeIssue {
+  return {
+    number: 20,
+    body,
+    milestone: null,
+    state: "OPEN",
+    comments: [],
+  };
+}
+
+Deno.test("buildMilestoneDependencyGraph - a closed cross-repo dependency is dropped, an open one kept, and each ref is read once (Issue #5725)", async () => {
+  const fake = makeFake([
+    externalRefIssue("Depends on other/repo#7\nDepends on other/repo#8"),
+    {
+      ...externalRefIssue("Depends on other/repo#7"),
+      number: 21,
+    },
+  ]);
+  fake.state.externalStates.set("repos/other/repo/issues/7", "closed");
+  fake.state.externalStates.set("repos/other/repo/issues/8", "open");
+  const reads: string[] = [];
+  const { log, lines } = capture();
+  const graph = await buildMilestoneDependencyGraph(
+    REPO,
+    [],
+    (args) => {
+      if (args[0] === "api" && args[1]?.startsWith("repos/other/")) {
+        reads.push(`${args[1]} ${args.slice(2).join(" ")}`);
+      }
+      return fake.gh(args);
+    },
+    log,
+  );
+
+  assertEquals(graph.openIssues.map((i) => i.externalDependsOn), [
+    ["other/repo#8"],
+    [],
+  ]);
+  assertEquals(reads, [
+    "repos/other/repo/issues/7 --jq .state",
+    "repos/other/repo/issues/8 --jq .state",
+  ]);
+  assertEquals(lines.filter((l) => l.level === "warn"), []);
+});
+
+Deno.test("buildMilestoneDependencyGraph - an unreadable cross-repo dependency is kept and warned about with its cause (Issue #5725)", async () => {
+  const fake = makeFake([externalRefIssue("Depends on other/repo#9")]);
+  fake.state.externalStates.set(
+    "repos/other/repo/issues/9",
+    new Error("gh: HTTP 403 forbidden"),
+  );
+  const { log, lines } = capture();
+  const graph = await buildMilestoneDependencyGraph(REPO, [], fake.gh, log);
+
+  assertEquals(graph.openIssues[0]!.externalDependsOn, ["other/repo#9"]);
+  const warns = lines.filter((l) => l.level === "warn");
+  assertEquals(warns.length, 1);
+  assertStringIncludes(warns[0]!.message, "other/repo#9");
+  assertStringIncludes(warns[0]!.message, "HTTP 403 forbidden");
+});
+
+Deno.test("buildMilestoneDependencyGraph - no cross-repo lookup is made when no issue has a cross-repo dependency (Issue #5725)", async () => {
+  const fake = makeFake([externalRefIssue("Depends on #20")]);
+  const seen: string[] = [];
+  const { log } = capture();
+  await buildMilestoneDependencyGraph(REPO, [], (args) => {
+    seen.push(args.join(" "));
+    return fake.gh(args);
+  }, log);
+  assertEquals(seen.some((c) => c.includes("--jq .state")), false);
+});
+
+function externalLoopIssues(): FakeIssue[] {
+  return [
+    {
+      number: 30,
+      body: "Depends on #40\nDepends on other/repo#7",
+      milestone: null,
+      state: "OPEN",
+      comments: [],
+    },
+    {
+      number: 40,
+      body: "Depends on #30\n\nRequires deployment of #30",
+      milestone: null,
+      state: "OPEN",
+      comments: [],
+    },
+  ];
+}
+
+Deno.test("raiseDeadlockPartialRollups - a deployment loop whose lowest member waits only on a closed cross-repo issue is released, and an open one is asked about (Issue #5725)", async () => {
+  const closed = makeFake(externalLoopIssues());
+  closed.state.externalStates.set("repos/other/repo/issues/7", "closed");
+  const closedLog = capture();
+  await raiseDeadlockPartialRollups({
+    ...options(closed.gh, closedLog.log),
+    openMilestones: [],
+  });
+  assertEquals(closed.byNumber.get(30)!.comments, []);
+  assertEquals(closed.byNumber.get(40)!.comments, []);
+
+  const open = makeFake(externalLoopIssues());
+  open.state.externalStates.set("repos/other/repo/issues/7", "open");
+  const openLog = capture();
+  await raiseDeadlockPartialRollups({
+    ...options(open.gh, openLog.log),
+    openMilestones: [],
+  });
+  assertEquals(open.byNumber.get(30)!.comments.length, 1);
+  assertMatch(
+    open.byNumber.get(30)!.comments[0]!.body.split("\n")[0]!,
+    /action="owner-question"/,
+  );
+});
+
+// ---- Refused labels reach the scan (Issue #5725) ---------------------------
+
+Deno.test("raiseDeadlockPartialRollups - the configured refused labels decide which loop member is ordered first (Issue #5725)", async () => {
+  const issues = (): FakeIssue[] => [
+    {
+      number: 60,
+      body: "Depends on #61",
+      milestone: null,
+      state: "OPEN",
+      comments: [],
+      labels: ["on-hold"],
+    },
+    {
+      number: 61,
+      body: "Depends on #62",
+      milestone: null,
+      state: "OPEN",
+      comments: [],
+    },
+    {
+      number: 62,
+      body: "Depends on #61\nDepends on #60",
+      milestone: null,
+      state: "OPEN",
+      comments: [],
+    },
+  ];
+
+  const refused = makeFake(issues());
+  await raiseDeadlockPartialRollups({
+    ...options(refused.gh, capture().log),
+    refusedLabels: ["on-hold"],
+  });
+  // The record sits on the loop's lowest member and names the released one.
+  const refusedRecord = refused.byNumber.get(60)!.comments;
+  assertEquals(refusedRecord.length, 1);
+  assertStringIncludes(
+    refusedRecord[0]!.body,
+    "#61 is the member to work first",
+  );
+
+  const control = makeFake(issues());
+  await raiseDeadlockPartialRollups({
+    ...options(control.gh, capture().log),
+    refusedLabels: [],
+  });
+  const controlRecord = control.byNumber.get(60)!.comments;
+  assertEquals(controlRecord.length, 1);
+  assertStringIncludes(
+    controlRecord[0]!.body,
+    "#60 is the member to work first",
+  );
 });

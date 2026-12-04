@@ -263,13 +263,17 @@ closed but lacks production deployment evidence, when it has a closed
 `Depends on` dependency held in a different still-open milestone that has not
 landed (the cross-milestone hold, Issue #2173), when it carries a label that
 work selection refuses (for example `needs-human`), or when it has a cross-repo
-dependency (treated as blocking because the scan does not read other repos).
-Issues carrying a label work selection refuses are also left out of the ordering
-graph, as work selection does, so a wait on such an issue counts as a wait
+dependency that is open or whose state cannot be read (the scan reads each
+distinct reference once, a closed one is dropped, and an unreadable one is
+warned about, as in work selection). The refused labels are the configured names
+(needs-revision, refine-issue, planning, question and needs-human labels, as
+configured), read through the same
+`refusedLabelNames` helper `filterAndSort` uses. Issues carrying such a label
+are also left out of the ordering graph, as work selection does, so a wait on such an issue counts as a wait
 outside the cycle and holds the waiting member back. The scan reads every open
 issue rather than work selection's candidate set, so the pickup-label, assignee,
 pull-request, deferral and in-flight gates are not modelled, and nor are
-sub-issues; a cross-repo dependency is treated as blocking whatever its state.
+sub-issues; a cross-repo dependency blocks while it is open or its state cannot be read.
 The loop is reported only when that rule releases none of its members. Otherwise
 the lowest releasable member is the one the ordering rule puts first, and work
 selection picks it up only when it is otherwise claimable; the loop is checked

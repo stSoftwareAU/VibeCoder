@@ -26,7 +26,10 @@ import {
   createIssueFetcher,
   type FindIssuesOptions,
 } from "../lib/issue_finder_common.ts";
-import type { FilterableIssue } from "../lib/issue_filter.ts";
+import {
+  type FilterableIssue,
+  refusedLabelNames,
+} from "../lib/issue_filter.ts";
 import { orderingReleasable } from "../lib/milestone_deadlock_recovery.ts";
 import { buildMilestoneDependencyGraph } from "../lib/milestone_deadlock_rollup.ts";
 import type { WorkerConfig } from "../types.ts";
@@ -82,7 +85,7 @@ function sortNumeric(xs: number[]): number[] {
   return [...xs].sort((a, b) => a - b);
 }
 
-function makeConfig(): WorkerConfig {
+function makeConfig(overrides: Partial<WorkerConfig> = {}): WorkerConfig {
   return {
     ...buildDefaultWorkerConfig(),
     fleetPrSlots: 1,
@@ -98,6 +101,7 @@ function makeConfig(): WorkerConfig {
     needsHumanLabel: "needs-human",
     shuffleRepos: false,
     workDir: Deno.makeTempDirSync({ prefix: "cycle-release-agreement-" }),
+    ...overrides,
   };
 }
 
@@ -134,7 +138,7 @@ function listRow(f: Fixture): Record<string, unknown> {
 /** Fake `gh` serving the work-selection reads for the fixtures. */
 function collectGh(fixtures: Fixture[]): (args: string[]) => Promise<string> {
   const byNumber = new Map(fixtures.map((f) => [f.number, f]));
-  const timeline = ["work-on", "needs-human"].map((name) => ({
+  const timeline = ["work-on", "needs-human", "human-review"].map((name) => ({
     event: "labeled",
     label: { name },
     actor: { login: "alice" },
@@ -186,7 +190,10 @@ function graphGh(fixtures: Fixture[]): (args: string[]) => Promise<string> {
 }
 
 /** Members work selection releases from the cycle (its candidates). */
-async function releasedByCollect(fixtures: Fixture[]): Promise<number[]> {
+async function releasedByCollect(
+  fixtures: Fixture[],
+  config: WorkerConfig = makeConfig(),
+): Promise<number[]> {
   const gh = collectGh(fixtures);
   const cache = new IssueCache(
     Deno.makeTempDirSync({ prefix: "cycle-release-agreement-cache-" }),
@@ -199,7 +206,7 @@ async function releasedByCollect(fixtures: Fixture[]): Promise<number[]> {
   };
   const result = await collectWorkOnCandidates(
     REPO,
-    makeConfig(),
+    config,
     options,
     [],
     fixtures.map(toFilterable),
@@ -210,14 +217,17 @@ async function releasedByCollect(fixtures: Fixture[]): Promise<number[]> {
 }
 
 /** Members the milestone deadlock scan releases from the cycle. */
-async function releasedByOrdering(fixtures: Fixture[]): Promise<number[]> {
+async function releasedByOrdering(
+  fixtures: Fixture[],
+  config: WorkerConfig = makeConfig(),
+): Promise<number[]> {
   const graph = await buildMilestoneDependencyGraph(
     REPO,
     [],
     graphGh(fixtures),
     () => {},
   );
-  return sortNumeric([...orderingReleasable(graph)]);
+  return sortNumeric([...orderingReleasable(graph, refusedLabelNames(config))]);
 }
 
 Deno.test(
@@ -264,6 +274,32 @@ Deno.test(
 
     assertEquals(collected, [11]);
     assertEquals(ordered, [11]);
+    assertEquals(ordered, collected, "both copies release the same member");
+  },
+);
+
+Deno.test(
+  "cycle release agreement - a renamed human hand-back label on a non-lowest member holds the lowest member back on both sides (Issue #5725)",
+  async () => {
+    const config = makeConfig({ needsHumanLabel: "human-review" });
+    const loop: Fixture[] = [
+      {
+        number: 10,
+        body: "Depends on #11\nDepends on #12",
+        labels: ["work-on"],
+      },
+      { number: 11, body: "Depends on #10", labels: ["work-on"] },
+      {
+        number: 12,
+        body: "Depends on #10",
+        labels: ["work-on", "human-review"],
+      },
+    ];
+    const collected = await releasedByCollect(loop, config);
+    const ordered = await releasedByOrdering(loop, config);
+
+    assertEquals(collected, []);
+    assertEquals(ordered, []);
     assertEquals(ordered, collected, "both copies release the same member");
   },
 );
