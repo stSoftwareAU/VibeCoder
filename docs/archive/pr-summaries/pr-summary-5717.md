@@ -5,7 +5,11 @@ lifecycle as `deno.lock`. Part of #5717.
 
 - **Cargo.lock inventory.** The new `parseCargoLockInventory`
   (`worker/deno/lib/cargo_lock_inventory.ts`) reads Cargo's generated lockfile
-  (versions 3 and 4). It returns:
+  (versions 3 and 4). It resolves each dependency reference as Cargo writes it:
+  a reference's source is compared with the package source minus its `#<commit>`
+  fragment (Cargo drops that fragment from references), and a reference with no
+  source and a shared name and version picks the single path package, failing
+  closed when that is ambiguous. It returns:
   - the crates.io packages;
   - a reverse-reachability exposure set for each package, built from dependency
     edges and checksums;
@@ -17,7 +21,9 @@ lifecycle as `deno.lock`. Part of #5717.
   or `crates.io`) and keys findings `crates.io:<crate>`.
   - Fix candidates get publication times and yanked flags from the crates.io
     versions API (`fetchCrateVersions`). It follows pagination, sends a
-    descriptive User-Agent and fails loud on a malformed body.
+    descriptive User-Agent, reads each page through `readTextBounded` with a 1
+    MiB cap and fails loud on a malformed or oversized body (the stream is
+    cancelled).
   - A yanked fix is never a suitable fix.
   - A fix whose yanked status cannot be confirmed gives `unknown`.
 - **Commands.** `advisory-qualify` and `advisory-track` accept a `Cargo.lock`.
@@ -238,15 +244,18 @@ flowchart TD
 ## Test Plan
 
 - **New tests:**
-  - `worker/deno/tests/cargo_lock_inventory_test.ts` (25 tests): packages,
-    uncovered, exposure, cycles, each refusal, and one hostile regex case per
-    pattern.
+  - `worker/deno/tests/cargo_lock_inventory_test.ts` (27 tests): packages,
+    uncovered, exposure, cycles, each refusal, one hostile regex case per
+    pattern, and the strings Cargo writes for a git reference without its commit
+    fragment and for a source-less reference to a path crate that shares its
+    name and version with a registry crate.
   - `worker/deno/tests/osv_advisory_scan_test.ts` adds crates.io tests:
     - ecosystem isolation;
     - too-young, yanked and older eligible fixes;
     - unconfirmed yanked status at minimum age 0;
     - mixed npm and crates.io packages;
-    - `fetchCrateVersions` pagination and each of its refusals.
+    - `fetchCrateVersions` pagination and each of its refusals, including an
+      endless body that is rejected at the cap with its stream cancelled.
   - `worker/deno/tests/advisory_qualify_test.ts` adds:
     - Cargo.lock pass and fail;
     - the flag refusals (`--config` for deno.lock, `--minimum-age-hours`
@@ -258,7 +267,9 @@ flowchart TD
       new workspace crate depending on the affected crate still failing;
     - `parseArgs([...])` driven into `advisoryQualifyCommand.execute`:
       `--minimum-age-hours 24` and `0` scan and pass, `-1` and a flag with no
-      value are refused naming the flag.
+      value are refused naming the flag;
+    - a Cargo.lock whose advisory has a fix published 12 hours before `now`:
+      `too-young` at `--minimum-age-hours 24`, a suitable fix at `0`.
   - `worker/deno/tests/advisory_track_test.ts` adds:
     - a Cargo.lock filing;
     - a missing or negative Cargo age refused with no issue writes;
@@ -268,6 +279,9 @@ flowchart TD
       `--cargo-minimum-age-hours 24` and `0` reach the scan, while `-1` and no
       value are refused. `--review-interval-hours` of `0` or with no value is
       refused, and `72` reaches the scan.
+    - a Cargo.lock whose fix is 12 hours old: the filed issue is `deferred` with
+      a recheck at the eligibility time for `--cargo-minimum-age-hours 24` and
+      `actionable` for `0`.
 - **Edited tests:**
   - The `advisory_qualify_test.ts` lock paths `base.lock` and `cand.lock` became
     `base/deno.lock` and `cand/deno.lock`, because the parser is now chosen by
@@ -307,15 +321,16 @@ flowchart TD
   --inventory Cargo.lock`
   prints `advisory-qualify verdict: pass` for 24 and 0 and
   `--minimum-age-hours must be a non-negative number of hours` for -1.
-- **Targeted run on the head:** `deno test` over the qualify, track, Cargo
-  inventory, OSV, lifecycle and deno-lock inventory test files, stdin from
-  `/dev/null`: 174 passed, 0 failed.
-- **Full gate:** `./quality.sh < /dev/null` passed on `3242fc40` before this
-  fix. It has not been re-run on this head here; the worker re-runs it.
-- **Earlier pre-push refusal:** the previous attempt's pre-push gate reported
-  `deno task test:unit (2157 files)` exiting 1 on another host. That host's log
-  is not available here, and the same suite passed on `3242fc40` inside the full
-  gate above, so the failing test is not identified.
+- **Targeted run on the head:** `deno test` over the qualify (32), track (26),
+  Cargo inventory (27), OSV (42), lifecycle (44), deno-lock inventory (8) and
+  workflow-definitions test files: all passed, 0 failed.
+- **Unit suite on the head:** `deno task test:unit` run in full exited 0, so the
+  earlier pre-push refusal (`deno task test:unit` exiting 1 at `c62e7be9`) does
+  not reproduce on this head; its log was not available, so the failing test was
+  not identified. `deno fmt --check`, `deno lint` and `deno check mod.ts` also
+  passed.
+- **Full gate:** `./quality.sh` was not run as a whole on this head; the worker
+  runs it.
 - **Not checked:**
   - no live OSV call (egress returned HTTP 403);
   - no workflow run in Actions;
