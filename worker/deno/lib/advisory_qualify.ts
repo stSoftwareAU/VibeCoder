@@ -158,7 +158,7 @@ export async function scanLockText(
             ...new Set(finding.group.resolvedVersions.flatMap((version) =>
               parsed.exposureByPackage.get(
                 `${finding.group.dependencyKey.slice(4)}@${version}`,
-              ) ?? []
+              )!
             )),
           ].sort(),
         })),

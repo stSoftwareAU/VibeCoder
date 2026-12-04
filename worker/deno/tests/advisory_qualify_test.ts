@@ -374,6 +374,7 @@ Deno.test("same versions with a new upstream dependency path fail qualification"
     assertEquals(r.success, success);
     if (!success) {
       assertStringIncludes(r.message, "new or increased exposure for npm:lodash");
+      assertStringIncludes(r.message, "dependency paths/instances not on the base");
     }
   }
 });

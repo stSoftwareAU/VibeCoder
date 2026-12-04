@@ -54,9 +54,7 @@ function parseNpmKey(key: string): LockPackage {
  * reachability represents every path to an affected instance without
  * enumerating exponentially many paths (and also handles cycles).
  */
-function lockExposure(
-  lock: Record<string, unknown>,
-): Map<string, string[]> {
+function lockExposure(lock: Record<string, unknown>): Map<string, string[]> {
   const nodes = new Map<string, Record<string, unknown>>();
   const names = new Map<string, string[]>();
   for (const ecosystem of ["npm", "jsr"]) {

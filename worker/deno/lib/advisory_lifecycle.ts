@@ -360,11 +360,10 @@ export function qualifyMergeCandidate(input: {
           suitability,
         });
       } else {
-        reasons.push(
-          `new or increased exposure for ${label}: ${
-            list(group.resolvedVersions)
-          } or dependency paths/instances not on the base`,
-        );
+        const detail = isUnchangedExposure(group, undefined, base.findings)
+          ? "dependency paths/instances not on the base"
+          : `${list(group.resolvedVersions)} not on the base`;
+        reasons.push(`new or increased exposure for ${label}: ${detail}`);
       }
     }
   }
