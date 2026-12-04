@@ -258,11 +258,23 @@ export function buildDependabotFinding(
   const title = `${emoji} [Dependabot] ${alert.severity}: ${pkg} — ${
     ghsaId || `alert #${alert.number}`
   }`;
+  const vulnerableRange = inlineAlertField(alert.vulnerableVersionRange);
+  // Fix status (Issue #5717): a version, an explicit "none published", or
+  // unknown — unknown is never reported as no-fix.
+  const firstPatchedLine = typeof alert.firstPatchedVersion === "string"
+    ? `**First patched version:** ${
+      inlineAlertField(alert.firstPatchedVersion)
+    }`
+    : alert.firstPatchedVersion === null
+    ? "**First patched version:** none published — track the advisory and recheck; there is no fix to apply yet"
+    : "**First patched version:** unknown — the feed did not report it";
   const detailLines = [
     `**Source:** Dependabot alert`,
     `**Severity:** ${alert.severity}`,
     `**Package:** ${pkg}${ecosystem ? ` (${ecosystem})` : ""}`,
     ...(ghsaId ? [`**Advisory:** ${ghsaId}`] : []),
+    ...(vulnerableRange ? [`**Vulnerable versions:** ${vulnerableRange}`] : []),
+    firstPatchedLine,
   ];
   return {
     fingerprint,

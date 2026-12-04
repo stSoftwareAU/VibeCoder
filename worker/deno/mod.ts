@@ -189,6 +189,8 @@ import { checkMermaidCommand } from "./commands/check_mermaid.ts";
 import { checkMarkdownlintCommand } from "./commands/check_markdownlint.ts";
 import { checkResurrectedFilesCommand } from "./commands/check_resurrected_files.ts";
 import { notifyAuditFailureCommand } from "./commands/notify_audit_failure.ts";
+import { advisoryQualifyCommand } from "./commands/advisory_qualify.ts";
+import { advisoryTrackCommand } from "./commands/advisory_track.ts";
 import { purgeStaleWorkflowIssuesCommand } from "./commands/purge_stale_workflow_issues.ts";
 import { sweepHeartbeatCommentsCommand } from "./commands/sweep_heartbeat_comments.ts";
 import { sweepDriftCommand } from "./commands/sweep_drift.ts";
@@ -396,6 +398,8 @@ export function createDefaultRegistry(): CommandRegistry {
   registry.register(callbackConformanceCommand);
   registry.register(checkMermaidCommand);
   registry.register(notifyAuditFailureCommand);
+  registry.register(advisoryQualifyCommand);
+  registry.register(advisoryTrackCommand);
   registry.register(checkMarkdownlintCommand);
   registry.register(checkResurrectedFilesCommand);
   registry.register(purgeStaleWorkflowIssuesCommand);
@@ -643,6 +647,8 @@ export async function main(args: string[] = Deno.args): Promise<void> {
       "check-mermaid",
       "check-markdownlint",
       "notify-audit-failure",
+      "advisory-qualify",
+      "advisory-track",
       "diagnose",
       "backlog-report",
       "green-gate-report",
@@ -785,6 +791,8 @@ export async function main(args: string[] = Deno.args): Promise<void> {
       "check-mermaid",
       "check-markdownlint",
       "notify-audit-failure",
+      "advisory-qualify",
+      "advisory-track",
       "diagnose",
       "backlog-report",
       "green-gate-report",

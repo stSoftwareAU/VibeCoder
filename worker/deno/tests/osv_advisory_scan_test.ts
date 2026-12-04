@@ -1,0 +1,508 @@
+/**
+ * Tests for osv_advisory_scan.ts — the structured OSV advisory scan (Issue #5717).
+ *
+ * The fake `fetch` answers api.osv.dev by URL and body using the shapes in
+ * OSV's documented API (POST /v1/querybatch and GET /v1/vulns/{id}); no real
+ * network is used.
+ */
+import { assert, assertEquals } from "@std/assert";
+import {
+  type OsvScanDeps,
+  scanNpmPackagesWithOsv,
+} from "../lib/osv_advisory_scan.ts";
+import type { LockPackage } from "../lib/deno_lock_inventory.ts";
+import type { QualificationScan } from "../lib/advisory_lifecycle.ts";
+
+const NOW = new Date("2026-12-03T00:00:00.000Z");
+const GHSA = "GHSA-7p2c-4hm3-jw9x";
+const GHSA_2 = "GHSA-9r5v-2mwq-8h6c";
+const CVE = "CVE-2026-1234";
+const OPTIONS = {
+  inventory: "worker/deno/deno.lock",
+  minimumAgeHoursFor: () => 24,
+};
+
+const pkg = (name: string, version: string): LockPackage => ({
+  ecosystem: "npm",
+  name,
+  version,
+});
+
+/** An OSV vulnerability record with one npm affected entry. */
+function vuln(
+  id: string,
+  name: string,
+  events: Record<string, string>[],
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id,
+    aliases: [],
+    database_specific: { severity: "HIGH" },
+    affected: [{
+      package: { ecosystem: "npm", name },
+      ranges: [{ type: "SEMVER", events }],
+    }],
+    ...extra,
+  };
+}
+
+interface FakeOsv {
+  /** `name@version` to advisory ids. */
+  hits?: Record<string, string[]>;
+  vulns?: Record<string, unknown>;
+  querybatch?: (body: unknown) => Response;
+  vulnResponse?: (id: string) => Response | undefined;
+}
+
+function fakeOsv(config: FakeOsv) {
+  const fake = (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "https://api.osv.dev/v1/querybatch") {
+      const body = JSON.parse(String(init?.body)) as {
+        queries: {
+          package: { ecosystem: string; name: string };
+          version: string;
+        }[];
+      };
+      // The real API rejects a batch of more than 1000 queries.
+      if (body.queries.length > 1000) {
+        return Promise.resolve(
+          new Response("too many queries", { status: 400 }),
+        );
+      }
+      if (config.querybatch) return Promise.resolve(config.querybatch(body));
+      return Promise.resolve(Response.json({
+        results: body.queries.map((q) => {
+          const ids = config.hits?.[`${q.package.name}@${q.version}`];
+          return ids ? { vulns: ids.map((id) => ({ id, modified: "x" })) } : {};
+        }),
+      }));
+    }
+    const prefix = "https://api.osv.dev/v1/vulns/";
+    if (url.startsWith(prefix)) {
+      const id = decodeURIComponent(url.slice(prefix.length));
+      const override = config.vulnResponse?.(id);
+      if (override) return Promise.resolve(override);
+      const record = config.vulns?.[id];
+      return Promise.resolve(
+        record === undefined
+          ? new Response("not found", { status: 404 })
+          : Response.json(record),
+      );
+    }
+    return Promise.reject(new Error(`unexpected URL ${url}`));
+  };
+  return { fetch: fake as typeof fetch };
+}
+
+function deps(
+  fetchFn: typeof fetch,
+  times: Record<string, Record<string, string>> = {},
+): OsvScanDeps {
+  return {
+    fetch: fetchFn,
+    fetchTimeData: (name) =>
+      name in times
+        ? Promise.resolve(times[name]!)
+        : Promise.reject(new Error(`registry down for ${name}`)),
+    now: NOW,
+  };
+}
+
+function failedReason(scan: QualificationScan): string {
+  assertEquals(scan.kind, "failed");
+  return scan.kind === "failed" ? scan.reason : "";
+}
+
+Deno.test("scan with no packages is complete even when OSV is down", async () => {
+  const osv = fakeOsv({
+    querybatch: () => new Response("down", { status: 503 }),
+  });
+  const scan = await scanNpmPackagesWithOsv([], OPTIONS, deps(osv.fetch));
+  assertEquals(scan, { kind: "complete", findings: [] });
+});
+
+Deno.test("scan with no vulnerabilities is complete and empty", async () => {
+  const osv = fakeOsv({});
+  const scan = await scanNpmPackagesWithOsv(
+    [pkg("left-pad", "1.3.0")],
+    OPTIONS,
+    deps(osv.fetch),
+  );
+  assertEquals(scan, { kind: "complete", findings: [] });
+});
+
+Deno.test("an old eligible fix is suitable, with severity and source details", async () => {
+  const osv = fakeOsv({
+    hits: { "lodash@4.17.20": [GHSA] },
+    vulns: {
+      [GHSA]: vuln(
+        GHSA,
+        "lodash",
+        [{ introduced: "0" }, { fixed: "4.17.21" }],
+        {
+          aliases: [CVE],
+        },
+      ),
+    },
+  });
+  const scan = await scanNpmPackagesWithOsv(
+    [pkg("lodash", "4.17.20")],
+    OPTIONS,
+    deps(osv.fetch, { lodash: { "4.17.21": "2026-11-01T00:00:00.000Z" } }),
+  );
+  assertEquals(scan, {
+    kind: "complete",
+    findings: [{
+      group: {
+        dependencyKey: "npm:lodash",
+        aliases: [CVE, GHSA],
+        resolvedVersions: ["4.17.20"],
+        inventories: ["worker/deno/deno.lock"],
+        severity: "high",
+        sourceUrls: [`https://osv.dev/vulnerability/${GHSA}`],
+        sources: ["osv"],
+        knownExploited: false,
+      },
+      suitability: {
+        kind: "suitable",
+        version: "4.17.21",
+        publishedAt: "2026-11-01T00:00:00.000Z",
+        via: "age-eligible",
+      },
+    }],
+  });
+});
+
+Deno.test("a fix younger than the minimum age is no-suitable-fix too-young", async () => {
+  const osv = fakeOsv({
+    hits: { "lodash@4.17.20": [GHSA] },
+    vulns: {
+      [GHSA]: vuln(GHSA, "lodash", [{ introduced: "0" }, { fixed: "4.17.21" }]),
+    },
+  });
+  const scan = await scanNpmPackagesWithOsv(
+    [pkg("lodash", "4.17.20")],
+    OPTIONS,
+    deps(osv.fetch, { lodash: { "4.17.21": "2026-12-02T12:00:00.000Z" } }),
+  );
+  assertEquals(scan.kind === "complete" && scan.findings[0]?.suitability, {
+    kind: "no-suitable-fix",
+    reason: "too-young",
+    candidate: "4.17.21",
+    candidatePublishedAt: "2026-12-02T12:00:00.000Z",
+    eligibleAt: "2026-12-03T12:00:00.000Z",
+  });
+});
+
+Deno.test("an advisory with no fixed event is no-suitable-fix no-patch and needs no registry lookup", async () => {
+  const osv = fakeOsv({
+    hits: { "lodash@4.17.20": [GHSA] },
+    vulns: { [GHSA]: vuln(GHSA, "lodash", [{ introduced: "0" }]) },
+  });
+  const scan = await scanNpmPackagesWithOsv(
+    [pkg("lodash", "4.17.20")],
+    OPTIONS,
+    deps(osv.fetch), // fetchTimeData would reject; a lookup would turn this into unknown
+  );
+  assertEquals(scan.kind === "complete" && scan.findings[0]?.suitability, {
+    kind: "no-suitable-fix",
+    reason: "no-patch",
+    candidate: null,
+    candidatePublishedAt: null,
+    eligibleAt: null,
+  });
+});
+
+Deno.test("a fix only in a newer major is no-suitable-fix incompatible", async () => {
+  const osv = fakeOsv({
+    hits: { "lodash@4.17.20": [GHSA] },
+    vulns: {
+      [GHSA]: vuln(GHSA, "lodash", [{ introduced: "0" }, { fixed: "5.0.0" }]),
+    },
+  });
+  const scan = await scanNpmPackagesWithOsv(
+    [pkg("lodash", "4.17.20")],
+    OPTIONS,
+    deps(osv.fetch, { lodash: { "5.0.0": "2026-10-01T00:00:00.000Z" } }),
+  );
+  assertEquals(scan.kind === "complete" && scan.findings[0]?.suitability, {
+    kind: "no-suitable-fix",
+    reason: "incompatible",
+    candidate: "5.0.0",
+    candidatePublishedAt: "2026-10-01T00:00:00.000Z",
+    eligibleAt: null,
+  });
+});
+
+Deno.test("a fix older than the resolved version is not a candidate", async () => {
+  const osv = fakeOsv({
+    hits: { "lodash@4.17.20": [GHSA] },
+    vulns: {
+      [GHSA]: vuln(GHSA, "lodash", [
+        { introduced: "3.0.0" },
+        { fixed: "3.10.1" },
+        { introduced: "4.0.0" },
+      ]),
+    },
+  });
+  const scan = await scanNpmPackagesWithOsv(
+    [pkg("lodash", "4.17.20")],
+    OPTIONS,
+    deps(osv.fetch),
+  );
+  assertEquals(
+    scan.kind === "complete" && scan.findings[0]?.suitability.kind,
+    "no-suitable-fix",
+  );
+});
+
+Deno.test("a registry time-data rejection with a minimum age gives unknown", async () => {
+  const osv = fakeOsv({
+    hits: { "lodash@4.17.20": [GHSA] },
+    vulns: {
+      [GHSA]: vuln(GHSA, "lodash", [{ introduced: "0" }, { fixed: "4.17.21" }]),
+    },
+  });
+  const scan = await scanNpmPackagesWithOsv(
+    [pkg("lodash", "4.17.20")],
+    OPTIONS,
+    deps(osv.fetch), // rejects
+  );
+  assertEquals(scan.kind === "complete" && scan.findings[0]?.suitability, {
+    kind: "unknown",
+    reason:
+      "publication dates unavailable for lodash: registry down for lodash",
+  });
+});
+
+Deno.test("an advisory that does not name the package gives unknown fix status", async () => {
+  const osv = fakeOsv({
+    hits: { "lodash@4.17.20": [GHSA] },
+    vulns: { [GHSA]: vuln(GHSA, "some-other-package", [{ fixed: "1.0.1" }]) },
+  });
+  const scan = await scanNpmPackagesWithOsv(
+    [pkg("lodash", "4.17.20")],
+    OPTIONS,
+    deps(osv.fetch),
+  );
+  assertEquals(scan.kind === "complete" && scan.findings[0]?.suitability, {
+    kind: "unknown",
+    reason: "patch status unknown",
+  });
+});
+
+Deno.test("HTTP 500 from querybatch fails the scan naming the status", async () => {
+  const osv = fakeOsv({
+    querybatch: () => new Response("boom", { status: 500 }),
+  });
+  const scan = await scanNpmPackagesWithOsv(
+    [pkg("lodash", "4.17.20")],
+    OPTIONS,
+    deps(osv.fetch),
+  );
+  assertEquals(failedReason(scan), "OSV querybatch returned HTTP 500");
+});
+
+Deno.test("HTTP 404 from a vulnerability record fails the scan naming the status and id", async () => {
+  const osv = fakeOsv({ hits: { "lodash@4.17.20": [GHSA] } });
+  const scan = await scanNpmPackagesWithOsv(
+    [pkg("lodash", "4.17.20")],
+    OPTIONS,
+    deps(osv.fetch),
+  );
+  assertEquals(
+    failedReason(scan),
+    `OSV vulnerability ${GHSA} returned HTTP 404`,
+  );
+});
+
+Deno.test("a network rejection fails the scan with the error message", async () => {
+  const scan = await scanNpmPackagesWithOsv(
+    [pkg("lodash", "4.17.20")],
+    OPTIONS,
+    deps((() => Promise.reject(new Error("connection reset"))) as typeof fetch),
+  );
+  assertEquals(
+    failedReason(scan),
+    "OSV querybatch request failed: connection reset",
+  );
+});
+
+Deno.test("malformed JSON fails the scan", async () => {
+  const osv = fakeOsv({ querybatch: () => new Response("{not json") });
+  const scan = await scanNpmPackagesWithOsv(
+    [pkg("lodash", "4.17.20")],
+    OPTIONS,
+    deps(osv.fetch),
+  );
+  assert(
+    failedReason(scan).startsWith("OSV querybatch body is not valid JSON"),
+  );
+});
+
+Deno.test("a body without results fails the scan as malformed", async () => {
+  const osv = fakeOsv({ querybatch: () => Response.json({}) });
+  const scan = await scanNpmPackagesWithOsv(
+    [pkg("lodash", "4.17.20")],
+    OPTIONS,
+    deps(osv.fetch),
+  );
+  assertEquals(failedReason(scan), "OSV querybatch is malformed: results");
+});
+
+Deno.test("a results length mismatch fails the scan", async () => {
+  const osv = fakeOsv({ querybatch: () => Response.json({ results: [{}] }) });
+  const scan = await scanNpmPackagesWithOsv(
+    [pkg("a", "1.0.0"), pkg("b", "1.0.0")],
+    OPTIONS,
+    deps(osv.fetch),
+  );
+  assertEquals(
+    failedReason(scan),
+    "OSV querybatch returned 1 results for 2 queries",
+  );
+});
+
+Deno.test("a next_page_token fails the scan as unsupported", async () => {
+  const osv = fakeOsv({
+    querybatch: () =>
+      Response.json({
+        results: [{
+          vulns: [{ id: GHSA, modified: "x" }],
+          next_page_token: "t",
+        }],
+      }),
+  });
+  const scan = await scanNpmPackagesWithOsv(
+    [pkg("lodash", "4.17.20")],
+    OPTIONS,
+    deps(osv.fetch),
+  );
+  assert(failedReason(scan).includes("next_page_token"));
+  assert(failedReason(scan).includes("not supported"));
+});
+
+Deno.test("a malicious-package MAL- record fails the scan naming the id and package", async () => {
+  const osv = fakeOsv({
+    hits: { "evil-pkg@1.0.0": ["MAL-2026-0001"] },
+    vulns: { "MAL-2026-0001": vuln("MAL-2026-0001", "evil-pkg", []) },
+  });
+  const scan = await scanNpmPackagesWithOsv(
+    [pkg("evil-pkg", "1.0.0")],
+    OPTIONS,
+    deps(osv.fetch),
+  );
+  const reason = failedReason(scan);
+  assert(reason.includes("MAL-2026-0001"));
+  assert(reason.includes("evil-pkg@1.0.0"));
+});
+
+Deno.test("the same advisory on two versions of a package is one group with both versions", async () => {
+  const osv = fakeOsv({
+    hits: { "lodash@4.17.19": [GHSA], "lodash@4.17.20": [GHSA] },
+    vulns: { [GHSA]: vuln(GHSA, "lodash", [{ introduced: "0" }]) },
+  });
+  const scan = await scanNpmPackagesWithOsv(
+    [pkg("lodash", "4.17.19"), pkg("lodash", "4.17.20")],
+    OPTIONS,
+    deps(osv.fetch),
+  );
+  assert(scan.kind === "complete");
+  assertEquals(scan.findings.length, 1);
+  assertEquals(scan.findings[0]!.group.resolvedVersions, [
+    "4.17.19",
+    "4.17.20",
+  ]);
+});
+
+Deno.test("a GHSA and a CVE record that reference each other dedupe to one group", async () => {
+  const osv = fakeOsv({
+    hits: { "lodash@4.17.20": [GHSA, CVE] },
+    vulns: {
+      [GHSA]: vuln(GHSA, "lodash", [{ introduced: "0" }], { aliases: [CVE] }),
+      [CVE]: vuln(CVE, "lodash", [{ introduced: "0" }], { aliases: [GHSA] }),
+    },
+  });
+  const scan = await scanNpmPackagesWithOsv(
+    [pkg("lodash", "4.17.20")],
+    OPTIONS,
+    deps(osv.fetch),
+  );
+  assert(scan.kind === "complete");
+  assertEquals(scan.findings.length, 1);
+  assertEquals(scan.findings[0]!.group.aliases, [CVE, GHSA]);
+});
+
+Deno.test("a suitable member outranks a no-patch member in the same group", async () => {
+  const osv = fakeOsv({
+    hits: { "lodash@4.17.20": [GHSA, GHSA_2] },
+    vulns: {
+      [GHSA]: vuln(
+        GHSA,
+        "lodash",
+        [{ introduced: "0" }, { fixed: "4.17.21" }],
+        {
+          aliases: [CVE],
+        },
+      ),
+      [GHSA_2]: vuln(GHSA_2, "lodash", [{ introduced: "0" }], {
+        aliases: [CVE],
+      }),
+    },
+  });
+  const scan = await scanNpmPackagesWithOsv(
+    [pkg("lodash", "4.17.20")],
+    OPTIONS,
+    deps(osv.fetch, { lodash: { "4.17.21": "2026-11-01T00:00:00.000Z" } }),
+  );
+  assert(scan.kind === "complete");
+  assertEquals(scan.findings.length, 1);
+  // GHSA is suitable, GHSA_2 is no-patch; suitable outranks no-suitable-fix.
+  assertEquals(scan.findings[0]!.suitability.kind, "suitable");
+});
+
+Deno.test("1001 packages scan completely against an OSV that rejects batches over 1000", async () => {
+  const osv = fakeOsv({
+    hits: { "pkg-1000@1.0.0": [GHSA] },
+    vulns: { [GHSA]: vuln(GHSA, "pkg-1000", [{ introduced: "0" }]) },
+  });
+  const packages = Array.from(
+    { length: 1001 },
+    (_, i) => pkg(`pkg-${i}`, "1.0.0"),
+  );
+  const scan = await scanNpmPackagesWithOsv(packages, OPTIONS, deps(osv.fetch));
+  assert(scan.kind === "complete");
+  assertEquals(scan.findings.length, 1);
+  assertEquals(scan.findings[0]!.group.dependencyKey, "npm:pkg-1000");
+  assertEquals(scan.findings[0]!.suitability.kind, "no-suitable-fix");
+});
+
+Deno.test("an unknown member outranks a suitable member in the same group", async () => {
+  const osv = fakeOsv({
+    hits: { "lodash@4.17.20": [GHSA, GHSA_2] },
+    vulns: {
+      [GHSA]: vuln(
+        GHSA,
+        "lodash",
+        [{ introduced: "0" }, { fixed: "4.17.21" }],
+        { aliases: [CVE] },
+      ),
+      [GHSA_2]: vuln(GHSA_2, "other-package", [{ fixed: "9.9.9" }], {
+        aliases: [CVE],
+      }),
+    },
+  });
+  const scan = await scanNpmPackagesWithOsv(
+    [pkg("lodash", "4.17.20")],
+    OPTIONS,
+    deps(osv.fetch, { lodash: { "4.17.21": "2026-11-01T00:00:00.000Z" } }),
+  );
+  assert(scan.kind === "complete");
+  assertEquals(scan.findings.length, 1);
+  assertEquals(scan.findings[0]!.suitability, {
+    kind: "unknown",
+    reason: "patch status unknown",
+  });
+});

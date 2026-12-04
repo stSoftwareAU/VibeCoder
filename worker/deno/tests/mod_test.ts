@@ -243,7 +243,10 @@ Deno.test("mod - createDefaultRegistry has all built-in commands registered", ()
   // Issue #4658 added `pr-completion-report` (count 160 → 161).
   // Issue #4768 added `babysitter-repair` (count 161 -> 162).
   // Issue #4958 added `token-economizer-report` (count 162 → 163).
-  assertEquals(commands.length, 163);
+  // Issue #5717 added `advisory-qualify` and `advisory-track` (count 163 → 165).
+  assertEquals(commands.length, 165);
+  assertEquals(commands.includes("advisory-qualify"), true);
+  assertEquals(commands.includes("advisory-track"), true);
   assertEquals(commands.includes("babysitter-repair"), true);
   assertEquals(commands.includes("token-economizer-report"), true);
   assertEquals(commands.includes("reclaim-host-caches"), true);

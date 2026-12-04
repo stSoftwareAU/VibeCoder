@@ -31,6 +31,15 @@ import {
   isAuditFailClosed,
   REGISTRY_ERROR_OPT_OUT_FLAGS,
 } from "../lib/audit_fail_closed.ts";
+import {
+  checkDenoAuditNotPrGate,
+  checkQualificationJob,
+  checkQualificationPrOnly,
+  checkQualificationTriggers,
+  checkQualityWiring,
+  checkTrackingJob,
+  findPullRequestTarget,
+} from "../lib/dependency_audit_workflow.ts";
 
 const DENO_JSON_PATH = new URL("../deno.json", import.meta.url).pathname;
 const WORKFLOW_PATH =
@@ -40,6 +49,23 @@ const WORKFLOW_PATH =
 // deno-lint-ignore no-explicit-any
 function loadWorkflow(): any {
   return parseYaml(Deno.readTextFileSync(WORKFLOW_PATH));
+}
+
+const QUALIFICATION_PATH = new URL(
+  "../../../.github/workflows/advisory-qualification.yml",
+  import.meta.url,
+).pathname;
+const QUALITY_PATH =
+  new URL("../../../.github/workflows/quality.yml", import.meta.url).pathname;
+
+// deno-lint-ignore no-explicit-any
+function loadQualification(): any {
+  return parseYaml(Deno.readTextFileSync(QUALIFICATION_PATH));
+}
+
+// deno-lint-ignore no-explicit-any
+function loadQuality(): any {
+  return parseYaml(Deno.readTextFileSync(QUALITY_PATH));
 }
 
 /** The `run:` text of the step that invokes the Deno audit. */
@@ -211,6 +237,11 @@ Deno.test("dependency-audit notify step fires on a failed scheduled run", () => 
     "the notify step must pass the audit log so the tracking issue can " +
       "distinguish 'did not audit' from 'audited, vulnerable'",
   );
+  assert(
+    notify.run.includes("--outage-only"),
+    "the notify step must file only for outages; advisories are tracked " +
+      "per advisory by advisory-track (Issue #5717)",
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -233,14 +264,271 @@ Deno.test("dependency-audit workflow also audits container/deno-seed", () => {
 });
 
 Deno.test("dependency-audit workflow triggers on container/deno-seed changes", () => {
-  const text = Deno.readTextFileSync(WORKFLOW_PATH);
+  const on = loadWorkflow().on as Record<string, { paths?: string[] }>;
+  for (const trigger of ["pull_request", "push"]) {
+    const paths = on[trigger]?.paths;
+    assert(Array.isArray(paths), `${trigger} must carry a paths: filter`);
+    for (
+      const file of [
+        "container/deno-seed/deno.json",
+        "container/deno-seed/deno.lock",
+      ]
+    ) {
+      assert(
+        paths.includes(file),
+        `the ${trigger} paths: filter must include ${file} so an edit there ` +
+          "triggers the audit (Issue #14)",
+      );
+    }
+  }
+});
+
+Deno.test("advisory-qualification workflow qualifies the container/deno-seed inventory", () => {
+  const job = loadQualification().jobs["advisory-qualification"];
+  assert(job, "advisory-qualification job is missing");
   assert(
-    text.includes("container/deno-seed/deno.lock"),
-    "the paths: filters must include container/deno-seed/deno.lock so an " +
-      "edit there triggers the audit (Issue #14)",
+    job.strategy.matrix.inventory.includes("container/deno-seed"),
+    "the qualification matrix must include container/deno-seed (Issue #14)",
   );
+});
+
+// ---------------------------------------------------------------------------
+// Fix-aware qualification layout (Issue #5717)
+// ---------------------------------------------------------------------------
+
+/** A minimal valid advisory-qualification.yml the negative tests mutate. */
+// deno-lint-ignore no-explicit-any
+function validQualification(): any {
+  return {
+    on: { workflow_call: null },
+    jobs: {
+      "advisory-qualification": {
+        if:
+          "${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}",
+        permissions: { contents: "read" },
+        strategy: {
+          matrix: { inventory: ["worker/deno", "container/deno-seed"] },
+        },
+        steps: [{
+          run:
+            'deno run mod.ts advisory-qualify --base-lock "base/$INVENTORY/deno.lock" --config "base/$INVENTORY/deno.json"',
+        }],
+      },
+    },
+  };
+}
+
+/** A minimal valid quality.yml the negative tests mutate. */
+// deno-lint-ignore no-explicit-any
+function validQuality(): any {
+  return {
+    on: { pull_request: { branches: ["main"] } },
+    jobs: {
+      "advisory-qualification": {
+        uses: "./.github/workflows/advisory-qualification.yml",
+      },
+      gate: { needs: ["semgrep", "advisory-qualification"] },
+    },
+  };
+}
+
+/** A minimal valid dependency-audit.yml the negative tests mutate. */
+// deno-lint-ignore no-explicit-any
+function validWorkflow(): any {
+  return {
+    on: {
+      pull_request: { branches: ["main"], paths: ["worker/deno/deno.lock"] },
+      push: { branches: ["main"] },
+      schedule: [{ cron: "17 4 * * 1" }],
+      workflow_dispatch: null,
+    },
+    jobs: {
+      "deno-audit": {
+        if: "${{ github.event_name == 'schedule' }}",
+        permissions: { contents: "read", issues: "write" },
+        steps: [],
+      },
+      "advisory-tracking": {
+        if:
+          "${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}",
+        permissions: { contents: "read", issues: "write" },
+        steps: [{ run: "deno run mod.ts advisory-track --repo x/y" }],
+      },
+    },
+  };
+}
+
+Deno.test("real workflows satisfy every fix-aware qualification invariant", () => {
+  const audit = loadWorkflow();
+  const qualification = loadQualification();
+  assertEquals(checkQualityWiring(loadQuality()), []);
+  assertEquals(checkQualificationTriggers(qualification), []);
+  assertEquals(checkQualificationJob(qualification), []);
+  assertEquals(checkQualificationPrOnly(qualification), []);
+  assertEquals(checkTrackingJob(audit), []);
+  assertEquals(findPullRequestTarget(audit), []);
+  assertEquals(findPullRequestTarget(qualification), []);
+  assertEquals(findPullRequestTarget(loadQuality()), []);
+  assertEquals(checkDenoAuditNotPrGate(audit), []);
+});
+
+Deno.test("synthetic valid workflows pass every invariant", () => {
+  const wf = validWorkflow();
+  const q = validQualification();
+  assertEquals(checkQualityWiring(validQuality()), []);
+  assertEquals(checkQualificationTriggers(q), []);
+  assertEquals(checkQualificationJob(q), []);
+  assertEquals(checkQualificationPrOnly(q), []);
+  assertEquals(checkTrackingJob(wf), []);
+  assertEquals(findPullRequestTarget(wf), []);
+  assertEquals(findPullRequestTarget(q), []);
+  assertEquals(checkDenoAuditNotPrGate(wf), []);
+});
+
+Deno.test("invariant (a) - quality.yml must call the qualification, unfiltered, under gate", () => {
+  const filtered = validQuality();
+  filtered.on.pull_request.paths = ["worker/deno/deno.lock"];
+  assertEquals(checkQualityWiring(filtered).length, 1);
+  const ignored = validQuality();
+  ignored.on.pull_request["paths-ignore"] = ["docs/**"];
+  assertEquals(checkQualityWiring(ignored).length, 1);
+  const notCalled = validQuality();
+  delete notCalled.jobs["advisory-qualification"];
+  assert(checkQualityWiring(notCalled).length > 0);
+  const wrongUses = validQuality();
+  wrongUses.jobs["advisory-qualification"].uses =
+    "./.github/workflows/semgrep.yml";
+  assert(checkQualityWiring(wrongUses).some((m) => m.includes("must use")));
+  const notNeeded = validQuality();
+  notNeeded.jobs.gate.needs = ["semgrep"];
+  assert(checkQualityWiring(notNeeded).some((m) => m.includes("gate")));
+  const noPr = validQuality();
+  noPr.on = { push: null };
+  assert(checkQualityWiring(noPr).some((m) => m.includes("pull_request")));
+});
+
+Deno.test("invariant (h) - the qualification workflow has no trigger but workflow_call", () => {
+  const q = validQualification();
+  q.on.pull_request = { branches: ["main"] };
+  assert(checkQualificationTriggers(q).length > 0);
+  const none = validQualification();
+  none.on = { schedule: [{ cron: "17 4 * * 1" }] };
+  assert(checkQualificationTriggers(none).length > 0);
+});
+
+Deno.test("invariant (g) - advisory-qualification runs only on pull_request", () => {
+  assertEquals(checkQualificationPrOnly(validQualification()), []);
+  for (
+    const cond of [
+      "${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}",
+      "${{ github.event_name == 'pull_request' || github.event_name == 'push' }}",
+      "${{ github.event_name == 'schedule' }}",
+    ]
+  ) {
+    const wf = validQualification();
+    wf.jobs["advisory-qualification"].if = cond;
+    assert(checkQualificationPrOnly(wf).length > 0, cond);
+  }
+  const wf = validQualification();
+  delete wf.jobs["advisory-qualification"].if;
+  assert(checkQualificationPrOnly(wf).length > 0);
+});
+
+Deno.test("invariant (b) - a missing inventory or a write scope is reported", () => {
+  const wf = validQualification();
+  wf.jobs["advisory-qualification"].strategy.matrix.inventory = [
+    "worker/deno",
+  ];
   assert(
-    text.includes("container/deno-seed/deno.json"),
-    "the paths: filters must include container/deno-seed/deno.json (Issue #14)",
+    checkQualificationJob(wf).some((m) => m.includes("container/deno-seed")),
   );
+  const wf2 = validQualification();
+  wf2.jobs["advisory-qualification"].permissions.issues = "write";
+  assert(checkQualificationJob(wf2).some((m) => m.includes("non-read scope")));
+});
+
+Deno.test("invariant (c) - a base lock outside the base checkout is reported", () => {
+  const wf = validQualification();
+  wf.jobs["advisory-qualification"].steps = [{
+    run: 'deno run mod.ts advisory-qualify --base-lock "$INVENTORY/deno.lock"',
+  }];
+  assert(checkQualificationJob(wf).some((m) => m.includes("base/")));
+  wf.jobs["advisory-qualification"].steps = [{ run: "echo hi" }];
+  assert(
+    checkQualificationJob(wf).some((m) => m.includes("does not run")),
+  );
+});
+
+Deno.test("invariant (d) - tracking on pull_request or a stray issues: write is reported", () => {
+  const wf = validWorkflow();
+  wf.jobs["advisory-tracking"].if =
+    "${{ github.event_name == 'pull_request' }}";
+  assert(checkTrackingJob(wf).length > 0);
+  const wf2 = validWorkflow();
+  wf2.jobs["stray"] = { permissions: { issues: "write" }, steps: [] };
+  assert(checkTrackingJob(wf2).some((m) => m.includes("must not have")));
+  const wf3 = validWorkflow();
+  delete wf3.jobs["advisory-tracking"].permissions.issues;
+  assert(checkTrackingJob(wf3).some((m) => m.includes("issues: write")));
+});
+
+Deno.test("invariant (e) - a pull_request_target trigger is reported", () => {
+  const wf = validWorkflow();
+  wf.on.pull_request_target = { branches: ["main"] };
+  assertEquals(findPullRequestTarget(wf).length, 1);
+  const q = validQualification();
+  q.on.pull_request_target = { branches: ["main"] };
+  assertEquals(findPullRequestTarget(q).length, 1);
+});
+
+Deno.test("invariant (f) - deno-audit running on pull_request is reported", () => {
+  const wf = validWorkflow();
+  wf.jobs["deno-audit"].if =
+    "${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}";
+  assert(checkDenoAuditNotPrGate(wf).length > 0);
+  delete wf.jobs["deno-audit"].if;
+  assert(checkDenoAuditNotPrGate(wf).length > 0);
+});
+
+Deno.test("invariant (f) - a negated deno-audit condition is reported", () => {
+  const wf = validWorkflow();
+  wf.jobs["deno-audit"].if = "${{ github.event_name != 'schedule' }}";
+  assert(checkDenoAuditNotPrGate(wf).length > 0);
+});
+
+Deno.test("invariant (d) - tracking must guard dispatch to the default branch", () => {
+  const wf = validWorkflow();
+  wf.jobs["advisory-tracking"].if =
+    "${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}";
+  assert(checkTrackingJob(wf).some((m) => m.includes("default branch")));
+});
+
+Deno.test("invariant (d) - tracking must not use a negated event condition", () => {
+  for (
+    const cond of [
+      "${{ github.event_name != 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}",
+      "${{ github.event_name == 'schedule' || (!github.event_name && github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}",
+    ]
+  ) {
+    const wf = validWorkflow();
+    wf.jobs["advisory-tracking"].if = cond;
+    assert(
+      checkTrackingJob(wf).some((m) => m.includes("negated")),
+      cond,
+    );
+  }
+});
+
+Deno.test("invariant (c) - a candidate-side --config is reported", () => {
+  const wf = validQualification();
+  wf.jobs["advisory-qualification"].steps = [{
+    run:
+      'deno run mod.ts advisory-qualify --base-lock "base/$INVENTORY/deno.lock" --config "$INVENTORY/deno.json"',
+  }];
+  assert(checkQualificationJob(wf).some((m) => m.includes("--config")));
+  wf.jobs["advisory-qualification"].steps = [{
+    run:
+      'deno run mod.ts advisory-qualify --base-lock "base/$INVENTORY/deno.lock"',
+  }];
+  assert(checkQualificationJob(wf).some((m) => m.includes("--config")));
 });
