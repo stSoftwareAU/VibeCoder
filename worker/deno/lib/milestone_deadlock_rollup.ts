@@ -247,9 +247,9 @@ export async function buildMilestoneDependencyGraph(
   });
 
   const openExternal = await resolveOpenExternalRefs(
-    openIssuesWithRefs.filter((i) => trustedNumbers.has(i.number)).flatMap((i) =>
-      i.externalDependsOn
-    ),
+    openIssuesWithRefs.filter((i) => trustedNumbers.has(i.number)).flatMap((
+      i,
+    ) => i.externalDependsOn),
     monitoredRepos,
     ghCommandFn,
     log,

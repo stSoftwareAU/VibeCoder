@@ -1999,7 +1999,9 @@ Deno.test("raiseDeadlockPartialRollups - the configured refused labels decide wh
 });
 
 Deno.test("untrusted issue references cannot use monitored repository state to change recovery comments", async () => {
-  for (const state of ["open", "closed", new Error("private lookup forbidden")]) {
+  for (
+    const state of ["open", "closed", new Error("private lookup forbidden")]
+  ) {
     const issues = externalLoopIssues();
     issues[0]!.author = "mallory";
     const fake = makeFake(issues);
@@ -2019,10 +2021,13 @@ Deno.test("failed deployment evidence lookup does not ask the owner to remove a 
   const fake = makeFake(deploymentLoopIssues());
   const { log } = capture();
   await raiseDeadlockPartialRollups({
-    ...options((args) =>
-      args[0] === "api" && args[1]?.includes("/deployments?")
-        ? Promise.reject(new Error("HTTP 502"))
-        : fake.gh(args), log),
+    ...options(
+      (args) =>
+        args[0] === "api" && args[1]?.includes("/deployments?")
+          ? Promise.reject(new Error("HTTP 502"))
+          : fake.gh(args),
+      log,
+    ),
     openMilestones: [],
   });
   assertEquals(fake.byNumber.get(30)!.comments, []);
