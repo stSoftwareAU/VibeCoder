@@ -27,8 +27,11 @@ import {
   type TrackedAdvisory,
 } from "./advisory_lifecycle.ts";
 import {
+  lockKind,
   minimumAgeResolverFromConfig,
+  parseMinimumAgeHours,
   scanLockText,
+  unsupportedLockMessage,
 } from "./advisory_qualify.ts";
 import { spawnGh } from "./gh_spawn.ts";
 import type { OsvScanDeps } from "./osv_advisory_scan.ts";
@@ -145,21 +148,18 @@ export async function runAdvisoryTrack(
       message: "advisory-track: --review-interval-hours must be greater than 0",
     };
   }
-  const basenameOf = (l: string): string => l.slice(l.lastIndexOf("/") + 1);
   for (const lock of locks) {
-    const name = basenameOf(lock);
-    if (name !== "deno.lock" && name !== "Cargo.lock") {
+    if (lockKind(lock) === null) {
       return {
         success: false,
-        message:
-          `advisory-track: unsupported lockfile ${lock}: expected deno.lock or Cargo.lock`,
+        message: `advisory-track: ${unsupportedLockMessage(lock)}`,
       };
     }
   }
   const cargoAge = options.cargoMinimumAgeHours;
   if (
-    locks.some((l) => basenameOf(l) === "Cargo.lock") &&
-    (cargoAge === undefined || !Number.isFinite(cargoAge) || cargoAge < 0)
+    locks.some((l) => lockKind(l) === "Cargo.lock") &&
+    (cargoAge === undefined || parseMinimumAgeHours(String(cargoAge)) === null)
   ) {
     return {
       success: false,
@@ -177,16 +177,20 @@ export async function runAdvisoryTrack(
     const findings: ExposureFinding[] = [];
     const uncovered: string[] = [];
     for (const lock of locks) {
-      const configPath = lock.includes("/")
-        ? `${lock.slice(0, lock.lastIndexOf("/"))}/deno.json`
-        : "deno.json";
       let lockText: string;
       let resolver: (packageName: string) => number | null;
       try {
         lockText = await deps.readTextFile(lock);
-        resolver = basenameOf(lock) === "Cargo.lock"
-          ? () => cargoAge!
-          : minimumAgeResolverFromConfig(await deps.readTextFile(configPath));
+        if (lockKind(lock) === "Cargo.lock") {
+          resolver = () => cargoAge!;
+        } else {
+          const configPath = lock.includes("/")
+            ? `${lock.slice(0, lock.lastIndexOf("/"))}/deno.json`
+            : "deno.json";
+          resolver = minimumAgeResolverFromConfig(
+            await deps.readTextFile(configPath),
+          );
+        }
       } catch (error: unknown) {
         throw new TrackFailure(
           `scan failed for ${lock}: ${errorText(error)}`,
@@ -388,7 +392,7 @@ export async function runAdvisoryTrack(
       taken.push(describe(action));
     }
     // Packages no advisory feed covers: say so, never imply they are clean.
-    const jsrNote = uncovered.length > 0
+    const uncoveredNote = uncovered.length > 0
       ? `\n${uncovered.length} packages are not covered by any advisory feed and were not scanned (JSR, or git and non-crates.io registry crates)`
       : "";
     return {
@@ -397,7 +401,7 @@ export async function runAdvisoryTrack(
         ? "advisory-track: no tracking issue changes needed"
         : `advisory-track: ${taken.length} action(s)\n${
           taken.map((t) => `- ${t}`).join("\n")
-        }`) + jsrNote,
+        }`) + uncoveredNote,
     };
   } catch (error: unknown) {
     if (error instanceof TrackFailure) {

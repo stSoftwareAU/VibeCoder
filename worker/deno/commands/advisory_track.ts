@@ -18,6 +18,7 @@ import {
   runAdvisoryTrack,
   runGh,
 } from "../lib/advisory_track.ts";
+import { parseMinimumAgeHours } from "../lib/advisory_qualify.ts";
 import { defaultOsvScanDeps } from "../lib/osv_advisory_scan.ts";
 
 const str = (v: unknown): string | undefined =>
@@ -46,10 +47,8 @@ export const advisoryTrackCommand: Command = {
     const rawCargoAge = str(args["cargo-minimum-age-hours"]);
     const cargoAge = rawCargoAge === undefined || rawCargoAge === ""
       ? undefined
-      : Number(rawCargoAge);
-    if (
-      cargoAge !== undefined && !(Number.isFinite(cargoAge) && cargoAge >= 0)
-    ) {
+      : parseMinimumAgeHours(rawCargoAge);
+    if (cargoAge === null) {
       return {
         success: false,
         message:

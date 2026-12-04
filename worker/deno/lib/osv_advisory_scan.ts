@@ -452,9 +452,14 @@ async function scan(
         return {
           version,
           publishedAt: times?.[version]?.publishedAt ?? null,
-          // A yanked crates.io release is never a suitable fix.
+          // A yanked crates.io release is never a suitable fix, and an
+          // unknown yanked status (failed lookup or version absent) is
+          // indeterminate rather than assumed fine.
           compatible: times?.[version]?.yanked === true
             ? false
+            : pkg.ecosystem === "crates.io" &&
+                times?.[version] === undefined
+            ? null
             : resolved === null || parsed === null
             ? null
             : isCompatible(resolved, parsed),

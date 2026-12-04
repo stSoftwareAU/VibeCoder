@@ -224,3 +224,94 @@ Deno.test("refuses a duplicate package", () => {
   const err = assertThrows(() => parseCargoLockInventory(lock + body));
   assertStringIncludes((err as Error).message, "duplicate Cargo.lock package");
 });
+
+const refuses = (text: string, message: string) => {
+  const err = assertThrows(() => parseCargoLockInventory(text));
+  assertStringIncludes((err as Error).message, message);
+};
+
+const pkg = (extra: string) =>
+  header + `\n[[package]]\nname = "a"\nversion = "1.0.0"\n${extra}`;
+
+Deno.test("refuses a duplicate key in one package", () => {
+  refuses(
+    pkg('version = "2.0.0"\n'),
+    "invalid Cargo.lock at line 8: duplicate key: version",
+  );
+});
+
+Deno.test("refuses an unterminated dependencies array", () => {
+  refuses(
+    pkg('dependencies = [\n "b",\n'),
+    "invalid Cargo.lock at line 8: unterminated dependencies array",
+  );
+});
+
+Deno.test("refuses a dependencies value that is not an array", () => {
+  refuses(
+    pkg('dependencies = "b"\n'),
+    "invalid Cargo.lock at line 8: dependencies is not an array",
+  );
+});
+
+Deno.test("refuses a line that is not key = value", () => {
+  refuses(
+    pkg("just some words\n"),
+    "invalid Cargo.lock at line 8: expected key = value: just some words",
+  );
+});
+
+Deno.test("refuses an unsupported top-level key", () => {
+  refuses(
+    "foo = 1\n" + lock,
+    "invalid Cargo.lock at line 1: unsupported top-level key: foo",
+  );
+});
+
+Deno.test("refuses a package missing name", () => {
+  refuses(
+    header + '\n[[package]]\nversion = "1.0.0"\n',
+    "invalid Cargo.lock at line 5: package is missing name",
+  );
+});
+
+Deno.test("refuses a package missing version", () => {
+  refuses(
+    header + '\n[[package]]\nname = "a"\n',
+    "invalid Cargo.lock at line 5: package a is missing version",
+  );
+});
+
+Deno.test("refuses a duplicate identical package with its identity", () => {
+  refuses(
+    pkg("") + '\n[[package]]\nname = "a"\nversion = "1.0.0"\n',
+    "duplicate Cargo.lock package: a@1.0.0",
+  );
+});
+
+const LONG = 50_000;
+
+Deno.test("hostile input: long unterminated string value stays linear", () => {
+  refuses(
+    pkg(`checksum = "${"a".repeat(LONG)}\\\n`),
+    "malformed string value",
+  );
+});
+
+Deno.test("hostile input: long array item rejected by a backslash stays linear", () => {
+  refuses(
+    pkg(`dependencies = ["${"a".repeat(LONG)}\\x"]\n`),
+    "malformed array item",
+  );
+});
+
+Deno.test("hostile input: long dependency reference stays linear", () => {
+  refuses(
+    pkg(`dependencies = ["a (${"(".repeat(LONG)}"]\n`),
+    "unresolved Cargo.lock dependency: a ((((",
+  );
+  refuses(
+    pkg(`dependencies = ["${"x".repeat(LONG)} "]\n`),
+    "unresolved Cargo.lock dependency: xxxx",
+  );
+});

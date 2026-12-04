@@ -13,6 +13,7 @@ import {
   type AdvisoryQualifyDeps,
   minimumAgeResolverFromConfig,
   runAdvisoryQualify,
+  scanLockText,
 } from "../lib/advisory_qualify.ts";
 
 const NOW = new Date("2026-12-03T00:00:00.000Z");
@@ -569,5 +570,53 @@ Deno.test("a git crate is counted in the not-covered line", async () => {
   assertStringIncludes(
     r.message,
     "1 packages are not covered by any advisory feed and were not scanned (JSR, or git and non-crates.io registry crates)",
+  );
+});
+
+Deno.test("a deno.lock with neither --config nor an age is refused naming --config", async () => {
+  const files = { "base/deno.lock": lock([]), "cand/deno.lock": lock([]) };
+  const deps = makeDeps({ ...files, "deno.json": CONFIG }, fakeOsv({}));
+  const r = await runAdvisoryQualify({ ...OPTIONS, config: undefined }, deps);
+  assertEquals(r.success, false);
+  assertStringIncludes(r.message, "--config is required for deno.lock");
+  const withConfig = await runAdvisoryQualify(OPTIONS, deps);
+  assertEquals(withConfig.success, true);
+});
+
+Deno.test("a Cargo.lock with a negative or non-numeric --minimum-age-hours is refused", async () => {
+  const files = {
+    "base/Cargo.lock": cargoLock([SMALLVEC]),
+    "cand/Cargo.lock": cargoLock([SMALLVEC]),
+  };
+  for (const bad of ["-1", "abc"]) {
+    const r = await runAdvisoryQualify(
+      { ...CARGO_OPTIONS, minimumAgeHours: bad },
+      cargoDeps(files),
+    );
+    assertEquals(r.success, false);
+    assertStringIncludes(
+      r.message,
+      "--minimum-age-hours must be a non-negative number of hours",
+    );
+  }
+  const zero = await runAdvisoryQualify(
+    { ...CARGO_OPTIONS, minimumAgeHours: " 0 " },
+    cargoDeps(files),
+  );
+  assertEquals(zero.success, true);
+});
+
+Deno.test("scanLockText fails closed on an unsupported lockfile basename", async () => {
+  const { scan } = await scanLockText(
+    "{}",
+    "x/package-lock.json",
+    "x/package-lock.json",
+    () => null,
+    makeDeps({}, fakeOsv({})).osv,
+  );
+  assertEquals(scan.kind, "failed");
+  assertStringIncludes(
+    (scan as { reason: string }).reason,
+    "unsupported lockfile x/package-lock.json",
   );
 });

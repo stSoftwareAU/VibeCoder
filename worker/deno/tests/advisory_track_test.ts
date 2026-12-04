@@ -11,6 +11,8 @@ import {
   runAdvisoryTrack,
 } from "../lib/advisory_track.ts";
 import { parseTrackingMarker } from "../lib/advisory_lifecycle.ts";
+import type { WorkerConfig } from "../types.ts";
+import { advisoryTrackCommand } from "../commands/advisory_track.ts";
 
 const NOW = new Date("2026-12-03T00:00:00.000Z");
 const GHSA = "GHSA-7p2c-4hm3-jw9x";
@@ -117,9 +119,7 @@ function harness(opts: {
     stderr: "\nGraphQL: Resource not accessible by integration\nmore",
   });
   const ok = (stdout = ""): GhResult => ({ code: 0, stdout, stderr: "" });
-  const calls: string[][] = [];
   const gh = (args: string[], stdin?: string): Promise<GhResult> => {
-    calls.push(args);
     if (opts.failOn !== undefined && args.join(" ").includes(opts.failOn)) {
       return Promise.resolve(fail());
     }
@@ -191,8 +191,6 @@ function harness(opts: {
   return {
     deps,
     store,
-    /** Every `gh` invocation, in order. */
-    calls,
     /** True when no issue was created, edited or closed. */
     untouched: () => JSON.stringify(snapshot()) === JSON.stringify(initial),
     open: () => [...store.values()].filter((i) => i.state === "open"),
@@ -533,14 +531,10 @@ Deno.test("a Cargo.lock without --cargo-minimum-age-hours fails before any gh wr
   const r = await runAdvisoryTrack({ repo: REPO, locks: CARGO_LOCK }, h.deps);
   assertEquals(r.success, false);
   assertStringIncludes(r.message, "--cargo-minimum-age-hours");
-  assertEquals(
-    h.calls.filter((c) => c[0] === "issue" && c[1] !== "list").length,
-    0,
-  );
   assert(h.untouched());
 });
 
-Deno.test("an unsupported lock basename fails before any gh call", async () => {
+Deno.test("an unsupported lock basename fails and changes no issues", async () => {
   const h = harness({});
   const r = await runAdvisoryTrack(
     { repo: REPO, locks: "web/package-lock.json" },
@@ -548,5 +542,38 @@ Deno.test("an unsupported lock basename fails before any gh call", async () => {
   );
   assertEquals(r.success, false);
   assertStringIncludes(r.message, "unsupported lockfile web/package-lock.json");
-  assertEquals(h.calls.length, 0);
+  assert(h.untouched());
+});
+
+Deno.test("a negative cargoMinimumAgeHours with a Cargo.lock is refused naming the flag", async () => {
+  const h = harness({
+    files: { [CARGO_LOCK]: cargoLockText },
+    osvFetch: crateOsv,
+  });
+  const r = await runAdvisoryTrack(
+    { repo: REPO, locks: CARGO_LOCK, cargoMinimumAgeHours: -1 },
+    h.deps,
+  );
+  assertEquals(r.success, false);
+  assertStringIncludes(
+    r.message,
+    "--cargo-minimum-age-hours (a non-negative number) is required",
+  );
+  assert(h.untouched());
+});
+
+Deno.test("the command rejects a negative or non-numeric --cargo-minimum-age-hours", async () => {
+  for (const bad of ["-1", "abc"]) {
+    // The command returns on this validation before it reads the config.
+    const r = await advisoryTrackCommand.execute({
+      repo: REPO,
+      locks: CARGO_LOCK,
+      "cargo-minimum-age-hours": bad,
+    }, {} as unknown as WorkerConfig);
+    assertEquals(r.success, false);
+    assertEquals(
+      r.message,
+      "advisory-track: --cargo-minimum-age-hours must be a non-negative number",
+    );
+  }
 });

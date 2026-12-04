@@ -56,6 +56,12 @@ Behaviour of each job:
   have no advisory feed. Both commands report how many there are as not covered
   by any feed, never as clean: `advisory-qualify` in its verdict and job
   summary, `advisory-track` in its result message.
+- `Cargo.lock` is scanned through the OSV `crates.io` ecosystem. Cargo has no
+  native minimum release age, so the caller passes it explicitly
+  (`--minimum-age-hours` for `advisory-qualify`, `--cargo-minimum-age-hours` for
+  `advisory-track`) and there is no default. A yanked crates.io fix version is
+  never a suitable fix: it is reported with reason `incompatible`. A crates.io
+  fix whose yanked status cannot be confirmed gives `unknown`.
 
 ### Least privilege
 
@@ -78,13 +84,12 @@ Behaviour of each job:
   alert-feed finding shows them, but it still does not feed this lifecycle: it
   reads high and critical alerts only and files its own issues. Only OSV (and
   `deno audit` on the schedule) feed the lifecycle.
-- `Cargo.lock` is scanned through the OSV `crates.io` ecosystem. Cargo has no
-  native minimum release age, so the caller passes it explicitly
-  (`--minimum-age-hours` for `advisory-qualify`, `--cargo-minimum-age-hours` for
-  `advisory-track`) and there is no default. A yanked fix version is never a
-  suitable fix. Git and other-registry crates are reported as not covered.
-  VibeCoder itself has no `Cargo.lock`, so its own workflows still list only
-  the two Deno inventories, and no Rust fleet workflow template ships yet.
+- VibeCoder itself has no `Cargo.lock`, so its own workflows list only the two
+  Deno inventories. No Rust fleet workflow template invokes these commands yet:
+  the fleet `cargo-audit` template still runs plain `cargo audit`.
+- A yanked resolved pin and a too-young newly introduced crate are not yet
+  findings.
+- `Cargo.lock` records no features, so feature changes are not compared.
 - There is no numerical remediation deadline, because the policy defines none.
 - `assessFixSuitability` accepts an authorised emergency exception, but no
   command reads one yet, so no command can currently grant one.

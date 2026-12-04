@@ -131,8 +131,28 @@ export function minimumAgeResolverFromConfig(
     excludes.some((matches) => matches(`npm:${packageName}`)) ? 0 : hours;
 }
 
-const lockBasename = (path: string): string =>
-  path.slice(path.lastIndexOf("/") + 1);
+export type LockKind = "deno.lock" | "Cargo.lock";
+
+/** The supported lockfile kind of a path, by basename, or null. */
+export function lockKind(path: string): LockKind | null {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  return name === "deno.lock" || name === "Cargo.lock" ? name : null;
+}
+
+/** The one refusal message for a lockfile that is not a supported kind. */
+export const unsupportedLockMessage = (path: string): string =>
+  `unsupported lockfile ${path}: expected deno.lock or Cargo.lock`;
+
+/**
+ * Parse a minimum age in hours: a non-negative finite number from trimmed
+ * text, else null.
+ */
+export function parseMinimumAgeHours(raw: string): number | null {
+  const text = raw.trim();
+  if (text === "") return null;
+  const hours = Number(text);
+  return Number.isFinite(hours) && hours >= 0 ? hours : null;
+}
 
 /**
  * Scan one lockfile text, choosing the parser by the lock path's basename
@@ -156,20 +176,18 @@ export async function scanLockText(
     uncovered: string[];
   };
   try {
-    const name = lockBasename(lockPath);
-    if (name === "deno.lock") {
+    const kind = lockKind(lockPath);
+    if (kind === "deno.lock") {
       const deno = parseDenoLockInventory(lockText);
       parsed = {
         packages: deno.packages,
         exposureByPackage: deno.exposureByPackage,
         uncovered: deno.uncoveredJsr,
       };
-    } else if (name === "Cargo.lock") {
+    } else if (kind === "Cargo.lock") {
       parsed = parseCargoLockInventory(lockText);
     } else {
-      return failed(
-        `unsupported lockfile ${lockPath}: expected deno.lock or Cargo.lock`,
-      );
+      return failed(unsupportedLockMessage(lockPath));
     }
   } catch (error: unknown) {
     return failed(errorText(error));
@@ -189,6 +207,8 @@ export async function scanLockText(
     for (const version of finding.group.resolvedVersions) {
       const found = parsed.exposureByPackage.get(`${name}@${version}`);
       if (found === undefined) {
+        // Both parsers record exposure for every scanned package, so this only
+        // fires if that invariant breaks; fail closed rather than drop exposure.
         return failed(
           `no exposure recorded for ${key}@${version} in ${lockPath}`,
         );
@@ -274,12 +294,13 @@ export async function runAdvisoryQualify(
     success: false,
     message: `advisory-qualify: ${message}`,
   });
-  const kind = lockBasename(candidateLock!);
-  if (lockBasename(baseLock!) !== kind) {
+  const kind = lockKind(candidateLock!);
+  if (kind === null) return refuse(unsupportedLockMessage(candidateLock!));
+  const baseKind = lockKind(baseLock!);
+  if (baseKind === null) return refuse(unsupportedLockMessage(baseLock!));
+  if (baseKind !== kind) {
     return refuse(
-      `--base-lock and --candidate-lock must be the same kind of lockfile (${
-        lockBasename(baseLock!)
-      } vs ${kind})`,
+      `--base-lock and --candidate-lock must be the same kind of lockfile (${baseKind} vs ${kind})`,
     );
   }
   const hasConfig = config !== undefined && config.trim() !== "";
@@ -305,7 +326,7 @@ export async function runAdvisoryQualify(
         }`,
       );
     }
-  } else if (kind === "Cargo.lock") {
+  } else {
     if (hasConfig) {
       return refuse(
         "--config is not allowed with Cargo.lock; pass --minimum-age-hours instead",
@@ -314,17 +335,13 @@ export async function runAdvisoryQualify(
     if (!hasAge) {
       return refuse("--minimum-age-hours is required for Cargo.lock");
     }
-    const hours = Number(options.minimumAgeHours!.trim());
-    if (!Number.isFinite(hours) || hours < 0) {
+    const hours = parseMinimumAgeHours(options.minimumAgeHours!);
+    if (hours === null) {
       return refuse(
         "--minimum-age-hours must be a non-negative number of hours",
       );
     }
     resolver = () => hours;
-  } else {
-    return refuse(
-      `unsupported lockfile ${candidateLock}: expected deno.lock or Cargo.lock`,
-    );
   }
 
   const [base, candidate] = await Promise.all([
