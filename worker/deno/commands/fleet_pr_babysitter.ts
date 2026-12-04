@@ -123,7 +123,10 @@ import {
   saveShiftLeftLedger,
 } from "../lib/shift_left_failures.ts";
 import { RUN_FAILURE_TARGET_REPO } from "../lib/run_failure_issue.ts";
-import { requestReadyBranchUpdate } from "../lib/required_branch_checks_4613.ts";
+import {
+  DeliveredFixRefreshHeld,
+  requestDeliveredFixCheckedRefresh,
+} from "../lib/delivered_fix_refresh.ts";
 import { redactSecrets } from "../lib/secret_redaction.ts";
 import { getRepoConfig } from "../lib/repo_config.ts";
 import { issueNumberFromBranch } from "../lib/issue_branch_candidates.ts";
@@ -3257,20 +3260,27 @@ export async function fix(
         ghCommandFn: gh,
       });
       lockReleased = true;
-      const update = await requestReadyBranchUpdate(
+      // Issue #5691: GitHub's update-branch merges the base server-side, past
+      // the delivered-fix guard; a PR that overlaps a delivered fix, or cannot
+      // be checked, is held for the branch-update loop's trial merge.
+      const update = await requestDeliveredFixCheckedRefresh({
         repo,
-        pr.number,
+        prNumber: pr.number,
         gh,
-        pr.baseRefName,
-        pr.headRefOid,
-        sleep,
-        { fleetAuthors: authors },
-        "babysitter-behind",
-        deps.baseRefreshCounterDir,
-      );
+        expectedBase: pr.baseRefName,
+        expectedHead: pr.headRefOid,
+        sleepFn: sleep,
+        authorOptions: { fleetAuthors: authors },
+        source: "babysitter-behind",
+        counterDir: deps.baseRefreshCounterDir,
+      });
       if (!update.ok) {
         console.log(
-          `${repo}#${pr.number}: branch refresh skipped or failed: ${update.error.message}; next action: re-read branch-refresh eligibility; next eligible at ${
+          `${repo}#${pr.number}: ${
+            update.error instanceof DeliveredFixRefreshHeld
+              ? "branch refresh held for the delivered-fix check"
+              : "branch refresh skipped or failed"
+          }: ${update.error.message}; next action: re-read branch-refresh eligibility; next eligible at ${
             new Date(Date.now() + 5 * 60_000).toISOString()
           }`,
         );

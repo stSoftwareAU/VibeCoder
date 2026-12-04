@@ -2,7 +2,10 @@
  * Call-site tests for the production callers of requestReadyBranchUpdate
  * (Issue #4943). Each test drives one caller through its real entry point and
  * asserts the `source=` token on the `[base-refresh]` decision line, so that
- * reverting or changing that caller's source argument turns the test red.
+ * reverting or changing that caller's source argument turns the test red. The
+ * Issue #5691 tests drive the same callers with a PR that overlaps a delivered
+ * fix and assert the opposite: no `[base-refresh]` line, no `update-branch`
+ * PUT, and a `branch refresh held` message.
  *
  * Not covered here: merge_block_escalation.ts's default updater. It reads the
  * fleet identity from CONFIG_PATH and GITHUB_USER, and handleMergeAttempt
@@ -167,6 +170,66 @@ Deno.test("babysitter behind path logs source=babysitter-behind and persists its
       1,
     );
   } finally {
+    await Deno.remove(stateDir, { recursive: true });
+  }
+});
+
+// Issue #5691: the same behind path holds a PR that overlaps a delivered fix
+// instead of asking GitHub to merge the base past the delivered-fix guard (the
+// test above is the independent control).
+Deno.test("babysitter behind path holds an overlapping PR instead of refreshing it (Issue #5691)", async () => {
+  const fleet = strictRefreshFixture("owner/repo", "main", "VibeCoderST", {
+    overlap: true,
+  });
+  const stateDir = await Deno.makeTempDir({
+    prefix: "base_refresh_5691_babysitter_",
+  });
+  const initial = { ...BEHIND_PR, headRefOid: fleet.head };
+  let puts = 0;
+  const gh = async (args: string[]) => {
+    if (
+      args[0] === "pr" && args[1] === "view" &&
+      args.at(-1)?.includes("statusCheckRollup")
+    ) {
+      return JSON.stringify(initial);
+    }
+    if (args.includes("PUT")) puts++;
+    return await fleet.gh(args);
+  };
+  const logged: string[] = [];
+  const originalLog = console.log;
+  console.log = (...args: unknown[]) => {
+    logged.push(args.map(String).join(" "));
+  };
+  try {
+    const { lines } = await captureBaseRefreshLines(() =>
+      fix(
+        "owner/repo",
+        initial,
+        ["VibeCoderST"],
+        "VibeCoderST",
+        { appId: "1", installationId: "1", privateKeyPath: "/unused" },
+        "/unused",
+        gh,
+        async () => {},
+        3,
+        {
+          armAutoMerge: async () => {},
+          stateDir,
+          baseRefreshCounterDir: stateDir,
+        },
+      )
+    );
+    assertEquals(puts, 0);
+    assertEquals(lines, []);
+    const held = logged.filter((line) =>
+      line.includes("branch refresh held for the delivered-fix check")
+    );
+    assertEquals(held.length, 1);
+    assertStringIncludes(held[0]!, "branch refresh held (Issue #5691)");
+    assertStringIncludes(held[0]!, "lib/x.ts");
+  } finally {
+    console.log = originalLog;
     await Deno.remove(stateDir, { recursive: true });
   }
 });

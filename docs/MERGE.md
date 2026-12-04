@@ -642,9 +642,9 @@ behind PR, but a PR that overlaps a delivered fix, or whose overlap could not
 be checked, must first pass a local, no-push trial merge that clears the guard
 (Issue #5691); a refused trial holds the PR with the evidence in the log, and
 the next cycle retries it. The `behind_target` escalation, the stall-repair
-branch sync and the auto-merge sweep run the same overlap check before they
-refresh and, for such a PR, request no refresh: they hold it for that trial
-instead. The fleet PR babysitter's behind refresh is not checked.
+branch sync, the auto-merge sweep and the fleet PR babysitter's behind refresh
+run the same overlap check before they refresh and, for such a PR, request no
+refresh: they hold it for that trial instead.
 `enforcePreMergeRequirements` (`direct_merge.ts`)
 then refuses the merge while CI is pending or failing, while the branch is
 still behind (`behind_target`), or while the head moved since the CI read
@@ -1391,10 +1391,10 @@ or whose overlap could not be checked, keeps the refresh and its gates, but
 first a local, no-push trial merge must clear the delivered-fix guard
 (Issue #5691); a refused trial holds the PR with the evidence in the log and the
 update details, and the next cycle retries it. The `behind_target` escalation,
-the stall-repair branch sync and the auto-merge sweep's strict-base refresh run
-the same overlap check first and hold such a PR with the evidence in the lane's
-error, leaving the trial merge to refresh it. The fleet PR babysitter's behind
-refresh is not covered.
+the stall-repair branch sync, the auto-merge sweep's strict-base refresh and the
+fleet PR babysitter's behind refresh run the same overlap check first and hold
+such a PR with the evidence in the lane's error, leaving the trial merge to
+refresh it.
 
 ### Repair merges and refresh attribution (Issue #4943)
 
@@ -1417,8 +1417,8 @@ Behind-only refreshes continue through `requestReadyBranchUpdate()` and the
 shared owner above. A PR that overlaps a delivered fix, or cannot be checked,
 must first clear a local, no-push trial merge through the delivered-fix guard
 (Issue #5691), and is held until the trial clears. The `behind_target`
-escalation, stall-repair sync and auto-merge sweep hold it without requesting
-the refresh; the babysitter's behind refresh is not checked. Required checks
+escalation, stall-repair sync, auto-merge sweep and fleet PR babysitter hold
+it without requesting the refresh. Required checks
 and valid review approval remain gates for that request. A merge queue still
 tests the proposed head and does not need a behind-only refresh. Genuine conflict repairs remain on their conflict-repair
 path.

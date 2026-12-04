@@ -4,11 +4,12 @@
  * GitHub's `update-branch` merges the base server-side, so the delivered-fix
  * guard never sees it. The branch-update loop trial-merges locally before it
  * refreshes an overlapping PR; the lanes that have no clone (merge-block
- * escalation, stall repair, the auto-merge sweep) cannot. They ask through
- * this module instead: an independent PR is refreshed exactly as before, and
- * an overlapping or uncheckable PR is held for the branch-update loop, whose
- * trial merge is the only path that may refresh it. It fails closed: a PR
- * that cannot be read or checked is never refreshed unchecked.
+ * escalation, stall repair, the auto-merge sweep, the fleet PR babysitter)
+ * cannot. They ask through this module instead: an independent PR is
+ * refreshed exactly as before, and an overlapping or uncheckable PR is held
+ * for the branch-update loop, whose trial merge is the only path that may
+ * refresh it. It fails closed: a PR that cannot be read or checked is never
+ * refreshed unchecked.
  */
 import type { AlertDedupAuthorOptions } from "./alert_dedup_authors.ts";
 import {
@@ -36,6 +37,10 @@ export interface DeliveredFixCheckedRefreshOptions {
   gh: (args: string[]) => Promise<string>;
   /** Base the caller expects the PR to target, passed on to the refresh. */
   expectedBase?: string;
+  /** Head the caller read, passed on so a moved head is refused. */
+  expectedHead?: string;
+  /** Sleep for the refresh's ownership wait, passed on unchanged. */
+  sleepFn?: (ms: number) => Promise<void>;
   authorOptions?: AlertDedupAuthorOptions;
   /** Lane asking for the refresh, for the base-refresh diagnostics. */
   source: string;
@@ -99,10 +104,18 @@ export async function requestDeliveredFixCheckedRefresh(
       typeof baseRefName !== "string" || baseRefName === "" ||
       typeof headRefName !== "string" || headRefName === ""
     ) {
+      const missing = [
+        typeof baseRefName === "string" && baseRefName !== ""
+          ? []
+          : ["baseRefName"],
+        typeof headRefName === "string" && headRefName !== ""
+          ? []
+          : ["headRefName"],
+      ].flat().join(", ");
       return held(
         prNumber,
-        "could not be checked against delivered fixes (its base or head " +
-          "branch name was not returned)",
+        "could not be checked against delivered fixes (its branch name was " +
+          `not returned: ${missing} missing or empty)`,
       );
     }
     const overlap = await fetchDeliveredFixOverlap(
@@ -122,8 +135,8 @@ export async function requestDeliveredFixCheckedRefresh(
       prNumber,
       gh,
       expectedBase,
-      undefined,
-      undefined,
+      options.expectedHead,
+      options.sleepFn,
       options.authorOptions,
       options.source,
       options.counterDir,
