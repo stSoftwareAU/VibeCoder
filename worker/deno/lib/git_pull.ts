@@ -26,6 +26,7 @@ import {
   assertSafeRefComponent,
   buildCheckoutArgs,
   buildFetchArgs,
+  buildFetchTrackingRefArgs,
   buildPushArgs,
 } from "./git_ref_args.ts";
 import { checkoutPrBranchAtRemoteHead } from "./pr_branch_checkout.ts";
@@ -87,8 +88,11 @@ import {
   type MergeGateOutcome,
 } from "./milestone_merge_gate.ts";
 import {
+  checkDeliveredFixes,
+  DELIVERED_FIX_GUARD_COMMAND,
   deliveredFixGitFrom,
   type DeliveredFixGuardInput,
+  describeDeliveredFixFindings,
   undoMergeThatRegressesDeliveredFixes,
   withDeliveredFixGuard,
 } from "./delivered_fix_guard.ts";
@@ -1736,6 +1740,170 @@ export async function updatePrBranch(
   return pushed.ok
     ? { ok: true, value: `${alignNote}${pushed.value}` }
     : pushed;
+}
+
+/**
+ * Trial-merge a PR's base into its head locally and check the result with the
+ * delivered-fix guard, without pushing anything (Issue #5691).
+ *
+ * GitHub's update-branch merge is server-side, so the guard never sees it. A
+ * behind PR that overlaps a fix the base delivered must first pass this
+ * trial; only then may the GitHub refresh run.
+ *
+ * What it touches, and only that:
+ * - HEAD of the given worktree (`options.cwd`), always detached: it checks
+ *   out `origin/<branch>` detached, merges `origin/<base>` there, and always
+ *   finishes with a detached checkout of the pre-merge commit, so no merge
+ *   commit stays checked out. The trial merge commit is reachable only from
+ *   the reflog.
+ * - The index and working tree, which that final checkout resets to the
+ *   pre-merge commit. Untracked files are left alone.
+ * - `refs/remotes/origin/<branch>` and `refs/remotes/origin/<base>`, which it
+ *   fetches.
+ *
+ * It never creates, moves or deletes a branch ref and never pushes.
+ *
+ * @param branchName - The PR head branch
+ * @param baseBranch - The PR base branch
+ * @param options - Git command options (cwd selects the lane worktree)
+ * @returns ok when the merge is clean and the guard is clear; otherwise the
+ *   reason the PR must be held
+ */
+export async function trialMergeDeliveredFixCheck(
+  branchName: string,
+  baseBranch: string,
+  options: GitCommandOptions,
+): Promise<{ ok: true } | { ok: false; detail: string }> {
+  // Refuse an option-injecting ref before any git runs (Issue #12).
+  let fetchBranch: string[];
+  let fetchBase: string;
+  let fetchBaseArgs: string[];
+  try {
+    assertSafeGitRef(branchName, "PR head branch name");
+    assertSafeGitRef(baseBranch, "PR base branch name");
+    fetchBranch = buildFetchTrackingRefArgs("origin", branchName);
+    fetchBaseArgs = buildFetchTrackingRefArgs("origin", baseBranch);
+    fetchBase = `refs/remotes/origin/${baseBranch}`;
+  } catch (err) {
+    return {
+      ok: false,
+      detail: err instanceof Error ? err.message : String(err),
+    };
+  }
+  const branchRef = `refs/remotes/origin/${branchName}`;
+  for (const args of [fetchBranch, fetchBaseArgs]) {
+    const fetched = await runGitCommand(args, options);
+    if (!fetched.ok || fetched.value.code !== 0) {
+      return {
+        ok: false,
+        detail: `trial merge could not fetch ${args[args.length - 1]}: ${
+          describeGitFailure(fetched, { lines: 6, from: "head" })
+        }`,
+      };
+    }
+  }
+
+  const checkout = await runGitCommand(
+    ["checkout", "--detach", branchRef],
+    options,
+  );
+  if (!checkout.ok || checkout.value.code !== 0) {
+    return {
+      ok: false,
+      detail: `trial merge could not check out ${branchRef}: ${
+        describeGitFailure(checkout, { lines: 6, from: "head" })
+      }`,
+    };
+  }
+  const tip = await runGitCommand(
+    ["rev-parse", "--verify", "HEAD^{commit}"],
+    options,
+  );
+  const preMergeSha = tip.ok && tip.value.code === 0
+    ? tip.value.stdout.trim()
+    : "";
+  if (preMergeSha === "") {
+    return {
+      ok: false,
+      detail: `trial merge could not read the tip of ${branchRef}`,
+    };
+  }
+
+  // Ensure enough history for the merge on a shallow clone, exactly as
+  // updatePrBranch does (Issue #1502).
+  const deepened = await ensureHistoryDepth(["HEAD", fetchBase], options);
+  if (!deepened.ok) {
+    return {
+      ok: false,
+      detail: `trial merge could not fetch enough history to merge ` +
+        `${baseBranch} into ${branchName}: ${deepened.error.message}`,
+    };
+  }
+
+  let verdict: { ok: true } | { ok: false; detail: string };
+  const merged = await runGitCommand(
+    ["merge", "--no-edit", "--end-of-options", fetchBase],
+    options,
+  );
+  if (!merged.ok || merged.value.code !== 0) {
+    const unmerged = await listUnmergedPaths(options);
+    const outcome = unmerged.ok && unmerged.value.length > 0
+      ? "conflicted"
+      : "failed";
+    let abortNote = "";
+    const merging = await runGitCommand(
+      ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"],
+      options,
+    );
+    if (merging.ok && merging.value.code === 0) {
+      const aborted = await runGitCommand(["merge", "--abort"], options);
+      if (!aborted.ok || aborted.value.code !== 0) {
+        abortNote = `; 'git merge --abort' failed too: ${
+          describeGitFailure(aborted, { lines: 6, from: "head" })
+        }`;
+      }
+    }
+    verdict = {
+      ok: false,
+      detail: `trial merge of ${baseBranch} into ${branchName} ${outcome}: ${
+        describeGitFailure(merged, { lines: 6, from: "head" })
+      }${abortNote}`,
+    };
+  } else {
+    const guard = await checkDeliveredFixes({
+      git: deliveredFixGitFor(options),
+      sinceRef: preMergeSha,
+      baseRef: fetchBase,
+    });
+    if (guard.status === "clear") {
+      verdict = { ok: true };
+    } else if (guard.status === "regressed") {
+      verdict = {
+        ok: false,
+        detail: describeDeliveredFixFindings(guard.findings),
+      };
+    } else {
+      verdict = {
+        ok: false,
+        detail: `${DELIVERED_FIX_GUARD_COMMAND} could not run: ${guard.detail}`,
+      };
+    }
+  }
+
+  // Never leave the trial merge commit checked out.
+  const restored = await runGitCommand(
+    ["checkout", "--detach", preMergeSha],
+    options,
+  );
+  if (!restored.ok || restored.value.code !== 0) {
+    const note = `could not restore the pre-trial commit ${preMergeSha}: ${
+      describeGitFailure(restored, { lines: 6, from: "head" })
+    }`;
+    return verdict.ok
+      ? { ok: false, detail: `trial merge ${note}` }
+      : { ok: false, detail: `${verdict.detail}\n(${note})` };
+  }
+  return verdict;
 }
 
 /**

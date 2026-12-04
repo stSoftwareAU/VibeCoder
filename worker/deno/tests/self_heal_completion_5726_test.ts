@@ -69,6 +69,8 @@ Deno.test("a second host after a self-heal hand-off narrows instead of handing o
     analysisOnly: false,
     longJobLabels: [],
     planningHandoffAvailable: true,
+    oversizedByClarity: false,
+    branchCriteria: null,
   });
   const reason = buildSelfHealPlanningReason(decision, "issue-7-x", 0);
   const handOff = () =>
@@ -106,6 +108,9 @@ Deno.test("a second host after a self-heal hand-off narrows instead of handing o
       comments: thread(withHandoff),
       fleetAuthors: ["bot"],
       analysisOnly: false,
+      issueTitle: "T",
+      issueBody: "plain body",
+      branchCriteria: null,
     }).action;
 
   assertEquals(decide(true), "narrow-scope");

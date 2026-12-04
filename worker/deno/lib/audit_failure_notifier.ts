@@ -113,11 +113,13 @@ export function buildAuditFailureIssue(
     `## What to do\n\n` +
     `1. Reproduce locally: \`cd worker/deno && deno task audit\`.\n` +
     `2. Identify the advisory and the fixed version.\n` +
-    `3. Bump the dependency through Deno's own tooling ` +
-    `(\`deno update --minimum-dependency-age=24h\`), following the ` +
-    `emergency-override runbook in ` +
-    `\`docs/security-advisory-triage.md#emergency-dependency-override\` for ` +
-    `an actively-exploited advisory.\n` +
+    `3. Bump the dependency through Deno's own tooling (\`deno update\`, ` +
+    `which applies \`minimumDependencyAge\` from \`deno.json\`) to the ` +
+    `newest fixed release outside that window. When every fixed release is ` +
+    `still inside the window, keep the current version and track the ` +
+    `advisory: adopting one early needs a maintainer's explicit approval of ` +
+    `that exact package and version under the emergency-override runbook in ` +
+    `\`docs/security-advisory-triage.md#emergency-dependency-override\`.\n` +
     `4. Close this issue once the fix lands.\n\n` +
     `_Filed automatically by the scheduled dependency-audit workflow._\n`;
 

@@ -483,17 +483,26 @@ ghTest(
   },
 );
 
+/** What the base delivered since the strict-base PR's merge base (Issue #5691). */
+const DELIVERED_FILES = ["src/billing/cap.ts"];
+
 /**
  * Run `update-open-pr-branches` over one strict-base behind PR whose fleet
  * comments are authored by `author`. With `seedOwner` the base is already
  * owned by that author, so a refresh that trusts `author` is suppressed and
  * one that does not trust it pushes again. Returns the `update-branch` PUT
  * count, seed included.
+ *
+ * The delivered-fix overlap check (Issue #5691) is answered from the compare
+ * API: the base delivered {@link DELIVERED_FILES} and the branch changed
+ * `branchFiles` (by default a disjoint file, so the PR is independent and
+ * keeps the GitHub refresh).
  */
 async function strictRefreshPutCount(
   author: string,
   config: Partial<WorkerConfig>,
   seedOwner: boolean,
+  branchFiles: string[] = ["src/feature/report.ts"],
 ): Promise<number> {
   _resetMergeQueueMemo();
   const refresh = strictRefreshFixture(MERGE_QUEUE_REPO, "main", author);
@@ -504,6 +513,22 @@ async function strictRefreshPutCount(
       stdout,
       stderr: "",
     });
+    // Issue #5691: the delivered-fix overlap check's two compare calls.
+    const compareFiles: Record<string, string[]> = {
+      // head...base: what the base delivered since the merge base.
+      [`repos/${MERGE_QUEUE_REPO}/compare/issue-42-fix-bug...main`]:
+        DELIVERED_FILES,
+      // base...head: the branch's own changes.
+      [`repos/${MERGE_QUEUE_REPO}/compare/main...issue-42-fix-bug`]:
+        branchFiles,
+    };
+    const comparePath = args[1] ?? "";
+    if (
+      args.length === 4 && args[0] === "api" && comparePath in compareFiles &&
+      args[2] === "--jq" && (args[3] ?? "").includes(".filename")
+    ) {
+      return ok(JSON.stringify(compareFiles[comparePath]));
+    }
     if (args[0] === "pr" && args[1] === "list") {
       return ok(JSON.stringify([{
         number: 42,
@@ -583,9 +608,13 @@ ghTest(
   "pr-maintenance command - update-open-pr-branches refreshes a strict-base PR with the loaded fleet identity (Issue #4613)",
   async () => {
     assertEquals(
-      await strictRefreshPutCount("VibeCoderST", {
-        fleetPrAuthors: ["VibeCoderST"],
-      }, false),
+      await strictRefreshPutCount(
+        "VibeCoderST",
+        {
+          fleetPrAuthors: ["VibeCoderST"],
+        },
+        false,
+      ),
       1,
     );
   },
@@ -611,6 +640,44 @@ for (
     },
   );
 }
+
+// A behind PR whose own files overlap a fix the base delivered is handed to
+// GitHub's update-branch only after a local, no-push trial merge clears the
+// delivered-fix guard (Issue #5691). The trial's clone goes to the fake gh,
+// which refuses it, so repository setup fails inside the test's temp work
+// dir and the PR is held: no update-branch PUT, and the log names the overlap.
+ghTest(
+  "pr-maintenance command - update-open-pr-branches holds a PR overlapping a delivered fix when its trial merge cannot run (Issue #5691)",
+  async () => {
+    const logged: string[] = [];
+    const originalError = console.error;
+    console.error = (...data: unknown[]) => {
+      logged.push(data.map(String).join(" "));
+    };
+    let puts: number;
+    try {
+      puts = await strictRefreshPutCount(
+        "VibeCoderST",
+        { fleetPrAuthors: ["VibeCoderST"] },
+        false,
+        ["src/billing/cap.ts", "tests/billing/cap_test.ts"],
+      );
+    } finally {
+      console.error = originalError;
+    }
+    assertEquals(puts, 0);
+    const overlapLine = logged.find((line) =>
+      line.includes("overlaps a fix the base delivered")
+    );
+    assertEquals(
+      overlapLine?.includes("src/billing/cap.ts"),
+      true,
+      `expected an overlap log naming src/billing/cap.ts, got: ${
+        JSON.stringify(logged)
+      }`,
+    );
+  },
+);
 
 // ============================================================================
 // Unknown operation

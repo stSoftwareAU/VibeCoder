@@ -52,13 +52,17 @@ import { enableAutoMerge } from "../lib/pr_auto_merge.ts";
 import { directMergePr } from "../lib/direct_merge.ts";
 import { getRepoConfig } from "../lib/repo_config.ts";
 import { setupRepo } from "./git_operations.ts";
-import { updatePrBranch } from "../lib/git_pull.ts";
+import {
+  trialMergeDeliveredFixCheck,
+  updatePrBranch,
+} from "../lib/git_pull.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
 import { getWorkerUniqueId } from "../lib/worker_identity.ts";
 import { resolveRunId } from "../lib/audit_journal.ts";
 import { prBranchFailureStatePath } from "../lib/pr_branch_update_failure_streak.ts";
 import { makeIsMergeQueueBase } from "../lib/merge_queue_runtime.ts";
 import { requestReadyBranchUpdate } from "../lib/required_branch_checks_4613.ts";
+import { fetchDeliveredFixOverlap } from "../lib/delivered_fix_overlap.ts";
 
 // Re-export library functions for external use
 export {
@@ -495,6 +499,26 @@ export const prMaintenanceCommand: PrMaintenanceCommand = {
             "pr-maintenance",
             workDir || undefined,
           ),
+        // Issue #5691: a behind PR overlapping a fix the base delivered (or
+        // uncheckable) must pass a local, no-push trial merge checked by the
+        // delivered-fix guard before update-branch runs.
+        deliveredFixOverlap: (repo, base, head) =>
+          fetchDeliveredFixOverlap(repo, base, head, runGhCommand),
+        trialMergeDeliveredFixCheck: async (
+          { repoPath, branchName, baseBranch, defaultBranch },
+        ) => {
+          const verdict = await trialMergeDeliveredFixCheck(
+            branchName,
+            baseBranch,
+            { cwd: repoPath },
+          );
+          // Restore the default branch regardless of the trial's outcome, as
+          // performBranchUpdate does, so the clone is not left detached.
+          await runGitCommand(buildCheckoutArgs(defaultBranch), {
+            cwd: repoPath,
+          });
+          return verdict;
+        },
         setupRepo: async (repo: string, wd: string) => {
           const cmdResult = await setupRepo(repo, wd);
           if (!cmdResult.success) {

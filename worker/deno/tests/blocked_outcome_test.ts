@@ -283,7 +283,10 @@ Deno.test("deferBlockedIssue records the dependency in the body and releases", a
   assertEquals(result.outcome.kind, "no_pr_expected");
   assertEquals(
     result.outcome.kind === "no_pr_expected" ? result.outcome.summary : "",
-    buildDeferralSummary("stSoftwareAU/NEAT-AI-core#560"),
+    buildDeferralSummary({
+      repo: "stSoftwareAU/NEAT-AI-core",
+      number: 560,
+    }),
   );
 
   // The body now declares the dependency in the gate's own form.
@@ -445,4 +448,94 @@ Depends on #${SELF.issueNumber}
   const blocked = detectBlockedOutcome(output, SELF);
   assert(blocked);
   assertEquals(blocked.dependency.number, 5);
+});
+
+// ---------------------------------------------------------------------------
+// Deployment prerequisites (Issue #5725)
+// ---------------------------------------------------------------------------
+
+Deno.test("detectBlockedOutcome: `Requires deployment of #N` declares a deployment prerequisite (Issue #5725)", () => {
+  const blocked = detectBlockedOutcome(
+    "## Blocked: the fix is not deployed yet\n\nRequires deployment of #20\n",
+    SELF,
+  );
+  assert(blocked, "expected a blocked outcome");
+  assertEquals(blocked.dependency, { number: 20, deployment: true });
+  assertEquals(
+    buildDependencyLine(blocked.dependency),
+    "Requires deployment of #20",
+  );
+});
+
+Deno.test("detectBlockedOutcome: `Depends on deployment of #N` declares a deployment prerequisite (Issue #5725)", () => {
+  const blocked = detectBlockedOutcome(
+    "## Blocked: the fix is not deployed yet\n\nDepends on deployment of #20\n",
+    SELF,
+  );
+  assert(blocked, "expected a blocked outcome");
+  assertEquals(blocked.dependency, { number: 20, deployment: true });
+  assertEquals(
+    buildDependencyLine(blocked.dependency),
+    "Requires deployment of #20",
+  );
+});
+
+Deno.test("detectBlockedOutcome: a plain `Depends on #N` carries no deployment flag (Issue #5725)", () => {
+  const blocked = detectBlockedOutcome(
+    "## Blocked: waiting on the stub\n\nDepends on #20\n",
+    SELF,
+  );
+  assert(blocked, "expected a blocked outcome");
+  assertEquals(blocked.dependency, { number: 20 });
+  assertEquals(buildDependencyLine(blocked.dependency), "Depends on #20");
+});
+
+Deno.test("detectBlockedOutcome: a cross-repo deployment line carries no deployment flag (Issue #5725)", () => {
+  const blocked = detectBlockedOutcome(
+    "## Blocked: the fix is not deployed yet\n\nRequires deployment of owner/repo#20\n",
+    SELF,
+  );
+  assert(blocked, "expected a blocked outcome");
+  assertEquals(blocked.dependency, { repo: "owner/repo", number: 20 });
+  assertEquals(
+    buildDependencyLine(blocked.dependency),
+    "Depends on owner/repo#20",
+  );
+});
+
+Deno.test("detectBlockedOutcome: declaredHeadingOnly keeps its pre-#5725 shape for a deployment line (Issue #5725)", () => {
+  // The committed path is unchanged: `Requires deployment of #N` is not a
+  // declaration there, so a heading with only that line does not defer.
+  assertEquals(
+    detectBlockedOutcome(
+      "## Blocked: the fix is not deployed yet\n\nRequires deployment of #20\n",
+      SELF,
+      { declaredHeadingOnly: true },
+    ),
+    undefined,
+  );
+  // `Depends on deployment of #N` is a plain `Depends on` there, as before.
+  const blocked = detectBlockedOutcome(
+    "## Blocked: the fix is not deployed yet\n\nDepends on deployment of #20\n",
+    SELF,
+    { declaredHeadingOnly: true },
+  );
+  assert(blocked, "expected a blocked outcome");
+  assertEquals(blocked.dependency, { number: 20 });
+});
+
+Deno.test("detectBlockedOutcome: a bare deployment line with no blocked heading is not blocked (Issue #5725)", () => {
+  // Only the documented `## Blocked:` heading (or a `Blocked` / `Depends on`
+  // line) opens a section; a bare `Requires deployment of #N` does not.
+  assertEquals(
+    detectBlockedOutcome(
+      "Verified the parser.\n\nRequires deployment of #20\n",
+      SELF,
+    ),
+    undefined,
+  );
+  assertEquals(
+    detectBlockedOutcome("Requires deployment soon, see #20\n", SELF),
+    undefined,
+  );
 });

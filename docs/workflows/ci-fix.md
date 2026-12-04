@@ -117,10 +117,10 @@ flowchart TD
    checkout). If quality fails, Claude is retried once. `skip_quality_check`
    skips this step.
 8. **Commit and push** — Changes are committed with the message
-   `Fix CI failure ($check_name) for PR #$pr_number` and pushed. When the
-   branch is behind its base, the base is merged in just before that push, so
-   the fix and the branch update go out together and CI runs once; a conflict
-   leaves the fix to be pushed as before (see
+   `Fix CI failure ($check_name) for PR #$pr_number` and pushed. When the branch
+   is behind its base, the base is merged in just before that push, so the fix
+   and the branch update go out together and CI runs once; a conflict leaves the
+   fix to be pushed as before (see
    [One push per fix](../INTERNALS.md#-one-push-per-fix-the-base-rides-along-git_pushts)).
 9. **Re-sync the description** — After that push is verified on the PR's own
    head, the worker rebuilds the PR description from
@@ -435,12 +435,12 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
 
 ## 🔀 Decision points and exceptions
 
-- **Draft failures by design:** On a draft, the scan drops `gate` by name and drops a check whose immediate
-  `needs:` (one level, read from the host clone) were all skipped on that head.
-  The skipped-check lookup reads all pages, 100 check runs per page. A check
-  with no needs, no topology, or an unreadable skipped list is kept; a job that
-  ran and failed on a draft still goes to the fixer. The skip reason is
-  `draft-by-design-ci`.
+- **Draft failures by design:** On a draft, the scan drops `gate` by name and
+  drops a check whose immediate `needs:` (one level, read from the host clone)
+  were all skipped on that head. The skipped-check lookup reads all pages, 100
+  check runs per page. A check with no needs, no topology, or an unreadable
+  skipped list is kept; a job that ran and failed on a draft still goes to the
+  fixer. The skip reason is `draft-by-design-ci`.
 
 - **No CI failures found:** Skip; no side effects.
 - **Spelling failure detected:** Excluded — handled at priority 1.5 by the
@@ -464,7 +464,11 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
 - **Base-branch failure (deferral):** A dependency audit is the exception the
   CI-fix prompt instructs the agent to make: it is fixed in the PR even when the
   base is red, never deferred, and the dependency replaced or vendored, never
-  handed to a human, only when no edge can be upgraded, removed or replaced
+  handed to a human, only when no edge can be upgraded, removed or replaced; the
+  one exception is an advisory whose every fixed release is still inside the
+  minimum-age window, where the run makes no dependency change (no bump,
+  removal, replacement or vendoring) and replies saying when the fix leaves the
+  window
   ([Dependency audit failures](../../prompts/ci_fix/prompt.md#dependency-audit-failures)).
   Until stSoftwareAU/VibeCoder#3141 lands, the worker does not enforce this
   exception: `_resolveBaseBranchDeferral` does not look at which check failed,
@@ -477,10 +481,9 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   enforces this. A `Depends on` claim on that branch is refused with a warning,
   and the run takes the ordinary no-changes path, charging an attempt, with no
   hold and no `vibe-ci-fix-deferred` marker. When the agent finds any other
-  check already failing on the PR's
-  **base branch**, it ends its `.pr_response_message` with a line of its own —
-  `Depends on owner/repo#N` — naming the issue that tracks it (searching that
-  repository first with
+  check already failing on the PR's **base branch**, it ends its
+  `.pr_response_message` with a line of its own — `Depends on owner/repo#N` —
+  naming the issue that tracks it (searching that repository first with
   `gh issue list --search "<root cause> in:title,body" --state open`, and filing
   one issue per root cause only when none exists). The agent makes that claim
   only after reproducing the failing signature on a `git worktree` of
@@ -504,80 +507,84 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   the same run and compares it with the pull request's own failure. The pull
   request's failure lines are its annotation messages and log lines containing
   `error`, `fail`, `panic`, `exception`, `fatal`, `assert`, `cannot` or
-  `denied`, as well as failing-test names: Jest `●`, `✕` and `FAIL file.test.js`,
-  node:test `✖`, Bats `✗`, TAP `not ok`, Mocha numbered names (a describe header
-  is joined to the test line under it), Vitest `FAIL file > name`, pytest
-  `FAILED id::name`, Go `--- FAIL:`, Deno or cargo `name ... FAILED` and Deno's
-  `name => path:line:col`. Each line is normalised first: timestamps, durations,
-  TAP and Mocha sequence numbers, Deno source positions and the counts beside
-  `passed`, `failed`, `failures`, `errors`, `tests` and the like are replaced.
-  Left out of the comparison are passing test lines in every runner format
-  (`... ok`, TAP `ok <n>`, `✓`, `✔`, `√`, `--- PASS`, `PASS`, pytest `PASSED`),
-  output that tests print (Deno `------- output -------` blocks, Jest
-  `● Console` and `console.*` blocks and Vitest `stdout |` blocks), lines made only of
-  `<count> <word>` groups whatever the noun (`1 failed, 42 passed, 3 warnings in
-  0.31s`, `Deprecations: 3`, `42 examples, 1 failure`, the generic `1) Failure:`
-  header), the runner's exit line, other generic assertion and command-failed
-  lines, assertion-library headers and remote library stack frames
-  (`Values are not equal.`, `throw new AssertionError(...)`,
-  `at assertEquals (https://jsr.io/...)`), Jest's `Test suite failed to run`
-  and an annotation without a failure word. A failing-test name must equal a
-  whole line of the base log, so `parses header` does not match `parses header
-  with a BOM`. Semgrep finding files and rules also must equal whole base-log
-  lines, as a file-and-rule pair within the same finding. The file header before
-  a rule is distinguished from source, separator and autofix lines and carries
-  across subsequent rules at any severity icon (`❱`, `❯❱`, `❯❯❱` or
-  `❯❯❯❱`); an omission clears the carried file. Deno lint and check rule and
-  location lines, and ShellCheck file and rule lines (excluding wiki footers), are
-  likewise compared as pairs. Other lines may sit inside a longer base line. Output printed
-  by a passing test that no recognised block marks (for example inline logger
-  lines in Mocha or node:test) is still compared. When the pull request has no
-  such line (semgrep, shellcheck, cspell and similar checks print rule ids, not
-  failure words), distinctive rule identifiers and file loci in the failing
-  step output are compared with standalone numbers ignored. Without distinctive
-  evidence the failure is unreadable. Deno formatter `from <path>:` lines
-  identify files; its file-count summary is ignored. Deno failure-section and
-  Jest suite-failure headers without a test or suite locus are unreadable even
-  when an assertion or exception is present. The comparison gives one of three
-  signatures:
-  - **Same** — every comparable normalised failure line of the pull request appears in
-    the base run's log, so the base is red for this failure.
-  - **Different** — the base excerpt has no omission and at least one comparable pull request
-    failure line or diagnostic pair is absent, so the claim is not verified as this failure.
+  `denied`, as well as failing-test names: Jest `●`, `✕` and
+  `FAIL file.test.js`, node:test `✖`, Bats `✗`, TAP `not ok`, Mocha numbered
+  names (a describe header is joined to the test line under it), Vitest
+  `FAIL file > name`, pytest `FAILED id::name`, Go `--- FAIL:`, Deno or cargo
+  `name ... FAILED` and Deno's `name => path:line:col`. Each line is normalised
+  first: timestamps, durations, TAP and Mocha sequence numbers, Deno source
+  positions and the counts beside `passed`, `failed`, `failures`, `errors`,
+  `tests` and the like are replaced. Left out of the comparison are passing test
+  lines in every runner format (`... ok`, TAP `ok <n>`, `✓`, `✔`, `√`,
+  `--- PASS`, `PASS`, pytest `PASSED`), output that tests print (Deno
+  `------- output -------` blocks, Jest `● Console` and `console.*` blocks and
+  Vitest `stdout |` blocks), lines made only of `<count> <word>` groups whatever
+  the noun (`1 failed, 42 passed, 3 warnings in
+  0.31s`, `Deprecations: 3`,
+  `42 examples, 1 failure`, the generic `1) Failure:` header), the runner's exit
+  line, other generic assertion and command-failed lines, assertion-library
+  headers and remote library stack frames (`Values are not equal.`,
+  `throw new AssertionError(...)`, `at assertEquals (https://jsr.io/...)`),
+  Jest's `Test suite failed to run` and an annotation without a failure word. A
+  failing-test name must equal a whole line of the base log, so `parses header`
+  does not match `parses header
+  with a BOM`. Semgrep finding files and rules
+  also must equal whole base-log lines, as a file-and-rule pair within the same
+  finding. The file header before a rule is distinguished from source, separator
+  and autofix lines and carries across subsequent rules at any severity icon
+  (`❱`, `❯❱`, `❯❯❱` or `❯❯❯❱`); an omission clears the carried file. Deno lint
+  and check rule and location lines, and ShellCheck file and rule lines
+  (excluding wiki footers), are likewise compared as pairs. Other lines may sit
+  inside a longer base line. Output printed by a passing test that no recognised
+  block marks (for example inline logger lines in Mocha or node:test) is still
+  compared. When the pull request has no such line (semgrep, shellcheck, cspell
+  and similar checks print rule ids, not failure words), distinctive rule
+  identifiers and file loci in the failing step output are compared with
+  standalone numbers ignored. Without distinctive evidence the failure is
+  unreadable. Deno formatter `from <path>:` lines identify files; its file-count
+  summary is ignored. Deno failure-section and Jest suite-failure headers
+  without a test or suite locus are unreadable even when an assertion or
+  exception is present. The comparison gives one of three signatures:
+  - **Same** — every comparable normalised failure line of the pull request
+    appears in the base run's log, so the base is red for this failure.
+  - **Different** — the base excerpt has no omission and at least one comparable
+    pull request failure line or diagnostic pair is absent, so the claim is not
+    verified as this failure.
   - **Unreadable** — either side cannot be compared: the pull request has no
-    failure line or failing step output, a Semgrep finding lacks its file header,
-    or a missing base line or pair could have been omitted from the excerpt;
-    the check is not a GitHub Actions
-    check, or the base log cannot be fetched.
+    failure line or failing step output, a Semgrep finding lacks its file
+    header, or a missing base line or pair could have been omitted from the
+    excerpt; the check is not a GitHub Actions check, or the base log cannot be
+    fetched.
 
-  [`_resolveBaseBranchDeferral`](../../worker/deno/lib/pr_ci_processor.ts)
-  then applies the verdict:
+  [`_resolveBaseBranchDeferral`](../../worker/deno/lib/pr_ci_processor.ts) then
+  applies the verdict:
   - **Red, same failure** — the latest matching run on the base head (or on a
     merged pull request's head with an identical tree) failed, and its log holds
-    all comparable lines of this pull request's failure (**Same**). The deferral stands as
-    before: the diagnosis is posted **once** with a
+    all comparable lines of this pull request's failure (**Same**). The deferral
+    stands as before: the diagnosis is posted **once** with a
     `vibe-ci-fix-deferred` marker, **no `needs-human`** is applied, **no attempt
-    is charged**, and the PR resumes automatically when the blocking issue closes
-    (Issue #1880, Issue #1849).
-  - **Red, different failure** — the latest matching run failed, but its complete
-    excerpt is missing a comparable pull request failure line or pair (**Different**). The base is
-    red for another reason, so the claim is not verified as this failure: the
-    ordinary charged path runs (the ordinary no-changes reply and one attempt
-    charged), with no deferral and no hold.
+    is charged**, and the PR resumes automatically when the blocking issue
+    closes (Issue #1880, Issue #1849).
+  - **Red, different failure** — the latest matching run failed, but its
+    complete excerpt is missing a comparable pull request failure line or pair
+    (**Different**). The base is red for another reason, so the claim is not
+    verified as this failure: the ordinary charged path runs (the ordinary
+    no-changes reply and one attempt charged), with no deferral and no hold.
   - **Green** — the latest matching run succeeded, or there is no base ref to
     read. There is no deferral: the ordinary no-changes reply is posted and one
     attempt is charged.
-  - **Unverified** — no applicable run on the base head (typical for a check that
-    runs only on pull requests), a run only for an older base commit (stale), a
-    lookup that failed or could not resolve the check's identity, or a red run
-    whose log cannot be compared (**Unreadable**, evidence state `unavailable`).
-    The claim is neither accepted nor treated as a pass. The diagnosis is posted with a note
-    that the base claim could not be verified, an attempt marker with
-    `outcome="base-unverified"` is recorded, **no fix attempt is charged**, no
-    `needs-human` is applied and nothing is deleted. There are at most two such
-    holds per failure signature; after that the ordinary charged path runs, so
-    the fleet-wide attempt cap still bounds the PR. A later scan that finds a red
-    base run whose log matches grants the deferral.
+  - **Unverified** — no applicable run on the base head (typical for a check
+    that runs only on pull requests), a run only for an older base commit
+    (stale), a lookup that failed or could not resolve the check's identity, or
+    a red run whose log cannot be compared (**Unreadable**, evidence state
+    `unavailable`). The claim is neither accepted nor treated as a pass. The
+    diagnosis is posted with a note that the base claim could not be verified,
+    an attempt marker with `outcome="base-unverified"` is recorded, **no fix
+    attempt is charged**, no `needs-human` is applied and nothing is deleted.
+    There are at most two such holds per failure signature; after that the
+    ordinary charged path runs, so the fleet-wide attempt cap still bounds the
+    PR. A later scan that finds a red base run whose log matches grants the
+    deferral.
 
   A base-level defect belongs on the base branch, even when this PR could patch
   it locally: it is not fixed inside this unrelated PR, and no workflow or check
@@ -588,16 +595,24 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   (held) when no such run exists, for example when the pull request merged with
   a different tree or through a merge queue. In that case the agent says what it
   observed, which is not permission to patch the base defect or to delete or
-  disable a workflow inside this PR. A base defect verified by a same-failure red
-  run uses the existing deferral: the `Depends on` issue and
-  `vibe-ci-fix-deferred` marker, and the PR resumes automatically when that issue
-  closes (Issue #1881, Issue #1849). Comparing logs reads the log of a run that
-  already exists; it re-runs nothing.
+  disable a workflow inside this PR. A base defect verified by a same-failure
+  red run uses the existing deferral: the `Depends on` issue and
+  `vibe-ci-fix-deferred` marker, and the PR resumes automatically when that
+  issue closes (Issue #1881, Issue #1849). Comparing logs reads the log of a run
+  that already exists; it re-runs nothing.
 
   A failure already carrying a fleet-authored deferral marker posts nothing at
   all; if that marker's blocker has since **closed** and the agent names it
   again, the deferral is refused and the ordinary path runs, so the loop fails
   loud through the attempt cap rather than parking the PR for ever.
+- **Dependency age (`dependency-age`):** A recognised release-age failure
+  stands down without an agent attempt when a valid future eligibility time
+  is supplied. The local retry is refunded until that time. At eligibility,
+  fresh CI is requested through the existing rerun path. Undated resolver
+  errors remain actionable for diagnosis of eligible alternatives. Independent
+  security and test failures retain their normal routing. No CI script emits
+  the declaration yet; durable incident and registry-change tracking remain
+  outstanding (Issue #5751).
 - **Human gate (`human-gate`):** A repository's check declares that only a
   person can clear it by printing a line whose content starts `vibe-human-gate:`
   — for example
@@ -612,28 +627,28 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   `<!-- vibe-ci-human-gate check="…" head="…" -->` marker (Issue #2727). It
   spends **no attempt**, writes no `vibe-ci-fix-attempt` marker and runs **no
   agent**. It **labels the PR `needs-human`** (owner rule, 2026-11-01): a PR
-  that waits on a person cannot merge, so every base merge or repair on it
-  would only rerun CI. Every lane reads the label as hands off. That covers
-  the merge-conflict scan, the CI-fix, review-feedback and auto-merge scans
-  (`listActionablePrs`), the auto-merge sweep's branch updates and the fleet
-  PR babysitter. Stall repair never lifts this label. The label is
-  re-applied on every pass while the gate still fails. After taking the
-  step, the person re-runs the check and removes the label, and the lanes
-  resume. The marker is keyed by **check name**, not failure
-  signature or head, so a later pass on any host — after a new push, or with a
-  changed log — finds a fleet-authored gate marker and posts nothing. Its `head`
-  names the commit the gate was last confirmed on (PR #2762): a pass that
-  re-confirms the gate on a new head edits that one comment in place to name the
-  new head, and the scanner parks the check only while the marker names the PR's
-  current head — so after a push the check is re-classified from its log once,
-  and a genuine failure reaches the fix path instead of staying parked. A
-  re-stamp that fails is logged as an error with `processed: false`. A gate
-  marker written outside the fleet is ignored. A marker read that fails stands
-  the pass down without posting; a gate comment that cannot be posted (or an
-  unresolved fleet identity, which makes the one-comment rule unenforceable) is
-  logged as an error and the pass reports `processed: false`, so the next scan
-  retries rather than recording a silent success. The gate path does not remove
-  a `needs-human` label an earlier escalation already applied.
+  that waits on a person cannot merge, so every base merge or repair on it would
+  only rerun CI. Every lane reads the label as hands off. That covers the
+  merge-conflict scan, the CI-fix, review-feedback and auto-merge scans
+  (`listActionablePrs`), the auto-merge sweep's branch updates and the fleet PR
+  babysitter. Stall repair never lifts this label. The label is re-applied on
+  every pass while the gate still fails. After taking the step, the person
+  re-runs the check and removes the label, and the lanes resume. The marker is
+  keyed by **check name**, not failure signature or head, so a later pass on any
+  host — after a new push, or with a changed log — finds a fleet-authored gate
+  marker and posts nothing. Its `head` names the commit the gate was last
+  confirmed on (PR #2762): a pass that re-confirms the gate on a new head edits
+  that one comment in place to name the new head, and the scanner parks the
+  check only while the marker names the PR's current head — so after a push the
+  check is re-classified from its log once, and a genuine failure reaches the
+  fix path instead of staying parked. A re-stamp that fails is logged as an
+  error with `processed: false`. A gate marker written outside the fleet is
+  ignored. A marker read that fails stands the pass down without posting; a gate
+  comment that cannot be posted (or an unresolved fleet identity, which makes
+  the one-comment rule unenforceable) is logged as an error and the pass reports
+  `processed: false`, so the next scan retries rather than recording a silent
+  success. The gate path does not remove a `needs-human` label an earlier
+  escalation already applied.
 - **Cancelled or never-started checks (Issue #2914):** A `cancelled` check, or a
   `failure` whose Actions job has **zero steps** (never started — e.g. "not
   started because an Actions budget is preventing further use"), is
@@ -685,7 +700,8 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
 - **Quality check fails after fix:** Claude is retried once. If it fails again,
   the fix is not pushed.
 
-The base-branch deferral, end to end (Issue #1880, with the Issue #4680 log comparison):
+The base-branch deferral, end to end (Issue #1880, with the Issue #4680 log
+comparison):
 
 ```mermaid
 flowchart TD
@@ -704,7 +720,10 @@ flowchart TD
 The CI-fix prompt instructs the agent to keep a dependency audit out of this
 chart entirely: it is fixed in the PR even when the base is red, never deferred,
 and the dependency replaced or vendored, never handed to a human, only when no
-edge can be upgraded, removed or replaced. See
+edge can be upgraded, removed or replaced. The one exception is an advisory
+whose every fixed release is still inside the minimum-age window: the run makes
+no dependency change and replies saying when the fix leaves the window, and that
+reply is not a `Depends on` deferral. See
 [Dependency audit failures](../../prompts/ci_fix/prompt.md#dependency-audit-failures).
 Until stSoftwareAU/VibeCoder#3141 lands, the worker does not enforce this
 exception: an audit check whose reply ends in `Depends on` on a red base still

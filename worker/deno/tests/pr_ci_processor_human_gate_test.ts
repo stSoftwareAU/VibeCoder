@@ -29,6 +29,7 @@ import type {
 } from "../lib/issue_worker_wiring.ts";
 import { buildCiHumanGateMarker } from "../lib/ci_fix_attempt_markers.ts";
 import { isPrLiveStateRead } from "./support/pr_live_state_stub.ts";
+import { getCiCheckRetryCount } from "../lib/pr_ci_checks.ts";
 
 // Prompts resolve against this checkout, never the worker host's (Issue #844).
 const PROMPTS_DIR = new URL("../../../prompts", import.meta.url).pathname;
@@ -61,6 +62,8 @@ interface PrState {
   edited: number[];
   /** When set, `updateComment` fails. */
   failEdit?: boolean;
+  /** Workflow runs requested through the Actions fake. */
+  reruns: string[];
 }
 
 function newPrState(overrides: Partial<PrState> = {}): PrState {
@@ -71,6 +74,7 @@ function newPrState(overrides: Partial<PrState> = {}): PrState {
     agentRuns: 0,
     errors: [],
     edited: [],
+    reruns: [],
     ...overrides,
   };
 }
@@ -103,6 +107,13 @@ function makeLogger(state: PrState): Logger {
 function makeGhRunner(state: PrState): (args: string[]) => Promise<string> {
   return (args: string[]): Promise<string> => {
     if (isPrLiveStateRead(args)) return Promise.resolve("OPEN");
+    if (args[0] === "api" && args[1] === "repos/org/repo/actions/jobs/777") {
+      return Promise.resolve(JSON.stringify({ run_id: 42 }));
+    }
+    if (args[0] === "run" && args[1] === "rerun") {
+      state.reruns.push(args[2]!);
+      return Promise.resolve("");
+    }
     if (args[0] === "label" && args[1] === "list") return Promise.resolve("[]");
     // A label mutation: `gh label …`, an `--add-label`/`--remove-label` flag,
     // or a REST call on a `/labels` endpoint — never a body's wording.
@@ -165,6 +176,8 @@ async function runPass(
   input: CiFixInput,
   head = "a".repeat(40),
   fleetLogins: string[] = [FLEET_LOGIN],
+  sharedStateDir?: string,
+  now?: () => number,
 ): Promise<CiFixResult> {
   const tmpDir = await Deno.makeTempDir();
   try {
@@ -233,11 +246,12 @@ async function runPass(
       promptsDir: PROMPTS_DIR,
       logger: makeLogger(state),
       deps,
-      stateDir: `${tmpDir}/.ci_check_state`,
+      stateDir: sharedStateDir ?? `${tmpDir}/.ci_check_state`,
       workDir: tmpDir,
       workRoot: tmpDir,
       ghCommandFn: runGh,
       fleetLogins,
+      ...(now === undefined ? {} : { now }),
     };
     const result = await processCiFailure(input, processorDeps);
     assert(result.ok, "processCiFailure returned an error");
@@ -470,4 +484,165 @@ Deno.test("human gate - a non-gate failure on the same PR still takes the cap-an
     state.labelCalls.length > before,
     "expected the history-rewrite escalation",
   );
+});
+
+// ---------------------------------------------------------------------------
+// Issue #5751 — an age-only verdict stands the lane down with no model call
+// ---------------------------------------------------------------------------
+
+Deno.test("Issue #5751 - an age-only CI failure spends no agent run, attempt, comment or label across passes", async () => {
+  const now = () => Date.parse("2026-12-04T00:00:00Z");
+  const state = newPrState();
+  const input = makeInput(
+    "test",
+    "vibe-dependency-age: left-pad 1.4.0 is inside the 72h minimum release " +
+      "age; eligible alternatives exhausted; " +
+      "earliest eligibility 2026-12-05T00:00:00Z\n" +
+      "error: TS2345 skipped setup - module not installed",
+  );
+  for (const head of ["a".repeat(40), "b".repeat(40), "a".repeat(40)]) {
+    const result = await runPass(
+      state,
+      input,
+      head,
+      [FLEET_LOGIN],
+      undefined,
+      now,
+    );
+    assertEquals(result.processed, false);
+    assertEquals(result.changesPushed, false);
+    assertStringIncludes(result.summary, "minimum release age");
+  }
+  assertEquals(
+    state.agentRuns,
+    0,
+    "no model call while no release is eligible",
+  );
+  assertEquals(state.posted, [], "no PR churn");
+  assertEquals(state.labelCalls, [], "no needs-human escalation");
+  assertEquals(state.errors, []);
+});
+
+Deno.test("Issue #5751 - a dated age-only failure rechecks when eligibility arrives", async () => {
+  let nowMs = Date.parse("2026-12-04T00:00:00Z");
+  const now = () => nowMs;
+  const state = newPrState();
+  const stateDir = await Deno.makeTempDir();
+  try {
+    const input = makeInput(
+      "install",
+      "vibe-dependency-age: left-pad 2.0.0; eligible alternatives exhausted; " +
+        "earliest eligibility 2026-12-05T00:00:00Z",
+      "777",
+    );
+    // Well past the default maxCiRetries on one check-run id.
+    for (let pass = 0; pass < 8; pass++) {
+      const result = await runPass(
+        state,
+        input,
+        "a".repeat(40),
+        [FLEET_LOGIN],
+        stateDir,
+        now,
+      );
+      assertEquals(result.processed, false);
+      assertStringIncludes(result.summary, "minimum release age");
+    }
+    assertEquals(
+      await getCiCheckRetryCount(stateDir, "org/repo", "777"),
+      0,
+      "the retry each poll records is given back",
+    );
+    assertEquals(state.agentRuns, 0);
+    assertEquals(state.posted, []);
+    assertEquals(state.labelCalls, []);
+    assertEquals(state.reruns, []);
+    nowMs += 24 * 60 * 60 * 1000;
+    const due = await runPass(
+      state,
+      input,
+      "a".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+    );
+    assertEquals(due.processed, true);
+    assertStringIncludes(due.summary, "eligibility reached");
+    assertEquals(state.reruns, ["42"]);
+    assertEquals(state.agentRuns, 0);
+  } finally {
+    await Deno.remove(stateDir, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5751 - clean Semgrep output stands down but a ShellCheck finding does not", async () => {
+  const now = () => Date.parse("2026-12-04T00:00:00Z");
+  const age =
+    "vibe-dependency-age: package 2.0.0; eligible alternatives exhausted; " +
+    "earliest eligibility 2026-12-05T00:00:00Z\n";
+  const clean = newPrState();
+  const result = await runPass(
+    clean,
+    makeInput(
+      "quality",
+      age +
+        "Semgrep scan summary: 0 findings.\nProcess completed with exit code 1",
+    ),
+    "a".repeat(40),
+    [FLEET_LOGIN],
+    undefined,
+    now,
+  );
+  assertEquals(result.processed, false);
+  assertEquals(clean.agentRuns, 0);
+  const failed = newPrState();
+  await runPass(
+    failed,
+    makeInput(
+      "shellcheck",
+      age + "In scripts/deploy.sh line 3:\necho $files\n" +
+        "     ^----^ SC2086 (info): Double quote to prevent globbing and word splitting.\n" +
+        "Process completed with exit code 1",
+    ),
+    "a".repeat(40),
+    [FLEET_LOGIN],
+    undefined,
+    now,
+  );
+  assertEquals(failed.agentRuns, 1);
+});
+
+Deno.test("Issue #5751 - a dated age error without exhausted alternatives is diagnosed", async () => {
+  const state = newPrState();
+  await runPass(
+    state,
+    makeInput(
+      "install",
+      "vibe-dependency-age: package 2.0.0; earliest eligibility 2026-12-05T00:00:00Z",
+    ),
+    "a".repeat(40),
+    [FLEET_LOGIN],
+    undefined,
+    () => Date.parse("2026-12-04T00:00:00Z"),
+  );
+  assertEquals(state.agentRuns, 1);
+});
+
+Deno.test("Issue #5751 - age stand-down does not hide a Deno lint failure", async () => {
+  const state = newPrState();
+  await runPass(
+    state,
+    makeInput(
+      "deno lint",
+      "vibe-dependency-age: package 2.0.0; eligible alternatives exhausted; " +
+        "earliest eligibility 2026-12-05T00:00:00Z\n" +
+        "error[no-explicit-any]: any type is not allowed\n --> a.ts:12:20\n" +
+        "Process completed with exit code 1",
+    ),
+    "a".repeat(40),
+    [FLEET_LOGIN],
+    undefined,
+    () => Date.parse("2026-12-04T00:00:00Z"),
+  );
+  assertEquals(state.agentRuns, 1);
 });

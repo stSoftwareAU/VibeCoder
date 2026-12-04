@@ -217,3 +217,18 @@ Deno.test("buildCiNoChangesResponse - human-gate returns the code-fix-required r
   assertEquals(res.addNeedsHuman, false);
   assertNoHandBack(res.body);
 });
+
+Deno.test("Issue #5751 - an age-only verdict adds no needs-human and charges no attempt", () => {
+  const response = buildCiNoChangesResponse(
+    "test",
+    classification(
+      "dependency-age",
+      "every candidate release is inside the configured minimum release age",
+    ),
+  );
+  assertEquals(response.category, "dependency-age");
+  assertEquals(response.addNeedsHuman, false);
+  assertStringIncludes(response.body, "minimum release age");
+  assertStringIncludes(response.body, "no CI-fix attempt is charged");
+  assertNoHandBack(response.body);
+});
