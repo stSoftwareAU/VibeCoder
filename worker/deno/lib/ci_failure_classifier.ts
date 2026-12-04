@@ -484,6 +484,7 @@ export function classifyCiFailure(
         /\b(?:[1-9]\d* findings?(?: found)?|findings? found:\s*[1-9]\d*)\b/
           .test(lower) ||
         /\bsc\d{4}\s*\((?:info|style|warning|error)\)\s*:/.test(lower) ||
+        /^error\[[a-z][a-z0-9-]*\]:\s+\S/.test(lower) ||
         /\bsemgrep\b[^\n]{0,100}\b(?:finding:|findings?:\s*[1-9]\d*\b)/
           .test(lower) ||
         /(?:❱|❯|✖|✗|●)/.test(lower);

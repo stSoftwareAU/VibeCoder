@@ -1052,3 +1052,16 @@ Deno.test("Issue #5751 - a concrete ShellCheck diagnostic outranks an age error"
     "code-fix-required",
   );
 });
+
+Deno.test("Issue #5751 - a concrete Deno lint diagnostic outranks an age error", () => {
+  assertEquals(
+    classifyCiFailure(
+      "deno lint",
+      [],
+      "vibe-dependency-age: package 2.0.0; earliest eligibility 2099-01-01T00:00:00Z\n" +
+        "error[no-explicit-any]: any type is not allowed\n --> a.ts:12:20\n" +
+        "Process completed with exit code 1",
+    ).category,
+    "code-fix-required",
+  );
+});

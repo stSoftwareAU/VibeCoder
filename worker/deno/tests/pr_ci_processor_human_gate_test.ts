@@ -627,3 +627,22 @@ Deno.test("Issue #5751 - a dated age error without exhausted alternatives is dia
   );
   assertEquals(state.agentRuns, 1);
 });
+
+Deno.test("Issue #5751 - age stand-down does not hide a Deno lint failure", async () => {
+  const state = newPrState();
+  await runPass(
+    state,
+    makeInput(
+      "deno lint",
+      "vibe-dependency-age: package 2.0.0; eligible alternatives exhausted; " +
+        "earliest eligibility 2026-12-05T00:00:00Z\n" +
+        "error[no-explicit-any]: any type is not allowed\n --> a.ts:12:20\n" +
+        "Process completed with exit code 1",
+    ),
+    "a".repeat(40),
+    [FLEET_LOGIN],
+    undefined,
+    () => Date.parse("2026-12-04T00:00:00Z"),
+  );
+  assertEquals(state.agentRuns, 1);
+});
