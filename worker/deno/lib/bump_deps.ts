@@ -25,8 +25,9 @@
  * The exported window is the fleet floor, raised to the repository's own
  * `minimumDependencyAge` in its root `deno.json`/`deno.jsonc` when that is
  * longer (Issue #5751); a shorter configured age never lowers it. When that
- * setting is present but unreadable the window is unknown, so the bump is
- * refused without running the script.
+ * file cannot be read or parsed, or its `minimumDependencyAge` has no
+ * recognisable age, the window is unknown, so the bump is refused without
+ * running the script.
  *
  * That window is not left on the honour system (Issue #3659): before the
  * bump is committed the worker verifies the ages of the versions the
@@ -62,8 +63,9 @@ export interface BumpInfo {
    *                           published inside `VIBE_BUMP_QUARANTINE_HOURS`;
    *                           modifications were reverted (Issue #3659). Also
    *                           used, with no files and the script never run,
-   *                           when the repo's configured `minimumDependencyAge`
-   *                           could not be read, so the window is unknown
+   *                           when the root `deno.json`/`deno.jsonc` cannot be
+   *                           read or parsed, or its `minimumDependencyAge` has
+   *                           no recognisable age, so the window is unknown
    *                           (Issue #5751).
    * - `rejected_by_audit`  — script applied a bump but the post-bump
    *                           quality gate only passed without it. Set
@@ -161,7 +163,8 @@ export interface BumpDepsDeps {
   /**
    * Read the repo root's configured `minimumDependencyAge` from `deno.json`,
    * else `deno.jsonc` (Issue #5751). Must not throw — a read error is
-   * `invalid`.
+   * `invalid`, as is a file that cannot be parsed, is not a JSON object, or
+   * whose `minimumDependencyAge` has no recognisable age.
    */
   readConfiguredAge: (repoPath: string) => Promise<ConfiguredDependencyAge>;
   /**

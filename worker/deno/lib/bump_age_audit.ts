@@ -175,9 +175,10 @@ function deferredCrates(
  * `publishedAt` of `undefined` (unknown) or an unparseable timestamp
  * yields an indeterminate verdict rather than a block.
  *
- * A definitively too-young version's `reason` also names the earliest
- * time it becomes eligible (publish time + floor, ISO-8601 UTC), so the
- * wait is stated at selection time (Issue #5751).
+ * A definitively too-young version's `reason` also names its
+ * `earliest eligibility <ISO>` (publish time + floor, ISO-8601 UTC), the one
+ * phrase the CI recheck parser reads, so the wait is stated at selection time
+ * (Issue #5751).
  */
 export function evaluateSpecifierAge(
   spec: BumpedSpecifier,
@@ -215,7 +216,7 @@ export function evaluateSpecifierAge(
     reason: eligible
       ? `${label(spec)} is ${ageText} (>= ${floor}h quarantine).`
       : `${label(spec)} is only ${ageText} (< ${floor}h quarantine); ` +
-        `eligible from ${
+        `earliest eligibility ${
           new Date(publishedMs + floor * 3_600_000).toISOString()
         }.`,
   };

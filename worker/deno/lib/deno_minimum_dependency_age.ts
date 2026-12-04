@@ -149,8 +149,9 @@ export function readConfiguredMinimumDependencyAge(
   let parsed: unknown;
   try {
     parsed = JSON.parse(stripJsonc(configText));
-  } catch {
-    return invalid("the file cannot be parsed");
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return invalid(`the file cannot be parsed (${message.slice(0, 120)})`);
   }
   if (
     parsed === null || typeof parsed !== "object" || Array.isArray(parsed)

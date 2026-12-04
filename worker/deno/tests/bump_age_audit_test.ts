@@ -173,15 +173,21 @@ Deno.test("Issue #5751 - a too-young version's reason names its earliest eligibi
   const day = evaluateSpecifierAge(CHALK, published, 24, now);
   assertEquals(day.eligible, false);
   assertEquals(day.indeterminate, false);
-  assertStringIncludes(day.reason, "eligible from 2026-12-02T00:00:00.000Z");
+  assertStringIncludes(
+    day.reason,
+    "earliest eligibility 2026-12-02T00:00:00.000Z",
+  );
 
   const week = evaluateSpecifierAge(CHALK, published, 168, now);
   assertEquals(week.eligible, false);
-  assertStringIncludes(week.reason, "eligible from 2026-12-08T00:00:00.000Z");
+  assertStringIncludes(
+    week.reason,
+    "earliest eligibility 2026-12-08T00:00:00.000Z",
+  );
 
   const old = evaluateSpecifierAge(CHALK, "2026-11-29T00:00:00Z", 24, now);
   assertEquals(old.eligible, true);
-  assertEquals(old.reason.includes("eligible from"), false);
+  assertEquals(old.reason.includes("earliest eligibility"), false);
 });
 
 Deno.test("evaluateSpecifierAge - an unknown publish time is indeterminate", () => {
