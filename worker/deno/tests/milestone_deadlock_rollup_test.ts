@@ -496,6 +496,13 @@ function raiseOptions(
   armCreatedPr: ReturnType<typeof deploymentGh>["armCreatedPr"],
 ) {
   return {
+    refusedLabels: [
+      "needs-revision",
+      "refine-issue",
+      "planning",
+      "question",
+      "needs-human",
+    ],
     repo: REPO,
     defaultBranch: "main",
     openMilestones: ["M"],

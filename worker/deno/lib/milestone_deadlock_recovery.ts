@@ -66,7 +66,6 @@ import {
   type MilestoneDependencyGraph,
 } from "./milestone_deadlock.ts";
 import type { GhCommandFn } from "./milestone_partial_rollup.ts";
-import { BLOCKING_LABELS } from "./idle_detect_diagnostics.ts";
 
 /** What the worker recorded for a blocker. */
 export type RecoveryAction = "detach" | "owner-question" | "cycle-order";
@@ -360,9 +359,9 @@ export interface StalledCycle {
 const GRAPH_REPO = "milestone-graph";
 
 /**
- * A cross-repo `owner/repo#N` reference as a blocker. The scan does not read
- * other repositories, so its state is unknown; it is kept as blocking, which
- * fails safe by holding the cycle member back.
+ * A cross-repo `owner/repo#N` reference as a blocker. The graph builder keeps
+ * a reference only while it is open or its state cannot be read (as work
+ * selection does), so every reference reaching here blocks.
  */
 function externalBlocker(ref: string): DependencyBlocker {
   const at = ref.lastIndexOf("#");
@@ -374,8 +373,11 @@ function externalBlocker(ref: string): DependencyBlocker {
 }
 
 /** An issue carrying a label work selection refuses. */
-function isRefused(issue: DeadlockOpenIssue): boolean {
-  return (issue.labels ?? []).some((l) => BLOCKING_LABELS.includes(l));
+function isRefused(
+  issue: DeadlockOpenIssue,
+  refusedLabels: readonly string[],
+): boolean {
+  return (issue.labels ?? []).some((l) => refusedLabels.includes(l));
 }
 
 /**
@@ -385,18 +387,20 @@ function isRefused(issue: DeadlockOpenIssue): boolean {
  * graph: open `Depends on` issues, closed `Depends on` dependencies held by the
  * cross-milestone hold (Issue #2173, via `crossMilestoneHeldDependencies`),
  * deployment prerequisites that are open or not in `deployedDependencies`, and
- * cross-repo references. An issue carrying a label work selection refuses is
+ * cross-repo references still open or unreadable. An issue carrying a label
+ * work selection refuses (the configured names in `refusedLabels`) is
  * never released, and is left out of the graph as work selection leaves it
  * out of its cycle graph (`filterAndSort` drops it), so a wait on it is an
  * off-cycle blocker. The scan reads every open issue rather than work selection's
  * candidate set, so the pickup label, assignees, PR, deferral and in-flight
  * gates are not modelled. Sub-issues are not modelled. A cross-repo dependency
- * is treated as blocking whatever its state. So the scan can call a member
- * releasable that work selection does not yet pick up, or hold one back on a
- * closed cross-repo dependency.
+ * blocks while it is open or its state cannot be read, as in work selection.
+ * So the scan can call a member releasable that work selection does not yet
+ * pick up.
  */
 export function orderingReleasable(
   graph: MilestoneDependencyGraph,
+  refusedLabels: readonly string[],
 ): Set<number> {
   const open = new Set(graph.openIssues.map((i) => i.number));
   const deployed = new Set(graph.deployedDependencies ?? []);
@@ -407,7 +411,9 @@ export function orderingReleasable(
     graph.openIssues.map((i) => [i.number, i]),
   );
   const nodeSet = new Set(
-    graph.openIssues.filter((i) => !isRefused(i)).map((i) => i.number),
+    graph.openIssues.filter((i) => !isRefused(i, refusedLabels)).map((i) =>
+      i.number
+    ),
   );
   const nodes: DependencyNode[] = graph.openIssues.filter((i) =>
     nodeSet.has(i.number)
@@ -419,7 +425,7 @@ export function orderingReleasable(
   const blockersOf = (issueNumber: number): DependencyBlocker[] | undefined => {
     const issue = byNumber.get(issueNumber);
     if (!issue) return undefined;
-    if (isRefused(issue)) return undefined;
+    if (isRefused(issue, refusedLabels)) return undefined;
     const blockers: DependencyBlocker[] = [];
     for (const d of new Set(issue.dependsOn)) {
       if (open.has(d)) {
@@ -538,8 +544,9 @@ function findLoops(graph: MilestoneDependencyGraph): StalledCycle[] {
  */
 export function detectDeploymentCycles(
   graph: MilestoneDependencyGraph,
+  refusedLabels: readonly string[],
 ): StalledCycle[] {
-  const releasable = orderingReleasable(graph);
+  const releasable = orderingReleasable(graph, refusedLabels);
   return findLoops(graph).filter((loop) =>
     loop.edges.some((e) => e.kind === "deployment") &&
     !loop.members.some((m) => releasable.has(m))
@@ -563,8 +570,9 @@ export interface OrderedCycle extends StalledCycle {
  */
 export function detectOrderedCycles(
   graph: MilestoneDependencyGraph,
+  refusedLabels: readonly string[],
 ): OrderedCycle[] {
-  const releasable = orderingReleasable(graph);
+  const releasable = orderingReleasable(graph, refusedLabels);
   const ordered: OrderedCycle[] = [];
   for (const loop of findLoops(graph)) {
     if (loop.edges.some((e) => e.kind === "deployment")) continue;

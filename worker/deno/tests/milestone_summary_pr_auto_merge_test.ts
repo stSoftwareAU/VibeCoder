@@ -160,6 +160,13 @@ function deps(
   overrides: Partial<MilestoneCompletionDeps> = {},
 ): MilestoneCompletionDeps {
   return {
+    refusedLabels: [
+      "needs-revision",
+      "refine-issue",
+      "planning",
+      "question",
+      "needs-human",
+    ],
     repos: [REPO],
     ghCommandFn: gh,
     log: (msg: string, level?: string) => {

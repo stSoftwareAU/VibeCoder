@@ -1,4 +1,5 @@
 import { prBaseCompareRef } from "./git_push.ts";
+import { refusedLabelNames } from "./issue_filter.ts";
 import { agentTranscriptDir, agentTranscriptPath } from "./agent_transcript.ts";
 import { createScheduledTranscriptScan } from "./agent_transcript_scan.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -4421,6 +4422,7 @@ export async function createProductionRunCoreDeps(
           config.serviceAccounts ?? [],
           config.repoConfig,
           maintenanceAuthors,
+          refusedLabelNames(config),
           issueCache,
         );
         return { ok: true, value: undefined };
@@ -7668,6 +7670,7 @@ async function checkAndHandleMilestoneCompletionsFn(
   serviceAccounts: string[],
   repoConfigs: Record<string, RepoConfig> | undefined,
   fleetAuthors: readonly string[],
+  refusedLabels: readonly string[],
   cache?: IssueCache,
 ): Promise<void> {
   const { checkAndHandleMilestoneCompletions } = await import(
@@ -7676,6 +7679,7 @@ async function checkAndHandleMilestoneCompletionsFn(
   const { getGithubUser } = await import("./claude_runner.ts");
   const result = await checkAndHandleMilestoneCompletions({
     repos,
+    refusedLabels,
     ghCommandFn: runGhCommand,
     defaultBranchFn: getRepoDefaultBranch,
     cache,

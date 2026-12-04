@@ -43,7 +43,8 @@ export interface DeadlockOpenIssue {
   labels?: readonly string[];
   /**
    * Cross-repo `owner/repo#N` dependency references (Issue #5725). The hold
-   * ignores them; the ordering rule treats each as blocking.
+   * ignores them; the ordering rule treats each as blocking while it is open
+   * or its state cannot be read (closed ones are dropped), as work selection does.
    */
   externalDependsOn?: readonly string[];
 }

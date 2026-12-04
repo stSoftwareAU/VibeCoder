@@ -82,6 +82,48 @@ import {
 const OPEN_ISSUES_LIMIT = 200;
 
 /**
+ * The cross-repo `owner/repo#N` references that still block: open, or whose
+ * state cannot be read (fail safe, as work selection's `getIssueState` gate
+ * does). Each distinct reference is read once; a `closed` answer drops it. A
+ * failed or unrecognised answer keeps it with one warn line (Issue #5725).
+ */
+async function resolveOpenExternalRefs(
+  refs: readonly string[],
+  ghCommandFn: GhCommandFn,
+  log: (m: string) => void,
+): Promise<Set<string>> {
+  const blocking = new Set<string>();
+  for (const ref of new Set(refs)) {
+    const at = ref.lastIndexOf("#");
+    const slug = ref.slice(0, at);
+    const number = ref.slice(at + 1);
+    let cause: string | undefined;
+    try {
+      const state = (await ghCommandFn([
+        "api",
+        `repos/${slug}/issues/${number}`,
+        "--jq",
+        ".state",
+      ])).trim();
+      if (state === "closed") continue;
+      if (state !== "open") cause = `unexpected state ${JSON.stringify(state)}`;
+    } catch (err) {
+      cause = err instanceof Error ? err.message : String(err);
+    }
+    if (cause !== undefined) {
+      logAt(
+        log,
+        "warn",
+        `could not read the state of cross-repo dependency ${ref}; ` +
+          `treating it as blocking: ${cause} (Issue #5725)`,
+      );
+    }
+    blocking.add(ref);
+  }
+  return blocking;
+}
+
+/**
  * Build the {@link MilestoneDependencyGraph} the deadlock detector reads,
  * from live open and (when needed) closed issue listings.
  *
@@ -90,8 +132,11 @@ const OPEN_ISSUES_LIMIT = 200;
  * cross-repo `Depends on owner/repo#N` reference is dropped here exactly as
  * `isDependencyBlocked` drops it in `issue_finder_common.ts`. Those references
  * are kept, as `owner/repo#N`, in each open issue's `externalDependsOn`, where
- * the ordering rule reads them (Issue #5725). Each open issue also carries its
- * label names, which the ordering rule reads.
+ * the ordering rule reads them (Issue #5725). Each distinct reference is read
+ * once with `gh api repos/<owner>/<repo>/issues/<n> --jq .state`: a closed one
+ * is dropped, an open or unreadable one is kept (and an unreadable one is
+ * warned about), so it blocks as in work selection. Each open issue also
+ * carries its label names, which the ordering rule reads.
  *
  * `Requires deployment of #N` and `Depends on deployment of #N` lines are read
  * into each open issue's `requiresDeploymentOf` (Issue #5725). They resolve
@@ -131,7 +176,7 @@ export async function buildMilestoneDependencyGraph(
     ghCommandFn,
   );
 
-  const openIssues = openIssuesRaw.map((issue) => {
+  const openIssuesWithRefs = openIssuesRaw.map((issue) => {
     const body = issue.body ?? "";
     const refs = extractDependencyReferencesDetailed(body);
     const dependsOn = refs
@@ -153,6 +198,18 @@ export async function buildMilestoneDependencyGraph(
       externalDependsOn,
     };
   });
+
+  const openExternal = await resolveOpenExternalRefs(
+    openIssuesWithRefs.flatMap((i) => i.externalDependsOn),
+    ghCommandFn,
+    log,
+  );
+  const openIssues = openIssuesWithRefs.map((issue) => ({
+    ...issue,
+    externalDependsOn: issue.externalDependsOn.filter((r) =>
+      openExternal.has(r)
+    ),
+  }));
 
   const openNumbers = new Set(openIssues.map((issue) => issue.number));
   const candidates = new Set<number>();
@@ -421,6 +478,11 @@ export interface DeadlockRollupOptions {
    * claim rule; a rejection fails that deadlock's rollup loudly.
    */
   readDeliveredIssues: (milestone: string) => Promise<readonly number[]>;
+  /**
+   * The label names work selection refuses (`refusedLabelNames(config)`), so
+   * the ordering the scan reports agrees with work selection (Issue #5725).
+   */
+  refusedLabels: readonly string[];
 }
 
 /**
@@ -627,7 +689,7 @@ export async function raiseDeadlockPartialRollups(
       );
     }
   }
-  for (const cycle of detectDeploymentCycles(graph)) {
+  for (const cycle of detectDeploymentCycles(graph, o.refusedLabels)) {
     const loop = cycle.members.map((n) => `#${n}`).join(", ");
     try {
       const fingerprint = await blockerFingerprint(cycleCanonical(cycle));
@@ -677,7 +739,7 @@ export async function raiseDeadlockPartialRollups(
       );
     }
   }
-  for (const cycle of detectOrderedCycles(graph)) {
+  for (const cycle of detectOrderedCycles(graph, o.refusedLabels)) {
     const loop = cycle.members.map((n) => `#${n}`).join(", ");
     try {
       const fingerprint = await blockerFingerprint(

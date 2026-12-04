@@ -5,6 +5,7 @@
  */
 
 import { assertEquals, assertMatch, assertStringIncludes } from "@std/assert";
+import { refusedLabelNames } from "../lib/issue_filter.ts";
 import {
   blockerFingerprint,
   canDetachVerification,
@@ -101,10 +102,18 @@ Deno.test("parseRecoveryMarker - only the first line counts", () => {
 });
 
 Deno.test("detectDeploymentCycles - finds loops with a deployment edge only", () => {
-  const cycle = detectDeploymentCycles(graphOf([
-    { number: 20, milestone: null, dependsOn: [], requiresDeploymentOf: [21] },
-    { number: 21, milestone: null, dependsOn: [20] },
-  ]));
+  const cycle = detectDeploymentCycles(
+    graphOf([
+      {
+        number: 20,
+        milestone: null,
+        dependsOn: [],
+        requiresDeploymentOf: [21],
+      },
+      { number: 21, milestone: null, dependsOn: [20] },
+    ]),
+    REFUSED_LABELS,
+  );
   assertEquals(cycle, [{
     members: [20, 21],
     edges: [
@@ -114,41 +123,58 @@ Deno.test("detectDeploymentCycles - finds loops with a deployment edge only", ()
   }]);
 
   assertEquals(
-    detectDeploymentCycles(graphOf([
-      { number: 30, milestone: null, dependsOn: [31] },
-      { number: 31, milestone: null, dependsOn: [30] },
-    ])),
+    detectDeploymentCycles(
+      graphOf([
+        { number: 30, milestone: null, dependsOn: [31] },
+        { number: 31, milestone: null, dependsOn: [30] },
+      ]),
+      REFUSED_LABELS,
+    ),
     [],
   );
   assertEquals(
-    detectDeploymentCycles(graphOf([
-      {
-        number: 40,
-        milestone: null,
-        dependsOn: [],
-        requiresDeploymentOf: [41],
-      },
-      { number: 41, milestone: null, dependsOn: [] },
-    ])),
+    detectDeploymentCycles(
+      graphOf([
+        {
+          number: 40,
+          milestone: null,
+          dependsOn: [],
+          requiresDeploymentOf: [41],
+        },
+        { number: 41, milestone: null, dependsOn: [] },
+      ]),
+      REFUSED_LABELS,
+    ),
     [],
   );
-  const three = detectDeploymentCycles(graphOf([
-    { number: 50, milestone: null, dependsOn: [51] },
-    { number: 51, milestone: null, dependsOn: [], requiresDeploymentOf: [52] },
-    { number: 52, milestone: null, dependsOn: [50] },
-  ]));
+  const three = detectDeploymentCycles(
+    graphOf([
+      { number: 50, milestone: null, dependsOn: [51] },
+      {
+        number: 51,
+        milestone: null,
+        dependsOn: [],
+        requiresDeploymentOf: [52],
+      },
+      { number: 52, milestone: null, dependsOn: [50] },
+    ]),
+    REFUSED_LABELS,
+  );
   assertEquals(three.map((c) => c.members), [[50, 51, 52]]);
   assertEquals(three[0]!.edges.length, 3);
   // An edge to a closed (non-open) issue is ignored.
   assertEquals(
-    detectDeploymentCycles(graphOf([
-      {
-        number: 60,
-        milestone: null,
-        dependsOn: [10],
-        requiresDeploymentOf: [10],
-      },
-    ])),
+    detectDeploymentCycles(
+      graphOf([
+        {
+          number: 60,
+          milestone: null,
+          dependsOn: [10],
+          requiresDeploymentOf: [10],
+        },
+      ]),
+      REFUSED_LABELS,
+    ),
     [],
   );
   assertStringIncludes(cycleCanonical(cycle[0]!), "cycle|#20>#21:deployment");
@@ -167,8 +193,8 @@ Deno.test("detectDeploymentCycles - a loop the ordering rule can still move is n
     },
     { number: 342, milestone: null, dependsOn: [341] },
   ]);
-  assertEquals([...orderingReleasable(movable)], [340]);
-  assertEquals(detectDeploymentCycles(movable), []);
+  assertEquals([...orderingReleasable(movable, REFUSED_LABELS)], [340]);
+  assertEquals(detectDeploymentCycles(movable, REFUSED_LABELS), []);
 
   // When the lowest member itself waits on a deployment, ordering cannot
   // release it, so the loop is stalled.
@@ -182,12 +208,15 @@ Deno.test("detectDeploymentCycles - a loop the ordering rule can still move is n
     { number: 341, milestone: null, dependsOn: [340] },
     { number: 342, milestone: null, dependsOn: [340] },
   ]);
-  assertEquals([...orderingReleasable(held)], []);
-  assertEquals(detectDeploymentCycles(held).map((c) => c.members), [[
-    340,
-    341,
-    342,
-  ]]);
+  assertEquals([...orderingReleasable(held, REFUSED_LABELS)], []);
+  assertEquals(
+    detectDeploymentCycles(held, REFUSED_LABELS).map((c) => c.members),
+    [[
+      340,
+      341,
+      342,
+    ]],
+  );
 
   // A lowest member that also waits on an open issue off the cycle is a real
   // wait, so it is not released either.
@@ -202,8 +231,8 @@ Deno.test("detectDeploymentCycles - a loop the ordering rule can still move is n
     { number: 342, milestone: null, dependsOn: [341] },
     { number: 399, milestone: null, dependsOn: [] },
   ]);
-  assertEquals([...orderingReleasable(offCycle)], []);
-  assertEquals(detectDeploymentCycles(offCycle).length, 1);
+  assertEquals([...orderingReleasable(offCycle, REFUSED_LABELS)], []);
+  assertEquals(detectDeploymentCycles(offCycle, REFUSED_LABELS).length, 1);
 });
 
 Deno.test("isDetachCandidate - lone held issue in the deadlocked milestone only", () => {
@@ -540,11 +569,21 @@ function capture() {
   };
 }
 
+/** The default refused label names, as the production config yields them. */
+const REFUSED_LABELS = refusedLabelNames({
+  needsRevisionLabel: "needs-revision",
+  refineIssueLabel: "refine-issue",
+  planningLabel: "planning",
+  questionLabel: "question",
+  needsHumanLabel: "needs-human",
+});
+
 function options(
   gh: (args: string[]) => Promise<string>,
   log: (m: string, level?: string) => void,
 ) {
   return {
+    refusedLabels: REFUSED_LABELS,
     repo: REPO,
     defaultBranch: "main",
     openMilestones: ["M"],
@@ -1109,16 +1148,16 @@ Deno.test("orderingReleasable - a closed deployment prerequisite not yet deploye
     },
     { number: 342, milestone: null, dependsOn: [341] },
   ]);
-  assertEquals([...orderingReleasable(undeployed)], []);
+  assertEquals([...orderingReleasable(undeployed, REFUSED_LABELS)], []);
   assertEquals(
-    detectDeploymentCycles(undeployed).map((c) => c.members),
+    detectDeploymentCycles(undeployed, REFUSED_LABELS).map((c) => c.members),
     [[340, 341, 342]],
   );
 
   // Positive control: the same prerequisite in production evidence releases it.
   const deployed = { ...undeployed, deployedDependencies: [10] };
-  assertEquals([...orderingReleasable(deployed)], [340]);
-  assertEquals(detectDeploymentCycles(deployed), []);
+  assertEquals([...orderingReleasable(deployed, REFUSED_LABELS)], [340]);
+  assertEquals(detectDeploymentCycles(deployed, REFUSED_LABELS), []);
 });
 
 Deno.test("orderingReleasable - a lowest member carrying a blocking label is not released (Issue #5725)", () => {
@@ -1134,15 +1173,17 @@ Deno.test("orderingReleasable - a lowest member carrying a blocking label is not
       { number: 342, milestone: null, dependsOn: [341] },
     ]);
   const refused = withLabels(["needs-human"]);
-  assertEquals([...orderingReleasable(refused)], []);
+  assertEquals([...orderingReleasable(refused, REFUSED_LABELS)], []);
   assertEquals(
-    detectDeploymentCycles(refused).map((c) => c.members),
+    detectDeploymentCycles(refused, REFUSED_LABELS).map((c) => c.members),
     [[340, 341, 342]],
   );
 
   // Positive control: a label work selection does not refuse releases it.
-  assertEquals([...orderingReleasable(withLabels(["bug"]))], [340]);
-  assertEquals(detectDeploymentCycles(withLabels(["bug"])), []);
+  assertEquals([...orderingReleasable(withLabels(["bug"]), REFUSED_LABELS)], [
+    340,
+  ]);
+  assertEquals(detectDeploymentCycles(withLabels(["bug"]), REFUSED_LABELS), []);
 });
 
 Deno.test("orderingReleasable - a refused non-lowest member is left out of the graph, so a wait on it is an off-cycle blocker (Issue #5725)", () => {
@@ -1158,15 +1199,17 @@ Deno.test("orderingReleasable - a refused non-lowest member is left out of the g
       { number: 342, milestone: null, dependsOn: [340], labels },
     ]);
   const refused = withLabels(["needs-human"]);
-  assertEquals([...orderingReleasable(refused)], []);
+  assertEquals([...orderingReleasable(refused, REFUSED_LABELS)], []);
   assertEquals(
-    detectDeploymentCycles(refused).map((c) => c.members),
+    detectDeploymentCycles(refused, REFUSED_LABELS).map((c) => c.members),
     [[340, 341, 342]],
   );
 
   // Positive control: a label work selection does not refuse keeps the node.
-  assertEquals([...orderingReleasable(withLabels(["bug"]))], [340]);
-  assertEquals(detectDeploymentCycles(withLabels(["bug"])), []);
+  assertEquals([...orderingReleasable(withLabels(["bug"]), REFUSED_LABELS)], [
+    340,
+  ]);
+  assertEquals(detectDeploymentCycles(withLabels(["bug"]), REFUSED_LABELS), []);
 });
 
 Deno.test("orderingReleasable - a lowest member with a cross-repo dependency is not released (Issue #5725)", () => {
@@ -1184,20 +1227,25 @@ Deno.test("orderingReleasable - a lowest member with a cross-repo dependency is 
   // The scan does not read other repositories, so an unknown cross-repo
   // dependency is treated as blocking.
   const blocked = withExternal(["other/repo#7"]);
-  assertEquals([...orderingReleasable(blocked)], []);
-  assertEquals(detectDeploymentCycles(blocked).length, 1);
+  assertEquals([...orderingReleasable(blocked, REFUSED_LABELS)], []);
+  assertEquals(detectDeploymentCycles(blocked, REFUSED_LABELS).length, 1);
 
   // Positive control: without the cross-repo reference the member is released.
-  assertEquals([...orderingReleasable(withExternal([]))], [340]);
-  assertEquals(detectDeploymentCycles(withExternal([])), []);
+  assertEquals([...orderingReleasable(withExternal([]), REFUSED_LABELS)], [
+    340,
+  ]);
+  assertEquals(detectDeploymentCycles(withExternal([]), REFUSED_LABELS), []);
 });
 
 Deno.test("detectOrderedCycles - a pure Depends on loop is released at its lowest member (Issue #4298)", () => {
   assertEquals(
-    detectOrderedCycles(graphOf([
-      { number: 30, milestone: null, dependsOn: [31] },
-      { number: 31, milestone: null, dependsOn: [30] },
-    ])),
+    detectOrderedCycles(
+      graphOf([
+        { number: 30, milestone: null, dependsOn: [31] },
+        { number: 31, milestone: null, dependsOn: [30] },
+      ]),
+      REFUSED_LABELS,
+    ),
     [{
       members: [30, 31],
       edges: [
@@ -1212,45 +1260,57 @@ Deno.test("detectOrderedCycles - a pure Depends on loop is released at its lowes
 Deno.test("detectOrderedCycles - deployment loops, acyclic chains and held loops are not ordered (Issue #5725)", () => {
   // A deployment loop is left to detectDeploymentCycles.
   assertEquals(
-    detectOrderedCycles(graphOf([
-      { number: 340, milestone: null, dependsOn: [341] },
-      {
-        number: 341,
-        milestone: null,
-        dependsOn: [340],
-        requiresDeploymentOf: [342],
-      },
-      { number: 342, milestone: null, dependsOn: [341] },
-    ])),
+    detectOrderedCycles(
+      graphOf([
+        { number: 340, milestone: null, dependsOn: [341] },
+        {
+          number: 341,
+          milestone: null,
+          dependsOn: [340],
+          requiresDeploymentOf: [342],
+        },
+        { number: 342, milestone: null, dependsOn: [341] },
+      ]),
+      REFUSED_LABELS,
+    ),
     [],
   );
   // An acyclic chain has no loop at all.
   assertEquals(
-    detectOrderedCycles(graphOf([
-      { number: 30, milestone: null, dependsOn: [31] },
-      { number: 31, milestone: null, dependsOn: [] },
-    ])),
+    detectOrderedCycles(
+      graphOf([
+        { number: 30, milestone: null, dependsOn: [31] },
+        { number: 31, milestone: null, dependsOn: [] },
+      ]),
+      REFUSED_LABELS,
+    ),
     [],
   );
   // The lowest member #350 waits on open #399 off the loop, so it is not
   // released. The ordering rule releases neither #351 nor #352 either, because
   // their cycle paths start at #350, so no member is released.
   assertEquals(
-    detectOrderedCycles(graphOf([
-      { number: 350, milestone: null, dependsOn: [351, 399] },
-      { number: 351, milestone: null, dependsOn: [352] },
-      { number: 352, milestone: null, dependsOn: [350] },
-      { number: 399, milestone: null, dependsOn: [] },
-    ])),
+    detectOrderedCycles(
+      graphOf([
+        { number: 350, milestone: null, dependsOn: [351, 399] },
+        { number: 351, milestone: null, dependsOn: [352] },
+        { number: 352, milestone: null, dependsOn: [350] },
+        { number: 399, milestone: null, dependsOn: [] },
+      ]),
+      REFUSED_LABELS,
+    ),
     [],
   );
   // Positive control: without the off-loop wait, #350 is released.
   assertEquals(
-    detectOrderedCycles(graphOf([
-      { number: 350, milestone: null, dependsOn: [351] },
-      { number: 351, milestone: null, dependsOn: [352] },
-      { number: 352, milestone: null, dependsOn: [350] },
-    ])).map((c) => c.released),
+    detectOrderedCycles(
+      graphOf([
+        { number: 350, milestone: null, dependsOn: [351] },
+        { number: 351, milestone: null, dependsOn: [352] },
+        { number: 352, milestone: null, dependsOn: [350] },
+      ]),
+      REFUSED_LABELS,
+    ).map((c) => c.released),
     [350],
   );
 });
@@ -1270,28 +1330,37 @@ Deno.test("orderingReleasable - a Depends on loop member held by a closed depend
     openMilestones: new Set(["A", "B"]),
     ...overrides,
   });
-  assertEquals([...orderingReleasable(crossGraph())], []);
-  assertEquals(detectOrderedCycles(crossGraph()), []);
+  assertEquals([...orderingReleasable(crossGraph(), REFUSED_LABELS)], []);
+  assertEquals(detectOrderedCycles(crossGraph(), REFUSED_LABELS), []);
 
   // Positive controls: each of these lifts the hold, so #10 is released.
   // A landed dependency does not hold.
   const landed = crossGraph({ landedDependencies: [5] });
-  assertEquals([...orderingReleasable(landed)], [10]);
-  assertEquals(detectOrderedCycles(landed).map((c) => c.released), [10]);
+  assertEquals([...orderingReleasable(landed, REFUSED_LABELS)], [10]);
+  assertEquals(
+    detectOrderedCycles(landed, REFUSED_LABELS).map((c) => c.released),
+    [10],
+  );
   // A milestone that is not open does not hold.
   const closedMilestone = crossGraph({ openMilestones: new Set(["A"]) });
-  assertEquals([...orderingReleasable(closedMilestone)], [10]);
-  assertEquals(detectOrderedCycles(closedMilestone).map((c) => c.released), [
-    10,
-  ]);
+  assertEquals([...orderingReleasable(closedMilestone, REFUSED_LABELS)], [10]);
+  assertEquals(
+    detectOrderedCycles(closedMilestone, REFUSED_LABELS).map((c) => c.released),
+    [
+      10,
+    ],
+  );
   // A dependency in the dependant's own milestone does not hold.
   const sameMilestone = crossGraph({
     closedDependencies: [{ number: 5, milestone: "A" }],
   });
-  assertEquals([...orderingReleasable(sameMilestone)], [10]);
-  assertEquals(detectOrderedCycles(sameMilestone).map((c) => c.released), [
-    10,
-  ]);
+  assertEquals([...orderingReleasable(sameMilestone, REFUSED_LABELS)], [10]);
+  assertEquals(
+    detectOrderedCycles(sameMilestone, REFUSED_LABELS).map((c) => c.released),
+    [
+      10,
+    ],
+  );
 });
 
 // ---- Graph built with the deployed-prerequisite lookup (Issue #5725) -------

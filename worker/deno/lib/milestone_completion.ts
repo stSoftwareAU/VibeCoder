@@ -105,6 +105,11 @@ export type DefaultBranchFn = (repo: string) => Promise<Result<string>>;
 export interface MilestoneCompletionDeps {
   /** Repositories to scan (owner/repo format). */
   repos: string[];
+  /**
+   * The labels work selection refuses, from `refusedLabelNames(config)`, so
+   * the deadlock scan's ordering agrees with work selection (Issue #5725).
+   */
+  refusedLabels: readonly string[];
   /** Function to execute gh CLI commands. */
   ghCommandFn: GhCommandFn;
   /**
@@ -2339,6 +2344,7 @@ export async function checkAndHandleMilestoneCompletions(
         (count) => {
           summaryPrsCreated += count;
         },
+        deps.refusedLabels,
         deps.cache,
         deps.authorOptions,
         {
@@ -2370,6 +2376,7 @@ async function processRepoMilestones(
   defaultBranchFn: DefaultBranchFn,
   log: (message: string) => void,
   onPrCreated: (count: number) => void,
+  refusedLabels: readonly string[],
   cache?: IssueCache,
   authorOptions?: AlertDedupAuthorOptions,
   arming: SummaryPrArmingInputs = { skipAutoMerge: false },
@@ -2920,6 +2927,7 @@ async function processRepoMilestones(
   try {
     await raiseDeadlockPartialRollups({
       repo,
+      refusedLabels,
       defaultBranch,
       openMilestones: milestones.map((m) => m.title),
       ghCommandFn,
