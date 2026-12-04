@@ -48,6 +48,7 @@ export function strictRefreshFixture(
         state: "OPEN",
         isDraft: false,
         baseRefName: base,
+        headRefName: "feature",
         headRefOid: head,
         autoMergeRequest: {},
         reviewDecision: state.decision,
@@ -90,6 +91,9 @@ export function strictRefreshFixture(
       if (state.refusal) throw new Error(state.refusal);
       return "{}";
     }
+    // Issue #5691: the delivered-fix check compares branch names; the fixture's
+    // branch and base change no files, so every PR is independent of the base.
+    if (args[0] === "api" && endpoint.includes("/compare/")) return "[]";
     if (endpoint.includes("/pulls?state=all")) return "1\n";
     if (endpoint.includes("/pulls/")) {
       state.mergeReads++;
