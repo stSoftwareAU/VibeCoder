@@ -1,0 +1,219 @@
+/**
+ * Agreement between the two copies of the cycle-release rule (Issue #5725).
+ *
+ * `releasedCycleMembers` owns the rule. Work selection
+ * (`collectWorkOnCandidates`) and the milestone deadlock scan
+ * (`orderingReleasable`, fed by `buildMilestoneDependencyGraph`) each derive
+ * the blockers they pass to it in their own way. Both sides here are fed the
+ * same fixture array, and the test fails if they release different members:
+ *   - a pure two-issue `work-on` loop releases the lowest member (#10) on both
+ *     sides;
+ *   - the same loop where #10 also awaits the deployment of an open issue (#12)
+ *     releases nothing on either side.
+ *
+ * Uses Australian English spelling (behaviour, colour, organisation, etc.)
+ */
+
+import { assertEquals } from "@std/assert";
+import { collectWorkOnCandidates } from "../lib/collect_work_on_candidates.ts";
+import { IssueCache } from "../lib/issue_cache.ts";
+import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
+import {
+  createIssueFetcher,
+  type FindIssuesOptions,
+} from "../lib/issue_finder_common.ts";
+import type { FilterableIssue } from "../lib/issue_filter.ts";
+import { orderingReleasable } from "../lib/milestone_deadlock_recovery.ts";
+import { buildMilestoneDependencyGraph } from "../lib/milestone_deadlock_rollup.ts";
+import type { WorkerConfig } from "../types.ts";
+
+const REPO = "owner/repo";
+
+/** One issue as both sides read it. Every issue here is open. */
+interface Fixture {
+  number: number;
+  body: string;
+  labels: string[];
+}
+
+/** Scenario fixtures. Each array is the only source for both sides. */
+const PURE_LOOP: Fixture[] = [
+  { number: 10, body: "Depends on #11", labels: ["work-on"] },
+  { number: 11, body: "Depends on #10", labels: ["work-on"] },
+];
+
+const DEPLOYMENT_HELD_LOOP: Fixture[] = [
+  {
+    number: 10,
+    body: "Depends on #11\nRequires deployment of #12",
+    labels: ["work-on"],
+  },
+  { number: 11, body: "Depends on #10", labels: ["work-on"] },
+  { number: 12, body: "Open prerequisite", labels: [] },
+];
+
+function sortNumeric(xs: number[]): number[] {
+  return [...xs].sort((a, b) => a - b);
+}
+
+function makeConfig(): WorkerConfig {
+  return {
+    ...buildDefaultWorkerConfig(),
+    fleetPrSlots: 1,
+    repos: [REPO],
+    allowedAuthors: ["alice"],
+    workOnLabel: "work-on",
+    failedLabel: "failed",
+    failedOnceLabel: "failed-once",
+    refineIssueLabel: "refine-issue",
+    planningLabel: "planning",
+    questionLabel: "question",
+    needsRevisionLabel: "needs-revision",
+    needsHumanLabel: "needs-human",
+    shuffleRepos: false,
+    workDir: Deno.makeTempDirSync({ prefix: "cycle-release-agreement-" }),
+  };
+}
+
+function toFilterable(f: Fixture): FilterableIssue {
+  return {
+    number: f.number,
+    title: `Issue #${f.number}`,
+    url: `https://github.com/${REPO}/issues/${f.number}`,
+    assignees: [],
+    labels: f.labels,
+    createdAt: "2024-06-01T00:00:00Z",
+    author: "alice",
+    milestone: "",
+    body: f.body,
+  };
+}
+
+/** The `gh issue list` row the milestone graph builder reads. */
+function listRow(f: Fixture): Record<string, unknown> {
+  return {
+    number: f.number,
+    title: `Issue #${f.number}`,
+    url: `https://github.com/${REPO}/issues/${f.number}`,
+    assignees: [],
+    labels: f.labels.map((name) => ({ name })),
+    createdAt: "2024-06-01T00:00:00Z",
+    updatedAt: "2024-06-01T00:00:00Z",
+    author: { login: "alice" },
+    milestone: null,
+    body: f.body,
+  };
+}
+
+/** Fake `gh` serving the work-selection reads for the fixtures. */
+function collectGh(fixtures: Fixture[]): (args: string[]) => Promise<string> {
+  const byNumber = new Map(fixtures.map((f) => [f.number, f]));
+  const timeline = [{
+    event: "labeled",
+    label: { name: "work-on" },
+    actor: { login: "alice" },
+    created_at: "2024-05-01T00:00:00Z",
+  }];
+  return (args: string[]) => {
+    const command = args.join(" ");
+    if (args[0] === "issue" && args[1] === "list") {
+      return Promise.resolve(JSON.stringify(fixtures.map(listRow)));
+    }
+    const viewNum = args[0] === "issue" && args[1] === "view"
+      ? parseInt(args[2] ?? "", 10)
+      : NaN;
+    if (!Number.isNaN(viewNum)) {
+      const body = byNumber.get(viewNum)?.body ?? "";
+      if (command.includes("--json body")) {
+        return Promise.resolve(JSON.stringify({ body }));
+      }
+      if (command.includes("number,state,title")) {
+        return Promise.resolve(
+          JSON.stringify({ number: viewNum, state: "OPEN", title: "" }),
+        );
+      }
+      if (command.includes("title,body")) {
+        return Promise.resolve(
+          JSON.stringify({ title: `Issue #${viewNum}`, body }),
+        );
+      }
+    }
+    if (command.includes("/sub_issues")) return Promise.resolve("[]");
+    if (command.includes("timeline") || command.includes("timelineItems")) {
+      return Promise.resolve(JSON.stringify(timeline));
+    }
+    return Promise.resolve("[]");
+  };
+}
+
+/** Fake `gh` serving the open and closed listings the graph builder reads. */
+function graphGh(fixtures: Fixture[]): (args: string[]) => Promise<string> {
+  return (args: string[]) => {
+    if (args[0] === "issue" && args[1] === "list" && args.includes("open")) {
+      return Promise.resolve(JSON.stringify(fixtures.map(listRow)));
+    }
+    if (args[0] === "issue" && args[1] === "list" && args.includes("closed")) {
+      return Promise.resolve("[]");
+    }
+    return Promise.reject(new Error(`unexpected gh ${args.join(" ")}`));
+  };
+}
+
+/** Members work selection releases from the cycle (its candidates). */
+async function releasedByCollect(fixtures: Fixture[]): Promise<number[]> {
+  const gh = collectGh(fixtures);
+  const cache = new IssueCache(
+    Deno.makeTempDirSync({ prefix: "cycle-release-agreement-cache-" }),
+    600,
+  );
+  const options: FindIssuesOptions = {
+    githubUser: "bot",
+    ghCommandFn: gh,
+    cache,
+  };
+  const result = await collectWorkOnCandidates(
+    REPO,
+    makeConfig(),
+    options,
+    [],
+    fixtures.map(toFilterable),
+    createIssueFetcher(gh),
+    [],
+  );
+  return sortNumeric(result.candidates.map((c) => c.number));
+}
+
+/** Members the milestone deadlock scan releases from the cycle. */
+async function releasedByOrdering(fixtures: Fixture[]): Promise<number[]> {
+  const graph = await buildMilestoneDependencyGraph(
+    REPO,
+    [],
+    graphGh(fixtures),
+    () => {},
+  );
+  return sortNumeric([...orderingReleasable(graph)]);
+}
+
+Deno.test(
+  "cycle release agreement - a pure two-issue loop releases the lowest member on both sides (Issue #5725)",
+  async () => {
+    const collected = await releasedByCollect(PURE_LOOP);
+    const ordered = await releasedByOrdering(PURE_LOOP);
+
+    assertEquals(collected, [10]);
+    assertEquals(ordered, [10]);
+    assertEquals(ordered, collected, "both copies release the same member");
+  },
+);
+
+Deno.test(
+  "cycle release agreement - a loop member held by an open deployment prerequisite is released by neither side (Issue #5725)",
+  async () => {
+    const collected = await releasedByCollect(DEPLOYMENT_HELD_LOOP);
+    const ordered = await releasedByOrdering(DEPLOYMENT_HELD_LOOP);
+
+    assertEquals(collected, []);
+    assertEquals(ordered, []);
+    assertEquals(ordered, collected, "both copies release the same member");
+  },
+);

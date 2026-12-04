@@ -11,17 +11,22 @@ import {
   cycleCanonical,
   deadlockCanonical,
   detectDeploymentCycles,
+  detectOrderedCycles,
   isDetachCandidate,
   orderingReleasable,
   parseRecoveryMarker,
   postRecoveryComment,
   recoveryMarker,
+  type StalledCycle,
 } from "../lib/milestone_deadlock_recovery.ts";
 import type {
   MilestoneDeadlock,
   MilestoneDependencyGraph,
 } from "../lib/milestone_deadlock.ts";
-import { raiseDeadlockPartialRollups } from "../lib/milestone_deadlock_rollup.ts";
+import {
+  buildMilestoneDependencyGraph,
+  raiseDeadlockPartialRollups,
+} from "../lib/milestone_deadlock_rollup.ts";
 import { partialRollupMarker } from "../lib/milestone_partial_rollup.ts";
 
 const REPO = "owner/repo";
@@ -278,6 +283,8 @@ interface FakeIssue {
   milestone: string | null;
   state: "OPEN" | "CLOSED";
   comments: { author: string; body: string; id?: number }[];
+  /** Label names on the issue; absent means none. */
+  labels?: string[];
 }
 
 function makeFake(issues: FakeIssue[]) {
@@ -306,6 +313,13 @@ function makeFake(issues: FakeIssue[]) {
     extraMilestoneOpen: [] as number[],
     repoListingMilestones: new Map<number, string>(),
     milestoneListingRaw: undefined as string | undefined,
+    // The one production deployment the fake reports (id 42), with its latest
+    // status; unset means no production deployment.
+    productionDeployment: undefined as
+      | { sha: string; status: string }
+      | undefined,
+    // Compare statuses by endpoint path, for the `--jq .status` ancestry checks.
+    compareStatus: new Map<string, string>(),
   };
   const waiting: (() => void)[] = [];
   const gh = async (args: string[]): Promise<string> => {
@@ -346,7 +360,7 @@ function makeFake(issues: FakeIssue[]) {
           number: i.number,
           title: `Issue #${i.number}`,
           assignees: [],
-          labels: [],
+          labels: (i.labels ?? []).map((name) => ({ name })),
           createdAt: "2024-01-01T00:00:00Z",
           milestone:
             (state.repoListingMilestones.get(i.number) ?? i.milestone) === null
@@ -473,7 +487,31 @@ function makeFake(issues: FakeIssue[]) {
       return Promise.resolve("closed");
     }
     if (args[0] === "api" && path.includes("/deployments?")) {
-      return Promise.resolve("[]");
+      const d = state.productionDeployment;
+      return Promise.resolve(JSON.stringify(
+        d
+          ? [{
+            id: 42,
+            sha: d.sha,
+            environment: "production",
+            production_environment: true,
+          }]
+          : [],
+      ));
+    }
+    if (
+      args[0] === "api" &&
+      path === `repos/${REPO}/deployments/42/statuses?per_page=1`
+    ) {
+      return Promise.resolve(JSON.stringify([{
+        state: state.productionDeployment?.status ?? "pending",
+      }]));
+    }
+    if (
+      args[0] === "api" && path.includes("/compare/") &&
+      args.includes(".status") && state.compareStatus.has(path)
+    ) {
+      return Promise.resolve(state.compareStatus.get(path)!);
     }
     if (args[0] === "api" && path.includes("/git/ref/heads/")) {
       const sha = refs.get(path.split("/git/ref/heads/")[1] ?? "");
@@ -1046,4 +1084,455 @@ Deno.test("postRecoveryComment - an earlier marker by an untrusted author is not
     "mallory",
     "bot",
   ]);
+});
+
+// ---- Ordering rule shared with work selection (Issue #5725) ----------------
+
+Deno.test("orderingReleasable - a closed deployment prerequisite not yet deployed holds the lowest member (Issue #5725)", () => {
+  // #340 is the lowest member of the `Depends on` loop #340 <-> #341 and would
+  // be released, but it requires deployment of #10, which is closed and not in
+  // production evidence. #341 waits on #342 through a deployment edge, so the
+  // loop is a deployment loop.
+  const undeployed = graphOf([
+    {
+      number: 340,
+      milestone: null,
+      dependsOn: [341],
+      requiresDeploymentOf: [10],
+    },
+    {
+      number: 341,
+      milestone: null,
+      dependsOn: [340],
+      requiresDeploymentOf: [342],
+    },
+    { number: 342, milestone: null, dependsOn: [341] },
+  ]);
+  assertEquals([...orderingReleasable(undeployed)], []);
+  assertEquals(
+    detectDeploymentCycles(undeployed).map((c) => c.members),
+    [[340, 341, 342]],
+  );
+
+  // Positive control: the same prerequisite in production evidence releases it.
+  const deployed = { ...undeployed, deployedDependencies: [10] };
+  assertEquals([...orderingReleasable(deployed)], [340]);
+  assertEquals(detectDeploymentCycles(deployed), []);
+});
+
+Deno.test("orderingReleasable - a lowest member carrying a blocking label is not released (Issue #5725)", () => {
+  const withLabels = (labels: string[]) =>
+    graphOf([
+      { number: 340, milestone: null, dependsOn: [341], labels },
+      {
+        number: 341,
+        milestone: null,
+        dependsOn: [340],
+        requiresDeploymentOf: [342],
+      },
+      { number: 342, milestone: null, dependsOn: [341] },
+    ]);
+  const refused = withLabels(["needs-human"]);
+  assertEquals([...orderingReleasable(refused)], []);
+  assertEquals(
+    detectDeploymentCycles(refused).map((c) => c.members),
+    [[340, 341, 342]],
+  );
+
+  // Positive control: a label work selection does not refuse releases it.
+  assertEquals([...orderingReleasable(withLabels(["bug"]))], [340]);
+  assertEquals(detectDeploymentCycles(withLabels(["bug"])), []);
+});
+
+Deno.test("orderingReleasable - a lowest member with a cross-repo dependency is not released (Issue #5725)", () => {
+  const withExternal = (externalDependsOn: string[]) =>
+    graphOf([
+      { number: 340, milestone: null, dependsOn: [341], externalDependsOn },
+      {
+        number: 341,
+        milestone: null,
+        dependsOn: [340],
+        requiresDeploymentOf: [342],
+      },
+      { number: 342, milestone: null, dependsOn: [341] },
+    ]);
+  // The scan does not read other repositories, so an unknown cross-repo
+  // dependency is treated as blocking.
+  const blocked = withExternal(["other/repo#7"]);
+  assertEquals([...orderingReleasable(blocked)], []);
+  assertEquals(detectDeploymentCycles(blocked).length, 1);
+
+  // Positive control: without the cross-repo reference the member is released.
+  assertEquals([...orderingReleasable(withExternal([]))], [340]);
+  assertEquals(detectDeploymentCycles(withExternal([])), []);
+});
+
+Deno.test("detectOrderedCycles - a pure Depends on loop is released at its lowest member (Issue #4298)", () => {
+  assertEquals(
+    detectOrderedCycles(graphOf([
+      { number: 30, milestone: null, dependsOn: [31] },
+      { number: 31, milestone: null, dependsOn: [30] },
+    ])),
+    [{
+      members: [30, 31],
+      edges: [
+        { from: 30, to: 31, kind: "depends-on" },
+        { from: 31, to: 30, kind: "depends-on" },
+      ],
+      released: 30,
+    }],
+  );
+});
+
+Deno.test("detectOrderedCycles - deployment loops, acyclic chains and held loops are not ordered (Issue #5725)", () => {
+  // A deployment loop is left to detectDeploymentCycles.
+  assertEquals(
+    detectOrderedCycles(graphOf([
+      { number: 340, milestone: null, dependsOn: [341] },
+      {
+        number: 341,
+        milestone: null,
+        dependsOn: [340],
+        requiresDeploymentOf: [342],
+      },
+      { number: 342, milestone: null, dependsOn: [341] },
+    ])),
+    [],
+  );
+  // An acyclic chain has no loop at all.
+  assertEquals(
+    detectOrderedCycles(graphOf([
+      { number: 30, milestone: null, dependsOn: [31] },
+      { number: 31, milestone: null, dependsOn: [] },
+    ])),
+    [],
+  );
+  // The lowest member #350 waits on open #399 off the loop, so it is not
+  // released. The ordering rule releases neither #351 nor #352 either, because
+  // their cycle paths start at #350, so no member is released.
+  assertEquals(
+    detectOrderedCycles(graphOf([
+      { number: 350, milestone: null, dependsOn: [351, 399] },
+      { number: 351, milestone: null, dependsOn: [352] },
+      { number: 352, milestone: null, dependsOn: [350] },
+      { number: 399, milestone: null, dependsOn: [] },
+    ])),
+    [],
+  );
+  // Positive control: without the off-loop wait, #350 is released.
+  assertEquals(
+    detectOrderedCycles(graphOf([
+      { number: 350, milestone: null, dependsOn: [351] },
+      { number: 351, milestone: null, dependsOn: [352] },
+      { number: 352, milestone: null, dependsOn: [350] },
+    ])).map((c) => c.released),
+    [350],
+  );
+});
+
+Deno.test("orderingReleasable - a Depends on loop member held by a closed dependency in another open milestone is not released (Issue #2173)", () => {
+  // #10 and #11 form a pure Depends on loop in milestone A. #10 also depends on
+  // closed #5 in milestone B, which is still open and has not landed, so work
+  // selection holds #10 and the ordering rule must not release it.
+  const crossGraph = (
+    overrides: Partial<MilestoneDependencyGraph> = {},
+  ): MilestoneDependencyGraph => ({
+    openIssues: [
+      { number: 10, milestone: "A", dependsOn: [11, 5] },
+      { number: 11, milestone: "A", dependsOn: [10] },
+    ],
+    closedDependencies: [{ number: 5, milestone: "B" }],
+    openMilestones: new Set(["A", "B"]),
+    ...overrides,
+  });
+  assertEquals([...orderingReleasable(crossGraph())], []);
+  assertEquals(detectOrderedCycles(crossGraph()), []);
+
+  // Positive controls: each of these lifts the hold, so #10 is released.
+  // A landed dependency does not hold.
+  const landed = crossGraph({ landedDependencies: [5] });
+  assertEquals([...orderingReleasable(landed)], [10]);
+  assertEquals(detectOrderedCycles(landed).map((c) => c.released), [10]);
+  // A milestone that is not open does not hold.
+  const closedMilestone = crossGraph({ openMilestones: new Set(["A"]) });
+  assertEquals([...orderingReleasable(closedMilestone)], [10]);
+  assertEquals(detectOrderedCycles(closedMilestone).map((c) => c.released), [
+    10,
+  ]);
+  // A dependency in the dependant's own milestone does not hold.
+  const sameMilestone = crossGraph({
+    closedDependencies: [{ number: 5, milestone: "A" }],
+  });
+  assertEquals([...orderingReleasable(sameMilestone)], [10]);
+  assertEquals(detectOrderedCycles(sameMilestone).map((c) => c.released), [
+    10,
+  ]);
+});
+
+// ---- Graph built with the deployed-prerequisite lookup (Issue #5725) -------
+
+Deno.test("buildMilestoneDependencyGraph - carries labels and cross-repo refs, and reports deployed prerequisites from the lookup (Issue #5725)", async () => {
+  const fake = makeFake([{
+    number: 20,
+    body: "Requires deployment of #10\nDepends on other/repo#7",
+    milestone: "M",
+    state: "OPEN",
+    comments: [],
+    labels: ["needs-human"],
+  }]);
+  const { log } = capture();
+  const graph = await buildMilestoneDependencyGraph(
+    REPO,
+    ["M"],
+    fake.gh,
+    log,
+    undefined,
+    undefined,
+    (n) => Promise.resolve(n === 10),
+  );
+
+  const issue = graph.openIssues[0]!;
+  assertEquals(issue.labels, ["needs-human"]);
+  assertEquals(issue.externalDependsOn, ["other/repo#7"]);
+  assertEquals(issue.dependsOn, []);
+  assertEquals(graph.closedDependencies, [{ number: 10, milestone: "M" }]);
+  assertEquals(graph.deployedDependencies, [10]);
+});
+
+Deno.test("buildMilestoneDependencyGraph - a deployment lookup that throws leaves the prerequisite out and logs a warning (Issue #5725)", async () => {
+  const fake = makeFake([{
+    number: 20,
+    body: "Requires deployment of #10",
+    milestone: "M",
+    state: "OPEN",
+    comments: [],
+  }]);
+  const { log, lines } = capture();
+  const graph = await buildMilestoneDependencyGraph(
+    REPO,
+    ["M"],
+    fake.gh,
+    log,
+    undefined,
+    undefined,
+    () => Promise.reject(new Error("HTTP 502 Bad Gateway")),
+  );
+
+  assertEquals(graph.deployedDependencies, []);
+  const warn = lines.find((l) =>
+    l.level === "warn" && l.message.includes("#10")
+  );
+  assertStringIncludes(warn?.message ?? "", "HTTP 502 Bad Gateway");
+});
+
+// ---- Pure `Depends on` loops get one cycle-order record (Issue #5725) ------
+
+/** The pure two-member loop #60 <-> #61, fresh on every call. */
+function pureLoopIssues(): FakeIssue[] {
+  return [
+    {
+      number: 60,
+      body: "Depends on #61",
+      milestone: null,
+      state: "OPEN",
+      comments: [],
+    },
+    {
+      number: 61,
+      body: "Depends on #60",
+      milestone: null,
+      state: "OPEN",
+      comments: [],
+    },
+  ];
+}
+
+const PURE_LOOP: StalledCycle = {
+  members: [60, 61],
+  edges: [
+    { from: 60, to: 61, kind: "depends-on" },
+    { from: 61, to: 60, kind: "depends-on" },
+  ],
+};
+
+Deno.test("raiseDeadlockPartialRollups - a pure Depends on loop gets one cycle-order record on its lowest member, and a restart adds nothing (Issue #5725)", async () => {
+  const fake = makeFake(pureLoopIssues());
+  const { log, lines } = capture();
+  await raiseDeadlockPartialRollups(options(fake.gh, log));
+
+  const lowest = fake.byNumber.get(60)!;
+  assertEquals(lowest.comments.length, 1);
+  const body = lowest.comments[0]!.body;
+  assertMatch(
+    body.split("\n")[0]!,
+    /^<!-- vibe-deadlock-recovery fingerprint="[0-9a-f]{12}" action="cycle-order" -->$/,
+  );
+  assertStringIncludes(body, "- #60 depends on #61");
+  assertStringIncludes(body, "- #61 depends on #60");
+  assertStringIncludes(body, "Issue #4298");
+  assertStringIncludes(
+    body,
+    "#60 is the member to work first: the other members wait on it as ordinary dependencies",
+  );
+  assertStringIncludes(
+    body,
+    "Work selection picks it up only when it is otherwise claimable (for example, it carries a pickup label and is unassigned).",
+  );
+  assertEquals(fake.byNumber.get(61)!.comments, []);
+  for (const n of [60, 61]) {
+    const issue = fake.byNumber.get(n)!;
+    assertEquals([issue.milestone, issue.body, issue.state], [
+      null,
+      `Depends on #${n === 60 ? 61 : 60}`,
+      "OPEN",
+    ]);
+  }
+  assertEquals(fake.prs.length, 0);
+  assertEquals(
+    lines.some((l) =>
+      l.message.startsWith("Recorded the ordering of the loop <#60, #61>") &&
+      l.message.includes("the ordering rule puts #60 first")
+    ),
+    true,
+  );
+
+  const recorded = snapshot(fake);
+  await raiseDeadlockPartialRollups(options(fake.gh, log));
+  assertEquals(snapshot(fake), recorded);
+  assertEquals(
+    lines.some((l) =>
+      l.message.includes("Ordering of the loop <#60, #61>") &&
+      l.message.includes("already recorded")
+    ),
+    true,
+  );
+});
+
+Deno.test("raiseDeadlockPartialRollups - two concurrent scans settle to one cycle-order record (Issue #5725)", async () => {
+  const fake = makeFake(pureLoopIssues());
+  fake.state.commentBarrier = 2;
+  const { log } = capture();
+  await Promise.all([
+    raiseDeadlockPartialRollups(options(fake.gh, log)),
+    raiseDeadlockPartialRollups(options(fake.gh, log)),
+  ]);
+
+  const lowest = fake.byNumber.get(60)!;
+  assertEquals(lowest.comments.length, 1);
+  assertMatch(lowest.comments[0]!.body.split("\n")[0]!, /action="cycle-order"/);
+  assertEquals(fake.byNumber.get(61)!.comments, []);
+});
+
+Deno.test("raiseDeadlockPartialRollups - a changed loop writes a new cycle-order record and keeps the old one (Issue #5725)", async () => {
+  const fake = makeFake(pureLoopIssues());
+  const { log } = capture();
+  await raiseDeadlockPartialRollups(options(fake.gh, log));
+  assertEquals(fake.byNumber.get(60)!.comments.length, 1);
+
+  // Grow the loop: #61 now waits on #62, which waits on #60.
+  fake.byNumber.get(61)!.body = "Depends on #62";
+  fake.byNumber.set(62, {
+    number: 62,
+    body: "Depends on #60",
+    milestone: null,
+    state: "OPEN",
+    comments: [],
+  });
+  await raiseDeadlockPartialRollups(options(fake.gh, log));
+
+  const records = fake.byNumber.get(60)!.comments.map((c) =>
+    parseRecoveryMarker(c.body)
+  );
+  assertEquals(records.map((r) => r?.action), [
+    "cycle-order",
+    "cycle-order",
+  ]);
+  assertEquals(records[0]?.fingerprint === records[1]?.fingerprint, false);
+  assertEquals(fake.byNumber.get(61)!.comments, []);
+  assertEquals(fake.byNumber.get(62)!.comments, []);
+});
+
+Deno.test("raiseDeadlockPartialRollups - a cycle-order marker quoted by an untrusted author does not suppress the record (Issue #5725)", async () => {
+  const fp = await blockerFingerprint(cycleCanonical(PURE_LOOP));
+  const issues = pureLoopIssues();
+  issues[0]!.comments.push({
+    author: "mallory",
+    body: recoveryMarker(fp, "cycle-order"),
+  });
+  const fake = makeFake(issues);
+  const { log } = capture();
+  await raiseDeadlockPartialRollups(options(fake.gh, log));
+
+  const lowest = fake.byNumber.get(60)!;
+  assertEquals(lowest.comments.map((c) => c.author), ["mallory", "bot"]);
+  assertEquals(
+    parseRecoveryMarker(lowest.comments[1]!.body)?.action,
+    "cycle-order",
+  );
+});
+
+// ---- Deployment loops whose lowest member has a closed prerequisite (Issue #5725)
+
+const DEPLOYED_SHA = "5555555555555555555555555555555555555e55";
+
+/**
+ * The loop #30 <-> #40: #30 and #40 depend on each other (so the ordering rule
+ * can release #30), #40 also requires deployment of open #30, and the lowest
+ * member #30 requires deployment of the closed prerequisite #10.
+ */
+function deploymentLoopIssues(): FakeIssue[] {
+  return [
+    {
+      number: 30,
+      body: "Depends on #40\n\nRequires deployment of #10",
+      milestone: null,
+      state: "OPEN",
+      comments: [],
+    },
+    {
+      number: 40,
+      body: "Depends on #30\n\nRequires deployment of #30",
+      milestone: null,
+      state: "OPEN",
+      comments: [],
+    },
+  ];
+}
+
+Deno.test("raiseDeadlockPartialRollups - a deployment loop whose lowest member's prerequisite has no production deployment gets one owner question (Issue #5725)", async () => {
+  const fake = makeFake(deploymentLoopIssues());
+  const { log } = capture();
+  await raiseDeadlockPartialRollups({
+    ...options(fake.gh, log),
+    openMilestones: [],
+  });
+
+  const lowest = fake.byNumber.get(30)!;
+  assertEquals(lowest.comments.length, 1);
+  assertMatch(
+    lowest.comments[0]!.body.split("\n")[0]!,
+    /action="owner-question"/,
+  );
+  assertEquals(fake.byNumber.get(40)!.comments, []);
+});
+
+Deno.test("raiseDeadlockPartialRollups - a deployment loop whose lowest member's prerequisite is in a successful production deployment gets no owner question (Issue #5725)", async () => {
+  const fake = makeFake(deploymentLoopIssues());
+  fake.state.productionDeployment = { sha: DEPLOYED_SHA, status: "success" };
+  fake.state.compareStatus.set(
+    `repos/${REPO}/compare/main...${DEPLOYED_SHA}`,
+    "behind",
+  );
+  fake.state.compareStatus.set(
+    `repos/${REPO}/compare/${DEPLOYED_SHA}...${M_TIP}`,
+    "behind",
+  );
+  const { log } = capture();
+  await raiseDeadlockPartialRollups({
+    ...options(fake.gh, log),
+    openMilestones: [],
+  });
+
+  assertEquals(fake.byNumber.get(30)!.comments, []);
+  assertEquals(fake.byNumber.get(40)!.comments, []);
 });

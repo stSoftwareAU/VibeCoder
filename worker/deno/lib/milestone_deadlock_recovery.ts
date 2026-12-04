@@ -1,5 +1,6 @@
 /**
- * Recovery for deadlocks a partial rollup cannot clear (Issue #5725).
+ * Recovery for deadlocks a partial rollup cannot clear (Issue #5725), and the
+ * ordering record for dependency loops work selection can order (Issue #4298).
  *
  * A verification issue that `Requires deployment of #N` is held by the
  * deployment gate until #N is in production. When that issue is the only open
@@ -8,11 +9,19 @@
  * but detaching the issue is simpler: its body is untouched, the deployment
  * gate keeps holding it, and the milestone completes normally.
  *
- * A loop among open issues has no safe exit the worker may choose: a
- * deployment edge to an open issue can only be satisfied after that issue
- * closes and is deployed, and that issue waits on the loop, so no eligible next
- * action exists. Which prerequisite should go is a product decision, so the
- * worker asks the owner exactly one question and removes nothing itself.
+ * A loop among open issues that work selection cannot order has no safe exit
+ * the worker may choose: a deployment edge to an open issue can only be
+ * satisfied after that issue closes and is deployed, and that issue waits on
+ * the loop, so no eligible next action exists. Which prerequisite should go is
+ * a product decision, so the worker asks the owner exactly one question and
+ * removes nothing itself.
+ *
+ * A pure `Depends on` loop is different. Work selection's ordering rule
+ * (`releasedCycleMembers`, shared with `orderingReleasable` here) releases its
+ * lowest member, so the loop is not stalled. The worker writes one cycle-order
+ * record on the released member that states the order. The record removes
+ * nothing, asks nothing and sets no label, and the order is re-derived from the
+ * issue bodies on every scan.
  *
  * ```mermaid
  * flowchart TD
@@ -22,6 +31,9 @@
  *   E[open issues wait on each other via deployment] --> F{question already asked?}
  *   F -- no --> G[one owner question with marker]
  *   F -- yes --> H[wait and re-check next scan]
+ *   I[pure Depends on loop] --> J{ordering releases a member?}
+ *   J -- yes, no record yet --> K[one cycle-order record on the released issue]
+ *   J -- yes, record exists --> L[nothing new]
  * ```
  *
  * Every action is recorded in a first-line marker comment keyed by a blocker
@@ -41,18 +53,22 @@ import {
 } from "./marker_comment_pages.ts";
 import { logAt } from "./log_sink.ts";
 import {
+  type DependencyBlocker,
   type DependencyNode,
   detectDependencyCycles,
-  findCyclePath,
+  releasedCycleMembers,
 } from "./issue_dependencies.ts";
-import type {
-  MilestoneDeadlock,
-  MilestoneDependencyGraph,
+import {
+  crossMilestoneHeldDependencies,
+  type DeadlockOpenIssue,
+  type MilestoneDeadlock,
+  type MilestoneDependencyGraph,
 } from "./milestone_deadlock.ts";
 import type { GhCommandFn } from "./milestone_partial_rollup.ts";
+import { BLOCKING_LABELS } from "./idle_detect_diagnostics.ts";
 
 /** What the worker recorded for a blocker. */
-export type RecoveryAction = "detach" | "owner-question";
+export type RecoveryAction = "detach" | "owner-question" | "cycle-order";
 
 /** A recovery record read back from a trusted comment. */
 export interface RecoveryRecord {
@@ -90,7 +106,7 @@ export function recoveryMarker(
 }
 
 const MARKER_PATTERN =
-  /^<!-- vibe-deadlock-recovery fingerprint="([0-9a-f]{12})" action="(detach|owner-question)" -->$/;
+  /^<!-- vibe-deadlock-recovery fingerprint="([0-9a-f]{12})" action="(detach|owner-question|cycle-order)" -->$/;
 
 /**
  * Read the marker from a comment. Only the first line counts, matched whole
@@ -339,51 +355,99 @@ export interface StalledCycle {
   edges: { from: number; to: number; kind: "depends-on" | "deployment" }[];
 }
 
+/** The single repository token the ordering graph is built under: every number in it is same-repo. */
+const GRAPH_REPO = "milestone-graph";
+
 /**
- * The open issues work selection's ordering rule releases now
- * (`collectWorkOnCandidates`, Issues #4298 and #5725): the lowest-numbered
- * member of a `Depends on` cycle, when every open issue it waits on is itself
- * on a `Depends on` cycle and it has no deployment prerequisite on an open
- * issue. Such a member is an eligible next action, so a loop holding it is
- * not stalled.
+ * A cross-repo `owner/repo#N` reference as a blocker. The scan does not read
+ * other repositories, so its state is unknown; it is kept as blocking, which
+ * fails safe by holding the cycle member back.
+ */
+function externalBlocker(ref: string): DependencyBlocker {
+  const at = ref.lastIndexOf("#");
+  return {
+    repo: at < 0 ? ref : ref.slice(0, at),
+    number: at < 0 ? 0 : Number(ref.slice(at + 1)),
+    kind: "depends-on",
+  };
+}
+
+/**
+ * The open issues work selection's ordering rule releases now (Issues #4298 and
+ * #5725). The rule itself is owned by `releasedCycleMembers`, which
+ * `collectWorkOnCandidates` also calls. This restates the blockers from the
+ * graph: open `Depends on` issues, closed `Depends on` dependencies held by the
+ * cross-milestone hold (Issue #2173, via `crossMilestoneHeldDependencies`),
+ * deployment prerequisites that are open or not in `deployedDependencies`, and
+ * cross-repo references. An issue carrying a label work selection refuses is
+ * never released. The scan reads every open issue rather than work selection's
+ * candidate set, so the pickup label, assignees, PR, deferral and in-flight
+ * gates are not modelled. Sub-issues are not modelled. A cross-repo dependency
+ * is treated as blocking whatever its state. So the scan can call a member
+ * releasable that work selection does not yet pick up, or hold one back on a
+ * closed cross-repo dependency.
  */
 export function orderingReleasable(
   graph: MilestoneDependencyGraph,
 ): Set<number> {
   const open = new Set(graph.openIssues.map((i) => i.number));
+  const deployed = new Set(graph.deployedDependencies ?? []);
+  const closedMilestone = new Map<number, string | null>(
+    graph.closedDependencies.map((dep) => [dep.number, dep.milestone]),
+  );
+  const byNumber = new Map<number, DeadlockOpenIssue>(
+    graph.openIssues.map((i) => [i.number, i]),
+  );
   const nodes: DependencyNode[] = graph.openIssues.map((i) => ({
     issueNumber: i.number,
     dependsOn: [...new Set(i.dependsOn)].filter((d) => open.has(d)),
     state: "OPEN",
   }));
-  const cycleSet = new Set(detectDependencyCycles(nodes));
-  const released = new Set<number>();
-  for (const issue of graph.openIssues) {
-    if (!cycleSet.has(issue.number)) continue;
-    const path = findCyclePath(nodes, issue.number);
-    if (path.length === 0 || Math.min(...path) !== issue.number) continue;
-    const deploymentHeld = (issue.requiresDeploymentOf ?? []).some((d) =>
-      open.has(d)
-    );
-    if (deploymentHeld) continue;
-    const onlyCycle = issue.dependsOn.every((d) =>
-      !open.has(d) || (d !== issue.number && cycleSet.has(d))
-    );
-    if (onlyCycle) released.add(issue.number);
-  }
-  return released;
+  const blockersOf = (issueNumber: number): DependencyBlocker[] | undefined => {
+    const issue = byNumber.get(issueNumber);
+    if (!issue) return undefined;
+    if ((issue.labels ?? []).some((l) => BLOCKING_LABELS.includes(l))) {
+      return undefined;
+    }
+    const blockers: DependencyBlocker[] = [];
+    for (const d of new Set(issue.dependsOn)) {
+      if (open.has(d)) {
+        blockers.push({ repo: GRAPH_REPO, number: d, kind: "depends-on" });
+      }
+    }
+    for (const d of crossMilestoneHeldDependencies(graph, issue)) {
+      blockers.push({
+        repo: GRAPH_REPO,
+        number: d,
+        kind: "depends-on",
+        heldByMilestone: closedMilestone.get(d) ?? undefined,
+      });
+    }
+    for (const d of new Set(issue.requiresDeploymentOf ?? [])) {
+      if (open.has(d) || !deployed.has(d)) {
+        blockers.push({
+          repo: GRAPH_REPO,
+          number: d,
+          kind: "depends-on",
+          deploymentPending: true,
+        });
+      }
+    }
+    for (const ref of issue.externalDependsOn ?? []) {
+      blockers.push(externalBlocker(ref));
+    }
+    return blockers;
+  };
+  return new Set(releasedCycleMembers(GRAPH_REPO, nodes, blockersOf));
 }
 
 /**
- * Find loops among open issues that include a deployment edge and that the
- * ordering rule cannot move: a loop is reported only when none of its members
- * is released by `orderingReleasable`. A pure `Depends on` loop, or a
- * deployment loop whose lowest `Depends on` member can still be worked, is
- * left to work selection, and is checked again once that member closes.
+ * Every loop among open issues, each with the edges wholly inside it: the
+ * strongly connected components that contain a cycle, in ascending order of
+ * their lowest member. Both the deployment-loop and the ordered-loop detectors
+ * read these, so they agree on what a loop is.
  */
-export function detectDeploymentCycles(
-  graph: MilestoneDependencyGraph,
-): StalledCycle[] {
+function findLoops(graph: MilestoneDependencyGraph): StalledCycle[] {
   const open = new Set(graph.openIssues.map((i) => i.number));
   const edges: StalledCycle["edges"] = [];
   const seenEdge = new Set<string>();
@@ -409,7 +473,6 @@ export function detectDeploymentCycles(
     state: "OPEN",
   }));
   const onCycle = new Set(detectDependencyCycles(nodes));
-  const releasable = orderingReleasable(graph);
 
   const successors = new Map<number, number[]>();
   for (const e of edges) {
@@ -434,7 +497,7 @@ export function detectDeploymentCycles(
   for (const n of onCycle) reachable.set(n, reach(n));
 
   const assigned = new Set<number>();
-  const cycles: StalledCycle[] = [];
+  const loops: StalledCycle[] = [];
   for (const start of [...onCycle].sort((a, b) => a - b)) {
     if (assigned.has(start)) continue;
     const members = [...onCycle]
@@ -450,20 +513,92 @@ export function detectDeploymentCycles(
       .sort((a, b) =>
         a.from - b.from || a.to - b.to || a.kind.localeCompare(b.kind)
       );
-    if (
-      componentEdges.some((e) => e.kind === "deployment") &&
-      !members.some((m) => releasable.has(m))
-    ) {
-      cycles.push({ members, edges: componentEdges });
-    }
+    loops.push({ members, edges: componentEdges });
   }
-  return cycles;
+  return loops;
+}
+
+/**
+ * Find loops among open issues that include a deployment edge and that the
+ * ordering rule cannot move: a loop is reported only when none of its members
+ * is released by `orderingReleasable`. A pure `Depends on` loop, or a
+ * deployment loop whose lowest `Depends on` member can still be worked, is
+ * left to work selection, and is checked again once that member closes.
+ */
+export function detectDeploymentCycles(
+  graph: MilestoneDependencyGraph,
+): StalledCycle[] {
+  const releasable = orderingReleasable(graph);
+  return findLoops(graph).filter((loop) =>
+    loop.edges.some((e) => e.kind === "deployment") &&
+    !loop.members.some((m) => releasable.has(m))
+  );
+}
+
+/**
+ * A pure `Depends on` loop that work selection's ordering rule releases
+ * (Issues #4298 and #5725).
+ */
+export interface OrderedCycle extends StalledCycle {
+  /** The lowest member the ordering rule releases; the ordering rule puts it first. */
+  released: number;
+}
+
+/**
+ * Find loops among open issues with no deployment edge that have at least one
+ * member `orderingReleasable` releases. Work selection orders such a loop
+ * itself, so it is not stalled; the worker records how it is ordered
+ * (`renderCycleOrderRecord`). Sorted by the loop's lowest member.
+ */
+export function detectOrderedCycles(
+  graph: MilestoneDependencyGraph,
+): OrderedCycle[] {
+  const releasable = orderingReleasable(graph);
+  const ordered: OrderedCycle[] = [];
+  for (const loop of findLoops(graph)) {
+    if (loop.edges.some((e) => e.kind === "deployment")) continue;
+    const released = loop.members.find((m) => releasable.has(m));
+    if (released !== undefined) ordered.push({ ...loop, released });
+  }
+  return ordered;
 }
 
 /** Canonical text of one stalled loop, hashed into its fingerprint. */
 export function cycleCanonical(c: StalledCycle): string {
   return "cycle|" +
     c.edges.map((e) => `#${e.from}>#${e.to}:${e.kind}`).join(",");
+}
+
+/**
+ * The record written once for a pure `Depends on` loop that the ordering rule
+ * releases (Issues #4298 and #5725). It removes nothing and asks nothing: it
+ * states which member the ordering rule puts first.
+ */
+export function renderCycleOrderRecord(
+  c: OrderedCycle,
+  fingerprint: string,
+): string {
+  const edges = c.edges.map((e) => `- #${e.from} depends on #${e.to}`);
+  return [
+    recoveryMarker(fingerprint, "cycle-order"),
+    "",
+    `These open issues wait on each other in a \`Depends on\` loop. Under the ` +
+    `worker's ordering rule (Issue #4298), #${c.released} is the member to ` +
+    `work first: the other members wait on it as ordinary dependencies and ` +
+    `are unblocked as it closes. Work selection picks it up only when it is ` +
+    `otherwise claimable (for example, it carries a pickup label and is ` +
+    `unassigned).`,
+    "",
+    ...edges,
+    "",
+    `- No prerequisite was removed: every \`Depends on\` line stays in the ` +
+    `issue bodies.`,
+    `- The order is re-derived every scan from the current issue bodies. This ` +
+    `record is written once per loop, and again only if the loop changes ` +
+    `(Issue #5725).`,
+    `- To change the order, the owner edits a \`Depends on\` line. No ` +
+    `question is asked and no label is set.`,
+  ].join("\n");
 }
 
 /** The comment posted when the worker detaches the verification issue. */
