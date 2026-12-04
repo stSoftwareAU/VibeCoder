@@ -175,6 +175,77 @@ Deno.test("external stall defers and is skipped between timeouts", () => {
   );
 });
 
+Deno.test("an external stall that changed the work shows progress, so the earlier split no longer applies (Issue #5726)", () => {
+  const killedB = att("no PR (`killed`, phase `execute`) work=" + FP2);
+  const hostDiskA = att("no PR (`host-disk`, phase `execute`) work=" + FP1);
+  const changed = decide({ attempts: [timeout(FP1), timeout(FP1), killedB] });
+  assertEquals(changed.action, "defer-external");
+  assertEquals(changed.latestFingerprint, FP2);
+  assertEquals(changed.noProgressRepeats, 0);
+  assertStringIncludes(changed.evidence.join(" "), "changed the work");
+  const single = decide({ attempts: [timeout(FP1), killedB] });
+  assertEquals(single.action, "defer-external");
+  assertEquals(single.latestFingerprint, FP2);
+  const unknown = decide({ attempts: [timeout(), timeout(), hostDiskA] });
+  assertEquals(unknown.action, "narrow-scope");
+  assertEquals(unknown.progressUnknown, true);
+  assertEquals(unknown.latestFingerprint, FP1);
+  // Control: the stall repeats the timeouts' fingerprint, so the split stands.
+  assertEquals(
+    decide({ attempts: [timeout(FP1), timeout(FP1), hostDiskA] }).action,
+    "decompose",
+  );
+});
+
+Deno.test("an external stall after unproductive timeouts keeps their recovery instead of re-sending the prompt (Issue #5726)", () => {
+  const hostDisk = att("no PR (`host-disk`, phase `execute`) work=" + FP1);
+  const hostDiskNoFp = att("no PR (`host-disk`, phase `execute`)");
+  const rate = att("no PR (`rate-limit`, phase `execute`)");
+  const same = decide({ attempts: [timeout(FP1), timeout(FP1), hostDisk] });
+  assertEquals(same.action, "decompose");
+  assertEquals(same.noProgressRepeats, 1);
+  const text = same.evidence.join(" ");
+  assertStringIncludes(text, "`host-disk`");
+  assertStringIncludes(text, "did not cause");
+  const unknown = decide({
+    attempts: [timeout(), timeout(), hostDiskNoFp],
+  });
+  assertEquals(unknown.action, "narrow-scope");
+  assertEquals(unknown.progressUnknown, true);
+  assertEquals(
+    decide({
+      attempts: [timeout(FP1), timeout(FP1), rate, setupTimeout],
+    }).action,
+    "decompose",
+  );
+  // A single timeout then a stall defers but keeps the timeout's fingerprint.
+  const single = decide({ attempts: [timeout(FP1), hostDisk] });
+  assertEquals(single.action, "defer-external");
+  assertEquals(single.latestFingerprint, FP1);
+  assertEquals(single.noProgressRepeats, 0);
+  assertEquals(
+    decide({
+      attempts: [
+        timeout(FP1),
+        timeout(FP1),
+        att("no PR (`scheduled-release`, phase `execute`)"),
+        hostDisk,
+      ],
+    }).action,
+    "decompose",
+  );
+  // Controls: productive, a single timeout, and a delivered reset stay deferred.
+  for (
+    const attempts of [
+      [timeout(FP1), timeout(FP2), hostDisk],
+      [timeout(FP1), hostDisk],
+      [timeout(FP1), timeout(FP1), att("raised #12"), hostDisk],
+    ]
+  ) {
+    assertEquals(decide({ attempts }).action, "defer-external");
+  }
+});
+
 Deno.test("old-shape attempts without a fingerprint never decompose", () => {
   assertEquals(
     decide({ attempts: [timeout(), timeout()] }).action,
@@ -413,6 +484,43 @@ Deno.test("a fleet-stopped run is never counted as a no-progress timeout (Issue 
     decide({ attempts: [timeout(FP1), released(FP1), timeout(FP1)] }).action,
     "decompose",
   );
+});
+
+Deno.test("productive external stalls followed by fleet releases keep their progress (Issue #5726)", () => {
+  for (
+    const tail of [
+      [released(FP2)],
+      [released()],
+      [released(FP2), released()],
+    ]
+  ) {
+    const attempts = [timeout(FP1), timeout(FP1), killed(FP2), ...tail];
+    const decision = decideSelfHealFromThread({
+      comments: [{
+        body: tallyBody(attempts),
+        author: { login: "vibe-bot" },
+      }],
+      fleetAuthors: ["Vibe-Bot"],
+      labels: ["work-on"],
+      analysisOnly: false,
+      issueTitle: "T",
+      issueBody: "plain body",
+      branchCriteria: null,
+    });
+    assertEquals(decision.action, "resume");
+    assertEquals(decision.latestFingerprint, FP2);
+    assertEquals(decision.noProgressRepeats, 0);
+  }
+  const unchanged = decide({
+    attempts: [timeout(FP1), timeout(FP1), killed(FP1), released()],
+  });
+  assertEquals(unchanged.action, "decompose");
+  assertEquals(unchanged.latestFingerprint, FP1);
+  const releasedProgress = decide({
+    attempts: [timeout(FP1), timeout(FP1), released(FP2), released()],
+  });
+  assertEquals(releasedProgress.action, "resume");
+  assertEquals(releasedProgress.latestFingerprint, FP2);
 });
 
 Deno.test("decideSelfHealFromThread: decompose with the anchor, narrow-scope without", () => {
