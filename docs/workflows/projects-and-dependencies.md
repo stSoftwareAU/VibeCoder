@@ -188,7 +188,9 @@ still open, and that milestone cannot close until the open issue is done.
    body, dependencies and acceptance criteria are untouched; the deployment gate
    keeps holding V without agent runs until successful production deployment
    evidence contains the prerequisite, and M, with no open issues left,
-   completes through its normal summary rollup, review and CI gates.
+   completes through its normal summary rollup, review and CI gates. When that
+   listing no longer holds V (another scan or a person already moved it), the
+   worker neither detaches nor raises a rollup for it.
 3. **Respect re-attachment** — If a fleet-authored detach record with the same
    fingerprint exists and V is back in M, the worker does not detach again; it
    raises the partial rollup instead.
@@ -214,10 +216,13 @@ SHA-256 over the deadlock's kind, milestone, held issue, prerequisite and
 waiting issues (for a loop, its edges). The record is the marker comment on the
 issue, so it survives restarts. It is honoured only as the first line of a
 comment by a fleet account; a quoted or non-fleet marker is ignored and the
-recovery applies again. The scan re-checks on every pass, whether or not the
-repository has an open milestone: an unchanged fingerprint repeats no action,
-and a changed one is handled afresh. No agent run is involved, because the
-dependency gate already refuses held issues.
+recovery applies again. Two scans that race can both post; each re-reads the
+thread after posting and, when an earlier fleet-authored record for the same
+blocker exists, deletes only the comment it just created, so one record remains.
+The scan re-checks on every pass, whether or not the repository has an open
+milestone: an unchanged fingerprint repeats no action, and a changed one is
+handled afresh. No agent run is involved, because the dependency gate already
+refuses held issues.
 
 **Loops through a deployment edge.** A pure `Depends on` loop keeps the
 circular-dependency handling above (lowest-numbered member first, no question).
