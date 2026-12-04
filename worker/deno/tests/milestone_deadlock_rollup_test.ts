@@ -413,13 +413,19 @@ function deploymentGh(): {
     const path = args[1] ?? "";
     if (args[0] === "api" && path === "graphql") {
       return Promise.resolve(JSON.stringify({
-        data: { repository: { issue: {
-          milestone: { title: "M" },
-          closedByPullRequestsReferences: { nodes: [{
-            merged: true,
-            mergeCommit: { oid: M_TIP },
-          }] },
-        } } },
+        data: {
+          repository: {
+            issue: {
+              milestone: { title: "M" },
+              closedByPullRequestsReferences: {
+                nodes: [{
+                  merged: true,
+                  mergeCommit: { oid: M_TIP },
+                }],
+              },
+            },
+          },
+        },
       }));
     }
     if (args[0] === "api" && path === `repos/${REPO}`) {
@@ -429,12 +435,16 @@ function deploymentGh(): {
       return Promise.resolve("closed");
     }
     if (args[0] === "api" && path.includes("/deployments?")) {
-      return Promise.resolve(JSON.stringify(delivery.deployed ? [{
-        id: 1,
-        sha: M_TIP,
-        environment: "production",
-        production_environment: true,
-      }] : []));
+      return Promise.resolve(JSON.stringify(
+        delivery.deployed
+          ? [{
+            id: 1,
+            sha: M_TIP,
+            environment: "production",
+            production_environment: true,
+          }]
+          : [],
+      ));
     }
     if (args[0] === "api" && path.includes("/deployments/1/statuses")) {
       return Promise.resolve(JSON.stringify([{ state: "success" }]));
@@ -582,11 +592,17 @@ Deno.test("raiseDeadlockPartialRollups - merged prerequisite never triggers anot
   fake.advanceTip();
   const issues = [{ number: 20, body: fake.verification.body }];
   await raiseDeadlockPartialRollups(options);
-  assertEquals(await collectDeployedPrerequisites(REPO, issues, fake.gh), new Set());
+  assertEquals(
+    await collectDeployedPrerequisites(REPO, issues, fake.gh),
+    new Set(),
+  );
   assertEquals(fake.prs.map((pr) => pr.state), ["MERGED"]);
   fake.delivery.deployed = true;
   await raiseDeadlockPartialRollups(options);
-  assertEquals(await collectDeployedPrerequisites(REPO, issues, fake.gh), new Set([10]));
+  assertEquals(
+    await collectDeployedPrerequisites(REPO, issues, fake.gh),
+    new Set([10]),
+  );
   assertEquals(fake.prs.map((pr) => pr.state), ["MERGED"]);
   assertEquals(fake.verification, {
     state: "OPEN",
