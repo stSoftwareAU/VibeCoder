@@ -651,3 +651,32 @@ Deno.test("an unterminated lexical scan never falls back to raw comment examples
     assertEquals(outcome.status, "clear");
   });
 });
+
+Deno.test("repeated TypeScript overload signatures are legal but repeated implementations are not", async () => {
+  const signature = "export function identity(value: string): string;";
+  const implementation = "export function duplicate() {}";
+  const { status, findings } = await findingsForDuplicatedLines([
+    { path: "src/overload.ts", line: signature },
+    { path: "src/implementation.ts", line: implementation },
+  ]);
+  assertEquals(status, "regressed");
+  assertEquals(
+    findings.map((f) => [f.path, f.evidence]),
+    [["src/implementation.ts", implementation]],
+  );
+});
+
+Deno.test("unindented declarations in sibling brace scopes are not duplicates", async () => {
+  await withTempDir(async (dir) => {
+    const line = "const SAMPLE = true;";
+    const block = "{\n" + line + "\n}";
+    const { outcome, merged } = await mergedOutcome(
+      dir,
+      TS_PATH,
+      { aboveFirst: block, editFirst: true },
+      { aboveSecond: block, editSecond: true },
+    );
+    assertEquals(occurrences(merged, line), 2);
+    assertEquals(outcome.status, "clear");
+  });
+});

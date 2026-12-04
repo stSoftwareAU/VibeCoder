@@ -948,8 +948,12 @@ function isDuplicableDeclaration(raw: string, path: string): boolean {
   if (!JS_TS_EXTENSIONS.some((ext) => path.endsWith(ext))) return false;
   if (raw !== text) return false;
   if (DUPLICABLE_TOP_LEVEL.test(text)) return true;
+  // Only an unambiguous function body, not an overload signature or a
+  // complex return-type declaration. Compilation catches other shapes.
   return DUPLICABLE_FUNCTION.test(text) &&
-    MODULE_FUNCTION_EXTENSIONS.some((ext) => path.endsWith(ext));
+    MODULE_FUNCTION_EXTENSIONS.some((ext) => path.endsWith(ext)) &&
+    /\)\s*(?::\s*[A-Za-z_$][\w$]*(?:\[\])?)?\s*\{(?:[^{}]*\})?\s*$/
+      .test(text);
 }
 
 /** The working-tree lines of a changed file, rebuilt from a whole-file diff against the base. */
@@ -1140,28 +1144,46 @@ function duplicatedImports(
 }
 
 /**
- * Two executable copies in the same indentation-delimited block. A line
- * inside a comment or literal cannot be a declaration or a scope boundary.
+ * Require both executable copies to share the same brace scope. Track the
+ * identity of each opening brace, not just its depth: sibling scopes can have
+ * identical indentation. Keep the indentation check as an extra conservative
+ * guard for Rust and ambiguous declaration shapes.
  */
 function hasSameBlockCopies(result: ResultSource, raw: string): boolean {
   const text = raw.trim();
   const indent = indentOf(raw);
   const firstToken = text.split(/\s/, 1)[0]!;
+  const stack: number[] = [];
+  let nextScope = 0;
   const previous = new Map<string, number>();
+  let duplicate = false;
   for (const [index, line] of result.raw.entries()) {
-    if (line.trim() !== text || indentOf(line) !== indent) continue;
-    if (!result.code[index]!.trimStart().startsWith(firstToken)) continue;
-    const signature = collapseSpace(result.stripped[index]!);
-    const earlier = previous.get(signature);
+    const code = result.code[index]!;
     if (
-      earlier !== undefined &&
-      result.code.slice(earlier + 1, index).every((between) =>
-        between.trim() === "" || indentOf(between) >= indent
-      )
-    ) return true;
-    previous.set(signature, index);
+      line.trim() === text && indentOf(line) === indent &&
+      code.trimStart().startsWith(firstToken)
+    ) {
+      const signature = stack.join(",") + "\0" +
+        collapseSpace(result.stripped[index]!);
+      const earlier = previous.get(signature);
+      if (
+        earlier !== undefined &&
+        result.code.slice(earlier + 1, index).every((between) =>
+          between.trim() === "" || indentOf(between) >= indent
+        )
+      ) duplicate = true;
+      previous.set(signature, index);
+    }
+    for (const char of code) {
+      if (char === "{") stack.push(++nextScope);
+      else if (char === "}") {
+        if (stack.length === 0) return false;
+        stack.pop();
+      }
+    }
   }
-  return false;
+  // Do not claim duplication from a source whose scopes cannot be balanced.
+  return stack.length === 0 && duplicate;
 }
 
 /** The delivered commits touching one fix file, newest first. */
