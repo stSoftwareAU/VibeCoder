@@ -1177,7 +1177,15 @@ Deno.test(
     );
     assertEquals(
       await resolveFor({
-        "deno.jsonc": '{"minimumDependencyAge": {/* comment */"age":"P3D",},}',
+        "deno.jsonc":
+          '{\n  // comment\n  "minimumDependencyAge": {"age":"P3D",},\n}',
+      }),
+      native,
+    );
+    assertEquals(
+      await resolveFor({
+        "deno.jsonc":
+          '{"minimumDependencyAge": {\x2f* comment *\x2f"age":"P3D",},}',
       }),
       native,
     );
