@@ -56,13 +56,13 @@ lifecycle as `deno.lock`. Part of #5717.
   roots but are neither scanned nor counted as uncovered. Git and other-registry
   crates are counted as not covered, never as clean.
 - **A path crate is named by its name alone in exposure tokens.** With
-  `name@version`, bumping the repository's own crate version changed every
-  token beneath it, so each existing advisory failed qualification as new
-  exposure. Registry and git crates keep `name@version (source)`, and a new
-  crate depending on an affected one still fails. An edge token is
-  `[parent, target]` without Cargo's raw dependency string: the raw string
-  resolves to exactly one target, and Cargo writes it as `name version` when a
-  name is ambiguous, which would bring the path crate's version back.
+  `name@version`, bumping the repository's own crate version changed every token
+  beneath it, so each existing advisory failed qualification as new exposure.
+  Registry and git crates keep `name@version (source)`, and a new crate
+  depending on an affected one still fails. An edge token is `[parent, target]`
+  without Cargo's raw dependency string: the raw string resolves to exactly one
+  target, and Cargo writes it as `name version` when a name is ambiguous, which
+  would bring the path crate's version back.
 
 ### Undiscoverable Facts
 
@@ -113,8 +113,8 @@ flowchart TD
 - **partial** — Use complete inventories and fresh advisory data on every
   release-bound non-draft PR (unchanged lockfiles included) — evidence:
   `worker/deno/tests/cargo_lock_inventory_test.ts`,
-  `worker/deno/tests/advisory_qualify_test.ts` — reviewer: partial — reason:
-  the fleet `cargo-audit` template in `worker/deno/lib/workflow_definitions.ts`
+  `worker/deno/tests/advisory_qualify_test.ts` — reviewer: partial — reason: the
+  fleet `cargo-audit` template in `worker/deno/lib/workflow_definitions.ts`
   still runs plain `cargo audit`. No fleet template calls `advisory-qualify` or
   `advisory-track`. Cargo features are not compared. The Dependabot feed runs
   outside the lifecycle.
@@ -152,10 +152,9 @@ flowchart TD
 - **partial** — Non-regression qualification is mandatory, not merely a
   recommendation — evidence: `worker/deno/tests/advisory_qualify_test.ts`
   (unchanged vulnerable crate passes as a tracked risk, also across a
-  workspace-version bump; a newly added vulnerable crate or new dependent
-  fails) — reviewer: partial — reason: a too-young newly introduced version, a
-  yanked pin and a due-but-unapplied suitable fix are not failure conditions
-  yet.
+  workspace-version bump; a newly added vulnerable crate or new dependent fails)
+  — reviewer: partial — reason: a too-young newly introduced version, a yanked
+  pin and a due-but-unapplied suitable fix are not failure conditions yet.
 - **unrequested** — the `deno.jsonc` fixture in
   `worker/deno/tests/workflow_definitions_test.ts` — reviewer: unrequested —
   reason: the same fix as open PR #5778. Without it `./quality.sh` fails on
@@ -185,17 +184,17 @@ flowchart TD
 - **violation** — "How" tests: a call counter on the fetch fake in
   "fetchCrateVersions rejects an invalid crate name without a request" —
   evidence: `worker/deno/tests/osv_advisory_scan_test.ts` — reason: fixed in
-  this diff (the counter is gone; the fake rejects with "must not be called",
-  so the "invalid crate name" rejection alone proves no request was made)
+  this diff (the counter is gone; the fake rejects with "must not be called", so
+  the "invalid crate name" rejection alone proves no request was made)
 - **violation** — Never Fail Silently: the commands read a JSON-parsed number
   flag as absent — evidence: `worker/deno/commands/advisory_qualify.ts`,
   `worker/deno/commands/advisory_track.ts` — reason: fixed in this diff
   (`numericFlagText`; tests drive `parseArgs` into each command)
 - **violation** — Every outcome of a new branch needs a test: a flag given with
   no value in `advisory-track` was untested — evidence:
-  `worker/deno/commands/advisory_track.ts` — reason: fixed in this diff (no-value
-  cases for `--cargo-minimum-age-hours` and `--review-interval-hours`; the
-  accepted interval is 72, not the 168 default)
+  `worker/deno/commands/advisory_track.ts` — reason: fixed in this diff
+  (no-value cases for `--cargo-minimum-age-hours` and `--review-interval-hours`;
+  the accepted interval is 72, not the 168 default)
 - **violation** — Dead code / Never Fail Silently: an unreachable `?? node`
   fallback for an instance token — evidence:
   `worker/deno/lib/cargo_lock_inventory.ts` — reason: fixed in this diff
@@ -230,8 +229,8 @@ flowchart TD
   - the edited `app` and edge-token expectations fail against the old token
     shape, and the new `parseArgs` and version-bump tests fail on the base code;
   - the Cargo.lock regexes each have a hostile-input test;
-  - `docs/ADVISORY-LIFECYCLE.md` documents the path-crate token and numeric
-    flag rules.
+  - `docs/ADVISORY-LIFECYCLE.md` documents the path-crate token and numeric flag
+    rules.
 
   Review-enforced rules checked: "Check where you insert", "A named test must
   exist", dummy and "how" tests, and documentation-drift scoping.
@@ -288,24 +287,26 @@ flowchart TD
   - `workflow_definitions_test.ts`: the line-comment fixture is the same as in
     PR #5778, and an added escaped block-comment assertion restores the lost
     coverage.
-  - `cargo_lock_inventory_test.ts` "exposure for a transitive crate includes
-    the workspace root edge": the root's token changed from `app@0.1.0` to
-    `app`, the new name-only identity for a path crate, and the edge token no
-    longer carries the raw string `aead`. It still asserts the root edge and
-    instance are present.
+  - `cargo_lock_inventory_test.ts` "exposure for a transitive crate includes the
+    workspace root edge": the root's token changed from `app@0.1.0` to `app`,
+    the new name-only identity for a path crate, and the edge token no longer
+    carries the raw string `aead`. It still asserts the root edge and instance
+    are present.
   - `osv_advisory_scan_test.ts` "fetchCrateVersions rejects an invalid crate
-    name without a request": the call counter was removed; the rejection
-    message is the outcome.
-- **Red check:** with the three production files reverted to `86038df5` and
-  the new tests kept, four tests fail: the version-bump qualification test, both
-  `parseArgs` command tests, and the edited root-edge expectation. With the
-  raw string back in the edge token, the qualified path-crate bump test fails.
-  The no-value `advisory-track` cases fail against the command at `86038df5`.
-  All pass with the fix.
-- **CLI reproduction:** `deno run … mod.ts advisory-qualify --base-lock
+    name without a request": the call counter was removed; the rejection message
+    is the outcome.
+- **Red check:** with the three production files reverted to `86038df5` and the
+  new tests kept, four tests fail: the version-bump qualification test, both
+  `parseArgs` command tests, and the edited root-edge expectation. With the raw
+  string back in the edge token, the qualified path-crate bump test fails. The
+  no-value `advisory-track` cases fail against the command at `86038df5`. All
+  pass with the fix.
+- **CLI reproduction:**
+  `deno run … mod.ts advisory-qualify --base-lock
   b/Cargo.lock --candidate-lock c/Cargo.lock --minimum-age-hours <h>
-  --inventory Cargo.lock` prints `advisory-qualify verdict: pass` for 24 and 0
-  and `--minimum-age-hours must be a non-negative number of hours` for -1.
+  --inventory Cargo.lock`
+  prints `advisory-qualify verdict: pass` for 24 and 0 and
+  `--minimum-age-hours must be a non-negative number of hours` for -1.
 - **Targeted run on the head:** `deno test` over the qualify, track, Cargo
   inventory, OSV, lifecycle and deno-lock inventory test files, stdin from
   `/dev/null`: 174 passed, 0 failed.
