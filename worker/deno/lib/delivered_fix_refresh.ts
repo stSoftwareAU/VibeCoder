@@ -12,12 +12,14 @@
  */
 import type { AlertDedupAuthorOptions } from "./alert_dedup_authors.ts";
 import {
-  type DeliveredFixOverlap,
   describeDeliveredFixOverlap,
   fetchDeliveredFixOverlap,
 } from "./delivered_fix_overlap.ts";
 import { redactSecrets } from "./secret_redaction.ts";
-import { requestReadyBranchUpdate } from "./required_branch_checks_4613.ts";
+import {
+  requestReadyBranchUpdate,
+  validBranchUpdateTarget,
+} from "./required_branch_checks_4613.ts";
 import type { Result } from "../types.ts";
 
 /** A refresh was withheld because the PR may regress a delivered fix. */
@@ -38,13 +40,6 @@ export interface DeliveredFixCheckedRefreshOptions {
   /** Lane asking for the refresh, for the base-refresh diagnostics. */
   source: string;
   counterDir?: string;
-  /** Overlap check (defaults to the compare-API check). */
-  overlapFn?: (
-    repo: string,
-    baseBranch: string,
-    headBranch: string,
-    gh: (args: string[]) => Promise<string>,
-  ) => Promise<DeliveredFixOverlap>;
 }
 
 const HOLD_SUFFIX = "only the branch-update loop's local trial merge, " +
@@ -68,10 +63,7 @@ export async function requestDeliveredFixCheckedRefresh(
   options: DeliveredFixCheckedRefreshOptions,
 ): Promise<Result<void>> {
   const { repo, prNumber, gh, expectedBase } = options;
-  if (
-    !/^[\w.-]+\/[\w.-]+$/.test(repo) || !Number.isInteger(prNumber) ||
-    prNumber <= 0
-  ) {
+  if (!validBranchUpdateTarget(repo, prNumber)) {
     return {
       ok: false,
       error: new Error("Invalid repository or PR number for branch update"),
@@ -113,13 +105,7 @@ export async function requestDeliveredFixCheckedRefresh(
           "branch name was not returned)",
       );
     }
-    if (expectedBase !== undefined && expectedBase !== baseRefName) {
-      return {
-        ok: false,
-        error: new Error("PR base or head changed before branch update"),
-      };
-    }
-    const overlap = await (options.overlapFn ?? fetchDeliveredFixOverlap)(
+    const overlap = await fetchDeliveredFixOverlap(
       repo,
       baseRefName,
       headRefName,
@@ -129,8 +115,8 @@ export async function requestDeliveredFixCheckedRefresh(
     if (why !== undefined) {
       return held(prNumber, `(${headRefName}) ${why}`);
     }
-    // `expectedBase` goes through unchanged: the refresh then re-reads the
-    // base exactly as it did before this check existed.
+    // `expectedBase` goes through unchanged: the refresh refuses a PR whose
+    // base is no longer the expected one.
     return await requestReadyBranchUpdate(
       repo,
       prNumber,

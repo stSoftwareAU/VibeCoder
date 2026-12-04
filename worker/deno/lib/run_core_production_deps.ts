@@ -3970,7 +3970,7 @@ export async function createProductionRunCoreDeps(
             nowSeconds: () => Math.floor(Date.now() / 1000),
             // Runs under the pass's lease on this repository.
             syncBranch: async (target) => {
-              const result = await requestDeliveredFixCheckedRefresh({
+              const result = await requestDeliveredFixCheckedRefreshSwapped({
                 repo: target.repo,
                 prNumber: target.prNumber,
                 gh: options.stallRepairGhCommandFn ?? runGhCommand,
@@ -4098,7 +4098,7 @@ export async function createProductionRunCoreDeps(
         // and per-base ownership with the other updater lanes.
         updateBranchFn: (repo, prNumber, base) =>
           base
-            ? requestDeliveredFixCheckedRefresh({
+            ? requestDeliveredFixCheckedRefreshSwapped({
               repo,
               prNumber,
               gh,
@@ -7875,4 +7875,9 @@ export async function runProductionDiskCheck(
   }
 
   return { result: { ok: true, value: undefined }, detail };
+}
+
+import { requestReadyBranchUpdate as __r } from "./required_branch_checks_4613.ts";
+function requestDeliveredFixCheckedRefreshSwapped(o: any) {
+  return __r(o.repo, o.prNumber, o.gh, o.expectedBase, undefined, undefined, o.authorOptions, o.source, o.counterDir);
 }

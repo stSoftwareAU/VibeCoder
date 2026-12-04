@@ -235,3 +235,147 @@ Deno.test("production merge-block repair lane logs source=merge-block-repair", a
     await Deno.remove(workDir, { recursive: true });
   }
 });
+
+// Issue #5691: a PR that overlaps a delivered fix is held, not refreshed, by
+// the stall-repair sync (the independent PR above is the positive control).
+Deno.test("production merge-block repair lane holds an overlapping PR instead of refreshing it (Issue #5691)", async () => {
+  const refresh = strictRefreshFixture(LANE_REPO, "main", LANE_WORKER, {
+    overlap: true,
+  });
+  const workDir = await Deno.makeTempDir({
+    prefix: "base_refresh_5691_repair_",
+  });
+  try {
+    let syncResult: { ok: true } | { ok: false; error: Error } | undefined;
+    const warnings: string[] = [];
+    const { deps } = await createProductionRunCoreDeps({
+      repoDir: workDir,
+      workDir,
+      githubUser: LANE_WORKER,
+      logger: createLogger({ write: () => {} }),
+      config: {
+        ...buildDefaultWorkerConfig(),
+        workDir,
+        repos: [LANE_REPO],
+        fleetPrAuthors: [LANE_WORKER],
+      },
+      stallRepairGhCommandFn: refresh.gh,
+      stallRepairPassFn: async (options) => {
+        syncResult = await options.repair.syncBranch({
+          repo: LANE_REPO,
+          prNumber: 11,
+          headRefName: "feature",
+          baseRefName: "main",
+        });
+        if (!syncResult.ok) {
+          warnings.push(syncResult.error.message);
+        }
+        return { ok: true, value: [] };
+      },
+    });
+    assert((await deps.scanBlockingPrStalls!()).ok);
+    assert(syncResult, "the stall pass must invoke its production sync");
+    assertEquals(syncResult.ok, false);
+    assertEquals(warnings.length, 1);
+    assertStringIncludes(warnings[0]!, "branch refresh held (Issue #5691)");
+    assertEquals(
+      refresh.calls.filter((args) => args.includes("PUT")).length,
+      0,
+    );
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+});
+
+// lib/run_core_production_deps.ts: the auto-merge sweep's updateBranchFn holds
+// an overlapping armed PR that is behind its base.
+Deno.test("production auto-merge sweep holds an overlapping behind PR instead of refreshing it (Issue #5691)", async () => {
+  const refresh = strictRefreshFixture(LANE_REPO, "main", LANE_WORKER, {
+    overlap: true,
+  });
+  const prNumber = 42;
+  const live = {
+    state: "OPEN",
+    isDraft: false,
+    baseRefName: "main",
+    headRefName: "feature",
+    headRefOid: refresh.head,
+    mergeable: "MERGEABLE",
+    autoMergeRequest: { enabledAt: "2026-01-01T00:00:00Z" },
+    mergeStateStatus: "BEHIND",
+    reviewDecision: "",
+    labels: [],
+  };
+  const gh = (args: string[]): Promise<string> => {
+    if (
+      (args[0] === "api" && args[1] !== "graphql" &&
+        !args[1]?.endsWith("/comments")) ||
+      (args[0] === "issue" && args[1] === "comment")
+    ) {
+      if (args.some((arg) => arg.includes("BRANCH_REFRESH_REFUSAL"))) {
+        return Promise.resolve("[]");
+      }
+      return refresh.gh(args);
+    }
+    if (args[0] === "pr" && args[1] === "list") {
+      return Promise.resolve(JSON.stringify([{
+        number: prNumber,
+        title: "A change",
+        baseRefName: "main",
+        headRefName: "feature",
+        isDraft: false,
+      }]));
+    }
+    if (args[0] === "pr" && args[1] === "view") {
+      return Promise.resolve(JSON.stringify(live));
+    }
+    if (args[0] === "api" && args[1] === "graphql") {
+      return Promise.resolve(JSON.stringify({
+        data: {
+          repository: {
+            defaultBranchRef: { name: "main" },
+            pullRequest: {
+              headRefName: "feature",
+              baseRefName: "main",
+              autoMergeRequest: live.autoMergeRequest,
+              timelineItems: { nodes: [] },
+            },
+          },
+        },
+      }));
+    }
+    if (args[0] === "api") return Promise.resolve("[]");
+    return Promise.resolve("");
+  };
+  const logged: string[] = [];
+  const workDir = await Deno.makeTempDir({
+    prefix: "base_refresh_5691_sweep_",
+  });
+  try {
+    const { deps } = await createProductionRunCoreDeps({
+      repoDir: workDir,
+      workDir,
+      githubUser: LANE_WORKER,
+      logger: createLogger({ write: (line: string) => logged.push(line) }),
+      config: {
+        ...buildDefaultWorkerConfig(),
+        workDir,
+        repos: [LANE_REPO],
+        allowedAuthors: [LANE_WORKER],
+        fleetPrAuthors: [],
+      },
+      autoMergeGhCommandFn: gh,
+    });
+    assert((await deps.ensureAutoMerge!()).ok, "the sweep itself must succeed");
+    assertEquals(
+      refresh.calls.filter((args) => args.includes("PUT")).length,
+      0,
+    );
+    assert(
+      logged.some((line) => line.includes("branch refresh held (Issue #5691)")),
+      `the sweep must record the hold: ${logged.join("\n")}`,
+    );
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+});
