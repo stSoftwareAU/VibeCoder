@@ -86,7 +86,7 @@ So milestone issues always branch off the milestone branch when present, keeping
 
 1. **Detect** — The worker builds a dependency graph over the dependency-blocked `work-on` issues and detects cycles (DFS — Depth-First Search). Issues that participate in a cycle are classified as **circular**.
 2. **Break the cycle in issue-number order** — The lowest-numbered member of each cycle becomes a candidate and is worked; the other members wait on it as ordinary dependencies and are unblocked as it closes (Issue #4298). A member that also waits on an open issue *outside* its cycle is a real wait and stays blocked.
-3. **Never hand back** — No label or comment asks a human to fix the graph: an issue the worker cannot order itself is a Vibe Coder bug, not a human task.
+3. **Never hand back** — A pure `Depends on` loop is ordered by the worker with no label or comment: an issue the worker cannot order itself is a Vibe Coder bug, not a human task (Issue #4298). The only exception is a loop through a deployment prerequisite, which gets one owner question comment and still no label or hand-back (see [Deployment deadlocks](#-deployment-deadlocks-issue-5725)).
 
 **Summary:** Detect circular dependencies; work the lowest-numbered member first; let the rest follow as ordinary dependencies.
 
@@ -97,23 +97,35 @@ A deployment prerequisite can wait in a loop that is not a cycle of `Depends on`
 **Workflow behaviour:**
 
 1. **Detect** — The milestone deadlock scan looks for an open issue that requires deployment of a closed issue whose milestone is still open, where that milestone waits on the held issue — directly, via the held issue itself in the same milestone, or transitively through `Depends on` and deployment edges. This is deterministic, so no agent run is needed to find it.
-2. **Raise the partial rollup** — The worker raises the milestone's partial rollup (Issue #2830) through the normal review, CI and merge gates. An already-open marked partial rollup is reused, so restarts and concurrent scans do not raise a second one.
-3. **Hold, then resume** — The waiting issue stays open and is held without agent runs. Once the rollup lands and the delivered revision has a successful production deployment, the gate is satisfied at the next scan and the issue resumes. Nothing is closed and no protected environment is bypassed.
+2. **Detach a lone verification issue** — When the held issue V is its milestone M's only open issue (checked against the repo-wide open listing, then confirmed against a per-milestone open listing), the worker removes V from M (`gh issue edit --remove-milestone`) instead of raising a rollup, and posts one comment on V opening with `<!-- vibe-deadlock-recovery fingerprint="<12 hex>" action="detach" -->`. V's body, dependencies and acceptance criteria are untouched; the deployment gate keeps holding V without agent runs until successful production deployment evidence contains the prerequisite, and M, with no open issues left, completes through its normal summary rollup, review and CI gates.
+3. **Respect re-attachment** — If a fleet-authored detach record with the same fingerprint exists and V is back in M, the worker does not detach again; it raises the partial rollup instead.
+4. **Raise the partial rollup** — If M still has other open issues (or after a re-attachment), the worker raises the milestone's partial rollup (Issue #2830) through the normal review, CI and merge gates. An already-open marked partial rollup is reused, so restarts and concurrent scans do not raise a second one.
+5. **Hold, then resume** — The waiting issue stays open and is held without agent runs. Once the rollup lands and the delivered revision has a successful production deployment, the gate is satisfied at the next scan and the issue resumes. Nothing is closed and no protected environment is bypassed.
 
 A prerequisite already merged into the default branch does not justify another partial rollup while deployment is pending. Verification still requires successful GitHub production deployment evidence. Repositories that publish only a release tag or manifest (including VibeCoder tooling) must not automatically declare this hold until an authoritative production delivery signal is available; a release tag alone is not evidence that the tooling is deployed.
 
-True open-issue cycles keep the circular-dependency handling above.
+**Recovery state.** The blocker fingerprint is the first 12 hex characters of SHA-256 over the deadlock's kind, milestone, held issue, prerequisite and waiting issues (for a loop, its edges). The record is the marker comment on the issue, so it survives restarts. It is honoured only as the first line of a comment by a fleet account; a quoted or non-fleet marker is ignored and the recovery applies again. The scan re-checks every cycle: an unchanged fingerprint repeats no action, and a changed one is handled afresh. No agent run is involved, because the dependency gate already refuses held issues.
+
+**Loops through a deployment edge.** A pure `Depends on` loop keeps the circular-dependency handling above (lowest-numbered member first, no question). When open issues wait on each other in a loop that includes a `Requires deployment of #N` edge between two open issues (for example V requires deployment of N, and N depends on V), no eligible next action exists: the deployment edge can only be met after N closes and deploys, and N waits on the loop. Choosing which prerequisite goes is a product decision, so the worker posts one question comment on the loop's lowest-numbered issue (marker action `owner-question`) listing the edges and alternatives: remove a deployment line, remove a `Depends on` line that is not a real prerequisite, or split the verification into its own issue. It removes no prerequisite itself, adds no label (no `needs-human`), leaves the issues open and held, carries on with unrelated work, re-checks every scan, and asks again only if the loop changes.
 
 ```mermaid
 flowchart TD
   V["Open issue V requires deployment of closed issue A"] --> Q{"Milestone of A still open and waiting on V?"}
   Q -->|no| Held["V held open, no agent runs"]
-  Q -->|yes| Roll["Raise partial rollup of the milestone through review, CI and merge gates"]
+  Q -->|yes| Lone{"V is the only open issue in the milestone?"}
+  Lone -->|yes| Detach["Detach V from the milestone, one marker comment"]
+  Lone -->|no| Roll["Raise partial rollup of the milestone through review, CI and merge gates"]
+  Detach --> Held
+  V --> Loop{"Open issues loop through a deployment edge?"}
+  Loop -->|yes| Ask["One owner question, no label, work continues"]
+  Ask --> Held
   Roll --> Land{"Successful production deployment contains A?"}
   Held --> Land
   Land -->|no| Held
   Land -->|yes| Resume["V resumes at the next scan"]
   style V fill:#6ba3c4,stroke:#1d4a6a,color:#1a1a1a
+  style Detach fill:#e0a050,stroke:#8b4500,color:#1a1a1a
+  style Ask fill:#e0a050,stroke:#8b4500,color:#1a1a1a
   style Roll fill:#e0a050,stroke:#8b4500,color:#1a1a1a
   style Held fill:#c45858,stroke:#6b2020,color:#fff
   style Resume fill:#5ab078,stroke:#1d5a35,color:#1a1a1a

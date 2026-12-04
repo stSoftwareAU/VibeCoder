@@ -110,7 +110,13 @@ of the design.
   merged milestone work deployed before it can be verified. It raises the
   partial rollup that breaks the deadlock through the normal review, CI and
   merge gates, holds the waiting issue open without agent runs until that
-  evidence exists, then resumes it. It never closes the issue or bypasses
+  evidence exists, then resumes it. When the verification issue is its
+  milestone's only open issue, the worker instead detaches it from the
+  milestone (body, dependencies and acceptance criteria preserved) so the
+  milestone completes normally. Each blocker is fingerprinted and the recovery
+  recorded in a marker comment, so an unchanged blocker repeats nothing. For a
+  loop through a deployment prerequisite it asks one owner question, with no
+  label, while unrelated work continues. It never closes the issue or bypasses
   protected environments. See
   [projects and dependencies](docs/workflows/projects-and-dependencies.md#-deployment-deadlocks-issue-5725).
 
