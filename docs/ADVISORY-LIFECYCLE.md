@@ -20,7 +20,7 @@ flowchart TD
     G --> Q["advisory-qualification.yml<br/>matrix: worker/deno, container/deno-seed<br/>contents: read"]
     Q --> QC["advisory-qualify<br/>base lock vs candidate lock"]
     QC -->|"unchanged exposure,<br/>fixable or not"| P["Pass as tracked risk"]
-    QC -->|"new or increased, unknown,<br/>scan failed, new version<br/>too young, yanked or unconfirmed,<br/>yanked pin unverified or replaceable"| F["Fail the PR"]
+    QC -->|"new or increased, unknown,<br/>scan failed, new version<br/>too young, yanked or unconfirmed,<br/>yanked pin unverified, new or<br/>unrecorded exposure, or replaceable"| F["Fail the PR"]
     S["Schedule or default-branch dispatch<br/>dependency-audit.yml"] --> T["advisory-tracking<br/>contents: read, issues: write"]
     T --> TC["advisory-track<br/>both lockfiles"]
     TC -->|"scan complete"| I["Create, update, promote,<br/>close tracking issues"]
@@ -101,6 +101,10 @@ Behaviour of each job:
   finding is printed only and no tracking issue is filed for it, because
   `advisory-track` does not read it. `deno.lock` (npm) has no yanked concept, so
   a retained `deno.lock` package is not checked for it.
+- An older sound release is not offered as a replacement for a retained yanked
+  crate. Only strictly newer, non-prerelease versions are considered, because
+  `Cargo.toml` version requirements are not read and a downgrade may violate
+  them.
 - `Cargo.lock` records no features, so feature changes are not compared.
 - There is no numerical remediation deadline, because the policy defines none.
 - `assessFixSuitability` accepts an authorised emergency exception, but no
@@ -365,17 +369,27 @@ equal to the index `cksum`. Otherwise it fails with one of:
 
 Where `<label>` is the crate's `crates.io:<name>@<version>` label.
 
-With a verified identity, the check looks for an eligible replacement using the
-crates.io versions API (`fetchCrateVersions`) and `assessFixSuitability`. The
-candidates are strictly newer, non-prerelease versions. A yanked candidate, or
-one outside the semver-compatible range (same major, or same major and minor for
-`0.x`), counts as incompatible. The minimum age is the gate's configured age.
-Then:
+With a verified identity, the crate's exposure is compared with the rule
+`qualifyMergeCandidate` applies to new or increased exposure: every candidate
+exposure token must already be on the base. Otherwise it fails with one of:
+
+- `retained yanked <label> has new or increased exposure in the candidate`
+- `retained yanked <label> has no recorded exposure, so its exposure cannot be compared`
+
+Only when the identity and exposure checks pass is a replacement sought. The
+check looks for an eligible replacement using the crates.io versions API
+(`fetchCrateVersions`) and `assessFixSuitability`. Only strictly newer,
+non-prerelease versions are candidates. `Cargo.toml` version requirements are
+not read, so a downgrade may violate them, and an older sound release is never
+offered as a replacement. Compatibility comes from the same shared function the
+OSV fix path uses: a yanked candidate is incompatible, otherwise the
+semver-compatible rule applies (same major, or same major and minor for `0.x`).
+The minimum age is the gate's configured age. Then:
 
 - A suitable replacement fails the gate:
   `retained yanked <label> has an eligible replacement <v> published <p>: update to it`.
 - No suitable replacement passes, with the line
-  `tracked registry finding (passes, not a clean scan): <label> is yanked on crates.io and retained unchanged from the base with a verified checksum — no eligible replacement: <reason>, candidate <c> published <p>, eligible <e>`.
+  `tracked registry finding (passes, not a clean scan): <label> is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible newer replacement: <reason>, candidate <c> published <p>, eligible <e>`.
   This finding is printed only. No tracking issue is filed for it, because
   `advisory-track` does not read it.
 - An unknown result fails: `cannot confirm whether retained yanked <label> has an eligible replacement: <reason>`.

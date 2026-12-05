@@ -36,7 +36,7 @@ function indexFailure(name: string, problem: string): Error {
  *
  * @throws Error when the name is not a valid crate name.
  */
-export function crateIndexPath(name: string): string {
+function crateIndexPath(name: string): string {
   if (!CRATE_NAME.test(name)) {
     throw new Error(`invalid crate name: ${JSON.stringify(name)}`);
   }
@@ -61,7 +61,7 @@ function parseIndexLine(
   } catch {
     throw fail("not valid JSON");
   }
-  if (!isRecord(body)) throw fail("not valid JSON");
+  if (!isRecord(body)) throw fail("not a JSON object");
   if (typeof body.vers !== "string") throw fail("vers");
   if (typeof body.cksum !== "string" || !CHECKSUM.test(body.cksum)) {
     throw fail("cksum");

@@ -6,13 +6,15 @@
  * closed: a failed lookup, a version the registry has no record of, or an
  * unparseable publication time is a failure, never a pass. Packages already on
  * the base are never rechecked, so an unchanged lockfile costs no lookups.
+ *
+ * The package key, the sorted de-duplication and the bounded per-name lookup
+ * are shared with advisory_yanked_retention.ts.
  */
 import { inline } from "./advisory_lifecycle.ts";
 import type { LockPackage } from "./deno_lock_inventory.ts";
 import {
   fetchRegistryVersions,
   type OsvScanDeps,
-  type RegistryVersionInfo,
 } from "./osv_advisory_scan.ts";
 import {
   clearsMinimumAge,
@@ -24,28 +26,64 @@ export type IntroducedPackageDeps = Pick<
   "fetchTimeData" | "fetchCrateVersions" | "now"
 >;
 
-/** Registry names are looked up this many at a time. */
+/** Lookups are made this many at a time. */
 const LOOKUP_CONCURRENCY = 8;
 
-const keyOf = (p: LockPackage): string =>
+/** The outcome of one keyed lookup: its data, or the text of its failure. */
+export type LookupResult<T> = { data: T } | { error: string };
+
+const errorText = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+/** A package's identity: ecosystem, name and version. */
+export const packageKey = (p: LockPackage): string =>
   `${p.ecosystem}:${p.name}@${p.version}`;
+
+/** Packages de-duplicated by {@link packageKey}, sorted by key. */
+export function sortedDistinctPackages(
+  packages: readonly LockPackage[],
+): LockPackage[] {
+  const found = new Map<string, LockPackage>();
+  for (const pkg of packages) found.set(packageKey(pkg), pkg);
+  return [...found.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+    .map(([, pkg]) => pkg);
+}
+
+/**
+ * Run `fetchOne` for each of the distinct `keys`, {@link LOOKUP_CONCURRENCY} at
+ * a time. A rejection is recorded as that key's error, never thrown.
+ */
+export async function lookupEach<T>(
+  keys: readonly string[],
+  fetchOne: (key: string) => Promise<T>,
+): Promise<Map<string, LookupResult<T>>> {
+  const lookups = new Map<string, LookupResult<T>>();
+  for (let i = 0; i < keys.length; i += LOOKUP_CONCURRENCY) {
+    const slice = keys.slice(i, i + LOOKUP_CONCURRENCY);
+    const results = await Promise.all(
+      slice.map(async (key): Promise<LookupResult<T>> => {
+        try {
+          return { data: await fetchOne(key) };
+        } catch (error: unknown) {
+          return { error: errorText(error) };
+        }
+      }),
+    );
+    slice.forEach((key, j) => lookups.set(key, results[j]!));
+  }
+  return lookups;
+}
 
 /** Candidate package versions not on the base: de-duplicated, sorted by key. */
 export function introducedPackages(
   base: readonly LockPackage[],
   candidate: readonly LockPackage[],
 ): LockPackage[] {
-  const onBase = new Set(base.map(keyOf));
-  const found = new Map<string, LockPackage>();
-  for (const pkg of candidate) {
-    const key = keyOf(pkg);
-    if (!onBase.has(key)) found.set(key, pkg);
-  }
-  return [...found.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
-    .map(([, pkg]) => pkg);
+  const onBase = new Set(base.map((p) => packageKey(p)));
+  return sortedDistinctPackages(
+    candidate.filter((p) => !onBase.has(packageKey(p))),
+  );
 }
-
-type Lookup = { data: Record<string, RegistryVersionInfo> } | { error: string };
 
 /**
  * One failure reason per introduced package version that does not qualify;
@@ -69,27 +107,14 @@ export async function checkIntroducedPackages(
   for (const pkg of needed) {
     targets.set(`${pkg.ecosystem}:${pkg.name}`, pkg);
   }
-  const lookups = new Map<string, Lookup>();
-  const entries = [...targets.entries()];
-  for (let i = 0; i < entries.length; i += LOOKUP_CONCURRENCY) {
-    const slice = entries.slice(i, i + LOOKUP_CONCURRENCY);
-    const results = await Promise.all(
-      slice.map(async ([, pkg]): Promise<Lookup> => {
-        try {
-          return { data: await fetchRegistryVersions(pkg, deps) };
-        } catch (error: unknown) {
-          return {
-            error: error instanceof Error ? error.message : String(error),
-          };
-        }
-      }),
-    );
-    slice.forEach(([key], j) => lookups.set(key, results[j]!));
-  }
+  const lookups = await lookupEach(
+    [...targets.keys()],
+    (key) => fetchRegistryVersions(targets.get(key)!, deps),
+  );
 
   const reasons: string[] = [];
   for (const pkg of needed) {
-    const label = inline(keyOf(pkg));
+    const label = inline(packageKey(pkg));
     const lookup = lookups.get(`${pkg.ecosystem}:${pkg.name}`)!;
     if ("error" in lookup) {
       reasons.push(

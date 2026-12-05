@@ -372,6 +372,14 @@ export function qualifyMergeCandidate(input: {
     : { verdict: "pass", trackedRisks };
 }
 
+/** True when every candidate exposure token (dependency path or resolved instance) is already on the base: the exposure is not new or increased. */
+export function exposureNotIncreased(
+  candidate: readonly string[],
+  base: readonly string[],
+): boolean {
+  return candidate.every((token) => base.includes(token));
+}
+
 /** True when a base finding covers the same dependency and advisory, versions and inventories. */
 function isUnchangedExposure(
   group: AdvisoryGroup,
@@ -385,7 +393,7 @@ function isUnchangedExposure(
     group.inventories.every((i) => b.inventories.includes(i)) &&
     (exposure === undefined ||
       (baseExposure !== undefined &&
-        exposure.every((token) => baseExposure.includes(token))))
+        exposureNotIncreased(exposure, baseExposure)))
   );
 }
 

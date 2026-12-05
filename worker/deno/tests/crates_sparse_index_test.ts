@@ -4,8 +4,8 @@
  * The fake `fetch` answers only the one URL a test expects and rejects any
  * other request; no real network is used.
  */
-import { assertEquals, assertRejects, assertThrows } from "@std/assert";
-import { crateIndexPath, fetchCrateIndex } from "../lib/crates_sparse_index.ts";
+import { assertEquals, assertRejects } from "@std/assert";
+import { fetchCrateIndex } from "../lib/crates_sparse_index.ts";
 
 const SERDE_LINE =
   '{"name":"serde","vers":"1.0.229","deps":[],"cksum":"4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba","features":{},"yanked":false,"rust_version":"1.56","pubtime":"2026-07-18T23:00:00Z"}';
@@ -28,31 +28,67 @@ function answering(
   }) as typeof fetch;
 }
 
-Deno.test("crateIndexPath: one-character name", () => {
-  assertEquals(crateIndexPath("a"), "1/a");
+/** One index line for version 1.0.0 of any crate, read back from `url`. */
+const ONE_VERSION = `{"vers":"1.0.0","cksum":"${YANKED_CKSUM}","yanked":false}`;
+const ONE_VERSION_ENTRY = {
+  "1.0.0": { checksum: YANKED_CKSUM, yanked: false },
+};
+
+/** Fetch `name`, answering only `url`, and check the one version read back. */
+async function readFrom(name: string, url: string) {
+  return await fetchCrateIndex(
+    name,
+    answering(url, () => new Response(`${ONE_VERSION}\n`, { status: 200 })),
+  );
+}
+
+Deno.test("fetchCrateIndex: one-character name is read from 1/<name>", async () => {
+  assertEquals(
+    await readFrom("a", "https://index.crates.io/1/a"),
+    ONE_VERSION_ENTRY,
+  );
 });
 
-Deno.test("crateIndexPath: two-character name", () => {
-  assertEquals(crateIndexPath("ab"), "2/ab");
+Deno.test("fetchCrateIndex: two-character name is read from 2/<name>", async () => {
+  assertEquals(
+    await readFrom("ab", "https://index.crates.io/2/ab"),
+    ONE_VERSION_ENTRY,
+  );
 });
 
-Deno.test("crateIndexPath: three-character name", () => {
-  assertEquals(crateIndexPath("abc"), "3/a/abc");
+Deno.test("fetchCrateIndex: three-character name is read from 3/<first char>/<name>", async () => {
+  assertEquals(
+    await readFrom("abc", "https://index.crates.io/3/a/abc"),
+    ONE_VERSION_ENTRY,
+  );
 });
 
-Deno.test("crateIndexPath: four-or-more-character name", () => {
-  assertEquals(crateIndexPath("serde"), "se/rd/serde");
-  assertEquals(crateIndexPath("tokio_util"), "to/ki/tokio_util");
+Deno.test("fetchCrateIndex: four-or-more-character name is read from <chars 0-1>/<chars 2-3>/<name>", async () => {
+  assertEquals(
+    await readFrom("serde", SERDE_URL),
+    ONE_VERSION_ENTRY,
+  );
+  assertEquals(
+    await readFrom("tokio_util", "https://index.crates.io/to/ki/tokio_util"),
+    ONE_VERSION_ENTRY,
+  );
 });
 
-Deno.test("crateIndexPath: upper case is lower-cased", () => {
-  assertEquals(crateIndexPath("Serde"), "se/rd/serde");
-  assertEquals(crateIndexPath("ABC"), "3/a/abc");
+Deno.test("fetchCrateIndex: upper-case name is lower-cased in the index path", async () => {
+  assertEquals(await readFrom("Serde", SERDE_URL), ONE_VERSION_ENTRY);
+  assertEquals(
+    await readFrom("ABC", "https://index.crates.io/3/a/abc"),
+    ONE_VERSION_ENTRY,
+  );
 });
 
-Deno.test("crateIndexPath: invalid name is refused", () => {
-  assertThrows(
-    () => crateIndexPath("bad name"),
+Deno.test("fetchCrateIndex: invalid name is refused before any request", async () => {
+  await assertRejects(
+    () =>
+      fetchCrateIndex(
+        "bad name",
+        answering("unused", () => new Response("", { status: 200 })),
+      ),
     Error,
     'invalid crate name: "bad name"',
   );
@@ -117,6 +153,54 @@ Deno.test("fetchCrateIndex: malformed line names the bad field", async () => {
   );
 });
 
+Deno.test("fetchCrateIndex: a line without vers is rejected naming vers", async () => {
+  const noVers = `{"cksum":"${YANKED_CKSUM}","yanked":false}`;
+  await assertRejects(
+    () =>
+      fetchCrateIndex(
+        "serde",
+        answering(
+          SERDE_URL,
+          () => new Response(`${noVers}\n`, { status: 200 }),
+        ),
+      ),
+    Error,
+    "crates.io index for serde: malformed line 1: vers",
+  );
+});
+
+Deno.test("fetchCrateIndex: a line without cksum is rejected naming cksum", async () => {
+  const noCksum = '{"vers":"1.0.228","yanked":false}';
+  await assertRejects(
+    () =>
+      fetchCrateIndex(
+        "serde",
+        answering(
+          SERDE_URL,
+          () => new Response(`${noCksum}\n`, { status: 200 }),
+        ),
+      ),
+    Error,
+    "crates.io index for serde: malformed line 1: cksum",
+  );
+});
+
+Deno.test("fetchCrateIndex: a line without yanked is rejected naming yanked", async () => {
+  const noYanked = `{"vers":"1.0.228","cksum":"${YANKED_CKSUM}"}`;
+  await assertRejects(
+    () =>
+      fetchCrateIndex(
+        "serde",
+        answering(
+          SERDE_URL,
+          () => new Response(`${noYanked}\n`, { status: 200 }),
+        ),
+      ),
+    Error,
+    "crates.io index for serde: malformed line 1: yanked",
+  );
+});
+
 Deno.test("fetchCrateIndex: non-JSON line is reported as not valid JSON", async () => {
   await assertRejects(
     () =>
@@ -129,6 +213,18 @@ Deno.test("fetchCrateIndex: non-JSON line is reported as not valid JSON", async 
       ),
     Error,
     "crates.io index for serde: malformed line 1: not valid JSON",
+  );
+});
+
+Deno.test("fetchCrateIndex: a JSON line that is not an object is reported as not a JSON object", async () => {
+  await assertRejects(
+    () =>
+      fetchCrateIndex(
+        "serde",
+        answering(SERDE_URL, () => new Response("[]\n", { status: 200 })),
+      ),
+    Error,
+    "crates.io index for serde: malformed line 1: not a JSON object",
   );
 });
 

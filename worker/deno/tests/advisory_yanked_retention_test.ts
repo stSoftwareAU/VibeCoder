@@ -8,6 +8,7 @@ import { assertEquals } from "@std/assert";
 import {
   checkRetainedYankedCrates,
   retainedCrates,
+  type RetentionSide,
   type YankedRetentionDeps,
 } from "../lib/advisory_yanked_retention.ts";
 import type { CrateIndexEntry } from "../lib/crates_sparse_index.ts";
@@ -23,9 +24,13 @@ const SUM = "a".repeat(64);
 const OTHER = "b".repeat(64);
 const MIN_AGE = () => 24;
 const RETAINED = [crate("smallvec", "1.6.0")];
+/** The exposure tokens smallvec 1.6.0 has on both sides unless a test changes them. */
+const EXPOSURE = ['["dependencies","app","smallvec"]'];
+/** A token for a new dependency path to smallvec. */
+const NEW_TOKEN = '["dependencies","tool","smallvec"]';
 
 const NO_PATCH =
-  "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum — no eligible replacement: no-patch, candidate none published n/a, eligible n/a";
+  "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible newer replacement: no-patch, candidate none published n/a, eligible n/a";
 
 function crate(name: string, version: string): LockPackage {
   return { ecosystem: "crates.io", name, version };
@@ -54,22 +59,45 @@ function versions(
 const noLookup: YankedRetentionDeps["fetchCrateVersions"] = () =>
   Promise.reject(new Error("unexpected crates.io versions lookup"));
 
+const noNpmLookup: YankedRetentionDeps["fetchTimeData"] = () =>
+  Promise.reject(new Error("unexpected npm time lookup"));
+
 function deps(
   fetchCrateIndex: YankedRetentionDeps["fetchCrateIndex"],
   fetchCrateVersions: YankedRetentionDeps["fetchCrateVersions"] = noLookup,
 ): YankedRetentionDeps {
-  return { fetchCrateIndex, fetchCrateVersions, now: NOW };
+  return {
+    fetchCrateIndex,
+    fetchCrateVersions,
+    fetchTimeData: noNpmLookup,
+    now: NOW,
+  };
 }
 
-/** The Cargo.lock checksum of smallvec at `version` on each side. */
-function sums(
+/**
+ * Both sides' facts for smallvec at `version`. Checksums default to SUM on both
+ * sides and exposure to EXPOSURE; a null checksum or exposure is recorded as
+ * absent (a null checksum is kept with no entry, as Cargo.lock would read it).
+ */
+function sides(
   version: string,
   base: string | null = SUM,
   candidate: string | null = SUM,
-) {
+  exposure: { base?: string[] | null; candidate?: string[] | null } = {},
+): { base: RetentionSide; candidate: RetentionSide } {
+  const key = `smallvec@${version}`;
+  const side = (
+    checksum: string | null,
+    tokens: string[] | null | undefined,
+  ): RetentionSide => ({
+    checksums: new Map([[key, checksum]]),
+    exposure: tokens === null
+      ? new Map()
+      : new Map([[key, tokens ?? EXPOSURE]]),
+  });
   return {
-    base: new Map([[`smallvec@${version}`, base]]),
-    candidate: new Map([[`smallvec@${version}`, candidate]]),
+    base: side(base, exposure.base),
+    candidate: side(candidate, exposure.candidate),
   };
 }
 
@@ -112,7 +140,7 @@ Deno.test("retainedCrates keeps crates.io name@version pairs on both sides, de-d
 Deno.test("an unyanked retained crate yields nothing and makes no replacement lookup", async () => {
   const r = await checkRetainedYankedCrates(
     RETAINED,
-    sums("1.6.0"),
+    sides("1.6.0"),
     MIN_AGE,
     deps(index({ smallvec: { "1.6.0": { checksum: SUM, yanked: false } } })),
   );
@@ -122,7 +150,7 @@ Deno.test("an unyanked retained crate yields nothing and makes no replacement lo
 Deno.test("a yanked crate with no newer version is a tracked registry finding with no-patch", async () => {
   const r = await checkRetainedYankedCrates(
     RETAINED,
-    sums("1.6.0"),
+    sides("1.6.0"),
     MIN_AGE,
     deps(YANKED, LISTED_1_6_0_YANKED),
   );
@@ -132,7 +160,7 @@ Deno.test("a yanked crate with no newer version is a tracked registry finding wi
 Deno.test("a 48h-old compatible replacement past the minimum age fails naming it", async () => {
   const r = await checkRetainedYankedCrates(
     RETAINED,
-    sums("1.6.0"),
+    sides("1.6.0"),
     MIN_AGE,
     deps(
       YANKED,
@@ -155,7 +183,7 @@ Deno.test("a 48h-old compatible replacement past the minimum age fails naming it
 Deno.test("a 1h-old compatible replacement is too young and tracked with its eligible time", async () => {
   const r = await checkRetainedYankedCrates(
     RETAINED,
-    sums("1.6.0"),
+    sides("1.6.0"),
     MIN_AGE,
     deps(
       YANKED,
@@ -170,7 +198,7 @@ Deno.test("a 1h-old compatible replacement is too young and tracked with its eli
   assertEquals(r, {
     failures: [],
     tracked: [
-      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum — no eligible replacement: too-young, candidate 1.6.1 published 2026-12-02T23:00:00.000Z, eligible 2026-12-03T23:00:00.000Z",
+      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible newer replacement: too-young, candidate 1.6.1 published 2026-12-02T23:00:00.000Z, eligible 2026-12-03T23:00:00.000Z",
     ],
   });
 });
@@ -178,7 +206,7 @@ Deno.test("a 1h-old compatible replacement is too young and tracked with its eli
 Deno.test("a next-major-only replacement is tracked as incompatible", async () => {
   const r = await checkRetainedYankedCrates(
     RETAINED,
-    sums("1.6.0"),
+    sides("1.6.0"),
     MIN_AGE,
     deps(
       YANKED,
@@ -193,7 +221,7 @@ Deno.test("a next-major-only replacement is tracked as incompatible", async () =
   assertEquals({
     failures: [],
     tracked: [
-      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum — no eligible replacement: incompatible, candidate 2.0.0 published 2026-12-01T00:00:00.000Z, eligible n/a",
+      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible newer replacement: incompatible, candidate 2.0.0 published 2026-12-01T00:00:00.000Z, eligible n/a",
     ],
   }, r);
 });
@@ -208,19 +236,19 @@ Deno.test("a yanked newer version is ignored, so it is tracked rather than offer
     });
   const ignored = await checkRetainedYankedCrates(
     RETAINED,
-    sums("1.6.0"),
+    sides("1.6.0"),
     MIN_AGE,
     deps(YANKED, listing(true)),
   );
   assertEquals(ignored, {
     failures: [],
     tracked: [
-      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum — no eligible replacement: incompatible, candidate 1.6.1 published 2026-12-01T00:00:00.000Z, eligible n/a",
+      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible newer replacement: incompatible, candidate 1.6.1 published 2026-12-01T00:00:00.000Z, eligible n/a",
     ],
   });
   const control = await checkRetainedYankedCrates(
     RETAINED,
-    sums("1.6.0"),
+    sides("1.6.0"),
     MIN_AGE,
     deps(YANKED, listing(false)),
   );
@@ -242,14 +270,14 @@ Deno.test("a prerelease is ignored as a replacement", async () => {
     });
   const ignored = await checkRetainedYankedCrates(
     RETAINED,
-    sums("1.6.0"),
+    sides("1.6.0"),
     MIN_AGE,
     deps(YANKED, listing("1.6.1-rc.1")),
   );
   assertEquals(ignored, { failures: [], tracked: [NO_PATCH] });
   const control = await checkRetainedYankedCrates(
     RETAINED,
-    sums("1.6.0"),
+    sides("1.6.0"),
     MIN_AGE,
     deps(YANKED, listing("1.6.1")),
   );
@@ -264,7 +292,7 @@ Deno.test("a prerelease is ignored as a replacement", async () => {
 Deno.test("a retained yanked crate with no Cargo.lock checksum on the base fails identity", async () => {
   const r = await checkRetainedYankedCrates(
     RETAINED,
-    sums("1.6.0", null, SUM),
+    sides("1.6.0", null, SUM),
     MIN_AGE,
     deps(YANKED),
   );
@@ -276,7 +304,29 @@ Deno.test("a retained yanked crate with no Cargo.lock checksum on the base fails
   });
   const control = await checkRetainedYankedCrates(
     RETAINED,
-    sums("1.6.0", SUM, SUM),
+    sides("1.6.0", SUM, SUM),
+    MIN_AGE,
+    deps(YANKED, LISTED_1_6_0_YANKED),
+  );
+  assertEquals(control, { failures: [], tracked: [NO_PATCH] });
+});
+
+Deno.test("a retained yanked crate with no Cargo.lock checksum on the candidate fails identity", async () => {
+  const r = await checkRetainedYankedCrates(
+    RETAINED,
+    sides("1.6.0", SUM, null),
+    MIN_AGE,
+    deps(YANKED),
+  );
+  assertEquals(r, {
+    failures: [
+      "retained yanked crates.io:smallvec@1.6.0 has no Cargo.lock checksum, so its identity cannot be verified",
+    ],
+    tracked: [],
+  });
+  const control = await checkRetainedYankedCrates(
+    RETAINED,
+    sides("1.6.0", SUM, SUM),
     MIN_AGE,
     deps(YANKED, LISTED_1_6_0_YANKED),
   );
@@ -286,7 +336,7 @@ Deno.test("a retained yanked crate with no Cargo.lock checksum on the base fails
 Deno.test("a retained yanked crate with different checksums on base and candidate fails identity", async () => {
   const r = await checkRetainedYankedCrates(
     RETAINED,
-    sums("1.6.0", SUM, OTHER),
+    sides("1.6.0", SUM, OTHER),
     MIN_AGE,
     deps(YANKED),
   );
@@ -298,7 +348,7 @@ Deno.test("a retained yanked crate with different checksums on base and candidat
   });
   const control = await checkRetainedYankedCrates(
     RETAINED,
-    sums("1.6.0", SUM, SUM),
+    sides("1.6.0", SUM, SUM),
     MIN_AGE,
     deps(YANKED, LISTED_1_6_0_YANKED),
   );
@@ -308,7 +358,7 @@ Deno.test("a retained yanked crate with different checksums on base and candidat
 Deno.test("a retained yanked crate whose checksum differs from the index fails as possible compromise", async () => {
   const r = await checkRetainedYankedCrates(
     RETAINED,
-    sums("1.6.0"),
+    sides("1.6.0"),
     MIN_AGE,
     deps(index({ smallvec: { "1.6.0": { checksum: OTHER, yanked: true } } })),
   );
@@ -320,7 +370,66 @@ Deno.test("a retained yanked crate whose checksum differs from the index fails a
   });
   const control = await checkRetainedYankedCrates(
     RETAINED,
-    sums("1.6.0"),
+    sides("1.6.0"),
+    MIN_AGE,
+    deps(YANKED, LISTED_1_6_0_YANKED),
+  );
+  assertEquals(control, { failures: [], tracked: [NO_PATCH] });
+});
+
+Deno.test("a retained yanked crate that adds a new exposure token on the candidate fails", async () => {
+  const r = await checkRetainedYankedCrates(
+    RETAINED,
+    sides("1.6.0", SUM, SUM, { candidate: [...EXPOSURE, NEW_TOKEN] }),
+    MIN_AGE,
+    deps(YANKED, LISTED_1_6_0_YANKED),
+  );
+  assertEquals(r, {
+    failures: [
+      "retained yanked crates.io:smallvec@1.6.0 has new or increased exposure in the candidate",
+    ],
+    tracked: [],
+  });
+  const control = await checkRetainedYankedCrates(
+    RETAINED,
+    sides("1.6.0"),
+    MIN_AGE,
+    deps(YANKED, LISTED_1_6_0_YANKED),
+  );
+  assertEquals(control, { failures: [], tracked: [NO_PATCH] });
+});
+
+Deno.test("a retained yanked crate whose candidate exposure is a subset of the base proceeds", async () => {
+  const r = await checkRetainedYankedCrates(
+    RETAINED,
+    sides("1.6.0", SUM, SUM, {
+      base: [...EXPOSURE, NEW_TOKEN],
+      candidate: EXPOSURE,
+    }),
+    MIN_AGE,
+    deps(YANKED, LISTED_1_6_0_YANKED),
+  );
+  assertEquals(r, { failures: [], tracked: [NO_PATCH] });
+});
+
+Deno.test("a retained yanked crate with no recorded exposure on either side fails rather than being compared", async () => {
+  for (const exposure of [{ base: null }, { candidate: null }]) {
+    const r = await checkRetainedYankedCrates(
+      RETAINED,
+      sides("1.6.0", SUM, SUM, exposure),
+      MIN_AGE,
+      deps(YANKED, LISTED_1_6_0_YANKED),
+    );
+    assertEquals(r, {
+      failures: [
+        "retained yanked crates.io:smallvec@1.6.0 has no recorded exposure, so its exposure cannot be compared",
+      ],
+      tracked: [],
+    });
+  }
+  const control = await checkRetainedYankedCrates(
+    RETAINED,
+    sides("1.6.0"),
     MIN_AGE,
     deps(YANKED, LISTED_1_6_0_YANKED),
   );
@@ -330,7 +439,7 @@ Deno.test("a retained yanked crate whose checksum differs from the index fails a
 Deno.test("a crates.io index rejection fails the crate, naming the cause", async () => {
   const r = await checkRetainedYankedCrates(
     RETAINED,
-    sums("1.6.0"),
+    sides("1.6.0"),
     MIN_AGE,
     deps(() => Promise.reject(new Error("connection reset by peer"))),
   );
@@ -345,7 +454,7 @@ Deno.test("a crates.io index rejection fails the crate, naming the cause", async
 Deno.test("a version the crates.io index has no record of fails", async () => {
   const r = await checkRetainedYankedCrates(
     RETAINED,
-    sums("1.6.0"),
+    sides("1.6.0"),
     MIN_AGE,
     deps(index({ smallvec: { "1.6.1": { checksum: SUM, yanked: true } } })),
   );
@@ -355,7 +464,7 @@ Deno.test("a version the crates.io index has no record of fails", async () => {
   });
   const control = await checkRetainedYankedCrates(
     RETAINED,
-    sums("1.6.0"),
+    sides("1.6.0"),
     MIN_AGE,
     deps(YANKED, LISTED_1_6_0_YANKED),
   );
@@ -365,7 +474,7 @@ Deno.test("a version the crates.io index has no record of fails", async () => {
 Deno.test("a replacement lookup rejection fails the crate, naming the cause", async () => {
   const r = await checkRetainedYankedCrates(
     RETAINED,
-    sums("1.6.0"),
+    sides("1.6.0"),
     MIN_AGE,
     deps(YANKED, () => Promise.reject(new Error("crates.io returned 503"))),
   );
@@ -377,7 +486,7 @@ Deno.test("a replacement lookup rejection fails the crate, naming the cause", as
   });
   const control = await checkRetainedYankedCrates(
     RETAINED,
-    sums("1.6.0"),
+    sides("1.6.0"),
     MIN_AGE,
     deps(YANKED, LISTED_1_6_0_YANKED),
   );
@@ -387,7 +496,7 @@ Deno.test("a replacement lookup rejection fails the crate, naming the cause", as
 Deno.test("a pinned version that is not semver cannot be confirmed", async () => {
   const r = await checkRetainedYankedCrates(
     [crate("smallvec", "1.6")],
-    sums("1.6"),
+    sides("1.6"),
     MIN_AGE,
     deps(
       index({ smallvec: { "1.6": { checksum: SUM, yanked: true } } }),
@@ -402,7 +511,7 @@ Deno.test("a pinned version that is not semver cannot be confirmed", async () =>
   });
   const control = await checkRetainedYankedCrates(
     RETAINED,
-    sums("1.6.0"),
+    sides("1.6.0"),
     MIN_AGE,
     deps(YANKED, LISTED_1_6_0_YANKED),
   );
@@ -419,7 +528,7 @@ Deno.test("a compatible replacement with an unknown publication date cannot be c
     });
   const r = await checkRetainedYankedCrates(
     RETAINED,
-    sums("1.6.0"),
+    sides("1.6.0"),
     MIN_AGE,
     deps(YANKED, listing("not-a-date")),
   );
@@ -431,7 +540,7 @@ Deno.test("a compatible replacement with an unknown publication date cannot be c
   });
   const control = await checkRetainedYankedCrates(
     RETAINED,
-    sums("1.6.0"),
+    sides("1.6.0"),
     MIN_AGE,
     deps(YANKED, listing(OLD)),
   );

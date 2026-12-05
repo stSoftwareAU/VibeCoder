@@ -12,43 +12,54 @@
  * in order:
  *  - an identity: the same Cargo.lock checksum on the base and the candidate,
  *    present on both, that matches the crates.io sparse index;
+ *  - unchanged exposure: every candidate exposure token (the dependency paths
+ *    and instances the lockfile records for it) is on the base, and both sides
+ *    record exposure for it; new or increased exposure is a failure;
  *  - no eligible replacement: a strictly newer, non-prerelease version that is
  *    compatible and clears the minimum dependency age. One that exists is a
  *    failure naming it; when none exists the crate passes as a tracked finding.
  * A failed lookup, a version the index has no record of, or an answer that
  * cannot confirm the replacement state is a failure, never a pass.
  *
- * Replacement selection is delegated to {@link assessFixSuitability}. All I/O
- * is injected through {@link YankedRetentionDeps}.
+ * Replacement selection is delegated to {@link assessFixSuitability} and the
+ * compatibility rule to {@link fixCandidateCompatible}. All I/O is injected
+ * through {@link YankedRetentionDeps}.
  */
 import {
   assessFixSuitability,
   type PatchCandidate,
 } from "./advisory_fix_suitability.ts";
-import { inline } from "./advisory_lifecycle.ts";
+import {
+  lookupEach,
+  packageKey,
+  sortedDistinctPackages,
+} from "./advisory_introduced_packages.ts";
+import { exposureNotIncreased, inline } from "./advisory_lifecycle.ts";
 import type { CrateIndexEntry } from "./crates_sparse_index.ts";
 import type { LockPackage } from "./deno_lock_inventory.ts";
 import {
   compareSemver,
-  isCompatible,
+  fetchRegistryVersions,
+  fixCandidateCompatible,
   type OsvScanDeps,
   parseSemver,
   type RegistryVersionInfo,
 } from "./osv_advisory_scan.ts";
 
-export type YankedRetentionDeps = {
-  /** The crates.io sparse index entries of a crate, by version. */
-  fetchCrateIndex: (name: string) => Promise<Record<string, CrateIndexEntry>>;
-  /** crates.io versions of a crate: publication time and yanked flag by version. */
-  fetchCrateVersions: OsvScanDeps["fetchCrateVersions"];
-  now: Date;
-};
+export type YankedRetentionDeps =
+  & Pick<OsvScanDeps, "fetchTimeData" | "fetchCrateVersions" | "now">
+  & {
+    /** The crates.io sparse index entries of a crate, by version. */
+    fetchCrateIndex: (name: string) => Promise<Record<string, CrateIndexEntry>>;
+  };
 
-/** Index lookups are made this many at a time. */
-const LOOKUP_CONCURRENCY = 8;
-
-const keyOf = (p: LockPackage): string =>
-  `${p.ecosystem}:${p.name}@${p.version}`;
+/** One lockfile side's facts about the retained crates, keyed by `name@version`. */
+export interface RetentionSide {
+  /** The Cargo.lock checksum, null when absent. */
+  checksums: Map<string, string | null>;
+  /** The exposure tokens; a key with no entry means none was recorded. */
+  exposure: Map<string, string[]>;
+}
 
 const errorText = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -62,51 +73,29 @@ export function retainedCrates(
   candidate: readonly LockPackage[],
 ): LockPackage[] {
   const onBase = new Set(
-    base.filter((p) => p.ecosystem === "crates.io").map(keyOf),
+    base.filter((p) => p.ecosystem === "crates.io").map((p) => packageKey(p)),
   );
-  const found = new Map<string, LockPackage>();
-  for (const pkg of candidate) {
-    const key = keyOf(pkg);
-    if (pkg.ecosystem === "crates.io" && onBase.has(key)) found.set(key, pkg);
-  }
-  return [...found.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
-    .map(([, pkg]) => pkg);
+  return sortedDistinctPackages(
+    candidate.filter((p) =>
+      p.ecosystem === "crates.io" && onBase.has(packageKey(p))
+    ),
+  );
 }
-
-type IndexLookup =
-  | { data: Record<string, CrateIndexEntry> }
-  | { error: string };
 
 /**
  * The failures (blocking) and tracked lines (passing, not a clean scan) for
- * the retained crates. `checksums` maps `name@version` to the Cargo.lock
- * checksum (null when absent) on each side. `minimumAgeHoursFor` gives a
- * crate's minimum age in hours, or null for none.
+ * the retained crates. `sides` gives each lockfile side's checksums and
+ * exposure. `minimumAgeHoursFor` gives a crate's minimum age in hours, or null
+ * for none.
  */
 export async function checkRetainedYankedCrates(
   retained: readonly LockPackage[],
-  checksums: {
-    base: Map<string, string | null>;
-    candidate: Map<string, string | null>;
-  },
+  sides: { base: RetentionSide; candidate: RetentionSide },
   minimumAgeHoursFor: (name: string) => number | null,
   deps: YankedRetentionDeps,
 ): Promise<{ failures: string[]; tracked: string[] }> {
   const names = [...new Set(retained.map((p) => p.name))];
-  const lookups = new Map<string, IndexLookup>();
-  for (let i = 0; i < names.length; i += LOOKUP_CONCURRENCY) {
-    const slice = names.slice(i, i + LOOKUP_CONCURRENCY);
-    const results = await Promise.all(
-      slice.map(async (name): Promise<IndexLookup> => {
-        try {
-          return { data: await deps.fetchCrateIndex(name) };
-        } catch (error: unknown) {
-          return { error: errorText(error) };
-        }
-      }),
-    );
-    slice.forEach((name, j) => lookups.set(name, results[j]!));
-  }
+  const lookups = await lookupEach(names, (name) => deps.fetchCrateIndex(name));
 
   const failures: string[] = [];
   const tracked: string[] = [];
@@ -129,8 +118,8 @@ export async function checkRetainedYankedCrates(
     if (!entry.yanked) continue;
 
     const key = `${pkg.name}@${pkg.version}`;
-    const baseSum = checksums.base.get(key) ?? null;
-    const candidateSum = checksums.candidate.get(key) ?? null;
+    const baseSum = sides.base.checksums.get(key) ?? null;
+    const candidateSum = sides.candidate.checksums.get(key) ?? null;
     if (baseSum === null || candidateSum === null) {
       failures.push(
         `retained yanked ${label} has no Cargo.lock checksum, so its identity cannot be verified`,
@@ -150,9 +139,24 @@ export async function checkRetainedYankedCrates(
       continue;
     }
 
+    const baseExposure = sides.base.exposure.get(key);
+    const candidateExposure = sides.candidate.exposure.get(key);
+    if (baseExposure === undefined || candidateExposure === undefined) {
+      failures.push(
+        `retained yanked ${label} has no recorded exposure, so its exposure cannot be compared`,
+      );
+      continue;
+    }
+    if (!exposureNotIncreased(candidateExposure, baseExposure)) {
+      failures.push(
+        `retained yanked ${label} has new or increased exposure in the candidate`,
+      );
+      continue;
+    }
+
     let listed: Record<string, RegistryVersionInfo>;
     try {
-      listed = (await deps.fetchCrateVersions(pkg.name)) ?? {};
+      listed = await fetchRegistryVersions(pkg, deps);
     } catch (error: unknown) {
       failures.push(
         `replacement lookup failed for retained yanked ${label}: ${
@@ -171,6 +175,7 @@ export async function checkRetainedYankedCrates(
     const candidates: PatchCandidate[] = [];
     for (const [version, info] of Object.entries(listed)) {
       const parsed = parseSemver(version);
+      // Newer only: Cargo.toml requirements are not read, so a downgrade may break them.
       if (
         parsed === null || parsed.pre.length > 0 ||
         compareSemver(parsed, pinned) <= 0
@@ -180,7 +185,7 @@ export async function checkRetainedYankedCrates(
       candidates.push({
         version,
         publishedAt: info.publishedAt,
-        compatible: info.yanked ? false : isCompatible(pinned, parsed),
+        compatible: fixCandidateCompatible(pkg, pinned, version, info),
       });
     }
     const suitability = assessFixSuitability({
@@ -198,7 +203,7 @@ export async function checkRetainedYankedCrates(
       );
     } else if (suitability.kind === "no-suitable-fix") {
       tracked.push(
-        `tracked registry finding (passes, not a clean scan): ${label} is yanked on crates.io and retained unchanged from the base with a verified checksum — no eligible replacement: ${suitability.reason}, candidate ${
+        `tracked registry finding (passes, not a clean scan): ${label} is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible newer replacement: ${suitability.reason}, candidate ${
           inline(suitability.candidate ?? "none")
         } published ${
           inline(suitability.candidatePublishedAt ?? "n/a")

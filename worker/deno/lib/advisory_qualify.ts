@@ -8,9 +8,9 @@
  * crates.io, or unconfirmable all fail the gate. A crates.io crate that the base
  * and the candidate both keep is rechecked only when it is yanked (Cargo.lock
  * only): its Cargo.lock checksum must be the same on both sides and match the
- * crates.io index, and no eligible replacement may exist. With no replacement
- * it passes as a tracked registry finding. Other base packages are not
- * rechecked.
+ * crates.io index, its exposure must not grow, and no eligible newer
+ * replacement may exist. With no replacement it passes as a tracked registry
+ * finding. Other base packages are not rechecked.
  *
  * All I/O is injected through {@link AdvisoryQualifyDeps}.
  */
@@ -204,6 +204,11 @@ interface ScanResult {
    * deno.lock and for a failed scan.
    */
   checksums: Map<string, string | null>;
+  /**
+   * Exposure tokens by `name@version`; empty for a failed scan. The parsed
+   * lockfile's exposure, as the retention check compares it.
+   */
+  exposure: Map<string, string[]>;
 }
 
 /**
@@ -223,6 +228,7 @@ export async function scanLockText(
     uncovered: [] as string[],
     packages: [] as LockPackage[],
     checksums: new Map<string, string | null>(),
+    exposure: new Map<string, string[]>(),
   });
   let parsed: {
     packages: LockPackage[];
@@ -265,6 +271,7 @@ export async function scanLockText(
       uncovered: parsed.uncovered,
       packages: parsed.packages,
       checksums: parsed.checksums,
+      exposure: new Map<string, string[]>(),
     };
   }
   const findings = [];
@@ -291,6 +298,7 @@ export async function scanLockText(
     uncovered: parsed.uncovered,
     packages: parsed.packages,
     checksums: parsed.checksums,
+    exposure: parsed.exposureByPackage,
   };
 }
 
@@ -313,6 +321,7 @@ async function readScan(
       uncovered: [],
       packages: [],
       checksums: new Map(),
+      exposure: new Map(),
     };
   }
   const result = await scanLockText(text, path, inventory, resolver, deps.osv);
@@ -325,6 +334,7 @@ async function readScan(
       uncovered: [],
       packages: [],
       checksums: new Map(),
+      exposure: new Map(),
     };
   }
   return result;
@@ -442,10 +452,17 @@ export async function runAdvisoryQualify(
       kind === "Cargo.lock"
         ? checkRetainedYankedCrates(
           retainedCrates(base.packages, candidate.packages),
-          { base: base.checksums, candidate: candidate.checksums },
+          {
+            base: { checksums: base.checksums, exposure: base.exposure },
+            candidate: {
+              checksums: candidate.checksums,
+              exposure: candidate.exposure,
+            },
+          },
           resolver,
           {
             fetchCrateIndex: deps.fetchCrateIndex,
+            fetchTimeData: deps.osv.fetchTimeData,
             fetchCrateVersions: deps.osv.fetchCrateVersions,
             now: deps.osv.now,
           },
