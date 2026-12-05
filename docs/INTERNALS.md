@@ -4268,7 +4268,23 @@ detects two classes and resolves both itself:
   members. The cycle is broken in **issue-number order**: the lowest-numbered
   member becomes a candidate, and the rest wait on it as ordinary dependencies,
   clearing as it closes. A member that also waits on an open issue outside its
-  cycle is a real wait and stays blocked.
+  cycle is a real wait and stays blocked. The release test is owned by
+  `releasedCycleMembers` ([issue_dependencies.ts](../worker/deno/lib/issue_dependencies.ts)),
+  which both `collectWorkOnCandidates` and the milestone deadlock scan's
+  `orderingReleasable` call. The scan records that order as a `cycle-order`
+  evidence comment on the loop's lowest member, once per loop shape and
+  released member (a combination already recorded is not written again), with no
+  label or question
+  (Issue #5725). `orderingReleasable` leaves issues carrying a label work
+  selection refuses (the configured label names from `refusedLabelNames`, the
+  same list `filterAndSort` uses, e.g. `needs-human`) out of the ordering
+  graph, so a wait on one counts as a wait outside the cycle. A cross-repo
+  `Depends on owner/repo#N` blocks while it is open or its state cannot be read
+  (closed references are dropped), as in work selection. Only a reference to a
+  monitored repository from a trusted issue author is read, at most
+  `MAX_CROSS_REPO_STATE_READS` (20) per pass. Other references block unread.
+  If resolving external dependencies or pending deployment evidence would
+  release the cycle, the worker waits and rechecks without an owner question.
 - **Self-suppressing dead label** — a milestone-tracking issue carrying the
   `work-on` label, which the worker never actions (`filterAndSort` drops it).
   The worker strips the dead label.

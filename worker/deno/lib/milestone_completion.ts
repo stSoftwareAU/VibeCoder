@@ -103,8 +103,18 @@ export type DefaultBranchFn = (repo: string) => Promise<Result<string>>;
 
 /** Dependencies for the milestone completion orchestration. */
 export interface MilestoneCompletionDeps {
-  /** Repositories to scan (owner/repo format). */
+  /**
+   * Repositories to scan (owner/repo format). The deadlock scan also reads
+   * cross-repo dependency states only in these (Issue #5725).
+   */
   repos: string[];
+  /**
+   * The labels work selection refuses, from `refusedLabelNames(config)`, so
+   * the deadlock scan's ordering agrees with work selection (Issue #5725).
+   */
+  refusedLabels: readonly string[];
+  /** Current repository-specific authors trusted to direct work. */
+  trustedAuthorsForRepo?: (repo: string) => readonly string[];
   /** Function to execute gh CLI commands. */
   ghCommandFn: GhCommandFn;
   /**
@@ -2339,12 +2349,15 @@ export async function checkAndHandleMilestoneCompletions(
         (count) => {
           summaryPrsCreated += count;
         },
+        deps.refusedLabels,
+        repos,
         deps.cache,
         deps.authorOptions,
         {
           skipAutoMerge: deps.skipAutoMerge?.(repo) ?? false,
           ...(deps.fleetAuthors ? { fleetAuthors: deps.fleetAuthors } : {}),
         },
+        deps.trustedAuthorsForRepo?.(repo) ?? [],
       );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -2370,9 +2383,12 @@ async function processRepoMilestones(
   defaultBranchFn: DefaultBranchFn,
   log: (message: string) => void,
   onPrCreated: (count: number) => void,
+  refusedLabels: readonly string[],
+  monitoredRepos: readonly string[],
   cache?: IssueCache,
   authorOptions?: AlertDedupAuthorOptions,
   arming: SummaryPrArmingInputs = { skipAutoMerge: false },
+  trustedAuthors: readonly string[] = [],
 ): Promise<void> {
   // Issue #1246: one verification context for every tracker decision in this
   // repo's scan, so no call site can be left reading titles on their own.
@@ -2920,6 +2936,9 @@ async function processRepoMilestones(
   try {
     await raiseDeadlockPartialRollups({
       repo,
+      refusedLabels,
+      monitoredRepos,
+      trustedAuthors,
       defaultBranch,
       openMilestones: milestones.map((m) => m.title),
       ghCommandFn,

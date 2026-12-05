@@ -445,6 +445,13 @@ function completionDeps(
   overrides: Partial<MilestoneCompletionDeps>,
 ): MilestoneCompletionDeps {
   return {
+    refusedLabels: [
+      "needs-revision",
+      "refine-issue",
+      "planning",
+      "question",
+      "needs-human",
+    ],
     repos: ["owner/repo"],
     ghCommandFn: () => Promise.resolve("[]"),
     log: () => {},

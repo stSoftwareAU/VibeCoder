@@ -306,6 +306,8 @@ Deno.test("buildMilestoneDependencyGraph - a deployment prerequisite is read and
     milestone: "M",
     dependsOn: [],
     requiresDeploymentOf: [10],
+    labels: [],
+    externalDependsOn: [],
   }]);
   assertEquals(graph.closedDependencies, [{ number: 10, milestone: "M" }]);
   assertEquals(graph.landedDependencies, []);
@@ -494,6 +496,14 @@ function raiseOptions(
   armCreatedPr: ReturnType<typeof deploymentGh>["armCreatedPr"],
 ) {
   return {
+    refusedLabels: [
+      "needs-revision",
+      "refine-issue",
+      "planning",
+      "question",
+      "needs-human",
+    ],
+    monitoredRepos: [REPO],
     repo: REPO,
     defaultBranch: "main",
     openMilestones: ["M"],

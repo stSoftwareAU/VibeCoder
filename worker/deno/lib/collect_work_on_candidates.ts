@@ -52,8 +52,7 @@ import { extractMilestonePriority } from "./milestone_priority.ts";
 import type { DependencyBlocker, IssueFetcher } from "./issue_dependencies.ts";
 import {
   buildWorkOnDependencyGraph,
-  detectDependencyCycles,
-  findCyclePath,
+  releasedCycleMembers,
 } from "./issue_dependencies.ts";
 import {
   filterTrustedLabels,
@@ -759,17 +758,14 @@ export async function collectWorkOnCandidates(
       repo,
       dependencyBlockedIssues,
     );
-    const cycleSet = new Set(detectDependencyCycles(cycleNodes));
-    for (const issueNumber of [...cycleSet].sort((a, b) => a - b)) {
-      const path = findCyclePath(cycleNodes, issueNumber);
-      if (Math.min(...path) !== issueNumber) continue;
+    const released = releasedCycleMembers(
+      repo,
+      cycleNodes,
+      (n) => dependencyBlockedContext.get(n)?.blockers,
+    );
+    for (const issueNumber of released) {
       const context = dependencyBlockedContext.get(issueNumber);
       if (!context) continue;
-      const onlyCycle = context.blockers.every((b) =>
-        b.repo === repo && b.number !== issueNumber && cycleSet.has(b.number) &&
-        !b.deploymentPending
-      );
-      if (!onlyCycle) continue;
       const entry = blockedDetails.findIndex((b) =>
         b.issueNumber === issueNumber && b.reason === "dependency-blocked"
       );
