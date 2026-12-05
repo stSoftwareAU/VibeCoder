@@ -50,9 +50,10 @@ read. Part of #5674.
   - Hooks are bounded at 60s by default, so most of that hour is either
     suspension or a wait before the hooks ran. The worker log is archived on
     failure only, so the mirror cannot say which.
-- This run ran on GRQ-23, but `~/logs` inside the container holds no
-  `hard-kill-archive/`, so the worker log, guest probes and launch log were not
-  read.
+- The `~/logs/hard-kill-archive/` this container can read holds only three
+  older `.facts.json` files. None is for `vibe-coder-40620` or run
+  `vibe-mx2q0b7l-6fd0df`, so the worker log, guest probes and launch log for
+  this incident were not read.
 
 ## Evidence
 
