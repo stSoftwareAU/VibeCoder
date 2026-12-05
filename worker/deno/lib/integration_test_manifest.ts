@@ -283,6 +283,12 @@ export const SCRIPT_READING_UNIT_TESTS: ReadonlyMap<string, string> = new Map([
     "stat()s infra/cloudformation/test-aws-emulator.sh for the executable bit; " +
     "never spawns it, and runs in milliseconds",
   ],
+  [
+    "tests/review_fleet_prs_trial_permissions_5691_test.ts",
+    "reads run.sh with Deno.readTextFile to extract the --allow-* flags it " +
+    "launches gate.ts and post.ts with, then runs a Deno harness under them " +
+    "(Issue #5691); it never spawns run.sh itself",
+  ],
 ]);
 
 /**

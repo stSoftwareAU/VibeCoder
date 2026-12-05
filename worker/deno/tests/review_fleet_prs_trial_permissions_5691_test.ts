@@ -22,18 +22,23 @@ const HARNESS = new URL(
   import.meta.url,
 ).pathname;
 
+/** One literal pattern per script, matching the `deno run` launch line. */
+const LAUNCH_LINE: Record<"gate.ts" | "post.ts", RegExp> = {
+  "gate.ts": /deno run((?:[\s\\]+--allow-[^\s\\]+)+)[\s\\]+gate\.ts/,
+  "post.ts": /deno run((?:[\s\\]+--allow-[^\s\\]+)+)[\s\\]+post\.ts/,
+};
+
 /** The `--allow-*` flags `run.sh` passes to `deno run <script>`. */
-function launchPermissions(runSh: string, script: string): string[] {
-  const line = new RegExp(
-    `deno run((?:[\\s\\\\]+--allow-[^\\s\\\\]+)+)[\\s\\\\]+${
-      script.replace(".", "\\.")
-    }`,
-  ).exec(runSh);
+function launchPermissions(
+  runSh: string,
+  script: "gate.ts" | "post.ts",
+): string[] {
+  const line = LAUNCH_LINE[script].exec(runSh);
   assert(line, `run.sh has no deno run line for ${script}`);
   return line[1]!.split(/[\s\\]+/).filter((flag) => flag !== "");
 }
 
-for (const script of ["gate.ts", "post.ts"]) {
+for (const script of ["gate.ts", "post.ts"] as const) {
   Deno.test(`the trial merge clears an independent branch and refuses a cross-file replay under the permissions run.sh gives ${script} (Issue #5691)`, async () => {
     const permissions = launchPermissions(
       await Deno.readTextFile(RUN_SH),
