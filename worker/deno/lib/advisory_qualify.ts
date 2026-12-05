@@ -37,6 +37,7 @@ import {
   parseMinimumDependencyAgeHours,
 } from "./deno_minimum_dependency_age.ts";
 import { type OsvScanDeps, scanPackagesWithOsv } from "./osv_advisory_scan.ts";
+import { errorText } from "./default_branch_ancestry.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 
 export interface AdvisoryQualifyOptions {
@@ -76,9 +77,6 @@ export interface AdvisoryQualifyResult {
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
-
-const errorText = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
 
 /**
  * A glob where only `*` is a wildcard, anchored at both ends. Matched by

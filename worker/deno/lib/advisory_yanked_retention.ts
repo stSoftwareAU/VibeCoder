@@ -213,11 +213,10 @@ export async function checkRetainedYankedCrates(
         } published ${
           inline(suitability.candidatePublishedAt ?? "n/a")
         }, eligible ${inline(suitability.eligibleAt ?? "n/a")}, recheck ${
+          // Non-null: recheckFor returns null only when the kind is not no-suitable-fix.
           inline(
-            recheckFor(suitability, deps.now, DEFAULT_REVIEW_INTERVAL_HOURS) ??
-              "n/a",
-          )
-        }`,
+            recheckFor(suitability, deps.now, DEFAULT_REVIEW_INTERVAL_HOURS)!,
+          )}`,
       );
     } else {
       failures.push(
