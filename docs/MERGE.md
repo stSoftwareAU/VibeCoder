@@ -646,8 +646,10 @@ branch sync, the auto-merge sweep, the fleet PR babysitter's behind refresh and
 the review-fleet-prs reviewer's behind-branch refresh run the same overlap
 check before they refresh. For such a PR the first four request no refresh and
 hold it for that trial instead; the reviewer's refresh runs its own
-temporary-clone trial merge (no push) and requests the refresh only when it
-clears. The loop selects worker PRs, bot
+temporary-clone trial merge (no push) for an overlapping or uncheckable PR (an
+independent PR is refreshed with no trial) and requests the refresh only when
+it clears. Only a refused trial holds the PR at that head; a trial that could
+not run is skipped and retried on the next pass. The loop selects worker PRs, bot
 PRs the host pushed to and same-repository PRs from the host, a fleet PR author
 or a service account, so those PRs have the trial to refresh them; a PR from
 any other author scoped in by an operator receives a guarded trial merge in
@@ -1403,8 +1405,11 @@ fleet PR babysitter's behind refresh run the same overlap check first and hold
 such a PR with the evidence in the lane's error, leaving the trial merge to
 refresh it. The review-fleet-prs reviewer's refresh (`updateBranch`, used by
 its gate and post paths) runs the same check but, because Dependabot PRs are
-never selected by the branch-update loop, trial-merges the PR itself in a
-temporary clone (no push) and requests the refresh only when the trial clears.
+never selected by the branch-update loop, trial-merges an overlapping or
+uncheckable PR itself in a temporary clone (no push; an independent PR is
+refreshed with no trial) and requests the refresh only when the trial clears. A
+refused trial holds the PR at that head; a trial that could not run, or a PR
+view that could not be read, is skipped and retried on the next pass.
 
 ### Repair merges and refresh attribution (Issue #4943)
 
@@ -1429,9 +1434,11 @@ must first clear a local, no-push trial merge through the delivered-fix guard
 (Issue #5691), and is held until the trial clears. The `behind_target`
 escalation, stall-repair sync, auto-merge sweep and fleet PR babysitter hold
 it without requesting the refresh. The review-fleet-prs reviewer runs its own
-temporary-clone trial and requests the refresh only when the trial clears; a
-refused trial or failed clone holds the PR (upkeep reports `branch update held
-for the delivered-fix check`) and is not retried at that head. Required checks
+temporary-clone trial for an overlapping or uncheckable PR (an independent PR
+gets none) and requests the refresh only when the trial clears; a refused trial
+holds the PR (upkeep reports `branch update held for the delivered-fix check`)
+and is not retried at that head, while a trial that could not run (clone, fetch
+or git failure) is skipped and retried on the next pass. Required checks
 and valid review approval remain gates for that request. A merge queue still
 tests the proposed head and does not need a behind-only refresh. Genuine conflict repairs remain on their conflict-repair
 path.

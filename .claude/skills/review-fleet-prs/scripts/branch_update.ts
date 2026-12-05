@@ -136,19 +136,43 @@ export async function trialMergeInTempClone(
         }`,
       };
     }
+    // A repository-local identity, so the trial's merge commit (never
+    // pushed) does not depend on the host's global git config.
+    for (
+      const [key, value] of [
+        ["user.name", "review-fleet-prs trial merge"],
+        ["user.email", "review-fleet-prs-trial@users.noreply.github.com"],
+      ]
+    ) {
+      const set = await runGitCommand(["config", key, value], { cwd: dir });
+      if (!set.ok || set.value.code !== 0) {
+        return {
+          ok: false,
+          detail: `trial merge could not run: ${
+            firstLine(
+              set.ok ? set.value.stderr || `git config ${key} failed` : set.error,
+            )
+          }`,
+        };
+      }
+    }
     const verdict = await trialMergeDeliveredFixCheck(head, base, { cwd: dir });
     if (!verdict.ok) return verdict;
     const rev = await runGitCommand(
       ["rev-parse", "--verify", "HEAD^{commit}"],
       { cwd: dir },
     );
-    if (!rev.ok) {
+    if (!rev.ok || rev.value.code !== 0) {
       return {
         ok: false,
-        detail: `trial merge could not run: ${firstLine(rev.error)}`,
+        detail: `trial merge could not run: rev-parse ${
+          firstLine(
+            rev.ok ? rev.value.stderr || `exited ${rev.value.code}` : rev.error,
+          )
+        }`,
       };
     }
-    return rev.value.code === 0 && rev.value.stdout.trim() === headSha
+    return rev.value.stdout.trim() === headSha
       ? { ok: true }
       : { ok: false, detail: "PR head changed before trial" };
   } catch (error) {
@@ -291,6 +315,7 @@ export async function updateBranchOnce(
   authorOptions: AlertDedupAuthorOptions | undefined,
   reviewer: string | undefined,
   audit: BranchUpdateAudit,
+  deliveredFixTrial?: DeliveredFixTrial,
 ): Promise<BranchUpdateResult | undefined> {
   await Deno.mkdir(dir, { recursive: true });
   const key = prKey(pr.repo, pr.number);
@@ -312,6 +337,8 @@ export async function updateBranchOnce(
           authorOptions,
           reviewer,
           audit,
+          undefined,
+          deliveredFixTrial,
         );
         if (result.updated) {
           await writeMemory(dir, BRANCH_UPDATE_FILE, { [key]: pr.headSha });
@@ -329,9 +356,12 @@ export async function updateBranchOnce(
               "required current-head checks have not passed",
               "required-check read failed:",
               "test merge or required checks changed before branch update",
-              // An unreadable PR is a retryable skip; an overlap hold (refused
-              // trial or failed clone) is recorded at that head like other
-              // refresh failures (Issue #5691).
+              // An unreadable PR, or a trial that could not run (clone, git
+              // identity, fetch, checkout), is a retryable skip. A trial that
+              // ran and was refused (a delivered-fix finding or a conflicting
+              // merge) is recorded at that head like other refresh failures
+              // (Issue #5691).
+              "trial merge could not ",
               "could not be read to check it against delivered fixes",
               "its branch name or head commit was not returned",
             ].some((marker) => result.error.includes(marker))

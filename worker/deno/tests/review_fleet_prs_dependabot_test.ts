@@ -10,6 +10,7 @@ import {
 } from "@std/assert";
 import { updateBranchOnce } from "../../../.claude/skills/review-fleet-prs/scripts/branch_update.ts";
 import { dependabotAction } from "../../../.claude/skills/review-fleet-prs/scripts/dependabot.ts";
+import type { DeliveredFixTrial } from "../../../.claude/skills/review-fleet-prs/scripts/branch_update.ts";
 import {
   pass,
   type SearchPr,
@@ -63,11 +64,12 @@ async function upkeep(
   prs: SearchPr[],
   dir: string,
   refusal?: string,
-  options: { overlap?: boolean } = {},
+  options: { overlap?: boolean; deliveredFixTrial?: DeliveredFixTrial } = {},
 ) {
   const calls: string[][] = [];
   const result = await pass(new Set(["o/r"]), new Set(["nleck"]), "nleck", {
     dir,
+    deliveredFixTrial: options.deliveredFixTrial,
     gh: (args) => {
       calls.push(args);
       if (args[0] === "api" && args[1] === "graphql") {
@@ -219,7 +221,18 @@ Deno.test("Dependabot upkeep holds an overlapping behind head the trial merge ca
       reviews: approved,
       autoMergeRequest: { enabledAt: "t" },
     });
-    const first = await upkeep([behind], dir, undefined, { overlap: true });
+    const trials: unknown[][] = [];
+    const deliveredFixTrial: DeliveredFixTrial = (...args) => {
+      trials.push(args);
+      return Promise.resolve({
+        ok: false as const,
+        detail: "Delivered-fix guard (Issue #5691): restores 30840",
+      });
+    };
+    const first = await upkeep([behind], dir, undefined, {
+      overlap: true,
+      deliveredFixTrial,
+    });
     assertEquals(first.result.upkeep.length, 1);
     const line = first.result.upkeep[0]!;
     assert(
@@ -232,19 +245,50 @@ Deno.test("Dependabot upkeep holds an overlapping behind head the trial merge ca
       line,
       "overlaps a fix the base delivered (src/budget.ts)",
     );
-    assertStringIncludes(line, "clone failed: clone refused: network down");
+    assertStringIncludes(line, "restores 30840");
+    assertEquals(trials, [[
+      "o/r",
+      "dependabot/npm_and_yarn/x",
+      "main",
+      HEAD_SHA,
+    ]]);
     assertEquals(
       first.calls.some((c) => c[3]?.endsWith("/update-branch")),
       false,
     );
-    const second = await upkeep([behind], dir, undefined, { overlap: true });
+    const second = await upkeep([behind], dir, undefined, {
+      overlap: true,
+      deliveredFixTrial,
+    });
     assertEquals(second.result.upkeep, []);
+    assertEquals(trials.length, 1);
     assertEquals(
-      second.calls.some((c) =>
-        c[0] === "repo" || c[3]?.endsWith("/update-branch")
-      ),
+      second.calls.some((c) => c[3]?.endsWith("/update-branch")),
       false,
     );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("Dependabot upkeep retries an overlapping behind head whose trial merge could not run (Issue #5691)", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const behind = pr({
+      mergeStateStatus: "BEHIND",
+      reviews: approved,
+      autoMergeRequest: { enabledAt: "t" },
+    });
+    const first = await upkeep([behind], dir, undefined, { overlap: true });
+    const second = await upkeep([behind], dir, undefined, { overlap: true });
+    for (const { calls, result } of [first, second]) {
+      assertEquals(result.upkeep, []);
+      assertEquals(calls.some((c) => c[3]?.endsWith("/update-branch")), false);
+    }
+    const clones = [...first.calls, ...second.calls].filter((c) =>
+      c[0] === "repo" && c[1] === "clone"
+    );
+    assertEquals(clones.length, 2);
   } finally {
     await Deno.remove(dir, { recursive: true });
   }

@@ -205,10 +205,13 @@ escalation.
    or the bounded owner expires. Other bases retain the existing updater
    behaviour; merge-queue bases are not refreshed just for being behind.
    Before requesting a behind-branch refresh the reviewer checks the PR
-   against fixes its base delivered (Issue #5691): an overlapping or
-   uncheckable PR is trial-merged in a temporary clone and refreshed only if
-   the trial clears, otherwise held (upkeep reports it as held for the
-   delivered-fix check). The reviewer gate and post paths journal each `update-branch` API request through
+   against fixes its base delivered (Issue #5691): an independent PR is
+   refreshed as before, with no trial; an overlapping or uncheckable PR is
+   trial-merged in a temporary clone and refreshed only if the trial clears. A
+   trial that ran and was refused holds the PR (upkeep reports it as held for
+   the delivered-fix check) and is not retried at that head; a trial that could
+   not run, or a PR view that could not be read, is skipped
+   (`branch refresh skipped`, no upkeep line) and retried on the next pass. The reviewer gate and post paths journal each `update-branch` API request through
    the hash-chained audit writer with its PR number and action outcome. Export
    that audit directory with the review records for completion reports.
    A PR is never brought up to date before its review: the approval
