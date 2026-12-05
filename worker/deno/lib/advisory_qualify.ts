@@ -30,7 +30,14 @@ import {
 } from "./advisory_yanked_retention.ts";
 import type { LockPackage } from "./deno_lock_inventory.ts";
 import type { CrateIndexEntry } from "./crates_sparse_index.ts";
-import { parseCargoLockInventory } from "./cargo_lock_inventory.ts";
+import {
+  type CargoDependent,
+  parseCargoLockInventory,
+} from "./cargo_lock_inventory.ts";
+import {
+  type ManifestRequirements,
+  parseManifestRequirements,
+} from "./cargo_requirements.ts";
 import { parseDenoLockInventory } from "./deno_lock_inventory.ts";
 import {
   isValidExcludeEntry,
@@ -50,6 +57,12 @@ export interface AdvisoryQualifyOptions {
    * setting, so the caller passes it explicitly; there is no default.
    */
   minimumAgeHours?: string;
+  /**
+   * Comma-separated `Cargo.toml` paths of the candidate checkout (Cargo.lock
+   * only): the repository's own crates, whose requirements decide whether an
+   * older release of a retained yanked crate is an eligible replacement.
+   */
+  manifests?: string;
   /** Inventory label recorded on findings. */
   inventory?: string;
   /**
@@ -208,6 +221,8 @@ interface ScanResult {
    * lockfile's exposure, as the retention check compares it.
    */
   exposure: Map<string, string[]>;
+  /** Cargo.lock dependents by `name@version`; empty otherwise. */
+  dependents: Map<string, CargoDependent[]>;
 }
 
 /**
@@ -228,12 +243,14 @@ export async function scanLockText(
     packages: [] as LockPackage[],
     checksums: new Map<string, string | null>(),
     exposure: new Map<string, string[]>(),
+    dependents: new Map<string, CargoDependent[]>(),
   });
   let parsed: {
     packages: LockPackage[];
     exposureByPackage: Map<string, string[]>;
     uncovered: string[];
     checksums: Map<string, string | null>;
+    dependents: Map<string, CargoDependent[]>;
   };
   try {
     const kind = lockKind(lockPath);
@@ -244,6 +261,7 @@ export async function scanLockText(
         exposureByPackage: deno.exposureByPackage,
         uncovered: deno.uncoveredJsr,
         checksums: new Map<string, string | null>(),
+        dependents: new Map<string, CargoDependent[]>(),
       };
     } else if (kind === "Cargo.lock") {
       const cargo = parseCargoLockInventory(lockText);
@@ -252,6 +270,7 @@ export async function scanLockText(
         exposureByPackage: cargo.exposureByPackage,
         uncovered: cargo.uncovered,
         checksums: cargo.checksumByPackage,
+        dependents: cargo.dependentsByPackage,
       };
     } else {
       return failed(unsupportedLockMessage(lockPath));
@@ -271,6 +290,7 @@ export async function scanLockText(
       packages: parsed.packages,
       checksums: parsed.checksums,
       exposure: new Map<string, string[]>(),
+      dependents: parsed.dependents,
     };
   }
   const findings = [];
@@ -298,6 +318,7 @@ export async function scanLockText(
     packages: parsed.packages,
     checksums: parsed.checksums,
     exposure: parsed.exposureByPackage,
+    dependents: parsed.dependents,
   };
 }
 
@@ -321,6 +342,7 @@ async function readScan(
       packages: [],
       checksums: new Map(),
       exposure: new Map(),
+      dependents: new Map(),
     };
   }
   const result = await scanLockText(text, path, inventory, resolver, deps.osv);
@@ -334,6 +356,7 @@ async function readScan(
       packages: [],
       checksums: new Map(),
       exposure: new Map(),
+      dependents: new Map(),
     };
   }
   return result;
@@ -391,6 +414,11 @@ export async function runAdvisoryQualify(
   const hasAge = options.minimumAgeHours !== undefined &&
     options.minimumAgeHours.trim() !== "";
 
+  const manifestPaths = (options.manifests ?? "").split(",").map((p) =>
+    p.trim()
+  ).filter((p) => p !== "");
+  const hasManifests = manifestPaths.length > 0;
+
   let resolver: (packageName: string) => number | null;
   if (kind === "deno.lock") {
     if (hasAge) {
@@ -399,6 +427,11 @@ export async function runAdvisoryQualify(
       );
     }
     if (!hasConfig) return refuse("--config is required for deno.lock");
+    if (hasManifests) {
+      return refuse(
+        "--manifest is not allowed with deno.lock; it names Cargo.toml files",
+      );
+    }
     try {
       resolver = minimumAgeResolverFromConfig(
         await deps.readTextFile(config!),
@@ -424,6 +457,16 @@ export async function runAdvisoryQualify(
       return refuse(MINIMUM_AGE_HOURS_REFUSAL);
     }
     resolver = () => hours;
+  }
+
+  // A manifest that cannot be read is a refusal, not a missing requirement.
+  const manifests: ManifestRequirements[] = [];
+  for (const path of manifestPaths) {
+    try {
+      manifests.push(parseManifestRequirements(await deps.readTextFile(path)));
+    } catch (error: unknown) {
+      return refuse(`cannot read Cargo manifest ${path}: ${errorText(error)}`);
+    }
   }
 
   const [base, candidate] = await Promise.all([
@@ -465,6 +508,7 @@ export async function runAdvisoryQualify(
             fetchCrateVersions: deps.osv.fetchCrateVersions,
             now: deps.osv.now,
           },
+          { dependents: candidate.dependents, manifests },
         )
         : { failures: [], tracked: [] },
     ]);

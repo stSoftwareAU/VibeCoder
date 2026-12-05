@@ -86,7 +86,7 @@ export const CRATE_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 /** A scan problem that must fail the whole scan. */
 class ScanFailure extends Error {}
 
-interface Semver {
+export interface Semver {
   major: number;
   minor: number;
   patch: number;

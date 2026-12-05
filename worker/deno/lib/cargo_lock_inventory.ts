@@ -28,6 +28,23 @@ export interface CargoLockInventory {
    * null when the entry has no checksum. Path and git packages are absent.
    */
   checksumByPackage: Map<string, string | null>;
+  /**
+   * The packages that list each crates.io package as a dependency, keyed
+   * `name@version`, sorted by name then version.
+   */
+  dependentsByPackage: Map<string, CargoDependent[]>;
+}
+
+/** A package that depends on another, as the lockfile records it. */
+export interface CargoDependent {
+  name: string;
+  version: string;
+  /**
+   * `path` (a workspace member or local crate, whose `Cargo.toml` states its
+   * requirements), `crates.io` (whose sparse index does) or `other` (git or
+   * another registry, whose requirements are not available).
+   */
+  origin: "path" | "crates.io" | "other";
 }
 
 const SUPPORTED_VERSIONS = ["3", "4"];
@@ -254,6 +271,38 @@ function cargoExposure(packages: CargoPackage[]): Map<string, string[]> {
   return exposure;
 }
 
+/** The packages that depend directly on each crates.io package. */
+function cargoDependents(
+  packages: CargoPackage[],
+): Map<string, CargoDependent[]> {
+  const resolve = resolver(packages);
+  const out = new Map<string, CargoDependent[]>();
+  for (const pkg of packages) {
+    for (const raw of pkg.dependencies) {
+      const target = resolve(raw, pkg.id);
+      if (!isCratesIo(target)) continue;
+      const key = `${target.name}@${target.version}`;
+      const list = out.get(key) ?? [];
+      list.push({
+        name: pkg.name,
+        version: pkg.version,
+        origin: isCratesIo(pkg)
+          ? "crates.io"
+          : pkg.source === undefined
+          ? "path"
+          : "other",
+      });
+      out.set(key, list);
+    }
+  }
+  for (const list of out.values()) {
+    list.sort((a, b) =>
+      compare(a.name, b.name) || compare(a.version, b.version)
+    );
+  }
+  return out;
+}
+
 const isCratesIo = (pkg: CargoPackage): boolean =>
   pkg.source !== undefined && CRATES_IO_SOURCES.includes(pkg.source);
 
@@ -294,5 +343,6 @@ export function parseCargoLockInventory(text: string): CargoLockInventory {
     exposureByPackage: cargoExposure(parsed),
     uncovered: [...uncovered].sort(),
     checksumByPackage,
+    dependentsByPackage: cargoDependents(parsed),
   };
 }

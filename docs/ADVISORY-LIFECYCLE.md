@@ -11,7 +11,7 @@ covered by the one required check `gate`. `advisory-track` runs from
 
 | Command            | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `advisory-qualify` | Read-only PR gate. Takes `--base-lock`, `--candidate-lock` and `--inventory` (and optionally `--summary-file`), scans both lockfiles (`deno.lock` or `Cargo.lock`, the same kind on both sides) through OSV and applies `qualifyMergeCandidate`, the introduced-package check and the retained-yanked check. A `deno.lock` needs `--config` (its deno.json) and refuses `--minimum-age-hours`; a `Cargo.lock` needs `--minimum-age-hours` and refuses `--config`. Exits non-zero when qualification fails. |
+| `advisory-qualify` | Read-only PR gate. Takes `--base-lock`, `--candidate-lock` and `--inventory` (and optionally `--summary-file`; for a `Cargo.lock`, `--manifest` takes comma-separated `Cargo.toml` paths of the candidate checkout), scans both lockfiles (`deno.lock` or `Cargo.lock`, the same kind on both sides) through OSV and applies `qualifyMergeCandidate`, the introduced-package check and the retained-yanked check. A `deno.lock` needs `--config` (its deno.json) and refuses `--minimum-age-hours`; a `Cargo.lock` needs `--minimum-age-hours` and refuses `--config`. Exits non-zero when qualification fails. |
 | `advisory-track`   | Scheduled tracker. Takes `--repo` and `--locks` (`deno.lock` or `Cargo.lock` paths, plus `--cargo-minimum-age-hours` when any is a `Cargo.lock`), scans each lockfile and files, updates, promotes or closes one tracking issue per advisory and dependency (marker `vibe-advisory-track`). Fails closed: no writes when a scan fails.                                                                                                                                          |
 
 ```mermaid
@@ -101,9 +101,11 @@ Behaviour of each job:
   finding is printed only and no tracking issue is filed for it, because
   `advisory-track` does not read it. `deno.lock` (npm) has no yanked concept, so
   a retained `deno.lock` package is not checked for it.
-- Actual Cargo requirement/graph resolution is not implemented yet. If an older
-  stable unyanked release exists and no newer eligible replacement is found,
-  retention fails as unknown instead of claiming no suitable replacement.
+- Cargo requirement resolution covers the direct dependents of a retained
+  yanked crate only. It does not resolve the older release's own dependencies
+  or feature unification, so an older release a dependent allows is reported as
+  an eligible replacement even if the rest of the graph might not accept it
+  (the safe direction: the PR fails and names it).
 - `Cargo.lock` records no features, so feature changes are not compared.
 - There is no numerical remediation deadline, because the policy defines none.
 - `assessFixSuitability` accepts an authorised emergency exception, but no
@@ -379,9 +381,19 @@ Only when the identity and exposure checks pass is a replacement sought. The
 check looks for an eligible replacement using the crates.io versions API
 (`fetchCrateVersions`) and `assessFixSuitability`. The versions listing must agree with the sparse index on all version keys and
 yanked flags; missing or contradictory evidence fails. Newer stable versions
-are candidates. An older stable unyanked release cannot be ruled out from the
-lockfile alone; without actual Cargo requirement evidence it blocks retention
-as unknown when no newer eligible replacement is found. Compatibility for newer
+are candidates, judged by the shared compatibility rule described below. An
+older stable unyanked release is a candidate only where the actual Cargo
+requirements allow it. The lockfile gives each direct dependent of the crate.
+A repository crate's requirement is read from its `Cargo.toml` (the files
+passed with `--manifest`, including `[workspace.dependencies]` inheritance and
+renamed dependencies), and a crates.io dependent's from its sparse-index
+`deps` (dev-dependencies of a published crate do not count). The release must
+satisfy every requirement the lockfile's pinned version satisfies. A dependent
+with no manifest, no readable requirement, a git or other-registry source, or a
+failed index lookup leaves the older release unknown, which fails with
+`Cargo requirements not resolved for older version <v>: <reason>`. An older
+release that a requirement excludes does not stop retention from qualifying,
+and one that a requirement allows fails the gate naming it. Compatibility for newer
 versions comes from the same shared function the
 OSV fix path uses: a yanked candidate is incompatible, otherwise the
 semver-compatible rule applies (same major, or same major and minor for `0.x`).

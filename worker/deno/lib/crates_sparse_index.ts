@@ -10,12 +10,19 @@
  * Network access is injected through the `fetchImpl` parameter.
  */
 import { readTextBounded } from "./bounded_fetch.ts";
+import type { IndexDependency } from "./cargo_requirements.ts";
 import { CRATE_NAME, CRATES_USER_AGENT } from "./osv_advisory_scan.ts";
 
 /** One published version of a crate as recorded in the sparse index. */
 export interface CrateIndexEntry {
   checksum: string;
   yanked: boolean;
+  /**
+   * The version's dependency list (`deps`), used to read the requirements it
+   * states on another crate. Undefined when the line carries no readable list:
+   * the requirements are then unknown rather than none.
+   */
+  dependencies?: IndexDependency[];
 }
 
 const INDEX_BASE = "https://index.crates.io/";
@@ -67,7 +74,29 @@ function parseIndexLine(
     throw fail("cksum");
   }
   if (typeof body.yanked !== "boolean") throw fail("yanked");
-  return [body.vers, { checksum: body.cksum, yanked: body.yanked }];
+  const entry: CrateIndexEntry = { checksum: body.cksum, yanked: body.yanked };
+  const dependencies = parseDependencies(body.deps);
+  if (dependencies !== undefined) entry.dependencies = dependencies;
+  return [body.vers, entry];
+}
+
+/** The `deps` list, or undefined when it is absent or any element is malformed. */
+function parseDependencies(deps: unknown): IndexDependency[] | undefined {
+  if (!Array.isArray(deps)) return undefined;
+  const out: IndexDependency[] = [];
+  for (const dep of deps as unknown[]) {
+    if (
+      !isRecord(dep) || typeof dep.name !== "string" ||
+      typeof dep.req !== "string"
+    ) return undefined;
+    out.push({
+      name: dep.name,
+      req: dep.req,
+      kind: typeof dep.kind === "string" ? dep.kind : "normal",
+      package: typeof dep.package === "string" ? dep.package : null,
+    });
+  }
+  return out;
 }
 
 /**

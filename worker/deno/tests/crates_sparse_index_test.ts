@@ -107,9 +107,32 @@ Deno.test("fetchCrateIndex: parses two lines, one yanked", async () => {
       checksum:
         "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba",
       yanked: false,
+      dependencies: [],
     },
-    "1.0.228": { checksum: YANKED_CKSUM, yanked: true },
+    "1.0.228": { checksum: YANKED_CKSUM, yanked: true, dependencies: [] },
   });
+});
+
+Deno.test("fetchCrateIndex: reads each version's dependency requirements, and leaves a malformed list unknown", async () => {
+  const lines = [
+    `{"vers":"1.0.0","cksum":"${YANKED_CKSUM}","yanked":false,"deps":[{"name":"smallvec","req":"^1.5","kind":"normal","package":null},{"name":"sv","req":">=1.6.0, <2","kind":"dev","package":"smallvec"}]}`,
+    `{"vers":"1.0.1","cksum":"${YANKED_CKSUM}","yanked":false,"deps":[{"name":"smallvec"}]}`,
+    `{"vers":"1.0.2","cksum":"${YANKED_CKSUM}","yanked":false}`,
+  ];
+  const index = await fetchCrateIndex(
+    "widget",
+    answering(
+      "https://index.crates.io/wi/dg/widget",
+      () => new Response(`${lines.join("\n")}\n`, { status: 200 }),
+    ),
+  );
+  assertEquals(index["1.0.0"]!.dependencies, [
+    { name: "smallvec", req: "^1.5", kind: "normal", package: null },
+    { name: "sv", req: ">=1.6.0, <2", kind: "dev", package: "smallvec" },
+  ]);
+  // Not "no dependencies": a missing or malformed list is unknown.
+  assertEquals(index["1.0.1"]!.dependencies, undefined);
+  assertEquals(index["1.0.2"]!.dependencies, undefined);
 });
 
 Deno.test("fetchCrateIndex: HTTP 404 names the crate as not in the index", async () => {

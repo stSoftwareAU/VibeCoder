@@ -4,9 +4,11 @@
  * nothing touches the network. Each failure has a control in which the only
  * difference is the probed value made legal.
  */
-import { assertEquals } from "@std/assert";
+import { assertEquals, assertStringIncludes } from "@std/assert";
+import { parseManifestRequirements } from "../lib/cargo_requirements.ts";
 import {
   checkRetainedYankedCrates,
+  type RequirementEvidence,
   retainedCrates,
   type RetentionSide,
   type YankedRetentionDeps,
@@ -571,27 +573,193 @@ Deno.test("a compatible replacement with an unknown publication date cannot be c
   });
 });
 
-Deno.test("an older unyanked release is not proof of no eligible replacement", async () => {
+/** smallvec 1.6.0 is yanked; 1.5.1 is an older unyanked release of age `publishedAt`. */
+const olderListing = (publishedAt: string) =>
+  versions({
+    smallvec: {
+      "1.6.0": { publishedAt: OLD, yanked: true },
+      "1.5.1": { publishedAt, yanked: false },
+    },
+  });
+const manifestOf = (requirement: string) =>
+  parseManifestRequirements(
+    `[package]\nname = "app"\n[dependencies]\nsmallvec = ${requirement}\n`,
+  );
+/** The lockfile's dependents of smallvec 1.6.0: one repository crate, `app`. */
+const APP: RequirementEvidence["dependents"] = new Map([[
+  "smallvec@1.6.0",
+  [{ name: "app", version: "0.1.0", origin: "path" as const }],
+]]);
+const UNRESOLVED_1_5_1 =
+  "cannot confirm whether retained yanked crates.io:smallvec@1.6.0 has an eligible replacement: Cargo requirements not resolved for older version 1.5.1: ";
+
+Deno.test("an older unyanked release is unknown while no Cargo requirements are given", async () => {
   const r = await checkRetainedYankedCrates(
     RETAINED,
     sides("1.6.0"),
     MIN_AGE,
-    deps(
-      YANKED,
-      versions({
-        smallvec: {
-          "1.6.0": { publishedAt: OLD, yanked: true },
-          "1.5.1": { publishedAt: OLD, yanked: false },
-        },
-      }),
-    ),
+    deps(YANKED, olderListing(OLD)),
   );
   assertEquals(r, {
+    failures: [`${UNRESOLVED_1_5_1}no Cargo requirements given`],
+    tracked: [],
+  });
+});
+
+Deno.test("an older release the manifest allows is an eligible replacement; one it excludes is not", async () => {
+  const withManifest = (requirement: string) =>
+    checkRetainedYankedCrates(
+      RETAINED,
+      sides("1.6.0"),
+      MIN_AGE,
+      deps(YANKED, olderListing(OLD)),
+      { dependents: APP, manifests: [manifestOf(requirement)] },
+    );
+  // The requirement "1" allows 1.5.1: it replaces the yanked pin.
+  assertEquals(await withManifest('"1"'), {
     failures: [
-      "cannot confirm whether retained yanked crates.io:smallvec@1.6.0 has an eligible replacement: Cargo requirements not resolved for older version 1.5.1",
+      "retained yanked crates.io:smallvec@1.6.0 has an eligible replacement 1.5.1 published 2026-12-01T00:00:00.000Z: update to it",
     ],
     tracked: [],
   });
+  // The same listing with a requirement that excludes 1.5.1 still qualifies.
+  assertEquals(await withManifest('">=1.6.0, <2"'), {
+    failures: [],
+    tracked: [NO_PATCH.replace(
+      "no-patch, candidate none published n/a, eligible n/a",
+      "incompatible, candidate 1.5.1 published 2026-12-01T00:00:00.000Z, eligible n/a",
+    )],
+  });
+});
+
+Deno.test("an allowed older release that is too young is tracked with its eligible time", async () => {
+  const r = await checkRetainedYankedCrates(
+    RETAINED,
+    sides("1.6.0"),
+    MIN_AGE,
+    deps(YANKED, olderListing(RECENT)),
+    { dependents: APP, manifests: [manifestOf('"1"')] },
+  );
+  assertEquals(r.failures, []);
+  assertEquals(r.tracked.length, 1);
+  assertStringIncludes(
+    r.tracked[0]!,
+    "too-young, candidate 1.5.1 published 2026-12-02T23:00:00.000Z, eligible 2026-12-03T23:00:00.000Z, recheck 2026-12-03T23:00:00.000Z",
+  );
+});
+
+Deno.test("an older release is judged by every dependent: a registry parent's index requirement can exclude it", async () => {
+  const dependents: RequirementEvidence["dependents"] = new Map([[
+    "smallvec@1.6.0",
+    [
+      { name: "app", version: "0.1.0", origin: "path" as const },
+      { name: "widget", version: "2.0.0", origin: "crates.io" as const },
+    ],
+  ]]);
+  const parent = (req: string): CrateIndexEntry => ({
+    checksum: SUM,
+    yanked: false,
+    dependencies: [{ name: "smallvec", req, kind: "normal", package: null }],
+  });
+  const check = (req: string) =>
+    checkRetainedYankedCrates(
+      RETAINED,
+      sides("1.6.0"),
+      MIN_AGE,
+      deps(
+        index({
+          smallvec: { "1.6.0": { checksum: SUM, yanked: true } },
+          widget: { "2.0.0": parent(req) },
+        }),
+        versions({
+          ...{
+            smallvec: {
+              "1.6.0": { publishedAt: OLD, yanked: true },
+              "1.5.1": { publishedAt: OLD, yanked: false },
+            },
+          },
+          widget: { "2.0.0": { publishedAt: OLD, yanked: false } },
+        }),
+      ),
+      { dependents, manifests: [manifestOf('"1"')] },
+    );
+  // The parent allows 1.5.1 too, so it is a replacement.
+  assertEquals((await check("^1.5")).failures.length, 1);
+  assertStringIncludes(
+    (await check("^1.5")).failures[0]!,
+    "eligible replacement 1.5.1",
+  );
+  // The parent needs 1.6 or later: 1.5.1 would break it.
+  const excluded = await check("^1.6");
+  assertEquals(excluded.failures, []);
+  assertEquals(excluded.tracked.length, 1);
+});
+
+Deno.test("an older release stays unknown when a dependent's requirement is not available", async () => {
+  const run = (
+    evidence: RequirementEvidence,
+    index: YankedRetentionDeps["fetchCrateIndex"] = YANKED,
+  ) =>
+    checkRetainedYankedCrates(
+      RETAINED,
+      sides("1.6.0"),
+      MIN_AGE,
+      deps(index, olderListing(OLD)),
+      evidence,
+    );
+  const unresolved = (reason: string) => ({
+    failures: [`${UNRESOLVED_1_5_1}${reason}`],
+    tracked: [],
+  });
+  assertEquals(
+    await run({ dependents: APP, manifests: [] }),
+    unresolved("no Cargo.toml requirement on it from app@0.1.0"),
+  );
+  assertEquals(
+    await run({ dependents: new Map(), manifests: [manifestOf('"1"')] }),
+    unresolved("the lockfile records no dependent of it"),
+  );
+  assertEquals(
+    await run({ dependents: APP, manifests: [manifestOf('"2"')] }),
+    unresolved(
+      "app@0.1.0 states no readable requirement the lockfile version meets",
+    ),
+  );
+  assertEquals(
+    await run({
+      dependents: new Map([[
+        "smallvec@1.6.0",
+        [{ name: "forked", version: "0.3.0", origin: "other" as const }],
+      ]]),
+      manifests: [],
+    }),
+    unresolved(
+      "forked@0.3.0 is from a source whose requirements are unavailable",
+    ),
+  );
+  const registry: RequirementEvidence = {
+    dependents: new Map([[
+      "smallvec@1.6.0",
+      [{ name: "widget", version: "2.0.0", origin: "crates.io" as const }],
+    ]]),
+    manifests: [],
+  };
+  assertEquals(
+    await run(registry),
+    unresolved(
+      "index lookup failed for widget@2.0.0: no fake index for widget",
+    ),
+  );
+  assertEquals(
+    await run(
+      registry,
+      index({
+        smallvec: { "1.6.0": { checksum: SUM, yanked: true } },
+        widget: { "2.0.0": { checksum: SUM, yanked: false } },
+      }),
+    ),
+    unresolved("no index requirement on it from widget@2.0.0"),
+  );
 });
 
 Deno.test("an omitted index version or inconsistent yank flag cannot qualify retention", async () => {

@@ -5,10 +5,13 @@
  *   deno run --allow-read --allow-write --allow-net worker/deno/mod.ts advisory-qualify \
  *     --base-lock <path> --candidate-lock <path> [--config <deno.json>] \
  *     [--minimum-age-hours <hours>] \
+ *     [--manifest <Cargo.toml>[,<Cargo.toml>…]] \
  *     --inventory <label> [--summary-file <path>]
  *   (deno.lock: --config <deno.json> is required. Cargo.lock: --config is
  *   refused and --minimum-age-hours <hours> is required, as Cargo has no
- *   native minimum release age.)
+ *   native minimum release age. --manifest, Cargo.lock only, lists the
+ *   candidate's Cargo.toml files so an older release of a retained yanked crate
+ *   is judged by the requirements that actually apply to it.)
  *
  * Config-optional. Exits non-zero (success false) unless the verdict is pass.
  */
@@ -44,6 +47,7 @@ export const advisoryQualifyCommand: Command = {
       candidateLock: str(args["candidate-lock"]),
       config: str(args["config"]),
       minimumAgeHours,
+      manifests: str(args["manifest"]),
       inventory: str(args["inventory"]),
       summaryFile: str(args["summary-file"]),
     }, {

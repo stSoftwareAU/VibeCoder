@@ -35,6 +35,7 @@ import {
 } from "./advisory_fix_suitability.ts";
 import {
   lookupEach,
+  type LookupResult,
   packageKey,
   sortedDistinctPackages,
 } from "./advisory_introduced_packages.ts";
@@ -44,6 +45,14 @@ import {
   inline,
   recheckFor,
 } from "./advisory_lifecycle.ts";
+import type { CargoDependent } from "./cargo_lock_inventory.ts";
+import {
+  indexRequirements,
+  type ManifestRequirements,
+  manifestRequirements,
+  requirementsOfPinned,
+  versionMatchesRequirement,
+} from "./cargo_requirements.ts";
 import type { CrateIndexEntry } from "./crates_sparse_index.ts";
 import { errorText } from "./default_branch_ancestry.ts";
 import type { LockPackage } from "./deno_lock_inventory.ts";
@@ -55,6 +64,17 @@ import {
   parseSemver,
   type RegistryVersionInfo,
 } from "./osv_advisory_scan.ts";
+
+/**
+ * What the retention check knows of the Cargo requirements on a retained crate:
+ * the candidate lockfile's dependents of it, and the `Cargo.toml` manifests of
+ * the repository's own crates.
+ */
+export interface RequirementEvidence {
+  /** The candidate lockfile's direct dependents, keyed `name@version`. */
+  dependents: ReadonlyMap<string, readonly CargoDependent[]>;
+  manifests: readonly ManifestRequirements[];
+}
 
 export type YankedRetentionDeps =
   & Pick<OsvScanDeps, "fetchTimeData" | "fetchCrateVersions" | "now">
@@ -93,13 +113,15 @@ export function retainedCrates(
  * The failures (blocking) and tracked lines (passing, not a clean scan) for
  * the retained crates. `sides` gives each lockfile side's checksums and
  * exposure. `minimumAgeHoursFor` gives a crate's minimum age in hours, or null
- * for none.
+ * for none. `evidence` is what the older-release check reads (see
+ * {@link RequirementEvidence}); without it an older release is unknown.
  */
 export async function checkRetainedYankedCrates(
   retained: readonly LockPackage[],
   sides: { base: RetentionSide; candidate: RetentionSide },
   minimumAgeHoursFor: (name: string) => number | null,
   deps: YankedRetentionDeps,
+  evidence?: RequirementEvidence,
 ): Promise<{ failures: string[]; tracked: string[] }> {
   const names = [...new Set(retained.map((p) => p.name))];
   const lookups = await lookupEach(names, (name) => deps.fetchCrateIndex(name));
@@ -193,8 +215,9 @@ export async function checkRetainedYankedCrates(
       continue;
     }
     const candidates: PatchCandidate[] = [];
-    let olderWithoutRequirements: string | undefined;
     let invalidVersion: string | undefined;
+    let allowedBy: Promise<AllowedVersions> | undefined;
+    const unresolved = new Map<string, string>();
     for (const [version, info] of Object.entries(listed)) {
       const parsed = parseSemver(version);
       if (parsed === null) {
@@ -202,17 +225,31 @@ export async function checkRetainedYankedCrates(
         break;
       }
       if (parsed.pre.length > 0 || version === pkg.version) continue;
-      if (compareSemver(parsed, pinned) <= 0) {
-        // A lockfile does not record the manifest/parent version requirements.
-        // An older unyanked release must not be silently classified as absent.
-        if (!info.yanked) olderWithoutRequirements ??= version;
+      if (compareSemver(parsed, pinned) > 0) {
+        candidates.push({
+          version,
+          publishedAt: info.publishedAt,
+          compatible: fixCandidateCompatible(pkg, pinned, version, info),
+        });
         continue;
       }
-      candidates.push({
-        version,
-        publishedAt: info.publishedAt,
-        compatible: fixCandidateCompatible(pkg, pinned, version, info),
-      });
+      // An older release is a replacement only where every dependent's
+      // requirement allows it. A yanked one never is.
+      let compatible: boolean | null = false;
+      if (!info.yanked) {
+        allowedBy ??= allowedVersions(pkg, evidence, lookups, deps);
+        const allowed = await allowedBy;
+        if ("reason" in allowed) {
+          compatible = null;
+          unresolved.set(version, allowed.reason);
+        } else {
+          compatible = allowed.matches(version);
+          if (compatible === null) {
+            unresolved.set(version, "a requirement cannot be evaluated");
+          }
+        }
+      }
+      candidates.push({ version, publishedAt: info.publishedAt, compatible });
     }
     if (invalidVersion !== undefined) {
       failures.push(
@@ -235,11 +272,12 @@ export async function checkRetainedYankedCrates(
           inline(suitability.version)
         } published ${inline(suitability.publishedAt ?? "n/a")}: update to it`,
       );
-    } else if (olderWithoutRequirements !== undefined) {
+    } else if (suitability.kind === "unknown" && unresolved.size > 0) {
+      const [version, reason] = [...unresolved][0]!;
       failures.push(
         `cannot confirm whether retained yanked ${label} has an eligible replacement: Cargo requirements not resolved for older version ${
-          inline(olderWithoutRequirements)
-        }`,
+          inline(version)
+        }: ${inline(reason)}`,
       );
     } else if (suitability.kind === "no-suitable-fix") {
       tracked.push(
@@ -262,4 +300,95 @@ export async function checkRetainedYankedCrates(
     }
   }
   return { failures: failures.sort(), tracked: tracked.sort() };
+}
+
+/** Which older versions of a retained crate every dependent's requirements allow. */
+type AllowedVersions =
+  | { matches: (version: string) => boolean | null }
+  | { reason: string };
+
+/**
+ * The requirements on `pkg` from every package of the candidate lockfile that
+ * depends on it: a repository crate's from its `Cargo.toml`, a crates.io
+ * crate's from its sparse-index entry. Any dependent whose requirement is not
+ * available makes the result unknown.
+ */
+async function allowedVersions(
+  pkg: LockPackage,
+  evidence: RequirementEvidence | undefined,
+  lookups: Map<string, LookupResult<Record<string, CrateIndexEntry>>>,
+  deps: YankedRetentionDeps,
+): Promise<AllowedVersions> {
+  if (evidence === undefined) return { reason: "no Cargo requirements given" };
+  const dependents = evidence.dependents.get(`${pkg.name}@${pkg.version}`) ??
+    [];
+  if (dependents.length === 0) {
+    return { reason: "the lockfile records no dependent of it" };
+  }
+  const registry = [
+    ...new Set(
+      dependents.filter((d) => d.origin === "crates.io").map((d) => d.name),
+    ),
+  ].filter((name) => !lookups.has(name));
+  for (
+    const [name, found] of await lookupEach(
+      registry,
+      (n) => deps.fetchCrateIndex(n),
+    )
+  ) {
+    lookups.set(name, found);
+  }
+
+  const requirementSets: string[][] = [];
+  for (const dependent of dependents) {
+    const who = `${dependent.name}@${dependent.version}`;
+    let stated: string[] | null;
+    if (dependent.origin === "path") {
+      stated = manifestRequirements(
+        evidence.manifests,
+        dependent.name,
+        pkg.name,
+      );
+      if (stated === null) {
+        return { reason: `no Cargo.toml requirement on it from ${who}` };
+      }
+    } else if (dependent.origin === "crates.io") {
+      const found = lookups.get(dependent.name)!;
+      if ("error" in found) {
+        return {
+          reason: `index lookup failed for ${who}: ${found.error}`,
+        };
+      }
+      const entry = Object.hasOwn(found.data, dependent.version)
+        ? found.data[dependent.version]
+        : undefined;
+      stated = indexRequirements(entry?.dependencies, pkg.name);
+      if (stated === null) {
+        return { reason: `no index requirement on it from ${who}` };
+      }
+    } else {
+      return {
+        reason: `${who} is from a source whose requirements are unavailable`,
+      };
+    }
+    const own = requirementsOfPinned(stated, pkg.version);
+    if (own === null) {
+      return {
+        reason:
+          `${who} states no readable requirement the lockfile version meets`,
+      };
+    }
+    requirementSets.push(own);
+  }
+  return {
+    matches: (version) => {
+      let all: boolean | null = true;
+      for (const requirement of requirementSets.flat()) {
+        const matches = versionMatchesRequirement(requirement, version);
+        if (matches === null) return null;
+        if (!matches) all = false;
+      }
+      return all;
+    },
+  };
 }

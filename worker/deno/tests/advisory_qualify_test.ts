@@ -1205,3 +1205,86 @@ Deno.test("real versions parser cannot turn an empty listing into a passing reta
     );
   }
 });
+
+/** The `app` crate's manifest stating `requirement` on smallvec. */
+const appManifest = (requirement: string) =>
+  `[package]\nname = "app"\nversion = "0.1.0"\n\n[dependencies]\nsmallvec = ${requirement}\n`;
+
+Deno.test("an older release is judged by the manifest requirement: an allowed one fails, an excluded one passes", async () => {
+  const text = cargoLock([SMALLVEC]);
+  const listing = {
+    "1.6.0": { publishedAt: OLD, yanked: true },
+    "1.5.1": { publishedAt: OLD, yanked: false },
+  };
+  const run = (
+    options: Partial<typeof CARGO_OPTIONS> & {
+      manifests?: string;
+    },
+    manifest = '"1"',
+  ) =>
+    runAdvisoryQualify(
+      { ...CARGO_OPTIONS, ...options },
+      retentionDeps(
+        {
+          "base/Cargo.lock": text,
+          "cand/Cargo.lock": text,
+          "cand/Cargo.toml": appManifest(manifest),
+        },
+        YANKED_SMALLVEC,
+        listing,
+      ),
+    );
+
+  // Without the manifest the older release cannot be ruled out.
+  const unknown = await run({});
+  assertEquals(unknown.success, false);
+  assertStringIncludes(
+    unknown.message,
+    "Cargo requirements not resolved for older version 1.5.1: no Cargo.toml requirement on it from app@0.1.0",
+  );
+
+  // The manifest allows 1.5.1, so it is the replacement to update to.
+  const allowed = await run({ manifests: "cand/Cargo.toml" });
+  assertEquals(allowed.success, false);
+  assertStringIncludes(
+    allowed.message,
+    "failure: retained yanked crates.io:smallvec@1.6.0 has an eligible replacement 1.5.1",
+  );
+
+  // The manifest excludes 1.5.1, so no eligible replacement exists.
+  const excluded = await run(
+    { manifests: "cand/Cargo.toml" },
+    '">=1.6.0, <2"',
+  );
+  assertEquals(excluded.success, true, excluded.message);
+  assertStringIncludes(
+    excluded.message,
+    "no eligible replacement: incompatible, candidate 1.5.1",
+  );
+});
+
+Deno.test("--manifest is refused for deno.lock and an unreadable manifest is refused for Cargo.lock", async () => {
+  const text = cargoLock([SMALLVEC]);
+  const missing = await runAdvisoryQualify(
+    { ...CARGO_OPTIONS, manifests: "cand/Cargo.toml" },
+    retentionDeps(
+      { "base/Cargo.lock": text, "cand/Cargo.lock": text },
+      YANKED_SMALLVEC,
+      { "1.6.0": { publishedAt: OLD, yanked: true } },
+    ),
+  );
+  assertEquals(missing.success, false);
+  assertStringIncludes(
+    missing.message,
+    "advisory-qualify: cannot read Cargo manifest cand/Cargo.toml: ENOENT",
+  );
+  const denoRun = await runAdvisoryQualify(
+    { ...OPTIONS, manifests: "cand/Cargo.toml" },
+    makeDeps({ "deno.json": CONFIG }, fakeOsv({})),
+  );
+  assertEquals(denoRun.success, false);
+  assertStringIncludes(
+    denoRun.message,
+    "--manifest is not allowed with deno.lock",
+  );
+});
