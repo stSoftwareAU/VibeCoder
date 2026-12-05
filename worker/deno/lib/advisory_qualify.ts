@@ -2,10 +2,18 @@
  * Read-only merge qualification of a pull request's lockfile against its base
  * (Issue #5717). Scans both lockfiles through OSV, then asks
  * {@link qualifyMergeCandidate} for the verdict. A scan that cannot complete,
- * on either side, fails the gate rather than reading as clean.
+ * on either side, fails the gate rather than reading as clean. It also checks
+ * every package version the candidate introduces (absent from the base)
+ * against the registry: too young for the minimum dependency age, yanked on
+ * crates.io, or unconfirmable all fail the gate. Base packages are not
+ * rechecked.
  *
  * All I/O is injected through {@link AdvisoryQualifyDeps}.
  */
+import {
+  checkIntroducedPackages,
+  introducedPackages,
+} from "./advisory_introduced_packages.ts";
 import {
   type QualificationScan,
   qualifyMergeCandidate,
@@ -172,6 +180,13 @@ export function parseMinimumAgeHours(raw: string): number | null {
   return Number.isFinite(hours) && hours >= 0 ? hours : null;
 }
 
+interface ScanResult {
+  scan: QualificationScan;
+  uncovered: string[];
+  /** The parsed packages; empty when the lockfile could not be parsed. */
+  packages: LockPackage[];
+}
+
 /**
  * Scan one lockfile text, choosing the parser by the lock path's basename
  * (`deno.lock` or `Cargo.lock`). A parse problem is a failed scan, never a
@@ -183,10 +198,11 @@ export async function scanLockText(
   inventory: string,
   minimumAgeHoursFor: (packageName: string) => number | null,
   osv: OsvScanDeps,
-): Promise<{ scan: QualificationScan; uncovered: string[] }> {
+): Promise<ScanResult> {
   const failed = (reason: string) => ({
     scan: { kind: "failed" as const, reason },
     uncovered: [] as string[],
+    packages: [] as LockPackage[],
   });
   let parsed: {
     packages: LockPackage[];
@@ -215,7 +231,9 @@ export async function scanLockText(
     { inventory, minimumAgeHoursFor },
     osv,
   );
-  if (scan.kind !== "complete") return { scan, uncovered: parsed.uncovered };
+  if (scan.kind !== "complete") {
+    return { scan, uncovered: parsed.uncovered, packages: parsed.packages };
+  }
   const findings = [];
   for (const finding of scan.findings) {
     // dependencyKey is `${ecosystem}:${name}`; the name has no leading ':'.
@@ -238,6 +256,7 @@ export async function scanLockText(
   return {
     scan: { kind: "complete", findings },
     uncovered: parsed.uncovered,
+    packages: parsed.packages,
   };
 }
 
@@ -247,7 +266,7 @@ async function readScan(
   inventory: string,
   resolver: (packageName: string) => number | null,
   deps: AdvisoryQualifyDeps,
-): Promise<{ scan: QualificationScan; uncovered: string[] }> {
+): Promise<ScanResult> {
   let text: string;
   try {
     text = await deps.readTextFile(path);
@@ -258,6 +277,7 @@ async function readScan(
         reason: `cannot read ${what} lockfile ${path}: ${errorText(error)}`,
       },
       uncovered: [],
+      packages: [],
     };
   }
   const result = await scanLockText(text, path, inventory, resolver, deps.osv);
@@ -268,6 +288,7 @@ async function readScan(
         reason: `${what} lockfile ${path}: ${result.scan.reason}`,
       },
       uncovered: [],
+      packages: [],
     };
   }
   return result;
@@ -369,10 +390,22 @@ export async function runAdvisoryQualify(
     candidate: candidate.scan,
   });
 
-  const lines = [`advisory-qualify verdict: ${verdict.verdict}`];
+  // Only when both lockfiles parsed: a failed scan already fails the verdict.
+  const introducedReasons =
+    base.scan.kind === "complete" && candidate.scan.kind === "complete"
+      ? await checkIntroducedPackages(
+        introducedPackages(base.packages, candidate.packages),
+        resolver,
+        deps.osv,
+      )
+      : [];
+  const pass = verdict.verdict === "pass" && introducedReasons.length === 0;
+
+  const lines = [`advisory-qualify verdict: ${pass ? "pass" : "fail"}`];
   if (verdict.verdict === "fail") {
     lines.push(...verdict.reasons.map((r) => `failure: ${r}`));
   }
+  lines.push(...introducedReasons.map((r) => `failure: ${r}`));
   lines.push(...verdict.trackedRisks.map(describeRisk));
   if (candidate.uncovered.length > 0) {
     lines.push(
@@ -394,5 +427,5 @@ export async function runAdvisoryQualify(
       );
     }
   }
-  return { success: verdict.verdict === "pass", message: lines.join("\n") };
+  return { success: pass, message: lines.join("\n") };
 }

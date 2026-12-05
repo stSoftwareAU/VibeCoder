@@ -9,10 +9,10 @@ covered by the one required check `gate`. `advisory-track` runs from
 `.github/workflows/dependency-audit.yml`, which stays path-filtered on
 `pull_request` and contributes no required check.
 
-| Command            | Purpose                                                                                                                                                                                                                                    |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `advisory-qualify` | Read-only PR gate. Takes `--base-lock`, `--candidate-lock` and `--inventory` (and optionally `--summary-file`), scans both lockfiles (`deno.lock` or `Cargo.lock`, the same kind on both sides) through OSV and applies `qualifyMergeCandidate`. A `deno.lock` needs `--config` (its deno.json) and refuses `--minimum-age-hours`; a `Cargo.lock` needs `--minimum-age-hours` and refuses `--config`. Exits non-zero when qualification fails. |
-| `advisory-track`   | Scheduled tracker. Takes `--repo` and `--locks` (`deno.lock` or `Cargo.lock` paths, plus `--cargo-minimum-age-hours` when any is a `Cargo.lock`), scans each lockfile and files, updates, promotes or closes one tracking issue per advisory and dependency (marker `vibe-advisory-track`). Fails closed: no writes when a scan fails.      |
+| Command            | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `advisory-qualify` | Read-only PR gate. Takes `--base-lock`, `--candidate-lock` and `--inventory` (and optionally `--summary-file`), scans both lockfiles (`deno.lock` or `Cargo.lock`, the same kind on both sides) through OSV and applies `qualifyMergeCandidate` and the introduced-package check. A `deno.lock` needs `--config` (its deno.json) and refuses `--minimum-age-hours`; a `Cargo.lock` needs `--minimum-age-hours` and refuses `--config`. Exits non-zero when qualification fails. |
+| `advisory-track`   | Scheduled tracker. Takes `--repo` and `--locks` (`deno.lock` or `Cargo.lock` paths, plus `--cargo-minimum-age-hours` when any is a `Cargo.lock`), scans each lockfile and files, updates, promotes or closes one tracking issue per advisory and dependency (marker `vibe-advisory-track`). Fails closed: no writes when a scan fails.                                                                                                                                          |
 
 ```mermaid
 flowchart TD
@@ -20,7 +20,7 @@ flowchart TD
     G --> Q["advisory-qualification.yml<br/>matrix: worker/deno, container/deno-seed<br/>contents: read"]
     Q --> QC["advisory-qualify<br/>base lock vs candidate lock"]
     QC -->|"unchanged exposure,<br/>fixable or not"| P["Pass as tracked risk"]
-    QC -->|"new or increased, unknown,<br/>scan failed"| F["Fail the PR"]
+    QC -->|"new or increased, unknown,<br/>scan failed, new version<br/>too young, yanked or unconfirmed"| F["Fail the PR"]
     S["Schedule or default-branch dispatch<br/>dependency-audit.yml"] --> T["advisory-tracking<br/>contents: read, issues: write"]
     T --> TC["advisory-track<br/>both lockfiles"]
     TC -->|"scan complete"| I["Create, update, promote,<br/>close tracking issues"]
@@ -96,8 +96,9 @@ Behaviour of each job:
 - VibeCoder itself has no `Cargo.lock`, so its own workflows list only the two
   Deno inventories. No Rust fleet workflow template invokes these commands yet:
   the fleet `cargo-audit` template still runs plain `cargo audit`.
-- A yanked resolved pin and a too-young newly introduced crate are not yet
-  findings.
+- A too-young, yanked or unconfirmable newly introduced version now fails the
+  gate, but an unchanged yanked pin already on the base is still not a finding,
+  because there is no retention qualification for it yet.
 - `Cargo.lock` records no features, so feature changes are not compared.
 - There is no numerical remediation deadline, because the policy defines none.
 - `assessFixSuitability` accepts an authorised emergency exception, but no
@@ -108,17 +109,18 @@ receives its network access as dependencies, `advisory_qualify.ts` receives its
 file readers and writers, and `advisory_track.ts` receives a `gh` runner. The
 other modules do no I/O and read no environment.
 
-| Module                         | Responsibility                                                              |
-| ------------------------------ | --------------------------------------------------------------------------- |
-| `advisory_identity.ts`         | Advisory id normalisation, the `ecosystem:package` key, cross-feed grouping |
-| `advisory_fix_suitability.ts`  | Chooses the fix that the repository's minimum dependency age allows         |
-| `advisory_lifecycle.ts`        | Tracking-issue marker, body, reconciliation and merge qualification         |
-| `advisory_qualify.ts`          | `advisory-qualify` command: scans base and candidate locks, reports verdict |
-| `advisory_track.ts`            | `advisory-track` command: reconciles scans with tracking issues via `gh`    |
-| `dependency_audit_workflow.ts` | Pure checks of the workflow invariants, run by `audit_config_test.ts`       |
-| `deno_lock_inventory.ts`       | Reads the npm packages and uncovered JSR entries from `deno.lock`           |
-| `cargo_lock_inventory.ts`      | Reads crates.io packages and uncovered git/other crates from `Cargo.lock`   |
-| `osv_advisory_scan.ts`         | Scans npm and crates.io packages through OSV and fails closed               |
+| Module                            | Responsibility                                                                      |
+| --------------------------------- | ----------------------------------------------------------------------------------- |
+| `advisory_identity.ts`            | Advisory id normalisation, the `ecosystem:package` key, cross-feed grouping         |
+| `advisory_fix_suitability.ts`     | Chooses the fix that the repository's minimum dependency age allows                 |
+| `advisory_lifecycle.ts`           | Tracking-issue marker, body, reconciliation and merge qualification                 |
+| `advisory_qualify.ts`             | `advisory-qualify` command: scans base and candidate locks, reports verdict         |
+| `advisory_track.ts`               | `advisory-track` command: reconciles scans with tracking issues via `gh`            |
+| `dependency_audit_workflow.ts`    | Pure checks of the workflow invariants, run by `audit_config_test.ts`               |
+| `deno_lock_inventory.ts`          | Reads the npm packages and uncovered JSR entries from `deno.lock`                   |
+| `cargo_lock_inventory.ts`         | Reads crates.io packages and uncovered git/other crates from `Cargo.lock`           |
+| `osv_advisory_scan.ts`            | Scans npm and crates.io packages through OSV and fails closed                       |
+| `advisory_introduced_packages.ts` | Fails newly introduced package versions that are too young, yanked or unconfirmable |
 
 ## Identity and cross-feed aliasing
 
@@ -297,6 +299,35 @@ The rules:
 An advisory the PR does not make worse, fixable or not, is therefore reported,
 not blocking. Free text in reasons passes through `scrubUntrustedText` with
 newlines collapsed.
+
+### Newly introduced package versions
+
+`runAdvisoryQualify` also runs the check in
+`worker/deno/lib/advisory_introduced_packages.ts` alongside
+`qualifyMergeCandidate`. The verdict passes only when both pass, and each reason
+from this check is printed as a `failure: <reason>` line.
+
+A version counts as introduced when its ecosystem, name and version are in the
+candidate lockfile but not on the base lockfile. Packages already on the base
+are never re-checked, so an unchanged lockfile makes no registry lookups.
+Registry data is looked up once per distinct package name. An introduced version
+fails when:
+
+- It is younger than the minimum dependency age (`deno.lock`:
+  `minimumDependencyAge` from the base `deno.json`, where its exclude globs give
+  0; `Cargo.lock`: `--minimum-age-hours`). The reason is
+  `newly introduced <eco>:<name>@<version> is younger than the <h>h minimum dependency age: published <ISO>, eligible <ISO>`.
+  A version exactly `<h>` hours old passes.
+- It is yanked on crates.io, checked even when no age requirement applies. The
+  reason is `<eco>:<name>@<version> is yanked on crates.io`.
+- Its registry record cannot be confirmed, which fails closed. The reasons are
+  `registry lookup failed for <eco>:<name>@<version>: <cause>`,
+  `registry has no record of <eco>:<name>@<version>` and
+  `registry publication time for <eco>:<name>@<version> is not a valid timestamp`.
+
+An npm package with no age requirement (none configured, or excluded so the age
+is 0) needs no lookup and passes. JSR packages and git or non-crates.io crates
+are not covered, because they are already reported as not covered by any feed.
 
 ## Lockfile inventory
 
