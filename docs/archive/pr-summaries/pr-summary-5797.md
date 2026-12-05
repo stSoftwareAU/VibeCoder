@@ -97,14 +97,12 @@ Issue numbers this diff cites:
   second lane at 83.0 GB was admitted while a build admitted at 84.5 GB was
   still running (floor 46.0 GB, headroom 25.0 GB). The stop message showed a
   stale `last measured 0.0 GB`.
-- **status** — `partial` — reason:
-  - A scratch test (deleted after the run) drove `parkInFlightBuild` for two
-    cargo checkouts. Against the base `heavy_build_gate.ts` it failed (`FAILED |
-    0 passed | 1 failed`; the second lane was admitted at 83.0 GB). With the fix
-    it passed. The stale-figure test failed on base and passes now.
-  - The real host incidents were not reproduced, and it is not established that
-    concurrent lanes caused them; that evidence is in the operator's private
-    archive.
+- **status** — `partial` — reason: the real host incidents were not reproduced and their cause is not established, because that evidence is in the operator's private archive; only the admission gap was reproduced.
+- **red against base** — a scratch test (deleted after the run) drove
+  `parkInFlightBuild` for two cargo checkouts. Against the base
+  `heavy_build_gate.ts` it failed (`FAILED | 0 passed | 1 failed`; the second
+  lane was admitted at 83.0 GB). With the fix it passed. The stale-figure test
+  failed on base and passes now.
 - **regression test** —
   `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts::concurrent holds - a second lane is refused against the first lane's admitted headroom (Issue #5797)`
 
