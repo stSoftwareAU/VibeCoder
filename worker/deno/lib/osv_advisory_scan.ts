@@ -76,17 +76,17 @@ const BATCH_SIZE = 1000;
 const VULN_CONCURRENCY = 8;
 const REQUEST_TIMEOUT_MS = 30_000;
 const CRATES_API = "https://crates.io/api/v1/crates";
-const CRATES_USER_AGENT =
+export const CRATES_USER_AGENT =
   "VibeCoder advisory scan (https://github.com/stSoftwareAU/VibeCoder)";
 const CRATES_PAGE_SIZE = 100;
 const CRATES_MAX_PAGES = 50;
 const CRATES_MAX_PAGE_BYTES = 1024 * 1024;
-const CRATE_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+export const CRATE_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** A scan problem that must fail the whole scan. */
 class ScanFailure extends Error {}
 
-interface Semver {
+export interface Semver {
   major: number;
   minor: number;
   patch: number;
@@ -97,7 +97,7 @@ const SEMVER =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 /** Strict `MAJOR.MINOR.PATCH[-pre][+build]`; anything else is null. */
-function parseSemver(text: string): Semver | null {
+export function parseSemver(text: string): Semver | null {
   const m = SEMVER.exec(text);
   if (!m) return null;
   return {
@@ -112,7 +112,7 @@ const cmp = <T extends number | string>(a: T, b: T): number =>
   a < b ? -1 : a > b ? 1 : 0;
 
 /** Semver precedence (build metadata ignored). */
-function compareSemver(a: Semver, b: Semver): number {
+export function compareSemver(a: Semver, b: Semver): number {
   const core = cmp(a.major, b.major) || cmp(a.minor, b.minor) ||
     cmp(a.patch, b.patch);
   if (core !== 0) return core;
@@ -145,6 +145,27 @@ function isCompatible(resolved: Semver, candidate: Semver): boolean {
   if (candidate.pre.length > 0) return false;
   if (candidate.major !== resolved.major) return false;
   return resolved.major >= 1 || candidate.minor === resolved.minor;
+}
+
+/**
+ * Whether a fix candidate `version` is compatible with the resolved version, or
+ * null when that cannot be told. A yanked crates.io release is never a suitable
+ * fix, and an unknown yanked status (failed lookup or version absent) is
+ * indeterminate rather than assumed fine. `info` is the registry's entry for
+ * `version`, if any.
+ */
+function fixCandidateCompatible(
+  pkg: LockPackage,
+  resolved: Semver | null,
+  version: string,
+  info: RegistryVersionInfo | undefined,
+): boolean | null {
+  if (info?.yanked === true) return false;
+  if (pkg.ecosystem === "crates.io" && info === undefined) return null;
+  const parsed = parseSemver(version);
+  return resolved === null || parsed === null
+    ? null
+    : isCompatible(resolved, parsed);
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -463,24 +484,16 @@ async function scan(
       const times = "times" in data ? data.times : null;
       registryError = "error" in data ? data.error : undefined;
       const resolved = parseSemver(pkg.version);
-      candidates = fixed.map((version) => {
-        const parsed = parseSemver(version);
-        return {
+      candidates = fixed.map((version) => ({
+        version,
+        publishedAt: times?.[version]?.publishedAt ?? null,
+        compatible: fixCandidateCompatible(
+          pkg,
+          resolved,
           version,
-          publishedAt: times?.[version]?.publishedAt ?? null,
-          // A yanked crates.io release is never a suitable fix, and an
-          // unknown yanked status (failed lookup or version absent) is
-          // indeterminate rather than assumed fine.
-          compatible: times?.[version]?.yanked === true
-            ? false
-            : pkg.ecosystem === "crates.io" &&
-                times?.[version] === undefined
-            ? null
-            : resolved === null || parsed === null
-            ? null
-            : isCompatible(resolved, parsed),
-        };
-      });
+          times?.[version],
+        ),
+      }));
     }
     const assessed = assessFixSuitability({
       dependencyKey,
