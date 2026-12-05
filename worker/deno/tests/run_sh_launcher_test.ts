@@ -1150,7 +1150,7 @@ Deno.test("run.sh - a guest suspended for ever is still reaped after one extra d
     );
     assertEquals(
       evidence.reason,
-      "the launcher's 8s watchdog deadline expired",
+      "the launcher's 8s watchdog deadline expired, 4s of it credited for guest suspension",
     );
   } finally {
     await harness.cleanup();

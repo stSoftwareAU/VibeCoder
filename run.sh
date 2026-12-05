@@ -2364,6 +2364,9 @@ watchdog_reap_on_deadline() {
       "${deadline}s - reaping it (Issue #4173)" >&2
     printf 'container_wedged\n' >"${WEDGE_MARKER}"
     reap_reason="the launcher's ${deadline}s watchdog deadline expired"
+    if ((credited > 0)); then
+      reap_reason+=", ${credited}s of it credited for guest suspension"
+    fi
   fi
 
   # Issue #4253: the reaper writes hard-kill evidence into the worker log
