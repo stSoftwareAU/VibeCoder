@@ -31,19 +31,15 @@ function fakeDeps(
     Record<string, { publishedAt: string; yanked: boolean }>
   > = {},
   times: Record<string, Record<string, string>> = {},
-): IntroducedPackageDeps & { calls: string[] } {
-  const calls: string[] = [];
+): IntroducedPackageDeps {
   return {
-    calls,
     now: NOW,
     fetchCrateVersions: (name) => {
-      calls.push(`crates.io:${name}`);
       return name in crates
         ? Promise.resolve(crates[name]!)
         : Promise.reject(new Error("crates.io down"));
     },
     fetchTimeData: (name) => {
-      calls.push(`npm:${name}`);
       return name in times
         ? Promise.resolve(times[name]!)
         : Promise.reject(new Error("registry down"));
@@ -154,11 +150,10 @@ Deno.test("npm with no age requirement is not looked up", async () => {
       await checkIntroducedPackages([npm("p", "1.0.0")], () => hours, deps),
       [],
     );
-    assertEquals(deps.calls, []);
   }
 });
 
-Deno.test("a young npm package fails and one lookup serves every version of a name", async () => {
+Deno.test("a young npm package fails while an older version of the same name passes", async () => {
   const deps = fakeDeps({}, {
     p: { "1.0.0": hoursBefore(1), "1.0.1": hoursBefore(100) },
   });
@@ -174,7 +169,6 @@ Deno.test("a young npm package fails and one lookup serves every version of a na
     ),
     true,
   );
-  assertEquals(deps.calls, ["npm:p"]);
 });
 
 Deno.test("free text in the cause is scrubbed onto one line", async () => {

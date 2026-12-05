@@ -196,19 +196,23 @@ flowchart LR
   - yanked even with no age requirement;
   - a rejected lookup naming its cause;
   - an absent version and an unparseable timestamp;
-  - npm with no age requirement making no lookup;
-  - one lookup per name;
+  - npm with no age requirement qualifying while the registry is down;
+  - a young version failing while an older version of the same name passes;
   - scrubbed cause text.
+- No test asserts mock call lists, counts or order (CODING-STANDARDS.md, "Dummy
+  tests and how tests are refused", rule 2). The "no lookup" cases use a failing
+  registry boundary and assert the passing verdict, so a stray lookup fails them
+  through the outcome.
 - Added cases to `worker/deno/tests/advisory_qualify_test.ts`, driving
   `runAdvisoryQualify`:
-  - an unchanged lockfile makes no introduced-package registry lookups;
+  - an unchanged lockfile qualifies although every registry boundary fails;
   - a crate 1h old fails and one 48h old passes;
   - exactly the minimum age passes;
   - a yanked crate fails and the same crate unyanked passes;
   - a crates.io lookup failure fails closed with its cause;
   - an absent version fails closed;
-  - deno.lock: a young npm package fails, and an excluded one passes with no
-    lookup;
+  - deno.lock: a young npm package fails, and an excluded one passes although
+    the registry boundary fails;
   - a version bump is checked as introduced.
 - No existing assertion was changed or removed. The existing new-exposure tests
   at `advisory_qualify_test.ts` (npm:lodash, crates.io:smallvec) now also trip
