@@ -140,12 +140,18 @@ function neededDependencies(
   }));
 }
 
-/** The features a release offers: its table plus its optional dependencies. */
-const offeredFeatures = (entry: CrateIndexEntry): Set<string> =>
-  new Set([
-    ...Object.keys(entry.features ?? {}),
-    ...(entry.dependencies ?? []).filter((d) => d.optional).map((d) => d.name),
-  ]);
+/** Cargo hides an optional dependency's implicit feature when any entry names dep:<key>. */
+function offeredFeatures(entry: CrateIndexEntry): Set<string> {
+  const table = entry.features ?? {};
+  const offered = new Set(Object.keys(table));
+  const members = new Set(Object.values(table).flat());
+  for (const dependency of entry.dependencies ?? []) {
+    if (dependency.optional && !members.has(`dep:${dependency.name}`)) {
+      offered.add(dependency.name);
+    }
+  }
+  return offered;
+}
 
 /**
  * Whether the dependencies `needed` are met by the lockfile, with the features

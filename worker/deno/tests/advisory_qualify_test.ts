@@ -1487,3 +1487,55 @@ Deno.test("a release whose dependency the lockfile does not meet stays unknown r
     "failure: retained yanked crates.io:smallvec@1.6.0 has an eligible replacement 1.6.1",
   );
 });
+
+Deno.test("a dep: reference hides the optional dependency's implicit Cargo feature", async () => {
+  for (const explicit of [false, true]) {
+    const features: Record<string, string[]> = { default: ["dep:bytes"] };
+    if (explicit) features.bytes = ["dep:bytes"];
+    const candidate = await runWithManifest(
+      '{ version = "1", features = ["bytes"] }',
+      indexOf({
+        smallvec: {
+          "1.6.0": {
+            checksum: CRATE_CHECKSUM,
+            yanked: true,
+            dependencies: [],
+            features: { bytes: [] },
+          },
+          "1.5.1": {
+            checksum: CRATE_CHECKSUM,
+            yanked: false,
+            features,
+            dependencies: [{
+              name: "bytes",
+              req: "1",
+              kind: "normal",
+              package: null,
+              optional: true,
+            }],
+          },
+        },
+        bytes: {
+          "1.0.0": {
+            checksum: CRATE_CHECKSUM,
+            yanked: false,
+            dependencies: [],
+            features: {},
+          },
+        },
+      }),
+      {
+        "1.6.0": { publishedAt: OLD, yanked: true },
+        "1.5.1": { publishedAt: OLD, yanked: false },
+      },
+      [SMALLVEC, crateBlock("bytes", "1.0.0")],
+    );
+    assertEquals(candidate.success, !explicit, candidate.message);
+    assertStringIncludes(
+      candidate.message,
+      explicit
+        ? "has an eligible replacement 1.5.1"
+        : "no eligible replacement: incompatible",
+    );
+  }
+});
