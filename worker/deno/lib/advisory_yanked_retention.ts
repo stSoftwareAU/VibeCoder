@@ -36,6 +36,7 @@ import {
 } from "./advisory_introduced_packages.ts";
 import { exposureNotIncreased, inline } from "./advisory_lifecycle.ts";
 import type { CrateIndexEntry } from "./crates_sparse_index.ts";
+import { errorText } from "./default_branch_ancestry.ts";
 import type { LockPackage } from "./deno_lock_inventory.ts";
 import {
   compareSemver,
@@ -60,9 +61,6 @@ export interface RetentionSide {
   /** The exposure tokens; a key with no entry means none was recorded. */
   exposure: Map<string, string[]>;
 }
-
-const errorText = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
 
 /**
  * crates.io packages that the base and the candidate both keep at the same
@@ -100,7 +98,7 @@ export async function checkRetainedYankedCrates(
   const failures: string[] = [];
   const tracked: string[] = [];
   for (const pkg of retained) {
-    const label = inline(`crates.io:${pkg.name}@${pkg.version}`);
+    const label = inline(packageKey(pkg));
     const lookup = lookups.get(pkg.name)!;
     if ("error" in lookup) {
       failures.push(
@@ -175,7 +173,7 @@ export async function checkRetainedYankedCrates(
     const candidates: PatchCandidate[] = [];
     for (const [version, info] of Object.entries(listed)) {
       const parsed = parseSemver(version);
-      // Newer only: Cargo.toml requirements are not read, so a downgrade may break them.
+      // SIMPLE-ON-PURPOSE: newer versions only, since Cargo.toml requirements are not read and a downgrade may break them — upgrade when the check reads Cargo.toml version requirements.
       if (
         parsed === null || parsed.pre.length > 0 ||
         compareSemver(parsed, pinned) <= 0
@@ -207,7 +205,7 @@ export async function checkRetainedYankedCrates(
           inline(suitability.candidate ?? "none")
         } published ${
           inline(suitability.candidatePublishedAt ?? "n/a")
-        }, eligible ${suitability.eligibleAt ?? "n/a"}`,
+        }, eligible ${inline(suitability.eligibleAt ?? "n/a")}`,
       );
     } else {
       failures.push(

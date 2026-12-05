@@ -5,12 +5,15 @@
  * dependency age and, on crates.io, must not be yanked. The check fails
  * closed: a failed lookup, a version the registry has no record of, or an
  * unparseable publication time is a failure, never a pass. Packages already on
- * the base are never rechecked, so an unchanged lockfile costs no lookups.
+ * the base are never rechecked by this check, so it makes no lookups of its own
+ * for an unchanged lockfile (the retained-crate check in
+ * advisory_yanked_retention.ts does look retained crates up).
  *
  * The package key, the sorted de-duplication and the bounded per-name lookup
  * are shared with advisory_yanked_retention.ts.
  */
 import { inline } from "./advisory_lifecycle.ts";
+import { errorText } from "./default_branch_ancestry.ts";
 import type { LockPackage } from "./deno_lock_inventory.ts";
 import {
   fetchRegistryVersions,
@@ -31,9 +34,6 @@ const LOOKUP_CONCURRENCY = 8;
 
 /** The outcome of one keyed lookup: its data, or the text of its failure. */
 export type LookupResult<T> = { data: T } | { error: string };
-
-const errorText = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
 
 /** A package's identity: ecosystem, name and version. */
 export const packageKey = (p: LockPackage): string =>

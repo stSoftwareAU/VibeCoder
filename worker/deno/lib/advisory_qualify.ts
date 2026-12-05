@@ -5,12 +5,13 @@
  * on either side, fails the gate rather than reading as clean. It also checks
  * every package version the candidate introduces (absent from the base)
  * against the registry: too young for the minimum dependency age, yanked on
- * crates.io, or unconfirmable all fail the gate. A crates.io crate that the base
- * and the candidate both keep is rechecked only when it is yanked (Cargo.lock
- * only): its Cargo.lock checksum must be the same on both sides and match the
- * crates.io index, its exposure must not grow, and no eligible newer
- * replacement may exist. With no replacement it passes as a tracked registry
- * finding. Other base packages are not rechecked.
+ * crates.io, or unconfirmable all fail the gate. For Cargo.lock, every
+ * crates.io crate the base and the candidate both keep is looked up in the
+ * crates.io sparse index; a failed lookup or a version the index has no record
+ * of fails the gate. One the index lists as yanked must also have the same
+ * Cargo.lock checksum on both sides matching the index, exposure that does not
+ * grow, and no eligible newer replacement; with no replacement it passes as a
+ * tracked registry finding. Other base packages are not rechecked.
  *
  * All I/O is injected through {@link AdvisoryQualifyDeps}.
  */
