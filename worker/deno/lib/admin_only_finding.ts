@@ -477,6 +477,23 @@ async function readTokenRole(
   return { ok: true, value: { role: mappedRole ?? "read", mappedRole } };
 }
 
+/** The blocker the worker already recorded with `fingerprint`, as unchanged. */
+function unchangedBlocker(
+  findingId: string,
+  fingerprint: string,
+  deps: AdminRepairDeps,
+): RepoAdminBlockedError | null {
+  const known = deps.knownBlockers.find((b) => b.fingerprint === fingerprint);
+  return known
+    ? new RepoAdminBlockedError({
+      kind: known.kind,
+      findingId,
+      detail: "unchanged since the worker recorded it — no write sent",
+      fingerprint,
+    }, true)
+    : null;
+}
+
 /**
  * A read-only plan the repository or token refused (Issue #5727): every
  * refused result is an {@link isRepoRefusal} refusal, so missing authority
@@ -507,15 +524,8 @@ async function planRefusalBlocker(
       r.detail ?? "",
     ]),
   }));
-  const known = deps.knownBlockers.find((b) => b.fingerprint === fingerprint);
-  if (known) {
-    return new RepoAdminBlockedError({
-      kind: known.kind,
-      findingId,
-      detail: "unchanged since the worker recorded it — no write sent",
-      fingerprint,
-    }, true);
-  }
+  const known = unchangedBlocker(findingId, fingerprint, deps);
+  if (known) return known;
   const roleNote = roleRead.ok
     ? `the worker's token has the ${role} permission on ${repo}`
     : roleRead.error.message;
@@ -632,18 +642,8 @@ export async function repairAdminOnlyFinding(
       r,
     ) => [r.step.method, r.step.endpoint, r.step.body ?? ""]),
   }));
-  const known = deps.knownBlockers.find((b) => b.fingerprint === fingerprint);
-  if (known) {
-    return {
-      ok: false,
-      error: new RepoAdminBlockedError({
-        kind: known.kind,
-        findingId,
-        detail: "unchanged since the worker recorded it — no write sent",
-        fingerprint,
-      }, true),
-    };
-  }
+  const known = unchangedBlocker(findingId, fingerprint, deps);
+  if (known) return { ok: false, error: known };
 
   if (!capable.includes(role)) {
     const needed = capable.join(" or ");

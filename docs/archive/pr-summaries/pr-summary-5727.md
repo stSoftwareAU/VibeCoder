@@ -2,15 +2,19 @@
 
 A repository-admin finding's repair (`admin_only_repair`) now checks read-only
 before it writes. A refusal is scoped to that finding and no longer backs off
-the whole repository. Old local fleet-wide tally markers are not rewritten and
-organisation ruleset paths are not read, so part of the issue is still open.
+the whole repository. Old fleet-wide tally markers are not filtered and the
+claim scan has no test, so part of the issue is still open.
 
 Part of #5727.
 
 - `repairAdminOnlyFinding` (`worker/deno/lib/admin_only_finding.ts`) runs five
   steps:
   1. A read-only plan. If nothing needs changing, the finding closes as already
-     holding, with the plan as evidence.
+     holding, with the plan as evidence. If the plan is refused (a surface read
+     fails 403/404, or the finding's own step is held), the refusal becomes a
+     blocker: `token-lacks-admin` when the token's role is below what is needed,
+     otherwise `read-refused`. Its fingerprint covers the finding, the role (or
+     `unreadable`) and the refused reads. No write is sent.
   2. A read-only check of the token's role (`repos/{repo}` permissions, mapped
      by `roleFromPermissions`). A ruleset finding needs `RULESET_CAPABLE` (now
      exported from `worker_token_privilege_scanner.ts`); any other finding needs
@@ -20,12 +24,14 @@ Part of #5727.
   5. A fresh read-only plan to verify the write.
 - A refused write is diagnosed with read-only GETs into one blocker kind:
   `token-lacks-admin`, `ruleset-inherited`, `stale-ruleset-id`,
-  `rulesets-unsupported`, `ruleset-missing` or `write-refused`.
+  `rulesets-unsupported`, `ruleset-missing` or `write-refused`. For an
+  organisation ruleset, the diagnosis also reads `orgs/{owner}/rulesets/{id}`
+  and notes whether the token can see it.
 - `issue_worker.ts` records a new blocker once, as a marker comment on the
   finding, and fails as `repo-config` on the `failed-once` ladder. On later
   claims it reads back only its own markers from the last seven days. If the
-  fingerprint (finding, token role, planned writes) is unchanged, it sends no
-  write and ends as an expected skip.
+  fingerprint (finding, token role, and the planned writes or refused reads) is
+  unchanged, it sends no write and ends as an expected skip.
 - `isFastFailure` (`repo_fast_failure_tracker.ts`) never counts an
   `admin_only_repair` phase. The release path now passes `phase`. `pruneEvents`
   drops `admin_only_repair` events that are already on disk, so a local back-off
@@ -57,9 +63,8 @@ Part of #5727.
   suppress a write.
 - **Truthful reporting:** a newly diagnosed blocker is still a failure on the
   ladder. Only an unchanged blocker is an expected skip, and its reason names
-  the blocker kind. A refused read during planning keeps the earlier
-  `RepoAdminRefusalError` path: no write is sent, but no blocker is recorded for
-  it.
+  the blocker kind. A refused read during planning is recorded and deduplicated
+  the same way.
 
 ### Undiscoverable Facts
 
@@ -81,7 +86,9 @@ the full gate.
 ```mermaid
 flowchart TD
     A[Admin finding claimed] --> P{Read-only plan}
-    P -->|read refused| R[RepoAdminRefusalError: failed-once ladder, no write]
+    P -->|read refused| R{Fingerprint over refused reads recorded?}
+    R -->|yes| S
+    R -->|no| RB[Blocker read-refused or token-lacks-admin: marker comment, no write]
     P -->|nothing to change| H[Close: already holds, with plan as evidence]
     P -->|step planned| C{Token role read-only}
     C --> F{Fingerprint recorded by worker in last 7 days?}
@@ -93,7 +100,7 @@ flowchart TD
     W -->|applied| V{Fresh read-only plan}
     V -->|clean| OK[Close finding, verified]
     V -->|still planned| E[Plain Error: worker fault]
-    B & D & R --> X[Never a repository fast failure]
+    B & D & RB --> X[Never a repository fast failure]
 ```
 
 ## Acceptance Criteria
@@ -108,11 +115,12 @@ flowchart TD
   `worker/deno/tests/admin_only_finding_test.ts::repairAdminOnlyFinding #5727 - a token below the needed role is blocked before any write`,
   `::a refused PUT of a ruleset that is gone is a stale-ruleset-id`,
   `::a refused PUT of an organisation ruleset is ruleset-inherited`,
-  `::a refused POST of a ruleset names an unsupported endpoint or a missing ruleset`
-  — reviewer: partial — reason: no organisation ruleset endpoint is read
-  ("inherited" comes from the repository read's `source_type` or the hardener's
-  refusal flag), and a read refused during planning is not turned into a
-  recorded blocker
+  `::a refused POST of a ruleset names an unsupported endpoint or a missing ruleset`,
+  `::an inherited ruleset is checked read-only on the organisation ruleset path`
+  — reviewer: partial — reason: the per-cause diagnosis runs only after a
+  refused write; a refusal during the read-only plan is recorded as the generic
+  `read-refused` (or `token-lacks-admin`), naming the refused reads but not run
+  through the missing/stale/unsupported diagnosis
 - **met** — Reconcile already-correct settings as completed only with evidence;
   if a supported authorised repair exists, apply and verify it. If external
   authority is missing, record precise blocker, deduplicate and recheck when
@@ -120,6 +128,8 @@ flowchart TD
   `worker/deno/tests/admin_only_finding_test.ts::repairAdminOnlyFinding #5727 - a setting that already holds is verified by a read-only plan and never written`,
   `::a repair is verified by a fresh read-only plan`,
   `::a recorded fingerprint sends no write; a changed plan does`,
+  `::a refused read-only plan is a recorded blocker, skipped while unchanged`,
+  `::a refused surface read in the plan names it; an unreadable role is still a blocker`,
   `worker/deno/tests/issue_worker_test.ts::workOnIssue #5727 - a blocker the worker recorded is passed to the repair; unchanged is an expected skip with no comment`
   — reviewer: met
 - **partial** — Scope backoff to the affected action/repository as appropriate;
@@ -177,6 +187,16 @@ flowchart TD
   was exported for one assertion — evidence:
   `worker/deno/tests/repo_fast_failure_tracker_test.ts:1326` — reason: fixed in
   this diff (the constant is now module-private and the assertion is gone)
+- **violation** — DRY: the unchanged-blocker lookup was copied into the new
+  planning-stage path — evidence: `worker/deno/lib/admin_only_finding.ts` —
+  reason: fixed in this diff (`unchangedBlocker` helper; found by a re-review of
+  commit 49e580637)
+- **violation** — Every outcome needs a test: the new `read-refused` kind had no
+  parse round-trip — evidence: `worker/deno/tests/admin_only_finding_test.ts` —
+  reason: fixed in this diff (added to the `parseAdminRepairBlocker` test)
+- **violation** — A code change owes a docs change: this summary did not name
+  `read-refused` or the organisation read — evidence:
+  `docs/archive/pr-summaries/pr-summary-5727.md` — reason: fixed in this diff
 - **clean** — the reviewer checked these and found them compliant: the
   persisted-data shape (old-shape events seeded), the marker read as a gate over
   text (anchored first line, own login only, quoted and hostile-length cases),
@@ -187,7 +207,7 @@ flowchart TD
 ## Test Plan
 
 - Added the `#5727` tests in `worker/deno/tests/admin_only_finding_test.ts`
-  (16), `worker/deno/tests/issue_worker_test.ts` (4),
+  (19), `worker/deno/tests/issue_worker_test.ts` (4),
   `worker/deno/tests/issue_worker_wiring_test.ts` (2),
   `worker/deno/tests/repo_fast_failure_tracker_test.ts` (3) and
   `worker/deno/tests/run_core_production_deps_fast_failure_test.ts` (4:
@@ -214,12 +234,18 @@ flowchart TD
   failed.
 - **Full gate:** `./quality.sh < /dev/null` passed with skipped checks
   (`config integration` skipped for lack of `.config.json`, `checkov` not
-  installed) on head 647f03acc. This summary commit adds no code.
+  installed) on head 647f03acc. The planning-stage blocker commits after it were
+  not run through the full gate here; the worker re-runs it.
 - **Guards on the new path:** the unchanged-blocker skip keeps the existing
   expected-skip handling (`merged_pr_precheck` shape) and skips the write, the
   close and the comment. A newly diagnosed blocker keeps the
   `REPO_ADMIN_REFUSED` classification and the ladder.
-- **Not done:** a claim-scan (`findNextIssue`) test; reading organisation
-  ruleset endpoints; recording a planning-stage read refusal as a blocker;
-  filtering fleet tally markers already filed. A fresh spec and standards review
-  of the post-review fixes was not run.
+- **Planning-stage blocker:** three tests cover the refused read-only plan
+  (recorded, unchanged skip, changed role, refused surface read, unreadable
+  role) plus the organisation-path read. Targeted run of the five touched test
+  files: 285 passed, 0 failed. Not red-checked against the previous head.
+- **Not done:** a claim-scan (`findNextIssue`) test; filtering fleet tally
+  markers already filed; running the per-cause diagnosis on a planning-stage
+  refusal. The spec and standards reviewers re-reviewed commit 49e580637 (the
+  planning-stage blocker and organisation read); the fixes they asked for were
+  not re-reviewed.

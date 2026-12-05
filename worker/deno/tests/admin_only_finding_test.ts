@@ -950,6 +950,16 @@ Deno.test("parseAdminRepairBlocker #5727 - round-trips the comment and rejects q
     fingerprint: HEX,
     kind: "stale-ruleset-id",
   });
+  // The planning-stage kind round-trips too, so it can deduplicate.
+  assertEquals(
+    parseAdminRepairBlocker(adminRepairBlockerComment({
+      kind: "read-refused",
+      findingId: "BP-REPO-SECRET-SCANNING-OFF",
+      detail: "refused",
+      fingerprint: HEX,
+    })),
+    { fingerprint: HEX, kind: "read-refused" },
+  );
   assertEquals(parseAdminRepairBlocker("note\n" + comment), null);
   assertEquals(parseAdminRepairBlocker(" " + comment), null);
   assertEquals(
