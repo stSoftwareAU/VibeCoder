@@ -19,6 +19,9 @@ import {
   recordRepoFastFailure,
 } from "../lib/repo_fast_failure_tracker.ts";
 import { createLogger } from "../lib/logger.ts";
+import { _resetGhSpawnRunner, _setGhSpawnRunner } from "../lib/gh_spawn.ts";
+import type { RunOutcome } from "../lib/run_outcome.ts";
+import { loadRepoFastFailureStates } from "../lib/repo_fast_failure_tracker.ts";
 
 const REPO = "org/broken";
 
@@ -123,3 +126,76 @@ Deno.test("fast-failure deps - recordRepoSuccess releases the back-off", async (
     await Deno.remove(workDir, { recursive: true });
   }
 });
+
+/**
+ * Release one `no_pr` outcome through the real production deps, with every
+ * `gh` call answered by a recorder. Returns the sidecar's fast-failure count
+ * for the repository and the calls that belong to the fast-failure tally.
+ */
+async function releaseNoPr(
+  outcome: Extract<RunOutcome, { kind: "no_pr" }>,
+): Promise<{ count: number; tallyCalls: string[][] }> {
+  const workDir = await Deno.makeTempDir({ prefix: "deps-fast-failure-" });
+  const calls: string[][] = [];
+  _setGhSpawnRunner((args) => {
+    calls.push([...args]);
+    return Promise.resolve({
+      code: 0,
+      success: true,
+      stdout: "[]",
+      stderr: "",
+    });
+  });
+  try {
+    const { deps, cleanup } = await createProductionRunCoreDeps(
+      options(workDir),
+    );
+    try {
+      assert(deps.releaseClaim);
+      await deps.releaseClaim(REPO, 21, outcome);
+    } finally {
+      cleanup();
+    }
+    const states = await loadRepoFastFailureStates({ workDir });
+    return {
+      count: states.find((s) => s.repo === REPO)?.count ?? 0,
+      // The tally's own dedup search names the repository's marker.
+      tallyCalls: calls.filter((args) =>
+        args[0] === "issue" &&
+        args.some((a) => a.includes(`:${REPO}"`) && a.includes("in:body"))
+      ),
+    };
+  } finally {
+    _resetGhSpawnRunner();
+    await Deno.remove(workDir, { recursive: true });
+  }
+}
+
+function noPrOutcome(
+  phase: string,
+  category: "unknown" | "zero_output",
+): Extract<RunOutcome, { kind: "no_pr" }> {
+  return {
+    kind: "no_pr",
+    category,
+    phase,
+    elapsedSeconds: 12,
+    message: "repository administration refused",
+  };
+}
+
+for (const category of ["unknown", "zero_output"] as const) {
+  Deno.test(`fast-failure deps - a released admin_only_repair ${category} outcome is never counted or tallied (Issue #5727)`, async () => {
+    const result = await releaseNoPr(
+      noPrOutcome("admin_only_repair", category),
+    );
+    assertEquals(result.count, 0);
+    assertEquals(result.tallyCalls, []);
+  });
+
+  Deno.test(`fast-failure deps - control: the same ${category} outcome in the setup phase is counted and tallied`, async () => {
+    const result = await releaseNoPr(noPrOutcome("setup", category));
+    assertEquals(result.count, 1);
+    assert(result.tallyCalls.length > 0, "the tally search must run");
+  });
+}

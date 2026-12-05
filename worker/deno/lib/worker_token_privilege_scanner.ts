@@ -56,7 +56,7 @@ export const WORKER_TOKEN_ESCALATION_LABELS: readonly string[] = [
  * payload reports `admin`, `maintain`, `push`, `triage` and `pull`; the first
  * two can create, edit and delete rulesets.
  */
-const RULESET_CAPABLE = ["admin", "maintain"] as const;
+export const RULESET_CAPABLE = ["admin", "maintain"] as const;
 
 /** App installation grants that widen a token beyond ordinary code writes. */
 const WIDE_APP_GRANTS = ["administration", "repository_hooks"] as const;
