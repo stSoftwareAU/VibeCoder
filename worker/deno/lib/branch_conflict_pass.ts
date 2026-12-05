@@ -33,6 +33,7 @@
 
 import type { Result } from "../types.ts";
 import { type GitRunner, measureBranchDrift } from "./branch_currency.ts";
+import { CONTRACT_TRIAGE_REPAIR_RULE } from "./contract_triage_rule.ts";
 import {
   checkDeliveredFixes,
   DELIVERED_FIX_GUARD_COMMAND,
@@ -112,6 +113,7 @@ export function buildRebasePassPrompt(request: AgentRebaseRequest): string {
     "- Do not push, do not create or merge a pull request, and do not touch " +
     "any other branch.",
     `- ${DELIVERED_FIX_REPAIR_RULE}`,
+    `- ${CONTRACT_TRIAGE_REPAIR_RULE}`,
     `- If you cannot resolve a conflict correctly, run \`git merge --abort\` ` +
     `and stop. A clean stop is better than a wrong resolution.`,
     "",

@@ -3704,7 +3704,7 @@ flowchart TD
 | Branch-update loop trial merge (`trialMergeDeliveredFixCheck`, `git_pull.ts`) | A GitHub-side `update-branch` refresh is not guarded, so a behind PR that overlaps a delivered fix (or cannot be checked) is trial-merged locally first, without pushing; a regression, conflict or unverified guard holds the PR this cycle with the evidence (Issue #5691). |
 | `runDeclinedRebasePass` (`branch_conflict_pass.ts`) | After the agent's pass the guard runs against the pre-attempt tip; a regression or unverified guard restores the tip and hands off. |
 
-The repair rule (`DELIVERED_FIX_REPAIR_RULE`) rides in the gate-repair prompt, the declined-rebase pass and the CI-fix prompt (`{{DELIVERED_FIX_REPAIR_RULE}}` in `prompts/ci_fix/prompt.md`). A CI-fix run on a branch already level with its base meets no guard, so the rule there covers a failing test that expects a value or behaviour contradicted by the current trusted base, even after synchronisation: the repair reads base files and history and preserves the delivered behaviour unless an explicitly authorised new contract change is independently reviewed.
+The repair rule (`DELIVERED_FIX_REPAIR_RULE`) rides in the gate-repair prompt, the declined-rebase pass and the CI-fix prompt (`{{DELIVERED_FIX_REPAIR_RULE}}` in `prompts/ci_fix/prompt.md`). A CI-fix run on a branch already level with its base meets no guard, so the rule there covers a failing test that expects a value or behaviour contradicted by the current trusted base, even after synchronisation: the repair reads base files and history and preserves the delivered behaviour unless an explicitly authorised new contract change is independently reviewed. The CI-repair triage rule (`CONTRACT_TRIAGE_REPAIR_RULE`, Issue #5694) rides in the same three prompts and has the repair classify a check that fails after a sync as an obsolete expectation, a genuine production regression or an infrastructure failure before it changes code or tests.
 
 ### ⚠️ Failure handling
 
@@ -6973,7 +6973,9 @@ links to its issue for the full rationale.
   **0h**; `renovate.json` disables Renovate's `deno` manager so it never
   double-gates them. **npm / cargo / GitHub Actions** keep the existing 24h
   quarantine via Renovate's `minimumReleaseAge` and `VIBE_BUMP_QUARANTINE_HOURS`
-  (numbers unchanged), and GitHub Actions are pinned to commit SHAs. The
+  (numbers unchanged; for `bump-deps.sh` a repo's longer
+  `minimumDependencyAge` raises that window and never lowers it, Issue
+  #5751), and GitHub Actions are pinned to commit SHAs. The
   coding-guidelines prompt (`prompts/coding_guidelines/`) documents the bump
   pattern. The phase does **not** run on a milestone child run (Issue #1775):
   when `state.milestoneBranch` is set the script is never invoked,

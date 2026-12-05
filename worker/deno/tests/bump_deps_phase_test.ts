@@ -81,6 +81,7 @@ function makeBumpDeps(overrides: Partial<BumpDepsDeps> = {}): BumpDepsDeps {
     commitFiles: (): Promise<Result<string>> =>
       Promise.resolve({ ok: true, value: "222bbb" }),
     auditBumpedVersions: () => Promise.resolve(emptyBumpAgeAudit()),
+    readConfiguredAge: () => Promise.resolve({ kind: "absent" }),
     ...overrides,
   };
 }
@@ -952,5 +953,117 @@ Deno.test(
       "a repo with no bump script has no bump to claim it skipped",
     );
     assertEquals(runScriptCalled, false);
+  },
+);
+
+// =============================================================================
+// Configured minimumDependencyAge (Issue #5751)
+// =============================================================================
+
+async function withTempRepo(
+  files: Record<string, string>,
+  run: (dir: string) => Promise<void>,
+): Promise<void> {
+  const dir = await Deno.makeTempDir({ prefix: "bump-phase-age-" });
+  try {
+    for (const [name, text] of Object.entries(files)) {
+      await Deno.writeTextFile(`${dir}/${name}`, text);
+    }
+    await run(dir);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+}
+
+Deno.test(
+  "createBumpDepsRuntimeDeps.readConfiguredAge - reads a deno.jsonc object-form age",
+  async () => {
+    await withTempRepo({
+      "deno.jsonc": `{
+        // keep three days back
+        "minimumDependencyAge": { "age": "P3D" },
+      }`,
+    }, async (dir) => {
+      const bumpDeps = createBumpDepsRuntimeDeps(createMockDeps());
+      assertEquals(await bumpDeps.readConfiguredAge(dir), {
+        kind: "hours",
+        hours: 72,
+        source: "deno.jsonc",
+      });
+    });
+  },
+);
+
+Deno.test(
+  "createBumpDepsRuntimeDeps.readConfiguredAge - deno.json takes precedence over deno.jsonc",
+  async () => {
+    await withTempRepo({
+      "deno.json": '{"minimumDependencyAge":"P1D"}',
+      "deno.jsonc": '{"minimumDependencyAge":"P7D"}',
+    }, async (dir) => {
+      const bumpDeps = createBumpDepsRuntimeDeps(createMockDeps());
+      assertEquals(await bumpDeps.readConfiguredAge(dir), {
+        kind: "hours",
+        hours: 24,
+        source: "deno.json",
+      });
+    });
+  },
+);
+
+Deno.test(
+  "createBumpDepsRuntimeDeps.readConfiguredAge - neither file is absent",
+  async () => {
+    await withTempRepo({}, async (dir) => {
+      const bumpDeps = createBumpDepsRuntimeDeps(createMockDeps());
+      assertEquals(await bumpDeps.readConfiguredAge(dir), { kind: "absent" });
+    });
+  },
+);
+
+Deno.test(
+  "createBumpDepsRuntimeDeps.readConfiguredAge - an unparseable deno.json is invalid",
+  async () => {
+    await withTempRepo({ "deno.json": "{ nope" }, async (dir) => {
+      const bumpDeps = createBumpDepsRuntimeDeps(createMockDeps());
+      const result = await bumpDeps.readConfiguredAge(dir);
+      assertEquals(result.kind, "invalid");
+      if (result.kind === "invalid") assertEquals(result.source, "deno.json");
+    });
+  },
+);
+
+Deno.test(
+  "workOnIssueBumpDeps - an unreadable configured age refuses the bump and says so",
+  async () => {
+    const warnings: string[] = [];
+    const state = makeState();
+    let ran = false;
+    await workOnIssueBumpDeps(
+      makeContext(),
+      state,
+      makeLoggingDeps(warnings),
+      makeBumpDeps({
+        readConfiguredAge: () =>
+          Promise.resolve({
+            kind: "invalid",
+            source: "deno.json",
+            reason: "it cannot be parsed",
+          }),
+        runScript: () => {
+          ran = true;
+          return Promise.resolve({ exitCode: 0, output: "" });
+        },
+      }),
+      "",
+    );
+    assertEquals(state.bumpInfo?.status, "rejected_by_quarantine");
+    assertEquals(ran, false);
+    const joined = warnings.join("\n");
+    assertStringIncludes(
+      joined,
+      "bump-deps: bump refused by the release-age quarantine",
+    );
+    assertStringIncludes(joined, "it cannot be parsed");
   },
 );

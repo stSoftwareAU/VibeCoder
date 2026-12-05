@@ -81,7 +81,7 @@ function sumSpend(
     complete,
   );
 }
-function sumBuckets(
+export function sumBuckets(
   values: readonly LifecycleSpend[],
   complete: boolean,
 ): LifecycleSpend {

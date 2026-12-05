@@ -461,6 +461,8 @@ const CODE_PHASE_HEADINGS_BEFORE_2574 = [
   "### Avoid Running Full E2E Suites",
   "### Base-branch failures",
   "### Blocked on another issue → say so; the worker defers",
+  // Issue #5695: optional escaped-regression record in the issue prompt.
+  "### Confirmed escaped regression — record why it escaped",
   "### Cypress — Disable Video Recording",
   // Issue #2873: the time-deferral section of prompts/issue/prompt.md.
   "### Data not there yet → emit the defer-until marker (Issue #2873)",

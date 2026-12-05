@@ -42,6 +42,7 @@ import {
   withRequestTimeout,
 } from "./bounded_fetch.ts";
 import { fetchNpmTimeData } from "./npm_package_age.ts";
+import { isValidDependencyAgeHours } from "./deno_minimum_dependency_age.ts";
 import { scanBumpDiff } from "./bump_diff_scan.ts";
 import type {
   BumpedSpecifier,
@@ -174,16 +175,34 @@ function deferredCrates(
  *
  * `publishedAt` of `undefined` (unknown) or an unparseable timestamp
  * yields an indeterminate verdict rather than a block.
+ *
+ * A definitively too-young version's `reason` also names its
+ * `earliest eligibility <ISO>` (publish time + floor, ISO-8601 UTC), the one
+ * phrase the CI recheck parser reads, so the wait is stated at selection time
+ * (Issue #5751).
  */
 export function evaluateSpecifierAge(
   spec: BumpedSpecifier,
   publishedAt: string | undefined,
   quarantineHours: number,
   now: Date,
+  cutoffMs?: number,
 ): BumpAgeVerdict {
-  const floor = Number.isFinite(quarantineHours) && quarantineHours > 0
-    ? quarantineHours
-    : 0;
+  const floor = quarantineHours;
+  if (
+    !isValidDependencyAgeHours(floor) || floor === 0 ||
+    !Number.isFinite(now.getTime()) ||
+    (cutoffMs !== undefined && !Number.isFinite(new Date(cutoffMs).getTime()))
+  ) {
+    return {
+      specifier: spec,
+      eligible: false,
+      indeterminate: false,
+      ageHours: null,
+      publishedAt: publishedAt ?? null,
+      reason: `Invalid release-age quarantine or clock for ${label(spec)}.`,
+    };
+  }
 
   const publishedMs = publishedAt ? Date.parse(publishedAt) : Number.NaN;
   if (Number.isNaN(publishedMs)) {
@@ -200,8 +219,10 @@ export function evaluateSpecifierAge(
   }
 
   const ageHours = (now.getTime() - publishedMs) / 3_600_000;
-  const eligible = ageHours >= floor;
+  const afterCutoff = cutoffMs !== undefined && publishedMs > cutoffMs;
+  const eligible = ageHours >= floor && !afterCutoff;
   const ageText = `${ageHours.toFixed(1)}h old`;
+  const eligibility = new Date(publishedMs + floor * 3_600_000);
   return {
     specifier: spec,
     eligible,
@@ -210,7 +231,14 @@ export function evaluateSpecifierAge(
     publishedAt: publishedAt ?? null,
     reason: eligible
       ? `${label(spec)} is ${ageText} (>= ${floor}h quarantine).`
-      : `${label(spec)} is only ${ageText} (< ${floor}h quarantine).`,
+      : afterCutoff
+      ? `${label(spec)} was published after the configured absolute cutoff ${
+        new Date(cutoffMs!).toISOString()
+      }; this version is ineligible while that cutoff remains configured.`
+      : `${label(spec)} is only ${ageText} (< ${floor}h quarantine); ` +
+        (Number.isFinite(eligibility.getTime())
+          ? `earliest eligibility ${eligibility.toISOString()}.`
+          : "earliest eligibility is outside the supported date range."),
   };
 }
 
@@ -227,6 +255,7 @@ export async function auditBumpedSpecifiers(
   specifiers: readonly BumpedSpecifier[],
   quarantineHours: number,
   deps: BumpAgeDeps,
+  cutoffMs?: number,
 ): Promise<BumpAgeAuditResult> {
   const verdicts: BumpAgeVerdict[] = [];
   for (const spec of specifiers) {
@@ -238,7 +267,13 @@ export async function auditBumpedSpecifiers(
       publishedAt = undefined;
     }
     verdicts.push(
-      evaluateSpecifierAge(spec, publishedAt, quarantineHours, deps.now()),
+      evaluateSpecifierAge(
+        spec,
+        publishedAt,
+        quarantineHours,
+        deps.now(),
+        cutoffMs,
+      ),
     );
   }
 
@@ -305,12 +340,14 @@ export async function auditBumpDiff(
   diff: string,
   quarantineHours: number,
   deps: BumpAgeDeps,
+  cutoffMs?: number,
 ): Promise<BumpAgeAuditResult> {
   const scan = scanBumpDiff(diff);
   const aged = await auditBumpedSpecifiers(
     scan.specifiers,
     quarantineHours,
     deps,
+    cutoffMs,
   );
   const deferred = deferredCrates(aged.indeterminate);
   return {
