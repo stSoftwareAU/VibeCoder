@@ -1,116 +1,95 @@
+# PR Summary — Issue #5717: fail qualification on immature, yanked or unconfirmable introduced versions
+
 ## Summary
 
-Rust `Cargo.lock` inventories now go through the same fix-aware advisory
-lifecycle as `deno.lock`. Part of #5717.
+The read-only `advisory-qualify` PR gate now fails when the PR's candidate
+lockfile adds a package version that the base lockfile does not have, and that
+version is any of these:
 
-- **Cargo.lock inventory.** The new `parseCargoLockInventory`
-  (`worker/deno/lib/cargo_lock_inventory.ts`) reads Cargo's generated lockfile
-  (versions 3 and 4). It resolves each dependency reference as Cargo writes it:
-  a reference's source is compared with the package source minus its `#<commit>`
-  fragment (Cargo drops that fragment from references), and a reference with no
-  source and a shared name and version picks the single path package, failing
-  closed when that is ambiguous. It returns:
-  - the crates.io packages;
-  - a reverse-reachability exposure set for each package, built from dependency
-    edges and checksums;
-  - git and other-registry crates as not covered.
+- younger than the repository's minimum dependency age;
+- yanked on crates.io;
+- a version whose registry record cannot be confirmed: the lookup failed, the
+  registry has no such version, or the publication time is unreadable.
 
-  It fails closed on anything outside the generated shape.
-- **OSV scan covers crates.io.** `scanPackagesWithOsv` (renamed from
-  `scanNpmPackagesWithOsv`) queries each package under its own ecosystem (`npm`
-  or `crates.io`) and keys findings `crates.io:<crate>`.
-  - Fix candidates get publication times and yanked flags from the crates.io
-    versions API (`fetchCrateVersions`). It follows pagination, sends a
-    descriptive User-Agent, reads each page through `readTextBounded` with a 1
-    MiB cap and fails loud on a malformed or oversized body (the stream is
-    cancelled).
-  - A yanked fix is never a suitable fix.
-  - A fix whose yanked status cannot be confirmed gives `unknown`.
-- **Commands.** `advisory-qualify` and `advisory-track` accept a `Cargo.lock`.
-  Cargo has no native minimum release age, so the age is passed explicitly
-  (`--minimum-age-hours`, `--cargo-minimum-age-hours`). There is no default, and
-  `--config` is refused for a `Cargo.lock`. The lockfile-kind and hours rules
-  each have one owner in `worker/deno/lib/advisory_qualify.ts`.
-  - `mod.ts` JSON-parses flag values, so `--minimum-age-hours 24` arrives as a
-    number. `numericFlagText` accepts a number or a string for the two age flags
-    and `--review-interval-hours`, and refuses any other type naming the flag.
-- **Not done yet.** No workflow or fleet template runs these commands on a
-  `Cargo.lock` yet. The other open items are listed under Acceptance Criteria.
+The owner's 3 December clarification lists "a too-young newly introduced version
+… missing/unknown registry or scan result" among the cases that must still fail.
+`SECURITY.md` already stated that rule, but the gate did not enforce it. A
+version already on the base is never re-checked by this check, so existing
+exposure still qualifies as a tracked risk.
+
+This is an incremental PR: #5765 and #5782 delivered earlier parts, and several
+criteria are still partial or missing (see below). Part of #5717.
 
 ## Spec
 
 ### Intent and Rationale
 
-- The earlier PR (#5765) left "Rust and cargo inventories are not scanned". OSV
-  already serves RustSec advisories under the `crates.io` ecosystem, so
-  extending the one scanner reuses the existing grouping, suitability and
-  qualification logic instead of adding a second scanner.
-- No TOML library is installed. A small parser for Cargo's own generated subset
-  avoids a new dependency, and it fails closed.
+- `qualifyMergeCandidate` judges advisory exposure only. A PR could add a
+  too-young or yanked package with no advisory and still pass, against the
+  owner's "too-young newly introduced version … still fails" and the dependency
+  selection rule in `SECURITY.md`.
+- Only versions the candidate adds are checked, so an unchanged lockfile makes no
+  registry lookups for this check, and unrelated PRs are not slowed or failed.
 
 ### Essential Design Decisions
 
-- **The Cargo minimum age is an explicit flag with no default.** The owner said
-  not to hard-code 24 hours for every repository, and Cargo has no setting to
-  read, so the caller must state it. A missing or negative value refuses the run
-  before any scan or issue write.
-- **Yanked handling stays inside the suitability contract.** A yanked fix is
-  passed as `compatible: false`, so the reason recorded is `incompatible`, and
-  `docs/ADVISORY-LIFECYCLE.md` says so. An unconfirmed yanked status is
-  `compatible: null`, which gives `unknown`, even when the minimum age is 0.
-- **Path crates (no `source`) are the repository's own code.** They are exposure
-  roots but are neither scanned nor counted as uncovered. Git and other-registry
-  crates are counted as not covered, never as clean.
-- **A path crate is named by its name alone in exposure tokens.** With
-  `name@version`, bumping the repository's own crate version changed every token
-  beneath it, so each existing advisory failed qualification as new exposure.
-  Registry and git crates keep `name@version (source)`, and a new crate
-  depending on an affected one still fails. An edge token is `[parent, target]`
-  without Cargo's raw dependency string: the raw string resolves to exactly one
-  target, and Cargo writes it as `name version` when a name is ambiguous, which
-  would bring the path crate's version back.
+- **Fail closed on registry gaps.** A failed lookup, a missing record or an
+  unparseable timestamp fails the gate. The owner says "missing/unknown registry
+  or scan result … still fails". The bump-path audit (`bump_age_audit.ts`) fails
+  open instead; that path is not a merge gate and is unchanged.
+- **One owner per rule.**
+  - Registry data comes from the new `fetchRegistryVersions` in
+    `osv_advisory_scan.ts`, which the OSV fix-suitability path now also calls.
+  - The age decision uses `clearsMinimumAge`, and the eligibility time uses the
+    new `minimumAgeEligibleAtMs` in `tool_release_age.ts`, which
+    `advisory_fix_suitability.ts` now also calls.
+  - Reason text goes through the now-exported `inline` scrub in
+    `advisory_lifecycle.ts`.
+- **Lookup needs.** npm versions with no age requirement (no
+  `minimumDependencyAge`, or matched by its `exclude` globs) need no lookup.
+  crates.io versions are always looked up, for the yanked flag. JSR packages and
+  git or non-crates.io crates stay uncovered, as before.
+- **When the check runs.** It runs only when both OSV scans completed, because a
+  failed scan already fails the verdict. The verdict passes only when both
+  `qualifyMergeCandidate` and this check pass.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@21c1d590f9b9 — since
-  2026-12-01T18:58:25Z (issue opened) — 6 overlapping, 0 cited by an owner, 1
-  delivered by this issue. Classification: **partially superseded**.
-  - #5765 delivered the Deno lifecycle and is kept as is.
-  - #5752 and #5755 put the minimum-age selection rule in `CODING-STANDARDS.md`
-    and reworded the notifier's advice. Neither contradicts this change.
-  - The record's INCOMPLETE item is at
-    `worker/deno/commands/notify_audit_failure.ts`. This PR does not touch it.
-- The crates.io response shape was observed live on 4 December 2026:
-  `versions[]` with `num`, `created_at` and `yanked`, plus `meta.total` and a
-  relative `meta.next_page`. `api.osv.dev` was blocked by this host's egress
-  proxy (HTTP 403), so the OSV `crates.io` ecosystem name comes from the OSV
-  schema documentation.
-- The `Cargo.lock` fixture shapes are copied from real fleet lockfiles
-  (GRQ-AutoTrader, NEAT-AI-Forests). The parser read GRQ-AutoTrader's lockfile
-  without error: 343 crates.io packages and 0 uncovered.
-- `worker/deno/tests/workflow_definitions_test.ts` carries the same one-line
-  fixture fix as open PR #5778. Without it the completeness stage of
-  `./quality.sh` fails on main.
+- Intent revalidation: review — reviewed main@d7c07313f8d5 — since 2026-12-01T18:58:25Z (issue opened) — 7 overlapping, 0 cited by an owner, 1 delivered by this issue — INCOMPLETE: `commands/notify_audit_failure.ts` is not a file at that path on main and no commit since the issue was opened touched it, so it was not checked. **Classification: partially superseded.**
+  - #5765 and #5782 (merged) delivered the lifecycle, tracker, qualification
+    and workflows. #5752/#5755/#5778 (Issue #5751) own version selection.
+  - The INCOMPLETE path is `worker/deno/commands/notify_audit_failure.ts`; the
+    issue gave it without its `worker/deno/` prefix. This diff does not touch it.
+- The independent reviewer agents could not run on their configured model: both
+  failed with `You've reached your Fable limit … (error type rate_limit, HTTP 429)`.
+  They were re-dispatched on Opus with the same brief, and their verdicts are
+  recorded below.
 
 ## Evidence
 
-This change is backend and CLI only; there is no UI change. Issue numbers this
-diff cites:
-
-- #5717: Implement fix-aware dependency audit and deduplicated CVE issue
-  lifecycle across the fleet
+Backend and CLI only; there are no UI files.
 
 ```mermaid
-flowchart TD
-    L{"lock basename<br/>(lockKind)"} -->|deno.lock| D["parseDenoLockInventory<br/>age from deno.json"]
-    L -->|Cargo.lock| C["parseCargoLockInventory<br/>age from --minimum-age-hours"]
-    L -->|other| X["fail: unsupported lockfile"]
-    D --> O["scanPackagesWithOsv<br/>npm + crates.io"]
-    C --> O
-    O -->|npm fix| N["npm time map"]
-    O -->|crates.io fix| R["crates.io versions API<br/>yanked → not suitable<br/>unconfirmed → unknown"]
-    O --> Q["qualifyMergeCandidate /<br/>tracking-issue reconcile"]
+flowchart LR
+    B[base lockfile] --> S1[OSV scan]
+    C[candidate lockfile] --> S2[OSV scan]
+    S1 --> Q[qualifyMergeCandidate]
+    S2 --> Q
+    B --> I[introducedPackages]
+    C --> I
+    I --> R[checkIntroducedPackages<br/>age / yanked / record]
+    Q --> V{both pass?}
+    R --> V
+    V -->|yes| P[pass + tracked risks]
+    V -->|no| F[fail + failure lines]
 ```
+
+- **Red run against the base gate.** I restored `origin/main`'s
+  `worker/deno/lib/advisory_qualify.ts`, kept the new tests, and ran
+  `deno task test:unit tests/advisory_qualify_test.ts`. Result: `35 passed | 6
+  failed`; the six new failing-gate cases went red. With the change, all pass.
+- **The new pure-module tests** failed before the module existed (module not
+  found).
 
 ## Acceptance Criteria
 
@@ -118,220 +97,121 @@ flowchart TD
 
 - **partial** — Use complete inventories and fresh advisory data on every
   release-bound non-draft PR (unchanged lockfiles included) — evidence:
-  `worker/deno/tests/cargo_lock_inventory_test.ts`,
-  `worker/deno/tests/advisory_qualify_test.ts` — reviewer: partial — reason: the
-  fleet `cargo-audit` template in `worker/deno/lib/workflow_definitions.ts`
-  still runs plain `cargo audit`. No fleet template calls `advisory-qualify` or
-  `advisory-track`. Cargo features are not compared. The Dependabot feed runs
-  outside the lifecycle.
+  `worker/deno/lib/advisory_qualify.ts` — reviewer: partial — reason: the fleet
+  `cargo-audit` template in `worker/deno/lib/workflow_definitions.ts` still runs
+  plain `cargo audit`, and no fleet template calls `advisory-qualify` or
+  `advisory-track`.
 - **partial** — File/reconcile one deduplicated issue per canonical upstream
   advisory and affected dependency in each affected repo — evidence:
-  `worker/deno/tests/advisory_track_test.ts` (a Cargo.lock files an issue keyed
-  `crates.io:smallvec`) — reviewer: partial — reason: the remediation deadline
-  is always "none defined", and Dependabot alerts are not reconciled into the
-  same issues.
+  `worker/deno/tests/advisory_track_test.ts` — reviewer: partial — reason: the
+  Dependabot feed still files its own high/critical-only issues instead of
+  feeding the lifecycle, and the remediation deadline is "none defined".
 - **partial** — No available fix: report and create/update tracked issue, keep
   it open, defer repair execution with a recheck date — evidence:
-  `worker/deno/tests/advisory_lifecycle_test.ts`,
-  `worker/deno/tests/osv_advisory_scan_test.ts` — reviewer: partial — reason:
-  `osv_advisory_scan.ts` hard-codes `knownExploited: false`, so escalation never
-  fires from real data. With no deadline, a fix on unchanged exposure is never
-  due before merge.
+  `worker/deno/tests/advisory_lifecycle_test.ts` — reviewer: partial — reason:
+  the remediation deadline is hard-wired to "not defined", and no path proposes
+  or tests a verified safe removal or replacement.
 - **partial** — Tests: repeated observations dedup, cross-feed aliases,
   unfixable finding passes advisory qualification but files issue — evidence:
   `worker/deno/tests/advisory_qualify_test.ts`,
-  `worker/deno/tests/osv_advisory_scan_test.ts` — reviewer: partial — reason:
-  the emergency exception is tested only in pure code. A too-young new crate and
-  a yanked pin are not detected. There is no demonstration on a Deno/Rust fleet
-  repo.
+  `worker/deno/tests/advisory_introduced_packages_test.ts` — reviewer: partial —
+  reason: there is no demonstration on a representative Deno/Rust fleet repo, and
+  no Rust template uses the commands.
 - **partial** — A published patched version is not necessarily a suitable fix —
-  evidence: `worker/deno/tests/osv_advisory_scan_test.ts` (crates.io too-young,
-  yanked, older non-yanked eligible, unconfirmed yanked status) — reviewer:
-  partial — reason: no command can grant the emergency exception, and a
-  too-young newly introduced crate or a yanked resolved pin is not a finding.
+  evidence: `worker/deno/tests/advisory_introduced_packages_test.ts::a crate
+  younger than the minimum age fails with the eligibility time` — reviewer:
+  partial — reason: no command can grant the authorised emergency exception, and
+  the existing emergency-override rules are not reconciled with the owner.
 - **missing** — First reconcile the standards and agree any numerical
   remediation deadlines with the owner; then implement the scanner/lifecycle
-  against that single contract — reviewer: missing — reason:
-  `docs/ADVISORY-LIFECYCLE.md` and `SECURITY.md` state that no numerical
-  deadline is defined. Nothing records an owner-agreed deadline, and an agent
-  cannot make that agreement.
+  against that single contract — reviewer: missing — reason: no owner-agreed
+  numerical deadline is recorded anywhere, and the issue forbids inferring one.
 - **partial** — Non-regression qualification is mandatory, not merely a
-  recommendation — evidence: `worker/deno/tests/advisory_qualify_test.ts`
-  (unchanged vulnerable crate passes as a tracked risk, also across a
-  workspace-version bump; a newly added vulnerable crate or new dependent fails)
-  — reviewer: partial — reason: a too-young newly introduced version, a yanked
-  pin and a due-but-unapplied suitable fix are not failure conditions yet.
-- **unrequested** — the `deno.jsonc` fixture in
-  `worker/deno/tests/workflow_definitions_test.ts` — reviewer: unrequested —
-  reason: the same fix as open PR #5778. Without it `./quality.sh` fails on
-  main. An escaped block-comment assertion keeps the block-comment coverage.
-- **unrequested** — `docs/audits/lib-sweep-coverage/top-up-5717.json` gains
-  `cargo_lock_inventory.ts` — reviewer: unrequested — reason: the completeness
-  checks require each new library module to be claimed.
+  recommendation — evidence:
+  `worker/deno/tests/advisory_qualify_test.ts::a newly introduced crate published
+  1h ago fails; 48h ago passes`, `worker/deno/tests/advisory_qualify_test.ts::a
+  newly introduced yanked crate fails; the same unyanked passes` — reviewer:
+  partial — reason: this diff closes the too-young, yanked-new and unknown-registry
+  failure conditions. A yanked pin already on the base still has no retention
+  qualification, `Cargo.lock` feature changes are not compared, and the
+  unrelated-PR merge is not demonstrated.
+- **unrequested** — `inline` is now exported from
+  `worker/deno/lib/advisory_lifecycle.ts`, and the tables in
+  `docs/ADVISORY-LIFECYCLE.md` are re-padded — reviewer: unrequested — reason:
+  exporting `inline` lets the new check reuse the existing scrub instead of
+  copying it. The tables are re-padded because their rows widened.
+- **unrequested** — `docs/audits/lib-sweep-coverage/top-up-5717.json` claims
+  `advisory_introduced_packages.ts` — reviewer: unrequested — reason: the
+  completeness checks require every new library module to be claimed.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — Never Fail Silently: an unknown yanked status was read as "not
-  yanked" — evidence: `worker/deno/lib/osv_advisory_scan.ts` — reason: fixed in
-  this diff (an unconfirmed status is `compatible: null`, so the result is
-  `unknown`; tested at minimum age 0)
-- **violation** — An edited expectation must still go red: the block-comment
-  JSONC fixture was lost — evidence:
-  `worker/deno/tests/workflow_definitions_test.ts` — reason: fixed in this diff
-  (an escaped block-comment assertion was added)
-- **violation** — The PR summary contradicted the diff (the base copy) —
-  evidence: `docs/archive/pr-summaries/pr-summary-5717.md` — reason: fixed in
-  this diff (replaced)
-- **violation** — "How" tests: call-count assertions on a `gh` recorder —
-  evidence: `worker/deno/tests/advisory_track_test.ts` — reason: fixed in this
-  diff (`h.untouched()` outcome assertions)
-- **violation** — "How" tests: a call counter on the fetch fake in
-  "fetchCrateVersions rejects an invalid crate name without a request" —
-  evidence: `worker/deno/tests/osv_advisory_scan_test.ts` — reason: fixed in
-  this diff (the counter is gone; the fake rejects with "must not be called", so
-  the "invalid crate name" rejection alone proves no request was made)
-- **violation** — Never Fail Silently: the commands read a JSON-parsed number
-  flag as absent — evidence: `worker/deno/commands/advisory_qualify.ts`,
-  `worker/deno/commands/advisory_track.ts` — reason: fixed in this diff
-  (`numericFlagText`; tests drive `parseArgs` into each command)
-- **violation** — Every outcome of a new branch needs a test: a flag given with
-  no value in `advisory-track` was untested — evidence:
-  `worker/deno/commands/advisory_track.ts` — reason: fixed in this diff
-  (no-value cases for `--cargo-minimum-age-hours` and `--review-interval-hours`;
-  the accepted interval is 72, not the 168 default)
-- **violation** — Dead code / Never Fail Silently: an unreachable `?? node`
-  fallback for an instance token — evidence:
-  `worker/deno/lib/cargo_lock_inventory.ts` — reason: fixed in this diff
-  (`byId.get(node)!`)
-- **violation** — DRY: the `--minimum-age-hours` refusal text was written twice
-  — evidence: `worker/deno/commands/advisory_qualify.ts` — reason: fixed in this
-  diff (`MINIMUM_AGE_HOURS_REFUSAL`)
-- **violation** — Fake the service, do not assert the request — evidence:
-  `worker/deno/tests/osv_advisory_scan_test.ts` — reason: fixed in this diff
-  (the fakes answer by ecosystem, refuse a missing User-Agent with 403 and serve
-  page 2 only at the returned `next_page`)
-- **violation** — Every outcome of a new branch needs a test — evidence:
-  `worker/deno/lib/advisory_qualify.ts`,
-  `worker/deno/lib/cargo_lock_inventory.ts` — reason: fixed in this diff
-  (refusal tests for every parser, flag and crates.io throw path; the "no
-  exposure recorded" guard is a documented invariant guard)
-- **violation** — DRY: the lockfile-kind and hours rules were stated three times
-  — evidence: `worker/deno/lib/advisory_track.ts` — reason: fixed in this diff
-  (`lockKind`, `unsupportedLockMessage` and `parseMinimumAgeHours` in
-  `worker/deno/lib/advisory_qualify.ts`)
-- **violation** — Vet every regex on untrusted text — evidence:
-  `worker/deno/lib/cargo_lock_inventory.ts` — reason: fixed in this diff (one
-  50,000-character hostile case per pattern)
-- **clean** — checked and found compliant:
-  - path confinement of the crate name (allow-list, encoding, `next_page` must
-    start with `?`);
-  - no new outbound sink needing redaction;
-  - no workflow change;
-  - no test-only production member;
-  - Australian English;
-  - issue-number provenance;
-  - the edited `app` and edge-token expectations fail against the old token
-    shape, and the new `parseArgs` and version-bump tests fail on the base code;
-  - the Cargo.lock regexes each have a hostile-input test;
-  - `docs/ADVISORY-LIFECYCLE.md` documents the path-crate token and numeric flag
-    rules.
-
-  Review-enforced rules checked: "Check where you insert", "A named test must
-  exist", dummy and "how" tests, and documentation-drift scoping.
+- **violation** — DRY: registry lookup copied from the private `timeData`
+  closure — evidence: `worker/deno/lib/advisory_introduced_packages.ts:71` —
+  reason: fixed in this diff (shared `fetchRegistryVersions` in
+  `worker/deno/lib/osv_advisory_scan.ts`, called by both).
+- **violation** — DRY: release-age decision and the eligible-at formula
+  restated — evidence: `worker/deno/lib/advisory_introduced_packages.ts:104` —
+  reason: fixed in this diff (new `minimumAgeEligibleAtMs` in
+  `worker/deno/lib/tool_release_age.ts`, also used by
+  `worker/deno/lib/advisory_fix_suitability.ts`. The age comparison stays with
+  `clearsMinimumAge`. `evaluateReleaseAge` is not reused because its verdict
+  text describes deferring a tool upgrade, not failing a merge gate).
+- **violation** — docs disagree: `SECURITY.md` listed only the old gate
+  failures — evidence: `SECURITY.md:299` — reason: fixed in this diff.
+- **violation** — absolute claim "an unchanged lockfile makes no registry
+  lookups" — evidence: `docs/ADVISORY-LIFECYCLE.md:311` — reason: fixed in this
+  diff (scoped to this check; the test is renamed to "… makes no
+  introduced-package registry lookups").
+- **clean** — failure-reason tests assert the cause; refusal tests are refused
+  by the rule they name, each with an allowed control. Existing tests still reach
+  their own reasons: `advisory_qualify_test.ts` new-exposure cases. Reason text
+  is scrubbed through `inline`. There are no hidden files, workflow changes or
+  persisted-shape changes. Australian English is used throughout. Review-enforced
+  rules checked: dummy/"how" tests, "Nothing exists only for a test to read",
+  "Check where you insert", "A new precondition must not stop existing tests
+  short", "Avoid over-engineering".
 
 ## Test Plan
 
-- **New tests:**
-  - `worker/deno/tests/cargo_lock_inventory_test.ts` (27 tests): packages,
-    uncovered, exposure, cycles, each refusal, one hostile regex case per
-    pattern, and the strings Cargo writes for a git reference without its commit
-    fragment and for a source-less reference to a path crate that shares its
-    name and version with a registry crate.
-  - `worker/deno/tests/osv_advisory_scan_test.ts` adds crates.io tests:
-    - ecosystem isolation;
-    - too-young, yanked and older eligible fixes;
-    - unconfirmed yanked status at minimum age 0;
-    - mixed npm and crates.io packages;
-    - `fetchCrateVersions` pagination and each of its refusals, including an
-      endless body that is rejected at the cap with its stream cancelled.
-  - `worker/deno/tests/advisory_qualify_test.ts` adds:
-    - Cargo.lock pass and fail;
-    - the flag refusals (`--config` for deno.lock, `--minimum-age-hours`
-      missing, negative, non-numeric or misplaced);
-    - a basename mismatch;
-    - an unsupported lockfile, including through `scanLockText` directly;
-    - a bump of only the workspace crate's version passing as a tracked risk,
-      also when Cargo names the path crate with its version, and a bump plus a
-      new workspace crate depending on the affected crate still failing;
-    - `parseArgs([...])` driven into `advisoryQualifyCommand.execute`:
-      `--minimum-age-hours 24` and `0` scan and pass, `-1` and a flag with no
-      value are refused naming the flag;
-    - a Cargo.lock whose advisory has a fix published 12 hours before `now`:
-      `too-young` at `--minimum-age-hours 24`, a suitable fix at `0`.
-  - `worker/deno/tests/advisory_track_test.ts` adds:
-    - a Cargo.lock filing;
-    - a missing or negative Cargo age refused with no issue writes;
-    - the command-level `--cargo-minimum-age-hours` validation;
-    - an unsupported basename;
-    - `parseArgs([...])` driven into `advisoryTrackCommand.execute`:
-      `--cargo-minimum-age-hours 24` and `0` reach the scan, while `-1` and no
-      value are refused. `--review-interval-hours` of `0` or with no value is
-      refused, and `72` reaches the scan.
-    - a Cargo.lock whose fix is 12 hours old: the filed issue is `deferred` with
-      a recheck at the eligibility time for `--cargo-minimum-age-hours 24` and
-      `actionable` for `0`.
-- **Edited tests:**
-  - The `advisory_qualify_test.ts` lock paths `base.lock` and `cand.lock` became
-    `base/deno.lock` and `cand/deno.lock`, because the parser is now chosen by
-    basename. The assertions are unchanged.
-  - The JSR "not covered" assertions in `advisory_qualify_test.ts` and
-    `advisory_track_test.ts` now expect the generic wording, which names both
-    JSR and git and other-registry crates. The counts are unchanged and still
-    discriminate (2 against 1).
-  - The `osv_advisory_scan_test.ts` call rename and the `vuln()` ecosystem
-    parameter leave the assertions unchanged.
-  - Request-body, URL and User-Agent assertions were removed. The fake now
-    models each rule, so a wrong ecosystem, a missing header or wrong pagination
-    fails the outcome assertion.
-  - In `advisory_track_test.ts`, the "unsupported lock basename" test no longer
-    proves that no read-only `gh` call happens; `h.untouched()` proves that no
-    issue is written.
-  - `workflow_definitions_test.ts`: the line-comment fixture is the same as in
-    PR #5778, and an added escaped block-comment assertion restores the lost
-    coverage.
-  - `cargo_lock_inventory_test.ts` "exposure for a transitive crate includes the
-    workspace root edge": the root's token changed from `app@0.1.0` to `app`,
-    the new name-only identity for a path crate, and the edge token no longer
-    carries the raw string `aead`. It still asserts the root edge and instance
-    are present.
-  - `osv_advisory_scan_test.ts` "fetchCrateVersions rejects an invalid crate
-    name without a request": the call counter was removed; the rejection message
-    is the outcome.
-- **Red check:** with the three production files reverted to `86038df5` and the
-  new tests kept, four tests fail: the version-bump qualification test, both
-  `parseArgs` command tests, and the edited root-edge expectation. With the raw
-  string back in the edge token, the qualified path-crate bump test fails. The
-  no-value `advisory-track` cases fail against the command at `86038df5`. All
-  pass with the fix.
-- **CLI reproduction:**
-  `deno run … mod.ts advisory-qualify --base-lock
-  b/Cargo.lock --candidate-lock c/Cargo.lock --minimum-age-hours <h>
-  --inventory Cargo.lock`
-  prints `advisory-qualify verdict: pass` for 24 and 0 and
-  `--minimum-age-hours must be a non-negative number of hours` for -1.
-- **Targeted run on the head:** `deno test` over the qualify (32), track (26),
-  Cargo inventory (27), OSV (42), lifecycle (44), deno-lock inventory (8) and
-  workflow-definitions test files: all passed, 0 failed.
-- **Unit suite on the head:** `deno task test:unit` run in full exited 0, so the
-  earlier pre-push refusal (`deno task test:unit` exiting 1 at `c62e7be9`) does
-  not reproduce on this head; its log was not available, so the failing test was
-  not identified. `deno fmt --check`, `deno lint` and `deno check mod.ts` also
-  passed.
-- **Full gate:** `./quality.sh` was not run as a whole on this head; the worker
-  runs it.
-- **Not checked:**
-  - no live OSV call (egress returned HTTP 403);
-  - no workflow run in Actions;
-  - no fleet-repo demonstration.
+- Added `worker/deno/tests/advisory_introduced_packages_test.ts`, which covers:
+  - de-duplication and sorting, and a version bump counting as introduced;
+  - an old unyanked crate qualifying;
+  - too young, with the eligibility time;
+  - exactly the minimum age passing;
+  - yanked even with no age requirement;
+  - a rejected lookup naming its cause;
+  - an absent version and an unparseable timestamp;
+  - npm with no age requirement making no lookup;
+  - one lookup per name;
+  - scrubbed cause text.
+- Added cases to `worker/deno/tests/advisory_qualify_test.ts`, driving
+  `runAdvisoryQualify`:
+  - an unchanged lockfile makes no introduced-package registry lookups;
+  - a crate 1h old fails and one 48h old passes;
+  - exactly the minimum age passes;
+  - a yanked crate fails and the same crate unyanked passes;
+  - a crates.io lookup failure fails closed with its cause;
+  - an absent version fails closed;
+  - deno.lock: a young npm package fails, and an excluded one passes with no
+    lookup;
+  - a version bump is checked as introduced.
+- No existing assertion was changed or removed. The existing new-exposure tests
+  at `advisory_qualify_test.ts` (npm:lodash, crates.io:smallvec) now also trip
+  the new check, and they still assert and reach their own exposure reasons.
+- Targeted run on the final head (`deno task test:unit` over the advisory,
+  OSV, fix-suitability and tool-release-age test files): 218 passed, 0 failed.
+- `./quality.sh < /dev/null` on the final code head 7c895725a: `Result: PASSED
+  (with skipped checks)`. Config integration was skipped (no `.config.json`),
+  and checkov was skipped (not on PATH; the CI checkov job is authoritative).
+
+Not done or not checked:
+
+- A yanked pin already on the base still has no retention qualification.
+- There is no fleet template migration, no Dependabot reconciliation and no
+  emergency-exception command.
+- No owner-agreed deadline exists.
+- The reviews ran on ad68901ba. The fixes in 7c895725a, made for the Standards
+  findings, were not re-reviewed.
