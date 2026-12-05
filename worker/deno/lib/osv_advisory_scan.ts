@@ -38,8 +38,30 @@ export interface OsvScanDeps {
   /** crates.io versions of a crate: publication time and yanked flag by version. */
   fetchCrateVersions: (
     name: string,
-  ) => Promise<Record<string, { publishedAt: string; yanked: boolean }>>;
+  ) => Promise<Record<string, RegistryVersionInfo>>;
   now: Date;
+}
+
+/** Publication time and yanked flag of one registry version. */
+export type RegistryVersionInfo = { publishedAt: string; yanked: boolean };
+
+/**
+ * Every version of a package from its registry (crates.io or npm), with npm's
+ * time map normalised to never-yanked entries.
+ */
+export async function fetchRegistryVersions(
+  pkg: Pick<LockPackage, "ecosystem" | "name">,
+  deps: Pick<OsvScanDeps, "fetchTimeData" | "fetchCrateVersions">,
+): Promise<Record<string, RegistryVersionInfo>> {
+  if (pkg.ecosystem === "crates.io") {
+    return (await deps.fetchCrateVersions(pkg.name)) ?? {};
+  }
+  const times = (await deps.fetchTimeData(pkg.name)) ?? {};
+  return Object.fromEntries(
+    Object.entries(times).map((
+      [version, publishedAt],
+    ) => [version, { publishedAt, yanked: false }]),
+  );
 }
 
 export interface OsvScanOptions {
@@ -379,23 +401,15 @@ async function scan(
   const records = await fetchVulns([...new Set(hits.map((h) => h.id))], deps);
 
   // 3. One observation and one suitability per (package version, advisory).
-  type VersionInfo = { publishedAt: string; yanked: boolean };
-  type TimeData = { times: Record<string, VersionInfo> } | { error: string };
+  type TimeData = { times: Record<string, RegistryVersionInfo> } | {
+    error: string;
+  };
   const timeCache = new Map<string, Promise<TimeData>>();
   const timeData = (pkg: LockPackage): Promise<TimeData> => {
     const cacheKey = `${pkg.ecosystem}:${pkg.name}`;
     let cached = timeCache.get(cacheKey);
     if (cached === undefined) {
-      const lookup: Promise<Record<string, VersionInfo>> =
-        pkg.ecosystem === "crates.io"
-          ? deps.fetchCrateVersions(pkg.name)
-          : deps.fetchTimeData(pkg.name).then((times) =>
-            Object.fromEntries(
-              Object.entries(times ?? {}).map((
-                [version, publishedAt],
-              ) => [version, { publishedAt, yanked: false }]),
-            )
-          );
+      const lookup = fetchRegistryVersions(pkg, deps);
       cached = lookup.then(
         (times): TimeData => ({ times: times ?? {} }),
         (error: unknown): TimeData => ({

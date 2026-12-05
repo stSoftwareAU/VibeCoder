@@ -390,7 +390,7 @@ export async function runAdvisoryQualify(
     candidate: candidate.scan,
   });
 
-  // Only when both lockfiles parsed: a failed scan already fails the verdict.
+  // Only when both scans completed: a failed scan already fails the verdict.
   const introducedReasons =
     base.scan.kind === "complete" && candidate.scan.kind === "complete"
       ? await checkIntroducedPackages(

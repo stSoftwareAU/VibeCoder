@@ -805,7 +805,7 @@ const newCrateFiles = () => ({
   "cand/Cargo.lock": cargoLock([NEW_CRATE]),
 });
 
-Deno.test("an unchanged lockfile makes zero registry lookups", async () => {
+Deno.test("an unchanged lockfile makes no introduced-package registry lookups", async () => {
   const text = cargoLock([SMALLVEC]);
   const { deps, calls } = registryDeps(
     { "base/Cargo.lock": text, "cand/Cargo.lock": text },

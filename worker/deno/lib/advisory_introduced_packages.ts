@@ -9,8 +9,15 @@
  */
 import { inline } from "./advisory_lifecycle.ts";
 import type { LockPackage } from "./deno_lock_inventory.ts";
-import type { OsvScanDeps } from "./osv_advisory_scan.ts";
-import { clearsMinimumAge } from "./tool_release_age.ts";
+import {
+  fetchRegistryVersions,
+  type OsvScanDeps,
+  type RegistryVersionInfo,
+} from "./osv_advisory_scan.ts";
+import {
+  clearsMinimumAge,
+  minimumAgeEligibleAtMs,
+} from "./tool_release_age.ts";
 
 export type IntroducedPackageDeps = Pick<
   OsvScanDeps,
@@ -38,8 +45,7 @@ export function introducedPackages(
     .map(([, pkg]) => pkg);
 }
 
-type VersionInfo = { publishedAt: string; yanked: boolean };
-type Lookup = { data: Record<string, VersionInfo> } | { error: string };
+type Lookup = { data: Record<string, RegistryVersionInfo> } | { error: string };
 
 /**
  * One failure reason per introduced package version that does not qualify;
@@ -70,17 +76,7 @@ export async function checkIntroducedPackages(
     const results = await Promise.all(
       slice.map(async ([, pkg]): Promise<Lookup> => {
         try {
-          if (pkg.ecosystem === "crates.io") {
-            return { data: (await deps.fetchCrateVersions(pkg.name)) ?? {} };
-          }
-          const times = (await deps.fetchTimeData(pkg.name)) ?? {};
-          return {
-            data: Object.fromEntries(
-              Object.entries(times).map((
-                [version, publishedAt],
-              ) => [version, { publishedAt, yanked: false }]),
-            ),
-          };
+          return { data: await fetchRegistryVersions(pkg, deps) };
         } catch (error: unknown) {
           return {
             error: error instanceof Error ? error.message : String(error),
@@ -104,7 +100,7 @@ export async function checkIntroducedPackages(
     const info = Object.hasOwn(lookup.data, pkg.version)
       ? lookup.data[pkg.version]
       : undefined;
-    if (info === undefined || info === null) {
+    if (info === undefined) {
       reasons.push(`registry has no record of ${label}`);
       continue;
     }
@@ -125,7 +121,9 @@ export async function checkIntroducedPackages(
       reasons.push(
         `newly introduced ${label} is younger than the ${hours}h minimum dependency age: published ${
           new Date(publishedMs).toISOString()
-        }, eligible ${new Date(publishedMs + hours * 3_600_000).toISOString()}`,
+        }, eligible ${
+          new Date(minimumAgeEligibleAtMs(publishedMs, hours)).toISOString()
+        }`,
       );
     }
   }

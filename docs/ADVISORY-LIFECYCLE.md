@@ -309,9 +309,9 @@ from this check is printed as a `failure: <reason>` line.
 
 A version counts as introduced when its ecosystem, name and version are in the
 candidate lockfile but not on the base lockfile. Packages already on the base
-are never re-checked, so an unchanged lockfile makes no registry lookups.
-Registry data is looked up once per distinct package name. An introduced version
-fails when:
+are never re-checked by this check, so an unchanged lockfile adds no registry
+lookups of its own. Registry data is looked up once per distinct package name.
+An introduced version fails when:
 
 - It is younger than the minimum dependency age (`deno.lock`:
   `minimumDependencyAge` from the base `deno.json`, where its exclude globs give
