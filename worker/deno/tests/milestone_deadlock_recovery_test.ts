@@ -2033,3 +2033,56 @@ Deno.test("failed deployment evidence lookup does not ask the owner to remove a 
   assertEquals(fake.byNumber.get(30)!.comments, []);
   assertEquals(fake.byNumber.get(40)!.comments, []);
 });
+
+Deno.test("raiseDeadlockPartialRollups waits without an owner question when a trusted external reference is unreadable", async () => {
+  const fake = makeFake(externalLoopIssues());
+  fake.state.externalStates.set(
+    "repos/other/repo/issues/7",
+    new Error("HTTP 502"),
+  );
+  const { log, lines } = capture();
+  await raiseDeadlockPartialRollups({
+    ...options(fake.gh, log),
+    openMilestones: [],
+  });
+  assertEquals(fake.byNumber.get(30)!.comments, []);
+  assertEquals(fake.byNumber.get(40)!.comments, []);
+  assert(
+    lines.some((l) => l.message.includes("HTTP 502")),
+  );
+  assert(
+    lines.some((l) => l.message.includes("rechecking next scan")),
+  );
+});
+
+Deno.test("raiseDeadlockPartialRollups waits without an owner question for a reference beyond the read cap", async () => {
+  const issues = externalLoopIssues();
+  const refs = Array.from(
+    { length: MAX_CROSS_REPO_STATE_READS + 1 },
+    (_, i) => i + 1,
+  );
+  issues[0]!.body = [
+    "Depends on #40",
+    ...refs.map((n) => `Depends on other/repo#${n}`),
+  ].join("\n");
+  const fake = makeFake(issues);
+  for (const n of refs) {
+    fake.state.externalStates.set(`repos/other/repo/issues/${n}`, "closed");
+  }
+  const { log, lines } = capture();
+  await raiseDeadlockPartialRollups({
+    ...options(fake.gh, log),
+    openMilestones: [],
+  });
+  assertEquals(fake.byNumber.get(30)!.comments, []);
+  assertEquals(fake.byNumber.get(40)!.comments, []);
+  assert(
+    lines.some((l) =>
+      l.message.includes("blocking without a read") &&
+      l.message.includes(`other/repo#${refs.at(-1)}`)
+    ),
+  );
+  assert(
+    lines.some((l) => l.message.includes("rechecking next scan")),
+  );
+});
