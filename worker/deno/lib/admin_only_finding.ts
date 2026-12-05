@@ -22,8 +22,9 @@
  * of the token's role, a lookup of the blocker the worker already recorded on
  * the finding, then the write, then a fresh read-only plan to verify it. A
  * refusal is diagnosed with read-only GETs into one precise, deduplicated
- * blocker record, and the identical write is never repeated while nothing
- * has changed.
+ * blocker record, and the identical write is never repeated until the planned
+ * write or the token's role changes, or the record is
+ * {@link ADMIN_REPAIR_BLOCKER_RECHECK_DAYS} days old.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
@@ -251,6 +252,14 @@ const BLOCKER_KINDS: readonly AdminRepairBlockerKind[] = [
   "write-refused",
 ];
 
+/**
+ * How long a recorded blocker suppresses the identical write. The fingerprint
+ * covers only the finding, the token's role and the planned writes, so a
+ * change the plan cannot see (rulesets becoming available on the plan, an
+ * organisation ruleset removed) is rechecked with one write at most weekly.
+ */
+export const ADMIN_REPAIR_BLOCKER_RECHECK_DAYS = 7;
+
 /** A diagnosed reason the worker cannot apply a finding's setting. */
 export interface AdminRepairBlocker {
   kind: AdminRepairBlockerKind;
@@ -310,7 +319,7 @@ export function adminRepairBlockerComment(
     `- Finding: ${blocker.findingId}\n` +
     `- Blocker: ${blocker.kind}\n` +
     `- Detail: ${blocker.detail}\n\n` +
-    `The worker will not repeat this write until the repository's state or the token's access changes (it rechecks read-only on each claim).`;
+    `The worker will not repeat this write until the planned write or the token's role changes (it re-plans read-only on each claim) or this record is ${ADMIN_REPAIR_BLOCKER_RECHECK_DAYS} days old. A newly diagnosed blocker still steps the failed-once ladder.`;
 }
 
 /**
@@ -503,8 +512,11 @@ export async function repairAdminOnlyFinding(
       ),
     };
   }
-  const role = roleFromPermissions(permissions as Record<string, unknown>) ??
-    "read";
+  // A payload that maps to no known role fails closed as the lowest role.
+  const mappedRole = roleFromPermissions(
+    permissions as Record<string, unknown>,
+  );
+  const role = mappedRole ?? "read";
 
   const fingerprint = await sha256Hex(JSON.stringify({
     findingId,
@@ -536,10 +548,13 @@ export async function repairAdminOnlyFinding(
       error: new RepoAdminBlockedError({
         kind: "token-lacks-admin",
         findingId,
-        detail:
-          `the worker's token has the ${role} permission on ${repo}; ${findingId} needs ${needed} for: ${
-            planned.map((r) => r.step.title).join("; ")
-          }. No write was sent.`,
+        detail: `the worker's token ${
+          mappedRole === null
+            ? "permissions payload mapped to no known role (treated as read)"
+            : `has the ${role} permission`
+        } on ${repo}; ${findingId} needs ${needed} for: ${
+          planned.map((r) => r.step.title).join("; ")
+        }. No write was sent.`,
         fingerprint,
       }, false),
     };

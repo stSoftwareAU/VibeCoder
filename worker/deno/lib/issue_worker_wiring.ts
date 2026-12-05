@@ -44,10 +44,41 @@ import {
 } from "./milestone_ruleset_check.ts";
 import { runGhOrThrow } from "./gh_spawn.ts";
 import {
+  type AdminRepairDeps,
   type RecordedAdminRepairBlocker,
   repairAdminOnlyFinding,
 } from "./admin_only_finding.ts";
-import { hardenRepo } from "./repo_settings_harden.ts";
+import { type GhCommandFn, hardenRepo } from "./repo_settings_harden.ts";
+
+/**
+ * The production seams for {@link repairAdminOnlyFinding} (Issue #5727):
+ * `harden` is `hardenRepo` with `apply` passed through, so a read-only plan
+ * sends no write; `readGitHub` is a read-only `gh api` GET of the endpoint the
+ * repair builds itself.
+ */
+export function adminRepairDeps(
+  ghCommandFn: GhCommandFn,
+  knownBlockers: readonly RecordedAdminRepairBlocker[],
+): AdminRepairDeps {
+  return {
+    harden: (target, kinds, apply) =>
+      hardenRepo(target, { apply, ghCommandFn, onlyKinds: kinds }),
+    readGitHub: async (endpoint) => {
+      try {
+        return {
+          ok: true,
+          value: JSON.parse(await ghCommandFn(["api", endpoint])),
+        };
+      } catch (e) {
+        return {
+          ok: false,
+          error: e instanceof Error ? e : new Error(String(e)),
+        };
+      }
+    },
+    knownBlockers,
+  };
+}
 
 // Git operations
 import {
@@ -720,28 +751,11 @@ export function createDefaultDeps(
         issueBody: string,
         knownBlockers: readonly RecordedAdminRepairBlocker[],
       ) =>
-        repairAdminOnlyFinding(repo, issueBody, {
-          harden: (target, kinds, apply) =>
-            hardenRepo(target, {
-              apply,
-              ghCommandFn: runGhCommand,
-              onlyKinds: kinds,
-            }),
-          readGitHub: async (endpoint) => {
-            try {
-              return {
-                ok: true,
-                value: JSON.parse(await runGhCommand(["api", endpoint])),
-              };
-            } catch (e) {
-              return {
-                ok: false,
-                error: e instanceof Error ? e : new Error(String(e)),
-              };
-            }
-          },
-          knownBlockers,
-        }),
+        repairAdminOnlyFinding(
+          repo,
+          issueBody,
+          adminRepairDeps(runGhCommand, knownBlockers),
+        ),
     },
 
     git: {

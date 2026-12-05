@@ -577,7 +577,8 @@ Deno.test("repairAdminOnlyFinding #4442 - through the real hardenRepo, a 403 is 
               onlyKinds: kinds,
               defaultBranchCachePath: `${dir}/default-branch.json`,
             }),
-          readGitHub: () => Promise.reject(fault),
+          readGitHub: () =>
+            Promise.resolve({ ok: false as const, error: fault }),
           knownBlockers: [],
         },
       );
@@ -605,7 +606,7 @@ Deno.test("repairAdminOnlyFinding #4442 - through the real hardenRepo, a 403 is 
 
 const RULESET_BODY = "<!-- finding-id: BP-REPO-RULESET-NO-REVIEW -->";
 const SECRET_BODY = "<!-- finding-id: BP-REPO-SECRET-SCANNING-OFF -->";
-const ok404 = (message = "gh: Not Found (HTTP 404)"): Result<unknown> => ({
+const errRead = (message = "gh: Not Found (HTTP 404)"): Result<unknown> => ({
   ok: false,
   error: new Error(message),
 });
@@ -719,7 +720,7 @@ Deno.test("repairAdminOnlyFinding #5727 - a refused PUT of a ruleset that is gon
   const error = await blocked({
     plans: [[planned(s)]],
     apply: [refusedWrite(s, "HTTP 404: Not Found")],
-    reads: { "repos/o/r/rulesets/7": ok404() },
+    reads: { "repos/o/r/rulesets/7": errRead() },
   });
   assertEquals(error.blocker.kind, "stale-ruleset-id");
   assertStringIncludes(error.blocker.detail, "diagnosed by GET");
@@ -751,7 +752,7 @@ Deno.test("repairAdminOnlyFinding #5727 - a refused POST of a ruleset names an u
   const unsupported = await blocked({
     plans: [[planned(s)]],
     apply: [refusedWrite(s, "HTTP 404: Not Found")],
-    reads: { "repos/o/r/rulesets": ok404() },
+    reads: { "repos/o/r/rulesets": errRead() },
   });
   assertEquals(unsupported.blocker.kind, "rulesets-unsupported");
   const missing = await blocked({
@@ -781,7 +782,7 @@ Deno.test("repairAdminOnlyFinding #5727 - any other refusal is write-refused", a
 Deno.test("repairAdminOnlyFinding #5727 - a recorded fingerprint sends no write; a changed plan does", async () => {
   const s = rulesetStep("PUT", "rulesets/7", '{"v":1}');
   const reads: Record<string, Result<unknown>> = {
-    "repos/o/r/rulesets/7": ok404(),
+    "repos/o/r/rulesets/7": errRead(),
   };
   const first = await blocked({
     plans: [[planned(s)]],
@@ -837,6 +838,98 @@ Deno.test("repairAdminOnlyFinding #5727 - a repair is verified by a fresh read-o
   assert(!stale.ok);
   assertEquals(stale.error instanceof RepoAdminRefusalError, false);
   assertStringIncludes(stale.error.message, "fresh read-only plan still finds");
+});
+
+Deno.test("repairAdminOnlyFinding #5727 - a ruleset read failing with a non-NotFound error is write-refused", async () => {
+  const s = rulesetStep("PUT", "rulesets/7");
+  const error = await blocked({
+    plans: [[planned(s)]],
+    apply: [refusedWrite(s, "HTTP 404: Not Found")],
+    reads: { "repos/o/r/rulesets/7": errRead("HTTP 500: Server Error") },
+  });
+  assertEquals(error.blocker.kind, "write-refused");
+  assertStringIncludes(error.blocker.detail, "HTTP 500");
+});
+
+Deno.test("repairAdminOnlyFinding #5727 - a refused rulesets list read is rulesets-unsupported", async () => {
+  const s = rulesetStep("POST", "rulesets");
+  const error = await blocked({
+    plans: [[planned(s)]],
+    apply: [refusedWrite(s, "HTTP 404: Not Found")],
+    reads: {
+      "repos/o/r/rulesets": errRead("HTTP 403: Resource not accessible"),
+    },
+  });
+  assertEquals(error.blocker.kind, "rulesets-unsupported");
+});
+
+Deno.test("repairAdminOnlyFinding #5727 - a refused write on a non-ruleset endpoint is write-refused", async () => {
+  for (
+    const [body, kind] of [
+      [SECRET_BODY, "secret-scanning"],
+      ["<!-- finding-id: BP-REPO-DEFAULT-TOKEN-WRITE -->", "workflow-token"],
+    ] as const
+  ) {
+    const s = step(kind);
+    const error = await blocked({
+      plans: [[planned(s)]],
+      apply: [refusedWrite(s, "HTTP 403: Resource not accessible")],
+    }, body);
+    assertEquals(error.blocker.kind, "write-refused", kind);
+    assertStringIncludes(error.blocker.detail, "HTTP 403");
+  }
+});
+
+Deno.test("repairAdminOnlyFinding #5727 - an apply failure that is not a refusal is a plain Error", async () => {
+  const s = step("secret-scanning");
+  const result = await repairAdminOnlyFinding(
+    "o/r",
+    SECRET_BODY,
+    makeDeps({
+      plans: [[planned(s)]],
+      apply: [refusedWrite(s, "HTTP 422: Validation Failed")],
+    }),
+  );
+  assert(!result.ok);
+  assertEquals(result.error instanceof RepoAdminRefusalError, false);
+  assertEquals(result.error instanceof RepoAdminBlockedError, false);
+  assertStringIncludes(result.error.message, "HTTP 422");
+});
+
+Deno.test("repairAdminOnlyFinding #5727 - maintain suffices for a ruleset finding but not for another", async () => {
+  const maintain = { admin: false, maintain: true, push: true };
+  const s = rulesetStep("PUT", "rulesets/7");
+  const calls = { apply: 0, plan: 0 };
+  const result = await repairAdminOnlyFinding(
+    "o/r",
+    RULESET_BODY,
+    makeDeps({
+      plans: [[planned(s)], []],
+      apply: [{ step: s, status: "applied" }],
+      permissions: maintain,
+      calls,
+    }),
+  );
+  assert(result.ok);
+  assertEquals(calls.apply, 1);
+
+  const other = { calls: { apply: 0, plan: 0 } };
+  const error = await blocked({
+    plans: [[planned(step("workflow-token"))]],
+    permissions: maintain,
+    calls: other.calls,
+  }, "<!-- finding-id: BP-REPO-DEFAULT-TOKEN-WRITE -->");
+  assertEquals(error.blocker.kind, "token-lacks-admin");
+  assertEquals(other.calls.apply, 0);
+});
+
+Deno.test("repairAdminOnlyFinding #5727 - a permissions payload mapping to no known role fails closed and says so", async () => {
+  const error = await blocked({
+    plans: [[planned(step("secret-scanning"))]],
+    permissions: { admin: false, maintain: false, push: false, pull: true },
+  }, SECRET_BODY);
+  assertEquals(error.blocker.kind, "token-lacks-admin");
+  assertStringIncludes(error.blocker.detail, "mapped to no known role");
 });
 
 const HEX = "a".repeat(64);

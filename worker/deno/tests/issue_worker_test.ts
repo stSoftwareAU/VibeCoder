@@ -3602,6 +3602,7 @@ Deno.test("workOnIssue #5727 - a blocker the worker recorded is passed to the re
       fingerprint: BLOCKER_FINGERPRINT,
     }),
     author: "TestBot",
+    createdAt: new Date(Date.now() - 86_400_000).toISOString(),
   }];
   let received: readonly RecordedAdminRepairBlocker[] = [];
   const unchanged = blockedBy(true);
@@ -3639,6 +3640,7 @@ Deno.test("workOnIssue #5727 - a blocker marker authored by another login is not
       fingerprint: BLOCKER_FINGERPRINT,
     }),
     author: "someone-else",
+    createdAt: new Date(Date.now() - 86_400_000).toISOString(),
   }];
   let received: readonly RecordedAdminRepairBlocker[] | undefined;
   const deps = createMockDeps({
@@ -3654,6 +3656,45 @@ Deno.test("workOnIssue #5727 - a blocker marker authored by another login is not
   await workOnIssue(ctx, deps);
 
   assertEquals(received, []);
+});
+
+Deno.test("workOnIssue #5727 - a recorded blocker older than seven days is not passed to the repair; a one-day-old one is", async () => {
+  const passed: Record<string, number> = {};
+  for (
+    const [label, ageDays, createdAt] of [
+      ["fresh", 1, undefined],
+      ["stale", 8, undefined],
+      ["undated", 0, ""],
+      ["unparseable", 0, "not-a-date"],
+    ] as const
+  ) {
+    const ctx = makeContext({ issueBody: ADMIN_FINDING_BODY });
+    const calls = makeStubGhCalls();
+    calls.existingComments = [{
+      body: adminRepairBlockerComment({
+        kind: "stale-ruleset-id",
+        findingId: "BP-REPO-RULESET-NO-REVIEW",
+        detail: "ruleset 7 is gone",
+        fingerprint: BLOCKER_FINGERPRINT,
+      }),
+      author: "TestBot",
+      createdAt: createdAt ??
+        new Date(Date.now() - ageDays * 86_400_000).toISOString(),
+    }];
+    let received: readonly RecordedAdminRepairBlocker[] | undefined;
+    const deps = createMockDeps({
+      github: {
+        createClient: () => makeStubGhClient(calls),
+        repairRepoSettingsFinding: (_repo, _body, known) => {
+          received = known;
+          return Promise.resolve({ ok: true, value: "- [applied] approval" });
+        },
+      },
+    });
+    await workOnIssue(ctx, deps);
+    passed[label] = received?.length ?? -1;
+  }
+  assertEquals(passed, { fresh: 1, stale: 0, undated: 0, unparseable: 0 });
 });
 
 Deno.test("workOnIssue #4442 - an unmapped repository-admin finding stays a worker-crash, not a repo-config refusal", async () => {

@@ -10,7 +10,6 @@ import {
   NO_HOST_HOOKS_ARGS,
 } from "./support/no_host_git_config.ts";
 import {
-  ACTION_SCOPED_PHASES,
   backedOffRepos,
   clearRepoFastFailures,
   createFleetDiagnosticCache,
@@ -1323,7 +1322,6 @@ Deno.test("formatRepoFastFailureSummary - names a fleet-only repo and returns nu
 
 Deno.test("isFastFailure - a repository-admin repair never counts, whatever the flags (Issue #5727)", () => {
   const policy = resolveRepoFastFailurePolicy();
-  assert(ACTION_SCOPED_PHASES.has("admin_only_repair"));
   for (
     const flags of [
       { category: "internal_error" as const },

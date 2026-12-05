@@ -96,7 +96,7 @@ const NOT_REPO_FAULT: ReadonlySet<FailureCategory> = new Set<FailureCategory>([
  * has its own failed-once ladder). It never counts as a repository fast
  * failure, so it cannot back the whole repository off.
  */
-export const ACTION_SCOPED_PHASES: ReadonlySet<string> = new Set([
+const ACTION_SCOPED_PHASES: ReadonlySet<string> = new Set([
   "admin_only_repair",
 ]);
 
