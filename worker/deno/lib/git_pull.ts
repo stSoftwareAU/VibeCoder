@@ -11,6 +11,7 @@
 
 import type { Logger, Result } from "../types.ts";
 import { runGitCommand, runGitCommandChecked } from "./git_timeout.ts";
+import { redactSecrets } from "./secret_redaction.ts";
 import { cleanWorkingTree } from "./ignored_path_clean.ts";
 import { spawnGh } from "./gh_spawn.ts";
 import {
@@ -1914,6 +1915,62 @@ export async function trialMergeDeliveredFixCheck(
       : { ...verdict, detail: `${verdict.detail}\n(${note})` };
   }
   return verdict;
+}
+
+/**
+ * Run the delivered-fix check on a trial merge in the clone at `options.cwd`,
+ * then confirm the clone's HEAD is the reviewed head SHA (Issue #5691). A head
+ * that moved, or a trial that could not run, is retryable.
+ */
+export async function trialMergeAtReviewedHead(
+  head: string,
+  base: string,
+  headSha: string,
+  options: {
+    cwd: string;
+    env?: Record<string, string>;
+    /** Test seam; production passes nothing. */
+    check?: typeof trialMergeDeliveredFixCheck;
+    /** The caller's own git runner; defaults to runGitCommand. */
+    readHead?: (cwd: string) => Promise<string>;
+  },
+): Promise<{ ok: true } | { ok: false; detail: string; retryable?: true }> {
+  const firstLine = (error: unknown): string =>
+    redactSecrets(
+      (error instanceof Error ? error.message : String(error)).split("\n")[0] ??
+        "",
+    );
+  const { cwd, env } = options;
+  const verdict = await (options.check ?? trialMergeDeliveredFixCheck)(
+    head,
+    base,
+    { cwd, ...(env !== undefined ? { env } : {}) },
+  );
+  if (!verdict.ok) return verdict;
+  if (options.readHead) {
+    const cloneHead = (await options.readHead(cwd)).trim();
+    return cloneHead === headSha
+      ? { ok: true }
+      : { ok: false, detail: "PR head changed before trial", retryable: true };
+  }
+  const rev = await runGitCommand(
+    ["rev-parse", "--verify", "HEAD^{commit}"],
+    { cwd, env },
+  );
+  if (!rev.ok || rev.value.code !== 0) {
+    return {
+      ok: false,
+      detail: `trial merge could not run: rev-parse ${
+        firstLine(
+          rev.ok ? rev.value.stderr || `exited ${rev.value.code}` : rev.error,
+        )
+      }`,
+      retryable: true,
+    };
+  }
+  return rev.value.stdout.trim() === headSha
+    ? { ok: true }
+    : { ok: false, detail: "PR head changed before trial", retryable: true };
 }
 
 /**

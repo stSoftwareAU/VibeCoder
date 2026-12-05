@@ -21,7 +21,7 @@ import {
   requestDeliveredFixCheckedRefresh,
 } from "../../../../worker/deno/lib/delivered_fix_refresh.ts";
 import { runGitCommand } from "../../../../worker/deno/lib/git_timeout.ts";
-import { trialMergeDeliveredFixCheck } from "../../../../worker/deno/lib/git_pull.ts";
+import { trialMergeAtReviewedHead } from "../../../../worker/deno/lib/git_pull.ts";
 import { redactSecrets } from "../../../../worker/deno/lib/secret_redaction.ts";
 import { recordMutation } from "../../../../worker/deno/lib/audit_journal.ts";
 import {
@@ -162,29 +162,10 @@ export async function trialMergeInTempClone(
         };
       }
     }
-    const verdict = await trialMergeDeliveredFixCheck(head, base, {
+    return await trialMergeAtReviewedHead(head, base, headSha, {
       cwd: dir,
       env: gitEnv,
     });
-    if (!verdict.ok) return verdict;
-    const rev = await runGitCommand(
-      ["rev-parse", "--verify", "HEAD^{commit}"],
-      { cwd: dir, env: gitEnv },
-    );
-    if (!rev.ok || rev.value.code !== 0) {
-      return {
-        ok: false,
-        detail: `trial merge could not run: rev-parse ${
-          firstLine(
-            rev.ok ? rev.value.stderr || `exited ${rev.value.code}` : rev.error,
-          )
-        }`,
-        retryable: true,
-      };
-    }
-    return rev.value.stdout.trim() === headSha
-      ? { ok: true }
-      : { ok: false, detail: "PR head changed before trial", retryable: true };
   } catch (error) {
     return {
       ok: false,
