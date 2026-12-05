@@ -20,6 +20,15 @@ import { createProductionRunCoreDeps } from "../lib/run_core_production_deps.ts"
 import { createLogger } from "../lib/logger.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import { strictRefreshFixture } from "./support/strict_refresh_fixture.ts";
+import {
+  AUTHOR,
+  BASE,
+  FakeFleet,
+  headOf,
+  movedHeadOf,
+  readyPr,
+  REPO,
+} from "./support/base_refresh_fleet.ts";
 import { updateBranch } from "../../../.claude/skills/review-fleet-prs/scripts/branch_update.ts";
 import { fix } from "../commands/fleet_pr_babysitter.ts";
 import { BASE_REFRESH_COUNTERS_FILE } from "../lib/repair_base_merge_4943.ts";
@@ -497,16 +506,70 @@ Deno.test("operator-scoped behind PR refreshes only after its guarded local tria
           stateDir,
           clone: async () => {},
           trialMergeDeliveredFixCheck: () =>
-            Promise.resolve(mode === "regressed"
-              ? { ok: false, detail: "delivered fix regressed" }
-              : { ok: true }),
+            Promise.resolve(
+              mode === "regressed"
+                ? { ok: false, detail: "delivered fix regressed" }
+                : { ok: true },
+            ),
           run: () =>
-            Promise.resolve(mode === "head-moved" ? "e".repeat(40) : fleet.head),
+            Promise.resolve(
+              mode === "head-moved" ? "e".repeat(40) : fleet.head,
+            ),
         },
       );
       assertEquals(updated, mode === "overlap" || mode === "truncated");
     } finally {
       await Deno.remove(stateDir, { recursive: true });
     }
+  }
+});
+
+Deno.test("production branch-update lane refreshes a plain service-account PR but not an unrelated author's PR", async () => {
+  const fleet = new FakeFleet([readyPr(7), readyPr(8)]);
+  const workDir = await Deno.makeTempDir({
+    prefix: "branch_update_5691_production_",
+  });
+  const gh = (args: string[]): Promise<string> => {
+    if (args[0] === "pr" && args[1] === "list") {
+      return Promise.resolve(JSON.stringify([7, 8].map((number) => ({
+        number,
+        headRefName: `feature-${number}`,
+        baseRefName: BASE,
+        author: { login: number === 7 ? "stservice" : "unrelated-author" },
+        isCrossRepository: false,
+        body: "No worker marker",
+      }))));
+    }
+    if (args[0] === "api" && args[1] === `repos/${REPO}`) {
+      return Promise.resolve(BASE);
+    }
+    if (args[0] === "api" && args[1] === "graphql") {
+      return Promise.reject(new Error("batch unavailable"));
+    }
+    if (args.includes(".behind_by // 0")) return Promise.resolve("3");
+    if (args.includes(".mergeable")) return Promise.resolve("MERGEABLE");
+    return fleet.gh(args);
+  };
+  try {
+    const { deps } = await createProductionRunCoreDeps({
+      repoDir: workDir,
+      workDir,
+      githubUser: AUTHOR,
+      logger: createLogger({ write: () => {} }),
+      config: {
+        ...buildDefaultWorkerConfig(),
+        workDir,
+        repos: [REPO],
+        serviceAccounts: [AUTHOR, "stservice"],
+        fleetPrAuthors: [],
+      },
+      branchUpdateGhCommandFn: gh,
+    });
+    const result = await withInstantTimers(() => deps.updateOpenPrBranches());
+    assert(result.ok);
+    assertEquals(fleet.prs.get(7)!.headRefOid, movedHeadOf(7));
+    assertEquals(fleet.prs.get(8)!.headRefOid, headOf(8));
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
   }
 });

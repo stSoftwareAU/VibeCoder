@@ -3280,7 +3280,10 @@ export async function fix(
           ? {
             trialMerge: async (head: string, base: string) => {
               if (head !== pr.headRefName || base !== pr.baseRefName) {
-                return { ok: false as const, detail: "PR refs changed before trial" };
+                return {
+                  ok: false as const,
+                  detail: "PR refs changed before trial",
+                };
               }
               dir = await Deno.makeTempDir({
                 prefix: `fleet-pr-babysitter-${Deno.pid}-`,
@@ -3297,7 +3300,10 @@ export async function fix(
               ], dir)).trim();
               return checkedHead === pr.headRefOid
                 ? { ok: true as const }
-                : { ok: false as const, detail: "PR head changed before trial" };
+                : {
+                  ok: false as const,
+                  detail: "PR head changed before trial",
+                };
             },
           }
           : {}),

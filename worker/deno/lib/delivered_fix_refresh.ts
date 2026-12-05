@@ -135,7 +135,10 @@ export async function requestDeliveredFixCheckedRefresh(
       }
       const trial = await options.trialMerge(headRefName, baseRefName);
       if (!trial.ok) {
-        return held(prNumber, `(${headRefName}) ${why}: ${redactSecrets(trial.detail)}`);
+        return held(
+          prNumber,
+          `(${headRefName}) ${why}: ${redactSecrets(trial.detail)}`,
+        );
       }
     }
     // `expectedBase` goes through unchanged: the refresh refuses a PR whose
