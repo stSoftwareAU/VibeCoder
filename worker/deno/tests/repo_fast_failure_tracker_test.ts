@@ -10,6 +10,7 @@ import {
   NO_HOST_HOOKS_ARGS,
 } from "./support/no_host_git_config.ts";
 import {
+  ACTION_SCOPED_PHASES,
   backedOffRepos,
   clearRepoFastFailures,
   createFleetDiagnosticCache,
@@ -1318,4 +1319,86 @@ Deno.test("formatRepoFastFailureSummary - names a fleet-only repo and returns nu
   const line = formatRepoFastFailureSummary([], fleet);
   assert(line !== null);
   assertStringIncludes(line, `${REPO}: backed off fleet-wide (${REPO}#42)`);
+});
+
+Deno.test("isFastFailure - a repository-admin repair never counts, whatever the flags (Issue #5727)", () => {
+  const policy = resolveRepoFastFailurePolicy();
+  assert(ACTION_SCOPED_PHASES.has("admin_only_repair"));
+  for (
+    const flags of [
+      { category: "internal_error" as const },
+      { category: "zero_output" as const },
+      { category: "unknown" as const, setupFault: true },
+    ]
+  ) {
+    assertEquals(
+      isFastFailure(
+        { ...flags, elapsedSeconds: 12, phase: "admin_only_repair" },
+        policy,
+      ),
+      false,
+    );
+    // Control: the same candidate in the setup phase is the repository's.
+    assertEquals(
+      isFastFailure({ ...flags, elapsedSeconds: 12, phase: "setup" }, policy),
+      true,
+    );
+  }
+});
+
+Deno.test("loadRepoFastFailureStates - admin-repair events recorded before Issue #5727 no longer back off", async () => {
+  await withWorkDir(async (workDir) => {
+    const now = 1_800_000_000;
+    const events = (phase: string) =>
+      [10, 20, 30].map((n) => ({
+        at: now - n,
+        phase,
+        detail: "404 Not Found",
+        issueNumber: 7,
+        elapsedSeconds: 12,
+      }));
+    const write = (repo: string, phase: string) =>
+      Deno.writeTextFile(
+        repoFastFailurePath(workDir, HOST),
+        JSON.stringify({
+          schema: 1,
+          host: HOST,
+          updatedAt: "",
+          repos: { [repo]: { failures: events(phase) } },
+        }),
+      );
+    const options = {
+      workDir,
+      hostname: HOST,
+      nowSeconds: clockAt(now),
+    };
+    await write("stSoftwareAU/a", "admin_only_repair");
+    assertEquals(await loadRepoFastFailureStates(options), []);
+    assertEquals((await backedOffRepos(options)).size, 0);
+
+    await write("stSoftwareAU/a", "setup");
+    const states = await loadRepoFastFailureStates(options);
+    assertEquals(states.length, 1);
+    assertEquals(states[0]!.count, 3);
+    assertEquals(states[0]!.backedOff, true);
+  });
+});
+
+Deno.test("recordRepoFastFailure - admin-repair events do not touch other repositories or setup counts (Issue #5727)", async () => {
+  await withWorkDir(async (workDir) => {
+    const now = 1_800_000_000;
+    for (let i = 0; i < 3; i++) {
+      await record(workDir, now - i, {
+        repo: "stSoftwareAU/a",
+        phase: "admin_only_repair",
+      });
+    }
+    const other = await record(workDir, now, { repo: "stSoftwareAU/b" });
+    assertEquals(other.count, 1);
+    const same = await record(workDir, now, { repo: "stSoftwareAU/a" });
+    assertEquals(same.count, 1);
+    assertEquals(same.backedOff, false);
+    const options = { workDir, hostname: HOST, nowSeconds: clockAt(now) };
+    assertEquals((await backedOffRepos(options)).size, 0);
+  });
 });

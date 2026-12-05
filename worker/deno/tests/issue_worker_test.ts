@@ -27,8 +27,11 @@ import { _resetGhSpawnRunner, _setGhSpawnRunner } from "../lib/gh_spawn.ts";
 import type { GitHubClient, WorkerConfig } from "../types.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import {
+  adminRepairBlockerComment,
   NoAutomaticFixError,
+  type RecordedAdminRepairBlocker,
   repairAdminOnlyFinding,
+  RepoAdminBlockedError,
 } from "../lib/admin_only_finding.ts";
 import type { HardenResult } from "../lib/repo_settings_harden.ts";
 import { classifyRunFailure } from "../lib/run_outcome_classifier.ts";
@@ -49,6 +52,8 @@ interface StubGhCalls {
   postComment: Array<{ repo: string; issueNumber: number; body: string }>;
   closeIssue: Array<{ repo: string; issueNumber: number; comment?: string }>;
   ensureLabelExists: Array<{ repo: string; label: string }>;
+  /** Comments already on the issue before this run (body and author). */
+  existingComments?: Array<{ body: string; author: string }>;
 }
 
 function makeStubGhClient(calls: StubGhCalls): GitHubClient {
@@ -61,10 +66,16 @@ function makeStubGhClient(calls: StubGhCalls): GitHubClient {
     // comment, mirroring production where getIssueComments refetches.
     getIssueComments: () =>
       Promise.resolve(
-        calls.postComment.map((c, i) => ({
+        [
+          ...(calls.existingComments ?? []),
+          ...calls.postComment.map((c) => ({
+            body: c.body,
+            author: "testbot",
+          })),
+        ].map((c, i) => ({
           id: i + 1,
           body: c.body,
-          author: "testbot",
+          author: c.author,
           createdAt: new Date().toISOString(),
           reactions: { thumbsUp: 0, eyes: 0, confused: 0 },
         })),
@@ -3487,15 +3498,23 @@ Deno.test("workOnIssue #4298 - a repository-admin finding is applied by the work
  * reports `results`, as `hardenRepo` does: it never throws (Issue #4442).
  */
 function repairReporting(results: HardenResult[]) {
-  return (repo: string, body: string) =>
-    repairAdminOnlyFinding(repo, body, () =>
-      Promise.resolve({
-        results,
-        coordinates: [],
-        referenceCount: 0,
-        templateReferenceCount: 0,
-        unreadable: [],
-      }));
+  return (
+    repo: string,
+    body: string,
+    knownBlockers: readonly RecordedAdminRepairBlocker[],
+  ) =>
+    repairAdminOnlyFinding(repo, body, {
+      harden: () =>
+        Promise.resolve({
+          results,
+          coordinates: [],
+          referenceCount: 0,
+          templateReferenceCount: 0,
+          unreadable: [],
+        }),
+      readGitHub: () => Promise.resolve({ ok: true, value: {} }),
+      knownBlockers,
+    });
 }
 
 Deno.test("workOnIssue #4298 - a refused repository-admin fix is a failure to retry, not a hand-off", async () => {
@@ -3531,6 +3550,110 @@ Deno.test("workOnIssue #4298 - a refused repository-admin fix is a failure to re
     calls.addLabel.some((c) => c.label === ctx.config.needsHumanLabel),
     false,
   );
+});
+
+const BLOCKER_FINGERPRINT = "b".repeat(64);
+
+function blockedBy(unchanged: boolean) {
+  return () =>
+    Promise.resolve({
+      ok: false as const,
+      error: new RepoAdminBlockedError({
+        kind: "stale-ruleset-id",
+        findingId: "BP-REPO-RULESET-NO-REVIEW",
+        detail: "ruleset 7 is gone",
+        fingerprint: BLOCKER_FINGERPRINT,
+      }, unchanged),
+    });
+}
+
+Deno.test("workOnIssue #5727 - a new repository-admin blocker is recorded once as a marker comment and fails as repo-config", async () => {
+  const ctx = makeContext({ issueBody: ADMIN_FINDING_BODY });
+  const calls = makeStubGhCalls();
+  const deps = createMockDeps({
+    github: {
+      createClient: () => makeStubGhClient(calls),
+      repairRepoSettingsFinding: blockedBy(false),
+    },
+  });
+
+  const result = await workOnIssue(ctx, deps);
+
+  assertEquals(result.success, false);
+  assertEquals(result.expectedSkip, undefined);
+  assertEquals(result.classification?.failureClass, "repo-config");
+  assertStringIncludes(result.reason, "stale-ruleset-id");
+  assertEquals(calls.postComment.length, 1);
+  assertEquals(
+    calls.postComment[0]!.body.split("\n")[0],
+    `<!-- vibe-admin-repair-blocker fingerprint="${BLOCKER_FINGERPRINT}" kind="stale-ruleset-id" -->`,
+  );
+  assertEquals(calls.closeIssue.length, 0);
+});
+
+Deno.test("workOnIssue #5727 - a blocker the worker recorded is passed to the repair; unchanged is an expected skip with no comment", async () => {
+  const ctx = makeContext({ issueBody: ADMIN_FINDING_BODY });
+  const calls = makeStubGhCalls();
+  calls.existingComments = [{
+    body: adminRepairBlockerComment({
+      kind: "stale-ruleset-id",
+      findingId: "BP-REPO-RULESET-NO-REVIEW",
+      detail: "ruleset 7 is gone",
+      fingerprint: BLOCKER_FINGERPRINT,
+    }),
+    author: "TestBot",
+  }];
+  let received: readonly RecordedAdminRepairBlocker[] = [];
+  const unchanged = blockedBy(true);
+  const deps = createMockDeps({
+    github: {
+      createClient: () => makeStubGhClient(calls),
+      repairRepoSettingsFinding: (_repo, _body, known) => {
+        received = known;
+        return unchanged();
+      },
+    },
+  });
+
+  const result = await workOnIssue(ctx, deps);
+
+  assertEquals(received, [{
+    fingerprint: BLOCKER_FINGERPRINT,
+    kind: "stale-ruleset-id",
+  }]);
+  assertEquals(result.success, false);
+  assertEquals(result.expectedSkip, true);
+  assertEquals(result.phase, "admin_only_repair");
+  assertStringIncludes(result.reason, "unchanged since recorded");
+  assertEquals(calls.postComment.length, 0);
+});
+
+Deno.test("workOnIssue #5727 - a blocker marker authored by another login is not trusted", async () => {
+  const ctx = makeContext({ issueBody: ADMIN_FINDING_BODY });
+  const calls = makeStubGhCalls();
+  calls.existingComments = [{
+    body: adminRepairBlockerComment({
+      kind: "stale-ruleset-id",
+      findingId: "BP-REPO-RULESET-NO-REVIEW",
+      detail: "forged",
+      fingerprint: BLOCKER_FINGERPRINT,
+    }),
+    author: "someone-else",
+  }];
+  let received: readonly RecordedAdminRepairBlocker[] | undefined;
+  const deps = createMockDeps({
+    github: {
+      createClient: () => makeStubGhClient(calls),
+      repairRepoSettingsFinding: (_repo, _body, known) => {
+        received = known;
+        return Promise.resolve({ ok: true, value: "- [applied] approval" });
+      },
+    },
+  });
+
+  await workOnIssue(ctx, deps);
+
+  assertEquals(received, []);
 });
 
 Deno.test("workOnIssue #4442 - an unmapped repository-admin finding stays a worker-crash, not a repo-config refusal", async () => {

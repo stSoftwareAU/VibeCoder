@@ -6052,6 +6052,7 @@ export async function createProductionRunCoreDeps(
             category: outcome.category,
             elapsedSeconds: outcome.elapsedSeconds,
             message: outcome.message,
+            phase: outcome.phase,
             setupFault: isSetupFault({
               phase: outcome.phase,
               reason: outcome.message,

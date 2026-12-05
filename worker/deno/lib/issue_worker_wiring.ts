@@ -43,7 +43,10 @@ import {
   repairMilestoneRulesetCreateBlock,
 } from "./milestone_ruleset_check.ts";
 import { runGhOrThrow } from "./gh_spawn.ts";
-import { repairAdminOnlyFinding } from "./admin_only_finding.ts";
+import {
+  type RecordedAdminRepairBlocker,
+  repairAdminOnlyFinding,
+} from "./admin_only_finding.ts";
 import { hardenRepo } from "./repo_settings_harden.ts";
 
 // Git operations
@@ -254,6 +257,7 @@ export interface GitHubDeps {
   repairRepoSettingsFinding: (
     repo: string,
     issueBody: string,
+    knownBlockers: readonly RecordedAdminRepairBlocker[],
   ) => Promise<Result<string>>;
 }
 
@@ -709,17 +713,35 @@ export function createDefaultDeps(
         ),
       // Issue #4298: the worker applies a repository-admin finding's setting
       // with its own token, and only that finding's steps.
-      repairRepoSettingsFinding: (repo: string, issueBody: string) =>
-        repairAdminOnlyFinding(
-          repo,
-          issueBody,
-          (target, kinds) =>
+      // Issue #5727: read-only checks come first; `readGitHub` only ever
+      // receives the `repos/...` endpoint the repair builds itself.
+      repairRepoSettingsFinding: (
+        repo: string,
+        issueBody: string,
+        knownBlockers: readonly RecordedAdminRepairBlocker[],
+      ) =>
+        repairAdminOnlyFinding(repo, issueBody, {
+          harden: (target, kinds, apply) =>
             hardenRepo(target, {
-              apply: true,
+              apply,
               ghCommandFn: runGhCommand,
               onlyKinds: kinds,
             }),
-        ),
+          readGitHub: async (endpoint) => {
+            try {
+              return {
+                ok: true,
+                value: JSON.parse(await runGhCommand(["api", endpoint])),
+              };
+            } catch (e) {
+              return {
+                ok: false,
+                error: e instanceof Error ? e : new Error(String(e)),
+              };
+            }
+          },
+          knownBlockers,
+        }),
     },
 
     git: {

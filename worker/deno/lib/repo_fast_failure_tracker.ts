@@ -88,6 +88,18 @@ const NOT_REPO_FAULT: ReadonlySet<FailureCategory> = new Set<FailureCategory>([
   "host_disk",
 ]);
 
+/**
+ * Phases whose failure is one issue's own action, not the repository's
+ * environment (Issue #5727). The run never cloned or set up the repository: a
+ * repository-admin finding's repair (`admin_only_repair`) is a single GitHub
+ * settings API write, and its refusal belongs to that finding's issue (which
+ * has its own failed-once ladder). It never counts as a repository fast
+ * failure, so it cannot back the whole repository off.
+ */
+export const ACTION_SCOPED_PHASES: ReadonlySet<string> = new Set([
+  "admin_only_repair",
+]);
+
 /** One fast failure, as recorded on disk. */
 export interface RepoFastFailureEvent {
   /** Epoch seconds when the run was released. */
@@ -227,6 +239,11 @@ export interface FastFailureCandidate {
    * not this repository's fast failure (Issue #4388).
    */
   message?: string;
+  /**
+   * The phase that died. An {@link ACTION_SCOPED_PHASES} phase is one issue's
+   * action, never the repository's fault (Issue #5727).
+   */
+  phase?: string;
 }
 
 /**
@@ -240,12 +257,17 @@ export interface FastFailureCandidate {
  * host-disk stop is the same kind of host-wide cause: it is still a setup
  * fault for the issue ladder, and it does not back this repository off
  * (Issue #4388); the `host_disk` category is in {@link NOT_REPO_FAULT} for
- * the same reason (Issue #5237).
+ * the same reason (Issue #5237). A phase in {@link ACTION_SCOPED_PHASES}
+ * (a repository-admin repair) never counts either, whatever the category,
+ * setup-fault flag or clock: the refusal is that one issue's (Issue #5727).
  */
 export function isFastFailure(
   candidate: FastFailureCandidate,
   policy: RepoFastFailurePolicy,
 ): boolean {
+  if (
+    candidate.phase !== undefined && ACTION_SCOPED_PHASES.has(candidate.phase)
+  ) return false;
   if (hostDiskIsNotThisRepository(candidate)) return false;
   if (NOT_REPO_FAULT.has(candidate.category)) return false;
   if (candidate.category === "zero_output") return true;
@@ -481,14 +503,23 @@ export function isRepoFastFailureFile(
   return typeof result !== "string";
 }
 
-/** Drop events that have decayed out of the window, newest first. */
+/**
+ * Drop events that have decayed out of the window, newest first.
+ *
+ * Events for an {@link ACTION_SCOPED_PHASES} phase are dropped too: those
+ * recorded before Issue #5727 no longer back off the repository. A record this
+ * empties goes with its diagnostic pointer, as `decayRecords` already does.
+ */
 function pruneEvents(
   events: readonly RepoFastFailureEvent[],
   nowSeconds: number,
   policy: RepoFastFailurePolicy,
 ): RepoFastFailureEvent[] {
   return [...events]
-    .filter((event) => event.at + policy.windowSeconds > nowSeconds)
+    .filter((event) =>
+      event.at + policy.windowSeconds > nowSeconds &&
+      !ACTION_SCOPED_PHASES.has(event.phase)
+    )
     .sort((a, b) => b.at - a.at)
     .slice(0, REPO_FAST_FAILURE_MAX_EVENTS);
 }

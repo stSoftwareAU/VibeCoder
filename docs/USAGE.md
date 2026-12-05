@@ -471,9 +471,10 @@ subsequent scan until a human removes the label.
 
 **What is never escalated (Issue #4298):** an approved issue the worker can
 resolve itself. An analysis-only issue is closed with its analysis; a
-repository-admin finding is applied with the worker's token (or retried on the
-`failed-once` ladder when the token cannot); a dependency cycle is worked in
-issue-number order; a dead `work-on` label on a milestone tracker is stripped;
+repository-admin finding is applied with the worker's token (the worker checks
+the token's access read-only first, records the precise blocker once on the
+finding, and does not repeat the write until the repository's state or the
+token's access changes); a dependency cycle is worked in issue-number order; a dead `work-on` label on a milestone tracker is stripped;
 a re-approved issue a merged PR already satisfies, and a worker diagnostic a
 merged PR fixed, are closed as completed.
 
