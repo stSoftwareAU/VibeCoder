@@ -1956,6 +1956,11 @@ build artefacts.
   such a step, up to the 25 GB (Issue #4423); a maintenance build gets no
   such credit. The issue-run quality gate, which builds no cargo itself, is
   parked only below the floor (Issue #5739).
+  An agent step admitted in a cargo checkout holds the 25 GB headroom until the
+  agent run ends. Every other cargo admission in the same worker (a step's park,
+  a maintenance build, a merge gate and the issue scan's dry run) subtracts the
+  headroom other checkouts hold, so concurrent lanes cannot each be admitted
+  against the same free space. A refused admission holds nothing (Issue #5797).
   Short of the headroom, other checkouts' target directories are pruned,
   largest first, skipping any written to in the last 20 minutes and the
   building checkout's own incremental cache. The report separates own, recent
@@ -2064,7 +2069,10 @@ caches 0.6 GB · other 0.2 GB
   refresh starts and the detail and floor-trip log say nothing about the root. Forced build probes cannot bypass the refresh throttle: there is
   one walk in flight, followed by a quiet sample interval (60 s by default).
   While it runs, the detail says `refresh in progress` and labels any earlier
-  figure as `last measured`. The next probing check after completion names
+  figure as `last measured` with its age, and says growth since then is not
+  measured yet, so a figure from the start of the cycle (often 0.0 GB just
+  after the release) is not read as the current size (Issue #5797). The next
+  probing check after completion names
   the new figure, or `unknown` with the cause if the refresh failed. Where
   the trim is honoured the work-volume line is unchanged.
 

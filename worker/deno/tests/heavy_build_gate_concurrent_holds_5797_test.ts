@@ -1,0 +1,339 @@
+/**
+ * Concurrent lanes hold their cargo headroom in one worker (Issue #5797).
+ *
+ * Two lanes in one worker process read the same host free space. Two Rust
+ * builds were each admitted at 84.5 GB free (floor 46.0 GB, headroom 25.0 GB,
+ * so 71 GB needed), both built, and the host fell to 42.4 GB and parked. The
+ * same happened at 77.6 GB, which fell to 38.9 GB. An admitted cargo build now
+ * holds its headroom in the worker until its agent run ends, and every other
+ * cargo admission subtracts the headroom other checkouts hold. A refused build
+ * holds nothing, and a healthy host still admits both lanes.
+ *
+ * Every checkout is a temp directory removed afterwards, every ephemeral root
+ * is a fake, and every hold is released in a finally, so no test leaks a hold
+ * into the next. Australian English spelling throughout (behaviour, colour,
+ * organisation).
+ */
+
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import { runClaudeWithTimeout } from "../lib/claude_runner.ts";
+import { cargoTargetDirForCheckout } from "../lib/ephemeral_build_cache.ts";
+import {
+  cargoClaimDeferral,
+  enableInFlightHostDiskGate,
+  type EphemeralRootDeps,
+  type EphemeralTargetDir,
+  type HeavyBuildDiskReading,
+  parkInFlightBuild,
+  registerHeavyBuildDiskProbe,
+  releaseCargoBuildHeadroom,
+} from "../lib/heavy_build_gate.ts";
+import type { Logger } from "../types.ts";
+import {
+  agentStubGate,
+  createAgentStub,
+  releaseAgentStub,
+} from "./support/agent_stub.ts";
+import { fakeClock } from "./support/fake_clock.ts";
+
+const GB = 1_073_741_824;
+const NOW = Date.parse("2026-12-04T12:00:00Z");
+const CARGO_TOML = '[package]\nname = "fixture"\n';
+const HOLD_NOTE =
+  "25.0 GB of headroom held by 1 other admitted cargo build in this worker (Issue #5797)";
+
+/** The free space the probe reports; a test moves `gb` between calls. */
+interface Host {
+  gb: number;
+}
+
+/** A trim-refused reading with `freeGb` free against a 46 GB floor. */
+function reading(freeGb: number): HeavyBuildDiskReading {
+  const level = freeGb < 46 ? "low" : "ok";
+  return {
+    status: {
+      level,
+      availableBytes: freeGb * GB,
+      totalBytes: 460 * GB,
+      source: "launch-baseline",
+      detail: `${freeGb} GB free, floor 46.0 GB`,
+    },
+    floorBytes: 46 * GB,
+    trimRefused: true,
+  };
+}
+
+/** A fake ephemeral root holding `dirs`; nothing is read from the real root. */
+function fakeRoot(dirs: EphemeralTargetDir[]): EphemeralRootDeps {
+  return {
+    listTargetDirs: () => Promise.resolve(dirs),
+    removeDir: () => Promise.resolve(),
+    nowMs: () => NOW,
+  };
+}
+
+/** The checkout's own target directory, written to just now, of `gb` GB. */
+function ownTargetDir(checkout: string, gb: number): EphemeralTargetDir {
+  return {
+    path: cargoTargetDirForCheckout(checkout),
+    bytes: gb * GB,
+    lastWriteMs: NOW,
+  };
+}
+
+/** Run `fn` with the in-flight gate armed and the probe reading `host.gb`. */
+async function armed<T>(host: Host, fn: () => Promise<T>): Promise<T> {
+  enableInFlightHostDiskGate(true);
+  registerHeavyBuildDiskProbe(() => Promise.resolve(reading(host.gb)));
+  try {
+    return await fn();
+  } finally {
+    enableInFlightHostDiskGate(false);
+    registerHeavyBuildDiskProbe(undefined);
+  }
+}
+
+/**
+ * Run `fn` in `count` fresh temp cargo checkouts. Each one's hold is released
+ * and its directory removed afterwards, however `fn` ends.
+ */
+async function withCargoCheckouts<T>(
+  count: number,
+  fn: (dirs: string[]) => Promise<T>,
+): Promise<T> {
+  const dirs: string[] = [];
+  try {
+    for (let i = 0; i < count; i++) {
+      const dir = await Deno.makeTempDir({ prefix: "concurrent-5797-" });
+      dirs.push(dir);
+      await Deno.writeTextFile(`${dir}/Cargo.toml`, CARGO_TOML);
+    }
+    return await fn(dirs);
+  } finally {
+    for (const dir of dirs) {
+      releaseCargoBuildHeadroom(dir);
+      await Deno.remove(dir, { recursive: true });
+    }
+  }
+}
+
+Deno.test("concurrent holds - a second lane is refused against the first lane's admitted headroom (Issue #5797)", async () => {
+  await withCargoCheckouts(2, (dirs) => {
+    const [laneA, laneB] = dirs as [string, string];
+    const host: Host = { gb: 84.5 };
+    return armed(host, async () => {
+      const root = fakeRoot([]);
+      assertEquals(
+        await parkInFlightBuild(laneA, root, undefined, { holdHeadroom: true }),
+        null,
+      );
+      host.gb = 83;
+      const parked = await parkInFlightBuild(laneB, root, undefined, {
+        holdHeadroom: true,
+      });
+      if (parked === null) throw new Error("expected the second lane parked");
+      assertStringIncludes(parked, HOLD_NOTE);
+      // Positive control: once the first lane's run ends, the same reading admits.
+      releaseCargoBuildHeadroom(laneA);
+      assertEquals(
+        await parkInFlightBuild(laneB, root, undefined, { holdHeadroom: true }),
+        null,
+      );
+    });
+  });
+});
+
+Deno.test("concurrent holds - a lane's own cache credit does not cover another lane's held headroom (Issue #5797)", async () => {
+  await withCargoCheckouts(2, (dirs) => {
+    const [laneA, laneB] = dirs as [string, string];
+    const host: Host = { gb: 77.6 };
+    return armed(host, async () => {
+      const root = fakeRoot([ownTargetDir(laneB, 10)]);
+      assertEquals(
+        await parkInFlightBuild(laneA, root, undefined, { holdHeadroom: true }),
+        null,
+      );
+      // 70.2 + 10 GB of its own cache would admit alone; A's 25 GB hold refuses it.
+      host.gb = 70.2;
+      const parked = await parkInFlightBuild(laneB, root, undefined, {
+        holdHeadroom: true,
+      });
+      if (parked === null) throw new Error("expected the second lane parked");
+      assertStringIncludes(parked, HOLD_NOTE);
+      releaseCargoBuildHeadroom(laneA);
+      assertEquals(
+        await parkInFlightBuild(laneB, root, undefined, { holdHeadroom: true }),
+        null,
+      );
+    });
+  });
+});
+
+Deno.test("concurrent holds - a healthy host admits both lanes while the first holds its headroom (Issue #5797)", async () => {
+  await withCargoCheckouts(2, (dirs) => {
+    const [laneA, laneB] = dirs as [string, string];
+    const host: Host = { gb: 200 };
+    return armed(host, async () => {
+      const root = fakeRoot([]);
+      assertEquals(
+        await parkInFlightBuild(laneA, root, undefined, { holdHeadroom: true }),
+        null,
+      );
+      // 190 − 25 = 165 ≥ 71 GB needed.
+      host.gb = 190;
+      assertEquals(
+        await parkInFlightBuild(laneB, root, undefined, { holdHeadroom: true }),
+        null,
+      );
+    });
+  });
+});
+
+Deno.test("concurrent holds - two lanes started together at 84.5 GB admit exactly one (Issue #5797)", async () => {
+  await withCargoCheckouts(
+    2,
+    (dirs) =>
+      armed({ gb: 84.5 }, async () => {
+        const [laneA, laneB] = dirs as [string, string];
+        const root = fakeRoot([]);
+        // Each call reserves its hold before its first await, so the second sees the first.
+        const results = await Promise.all([
+          parkInFlightBuild(laneA, root, undefined, { holdHeadroom: true }),
+          parkInFlightBuild(laneB, root, undefined, { holdHeadroom: true }),
+        ]);
+        assertEquals(results.filter((r) => r === null).length, 1);
+        const parked = results.find((r): r is string => r !== null);
+        if (parked === undefined) throw new Error("expected one lane parked");
+        assertStringIncludes(parked, HOLD_NOTE);
+      }),
+  );
+});
+
+Deno.test("concurrent holds - a refused lane holds nothing, so a third lane counts one other build (Issue #5797)", async () => {
+  await withCargoCheckouts(3, (dirs) => {
+    const [laneA, laneB, laneC] = dirs as [string, string, string];
+    const host: Host = { gb: 84.5 };
+    return armed(host, async () => {
+      const root = fakeRoot([]);
+      assertEquals(
+        await parkInFlightBuild(laneA, root, undefined, { holdHeadroom: true }),
+        null,
+      );
+      host.gb = 83;
+      const second = await parkInFlightBuild(laneB, root, undefined, {
+        holdHeadroom: true,
+      });
+      if (second === null) throw new Error("expected the second lane parked");
+      const third = await parkInFlightBuild(laneC, root, undefined, {
+        holdHeadroom: true,
+      });
+      if (third === null) throw new Error("expected the third lane parked");
+      assertStringIncludes(
+        third,
+        "held by 1 other admitted cargo build in this worker",
+      );
+      assert(!third.includes("held by 2 other"));
+    });
+  });
+});
+
+Deno.test("concurrent holds - the claim scan defers a cargo repo while another lane's headroom is held (Issue #5797)", async () => {
+  await withCargoCheckouts(2, (dirs) => {
+    const [laneA, cloneB] = dirs as [string, string];
+    const host: Host = { gb: 84.5 };
+    return armed(host, async () => {
+      const root = fakeRoot([]);
+      assertEquals(
+        await parkInFlightBuild(laneA, root, undefined, { holdHeadroom: true }),
+        null,
+      );
+      host.gb = 83;
+      const deferred = await cargoClaimDeferral(cloneB, root);
+      if (deferred === null) throw new Error("expected the claim deferred");
+      assertStringIncludes(deferred, "Issue #5797");
+      releaseCargoBuildHeadroom(laneA);
+      assertEquals(await cargoClaimDeferral(cloneB, root), null);
+    });
+  });
+});
+
+Deno.test("concurrent holds - a call without holdHeadroom takes no hold (Issue #5797)", async () => {
+  await withCargoCheckouts(2, (dirs) => {
+    const [laneA, laneB] = dirs as [string, string];
+    const host: Host = { gb: 84.5 };
+    return armed(host, async () => {
+      const root = fakeRoot([]);
+      assertEquals(await parkInFlightBuild(laneA, root), null);
+      host.gb = 83;
+      assertEquals(await parkInFlightBuild(laneB, root), null);
+    });
+  });
+});
+
+Deno.test({
+  name:
+    "concurrent holds - runClaudeWithTimeout holds its headroom while the run is live and releases it on return (Issue #5797)",
+  ignore: Deno.build.os === "windows",
+  permissions: { read: true, write: true, run: true, env: true },
+  async fn() {
+    const clock = fakeClock();
+    const ready = Promise.withResolvers<void>();
+    const logger = {
+      info: () => {},
+      warn: () => {},
+      error: () => {},
+      debug: () => {},
+      security: () => {},
+      skipReason: () => {},
+      timing: () => {},
+      scanSummary: () => {},
+      workerSummary: () => {},
+    } as Logger;
+    const host: Host = { gb: 84.5 };
+    const stub = await createAgentStub(
+      `printf '%s\\n' '{"type":"result","result":"working"}'\n` +
+        agentStubGate() + "exit 0\n",
+    );
+    // The agent runs in a cargo checkout, so its admission holds headroom.
+    await Deno.writeTextFile(`${stub.dir}/Cargo.toml`, CARGO_TOML);
+    let run: ReturnType<typeof runClaudeWithTimeout> | undefined;
+    try {
+      await withCargoCheckouts(1, (dirs) =>
+        armed(host, async () => {
+          const [other] = dirs as [string];
+          const root = fakeRoot([]);
+          run = runClaudeWithTimeout({
+            prompt: "test",
+            cwd: stub.dir,
+            agentBinaryPath: stub.path,
+            clock,
+            logger,
+            timeoutSeconds: 3600,
+            killAfterSeconds: 1,
+            hostDiskPollMs: 30_000,
+            progressIntervalMs: 86_400_000,
+            descendantSnapshotIntervalMs: 86_400_000,
+            onActivity: () => ready.resolve(),
+          });
+          await ready.promise;
+          // While the run is live its admitted headroom is held: another lane at 83 GB is refused.
+          host.gb = 83;
+          const during = await parkInFlightBuild(other, root);
+          if (during === null) {
+            throw new Error("expected the other lane parked");
+          }
+          assertStringIncludes(during, HOLD_NOTE);
+          await releaseAgentStub(stub);
+          const result = await run;
+          assert(result.ok);
+          assertEquals(result.value.exitCode, 0);
+          // Once the run has returned, the hold is released and the lane is admitted.
+          assertEquals(await parkInFlightBuild(other, root), null);
+        }));
+    } finally {
+      await releaseAgentStub(stub);
+      await run;
+      await stub.dispose();
+    }
+  },
+});
