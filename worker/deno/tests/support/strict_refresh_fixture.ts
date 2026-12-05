@@ -3,9 +3,19 @@ export function strictRefreshFixture(
   repo = "owner/repo",
   base = "main",
   author = "VibeCoderST",
-  options: { overlap?: boolean } = {},
+  options: {
+    overlap?: boolean;
+    /** The PR's head commit and branch, to match a real trial origin. */
+    head?: string;
+    headRefName?: string;
+    /**
+     * The files the compare API lists for `head...base` (what the base
+     * delivered) and `base...head` (the branch's own); overrides `overlap`.
+     */
+    compare?: { delivered: string[]; branch: string[] };
+  } = {},
 ) {
-  const head = "a".repeat(40);
+  const head = options.head ?? "a".repeat(40);
   const state = {
     decision: "APPROVED",
     conclusion: "success",
@@ -49,7 +59,7 @@ export function strictRefreshFixture(
         state: "OPEN",
         isDraft: false,
         baseRefName: base,
-        headRefName: "feature",
+        headRefName: options.headRefName ?? "feature",
         headRefOid: head,
         autoMergeRequest: {},
         reviewDecision: state.decision,
@@ -101,7 +111,14 @@ export function strictRefreshFixture(
       args[0] === "api" &&
       /\/compare\/(?![0-9a-f]{40}\.\.\.[0-9a-f]{40}(?:$|\?))/.test(endpoint)
     ) {
-      return options.overlap ? JSON.stringify(["lib/x.ts"]) : "[]";
+      const delivered = /\/compare\/[0-9a-f]{40}\.\.\./.test(endpoint);
+      return JSON.stringify(
+        options.compare
+          ? (delivered ? options.compare.delivered : options.compare.branch)
+          : options.overlap
+          ? ["lib/x.ts"]
+          : [],
+      );
     }
     if (endpoint.includes("/pulls?state=all")) return "1\n";
     if (endpoint.includes("/pulls/")) {

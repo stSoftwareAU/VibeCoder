@@ -5,6 +5,7 @@ import { assert, assertEquals } from "@std/assert";
 import {
   classifyDeliveredFixOverlap,
   COMPARE_FILE_LIMIT,
+  fetchDeliveredFixChanges,
   fetchDeliveredFixOverlap,
 } from "../lib/delivered_fix_overlap.ts";
 
@@ -315,4 +316,80 @@ Deno.test("fetch: a hostile repo name is rejected promptly as unknown", async ()
   );
   assertEquals(result.status, "unknown");
   assert(result.status === "unknown" && result.detail.includes("invalid repo"));
+});
+
+// `fetchDeliveredFixChanges` is the reviewer's check: it reads only what the
+// base delivered, never the branch's own files, so a differently named
+// consumer of a replaced value cannot read as independent.
+Deno.test("changes: delivered code is reported whatever the branch's own files are", async () => {
+  // The branch compare is never asked: fakeGh rejects any URL it lacks.
+  const gh = fakeGh({
+    [DELIVERED_URL]: JSON.stringify([
+      "src/budget_test.ts",
+      "docs/notes.md",
+      "src/budget.ts",
+      "src/budget.ts",
+    ]),
+  });
+  assertEquals(await fetchDeliveredFixChanges("o/r", "main", "feature", gh), {
+    status: "delivered",
+    files: ["src/budget.ts", "src/budget_test.ts"],
+  });
+});
+
+Deno.test("changes: prose, lockfiles and docs only deliver nothing the guard reads", async () => {
+  const gh = fakeGh({
+    [DELIVERED_URL]: JSON.stringify([
+      "README.md",
+      "docs/MERGE.md",
+      "deno.lock",
+    ]),
+  });
+  assertEquals(await fetchDeliveredFixChanges("o/r", "main", "feature", gh), {
+    status: "none",
+  });
+  assertEquals(
+    await fetchDeliveredFixChanges(
+      "o/r",
+      "main",
+      "feature",
+      fakeGh({ [DELIVERED_URL]: "[]" }),
+    ),
+    { status: "none" },
+  );
+});
+
+Deno.test("changes: a truncated list with no code path is unknown, not none", async () => {
+  const gh = fakeGh({
+    [DELIVERED_URL]: JSON.stringify(
+      Array.from({ length: COMPARE_FILE_LIMIT }, (_, i) => `docs/page_${i}.md`),
+    ),
+  });
+  const result = await fetchDeliveredFixChanges("o/r", "main", "feature", gh);
+  assertEquals(result.status, "unknown");
+  assert(
+    result.status === "unknown" && result.detail.includes("300-file limit"),
+    JSON.stringify(result),
+  );
+});
+
+Deno.test("changes: a compare failure and an option-shaped ref are unknown naming the cause", async () => {
+  const failed = await fetchDeliveredFixChanges(
+    "o/r",
+    "main",
+    "feature",
+    fakeGh({ [DELIVERED_URL]: new Error("gh api: HTTP 502: bad gateway") }),
+  );
+  assertEquals(failed.status, "unknown");
+  assert(
+    failed.status === "unknown" && failed.detail.includes("HTTP 502"),
+    JSON.stringify(failed),
+  );
+  const refused = await fetchDeliveredFixChanges(
+    "o/r",
+    "main",
+    "--upload-pack=x",
+    fakeGh({}),
+  );
+  assertEquals(refused.status, "unknown");
 });

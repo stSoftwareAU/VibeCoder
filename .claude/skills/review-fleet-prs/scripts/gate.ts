@@ -24,7 +24,7 @@
 //
 // Each pass also rewrites summary.md in the log directory (see review_log.ts).
 //
-// Usage: deno run --allow-run=gh --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME gate.ts
+// Usage: deno run --allow-run=gh,git --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED gate.ts
 //          [--config=<path>] [--repo=<owner/name>] [--watch=<seconds>]
 //          [--sleep-first] [--limit=<n>] [--in-flight=<owner/name#n>,...]
 //          [--host=<name>]

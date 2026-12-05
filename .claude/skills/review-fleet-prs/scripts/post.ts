@@ -22,8 +22,9 @@ import {
 // strict-base refresh policy after review (Issue #4613), and raises a
 // desktop notification when a PR is sent back or held for the owner.
 //
-// Usage: deno run --allow-run=gh,osascript --allow-read --allow-write
-//          --allow-env=HOME,XDG_STATE_HOME post.ts --input=<file>
+// Usage: deno run --allow-run=gh,git,osascript --allow-read --allow-write
+//          --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED
+//          post.ts --input=<file>
 //          [--state-dir=<dir>] [--config=<path>] [--no-model]
 // Every review ends with a run footer naming the model run that wrote it
 // (review_cost.ts): a round's input file sits in the round's directory beside

@@ -20,7 +20,6 @@ import {
   DeliveredFixRefreshHeld,
   requestDeliveredFixCheckedRefresh,
 } from "../../../../worker/deno/lib/delivered_fix_refresh.ts";
-import { runGhCommand } from "../../../../worker/deno/lib/github.ts";
 import { runGitCommand } from "../../../../worker/deno/lib/git_timeout.ts";
 import { trialMergeDeliveredFixCheck } from "../../../../worker/deno/lib/git_pull.ts";
 import { redactSecrets } from "../../../../worker/deno/lib/secret_redaction.ts";
@@ -113,9 +112,11 @@ export async function trialMergeInTempClone(
   head: string,
   base: string,
   headSha: string,
-  runGh: RunGh = runGhCommand,
+  runGh: RunGh,
   gitEnv?: Record<string, string>,
 ): Promise<{ ok: true } | { ok: false; detail: string; retryable?: true }> {
+  // `runGh` is the caller's own runner (gate.ts and post.ts spawn only `gh`),
+  // so the trial needs no more `gh` permission than they have.
   let dir: string;
   try {
     dir = await Deno.makeTempDir({ prefix: "review-fleet-prs-trial-" });
@@ -306,7 +307,7 @@ export async function updateBranch(
   };
   // Issue #5691: GitHub's update-branch merges the base server-side, past the
   // delivered-fix guard. Dependabot PRs never reach the worker's branch-update
-  // loop, so this lane runs its own trial merge for an overlapping PR.
+  // loop, so this lane trial-merges a PR itself whenever the base delivered code.
   const result = await requestDeliveredFixCheckedRefresh({
     repo: pr.repo,
     prNumber: pr.number,
@@ -318,6 +319,7 @@ export async function updateBranch(
     source: "review-fleet-prs",
     counterDir: audit.counterDir,
     trialMerge: (head, base, headSha) => trial(pr.repo, head, base, headSha),
+    trialWhenBaseDelivered: true,
   });
   if (result.ok) return { updated: true };
   const error = result.error.message.split("\n")[0]!;

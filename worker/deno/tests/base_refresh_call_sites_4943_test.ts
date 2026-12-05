@@ -15,7 +15,12 @@
  * Uses Australian English throughout (behaviour, colour, organisation).
  */
 
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "@std/assert";
 import { createProductionRunCoreDeps } from "../lib/run_core_production_deps.ts";
 import { createLogger } from "../lib/logger.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
@@ -38,6 +43,13 @@ import {
   readMemory,
 } from "../../../.claude/skills/review-fleet-prs/scripts/upkeep_memory.ts";
 import { fix } from "../commands/fleet_pr_babysitter.ts";
+import {
+  BRANCH_FILES,
+  DELIVERED_FILES,
+  makeTrialOrigin,
+  type TrialBranch,
+  type TrialOrigin,
+} from "./support/review_trial_origin.ts";
 import { BASE_REFRESH_COUNTERS_FILE } from "../lib/repair_base_merge_4943.ts";
 
 /** Run `fn` and return the `[base-refresh]` lines it wrote to console.warn. */
@@ -69,10 +81,14 @@ async function captureBaseRefreshLines<T>(
  */
 async function withInstantTimers<T>(fn: () => Promise<T>): Promise<T> {
   const original = globalThis.setTimeout;
-  // The sleeps on these paths are `setTimeout(resolve, ms)`; nothing else.
-  globalThis.setTimeout =
-    ((handler: () => void, _ms?: number) =>
-      original(handler, 0)) as typeof setTimeout;
+  // The ownership waits are `setTimeout(resolve, ms)` of a few seconds. A real
+  // git call's timeout guard (60 s or more, Issue #619) must stay real, or the
+  // trial merge would time out at once.
+  globalThis.setTimeout = ((handler: () => void, ms?: number) =>
+    original(
+      handler,
+      ms !== undefined && ms >= 30_000 ? ms : 0,
+    )) as typeof setTimeout;
   try {
     return await fn();
   } finally {
@@ -84,7 +100,6 @@ async function withInstantTimers<T>(fn: () => Promise<T>): Promise<T> {
 // (source "review-fleet-prs").
 Deno.test("review-fleet-prs branch update logs source=review-fleet-prs", async () => {
   const fleet = strictRefreshFixture();
-  const trials: unknown[][] = [];
   const auditDir = await Deno.makeTempDir({ prefix: "base_refresh_4943_" });
   try {
     const { value, lines } = await withInstantTimers(() =>
@@ -100,15 +115,9 @@ Deno.test("review-fleet-prs branch update logs source=review-fleet-prs", async (
           { fleetAuthors: ["VibeCoderST"] },
           undefined,
           { auditDir, runId: "base-refresh-4943-test" },
-          undefined,
-          (...args) => {
-            trials.push(args);
-            return Promise.resolve({ ok: true as const });
-          },
         )
       )
     );
-    assertEquals(trials, []);
     assertEquals(lines.length, 1);
     assertStringIncludes(
       lines[0]!,
@@ -120,18 +129,38 @@ Deno.test("review-fleet-prs branch update logs source=review-fleet-prs", async (
   }
 });
 
-for (const clears of [false, true]) {
+/** A strict-base fleet whose PR 10 is the head of `branch` in a real origin. */
+async function fleetOnOrigin(
+  origin: TrialOrigin,
+  branch: TrialBranch,
+  compare: { delivered: string[]; branch: string[] },
+) {
+  return strictRefreshFixture("owner/repo", "main", "VibeCoderST", {
+    head: origin.tips[branch],
+    headRefName: branch,
+    compare,
+  });
+}
+
+// Issue #5691: the reviewer trial-merges a PR whenever its base delivered code,
+// because the compare API's file names cannot show that a clean merge restores
+// an obsolete value through a differently named consumer. Real git, a real
+// origin, and the stateful GitHub fake are the only boundaries.
+for (const branch of ["feature", "stale"] as const) {
   Deno.test(
-    `review-fleet-prs branch update of an overlapping PR ${
-      clears ? "proceeds when" : "is held when"
-    } its own trial merge ${clears ? "clears" : "refuses"} (Issue #5691)`,
+    `review-fleet-prs branch update ${
+      branch === "stale"
+        ? "holds a cross-file replay of a delivered fix"
+        : "refreshes an independent feature"
+    } after its own trial merge (Issue #5691)`,
     async () => {
-      const fleet = strictRefreshFixture("owner/repo", "main", "VibeCoderST", {
-        overlap: true,
-      });
+      const origin = await makeTrialOrigin();
       const auditDir = await Deno.makeTempDir({ prefix: "base_refresh_5691_" });
-      const trials: unknown[][] = [];
       try {
+        const fleet = await fleetOnOrigin(origin, branch, {
+          delivered: DELIVERED_FILES,
+          branch: BRANCH_FILES[branch],
+        });
         const value = await withInstantTimers(() =>
           updateBranch(
             {
@@ -140,44 +169,73 @@ for (const clears of [false, true]) {
               headSha: fleet.head,
               baseRefName: "main",
             },
-            fleet.gh,
+            origin.gh(fleet.gh),
             { fleetAuthors: ["VibeCoderST"] },
             undefined,
             { auditDir, runId: "base-refresh-5691-test" },
             undefined,
-            (...args) => {
-              trials.push(args);
-              return Promise.resolve(
-                clears ? { ok: true as const } : {
-                  ok: false as const,
-                  detail: "delivered-fix guard: restores 30840",
-                },
-              );
-            },
+            origin.trial,
           )
         );
-        assertEquals(trials, [["owner/repo", "feature", "main", fleet.head]]);
-        const puts = fleet.calls.filter((c) => c.includes("PUT"));
-        if (clears) {
+        const puts = fleet.calls.filter((c) => c.includes("--method"));
+        if (branch === "feature") {
           assertEquals(value, { updated: true });
           assertEquals(puts.length, 1);
         } else {
           assert(!value.updated);
           assertEquals(value.held, true);
+          assertEquals(value.retryable, undefined);
           assertStringIncludes(
             value.error,
             "branch refresh held (Issue #5691)",
           );
-          assertStringIncludes(value.error, "restores 30840");
+          assertStringIncludes(value.error, "Delivered-fix guard");
           assertEquals(puts, []);
-          assertEquals(fleet.calls.some((c) => c.includes("--method")), false);
         }
+        assertEquals(origin.cloneDirs.length, 1);
+        await assertRejects(
+          () => Deno.stat(origin.cloneDirs[0]!),
+          Deno.errors.NotFound,
+        );
       } finally {
         await Deno.remove(auditDir, { recursive: true });
+        await origin.dispose();
       }
     },
   );
 }
+
+Deno.test("review-fleet-prs branch update refreshes without a trial when its base delivered nothing the guard reads (Issue #5691)", async () => {
+  const origin = await makeTrialOrigin();
+  const auditDir = await Deno.makeTempDir({ prefix: "base_refresh_5691_" });
+  try {
+    const fleet = await fleetOnOrigin(origin, "stale", {
+      delivered: ["docs/notes.md", "package-lock.json"],
+      branch: BRANCH_FILES.stale,
+    });
+    const value = await withInstantTimers(() =>
+      updateBranch(
+        {
+          repo: "owner/repo",
+          number: 10,
+          headSha: fleet.head,
+          baseRefName: "main",
+        },
+        origin.gh(fleet.gh),
+        { fleetAuthors: ["VibeCoderST"] },
+        undefined,
+        { auditDir, runId: "base-refresh-5691-docs" },
+        undefined,
+        origin.trial,
+      )
+    );
+    assertEquals(value, { updated: true });
+    assertEquals(origin.cloneDirs, []);
+  } finally {
+    await Deno.remove(auditDir, { recursive: true });
+    await origin.dispose();
+  }
+});
 
 /** A PR the babysitter sees as behind its base, with CI green. */
 const BEHIND_PR = {
@@ -693,77 +751,114 @@ Deno.test("updateBranchOnce treats a PR read without its branch name as a retrya
   }
 });
 
-// A trial that could not run carries `retryable` and is skipped; a trial that
-// ran and was refused is recorded at that head (Issue #5691). The trial's
-// flag, not its wording, decides: the real trial sets it on each of these
-// causes (review_fleet_prs_trial_merge_5691_test.ts).
-for (
-  const [label, detail, retryable] of [
-    [
-      "could not run",
-      "trial merge could not fetch origin/feature: network",
-      true,
-    ],
-    [
-      "guard could not run",
-      "delivered-fix guard (Issue #5691) could not run: git grep timed out",
-      true,
-    ],
-    [
-      "failed without conflicting",
-      "trial merge of main into feature failed: fatal: unable to write index",
-      true,
-    ],
-    ["was refused", "trial merge of main into feature conflicted", false],
-  ] as const
-) {
+// A trial that could not run is skipped and retried at the same head; a trial
+// that ran and refused the head is recorded at it (Issue #5691). Each cause is
+// the real trial's: a clone the GitHub boundary refuses, a clean merge that
+// restores the delivered cap, and a conflicting merge.
+const onceArgs = (
+  fleet: Awaited<ReturnType<typeof fleetOnOrigin>>,
+  dir: string,
+) => ({
+  pr: {
+    repo: "owner/repo",
+    number: 10,
+    headSha: fleet.head,
+    baseRefName: "main",
+  },
+  audit: { auditDir: `${dir}/audit`, runId: "base-refresh-5691-trial" },
+});
+
+Deno.test("updateBranchOnce skips a head whose clone failed without recording it, and refreshes it on the next pass (Issue #5691)", async () => {
+  const origin = await makeTrialOrigin();
+  const dir = await Deno.makeTempDir({ prefix: "base_refresh_5691_trial_" });
+  try {
+    const fleet = await fleetOnOrigin(origin, "feature", {
+      delivered: DELIVERED_FILES,
+      branch: BRANCH_FILES.feature,
+    });
+    const { pr, audit } = onceArgs(fleet, dir);
+    const offline = (args: string[]) =>
+      args[0] === "repo" && args[1] === "clone"
+        ? Promise.reject(new Error("clone refused: network down"))
+        : fleet.gh(args);
+    const first = await withInstantTimers(() =>
+      updateBranchOnce(
+        pr,
+        dir,
+        offline,
+        { fleetAuthors: ["VibeCoderST"] },
+        undefined,
+        audit,
+        undefined,
+      )
+    );
+    // The default trial clones through the offline `gh`, which refuses.
+    assertEquals(first, undefined);
+    assertEquals(fleet.calls.some((c) => c.includes("--method")), false);
+    assertEquals(await readMemory(dir, FAILED_FILE), {});
+    const later = await withInstantTimers(() =>
+      updateBranchOnce(
+        pr,
+        dir,
+        origin.gh(fleet.gh),
+        { fleetAuthors: ["VibeCoderST"] },
+        undefined,
+        audit,
+        origin.trial,
+      )
+    );
+    assertEquals(later, { updated: true });
+    assertEquals(fleet.calls.filter((c) => c.includes("--method")).length, 1);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+    await origin.dispose();
+  }
+});
+
+for (const refused of ["stale", "conflict"] as const) {
   Deno.test(
-    `updateBranchOnce ${
-      retryable ? "skips without recording" : "records at the head"
-    } when the trial merge ${label} (Issue #5691)`,
+    `updateBranchOnce records a head at which the trial ${
+      refused === "stale" ? "found a restored delivered fix" : "conflicted"
+    } and does not retry it (Issue #5691)`,
     async () => {
-      const fleet = strictRefreshFixture("owner/repo", "main", "VibeCoderST", {
-        overlap: true,
-      });
+      const origin = await makeTrialOrigin();
       const dir = await Deno.makeTempDir({
         prefix: "base_refresh_5691_trial_",
       });
       try {
-        const value = await withInstantTimers(() =>
-          updateBranchOnce(
-            {
-              repo: "owner/repo",
-              number: 10,
-              headSha: fleet.head,
-              baseRefName: "main",
-            },
-            dir,
-            fleet.gh,
-            { fleetAuthors: ["VibeCoderST"] },
-            undefined,
-            { auditDir: `${dir}/audit`, runId: "base-refresh-5691-trial" },
-            () =>
-              Promise.resolve(
-                retryable
-                  ? { ok: false as const, detail, retryable: true as const }
-                  : { ok: false as const, detail },
-              ),
-          )
+        const fleet = await fleetOnOrigin(origin, refused, {
+          delivered: DELIVERED_FILES,
+          branch: BRANCH_FILES[refused],
+        });
+        const { pr, audit } = onceArgs(fleet, dir);
+        const run = () =>
+          withInstantTimers(() =>
+            updateBranchOnce(
+              pr,
+              dir,
+              origin.gh(fleet.gh),
+              { fleetAuthors: ["VibeCoderST"] },
+              undefined,
+              audit,
+              origin.trial,
+            )
+          );
+        const value = await run();
+        assert(value !== undefined && !value.updated);
+        assertEquals(value.held, true);
+        assertStringIncludes(
+          value.error,
+          refused === "stale" ? "Delivered-fix guard" : "conflict",
         );
-        assertEquals(fleet.calls.some((c) => c.includes("PUT")), false);
-        if (retryable) {
-          assertEquals(value, undefined);
-          assertEquals(await readMemory(dir, FAILED_FILE), {});
-        } else {
-          assert(value !== undefined && !value.updated);
-          assertEquals(value.held, true);
-          assertStringIncludes(value.error, detail);
-          assertEquals(await readMemory(dir, FAILED_FILE), {
-            "owner/repo#10 branch-update": fleet.head,
-          });
-        }
+        assertEquals(fleet.calls.some((c) => c.includes("--method")), false);
+        assertEquals(await readMemory(dir, FAILED_FILE), {
+          "owner/repo#10 branch-update": fleet.head,
+        });
+        assertEquals(await run(), undefined);
+        assertEquals(origin.cloneDirs.length, 1);
       } finally {
         await Deno.remove(dir, { recursive: true });
+        await origin.dispose();
       }
     },
   );

@@ -11,13 +11,13 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { trialMergeInTempClone } from "../../../.claude/skills/review-fleet-prs/scripts/branch_update.ts";
-import { commit, git, head, write } from "./support/delivered_fix_fixture.ts";
+import { git } from "./support/delivered_fix_fixture.ts";
+import { makeTrialOrigin } from "./support/review_trial_origin.ts";
 import { NO_HOST_GIT_CONFIG } from "./support/no_host_git_config.ts";
 
 const REPO = "o/r";
 
 interface Origin {
-  root: string;
   bare: string;
   featureSha: string;
   /** Directories the fake `gh repo clone` was asked to clone into. */
@@ -28,73 +28,22 @@ interface Origin {
 /**
  * A bare origin with `main` (which delivered the cap fix after the branches
  * were cut), `feature` (an independent file) and `stale` (a consumer that
- * still uses the obsolete cap).
+ * still uses the obsolete cap). The fake `gh repo clone` runs a real
+ * `git clone`.
  */
-async function makeOrigin(root: string): Promise<Origin> {
-  const work = `${root}/work`;
-  const bare = `${root}/origin.git`;
-  await Deno.mkdir(work);
-  await Deno.mkdir(bare);
-  await git(work, ["init", "-q"]);
-  await git(work, ["symbolic-ref", "HEAD", "refs/heads/main"]);
-  await git(work, ["config", "user.name", "t"]);
-  await git(work, ["config", "user.email", "t@example.com"]);
-  await write(work, {
-    "src/budget.ts": "export const CAP = 30_840;\n",
-    "src/budget_test.ts":
-      'import { assertEquals } from "@std/assert";\nimport { CAP } from "./budget.ts";\n\nassertEquals(CAP, 30_840);\n',
-  });
-  await commit(work, "Seed the cap");
-  await git(work, ["checkout", "-q", "-b", "feature"]);
-  await write(work, { "src/independent.ts": "export const OTHER = true;\n" });
-  await commit(work, "Add an independent file");
-  const featureSha = await head(work);
-  await git(work, ["checkout", "-q", "-b", "stale", "main"]);
-  await write(work, {
-    "src/replay.ts": "export const REPLAY_BUDGET = 30_840;\n",
-    "src/replay_test.ts":
-      'import { assertEquals } from "@std/assert";\nimport { REPLAY_BUDGET } from "./replay.ts";\n\nassertEquals(REPLAY_BUDGET, 30_840);\n',
-  });
-  await commit(work, "Add the replay budget");
-  await git(work, ["checkout", "-q", "main"]);
-  await write(work, {
-    "src/budget.ts": "export const CAP = 2_200;\n",
-    "src/budget_test.ts":
-      'import { assertEquals } from "@std/assert";\nimport { CAP } from "./budget.ts";\n\nassertEquals(CAP, 2_200);\n',
-  });
-  await commit(work, "Deliver the cap fix (Issue #1)");
-  await git(bare, ["init", "-q", "--bare"]);
-  await git(work, ["remote", "add", "origin", bare]);
-  await git(work, ["push", "-q", "origin", "main", "feature", "stale"]);
-
-  const cloneDirs: string[] = [];
-  const runGh = async (args: string[]): Promise<string> => {
-    if (args[0] === "repo" && args[1] === "clone" && args[2] === REPO) {
-      const dir = args[3]!;
-      cloneDirs.push(dir);
-      const out = await new Deno.Command("git", {
-        args: ["clone", "--no-checkout", "--quiet", bare, dir],
-        stdin: "null",
-        stdout: "piped",
-        stderr: "piped",
-        env: NO_HOST_GIT_CONFIG,
-      }).output();
-      if (out.code !== 0) {
-        throw new Error(new TextDecoder().decode(out.stderr));
-      }
-      return "";
-    }
-    throw new Error(`unexpected gh call: ${args.join(" ")}`);
-  };
-  return { root, bare, featureSha, cloneDirs, runGh };
-}
-
 async function withOrigin(run: (origin: Origin) => Promise<void>) {
-  const root = await Deno.makeTempDir({ prefix: "trial-merge-5691-" });
+  const origin = await makeTrialOrigin();
   try {
-    await run(await makeOrigin(root));
+    await run({
+      bare: origin.bare,
+      featureSha: origin.tips.feature,
+      cloneDirs: origin.cloneDirs,
+      runGh: origin.gh((args) =>
+        Promise.reject(new Error(`unexpected gh call: ${args.join(" ")}`))
+      ),
+    });
   } finally {
-    await Deno.remove(root, { recursive: true });
+    await origin.dispose();
   }
 }
 

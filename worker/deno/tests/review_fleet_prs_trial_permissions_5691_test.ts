@@ -1,0 +1,97 @@
+/**
+ * The reviewer's trial merge runs under the Deno permissions `run.sh` launches
+ * `gate.ts` and `post.ts` with (Issue #5691): the trial spawns `git` and its
+ * runner reads timeout and audit settings from the environment, so a launch
+ * line that omits them makes every trial fail as "could not run", retried
+ * for ever. The flags are read from `run.sh` itself, so the test exercises the
+ * shipped invocation, with real git against a disposable origin.
+ *
+ * Uses Australian English throughout (behaviour, colour, organisation, etc.).
+ */
+
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import { makeTrialOrigin } from "./support/review_trial_origin.ts";
+import { NO_HOST_GIT_CONFIG } from "./support/no_host_git_config.ts";
+
+const RUN_SH = new URL(
+  "../../../.claude/skills/review-fleet-prs/scripts/run.sh",
+  import.meta.url,
+).pathname;
+const HARNESS = new URL(
+  "./fixtures/review_trial_under_permissions.ts",
+  import.meta.url,
+).pathname;
+
+/** The `--allow-*` flags `run.sh` passes to `deno run <script>`. */
+function launchPermissions(runSh: string, script: string): string[] {
+  const line = new RegExp(
+    `deno run((?:[\\s\\\\]+--allow-[^\\s\\\\]+)+)[\\s\\\\]+${
+      script.replace(".", "\\.")
+    }`,
+  ).exec(runSh);
+  assert(line, `run.sh has no deno run line for ${script}`);
+  return line[1]!.split(/[\s\\]+/).filter((flag) => flag !== "");
+}
+
+for (const script of ["gate.ts", "post.ts"]) {
+  Deno.test(`the trial merge clears an independent branch and refuses a cross-file replay under the permissions run.sh gives ${script} (Issue #5691)`, async () => {
+    const permissions = launchPermissions(
+      await Deno.readTextFile(RUN_SH),
+      script,
+    );
+    assert(
+      permissions.some((flag) => flag.startsWith("--allow-run=")),
+      permissions.join(" "),
+    );
+    const origin = await makeTrialOrigin("main", {
+      feature: "feature",
+      stale: "stale",
+      conflict: "conflict",
+    });
+    const bin = await Deno.makeTempDir({ prefix: "trial-permissions-bin-" });
+    try {
+      // The real `gh repo clone`, answered from the disposable origin.
+      await Deno.writeTextFile(
+        `${bin}/gh`,
+        `#!/bin/sh\n[ "$1 $2" = "repo clone" ] || { echo "unexpected gh $*" >&2; exit 2; }\n` +
+          `exec git clone --no-checkout --quiet "${origin.bare}" "$4"\n`,
+      );
+      await Deno.chmod(`${bin}/gh`, 0o755);
+      const out = await new Deno.Command(Deno.execPath(), {
+        args: [
+          "run",
+          ...permissions,
+          HARNESS,
+          "main",
+          `feature=${origin.tips.feature}`,
+          `stale=${origin.tips.stale}`,
+        ],
+        env: {
+          ...NO_HOST_GIT_CONFIG,
+          PATH: `${bin}:${Deno.env.get("PATH") ?? ""}`,
+          HOME: bin,
+        },
+        stdin: "null",
+        stdout: "piped",
+        stderr: "piped",
+      }).output();
+      const stdout = new TextDecoder().decode(out.stdout);
+      const stderr = new TextDecoder().decode(out.stderr);
+      assert(out.success, stdout + stderr);
+      const [feature, stale] = stdout.trim().split("\n").map((line) =>
+        JSON.parse(line)
+      );
+      assertEquals(feature, { ok: true }, stderr);
+      assertEquals(stale.ok, false);
+      assertEquals(
+        stale.retryable,
+        undefined,
+        "a refusal, not a trial that could not run",
+      );
+      assertStringIncludes(stale.detail, "Delivered-fix guard");
+    } finally {
+      await Deno.remove(bin, { recursive: true });
+      await origin.dispose();
+    }
+  });
+}

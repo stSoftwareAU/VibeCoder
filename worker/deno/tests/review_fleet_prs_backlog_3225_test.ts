@@ -346,14 +346,11 @@ function answerDeliveredFix(
   }
   return isCompare(args) ? "[]" : undefined;
 }
-/** The readiness read ran, after a compare call and the delivered-fix read. */
-function assertReadinessReached(calls: string[][]) {
-  const read = calls.findIndex(isDeliveredFixRead);
-  const compare = calls.findIndex(isCompare);
-  const ready = calls.findIndex((args) =>
+/** The PR's readiness state was read: a `pr view` that is not the delivered-fix read. */
+function readinessWasRead(calls: string[][]): boolean {
+  return calls.some((args) =>
     args[0] === "pr" && args[1] === "view" && !isDeliveredFixRead(args)
   );
-  assertEquals(read >= 0 && compare > read && ready > compare, true);
 }
 
 Deno.test("updateBranch refuses an unreadable ready state before requesting an update (Issue #4613)", async () => {
@@ -378,7 +375,7 @@ Deno.test("updateBranch refuses an unreadable ready state before requesting an u
     (result as { error: string }).error,
     "PR base or head changed before branch update",
   );
-  assertReadinessReached(calls);
+  assertEquals(readinessWasRead(calls), true);
   assertEquals(
     calls.some((args) => args.some((arg) => arg.endsWith("/update-branch"))),
     false,
@@ -411,7 +408,7 @@ Deno.test("updateBranchOnce refuses an unreadable ready state before the update 
       { auditDir: `${dir}/audit`, runId: "reviewer:test" },
     );
     assertEquals(result, undefined);
-    assertReadinessReached(calls);
+    assertEquals(readinessWasRead(calls), true);
     assertEquals(
       calls.some((args) => args.some((arg) => arg.endsWith("/update-branch"))),
       false,
@@ -578,8 +575,8 @@ Deno.test("pass: unreadable refresh policy is logged as a retryable skip (Issue 
       second.calls.some((c) => c[0] === "pr" && c[1] === "view"),
       true,
     );
-    assertReadinessReached(first.calls);
-    assertReadinessReached(second.calls);
+    assertEquals(readinessWasRead(first.calls), true);
+    assertEquals(readinessWasRead(second.calls), true);
   } finally {
     await Deno.remove(dir, { recursive: true });
   }

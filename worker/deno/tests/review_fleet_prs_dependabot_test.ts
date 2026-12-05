@@ -17,6 +17,11 @@ import {
 } from "../../../.claude/skills/review-fleet-prs/scripts/gate.ts";
 
 import { strictRefreshFixture } from "./support/strict_refresh_fixture.ts";
+import {
+  BRANCH_FILES,
+  DELIVERED_FILES,
+  makeTrialOrigin,
+} from "./support/review_trial_origin.ts";
 
 const HEAD_SHA = "a".repeat(40);
 const NEXT_HEAD_SHA = "b".repeat(40);
@@ -64,7 +69,11 @@ async function upkeep(
   prs: SearchPr[],
   dir: string,
   refusal?: string,
-  options: { overlap?: boolean; deliveredFixTrial?: DeliveredFixTrial } = {},
+  options: {
+    compare?: { delivered: string[]; branch: string[] };
+    clone?: (args: string[]) => Promise<string>;
+    deliveredFixTrial?: DeliveredFixTrial;
+  } = {},
 ) {
   const calls: string[][] = [];
   const result = await pass(new Set(["o/r"]), new Set(["nleck"]), "nleck", {
@@ -102,13 +111,17 @@ async function upkeep(
       if (args[0] === "api" && args[1]?.includes("/branches/")) {
         return Promise.resolve('{"protection":null}');
       }
-      if (args[0] === "repo" && args[1] === "clone" && options.overlap) {
-        return Promise.reject(new Error("clone refused: network down"));
+      if (args[0] === "repo" && args[1] === "clone" && options.clone) {
+        return options.clone(args);
       }
       if (args[0] === "api" && args[1]?.includes("/compare/")) {
-        return Promise.resolve(
-          options.overlap ? JSON.stringify(["src/budget.ts"]) : "[]",
-        );
+        // `head...base` is what the base delivered; `base...head` the branch's.
+        const delivered = /\/compare\/[0-9a-f]{40}\.\.\./.test(args[1]);
+        return Promise.resolve(JSON.stringify(
+          options.compare
+            ? (delivered ? options.compare.delivered : options.compare.branch)
+            : [],
+        ));
       }
       if (args[3]?.endsWith("/update-branch") && refusal) {
         return Promise.reject(new Error(refusal));
@@ -213,26 +226,43 @@ Deno.test("Dependabot upkeep leaves unapproved, stale, other-reviewer, draft and
   }
 });
 
-Deno.test("Dependabot upkeep holds an overlapping behind head the trial merge cannot clear, once per head (Issue #5691)", async () => {
+const approvedAt = (sha: string) => ({
+  nodes: [{
+    author: { login: "nleck" },
+    state: "APPROVED",
+    body: "",
+    commit: { oid: sha },
+  }],
+});
+
+const updateRequested = (calls: string[][]) =>
+  calls.some((c) => c[3]?.endsWith("/update-branch"));
+
+// Issue #5691: the base delivered the cap fix and the Dependabot branch adds a
+// consumer of the obsolete cap under another file name, so the compare API's
+// file names do not overlap. Real git, a real origin and the stateful GitHub
+// fake are the only boundaries.
+Deno.test("Dependabot upkeep holds a cross-file replay of a delivered fix once per head (Issue #5691)", async () => {
   const dir = await Deno.makeTempDir();
+  const origin = await makeTrialOrigin("Develop", {
+    feature: "dependabot/npm_and_yarn/w",
+    stale: "dependabot/npm_and_yarn/x",
+    conflict: "dependabot/npm_and_yarn/y",
+  });
   try {
+    const sha = origin.tips.stale;
     const behind = pr({
       mergeStateStatus: "BEHIND",
-      reviews: approved,
+      headRefOid: sha,
+      reviews: approvedAt(sha),
       autoMergeRequest: { enabledAt: "t" },
     });
-    const trials: unknown[][] = [];
-    const deliveredFixTrial: DeliveredFixTrial = (...args) => {
-      trials.push(args);
-      return Promise.resolve({
-        ok: false as const,
-        detail: "Delivered-fix guard (Issue #5691): restores 30840",
-      });
+    const options = {
+      compare: { delivered: DELIVERED_FILES, branch: BRANCH_FILES.stale },
+      clone: origin.gh(() => Promise.reject(new Error("only clones"))),
+      deliveredFixTrial: origin.trial,
     };
-    const first = await upkeep([behind], dir, undefined, {
-      overlap: true,
-      deliveredFixTrial,
-    });
+    const first = await upkeep([behind], dir, undefined, options);
     assertEquals(first.result.upkeep.length, 1);
     const line = first.result.upkeep[0]!;
     assert(
@@ -241,106 +271,60 @@ Deno.test("Dependabot upkeep holds an overlapping behind head the trial merge ca
       ),
       line,
     );
-    assertStringIncludes(
-      line,
-      "overlaps a fix the base delivered (src/budget.ts)",
-    );
-    assertStringIncludes(line, "restores 30840");
-    assertEquals(trials, [[
-      "o/r",
-      "dependabot/npm_and_yarn/x",
-      "Develop",
-      HEAD_SHA,
-    ]]);
-    assertEquals(
-      first.calls.some((c) => c[3]?.endsWith("/update-branch")),
-      false,
-    );
-    const second = await upkeep([behind], dir, undefined, {
-      overlap: true,
-      deliveredFixTrial,
-    });
+    assertStringIncludes(line, "Delivered-fix guard");
+    assertEquals(updateRequested(first.calls), false);
+    const second = await upkeep([behind], dir, undefined, options);
     assertEquals(second.result.upkeep, []);
-    assertEquals(trials.length, 1);
-    assertEquals(
-      second.calls.some((c) => c[3]?.endsWith("/update-branch")),
-      false,
-    );
+    assertEquals(updateRequested(second.calls), false);
+    assertEquals(origin.cloneDirs.length, 1, "a recorded head is not retried");
   } finally {
+    await origin.dispose();
     await Deno.remove(dir, { recursive: true });
   }
 });
 
-Deno.test("Dependabot upkeep retries an overlapping behind head whose trial merge could not run (Issue #5691)", async () => {
+Deno.test("Dependabot upkeep retries a head whose trial could not clone, records no failure, and refreshes it once the clone works (Issue #5691)", async () => {
   const dir = await Deno.makeTempDir();
+  const origin = await makeTrialOrigin("Develop", {
+    feature: "dependabot/npm_and_yarn/x",
+    stale: "dependabot/npm_and_yarn/y",
+    conflict: "dependabot/npm_and_yarn/z",
+  });
   try {
+    const sha = origin.tips.feature;
     const behind = pr({
       mergeStateStatus: "BEHIND",
-      reviews: approved,
+      headRefOid: sha,
+      reviews: approvedAt(sha),
       autoMergeRequest: { enabledAt: "t" },
     });
-    const first = await upkeep([behind], dir, undefined, { overlap: true });
-    const second = await upkeep([behind], dir, undefined, { overlap: true });
-    for (const { calls, result } of [first, second]) {
+    const compare = {
+      delivered: DELIVERED_FILES,
+      branch: BRANCH_FILES.feature,
+    };
+    const offline = {
+      compare,
+      clone: () => Promise.reject(new Error("clone refused: network down")),
+    };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { calls, result } = await upkeep([behind], dir, undefined, offline);
       assertEquals(result.upkeep, []);
-      assertEquals(calls.some((c) => c[3]?.endsWith("/update-branch")), false);
+      assertEquals(updateRequested(calls), false);
     }
-    const clones = [...first.calls, ...second.calls].filter((c) =>
-      c[0] === "repo" && c[1] === "clone"
+    await assertRejects(
+      () => Deno.readTextFile(`${dir}/dependabot-failed.json`),
+      Deno.errors.NotFound,
     );
-    assertEquals(clones.length, 2);
+    const online = await upkeep([behind], dir, undefined, {
+      compare,
+      clone: origin.gh(() => Promise.reject(new Error("only clones"))),
+      deliveredFixTrial: origin.trial,
+    });
+    assertEquals(online.result.upkeep, ["o/r#30 branch update requested"]);
+    assertEquals(updateRequested(online.calls), true);
   } finally {
+    await origin.dispose();
     await Deno.remove(dir, { recursive: true });
-  }
-});
-
-Deno.test("Dependabot upkeep retries a head whose delivered-fix guard or trial merge could not run, and records no failure (Issue #5691)", async () => {
-  for (
-    const detail of [
-      "delivered-fix guard (Issue #5691) could not run: git grep timed out",
-      "trial merge of Develop into dependabot/npm_and_yarn/x failed: fatal: unable to write new index file",
-    ]
-  ) {
-    const dir = await Deno.makeTempDir();
-    try {
-      const behind = pr({
-        mergeStateStatus: "BEHIND",
-        reviews: approved,
-        autoMergeRequest: { enabledAt: "t" },
-      });
-      let trials = 0;
-      const deliveredFixTrial: DeliveredFixTrial = () => {
-        trials++;
-        return Promise.resolve({
-          ok: false as const,
-          detail,
-          retryable: true as const,
-        });
-      };
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const { calls, result } = await upkeep([behind], dir, undefined, {
-          overlap: true,
-          deliveredFixTrial,
-        });
-        assertEquals(result.upkeep, [], detail);
-        assertEquals(
-          calls.some((c) => c[3]?.endsWith("/update-branch")),
-          false,
-        );
-      }
-      assertEquals(trials, 2, detail);
-      let failed: Record<string, string> = {};
-      try {
-        failed = JSON.parse(
-          await Deno.readTextFile(`${dir}/dependabot-failed.json`),
-        );
-      } catch (error) {
-        if (!(error instanceof Deno.errors.NotFound)) throw error;
-      }
-      assertEquals(failed, {}, detail);
-    } finally {
-      await Deno.remove(dir, { recursive: true });
-    }
   }
 });
 
@@ -463,10 +447,10 @@ echo "$2"
       "run",
       ...(options.restricted
         ? [
-          "--allow-run=gh,osascript",
+          "--allow-run=gh,git,osascript",
           "--allow-read",
           "--allow-write",
-          "--allow-env=HOME,XDG_STATE_HOME",
+          "--allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED",
         ]
         : ["--allow-all"]),
       new URL(

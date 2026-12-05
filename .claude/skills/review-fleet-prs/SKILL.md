@@ -205,9 +205,12 @@ escalation.
    or the bounded owner expires. Other bases retain the existing updater
    behaviour; merge-queue bases are not refreshed just for being behind.
    Before requesting a behind-branch refresh the reviewer checks the PR
-   against fixes its base delivered (Issue #5691): an independent PR is
-   refreshed as before, with no trial; an overlapping or uncheckable PR is
-   trial-merged in a temporary clone and refreshed only if the trial clears. A
+   against fixes its base delivered (Issue #5691): a PR is
+   trial-merged first, in a temporary clone (no push), whenever its base
+   delivered code or tests (or that could not be read), because a file-name
+   overlap check cannot see a clean merge that restores an obsolete
+   value through a differently named consumer; the PR is refreshed only if the
+   trial clears, and no CI runs for the trial. A
    trial that ran and was refused holds the PR (upkeep reports it as held for
    the delivered-fix check) and is not retried at that head; a trial that could
    not run, or a PR view that could not be read, is skipped
@@ -299,7 +302,7 @@ ones behind it.
    with the Bash tool's `run_in_background: true`:
 
    ```bash
-   deno run --allow-run=gh --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME gate.ts --watch=300 [--repo=owner/name] [--limit=5]
+   deno run --allow-run=gh,git --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED gate.ts --watch=300 [--repo=owner/name] [--limit=5]
    ```
 
 2. Do nothing until it finishes: you are re-invoked when it exits. Do not
@@ -427,7 +430,7 @@ reviewer's reply>}` to a file in the scratchpad and run, from this skill's
 `scripts/` directory:
 
 ```bash
-deno run --allow-run=gh,osascript --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME post.ts --input=<file> --reviewer=<reviewer-login> --config=<config-path>
+deno run --allow-run=gh,git,osascript --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED post.ts --input=<file> --reviewer=<reviewer-login> --config=<config-path>
 ```
 
 Use the reviewer login and config path from the gate command. When the round's

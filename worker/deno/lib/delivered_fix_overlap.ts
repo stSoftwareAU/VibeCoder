@@ -185,6 +185,22 @@ async function compareFiles(
   return { files: parsed };
 }
 
+/** Why the compare cannot run for these refs, or undefined when it can. */
+function unusableTarget(
+  repo: string,
+  baseBranch: string,
+  headBranch: string,
+): string | undefined {
+  if (!REPO_PATTERN.test(repo)) return `invalid repo '${repo}'`;
+  try {
+    assertSafeGitRef(baseBranch, "base branch");
+    assertSafeGitRef(headBranch, "head branch");
+  } catch (error) {
+    return firstLine(messageOf(error));
+  }
+  return undefined;
+}
+
 /**
  * Fetch both sides of the comparison from the GitHub compare API and classify
  * them. `head...base` lists what the base delivered since the merge base;
@@ -197,15 +213,8 @@ export async function fetchDeliveredFixOverlap(
   headBranch: string,
   gh: (args: string[]) => Promise<string>,
 ): Promise<DeliveredFixOverlap> {
-  if (!REPO_PATTERN.test(repo)) {
-    return { status: "unknown", detail: `invalid repo '${repo}'` };
-  }
-  try {
-    assertSafeGitRef(baseBranch, "base branch");
-    assertSafeGitRef(headBranch, "head branch");
-  } catch (error) {
-    return { status: "unknown", detail: firstLine(messageOf(error)) };
-  }
+  const unusable = unusableTarget(repo, baseBranch, headBranch);
+  if (unusable !== undefined) return { status: "unknown", detail: unusable };
   try {
     const delivered = await compareFiles(repo, headBranch, baseBranch, gh);
     if ("detail" in delivered) {
@@ -219,6 +228,53 @@ export async function fetchDeliveredFixOverlap(
       complete: delivered.files.length < COMPARE_FILE_LIMIT &&
         branch.files.length < COMPARE_FILE_LIMIT,
     });
+  } catch (error) {
+    return { status: "unknown", detail: firstLine(messageOf(error)) };
+  }
+}
+
+/** What the base delivered since a branch's merge base, for a caller that has a clone. */
+export type DeliveredFixChanges =
+  /** Code or test paths the delivered-fix guard reads, sorted and deduplicated. */
+  | { status: "delivered"; files: string[] }
+  /** Nothing the delivered-fix guard reads: the guard cannot find a regression. */
+  | { status: "none" }
+  /** The delivered files could not be listed. */
+  | { status: "unknown"; detail: string };
+
+/**
+ * Whether the base delivered any path the delivered-fix guard reads since the
+ * branch's merge base, from one compare of `head...base`. Unlike
+ * {@link fetchDeliveredFixOverlap} it never compares the branch's own files:
+ * a file-name match cannot show a branch independent of a delivered fix, since
+ * a consumer of a replaced value can sit in a file with a different name.
+ * Only a caller that can then trial-merge the branch uses it. Never throws.
+ */
+export async function fetchDeliveredFixChanges(
+  repo: string,
+  baseBranch: string,
+  headBranch: string,
+  gh: (args: string[]) => Promise<string>,
+): Promise<DeliveredFixChanges> {
+  const unusable = unusableTarget(repo, baseBranch, headBranch);
+  if (unusable !== undefined) return { status: "unknown", detail: unusable };
+  try {
+    const delivered = await compareFiles(repo, headBranch, baseBranch, gh);
+    if ("detail" in delivered) {
+      return { status: "unknown", detail: delivered.detail };
+    }
+    const files = [
+      ...new Set(delivered.files.filter((path) => !isExcludedPath(path))),
+    ].sort();
+    if (files.length > 0) return { status: "delivered", files };
+    if (delivered.files.length >= COMPARE_FILE_LIMIT) {
+      return {
+        status: "unknown",
+        detail: `compare file list may be truncated at GitHub's ` +
+          `${COMPARE_FILE_LIMIT}-file limit; no code or test path was listed`,
+      };
+    }
+    return { status: "none" };
   } catch (error) {
     return { status: "unknown", detail: firstLine(messageOf(error)) };
   }
