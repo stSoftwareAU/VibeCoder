@@ -276,9 +276,16 @@ fakes.
   - A second post-fix run of 81 tests passed with 0 failed: the permissions,
     trial-merge, overlap, refresh, integration-manifest and time-budget suites.
   - `deno fmt`, `deno lint` and `deno check` ran clean on the changed files.
-- **Full gate:** `./quality.sh` exceeded its 1500s bound (exit 124). Every
-  stage it reached passed: the chokepoint and hygiene checks, completeness
-  125.5s, source targets, mermaid, markdownlint, semgrep, gitleaks and the
-  release-tag ruleset. The later stages did not finish.
-
-<!-- vibe-quality-gate-skipped reason="./quality.sh overran its 1500s bound after every stage it reached passed; the remaining run budget could not cover a second run" -->
+- **Full unit suite:** `deno task test:unit` (the worker's pre-push command)
+  passed both passes on `9606f992c`. The 11 test files this PR changes also
+  passed under the pre-flight gate's cleared environment (`env -i` with only
+  `PATH`, `HOME`, `USER`, `TMPDIR`, `DENO_DIR` and `LANG`): 150 passed,
+  0 failed.
+- **Full gate:** `./quality.sh` passed on `9606f992c`. Config integration and
+  checkov were skipped because their tools are not on this host. CI's checkov
+  job stays authoritative.
+- **Earlier pre-push block:** a previous attempt's pre-push gate failed on
+  `worker/deno/tests/fleet_experiment_synthetic_test.ts` ("a large sample with
+  a clear price gap gives the control as leading arm"). This PR changes neither
+  that test nor the code it covers. It passed in 3 of 3 runs here and in the
+  full unit run above.
