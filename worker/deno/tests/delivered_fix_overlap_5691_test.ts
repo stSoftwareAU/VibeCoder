@@ -5,7 +5,7 @@ import { assert, assertEquals } from "@std/assert";
 import {
   classifyDeliveredFixOverlap,
   COMPARE_FILE_LIMIT,
-  fetchDeliveredFixChanges,
+  describeDeliveredFixOverlap,
   fetchDeliveredFixOverlap,
 } from "../lib/delivered_fix_overlap.ts";
 
@@ -70,7 +70,7 @@ Deno.test("classify: overlap files are sorted and deduplicated", () => {
   );
 });
 
-Deno.test("classify: unrelated branch and excluded docs are independent", () => {
+Deno.test("classify: an unrelated code file is shared-code, not independent", () => {
   assertEquals(
     classifyDeliveredFixOverlap({
       deliveredFiles: REAL_DELIVERED,
@@ -80,7 +80,84 @@ Deno.test("classify: unrelated branch and excluded docs are independent", () => 
       ],
       complete: true,
     }),
+    {
+      status: "shared-code",
+      files: [
+        "worker/deno/lib/delivered_fix_guard.ts",
+        "worker/deno/lib/prompt_builder.ts",
+        "worker/deno/lib/prompt_manager.ts",
+        "worker/deno/tests/ci_fix_prompt_v4_test.ts",
+        "worker/deno/tests/delivered_fix_parity_5691_test.ts",
+      ],
+    },
+  );
+});
+
+Deno.test("classify: a branch that changes only excluded paths is independent", () => {
+  assertEquals(
+    classifyDeliveredFixOverlap({
+      deliveredFiles: REAL_DELIVERED,
+      branchFiles: ["docs/notes.md", "README.md", "deno.lock"],
+      complete: true,
+    }),
     { status: "independent" },
+  );
+});
+
+Deno.test("classify: a base that delivered only excluded paths is independent", () => {
+  assertEquals(
+    classifyDeliveredFixOverlap({
+      deliveredFiles: ["docs/MERGE.md", "README.md", "deno.lock"],
+      branchFiles: ["src/replay.ts", "src/replay_test.ts"],
+      complete: true,
+    }),
+    { status: "independent" },
+  );
+});
+
+Deno.test("classify: a cross-file consumer is shared-code naming the delivered files", () => {
+  assertEquals(
+    classifyDeliveredFixOverlap({
+      deliveredFiles: ["src/budget_test.ts", "src/budget.ts", "docs/a.md"],
+      branchFiles: ["src/replay.ts", "src/replay_test.ts"],
+      complete: true,
+    }),
+    { status: "shared-code", files: ["src/budget.ts", "src/budget_test.ts"] },
+  );
+});
+
+Deno.test("classify: shared-code with an incomplete list is still shared-code", () => {
+  const deliveredFiles = [
+    "src/budget.ts",
+    ...Array.from(
+      { length: COMPARE_FILE_LIMIT - 1 },
+      (_, i) => `docs/page_${i}.md`,
+    ),
+  ];
+  assertEquals(
+    classifyDeliveredFixOverlap({
+      deliveredFiles,
+      branchFiles: ["src/replay.ts"],
+      complete: false,
+    }),
+    { status: "shared-code", files: ["src/budget.ts"] },
+  );
+});
+
+Deno.test("describe: shared-code names the delivered files and the differently named consumer", () => {
+  assertEquals(
+    describeDeliveredFixOverlap({
+      status: "shared-code",
+      files: ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts", "g.ts"],
+    }),
+    "changes code or tests while the base delivered code or tests " +
+      "(a.ts, b.ts, c.ts, d.ts, e.ts and 2 more); " +
+      "a stale consumer can sit in a differently named file",
+  );
+  assertEquals(
+    describeDeliveredFixOverlap({ status: "shared-code", files: ["a.ts"] }),
+    "changes code or tests while the base delivered code or tests (a.ts); " +
+      "a stale consumer can sit in a differently named file",
   );
 });
 
@@ -102,7 +179,7 @@ Deno.test("classify: short and common stems never match by stem", () => {
       branchFiles: ["src/b/mod.rs"],
       complete: true,
     }),
-    { status: "independent" },
+    { status: "shared-code", files: ["src/a/mod.rs"] },
   );
   assertEquals(
     classifyDeliveredFixOverlap({
@@ -110,14 +187,14 @@ Deno.test("classify: short and common stems never match by stem", () => {
       branchFiles: ["tests/index_test.ts"],
       complete: true,
     }),
-    { status: "independent" },
+    { status: "shared-code", files: ["lib/index.ts"] },
   );
 });
 
 Deno.test("classify: incomplete lists with no overlap are unknown naming the 300 limit", () => {
   const result = classifyDeliveredFixOverlap({
     deliveredFiles: REAL_DELIVERED,
-    branchFiles: ["worker/deno/lib/unrelated_feature.ts"],
+    branchFiles: ["docs/notes.md"],
     complete: false,
   });
   assertEquals(result.status, "unknown");
@@ -172,13 +249,24 @@ Deno.test("fetch: reads the delivered and branch compares in the right orientati
   });
 });
 
-Deno.test("fetch: independent branch is independent", async () => {
+Deno.test("fetch: a docs-only branch is independent", async () => {
   const gh = fakeGh({
     [DELIVERED_URL]: JSON.stringify(REAL_DELIVERED),
-    [BRANCH_URL]: JSON.stringify(["worker/deno/lib/unrelated_feature.ts"]),
+    [BRANCH_URL]: JSON.stringify(["docs/notes.md"]),
   });
   assertEquals(await fetchDeliveredFixOverlap("o/r", "main", "feature", gh), {
     status: "independent",
+  });
+});
+
+Deno.test("fetch: a differently named code file is shared-code", async () => {
+  const gh = fakeGh({
+    [DELIVERED_URL]: JSON.stringify(["src/budget.ts", "src/budget_test.ts"]),
+    [BRANCH_URL]: JSON.stringify(["src/replay.ts", "src/replay_test.ts"]),
+  });
+  assertEquals(await fetchDeliveredFixOverlap("o/r", "main", "feature", gh), {
+    status: "shared-code",
+    files: ["src/budget.ts", "src/budget_test.ts"],
   });
 });
 
@@ -263,7 +351,7 @@ Deno.test("fetch: exactly 300 delivered files with no overlap is unknown", async
   assertEquals(COMPARE_FILE_LIMIT, 300);
   const gh = fakeGh({
     [DELIVERED_URL]: JSON.stringify(delivered),
-    [BRANCH_URL]: JSON.stringify(["worker/deno/lib/unrelated_feature.ts"]),
+    [BRANCH_URL]: JSON.stringify(["docs/notes.md"]),
   });
   assertEquals(
     (await fetchDeliveredFixOverlap("o/r", "main", "feature", gh)).status,
@@ -291,7 +379,7 @@ Deno.test("classify: hostile test-marker-shaped paths return promptly with the r
       branchFiles: ["b/unrelated_feature.ts"],
       complete: true,
     }),
-    { status: "independent" },
+    { status: "shared-code", files: [`a/x${"_".repeat(run)}!.ts`] },
   );
   // Exactly one trailing marker is stripped from each side, so both reduce
   // to `_test` repeated run - 1 times and share a stem.
@@ -316,80 +404,4 @@ Deno.test("fetch: a hostile repo name is rejected promptly as unknown", async ()
   );
   assertEquals(result.status, "unknown");
   assert(result.status === "unknown" && result.detail.includes("invalid repo"));
-});
-
-// `fetchDeliveredFixChanges` is the reviewer's check: it reads only what the
-// base delivered, never the branch's own files, so a differently named
-// consumer of a replaced value cannot read as independent.
-Deno.test("changes: delivered code is reported whatever the branch's own files are", async () => {
-  // The branch compare is never asked: fakeGh rejects any URL it lacks.
-  const gh = fakeGh({
-    [DELIVERED_URL]: JSON.stringify([
-      "src/budget_test.ts",
-      "docs/notes.md",
-      "src/budget.ts",
-      "src/budget.ts",
-    ]),
-  });
-  assertEquals(await fetchDeliveredFixChanges("o/r", "main", "feature", gh), {
-    status: "delivered",
-    files: ["src/budget.ts", "src/budget_test.ts"],
-  });
-});
-
-Deno.test("changes: prose, lockfiles and docs only deliver nothing the guard reads", async () => {
-  const gh = fakeGh({
-    [DELIVERED_URL]: JSON.stringify([
-      "README.md",
-      "docs/MERGE.md",
-      "deno.lock",
-    ]),
-  });
-  assertEquals(await fetchDeliveredFixChanges("o/r", "main", "feature", gh), {
-    status: "none",
-  });
-  assertEquals(
-    await fetchDeliveredFixChanges(
-      "o/r",
-      "main",
-      "feature",
-      fakeGh({ [DELIVERED_URL]: "[]" }),
-    ),
-    { status: "none" },
-  );
-});
-
-Deno.test("changes: a truncated list with no code path is unknown, not none", async () => {
-  const gh = fakeGh({
-    [DELIVERED_URL]: JSON.stringify(
-      Array.from({ length: COMPARE_FILE_LIMIT }, (_, i) => `docs/page_${i}.md`),
-    ),
-  });
-  const result = await fetchDeliveredFixChanges("o/r", "main", "feature", gh);
-  assertEquals(result.status, "unknown");
-  assert(
-    result.status === "unknown" && result.detail.includes("300-file limit"),
-    JSON.stringify(result),
-  );
-});
-
-Deno.test("changes: a compare failure and an option-shaped ref are unknown naming the cause", async () => {
-  const failed = await fetchDeliveredFixChanges(
-    "o/r",
-    "main",
-    "feature",
-    fakeGh({ [DELIVERED_URL]: new Error("gh api: HTTP 502: bad gateway") }),
-  );
-  assertEquals(failed.status, "unknown");
-  assert(
-    failed.status === "unknown" && failed.detail.includes("HTTP 502"),
-    JSON.stringify(failed),
-  );
-  const refused = await fetchDeliveredFixChanges(
-    "o/r",
-    "main",
-    "--upload-pack=x",
-    fakeGh({}),
-  );
-  assertEquals(refused.status, "unknown");
 });

@@ -1,12 +1,14 @@
 /**
  * Delivered-fix overlap pre-filter (Issue #5691).
  *
- * Decides cheaply, from the GitHub compare API alone (no clone), whether the
- * base branch delivered changes since a PR branch's merge base that overlap
- * the PR's own changes. The branch-update loop uses it to route only affected
- * PRs through the local, delivered-fix-guarded merge path. It is a pre-filter,
- * not a verdict: the delivered-fix guard itself decides whether a merge
- * regresses a fix.
+ * Decides cheaply, from the GitHub compare API alone (no clone), whether a PR
+ * branch can be refreshed server-side without a local trial merge. A PR is
+ * independent only when one side changed nothing the delivered-fix guard
+ * reads (prose, lockfiles, `docs/`): a different file name is not proof of
+ * independence, since a clean merge can restore an obsolete value through a
+ * consumer in a differently named file. Every other PR is routed through the
+ * local, delivered-fix-guarded merge path. It is a pre-filter, not a verdict:
+ * the delivered-fix guard itself decides whether a merge regresses a fix.
  */
 import { isExcludedPath } from "./delivered_fix_guard.ts";
 import { assertSafeGitRef } from "./git_ref_args.ts";
@@ -15,7 +17,12 @@ import { assertSafeGitRef } from "./git_ref_args.ts";
 export type DeliveredFixOverlap =
   /** Branch paths that overlap a delivered change, sorted and deduplicated. */
   | { status: "overlap"; files: string[] }
-  /** No overlap between the delivered and branch changes. */
+  /**
+   * No path or stem overlap, but both sides changed code or tests the guard
+   * reads. Holds the delivered paths the guard reads, sorted and deduplicated.
+   */
+  | { status: "shared-code"; files: string[] }
+  /** One side changed only paths the delivered-fix guard never reads. */
   | { status: "independent" }
   /** The overlap could not be decided. */
   | { status: "unknown"; detail: string };
@@ -73,9 +80,14 @@ function moduleStem(path: string): string | undefined {
  * `index`, `main`, `mod`, `lib`, `types`, `utils` and `README` never match by
  * stem, only by exact path.
  *
- * Overlap is reported regardless of completeness. With no overlap, an
- * incomplete list (`complete` false: a list may have been truncated at the
- * compare API's 300-file limit) yields `unknown`; otherwise `independent`.
+ * Overlap is reported regardless of completeness. With no path or stem
+ * overlap, `shared-code` is reported (also regardless of completeness) when
+ * the delivered list still holds a path the guard reads and the branch list
+ * holds at least one path that is not excluded: a stale consumer can sit in a
+ * differently named file. Otherwise an incomplete list (`complete` false: a
+ * list may have been truncated at the compare API's 300-file limit) yields
+ * `unknown`, and a complete one yields `independent`, because one side
+ * changed only paths the guard never reads and so it cannot find a regression.
  */
 export function classifyDeliveredFixOverlap(input: {
   deliveredFiles: readonly string[];
@@ -98,6 +110,12 @@ export function classifyDeliveredFixOverlap(input: {
   );
   if (overlapping.size > 0) {
     return { status: "overlap", files: [...overlapping].sort() };
+  }
+  if (
+    delivered.length > 0 &&
+    input.branchFiles.some((path) => !isExcludedPath(path))
+  ) {
+    return { status: "shared-code", files: [...delivered].sort() };
   }
   if (!input.complete) {
     return {
@@ -124,6 +142,14 @@ export function describeDeliveredFixOverlap(
       ? ` and ${overlap.files.length - 5} more`
       : "";
     return `overlaps a fix the base delivered (${shown}${extra})`;
+  }
+  if (overlap.status === "shared-code") {
+    const shown = overlap.files.slice(0, 5).join(", ");
+    const extra = overlap.files.length > 5
+      ? ` and ${overlap.files.length - 5} more`
+      : "";
+    return `changes code or tests while the base delivered code or tests (${shown}${extra}); ` +
+      `a stale consumer can sit in a differently named file`;
   }
   return `could not be checked against delivered fixes (${overlap.detail})`;
 }
@@ -228,53 +254,6 @@ export async function fetchDeliveredFixOverlap(
       complete: delivered.files.length < COMPARE_FILE_LIMIT &&
         branch.files.length < COMPARE_FILE_LIMIT,
     });
-  } catch (error) {
-    return { status: "unknown", detail: firstLine(messageOf(error)) };
-  }
-}
-
-/** What the base delivered since a branch's merge base, for a caller that has a clone. */
-export type DeliveredFixChanges =
-  /** Code or test paths the delivered-fix guard reads, sorted and deduplicated. */
-  | { status: "delivered"; files: string[] }
-  /** Nothing the delivered-fix guard reads: the guard cannot find a regression. */
-  | { status: "none" }
-  /** The delivered files could not be listed. */
-  | { status: "unknown"; detail: string };
-
-/**
- * Whether the base delivered any path the delivered-fix guard reads since the
- * branch's merge base, from one compare of `head...base`. Unlike
- * {@link fetchDeliveredFixOverlap} it never compares the branch's own files:
- * a file-name match cannot show a branch independent of a delivered fix, since
- * a consumer of a replaced value can sit in a file with a different name.
- * Only a caller that can then trial-merge the branch uses it. Never throws.
- */
-export async function fetchDeliveredFixChanges(
-  repo: string,
-  baseBranch: string,
-  headBranch: string,
-  gh: (args: string[]) => Promise<string>,
-): Promise<DeliveredFixChanges> {
-  const unusable = unusableTarget(repo, baseBranch, headBranch);
-  if (unusable !== undefined) return { status: "unknown", detail: unusable };
-  try {
-    const delivered = await compareFiles(repo, headBranch, baseBranch, gh);
-    if ("detail" in delivered) {
-      return { status: "unknown", detail: delivered.detail };
-    }
-    const files = [
-      ...new Set(delivered.files.filter((path) => !isExcludedPath(path))),
-    ].sort();
-    if (files.length > 0) return { status: "delivered", files };
-    if (delivered.files.length >= COMPARE_FILE_LIMIT) {
-      return {
-        status: "unknown",
-        detail: `compare file list may be truncated at GitHub's ` +
-          `${COMPARE_FILE_LIMIT}-file limit; no code or test path was listed`,
-      };
-    }
-    return { status: "none" };
   } catch (error) {
     return { status: "unknown", detail: firstLine(messageOf(error)) };
   }

@@ -1365,11 +1365,12 @@ export async function executePrBranchUpdates(
 
     // Issue #5691: GitHub's update-branch merge is server-side and never
     // passes the delivered-fix guard. A PR that overlaps a fix the base
-    // delivered — or whose overlap could not be checked — keeps the GitHub
-    // refresh and every gate of it, but first a local, no-push trial merge
-    // must clear the delivered-fix guard. A refused trial holds the PR with
-    // the evidence; the next cycle retries it. An independent PR goes
-    // straight to the refresh.
+    // delivered, shares code with it under different file names, or whose
+    // overlap could not be checked keeps the GitHub refresh and every gate of
+    // it, but first a local, no-push trial merge must clear the delivered-fix
+    // guard. A refused trial holds the PR with the evidence; the next cycle
+    // retries it. Only an independent PR (one side changed nothing the guard
+    // reads) goes straight to the refresh.
     if (
       action.reason === "behind" && deps.requestReadyRefresh &&
       deps.deliveredFixOverlap
@@ -1387,7 +1388,7 @@ export async function executePrBranchUpdates(
           repo: action.repo,
           prNumber: action.prNumber,
         };
-        if (overlap.status === "overlap") {
+        if (overlap.status !== "unknown") {
           deps.logger.info(trialLine, trialContext);
         } else {
           deps.logger.warn(trialLine, trialContext);

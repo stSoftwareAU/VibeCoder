@@ -3,23 +3,21 @@
  *
  * GitHub's `update-branch` merges the base server-side, so the delivered-fix
  * guard never sees it. The branch-update loop trial-merges locally before it
- * refreshes an overlapping PR; the lanes that have no clone (merge-block
- * escalation, stall repair, the auto-merge sweep, the fleet PR babysitter)
- * ask through this module instead: an independent PR is refreshed exactly as
- * before, and an overlapping or uncheckable PR is held for the branch-update
- * loop, whose trial merge is the default path that may refresh it. A caller
- * may supply its own trial and run it itself (the babysitter for
- * operator-scoped PRs, for each overlapping or uncheckable PR; the reviewer
- * whenever the base delivered code or tests, since a file-name overlap check
- * cannot see a clean merge that restores an obsolete value through a
- * differently named file); only a clearing trial at the checked head permits
- * the refresh. It fails closed: a PR that cannot be read or checked is never
- * refreshed unchecked.
+ * refreshes a PR that is not independent; the lanes that have no clone
+ * (merge-block escalation, stall repair, the auto-merge sweep, the fleet PR
+ * babysitter) ask through this module instead: an independent PR (one side
+ * changed only paths the guard never reads) is refreshed exactly as before,
+ * and any other PR (overlapping, sharing code under different names, or
+ * uncheckable) is held for the branch-update loop, whose trial merge is the
+ * default path that may refresh it. Lanes with a trial of their own (the
+ * branch-update loop, the babysitter for operator-scoped PRs, the
+ * review-fleet-prs reviewer) trial any PR that is not independent, and only a
+ * clearing trial at the checked head permits the refresh. It fails closed: a
+ * PR that cannot be read or checked is never refreshed unchecked.
  */
 import type { AlertDedupAuthorOptions } from "./alert_dedup_authors.ts";
 import {
   describeDeliveredFixOverlap,
-  fetchDeliveredFixChanges,
   fetchDeliveredFixOverlap,
 } from "./delivered_fix_overlap.ts";
 import { redactSecrets } from "./secret_redaction.ts";
@@ -69,13 +67,6 @@ export interface DeliveredFixCheckedRefreshOptions {
   trialMerge?: (head: string, base: string, headSha: string) => Promise<
     { ok: true } | { ok: false; detail: string; retryable?: true }
   >;
-  /**
-   * Run `trialMerge` whenever the base delivered code or tests (or the list
-   * could not be read) instead of only for a PR the file-name overlap check
-   * flags, and skip that check. Without it, a PR the check calls independent
-   * is refreshed with no trial.
-   */
-  trialWhenBaseDelivered?: boolean;
 }
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/i;
@@ -175,70 +166,35 @@ export async function requestDeliveredFixCheckedRefresh(
     ) {
       return {
         ok: false,
-        error: new Error("PR base or head changed before branch update"),
+        error: new Error(
+          "PR base or head changed before the delivered-fix check",
+        ),
       };
     }
-    // A caller with a clone that sets `trialWhenBaseDelivered` trials whenever
-    // the base delivered code or tests: the file-name overlap check cannot see
-    // a clean merge that restores an obsolete value through a differently
-    // named consumer, so it never clears a PR a trial could check. Only a base
-    // that delivered nothing the guard reads skips the trial.
-    if (options.trialMerge && options.trialWhenBaseDelivered === true) {
-      const delivered = await fetchDeliveredFixChanges(
-        repo,
-        baseRefName,
-        headRefOid,
-        gh,
-      );
-      if (delivered.status !== "none") {
-        const why = delivered.status === "delivered"
-          ? `the base delivered changes it cannot rule out (${
-            delivered.files.slice(0, 5).join(", ")
-          }${
-            delivered.files.length > 5
-              ? ` and ${delivered.files.length - 5} more`
-              : ""
-          })`
-          : `could not be checked against delivered fixes (${delivered.detail})`;
-        const trial = await options.trialMerge(
-          headRefName,
-          baseRefName,
-          headRefOid,
-        );
-        if (!trial.ok) {
-          return held(
-            prNumber,
-            `(${headRefName}) ${why}: ${redactSecrets(trial.detail)}`,
-            trial.retryable === true,
-          );
-        }
+    // Compare the immutable head commit, never the mutable branch name, so a
+    // push after this read cannot swap in a head the check never examined.
+    const overlap = await fetchDeliveredFixOverlap(
+      repo,
+      baseRefName,
+      headRefOid,
+      gh,
+    );
+    const why = describeDeliveredFixOverlap(overlap);
+    if (why !== undefined) {
+      if (!options.trialMerge) {
+        return held(prNumber, `(${headRefName}) ${why}`);
       }
-    } else {
-      // Compare the immutable head commit, never the mutable branch name, so a
-      // push after this read cannot swap in a head the check never examined.
-      const overlap = await fetchDeliveredFixOverlap(
-        repo,
+      const trial = await options.trialMerge(
+        headRefName,
         baseRefName,
         headRefOid,
-        gh,
       );
-      const why = describeDeliveredFixOverlap(overlap);
-      if (why !== undefined) {
-        if (!options.trialMerge) {
-          return held(prNumber, `(${headRefName}) ${why}`);
-        }
-        const trial = await options.trialMerge(
-          headRefName,
-          baseRefName,
-          headRefOid,
+      if (!trial.ok) {
+        return held(
+          prNumber,
+          `(${headRefName}) ${why}: ${redactSecrets(trial.detail)}`,
+          trial.retryable === true,
         );
-        if (!trial.ok) {
-          return held(
-            prNumber,
-            `(${headRefName}) ${why}: ${redactSecrets(trial.detail)}`,
-            trial.retryable === true,
-          );
-        }
       }
     }
     // Pin both checked refs, even when the caller supplied no expectations.
