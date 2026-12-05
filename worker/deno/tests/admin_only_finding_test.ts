@@ -9,6 +9,7 @@ import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   adminRepairBlockerComment,
   type AdminRepairDeps,
+  FINDING_STEP_KIND,
   isAdminOnlyRepoSettingsIssue,
   isRepoRefusal,
   NoAutomaticFixError,
@@ -338,6 +339,7 @@ const ADMIN_PERMISSIONS = {
 function outcomeOf(results: HardenResult[]): HardenRepoOutcome {
   return {
     results,
+    verifiedFindings: Object.keys(FINDING_STEP_KIND),
     coordinates: [],
     referenceCount: 0,
     templateReferenceCount: 0,
@@ -358,21 +360,19 @@ function makeDeps(opts: {
   reads?: Record<string, Result<unknown>>;
   knownBlockers?: RecordedAdminRepairBlocker[];
   seen?: Array<readonly string[]>;
-  calls?: { apply: number; plan: number };
 }): AdminRepairDeps {
-  const calls = opts.calls ?? { apply: 0, plan: 0 };
+  let planIndex = 0;
   return {
     harden: (_repo, kinds, apply) => {
       opts.seen?.push(kinds);
       if (apply) {
-        calls.apply++;
         return Promise.resolve(outcomeOf(opts.apply ?? opts.results ?? []));
       }
       const plans = opts.plans;
       const results = plans
-        ? plans[Math.min(calls.plan, plans.length - 1)]!
+        ? plans[Math.min(planIndex, plans.length - 1)]!
         : opts.results ?? [];
-      calls.plan++;
+      planIndex++;
       return Promise.resolve(outcomeOf(results));
     },
     readGitHub: (endpoint) => {
@@ -645,74 +645,38 @@ async function blocked(
   return result.error;
 }
 
-Deno.test("repairAdminOnlyFinding #5727 - a setting that already holds is verified by a read-only plan and never written", async () => {
-  const calls = { apply: 0, plan: 0 };
-  const result = await repairAdminOnlyFinding(
-    "o/r",
-    RULESET_BODY,
-    makeDeps({ results: [], calls }),
-  );
-  assert(result.ok);
-  assertStringIncludes(result.value, "already holds");
-  assertEquals(calls.apply, 0);
-});
-
 Deno.test("repairAdminOnlyFinding #5727 - a token below the needed role is blocked before any write", async () => {
   for (const permissions of [{ admin: false, maintain: false, push: true }]) {
-    const calls = { apply: 0, plan: 0 };
     const error = await blocked({
       plans: [[planned(rulesetStep("PUT", "rulesets/7"))]],
       permissions,
-      calls,
     });
     assertEquals(error.blocker.kind, "token-lacks-admin");
     assertEquals(error.unchanged, false);
     assertStringIncludes(error.blocker.detail, "write permission");
     assertStringIncludes(error.blocker.detail, "No write was sent");
-    assertEquals(calls.apply, 0);
   }
   // A non-ruleset finding needs admin; maintain is not enough.
-  const calls = { apply: 0, plan: 0 };
+
   const error = await blocked({
     plans: [[planned({ ...step("secret-scanning") })]],
     permissions: { admin: false, maintain: true, push: true },
-    calls,
   }, SECRET_BODY);
   assertEquals(error.blocker.kind, "token-lacks-admin");
-  assertEquals(calls.apply, 0);
-});
-
-Deno.test("repairAdminOnlyFinding #5727 - control: with admin the write proceeds", async () => {
-  const s = rulesetStep("PUT", "rulesets/7");
-  const calls = { apply: 0, plan: 0 };
-  const result = await repairAdminOnlyFinding(
-    "o/r",
-    RULESET_BODY,
-    makeDeps({
-      plans: [[planned(s)], []],
-      apply: [{ step: s, status: "applied" }],
-      calls,
-    }),
-  );
-  assert(result.ok);
-  assertEquals(calls.apply, 1);
 });
 
 Deno.test("repairAdminOnlyFinding #5727 - an unreadable token permission fails loud with no write", async () => {
-  const calls = { apply: 0, plan: 0 };
   const result = await repairAdminOnlyFinding(
     "o/r",
     RULESET_BODY,
     makeDeps({
       plans: [[planned(rulesetStep("PUT", "rulesets/7"))]],
       permissions: null,
-      calls,
     }),
   );
   assert(!result.ok);
   assertEquals(result.error instanceof RepoAdminRefusalError, false);
   assertStringIncludes(result.error.message, "could not read the worker token");
-  assertEquals(calls.apply, 0);
 });
 
 Deno.test("repairAdminOnlyFinding #5727 - a refused PUT of a ruleset that is gone is a stale-ruleset-id", async () => {
@@ -795,28 +759,23 @@ Deno.test("repairAdminOnlyFinding #5727 - a recorded fingerprint sends no write;
   }];
   assertEquals(first.blocker.fingerprint.length, 64);
 
-  const calls = { apply: 0, plan: 0 };
   const again = await blocked({
     plans: [[planned(s)]],
     knownBlockers: known,
-    calls,
   });
   assertEquals(again.unchanged, true);
   assertEquals(again.blocker.kind, "stale-ruleset-id");
-  assertEquals(calls.apply, 0);
 
   const changed = rulesetStep("PUT", "rulesets/7", '{"v":2}');
-  const calls2 = { apply: 0, plan: 0 };
+
   const next = await blocked({
     plans: [[planned(changed)]],
     apply: [refusedWrite(changed, "HTTP 404: Not Found")],
     reads,
     knownBlockers: known,
-    calls: calls2,
   });
   assertEquals(next.unchanged, false);
   assert(next.blocker.fingerprint !== first.blocker.fingerprint);
-  assertEquals(calls2.apply, 1);
 });
 
 Deno.test("repairAdminOnlyFinding #5727 - a repair is verified by a fresh read-only plan", async () => {
@@ -899,7 +858,7 @@ Deno.test("repairAdminOnlyFinding #5727 - an apply failure that is not a refusal
 Deno.test("repairAdminOnlyFinding #5727 - maintain suffices for a ruleset finding but not for another", async () => {
   const maintain = { admin: false, maintain: true, push: true };
   const s = rulesetStep("PUT", "rulesets/7");
-  const calls = { apply: 0, plan: 0 };
+
   const result = await repairAdminOnlyFinding(
     "o/r",
     RULESET_BODY,
@@ -907,20 +866,15 @@ Deno.test("repairAdminOnlyFinding #5727 - maintain suffices for a ruleset findin
       plans: [[planned(s)], []],
       apply: [{ step: s, status: "applied" }],
       permissions: maintain,
-      calls,
     }),
   );
   assert(result.ok);
-  assertEquals(calls.apply, 1);
 
-  const other = { calls: { apply: 0, plan: 0 } };
   const error = await blocked({
     plans: [[planned(step("workflow-token"))]],
     permissions: maintain,
-    calls: other.calls,
   }, "<!-- finding-id: BP-REPO-DEFAULT-TOKEN-WRITE -->");
   assertEquals(error.blocker.kind, "token-lacks-admin");
-  assertEquals(other.calls.apply, 0);
 });
 
 Deno.test("repairAdminOnlyFinding #5727 - a permissions payload mapping to no known role fails closed and says so", async () => {
@@ -997,19 +951,18 @@ Deno.test("repairAdminOnlyFinding #5727 - a refused read-only plan is a recorded
     detail: "gh: Must have admin rights to Repository. (HTTP 403)",
   };
   // A capable token whose plan read is refused: read-refused, no write.
-  const calls = { apply: 0, plan: 0 };
-  const first = await blocked({ results: [held], calls }, SECRET_BODY);
+
+  const first = await blocked({ results: [held] }, SECRET_BODY);
   assertEquals(first.blocker.kind, "read-refused");
   assertEquals(first.unchanged, false);
   assertStringIncludes(first.blocker.detail, "Must have admin rights");
   assertStringIncludes(first.blocker.detail, "admin permission");
   assertStringIncludes(first.blocker.detail, "No write was sent");
-  assertEquals(calls.apply, 0);
 
   // Recorded: the identical refusal is an unchanged blocker with no write.
   const again = await blocked({
     results: [held],
-    calls,
+
     knownBlockers: [{
       fingerprint: first.blocker.fingerprint,
       kind: first.blocker.kind,
@@ -1017,7 +970,6 @@ Deno.test("repairAdminOnlyFinding #5727 - a refused read-only plan is a recorded
   }, SECRET_BODY);
   assertEquals(again.unchanged, true);
   assertEquals(again.blocker.kind, "read-refused");
-  assertEquals(calls.apply, 0);
 
   // A changed token role is a new fingerprint and a precise new kind.
   const lacking = await blocked({

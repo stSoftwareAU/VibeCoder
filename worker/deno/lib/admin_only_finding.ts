@@ -601,6 +601,24 @@ export async function repairAdminOnlyFinding(
     ? RULESET_CAPABLE
     : ["admin"];
 
+  const unverified = async (afterWrite: boolean): Promise<Result<string>> => {
+    const fingerprint = await sha256Hex(
+      JSON.stringify([findingId, "unverified", afterWrite]),
+    );
+    const detail = `The ${kind} read ${
+      afterWrite ? "after the write" : "before repair"
+    } did not confirm the required setting for ${findingId}.`;
+    return {
+      ok: false,
+      error: (!afterWrite && unchangedBlocker(findingId, fingerprint, deps)) ||
+        new RepoAdminBlockedError({
+          kind: "read-refused",
+          findingId,
+          fingerprint,
+          detail,
+        }, false),
+    };
+  };
   const plan = await deps.harden(repo, kinds, false);
   const planRefused = refusedOf(plan);
   if (planRefused.length > 0) {
@@ -624,10 +642,13 @@ export async function repairAdminOnlyFinding(
     kinds.includes(r.step.kind) && r.status === "planned"
   );
   if (planned.length === 0) {
+    if (!plan.verifiedFindings?.includes(findingId)) {
+      return await unverified(false);
+    }
     return {
       ok: true,
       value:
-        `The setting ${findingId} reports already holds — verified by a read-only plan: every surface the ${kind} step reads was read, and it needs no change.`,
+        `The setting ${findingId} reports already holds — confirmed by reading the current setting.`,
     };
   }
 
@@ -692,6 +713,9 @@ export async function repairAdminOnlyFinding(
       (r.status === "planned" || r.status === "skipped"))
   );
   if (left.length > 0) {
+    if (left.every((r) => r.status !== "planned" && isRepoRefusal(r))) {
+      return await unverified(true);
+    }
     return {
       ok: false,
       error: new Error(
@@ -702,6 +726,9 @@ export async function repairAdminOnlyFinding(
         }`,
       ),
     };
+  }
+  if (!verify.verifiedFindings?.includes(findingId)) {
+    return await unverified(true);
   }
   const appliedLines = applied.results.filter((r) =>
     kinds.includes(r.step.kind)
