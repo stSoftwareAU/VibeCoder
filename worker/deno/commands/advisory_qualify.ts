@@ -19,6 +19,7 @@ import {
   numericFlagText,
   runAdvisoryQualify,
 } from "../lib/advisory_qualify.ts";
+import { fetchCrateIndex } from "../lib/crates_sparse_index.ts";
 import { defaultOsvScanDeps } from "../lib/osv_advisory_scan.ts";
 
 const str = (v: unknown): string | undefined =>
@@ -50,6 +51,7 @@ export const advisoryQualifyCommand: Command = {
       appendTextFile: (path, text) =>
         Deno.writeTextFile(path, text, { append: true }),
       osv: defaultOsvScanDeps(),
+      fetchCrateIndex: (name) => fetchCrateIndex(name),
     });
     return { success: result.success, message: result.message, data: result };
   },

@@ -23,6 +23,11 @@ export interface CargoLockInventory {
   exposureByPackage: Map<string, string[]>;
   /** `name@version (source)` entries no advisory feed covers, sorted. */
   uncovered: string[];
+  /**
+   * The lockfile `checksum` of each crates.io package, keyed `name@version`:
+   * null when the entry has no checksum. Path and git packages are absent.
+   */
+  checksumByPackage: Map<string, string | null>;
 }
 
 const SUPPORTED_VERSIONS = ["3", "4"];
@@ -264,6 +269,7 @@ export function parseCargoLockInventory(text: string): CargoLockInventory {
   }
 
   const unique = new Map<string, LockPackage>();
+  const checksumByPackage = new Map<string, string | null>();
   const uncovered = new Set<string>();
   for (const pkg of parsed) {
     if (isCratesIo(pkg)) {
@@ -272,6 +278,10 @@ export function parseCargoLockInventory(text: string): CargoLockInventory {
         name: pkg.name,
         version: pkg.version,
       });
+      checksumByPackage.set(
+        `${pkg.name}@${pkg.version}`,
+        pkg.checksum ?? null,
+      );
     } else if (pkg.source !== undefined) {
       uncovered.add(`${pkg.name}@${pkg.version} (${pkg.source})`);
     }
@@ -283,5 +293,6 @@ export function parseCargoLockInventory(text: string): CargoLockInventory {
     packages,
     exposureByPackage: cargoExposure(parsed),
     uncovered: [...uncovered].sort(),
+    checksumByPackage,
   };
 }

@@ -302,10 +302,15 @@ so none is due yet, and the scheduled tracker promotes the issue to actionable
 when a suitable fix exists — while failing new or increased exposure. It also
 fails a newly introduced package version that is too young for the minimum
 dependency age, yanked on crates.io, or whose registry record cannot be
-confirmed. It reads the minimum dependency age from the base checkout, so a PR
-cannot relax the age applied to itself. Plain `deno audit` runs only on the
-schedule and on manual dispatch, as a disclosure detector, so it never blocks an
-unrelated PR.
+confirmed. For a `Cargo.lock` it also checks a crate retained unchanged from the
+base that is yanked on crates.io: the PR fails unless the crate's checksum is
+present, equal on base and candidate and equal to the crates.io sparse index,
+and unless no eligible replacement exists; an unknown or failed lookup also
+fails. With a verified identity and no eligible replacement the PR passes with a
+printed tracked-risk line, and no tracking issue is filed for it. The gate
+reads the minimum dependency age from the base checkout, so a PR cannot relax the age
+applied to itself. Plain `deno audit` runs only on the schedule and on manual
+dispatch, as a disclosure detector, so it never blocks an unrelated PR.
 Only the scheduled `advisory-tracking` job (and the failure notifier) hold
 `issues: write`; there is no `pull_request_target` trigger in either workflow.
 See [Advisory Lifecycle](docs/ADVISORY-LIFECYCLE.md).

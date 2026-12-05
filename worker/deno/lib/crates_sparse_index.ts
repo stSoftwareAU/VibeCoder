@@ -1,0 +1,106 @@
+/**
+ * crates.io sparse-index lookup of a crate's versions: checksum and yanked flag (Issue #5717).
+ *
+ * Reads `https://index.crates.io/`, the registry's sparse index, which serves
+ * one newline-delimited JSON object per published version. Every non-blank
+ * line must carry a string `vers`, a 64-character lower-case hex `cksum` and a
+ * boolean `yanked`; any other shape fails the lookup rather than returning
+ * partial data.
+ *
+ * Network access is injected through the `fetchImpl` parameter.
+ */
+import { readTextBounded } from "./bounded_fetch.ts";
+import { CRATE_NAME, CRATES_USER_AGENT } from "./osv_advisory_scan.ts";
+
+/** One published version of a crate as recorded in the sparse index. */
+export interface CrateIndexEntry {
+  checksum: string;
+  yanked: boolean;
+}
+
+const INDEX_BASE = "https://index.crates.io/";
+const INDEX_TIMEOUT_MS = 30_000;
+const INDEX_MAX_BYTES = 16 * 1024 * 1024;
+const CHECKSUM = /^[0-9a-f]{64}$/;
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+function indexFailure(name: string, problem: string): Error {
+  return new Error(`crates.io index for ${name}: ${problem}`);
+}
+
+/**
+ * The sparse-index path of a crate (Cargo's layout), lower-cased: `1/<n>`,
+ * `2/<n>`, `3/<first char>/<n>`, otherwise `<chars 0-1>/<chars 2-3>/<n>`.
+ *
+ * @throws Error when the name is not a valid crate name.
+ */
+export function crateIndexPath(name: string): string {
+  if (!CRATE_NAME.test(name)) {
+    throw new Error(`invalid crate name: ${JSON.stringify(name)}`);
+  }
+  const lower = name.toLowerCase();
+  if (lower.length === 1) return `1/${lower}`;
+  if (lower.length === 2) return `2/${lower}`;
+  if (lower.length === 3) return `3/${lower.slice(0, 1)}/${lower}`;
+  return `${lower.slice(0, 2)}/${lower.slice(2, 4)}/${lower}`;
+}
+
+/** Parse one non-blank index line; any problem throws naming the field. */
+function parseIndexLine(
+  name: string,
+  lineNumber: number,
+  line: string,
+): [string, CrateIndexEntry] {
+  const fail = (field: string): Error =>
+    indexFailure(name, `malformed line ${lineNumber}: ${field}`);
+  let body: unknown;
+  try {
+    body = JSON.parse(line);
+  } catch {
+    throw fail("not valid JSON");
+  }
+  if (!isRecord(body)) throw fail("not valid JSON");
+  if (typeof body.vers !== "string") throw fail("vers");
+  if (typeof body.cksum !== "string" || !CHECKSUM.test(body.cksum)) {
+    throw fail("cksum");
+  }
+  if (typeof body.yanked !== "boolean") throw fail("yanked");
+  return [body.vers, { checksum: body.cksum, yanked: body.yanked }];
+}
+
+/**
+ * Every version of a crate from the crates.io sparse index, keyed by version.
+ *
+ * @throws Error on an invalid name, a non-ok response, an oversized or
+ *   unreadable body, a malformed line, or a body with no versions.
+ */
+export async function fetchCrateIndex(
+  name: string,
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<Record<string, CrateIndexEntry>> {
+  const url = `${INDEX_BASE}${crateIndexPath(name)}`;
+  const response = await fetchImpl(url, {
+    headers: { "user-agent": CRATES_USER_AGENT },
+    signal: AbortSignal.timeout(INDEX_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    const notFound = response.status === 404 ? " (crate not in the index)" : "";
+    throw indexFailure(name, `HTTP ${response.status}${notFound}`);
+  }
+  const text = await readTextBounded(response, INDEX_MAX_BYTES);
+  if (!text.ok) throw indexFailure(name, text.error);
+
+  const out: Record<string, CrateIndexEntry> = {};
+  for (const [i, line] of text.value.split("\n").entries()) {
+    if (line.trim() === "") continue;
+    const [version, entry] = parseIndexLine(name, i + 1, line);
+    out[version] = entry;
+  }
+  if (Object.keys(out).length === 0) {
+    throw indexFailure(name, "no versions");
+  }
+  return out;
+}

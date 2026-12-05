@@ -393,3 +393,27 @@ dependencies = ["foo 1.0.0"]
     false,
   );
 });
+
+Deno.test("checksumByPackage holds crates.io checksums, null when absent, and omits path crates", () => {
+  const text = header + `
+[[package]]
+name = "with-sum"
+version = "1.2.3"
+source = "${CRATES}"
+checksum = "abc123"
+
+[[package]]
+name = "no-sum"
+version = "2.0.0"
+source = "${CRATES}"
+
+[[package]]
+name = "local"
+version = "0.1.0"
+`;
+  const { checksumByPackage } = parseCargoLockInventory(text);
+  assertEquals(checksumByPackage.size, 2);
+  assertEquals(checksumByPackage.get("with-sum@1.2.3"), "abc123");
+  assertEquals(checksumByPackage.get("no-sum@2.0.0"), null);
+  assertEquals(checksumByPackage.has("local@0.1.0"), false);
+});

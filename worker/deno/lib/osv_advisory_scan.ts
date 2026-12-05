@@ -76,17 +76,17 @@ const BATCH_SIZE = 1000;
 const VULN_CONCURRENCY = 8;
 const REQUEST_TIMEOUT_MS = 30_000;
 const CRATES_API = "https://crates.io/api/v1/crates";
-const CRATES_USER_AGENT =
+export const CRATES_USER_AGENT =
   "VibeCoder advisory scan (https://github.com/stSoftwareAU/VibeCoder)";
 const CRATES_PAGE_SIZE = 100;
 const CRATES_MAX_PAGES = 50;
 const CRATES_MAX_PAGE_BYTES = 1024 * 1024;
-const CRATE_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+export const CRATE_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** A scan problem that must fail the whole scan. */
 class ScanFailure extends Error {}
 
-interface Semver {
+export interface Semver {
   major: number;
   minor: number;
   patch: number;
@@ -97,7 +97,7 @@ const SEMVER =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 /** Strict `MAJOR.MINOR.PATCH[-pre][+build]`; anything else is null. */
-function parseSemver(text: string): Semver | null {
+export function parseSemver(text: string): Semver | null {
   const m = SEMVER.exec(text);
   if (!m) return null;
   return {
@@ -112,7 +112,7 @@ const cmp = <T extends number | string>(a: T, b: T): number =>
   a < b ? -1 : a > b ? 1 : 0;
 
 /** Semver precedence (build metadata ignored). */
-function compareSemver(a: Semver, b: Semver): number {
+export function compareSemver(a: Semver, b: Semver): number {
   const core = cmp(a.major, b.major) || cmp(a.minor, b.minor) ||
     cmp(a.patch, b.patch);
   if (core !== 0) return core;
@@ -140,7 +140,7 @@ function compareSemver(a: Semver, b: Semver): number {
 }
 
 /** Compatible: newer, not a prerelease, and within the same major (minor for 0.x). */
-function isCompatible(resolved: Semver, candidate: Semver): boolean {
+export function isCompatible(resolved: Semver, candidate: Semver): boolean {
   if (compareSemver(candidate, resolved) <= 0) return false;
   if (candidate.pre.length > 0) return false;
   if (candidate.major !== resolved.major) return false;
