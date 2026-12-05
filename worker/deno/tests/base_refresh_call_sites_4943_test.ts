@@ -29,7 +29,14 @@ import {
   readyPr,
   REPO,
 } from "./support/base_refresh_fleet.ts";
-import { updateBranch } from "../../../.claude/skills/review-fleet-prs/scripts/branch_update.ts";
+import {
+  updateBranch,
+  updateBranchOnce,
+} from "../../../.claude/skills/review-fleet-prs/scripts/branch_update.ts";
+import {
+  FAILED_FILE,
+  readMemory,
+} from "../../../.claude/skills/review-fleet-prs/scripts/upkeep_memory.ts";
 import { fix } from "../commands/fleet_pr_babysitter.ts";
 import { BASE_REFRESH_COUNTERS_FILE } from "../lib/repair_base_merge_4943.ts";
 
@@ -637,5 +644,51 @@ Deno.test("production branch-update lane refreshes a plain service-account PR bu
     assertEquals(fleet.prs.get(8)!.headRefOid, headOf(8));
   } finally {
     await Deno.remove(workDir, { recursive: true });
+  }
+});
+
+// An unreadable PR is transient, so updateBranchOnce skips it without writing
+// FAILED memory; an overlap hold is recorded at that head (the dependabot
+// "held ... once per head" test covers the recorded side).
+Deno.test("updateBranchOnce treats a PR read without its branch name as a retryable skip (Issue #5691)", async () => {
+  const fleet = strictRefreshFixture();
+  const dir = await Deno.makeTempDir({ prefix: "base_refresh_5691_skip_" });
+  const calls: string[][] = [];
+  try {
+    const value = await withInstantTimers(() =>
+      updateBranchOnce(
+        {
+          repo: "owner/repo",
+          number: 10,
+          headSha: fleet.head,
+          baseRefName: "main",
+        },
+        dir,
+        async (args) => {
+          calls.push(args);
+          const out = await fleet.gh(args);
+          if (
+            args[0] === "pr" && args[1] === "view" &&
+            args.includes("baseRefName,headRefName,headRefOid")
+          ) {
+            const { headRefName: _omitted, ...rest } = JSON.parse(out);
+            return JSON.stringify(rest);
+          }
+          return out;
+        },
+        { fleetAuthors: ["VibeCoderST"] },
+        undefined,
+        { auditDir: `${dir}/audit`, runId: "base-refresh-5691-skip" },
+      )
+    );
+    assertEquals(value, undefined);
+    assertEquals(calls.some((args) => args.includes("PUT")), false);
+    assertEquals(
+      calls.some((args) => args.includes("baseRefName,headRefName,headRefOid")),
+      true,
+    );
+    assertEquals(await readMemory(dir, FAILED_FILE), {});
+  } finally {
+    await Deno.remove(dir, { recursive: true });
   }
 });

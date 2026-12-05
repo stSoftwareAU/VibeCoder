@@ -643,9 +643,11 @@ be checked, must first pass a local, no-push trial merge that clears the guard
 (Issue #5691); a refused trial holds the PR with the evidence in the log, and
 the next cycle retries it. The `behind_target` escalation, the stall-repair
 branch sync, the auto-merge sweep, the fleet PR babysitter's behind refresh and
-the review-fleet-prs reviewer's behind-branch refresh
-run the same overlap check before they refresh and, for such a PR, request no
-refresh: they hold it for that trial instead. The loop selects worker PRs, bot
+the review-fleet-prs reviewer's behind-branch refresh run the same overlap
+check before they refresh. For such a PR the first four request no refresh and
+hold it for that trial instead; the reviewer's refresh runs its own
+temporary-clone trial merge (no push) and requests the refresh only when it
+clears. The loop selects worker PRs, bot
 PRs the host pushed to and same-repository PRs from the host, a fleet PR author
 or a service account, so those PRs have the trial to refresh them; a PR from
 any other author scoped in by an operator receives a guarded trial merge in

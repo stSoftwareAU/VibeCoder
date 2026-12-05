@@ -329,6 +329,11 @@ export async function updateBranchOnce(
               "required current-head checks have not passed",
               "required-check read failed:",
               "test merge or required checks changed before branch update",
+              // An unreadable PR is a retryable skip; an overlap hold (refused
+              // trial or failed clone) is recorded at that head like other
+              // refresh failures (Issue #5691).
+              "could not be read to check it against delivered fixes",
+              "its branch name or head commit was not returned",
             ].some((marker) => result.error.includes(marker))
           ) {
             console.warn(`${key} branch refresh skipped: ${result.error}`);
