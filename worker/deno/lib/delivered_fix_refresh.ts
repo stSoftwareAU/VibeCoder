@@ -3,13 +3,17 @@
  *
  * GitHub's `update-branch` merges the base server-side, so the delivered-fix
  * guard never sees it. The branch-update loop trial-merges locally before it
- * refreshes an overlapping PR; the lanes that have no clone (merge-block
- * escalation, stall repair, the auto-merge sweep, the fleet PR babysitter)
- * cannot. They ask through this module instead: an independent PR is
- * refreshed exactly as before, and an overlapping or uncheckable PR is held
- * for the branch-update loop, whose trial merge is the only path that may
- * refresh it. It fails closed: a PR that cannot be read or checked is never
- * refreshed unchecked.
+ * refreshes a PR that is not independent; the lanes that have no clone
+ * (merge-block escalation, stall repair, the auto-merge sweep, the fleet PR
+ * babysitter) ask through this module instead: an independent PR (one side
+ * changed only paths the guard never reads) is refreshed exactly as before,
+ * and any other PR (overlapping, sharing code under different names, or
+ * uncheckable) is held for the branch-update loop, whose trial merge is the
+ * default path that may refresh it. Lanes with a trial of their own (the
+ * branch-update loop, the babysitter for operator-scoped PRs, the
+ * review-fleet-prs reviewer) trial any PR that is not independent, and only a
+ * clearing trial at the checked head permits the refresh. It fails closed: a
+ * PR that cannot be read or checked is never refreshed unchecked.
  */
 import type { AlertDedupAuthorOptions } from "./alert_dedup_authors.ts";
 import {
@@ -23,9 +27,14 @@ import {
 } from "./required_branch_checks_4613.ts";
 import type { Result } from "../types.ts";
 
-/** A refresh was withheld because the PR may regress a delivered fix. */
+/**
+ * A refresh was withheld because the PR may regress a delivered fix.
+ * `retryable` is true when the check could not run (the PR could not be read,
+ * or the trial merge could not run), so the same head may pass on a later
+ * attempt; it is false when the check refused this head.
+ */
 export class DeliveredFixRefreshHeld extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly retryable = false) {
     super(message);
     this.name = "DeliveredFixRefreshHeld";
   }
@@ -56,7 +65,7 @@ export interface DeliveredFixCheckedRefreshOptions {
    * because the refresh is pinned to it.
    */
   trialMerge?: (head: string, base: string, headSha: string) => Promise<
-    { ok: true } | { ok: false; detail: string }
+    { ok: true } | { ok: false; detail: string; retryable?: true }
   >;
 }
 
@@ -65,12 +74,17 @@ const COMMIT_SHA = /^[0-9a-f]{40}$/i;
 const HOLD_SUFFIX = "only a local trial merge, " +
   "checked by the delivered-fix guard, may refresh it";
 
-function held(prNumber: number, what: string): Result<void> {
+function held(
+  prNumber: number,
+  what: string,
+  retryable = false,
+): Result<void> {
   return {
     ok: false,
     error: new DeliveredFixRefreshHeld(
       `branch refresh held (Issue #5691): PR #${prNumber} ${what} — ` +
         HOLD_SUFFIX,
+      retryable,
     ),
   };
 }
@@ -119,6 +133,7 @@ export async function requestDeliveredFixCheckedRefresh(
         `could not be read to check it against delivered fixes (${
           redactSecrets(message.split("\n")[0] ?? "")
         })`,
+        true,
       );
     }
     if (
@@ -141,6 +156,7 @@ export async function requestDeliveredFixCheckedRefresh(
         prNumber,
         "could not be checked against delivered fixes (its branch name or " +
           `head commit was not returned: ${missing} missing or empty)`,
+        true,
       );
     }
     if (
@@ -150,7 +166,9 @@ export async function requestDeliveredFixCheckedRefresh(
     ) {
       return {
         ok: false,
-        error: new Error("PR base or head changed before branch update"),
+        error: new Error(
+          "PR base or head changed before the delivered-fix check",
+        ),
       };
     }
     // Compare the immutable head commit, never the mutable branch name, so a
@@ -175,6 +193,7 @@ export async function requestDeliveredFixCheckedRefresh(
         return held(
           prNumber,
           `(${headRefName}) ${why}: ${redactSecrets(trial.detail)}`,
+          trial.retryable === true,
         );
       }
     }

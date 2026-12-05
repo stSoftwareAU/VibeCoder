@@ -16,6 +16,11 @@ import {
 } from "../../../.claude/skills/review-fleet-prs/scripts/gate.ts";
 
 import { strictRefreshFixture } from "./support/strict_refresh_fixture.ts";
+import {
+  BRANCH_FILES,
+  DELIVERED_FILES,
+  makeTrialOrigin,
+} from "./support/review_trial_origin.ts";
 
 const HEAD_SHA = "a".repeat(40);
 const NEXT_HEAD_SHA = "b".repeat(40);
@@ -59,7 +64,15 @@ const approved = {
   }],
 };
 
-async function upkeep(prs: SearchPr[], dir: string, refusal?: string) {
+async function upkeep(
+  prs: SearchPr[],
+  dir: string,
+  refusal?: string,
+  options: {
+    compare?: { delivered: string[]; branch: string[] };
+    clone?: (args: string[]) => Promise<string>;
+  } = {},
+) {
   const calls: string[][] = [];
   const result = await pass(new Set(["o/r"]), new Set(["nleck"]), "nleck", {
     dir,
@@ -81,6 +94,7 @@ async function upkeep(prs: SearchPr[], dir: string, refusal?: string) {
           state: "OPEN",
           isDraft: candidate?.isDraft ?? false,
           baseRefName: candidate?.baseRefName ?? "main",
+          headRefName: "dependabot/npm_and_yarn/x",
           headRefOid: candidate?.headRefOid ?? HEAD_SHA,
           autoMergeRequest: candidate?.autoMergeRequest ?? {},
           reviewDecision: "APPROVED",
@@ -93,6 +107,18 @@ async function upkeep(prs: SearchPr[], dir: string, refusal?: string) {
       }
       if (args[0] === "api" && args[1]?.includes("/branches/")) {
         return Promise.resolve('{"protection":null}');
+      }
+      if (args[0] === "repo" && args[1] === "clone" && options.clone) {
+        return options.clone(args);
+      }
+      if (args[0] === "api" && args[1]?.includes("/compare/")) {
+        // `head...base` is what the base delivered; `base...head` the branch's.
+        const delivered = /\/compare\/[0-9a-f]{40}\.\.\./.test(args[1]);
+        return Promise.resolve(JSON.stringify(
+          options.compare
+            ? (delivered ? options.compare.delivered : options.compare.branch)
+            : [],
+        ));
       }
       if (args[3]?.endsWith("/update-branch") && refusal) {
         return Promise.reject(new Error(refusal));
@@ -197,6 +223,133 @@ Deno.test("Dependabot upkeep leaves unapproved, stale, other-reviewer, draft and
   }
 });
 
+const approvedAt = (sha: string) => ({
+  nodes: [{
+    author: { login: "nleck" },
+    state: "APPROVED",
+    body: "",
+    commit: { oid: sha },
+  }],
+});
+
+const updateRequested = (calls: string[][]) =>
+  calls.some((c) => c[3]?.endsWith("/update-branch"));
+
+// Issue #5691: the base delivered the cap fix and the Dependabot branch adds a
+// consumer of the obsolete cap under another file name, so the compare API's
+// file names do not overlap. Real git, a real origin and the stateful GitHub
+// fake are the only boundaries.
+Deno.test("Dependabot upkeep holds a cross-file replay of a delivered fix once per head (Issue #5691)", async () => {
+  const dir = await Deno.makeTempDir();
+  const origin = await makeTrialOrigin("Develop", {
+    feature: "dependabot/npm_and_yarn/w",
+    stale: "dependabot/npm_and_yarn/x",
+    conflict: "dependabot/npm_and_yarn/y",
+  }, { repo: "o/r" });
+  try {
+    const sha = origin.tips.stale;
+    const behind = pr({
+      mergeStateStatus: "BEHIND",
+      headRefOid: sha,
+      reviews: approvedAt(sha),
+      autoMergeRequest: { enabledAt: "t" },
+    });
+    const options = {
+      compare: { delivered: DELIVERED_FILES, branch: BRANCH_FILES.stale },
+      clone: origin.gh(() => Promise.reject(new Error("only clones"))),
+    };
+    const first = await upkeep([behind], dir, undefined, options);
+    assertEquals(first.result.upkeep.length, 1);
+    const line = first.result.upkeep[0]!;
+    assert(
+      line.startsWith(
+        "o/r#30 branch update held for the delivered-fix check: branch refresh held (Issue #5691): PR #30",
+      ),
+      line,
+    );
+    assertStringIncludes(line, "Delivered-fix guard");
+    assertEquals(updateRequested(first.calls), false);
+    const second = await upkeep([behind], dir, undefined, options);
+    assertEquals(second.result.upkeep, []);
+    assertEquals(updateRequested(second.calls), false);
+    assertEquals(origin.cloneDirs.length, 1, "a recorded head is not retried");
+  } finally {
+    await origin.dispose();
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("Dependabot upkeep refreshes a lockfile-only PR without a trial when the base delivered code (Issue #5691)", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const behind = pr({
+      mergeStateStatus: "BEHIND",
+      reviews: approved,
+      autoMergeRequest: { enabledAt: "t" },
+    });
+    const { calls, result } = await upkeep([behind], dir, undefined, {
+      compare: {
+        delivered: DELIVERED_FILES,
+        branch: ["package-lock.json", "docs/notes.md"],
+      },
+      clone: () =>
+        Promise.reject(new Error("an independent PR needs no clone")),
+    });
+    assertEquals(result.upkeep, ["o/r#30 branch update requested"]);
+    assertEquals(updateRequested(calls), true);
+    assertEquals(
+      calls.some((c) => c[0] === "repo" && c[1] === "clone"),
+      false,
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("Dependabot upkeep retries a head whose trial could not clone, records no failure, and refreshes it once the clone works (Issue #5691)", async () => {
+  const dir = await Deno.makeTempDir();
+  const origin = await makeTrialOrigin("Develop", {
+    feature: "dependabot/npm_and_yarn/x",
+    stale: "dependabot/npm_and_yarn/y",
+    conflict: "dependabot/npm_and_yarn/z",
+  }, { repo: "o/r" });
+  try {
+    const sha = origin.tips.feature;
+    const behind = pr({
+      mergeStateStatus: "BEHIND",
+      headRefOid: sha,
+      reviews: approvedAt(sha),
+      autoMergeRequest: { enabledAt: "t" },
+    });
+    const compare = {
+      delivered: DELIVERED_FILES,
+      branch: BRANCH_FILES.feature,
+    };
+    const offline = {
+      compare,
+      clone: () => Promise.reject(new Error("clone refused: network down")),
+    };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { calls, result } = await upkeep([behind], dir, undefined, offline);
+      assertEquals(result.upkeep, []);
+      assertEquals(updateRequested(calls), false);
+    }
+    await assertRejects(
+      () => Deno.readTextFile(`${dir}/dependabot-failed.json`),
+      Deno.errors.NotFound,
+    );
+    const online = await upkeep([behind], dir, undefined, {
+      compare,
+      clone: origin.gh(() => Promise.reject(new Error("only clones"))),
+    });
+    assertEquals(online.result.upkeep, ["o/r#30 branch update requested"]);
+    assertEquals(updateRequested(online.calls), true);
+  } finally {
+    await origin.dispose();
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
 Deno.test("Dependabot branch update refusal reports its cause and waits for another head (Issue #3663)", async () => {
   const dir = await Deno.makeTempDir();
   try {
@@ -245,6 +398,7 @@ async function postReview(
   const state = JSON.stringify({
     headRefOid: headSha,
     baseRefName: "Develop",
+    headRefName: "dependabot/npm_and_yarn/x",
     state: "OPEN",
     mergeStateStatus: "BEHIND",
     isDraft: false,
@@ -257,6 +411,8 @@ async function postReview(
 printf '%s\\n' "$*" >> "${dir}/calls"
 if [ "$1 $2" = "pr view" ]; then
   echo '${state}'
+elif [ "$1" = "api" ] && echo "$2" | grep -q '/compare/'; then
+  echo '[]'
 elif [ "$1" = "api" ] && echo "$2" | grep -q '/rules/branches/'; then
   echo '[[]]'
 elif [ "$1" = "api" ] && echo "$2" | grep -q '/branches/'; then
@@ -313,10 +469,10 @@ echo "$2"
       "run",
       ...(options.restricted
         ? [
-          "--allow-run=gh,osascript",
+          "--allow-run=gh,git,osascript",
           "--allow-read",
           "--allow-write",
-          "--allow-env=HOME,XDG_STATE_HOME",
+          "--allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED",
         ]
         : ["--allow-all"]),
       new URL(
@@ -607,6 +763,7 @@ Deno.test("upkeep memory surfaces an atomic replacement failure (Issue #3663)", 
                 state: "OPEN",
                 isDraft: false,
                 baseRefName: "Develop",
+                headRefName: "dependabot/npm_and_yarn/x",
                 headRefOid: HEAD_SHA,
                 autoMergeRequest: {},
                 reviewDecision: "APPROVED",
@@ -614,6 +771,7 @@ Deno.test("upkeep memory surfaces an atomic replacement failure (Issue #3663)", 
                 mergeStateStatus: "BEHIND",
               }));
             }
+            if (args[1]?.includes("/compare/")) return Promise.resolve("[]");
             if (args[1]?.includes("/rules/branches/")) {
               return Promise.resolve("[[]]");
             }
@@ -662,6 +820,7 @@ Deno.test("a persistence lock timeout after the API request stays a loud write f
                 state: "OPEN",
                 isDraft: false,
                 baseRefName: "Develop",
+                headRefName: "dependabot/npm_and_yarn/x",
                 headRefOid: HEAD_SHA,
                 autoMergeRequest: {},
                 reviewDecision: "APPROVED",
@@ -669,6 +828,7 @@ Deno.test("a persistence lock timeout after the API request stays a loud write f
                 mergeStateStatus: "BEHIND",
               }));
             }
+            if (args[1]?.includes("/compare/")) return Promise.resolve("[]");
             if (args[1]?.includes("/rules/branches/")) {
               return Promise.resolve("[[]]");
             }

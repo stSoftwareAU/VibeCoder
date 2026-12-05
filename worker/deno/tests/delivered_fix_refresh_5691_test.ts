@@ -1,8 +1,9 @@
 /**
  * Issue #5691: the lanes that ask GitHub for a branch refresh without a clone
  * (merge-block escalation, stall repair, auto-merge sweep, fleet PR babysitter)
- * must check the PR against fixes the base delivered first. An independent PR is refreshed as
- * before; an overlapping or uncheckable PR is held for the branch-update
+ * must check the PR against fixes the base delivered first. An independent PR
+ * (one side changed only paths the guard never reads) is refreshed as before;
+ * an overlapping, shared-code or uncheckable PR is held for the branch-update
  * loop's local trial merge. Assertions read the stateful fake GitHub back.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
@@ -72,12 +73,35 @@ Deno.test("Issue #5691: an overlapping PR's refresh is held and the PR is untouc
 
 Deno.test("Issue #5691: an independent PR is refreshed as before", async () => {
   const fleet = new FakeFleet([readyPr(PR)]);
-  deliver(fleet, "lib/unrelated_feature.ts");
+  deliver(fleet, "docs/notes.md");
 
   const result = await refresh(fleet.gh);
 
   assertEquals(result.ok, true);
   assertEquals(observe(fleet), { head: movedHeadOf(PR), locks: 0 });
+});
+
+Deno.test("Issue #5691: a PR that changes code under a different file name is held, with no refresh", async () => {
+  const fleet = new FakeFleet([readyPr(PR)]);
+  // The base delivered lib/replay.ts; the PR changed a differently named file.
+  deliver(fleet, "lib/budget_consumer.ts");
+  let puts = 0;
+  const gh = (args: string[]) => {
+    if (args.includes("PUT")) puts++;
+    return fleet.gh(args);
+  };
+
+  const result = await refresh(gh);
+
+  assertEquals(result.ok, false);
+  if (result.ok) return;
+  assertEquals(result.error instanceof DeliveredFixRefreshHeld, true);
+  assertStringIncludes(
+    result.error.message,
+    "a stale consumer can sit in a differently named file",
+  );
+  assertEquals(puts, 0);
+  assertEquals(observe(fleet), { head: headOf(PR), locks: 0 });
 });
 
 Deno.test("Issue #5691: a compare failure holds the refresh as unchecked", async () => {
@@ -95,7 +119,7 @@ Deno.test("Issue #5691: a compare failure holds the refresh as unchecked", async
 
 Deno.test("Issue #5691: an unreadable PR holds the refresh", async () => {
   const fleet = new FakeFleet([readyPr(PR)]);
-  deliver(fleet, "lib/unrelated_feature.ts");
+  deliver(fleet, "docs/notes.md");
   const gh = (args: string[]) =>
     args[0] === "pr" && args[1] === "view"
       ? Promise.reject(new Error("HTTP 500 reading the PR"))
@@ -192,7 +216,7 @@ for (
 ) {
   Deno.test(`Issue #5691: a PR read with ${label} holds the refresh`, async () => {
     const fleet = new FakeFleet([readyPr(PR)]);
-    deliver(fleet, "lib/unrelated_feature.ts");
+    deliver(fleet, "docs/notes.md");
     const { gh, puts } = branchNamesAnsweredBy(fleet, view);
 
     const result = await refresh(gh);
@@ -209,7 +233,7 @@ for (
 
 Deno.test("Issue #5691: an independent PR whose head moved since the caller read it is not refreshed", async () => {
   const fleet = new FakeFleet([readyPr(PR)]);
-  deliver(fleet, "lib/unrelated_feature.ts");
+  deliver(fleet, "docs/notes.md");
 
   const result = await requestDeliveredFixCheckedRefresh({
     repo: REPO,
@@ -230,7 +254,7 @@ Deno.test("Issue #5691: a head pushed after the overlap check is not refreshed u
   const fleet = new FakeFleet([readyPr(PR)]);
   // Head A is independent of the base's delivered fix; the overlapping head B
   // replaces it before the shared updater's first live read.
-  deliver(fleet, "lib/independent.ts");
+  deliver(fleet, "docs/notes.md");
   fleet.moveHead = { prNumber: PR, atLiveRead: 1, to: movedHeadOf(PR) };
   let puts = 0;
   const gh = (args: string[]) => {
@@ -259,7 +283,7 @@ Deno.test("Issue #5691: a head pushed after the overlap check is not refreshed u
 
 Deno.test("Issue #5691: a caller expectedHead that differs from the checked head is refused before any compare", async () => {
   const fleet = new FakeFleet([readyPr(PR)]);
-  deliver(fleet, "lib/unrelated_feature.ts");
+  deliver(fleet, "docs/notes.md");
   let compares = 0;
   const gh = (args: string[]) => {
     if (args[1]?.includes("/compare/")) compares++;
@@ -276,13 +300,18 @@ Deno.test("Issue #5691: a caller expectedHead that differs from the checked head
   });
 
   assertEquals(result.ok, false);
+  if (result.ok) return;
+  assertStringIncludes(
+    result.error.message,
+    "PR base or head changed before the delivered-fix check",
+  );
   assertEquals(compares, 0);
   assertEquals(observe(fleet), { head: headOf(PR), locks: 0 });
 });
 
 Deno.test("Issue #5691: a PR retargeted after the overlap check is not refreshed unchecked", async () => {
   const fleet = new FakeFleet([readyPr(PR)]);
-  deliver(fleet, "lib/independent.ts");
+  deliver(fleet, "docs/notes.md");
   const release = "release";
   fleet.compareFiles.set(`${headOf(PR)}...${release}`, ["lib/replay.ts"]);
   fleet.compareFiles.set(`${release}...${headOf(PR)}`, ["lib/replay.ts"]);
@@ -321,7 +350,7 @@ Deno.test("Issue #5691: a PR retargeted after the overlap check is not refreshed
 
 Deno.test("Issue #5691: a caller expectedBase that differs from the checked base is refused before any compare", async () => {
   const fleet = new FakeFleet([readyPr(PR)]);
-  deliver(fleet, "lib/unrelated_feature.ts");
+  deliver(fleet, "docs/notes.md");
   let compares = 0;
   const gh = (args: string[]) => {
     if (args[1]?.includes("/compare/")) compares++;
@@ -339,7 +368,10 @@ Deno.test("Issue #5691: a caller expectedBase that differs from the checked base
 
   assertEquals(result.ok, false);
   if (result.ok) return;
-  assertStringIncludes(result.error.message, "base or head changed");
+  assertStringIncludes(
+    result.error.message,
+    "PR base or head changed before the delivered-fix check",
+  );
   assertEquals(compares, 0);
   assertEquals(observe(fleet), { head: headOf(PR), locks: 0 });
 });
