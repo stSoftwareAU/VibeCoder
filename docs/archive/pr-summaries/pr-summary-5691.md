@@ -278,11 +278,9 @@ fakes.
     `worker/deno/tests/review_fleet_prs_trial_permissions_5691_test.ts`.
     `deno fmt`, `deno lint` and `deno check` were clean on the three changed
     files.
-- **Full gate:** `./quality.sh` ran past every static stage (completeness,
-  mermaid, markdownlint, semgrep, gitleaks and release-tag ruleset all passed)
-  and was then stopped by this run's 600 s bound while its test stage ran. It
-  is not a recorded pass.
-  <!-- vibe-quality-gate-skipped reason="the full gate's test stage did not finish inside this run's remaining budget; the full unit suite passed separately before the shared-helper commit, and the worker re-runs the gate before the PR is raised" -->
+- **Full gate:** `./quality.sh` passed on `8448dd50` ("Result: PASSED (with
+  skipped checks)"). Config integration and checkov were skipped because their
+  tools are not on this host; CI's checkov job stays authoritative.
 - **Earlier pre-push blocks:** one earlier attempt's pre-push gate failed on
   `worker/deno/tests/fleet_experiment_synthetic_test.ts` ("a large sample with
   a clear price gap gives the control as leading arm"). This PR changes
