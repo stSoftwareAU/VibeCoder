@@ -123,8 +123,7 @@ Issue numbers this diff cites:
     (`4 passed | 1 failed`), green after (`5 passed | 0 failed`).
 - `deno fmt`, `deno lint` and `shellcheck run.sh` ran clean on the changed
   files.
-- `./quality.sh` was cut off at its 420s bound (exit 124). Every stage it
-  reached passed: completeness 107.1s, mermaid, markdownlint, semgrep, gitleaks
-  and release-tag ruleset. The stages after those did not run in this run.
-
-<!-- vibe-quality-gate-skipped reason="the full gate overran its 420s bound with under ten minutes of run budget left; every stage it reached passed" -->
+- `./quality.sh < /dev/null` on the head: exit 0, `Result: PASSED (with
+  skipped checks)`. Every stage passed except two that were skipped in this
+  container: config integration (no `.config.json`) and checkov (no checkov
+  binary or image; the CI checkov job still runs it).
