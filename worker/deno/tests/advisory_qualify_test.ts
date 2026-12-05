@@ -958,6 +958,10 @@ Deno.test("a version bump of an existing package is checked as introduced", asyn
   assertStringIncludes(r.message, "failure: newly introduced npm:fresh@1.0.1");
 });
 
+/** The `app` crate's manifest stating `requirement` on smallvec. */
+const appManifest = (requirement: string) =>
+  `[package]\nname = "app"\nversion = "0.1.0"\n\n[dependencies]\nsmallvec = ${requirement}\n`;
+
 /** Deps for a Cargo.lock run with the given crates.io index and version listing. */
 const retentionDeps = (
   files: Record<string, string>,
@@ -972,7 +976,12 @@ const retentionDeps = (
       ...Object.fromEntries(
         Object.entries(versions).map(([version, info]) => [
           version,
-          { checksum: CRATE_CHECKSUM, yanked: info.yanked },
+          {
+            checksum: CRATE_CHECKSUM,
+            yanked: info.yanked,
+            dependencies: [],
+            features: {},
+          },
         ]),
       ),
       ...await index(name),
@@ -1006,9 +1015,13 @@ Deno.test("a yanked crate retained unchanged with no newer version passes as a t
 
 Deno.test("a yanked crate with an eligible replacement published before the minimum age fails naming it", async () => {
   const text = cargoLock([SMALLVEC]);
-  const files = { "base/Cargo.lock": text, "cand/Cargo.lock": text };
+  const files = {
+    "base/Cargo.lock": text,
+    "cand/Cargo.lock": text,
+    "cand/Cargo.toml": appManifest('"1"'),
+  };
   const r = await runAdvisoryQualify(
-    CARGO_OPTIONS,
+    { ...CARGO_OPTIONS, manifests: "cand/Cargo.toml" },
     retentionDeps(files, YANKED_SMALLVEC, {
       "1.6.0": { publishedAt: OLD, yanked: true },
       "1.6.1": { publishedAt: OLD, yanked: false },
@@ -1089,13 +1102,17 @@ Deno.test("a yanked crate retained at different Cargo.lock checksums on the base
 
 Deno.test("a yanked crate's replacement is judged by the configured minimum age: too young is tracked, old enough fails", async () => {
   const text = cargoLock([SMALLVEC]);
-  const files = { "base/Cargo.lock": text, "cand/Cargo.lock": text };
+  const files = {
+    "base/Cargo.lock": text,
+    "cand/Cargo.lock": text,
+    "cand/Cargo.toml": appManifest('"1"'),
+  };
   const listing = (publishedAt: string) => ({
     "1.6.0": { publishedAt: OLD, yanked: true },
     "1.6.1": { publishedAt, yanked: false },
   });
   const young = await runAdvisoryQualify(
-    { ...CARGO_OPTIONS, minimumAgeHours: "24" },
+    { ...CARGO_OPTIONS, minimumAgeHours: "24", manifests: "cand/Cargo.toml" },
     retentionDeps(files, YANKED_SMALLVEC, listing(ONE_HOUR_AGO)),
   );
   assertEquals(young, {
@@ -1108,7 +1125,7 @@ Deno.test("a yanked crate's replacement is judged by the configured minimum age:
   // 25 hours old clears a 24-hour minimum, so it fails naming 1.6.1; the same
   // replacement is still too young under 48 hours, so it is tracked instead.
   const eligible = await runAdvisoryQualify(
-    { ...CARGO_OPTIONS, minimumAgeHours: "24" },
+    { ...CARGO_OPTIONS, minimumAgeHours: "24", manifests: "cand/Cargo.toml" },
     retentionDeps(files, YANKED_SMALLVEC, listing(TWENTY_FIVE_HOURS_AGO)),
   );
   assertEquals(eligible, {
@@ -1119,7 +1136,7 @@ Deno.test("a yanked crate's replacement is judged by the configured minimum age:
     ].join("\n"),
   });
   const longer = await runAdvisoryQualify(
-    { ...CARGO_OPTIONS, minimumAgeHours: "48" },
+    { ...CARGO_OPTIONS, minimumAgeHours: "48", manifests: "cand/Cargo.toml" },
     retentionDeps(files, YANKED_SMALLVEC, listing(TWENTY_FIVE_HOURS_AGO)),
   );
   assertEquals(longer, {
@@ -1206,10 +1223,6 @@ Deno.test("real versions parser cannot turn an empty listing into a passing reta
   }
 });
 
-/** The `app` crate's manifest stating `requirement` on smallvec. */
-const appManifest = (requirement: string) =>
-  `[package]\nname = "app"\nversion = "0.1.0"\n\n[dependencies]\nsmallvec = ${requirement}\n`;
-
 Deno.test("an older release is judged by the manifest requirement: an allowed one fails, an excluded one passes", async () => {
   const text = cargoLock([SMALLVEC]);
   const listing = {
@@ -1240,7 +1253,7 @@ Deno.test("an older release is judged by the manifest requirement: an allowed on
   assertEquals(unknown.success, false);
   assertStringIncludes(
     unknown.message,
-    "Cargo requirements not resolved for older version 1.5.1: no Cargo.toml requirement on it from app@0.1.0",
+    "Cargo requirements not resolved for candidate 1.5.1: no Cargo.toml requirement on it from app@0.1.0",
   );
 
   // The manifest allows 1.5.1, so it is the replacement to update to.
@@ -1286,5 +1299,186 @@ Deno.test("--manifest is refused for deno.lock and an unreadable manifest is ref
   assertStringIncludes(
     denoRun.message,
     "--manifest is not allowed with deno.lock",
+  );
+});
+
+/** The yanked smallvec 1.6.0 pin, offering `features`, as the sparse index records it. */
+const pinnedWith = (features: Record<string, string[]>) =>
+  indexOf({
+    smallvec: {
+      "1.6.0": {
+        checksum: CRATE_CHECKSUM,
+        yanked: true,
+        dependencies: [],
+        features,
+      },
+    },
+  });
+
+/** Run the gate with `app`'s manifest stating `entry` on smallvec. */
+const runWithManifest = (
+  entry: string,
+  index: AdvisoryQualifyDeps["fetchCrateIndex"],
+  listing: Record<string, { publishedAt: string; yanked: boolean }>,
+  crates: string[] = [SMALLVEC],
+) => {
+  const text = cargoLock(crates);
+  return runAdvisoryQualify(
+    { ...CARGO_OPTIONS, manifests: "cand/Cargo.toml" },
+    retentionDeps(
+      {
+        "base/Cargo.lock": text,
+        "cand/Cargo.lock": text,
+        "cand/Cargo.toml": appManifest(entry),
+      },
+      index,
+      listing,
+    ),
+  );
+};
+
+Deno.test("a newer release is judged by the actual requirement: an exact pin excludes a newer patch, a broad range allows a newer major", async () => {
+  const patch = {
+    "1.6.0": { publishedAt: OLD, yanked: true },
+    "1.6.1": { publishedAt: OLD, yanked: false },
+  };
+  // `=1.6.0` cannot take 1.6.1, though it is the same major and minor.
+  const pinned = await runWithManifest('"=1.6.0"', YANKED_SMALLVEC, patch);
+  assertEquals(pinned.success, true, pinned.message);
+  assertStringIncludes(
+    pinned.message,
+    "no eligible replacement: incompatible, candidate 1.6.1",
+  );
+  // The same listing under a requirement that allows 1.6.1 must update.
+  const caret = await runWithManifest('"1"', YANKED_SMALLVEC, patch);
+  assertEquals(caret.success, false);
+  assertStringIncludes(
+    caret.message,
+    "failure: retained yanked crates.io:smallvec@1.6.0 has an eligible replacement 1.6.1",
+  );
+
+  const major = {
+    "1.6.0": { publishedAt: OLD, yanked: true },
+    "2.0.0": { publishedAt: OLD, yanked: false },
+  };
+  // `>=1, <3` allows 2.0.0, though it is another major.
+  const broad = await runWithManifest('">=1, <3"', YANKED_SMALLVEC, major);
+  assertEquals(broad.success, false);
+  assertStringIncludes(
+    broad.message,
+    "failure: retained yanked crates.io:smallvec@1.6.0 has an eligible replacement 2.0.0",
+  );
+  const narrow = await runWithManifest('"1"', YANKED_SMALLVEC, major);
+  assertEquals(narrow.success, true, narrow.message);
+  assertStringIncludes(
+    narrow.message,
+    "no eligible replacement: incompatible, candidate 2.0.0",
+  );
+});
+
+Deno.test("a release without a feature the dependent requests is not a replacement, whatever the version range", async () => {
+  const listing = {
+    "1.6.0": { publishedAt: OLD, yanked: true },
+    "1.5.1": { publishedAt: OLD, yanked: false },
+  };
+  const withFeature = '{ version = "1", features = ["new_feature"] }';
+  // The pin offers the feature, the only older release does not: nothing to update to.
+  const missing = await runWithManifest(
+    withFeature,
+    pinnedWith({ new_feature: [] }),
+    listing,
+  );
+  assertEquals(missing.success, true, missing.message);
+  assertStringIncludes(
+    missing.message,
+    "no eligible replacement: incompatible, candidate 1.5.1",
+  );
+  // Without the feature request, the same release is an eligible replacement.
+  const plain = await runWithManifest(
+    '"1"',
+    pinnedWith({ new_feature: [] }),
+    listing,
+  );
+  assertEquals(plain.success, false);
+  assertStringIncludes(plain.message, "has an eligible replacement 1.5.1");
+  // With the feature on the older release too, it is eligible again.
+  const offered = await runWithManifest(
+    withFeature,
+    indexOf({
+      smallvec: {
+        "1.6.0": {
+          checksum: CRATE_CHECKSUM,
+          yanked: true,
+          dependencies: [],
+          features: { new_feature: [] },
+        },
+        "1.5.1": {
+          checksum: CRATE_CHECKSUM,
+          yanked: false,
+          dependencies: [],
+          features: { new_feature: [] },
+        },
+      },
+    }),
+    listing,
+  );
+  assertEquals(offered.success, false);
+  assertStringIncludes(offered.message, "has an eligible replacement 1.5.1");
+});
+
+Deno.test("a release whose dependency the lockfile does not meet stays unknown rather than eligible", async () => {
+  const listing = {
+    "1.6.0": { publishedAt: OLD, yanked: true },
+    "1.6.1": { publishedAt: OLD, yanked: false },
+  };
+  const needsBytes = (index: Record<string, CrateIndexEntry>) =>
+    indexOf({
+      smallvec: {
+        "1.6.0": {
+          checksum: CRATE_CHECKSUM,
+          yanked: true,
+          dependencies: [],
+          features: {},
+        },
+        "1.6.1": {
+          checksum: CRATE_CHECKSUM,
+          yanked: false,
+          dependencies: [{
+            name: "bytes",
+            req: "^1.5",
+            kind: "normal",
+            package: null,
+          }],
+          features: {},
+        },
+      },
+      bytes: index,
+    });
+  const bytes = (version: string) => ({
+    [version]: { checksum: CRATE_CHECKSUM, yanked: false },
+  });
+  // bytes 1.4.0 is locked: 1.6.1 would need another package, so it is unknown.
+  const unmet = await runWithManifest(
+    '"1"',
+    needsBytes(bytes("1.4.0")),
+    listing,
+    [SMALLVEC, crateBlock("bytes", "1.4.0")],
+  );
+  assertEquals(unmet.success, false);
+  assertStringIncludes(
+    unmet.message,
+    "cannot confirm whether retained yanked crates.io:smallvec@1.6.0 has an eligible replacement: Cargo requirements not resolved for candidate 1.6.1: its dependency bytes ^1.5 is not met by the lockfile's 1.4.0",
+  );
+  // bytes 1.5.0 is locked: replacing smallvec changes nothing else.
+  const met = await runWithManifest(
+    '"1"',
+    needsBytes(bytes("1.5.0")),
+    listing,
+    [SMALLVEC, crateBlock("bytes", "1.5.0")],
+  );
+  assertEquals(met.success, false);
+  assertStringIncludes(
+    met.message,
+    "failure: retained yanked crates.io:smallvec@1.6.0 has an eligible replacement 1.6.1",
   );
 });

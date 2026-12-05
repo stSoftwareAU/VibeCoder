@@ -23,6 +23,11 @@ export interface CrateIndexEntry {
    * the requirements are then unknown rather than none.
    */
   dependencies?: IndexDependency[];
+  /**
+   * The version's feature table (`features` merged with `features2`), by
+   * feature name. Undefined when the line carries no readable table.
+   */
+  features?: Record<string, string[]>;
 }
 
 const INDEX_BASE = "https://index.crates.io/";
@@ -77,6 +82,8 @@ function parseIndexLine(
   const entry: CrateIndexEntry = { checksum: body.cksum, yanked: body.yanked };
   const dependencies = parseDependencies(body.deps);
   if (dependencies !== undefined) entry.dependencies = dependencies;
+  const features = parseFeatures(body.features, body.features2);
+  if (features !== undefined) entry.features = features;
   return [body.vers, entry];
 }
 
@@ -89,14 +96,51 @@ function parseDependencies(deps: unknown): IndexDependency[] | undefined {
       !isRecord(dep) || typeof dep.name !== "string" ||
       typeof dep.req !== "string"
     ) return undefined;
+    const features = dep.features === undefined ? [] : stringList(dep.features);
+    if (features === undefined) return undefined;
     out.push({
       name: dep.name,
       req: dep.req,
       kind: typeof dep.kind === "string" ? dep.kind : "normal",
       package: typeof dep.package === "string" ? dep.package : null,
+      optional: dep.optional === true,
+      features,
+      defaultFeatures: dep.default_features !== false,
     });
   }
   return out;
+}
+
+/** An array of strings, or undefined for anything else. */
+function stringList(value: unknown): string[] | undefined {
+  return Array.isArray(value) &&
+      (value as unknown[]).every((v) => typeof v === "string")
+    ? value as string[]
+    : undefined;
+}
+
+/**
+ * The feature table: `features` and the newer `features2` (the syntax older
+ * Cargo cannot read) merged. Undefined when `features` is absent or either
+ * table is malformed, so that a candidate needing features stays unknown.
+ */
+function parseFeatures(
+  features: unknown,
+  features2: unknown,
+): Record<string, string[]> | undefined {
+  if (features === undefined) return undefined;
+  const merged = new Map<string, string[]>();
+  for (
+    const table of features2 === undefined ? [features] : [features, features2]
+  ) {
+    if (!isRecord(table)) return undefined;
+    for (const [name, members] of Object.entries(table)) {
+      const list = stringList(members);
+      if (list === undefined) return undefined;
+      merged.set(name, [...(merged.get(name) ?? []), ...list]);
+    }
+  }
+  return Object.fromEntries(merged);
 }
 
 /**

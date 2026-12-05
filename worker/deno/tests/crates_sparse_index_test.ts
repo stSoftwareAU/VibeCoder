@@ -108,8 +108,14 @@ Deno.test("fetchCrateIndex: parses two lines, one yanked", async () => {
         "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba",
       yanked: false,
       dependencies: [],
+      features: {},
     },
-    "1.0.228": { checksum: YANKED_CKSUM, yanked: true, dependencies: [] },
+    "1.0.228": {
+      checksum: YANKED_CKSUM,
+      yanked: true,
+      dependencies: [],
+      features: {},
+    },
   });
 });
 
@@ -127,12 +133,63 @@ Deno.test("fetchCrateIndex: reads each version's dependency requirements, and le
     ),
   );
   assertEquals(index["1.0.0"]!.dependencies, [
-    { name: "smallvec", req: "^1.5", kind: "normal", package: null },
-    { name: "sv", req: ">=1.6.0, <2", kind: "dev", package: "smallvec" },
+    {
+      name: "smallvec",
+      req: "^1.5",
+      kind: "normal",
+      package: null,
+      optional: false,
+      features: [],
+      defaultFeatures: true,
+    },
+    {
+      name: "sv",
+      req: ">=1.6.0, <2",
+      kind: "dev",
+      package: "smallvec",
+      optional: false,
+      features: [],
+      defaultFeatures: true,
+    },
   ]);
   // Not "no dependencies": a missing or malformed list is unknown.
   assertEquals(index["1.0.1"]!.dependencies, undefined);
   assertEquals(index["1.0.2"]!.dependencies, undefined);
+});
+
+Deno.test("fetchCrateIndex: reads features, optional and default-feature flags, and leaves a malformed table unknown", async () => {
+  const lines = [
+    `{"vers":"1.0.0","cksum":"${YANKED_CKSUM}","yanked":false,"deps":[{"name":"smallvec","req":"^1.5","kind":"normal","package":null,"optional":true,"default_features":false,"features":["union"]}],"features":{"default":["std"],"std":[]},"features2":{"serde":["dep:smallvec"]}}`,
+    `{"vers":"1.0.1","cksum":"${YANKED_CKSUM}","yanked":false,"deps":[],"features":{"std":"not a list"}}`,
+    `{"vers":"1.0.2","cksum":"${YANKED_CKSUM}","yanked":false,"deps":[]}`,
+    `{"vers":"1.0.3","cksum":"${YANKED_CKSUM}","yanked":false,"deps":[{"name":"a","req":"1","features":"union"}]}`,
+  ];
+  const index = await fetchCrateIndex(
+    "widget",
+    answering(
+      "https://index.crates.io/wi/dg/widget",
+      () => new Response(`${lines.join("\n")}\n`, { status: 200 }),
+    ),
+  );
+  assertEquals(index["1.0.0"]!.dependencies, [{
+    name: "smallvec",
+    req: "^1.5",
+    kind: "normal",
+    package: null,
+    optional: true,
+    features: ["union"],
+    defaultFeatures: false,
+  }]);
+  assertEquals(index["1.0.0"]!.features, {
+    default: ["std"],
+    std: [],
+    serde: ["dep:smallvec"],
+  });
+  // Not "no features": a malformed or missing table is unknown.
+  assertEquals(index["1.0.1"]!.features, undefined);
+  assertEquals(index["1.0.2"]!.features, undefined);
+  // A malformed feature list makes the whole dependency list unknown.
+  assertEquals(index["1.0.3"]!.dependencies, undefined);
 });
 
 Deno.test("fetchCrateIndex: HTTP 404 names the crate as not in the index", async () => {

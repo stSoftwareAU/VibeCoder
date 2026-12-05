@@ -16,17 +16,17 @@
  *    and instances the lockfile records for it) is on the base, and both sides
  *    record exposure for it; new or increased exposure is a failure;
  *  - no eligible replacement: the registry listing must agree with the sparse
- *    index. Newer stable versions use the shared compatibility and age rules;
- *    an older stable unyanked version needs actual Cargo requirement evidence.
- *    Without that evidence, retention fails closed. An eligible replacement is a
+ *    index. Every stable unyanked version, newer or older, is judged from the
+ *    actual Cargo requirements, requested features and dependencies
+ *    ({@link judgeCandidate}) and the shared age rules. Without that evidence,
+ *    retention fails closed. An eligible replacement is a
  *    failure naming it; when none exists the crate passes as a tracked finding
  *    carrying a recheck date: the too-young candidate's eligible time, else one
  *    default review interval on (the same rule as a deferred tracking issue).
  * A failed lookup, a version the index has no record of, or an answer that
  * cannot confirm the replacement state is a failure, never a pass.
  *
- * Replacement selection is delegated to {@link assessFixSuitability} and the
- * compatibility rule to {@link fixCandidateCompatible}. All I/O is injected
+ * Replacement selection is delegated to {@link assessFixSuitability}. All I/O is injected
  * through {@link YankedRetentionDeps}.
  */
 import {
@@ -47,19 +47,24 @@ import {
 } from "./advisory_lifecycle.ts";
 import type { CargoDependent } from "./cargo_lock_inventory.ts";
 import {
-  indexRequirements,
+  type CombinedRequests,
+  judgeCandidate,
+  type LockedVersions,
+} from "./cargo_candidate_eligibility.ts";
+import {
+  type CrateRequest,
+  indexRequests,
+  manifestRequests,
   type ManifestRequirements,
-  manifestRequirements,
-  requirementsOfPinned,
+  normaliseCrateName,
+  requestsOfPinned,
   versionMatchesRequirement,
 } from "./cargo_requirements.ts";
 import type { CrateIndexEntry } from "./crates_sparse_index.ts";
 import { errorText } from "./default_branch_ancestry.ts";
 import type { LockPackage } from "./deno_lock_inventory.ts";
 import {
-  compareSemver,
   fetchRegistryVersions,
-  fixCandidateCompatible,
   type OsvScanDeps,
   parseSemver,
   type RegistryVersionInfo,
@@ -74,6 +79,8 @@ export interface RequirementEvidence {
   /** The candidate lockfile's direct dependents, keyed `name@version`. */
   dependents: ReadonlyMap<string, readonly CargoDependent[]>;
   manifests: readonly ManifestRequirements[];
+  /** The candidate lockfile's crates.io versions, by normalised crate name. */
+  locked: LockedVersions;
 }
 
 export type YankedRetentionDeps =
@@ -113,8 +120,8 @@ export function retainedCrates(
  * The failures (blocking) and tracked lines (passing, not a clean scan) for
  * the retained crates. `sides` gives each lockfile side's checksums and
  * exposure. `minimumAgeHoursFor` gives a crate's minimum age in hours, or null
- * for none. `evidence` is what the older-release check reads (see
- * {@link RequirementEvidence}); without it an older release is unknown.
+ * for none. `evidence` is what the replacement check reads (see
+ * {@link RequirementEvidence}); without it a replacement is unknown.
  */
 export async function checkRetainedYankedCrates(
   retained: readonly LockPackage[],
@@ -225,16 +232,9 @@ export async function checkRetainedYankedCrates(
         break;
       }
       if (parsed.pre.length > 0 || version === pkg.version) continue;
-      if (compareSemver(parsed, pinned) > 0) {
-        candidates.push({
-          version,
-          publishedAt: info.publishedAt,
-          compatible: fixCandidateCompatible(pkg, pinned, version, info),
-        });
-        continue;
-      }
-      // An older release is a replacement only where every dependent's
-      // requirement allows it. A yanked one never is.
+      // A release, newer or older, is a replacement only where the Cargo
+      // requirements, requested features and dependencies of the actual graph
+      // allow it. A yanked one never is.
       let compatible: boolean | null = false;
       if (!info.yanked) {
         allowedBy ??= allowedVersions(pkg, evidence, lookups, deps);
@@ -243,9 +243,18 @@ export async function checkRetainedYankedCrates(
           compatible = null;
           unresolved.set(version, allowed.reason);
         } else {
-          compatible = allowed.matches(version);
-          if (compatible === null) {
-            unresolved.set(version, "a requirement cannot be evaluated");
+          const entry = Object.hasOwn(lookup.data, version)
+            ? lookup.data[version]
+            : undefined;
+          const judged = judgeCandidate(
+            version,
+            entry,
+            allowed,
+            evidence?.locked ?? new Map(),
+          );
+          compatible = judged.usable;
+          if (judged.reason !== undefined) {
+            unresolved.set(version, judged.reason);
           }
         }
       }
@@ -275,7 +284,7 @@ export async function checkRetainedYankedCrates(
     } else if (suitability.kind === "unknown" && unresolved.size > 0) {
       const [version, reason] = [...unresolved][0]!;
       failures.push(
-        `cannot confirm whether retained yanked ${label} has an eligible replacement: Cargo requirements not resolved for older version ${
+        `cannot confirm whether retained yanked ${label} has an eligible replacement: Cargo requirements not resolved for candidate ${
           inline(version)
         }: ${inline(reason)}`,
       );
@@ -302,10 +311,8 @@ export async function checkRetainedYankedCrates(
   return { failures: failures.sort(), tracked: tracked.sort() };
 }
 
-/** Which older versions of a retained crate every dependent's requirements allow. */
-type AllowedVersions =
-  | { matches: (version: string) => boolean | null }
-  | { reason: string };
+/** What every dependent of a retained crate asks of its replacement. */
+type AllowedVersions = CombinedRequests | { reason: string };
 
 /**
  * The requirements on `pkg` from every package of the candidate lockfile that
@@ -339,16 +346,12 @@ async function allowedVersions(
     lookups.set(name, found);
   }
 
-  const requirementSets: string[][] = [];
+  const requests: CrateRequest[] = [];
   for (const dependent of dependents) {
     const who = `${dependent.name}@${dependent.version}`;
-    let stated: string[] | null;
+    let stated: CrateRequest[] | null;
     if (dependent.origin === "path") {
-      stated = manifestRequirements(
-        evidence.manifests,
-        dependent.name,
-        pkg.name,
-      );
+      stated = manifestRequests(evidence.manifests, dependent.name, pkg.name);
       if (stated === null) {
         return { reason: `no Cargo.toml requirement on it from ${who}` };
       }
@@ -362,7 +365,7 @@ async function allowedVersions(
       const entry = Object.hasOwn(found.data, dependent.version)
         ? found.data[dependent.version]
         : undefined;
-      stated = indexRequirements(entry?.dependencies, pkg.name);
+      stated = indexRequests(entry?.dependencies, pkg.name);
       if (stated === null) {
         return { reason: `no index requirement on it from ${who}` };
       }
@@ -371,19 +374,24 @@ async function allowedVersions(
         reason: `${who} is from a source whose requirements are unavailable`,
       };
     }
-    const own = requirementsOfPinned(stated, pkg.version);
+    const own = requestsOfPinned(stated, pkg.version);
     if (own === null) {
       return {
         reason:
           `${who} states no readable requirement the lockfile version meets`,
       };
     }
-    requirementSets.push(own);
+    requests.push(...own);
   }
+  const features = requests.some((r) => r.features === null)
+    ? null
+    : [...new Set(requests.flatMap((r) => r.features ?? []))];
   return {
+    features,
+    defaultFeatures: requests.some((r) => r.defaultFeatures),
     matches: (version) => {
       let all: boolean | null = true;
-      for (const requirement of requirementSets.flat()) {
+      for (const { requirement } of requests) {
         const matches = versionMatchesRequirement(requirement, version);
         if (matches === null) return null;
         if (!matches) all = false;
@@ -391,4 +399,17 @@ async function allowedVersions(
       return all;
     },
   };
+}
+
+/** The crates.io versions of a candidate lockfile's packages, by normalised name. */
+export function lockedVersions(
+  packages: readonly LockPackage[],
+): LockedVersions {
+  const out = new Map<string, string[]>();
+  for (const pkg of packages) {
+    if (pkg.ecosystem !== "crates.io") continue;
+    const name = normaliseCrateName(pkg.name);
+    out.set(name, [...(out.get(name) ?? []), pkg.version]);
+  }
+  return out;
 }

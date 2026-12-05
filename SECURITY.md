@@ -306,12 +306,13 @@ confirmed. For a `Cargo.lock` it also checks a crate retained unchanged from the
 base that is yanked on crates.io: the PR fails unless the crate's checksum is
 present, equal on base and candidate and equal to the crates.io sparse index,
 its exposure is unchanged, and no eligible replacement exists; the versions
-listing must agree with the sparse index. An older unyanked stable release
-is a replacement only where every dependent's actual Cargo requirement allows
-it: a repository crate's requirement is read from the `Cargo.toml` files given
-with `--manifest`, a crates.io dependent's from its sparse-index entry. A
-requirement that is unavailable or unreadable is unknown, not evidence of no
-replacement. An unknown or failed lookup also fails. With all of these met the PR passes with a printed
+listing must agree with the sparse index. Every stable unyanked release, newer or older,
+is a replacement only where the actual Cargo graph allows it: every dependent's
+requirement allows it (a repository crate's is read from the `Cargo.toml` files
+given with `--manifest`, a crates.io dependent's from its sparse-index entry), it
+offers the features they request, and the dependencies it needs are already met
+by the candidate lockfile. A requirement, feature or dependency that is
+unavailable or unreadable is unknown, not evidence of no replacement. An unknown or failed lookup also fails. With all of these met the PR passes with a printed
 tracked-risk line, and no tracking issue is filed for it. The gate
 reads the minimum dependency age from the base checkout, so a PR cannot relax the age
 applied to itself. Plain `deno audit` runs only on the schedule and on manual

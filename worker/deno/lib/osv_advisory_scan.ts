@@ -154,7 +154,7 @@ function isCompatible(resolved: Semver, candidate: Semver): boolean {
  * indeterminate rather than assumed fine. `info` is the registry's entry for
  * `version`, if any.
  */
-export function fixCandidateCompatible(
+function fixCandidateCompatible(
   pkg: LockPackage,
   resolved: Semver | null,
   version: string,

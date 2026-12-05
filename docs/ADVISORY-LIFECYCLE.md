@@ -101,11 +101,16 @@ Behaviour of each job:
   finding is printed only and no tracking issue is filed for it, because
   `advisory-track` does not read it. `deno.lock` (npm) has no yanked concept, so
   a retained `deno.lock` package is not checked for it.
-- Cargo requirement resolution covers the direct dependents of a retained
-  yanked crate only. It does not resolve the older release's own dependencies
-  or feature unification, so an older release a dependent allows is reported as
-  an eligible replacement even if the rest of the graph might not accept it
-  (the safe direction: the PR fails and names it).
+- Replacement eligibility is judged from Cargo's own inputs, not by running
+  Cargo's resolver. A release is eligible when every direct dependent's
+  requirement allows it, it offers every feature they request, and each
+  dependency it needs is already met by a version in the candidate lockfile. A
+  release that needs another package, a different version of a locked one or a
+  dependency this check cannot read is unknown, which fails with the reason
+  rather than claiming it eligible or excluded. Build and target-specific
+  dependencies count as needed, and a feature enabled only through another
+  crate's feature is not followed, so the check can fail on a replacement the
+  full graph would accept (the safe direction: the PR fails).
 - `Cargo.lock` records no features, so feature changes are not compared.
 - There is no numerical remediation deadline, because the policy defines none.
 - `assessFixSuitability` accepts an authorised emergency exception, but no
@@ -379,24 +384,33 @@ exposure token must already be on the base. Otherwise it fails with one of:
 
 Only when the identity and exposure checks pass is a replacement sought. The
 check looks for an eligible replacement using the crates.io versions API
-(`fetchCrateVersions`) and `assessFixSuitability`. The versions listing must agree with the sparse index on all version keys and
-yanked flags; missing or contradictory evidence fails. Newer stable versions
-are candidates, judged by the shared compatibility rule described below. An
-older stable unyanked release is a candidate only where the actual Cargo
-requirements allow it. The lockfile gives each direct dependent of the crate.
-A repository crate's requirement is read from its `Cargo.toml` (the files
-passed with `--manifest`, including `[workspace.dependencies]` inheritance and
-renamed dependencies), and a crates.io dependent's from its sparse-index
-`deps` (dev-dependencies of a published crate do not count). The release must
-satisfy every requirement the lockfile's pinned version satisfies. A dependent
-with no manifest, no readable requirement, a git or other-registry source, or a
-failed index lookup leaves the older release unknown, which fails with
-`Cargo requirements not resolved for older version <v>: <reason>`. An older
-release that a requirement excludes does not stop retention from qualifying,
-and one that a requirement allows fails the gate naming it. Compatibility for newer
-versions comes from the same shared function the
-OSV fix path uses: a yanked candidate is incompatible, otherwise the
-semver-compatible rule applies (same major, or same major and minor for `0.x`).
+(`fetchCrateVersions`) and `assessFixSuitability`. The versions listing must
+agree with the sparse index on all version keys and yanked flags; missing or
+contradictory evidence fails. Every stable, unyanked version, newer or older, is
+a candidate only where the actual Cargo graph allows it
+(`cargo_candidate_eligibility.ts`); the pinned version's major and minor decide
+nothing. The lockfile gives each direct dependent of the crate. A repository
+crate's request is read from its `Cargo.toml` (the files passed with
+`--manifest`, including `[workspace.dependencies]` inheritance, renamed
+dependencies and `features`), and a crates.io dependent's from its sparse-index
+`deps` (dev-dependencies of a published crate do not count). The release must:
+
+- satisfy every requirement the lockfile's pinned version satisfies, so an
+  exact `=1.6.0` excludes 1.6.1 and `>=1, <3` allows 2.0.0;
+- offer every feature those requests name (the index's `features` and
+  `features2` tables, an optional dependency counting as its own feature); a
+  release without one is excluded whatever its version;
+- need only dependencies that the candidate lockfile already meets: its
+  non-dev, non-optional dependencies, plus the optional ones the requested and
+  default features switch on.
+
+A dependent with no manifest, no readable requirement or feature list, a git or
+other-registry source, or a failed index lookup, or a release whose index entry
+lacks the dependency list or feature table it needs, or whose dependency the
+lockfile does not meet, leaves the release unknown, which fails with
+`Cargo requirements not resolved for candidate <v>: <reason>`. A release that
+the graph excludes does not stop retention from qualifying, and one that it
+allows fails the gate naming it.
 The minimum age is the gate's configured age. Then:
 
 - A suitable replacement fails the gate:

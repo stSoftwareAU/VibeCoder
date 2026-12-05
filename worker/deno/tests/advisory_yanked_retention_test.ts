@@ -80,7 +80,12 @@ function deps(
           ...Object.fromEntries(
             Object.entries(listed).map(([version, info]) => [
               version,
-              { checksum: SUM, yanked: info.yanked },
+              {
+                checksum: SUM,
+                yanked: info.yanked,
+                dependencies: [],
+                features: {},
+              },
             ]),
           ),
           ...entries,
@@ -128,6 +133,24 @@ const YANKED = index({
 const LISTED_1_6_0_YANKED = versions({
   smallvec: { "1.6.0": { publishedAt: OLD, yanked: true } },
 });
+
+const manifestOf = (requirement: string) =>
+  parseManifestRequirements(
+    `[package]\nname = "app"\n[dependencies]\nsmallvec = ${requirement}\n`,
+  );
+/** The lockfile's dependents of smallvec 1.6.0: one repository crate, `app`. */
+const APP: RequirementEvidence["dependents"] = new Map([[
+  "smallvec@1.6.0",
+  [{ name: "app", version: "0.1.0", origin: "path" as const }],
+]]); /** No other crate is locked, so a candidate that needs a dependency is unknown. */
+const NO_LOCKED: RequirementEvidence["locked"] = new Map();
+/** The evidence of a repository crate `app` that asks smallvec for `requirement`. */
+const evidenceFor = (requirement: string): RequirementEvidence => ({
+  dependents: APP,
+  manifests: [manifestOf(requirement)],
+  locked: NO_LOCKED,
+});
+const EVIDENCE_1 = evidenceFor('"1"');
 
 Deno.test("retainedCrates keeps crates.io name@version pairs on both sides, de-duplicated and sorted", () => {
   const base: LockPackage[] = [
@@ -192,6 +215,7 @@ Deno.test("a 48h-old compatible replacement past the minimum age fails naming it
         },
       }),
     ),
+    EVIDENCE_1,
   );
   assertEquals(r, {
     failures: [
@@ -215,6 +239,7 @@ Deno.test("a 1h-old compatible replacement is too young and tracked with its eli
         },
       }),
     ),
+    EVIDENCE_1,
   );
   assertEquals(r, {
     failures: [],
@@ -238,6 +263,7 @@ Deno.test("a next-major-only replacement is tracked as incompatible", async () =
         },
       }),
     ),
+    EVIDENCE_1,
   );
   assertEquals({
     failures: [],
@@ -260,6 +286,7 @@ Deno.test("a yanked newer version is ignored, so it is tracked rather than offer
     sides("1.6.0"),
     MIN_AGE,
     deps(YANKED, listing(true)),
+    EVIDENCE_1,
   );
   assertEquals(ignored, {
     failures: [],
@@ -272,6 +299,7 @@ Deno.test("a yanked newer version is ignored, so it is tracked rather than offer
     sides("1.6.0"),
     MIN_AGE,
     deps(YANKED, listing(false)),
+    EVIDENCE_1,
   );
   assertEquals(control, {
     failures: [
@@ -294,6 +322,7 @@ Deno.test("a prerelease is ignored as a replacement", async () => {
     sides("1.6.0"),
     MIN_AGE,
     deps(YANKED, listing("1.6.1-rc.1")),
+    EVIDENCE_1,
   );
   assertEquals(ignored, { failures: [], tracked: [NO_PATCH] });
   const control = await checkRetainedYankedCrates(
@@ -301,6 +330,7 @@ Deno.test("a prerelease is ignored as a replacement", async () => {
     sides("1.6.0"),
     MIN_AGE,
     deps(YANKED, listing("1.6.1")),
+    EVIDENCE_1,
   );
   assertEquals(control, {
     failures: [
@@ -552,6 +582,7 @@ Deno.test("a compatible replacement with an unknown publication date cannot be c
     sides("1.6.0"),
     MIN_AGE,
     deps(YANKED, listing("not-a-date")),
+    EVIDENCE_1,
   );
   assertEquals(r, {
     failures: [
@@ -564,6 +595,7 @@ Deno.test("a compatible replacement with an unknown publication date cannot be c
     sides("1.6.0"),
     MIN_AGE,
     deps(YANKED, listing(OLD)),
+    EVIDENCE_1,
   );
   assertEquals(control, {
     failures: [
@@ -581,17 +613,8 @@ const olderListing = (publishedAt: string) =>
       "1.5.1": { publishedAt, yanked: false },
     },
   });
-const manifestOf = (requirement: string) =>
-  parseManifestRequirements(
-    `[package]\nname = "app"\n[dependencies]\nsmallvec = ${requirement}\n`,
-  );
-/** The lockfile's dependents of smallvec 1.6.0: one repository crate, `app`. */
-const APP: RequirementEvidence["dependents"] = new Map([[
-  "smallvec@1.6.0",
-  [{ name: "app", version: "0.1.0", origin: "path" as const }],
-]]);
 const UNRESOLVED_1_5_1 =
-  "cannot confirm whether retained yanked crates.io:smallvec@1.6.0 has an eligible replacement: Cargo requirements not resolved for older version 1.5.1: ";
+  "cannot confirm whether retained yanked crates.io:smallvec@1.6.0 has an eligible replacement: Cargo requirements not resolved for candidate 1.5.1: ";
 
 Deno.test("an older unyanked release is unknown while no Cargo requirements are given", async () => {
   const r = await checkRetainedYankedCrates(
@@ -606,6 +629,35 @@ Deno.test("an older unyanked release is unknown while no Cargo requirements are 
   });
 });
 
+Deno.test("a newer release is unknown while no Cargo requirements are given, and is judged by the requirement once they are", async () => {
+  const listing = versions({
+    smallvec: {
+      "1.6.0": { publishedAt: OLD, yanked: true },
+      "1.6.1": { publishedAt: OLD, yanked: false },
+    },
+  });
+  const run = (evidence?: RequirementEvidence) =>
+    checkRetainedYankedCrates(
+      RETAINED,
+      sides("1.6.0"),
+      MIN_AGE,
+      deps(YANKED, listing),
+      evidence,
+    );
+  // The pinned version's major and minor do not make 1.6.1 eligible.
+  assertEquals(await run(), {
+    failures: [
+      "cannot confirm whether retained yanked crates.io:smallvec@1.6.0 has an eligible replacement: Cargo requirements not resolved for candidate 1.6.1: no Cargo requirements given",
+    ],
+    tracked: [],
+  });
+  // An exact requirement excludes it; a caret requirement allows it.
+  assertEquals((await run(evidenceFor('"=1.6.0"'))).failures, []);
+  assertEquals((await run(evidenceFor('"1"'))).failures, [
+    "retained yanked crates.io:smallvec@1.6.0 has an eligible replacement 1.6.1 published 2026-12-01T00:00:00.000Z: update to it",
+  ]);
+});
+
 Deno.test("an older release the manifest allows is an eligible replacement; one it excludes is not", async () => {
   const withManifest = (requirement: string) =>
     checkRetainedYankedCrates(
@@ -613,7 +665,7 @@ Deno.test("an older release the manifest allows is an eligible replacement; one 
       sides("1.6.0"),
       MIN_AGE,
       deps(YANKED, olderListing(OLD)),
-      { dependents: APP, manifests: [manifestOf(requirement)] },
+      evidenceFor(requirement),
     );
   // The requirement "1" allows 1.5.1: it replaces the yanked pin.
   assertEquals(await withManifest('"1"'), {
@@ -638,7 +690,7 @@ Deno.test("an allowed older release that is too young is tracked with its eligib
     sides("1.6.0"),
     MIN_AGE,
     deps(YANKED, olderListing(RECENT)),
-    { dependents: APP, manifests: [manifestOf('"1"')] },
+    EVIDENCE_1,
   );
   assertEquals(r.failures, []);
   assertEquals(r.tracked.length, 1);
@@ -681,7 +733,7 @@ Deno.test("an older release is judged by every dependent: a registry parent's in
           widget: { "2.0.0": { publishedAt: OLD, yanked: false } },
         }),
       ),
-      { dependents, manifests: [manifestOf('"1"')] },
+      { ...EVIDENCE_1, dependents },
     );
   // The parent allows 1.5.1 too, so it is a replacement.
   assertEquals((await check("^1.5")).failures.length, 1);
@@ -712,21 +764,22 @@ Deno.test("an older release stays unknown when a dependent's requirement is not 
     tracked: [],
   });
   assertEquals(
-    await run({ dependents: APP, manifests: [] }),
+    await run({ ...EVIDENCE_1, manifests: [] }),
     unresolved("no Cargo.toml requirement on it from app@0.1.0"),
   );
   assertEquals(
-    await run({ dependents: new Map(), manifests: [manifestOf('"1"')] }),
+    await run({ ...EVIDENCE_1, dependents: new Map() }),
     unresolved("the lockfile records no dependent of it"),
   );
   assertEquals(
-    await run({ dependents: APP, manifests: [manifestOf('"2"')] }),
+    await run(evidenceFor('"2"')),
     unresolved(
       "app@0.1.0 states no readable requirement the lockfile version meets",
     ),
   );
   assertEquals(
     await run({
+      ...EVIDENCE_1,
       dependents: new Map([[
         "smallvec@1.6.0",
         [{ name: "forked", version: "0.3.0", origin: "other" as const }],
@@ -738,6 +791,7 @@ Deno.test("an older release stays unknown when a dependent's requirement is not 
     ),
   );
   const registry: RequirementEvidence = {
+    ...EVIDENCE_1,
     dependents: new Map([[
       "smallvec@1.6.0",
       [{ name: "widget", version: "2.0.0", origin: "crates.io" as const }],

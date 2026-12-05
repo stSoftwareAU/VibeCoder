@@ -13,12 +13,11 @@ tracked registry finding, and only when all of these hold:
   compromise);
 - its exposure has not grown (every candidate exposure token is on the base);
 - no eligible replacement exists. The versions listing must agree with the
-  sparse index on every version and yank flag. A newer replacement is strictly
-  newer, non-prerelease, compatible and past the minimum dependency age. An
-  older unyanked release is a replacement only where the actual Cargo
-  requirements of every direct dependent allow it (below). An eligible
-  replacement fails the gate, naming it; an unreadable or unavailable
-  requirement leaves the older release unknown, which also fails.
+  sparse index on every version and yank flag. Any stable unyanked release,
+  newer or older, is a replacement only where the actual Cargo graph allows it
+  (below) and it is past the minimum dependency age. An eligible replacement
+  fails the gate, naming it; an unreadable or unavailable requirement, feature
+  or dependency leaves the release unknown, which also fails.
 
 The tracked line ends with a recheck date. It comes from the lifecycle's own
 `recheckFor` rule: the too-young candidate's eligible time, otherwise one
@@ -51,32 +50,47 @@ still partial or missing (see below). Part of #5717.
   no eligible replacement" (owner, 3 Dec). The Spec reviewer read "a suitable
   due fix not applied" as allowing a pass here. I kept the owner's narrower
   yanked-pin wording (see the departure note under Acceptance Criteria).
-- **Older releases follow the real Cargo requirements.** A lockfile records no
-  requirements, so a downgrade cannot be judged from it. The gate reads them
-  where they are stated and keeps "unknown" distinct from "excluded":
+- **Every candidate follows the real Cargo graph.** A lockfile records no
+  requirements or features, so neither a downgrade nor an upgrade can be judged
+  from it, and the pinned version's major and minor decide nothing. The gate
+  reads the inputs where they are stated and keeps "unknown" distinct from
+  "excluded" (`cargo_candidate_eligibility.ts`, one owner for newer and older
+  candidates alike):
   - the lockfile gives each direct dependent of the retained crate
     (`dependentsByPackage` in `cargo_lock_inventory.ts`: path, crates.io or
     other);
-  - a repository crate's requirement comes from its `Cargo.toml`, passed with
-    the new `--manifest` option (`cargo_requirements.ts`; it follows
-    `[workspace.dependencies]` inheritance and renamed dependencies);
-  - a crates.io dependent's requirement comes from its sparse-index `deps`
+  - a repository crate's request comes from its `Cargo.toml`, passed with the
+    new `--manifest` option (`cargo_requirements.ts`; it follows
+    `[workspace.dependencies]` inheritance, renamed dependencies, `features` and
+    `default-features`);
+  - a crates.io dependent's request comes from its sparse-index `deps`
     (dev-dependencies of a published crate are ignored);
-  - an older release must satisfy every requirement the pinned version satisfies
+  - a release must satisfy every requirement the pinned version satisfies
     (`versionMatchesRequirement` follows Cargo's caret, tilde, exact, comparison
-    and wildcard rules);
-  - a dependent with no manifest, no readable requirement, a git or other
-    registry source, or a failed index lookup makes the older release unknown,
-    which fails closed with the reason;
-  - an older release a requirement excludes does not block retention. The check
-    does not resolve the older release's own dependencies or features, so it can
-    fail on a replacement the full graph might reject (the safe direction).
-    `docs/ADVISORY-LIFECYCLE.md` records this limit.
+    and wildcard rules), so `=1.6.0` excludes 1.6.1 and `>=1, <3` allows 2.0.0;
+  - a release must offer every requested feature (the index's `features` and
+    `features2`; an optional dependency counts as its own feature). One that
+    does not is excluded whatever its version;
+  - a release may need only dependencies the candidate lockfile already meets:
+    its non-dev, non-optional dependencies and the optional ones that the
+    requested and default features switch on. One it cannot meet is unknown,
+    because replacing the crate would then add or move another package;
+  - a dependent with no manifest, no readable requirement or feature list, a
+    git or other registry source, or a failed index lookup, or a release whose
+    index entry lacks its dependency list or feature table, makes the release
+    unknown, which fails closed with the reason;
+  - a release the graph excludes does not block retention. Cargo's own resolver
+    is not run, so the check can fail on a replacement the full graph would
+    accept (a feature enabled only through another crate's feature is not
+    followed); that is the safe direction. `docs/ADVISORY-LIFECYCLE.md` records
+    this limit.
 - **One owner per rule.** Each rule below has a single implementation, and every
   path that needs it calls that one:
   - selection: `assessFixSuitability`;
-  - compatibility: `fixCandidateCompatible`, moved out of
-    `osv_advisory_scan.ts`;
+  - compatibility of a retained yanked crate's replacement: `judgeCandidate` in
+    `cargo_candidate_eligibility.ts`; the OSV fix path keeps its own
+    `fixCandidateCompatible` in `osv_advisory_scan.ts`, which retention no
+    longer calls, so it is no longer exported;
   - the exposure subset test: `exposureNotIncreased` in `advisory_lifecycle.ts`;
   - the recheck date: `recheckFor` and `DEFAULT_REVIEW_INTERVAL_HOURS`, both now
     in `advisory_lifecycle.ts`. The constant moved there from
@@ -170,9 +184,9 @@ flowchart TD
   `worker/deno/tests/advisory_yanked_retention_test.ts::a 1h-old compatible replacement is too young and tracked with its eligible time`
   — reviewer: partial — reason: no command reads an emergency exception, the
   existing override rules were not reconciled with the owner. An older sound
-  release is offered as a yanked pin's replacement only where the dependents'
-  Cargo requirements allow it (see the Test Plan for the allowed and excluded
-  pair).
+  release, or a newer one, is offered as a yanked pin's replacement only where
+  the dependents' Cargo requirements, requested features and the lockfile's
+  dependencies allow it (see the Test Plan for the allowed and excluded cases).
 - **missing** — First reconcile the standards and agree any numerical
   remediation deadlines with the owner; then implement the scanner/lifecycle
   against that single contract — reviewer: partial — reason: the reviewer cited
@@ -191,8 +205,8 @@ flowchart TD
   the owner's yanked-pin rule needs "evidence of no eligible replacement".
 - **unrequested** — `lookupEach`, `packageKey`, `sortedDistinctPackages` and
   `LookupResult` exported from `advisory_introduced_packages.ts`;
-  `fixCandidateCompatible`, `parseSemver`, `compareSemver`, `CRATE_NAME` and
-  `CRATES_USER_AGENT` exported from `osv_advisory_scan.ts`;
+  `parseSemver`, `compareSemver`, `CRATE_NAME` and `CRATES_USER_AGENT` exported
+  from `osv_advisory_scan.ts`;
   `DEFAULT_REVIEW_INTERVAL_HOURS` moved to `advisory_lifecycle.ts` and
   `recheckFor` exported — reviewer: unrequested — reason: shared with the
   retention check rather than copied (one owner per rule); behaviour unchanged.
@@ -250,8 +264,8 @@ flowchart TD
   - no newer version (tracked, no-patch);
   - a 48h-old replacement (fails, naming it) and a 1h-old one (tracked, with its
     eligible time);
-  - a next-major-only replacement, a yanked newer version and a prerelease (none
-    offered);
+  - a next-major-only replacement (excluded by a `"1"` requirement), a yanked
+    newer version and a prerelease (none offered);
   - a missing checksum on the base or candidate, different checksums, and an
     index checksum mismatch (possible compromise);
   - a new exposure token (fails) and a subset (proceeds), and no recorded
@@ -280,7 +294,9 @@ flowchart TD
   per-version `deps`, and left a missing or malformed list as unknown rather
   than empty. The existing "parses two lines, one yanked" case now also expects
   `dependencies: []` for lines with `"deps":[]`.
-- Older-release cases in `advisory_yanked_retention_test.ts`:
+- Replacement-eligibility cases in `advisory_yanked_retention_test.ts`:
+  - `a newer release is unknown while no Cargo requirements are given, and is judged by the requirement once they are`
+    (no evidence leaves 1.6.1 unknown; `=1.6.0` excludes it; `"1"` allows it);
   - `an older release the manifest allows is an eligible replacement; one it excludes is not`
     is the allowed and excluded pair (requirement `"1"` fails naming 1.5.1;
     `">=1.6.0, <2"` passes tracked as incompatible);
@@ -289,14 +305,47 @@ flowchart TD
   - `an older release stays unknown when a dependent's requirement is not available`
     (no manifest, no dependent, a requirement the pinned version does not meet,
     a git dependent, a failed index lookup, an index entry with no requirement).
-- Two gate cases in `advisory_qualify_test.ts` drive the same pair through
-  `runAdvisoryQualify` with `--manifest`, and check that `--manifest` is refused
-  with `deno.lock` and that an unreadable manifest is refused.
-- Added eight gate cases to `worker/deno/tests/advisory_qualify_test.ts`,
-  driving `runAdvisoryQualify` (see the red run under Evidence). Existing cases
-  are unchanged except that `makeDeps` gains a default index answer. The
-  path-named-crate test is fed an index answer for `util`, a precondition the
-  new check adds, and its assertions still reach the logic they guard.
+- Added `worker/deno/tests/cargo_candidate_eligibility_test.ts` for
+  `judgeCandidate`: an excluded and an unreadable requirement; a missing
+  requested feature (an optional dependency counting as one), an unavailable
+  feature table and an unreadable request; dependencies met, unmet and not
+  locked, renamed and dev; and which optional dependencies the default,
+  `dep:`, `dep/feature`, `dep?/feature`, chained and implicit features switch
+  on.
+- Gate cases through `runAdvisoryQualify` with `--manifest` in
+  `advisory_qualify_test.ts`:
+  - `an older release is judged by the manifest requirement: an allowed one fails, an excluded one passes`;
+  - `a newer release is judged by the actual requirement: an exact pin excludes a newer patch, a broad range allows a newer major`
+    (`=1.6.0` with only 1.6.1 passes tracked; `"1"` fails naming 1.6.1;
+    `>=1, <3` with only 2.0.0 fails naming 2.0.0; `"1"` passes tracked);
+  - `a release without a feature the dependent requests is not a replacement, whatever the version range`
+    (the pin offers `new_feature`, the older 1.5.1 does not: passes tracked; the
+    same listing without the feature request, or with 1.5.1 offering it, fails
+    naming 1.5.1);
+  - `a release whose dependency the lockfile does not meet stays unknown rather than eligible`
+    (bytes 1.4.0 locked against `^1.5` is unknown; bytes 1.5.0 locked fails
+    naming 1.6.1);
+  - `--manifest` is refused with `deno.lock` and an unreadable manifest is
+    refused.
+- Added `crates_sparse_index_test.ts` cases for per-version `features` and
+  `features2` (merged), a dependency's `optional`, `features` and
+  `default_features`, and a malformed table left unknown. The "parses two lines"
+  case now also expects `features: {}`, and the dependency case expects the
+  extra fields.
+- `cargo_requirements_test.ts` now covers `manifestRequests` and
+  `indexRequests` with features and `default-features = false`, an inheriting
+  entry's features joining the workspace entry's, and an unreadable feature list.
+  These replace the string-returning `manifestRequirements`,
+  `indexRequirements` and `requirementsOfPinned`, which only the retention check
+  used, so the remaining behaviour (requirement matching, narrowing to the
+  pinned version, renamed and inherited entries, unreadable entries as unknown)
+  is covered by `cargo_requirements_test.ts::requestsOfPinned keeps the requests the pinned version meets`
+  and the `manifestRequests` and `indexRequests` cases.
+- Existing retention and gate cases that expected a newer release to be eligible
+  from the pinned version's major and minor alone now supply `--manifest`
+  evidence (or `evidenceFor('"1"')`), because that heuristic no longer decides
+  eligibility. Their assertions are unchanged. Fixture index entries gain
+  `dependencies: []` and `features: {}`, as the real index always carries them.
 - The tracked-line expectations in both test files now end with
   `, recheck <date>`. For a too-young candidate that is its eligible time. For
   no patch or an incompatible candidate it is `2026-12-10T00:00:00.000Z`, one
@@ -317,17 +366,22 @@ flowchart TD
   `.config.json`), and checkov was skipped (not on PATH; the CI checkov job is
   authoritative).
 
-- Older-release change (requirements from manifests and the index): `deno test -A`
-  over `advisory_yanked_retention_test.ts`, `advisory_qualify_test.ts`,
-  `advisory_track_test.ts`, `advisory_lifecycle_test.ts`,
-  `advisory_introduced_packages_test.ts`, `cargo_requirements_test.ts`,
+- Graph-eligibility change (requirements, features and dependencies for newer
+  and older releases): `deno test -A` over `advisory_yanked_retention_test.ts`,
+  `advisory_qualify_test.ts`, `advisory_track_test.ts`,
+  `advisory_lifecycle_test.ts`, `advisory_introduced_packages_test.ts`,
+  `advisory_fix_suitability_test.ts`, `advisory_identity_test.ts`,
+  `cargo_requirements_test.ts`, `cargo_candidate_eligibility_test.ts`,
   `cargo_lock_inventory_test.ts`, `crates_sparse_index_test.ts`,
   `osv_advisory_scan_test.ts`, `mod_test.ts` and `audit_config_test.ts`:
-  `ok | 310 passed | 0 failed`. `deno fmt --check`, `deno lint` and
-  `deno check` passed on the changed library, command and test files, and
-  markdownlint passed on the three edited documents. The whole-repository
-  `./quality.sh` pass was not completed in this container (it exceeds the time
-  available here); CI runs it on the pushed head.
+  `ok | 345 passed | 0 failed`. `deno fmt --check`, `deno lint` and
+  `deno check` passed on the changed library and test files, and markdownlint
+  passed on the edited documents. The whole-repository `./quality.sh` pass was
+  not completed in this container (it exceeds the time available here); CI runs
+  it on the pushed head. The previous push's local `deno task test:unit` run
+  was killed (exit 143) with two failures in
+  `fleet_babysitter_chromium_check_4738_test.ts` and `launcher_parity_test.ts`,
+  files this PR does not touch.
 
 Not done or not checked:
 
@@ -336,8 +390,12 @@ Not done or not checked:
   compromise beyond failing the gate.
 - There is no fleet template migration, no Dependabot reconciliation, and no
   emergency-exception command.
-- An older release's own dependencies and features are not resolved, so only the
-  direct dependents' requirements decide eligibility. The gate workflow does not
+- Cargo's resolver is not run. A candidate is judged from the direct
+  dependents' requirements and requested features, its own index dependencies
+  against the candidate lockfile, and the features that switch optional
+  dependencies on, so a replacement that needs another package is reported as
+  unknown rather than eligible, and a feature enabled only through another
+  crate's feature is not followed. The gate workflow does not
   yet pass `--manifest` (it runs `deno.lock` inventories only; there is no
   `Cargo.lock` in this repository), so a Rust fleet caller must supply it.
 - No owner-agreed deadline exists.

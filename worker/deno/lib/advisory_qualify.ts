@@ -26,6 +26,7 @@ import {
 } from "./advisory_lifecycle.ts";
 import {
   checkRetainedYankedCrates,
+  lockedVersions,
   retainedCrates,
 } from "./advisory_yanked_retention.ts";
 import type { LockPackage } from "./deno_lock_inventory.ts";
@@ -508,7 +509,11 @@ export async function runAdvisoryQualify(
             fetchCrateVersions: deps.osv.fetchCrateVersions,
             now: deps.osv.now,
           },
-          { dependents: candidate.dependents, manifests },
+          {
+            dependents: candidate.dependents,
+            manifests,
+            locked: lockedVersions(candidate.packages),
+          },
         )
         : { failures: [], tracked: [] },
     ]);

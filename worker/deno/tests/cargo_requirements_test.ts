@@ -4,10 +4,10 @@
  */
 import { assertEquals } from "@std/assert";
 import {
-  indexRequirements,
-  manifestRequirements,
+  indexRequests,
+  manifestRequests,
   parseManifestRequirements,
-  requirementsOfPinned,
+  requestsOfPinned,
   versionMatchesRequirement,
 } from "../lib/cargo_requirements.ts";
 
@@ -66,23 +66,42 @@ Deno.test("versionMatchesRequirement is unknown for what it cannot read", () => 
   assertEquals(versionMatchesRequirement(">=1, ???", "1.0.0"), null);
 });
 
-Deno.test("requirementsOfPinned keeps the requirements the pinned version meets", () => {
-  assertEquals(requirementsOfPinned(["^1.5", "^2"], "1.6.0"), ["^1.5"]);
+const request = (
+  requirement: string,
+  features: string[] | null = [],
+  defaultFeatures = true,
+) => ({ requirement, features, defaultFeatures });
+
+Deno.test("requestsOfPinned keeps the requests the pinned version meets", () => {
+  assertEquals(
+    requestsOfPinned([request("^1.5"), request("^2")], "1.6.0"),
+    [request("^1.5")],
+  );
   // Nothing the pinned version meets: the lockfile and requirements disagree.
-  assertEquals(requirementsOfPinned(["^2"], "1.6.0"), null);
-  assertEquals(requirementsOfPinned(["???"], "1.6.0"), null);
+  assertEquals(requestsOfPinned([request("^2")], "1.6.0"), null);
+  assertEquals(requestsOfPinned([request("???")], "1.6.0"), null);
 });
 
-Deno.test("indexRequirements reads a published crate's normal and build requirements, by real name", () => {
+Deno.test("indexRequests reads a published crate's normal and build requests, by real name", () => {
   const deps = [
     { name: "smallvec", req: "^1.5", kind: "normal", package: null },
-    { name: "sv", req: "<1.6", kind: "build", package: "smallvec" },
+    {
+      name: "sv",
+      req: "<1.6",
+      kind: "build",
+      package: "smallvec",
+      features: ["union"],
+      defaultFeatures: false,
+    },
     { name: "smallvec", req: "^0.1", kind: "dev", package: null },
     { name: "other", req: "^3", kind: "normal", package: null },
   ];
-  assertEquals(indexRequirements(deps, "smallvec"), ["^1.5", "<1.6"]);
-  assertEquals(indexRequirements(deps, "absent"), null);
-  assertEquals(indexRequirements(undefined, "smallvec"), null);
+  assertEquals(indexRequests(deps, "smallvec"), [
+    request("^1.5"),
+    request("<1.6", ["union"], false),
+  ]);
+  assertEquals(indexRequests(deps, "absent"), null);
+  assertEquals(indexRequests(undefined, "smallvec"), null);
 });
 
 const MANIFEST = `
@@ -93,66 +112,102 @@ version = "0.1.0"
 [dependencies]
 smallvec = "1"
 renamed = { package = "widget", version = ">=1.6.0, <2" } # inline
-inherited = { workspace = true }
+inherited = { workspace = true, features = ["extra"] }
 git-only = { git = "https://example.com/x" }
+featured = { version = "1.2", features = ["a", "b"], default-features = false }
+multi-line = { version = "1", features = [
+  "a",
+] }
 
 [dev-dependencies.tokio]
 version = "1.2"
+features = ["rt"]
 
 [target.'cfg(unix)'.dependencies]
 libc.version = "0.2"
 
 [workspace.dependencies]
-inherited = { package = "gadget", version = "~1.4" }
+inherited = { package = "gadget", version = "~1.4", features = ["base"] }
 `;
+
+const dependency = (
+  key: string,
+  requirement: string | null,
+  extra: Record<string, unknown> = {},
+) => ({
+  key,
+  crate: key,
+  requirement,
+  inherited: false,
+  features: [],
+  defaultFeatures: true,
+  ...extra,
+});
 
 Deno.test("parseManifestRequirements reads every dependency shape", () => {
   const manifest = parseManifestRequirements(MANIFEST);
   assertEquals(manifest.packageName, "app");
   assertEquals(manifest.dependencies, [
-    { key: "smallvec", crate: "smallvec", requirement: "1", inherited: false },
-    {
-      key: "renamed",
-      crate: "widget",
-      requirement: ">=1.6.0, <2",
-      inherited: false,
-    },
-    {
-      key: "inherited",
-      crate: "inherited",
-      requirement: null,
-      inherited: true,
-    },
-    { key: "git-only", crate: "git-only", requirement: null, inherited: false },
-    { key: "tokio", crate: "tokio", requirement: "1.2", inherited: false },
-    { key: "libc", crate: "libc", requirement: "0.2", inherited: false },
+    dependency("smallvec", "1"),
+    dependency("renamed", ">=1.6.0, <2", { crate: "widget" }),
+    dependency("inherited", null, { inherited: true, features: ["extra"] }),
+    dependency("git-only", null),
+    dependency("featured", "1.2", {
+      features: ["a", "b"],
+      defaultFeatures: false,
+    }),
+    dependency("multi-line", null),
+    dependency("tokio", "1.2", { features: ["rt"] }),
+    dependency("libc", "0.2"),
   ]);
   assertEquals([...manifest.workspace.values()], [
-    {
-      key: "inherited",
-      crate: "gadget",
-      requirement: "~1.4",
-      inherited: false,
-    },
+    dependency("inherited", "~1.4", { crate: "gadget", features: ["base"] }),
   ]);
 });
 
-Deno.test("manifestRequirements finds a crate by real name and follows workspace inheritance", () => {
+Deno.test("manifestRequests finds a crate by real name, follows workspace inheritance and carries features", () => {
   const manifests = [parseManifestRequirements(MANIFEST)];
-  assertEquals(manifestRequirements(manifests, "app", "smallvec"), ["1"]);
-  assertEquals(manifestRequirements(manifests, "app", "widget"), [
-    ">=1.6.0, <2",
+  assertEquals(manifestRequests(manifests, "app", "smallvec"), [
+    request("1"),
   ]);
-  assertEquals(manifestRequirements(manifests, "app", "gadget"), ["~1.4"]);
+  assertEquals(manifestRequests(manifests, "app", "widget"), [
+    request(">=1.6.0, <2"),
+  ]);
+  // An inheriting entry's own features join the workspace entry's.
+  assertEquals(manifestRequests(manifests, "app", "gadget"), [
+    request("~1.4", ["extra", "base"]),
+  ]);
+  assertEquals(manifestRequests(manifests, "app", "featured"), [
+    request("1.2", ["a", "b"], false),
+  ]);
+  assertEquals(manifestRequests(manifests, "app", "tokio"), [
+    request("1.2", ["rt"]),
+  ]);
   // Unknown: no entry, an entry with no requirement, another package.
-  assertEquals(manifestRequirements(manifests, "app", "absent"), null);
-  assertEquals(manifestRequirements(manifests, "app", "git-only"), null);
-  assertEquals(manifestRequirements(manifests, "other", "smallvec"), null);
+  assertEquals(manifestRequests(manifests, "app", "absent"), null);
+  assertEquals(manifestRequests(manifests, "app", "git-only"), null);
+  assertEquals(manifestRequests(manifests, "other", "smallvec"), null);
   // An inheriting entry with no workspace table to read is unknown.
   const lone = [parseManifestRequirements(
     '[package]\nname = "a"\n[dependencies]\nx = { workspace = true }\n',
   )];
-  assertEquals(manifestRequirements(lone, "a", "x"), null);
+  assertEquals(manifestRequests(lone, "a", "x"), null);
+});
+
+Deno.test("manifestRequests carries default-features = false and an unreadable feature list", () => {
+  const featured = parseManifestRequirements(
+    '[package]\nname = "a"\n[dependencies]\nfeatured = { version = "1.2", features = ["a", "b"], default-features = false }\nmulti = { version = "1", features = [\n "a",\n] }\n',
+  );
+  assertEquals(manifestRequests([featured], "a", "featured"), [
+    request("1.2", ["a", "b"], false),
+  ]);
+  // A multi-line entry cannot be read, so its requirement is unknown.
+  assertEquals(manifestRequests([featured], "a", "multi"), null);
+  // A feature list that is not a one-line array of strings is unknown features.
+  const odd = parseManifestRequirements(
+    '[package]\nname = "a"\n[dependencies]\nodd = { version = "1", features = [1] }\n',
+  );
+  assertEquals(manifestRequests([odd], "a", "odd"), [request("1", null)]);
 });
 
 Deno.test("parseManifestRequirements marks an unreadable entry with no requirement", () => {

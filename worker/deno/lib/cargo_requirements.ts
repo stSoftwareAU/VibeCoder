@@ -1,15 +1,15 @@
 /**
  * Cargo version requirements (Issue #5717): which versions of a crate the
  * packages that depend on it allow. A lockfile records only the resolved
- * versions, so "is an older release a usable replacement" needs the
- * requirements each dependent states:
+ * versions, so "is a release a usable replacement" needs the
+ * requirements and requested features each dependent states:
  *
  *  - a workspace or path crate states them in its `Cargo.toml`, read here by
- *    {@link parseManifestRequirements} (line-oriented, covering the
+ *    {@link parseManifestRequirements} and {@link manifestRequests} (line-oriented, covering the
  *    dependency tables, `[workspace.dependencies]` inheritance and renamed
  *    dependencies; anything it cannot read is unknown, never assumed fine);
  *  - a crates.io crate states them in its sparse-index `deps`
- *    ({@link indexRequirements}).
+ *    ({@link indexRequests}).
  *
  * {@link versionMatchesRequirement} evaluates one requirement the way Cargo
  * does for a stable version. Every function reports unknown as `null`, so a
@@ -33,6 +33,12 @@ export interface IndexDependency {
   kind: string;
   /** The real crate name when the dependency is renamed, else null. */
   package: string | null;
+  /** Optional: the dependency is only enabled by a feature. Absent means not. */
+  optional?: boolean;
+  /** The features the entry requests of the dependency. Absent means none. */
+  features?: string[];
+  /** Whether the entry keeps the dependency's default features. Absent means yes. */
+  defaultFeatures?: boolean;
 }
 
 /** A dependency entry in a `Cargo.toml`. */
@@ -45,6 +51,22 @@ export interface ManifestDependency {
   requirement: string | null;
   /** `workspace = true`: the requirement is the workspace table's. */
   inherited: boolean;
+  /** The features the entry requests; null when the list is unreadable. */
+  features: string[] | null;
+  /** False only when the entry says `default-features = false`. */
+  defaultFeatures: boolean;
+}
+
+/**
+ * What one dependent asks of a crate: the version requirement and the features
+ * it requests. `features` is null when the request cannot be read, which makes
+ * every candidate that needs the features unknown.
+ */
+export interface CrateRequest {
+  requirement: string;
+  features: string[] | null;
+  /** Whether the dependent keeps the crate's default features. */
+  defaultFeatures: boolean;
 }
 
 /** What one `Cargo.toml` says about requirements. */
@@ -153,62 +175,69 @@ export function versionMatchesRequirement(
 }
 
 /**
- * Narrow one dependent's requirements to the ones the lockfile's pinned version
+ * Narrow one dependent's requests to the ones the lockfile's pinned version
  * satisfies: a dependent can state more than one requirement on a crate (another
  * major, a dev-dependency), and the pinned version answers only to its own.
  * Null when a requirement is unreadable or the pinned version satisfies none,
  * since the lockfile and the requirements then disagree.
  */
-export function requirementsOfPinned(
-  requirements: readonly string[],
+export function requestsOfPinned(
+  requests: readonly CrateRequest[],
   pinned: string,
-): string[] | null {
-  const matching: string[] = [];
-  for (const requirement of requirements) {
-    const matches = versionMatchesRequirement(requirement, pinned);
+): CrateRequest[] | null {
+  const matching: CrateRequest[] = [];
+  for (const request of requests) {
+    const matches = versionMatchesRequirement(request.requirement, pinned);
     if (matches === null) return null;
-    if (matches) matching.push(requirement);
+    if (matches) matching.push(request);
   }
   return matching.length > 0 ? matching : null;
 }
 
 /**
- * The requirements a crates.io crate's sparse-index entry states on `crate`
+ * The requests a crates.io crate's sparse-index entry makes of `crate`
  * (dev-dependencies of a published crate do not take part in resolution); null
  * when the entry carries no dependency list or none on `crate`.
  */
-export function indexRequirements(
+export function indexRequests(
   dependencies: readonly IndexDependency[] | undefined,
   crate: string,
-): string[] | null {
+): CrateRequest[] | null {
   if (dependencies === undefined) return null;
   const wanted = normaliseCrateName(crate);
   const found = dependencies.filter((d) =>
     d.kind !== "dev" && normaliseCrateName(d.package ?? d.name) === wanted
-  ).map((d) => d.req);
+  ).map((d) => ({
+    requirement: d.req,
+    features: d.features ?? [],
+    defaultFeatures: d.defaultFeatures ?? true,
+  }));
   return found.length > 0 ? found : null;
 }
 
 /**
- * The requirements the manifests of the crate named `parent` state on `crate`;
- * null when no manifest is for `parent`, none states a requirement on `crate`,
- * or one entry's requirement cannot be read (an inherited entry is read from
- * `[workspace.dependencies]` of any manifest).
+ * The requests the manifests of the crate named `parent` make of `crate`;
+ * null when no manifest is for `parent`, none requests `crate`, or one entry's
+ * requirement cannot be read (an inherited entry is read from
+ * `[workspace.dependencies]` of any manifest, and its own features join the
+ * workspace entry's).
  */
-export function manifestRequirements(
+export function manifestRequests(
   manifests: readonly ManifestRequirements[],
   parent: string,
   crate: string,
-): string[] | null {
+): CrateRequest[] | null {
   const wantedParent = normaliseCrateName(parent);
   const wanted = normaliseCrateName(crate);
   const own = manifests.filter((m) =>
     m.packageName !== null && normaliseCrateName(m.packageName) === wantedParent
   );
-  const found: string[] = [];
+  const found: CrateRequest[] = [];
   for (const manifest of own) {
     for (const entry of manifest.dependencies) {
       let resolved: ManifestDependency | undefined = entry;
+      let features = entry.features;
+      let defaultFeatures = entry.defaultFeatures;
       if (entry.inherited) {
         resolved = manifests.map((m) => m.workspace.get(entry.key)).find((w) =>
           w !== undefined
@@ -218,10 +247,20 @@ export function manifestRequirements(
           if (normaliseCrateName(entry.crate) === wanted) return null;
           continue;
         }
+        features = features === null || resolved.features === null
+          ? null
+          : [...features, ...resolved.features];
+        defaultFeatures = defaultFeatures || resolved.defaultFeatures;
       }
       if (normaliseCrateName(resolved.crate) !== wanted) continue;
       if (resolved.requirement === null) return null;
-      found.push(resolved.requirement);
+      found.push({
+        requirement: resolved.requirement,
+        features: entry.inherited ? features : resolved.features,
+        defaultFeatures: entry.inherited
+          ? defaultFeatures
+          : resolved.defaultFeatures,
+      });
     }
   }
   return found.length > 0 ? found : null;
@@ -302,6 +341,21 @@ interface Fields {
   package?: string | null;
   workspace?: boolean;
   unreadable?: boolean;
+  features?: string[] | null;
+  defaultFeatures?: boolean;
+}
+
+/** `["a", "b"]` on one line as its strings; null when it is anything else. */
+function stringArray(text: string): string[] | null {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) return null;
+  const out: string[] = [];
+  for (const part of splitInline(trimmed.slice(1, -1))) {
+    const value = stringValue(part);
+    if (value === null) return null;
+    out.push(value);
+  }
+  return out;
 }
 
 function setField(fields: Fields, name: string, value: string): void {
@@ -315,6 +369,11 @@ function setField(fields: Fields, name: string, value: string): void {
     else fields.package = text;
   } else if (name === "workspace") {
     fields.workspace = value.trim() === "true";
+  } else if (name === "features") {
+    fields.features = stringArray(value);
+  } else if (name === "default-features" || name === "default_features") {
+    // Only an explicit false narrows the features; anything else keeps them.
+    fields.defaultFeatures = value.trim() !== "false";
   }
 }
 
@@ -327,6 +386,8 @@ function toDependency(key: string, fields: Fields): ManifestDependency {
       ? null
       : fields.version ?? null,
     inherited,
+    features: fields.features === undefined ? [] : fields.features,
+    defaultFeatures: fields.defaultFeatures ?? true,
   };
 }
 
