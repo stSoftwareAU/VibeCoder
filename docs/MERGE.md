@@ -642,7 +642,8 @@ behind PR, but a PR that overlaps a delivered fix, or whose overlap could not
 be checked, must first pass a local, no-push trial merge that clears the guard
 (Issue #5691); a refused trial holds the PR with the evidence in the log, and
 the next cycle retries it. The `behind_target` escalation, the stall-repair
-branch sync, the auto-merge sweep and the fleet PR babysitter's behind refresh
+branch sync, the auto-merge sweep, the fleet PR babysitter's behind refresh and
+the review-fleet-prs reviewer's behind-branch refresh
 run the same overlap check before they refresh and, for such a PR, request no
 refresh: they hold it for that trial instead. The loop selects worker PRs, bot
 PRs the host pushed to and same-repository PRs from the host, a fleet PR author
@@ -1398,7 +1399,10 @@ update details, and the next cycle retries it. The `behind_target` escalation,
 the stall-repair branch sync, the auto-merge sweep's strict-base refresh and the
 fleet PR babysitter's behind refresh run the same overlap check first and hold
 such a PR with the evidence in the lane's error, leaving the trial merge to
-refresh it.
+refresh it. The review-fleet-prs reviewer's refresh (`updateBranch`, used by
+its gate and post paths) runs the same check but, because Dependabot PRs are
+never selected by the branch-update loop, trial-merges the PR itself in a
+temporary clone (no push) and requests the refresh only when the trial clears.
 
 ### Repair merges and refresh attribution (Issue #4943)
 
@@ -1422,7 +1426,10 @@ shared owner above. A PR that overlaps a delivered fix, or cannot be checked,
 must first clear a local, no-push trial merge through the delivered-fix guard
 (Issue #5691), and is held until the trial clears. The `behind_target`
 escalation, stall-repair sync, auto-merge sweep and fleet PR babysitter hold
-it without requesting the refresh. Required checks
+it without requesting the refresh. The review-fleet-prs reviewer runs its own
+temporary-clone trial and requests the refresh only when the trial clears; a
+refused trial or failed clone holds the PR (upkeep reports `branch update held
+for the delivered-fix check`) and is not retried at that head. Required checks
 and valid review approval remain gates for that request. A merge queue still
 tests the proposed head and does not need a behind-only refresh. Genuine conflict repairs remain on their conflict-repair
 path.

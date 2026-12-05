@@ -77,6 +77,7 @@ async function withInstantTimers<T>(fn: () => Promise<T>): Promise<T> {
 // (source "review-fleet-prs").
 Deno.test("review-fleet-prs branch update logs source=review-fleet-prs", async () => {
   const fleet = strictRefreshFixture();
+  const trials: unknown[][] = [];
   const auditDir = await Deno.makeTempDir({ prefix: "base_refresh_4943_" });
   try {
     const { value, lines } = await withInstantTimers(() =>
@@ -92,9 +93,15 @@ Deno.test("review-fleet-prs branch update logs source=review-fleet-prs", async (
           { fleetAuthors: ["VibeCoderST"] },
           undefined,
           { auditDir, runId: "base-refresh-4943-test" },
+          undefined,
+          (...args) => {
+            trials.push(args);
+            return Promise.resolve({ ok: true as const });
+          },
         )
       )
     );
+    assertEquals(trials, []);
     assertEquals(lines.length, 1);
     assertStringIncludes(
       lines[0]!,
@@ -105,6 +112,65 @@ Deno.test("review-fleet-prs branch update logs source=review-fleet-prs", async (
     await Deno.remove(auditDir, { recursive: true });
   }
 });
+
+for (const clears of [false, true]) {
+  Deno.test(
+    `review-fleet-prs branch update of an overlapping PR ${
+      clears ? "proceeds when" : "is held when"
+    } its own trial merge ${clears ? "clears" : "refuses"} (Issue #5691)`,
+    async () => {
+      const fleet = strictRefreshFixture("owner/repo", "main", "VibeCoderST", {
+        overlap: true,
+      });
+      const auditDir = await Deno.makeTempDir({ prefix: "base_refresh_5691_" });
+      const trials: unknown[][] = [];
+      try {
+        const value = await withInstantTimers(() =>
+          updateBranch(
+            {
+              repo: "owner/repo",
+              number: 10,
+              headSha: fleet.head,
+              baseRefName: "main",
+            },
+            fleet.gh,
+            { fleetAuthors: ["VibeCoderST"] },
+            undefined,
+            { auditDir, runId: "base-refresh-5691-test" },
+            undefined,
+            (...args) => {
+              trials.push(args);
+              return Promise.resolve(
+                clears ? { ok: true as const } : {
+                  ok: false as const,
+                  detail: "delivered-fix guard: restores 30840",
+                },
+              );
+            },
+          )
+        );
+        assertEquals(trials, [["owner/repo", "feature", "main", fleet.head]]);
+        const puts = fleet.calls.filter((c) => c.includes("PUT"));
+        if (clears) {
+          assertEquals(value, { updated: true });
+          assertEquals(puts.length, 1);
+        } else {
+          assert(!value.updated);
+          assertEquals(value.held, true);
+          assertStringIncludes(
+            value.error,
+            "branch refresh held (Issue #5691)",
+          );
+          assertStringIncludes(value.error, "restores 30840");
+          assertEquals(puts, []);
+          assertEquals(fleet.calls.some((c) => c.includes("--method")), false);
+        }
+      } finally {
+        await Deno.remove(auditDir, { recursive: true });
+      }
+    },
+  );
+}
 
 /** A PR the babysitter sees as behind its base, with CI green. */
 const BEHIND_PR = {

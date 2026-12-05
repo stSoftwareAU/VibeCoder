@@ -16,7 +16,14 @@ import {
   FileLockTimeoutError,
   withFileLock,
 } from "../../../../worker/deno/lib/file_lock.ts";
-import { requestReadyBranchUpdate } from "../../../../worker/deno/lib/required_branch_checks_4613.ts";
+import {
+  DeliveredFixRefreshHeld,
+  requestDeliveredFixCheckedRefresh,
+} from "../../../../worker/deno/lib/delivered_fix_refresh.ts";
+import { runGhCommand } from "../../../../worker/deno/lib/github.ts";
+import { runGitCommand } from "../../../../worker/deno/lib/git_timeout.ts";
+import { trialMergeDeliveredFixCheck } from "../../../../worker/deno/lib/git_pull.ts";
+import { redactSecrets } from "../../../../worker/deno/lib/secret_redaction.ts";
 import { recordMutation } from "../../../../worker/deno/lib/audit_journal.ts";
 import {
   BRANCH_UPDATE_FILE,
@@ -73,7 +80,94 @@ export function needsBranchUpdate(
 
 export type BranchUpdateResult =
   | { updated: true }
-  | { updated: false; error: string };
+  | { updated: false; error: string; held?: true };
+
+/** A local trial merge of a PR head into its base (Issue #5691). */
+export type DeliveredFixTrial = (
+  repo: string,
+  head: string,
+  base: string,
+  headSha: string,
+) => Promise<{ ok: true } | { ok: false; detail: string }>;
+
+const firstLine = (error: unknown): string =>
+  redactSecrets(
+    (error instanceof Error ? error.message : String(error)).split("\n")[0] ??
+      "",
+  );
+
+/**
+ * Trial-merge the PR head into its base in a throwaway no-checkout clone and
+ * run the delivered-fix check on the result. Never throws: a trial that cannot
+ * run is a refusal, so the PR is held rather than refreshed unchecked.
+ */
+export async function trialMergeInTempClone(
+  repo: string,
+  head: string,
+  base: string,
+  headSha: string,
+  runGh: RunGh = runGhCommand,
+): Promise<{ ok: true } | { ok: false; detail: string }> {
+  let dir: string;
+  try {
+    dir = await Deno.makeTempDir({ prefix: "review-fleet-prs-trial-" });
+  } catch (error) {
+    return {
+      ok: false,
+      detail: `trial merge could not run: ${firstLine(error)}`,
+    };
+  }
+  try {
+    try {
+      await runGh([
+        "repo",
+        "clone",
+        repo,
+        dir,
+        "--",
+        "--no-checkout",
+        "--quiet",
+      ]);
+    } catch (error) {
+      return {
+        ok: false,
+        detail: `trial merge could not run \u2014 clone failed: ${
+          firstLine(error)
+        }`,
+      };
+    }
+    const verdict = await trialMergeDeliveredFixCheck(head, base, { cwd: dir });
+    if (!verdict.ok) return verdict;
+    const rev = await runGitCommand(
+      ["rev-parse", "--verify", "HEAD^{commit}"],
+      { cwd: dir },
+    );
+    if (!rev.ok) {
+      return {
+        ok: false,
+        detail: `trial merge could not run: ${firstLine(rev.error)}`,
+      };
+    }
+    return rev.value.code === 0 && rev.value.stdout.trim() === headSha
+      ? { ok: true }
+      : { ok: false, detail: "PR head changed before trial" };
+  } catch (error) {
+    return {
+      ok: false,
+      detail: `trial merge could not run: ${firstLine(error)}`,
+    };
+  } finally {
+    try {
+      await Deno.remove(dir, { recursive: true });
+    } catch (error) {
+      if (!(error instanceof Deno.errors.NotFound)) {
+        console.error(
+          `trial merge clone ${dir} could not be removed: ${firstLine(error)}`,
+        );
+      }
+    }
+  }
+}
 
 export interface BranchUpdateAudit {
   auditDir: string;
@@ -97,7 +191,10 @@ export async function updateBranch(
   reviewer: string | undefined,
   audit: BranchUpdateAudit,
   ownershipSleepFn?: (ms: number) => Promise<void>,
+  deliveredFixTrial?: DeliveredFixTrial,
 ): Promise<BranchUpdateResult> {
+  const trial: DeliveredFixTrial = deliveredFixTrial ??
+    ((r, h, b, s) => trialMergeInTempClone(r, h, b, s, runGh));
   const options = authorOptions ?? {
     env: () => undefined,
     loadConfigFn: () =>
@@ -162,20 +259,26 @@ export async function updateBranch(
       }
     }
   };
-  const result = await requestReadyBranchUpdate(
-    pr.repo,
-    pr.number,
-    auditedGh,
-    pr.baseRefName,
-    pr.headSha,
-    ownershipSleepFn,
-    options,
-    "review-fleet-prs",
-    audit.counterDir,
-  );
-  return result.ok
-    ? { updated: true }
-    : { updated: false, error: result.error.message.split("\n")[0]! };
+  // Issue #5691: GitHub's update-branch merges the base server-side, past the
+  // delivered-fix guard. Dependabot PRs never reach the worker's branch-update
+  // loop, so this lane runs its own trial merge for an overlapping PR.
+  const result = await requestDeliveredFixCheckedRefresh({
+    repo: pr.repo,
+    prNumber: pr.number,
+    gh: auditedGh,
+    expectedBase: pr.baseRefName,
+    expectedHead: pr.headSha,
+    sleepFn: ownershipSleepFn,
+    authorOptions: options,
+    source: "review-fleet-prs",
+    counterDir: audit.counterDir,
+    trialMerge: (head, base, headSha) => trial(pr.repo, head, base, headSha),
+  });
+  if (result.ok) return { updated: true };
+  const error = result.error.message.split("\n")[0]!;
+  return result.error instanceof DeliveredFixRefreshHeld
+    ? { updated: false, error, held: true }
+    : { updated: false, error };
 }
 
 // Gate and parallel post processes share one request lease per PR. Re-read

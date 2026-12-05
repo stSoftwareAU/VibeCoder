@@ -35,8 +35,13 @@ head commit (by any host or by hand) but `BEHIND` its base
 (`scripts/branch_update.ts`): it asks GitHub to merge the base in once per
 head, with `expected_head_sha` set to the approved head so a push the fleet
 made meanwhile makes GitHub refuse rather than update a head nobody
-reviewed. The upkeep line is `<repo>#<n> branch update requested`; a refusal
-is `branch update failed: ...`, logged, and not retried at that head. An
+reviewed. Before the request the PR is checked against fixes its base
+delivered (Issue #5691): an overlapping or uncheckable PR is trial-merged in a
+temporary clone (no push) and refreshed only if the trial clears. The upkeep
+line is `<repo>#<n> branch update requested`; a refusal is
+`branch update failed: ...`, and a held PR reads
+`branch update held for the delivered-fix check: branch refresh held (Issue #5691): ...`;
+both are logged and not retried at that head. An
 unapproved PR is left as it is: it is reviewed first, and `scripts/post.ts`
 brings it up to date after the approval ([SKILL.md](../SKILL.md) rule 9).
 Both paths share `branch-update.json` and the per-action failures in

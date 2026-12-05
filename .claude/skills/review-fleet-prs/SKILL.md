@@ -203,8 +203,12 @@ escalation.
    without a merge queue, a shared persisted owner lets one PR refresh at a
    time across hosts and lanes until it merges, fails required checks, closes,
    or the bounded owner expires. Other bases retain the existing updater
-   behaviour; merge-queue bases are not refreshed just for being behind. The
-   reviewer gate and post paths journal each `update-branch` API request through
+   behaviour; merge-queue bases are not refreshed just for being behind.
+   Before requesting a behind-branch refresh the reviewer checks the PR
+   against fixes its base delivered (Issue #5691): an overlapping or
+   uncheckable PR is trial-merged in a temporary clone and refreshed only if
+   the trial clears, otherwise held (upkeep reports it as held for the
+   delivered-fix check). The reviewer gate and post paths journal each `update-branch` API request through
    the hash-chained audit writer with its PR number and action outcome. Export
    that audit directory with the review records for completion reports.
    A PR is never brought up to date before its review: the approval

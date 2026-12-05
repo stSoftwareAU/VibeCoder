@@ -1426,7 +1426,9 @@ export async function pass(
         );
       } else if (result) {
         failed[`${key} branch-update`] = pr.headRefOid;
-        const line = `${key} branch update failed: ${result.error}`;
+        const line = `${key} branch update ${
+          result.held ? "held for the delivered-fix check" : "failed"
+        }: ${result.error}`;
         upkeep.push(line);
         console.error(line);
       }
@@ -1730,7 +1732,8 @@ export async function fetchRepoTextAtRef(
     const emptyFile = body?.type === "file" && body.size === 0 &&
       body.encoding === "base64";
     if (
-      typeof body?.content !== "string" || (body.content === "" && !emptyFile) ||
+      typeof body?.content !== "string" ||
+      (body.content === "" && !emptyFile) ||
       (body.encoding !== undefined && body.encoding !== "base64")
     ) {
       throw new Error("no base64 content in the response");

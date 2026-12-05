@@ -4,12 +4,15 @@
  * GitHub's `update-branch` merges the base server-side, so the delivered-fix
  * guard never sees it. The branch-update loop trial-merges locally before it
  * refreshes an overlapping PR; the lanes that have no clone (merge-block
- * escalation, stall repair, the auto-merge sweep, the fleet PR babysitter)
- * cannot. They ask through this module instead: an independent PR is
- * refreshed exactly as before, and an overlapping or uncheckable PR is held
- * for the branch-update loop, whose trial merge is the only path that may
- * refresh it. It fails closed: a PR that cannot be read or checked is never
- * refreshed unchecked.
+ * escalation, stall repair, the auto-merge sweep, the fleet PR babysitter, the
+ * review-fleet-prs reviewer) cannot. They ask through this module instead: an
+ * independent PR is refreshed exactly as before, and an overlapping or
+ * uncheckable PR is held for the branch-update loop, whose trial merge is the
+ * default path that may refresh it. A caller may supply its own trial (the
+ * babysitter for operator-scoped PRs, the reviewer for every PR it refreshes);
+ * only a clearing trial at the checked head permits the refresh. It
+ * fails closed: a PR that cannot be read or checked is never refreshed
+ * unchecked.
  */
 import type { AlertDedupAuthorOptions } from "./alert_dedup_authors.ts";
 import {
