@@ -4,7 +4,12 @@
  * whole path through `raiseDeadlockPartialRollups` with a stateful fake `gh`.
  */
 
-import { assertEquals, assertMatch, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertMatch,
+  assertStringIncludes,
+} from "@std/assert";
 import { refusedLabelNames } from "../lib/issue_filter.ts";
 import {
   blockerFingerprint,
@@ -2047,12 +2052,8 @@ Deno.test("raiseDeadlockPartialRollups waits without an owner question when a tr
   });
   assertEquals(fake.byNumber.get(30)!.comments, []);
   assertEquals(fake.byNumber.get(40)!.comments, []);
-  assert(
-    lines.some((l) => l.message.includes("HTTP 502")),
-  );
-  assert(
-    lines.some((l) => l.message.includes("rechecking next scan")),
-  );
+  assert(lines.some((l) => l.message.includes("HTTP 502")));
+  assert(lines.some((l) => l.message.includes("rechecking next scan")));
 });
 
 Deno.test("raiseDeadlockPartialRollups waits without an owner question for a reference beyond the read cap", async () => {
@@ -2082,7 +2083,5 @@ Deno.test("raiseDeadlockPartialRollups waits without an owner question for a ref
       l.message.includes(`other/repo#${refs.at(-1)}`)
     ),
   );
-  assert(
-    lines.some((l) => l.message.includes("rechecking next scan")),
-  );
+  assert(lines.some((l) => l.message.includes("rechecking next scan")));
 });
