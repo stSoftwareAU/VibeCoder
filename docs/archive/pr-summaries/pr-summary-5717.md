@@ -1,104 +1,106 @@
-# PR Summary — Issue #5717: fail qualification on immature, yanked or unconfirmable introduced versions
+# PR Summary — Issue #5717: qualify retention of a yanked crate already on the base
 
 ## Summary
 
-The read-only `advisory-qualify` PR gate now fails when the PR's candidate
-lockfile adds a package version that the base lockfile does not have, and that
-version is any of these:
+For a `Cargo.lock`, the read-only `advisory-qualify` PR gate now looks up every
+crates.io crate that the base and the candidate both keep, in the crates.io
+sparse index. A failed lookup, or a version the index has no record of, fails
+the gate. A retained crate that the index lists as yanked passes only as a
+tracked registry finding, and only when all of these hold:
 
-- younger than the repository's minimum dependency age;
-- yanked on crates.io;
-- a version whose registry record cannot be confirmed: the lookup failed, the
-  registry has no such version, or the publication time is unreadable.
+- its `Cargo.lock` checksum is present and the same on the base and the
+  candidate, and matches the index (a mismatch with the index fails as possible
+  compromise);
+- its exposure has not grown (every candidate exposure token is on the base);
+- no eligible newer replacement exists (strictly newer, non-prerelease,
+  compatible, past the minimum dependency age). An eligible replacement fails
+  the gate, naming it.
 
-The owner's 3 December clarification lists "a too-young newly introduced version
-… missing/unknown registry or scan result" among the cases that must still fail.
-`SECURITY.md` already stated that rule, but the gate did not enforce it. A
-version already on the base is never re-checked by this check, so existing
-exposure still qualifies as a tracked risk.
-
-This is an incremental PR: #5765 and #5782 delivered earlier parts, and several
-criteria are still partial or missing (see below). Part of #5717.
+This is the owner's 3 December rule for "an existing yanked-only pin". Earlier
+PRs #5765, #5782 and #5794 delivered the lifecycle, the tracker, unchanged-
+exposure qualification and the introduced-version check. Several criteria are
+still partial or missing (see below). Part of #5717.
 
 ## Spec
 
 ### Intent and Rationale
 
-- `qualifyMergeCandidate` judges advisory exposure only. A PR could add a
-  too-young or yanked package with no advisory and still pass, against the
-  owner's "too-young newly introduced version … still fails" and the dependency
-  selection rule in `SECURITY.md`.
-- Only versions the candidate adds are checked, so an unchanged lockfile makes
-  no registry lookups for this check, and unrelated PRs are not slowed or
-  failed.
+- A crate both lockfiles keep is not an introduction, so the introduced-version
+  check (#5794) never saw it. The owner asks that a yanked pin be retained "only
+  with verified exact base identity, evidence of no eligible replacement, and no
+  evidence of compromise", with unknown integrity blocking.
+- Retention is judged against the crates.io sparse index
+  (`worker/deno/lib/crates_sparse_index.ts`), which gives each version's
+  checksum and yanked flag. The registry API used for fix suitability gives the
+  yanked flag but not the checksum.
 
 ### Essential Design Decisions
 
-- **Fail closed on registry gaps.** A failed lookup, a missing record or an
-  unparseable timestamp fails the gate. The owner says "missing/unknown registry
-  or scan result … still fails". The bump-path audit (`bump_age_audit.ts`) fails
-  open instead; that path is not a merge gate and is unchanged.
-- **One owner per rule.**
-  - Registry data comes from the new `fetchRegistryVersions` in
-    `osv_advisory_scan.ts`, which the OSV fix-suitability path now also calls.
-  - The age decision uses `clearsMinimumAge`, and the eligibility time uses the
-    new `minimumAgeEligibleAtMs` in `tool_release_age.ts`, which
-    `advisory_fix_suitability.ts` now also calls.
-  - Reason text goes through the now-exported `inline` scrub in
-    `advisory_lifecycle.ts`.
-- **Lookup needs.** npm versions with no age requirement (no
-  `minimumDependencyAge`, or matched by its `exclude` globs) need no lookup.
-  crates.io versions are always looked up, for the yanked flag. JSR packages and
-  git or non-crates.io crates stay uncovered, as before.
-- **When the check runs.** It runs only when both OSV scans completed, because a
-  failed scan already fails the verdict. The verdict passes only when both
-  `qualifyMergeCandidate` and this check pass.
+- **Fail closed.** Every retained crate is looked up, so an index outage fails
+  Rust PRs even when no crate is yanked. The owner says "missing/unknown
+  registry or scan result … still fails".
+- **An eligible replacement fails.** Retention qualifies only with "evidence of
+  no eligible replacement" (owner, 3 Dec). The Spec reviewer read "a suitable
+  due fix not applied" as allowing a pass here. I kept the owner's narrower
+  yanked-pin wording (see the departure note under Acceptance Criteria).
+- **Newer replacements only.** `Cargo.toml` requirements are not read, so a
+  downgrade could break them. The limit is marked `SIMPLE-ON-PURPOSE` in
+  `advisory_yanked_retention.ts`, and `docs/ADVISORY-LIFECYCLE.md` ("Not done
+  yet") records it.
+- **One owner per rule.** Each rule below has a single implementation, and
+  every path that needs it calls that one:
+  - selection: `assessFixSuitability`;
+  - compatibility: `fixCandidateCompatible`, moved out of
+    `osv_advisory_scan.ts`;
+  - the exposure subset test: `exposureNotIncreased` in
+    `advisory_lifecycle.ts`;
+  - the key, de-duplication and bounded lookup: `packageKey`,
+    `sortedDistinctPackages` and `lookupEach` in
+    `advisory_introduced_packages.ts`.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@d7c07313f8d5 — since
+- Intent revalidation: review — reviewed main@88e3a904696e — since
   2026-12-01T18:58:25Z (issue opened) — 7 overlapping, 0 cited by an owner, 1
   delivered by this issue — INCOMPLETE: `commands/notify_audit_failure.ts` is
   not a file at that path on main and no commit since the issue was opened
   touched it, so it was not checked. **Classification: partially superseded.**
-  - #5765 and #5782 (merged) delivered the lifecycle, tracker, qualification and
-    workflows. #5752/#5755/#5778 (Issue #5751) own version selection.
-  - The INCOMPLETE path is `worker/deno/commands/notify_audit_failure.ts`; the
-    issue gave it without its `worker/deno/` prefix. This diff does not touch
-    it.
-- The independent reviewer agents could not run on their configured model: both
-  failed with
+  - #5765, #5782 and #5794 (all merged) delivered earlier parts.
+    #5752/#5755/#5778 (Issue #5751) own version selection.
+  - The INCOMPLETE path is `worker/deno/commands/notify_audit_failure.ts`, which
+    this diff does not touch.
+- This branch resumes an interrupted run (handover in
+  `docs/archive/handover/issue-5717.md`). Its two commits were reviewed and
+  extended in this run.
+- Both reviewer agents failed on their configured model with
   `You've reached your Fable limit … (error type rate_limit, HTTP 429)`. They
-  were re-dispatched on Opus with the same brief, and their verdicts are
-  recorded below.
+  were re-dispatched on Opus with the same brief.
 
 ## Evidence
 
 Backend and CLI only; there are no UI files.
 
 ```mermaid
-flowchart LR
-    B[base lockfile] --> S1[OSV scan]
-    C[candidate lockfile] --> S2[OSV scan]
-    S1 --> Q[qualifyMergeCandidate]
-    S2 --> Q
-    B --> I[introducedPackages]
-    C --> I
-    I --> R[checkIntroducedPackages<br/>age / yanked / record]
-    Q --> V{both pass?}
-    R --> V
-    V -->|yes| P[pass + tracked risks]
-    V -->|no| F[fail + failure lines]
+flowchart TD
+    R[crate kept by base and candidate] --> L{sparse index lookup}
+    L -->|failed / no record| F[fail]
+    L -->|not yanked| OK[nothing more]
+    L -->|yanked| C{checksum same on both sides<br/>and matches index?}
+    C -->|no| F
+    C -->|yes| E{exposure grown?}
+    E -->|yes| F
+    E -->|no| S{eligible newer replacement?}
+    S -->|yes| F
+    S -->|unknown| F
+    S -->|no| T[pass: tracked registry finding]
 ```
 
 - **Red run against the base gate.** I restored `origin/main`'s
   `worker/deno/lib/advisory_qualify.ts`, kept the new tests, and ran
-  `deno task test:unit tests/advisory_qualify_test.ts`. Result:
-  `35 passed | 6
-  failed`; the six new failing-gate cases went red. With the
-  change, all pass.
-- **The new pure-module tests** failed before the module existed (module not
-  found).
+  `deno test --no-check -A tests/advisory_qualify_test.ts`. Result:
+  `FAILED | 42 passed | 7 failed`. The seven new retention gate cases went red.
+  The eighth, "a deno.lock run never consults the crates.io index", is a
+  negative case and stays green on base by design. With the change, all pass.
 
 ## Acceptance Criteria
 
@@ -106,130 +108,135 @@ flowchart LR
 
 - **partial** — Use complete inventories and fresh advisory data on every
   release-bound non-draft PR (unchanged lockfiles included) — evidence:
-  `worker/deno/lib/advisory_qualify.ts` — reviewer: partial — reason: the fleet
-  `cargo-audit` template in `worker/deno/lib/workflow_definitions.ts` still runs
-  plain `cargo audit`, and no fleet template calls `advisory-qualify` or
-  `advisory-track`.
+  `worker/deno/tests/crates_sparse_index_test.ts` — reviewer: partial — reason:
+  the fleet `cargo-audit` template still runs plain `cargo audit`, and no Rust
+  fleet template calls `advisory-qualify` or `advisory-track`.
 - **partial** — File/reconcile one deduplicated issue per canonical upstream
   advisory and affected dependency in each affected repo — evidence:
-  `worker/deno/tests/advisory_track_test.ts` — reviewer: partial — reason: the
-  Dependabot feed still files its own high/critical-only issues instead of
-  feeding the lifecycle, and the remediation deadline is "none defined".
+  `worker/deno/tests/advisory_lifecycle_test.ts` — reviewer: partial — reason:
+  the Dependabot feed still files its own high/critical-only issues, and a
+  retained yanked finding is printed, not filed as a tracking issue.
 - **partial** — No available fix: report and create/update tracked issue, keep
   it open, defer repair execution with a recheck date — evidence:
-  `worker/deno/tests/advisory_lifecycle_test.ts` — reviewer: partial — reason:
-  the remediation deadline is hard-wired to "not defined", and no path proposes
-  or tests a verified safe removal or replacement.
+  `worker/deno/lib/advisory_track.ts` — reviewer: partial — reason: there is no
+  escalation path for active exploitation, no verified removal/replacement
+  proposal, and no recheck date for a retained yanked finding.
 - **partial** — Tests: repeated observations dedup, cross-feed aliases,
   unfixable finding passes advisory qualification but files issue — evidence:
-  `worker/deno/tests/advisory_qualify_test.ts`,
-  `worker/deno/tests/advisory_introduced_packages_test.ts` — reviewer: partial —
-  reason: there is no demonstration on a representative Deno/Rust fleet repo,
-  and no Rust template uses the commands.
+  `worker/deno/tests/advisory_yanked_retention_test.ts` — reviewer: partial —
+  reason: there is no demonstration on a representative Deno/Rust fleet repo.
 - **partial** — A published patched version is not necessarily a suitable fix —
   evidence:
-  `worker/deno/tests/advisory_introduced_packages_test.ts::a crate
-  younger than the minimum age fails with the eligibility time`
-  — reviewer: partial — reason: no command can grant the authorised emergency
-  exception, and the existing emergency-override rules are not reconciled with
-  the owner.
+  `worker/deno/tests/advisory_yanked_retention_test.ts::a 1h-old compatible replacement is too young and tracked with its eligible time`
+  — reviewer: partial — reason: no command reads the authorised emergency
+  exception, and an older sound release is never offered as a yanked pin's
+  replacement.
 - **missing** — First reconcile the standards and agree any numerical
   remediation deadlines with the owner; then implement the scanner/lifecycle
-  against that single contract — reviewer: missing — reason: no owner-agreed
-  numerical deadline is recorded anywhere, and the issue forbids inferring one.
+  against that single contract — reviewer: partial — reason: the reviewer found
+  the suitable-fix wording in `CODING-STANDARDS.md`. No owner-agreed numerical
+  deadline exists, and the issue forbids inferring one, so I keep this missing.
 - **partial** — Non-regression qualification is mandatory, not merely a
   recommendation — evidence:
-  `worker/deno/tests/advisory_qualify_test.ts::a newly introduced crate published
-  1h ago fails; 48h ago passes`,
-  `worker/deno/tests/advisory_qualify_test.ts::a
-  newly introduced yanked crate fails; the same unyanked passes`
-  — reviewer: partial — reason: this diff closes the too-young, yanked-new and
-  unknown-registry failure conditions. A yanked pin already on the base still
-  has no retention qualification, `Cargo.lock` feature changes are not compared,
-  and the unrelated-PR merge is not demonstrated.
-- **unrequested** — `inline` is now exported from
-  `worker/deno/lib/advisory_lifecycle.ts`, and the tables in
-  `docs/ADVISORY-LIFECYCLE.md` are re-padded — reviewer: unrequested — reason:
-  exporting `inline` lets the new check reuse the existing scrub instead of
-  copying it. The tables are re-padded because their rows widened.
-- **unrequested** — `docs/audits/lib-sweep-coverage/top-up-5717.json` claims
-  `advisory_introduced_packages.ts` — reviewer: unrequested — reason: the
-  completeness checks require every new library module to be claimed.
+  `worker/deno/tests/advisory_qualify_test.ts::a yanked crate retained unchanged with no newer version passes as a tracked registry finding`,
+  `worker/deno/tests/advisory_qualify_test.ts::a retained yanked crate whose checksum differs from the index fails as possible compromise`
+  — reviewer: partial — reason: the yanked-pin clause is implemented, but the
+  finding files no issue and nothing escalates a possible compromise beyond
+  failing the gate. `Cargo.lock` feature changes are not compared. An unrelated
+  PR merging is not demonstrated on a fleet repo. Departure: the reviewer said a
+  yanked pin with an eligible replacement should pass as tracked, because only
+  "a suitable **due** fix not applied" fails. I kept the failure, because the
+  owner's yanked-pin sentence allows retention only with "evidence of no
+  eligible replacement".
+- **unrequested** — `lookupEach`, `packageKey`, `sortedDistinctPackages` and
+  `LookupResult` exported from `advisory_introduced_packages.ts`;
+  `fixCandidateCompatible`, `parseSemver`, `compareSemver`, `CRATE_NAME` and
+  `CRATES_USER_AGENT` exported from `osv_advisory_scan.ts` — reviewer:
+  unrequested — reason: shared with the retention check rather than copied (one
+  owner per rule); behaviour unchanged.
+- **unrequested** — every retained crate on a Rust PR now needs a successful
+  index lookup, not only yanked ones — reviewer: unrequested — reason: the yanked
+  flag is only known after the lookup, and an unknown registry result must fail.
+- **unrequested** — `docs/audits/lib-sweep-coverage/top-up-5717.json` claims the
+  two new modules — reviewer: unrequested — reason: the completeness checks
+  require every new library module to be claimed.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — DRY: registry lookup copied from the private `timeData`
-  closure — evidence: `worker/deno/lib/advisory_introduced_packages.ts:71` —
-  reason: fixed in this diff (shared `fetchRegistryVersions` in
-  `worker/deno/lib/osv_advisory_scan.ts`, called by both).
-- **violation** — DRY: release-age decision and the eligible-at formula restated
-  — evidence: `worker/deno/lib/advisory_introduced_packages.ts:104` — reason:
-  fixed in this diff (new `minimumAgeEligibleAtMs` in
-  `worker/deno/lib/tool_release_age.ts`, also used by
-  `worker/deno/lib/advisory_fix_suitability.ts`. The age comparison stays with
-  `clearsMinimumAge`. `evaluateReleaseAge` is not reused because its verdict
-  text describes deferring a tool upgrade, not failing a merge gate).
-- **violation** — docs disagree: `SECURITY.md` listed only the old gate failures
-  — evidence: `SECURITY.md:299` — reason: fixed in this diff.
-- **violation** — absolute claim "an unchanged lockfile makes no registry
-  lookups" — evidence: `docs/ADVISORY-LIFECYCLE.md:311` — reason: fixed in this
-  diff (scoped to this check; the test is renamed to "… makes no
-  introduced-package registry lookups").
-- **clean** — failure-reason tests assert the cause; refusal tests are refused
-  by the rule they name, each with an allowed control. Existing tests still
-  reach their own reasons: `advisory_qualify_test.ts` new-exposure cases. Reason
-  text is scrubbed through `inline`. There are no hidden files, workflow changes
-  or persisted-shape changes. Australian English is used throughout.
-  Review-enforced rules checked: dummy/"how" tests, "Nothing exists only for a
-  test to read", "Check where you insert", "A new precondition must not stop
-  existing tests short", "Avoid over-engineering".
+- **violation** — Avoid over-engineering: file-local `errorText` copies —
+  evidence: `worker/deno/lib/advisory_yanked_retention.ts:64`,
+  `worker/deno/lib/advisory_introduced_packages.ts:35` — reason: fixed in this
+  diff (both import `errorText` from `worker/deno/lib/default_branch_ancestry.ts`).
+- **violation** — DRY: label built by hand beside an imported `packageKey` —
+  evidence: `worker/deno/lib/advisory_yanked_retention.ts:103` — reason: fixed in
+  this diff (`inline(packageKey(pkg))`).
+- **violation** — A Code Change Owes a Docs Change: header said a retained crate
+  "is rechecked only when it is yanked" — evidence:
+  `worker/deno/lib/advisory_qualify.ts:9` — reason: fixed in this diff (it now
+  says every retained crate is looked up, and a failed lookup or missing record
+  fails).
+- **clean** — no existing test expectation changed; the path-named-crate test
+  only gained the index answer the new precondition needs, and still reaches
+  its assertions. Failure-reason tests assert the cause, and refusal tests carry
+  allowed controls. The sparse-index parser rejects omitted keys, naming them.
+  Every new export has a production caller, and docs are updated. There are no
+  workflow changes, hidden files or persisted-shape changes. Australian English
+  is used throughout. Review-enforced rules checked: avoid over-engineering,
+  dummy/"how" tests, documentation-drift tests. Optional notes also fixed: the
+  `SIMPLE-ON-PURPOSE` marker, the `advisory_introduced_packages.ts` header
+  scope, and `inline` on `eligibleAt`.
 
 ## Test Plan
 
-- Added `worker/deno/tests/advisory_introduced_packages_test.ts`, which covers:
-  - de-duplication and sorting, and a version bump counting as introduced;
-  - an old unyanked crate qualifying;
-  - too young, with the eligibility time;
-  - exactly the minimum age passing;
-  - yanked even with no age requirement;
-  - a rejected lookup naming its cause;
-  - an absent version and an unparseable timestamp;
-  - npm with no age requirement qualifying while the registry is down;
-  - a young version failing while an older version of the same name passes;
-  - scrubbed cause text.
-- No test asserts mock call lists, counts or order (CODING-STANDARDS.md, "Dummy
-  tests and how tests are refused", rule 2). The "no lookup" cases use a failing
-  registry boundary and assert the passing verdict, so a stray lookup fails them
-  through the outcome.
-- Added cases to `worker/deno/tests/advisory_qualify_test.ts`, driving
-  `runAdvisoryQualify`:
-  - an unchanged lockfile qualifies although every registry boundary fails;
-  - a crate 1h old fails and one 48h old passes;
-  - exactly the minimum age passes;
-  - a yanked crate fails and the same crate unyanked passes;
-  - a crates.io lookup failure fails closed with its cause;
-  - an absent version fails closed;
-  - deno.lock: a young npm package fails, and an excluded one passes although
-    the registry boundary fails;
-  - a version bump is checked as introduced.
-- No existing assertion was changed or removed. The existing new-exposure tests
-  at `advisory_qualify_test.ts` (npm:lodash, crates.io:smallvec) now also trip
-  the new check, and they still assert and reach their own exposure reasons.
-- Targeted run on the final head (`deno task test:unit` over the advisory, OSV,
-  fix-suitability and tool-release-age test files): 218 passed, 0 failed.
-- `./quality.sh < /dev/null` on the final code head 7c895725a:
-  `Result: PASSED
-  (with skipped checks)`. Config integration was skipped (no
+- Added `worker/deno/tests/advisory_yanked_retention_test.ts`. It covers:
+  - `retainedCrates` selection;
+  - an unyanked crate (no replacement lookup);
+  - no newer version (tracked, no-patch);
+  - a 48h-old replacement (fails, naming it) and a 1h-old one (tracked, with
+    its eligible time);
+  - a next-major-only replacement, a yanked newer version and a prerelease
+    (none offered);
+  - a missing checksum on the base or candidate, different checksums, and an
+    index checksum mismatch (possible compromise);
+  - a new exposure token (fails) and a subset (proceeds), and no recorded
+    exposure;
+  - an index rejection and a replacement-lookup rejection, each naming its
+    cause, and an absent index record;
+  - a non-semver pin, and an unknown publication date.
+- Added `worker/deno/tests/crates_sparse_index_test.ts`. It covers:
+  - the index path for 1, 2, 3 and 4+ characters, upper case, and an invalid
+    name refused before any request;
+  - yanked parsing;
+  - HTTP 404 and 503;
+  - a malformed field, and an omitted `vers`, `cksum` or `yanked`;
+  - a non-JSON line, a non-object line, and an empty body.
+- Added a case to `worker/deno/tests/cargo_lock_inventory_test.ts`:
+  "checksumByPackage holds crates.io checksums, null when absent, and omits path
+  crates".
+- Added eight gate cases to `worker/deno/tests/advisory_qualify_test.ts`,
+  driving `runAdvisoryQualify` (see the red run under Evidence). Existing cases
+  are unchanged except that `makeDeps` gains a default index answer. The
+  path-named-crate test is fed an index answer for `util`, a precondition the
+  new check adds, and its assertions still reach the logic they guard.
+- Targeted run on the head (`deno task test:unit` over these four files and
+  `advisory_introduced_packages_test.ts`): 97 passed, 0 failed. The wider
+  advisory set (eight files) passed 226/0 before the review fixes.
+- `./quality.sh < /dev/null` on head 76973a425:
+  `Result: PASSED (with skipped checks)`. Config integration was skipped (no
   `.config.json`), and checkov was skipped (not on PATH; the CI checkov job is
   authoritative).
 
 Not done or not checked:
 
-- A yanked pin already on the base still has no retention qualification.
-- There is no fleet template migration, no Dependabot reconciliation and no
+- The retained yanked finding files no tracking issue, and nothing escalates a
+  possible compromise beyond failing the gate.
+- There is no fleet template migration, no Dependabot reconciliation, and no
   emergency-exception command.
+- Older sound releases are not offered as replacements.
 - No owner-agreed deadline exists.
-- The reviews ran on ad68901ba. The fixes in 7c895725a, made for the Standards
-  findings, were not re-reviewed.
+- The review fixes in 76973a425 were not re-reviewed.
+- The production `fetchCrateIndex` wiring in
+  `worker/deno/commands/advisory_qualify.ts` is a one-line pass-through that no
+  command-level test reaches.
