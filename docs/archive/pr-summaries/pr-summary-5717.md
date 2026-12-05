@@ -148,8 +148,8 @@ flowchart TD
   evidence:
   `worker/deno/tests/advisory_yanked_retention_test.ts::a 1h-old compatible replacement is too young and tracked with its eligible time`
   — reviewer: partial — reason: no command reads an emergency exception, the
-  existing override rules were not reconciled with the owner, and an older
-  sound release is never offered as a yanked pin's replacement.
+  existing override rules were not reconciled with the owner, and an older sound
+  release is never offered as a yanked pin's replacement.
 - **missing** — First reconcile the standards and agree any numerical
   remediation deadlines with the owner; then implement the scanner/lifecycle
   against that single contract — reviewer: partial — reason: the reviewer cited
@@ -275,8 +275,8 @@ flowchart TD
 Not done or not checked:
 
 - The retained yanked finding files no tracking issue, so its recheck date is
-  printed, not stored in an issue or scheduled. Nothing escalates a
-  possible compromise beyond failing the gate.
+  printed, not stored in an issue or scheduled. Nothing escalates a possible
+  compromise beyond failing the gate.
 - There is no fleet template migration, no Dependabot reconciliation, and no
   emergency-exception command.
 - Older sound releases are not offered as replacements.
