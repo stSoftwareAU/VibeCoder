@@ -245,7 +245,7 @@ Deno.test("Dependabot upkeep holds a cross-file replay of a delivered fix once p
     feature: "dependabot/npm_and_yarn/w",
     stale: "dependabot/npm_and_yarn/x",
     conflict: "dependabot/npm_and_yarn/y",
-  });
+  }, { repo: "o/r" });
   try {
     const sha = origin.tips.stale;
     const behind = pr({
@@ -312,7 +312,7 @@ Deno.test("Dependabot upkeep retries a head whose trial could not clone, records
     feature: "dependabot/npm_and_yarn/x",
     stale: "dependabot/npm_and_yarn/y",
     conflict: "dependabot/npm_and_yarn/z",
-  });
+  }, { repo: "o/r" });
   try {
     const sha = origin.tips.feature;
     const behind = pr({
