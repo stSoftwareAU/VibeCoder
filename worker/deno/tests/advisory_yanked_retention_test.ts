@@ -30,7 +30,7 @@ const EXPOSURE = ['["dependencies","app","smallvec"]'];
 const NEW_TOKEN = '["dependencies","tool","smallvec"]';
 
 const NO_PATCH =
-  "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible newer replacement: no-patch, candidate none published n/a, eligible n/a, recheck 2026-12-10T00:00:00.000Z";
+  "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: no-patch, candidate none published n/a, eligible n/a, recheck 2026-12-10T00:00:00.000Z";
 
 function crate(name: string, version: string): LockPackage {
   return { ecosystem: "crates.io", name, version };
@@ -67,7 +67,24 @@ function deps(
   fetchCrateVersions: YankedRetentionDeps["fetchCrateVersions"] = noLookup,
 ): YankedRetentionDeps {
   return {
-    fetchCrateIndex,
+    // Keep ordinary fixtures complete; tests of contradictory feeds override
+    // this dependency explicitly rather than using this fixture convenience.
+    fetchCrateIndex: async (name) => {
+      const entries = await fetchCrateIndex(name);
+      if (fetchCrateVersions === noLookup) return entries;
+      try {
+        const listed = await fetchCrateVersions(name);
+        return {
+          ...Object.fromEntries(Object.entries(listed).map(([version, info]) => [
+            version,
+            { checksum: SUM, yanked: info.yanked },
+          ])),
+          ...entries,
+        };
+      } catch {
+        return entries;
+      }
+    },
     fetchCrateVersions,
     fetchTimeData: noNpmLookup,
     now: NOW,
@@ -198,7 +215,7 @@ Deno.test("a 1h-old compatible replacement is too young and tracked with its eli
   assertEquals(r, {
     failures: [],
     tracked: [
-      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible newer replacement: too-young, candidate 1.6.1 published 2026-12-02T23:00:00.000Z, eligible 2026-12-03T23:00:00.000Z, recheck 2026-12-03T23:00:00.000Z",
+      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: too-young, candidate 1.6.1 published 2026-12-02T23:00:00.000Z, eligible 2026-12-03T23:00:00.000Z, recheck 2026-12-03T23:00:00.000Z",
     ],
   });
 });
@@ -221,7 +238,7 @@ Deno.test("a next-major-only replacement is tracked as incompatible", async () =
   assertEquals({
     failures: [],
     tracked: [
-      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible newer replacement: incompatible, candidate 2.0.0 published 2026-12-01T00:00:00.000Z, eligible n/a, recheck 2026-12-10T00:00:00.000Z",
+      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: incompatible, candidate 2.0.0 published 2026-12-01T00:00:00.000Z, eligible n/a, recheck 2026-12-10T00:00:00.000Z",
     ],
   }, r);
 });
@@ -243,7 +260,7 @@ Deno.test("a yanked newer version is ignored, so it is tracked rather than offer
   assertEquals(ignored, {
     failures: [],
     tracked: [
-      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible newer replacement: incompatible, candidate 1.6.1 published 2026-12-01T00:00:00.000Z, eligible n/a, recheck 2026-12-10T00:00:00.000Z",
+      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: incompatible, candidate 1.6.1 published 2026-12-01T00:00:00.000Z, eligible n/a, recheck 2026-12-10T00:00:00.000Z",
     ],
   });
   const control = await checkRetainedYankedCrates(
@@ -550,4 +567,59 @@ Deno.test("a compatible replacement with an unknown publication date cannot be c
     ],
     tracked: [],
   });
+});
+
+Deno.test("an older unyanked release is not proof of no eligible replacement", async () => {
+  const r = await checkRetainedYankedCrates(
+    RETAINED,
+    sides("1.6.0"),
+    MIN_AGE,
+    deps(
+      YANKED,
+      versions({
+        smallvec: {
+          "1.6.0": { publishedAt: OLD, yanked: true },
+          "1.5.1": { publishedAt: OLD, yanked: false },
+        },
+      }),
+    ),
+  );
+  assertEquals(r, {
+    failures: [
+      "cannot confirm whether retained yanked crates.io:smallvec@1.6.0 has an eligible replacement: Cargo requirements not resolved for older version 1.5.1",
+    ],
+    tracked: [],
+  });
+});
+
+Deno.test("an omitted index version or inconsistent yank flag cannot qualify retention", async () => {
+  const listings: Record<string, RegistryVersionInfo>[] = [
+    { "1.6.0": { publishedAt: OLD, yanked: true } },
+    {
+      "1.6.0": { publishedAt: OLD, yanked: false },
+      "1.6.1": { publishedAt: OLD, yanked: true },
+    },
+  ];
+  for (const listed of listings) {
+    const r = await checkRetainedYankedCrates(
+      RETAINED,
+      sides("1.6.0"),
+      MIN_AGE,
+      {
+        ...deps(YANKED, versions({ smallvec: listed })),
+        fetchCrateIndex: index({
+          smallvec: {
+            "1.6.0": { checksum: SUM, yanked: true },
+            "1.6.1": { checksum: SUM, yanked: true },
+          },
+        }),
+      },
+    );
+    assertEquals(r, {
+      failures: [
+        "cannot confirm whether retained yanked crates.io:smallvec@1.6.0 has an eligible replacement: versions listing disagrees with crates.io index",
+      ],
+      tracked: [],
+    });
+  }
 });

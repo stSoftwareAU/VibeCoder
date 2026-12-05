@@ -10,7 +10,7 @@
  * crates.io sparse index; a failed lookup or a version the index has no record
  * of fails the gate. One the index lists as yanked must also have the same
  * Cargo.lock checksum on both sides matching the index, exposure that does not
- * grow, and no eligible newer replacement; with no replacement it passes as a
+ * grow, and no eligible replacement; with no replacement it passes as a
  * tracked registry finding. Other base packages are not rechecked.
  *
  * All I/O is injected through {@link AdvisoryQualifyDeps}.

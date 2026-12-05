@@ -15,8 +15,10 @@
  *  - unchanged exposure: every candidate exposure token (the dependency paths
  *    and instances the lockfile records for it) is on the base, and both sides
  *    record exposure for it; new or increased exposure is a failure;
- *  - no eligible replacement: a strictly newer, non-prerelease version that is
- *    compatible and clears the minimum dependency age. One that exists is a
+ *  - no eligible replacement: the registry listing must agree with the sparse
+ *    index. Newer stable versions use the shared compatibility and age rules;
+ *    an older stable unyanked version needs actual Cargo requirement evidence.
+ *    Without that evidence, retention fails closed. An eligible replacement is a
  *    failure naming it; when none exists the crate passes as a tracked finding
  *    carrying a recheck date: the too-young candidate's eligible time, else one
  *    default review interval on (the same rule as a deferred tracking issue).
@@ -177,14 +179,33 @@ export async function checkRetainedYankedCrates(
       );
       continue;
     }
+    // Neither feed alone proves absence: require the same versions and yank flags.
+    if (
+      Object.keys(listed).length !== Object.keys(lookup.data).length ||
+      Object.entries(lookup.data).some(([version, indexed]) =>
+        !Object.hasOwn(listed, version) ||
+        listed[version]!.yanked !== indexed.yanked
+      )
+    ) {
+      failures.push(
+        `cannot confirm whether retained yanked ${label} has an eligible replacement: versions listing disagrees with crates.io index`,
+      );
+      continue;
+    }
     const candidates: PatchCandidate[] = [];
+    let olderWithoutRequirements: string | undefined;
+    let invalidVersion: string | undefined;
     for (const [version, info] of Object.entries(listed)) {
       const parsed = parseSemver(version);
-      // SIMPLE-ON-PURPOSE: newer versions only, since Cargo.toml requirements are not read and a downgrade may break them — upgrade when the check reads Cargo.toml version requirements.
-      if (
-        parsed === null || parsed.pre.length > 0 ||
-        compareSemver(parsed, pinned) <= 0
-      ) {
+      if (parsed === null) {
+        invalidVersion = version;
+        break;
+      }
+      if (parsed.pre.length > 0 || version === pkg.version) continue;
+      if (compareSemver(parsed, pinned) <= 0) {
+        // A lockfile does not record the manifest/parent version requirements.
+        // An older unyanked release must not be silently classified as absent.
+        if (!info.yanked) olderWithoutRequirements ??= version;
         continue;
       }
       candidates.push({
@@ -192,6 +213,12 @@ export async function checkRetainedYankedCrates(
         publishedAt: info.publishedAt,
         compatible: fixCandidateCompatible(pkg, pinned, version, info),
       });
+    }
+    if (invalidVersion !== undefined) {
+      failures.push(
+        `cannot confirm whether retained yanked ${label} has an eligible replacement: invalid registry version ${inline(invalidVersion)}`,
+      );
+      continue;
     }
     const suitability = assessFixSuitability({
       dependencyKey: `crates.io:${pkg.name}`,
@@ -206,9 +233,15 @@ export async function checkRetainedYankedCrates(
           inline(suitability.version)
         } published ${inline(suitability.publishedAt ?? "n/a")}: update to it`,
       );
+    } else if (olderWithoutRequirements !== undefined) {
+      failures.push(
+        `cannot confirm whether retained yanked ${label} has an eligible replacement: Cargo requirements not resolved for older version ${
+          inline(olderWithoutRequirements)
+        }`,
+      );
     } else if (suitability.kind === "no-suitable-fix") {
       tracked.push(
-        `tracked registry finding (passes, not a clean scan): ${label} is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible newer replacement: ${suitability.reason}, candidate ${
+        `tracked registry finding (passes, not a clean scan): ${label} is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: ${suitability.reason}, candidate ${
           inline(suitability.candidate ?? "none")
         } published ${
           inline(suitability.candidatePublishedAt ?? "n/a")

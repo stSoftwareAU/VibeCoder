@@ -10,6 +10,7 @@ import {
   assertThrows,
 } from "@std/assert";
 import { parseArgs } from "../mod.ts";
+import { fetchCrateVersions } from "../lib/osv_advisory_scan.ts";
 import { advisoryQualifyCommand } from "../commands/advisory_qualify.ts";
 import type { WorkerConfig } from "../types.ts";
 import type { CrateIndexEntry } from "../lib/crates_sparse_index.ts";
@@ -967,6 +968,13 @@ const retentionDeps = (
   return {
     ...deps,
     osv: { ...deps.osv, fetchCrateVersions: () => Promise.resolve(versions) },
+    fetchCrateIndex: async (name) => ({
+      ...Object.fromEntries(Object.entries(versions).map(([version, info]) => [
+        version,
+        { checksum: CRATE_CHECKSUM, yanked: info.yanked },
+      ])),
+      ...await index(name),
+    }),
   };
 };
 const YANKED_SMALLVEC = indexOf({
@@ -989,7 +997,7 @@ Deno.test("a yanked crate retained unchanged with no newer version passes as a t
     r.message,
     [
       "advisory-qualify verdict: pass",
-      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible newer replacement: no-patch, candidate none published n/a, eligible n/a, recheck 2026-12-10T00:00:00.000Z",
+      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: no-patch, candidate none published n/a, eligible n/a, recheck 2026-12-10T00:00:00.000Z",
     ].join("\n"),
   );
 });
@@ -1092,7 +1100,7 @@ Deno.test("a yanked crate's replacement is judged by the configured minimum age:
     success: true,
     message: [
       YANKED_PASS_HEADER,
-      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible newer replacement: too-young, candidate 1.6.1 published 2026-12-02T23:00:00.000Z, eligible 2026-12-03T23:00:00.000Z, recheck 2026-12-03T23:00:00.000Z",
+      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: too-young, candidate 1.6.1 published 2026-12-02T23:00:00.000Z, eligible 2026-12-03T23:00:00.000Z, recheck 2026-12-03T23:00:00.000Z",
     ].join("\n"),
   });
   // 25 hours old clears a 24-hour minimum, so it fails naming 1.6.1; the same
@@ -1116,7 +1124,7 @@ Deno.test("a yanked crate's replacement is judged by the configured minimum age:
     success: true,
     message: [
       YANKED_PASS_HEADER,
-      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible newer replacement: too-young, candidate 1.6.1 published 2026-12-01T23:00:00.000Z, eligible 2026-12-03T23:00:00.000Z, recheck 2026-12-03T23:00:00.000Z",
+      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: too-young, candidate 1.6.1 published 2026-12-01T23:00:00.000Z, eligible 2026-12-03T23:00:00.000Z, recheck 2026-12-03T23:00:00.000Z",
     ].join("\n"),
   });
 });
@@ -1164,4 +1172,32 @@ Deno.test("a deno.lock run never consults the crates.io index", async () => {
   const r = await runAdvisoryQualify(OPTIONS, deps);
   assertEquals(r.success, true, r.message);
   assertEquals(r.message, "advisory-qualify verdict: pass");
+});
+
+Deno.test("real versions parser cannot turn an empty listing into a passing retained yank", async () => {
+  const text = cargoLock([SMALLVEC]);
+  const files = { "base/Cargo.lock": text, "cand/Cargo.lock": text };
+  for (const rows of [
+    [],
+    [{ num: "1.6.0", created_at: OLD, yanked: true }],
+  ]) {
+    const deps = retentionDeps(files, YANKED_SMALLVEC, {});
+    deps.osv.fetchCrateVersions = (name) =>
+      fetchCrateVersions(
+        name,
+        () =>
+          Promise.resolve(Response.json({
+            versions: rows,
+            meta: { total: rows.length, next_page: null },
+          })),
+      );
+    const r = await runAdvisoryQualify(CARGO_OPTIONS, deps);
+    assertEquals(r.success, rows.length === 1, r.message);
+    assertStringIncludes(
+      r.message,
+      rows.length === 0
+        ? "versions listing disagrees with crates.io index"
+        : "no eligible replacement: no-patch",
+    );
+  }
 });

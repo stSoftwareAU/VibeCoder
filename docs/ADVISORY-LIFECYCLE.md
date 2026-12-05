@@ -101,10 +101,9 @@ Behaviour of each job:
   finding is printed only and no tracking issue is filed for it, because
   `advisory-track` does not read it. `deno.lock` (npm) has no yanked concept, so
   a retained `deno.lock` package is not checked for it.
-- An older sound release is not offered as a replacement for a retained yanked
-  crate. Only strictly newer, non-prerelease versions are considered, because
-  `Cargo.toml` version requirements are not read and a downgrade may violate
-  them.
+- Actual Cargo requirement/graph resolution is not implemented yet. If an older
+  stable unyanked release exists and no newer eligible replacement is found,
+  retention fails as unknown instead of claiming no suitable replacement.
 - `Cargo.lock` records no features, so feature changes are not compared.
 - There is no numerical remediation deadline, because the policy defines none.
 - `assessFixSuitability` accepts an authorised emergency exception, but no
@@ -378,10 +377,12 @@ exposure token must already be on the base. Otherwise it fails with one of:
 
 Only when the identity and exposure checks pass is a replacement sought. The
 check looks for an eligible replacement using the crates.io versions API
-(`fetchCrateVersions`) and `assessFixSuitability`. Only strictly newer,
-non-prerelease versions are candidates. `Cargo.toml` version requirements are
-not read, so a downgrade may violate them, and an older sound release is never
-offered as a replacement. Compatibility comes from the same shared function the
+(`fetchCrateVersions`) and `assessFixSuitability`. The versions listing must agree with the sparse index on all version keys and
+yanked flags; missing or contradictory evidence fails. Newer stable versions
+are candidates. An older stable unyanked release cannot be ruled out from the
+lockfile alone; without actual Cargo requirement evidence it blocks retention
+as unknown when no newer eligible replacement is found. Compatibility for newer
+versions comes from the same shared function the
 OSV fix path uses: a yanked candidate is incompatible, otherwise the
 semver-compatible rule applies (same major, or same major and minor for `0.x`).
 The minimum age is the gate's configured age. Then:
@@ -389,7 +390,7 @@ The minimum age is the gate's configured age. Then:
 - A suitable replacement fails the gate:
   `retained yanked <label> has an eligible replacement <v> published <p>: update to it`.
 - No suitable replacement passes, with the line
-  `tracked registry finding (passes, not a clean scan): <label> is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible newer replacement: <reason>, candidate <c> published <p>, eligible <e>, recheck <r>`.
+  `tracked registry finding (passes, not a clean scan): <label> is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: <reason>, candidate <c> published <p>, eligible <e>, recheck <r>`.
   `<r>` comes from `recheckFor`, the rule a deferred tracking issue uses: the
   too-young candidate's eligible time, otherwise one
   `DEFAULT_REVIEW_INTERVAL_HOURS` (168 hours) after the scan. This finding is
