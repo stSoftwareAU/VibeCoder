@@ -28,8 +28,8 @@ This PR closes both gaps:
   reads (`run.sh`, `SKILL.md`).
 - **One owner for the trial's head check.** `trialMergeAtReviewedHead`
   (`worker/deno/lib/git_pull.ts`) runs the delivered-fix check on the trial
-  merge and confirms the clone is at the reviewed head. The reviewer's trial
-  and the babysitter's behind-PR trial both call it.
+  merge and confirms the clone is at the reviewed head. The reviewer's trial and
+  the babysitter's behind-PR trial both call it.
 - **A failed trial is classified by a flag.** A trial that could not run is
   flagged `retryable` (`trialMergeDeliveredFixCheck`, `git_pull.ts`) and is
   tried again on the next pass. A refused one is held at that head.
@@ -40,10 +40,10 @@ Closes #5691.
 
 ### Intent and Rationale
 
-- A clean merge can restore an obsolete value through a file the delivered
-  fix never touched, so file names cannot prove independence. Only "one side
-  touched nothing the guard reads" can. The guard itself (from #5768) still
-  decides whether the merge regresses the fix. The pre-filter only routes.
+- A clean merge can restore an obsolete value through a file the delivered fix
+  never touched, so file names cannot prove independence. Only "one side touched
+  nothing the guard reads" can. The guard itself (from #5768) still decides
+  whether the merge regresses the fix. The pre-filter only routes.
 - Reusing `requestDeliveredFixCheckedRefresh` and `trialMergeDeliveredFixCheck`
   keeps one owner for the routing, the hold text and the guard. The reviewer
   adds only the throwaway clone.
@@ -78,9 +78,10 @@ Closes #5691.
   delivered by this issue. Classification: **actionable**. This PR delivers the
   remainder after #5722, #5760, #5768 and #5779.
 - The owner's 3 December comment (equivalent fixes merged into duplicated
-  source) is covered by `worker/deno/tests/duplicated_fix_delivered_fix_5691_test.ts`
-  from an earlier PR. Two `format!` argument lists joined into one call are left
-  to the compilation gates.
+  source) is covered by
+  `worker/deno/tests/duplicated_fix_delivered_fix_5691_test.ts` from an earlier
+  PR. Two `format!` argument lists joined into one call are left to the
+  compilation gates.
 - Active issues with no branch yet are revalidated at claim time by
   `worker/deno/lib/intent_revalidation.ts` (Issue #5690), not by this PR.
 
@@ -133,9 +134,9 @@ flowchart TD
   are reconciled to current approved intent rather than reverting current code
   to make old tests green — evidence:
   `worker/deno/tests/review_fleet_prs_dependabot_test.ts::Dependabot upkeep holds a cross-file replay of a delivered fix once per head (Issue #5691)`,
-  and from earlier PRs `worker/deno/tests/clean_merge_delivered_fix_5691_test.ts`
-  and `worker/deno/tests/milestone_sync_delivered_fix_5691_test.ts` — reviewer:
-  met
+  and from earlier PRs
+  `worker/deno/tests/clean_merge_delivered_fix_5691_test.ts` and
+  `worker/deno/tests/milestone_sync_delivered_fix_5691_test.ts` — reviewer: met
 - **met** — Deterministic temporary-Git fixture: old milestone introduces a
   replay consumer/tests with old budget 30,840; default changes approved safety
   cap to 2,200; sync yields stale expectations. Assert repair/rollup retains the
@@ -164,11 +165,11 @@ flowchart TD
   `fetchRepoTextAtRef`, one condition re-wrapped — reviewer: unrequested —
   reason: the base copy failed `deno fmt --check`; formatting only.
 - **unrequested** — `unusableTarget` extracted in
-  `worker/deno/lib/delivered_fix_overlap.ts` — reviewer: unrequested — reason:
-  a behaviour-preserving split of the ref validation `fetchDeliveredFixOverlap`
+  `worker/deno/lib/delivered_fix_overlap.ts` — reviewer: unrequested — reason: a
+  behaviour-preserving split of the ref validation `fetchDeliveredFixOverlap`
   already did.
-- **unrequested** — `worker/deno/lib/pr_branch_update.ts` logs the trial line
-  at info rather than warn for every status except `unknown` — reviewer:
+- **unrequested** — `worker/deno/lib/pr_branch_update.ts` logs the trial line at
+  info rather than warn for every status except `unknown` — reviewer:
   unrequested — reason: follows from `shared-code` becoming a routine routing
   status rather than a warning.
 - **unrequested** — the hold text "PR base or head changed before the
@@ -177,8 +178,8 @@ flowchart TD
   saw the change.
 - **unrequested** — `withInstantTimers` in
   `worker/deno/tests/base_refresh_call_sites_4943_test.ts` keeps timers of 30s
-  or more real — reviewer: unrequested — reason: needed so the real git
-  timeout guard does not fire at once in the new real-git trial tests.
+  or more real — reviewer: unrequested — reason: needed so the real git timeout
+  guard does not fire at once in the new real-git trial tests.
 
 ## Standards Review
 
@@ -191,17 +192,17 @@ flowchart TD
   reason: fixed in this diff (both callers now call `trialMergeAtReviewedHead`
   in `worker/deno/lib/git_pull.ts`; a moved head is now `retryable` in the
   babysitter too)
-- **clean** — Checked: named tests exist; `gh` shims and fakes are stricter
-  than real `gh` on arguments and repo name; no workflow file touched; docs
+- **clean** — Checked: named tests exist; `gh` shims and fakes are stricter than
+  real `gh` on arguments and repo name; no workflow file touched; docs
   (INTERNALS, MERGE, SKILL, edge-cases) updated with no stale wording; edited
-  test expectations still fail without their code; temp directories only
-  through `Deno.makeTempDir`; errors surfaced and redacted; no test-only
-  members (`retryable` and `held` are read by `updateBranchOnce` and
-  `gate.ts`); shallow history deepened through the existing helper; Australian
-  English. Review-enforced rules checked: dummy and "how" tests, temp-dir
-  isolation, fail loud, nothing exists only for a test. Optional notes not
-  chased: the clone-removal failure logs through `console.error`, and
-  `firstLine` is defined in more than one file.
+  test expectations still fail without their code; temp directories only through
+  `Deno.makeTempDir`; errors surfaced and redacted; no test-only members
+  (`retryable` and `held` are read by `updateBranchOnce` and `gate.ts`); shallow
+  history deepened through the existing helper; Australian English.
+  Review-enforced rules checked: dummy and "how" tests, temp-dir isolation, fail
+  loud, nothing exists only for a test. Optional notes not chased: the
+  clone-removal failure logs through `console.error`, and `firstLine` is defined
+  in more than one file.
 
 ## Test Plan
 
@@ -225,10 +226,10 @@ fakes.
     trial as a subprocess under the `--allow-*` flags read from `run.sh`, with a
     strict `gh` shim.
   - `worker/deno/tests/base_refresh_call_sites_4943_test.ts` covers the
-    reviewer's refresh and `updateBranchOnce`: refreshes an independent
-    feature, holds a cross-file replay, refreshes with no trial when the base
-    delivered nothing the guard reads, skips a failed clone, and records a
-    found regression or a conflict at the head.
+    reviewer's refresh and `updateBranchOnce`: refreshes an independent feature,
+    holds a cross-file replay, refreshes with no trial when the base delivered
+    nothing the guard reads, skips a failed clone, and records a found
+    regression or a conflict at the head.
   - `worker/deno/tests/review_fleet_prs_dependabot_test.ts`: Dependabot upkeep
     holds a cross-file replay once per head, refreshes a lockfile-only PR with
     no trial, and retries a failed clone.
@@ -238,8 +239,8 @@ fakes.
     refreshed.
   - With the old `run.sh` flags, both permission tests failed with
     `Requires env access to "GIT_COMMAND_TIMEOUT"`.
-  - Against the path-and-stem-only classifier, the cross-file consumer came
-    back `independent`.
+  - Against the path-and-stem-only classifier, the cross-file consumer came back
+    `independent`.
 - **Not reproduced red:** the `updateBranchOnce` flag-only decision for held
   results. A guard finding's quoted lines do not reach the first error line the
   marker check reads, so no realistic fixture made the old code skip a refused
@@ -261,15 +262,14 @@ fakes.
     obsolete behaviour via another file"). The independent outcome itself is
     still asserted.
 - **Checks run on the final head:**
-  - Before the shared-helper commit, `deno task test:unit` over all 2,189
-    unit files (the worker's pre-push command) passed both passes on
-    `e494e3ba` (exit 0: parallel pass 12m03s, serial pass 4m09s). The 11 test
-    files this PR changes plus the earlier delivered-fix suites also passed
-    under the pre-flight gate's allowlisted environment (`env -i` with only
-    `PATH`, `HOME`, `USER`, `TMPDIR`, `LANG`, `DENO_DIR` and
-    `XDG_CACHE_HOME`), exit 0.
-  - After `trialMergeAtReviewedHead` was extracted, these six files passed
-    with 53 passed and 0 failed:
+  - Before the shared-helper commit, `deno task test:unit` over all 2,189 unit
+    files (the worker's pre-push command) passed both passes on `e494e3ba` (exit
+    0: parallel pass 12m03s, serial pass 4m09s). The 11 test files this PR
+    changes plus the earlier delivered-fix suites also passed under the
+    pre-flight gate's allowlisted environment (`env -i` with only `PATH`,
+    `HOME`, `USER`, `TMPDIR`, `LANG`, `DENO_DIR` and `XDG_CACHE_HOME`), exit 0.
+  - After `trialMergeAtReviewedHead` was extracted, these six files passed with
+    53 passed and 0 failed:
     `worker/deno/tests/base_refresh_call_sites_4943_test.ts`,
     `worker/deno/tests/base_refresh_churn_4943_test.ts`,
     `worker/deno/tests/review_fleet_prs_trial_merge_5691_test.ts`,
@@ -282,8 +282,8 @@ fakes.
   skipped checks)"). Config integration and checkov were skipped because their
   tools are not on this host; CI's checkov job stays authoritative.
 - **Earlier pre-push blocks:** one earlier attempt's pre-push gate failed on
-  `worker/deno/tests/fleet_experiment_synthetic_test.ts` ("a large sample with
-  a clear price gap gives the control as leading arm"). This PR changes
-  neither that test nor the code it covers. The latest block's output was
-  truncated in the release comment and could not be reproduced here. The full
-  suite passed on this host, as described above.
+  `worker/deno/tests/fleet_experiment_synthetic_test.ts` ("a large sample with a
+  clear price gap gives the control as leading arm"). This PR changes neither
+  that test nor the code it covers. The latest block's output was truncated in
+  the release comment and could not be reproduced here. The full suite passed on
+  this host, as described above.
