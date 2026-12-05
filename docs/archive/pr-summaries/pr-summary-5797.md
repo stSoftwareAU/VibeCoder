@@ -1,15 +1,15 @@
 ## Summary
 
-Lanes in one worker process (the issue slots and the `m1` maintenance lane)
-each checked cargo admission against the same host free-space figure. So two
-Rust builds could both be admitted against one 25 GB headroom: at 84.5 GB free
-with a 46.0 GB floor (71 GB needed), a second lane at 83.0 GB was admitted while
-the first build was still running. Now an agent step admitted in a cargo
-checkout holds its 25 GB headroom until the agent run ends. Every other cargo
-admission in the same worker subtracts the headroom held by other checkouts:
-the in-flight park, the maintenance and milestone build, the merge gate's cargo
-skip, and the issue scan's dry run. The scan therefore defers a cargo repository
-locally instead of claiming it and parking it.
+Lanes in one worker process (the issue slots and the `m1` maintenance lane) each
+checked cargo admission against the same host free-space figure. So two Rust
+builds could both be admitted against one 25 GB headroom: at 84.5 GB free with a
+46.0 GB floor (71 GB needed), a second lane at 83.0 GB was admitted while the
+first build was still running. Now an agent step admitted in a cargo checkout
+holds its 25 GB headroom until the agent run ends. Every other cargo admission
+in the same worker subtracts the headroom held by other checkouts: the in-flight
+park, the maintenance and milestone build, the merge gate's cargo skip, and the
+issue scan's dry run. The scan therefore defers a cargo repository locally
+instead of claiming it and parking it.
 
 The host-disk stop message read "ephemeral cargo root refresh in progress (last
 measured 0.0 GB)". That figure was recorded at the start of the cycle. The
@@ -97,7 +97,9 @@ Issue numbers this diff cites:
   second lane at 83.0 GB was admitted while a build admitted at 84.5 GB was
   still running (floor 46.0 GB, headroom 25.0 GB). The stop message showed a
   stale `last measured 0.0 GB`.
-- **status** — `partial` — reason: the real host incidents were not reproduced and their cause is not established, because that evidence is in the operator's private archive; only the admission gap was reproduced.
+- **status** — `partial` — reason: the real host incidents were not reproduced
+  and their cause is not established, because that evidence is in the operator's
+  private archive; only the admission gap was reproduced.
 - **red against base** — a scratch test (deleted after the run) drove
   `parkInFlightBuild` for two cargo checkouts. Against the base
   `heavy_build_gate.ts` it failed (`FAILED | 0 passed | 1 failed`; the second
@@ -124,10 +126,10 @@ Issue numbers this diff cites:
   exclusion and concurrency safety." — evidence:
   `worker/deno/tests/host_disk_root_age_5797_test.ts::Issue #5797 - the refresh names the age of the last completed root figure`,
   `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts::concurrent holds - two lanes started together at 84.5 GB admit exactly one (Issue #5797)`
-  — reviewer: partial — reason: the in-progress reading is no longer a bare
-  zero and concurrency within one process is tested. Growth is still not
-  attributed across rootfs, store and caches. The active-cache exclusion is
-  unchanged and covered only by the existing #3178 and #4423 tests.
+  — reviewer: partial — reason: the in-progress reading is no longer a bare zero
+  and concurrency within one process is tested. Growth is still not attributed
+  across rootfs, store and caches. The active-cache exclusion is unchanged and
+  covered only by the existing #3178 and #4423 tests.
 - **missing** — "Verify launcher parity and a subsequent real affected-host
   Rust-heavy cycle completing without a host-disk park. If the actual cause is
   already covered by a landed change, prove the deployed version and successful
@@ -135,15 +137,16 @@ Issue numbers this diff cites:
   reason: needs the affected host's deployed version, its logs and a live Rust
   cycle there. None of these is reachable from this container.
 - **met** — "Keep the existing protective floor and WIP preservation; no
-  destructive unverified host cleanup." — evidence: `worker/deno/lib/heavy_build_gate.ts`
-  (floor and headroom arithmetic unchanged; holds only add to the shortfall),
+  destructive unverified host cleanup." — evidence:
+  `worker/deno/lib/heavy_build_gate.ts` (floor and headroom arithmetic
+  unchanged; holds only add to the shortfall),
   `worker/deno/tests/heavy_build_gate_in_flight_4423_test.ts`,
   `worker/deno/tests/execute_phase_host_disk_park_5077_test.ts` — reviewer: met
 - **unrequested** — `heavyBuildAdmission` and `shouldSkipEphemeralCargoBuild`
   (maintenance build and merge gate) also subtract other lanes' holds —
   reviewer: unrequested — reason: the issue asks shared admission to "account
-  for … concurrent footprints". Those are the same shared admission, and
-  leaving them out would let a maintenance build overrun an agent's headroom.
+  for … concurrent footprints". Those are the same shared admission, and leaving
+  them out would let a maintenance build overrun an agent's headroom.
 - **unrequested** — the `docs/CONTAINER.md` wording — reviewer: unrequested —
   reason: it documents the changed behaviour, as the docs-change rule requires.
 
@@ -154,16 +157,17 @@ Issue numbers this diff cites:
 - **violation** — "Every changed call site needs a test that goes red without
   it": the maintenance admission and the merge-gate skip had no test with
   another lane holding — evidence: `worker/deno/lib/heavy_build_gate.ts:564` —
-  reason: fixed in this diff (the tests "the maintenance admission is
-  merge-only …" and "the merge gate skips the cargo build …")
+  reason: fixed in this diff (the tests "the maintenance admission is merge-only
+  …" and "the merge gate skips the cargo build …")
 - **violation** — "Prose about the PR's own change": "A refused build holds
   nothing" was absolute, but the hold exists until the admission is decided —
   evidence: `docs/CONTAINER.md:1963` — reason: fixed in this diff (reworded
-  there and in `worker/deno/lib/heavy_build_gate.ts` to describe the
-  provisional window)
+  there and in `worker/deno/lib/heavy_build_gate.ts` to describe the provisional
+  window)
 - **violation** — the refused-lane test did not cover the provisional window —
-  evidence: `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts:199`
-  — reason: fixed in this diff (the claim now names the window; the test's wrong
+  evidence:
+  `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts:199` —
+  reason: fixed in this diff (the claim now names the window; the test's wrong
   comment about when the hold is taken is corrected)
 - **clean** — SIMPLE-ON-PURPOSE format; DRY (subtraction only in
   `enforceEphemeralCargoBudget`); Australian English; review-enforced rules
@@ -187,20 +191,22 @@ Issue numbers this diff cites:
   - The healthy-host and no-hold tests pass on base by design; they guard
     against over-deferring.
 - New `worker/deno/tests/host_disk_root_age_5797_test.ts`: asserts
-  `last measured 0.0 GB 10m 0s ago; growth since then is not measured yet`.
-  Red on base (`2 passed | 1 failed`), green after. The unmeasured and failed
-  cases pin unchanged wording.
+  `last measured 0.0 GB 10m 0s ago; growth since then is not measured yet`. Red
+  on base (`2 passed | 1 failed`), green after. The unmeasured and failed cases
+  pin unchanged wording.
 - No existing test was edited.
-- The 12 touched or related files (the two new ones, the heavy_build_gate
-  3178, 4413, 4423, reservations-5105 and agent-release-5105 files,
+- The 12 touched or related files (the two new ones, the heavy_build_gate 3178,
+  4413, 4423, reservations-5105 and agent-release-5105 files,
   `ephemeral_root_telemetry_5105_test.ts`, `host_disk_test.ts`,
   `claude_runner_host_disk_4390_test.ts`,
   `claude_runner_babysitter_dip_wait_5105_test.ts`,
-  `execute_phase_host_disk_park_5077_test.ts`): `ok | 130 passed | 0 failed`
-  at the first commit. After the review fixes, the concurrent-holds file passes
+  `execute_phase_host_disk_park_5077_test.ts`): `ok | 130 passed | 0 failed` at
+  the first commit. After the review fixes, the concurrent-holds file passes
   `10 passed | 0 failed`, together with 4423 and 3178 at `53 passed | 0 failed`.
-- `./quality.sh < /dev/null` on the head: exit 0, `Result: PASSED (with skipped
-  checks)`. Every stage passed, `deno tests` included, except two that were
-  skipped in this container: config integration (no `.config.json`) and checkov
-  (no checkov binary or image). A first attempt was cut off by a 900s timeout
-  during `deno tests`; the re-run finished in about 17 minutes.
+- `./quality.sh < /dev/null` on the head: exit 0,
+  `Result: PASSED (with skipped
+  checks)`. Every stage passed, `deno tests`
+  included, except two that were skipped in this container: config integration
+  (no `.config.json`) and checkov (no checkov binary or image). A first attempt
+  was cut off by a 900s timeout during `deno tests`; the re-run finished in
+  about 17 minutes.
