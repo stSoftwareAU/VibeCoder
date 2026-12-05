@@ -434,21 +434,24 @@ export async function enforceEphemeralCargoBudget(
   // is active however long ago it was last written, and is never pruned.
   const heldKeys = (input.otherBuildHolds?.checkoutPaths ?? [])
     .map((path) => checkoutKey(path, root));
-  const isActiveSibling = (d: EphemeralTargetDir) =>
-    now - d.lastWriteMs < EPHEMERAL_TARGET_IN_USE_MS ||
+  const isHeld = (d: EphemeralTargetDir) =>
     heldKeys.some((held) => belongsTo(d.path, held));
-  const ownBytes = dirs.filter((d) => belongsTo(d.path, key))
-    .reduce((sum, d) => sum + d.bytes, 0);
-  const recentBytes = dirs.filter((d) =>
-    !belongsTo(d.path, key) && isActiveSibling(d)
-  )
-    .reduce((sum, d) => sum + d.bytes, 0);
-  const idleBytes = dirs.reduce((sum, d) => sum + d.bytes, 0) - ownBytes -
-    recentBytes;
+  const isActiveSibling = (d: EphemeralTargetDir) =>
+    isHeld(d) || now - d.lastWriteMs < EPHEMERAL_TARGET_IN_USE_MS;
+  const sumBytes = (list: EphemeralTargetDir[]) =>
+    list.reduce((sum, d) => sum + d.bytes, 0);
+  const siblings = dirs.filter((d) => !belongsTo(d.path, key));
+  const ownBytes = sumBytes(dirs) - sumBytes(siblings);
+  const heldBytes = sumBytes(siblings.filter(isHeld));
+  const recentBytes = sumBytes(
+    siblings.filter((d) => !isHeld(d) && isActiveSibling(d)),
+  );
+  const idleBytes = sumBytes(siblings.filter((d) => !isActiveSibling(d)));
   const inventory = `${rootAbsent ? "cache root absent; " : ""}` +
     `own cache ${formatGb(ownBytes)}, recent sibling caches ${
       formatGb(recentBytes)
     }, ` +
+    (heldBytes > 0 ? `held sibling caches ${formatGb(heldBytes)}, ` : "") +
     `idle sibling caches ${formatGb(idleBytes)}`;
   terms += `; ${inventory}`;
   if (input.creditOwnCache) {

@@ -9,7 +9,9 @@
  * claim that concurrent lanes caused those incidents, as the source of the
  * growth has not been established. An admitted cargo build now holds its
  * headroom in the worker until its agent run ends, and every other cargo
- * admission subtracts the headroom other checkouts hold. A refused build's hold
+ * admission subtracts the headroom other checkouts hold, and never prunes a
+ * holding checkout's cache, which becomes prunable once the hold is released.
+ * A refused build's hold
  * is dropped as soon as its admission refuses, and a healthy host still admits
  * both lanes.
  *
@@ -205,7 +207,7 @@ Deno.test("concurrent holds - another lane's admission does not prune a held lan
       });
       if (parked === null) throw new Error("expected the second lane parked");
       assertStringIncludes(parked, HOLD_NOTE);
-      assertStringIncludes(parked, "recent sibling caches 15.0 GB");
+      assertStringIncludes(parked, "held sibling caches 15.0 GB");
       assertEquals(removed, []);
       // Positive control: once A's run ends, its idle cache is prunable again.
       releaseCargoBuildHeadroom(laneA);

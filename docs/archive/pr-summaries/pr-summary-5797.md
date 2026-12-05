@@ -50,8 +50,8 @@ host also needs that host. Neither is reachable from this container. Part of
   readily. The floor, the 25 GB headroom and WIP preservation are unchanged.
 - A hold raises other lanes' shortfall, and a non-dry-run admission covers a
   shortfall by pruning idle sibling caches. So a checkout that holds headroom
-  has its cache treated as active, whatever its last write time: it is counted
-  with the recent sibling caches and never pruned. Another lane's admission is
+  has its cache treated as active, whatever its last write time: it is reported
+  as `held sibling caches` and never pruned. Another lane's admission is
   deferred instead of deleting a live run's cache. Pruning otherwise still takes
   only idle sibling caches, never the checkout's own or one written in the last
   20 minutes.
@@ -177,6 +177,18 @@ Issue numbers this diff cites:
   `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts:199` —
   reason: fixed in this diff (the claim now names the window; the test's wrong
   comment about when the hold is taken is corrected)
+- **violation** — naming accuracy: a held lane's old cache was reported as a
+  "recent sibling cache" — evidence: `worker/deno/lib/heavy_build_gate.ts:449` —
+  reason: fixed in this diff (reported separately as `held sibling caches`,
+  shown only when non-zero so existing report strings are unchanged)
+- **violation** — the test file's header comment did not name the held-cache
+  rule — evidence:
+  `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts:1` — reason:
+  fixed in this diff
+- **violation** — KISS/DRY: `OtherCargoBuildHolds.count` duplicates
+  `checkoutPaths.length` and `checkoutPaths` is optional — evidence:
+  `worker/deno/lib/heavy_build_gate.ts:329` — reason: not fixed; kept so the
+  existing `{ bytes, count }` shape and log wording stay as they are
 - **clean** — SIMPLE-ON-PURPOSE format; DRY (subtraction only in
   `enforceEphemeralCargoBudget`); Australian English; review-enforced rules
   checked: Check where you insert, Dummy and "how" tests refused; no host state
@@ -190,9 +202,9 @@ Issue numbers this diff cites:
     release) and the 77.6/70.2 GB lanes with a 10 GB own-cache credit.
   - Another lane's admission does not prune a held lane's idle cache: lane A is
     admitted at 84.5 GB with a 15 GB cache last written 30 minutes ago; lane B
-    at 83.0 GB is parked, nothing is removed, and the report counts A's cache
-    with the recent sibling caches. After A's hold is released, B at 60 GB
-    prunes that cache and is admitted. Red on the previous head
+    at 83.0 GB is parked, nothing is removed, and the report counts A's cache as
+    held sibling caches. After A's hold is released, B at 60 GB prunes that
+    cache and is admitted. Red on the previous head
     (`FAILED | 0 passed | 1 failed`; B was admitted by deleting A's cache),
     green now.
   - A healthy 200/190 GB host admits both lanes.
@@ -212,10 +224,12 @@ Issue numbers this diff cites:
 - No existing test was edited.
 - After the held-cache fix: the concurrent-holds file `11 passed | 0 failed`;
   all `heavy_build_gate_*` files with
+  `quality_gate_cargo_headroom_5739_test.ts`,
   `execute_phase_host_disk_park_5077_test.ts`, `host_disk_root_age_5797_test.ts`
-  and `claude_runner_host_disk_4390_test.ts`: `ok | 86 passed | 0 failed`.
-  `deno check` and `deno lint` clean on both changed files. The full
-  `./quality.sh` was not re-run in this pass; the worker re-runs it.
+  and `claude_runner_host_disk_4390_test.ts`: `ok | 85 passed | 0 failed` (and
+  86 with the 4390 and root-age files before the label change). `deno check` and
+  `deno lint` clean on both changed files. The full `./quality.sh` was not
+  re-run in this pass; the worker re-runs it.
 - The 12 touched or related files (the two new ones, the heavy_build_gate 3178,
   4413, 4423, reservations-5105 and agent-release-5105 files,
   `ephemeral_root_telemetry_5105_test.ts`, `host_disk_test.ts`,
