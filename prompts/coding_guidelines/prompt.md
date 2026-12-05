@@ -182,6 +182,20 @@ progress survives.
   that every path (for example the order path and the display) gives the same
   answer for the same inputs. An issue that asks for a rule change names the
   owner, or asks the PR to establish one.
+- **Consumers and displays serve the decision value.** Every real consumer of
+  a business rule (the decision path, a preview, a display, a report, an
+  export, the API) reads its value from the rule's owner; a display never
+  recomputes, re-rounds or re-derives the figure the decision used. The
+  rule's tests assert deterministic expected values worked out independently
+  of the owner (a literal or a hand-built fixture, never the owner's own
+  output), and a parity test drives each affected production entry point with
+  the same inputs and asserts each gives that same value; parity checks the
+  wiring and never licenses a second copy. Name the rule with the contract
+  identifiers and invariants the repository already has (`INTENT.md`, a named
+  invariant, a stable rule or test name); no repository needs a new contract
+  registry for this. Changing the rule on purpose is a contract change and
+  follows the target repository's own approval requirements, such as the
+  owner sign-off its `INTENT.md` asks for (Issue #5694).
 - **Change every copy of a twinned rule** — Before changing a rule, gate,
   matcher or check, search for text that declares a second copy of it
   ("mirrors", "runs the same gate as", "shared copy of", "both carry") and for

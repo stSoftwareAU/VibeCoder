@@ -10,9 +10,11 @@
  *
  * Policy numbers are unchanged from the existing 24h-external / 0h-internal
  * rule (renovate.json `minimumReleaseAge`, `VIBE_BUMP_QUARANTINE_HOURS`).
- * `VIBE_BUMP_QUARANTINE_HOURS` still governs npm/cargo/Actions bumps via
- * `bump-deps.sh`; this module covers Deno deps only and does NOT replace or
- * repurpose it.
+ * `VIBE_BUMP_QUARANTINE_HOURS` is the fleet floor for npm/cargo/Actions bumps
+ * via `bump-deps.sh`; it is not replaced or repurposed by this module. The
+ * bump phase also reads the repository's own configured `minimumDependencyAge`
+ * (`readConfiguredMinimumDependencyAge`) and applies the longer of the two, so
+ * a repo that asks for a longer age is never bumped inside it (Issue #5751).
  *
  * Canonical config shape (object form, per deno's config-file schema):
  *
@@ -33,6 +35,8 @@
  *
  * Australian English used throughout (behaviour, organisation, etc.).
  */
+
+import { stripJsonc } from "./jsonc.ts";
 
 /** Canonical external floor as an ISO-8601 duration: 24 hours (one day). */
 export const CANONICAL_MINIMUM_DEPENDENCY_AGE = "P1D";
@@ -111,4 +115,99 @@ export function parseMinimumDependencyAgeHours(
   const minutes = m ? Number(m) : 0;
   const seconds = s ? Number(s) : 0;
   return weeks * 168 + days * 24 + hours + minutes / 60 + seconds / 3600;
+}
+
+/** Technical input bound: a century is ample for a release-age window. */
+export const MAX_DEPENDENCY_AGE_HOURS = 100 * 366 * 24;
+
+export function isValidDependencyAgeHours(hours: number): boolean {
+  return Number.isFinite(hours) && hours >= 0 &&
+    hours <= MAX_DEPENDENCY_AGE_HOURS;
+}
+
+/** What a repository's own `minimumDependencyAge` setting asks for. */
+export type ConfiguredDependencyAge =
+  | { kind: "absent" }
+  | { kind: "hours"; hours: number; source: string; cutoffMs?: number }
+  | { kind: "invalid"; source: string; reason: string };
+
+/**
+ * Read the `minimumDependencyAge` a repository configured in its own
+ * `deno.json`/`deno.jsonc` text (Issue #5751).
+ *
+ * Accepts the number, string and `{ age }` object forms. An RFC3339 cutoff
+ * keeps its absolute timestamp alongside the age it implies at `now`. A setting that is present but
+ * cannot be understood is `invalid`, never `absent`, so the caller can fail
+ * closed rather than silently fall back to a shorter window.
+ *
+ * @param configText - Raw `deno.json` or `deno.jsonc` text.
+ * @param source - File name, quoted in any `hours`/`invalid` result.
+ * @param now - Clock used to turn a cutoff date into an age.
+ */
+export function readConfiguredMinimumDependencyAge(
+  configText: string,
+  source: string,
+  now: Date,
+): ConfiguredDependencyAge {
+  const invalid = (reason: string): ConfiguredDependencyAge => ({
+    kind: "invalid",
+    source,
+    reason,
+  });
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stripJsonc(configText));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return invalid(`the file cannot be parsed (${message.slice(0, 120)})`);
+  }
+  if (
+    parsed === null || typeof parsed !== "object" || Array.isArray(parsed)
+  ) {
+    return invalid("the file is not a JSON object");
+  }
+  const setting = (parsed as Record<string, unknown>).minimumDependencyAge;
+  if (setting === undefined) return { kind: "absent" };
+
+  let age: unknown = setting;
+  if (setting !== null && typeof setting === "object") {
+    if (Array.isArray(setting)) {
+      return invalid("minimumDependencyAge is an array");
+    }
+    age = (setting as Record<string, unknown>).age;
+  }
+  if (typeof age !== "number" && typeof age !== "string") {
+    return invalid("minimumDependencyAge has no usable age");
+  }
+
+  const hours = parseMinimumDependencyAgeHours(age);
+  if (hours !== null) {
+    if (!isValidDependencyAgeHours(hours)) {
+      return invalid(
+        `the age must be finite and at most ${MAX_DEPENDENCY_AGE_HOURS} hours`,
+      );
+    }
+    return { kind: "hours", hours, source };
+  }
+
+  if (typeof age === "string" && /^\d{4}-\d{2}-\d{2}/.test(age.trim())) {
+    const cutoff = Date.parse(age.trim());
+    if (Number.isFinite(cutoff)) {
+      const hours = Math.max(0, (now.getTime() - cutoff) / 3_600_000);
+      if (!isValidDependencyAgeHours(hours)) {
+        return invalid(
+          `the cutoff implies an age exceeding ${MAX_DEPENDENCY_AGE_HOURS} hours or an invalid clock`,
+        );
+      }
+      return {
+        kind: "hours",
+        hours,
+        cutoffMs: cutoff,
+        source,
+      };
+    }
+  }
+  return invalid(
+    `the age ${JSON.stringify(age).slice(0, 80)} is not recognised`,
+  );
 }

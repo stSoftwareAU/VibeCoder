@@ -114,10 +114,15 @@ of the design.
   milestone's only open issue, the worker instead detaches it from the
   milestone (body, dependencies and acceptance criteria preserved) so the
   milestone completes normally. Each blocker is fingerprinted and the recovery
-  recorded in a marker comment, so an unchanged blocker repeats nothing. For a
-  loop through a deployment prerequisite that ordering cannot move it asks one
-  owner question, with no label, while unrelated work continues. It never closes the issue or bypasses
-  protected environments. See
+  recorded in a marker comment, so an unchanged blocker repeats nothing. A true
+  `Depends on` cycle is ordered deterministically by the same work-selection
+  rule that picks the next issue, and the order is recorded in a fingerprinted
+  evidence record, written once for each loop shape and again whenever the loop
+  changes. The worker never removes a real prerequisite. Stall detection applies
+  the same rule (`releasedCycleMembers`) to blockers it derives from the
+  dependency graph. For a loop through a deployment prerequisite that ordering
+  cannot move it asks one owner question, with no label, while unrelated work
+  continues. It never closes the issue or bypasses protected environments. See
   [projects and dependencies](docs/workflows/projects-and-dependencies.md#-deployment-deadlocks-issue-5725).
 
 These are requirements for implementation and issue triage, not a claim that
@@ -2800,6 +2805,11 @@ never overlap:
   `minimumReleaseAge: null` rule is added only where Renovate manages a
   matching `stSoftwareAU` package (Issue #5120), matched by first-party names
   only.
+
+  A repo's longer configured `minimumDependencyAge` (root `deno.json`, else
+  `deno.jsonc`) raises the `bump-deps.sh` window above the
+  `VIBE_BUMP_QUARANTINE_HOURS` floor and never lowers it, so the configured age is used rather than a universal 24h (Issue
+  #5751).
 
   The `bump-deps.sh` window is **verified rather than advised**.
   Exporting `VIBE_BUMP_QUARANTINE_HOURS` into a repo-supplied script left the

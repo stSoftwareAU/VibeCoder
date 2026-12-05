@@ -3721,7 +3721,7 @@ flowchart TD
 | Checked refresh (`requestDeliveredFixCheckedRefresh`, `delivered_fix_refresh.ts`): the `behind_target` escalation, stall-repair sync, auto-merge sweep and fleet PR babysitter's behind refresh | The overlap pre-filter runs first, with no clone; an overlapping or unreadable PR is held with a `branch refresh held` error naming the files, and only a clearing local trial merge permits refresh; an independent PR is refreshed as before (Issue #5691). |
 | `runDeclinedRebasePass` (`branch_conflict_pass.ts`) | After the agent's pass the guard runs against the pre-attempt tip; a regression or unverified guard restores the tip and hands off. |
 
-The repair rule (`DELIVERED_FIX_REPAIR_RULE`) rides in the gate-repair prompt, the declined-rebase pass and the CI-fix prompt (`{{DELIVERED_FIX_REPAIR_RULE}}` in `prompts/ci_fix/prompt.md`). A CI-fix run on a branch already level with its base meets no guard, so the rule there covers a failing test that expects a value or behaviour contradicted by the current trusted base, even after synchronisation: the repair reads base files and history and preserves the delivered behaviour unless an explicitly authorised new contract change is independently reviewed.
+The repair rule (`DELIVERED_FIX_REPAIR_RULE`) rides in the gate-repair prompt, the declined-rebase pass and the CI-fix prompt (`{{DELIVERED_FIX_REPAIR_RULE}}` in `prompts/ci_fix/prompt.md`). A CI-fix run on a branch already level with its base meets no guard, so the rule there covers a failing test that expects a value or behaviour contradicted by the current trusted base, even after synchronisation: the repair reads base files and history and preserves the delivered behaviour unless an explicitly authorised new contract change is independently reviewed. The CI-repair triage rule (`CONTRACT_TRIAGE_REPAIR_RULE`, Issue #5694) rides in the same three prompts and has the repair classify a check that fails after a sync as an obsolete expectation, a genuine production regression or an infrastructure failure before it changes code or tests.
 
 ### ⚠️ Failure handling
 
@@ -4285,7 +4285,23 @@ detects two classes and resolves both itself:
   members. The cycle is broken in **issue-number order**: the lowest-numbered
   member becomes a candidate, and the rest wait on it as ordinary dependencies,
   clearing as it closes. A member that also waits on an open issue outside its
-  cycle is a real wait and stays blocked.
+  cycle is a real wait and stays blocked. The release test is owned by
+  `releasedCycleMembers` ([issue_dependencies.ts](../worker/deno/lib/issue_dependencies.ts)),
+  which both `collectWorkOnCandidates` and the milestone deadlock scan's
+  `orderingReleasable` call. The scan records that order as a `cycle-order`
+  evidence comment on the loop's lowest member, once per loop shape and
+  released member (a combination already recorded is not written again), with no
+  label or question
+  (Issue #5725). `orderingReleasable` leaves issues carrying a label work
+  selection refuses (the configured label names from `refusedLabelNames`, the
+  same list `filterAndSort` uses, e.g. `needs-human`) out of the ordering
+  graph, so a wait on one counts as a wait outside the cycle. A cross-repo
+  `Depends on owner/repo#N` blocks while it is open or its state cannot be read
+  (closed references are dropped), as in work selection. Only a reference to a
+  monitored repository from a trusted issue author is read, at most
+  `MAX_CROSS_REPO_STATE_READS` (20) per pass. Other references block unread.
+  If resolving external dependencies or pending deployment evidence would
+  release the cycle, the worker waits and rechecks without an owner question.
 - **Self-suppressing dead label** — a milestone-tracking issue carrying the
   `work-on` label, which the worker never actions (`filterAndSort` drops it).
   The worker strips the dead label.
@@ -6974,7 +6990,9 @@ links to its issue for the full rationale.
   **0h**; `renovate.json` disables Renovate's `deno` manager so it never
   double-gates them. **npm / cargo / GitHub Actions** keep the existing 24h
   quarantine via Renovate's `minimumReleaseAge` and `VIBE_BUMP_QUARANTINE_HOURS`
-  (numbers unchanged), and GitHub Actions are pinned to commit SHAs. The
+  (numbers unchanged; for `bump-deps.sh` a repo's longer
+  `minimumDependencyAge` raises that window and never lowers it, Issue
+  #5751), and GitHub Actions are pinned to commit SHAs. The
   coding-guidelines prompt (`prompts/coding_guidelines/`) documents the bump
   pattern. The phase does **not** run on a milestone child run (Issue #1775):
   when `state.milestoneBranch` is set the script is never invoked,

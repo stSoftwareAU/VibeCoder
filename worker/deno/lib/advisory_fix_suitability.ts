@@ -4,7 +4,10 @@
  * Pure: no I/O and no env reads.
  */
 
-import { clearsMinimumAge } from "./tool_release_age.ts";
+import {
+  clearsMinimumAge,
+  minimumAgeEligibleAtMs,
+} from "./tool_release_age.ts";
 
 export interface PatchCandidate {
   version: string;
@@ -45,7 +48,6 @@ export type FixSuitability =
   | { kind: "unknown"; reason: string };
 
 type Verdict = "eligible" | "young" | "indeterminate" | "incompatible";
-const HOUR_MS = 3_600_000;
 
 /** Parsed publication time in ms, or NaN when missing. */
 const publishedMs = (
@@ -170,7 +172,9 @@ export function assessFixSuitability(input: SuitabilityInput): FixSuitability {
       reason: "too-young",
       candidate: soonest.version,
       candidatePublishedAt: soonest.publishedAt,
-      eligibleAt: new Date(publishedMs(soonest) + minHours * HOUR_MS)
+      eligibleAt: new Date(
+        minimumAgeEligibleAtMs(publishedMs(soonest), minHours),
+      )
         .toISOString(),
     };
   }

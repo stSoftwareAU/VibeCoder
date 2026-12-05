@@ -221,7 +221,17 @@ dependency manifests. It applies in **two** places, and both must hold:
    adopt a five-minute-old release with zero embargo on a host holding
    `GH_TOKEN`, the App private key and `ANTHROPIC_API_KEY`. Internal
    `@stsoftware/*` packages
-   bypass the window (0h, per), and the window itself must be a
+   bypass the window (0h, per). For the `bump-deps.sh` path the window is the
+   fleet floor (`VIBE_BUMP_QUARANTINE_HOURS`, default 24h) raised to the
+   repository's own `minimumDependencyAge` from its root `deno.json` (else
+   `deno.jsonc`) when that is longer, rounded up to whole hours; a shorter
+   configured age never lowers the floor (Issue #5751). When
+   the root `deno.json` (else `deno.jsonc`) cannot be read or parsed, or is
+   not a JSON object, or its `minimumDependencyAge` has no recognisable age,
+   the window is unknown, so the bump is **fail-closed**: the script is not
+   run and the bump is `rejected_by_quarantine`, naming the file and the
+   problem. The
+   fleet floor itself must be a
    positive whole number of hours: `VIBE_BUMP_QUARANTINE_HOURS=0` (or any other
    non-positive or malformed value) is rejected with a logged warning and falls
    back to 24h, so the embargo cannot be switched off silently. The
@@ -289,10 +299,13 @@ lockfile `paths` filter on `pull_request` and push, and contributes no required
 check. The qualification passes unchanged exposure as a tracked risk whether
 or not a suitable fix exists — no numerical remediation deadline is defined,
 so none is due yet, and the scheduled tracker promotes the issue to actionable
-when a suitable fix exists — while failing new or increased exposure. It reads
-the minimum dependency age from the base checkout, so a PR cannot relax the
-age applied to itself. Plain `deno audit` runs only on the schedule and on
-manual dispatch, as a disclosure detector, so it never blocks an unrelated PR.
+when a suitable fix exists — while failing new or increased exposure. It also
+fails a newly introduced package version that is too young for the minimum
+dependency age, yanked on crates.io, or whose registry record cannot be
+confirmed. It reads the minimum dependency age from the base checkout, so a PR
+cannot relax the age applied to itself. Plain `deno audit` runs only on the
+schedule and on manual dispatch, as a disclosure detector, so it never blocks an
+unrelated PR.
 Only the scheduled `advisory-tracking` job (and the failure notifier) hold
 `issues: write`; there is no `pull_request_target` trigger in either workflow.
 See [Advisory Lifecycle](docs/ADVISORY-LIFECYCLE.md).

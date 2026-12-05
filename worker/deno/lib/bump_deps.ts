@@ -22,6 +22,13 @@
  *     have been published before they are eligible for bumping
  *     (default `24` hours).
  *
+ * The exported window is the fleet floor, raised to the repository's own
+ * `minimumDependencyAge` in its root `deno.json`/`deno.jsonc` when that is
+ * longer (Issue #5751); a shorter configured age never lowers it. When that
+ * file cannot be read or parsed, or its `minimumDependencyAge` has no
+ * recognisable age, the window is unknown, so the bump is refused without
+ * running the script.
+ *
  * That window is not left on the honour system (Issue #3659): before the
  * bump is committed the worker verifies the ages of the versions the
  * script actually produced and rejects the bump when one was published
@@ -36,6 +43,10 @@ import type { BumpAgeAuditResult } from "./bump_age_audit.ts";
 import { truncateLogTail } from "./log_tail.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 import { redactedTail } from "./redacted_text.ts";
+import {
+  type ConfiguredDependencyAge,
+  isValidDependencyAgeHours,
+} from "./deno_minimum_dependency_age.ts";
 
 // =============================================================================
 // Types
@@ -53,7 +64,12 @@ export interface BumpInfo {
    *                           reverted before the phase returned.
    * - `rejected_by_quarantine` — the bump introduced a dependency version
    *                           published inside `VIBE_BUMP_QUARANTINE_HOURS`;
-   *                           modifications were reverted (Issue #3659).
+   *                           modifications were reverted (Issue #3659). Also
+   *                           used, with no files and the script never run,
+   *                           when the root `deno.json`/`deno.jsonc` cannot be
+   *                           read or parsed, or its `minimumDependencyAge` has
+   *                           no recognisable age, so the window is unknown
+   *                           (Issue #5751).
    * - `rejected_by_audit`  — script applied a bump but the post-bump
    *                           quality gate only passed without it. Set
    *                           by the audit gate, not by this library.
@@ -105,8 +121,10 @@ export interface BumpDepsParams {
    */
   hasWorkflowScope?: boolean;
   /**
-   * Quarantine window in hours for newly-published external deps.
-   * Propagated as `VIBE_BUMP_QUARANTINE_HOURS`. Defaults to `24`.
+   * Fleet quarantine floor in hours for newly-published external deps.
+   * The repo's longer configured `minimumDependencyAge` wins over it
+   * (Issue #5751). The effective window is propagated as
+   * `VIBE_BUMP_QUARANTINE_HOURS`. Defaults to `24`.
    */
   quarantineHours?: number;
   /** Issue number, included in the bump commit message when supplied. */
@@ -146,6 +164,13 @@ export interface BumpDepsDeps {
     message: string,
   ) => Promise<Result<string>>;
   /**
+   * Read the repo root's configured `minimumDependencyAge` from `deno.json`,
+   * else `deno.jsonc` (Issue #5751). Must not throw — a read error is
+   * `invalid`, as is a file that cannot be parsed, is not a JSON object, or
+   * whose `minimumDependencyAge` has no recognisable age.
+   */
+  readConfiguredAge: (repoPath: string) => Promise<ConfiguredDependencyAge>;
+  /**
    * Verify the release ages of the dependency versions the bump wrote
    * into `files`, against `quarantineHours` (Issue #3659). Must not
    * throw — a publish time a registry would not serve is reported as
@@ -160,6 +185,7 @@ export interface BumpDepsDeps {
     cwd: string,
     files: string[],
     quarantineHours: number,
+    cutoffMs?: number,
   ) => Promise<BumpAgeAuditResult>;
 }
 
@@ -184,6 +210,20 @@ export function bumpScriptPath(
 
 /** Default quarantine window in hours. */
 export const DEFAULT_BUMP_QUARANTINE_HOURS = 24;
+
+/**
+ * The quarantine window a bump must honour: the fleet floor, raised to the
+ * repo's configured age when that is longer (Issue #5751). A shorter
+ * configured age never lowers the floor. Rounded up so the exported
+ * `VIBE_BUMP_QUARANTINE_HOURS` stays a whole number of hours.
+ */
+export function effectiveQuarantineHours(
+  fleetHours: number,
+  configured: Exclude<ConfiguredDependencyAge, { kind: "invalid" }>,
+): number {
+  if (configured.kind === "absent") return fleetHours;
+  return Math.ceil(Math.max(fleetHours, configured.hours));
+}
 
 /** Lines of script output kept in the rejection tail (Issue #207). */
 export const BUMP_OUTPUT_TAIL_LINES = 20;
@@ -369,11 +409,37 @@ export async function runBumpDeps(
 ): Promise<BumpInfo> {
   const scriptName = params.scriptName ?? DEFAULT_BUMP_SCRIPT_NAME;
   const scriptPath = bumpScriptPath(params.repoPath, scriptName);
-  const quarantineHours = params.quarantineHours ??
-    DEFAULT_BUMP_QUARANTINE_HOURS;
 
   if (!(await deps.fileExists(scriptPath))) {
     return { status: "absent", files: [], output: "" };
+  }
+
+  // The repo may ask for a longer age than the fleet floor (Issue #5751).
+  // If it asked for something we cannot read, the window is unknown: fail
+  // closed before the script gets a chance to bump anything.
+  const configured = await deps.readConfiguredAge(params.repoPath);
+  if (configured.kind === "invalid") {
+    return {
+      status: "rejected_by_quarantine",
+      files: [],
+      output: "",
+      rejectionReason:
+        `The repository's configured minimumDependencyAge in ${configured.source} could not be read (${configured.reason}), so the release-age window is unknown and the bump was not run.`,
+    };
+  }
+  const quarantineHours = effectiveQuarantineHours(
+    params.quarantineHours ?? DEFAULT_BUMP_QUARANTINE_HOURS,
+    configured,
+  );
+
+  if (!isValidDependencyAgeHours(quarantineHours) || quarantineHours === 0) {
+    return {
+      status: "rejected_by_quarantine",
+      files: [],
+      output: "",
+      rejectionReason:
+        "The effective release-age quarantine is invalid; the bump was not run.",
+    };
   }
 
   const env: Record<string, string> = {
@@ -422,6 +488,7 @@ export async function runBumpDeps(
     params.repoPath,
     files,
     quarantineHours,
+    configured.kind === "hours" ? configured.cutoffMs : undefined,
   );
   if (!ages.ok) {
     await deps.revertWorkingTree(params.repoPath, files);

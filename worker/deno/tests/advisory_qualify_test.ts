@@ -9,10 +9,14 @@ import {
   assertStringIncludes,
   assertThrows,
 } from "@std/assert";
+import { parseArgs } from "../mod.ts";
+import { advisoryQualifyCommand } from "../commands/advisory_qualify.ts";
+import type { WorkerConfig } from "../types.ts";
 import {
   type AdvisoryQualifyDeps,
   minimumAgeResolverFromConfig,
   runAdvisoryQualify,
+  scanLockText,
 } from "../lib/advisory_qualify.ts";
 
 const NOW = new Date("2026-12-03T00:00:00.000Z");
@@ -68,7 +72,7 @@ function fakeOsv(
         }),
       }));
     }
-    if (url.endsWith(`/vulns/${GHSA}`)) {
+    if (url.endsWith(`/vulns/${GHSA}`) || url.includes("/vulns/GHSA-9c3f")) {
       return Promise.resolve(Response.json(vuln));
     }
     return Promise.reject(new Error(`unexpected URL ${url}`));
@@ -96,14 +100,15 @@ function makeDeps(
         times
           ? Promise.resolve(times)
           : Promise.reject(new Error("registry down")),
+      fetchCrateVersions: () => Promise.reject(new Error("crates.io down")),
       now: NOW,
     },
   };
 }
 
 const OPTIONS = {
-  baseLock: "base.lock",
-  candidateLock: "cand.lock",
+  baseLock: "base/deno.lock",
+  candidateLock: "cand/deno.lock",
   config: "deno.json",
   inventory: "worker/deno/deno.lock",
 };
@@ -111,8 +116,8 @@ const HITS = { "lodash@4.17.20": [GHSA] };
 
 Deno.test("unchanged unfixable exposure passes and is reported as a tracked risk", async () => {
   const files = {
-    "base.lock": lock(["lodash@4.17.20"]),
-    "cand.lock": lock(["lodash@4.17.20"]),
+    "base/deno.lock": lock(["lodash@4.17.20"]),
+    "cand/deno.lock": lock(["lodash@4.17.20"]),
     "deno.json": CONFIG,
   };
   const r = await runAdvisoryQualify(OPTIONS, makeDeps(files, fakeOsv(HITS)));
@@ -128,8 +133,8 @@ Deno.test("unchanged unfixable exposure passes and is reported as a tracked risk
 
 Deno.test("unchanged exposure with a suitable fix passes as a not-yet-due tracked risk", async () => {
   const files = {
-    "base.lock": lock(["lodash@4.17.20"]),
-    "cand.lock": lock(["lodash@4.17.20"]),
+    "base/deno.lock": lock(["lodash@4.17.20"]),
+    "cand/deno.lock": lock(["lodash@4.17.20"]),
     "deno.json": CONFIG,
   };
   const r = await runAdvisoryQualify(
@@ -153,8 +158,8 @@ Deno.test("unchanged exposure with a suitable fix passes as a not-yet-due tracke
 
 Deno.test("a registry outage fails the gate naming the cause", async () => {
   const files = {
-    "base.lock": lock(["lodash@4.17.20"]),
-    "cand.lock": lock(["lodash@4.17.20"]),
+    "base/deno.lock": lock(["lodash@4.17.20"]),
+    "cand/deno.lock": lock(["lodash@4.17.20"]),
     "deno.json": CONFIG,
   };
   const r = await runAdvisoryQualify(
@@ -170,8 +175,8 @@ Deno.test("a registry outage fails the gate naming the cause", async () => {
 
 Deno.test("a candidate that adds a vulnerable package fails naming it", async () => {
   const files = {
-    "base.lock": lock([]),
-    "cand.lock": lock(["lodash@4.17.20"]),
+    "base/deno.lock": lock([]),
+    "cand/deno.lock": lock(["lodash@4.17.20"]),
     "deno.json": CONFIG,
   };
   const r = await runAdvisoryQualify(OPTIONS, makeDeps(files, fakeOsv(HITS)));
@@ -181,17 +186,17 @@ Deno.test("a candidate that adds a vulnerable package fails naming it", async ()
 });
 
 Deno.test("an unreadable base lock fails naming the read error", async () => {
-  const files = { "cand.lock": lock([]), "deno.json": CONFIG };
+  const files = { "cand/deno.lock": lock([]), "deno.json": CONFIG };
   const r = await runAdvisoryQualify(OPTIONS, makeDeps(files, fakeOsv({})));
   assertEquals(r.success, false);
   assertStringIncludes(r.message, "base advisory scan failed");
-  assertStringIncludes(r.message, "ENOENT: no such file base.lock");
+  assertStringIncludes(r.message, "ENOENT: no such file base/deno.lock");
 });
 
 Deno.test("a malformed candidate lock fails", async () => {
   const files = {
-    "base.lock": lock([]),
-    "cand.lock": "{not json",
+    "base/deno.lock": lock([]),
+    "cand/deno.lock": "{not json",
     "deno.json": CONFIG,
   };
   const r = await runAdvisoryQualify(OPTIONS, makeDeps(files, fakeOsv({})));
@@ -202,8 +207,8 @@ Deno.test("a malformed candidate lock fails", async () => {
 
 Deno.test("an OSV HTTP 503 fails the gate", async () => {
   const files = {
-    "base.lock": lock(["lodash@4.17.20"]),
-    "cand.lock": lock(["lodash@4.17.20"]),
+    "base/deno.lock": lock(["lodash@4.17.20"]),
+    "cand/deno.lock": lock(["lodash@4.17.20"]),
     "deno.json": CONFIG,
   };
   const r = await runAdvisoryQualify(
@@ -216,23 +221,23 @@ Deno.test("an OSV HTTP 503 fails the gate", async () => {
 
 Deno.test("a JSR-only lock passes and reports the uncovered count", async () => {
   const files = {
-    "base.lock": lock([], ["@std/path@1.0.0"]),
-    "cand.lock": lock([], ["@std/path@1.0.0", "@std/fs@1.0.0"]),
+    "base/deno.lock": lock([], ["@std/path@1.0.0"]),
+    "cand/deno.lock": lock([], ["@std/path@1.0.0", "@std/fs@1.0.0"]),
     "deno.json": CONFIG,
   };
   const r = await runAdvisoryQualify(OPTIONS, makeDeps(files, fakeOsv({})));
   assertEquals(r.success, true);
   assertStringIncludes(
     r.message,
-    "2 JSR packages are not covered by any advisory feed and were not scanned",
+    "2 packages are not covered by any advisory feed and were not scanned (JSR, or git and non-crates.io registry crates)",
   );
 });
 
 Deno.test("the report is appended to the summary file", async () => {
   const appended: Record<string, string> = {};
   const files = {
-    "base.lock": lock([]),
-    "cand.lock": lock([], ["@std/path@1.0.0"]),
+    "base/deno.lock": lock([]),
+    "cand/deno.lock": lock([], ["@std/path@1.0.0"]),
     "deno.json": CONFIG,
   };
   const r = await runAdvisoryQualify(
@@ -242,15 +247,15 @@ Deno.test("the report is appended to the summary file", async () => {
   assertEquals(r.success, true);
   const summary = appended["summary.md"] ?? "";
   assertStringIncludes(summary, "- advisory-qualify verdict: pass");
-  assertStringIncludes(summary, "1 JSR packages are not covered");
+  assertStringIncludes(summary, "1 packages are not covered");
 });
 
 Deno.test("the summary file report has secrets redacted and the rest kept", async () => {
   const token = `ghp_${"a1B2c3D4e5".repeat(4).slice(0, 36)}`;
   const appended: Record<string, string> = {};
   const files = {
-    "base.lock": lock([]),
-    "cand.lock": lock([], ["@std/path@1.0.0"]),
+    "base/deno.lock": lock([]),
+    "cand/deno.lock": lock([], ["@std/path@1.0.0"]),
     "deno.json": CONFIG,
   };
   const r = await runAdvisoryQualify(
@@ -267,7 +272,7 @@ Deno.test("the summary file report has secrets redacted and the rest kept", asyn
   assertStringIncludes(summary, "***REDACTED***");
   assertStringIncludes(summary, "### Advisory qualification (worker/");
   assertStringIncludes(summary, "- advisory-qualify verdict: pass");
-  assertStringIncludes(summary, "1 JSR packages are not covered");
+  assertStringIncludes(summary, "1 packages are not covered");
 });
 
 Deno.test("a missing required flag fails naming it", async () => {
@@ -283,8 +288,8 @@ Deno.test("a missing required flag fails naming it", async () => {
 
 Deno.test("a bad config fails closed", async () => {
   const files = {
-    "base.lock": lock([]),
-    "cand.lock": lock([]),
+    "base/deno.lock": lock([]),
+    "cand/deno.lock": lock([]),
     "deno.json": JSON.stringify({ minimumDependencyAge: "P1Y" }),
   };
   const r = await runAdvisoryQualify(OPTIONS, makeDeps(files, fakeOsv({})));
@@ -366,8 +371,8 @@ Deno.test("same versions with a new upstream dependency path fail qualification"
     ] as const
   ) {
     const files = {
-      "base.lock": base,
-      "cand.lock": candidate,
+      "base/deno.lock": base,
+      "cand/deno.lock": candidate,
       "deno.json": CONFIG,
     };
     const r = await runAdvisoryQualify(OPTIONS, makeDeps(files, fakeOsv(HITS)));
@@ -402,12 +407,525 @@ Deno.test("a new peer context or direct workspace path increases exposure", asyn
     });
   for (const candidate of [graph("peerB", false), graph("peerA", true)]) {
     const files = {
-      "base.lock": graph("peerA", false),
-      "cand.lock": candidate,
+      "base/deno.lock": graph("peerA", false),
+      "cand/deno.lock": candidate,
       "deno.json": CONFIG,
     };
     const r = await runAdvisoryQualify(OPTIONS, makeDeps(files, fakeOsv(HITS)));
     assertEquals(r.success, false);
     assertStringIncludes(r.message, "new or increased exposure for npm:lodash");
   }
+});
+
+const CRATE_GHSA = "GHSA-9c3f-xh7v-2m4q";
+const crateVuln = {
+  id: CRATE_GHSA,
+  aliases: [],
+  database_specific: { severity: "HIGH" },
+  affected: [{
+    package: { ecosystem: "crates.io", name: "smallvec" },
+    ranges: [{ type: "SEMVER", events: [{ introduced: "0" }] }],
+  }],
+};
+const CRATES_SOURCE = "registry+https://github.com/rust-lang/crates.io-index";
+const crateBlock = (name: string, version: string, source = CRATES_SOURCE) =>
+  `[[package]]
+name = "${name}"
+version = "${version}"
+source = "${source}"
+${
+    source.startsWith("registry+")
+      ? 'checksum = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"\n'
+      : ""
+  }`;
+const cargoLock = (crates: string[]): string =>
+  `# This file is automatically @generated by Cargo.
+# It is not intended for manual editing.
+version = 4
+
+[[package]]
+name = "app"
+version = "0.1.0"
+dependencies = [
+${crates.map((c) => ` "${/name = "([^"]+)"/.exec(c)![1]}",`).join("\n")}
+]
+
+${crates.join("\n")}`;
+const SMALLVEC = crateBlock("smallvec", "1.6.0");
+const CARGO_OPTIONS = {
+  baseLock: "base/Cargo.lock",
+  candidateLock: "cand/Cargo.lock",
+  minimumAgeHours: "24",
+  inventory: "service/Cargo.lock",
+};
+const CRATE_HITS = { "smallvec@1.6.0": [CRATE_GHSA] };
+const cargoDeps = (files: Record<string, string>) =>
+  makeDeps(files, fakeOsv(CRATE_HITS, 200, crateVuln));
+
+Deno.test("an unchanged vulnerable crate with no suitable fix passes as a tracked risk naming crates.io:<crate>", async () => {
+  const text = cargoLock([SMALLVEC]);
+  const files = { "base/Cargo.lock": text, "cand/Cargo.lock": text };
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, cargoDeps(files));
+  assertEquals(r.success, true);
+  assertStringIncludes(r.message, "advisory-qualify verdict: pass");
+  assertStringIncludes(
+    r.message,
+    `tracked risk (passes, not a clean scan): crates.io:smallvec ${CRATE_GHSA} 1.6.0 — no suitable fix: no-patch`,
+  );
+});
+
+Deno.test("a candidate Cargo.lock that adds a vulnerable crate fails", async () => {
+  const files = {
+    "base/Cargo.lock": cargoLock([]),
+    "cand/Cargo.lock": cargoLock([SMALLVEC]),
+  };
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, cargoDeps(files));
+  assertEquals(r.success, false);
+  assertStringIncludes(
+    r.message,
+    "new or increased exposure for crates.io:smallvec",
+  );
+});
+
+Deno.test("bumping only the workspace crate's own version keeps an unchanged vulnerable crate a tracked risk", async () => {
+  const base = cargoLock([SMALLVEC]);
+  const files = {
+    "base/Cargo.lock": base,
+    "cand/Cargo.lock": base.replace('version = "0.1.0"', 'version = "0.1.1"'),
+  };
+  assert(files["cand/Cargo.lock"] !== base);
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, cargoDeps(files));
+  assertEquals(r.success, true, r.message);
+  assertStringIncludes(r.message, "advisory-qualify verdict: pass");
+  assertStringIncludes(
+    r.message,
+    `tracked risk (passes, not a clean scan): crates.io:smallvec ${CRATE_GHSA} 1.6.0`,
+  );
+});
+
+Deno.test("a bump of a path crate that Cargo names with its version keeps unchanged exposure a tracked risk", async () => {
+  // Cargo writes "name version" for a dependency whose name is ambiguous;
+  // here a path crate "util" shares its name with a crates.io crate.
+  const lockWith = (utilVersion: string) =>
+    cargoLock([SMALLVEC]).replace(
+      ' "smallvec",',
+      ` "smallvec",\n "util ${utilVersion}",\n "util 2.0.0",`,
+    ) + `
+[[package]]
+name = "util"
+version = "${utilVersion}"
+dependencies = [
+ "smallvec",
+]
+
+${crateBlock("util", "2.0.0")}`;
+  const files = {
+    "base/Cargo.lock": lockWith("0.1.0"),
+    "cand/Cargo.lock": lockWith("0.1.1"),
+  };
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, cargoDeps(files));
+  assertEquals(r.success, true, r.message);
+  assertStringIncludes(
+    r.message,
+    `tracked risk (passes, not a clean scan): crates.io:smallvec ${CRATE_GHSA} 1.6.0`,
+  );
+});
+
+Deno.test("a version bump plus a new workspace crate depending on a vulnerable crate still fails", async () => {
+  const base = cargoLock([SMALLVEC]);
+  const files = {
+    "base/Cargo.lock": base,
+    "cand/Cargo.lock": base.replace('version = "0.1.0"', 'version = "0.1.1"') +
+      `
+[[package]]
+name = "tool"
+version = "0.1.0"
+dependencies = [
+ "smallvec",
+]
+`,
+  };
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, cargoDeps(files));
+  assertEquals(r.success, false);
+  assertStringIncludes(
+    r.message,
+    "new or increased exposure for crates.io:smallvec",
+  );
+});
+
+Deno.test("a Cargo.lock without --minimum-age-hours fails naming the flag, and passes with it", async () => {
+  const files = {
+    "base/Cargo.lock": cargoLock([SMALLVEC]),
+    "cand/Cargo.lock": cargoLock([SMALLVEC]),
+  };
+  const without = await runAdvisoryQualify(
+    { ...CARGO_OPTIONS, minimumAgeHours: undefined },
+    cargoDeps(files),
+  );
+  assertEquals(without.success, false);
+  assertStringIncludes(without.message, "--minimum-age-hours");
+  const withAge = await runAdvisoryQualify(CARGO_OPTIONS, cargoDeps(files));
+  assertEquals(withAge.success, true);
+});
+
+Deno.test("a Cargo.lock with --config is refused", async () => {
+  const files = {
+    "base/Cargo.lock": cargoLock([]),
+    "cand/Cargo.lock": cargoLock([]),
+    "deno.json": CONFIG,
+  };
+  const r = await runAdvisoryQualify(
+    { ...CARGO_OPTIONS, config: "deno.json" },
+    cargoDeps(files),
+  );
+  assertEquals(r.success, false);
+  assertStringIncludes(r.message, "--config is not allowed with Cargo.lock");
+});
+
+Deno.test("a deno.lock with --minimum-age-hours is refused", async () => {
+  const files = {
+    "base/deno.lock": lock([]),
+    "cand/deno.lock": lock([]),
+    "deno.json": CONFIG,
+  };
+  const r = await runAdvisoryQualify(
+    { ...OPTIONS, minimumAgeHours: "24" },
+    makeDeps(files, fakeOsv({})),
+  );
+  assertEquals(r.success, false);
+  assertStringIncludes(r.message, "--minimum-age-hours is not allowed");
+  assertStringIncludes(r.message, "deno.json");
+});
+
+Deno.test("mismatched lockfile basenames are refused", async () => {
+  const files = {
+    "base/deno.lock": lock([]),
+    "cand/Cargo.lock": cargoLock([]),
+    "deno.json": CONFIG,
+  };
+  const r = await runAdvisoryQualify(
+    { ...OPTIONS, candidateLock: "cand/Cargo.lock" },
+    makeDeps(files, fakeOsv({})),
+  );
+  assertEquals(r.success, false);
+  assertStringIncludes(r.message, "same kind of lockfile");
+});
+
+Deno.test("an unsupported lockfile basename fails naming it", async () => {
+  const r = await runAdvisoryQualify(
+    {
+      ...OPTIONS,
+      baseLock: "a/package-lock.json",
+      candidateLock: "b/package-lock.json",
+    },
+    makeDeps({ "deno.json": CONFIG }, fakeOsv({})),
+  );
+  assertEquals(r.success, false);
+  assertStringIncludes(r.message, "unsupported lockfile b/package-lock.json");
+});
+
+Deno.test("a git crate is counted in the not-covered line", async () => {
+  const gitCrate = crateBlock(
+    "internal-sdk",
+    "0.3.0",
+    "git+https://github.com/acme/internal-sdk?rev=abc123#abc123abc123abc123abc123abc123abc123abc1",
+  );
+  const files = {
+    "base/Cargo.lock": cargoLock([]),
+    "cand/Cargo.lock": cargoLock([gitCrate]),
+  };
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, cargoDeps(files));
+  assertEquals(r.success, true);
+  assertStringIncludes(
+    r.message,
+    "1 packages are not covered by any advisory feed and were not scanned (JSR, or git and non-crates.io registry crates)",
+  );
+});
+
+Deno.test("a deno.lock with neither --config nor an age is refused naming --config", async () => {
+  const files = { "base/deno.lock": lock([]), "cand/deno.lock": lock([]) };
+  const deps = makeDeps({ ...files, "deno.json": CONFIG }, fakeOsv({}));
+  const r = await runAdvisoryQualify({ ...OPTIONS, config: undefined }, deps);
+  assertEquals(r.success, false);
+  assertStringIncludes(r.message, "--config is required for deno.lock");
+  const withConfig = await runAdvisoryQualify(OPTIONS, deps);
+  assertEquals(withConfig.success, true);
+});
+
+Deno.test("a Cargo.lock with a negative or non-numeric --minimum-age-hours is refused", async () => {
+  const files = {
+    "base/Cargo.lock": cargoLock([SMALLVEC]),
+    "cand/Cargo.lock": cargoLock([SMALLVEC]),
+  };
+  for (const bad of ["-1", "abc"]) {
+    const r = await runAdvisoryQualify(
+      { ...CARGO_OPTIONS, minimumAgeHours: bad },
+      cargoDeps(files),
+    );
+    assertEquals(r.success, false);
+    assertStringIncludes(
+      r.message,
+      "--minimum-age-hours must be a non-negative number of hours",
+    );
+  }
+  const zero = await runAdvisoryQualify(
+    { ...CARGO_OPTIONS, minimumAgeHours: " 0 " },
+    cargoDeps(files),
+  );
+  assertEquals(zero.success, true);
+});
+
+Deno.test("scanLockText fails closed on an unsupported lockfile basename", async () => {
+  const { scan } = await scanLockText(
+    "{}",
+    "x/package-lock.json",
+    "x/package-lock.json",
+    () => null,
+    makeDeps({}, fakeOsv({})).osv,
+  );
+  assertEquals(scan.kind, "failed");
+  assertStringIncludes(
+    (scan as { reason: string }).reason,
+    "unsupported lockfile x/package-lock.json",
+  );
+});
+
+Deno.test("through parseArgs, the command scans a Cargo.lock for --minimum-age-hours 24 and 0 and refuses -1", async () => {
+  // A lock with only the path crate has no crates.io package, so the scan
+  // makes no request and the verdict proves the flag reached the scan.
+  const dir = await Deno.makeTempDir();
+  try {
+    await Deno.mkdir(`${dir}/b`);
+    await Deno.mkdir(`${dir}/c`);
+    await Deno.writeTextFile(`${dir}/b/Cargo.lock`, cargoLock([]));
+    await Deno.writeTextFile(`${dir}/c/Cargo.lock`, cargoLock([]));
+    const run = (hours: string[]) => {
+      const { args } = parseArgs([
+        "advisory-qualify",
+        "--base-lock",
+        `${dir}/b/Cargo.lock`,
+        "--candidate-lock",
+        `${dir}/c/Cargo.lock`,
+        "--minimum-age-hours",
+        ...hours,
+        "--inventory",
+        "Cargo.lock",
+      ]);
+      return advisoryQualifyCommand.execute(args, {} as WorkerConfig);
+    };
+    for (const hours of ["24", "0"]) {
+      const r = await run([hours]);
+      assertEquals(r.success, true, r.message);
+      assertStringIncludes(r.message, "advisory-qualify verdict: pass");
+    }
+    for (const bad of [["-1"], []]) {
+      // [] leaves the flag with no value, which parseArgs delivers as true.
+      const r = await run(bad);
+      assertEquals(r.success, false);
+      assertStringIncludes(
+        r.message,
+        "--minimum-age-hours must be a non-negative number of hours",
+      );
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("Cargo qualification respects the configured minimum age for a published fix", async () => {
+  const text = cargoLock([SMALLVEC]);
+  const files = { "base/Cargo.lock": text, "cand/Cargo.lock": text };
+  const fixed = {
+    ...crateVuln,
+    affected: [{
+      package: { ecosystem: "crates.io", name: "smallvec" },
+      ranges: [{
+        type: "SEMVER",
+        events: [{ introduced: "0" }, { fixed: "1.6.1" }],
+      }],
+    }],
+  };
+  const deps = makeDeps(files, fakeOsv(CRATE_HITS, 200, fixed));
+  deps.osv.fetchCrateVersions = () =>
+    Promise.resolve({
+      "1.6.1": { publishedAt: "2026-12-02T12:00:00.000Z", yanked: false },
+    });
+  const deferred = await runAdvisoryQualify(CARGO_OPTIONS, deps);
+  assertEquals(deferred.success, true);
+  assertStringIncludes(
+    deferred.message,
+    "no suitable fix: too-young, candidate 1.6.1 published 2026-12-02T12:00:00.000Z, eligible 2026-12-03T12:00:00.000Z",
+  );
+  const eligible = await runAdvisoryQualify(
+    { ...CARGO_OPTIONS, minimumAgeHours: "0" },
+    deps,
+  );
+  assertEquals(eligible.success, true);
+  assertStringIncludes(eligible.message, "suitable fix 1.6.1 available");
+});
+
+Deno.test("a supported candidate lock with an unsupported base basename is refused", async () => {
+  const r = await runAdvisoryQualify(
+    { ...CARGO_OPTIONS, baseLock: "base/package-lock.json" },
+    cargoDeps({ "cand/Cargo.lock": cargoLock([]) }),
+  );
+  assertEquals(r.success, false);
+  assertStringIncludes(
+    r.message,
+    "unsupported lockfile base/package-lock.json",
+  );
+});
+
+// Introduced-package registry check (Issue #5717).
+const registryDeps = (
+  files: Record<string, string>,
+  crates: Record<string, { publishedAt: string; yanked: boolean }> | Error,
+  times: Record<string, string> = {},
+) => {
+  const deps = makeDeps(files, fakeOsv({}), {}, times);
+  deps.osv.fetchCrateVersions = () =>
+    crates instanceof Error ? Promise.reject(crates) : Promise.resolve(crates);
+  return deps;
+};
+const hoursAgo = (h: number): string =>
+  new Date(NOW.getTime() - h * 3_600_000).toISOString();
+const NEW_CRATE = crateBlock("newcrate", "1.0.0");
+const newCrateFiles = () => ({
+  "base/Cargo.lock": cargoLock([]),
+  "cand/Cargo.lock": cargoLock([NEW_CRATE]),
+});
+
+Deno.test("an unchanged lockfile makes no introduced-package registry lookups", async () => {
+  const text = cargoLock([SMALLVEC]);
+  const deps = registryDeps(
+    { "base/Cargo.lock": text, "cand/Cargo.lock": text },
+    new Error("must not be called"),
+  );
+  deps.osv.fetch = fakeOsv({});
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, deps);
+  assertEquals(r.success, true, r.message);
+  assertEquals(r.message, "advisory-qualify verdict: pass");
+});
+
+Deno.test("a newly introduced crate published 1h ago fails; 48h ago passes", async () => {
+  const young = registryDeps(newCrateFiles(), {
+    "1.0.0": { publishedAt: hoursAgo(1), yanked: false },
+  });
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, young);
+  assertEquals(r.success, false);
+  assertEquals(
+    r.message,
+    [
+      "advisory-qualify verdict: fail",
+      `failure: newly introduced crates.io:newcrate@1.0.0 is younger than the 24h minimum dependency age: published ${
+        hoursAgo(1)
+      }, eligible ${hoursAgo(-23)}`,
+    ].join("\n"),
+  );
+  const old = registryDeps(newCrateFiles(), {
+    "1.0.0": { publishedAt: hoursAgo(48), yanked: false },
+  });
+  const ok = await runAdvisoryQualify(CARGO_OPTIONS, old);
+  assertEquals(ok.success, true, ok.message);
+  assertEquals(ok.message, "advisory-qualify verdict: pass");
+});
+
+Deno.test("a crate published exactly the minimum age ago passes", async () => {
+  const deps = registryDeps(newCrateFiles(), {
+    "1.0.0": { publishedAt: hoursAgo(24), yanked: false },
+  });
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, deps);
+  assertEquals(r.success, true, r.message);
+});
+
+Deno.test("a newly introduced yanked crate fails; the same unyanked passes", async () => {
+  const yanked = registryDeps(newCrateFiles(), {
+    "1.0.0": { publishedAt: hoursAgo(500), yanked: true },
+  });
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, yanked);
+  assertEquals(r.success, false);
+  assertEquals(
+    r.message,
+    [
+      "advisory-qualify verdict: fail",
+      "failure: crates.io:newcrate@1.0.0 is yanked on crates.io",
+    ].join("\n"),
+  );
+  const fine = registryDeps(newCrateFiles(), {
+    "1.0.0": { publishedAt: hoursAgo(500), yanked: false },
+  });
+  assertEquals(
+    (await runAdvisoryQualify(CARGO_OPTIONS, fine)).success,
+    true,
+  );
+});
+
+Deno.test("a crates.io lookup failure fails closed with the cause", async () => {
+  const deps = registryDeps(newCrateFiles(), new Error("crates.io 503"));
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, deps);
+  assertEquals(r.success, false);
+  assertStringIncludes(
+    r.message,
+    "failure: registry lookup failed for crates.io:newcrate@1.0.0: crates.io 503",
+  );
+});
+
+Deno.test("a version absent from the registry data fails closed", async () => {
+  const deps = registryDeps(newCrateFiles(), {
+    "9.9.9": { publishedAt: hoursAgo(500), yanked: false },
+  });
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, deps);
+  assertEquals(r.success, false);
+  assertStringIncludes(
+    r.message,
+    "failure: registry has no record of crates.io:newcrate@1.0.0",
+  );
+});
+
+Deno.test("deno.lock: a young introduced npm package fails; an excluded one passes with no lookup", async () => {
+  const files = {
+    "base/deno.lock": lock([]),
+    "cand/deno.lock": lock(["fresh@1.0.0"]),
+    "deno.json": CONFIG,
+  };
+  const young = registryDeps(files, new Error("unused"), {
+    "1.0.0": hoursAgo(2),
+  });
+  const r = await runAdvisoryQualify(OPTIONS, young);
+  assertEquals(r.success, false);
+  assertEquals(
+    r.message,
+    [
+      "advisory-qualify verdict: fail",
+      `failure: newly introduced npm:fresh@1.0.0 is younger than the 24h minimum dependency age: published ${
+        hoursAgo(2)
+      }, eligible ${hoursAgo(-22)}`,
+    ].join("\n"),
+  );
+  const excluded = registryDeps(
+    {
+      ...files,
+      "deno.json": JSON.stringify({
+        minimumDependencyAge: { age: "P1D", exclude: ["npm:fresh"] },
+      }),
+    },
+    new Error("unused"),
+  );
+  const ok = await runAdvisoryQualify(OPTIONS, excluded);
+  assertEquals(ok.success, true, ok.message);
+});
+
+Deno.test("a version bump of an existing package is checked as introduced", async () => {
+  const files = {
+    "base/deno.lock": lock(["fresh@1.0.0"]),
+    "cand/deno.lock": lock(["fresh@1.0.1"]),
+    "deno.json": CONFIG,
+  };
+  const deps = registryDeps(files, new Error("unused"), {
+    "1.0.0": hoursAgo(500),
+    "1.0.1": hoursAgo(1),
+  });
+  const r = await runAdvisoryQualify(OPTIONS, deps);
+  assertEquals(r.success, false);
+  assertStringIncludes(r.message, "failure: newly introduced npm:fresh@1.0.1");
 });

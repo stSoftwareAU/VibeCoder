@@ -721,11 +721,11 @@ Deno.test(
     );
     const content = await Deno.readTextFile(workflowUrl);
 
-    // (a) Path filter must not reference tests/**.bats — no such files exist.
+    // (a) Path filter must not reference a Bats glob under tests/ — no such files exist.
     assertEquals(
       /tests\/\*\*\.bats/.test(content),
       false,
-      "validate-scripts.yml must not filter on 'tests/**.bats' " +
+      "validate-scripts.yml must not filter on a .bats glob under tests/ " +
         "(Bats migrated to Deno; no .bats files exist)",
     );
 
@@ -1177,7 +1177,15 @@ Deno.test(
     );
     assertEquals(
       await resolveFor({
-        "deno.jsonc": '{"minimumDependencyAge": {/* comment */"age":"P3D",},}',
+        "deno.jsonc":
+          '{\n  // comment\n  "minimumDependencyAge": {"age":"P3D",},\n}',
+      }),
+      native,
+    );
+    assertEquals(
+      await resolveFor({
+        "deno.jsonc":
+          '{"minimumDependencyAge": {\x2f* comment *\x2f"age":"P3D",},}',
       }),
       native,
     );

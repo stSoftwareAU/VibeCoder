@@ -139,6 +139,39 @@ export async function appendRecord(
   );
 }
 
+/** The issues that have a `retire` record. */
+export function retiredIssues(records: readonly LedgerRecord[]): Set<number> {
+  return new Set(
+    records.flatMap((r) => r.kind === "retire" ? [r.issue] : []),
+  );
+}
+
+/** The latest `track` record per issue names its pattern; retired issues are included. */
+export function trackedPatterns(
+  records: readonly LedgerRecord[],
+): Map<number, string> {
+  const tracked = new Map<number, string>();
+  for (const r of records) {
+    if (r.kind === "track") tracked.set(r.issue, r.pattern);
+  }
+  return tracked;
+}
+
+/** The distinct `pr` refs, as recorded, of `hit` records for `pattern` whose time passes `include`. */
+export function hitPrs(
+  records: readonly LedgerRecord[],
+  pattern: string,
+  include: (atMs: number) => boolean,
+): Set<string> {
+  return new Set(
+    records.flatMap((r) =>
+      r.kind === "hit" && r.pattern === pattern && include(Date.parse(r.at))
+        ? [r.pr]
+        : []
+    ),
+  );
+}
+
 /**
  * Classify each tracked guidance issue that has not been retired:
  * - **pending:** still open;
@@ -155,16 +188,10 @@ export async function due(
   now: Date = new Date(),
   windowDays: number = DEFAULT_WINDOW_DAYS,
 ): Promise<DueEntry[]> {
-  const retired = new Set(
-    records.flatMap((r) => r.kind === "retire" ? [r.issue] : []),
+  const retired = retiredIssues(records);
+  const tracked = [...trackedPatterns(records)].filter(([issue]) =>
+    !retired.has(issue)
   );
-  // The latest track record per issue names its pattern.
-  const tracked = new Map<number, string>();
-  for (const r of records) {
-    if (r.kind === "track" && !retired.has(r.issue)) {
-      tracked.set(r.issue, r.pattern);
-    }
-  }
   const entries: DueEntry[] = [];
   for (const [issue, pattern] of tracked) {
     let state: { state?: unknown; stateReason?: unknown; closedAt?: unknown };
@@ -212,13 +239,7 @@ export async function due(
       continue;
     }
     const closedMs = Date.parse(closedAt);
-    const prs = new Set(
-      records.flatMap((r) =>
-        r.kind === "hit" && r.pattern === pattern && Date.parse(r.at) > closedMs
-          ? [r.pr]
-          : []
-      ),
-    );
+    const prs = hitPrs(records, pattern, (at) => at > closedMs);
     const windowPassed = now.getTime() - closedMs >= windowDays * DAY_MS;
     entries.push({
       issue,
