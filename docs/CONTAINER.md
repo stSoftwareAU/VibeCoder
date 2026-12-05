@@ -1960,7 +1960,10 @@ build artefacts.
   agent run ends. Every other cargo admission in the same worker (a step's park,
   a maintenance build, a merge gate and the issue scan's dry run) subtracts the
   headroom other checkouts hold, so concurrent lanes cannot each be admitted
-  against the same free space. A refused admission holds nothing (Issue #5797).
+  against the same free space. The hold is taken provisionally before the
+  admission is decided and is dropped as soon as the admission refuses; a
+  concurrent admission checked in that window counts it, which errs towards
+  deferring (Issue #5797).
   Short of the headroom, other checkouts' target directories are pruned,
   largest first, skipping any written to in the last 20 minutes and the
   building checkout's own incremental cache. The report separates own, recent

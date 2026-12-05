@@ -1,13 +1,17 @@
 /**
  * Concurrent lanes hold their cargo headroom in one worker (Issue #5797).
  *
- * Two lanes in one worker process read the same host free space. Two Rust
- * builds were each admitted at 84.5 GB free (floor 46.0 GB, headroom 25.0 GB,
- * so 71 GB needed), both built, and the host fell to 42.4 GB and parked. The
- * same happened at 77.6 GB, which fell to 38.9 GB. An admitted cargo build now
- * holds its headroom in the worker until its agent run ends, and every other
- * cargo admission subtracts the headroom other checkouts hold. A refused build
- * holds nothing, and a healthy host still admits both lanes.
+ * Two lanes in one worker process read the same host free space, so each could
+ * count the same headroom. The tests replay the observed starting readings of
+ * two cycles as concurrent lanes' admissions: 84.5 GB falling to 42.4 GB, and
+ * 77.6 GB falling to 38.9 GB, on a 460.4 GB host with a 46.0 GB floor and 25.0
+ * GB headroom (71 GB needed). This is the gap the change closes; it does not
+ * claim that concurrent lanes caused those incidents, as the source of the
+ * growth has not been established. An admitted cargo build now holds its
+ * headroom in the worker until its agent run ends, and every other cargo
+ * admission subtracts the headroom other checkouts hold. A refused build's hold
+ * is dropped as soon as its admission refuses, and a healthy host still admits
+ * both lanes.
  *
  * Every checkout is a temp directory removed afterwards, every ephemeral root
  * is a fake, and every hold is released in a finally, so no test leaks a hold
@@ -23,10 +27,12 @@ import {
   enableInFlightHostDiskGate,
   type EphemeralRootDeps,
   type EphemeralTargetDir,
+  heavyBuildAdmission,
   type HeavyBuildDiskReading,
   parkInFlightBuild,
   registerHeavyBuildDiskProbe,
   releaseCargoBuildHeadroom,
+  shouldSkipEphemeralCargoBuild,
 } from "../lib/heavy_build_gate.ts";
 import type { Logger } from "../types.ts";
 import {
@@ -196,7 +202,8 @@ Deno.test("concurrent holds - two lanes started together at 84.5 GB admit exactl
       armed({ gb: 84.5 }, async () => {
         const [laneA, laneB] = dirs as [string, string];
         const root = fakeRoot([]);
-        // Each call reserves its hold before its first await, so the second sees the first.
+        // Each call reserves its hold after its probe and project awaits, in the same
+        // synchronous block that reads the other holds, and before its admission's await.
         const results = await Promise.all([
           parkInFlightBuild(laneA, root, undefined, { holdHeadroom: true }),
           parkInFlightBuild(laneB, root, undefined, { holdHeadroom: true }),
@@ -266,6 +273,46 @@ Deno.test("concurrent holds - a call without holdHeadroom takes no hold (Issue #
       assertEquals(await parkInFlightBuild(laneA, root), null);
       host.gb = 83;
       assertEquals(await parkInFlightBuild(laneB, root), null);
+    });
+  });
+});
+
+Deno.test("concurrent holds - the maintenance admission is merge-only while another lane's headroom is held (Issue #5797)", async () => {
+  await withCargoCheckouts(2, (dirs) => {
+    const [laneA, laneB] = dirs as [string, string];
+    const host: Host = { gb: 84.5 };
+    return armed(host, async () => {
+      const root = fakeRoot([]);
+      assertEquals(
+        await parkInFlightBuild(laneA, root, undefined, { holdHeadroom: true }),
+        null,
+      );
+      host.gb = 83;
+      const admission = await heavyBuildAdmission(laneB, root);
+      if (admission.mode !== "merge-only") {
+        throw new Error(`expected merge-only, got ${admission.mode}`);
+      }
+      assertStringIncludes(admission.reason, HOLD_NOTE);
+      releaseCargoBuildHeadroom(laneA);
+      assertEquals((await heavyBuildAdmission(laneB, root)).mode, "build");
+    });
+  });
+});
+
+Deno.test("concurrent holds - the merge gate skips the cargo build while another lane's headroom is held (Issue #5797)", async () => {
+  await withCargoCheckouts(2, (dirs) => {
+    const [laneA, laneB] = dirs as [string, string];
+    const host: Host = { gb: 84.5 };
+    return armed(host, async () => {
+      const root = fakeRoot([]);
+      assertEquals(
+        await parkInFlightBuild(laneA, root, undefined, { holdHeadroom: true }),
+        null,
+      );
+      host.gb = 83;
+      assertEquals(await shouldSkipEphemeralCargoBuild(laneB, root), true);
+      releaseCargoBuildHeadroom(laneA);
+      assertEquals(await shouldSkipEphemeralCargoBuild(laneB, root), false);
     });
   });
 });

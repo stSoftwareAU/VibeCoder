@@ -89,7 +89,10 @@
  * the host. An admitted cargo build ({@link parkInFlightBuild} with
  * `holdHeadroom`) holds its headroom in this process until its agent run ends,
  * and every other cargo admission subtracts the headroom other checkouts hold.
- * A refused build holds nothing.
+ * The hold is taken provisionally before the admission is decided, so concurrent
+ * calls cannot both count the same space, and is dropped as soon as the admission
+ * refuses. A concurrent admission checked in that window counts it, which errs
+ * towards deferring.
  *
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
@@ -714,9 +717,12 @@ export function inFlightHostDiskGateEnabled(): boolean {
  * before; only the agent step opts in, bounded by its finish deadline.
  *
  * With `holdHeadroom` (Issue #5797) an admitted cargo build holds the headroom
- * in this process, so other lanes' admissions subtract it. A refused build
- * holds nothing. The caller must call {@link releaseCargoBuildHeadroom} when
- * its run ends.
+ * in this process, so other lanes' admissions subtract it. The hold is taken
+ * provisionally before the admission is decided, so concurrent calls cannot both
+ * count the same space, and is dropped as soon as the admission refuses. A
+ * concurrent admission checked in that window counts it, which errs towards
+ * deferring. The caller must call {@link releaseCargoBuildHeadroom} when its
+ * run ends.
  */
 export async function parkInFlightBuild(
   checkoutPath: string,
