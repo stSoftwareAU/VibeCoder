@@ -43,17 +43,35 @@ export type LockedVersions = ReadonlyMap<string, readonly string[]>;
 
 const unknown = (reason: string): Eligibility => ({ usable: null, reason });
 
+/** The sparse-index entry of a locked crate version, when it is known. */
+export type RegistryEntries = (
+  crate: string,
+  version: string,
+) => CrateIndexEntry | undefined;
+
+/** One dependency edge a version needs, with the features asked of it. */
+interface NeededDependency {
+  dependency: IndexDependency;
+  features: string[];
+  defaultFeatures: boolean;
+}
+
 /**
- * The optional dependencies (by dependency key) the enabled features switch
- * on: the closure of the requested features, plus `default` when kept.
+ * The closure of the requested features (plus `default` when kept): the
+ * optional dependencies it switches on, and the features it asks of each
+ * dependency through `dep/feature` (`dep?/feature` only once `dep` is on).
  */
-function enabledOptionalDependencies(
+function enabledFeatures(
   features: Record<string, string[]>,
   optionalKeys: ReadonlySet<string>,
   requested: readonly string[],
   withDefault: boolean,
-): Set<string> {
+): { enabled: Set<string>; asked: Map<string, Set<string>> } {
   const enabled = new Set<string>();
+  const asked = new Map<string, Set<string>>();
+  const weak: [string, string][] = [];
+  const ask = (key: string, feature: string) =>
+    asked.set(key, (asked.get(key) ?? new Set()).add(feature));
   const seen = new Set<string>();
   const queue = [...requested];
   if (withDefault && Object.hasOwn(features, "default")) queue.push("default");
@@ -68,49 +86,154 @@ function enabledOptionalDependencies(
       }
     } else if (item.includes("/")) {
       // `dep/feature` switches the dependency on; `dep?/feature` does not.
-      const key = item.slice(0, item.indexOf("/"));
-      if (!key.endsWith("?")) enabled.add(key);
+      const at = item.indexOf("/");
+      const key = item.slice(0, at);
+      if (key.endsWith("?")) weak.push([key.slice(0, -1), item.slice(at + 1)]);
+      else {
+        enabled.add(key);
+        ask(key, item.slice(at + 1));
+      }
     } else if (optionalKeys.has(item)) {
       // An optional dependency is its own implicit feature.
       enabled.add(item);
     }
   }
-  return enabled;
+  for (const [key, feature] of weak) {
+    if (enabled.has(key) || !optionalKeys.has(key)) ask(key, feature);
+  }
+  return { enabled, asked };
 }
 
-/** The dependencies a version needs given the features that end up enabled. */
+/**
+ * The dependencies a version needs given the features that end up enabled,
+ * each with the features its entry and the enabled features ask of it.
+ */
 function neededDependencies(
   dependencies: readonly IndexDependency[],
   features: Record<string, string[]> | undefined,
   requested: readonly string[],
   withDefault: boolean,
-): IndexDependency[] | null {
-  const optional = dependencies.filter((d) => d.kind !== "dev" && d.optional);
-  let enabled = new Set<string>();
-  if (optional.length > 0) {
-    // Which optional dependencies the features switch on needs the table.
-    if (features === undefined) return null;
-    enabled = enabledOptionalDependencies(
-      features,
-      new Set(optional.map((d) => d.name)),
-      requested,
-      withDefault,
-    );
+): NeededDependency[] | null {
+  const live = dependencies.filter((d) => d.kind !== "dev");
+  // Which dependencies the features switch on, and what they ask of them,
+  // needs the table.
+  if (features === undefined) {
+    return live.some((d) => d.optional) ? null : live.map((d) => ({
+      dependency: d,
+      features: d.features ?? [],
+      defaultFeatures: d.defaultFeatures ?? true,
+    }));
   }
-  return dependencies.filter((d) =>
-    d.kind !== "dev" && (!d.optional || enabled.has(d.name))
+  const { enabled, asked } = enabledFeatures(
+    features,
+    new Set(live.filter((d) => d.optional).map((d) => d.name)),
+    requested,
+    withDefault,
   );
+  return live.filter((d) => !d.optional || enabled.has(d.name)).map((d) => ({
+    dependency: d,
+    features: [
+      ...new Set([...(d.features ?? []), ...(asked.get(d.name) ?? [])]),
+    ],
+    defaultFeatures: d.defaultFeatures ?? true,
+  }));
+}
+
+/** The features a release offers: its table plus its optional dependencies. */
+const offeredFeatures = (entry: CrateIndexEntry): Set<string> =>
+  new Set([
+    ...Object.keys(entry.features ?? {}),
+    ...(entry.dependencies ?? []).filter((d) => d.optional).map((d) => d.name),
+  ]);
+
+/**
+ * Whether the dependencies `needed` are met by the lockfile, with the features
+ * they ask of locked versions offered. A reason when not or unknown, else null.
+ */
+function unmetDependency(
+  needed: readonly NeededDependency[],
+  locked: LockedVersions,
+  registry: RegistryEntries,
+  visited: Set<string>,
+): string | null {
+  for (const { dependency, features, defaultFeatures } of needed) {
+    const crate = normaliseCrateName(dependency.package ?? dependency.name);
+    const versions = locked.get(crate) ?? [];
+    const results = versions.map((v) =>
+      versionMatchesRequirement(dependency.req, v)
+    );
+    const matching = versions.filter((_, i) => results[i] === true);
+    if (matching.length === 0) {
+      return results.includes(null) || versions.length === 0
+        ? `its dependency ${crate} ${dependency.req} cannot be matched to the lockfile`
+        : `its dependency ${crate} ${dependency.req} is not met by the lockfile's ${
+          versions.join(", ")
+        }`;
+    }
+    // Default features of a locked package are already part of the graph; only
+    // the features this release newly asks of it need to be offered.
+    if (features.length === 0) continue;
+    const reasons: string[] = [];
+    const usable = matching.some((version) => {
+      const mark = `${crate}@${version}|${
+        [...features].sort().join(",")
+      }|${defaultFeatures}`;
+      if (visited.has(mark)) return true;
+      visited.add(mark);
+      const found = registry(crate, version);
+      if (found === undefined) {
+        reasons.push(
+          `the index entry of its dependency ${crate} ${version} is unavailable`,
+        );
+        return false;
+      }
+      if (found.features === undefined || found.dependencies === undefined) {
+        reasons.push(
+          `the feature table of its dependency ${crate} ${version} is unavailable`,
+        );
+        return false;
+      }
+      const offered = offeredFeatures(found);
+      const absent = features.find((f) => !offered.has(f));
+      if (absent !== undefined) {
+        reasons.push(
+          `its dependency ${crate} ${version} does not offer feature ${absent}`,
+        );
+        return false;
+      }
+      const inner = neededDependencies(
+        found.dependencies,
+        found.features,
+        features,
+        defaultFeatures,
+      );
+      if (inner === null) {
+        reasons.push(
+          `the feature table of its dependency ${crate} ${version} is unavailable`,
+        );
+        return false;
+      }
+      const reason = unmetDependency(inner, locked, registry, visited);
+      if (reason !== null) reasons.push(`${crate} ${version}: ${reason}`);
+      return reason === null;
+    });
+    if (!usable) return reasons[0]!;
+  }
+  return null;
 }
 
 /**
  * Judge one non-yanked, stable release of the crate. `entry` is the release's
- * sparse-index entry, `locked` the candidate lockfile's versions by crate name.
+ * sparse-index entry, `locked` the candidate lockfile's versions by crate name
+ * and `registry` the index entry of a locked version (needed once the release
+ * asks a locked dependency for features).
  */
 export function judgeCandidate(
   version: string,
   entry: CrateIndexEntry | undefined,
   asked: CombinedRequests,
   locked: LockedVersions,
+  registry: RegistryEntries = () => undefined,
 ): Eligibility {
   const allowed = asked.matches(version);
   if (allowed === false) return { usable: false };
@@ -125,13 +248,7 @@ export function judgeCandidate(
     if (entry.features === undefined) {
       return unknown("its feature table is unavailable");
     }
-    // An optional dependency is its own implicit feature.
-    const offered = new Set([
-      ...Object.keys(entry.features),
-      ...(entry.dependencies ?? []).filter((d) => d.optional).map((d) =>
-        d.name
-      ),
-    ]);
+    const offered = offeredFeatures(entry);
     if (requested.some((f) => !offered.has(f))) {
       // Without the dependency list an implicit feature cannot be ruled out.
       return entry.dependencies === undefined
@@ -150,21 +267,6 @@ export function judgeCandidate(
     asked.defaultFeatures,
   );
   if (needed === null) return unknown("its feature table is unavailable");
-  for (const dependency of needed) {
-    const crate = normaliseCrateName(dependency.package ?? dependency.name);
-    const versions = locked.get(crate) ?? [];
-    const results = versions.map((v) =>
-      versionMatchesRequirement(dependency.req, v)
-    );
-    if (!results.includes(true)) {
-      return unknown(
-        results.includes(null) || versions.length === 0
-          ? `its dependency ${crate} ${dependency.req} cannot be matched to the lockfile`
-          : `its dependency ${crate} ${dependency.req} is not met by the lockfile's ${
-            versions.join(", ")
-          }`,
-      );
-    }
-  }
-  return { usable: true };
+  const reason = unmetDependency(needed, locked, registry, new Set());
+  return reason === null ? { usable: true } : unknown(reason);
 }

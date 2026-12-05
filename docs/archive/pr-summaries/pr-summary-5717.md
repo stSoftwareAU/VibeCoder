@@ -62,7 +62,10 @@ still partial or missing (see below). Part of #5717.
   - a repository crate's request comes from its `Cargo.toml`, passed with the
     new `--manifest` option (`cargo_requirements.ts`; it follows
     `[workspace.dependencies]` inheritance, renamed dependencies, `features` and
-    `default-features`);
+    `default-features`, and the package's own `[features]` table, read over one
+    or several lines: `dep/feature` reached from the default features is a
+    request, while a feature off by default or a weak `dep?/feature` that names
+    the retained crate leaves the request unknown);
   - a crates.io dependent's request comes from its sparse-index `deps`
     (dev-dependencies of a published crate are ignored);
   - a release must satisfy every requirement the pinned version satisfies
@@ -75,14 +78,23 @@ still partial or missing (see below). Part of #5717.
     its non-dev, non-optional dependencies and the optional ones that the
     requested and default features switch on. One it cannot meet is unknown,
     because replacing the crate would then add or move another package;
+  - a feature the release asks of a locked dependency (its entry's
+    `features = [...]`, or `dep/feature` through its enabled features, weak
+    `dep?/feature` only when the dependency is on) must be offered by a locked
+    version meeting the requirement, read from that version's index entry
+    (fetched by the lockfile's real crate name) and followed through that
+    version's own enabled dependencies. Where it is absent the release is
+    unknown, not eligible: Cargo would have to move that package. A missing
+    entry or feature table is unknown too;
   - a dependent with no manifest, no readable requirement or feature list, a
     git or other registry source, or a failed index lookup, or a release whose
     index entry lacks its dependency list or feature table, makes the release
     unknown, which fails closed with the reason;
   - a release the graph excludes does not block retention. Cargo's own resolver
     is not run, so the check can fail on a replacement the full graph would
-    accept (a feature enabled only through another crate's feature is not
-    followed); that is the safe direction. `docs/ADVISORY-LIFECYCLE.md` records
+    accept (a feature enabled only through a feature of another package that
+    depends on the repository crate is not followed); that is the safe
+    direction. `docs/ADVISORY-LIFECYCLE.md` records
     this limit.
 - **One owner per rule.** Each rule below has a single implementation, and every
   path that needs it calls that one:
@@ -311,7 +323,24 @@ flowchart TD
   feature table and an unreadable request; dependencies met, unmet and not
   locked, renamed and dev; and which optional dependencies the default,
   `dep:`, `dep/feature`, `dep?/feature`, chained and implicit features switch
-  on.
+  on; features asked of a locked dependency (offered, absent, a version the
+  requirement excludes, no entry, no table, through the release's own feature,
+  weak, and followed into the dependency's own enabled dependencies). The
+  existing `an optional dependency is needed only when an enabled feature
+  switches it on` case now supplies the locked version's index entry for
+  `net = ["bytes/serde"]`, since that request must now be checked rather than
+  assumed; it also asserts the unknown outcome without the entry.
+- Two public-gate cases for the second-review findings, in
+  `advisory_yanked_retention_test.ts`:
+  - `a feature the repository crate's own [features] table requests of the pin can exclude an older release`
+    (`default = ["smallvec/new_feature"]`, a multi-line default reaching it
+    through a chain, and an off-by-default feature that stays unknown; the
+    control with 1.5.1 offering the feature fails naming 1.5.1);
+  - `a feature the replacement asks of a locked dependency must exist there`
+    (bytes 1.5.0 locked without `new_feature`: unknown; with it, 1.5.1 fails
+    naming it; without the lockfile's crate names the entry is unavailable).
+  `cargo_requirements_test.ts` gains the `[features]` parse (multi-line,
+  unreadable) and `tableRequestedFeatures` cases.
 - Gate cases through `runAdvisoryQualify` with `--manifest` in
   `advisory_qualify_test.ts`:
   - `an older release is judged by the manifest requirement: an allowed one fails, an excluded one passes`;
@@ -383,6 +412,11 @@ flowchart TD
   `fleet_babysitter_chromium_check_4738_test.ts` and `launcher_parity_test.ts`,
   files this PR does not touch.
 
+- Fix for the feature-propagation review: `deno test -A` over the same fourteen
+  files minus `mod_test.ts` and `audit_config_test.ts`, plus the new cases:
+  `ok | 296 passed | 0 failed`. `deno fmt --check`, `deno lint` and
+  `deno check` pass on the changed files.
+
 Not done or not checked:
 
 - The retained yanked finding files no tracking issue, so its recheck date is
@@ -391,11 +425,13 @@ Not done or not checked:
 - There is no fleet template migration, no Dependabot reconciliation, and no
   emergency-exception command.
 - Cargo's resolver is not run. A candidate is judged from the direct
-  dependents' requirements and requested features, its own index dependencies
-  against the candidate lockfile, and the features that switch optional
-  dependencies on, so a replacement that needs another package is reported as
-  unknown rather than eligible, and a feature enabled only through another
-  crate's feature is not followed. The gate workflow does not
+  dependents' requirements and requested features (including the repository
+  crate's own `[features]` table), its own index dependencies against the
+  candidate lockfile, the features that switch optional dependencies on, and the
+  features it asks of locked dependencies, so a replacement that needs another
+  package or a feature a locked package lacks is reported as unknown rather
+  than eligible, and a feature enabled only through a feature of another package
+  that depends on the repository crate is not followed. The gate workflow does not
   yet pass `--manifest` (it runs `deno.lock` inventories only; there is no
   `Cargo.lock` in this repository), so a Rust fleet caller must supply it.
 - No owner-agreed deadline exists.

@@ -26,6 +26,7 @@ import {
 } from "./advisory_lifecycle.ts";
 import {
   checkRetainedYankedCrates,
+  lockedNames,
   lockedVersions,
   retainedCrates,
 } from "./advisory_yanked_retention.ts";
@@ -513,6 +514,7 @@ export async function runAdvisoryQualify(
             dependents: candidate.dependents,
             manifests,
             locked: lockedVersions(candidate.packages),
+            lockedNames: lockedNames(candidate.packages),
           },
         )
         : { failures: [], tracked: [] },

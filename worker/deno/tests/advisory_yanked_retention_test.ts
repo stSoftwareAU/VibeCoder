@@ -847,3 +847,132 @@ Deno.test("an omitted index version or inconsistent yank flag cannot qualify ret
     });
   }
 });
+
+/** The index of smallvec: the yanked pin 1.6.0 and the older 1.5.1, as given. */
+const smallvecIndex = (
+  pin: Partial<CrateIndexEntry>,
+  older: Partial<CrateIndexEntry>,
+  extra: Record<string, Record<string, CrateIndexEntry>> = {},
+) =>
+  index({
+    smallvec: {
+      "1.6.0": {
+        checksum: SUM,
+        yanked: true,
+        dependencies: [],
+        features: {},
+        ...pin,
+      },
+      "1.5.1": {
+        checksum: SUM,
+        yanked: false,
+        dependencies: [],
+        features: {},
+        ...older,
+      },
+    },
+    ...extra,
+  });
+const ELIGIBLE_1_5_1 =
+  "retained yanked crates.io:smallvec@1.6.0 has an eligible replacement 1.5.1 published 2026-12-01T00:00:00.000Z: update to it";
+const INCOMPATIBLE = NO_PATCH.replace(
+  "no-patch, candidate none published n/a, eligible n/a",
+  "incompatible, candidate 1.5.1 published 2026-12-01T00:00:00.000Z, eligible n/a",
+);
+
+Deno.test("a feature the repository crate's own [features] table requests of the pin can exclude an older release", async () => {
+  const manifest = (features: string) =>
+    parseManifestRequirements(
+      `[package]\nname = "app"\n[dependencies]\nsmallvec = "1"\n[features]\n${features}\n`,
+    );
+  const run = (features: string, older: Partial<CrateIndexEntry>) =>
+    checkRetainedYankedCrates(
+      RETAINED,
+      sides("1.6.0"),
+      MIN_AGE,
+      deps(
+        smallvecIndex({ features: { new_feature: [] } }, older),
+        olderListing(OLD),
+      ),
+      { ...EVIDENCE_1, manifests: [manifest(features)] },
+    );
+  const viaDefault = 'default = ["smallvec/new_feature"]';
+  // 1.5.1 lacks the feature the default feature asks for: not a replacement.
+  assertEquals(await run(viaDefault, {}), {
+    failures: [],
+    tracked: [INCOMPATIBLE],
+  });
+  // Control: the same request is met by 1.5.1, which then replaces the pin.
+  assertEquals(
+    await run(viaDefault, { features: { new_feature: [] } }),
+    { failures: [ELIGIBLE_1_5_1], tracked: [] },
+  );
+  // The request reaches the pin through a chain, and over several lines.
+  const chained =
+    'default = [\n  "std", # on\n]\nstd = ["smallvec/new_feature"]';
+  assertEquals((await run(chained, {})).tracked, [INCOMPATIBLE]);
+  // A feature that is not on by default may or may not be active: unknown.
+  const optional = 'default = []\nextra = ["smallvec/new_feature"]';
+  assertEquals((await run(optional, {})).failures.length, 1);
+  assertStringIncludes(
+    (await run(optional, {})).failures[0]!,
+    "Cargo requirements not resolved for candidate 1.5.1",
+  );
+});
+
+Deno.test("a feature the replacement asks of a locked dependency must exist there", async () => {
+  const dependsOnBytes = {
+    dependencies: [{
+      name: "bytes",
+      req: "^1.5",
+      kind: "normal",
+      package: null,
+      features: ["new_feature"],
+    }],
+  };
+  const bytes = (features: Record<string, string[]>) => ({
+    bytes: {
+      "1.5.0": { checksum: SUM, yanked: false, dependencies: [], features },
+    },
+  });
+  const run = (features: Record<string, string[]>) =>
+    checkRetainedYankedCrates(
+      RETAINED,
+      sides("1.6.0"),
+      MIN_AGE,
+      deps(
+        smallvecIndex({}, dependsOnBytes, bytes(features)),
+        olderListing(OLD),
+      ),
+      {
+        ...EVIDENCE_1,
+        locked: new Map([["bytes", ["1.5.0"]]]),
+        lockedNames: new Map([["bytes", "bytes"]]),
+      },
+    );
+  // bytes 1.5.0 does not offer the feature: 1.5.1 is not shown to be usable.
+  assertEquals(await run({}), {
+    failures: [
+      `${UNRESOLVED_1_5_1}its dependency bytes 1.5.0 does not offer feature new_feature`,
+    ],
+    tracked: [],
+  });
+  // Control: it offers the feature, so 1.5.1 replaces the pin.
+  assertEquals(await run({ new_feature: [] }), {
+    failures: [ELIGIBLE_1_5_1],
+    tracked: [],
+  });
+  // Without the lockfile's crate names the dependency's entry is unavailable.
+  const unnamed = await checkRetainedYankedCrates(
+    RETAINED,
+    sides("1.6.0"),
+    MIN_AGE,
+    deps(
+      smallvecIndex({}, dependsOnBytes, bytes({ new_feature: [] })),
+      olderListing(OLD),
+    ),
+    { ...EVIDENCE_1, locked: new Map([["bytes", ["1.5.0"]]]) },
+  );
+  assertEquals(unnamed.failures.length, 1);
+  assertStringIncludes(unnamed.failures[0]!, "index entry of its dependency");
+});

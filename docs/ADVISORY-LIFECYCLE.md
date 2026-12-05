@@ -108,9 +108,18 @@ Behaviour of each job:
   release that needs another package, a different version of a locked one or a
   dependency this check cannot read is unknown, which fails with the reason
   rather than claiming it eligible or excluded. Build and target-specific
-  dependencies count as needed, and a feature enabled only through another
-  crate's feature is not followed, so the check can fail on a replacement the
-  full graph would accept (the safe direction: the PR fails).
+  dependencies count as needed. The features a repository crate's own
+  `[features]` table asks of the pin (`dep/feature` through the default
+  features) count as requested; a feature off by default, or a weak
+  `dep?/feature`, that names the pin is unknown. A feature a release asks of a
+  locked dependency (its own `features = [...]`, or `dep/feature` through its
+  enabled features) must be offered by a locked version that meets the
+  requirement, read from that version's index entry, and so on through that
+  version's enabled dependencies. Where the lockfile's version lacks the
+  feature, the release is unknown, since Cargo would have to move that package.
+  A feature enabled only through a feature of another package that depends on
+  the repository crate is not followed, so the check can fail on a replacement
+  the full graph would accept (the safe direction: the PR fails).
 - `Cargo.lock` records no features, so feature changes are not compared.
 - There is no numerical remediation deadline, because the policy defines none.
 - `assessFixSuitability` accepts an authorised emergency exception, but no
@@ -392,7 +401,7 @@ a candidate only where the actual Cargo graph allows it
 nothing. The lockfile gives each direct dependent of the crate. A repository
 crate's request is read from its `Cargo.toml` (the files passed with
 `--manifest`, including `[workspace.dependencies]` inheritance, renamed
-dependencies and `features`), and a crates.io dependent's from its sparse-index
+dependencies, `features` and the package's own `[features]` table), and a crates.io dependent's from its sparse-index
 `deps` (dev-dependencies of a published crate do not count). The release must:
 
 - satisfy every requirement the lockfile's pinned version satisfies, so an
@@ -402,7 +411,8 @@ dependencies and `features`), and a crates.io dependent's from its sparse-index
   release without one is excluded whatever its version;
 - need only dependencies that the candidate lockfile already meets: its
   non-dev, non-optional dependencies, plus the optional ones the requested and
-  default features switch on.
+  default features switch on, and each feature it asks of such a locked
+  dependency must exist in a locked version meeting its requirement.
 
 A dependent with no manifest, no readable requirement or feature list, a git or
 other-registry source, or a failed index lookup, or a release whose index entry

@@ -164,9 +164,89 @@ Deno.test("an optional dependency is needed only when an enabled feature switche
     usable: null,
     reason: "its feature table is unavailable",
   });
-  // Met by the lockfile, the enabled dependency no longer blocks.
+  // Met by the lockfile, the enabled dependency no longer blocks, once the
+  // locked version is known to offer the feature `net` asks of it.
+  const lockedBytes = new Map([["bytes", ["1.5.0"]]]);
   assertEquals(
-    judge(e, asking("1", ["net"], false), new Map([["bytes", ["1.5.0"]]])),
+    judgeCandidate(
+      "1.5.1",
+      e,
+      asking("1", ["net"], false),
+      lockedBytes,
+      () => entry([], { serde: [] }),
+    ),
+    { usable: true },
+  );
+  // Without that entry the request cannot be checked: unknown.
+  assertEquals(
+    judge(e, asking("1", ["net"], false), lockedBytes).usable,
+    null,
+  );
+  // A request that names no feature of a dependency needs no entry.
+  assertEquals(
+    judge(e, asking("1", ["bytes2"], false), lockedBytes),
+    { usable: true },
+  );
+});
+
+Deno.test("features asked of a locked dependency must be offered by a locked version meeting the requirement", () => {
+  const asksBytes = (extra: Partial<IndexDependency> = {}) =>
+    entry([dep("bytes", { features: ["new_feature"], ...extra })]);
+  const locked: LockedVersions = new Map([["bytes", ["1.4.0", "1.5.0"]]]);
+  const registryOf = (
+    byVersion: Record<string, CrateIndexEntry>,
+  ) =>
+  (crate: string, version: string) =>
+    crate === "bytes" ? byVersion[version] : undefined;
+  const judgeWith = (
+    e: CrateIndexEntry,
+    byVersion: Record<string, CrateIndexEntry>,
+  ) => judgeCandidate("1.5.1", e, asking("1"), locked, registryOf(byVersion));
+  const offering = entry([], { new_feature: [] });
+  assertEquals(judgeWith(asksBytes(), { "1.5.0": offering }), {
+    usable: true,
+  });
+  // The feature is absent where the requirement is met: unknown, not usable.
+  assertEquals(judgeWith(asksBytes(), { "1.5.0": entry([]) }), {
+    usable: null,
+    reason: "its dependency bytes 1.5.0 does not offer feature new_feature",
+  });
+  // A version the requirement does not allow cannot supply it.
+  assertEquals(judgeWith(asksBytes(), { "1.4.0": offering }).usable, null);
+  // No entry, or no table, for the locked version is unknown.
+  assertEquals(judgeWith(asksBytes(), {}).usable, null);
+  assertEquals(
+    judgeWith(asksBytes(), { "1.5.0": entry([], null) }).usable,
+    null,
+  );
+  // Without a registry the entry is unavailable.
+  assertEquals(
+    judgeCandidate("1.5.1", asksBytes(), asking("1"), locked).usable,
+    null,
+  );
+  // A feature of this release that asks the dependency for one counts too.
+  const viaFeature = entry([dep("bytes")], { default: ["bytes/new_feature"] });
+  assertEquals(judgeWith(viaFeature, { "1.5.0": offering }), { usable: true });
+  assertEquals(judgeWith(viaFeature, { "1.5.0": entry([]) }).usable, null);
+  // The weak form asks only when the dependency is on anyway.
+  const weak = entry([dep("bytes", { optional: true })], {
+    default: ["bytes?/new_feature"],
+  });
+  assertEquals(judgeWith(weak, { "1.5.0": entry([]) }), { usable: true });
+  // The dependency's own enabled dependencies must be met in turn.
+  const deep = entry([], {
+    new_feature: ["dep:inner"],
+  });
+  deep.dependencies = [dep("inner", { optional: true })];
+  assertEquals(judgeWith(asksBytes(), { "1.5.0": deep }).usable, null);
+  assertEquals(
+    judgeCandidate(
+      "1.5.1",
+      asksBytes(),
+      asking("1"),
+      new Map([["bytes", ["1.5.0"]], ["inner", ["1.5.2"]]]),
+      registryOf({ "1.5.0": deep }),
+    ),
     { usable: true },
   );
 });

@@ -81,6 +81,12 @@ export interface RequirementEvidence {
   manifests: readonly ManifestRequirements[];
   /** The candidate lockfile's crates.io versions, by normalised crate name. */
   locked: LockedVersions;
+  /**
+   * The crates.io names the lockfile uses, by normalised name: the index is
+   * looked up by the real name. Without it a locked dependency's index entry
+   * is unavailable.
+   */
+  lockedNames?: ReadonlyMap<string, string>;
 }
 
 export type YankedRetentionDeps =
@@ -246,11 +252,13 @@ export async function checkRetainedYankedCrates(
           const entry = Object.hasOwn(lookup.data, version)
             ? lookup.data[version]
             : undefined;
-          const judged = judgeCandidate(
+          const judged = await judgeWithRegistry(
             version,
             entry,
             allowed,
-            evidence?.locked ?? new Map(),
+            evidence,
+            lookups,
+            deps,
           );
           compatible = judged.usable;
           if (judged.reason !== undefined) {
@@ -309,6 +317,61 @@ export async function checkRetainedYankedCrates(
     }
   }
   return { failures: failures.sort(), tracked: tracked.sort() };
+}
+
+/**
+ * {@link judgeCandidate}, fetching the index entry of each locked dependency
+ * the release asks features of. A fetch that fails leaves that entry
+ * unavailable, which judges the release unknown.
+ */
+async function judgeWithRegistry(
+  version: string,
+  entry: CrateIndexEntry | undefined,
+  allowed: CombinedRequests,
+  evidence: RequirementEvidence | undefined,
+  lookups: Map<string, LookupResult<Record<string, CrateIndexEntry>>>,
+  deps: YankedRetentionDeps,
+) {
+  const names = evidence?.lockedNames ?? new Map<string, string>();
+  const missing = new Set<string>();
+  const registry = (crate: string, locked: string) => {
+    const name = names.get(crate);
+    if (name === undefined) return undefined;
+    const found = lookups.get(name);
+    if (found === undefined) {
+      missing.add(name);
+      return undefined;
+    }
+    if ("error" in found) return undefined;
+    return Object.hasOwn(found.data, locked) ? found.data[locked] : undefined;
+  };
+  // Each pass may reach crates that the one before could not see.
+  for (let pass = 0; pass <= names.size; pass++) {
+    missing.clear();
+    const judged = judgeCandidate(
+      version,
+      entry,
+      allowed,
+      evidence?.locked ?? new Map(),
+      registry,
+    );
+    if (missing.size === 0) return judged;
+    for (
+      const [name, found] of await lookupEach(
+        [...missing],
+        (n) => deps.fetchCrateIndex(n),
+      )
+    ) {
+      lookups.set(name, found);
+    }
+  }
+  return judgeCandidate(
+    version,
+    entry,
+    allowed,
+    evidence?.locked ?? new Map(),
+    registry,
+  );
 }
 
 /** What every dependent of a retained crate asks of its replacement. */
@@ -399,6 +462,17 @@ async function allowedVersions(
       return all;
     },
   };
+}
+
+/** The crates.io names of a candidate lockfile's packages, by normalised name. */
+export function lockedNames(
+  packages: readonly LockPackage[],
+): Map<string, string> {
+  return new Map(
+    packages.filter((p) => p.ecosystem === "crates.io").map((
+      p,
+    ) => [normaliseCrateName(p.name), p.name]),
+  );
 }
 
 /** The crates.io versions of a candidate lockfile's packages, by normalised name. */

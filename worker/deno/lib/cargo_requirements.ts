@@ -77,6 +77,11 @@ export interface ManifestRequirements {
   dependencies: ManifestDependency[];
   /** `[workspace.dependencies]` by dependency key. */
   workspace: Map<string, ManifestDependency>;
+  /**
+   * The package's own `[features]` table; empty when it has none, null when an
+   * entry is unreadable (so the features it enables are unknown).
+   */
+  features: Record<string, string[]> | null;
 }
 
 /** Crate names are equal ignoring case and `-` versus `_`. */
@@ -216,6 +221,44 @@ export function indexRequests(
 }
 
 /**
+ * The features of the dependency `key` that a package's own `[features]` table
+ * requests (`key/feature`) through the features on by default. Null when that
+ * cannot be told: the table is unreadable, or a feature that is not on by
+ * default (so on only if something asks for it) or a weak `key?/feature`
+ * request names the dependency, since whether it is active is not established.
+ */
+export function tableRequestedFeatures(
+  table: Record<string, string[]> | null,
+  key: string,
+): string[] | null {
+  if (table === null) return null;
+  const reachable = new Set<string>();
+  const requested = new Set<string>();
+  const queue = Object.hasOwn(table, "default") ? ["default"] : [];
+  while (queue.length > 0) {
+    const name = queue.pop()!;
+    if (reachable.has(name)) continue;
+    reachable.add(name);
+    for (const item of table[name]!) {
+      if (Object.hasOwn(table, item)) queue.push(item);
+      else if (item.startsWith(`${key}?/`)) return null;
+      else if (item.startsWith(`${key}/`)) {
+        requested.add(item.slice(key.length + 1));
+      }
+    }
+  }
+  for (const [name, items] of Object.entries(table)) {
+    if (reachable.has(name)) continue;
+    if (
+      items.some((i) => i.startsWith(`${key}/`) || i.startsWith(`${key}?/`))
+    ) {
+      return null;
+    }
+  }
+  return [...requested];
+}
+
+/**
  * The requests the manifests of the crate named `parent` make of `crate`;
  * null when no manifest is for `parent`, none requests `crate`, or one entry's
  * requirement cannot be read (an inherited entry is read from
@@ -254,9 +297,13 @@ export function manifestRequests(
       }
       if (normaliseCrateName(resolved.crate) !== wanted) continue;
       if (resolved.requirement === null) return null;
+      const stated = entry.inherited ? features : resolved.features;
+      const viaTable = tableRequestedFeatures(manifest.features, entry.key);
       found.push({
         requirement: resolved.requirement,
-        features: entry.inherited ? features : resolved.features,
+        features: stated === null || viaTable === null
+          ? null
+          : [...stated, ...viaTable],
         defaultFeatures: entry.inherited
           ? defaultFeatures
           : resolved.defaultFeatures,
@@ -400,11 +447,13 @@ const DEPENDENCY_TABLES = [
 type Section =
   | { kind: "other" }
   | { kind: "package" }
+  | { kind: "features" }
   | { kind: "table"; workspace: boolean }
   | { kind: "subtable"; workspace: boolean; key: string };
 
 function classifyHeader(keys: string[]): Section {
   if (keys.length === 1 && keys[0] === "package") return { kind: "package" };
+  if (keys.length === 1 && keys[0] === "features") return { kind: "features" };
   let rest = keys;
   let workspace = false;
   if (rest[0] === "workspace") {
@@ -434,7 +483,9 @@ export function parseManifestRequirements(text: string): ManifestRequirements {
     packageName: null,
     dependencies: [],
     workspace: new Map(),
+    features: {},
   };
+  let pending: { key: string; text: string } | null = null;
   let section: Section = { kind: "other" };
   let fields = new Map<string, Fields>();
   let subtable: Fields = {};
@@ -458,6 +509,15 @@ export function parseManifestRequirements(text: string): ManifestRequirements {
   for (const rawLine of text.split("\n")) {
     const line = stripComment(rawLine).trim();
     if (line === "") continue;
+    if (pending !== null) {
+      // The rest of a multi-line `[features]` array.
+      pending.text += ` ${line}`;
+      if (line.endsWith("]")) {
+        addFeature(result, pending.key, pending.text);
+        pending = null;
+      }
+      continue;
+    }
     if (line.startsWith("[")) {
       finish();
       const close = line.lastIndexOf("]");
@@ -474,7 +534,12 @@ export function parseManifestRequirements(text: string): ManifestRequirements {
     const key = stringValue(assignment[1]!) ?? assignment[1]!;
     const sub = assignment[2];
     const value = assignment[3]!.trim();
-    if (section.kind === "package") {
+    if (section.kind === "features") {
+      if (sub !== undefined) result.features = null;
+      else if (value.startsWith("[") && !value.endsWith("]")) {
+        pending = { key, text: value };
+      } else addFeature(result, key, value);
+    } else if (section.kind === "package") {
       if (key === "name" && sub === undefined) {
         result.packageName = stringValue(value);
       }
@@ -497,5 +562,18 @@ export function parseManifestRequirements(text: string): ManifestRequirements {
     }
   }
   finish();
+  // A `[features]` array left open is unreadable.
+  if (pending !== null) result.features = null;
   return result;
+}
+
+/** Record one `[features]` entry; an entry that is not a string array makes the table unreadable. */
+function addFeature(
+  result: ManifestRequirements,
+  name: string,
+  value: string,
+): void {
+  const items = stringArray(value);
+  if (items === null || name === "__proto__") result.features = null;
+  else if (result.features !== null) result.features[name] = items;
 }

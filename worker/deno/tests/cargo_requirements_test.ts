@@ -8,6 +8,7 @@ import {
   manifestRequests,
   parseManifestRequirements,
   requestsOfPinned,
+  tableRequestedFeatures,
   versionMatchesRequirement,
 } from "../lib/cargo_requirements.ts";
 
@@ -216,4 +217,51 @@ Deno.test("parseManifestRequirements marks an unreadable entry with no requireme
   );
   assertEquals(manifest.dependencies[0]!.requirement, null);
   assertEquals(manifest.dependencies.at(-1)!.requirement, "2");
+});
+
+Deno.test("a package's [features] table requests features of a dependency, in one or several lines", () => {
+  const manifest = parseManifestRequirements(
+    '[package]\nname = "a"\n[dependencies]\nwidget = "1"\n[features]\ndefault = [\n  "std", # comment\n  "other",\n]\nstd = ["widget/new_feature"]\nother = []\n',
+  );
+  assertEquals(manifest.features, {
+    default: ["std", "other"],
+    std: ["widget/new_feature"],
+    other: [],
+  });
+  assertEquals(manifestRequests([manifest], "a", "widget"), [
+    request("1", ["new_feature"]),
+  ]);
+  // Unreadable entries make the table unknown, and the request with it.
+  for (const bad of ["default = 1", "default.x = []", 'default = ["a"']) {
+    const odd = parseManifestRequirements(
+      `[package]\nname = "a"\n[dependencies]\nwidget = "1"\n[features]\n${bad}\n`,
+    );
+    assertEquals(odd.features, null);
+    assertEquals(manifestRequests([odd], "a", "widget"), [
+      request("1", null),
+    ]);
+  }
+});
+
+Deno.test("tableRequestedFeatures follows the default features and doubts any other mention", () => {
+  assertEquals(tableRequestedFeatures({}, "widget"), []);
+  assertEquals(
+    tableRequestedFeatures(
+      { default: ["a"], a: ["widget/x", "widget/y"] },
+      "widget",
+    ),
+    ["x", "y"],
+  );
+  // `dep:widget` and another crate's feature request nothing.
+  assertEquals(
+    tableRequestedFeatures({ default: ["dep:widget", "gadget/x"] }, "widget"),
+    [],
+  );
+  // Off by default, or weak: whether it is active is not established.
+  assertEquals(tableRequestedFeatures({ extra: ["widget/x"] }, "widget"), null);
+  assertEquals(
+    tableRequestedFeatures({ default: ["widget?/x"] }, "widget"),
+    null,
+  );
+  assertEquals(tableRequestedFeatures(null, "widget"), null);
 });
