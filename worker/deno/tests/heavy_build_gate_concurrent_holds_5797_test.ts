@@ -175,6 +175,50 @@ Deno.test("concurrent holds - a lane's own cache credit does not cover another l
   });
 });
 
+Deno.test("concurrent holds - another lane's admission does not prune a held lane's idle cache (Issue #5797)", async () => {
+  await withCargoCheckouts(2, (dirs) => {
+    const [laneA, laneB] = dirs as [string, string];
+    const host: Host = { gb: 84.5 };
+    return armed(host, async () => {
+      // Lane A's 15 GB cache was last written 30 minutes ago: idle by age alone.
+      const laneACache: EphemeralTargetDir = {
+        path: cargoTargetDirForCheckout(laneA),
+        bytes: 15 * GB,
+        lastWriteMs: NOW - 30 * 60_000,
+      };
+      const removed: string[] = [];
+      const root: EphemeralRootDeps = {
+        ...fakeRoot([laneACache]),
+        removeDir: (path) => {
+          removed.push(path);
+          return Promise.resolve();
+        },
+      };
+      assertEquals(
+        await parkInFlightBuild(laneA, root, undefined, { holdHeadroom: true }),
+        null,
+      );
+      // 83.0 − 25.0 held = 58.0 GB, 13 GB short of 71: pruning A's cache would cover it.
+      host.gb = 83;
+      const parked = await parkInFlightBuild(laneB, root, undefined, {
+        holdHeadroom: true,
+      });
+      if (parked === null) throw new Error("expected the second lane parked");
+      assertStringIncludes(parked, HOLD_NOTE);
+      assertStringIncludes(parked, "recent sibling caches 15.0 GB");
+      assertEquals(removed, []);
+      // Positive control: once A's run ends, its idle cache is prunable again.
+      releaseCargoBuildHeadroom(laneA);
+      host.gb = 60;
+      assertEquals(
+        await parkInFlightBuild(laneB, root, undefined, { holdHeadroom: true }),
+        null,
+      );
+      assertEquals(removed, [laneACache.path]);
+    });
+  });
+});
+
 Deno.test("concurrent holds - a healthy host admits both lanes while the first holds its headroom (Issue #5797)", async () => {
   await withCargoCheckouts(2, (dirs) => {
     const [laneA, laneB] = dirs as [string, string];

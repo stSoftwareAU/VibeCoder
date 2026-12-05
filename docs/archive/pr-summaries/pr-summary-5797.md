@@ -47,9 +47,14 @@ host also needs that host. Neither is reachable from this container. Part of
   towards deferring.
 - The hold is the full 25 GB for the whole run, marked `SIMPLE-ON-PURPOSE`. It
   does not shrink as the build consumes space, so a second lane is deferred more
-  readily. The floor, the 25 GB headroom, WIP preservation and the pruning rules
-  (idle sibling caches only, never the checkout's own or one written in the last
-  20 minutes) are unchanged.
+  readily. The floor, the 25 GB headroom and WIP preservation are unchanged.
+- A hold raises other lanes' shortfall, and a non-dry-run admission covers a
+  shortfall by pruning idle sibling caches. So a checkout that holds headroom
+  has its cache treated as active, whatever its last write time: it is counted
+  with the recent sibling caches and never pruned. Another lane's admission is
+  deferred instead of deleting a live run's cache. Pruning otherwise still takes
+  only idle sibling caches, never the checkout's own or one written in the last
+  20 minutes.
 - Assumptions:
   - Holds in separate worker processes or containers on one host do not see each
     other. The lanes concerned share a process (`lane_worktree.ts`).
@@ -125,11 +130,13 @@ Issue numbers this diff cites:
   unavailable/in-progress readings (not falsely zero); verify active-cache
   exclusion and concurrency safety." — evidence:
   `worker/deno/tests/host_disk_root_age_5797_test.ts::Issue #5797 - the refresh names the age of the last completed root figure`,
-  `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts::concurrent holds - two lanes started together at 84.5 GB admit exactly one (Issue #5797)`
-  — reviewer: partial — reason: the in-progress reading is no longer a bare zero
-  and concurrency within one process is tested. Growth is still not attributed
-  across rootfs, store and caches. The active-cache exclusion is unchanged and
-  covered only by the existing #3178 and #4423 tests.
+  `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts::concurrent holds - two lanes started together at 84.5 GB admit exactly one (Issue #5797)`,
+  `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts::concurrent holds - another lane's admission does not prune a held lane's idle cache (Issue #5797)`
+  — reviewer: partial — reason: the in-progress reading is no longer a bare
+  zero, a held lane's cache is excluded from pruning, and concurrency within one
+  process is tested; growth is still not attributed across rootfs, store, caches
+  and work volume, and holds in separate processes or containers do not see each
+  other.
 - **missing** — "Verify launcher parity and a subsequent real affected-host
   Rust-heavy cycle completing without a host-disk park. If the actual cause is
   already covered by a landed change, prove the deployed version and successful
@@ -139,7 +146,8 @@ Issue numbers this diff cites:
 - **met** — "Keep the existing protective floor and WIP preservation; no
   destructive unverified host cleanup." — evidence:
   `worker/deno/lib/heavy_build_gate.ts` (floor and headroom arithmetic
-  unchanged; holds only add to the shortfall),
+  unchanged; a holding checkout's cache is never a prune candidate),
+  `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts::concurrent holds - another lane's admission does not prune a held lane's idle cache (Issue #5797)`,
   `worker/deno/tests/heavy_build_gate_in_flight_4423_test.ts`,
   `worker/deno/tests/execute_phase_host_disk_park_5077_test.ts` — reviewer: met
 - **unrequested** — `heavyBuildAdmission` and `shouldSkipEphemeralCargoBuild`
@@ -180,6 +188,13 @@ Issue numbers this diff cites:
 - New `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts`:
   - The 84.5 GB lanes (second lane refused with the hold note; admitted after
     release) and the 77.6/70.2 GB lanes with a 10 GB own-cache credit.
+  - Another lane's admission does not prune a held lane's idle cache: lane A is
+    admitted at 84.5 GB with a 15 GB cache last written 30 minutes ago; lane B
+    at 83.0 GB is parked, nothing is removed, and the report counts A's cache
+    with the recent sibling caches. After A's hold is released, B at 60 GB
+    prunes that cache and is admitted. Red on the previous head
+    (`FAILED | 0 passed | 1 failed`; B was admitted by deleting A's cache),
+    green now.
   - A healthy 200/190 GB host admits both lanes.
   - Two lanes started together admit exactly one.
   - A refused lane leaves only one other hold.
@@ -195,6 +210,12 @@ Issue numbers this diff cites:
   on base (`2 passed | 1 failed`), green after. The unmeasured and failed cases
   pin unchanged wording.
 - No existing test was edited.
+- After the held-cache fix: the concurrent-holds file `11 passed | 0 failed`;
+  all `heavy_build_gate_*` files with
+  `execute_phase_host_disk_park_5077_test.ts`, `host_disk_root_age_5797_test.ts`
+  and `claude_runner_host_disk_4390_test.ts`: `ok | 86 passed | 0 failed`.
+  `deno check` and `deno lint` clean on both changed files. The full
+  `./quality.sh` was not re-run in this pass; the worker re-runs it.
 - The 12 touched or related files (the two new ones, the heavy_build_gate 3178,
   4413, 4423, reservations-5105 and agent-release-5105 files,
   `ephemeral_root_telemetry_5105_test.ts`, `host_disk_test.ts`,

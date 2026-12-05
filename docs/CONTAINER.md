@@ -1965,8 +1965,10 @@ build artefacts.
   concurrent admission checked in that window counts it, which errs towards
   deferring (Issue #5797).
   Short of the headroom, other checkouts' target directories are pruned,
-  largest first, skipping any written to in the last 20 minutes and the
-  building checkout's own incremental cache. The report separates own, recent
+  largest first, skipping any written to in the last 20 minutes, any whose
+  checkout holds headroom (its agent run is live, however long ago the cache
+  was last written; Issue #5797) and the building checkout's own incremental
+  cache. The report separates own, recent
   sibling and idle sibling cache sizes. A missing cache root is empty; other
   read errors remain visible. Dry runs explicitly report that no files were
   removed, and deleted guest bytes are labelled reusable inside the guest,

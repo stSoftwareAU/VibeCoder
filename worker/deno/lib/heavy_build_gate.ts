@@ -325,18 +325,24 @@ export function deferralSkipsCargoForMerge(
  */
 const cargoHeadroomHolds = new Map<string, number>();
 
-/** The headroom and count of admitted cargo builds in other checkouts (Issue #5797). */
-function heldByOtherCargoBuilds(
-  checkoutPath: string,
-): { bytes: number; count: number } {
+/** Headroom held by admitted cargo builds in other checkouts (Issue #5797). */
+export interface OtherCargoBuildHolds {
+  bytes: number;
+  count: number;
+  /** The holding checkouts: their builds are live, so their caches are never pruned. */
+  checkoutPaths?: string[];
+}
+
+/** The headroom, count and paths of admitted cargo builds in other checkouts (Issue #5797). */
+function heldByOtherCargoBuilds(checkoutPath: string): OtherCargoBuildHolds {
   let bytes = 0;
-  let count = 0;
+  const checkoutPaths: string[] = [];
   for (const [key, held] of cargoHeadroomHolds) {
     if (key === checkoutPath) continue;
     bytes += held;
-    count += 1;
+    checkoutPaths.push(key);
   }
-  return { bytes, count };
+  return { bytes, count: checkoutPaths.length, checkoutPaths };
 }
 
 /**
@@ -355,8 +361,9 @@ export function releaseCargoBuildHeadroom(checkoutPath: string): void {
  * directories are removed, largest first, until the shortfall is covered;
  * still short, `proceed` is false and {@link heavyBuildAdmission} turns the
  * sync into a merge-only one (Issue #4326). The checkout's own directories
- * (its incremental cache) and any written to recently (another slot's build
- * in progress) are never pruned. With `creditOwnCache`, the bytes already in
+ * (its incremental cache) and any written to recently or held by another
+ * admitted build (another slot's build in progress, Issue #5797) are never
+ * pruned. With `creditOwnCache`, the bytes already in
  * the checkout's own directories count towards the headroom, capped at it, so
  * the floor itself is never relaxed (Issue #4423). With `dryRun`, nothing is
  * removed: the verdict is the one a real run would reach if every removal
@@ -371,7 +378,7 @@ export async function enforceEphemeralCargoBudget(
     root?: string;
     creditOwnCache?: boolean;
     dryRun?: boolean;
-    otherBuildHolds?: { bytes: number; count: number };
+    otherBuildHolds?: OtherCargoBuildHolds;
   },
   deps: EphemeralRootDeps,
 ): Promise<CargoBudgetVerdict> {
@@ -423,11 +430,17 @@ export async function enforceEphemeralCargoBudget(
 
   const key = checkoutKey(input.checkoutPath, root);
   const now = deps.nowMs();
+  // Issue #5797: a checkout holding headroom has a live agent run, so its cache
+  // is active however long ago it was last written, and is never pruned.
+  const heldKeys = (input.otherBuildHolds?.checkoutPaths ?? [])
+    .map((path) => checkoutKey(path, root));
+  const isActiveSibling = (d: EphemeralTargetDir) =>
+    now - d.lastWriteMs < EPHEMERAL_TARGET_IN_USE_MS ||
+    heldKeys.some((held) => belongsTo(d.path, held));
   const ownBytes = dirs.filter((d) => belongsTo(d.path, key))
     .reduce((sum, d) => sum + d.bytes, 0);
   const recentBytes = dirs.filter((d) =>
-    !belongsTo(d.path, key) &&
-    now - d.lastWriteMs < EPHEMERAL_TARGET_IN_USE_MS
+    !belongsTo(d.path, key) && isActiveSibling(d)
   )
     .reduce((sum, d) => sum + d.bytes, 0);
   const idleBytes = dirs.reduce((sum, d) => sum + d.bytes, 0) - ownBytes -
@@ -457,7 +470,7 @@ export async function enforceEphemeralCargoBudget(
   }
   const candidates = dirs
     .filter((d) => !belongsTo(d.path, key))
-    .filter((d) => now - d.lastWriteMs >= EPHEMERAL_TARGET_IN_USE_MS)
+    .filter((d) => !isActiveSibling(d))
     .sort((a, b) => b.bytes - a.bytes);
 
   let pruned = 0;
@@ -574,7 +587,7 @@ async function admissionFromReading(
   deps: EphemeralRootDeps,
   options: {
     creditOwnCache?: boolean;
-    otherBuildHolds?: { bytes: number; count: number };
+    otherBuildHolds?: OtherCargoBuildHolds;
   },
 ): Promise<HeavyBuildAdmission> {
   const low = judgeHostDiskForBuild(reading);
