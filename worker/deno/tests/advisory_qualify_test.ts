@@ -1455,7 +1455,12 @@ Deno.test("a release whose dependency the lockfile does not meet stays unknown r
       bytes: index,
     });
   const bytes = (version: string) => ({
-    [version]: { checksum: CRATE_CHECKSUM, yanked: false },
+    [version]: {
+      checksum: CRATE_CHECKSUM,
+      yanked: false,
+      dependencies: [],
+      features: {},
+    },
   });
   // bytes 1.4.0 is locked: 1.6.1 would need another package, so it is unknown.
   const unmet = await runWithManifest(

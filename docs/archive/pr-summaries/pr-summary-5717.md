@@ -83,19 +83,27 @@ still partial or missing (see below). Part of #5717.
     `dep?/feature` only when the dependency is on) must be offered by a locked
     version meeting the requirement, read from that version's index entry
     (fetched by the lockfile's real crate name) and followed through that
-    version's own enabled dependencies. Where it is absent the release is
+    version's own enabled dependencies. The defaults a release's edge keeps
+    count as well (another dependent may have turned a locked package's
+    defaults off), so a package those defaults switch on that the lockfile
+    lacks makes the release unknown. Where a feature is absent the release is
     unknown, not eligible: Cargo would have to move that package. A missing
     entry or feature table is unknown too;
+  - the features a crates.io dependent's own `[features]` table asks of the
+    retained crate (`dep/feature`, `dep?/feature`) are requested only when that
+    dependent's features are active, so they are resolved from the dependent's
+    own dependents in the lockfile (their requested features and defaults,
+    through the table's chains), recursively. Unrecorded dependents, an
+    unreadable request or a cycle leave the release unknown; a dependent whose
+    table never names the retained crate needs no such record;
   - a dependent with no manifest, no readable requirement or feature list, a
     git or other registry source, or a failed index lookup, or a release whose
     index entry lacks its dependency list or feature table, makes the release
     unknown, which fails closed with the reason;
   - a release the graph excludes does not block retention. Cargo's own resolver
     is not run, so the check can fail on a replacement the full graph would
-    accept (a feature enabled only through a feature of another package that
-    depends on the repository crate is not followed); that is the safe
-    direction. `docs/ADVISORY-LIFECYCLE.md` records
-    this limit.
+    accept (the safe direction, never the reverse). `docs/ADVISORY-LIFECYCLE.md`
+    records this limit.
 - **One owner per rule.** Each rule below has a single implementation, and every
   path that needs it calls that one:
   - selection: `assessFixSuitability`;
@@ -339,6 +347,16 @@ flowchart TD
   - `a feature the replacement asks of a locked dependency must exist there`
     (bytes 1.5.0 locked without `new_feature`: unknown; with it, 1.5.1 fails
     naming it; without the lockfile's crate names the entry is unavailable).
+  - `a feature a registry parent's [features] table asks of the pin is resolved through the parent's own activation`
+    (app -> widget -> smallvec, widget's `default = ["smallvec/new_feature"]`:
+    1.5.1 lacking the feature passes tracked as incompatible; the controls
+    with 1.5.1 offering it, or app turning widget's defaults off, fail naming
+    1.5.1; an explicitly enabled widget feature asks too; widget with no
+    recorded dependents is unknown, and a table that never names smallvec needs
+    none);
+  - `the default features a replacement asks of a locked dependency need the packages those defaults switch on`
+    (bytes locked without the `extra` its default feature enables: unknown;
+    controls with the edge's defaults off or `extra` locked fail naming 1.5.1).
   `cargo_requirements_test.ts` gains the `[features]` parse (multi-line,
   unreadable) and `tableRequestedFeatures` cases.
 - Gate cases through `runAdvisoryQualify` with `--manifest` in
@@ -417,6 +435,20 @@ flowchart TD
   `ok | 296 passed | 0 failed`. `deno fmt --check`, `deno lint` and
   `deno check` pass on the changed files.
 
+- Fix for the registry-parent and default-feature review: the eligibility
+  helper now also checks the packages a locked dependency's default features
+  switch on, and the retention check resolves a crates.io parent's active
+  features before counting the features its table asks of the retained crate.
+  Existing eligibility and gate fixtures that gave a locked dependency no index
+  entry now supply `dependencies: []` and `features: {}` (the real index always
+  carries them). The helper's own test case "a request that names no feature
+  of a dependency needs no entry" became "an edge that keeps the dependency's
+  defaults needs its entry"; both cases were added by this PR, so no base test
+  changed. The two new public-gate cases fail on the previous head and pass now.
+  `deno test -A` over the twelve advisory, Cargo and index test files:
+  `ok | 299 passed | 0 failed`; `deno fmt --check`, `deno lint`, `deno check`
+  and markdownlint pass on the changed files.
+
 Not done or not checked:
 
 - The retained yanked finding files no tracking issue, so its recheck date is
@@ -430,8 +462,7 @@ Not done or not checked:
   candidate lockfile, the features that switch optional dependencies on, and the
   features it asks of locked dependencies, so a replacement that needs another
   package or a feature a locked package lacks is reported as unknown rather
-  than eligible, and a feature enabled only through a feature of another package
-  that depends on the repository crate is not followed. The gate workflow does not
+  than eligible. The gate workflow does not
   yet pass `--manifest` (it runs `deno.lock` inventories only; there is no
   `Cargo.lock` in this repository), so a Rust fleet caller must supply it.
 - No owner-agreed deadline exists.

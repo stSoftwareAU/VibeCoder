@@ -115,11 +115,17 @@ Behaviour of each job:
   locked dependency (its own `features = [...]`, or `dep/feature` through its
   enabled features) must be offered by a locked version that meets the
   requirement, read from that version's index entry, and so on through that
-  version's enabled dependencies. Where the lockfile's version lacks the
-  feature, the release is unknown, since Cargo would have to move that package.
-  A feature enabled only through a feature of another package that depends on
-  the repository crate is not followed, so the check can fail on a replacement
-  the full graph would accept (the safe direction: the PR fails).
+  version's enabled dependencies; the defaults a release's edge keeps count
+  too, since another dependent may have turned a locked package's defaults off,
+  so a package those defaults switch on that the lockfile lacks makes the
+  release unknown. Where the lockfile's version lacks the feature, the release
+  is unknown, since Cargo would have to move that package. The features a
+  crates.io parent's `[features]` table asks of the pin (`dep/feature`,
+  `dep?/feature`) count when that parent's own features are active: they are
+  resolved from the parent's dependents in the lockfile (its requested
+  features, its defaults, and its table's chains). A parent whose dependents are
+  not recorded or whose requests are unreadable leaves the release unknown. A
+  parent's table that never names the pin needs no such record.
 - `Cargo.lock` records no features, so feature changes are not compared.
 - There is no numerical remediation deadline, because the policy defines none.
 - `assessFixSuitability` accepts an authorised emergency exception, but no

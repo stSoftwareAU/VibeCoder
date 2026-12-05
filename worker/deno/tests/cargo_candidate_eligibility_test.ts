@@ -53,11 +53,14 @@ const entry = (
   ...(features === null ? {} : { features }),
 });
 
+/** A locked crate whose index entry has no dependencies and no features. */
+const BARE = () => entry([], {});
+
 const judge = (
   e: CrateIndexEntry | undefined,
   asked: CombinedRequests = asking("1"),
   locked: LockedVersions = NONE,
-) => judgeCandidate("1.5.1", e, asked, locked);
+) => judgeCandidate("1.5.1", e, asked, locked, BARE);
 
 Deno.test("a release the requirement excludes is unusable and one it cannot read is unknown", () => {
   assertEquals(judge(entry([]), asking("2")), { usable: false });
@@ -179,14 +182,60 @@ Deno.test("an optional dependency is needed only when an enabled feature switche
   );
   // Without that entry the request cannot be checked: unknown.
   assertEquals(
-    judge(e, asking("1", ["net"], false), lockedBytes).usable,
+    judgeCandidate("1.5.1", e, asking("1", ["net"], false), lockedBytes).usable,
     null,
   );
-  // A request that names no feature of a dependency needs no entry.
+  // An edge that keeps the dependency's defaults needs its entry, even when it
+  // names no feature; one that turns them off and names none does not.
   assertEquals(
-    judge(e, asking("1", ["bytes2"], false), lockedBytes),
+    judgeCandidate("1.5.1", e, asking("1", ["bytes2"], false), lockedBytes)
+      .usable,
+    null,
+  );
+  assertEquals(
+    judgeCandidate(
+      "1.5.1",
+      entry([dep("bytes", { optional: true, defaultFeatures: false })], table),
+      asking("1", ["bytes2"], false),
+      lockedBytes,
+    ),
     { usable: true },
   );
+});
+
+Deno.test("the default features a release asks of a locked dependency can need a package the lockfile lacks", () => {
+  const extra = dep("extra", { optional: true, req: "^1" });
+  const bytes = (dependencies: IndexDependency[]) => () =>
+    entry(dependencies, { default: ["extra"] });
+  const judgeWith = (
+    edge: Partial<IndexDependency>,
+    locked: LockedVersions,
+    registry: () => CrateIndexEntry,
+  ) =>
+    judgeCandidate(
+      "1.5.1",
+      entry([dep("bytes", edge)]),
+      asking("1"),
+      locked,
+      registry,
+    );
+  const lockedBytes: LockedVersions = new Map([["bytes", ["1.5.0"]]]);
+  // bytes' default feature switches on `extra`, which the lockfile lacks.
+  assertEquals(judgeWith({}, lockedBytes, bytes([extra])).usable, null);
+  // Controls: defaults off on the edge, or `extra` locked, or no `extra` at all.
+  assertEquals(
+    judgeWith({ defaultFeatures: false }, lockedBytes, bytes([extra])),
+    { usable: true },
+  );
+  assertEquals(
+    judgeWith(
+      {},
+      new Map([["bytes", ["1.5.0"]], ["extra", ["1.0.0"]]]),
+      bytes([extra]),
+    ),
+    { usable: true },
+  );
+  assertEquals(judgeWith({}, lockedBytes, bytes([])), { usable: true });
 });
 
 Deno.test("features asked of a locked dependency must be offered by a locked version meeting the requirement", () => {
@@ -197,7 +246,11 @@ Deno.test("features asked of a locked dependency must be offered by a locked ver
     byVersion: Record<string, CrateIndexEntry>,
   ) =>
   (crate: string, version: string) =>
-    crate === "bytes" ? byVersion[version] : undefined;
+    crate === "bytes"
+      ? byVersion[version]
+      : crate === "inner"
+      ? entry([], {})
+      : undefined;
   const judgeWith = (
     e: CrateIndexEntry,
     byVersion: Record<string, CrateIndexEntry>,

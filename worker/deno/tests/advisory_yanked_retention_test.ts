@@ -13,6 +13,7 @@ import {
   type RetentionSide,
   type YankedRetentionDeps,
 } from "../lib/advisory_yanked_retention.ts";
+import type { CargoDependent } from "../lib/cargo_lock_inventory.ts";
 import type { CrateIndexEntry } from "../lib/crates_sparse_index.ts";
 import type { LockPackage } from "../lib/deno_lock_inventory.ts";
 import type { RegistryVersionInfo } from "../lib/osv_advisory_scan.ts";
@@ -712,6 +713,7 @@ Deno.test("an older release is judged by every dependent: a registry parent's in
     checksum: SUM,
     yanked: false,
     dependencies: [{ name: "smallvec", req, kind: "normal", package: null }],
+    features: {},
   });
   const check = (req: string) =>
     checkRetainedYankedCrates(
@@ -975,4 +977,165 @@ Deno.test("a feature the replacement asks of a locked dependency must exist ther
   );
   assertEquals(unnamed.failures.length, 1);
   assertStringIncludes(unnamed.failures[0]!, "index entry of its dependency");
+});
+
+Deno.test("a feature a registry parent's [features] table asks of the pin is resolved through the parent's own activation", async () => {
+  // app -> widget 1.0.0 -> smallvec; widget's default feature asks smallvec for new_feature.
+  const widget = (features: Record<string, string[]>): CrateIndexEntry => ({
+    checksum: SUM,
+    yanked: false,
+    dependencies: [{
+      name: "smallvec",
+      req: "1",
+      kind: "normal",
+      package: null,
+    }],
+    features,
+  });
+  const dependents = (
+    recordsApp = true,
+  ): RequirementEvidence["dependents"] => {
+    const map = new Map<string, CargoDependent[]>([[
+      "smallvec@1.6.0",
+      [{ name: "widget", version: "1.0.0", origin: "crates.io" as const }],
+    ]]);
+    if (recordsApp) {
+      map.set("widget@1.0.0", [
+        { name: "app", version: "0.1.0", origin: "path" as const },
+      ]);
+    }
+    return map;
+  };
+  const app = (requirement: string) =>
+    parseManifestRequirements(
+      `[package]\nname = "app"\n[dependencies]\nwidget = ${requirement}\n`,
+    );
+  const run = (
+    older: Partial<CrateIndexEntry>,
+    features: Record<string, string[]>,
+    options: { manifest?: string; dependents?: boolean } = {},
+  ) =>
+    checkRetainedYankedCrates(
+      RETAINED,
+      sides("1.6.0"),
+      MIN_AGE,
+      deps(
+        smallvecIndex({ features: { new_feature: [] } }, older, {
+          widget: { "1.0.0": widget(features) },
+        }),
+        olderListing(OLD),
+      ),
+      {
+        ...EVIDENCE_1,
+        dependents: dependents(options.dependents),
+        manifests: [app(options.manifest ?? '"1"')],
+      },
+    );
+  const viaDefault = { default: ["smallvec/new_feature"] };
+  // The parent's defaults are on and ask for a feature 1.5.1 lacks.
+  assertEquals(await run({}, viaDefault), {
+    failures: [],
+    tracked: [INCOMPATIBLE],
+  });
+  // Control: 1.5.1 offers it, so it replaces the pin.
+  assertEquals(await run({ features: { new_feature: [] } }, viaDefault), {
+    failures: [ELIGIBLE_1_5_1],
+    tracked: [],
+  });
+  // Control: app turns the parent's defaults off, so nothing asks for the feature.
+  assertEquals(
+    await run({}, viaDefault, {
+      manifest: '{ version = "1", default-features = false }',
+    }),
+    { failures: [ELIGIBLE_1_5_1], tracked: [] },
+  );
+  // A parent feature that app enables explicitly asks for it too.
+  assertEquals(
+    await run({}, { net: ["smallvec/new_feature"] }, {
+      manifest:
+        '{ version = "1", default-features = false, features = ["net"] }',
+    }),
+    { failures: [], tracked: [INCOMPATIBLE] },
+  );
+  // Without a record of the parent's own dependents its activation is unknown.
+  const unknown = await run({}, viaDefault, { dependents: false });
+  assertEquals(unknown.tracked, []);
+  assertStringIncludes(
+    unknown.failures[0]!,
+    "widget@1.0.0: features of it that ask for smallvec are not established: the lockfile records no dependent of it",
+  );
+  // A parent whose table names smallvec nowhere needs no activation record.
+  assertEquals(await run({}, {}, { dependents: false }), {
+    failures: [ELIGIBLE_1_5_1],
+    tracked: [],
+  });
+});
+
+Deno.test("the default features a replacement asks of a locked dependency need the packages those defaults switch on", async () => {
+  const bytes = (edge: { defaultFeatures?: boolean }) =>
+    smallvecIndex({}, {
+      dependencies: [{
+        name: "bytes",
+        req: "^1.5",
+        kind: "normal",
+        package: null,
+        ...edge,
+      }],
+    }, {
+      bytes: {
+        "1.5.0": {
+          checksum: SUM,
+          yanked: false,
+          dependencies: [{
+            name: "extra",
+            req: "1",
+            kind: "normal",
+            package: null,
+            optional: true,
+          }],
+          features: { default: ["extra"] },
+        },
+      },
+      extra: {
+        "1.0.0": {
+          checksum: SUM,
+          yanked: false,
+          dependencies: [],
+          features: {},
+        },
+      },
+    });
+  const run = (
+    edge: { defaultFeatures?: boolean },
+    locked: [string, string[]][],
+  ) =>
+    checkRetainedYankedCrates(
+      RETAINED,
+      sides("1.6.0"),
+      MIN_AGE,
+      deps(bytes(edge), olderListing(OLD)),
+      {
+        ...EVIDENCE_1,
+        locked: new Map([["bytes", ["1.5.0"]], ...locked]),
+        lockedNames: new Map([["bytes", "bytes"], ["extra", "extra"]]),
+      },
+    );
+  // bytes is locked without `extra`, which its default feature would switch on.
+  const lacking = await run({}, []);
+  assertEquals(lacking.tracked, []);
+  assertEquals(lacking.failures.length, 1);
+  assertStringIncludes(lacking.failures[0]!, UNRESOLVED_1_5_1);
+  assertStringIncludes(
+    lacking.failures[0]!,
+    "bytes 1.5.0: its dependency extra 1 cannot be matched to the lockfile",
+  );
+  // Controls: the edge turns defaults off, or `extra` is locked.
+  assertEquals(await run({ defaultFeatures: false }, []), {
+    failures: [ELIGIBLE_1_5_1],
+    tracked: [],
+  });
+  assertEquals(await run({}, [["extra", ["1.0.0"]]]), {
+    failures: [ELIGIBLE_1_5_1],
+    tracked: [],
+  });
 });

@@ -48,12 +48,13 @@ import {
 import type { CargoDependent } from "./cargo_lock_inventory.ts";
 import {
   type CombinedRequests,
+  enabledFeatures,
   judgeCandidate,
   type LockedVersions,
 } from "./cargo_candidate_eligibility.ts";
 import {
   type CrateRequest,
-  indexRequests,
+  type IndexDependency,
   manifestRequests,
   type ManifestRequirements,
   normaliseCrateName,
@@ -374,21 +375,21 @@ async function judgeWithRegistry(
   );
 }
 
-/** What every dependent of a retained crate asks of its replacement. */
 type AllowedVersions = CombinedRequests | { reason: string };
 
 /**
- * The requirements on `pkg` from every package of the candidate lockfile that
- * depends on it: a repository crate's from its `Cargo.toml`, a crates.io
- * crate's from its sparse-index entry. Any dependent whose requirement is not
- * available makes the result unknown.
+ * What every dependent of `pkg` asks of it, each request's features including
+ * the ones its dependent's own `[features]` table asks. A repository crate's
+ * come from its `Cargo.toml`, a crates.io crate's from its sparse-index entry.
+ * Any dependent whose requirement is not available makes the result a reason.
  */
-async function allowedVersions(
+async function requestsOn(
   pkg: LockPackage,
   evidence: RequirementEvidence | undefined,
   lookups: Map<string, LookupResult<Record<string, CrateIndexEntry>>>,
   deps: YankedRetentionDeps,
-): Promise<AllowedVersions> {
+  visiting: ReadonlySet<string> = new Set(),
+): Promise<{ requests: CrateRequest[] } | { reason: string }> {
   if (evidence === undefined) return { reason: "no Cargo requirements given" };
   const dependents = evidence.dependents.get(`${pkg.name}@${pkg.version}`) ??
     [];
@@ -428,7 +429,23 @@ async function allowedVersions(
       const entry = Object.hasOwn(found.data, dependent.version)
         ? found.data[dependent.version]
         : undefined;
-      stated = indexRequests(entry?.dependencies, pkg.name);
+      const viaFeatures = await registryRequests(
+        {
+          ecosystem: "crates.io",
+          name: dependent.name,
+          version: dependent.version,
+        },
+        pkg,
+        entry,
+        evidence,
+        lookups,
+        deps,
+        visiting,
+      );
+      if ("reason" in viaFeatures) {
+        return { reason: `${who}: ${viaFeatures.reason}` };
+      }
+      stated = viaFeatures.requests;
       if (stated === null) {
         return { reason: `no index requirement on it from ${who}` };
       }
@@ -446,6 +463,102 @@ async function allowedVersions(
     }
     requests.push(...own);
   }
+  return { requests };
+}
+
+/**
+ * The requests a locked crates.io crate's index entry makes of `pkg`: each
+ * dependency entry's own features plus the ones the crate's `[features]` table
+ * asks of it (`key/feature`, `key?/feature`) through the features that are
+ * active for it in the lockfile's graph. Those are what its own dependents
+ * request ({@link requestsOn}), so the table is resolved only when it names the
+ * dependency. `requests` is null when the entry has no dependency on `pkg`.
+ */
+async function registryRequests(
+  parent: LockPackage,
+  pkg: LockPackage,
+  entry: CrateIndexEntry | undefined,
+  evidence: RequirementEvidence,
+  lookups: Map<string, LookupResult<Record<string, CrateIndexEntry>>>,
+  deps: YankedRetentionDeps,
+  visiting: ReadonlySet<string>,
+): Promise<{ requests: CrateRequest[] | null } | { reason: string }> {
+  const wanted = normaliseCrateName(pkg.name);
+  const edges = (entry?.dependencies ?? []).filter((d) =>
+    d.kind !== "dev" && normaliseCrateName(d.package ?? d.name) === wanted
+  );
+  if (entry?.dependencies === undefined || edges.length === 0) {
+    return { requests: null };
+  }
+  const table = entry.features;
+  const namesEdge = (item: string) =>
+    edges.some((e) =>
+      item.startsWith(`${e.name}/`) || item.startsWith(`${e.name}?/`)
+    );
+  const named = table !== undefined &&
+    Object.values(table).some((items) => items.some(namesEdge));
+  const none = (e: IndexDependency): CrateRequest => ({
+    requirement: e.req,
+    features: e.features ?? [],
+    defaultFeatures: e.defaultFeatures ?? true,
+  });
+  if (!named) {
+    // Without a feature table nothing is known of what the crate asks.
+    return table === undefined
+      ? { requests: edges.map((e) => ({ ...none(e), features: null })) }
+      : { requests: edges.map(none) };
+  }
+  const key = `${parent.name}@${parent.version}`;
+  if (visiting.has(key)) return { reason: "its dependents form a cycle" };
+  const active = await requestsOn(
+    parent,
+    evidence,
+    lookups,
+    deps,
+    new Set([...visiting, key]),
+  );
+  if ("reason" in active) {
+    return {
+      reason:
+        `features of it that ask for ${pkg.name} are not established: ${active.reason}`,
+    };
+  }
+  if (active.requests.some((r) => r.features === null)) {
+    return {
+      reason:
+        `features of it that ask for ${pkg.name} are not established: a dependent's requested features cannot be read`,
+    };
+  }
+  const { asked } = enabledFeatures(
+    table!,
+    new Set(
+      entry.dependencies.filter((d) => d.optional && d.kind !== "dev").map((
+        d,
+      ) => d.name),
+    ),
+    [...new Set(active.requests.flatMap((r) => r.features ?? []))],
+    active.requests.some((r) => r.defaultFeatures),
+  );
+  return {
+    requests: edges.map((e) => ({
+      ...none(e),
+      features: [
+        ...new Set([...(e.features ?? []), ...(asked.get(e.name) ?? [])]),
+      ],
+    })),
+  };
+}
+
+/** What every dependent of a retained crate asks of its replacement. */
+async function allowedVersions(
+  pkg: LockPackage,
+  evidence: RequirementEvidence | undefined,
+  lookups: Map<string, LookupResult<Record<string, CrateIndexEntry>>>,
+  deps: YankedRetentionDeps,
+): Promise<AllowedVersions> {
+  const found = await requestsOn(pkg, evidence, lookups, deps);
+  if ("reason" in found) return found;
+  const { requests } = found;
   const features = requests.some((r) => r.features === null)
     ? null
     : [...new Set(requests.flatMap((r) => r.features ?? []))];

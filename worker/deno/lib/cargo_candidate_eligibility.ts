@@ -5,9 +5,10 @@
  *
  *  - every dependent's version requirement allows it;
  *  - it offers every feature the dependents request;
- *  - the dependencies it needs (those of the features that end up enabled)
- *    are already met by a version in the lockfile, so replacing it would not
- *    add or move another package.
+ *  - the dependencies it needs (those of the features that end up enabled,
+ *    including the defaults its edges keep on a locked package) are already
+ *    met by a version in the lockfile, so replacing it would not add or move
+ *    another package.
  *
  * The result is `false` only when one of those definitely excludes the
  * release, `true` only when all are verified, and `null` (with a reason) when
@@ -61,7 +62,7 @@ interface NeededDependency {
  * optional dependencies it switches on, and the features it asks of each
  * dependency through `dep/feature` (`dep?/feature` only once `dep` is on).
  */
-function enabledFeatures(
+export function enabledFeatures(
   features: Record<string, string[]>,
   optionalKeys: ReadonlySet<string>,
   requested: readonly string[],
@@ -170,9 +171,11 @@ function unmetDependency(
           versions.join(", ")
         }`;
     }
-    // Default features of a locked package are already part of the graph; only
-    // the features this release newly asks of it need to be offered.
-    if (features.length === 0) continue;
+    // This release's edge may switch on features of a locked package (its
+    // defaults, or ones it names) that another dependent turned off, so the
+    // dependencies those features need must be in the lockfile too. Only an
+    // edge that asks for no features at all adds nothing.
+    if (features.length === 0 && !defaultFeatures) continue;
     const reasons: string[] = [];
     const usable = matching.some((version) => {
       const mark = `${crate}@${version}|${
