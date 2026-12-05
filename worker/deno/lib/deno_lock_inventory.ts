@@ -9,7 +9,7 @@
  */
 
 export interface LockPackage {
-  ecosystem: "npm";
+  ecosystem: "npm" | "crates.io";
   name: string;
   version: string;
 }

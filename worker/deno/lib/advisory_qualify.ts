@@ -11,22 +11,26 @@ import {
   qualifyMergeCandidate,
   type TrackedRisk,
 } from "./advisory_lifecycle.ts";
+import type { LockPackage } from "./deno_lock_inventory.ts";
+import { parseCargoLockInventory } from "./cargo_lock_inventory.ts";
 import { parseDenoLockInventory } from "./deno_lock_inventory.ts";
 import {
   isValidExcludeEntry,
   parseMinimumDependencyAgeHours,
 } from "./deno_minimum_dependency_age.ts";
-import {
-  type OsvScanDeps,
-  scanNpmPackagesWithOsv,
-} from "./osv_advisory_scan.ts";
+import { type OsvScanDeps, scanPackagesWithOsv } from "./osv_advisory_scan.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 
 export interface AdvisoryQualifyOptions {
   baseLock?: string;
   candidateLock?: string;
-  /** The candidate's deno.json. */
+  /** The candidate's deno.json (deno.lock only; the age comes from it). */
   config?: string;
+  /**
+   * Minimum dependency age in hours (Cargo.lock only). Cargo has no native
+   * setting, so the caller passes it explicitly; there is no default.
+   */
+  minimumAgeHours?: string;
   /** Inventory label recorded on findings. */
   inventory?: string;
   /**
@@ -127,48 +131,114 @@ export function minimumAgeResolverFromConfig(
     excludes.some((matches) => matches(`npm:${packageName}`)) ? 0 : hours;
 }
 
-/** Scan one lockfile text; a parse problem is a failed scan, never a clean one. */
+export type LockKind = "deno.lock" | "Cargo.lock";
+
+/** The supported lockfile kind of a path, by basename, or null. */
+export function lockKind(path: string): LockKind | null {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  return name === "deno.lock" || name === "Cargo.lock" ? name : null;
+}
+
+/** The one refusal message for a lockfile that is not a supported kind. */
+export const unsupportedLockMessage = (path: string): string =>
+  `unsupported lockfile ${path}: expected deno.lock or Cargo.lock`;
+
+/** The one refusal for a `--minimum-age-hours` value that is not usable. */
+export const MINIMUM_AGE_HOURS_REFUSAL =
+  "--minimum-age-hours must be a non-negative number of hours";
+
+/**
+ * A numeric flag as `mod.ts` `parseArgs` delivers it, as text. The parser
+ * JSON-parses every value, so `--minimum-age-hours 24` arrives as the number
+ * 24, while a quoted or non-JSON value stays a string. Returns undefined when
+ * the flag is absent and null for any other type (such as `true` for a flag
+ * given no value), which the caller refuses by naming the flag.
+ */
+export function numericFlagText(value: unknown): string | undefined | null {
+  if (value === undefined) return undefined;
+  if (typeof value === "number") return String(value);
+  if (typeof value === "string") return value.trim();
+  return null;
+}
+
+/**
+ * Parse a minimum age in hours: a non-negative finite number from trimmed
+ * text, else null.
+ */
+export function parseMinimumAgeHours(raw: string): number | null {
+  const text = raw.trim();
+  if (text === "") return null;
+  const hours = Number(text);
+  return Number.isFinite(hours) && hours >= 0 ? hours : null;
+}
+
+/**
+ * Scan one lockfile text, choosing the parser by the lock path's basename
+ * (`deno.lock` or `Cargo.lock`). A parse problem is a failed scan, never a
+ * clean one.
+ */
 export async function scanLockText(
   lockText: string,
+  lockPath: string,
   inventory: string,
   minimumAgeHoursFor: (packageName: string) => number | null,
   osv: OsvScanDeps,
-): Promise<{ scan: QualificationScan; uncoveredJsr: string[] }> {
-  let parsed;
+): Promise<{ scan: QualificationScan; uncovered: string[] }> {
+  const failed = (reason: string) => ({
+    scan: { kind: "failed" as const, reason },
+    uncovered: [] as string[],
+  });
+  let parsed: {
+    packages: LockPackage[];
+    exposureByPackage: Map<string, string[]>;
+    uncovered: string[];
+  };
   try {
-    parsed = parseDenoLockInventory(lockText);
+    const kind = lockKind(lockPath);
+    if (kind === "deno.lock") {
+      const deno = parseDenoLockInventory(lockText);
+      parsed = {
+        packages: deno.packages,
+        exposureByPackage: deno.exposureByPackage,
+        uncovered: deno.uncoveredJsr,
+      };
+    } else if (kind === "Cargo.lock") {
+      parsed = parseCargoLockInventory(lockText);
+    } else {
+      return failed(unsupportedLockMessage(lockPath));
+    }
   } catch (error: unknown) {
-    return {
-      scan: { kind: "failed", reason: errorText(error) },
-      uncoveredJsr: [],
-    };
+    return failed(errorText(error));
   }
-  const scan = await scanNpmPackagesWithOsv(
+  const scan = await scanPackagesWithOsv(
     parsed.packages,
     { inventory, minimumAgeHoursFor },
     osv,
   );
-  if (scan.kind === "complete") {
-    return {
-      scan: {
-        kind: "complete",
-        findings: scan.findings.map((finding) => ({
-          ...finding,
-          exposure: [
-            ...new Set(
-              finding.group.resolvedVersions.flatMap((version) =>
-                parsed.exposureByPackage.get(
-                  `${finding.group.dependencyKey.slice(4)}@${version}`,
-                )!
-              ),
-            ),
-          ].sort(),
-        })),
-      },
-      uncoveredJsr: parsed.uncoveredJsr,
-    };
+  if (scan.kind !== "complete") return { scan, uncovered: parsed.uncovered };
+  const findings = [];
+  for (const finding of scan.findings) {
+    // dependencyKey is `${ecosystem}:${name}`; the name has no leading ':'.
+    const key = finding.group.dependencyKey;
+    const name = key.slice(key.indexOf(":") + 1);
+    const exposure = new Set<string>();
+    for (const version of finding.group.resolvedVersions) {
+      const found = parsed.exposureByPackage.get(`${name}@${version}`);
+      if (found === undefined) {
+        // Both parsers record exposure for every scanned package, so this only
+        // fires if that invariant breaks; fail closed rather than drop exposure.
+        return failed(
+          `no exposure recorded for ${key}@${version} in ${lockPath}`,
+        );
+      }
+      for (const e of found) exposure.add(e);
+    }
+    findings.push({ ...finding, exposure: [...exposure].sort() });
   }
-  return { scan, uncoveredJsr: parsed.uncoveredJsr };
+  return {
+    scan: { kind: "complete", findings },
+    uncovered: parsed.uncovered,
+  };
 }
 
 async function readScan(
@@ -177,7 +247,7 @@ async function readScan(
   inventory: string,
   resolver: (packageName: string) => number | null,
   deps: AdvisoryQualifyDeps,
-): Promise<{ scan: QualificationScan; uncoveredJsr: string[] }> {
+): Promise<{ scan: QualificationScan; uncovered: string[] }> {
   let text: string;
   try {
     text = await deps.readTextFile(path);
@@ -187,17 +257,17 @@ async function readScan(
         kind: "failed",
         reason: `cannot read ${what} lockfile ${path}: ${errorText(error)}`,
       },
-      uncoveredJsr: [],
+      uncovered: [],
     };
   }
-  const result = await scanLockText(text, inventory, resolver, deps.osv);
+  const result = await scanLockText(text, path, inventory, resolver, deps.osv);
   if (result.scan.kind === "failed") {
     return {
       scan: {
         kind: "failed",
         reason: `${what} lockfile ${path}: ${result.scan.reason}`,
       },
-      uncoveredJsr: [],
+      uncovered: [],
     };
   }
   return result;
@@ -228,7 +298,6 @@ export async function runAdvisoryQualify(
     const [flag, value] of [
       ["--base-lock", baseLock],
       ["--candidate-lock", candidateLock],
-      ["--config", config],
       ["--inventory", inventory],
     ] as const
   ) {
@@ -239,18 +308,56 @@ export async function runAdvisoryQualify(
       };
     }
   }
+  const refuse = (message: string): AdvisoryQualifyResult => ({
+    success: false,
+    message: `advisory-qualify: ${message}`,
+  });
+  const kind = lockKind(candidateLock!);
+  if (kind === null) return refuse(unsupportedLockMessage(candidateLock!));
+  const baseKind = lockKind(baseLock!);
+  if (baseKind === null) return refuse(unsupportedLockMessage(baseLock!));
+  if (baseKind !== kind) {
+    return refuse(
+      `--base-lock and --candidate-lock must be the same kind of lockfile (${baseKind} vs ${kind})`,
+    );
+  }
+  const hasConfig = config !== undefined && config.trim() !== "";
+  const hasAge = options.minimumAgeHours !== undefined &&
+    options.minimumAgeHours.trim() !== "";
 
   let resolver: (packageName: string) => number | null;
-  try {
-    resolver = minimumAgeResolverFromConfig(await deps.readTextFile(config!));
-  } catch (error: unknown) {
-    return {
-      success: false,
-      message:
-        `advisory-qualify: cannot determine the minimum dependency age from ${config}: ${
+  if (kind === "deno.lock") {
+    if (hasAge) {
+      return refuse(
+        "--minimum-age-hours is not allowed with deno.lock; the minimum age comes from deno.json (--config)",
+      );
+    }
+    if (!hasConfig) return refuse("--config is required for deno.lock");
+    try {
+      resolver = minimumAgeResolverFromConfig(
+        await deps.readTextFile(config!),
+      );
+    } catch (error: unknown) {
+      return refuse(
+        `cannot determine the minimum dependency age from ${config}: ${
           errorText(error)
         }`,
-    };
+      );
+    }
+  } else {
+    if (hasConfig) {
+      return refuse(
+        "--config is not allowed with Cargo.lock; pass --minimum-age-hours instead",
+      );
+    }
+    if (!hasAge) {
+      return refuse("--minimum-age-hours is required for Cargo.lock");
+    }
+    const hours = parseMinimumAgeHours(options.minimumAgeHours!);
+    if (hours === null) {
+      return refuse(MINIMUM_AGE_HOURS_REFUSAL);
+    }
+    resolver = () => hours;
   }
 
   const [base, candidate] = await Promise.all([
@@ -267,9 +374,9 @@ export async function runAdvisoryQualify(
     lines.push(...verdict.reasons.map((r) => `failure: ${r}`));
   }
   lines.push(...verdict.trackedRisks.map(describeRisk));
-  if (candidate.uncoveredJsr.length > 0) {
+  if (candidate.uncovered.length > 0) {
     lines.push(
-      `${candidate.uncoveredJsr.length} JSR packages are not covered by any advisory feed and were not scanned`,
+      `${candidate.uncovered.length} packages are not covered by any advisory feed and were not scanned (JSR, or git and non-crates.io registry crates)`,
     );
   }
 
