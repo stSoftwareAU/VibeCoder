@@ -216,7 +216,9 @@ export async function checkRetainedYankedCrates(
     }
     if (invalidVersion !== undefined) {
       failures.push(
-        `cannot confirm whether retained yanked ${label} has an eligible replacement: invalid registry version ${inline(invalidVersion)}`,
+        `cannot confirm whether retained yanked ${label} has an eligible replacement: invalid registry version ${
+          inline(invalidVersion)
+        }`,
       );
       continue;
     }

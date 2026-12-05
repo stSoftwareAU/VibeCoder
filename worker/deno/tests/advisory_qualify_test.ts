@@ -969,10 +969,12 @@ const retentionDeps = (
     ...deps,
     osv: { ...deps.osv, fetchCrateVersions: () => Promise.resolve(versions) },
     fetchCrateIndex: async (name) => ({
-      ...Object.fromEntries(Object.entries(versions).map(([version, info]) => [
-        version,
-        { checksum: CRATE_CHECKSUM, yanked: info.yanked },
-      ])),
+      ...Object.fromEntries(
+        Object.entries(versions).map(([version, info]) => [
+          version,
+          { checksum: CRATE_CHECKSUM, yanked: info.yanked },
+        ]),
+      ),
       ...await index(name),
     }),
   };
@@ -1177,10 +1179,12 @@ Deno.test("a deno.lock run never consults the crates.io index", async () => {
 Deno.test("real versions parser cannot turn an empty listing into a passing retained yank", async () => {
   const text = cargoLock([SMALLVEC]);
   const files = { "base/Cargo.lock": text, "cand/Cargo.lock": text };
-  for (const rows of [
-    [],
-    [{ num: "1.6.0", created_at: OLD, yanked: true }],
-  ]) {
+  for (
+    const rows of [
+      [],
+      [{ num: "1.6.0", created_at: OLD, yanked: true }],
+    ]
+  ) {
     const deps = retentionDeps(files, YANKED_SMALLVEC, {});
     deps.osv.fetchCrateVersions = (name) =>
       fetchCrateVersions(

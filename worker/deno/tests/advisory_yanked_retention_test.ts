@@ -75,10 +75,12 @@ function deps(
       try {
         const listed = await fetchCrateVersions(name);
         return {
-          ...Object.fromEntries(Object.entries(listed).map(([version, info]) => [
-            version,
-            { checksum: SUM, yanked: info.yanked },
-          ])),
+          ...Object.fromEntries(
+            Object.entries(listed).map(([version, info]) => [
+              version,
+              { checksum: SUM, yanked: info.yanked },
+            ]),
+          ),
           ...entries,
         };
       } catch {
