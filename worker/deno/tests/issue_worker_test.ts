@@ -53,7 +53,9 @@ interface StubGhCalls {
   closeIssue: Array<{ repo: string; issueNumber: number; comment?: string }>;
   ensureLabelExists: Array<{ repo: string; label: string }>;
   /** Comments already on the issue before this run (body and author). */
-  existingComments?: Array<{ body: string; author: string }>;
+  existingComments?: Array<
+    { body: string; author: string; createdAt?: string }
+  >;
 }
 
 function makeStubGhClient(calls: StubGhCalls): GitHubClient {
@@ -76,7 +78,9 @@ function makeStubGhClient(calls: StubGhCalls): GitHubClient {
           id: i + 1,
           body: c.body,
           author: c.author,
-          createdAt: new Date().toISOString(),
+          createdAt: "createdAt" in c && typeof c.createdAt === "string"
+            ? c.createdAt
+            : new Date().toISOString(),
           reactions: { thumbsUp: 0, eyes: 0, confused: 0 },
         })),
       ),

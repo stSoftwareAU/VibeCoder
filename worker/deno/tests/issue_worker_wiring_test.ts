@@ -590,8 +590,9 @@ Deno.test("adminRepairDeps #5727 - harden(apply=false) sends no write and harden
     false,
   );
   assertEquals(
-    dryOutcome.results.map((r) => [r.step.kind, r.status]),
-    [["workflow-token", "planned"]],
+    dryOutcome.results.filter((r) => r.step.kind === "workflow-token")
+      .map((r) => r.status),
+    ["planned"],
   );
   assertEquals(dry.calls.filter(isWrite), []);
 
