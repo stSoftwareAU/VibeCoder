@@ -50,8 +50,8 @@ read. Part of #5674.
   - Hooks are bounded at 60s by default, so most of that hour is either
     suspension or a wait before the hooks ran. The worker log is archived on
     failure only, so the mirror cannot say which.
-- The `~/logs/hard-kill-archive/` this container can read holds only three
-  older `.facts.json` files. None is for `vibe-coder-40620` or run
+- The `~/logs/hard-kill-archive/` this container can read holds only three older
+  `.facts.json` files. None is for `vibe-coder-40620` or run
   `vibe-mx2q0b7l-6fd0df`, so the worker log, guest probes and launch log for
   this incident were not read.
 
@@ -123,7 +123,8 @@ Issue numbers this diff cites:
     (`4 passed | 1 failed`), green after (`5 passed | 0 failed`).
 - `deno fmt`, `deno lint` and `shellcheck run.sh` ran clean on the changed
   files.
-- `./quality.sh < /dev/null` on the head: exit 0, `Result: PASSED (with
-  skipped checks)`. Every stage passed except two that were skipped in this
-  container: config integration (no `.config.json`) and checkov (no checkov
-  binary or image; the CI checkov job still runs it).
+- `./quality.sh < /dev/null` on the head: exit 0,
+  `Result: PASSED (with
+  skipped checks)`. Every stage passed except two that
+  were skipped in this container: config integration (no `.config.json`) and
+  checkov (no checkov binary or image; the CI checkov job still runs it).
