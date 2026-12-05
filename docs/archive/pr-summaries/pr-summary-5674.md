@@ -91,11 +91,27 @@ Issue numbers this diff cites:
 
 ## Acceptance Criteria
 
-- **missing** — "a container wedged and the launcher watchdog reaped it" —
-  reason: the next report now names the suspension credit, but what wedged this
-  container is still not found or fixed. That needs the run's worker log, guest
-  probes and launch log from GRQ-23's `~/logs/hard-kill-archive/`, which this
-  container cannot read.
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **partial** — "a container wedged and the launcher watchdog reaped it" —
+  evidence: `run.sh`, `worker/deno/lib/hard_kill_report.ts`,
+  `worker/deno/tests/hard_kill_report_test.ts::Issue #5674: a credited deadline reason parses and publishes the credit`
+  — reviewer: partial — reason: the next report now names the guest-suspension
+  credit, but what wedged `vibe-coder-40620` in completion is still not found or
+  fixed; that needs the worker log, guest probes and launch log on GRQ-23's
+  `~/logs/hard-kill-archive/`, which this container cannot read (it holds only
+  three older `.facts.json` files, none for this container or run).
+
+## Standards Review
+
+<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+- **clean** — Australian spelling; KISS (three-line `run.sh` append, decision
+  kept in Deno); DRY (`CREDITED_DEADLINE_REASON` defined once, used by both
+  `publicReason` and the parser); untrusted-string handling (anchored, bounded
+  regex, only captured digits published); TDD (positive, evasion and `run.sh`
+  integration tests); Deno/TS conventions; docs updated in
+  `docs/TROUBLESHOOTING.md`.
 
 ## Test Plan
 
