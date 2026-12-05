@@ -56,9 +56,13 @@ for (const script of ["gate.ts", "post.ts"] as const) {
     const bin = await Deno.makeTempDir({ prefix: "trial-permissions-bin-" });
     try {
       // The real `gh repo clone`, answered from the disposable origin.
+      // Strict as production calls it: `repo clone o/r <dir> -- --no-checkout --quiet`.
       await Deno.writeTextFile(
         `${bin}/gh`,
-        `#!/bin/sh\n[ "$1 $2" = "repo clone" ] || { echo "unexpected gh $*" >&2; exit 2; }\n` +
+        `#!/bin/sh\n` +
+          `if [ "$1 $2" != "repo clone" ]; then echo "unknown command \\"$1 $2\\" for \\"gh\\"" >&2; exit 1; fi\n` +
+          `if [ "$3" != "o/r" ]; then echo "GraphQL: Could not resolve to a Repository with the name '$3'." >&2; exit 1; fi\n` +
+          `if [ "$#" -ne 7 ] || [ "$5" != "--" ] || [ "$6" != "--no-checkout" ] || [ "$7" != "--quiet" ]; then echo "unknown arguments: $*" >&2; exit 1; fi\n` +
           `exec git clone --no-checkout --quiet "${origin.bare}" "$4"\n`,
       );
       await Deno.chmod(`${bin}/gh`, 0o755);

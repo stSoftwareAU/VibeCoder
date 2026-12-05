@@ -32,7 +32,7 @@ interface Origin {
  * `git clone`.
  */
 async function withOrigin(run: (origin: Origin) => Promise<void>) {
-  const origin = await makeTrialOrigin();
+  const origin = await makeTrialOrigin("main", undefined, { repo: REPO });
   try {
     await run({
       bare: origin.bare,
@@ -106,7 +106,11 @@ Deno.test("trialMergeInTempClone refuses a head that moved since the review", as
       origin.runGh,
       NO_HOST_GIT_CONFIG,
     );
-    assertEquals(result, { ok: false, detail: "PR head changed before trial" });
+    assertEquals(result, {
+      ok: false,
+      detail: "PR head changed before trial",
+      retryable: true,
+    });
   });
 });
 

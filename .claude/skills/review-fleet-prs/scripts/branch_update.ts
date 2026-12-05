@@ -184,7 +184,7 @@ export async function trialMergeInTempClone(
     }
     return rev.value.stdout.trim() === headSha
       ? { ok: true }
-      : { ok: false, detail: "PR head changed before trial" };
+      : { ok: false, detail: "PR head changed before trial", retryable: true };
   } catch (error) {
     return {
       ok: false,
@@ -354,13 +354,14 @@ export async function updateBranchOnce(
         // trial whose clone, git, merge or guard failed) is `retryable`: a
         // skip. A trial that ran and refused the head (a delivered-fix finding
         // or a conflicting merge) is recorded at that head like other refresh
-        // failures (Issue #5691).
+        // failures (Issue #5691). A held result is decided by its `retryable`
+        // flag alone: its error quotes the trial's detail, which carries text
+        // from the PR, so the skip markers below never apply to it.
         if (result.updated) {
           await writeMemory(dir, BRANCH_UPDATE_FILE, { [key]: pr.headSha });
         } else {
           if (
-            result.retryable ||
-            [
+            (result.held ? result.retryable === true : [
               "must be in service_accounts or fleet_pr_authors",
               "merge-queue base is exempt",
               "base does not require strict up-to-date checks",
@@ -373,7 +374,7 @@ export async function updateBranchOnce(
               "required current-head checks have not passed",
               "required-check read failed:",
               "test merge or required checks changed before branch update",
-            ].some((marker) => result.error.includes(marker))
+            ].some((marker) => result.error.includes(marker)))
           ) {
             console.warn(`${key} branch refresh skipped: ${result.error}`);
             return undefined;

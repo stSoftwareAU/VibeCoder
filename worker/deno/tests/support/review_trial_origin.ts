@@ -58,7 +58,12 @@ export async function makeTrialOrigin(
     stale: "stale",
     conflict: "conflict",
   },
+  options: {
+    /** The repository the PR under test belongs to. */
+    repo?: string;
+  } = {},
 ): Promise<TrialOrigin> {
+  const repo = options.repo ?? "owner/repo";
   const root = await Deno.makeTempDir({ prefix: "trial-origin-5691-" });
   const work = `${root}/work`;
   const bare = `${root}/origin.git`;
@@ -112,7 +117,22 @@ export async function makeTrialOrigin(
       if (args[0] !== "repo" || args[1] !== "clone") {
         return await otherwise(args);
       }
-      const dir = args[3]!;
+      // The contract production relies on: `gh repo clone <repo> <dir> --
+      // --no-checkout --quiet`. Anything else fails as gh would.
+      const [, , target, dirArg, ...rest] = args;
+      if (
+        args.length !== 7 || rest[0] !== "--" ||
+        rest[1] !== "--no-checkout" || rest[2] !== "--quiet" ||
+        dirArg === undefined || dirArg.startsWith("-")
+      ) {
+        throw new Error(`unknown argument in: gh ${args.join(" ")}`);
+      }
+      if (target !== repo) {
+        throw new Error(
+          `GraphQL: Could not resolve to a Repository with the name '${target}'.`,
+        );
+      }
+      const dir = dirArg;
       cloneDirs.push(dir);
       const out = await new Deno.Command("git", {
         args: ["clone", "--no-checkout", "--quiet", bare, dir],
