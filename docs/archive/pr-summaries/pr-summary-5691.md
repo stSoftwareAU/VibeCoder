@@ -26,6 +26,10 @@ This PR closes both gaps:
   never reach the branch-update loop, so this is the only check they get.
 - **Its launch lines can run git.** They grant git and the env the git runner
   reads (`run.sh`, `SKILL.md`).
+- **One owner for the trial's head check.** `trialMergeAtReviewedHead`
+  (`worker/deno/lib/git_pull.ts`) runs the delivered-fix check on the trial
+  merge and confirms the clone is at the reviewed head. The reviewer's trial
+  and the babysitter's behind-PR trial both call it.
 - **A failed trial is classified by a flag.** A trial that could not run is
   flagged `retryable` (`trialMergeDeliveredFixCheck`, `git_pull.ts`) and is
   tried again on the next pass. A refused one is held at that head.
@@ -163,6 +167,14 @@ flowchart TD
   `worker/deno/lib/delivered_fix_overlap.ts` — reviewer: unrequested — reason:
   a behaviour-preserving split of the ref validation `fetchDeliveredFixOverlap`
   already did.
+- **unrequested** — `worker/deno/lib/pr_branch_update.ts` logs the trial line
+  at info rather than warn for every status except `unknown` — reviewer:
+  unrequested — reason: follows from `shared-code` becoming a routine routing
+  status rather than a warning.
+- **unrequested** — the hold text "PR base or head changed before the
+  delivered-fix check" — reviewer: unrequested — reason: the reviewer judged it
+  supporting work that traces to the issue indirectly; it names the step that
+  saw the change.
 - **unrequested** — `withInstantTimers` in
   `worker/deno/tests/base_refresh_call_sites_4943_test.ts` keeps timers of 30s
   or more real — reviewer: unrequested — reason: needed so the real git
@@ -172,40 +184,24 @@ flowchart TD
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — A stub mirrors the real callee's contract: the `gh` shims
-  ignored the repo and the `--` flags of `gh repo clone` — evidence:
-  `worker/deno/tests/review_fleet_prs_trial_permissions_5691_test.ts:64` —
-  reason: fixed in this diff (this shim and the fake in
-  `worker/deno/tests/support/review_trial_origin.ts` accept only
-  `repo clone <repo> <dir> -- --no-checkout --quiet` and fail as gh does
-  otherwise)
-- **violation** — Worker markers matched with `includes()` over text that
-  quotes PR content — evidence:
-  `.claude/skills/review-fleet-prs/scripts/branch_update.ts:364` — reason:
-  fixed in this diff (a held result is decided by its `retryable` flag alone)
-- **violation** — Call existing code, never copy it: the permissions fixture had
-  its own `gh` runner — evidence:
-  `worker/deno/tests/fixtures/review_trial_under_permissions.ts:15` — reason:
-  fixed in this diff (it uses `gate.ts`'s exported `runWithTimeout`)
-- **clean** — Checked:
-  - secret redaction of trial details;
-  - failure reasons naming the cause;
-  - temp directories only through `Deno.makeTempDir`;
-  - no test-only members;
-  - persisted memory shape unchanged;
-  - edited test expectations still fail without their code;
-  - Australian English and issue citations.
-
-  Review-enforced rules checked: dummy and "how" tests, check where you insert,
-  over-engineering, documentation-drift scoping.
-
-  The reviewer also flagged the `IN_GATE_SCRIPT_SUITES` entry
-  (`worker/deno/lib/integration_test_manifest.ts:219`) under a rule it quoted
-  as "never a place to move a slow suite into". That text is not in
-  CODING-STANDARDS.md. The standard's unit-test budget section allows a
-  spawned script "declared … in `IN_GATE_SCRIPT_SUITES`, where the spawn is the
-  point and its cost is recorded beside it", so the entry stands (see Essential
-  Design Decisions).
+- **violation** — DRY: one owner per rule; the reviewer's
+  `trialMergeInTempClone` repeated the babysitter's trial-merge step (run the
+  delivered-fix check, then confirm the clone's HEAD is the reviewed head) —
+  evidence: `.claude/skills/review-fleet-prs/scripts/branch_update.ts:121` —
+  reason: fixed in this diff (both callers now call `trialMergeAtReviewedHead`
+  in `worker/deno/lib/git_pull.ts`; a moved head is now `retryable` in the
+  babysitter too)
+- **clean** — Checked: named tests exist; `gh` shims and fakes are stricter
+  than real `gh` on arguments and repo name; no workflow file touched; docs
+  (INTERNALS, MERGE, SKILL, edge-cases) updated with no stale wording; edited
+  test expectations still fail without their code; temp directories only
+  through `Deno.makeTempDir`; errors surfaced and redacted; no test-only
+  members (`retryable` and `held` are read by `updateBranchOnce` and
+  `gate.ts`); shallow history deepened through the existing helper; Australian
+  English. Review-enforced rules checked: dummy and "how" tests, temp-dir
+  isolation, fail loud, nothing exists only for a test. Optional notes not
+  chased: the clone-removal failure logs through `console.error`, and
+  `firstLine` is defined in more than one file.
 
 ## Test Plan
 
@@ -265,27 +261,31 @@ fakes.
     obsolete behaviour via another file"). The independent outcome itself is
     still asserted.
 - **Checks run on the final head:**
-  - 78 affected test files (`review_fleet_prs`, `base_refresh`, `delivered_fix`,
-    `reviewer_`, `pr_branch_update`, `pr_maintenance_command`, `trial_merge`,
-    `fleet_pr_babysitter`, `merge_block_escalation`, `auto_merge_sweep`) passed
-    before the review fixes.
-  - After the fixes, 66 tests across `review_fleet_prs_trial_merge_5691`,
-    `base_refresh_call_sites_4943`, `review_fleet_prs_dependabot`,
-    `review_fleet_prs_backlog_3225` and `pr_branch_update_delivered_fix_5691`
-    passed with 0 failed.
-  - A second post-fix run of 81 tests passed with 0 failed: the permissions,
-    trial-merge, overlap, refresh, integration-manifest and time-budget suites.
-  - `deno fmt`, `deno lint` and `deno check` ran clean on the changed files.
-- **Full unit suite:** `deno task test:unit` (the worker's pre-push command)
-  passed both passes on `9606f992c`. The 11 test files this PR changes also
-  passed under the pre-flight gate's cleared environment (`env -i` with only
-  `PATH`, `HOME`, `USER`, `TMPDIR`, `DENO_DIR` and `LANG`): 150 passed,
-  0 failed.
-- **Full gate:** `./quality.sh` passed on `9606f992c`. Config integration and
-  checkov were skipped because their tools are not on this host. CI's checkov
-  job stays authoritative.
-- **Earlier pre-push block:** a previous attempt's pre-push gate failed on
+  - Before the shared-helper commit, `deno task test:unit` over all 2,189
+    unit files (the worker's pre-push command) passed both passes on
+    `e494e3ba` (exit 0: parallel pass 12m03s, serial pass 4m09s). The 11 test
+    files this PR changes plus the earlier delivered-fix suites also passed
+    under the pre-flight gate's allowlisted environment (`env -i` with only
+    `PATH`, `HOME`, `USER`, `TMPDIR`, `LANG`, `DENO_DIR` and
+    `XDG_CACHE_HOME`), exit 0.
+  - After `trialMergeAtReviewedHead` was extracted, these six files passed
+    with 53 passed and 0 failed:
+    `worker/deno/tests/base_refresh_call_sites_4943_test.ts`,
+    `worker/deno/tests/base_refresh_churn_4943_test.ts`,
+    `worker/deno/tests/review_fleet_prs_trial_merge_5691_test.ts`,
+    `worker/deno/tests/trial_merge_delivered_fix_5691_test.ts`,
+    `worker/deno/tests/pr_branch_update_delivered_fix_5691_test.ts` and
+    `worker/deno/tests/review_fleet_prs_trial_permissions_5691_test.ts`.
+    `deno fmt`, `deno lint` and `deno check` were clean on the three changed
+    files.
+- **Full gate:** `./quality.sh` ran past every static stage (completeness,
+  mermaid, markdownlint, semgrep, gitleaks and release-tag ruleset all passed)
+  and was then stopped by this run's 600 s bound while its test stage ran. It
+  is not a recorded pass.
+  <!-- vibe-quality-gate-skipped reason="the full gate's test stage did not finish inside this run's remaining budget; the full unit suite passed separately before the shared-helper commit, and the worker re-runs the gate before the PR is raised" -->
+- **Earlier pre-push blocks:** one earlier attempt's pre-push gate failed on
   `worker/deno/tests/fleet_experiment_synthetic_test.ts` ("a large sample with
-  a clear price gap gives the control as leading arm"). This PR changes neither
-  that test nor the code it covers. It passed in 3 of 3 runs here and in the
-  full unit run above.
+  a clear price gap gives the control as leading arm"). This PR changes
+  neither that test nor the code it covers. The latest block's output was
+  truncated in the release comment and could not be reproduced here. The full
+  suite passed on this host, as described above.
