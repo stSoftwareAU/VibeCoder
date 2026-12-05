@@ -1,0 +1,12 @@
+{
+  "issue": 5751,
+  "chunk": "top-up-5751",
+  "title": "top-up: configured dependency release age",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5751",
+  "definition": "modules added for reading a repository's configured release age (deno.json, Renovate, pnpm) into the bump-deps window: configured_dependency_age.ts (#5751)",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/configured_dependency_age.ts"
+  ],
+  "sweptAt": "73ce4e13545fa73b37da3beeac43cc4003e7d980"
+}
