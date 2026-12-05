@@ -47,13 +47,12 @@ still partial or missing (see below). Part of #5717.
   downgrade could break them. The limit is marked `SIMPLE-ON-PURPOSE` in
   `advisory_yanked_retention.ts`, and `docs/ADVISORY-LIFECYCLE.md` ("Not done
   yet") records it.
-- **One owner per rule.** Each rule below has a single implementation, and
-  every path that needs it calls that one:
+- **One owner per rule.** Each rule below has a single implementation, and every
+  path that needs it calls that one:
   - selection: `assessFixSuitability`;
   - compatibility: `fixCandidateCompatible`, moved out of
     `osv_advisory_scan.ts`;
-  - the exposure subset test: `exposureNotIncreased` in
-    `advisory_lifecycle.ts`;
+  - the exposure subset test: `exposureNotIncreased` in `advisory_lifecycle.ts`;
   - the key, de-duplication and bounded lookup: `packageKey`,
     `sortedDistinctPackages` and `lookupEach` in
     `advisory_introduced_packages.ts`.
@@ -155,8 +154,9 @@ flowchart TD
   unrequested — reason: shared with the retention check rather than copied (one
   owner per rule); behaviour unchanged.
 - **unrequested** — every retained crate on a Rust PR now needs a successful
-  index lookup, not only yanked ones — reviewer: unrequested — reason: the yanked
-  flag is only known after the lookup, and an unknown registry result must fail.
+  index lookup, not only yanked ones — reviewer: unrequested — reason: the
+  yanked flag is only known after the lookup, and an unknown registry result
+  must fail.
 - **unrequested** — `docs/audits/lib-sweep-coverage/top-up-5717.json` claims the
   two new modules — reviewer: unrequested — reason: the completeness checks
   require every new library module to be claimed.
@@ -168,18 +168,19 @@ flowchart TD
 - **violation** — Avoid over-engineering: file-local `errorText` copies —
   evidence: `worker/deno/lib/advisory_yanked_retention.ts:64`,
   `worker/deno/lib/advisory_introduced_packages.ts:35` — reason: fixed in this
-  diff (both import `errorText` from `worker/deno/lib/default_branch_ancestry.ts`).
+  diff (both import `errorText` from
+  `worker/deno/lib/default_branch_ancestry.ts`).
 - **violation** — DRY: label built by hand beside an imported `packageKey` —
-  evidence: `worker/deno/lib/advisory_yanked_retention.ts:103` — reason: fixed in
-  this diff (`inline(packageKey(pkg))`).
+  evidence: `worker/deno/lib/advisory_yanked_retention.ts:103` — reason: fixed
+  in this diff (`inline(packageKey(pkg))`).
 - **violation** — A Code Change Owes a Docs Change: header said a retained crate
   "is rechecked only when it is yanked" — evidence:
   `worker/deno/lib/advisory_qualify.ts:9` — reason: fixed in this diff (it now
   says every retained crate is looked up, and a failed lookup or missing record
   fails).
 - **clean** — no existing test expectation changed; the path-named-crate test
-  only gained the index answer the new precondition needs, and still reaches
-  its assertions. Failure-reason tests assert the cause, and refusal tests carry
+  only gained the index answer the new precondition needs, and still reaches its
+  assertions. Failure-reason tests assert the cause, and refusal tests carry
   allowed controls. The sparse-index parser rejects omitted keys, naming them.
   Every new export has a production caller, and docs are updated. There are no
   workflow changes, hidden files or persisted-shape changes. Australian English
@@ -194,10 +195,10 @@ flowchart TD
   - `retainedCrates` selection;
   - an unyanked crate (no replacement lookup);
   - no newer version (tracked, no-patch);
-  - a 48h-old replacement (fails, naming it) and a 1h-old one (tracked, with
-    its eligible time);
-  - a next-major-only replacement, a yanked newer version and a prerelease
-    (none offered);
+  - a 48h-old replacement (fails, naming it) and a 1h-old one (tracked, with its
+    eligible time);
+  - a next-major-only replacement, a yanked newer version and a prerelease (none
+    offered);
   - a missing checksum on the base or candidate, different checksums, and an
     index checksum mismatch (possible compromise);
   - a new exposure token (fails) and a subset (proceeds), and no recorded
