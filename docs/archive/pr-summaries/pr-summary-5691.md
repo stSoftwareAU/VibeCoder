@@ -12,17 +12,20 @@ This PR routes all four through one new function,
 `requestDeliveredFixCheckedRefresh`
 (`worker/deno/lib/delivered_fix_refresh.ts`):
 
-- It reads the PR's base and head branch and runs the existing compare-API
-  overlap pre-filter (`fetchDeliveredFixOverlap`), which needs no clone.
-- An independent PR goes on to `requestReadyBranchUpdate()` exactly as before,
-  with every #4613 gate.
+- It reads the PR's base branch, head branch and head commit SHA, then runs the
+  existing compare-API overlap pre-filter (`fetchDeliveredFixOverlap`), which
+  needs no clone. Both compares use the head SHA, not the mutable branch name.
+- An independent PR goes on to `requestReadyBranchUpdate()` as before, with
+  every #4613 gate, pinned to the checked head SHA even when the caller passed
+  no `expectedHead`. A PR pushed after the check is refused ("PR base or head
+  changed before branch update") and is checked afresh on the next pass.
 - A PR that overlaps a fix the base delivered is held. So is one whose overlap,
-  base or head could not be read; a missing or empty branch name is named in the
-  hold (`baseRefName` or `headRefName`). No `update-branch` request is made, and
-  the lane gets a `DeliveredFixRefreshHeld` error naming the PR and the
-  overlapping files. A clearing local trial merge permits refresh: the
-  branch-update loop handles fleet PRs, and the babysitter handles an
-  operator-scoped non-fleet PR in its temporary clone.
+  base or head could not be read; a missing or empty branch name or head commit
+  is named in the hold (`baseRefName`, `headRefName` or `headRefOid`). No
+  `update-branch` request is made, and the lane gets a `DeliveredFixRefreshHeld`
+  error naming the PR and the overlapping files. A clearing local trial merge
+  permits refresh: the branch-update loop handles fleet PRs, and the babysitter
+  handles an operator-scoped non-fleet PR in its temporary clone.
 - Each lane now reports a hold as a hold:
   - merge-block: "its branch refresh is held";
   - auto-merge sweep: the hold's own message;
@@ -37,18 +40,19 @@ partial (see below). Part of #5691.
 ### Intent and Rationale
 
 - #5768's own summary named these lanes as the remaining unguarded server-side
-  refreshes. With them checked, a local guarded trial merge is required before
-  a worker lane refreshes a PR that overlaps a delivered fix. The
-  review-fleet-prs reviewer (a Claude Code skill, not a worker lane) still
-  refreshes unchecked; see Undiscoverable Facts.
+  refreshes. With them checked, a local guarded trial merge is required before a
+  worker lane refreshes a PR that overlaps a delivered fix. The review-fleet-prs
+  reviewer (a Claude Code skill, not a worker lane) still refreshes unchecked;
+  see Undiscoverable Facts.
 - A lane with no clone cannot run the guard itself. Holding the PR for the
   loop's trial merge reuses the existing guard. The operator-scoped babysitter
   path uses that same guard, not a new approval gate.
 
 ### Essential Design Decisions
 
-- **Fail closed.** If the PR view, the branch names or the compare call cannot
-  be read, the refresh is held. A PR is never refreshed unchecked.
+- **Fail closed.** If the PR view, the branch names, the head commit or the
+  compare call cannot be read, the refresh is held. A PR is never refreshed
+  unchecked.
 - **One owner per rule:**
   - the overlap reason text: `describeDeliveredFixOverlap` in
     `delivered_fix_overlap.ts`, used by both the loop and the new function;
@@ -59,10 +63,18 @@ partial (see below). Part of #5691.
   `retry`, so `pr_maintenance` counts it with its other retries. The sweep
   records `AutoMergeResult.Failed` with the hold message. Stall repair still
   dispatches the lane. The next cycle re-checks the PR.
-- **`expectedBase`, `expectedHead` and the ownership sleep pass through
-  unchanged.** The merge-block lane still passes no base, so its
-  `[base-refresh]` log line is unchanged. The babysitter keeps passing the head
-  it read, so a head that moved is still refused.
+- **The check is bound to the head it examined.** The overlap verdict and the
+  refresh both use the head SHA read with the branch names. The shared updater
+  is given that SHA as its expected head, so a push between the check and the
+  refresh (the merge-block, stall-repair and sweep callers pass no
+  `expectedHead`) cannot send an unchecked head to `update-branch`. A caller's
+  own `expectedHead` is kept as an additional check: a different value is
+  refused before any compare. The optional `trialMerge` also receives the
+  checked SHA; the babysitter's trial already refuses a branch that is no longer
+  at the head it read.
+- **`expectedBase` and the ownership sleep pass through unchanged.** The
+  merge-block lane still passes no base, so its `[base-refresh]` log line is
+  unchanged.
 
 ### Undiscoverable Facts
 
@@ -83,8 +95,8 @@ partial (see below). Part of #5691.
   loop took worker PRs (body marker or `issue-<n>-` branch) and bot PRs this
   host pushed to, so a service-account PR with a plain branch name and no marker
   (the shape of merged PR #5705) would have been held for ever. A PR review
-  found this. `selectBranchUpdatePrs` now has a third door: a same-repository
-  PR (`isCrossRepository` exactly `false`, safe head ref) whose author is this
+  found this. `selectBranchUpdatePrs` now has a third door: a same-repository PR
+  (`isCrossRepository` exactly `false`, safe head ref) whose author is this
   host, a fleet PR author or a service account is selected, with no commit
   lookup. `run_core_production_deps.ts` passes those logins. A fork PR, one of
   unknown ownership and one from any other author stay out. A PR authored by
@@ -150,9 +162,10 @@ flowchart TD
   `worker/deno/tests/merge_fast_checks_delivered_fix_5691_test.ts`,
   `worker/deno/tests/delivered_fix_parity_5691_test.ts`,
   `worker/deno/tests/base_refresh_call_sites_4943_test.ts` (babysitter, stall
-  repair and sweep holds) — reviewer: partial — reason: the review-fleet-prs refresh is
-  unchecked; the other gap, a PR outside the branch-update loop's set, is closed
-  for fleet authors and service accounts and operator-scoped babysitter PRs.
+  repair and sweep holds) — reviewer: partial — reason: the review-fleet-prs
+  refresh is unchecked; the other gap, a PR outside the branch-update loop's
+  set, is closed for fleet authors and service accounts and operator-scoped
+  babysitter PRs.
 - **met** — Deterministic temporary-Git fixture: old milestone introduces a
   replay consumer/tests with old budget 30,840; default changes approved safety
   cap to 2,200; sync yields stale expectations. Assert repair/rollup retains the
@@ -245,8 +258,8 @@ flowchart TD
 Additional review regressions exercise the production branch-update lane with
 service-account and unrelated-author PRs, the operator-scoped babysitter with
 overlap, truncated compare, regression and moved-head outcomes, and the
-stall-repair and auto-merge sweep refusal messages. These new tests await CI;
-the historical test results below refer to their stated earlier revisions.
+stall-repair and auto-merge sweep refusal messages. The head-pinning regressions
+were run locally at this revision (see Targeted runs).
 
 - **New tests:**
   - `worker/deno/tests/delivered_fix_refresh_5691_test.ts`, run over the
@@ -258,7 +271,12 @@ the historical test results below refer to their stated earlier revisions.
     - a PR read with no `headRefName`, or an empty `baseRefName`, holds, names
       the field, sends no `update-branch` PUT and leaves the head unchanged;
     - an independent PR whose head moved since the caller read it is not
-      refreshed (`expectedHead` passthrough);
+      refreshed (a caller `expectedHead` that differs from the checked head is
+      refused before any compare);
+    - a PR read with no `headRefOid` holds;
+    - a head pushed after the overlap check, with no caller `expectedHead`, is
+      not refreshed and sends no `update-branch` PUT; the next pass checks the
+      new, overlapping head and holds it;
     - the merge-block `behind_target` default holds an overlapping PR, with the
       "branch refresh is held" warning.
   - `worker/deno/tests/base_refresh_call_sites_4943_test.ts`: the babysitter's
@@ -282,22 +300,24 @@ the historical test results below refer to their stated earlier revisions.
     `requestReadyBranchUpdate` call;
   - the babysitter test fails with its call site reverted, and so do the stall
     repair and sweep tests with theirs;
-  - the moved-head test fails with `expectedHead` dropped;
+  - the moved-head tests fail with the checked head SHA no longer passed to the
+    updater, or the caller `expectedHead` comparison dropped;
   - the selection tests fail without the third door in `selectBranchUpdatePrs`.
 - **Edited fixtures, no assertion changed:**
   - `worker/deno/tests/support/strict_refresh_fixture.ts`: returns `headRefName`
-    and answers branch-name compares, empty by default and with an `overlap`
-    option; SHA-range compares still throw.
-  - `worker/deno/tests/support/base_refresh_fleet.ts`: a `compareFiles` map.
-  - `worker/deno/tests/auto_merge_sweep_keeps_armed_test.ts`: returns
-    `headRefName`; the new branch-name read does not consume a scripted
-    mergeability reading.
-- **Targeted runs:** the two test files above pass (14 passed, 0 failed). All 62
-  test files matching `babysitter`, `base_refresh`, `delivered_fix`,
-  `auto_merge_sweep`, `stall_repair`, `merge_block_escalation` and
-  `review_fleet_prs_dependabot` pass together (1072 passed, 0 failed).
-  `deno task check` on the changed files, `deno lint`, `deno fmt --check` and
-  markdownlint on the docs are clean.
+    and answers compares of the head against the base branch, empty by default
+    and with an `overlap` option; SHA-to-SHA compares still throw.
+  - `worker/deno/tests/support/base_refresh_fleet.ts`: a `compareFiles` map,
+    keyed by head SHA and base branch.
+  - `worker/deno/tests/auto_merge_sweep_keeps_armed_test.ts`: the delivered-fix
+    read now asks for `baseRefName,headRefName,headRefOid`; it still does not
+    consume a scripted mergeability reading.
+- **Targeted runs:** the two test files above pass. All 71 test files matching
+  `babysitter`, `base_refresh`, `delivered_fix`, `auto_merge_sweep`,
+  `stall_repair`, `merge_block_escalation`, `review_fleet_prs_dependabot` and
+  `pr_branch_update` pass together (1236 passed, 0 failed). `deno check` on the
+  changed files, `deno lint`, `deno fmt --check` and markdownlint on the docs
+  are clean.
 - **Full gate:** not re-run in this session; the worker re-runs `./quality.sh`
   over the head. On `8abdd64da` its only failure was
   `tests/workflow_definitions_test.ts:1122` (Issue #5751), which this branch

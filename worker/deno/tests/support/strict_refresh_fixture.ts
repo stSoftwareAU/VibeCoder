@@ -92,7 +92,7 @@ export function strictRefreshFixture(
       if (state.refusal) throw new Error(state.refusal);
       return "{}";
     }
-    // Issue #5691: the delivered-fix check compares branch names. By default
+    // Issue #5691: the delivered-fix check compares the head commit with the base branch. By default
     // the branch and base change no files, so every PR is independent of the
     // base; with `overlap` both directions change the same file, as the real
     // `--jq` filter would print it. A compare of two commit SHAs is not

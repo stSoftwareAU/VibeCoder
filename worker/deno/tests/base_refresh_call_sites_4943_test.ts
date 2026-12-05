@@ -482,7 +482,7 @@ Deno.test("operator-scoped behind PR refreshes only after its guarded local tria
       }
       if (mode === "truncated" && args[1]?.includes("/compare/")) {
         return JSON.stringify(
-          args[1].endsWith("feature...main")
+          args[1].endsWith(`${fleet.head}...main`)
             ? Array.from({ length: 300 }, (_, i) => `lib/delivered-${i}.ts`)
             : ["lib/independent.ts"],
         );

@@ -70,7 +70,7 @@ async function sweepOnePr(
       // Issue #5691: the delivered-fix check's branch-name read is not a
       // mergeability reading and must not consume one.
       const mergeable = mergeabilityReadings.length &&
-          args.at(-1) !== "baseRefName,headRefName"
+          args.at(-1) !== "baseRefName,headRefName,headRefOid"
         ? mergeabilityReadings.shift()
         : "MERGEABLE";
       return Promise.resolve(JSON.stringify({

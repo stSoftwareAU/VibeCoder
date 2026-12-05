@@ -37,7 +37,11 @@ export interface DeliveredFixCheckedRefreshOptions {
   gh: (args: string[]) => Promise<string>;
   /** Base the caller expects the PR to target, passed on to the refresh. */
   expectedBase?: string;
-  /** Head the caller read, passed on so a moved head is refused. */
+  /**
+   * Head the caller read. The check always pins the refresh to the head SHA it
+   * examined; a caller expectation that differs from it is refused as a moved
+   * head, so this is an additional check, not a replacement.
+   */
   expectedHead?: string;
   /** Sleep for the refresh's ownership wait, passed on unchanged. */
   sleepFn?: (ms: number) => Promise<void>;
@@ -45,11 +49,18 @@ export interface DeliveredFixCheckedRefreshOptions {
   /** Lane asking for the refresh, for the base-refresh diagnostics. */
   source: string;
   counterDir?: string;
-  /** Optional local trial for a PR outside the branch-update loop's set. */
-  trialMerge?: (head: string, base: string) => Promise<
+  /**
+   * Optional local trial for a PR outside the branch-update loop's set. It is
+   * given the head branch name and the head SHA the delivered-fix check
+   * examined; a trial that resolves the branch must confirm it is at that SHA,
+   * because the refresh is pinned to it.
+   */
+  trialMerge?: (head: string, base: string, headSha: string) => Promise<
     { ok: true } | { ok: false; detail: string }
   >;
 }
+
+const COMMIT_SHA = /^[0-9a-f]{40}$/i;
 
 const HOLD_SUFFIX = "only a local trial merge, " +
   "checked by the delivered-fix guard, may refresh it";
@@ -81,6 +92,7 @@ export async function requestDeliveredFixCheckedRefresh(
   try {
     let baseRefName: unknown;
     let headRefName: unknown;
+    let headRefOid: unknown;
     try {
       const pr = JSON.parse(
         await gh([
@@ -90,11 +102,16 @@ export async function requestDeliveredFixCheckedRefresh(
           "--repo",
           repo,
           "--json",
-          "baseRefName,headRefName",
+          "baseRefName,headRefName,headRefOid",
         ]),
-      ) as { baseRefName?: unknown; headRefName?: unknown } | null;
+      ) as {
+        baseRefName?: unknown;
+        headRefName?: unknown;
+        headRefOid?: unknown;
+      } | null;
       baseRefName = pr?.baseRefName;
       headRefName = pr?.headRefName;
+      headRefOid = pr?.headRefOid;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return held(
@@ -106,7 +123,8 @@ export async function requestDeliveredFixCheckedRefresh(
     }
     if (
       typeof baseRefName !== "string" || baseRefName === "" ||
-      typeof headRefName !== "string" || headRefName === ""
+      typeof headRefName !== "string" || headRefName === "" ||
+      typeof headRefOid !== "string" || !COMMIT_SHA.test(headRefOid)
     ) {
       const missing = [
         typeof baseRefName === "string" && baseRefName !== ""
@@ -115,17 +133,30 @@ export async function requestDeliveredFixCheckedRefresh(
         typeof headRefName === "string" && headRefName !== ""
           ? []
           : ["headRefName"],
+        typeof headRefOid === "string" && COMMIT_SHA.test(headRefOid)
+          ? []
+          : ["headRefOid"],
       ].flat().join(", ");
       return held(
         prNumber,
-        "could not be checked against delivered fixes (its branch name was " +
-          `not returned: ${missing} missing or empty)`,
+        "could not be checked against delivered fixes (its branch name or " +
+          `head commit was not returned: ${missing} missing or empty)`,
       );
     }
+    if (
+      options.expectedHead !== undefined && options.expectedHead !== headRefOid
+    ) {
+      return {
+        ok: false,
+        error: new Error("PR base or head changed before branch update"),
+      };
+    }
+    // Compare the immutable head commit, never the mutable branch name, so a
+    // push after this read cannot swap in a head the check never examined.
     const overlap = await fetchDeliveredFixOverlap(
       repo,
       baseRefName,
-      headRefName,
+      headRefOid,
       gh,
     );
     const why = describeDeliveredFixOverlap(overlap);
@@ -133,7 +164,11 @@ export async function requestDeliveredFixCheckedRefresh(
       if (!options.trialMerge) {
         return held(prNumber, `(${headRefName}) ${why}`);
       }
-      const trial = await options.trialMerge(headRefName, baseRefName);
+      const trial = await options.trialMerge(
+        headRefName,
+        baseRefName,
+        headRefOid,
+      );
       if (!trial.ok) {
         return held(
           prNumber,
@@ -148,7 +183,9 @@ export async function requestDeliveredFixCheckedRefresh(
       prNumber,
       gh,
       expectedBase,
-      options.expectedHead,
+      // The checked head, even when the caller supplied none: the refresh is
+      // refused if the PR moved to a head this check never examined.
+      headRefOid,
       options.sleepFn,
       options.authorOptions,
       options.source,

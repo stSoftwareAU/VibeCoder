@@ -42,8 +42,8 @@ function observe(fleet: FakeFleet) {
 
 /** The base delivered `lib/replay.ts`; the PR branch changed `branchFile`. */
 function deliver(fleet: FakeFleet, branchFile: string): void {
-  fleet.compareFiles.set(`feature-${PR}...${BASE}`, ["lib/replay.ts"]);
-  fleet.compareFiles.set(`${BASE}...feature-${PR}`, [branchFile]);
+  fleet.compareFiles.set(`${headOf(PR)}...${BASE}`, ["lib/replay.ts"]);
+  fleet.compareFiles.set(`${BASE}...${headOf(PR)}`, [branchFile]);
 }
 
 function refresh(gh: (args: string[]) => Promise<string>) {
@@ -82,7 +82,7 @@ Deno.test("Issue #5691: an independent PR is refreshed as before", async () => {
 
 Deno.test("Issue #5691: a compare failure holds the refresh as unchecked", async () => {
   const fleet = new FakeFleet([readyPr(PR)]);
-  fleet.compareFiles.set(`feature-${PR}...${BASE}`, new Error("HTTP 502"));
+  fleet.compareFiles.set(`${headOf(PR)}...${BASE}`, new Error("HTTP 502"));
 
   const result = await refresh(fleet.gh);
 
@@ -165,7 +165,7 @@ function branchNamesAnsweredBy(
     gh: (args: string[]) => {
       if (args.includes("PUT")) puts++;
       return args[0] === "pr" && args[1] === "view" &&
-          args.at(-1) === "baseRefName,headRefName"
+          args.at(-1) === "baseRefName,headRefName,headRefOid"
         ? Promise.resolve(JSON.stringify(view))
         : fleet.gh(args);
     },
@@ -175,11 +175,19 @@ function branchNamesAnsweredBy(
 
 for (
   const [label, view, field] of [
-    ["no head branch name", { baseRefName: BASE }, "headRefName"],
+    ["no head branch name", {
+      baseRefName: BASE,
+      headRefOid: headOf(PR),
+    }, "headRefName"],
     ["an empty base branch name", {
       baseRefName: "",
       headRefName: `feature-${PR}`,
+      headRefOid: headOf(PR),
     }, "baseRefName"],
+    ["no head commit", {
+      baseRefName: BASE,
+      headRefName: `feature-${PR}`,
+    }, "headRefOid"],
   ] as const
 ) {
   Deno.test(`Issue #5691: a PR read with ${label} holds the refresh`, async () => {
@@ -192,7 +200,7 @@ for (
     assertEquals(result.ok, false);
     if (result.ok) return;
     assertEquals(result.error instanceof DeliveredFixRefreshHeld, true);
-    assertStringIncludes(result.error.message, "branch name was not returned");
+    assertStringIncludes(result.error.message, "head commit was not returned");
     assertStringIncludes(result.error.message, `${field} missing or empty`);
     assertEquals(puts(), 0);
     assertEquals(observe(fleet), { head: headOf(PR), locks: 0 });
@@ -215,5 +223,59 @@ Deno.test("Issue #5691: an independent PR whose head moved since the caller read
   });
 
   assertEquals(result.ok, false);
+  assertEquals(observe(fleet), { head: headOf(PR), locks: 0 });
+});
+
+Deno.test("Issue #5691: a head pushed after the overlap check is not refreshed unchecked", async () => {
+  const fleet = new FakeFleet([readyPr(PR)]);
+  // Head A is independent of the base's delivered fix; the overlapping head B
+  // replaces it before the shared updater's first live read.
+  deliver(fleet, "lib/independent.ts");
+  fleet.moveHead = { prNumber: PR, atLiveRead: 1, to: movedHeadOf(PR) };
+  let puts = 0;
+  const gh = (args: string[]) => {
+    if (args.includes("PUT")) puts++;
+    return fleet.gh(args);
+  };
+
+  // No caller expectedHead, as the stall-repair and sweep callers pass none.
+  const result = await refresh(gh);
+
+  assertEquals(result.ok, false);
+  if (result.ok) return;
+  assertStringIncludes(result.error.message, "base or head changed");
+  assertEquals(puts, 0);
+  assertEquals(observe(fleet), { head: movedHeadOf(PR), locks: 0 });
+
+  // The next pass checks the new head afresh and holds it as overlapping.
+  fleet.compareFiles.set(`${movedHeadOf(PR)}...${BASE}`, ["lib/replay.ts"]);
+  fleet.compareFiles.set(`${BASE}...${movedHeadOf(PR)}`, ["lib/replay.ts"]);
+  const next = await refresh(gh);
+  assertEquals(next.ok, false);
+  if (next.ok) return;
+  assertEquals(next.error instanceof DeliveredFixRefreshHeld, true);
+  assertEquals(puts, 0);
+});
+
+Deno.test("Issue #5691: a caller expectedHead that differs from the checked head is refused before any compare", async () => {
+  const fleet = new FakeFleet([readyPr(PR)]);
+  deliver(fleet, "lib/unrelated_feature.ts");
+  let compares = 0;
+  const gh = (args: string[]) => {
+    if (args[1]?.includes("/compare/")) compares++;
+    return fleet.gh(args);
+  };
+
+  const result = await requestDeliveredFixCheckedRefresh({
+    repo: REPO,
+    prNumber: PR,
+    gh,
+    expectedHead: movedHeadOf(PR),
+    authorOptions: { fleetAuthors: [AUTHOR] },
+    source: "test-5691",
+  });
+
+  assertEquals(result.ok, false);
+  assertEquals(compares, 0);
   assertEquals(observe(fleet), { head: headOf(PR), locks: 0 });
 });

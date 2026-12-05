@@ -67,7 +67,7 @@ export class FakeFleet {
   /** Replace a PR's head on its Nth live read (a read that carries isDraft). */
   moveHead: { prNumber: number; atLiveRead: number; to: string } | null = null;
   /**
-   * Branch-name compare answers (Issue #5691), keyed `<from>...<to>`: the
+   * Compare answers (Issue #5691), keyed `<from>...<to>` with the head as a commit SHA and the base as a branch name: the
    * changed filenames, or an error the compare API call fails with. A range
    * with no entry lists no files, so a PR reads as independent of the base.
    */
