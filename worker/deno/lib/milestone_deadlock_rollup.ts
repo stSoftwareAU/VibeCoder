@@ -20,14 +20,19 @@
  *   C -- lone held verification issue --> I[detach from milestone + marker comment]
  *   B --> J[detectDeploymentCycles]
  *   J -- loop of open issues --> K[one owner question]
+ *   B --> L[detectOrderedCycles]
+ *   L -- pure Depends on loop, ordering releases a member --> M[one cycle-order record on the loop's lowest member]
  * ```
  *
  * A deployment deadlock whose held issue is its milestone's only open issue is
  * cleared by detaching that issue instead of raising a rollup, and a loop of
  * open issues that wait on each other through a deployment prerequisite gets
- * one owner question (Issue #5725; see `milestone_deadlock_recovery.ts`). The
- * loop question runs whether or not the repository has an open milestone; only
- * the milestone deadlock scan needs one.
+ * one owner question (Issue #5725; see `milestone_deadlock_recovery.ts`). A
+ * pure `Depends on` loop that work selection orders gets one cycle-order record
+ * on the loop's lowest member (Issues #4298 and #5725). It is written once for
+ * each loop shape and released member, and nothing else is edited. The loop
+ * questions and records run whether or not the repository has an open
+ * milestone; only the milestone deadlock scan needs one.
  *
  * Deliberately does **not** import `milestone_completion.ts` — that module
  * imports this one to wire the scan into `processRepoMilestones`, and a
@@ -62,10 +67,14 @@ import {
   cycleCanonical,
   deadlockCanonical,
   detectDeploymentCycles,
+  detectOrderedCycles,
   isDetachCandidate,
   listOpenMilestoneIssueNumbers,
+  orderedCycleCanonical,
+  orderingReleasable,
   postRecoveryComment,
   readRecoveryRecords,
+  renderCycleOrderRecord,
   renderDetachComment,
   renderOwnerQuestion,
 } from "./milestone_deadlock_recovery.ts";
@@ -74,19 +83,111 @@ import {
 const OPEN_ISSUES_LIMIT = 200;
 
 /**
+ * The most cross-repo dependency states one scan pass reads. References past
+ * the cap are not read and stay blocking, with one warn line (Issue #5725).
+ */
+export const MAX_CROSS_REPO_STATE_READS = 20;
+
+/**
+ * The cross-repo `owner/repo#N` references that still block: open, or whose
+ * state cannot be read (fail safe, as work selection's `getIssueState` gate
+ * does). Only references from trusted issue authors reach this helper. A state is read only
+ * for a reference to a monitored repository (`monitoredRepos`, compared
+ * case-insensitively), and at most {@link MAX_CROSS_REPO_STATE_READS} distinct
+ * references are read per pass. Every other reference stays blocking without
+ * a read, so its state never changes what the scan posts. Each read reference
+ * is read once; a `closed` answer drops it. A failed or unrecognised answer
+ * keeps it with one warn line (Issue #5725).
+ */
+async function resolveOpenExternalRefs(
+  refs: readonly string[],
+  monitoredRepos: readonly string[],
+  ghCommandFn: GhCommandFn,
+  log: (m: string) => void,
+): Promise<Set<string>> {
+  const monitored = new Map(
+    monitoredRepos.map((r) => [r.toLowerCase(), r] as const),
+  );
+  const blocking = new Set<string>();
+  const overCap: string[] = [];
+  let reads = 0;
+  for (const ref of new Set(refs)) {
+    const at = ref.lastIndexOf("#");
+    const slug = monitored.get(ref.slice(0, at).toLowerCase());
+    const number = ref.slice(at + 1);
+    blocking.add(ref);
+    if (slug === undefined) continue;
+    if (reads >= MAX_CROSS_REPO_STATE_READS) {
+      overCap.push(ref);
+      continue;
+    }
+    reads++;
+    let cause: string | undefined;
+    try {
+      const state = (await ghCommandFn([
+        "api",
+        `repos/${slug}/issues/${number}`,
+        "--jq",
+        ".state",
+      ])).trim();
+      if (state === "closed") {
+        blocking.delete(ref);
+        continue;
+      }
+      if (state !== "open") cause = `unexpected state ${JSON.stringify(state)}`;
+    } catch (err) {
+      cause = err instanceof Error ? err.message : String(err);
+    }
+    if (cause !== undefined) {
+      logAt(
+        log,
+        "warn",
+        `could not read the state of cross-repo dependency ${ref}; ` +
+          `treating it as blocking: ${cause} (Issue #5725)`,
+      );
+    }
+  }
+  if (overCap.length > 0) {
+    logAt(
+      log,
+      "warn",
+      `read ${MAX_CROSS_REPO_STATE_READS} cross-repo dependency states this ` +
+        `pass; treating ${overCap.join(", ")} as blocking without a read ` +
+        `(Issue #5725)`,
+    );
+  }
+  return blocking;
+}
+
+/**
  * Build the {@link MilestoneDependencyGraph} the deadlock detector reads,
  * from live open and (when needed) closed issue listings.
  *
- * Only same-repo dependency references are kept — the Issue #2173 cross-
- * milestone hold applies only within a repository, so a cross-repo
- * `Depends on owner/repo#N` reference is dropped here exactly as
- * `isDependencyBlocked` drops it in `issue_finder_common.ts`.
+ * Only same-repo dependency references are kept for the milestone hold — the
+ * Issue #2173 cross-milestone hold applies only within a repository, so a
+ * cross-repo `Depends on owner/repo#N` reference is dropped here exactly as
+ * `isDependencyBlocked` drops it in `issue_finder_common.ts`. Those references
+ * are kept, as `owner/repo#N`, in each open issue's `externalDependsOn`, where
+ * the ordering rule reads them (Issue #5725). A reference to a repository in
+ * `monitoredRepos` from a trusted issue author is read once with
+ * `gh api repos/<owner>/<repo>/issues/<n> --jq .state`, up to
+ * {@link MAX_CROSS_REPO_STATE_READS} per pass: a closed one is dropped, an
+ * open or unreadable one is kept (and an unreadable one is warned about), so
+ * it blocks as in work selection. A reference to any other repository, or past
+ * the cap, or from an untrusted author, is kept without a read. Each open issue also carries its label
+ * names, which the ordering rule reads.
  *
  * `Requires deployment of #N` and `Depends on deployment of #N` lines are read
  * into each open issue's `requiresDeploymentOf` (Issue #5725). They resolve
  * through the same listings and direct lookups as dependencies, so a
  * deployment prerequisite that is closed in an open milestone is found even
  * when it sits in the dependant's own milestone.
+ *
+ * Each closed deployment prerequisite is then answered by `isDependencyDeployed`
+ * (a deployment-requiring lookup): a `true` answer lists it in
+ * `deployedDependencies`. A lookup that throws leaves the number out, with one
+ * warn line, so it counts as undeployed. Without a lookup no prerequisite is
+ * deployed.
  *
  * Closed issues are fetched only when at least one open issue depends on, or
  * requires deployment of, a number that is not itself open — a repo with no
@@ -105,6 +206,9 @@ export async function buildMilestoneDependencyGraph(
   log: (m: string) => void,
   cache?: IssueCache,
   isDependencyLanded?: DependencyLandedLookup,
+  isDependencyDeployed?: DependencyLandedLookup,
+  monitoredRepos: readonly string[] = [],
+  trustedAuthors: readonly string[] = [],
 ): Promise<MilestoneDependencyGraph> {
   const openIssuesRaw = await fetchAllIssues(
     repo,
@@ -113,20 +217,49 @@ export async function buildMilestoneDependencyGraph(
     ghCommandFn,
   );
 
-  const openIssues = openIssuesRaw.map((issue) => {
+  const trusted = new Set(trustedAuthors.map((a) => a.toLowerCase()));
+  const trustedNumbers = new Set(
+    openIssuesRaw.filter((i) => trusted.has(i.author.toLowerCase())).map((i) =>
+      i.number
+    ),
+  );
+  const openIssuesWithRefs = openIssuesRaw.map((issue) => {
     const body = issue.body ?? "";
-    const dependsOn = extractDependencyReferencesDetailed(body)
+    const refs = extractDependencyReferencesDetailed(body);
+    const dependsOn = refs
       .filter((ref) =>
         ref.repo === undefined || ref.repo.toLowerCase() === repo.toLowerCase()
       )
       .map((ref) => ref.number);
+    const externalDependsOn = refs
+      .filter((ref) =>
+        ref.repo !== undefined && ref.repo.toLowerCase() !== repo.toLowerCase()
+      )
+      .map((ref) => `${ref.repo}#${ref.number}`);
     return {
       number: issue.number,
       milestone: issue.milestone || null,
       dependsOn,
       requiresDeploymentOf: extractDeploymentPrerequisites(body),
+      labels: issue.labels,
+      externalDependsOn,
     };
   });
+
+  const openExternal = await resolveOpenExternalRefs(
+    openIssuesWithRefs.filter((i) => trustedNumbers.has(i.number)).flatMap((
+      i,
+    ) => i.externalDependsOn),
+    monitoredRepos,
+    ghCommandFn,
+    log,
+  );
+  const openIssues = openIssuesWithRefs.map((issue) => ({
+    ...issue,
+    externalDependsOn: issue.externalDependsOn.filter((r) =>
+      !trustedNumbers.has(issue.number) || openExternal.has(r)
+    ),
+  }));
 
   const openNumbers = new Set(openIssues.map((issue) => issue.number));
   const candidates = new Set<number>();
@@ -142,6 +275,7 @@ export async function buildMilestoneDependencyGraph(
       closedDependencies: [],
       openMilestones: new Set(openMilestones),
       landedDependencies: [],
+      deployedDependencies: [],
     };
   }
 
@@ -205,6 +339,31 @@ export async function buildMilestoneDependencyGraph(
     }
   }
 
+  // Closed deployment prerequisites with production deployment evidence
+  // (Issue #5725). A lookup that throws leaves the number out: it is undeployed.
+  const deployedDependencies: number[] = [];
+  if (isDependencyDeployed) {
+    const deploymentNumbers = new Set(
+      openIssues.flatMap((issue) => issue.requiresDeploymentOf),
+    );
+    for (const dep of [...closedDependencies, ...lookedUpClosed]) {
+      if (!deploymentNumbers.has(dep.number)) continue;
+      try {
+        if (await isDependencyDeployed(dep.number)) {
+          deployedDependencies.push(dep.number);
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        logAt(
+          log,
+          "warn",
+          `could not read the deployment evidence for #${dep.number} in ` +
+            `${repo}; treating it as not deployed: ${message} (Issue #5725)`,
+        );
+      }
+    }
+  }
+
   // One line per cycle, not one line per number.
   if (missing.length > 0) {
     logAt(
@@ -221,6 +380,7 @@ export async function buildMilestoneDependencyGraph(
     closedDependencies: [...closedDependencies, ...lookedUpClosed],
     openMilestones: new Set(openMilestones),
     landedDependencies,
+    deployedDependencies,
   };
 }
 
@@ -368,6 +528,19 @@ export interface DeadlockRollupOptions {
    * claim rule; a rejection fails that deadlock's rollup loudly.
    */
   readDeliveredIssues: (milestone: string) => Promise<readonly number[]>;
+  /**
+   * The label names work selection refuses (`refusedLabelNames(config)`), so
+   * the ordering the scan reports agrees with work selection (Issue #5725).
+   */
+  refusedLabels: readonly string[];
+  /**
+   * The monitored repositories (the fleet `repos` list). Only a cross-repo
+   * dependency on one of these has its state read; any other stays blocking
+   * unread (Issue #5725).
+   */
+  monitoredRepos: readonly string[];
+  /** Current repository-specific authors trusted to direct work. */
+  trustedAuthors?: readonly string[];
 }
 
 /**
@@ -393,6 +566,11 @@ function deadlockWarning(repo: string, deadlock: MilestoneDeadlock): string {
  * Detect every dependency deadlock in `repo` and raise (or report) a partial
  * rollup for each. Graph-build failures propagate; a failure raising
  * one deadlock's rollup is logged as a WARNING and never aborts the rest.
+ *
+ * Loops of open issues are then handled without editing any issue: a stalled
+ * deployment loop gets one owner question, and a pure `Depends on` loop that
+ * the ordering rule releases gets one cycle-order record on the loop's
+ * lowest member (Issues #4298 and #5725).
  */
 export async function raiseDeadlockPartialRollups(
   o: DeadlockRollupOptions,
@@ -411,6 +589,12 @@ export async function raiseDeadlockPartialRollups(
       log: o.log,
       rollupLookup: { authorOptions: o.authorOptions, log: o.log },
     }),
+    createDependencyLandedLookup(o.repo, o.defaultBranch, o.ghCommandFn, {
+      log: o.log,
+      requireDeployment: true,
+    }),
+    o.monitoredRepos,
+    o.trustedAuthors,
   );
   // A deadlock is a milestone hold, so none exists without an open milestone.
   const deadlocks = o.openMilestones.length === 0
@@ -565,8 +749,35 @@ export async function raiseDeadlockPartialRollups(
       );
     }
   }
-  for (const cycle of detectDeploymentCycles(graph)) {
+  // Re-evaluate with pending external reads and off-loop deployments resolved.
+  // If that alone releases a member, no product decision is needed yet.
+  const openNumbers = new Set(graph.openIssues.map((i) => i.number));
+  const afterPendingWaits: MilestoneDependencyGraph = {
+    ...graph,
+    openIssues: graph.openIssues.map((i) => ({
+      ...i,
+      externalDependsOn: [],
+    })),
+    deployedDependencies: [
+      ...new Set([
+        ...(graph.deployedDependencies ?? []),
+        ...graph.openIssues.flatMap((i) => i.requiresDeploymentOf ?? [])
+          .filter((n) => !openNumbers.has(n)),
+      ]),
+    ],
+  };
+  const releasableAfterWaits = orderingReleasable(
+    afterPendingWaits,
+    o.refusedLabels,
+  );
+  for (const cycle of detectDeploymentCycles(graph, o.refusedLabels)) {
     const loop = cycle.members.map((n) => `#${n}`).join(", ");
+    if (cycle.members.some((n) => releasableAfterWaits.has(n))) {
+      o.log(
+        `Deployment loop <${loop}> in ${o.repo} awaits external dependency or deployment evidence; rechecking next scan`,
+      );
+      continue;
+    }
     try {
       const fingerprint = await blockerFingerprint(cycleCanonical(cycle));
       const askOn = cycle.members[0]!;
@@ -611,6 +822,58 @@ export async function raiseDeadlockPartialRollups(
         o.log,
         "warn",
         `could not handle the deployment loop <${loop}> in ${o.repo}: ` +
+          `${message} (Issue #5725)`,
+      );
+    }
+  }
+  for (const cycle of detectOrderedCycles(graph, o.refusedLabels)) {
+    const loop = cycle.members.map((n) => `#${n}`).join(", ");
+    try {
+      const fingerprint = await blockerFingerprint(
+        orderedCycleCanonical(cycle),
+      );
+      const recordOn = Math.min(...cycle.members);
+      const records = await readRecoveryRecords(
+        o.repo,
+        recordOn,
+        o.ghCommandFn,
+        o.authorOptions ?? {},
+        o.log,
+      );
+      if (
+        records.some((r) =>
+          r.action === "cycle-order" && r.fingerprint === fingerprint
+        )
+      ) {
+        o.log(
+          `Ordering of the loop <${loop}> in ${o.repo} already recorded ` +
+            `(blocker ${fingerprint}); no change (Issue #5725)`,
+        );
+        continue;
+      }
+      const posted = await postRecoveryComment(
+        o.repo,
+        recordOn,
+        renderCycleOrderRecord(cycle, fingerprint),
+        fingerprint,
+        "cycle-order",
+        o.ghCommandFn,
+        o.authorOptions ?? {},
+        o.log,
+      );
+      if (posted) {
+        o.log(
+          `Recorded the ordering of the loop <${loop}> in ${o.repo}: the ` +
+            `ordering rule puts #${cycle.released} first, recorded on ` +
+            `#${recordOn} (blocker ${fingerprint}, Issue #5725)`,
+        );
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      logAt(
+        o.log,
+        "warn",
+        `could not record the ordering of the loop <${loop}> in ${o.repo}: ` +
           `${message} (Issue #5725)`,
       );
     }

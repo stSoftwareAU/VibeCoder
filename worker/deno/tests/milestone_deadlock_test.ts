@@ -5,6 +5,8 @@
 
 import { assertEquals } from "@std/assert";
 import {
+  crossMilestoneHeldDependencies,
+  type DeadlockOpenIssue,
   detectMilestoneDeadlocks,
   type MilestoneDependencyGraph,
 } from "../lib/milestone_deadlock.ts";
@@ -277,4 +279,38 @@ Deno.test("detectMilestoneDeadlocks - a deployment prerequisite in a closed mile
     openMilestones: new Set(["Other"]),
   };
   assertEquals(detectMilestoneDeadlocks(graph), []);
+});
+
+Deno.test("crossMilestoneHeldDependencies - lists the closed dependencies that hold an issue, in dependsOn order (Issue #2173)", () => {
+  const graph: MilestoneDependencyGraph = {
+    openIssues: [],
+    closedDependencies: [
+      { number: 5, milestone: "B" },
+      { number: 6, milestone: "A" },
+      { number: 7, milestone: "C" },
+      { number: 8, milestone: "B" },
+      { number: 9, milestone: "B" },
+    ],
+    openMilestones: new Set(["A", "B"]),
+    landedDependencies: [8],
+  };
+  // Positive: #9 and #5 are closed in open milestone B, differ from A and have
+  // not landed, so they hold in dependsOn order; the repeated #9 appears once.
+  // Negative: #6 shares the dependant's milestone, #7 sits in a closed milestone,
+  // #8 has landed and #99 is not a closed dependency.
+  const issue: DeadlockOpenIssue = {
+    number: 10,
+    milestone: "A",
+    dependsOn: [9, 5, 6, 7, 8, 9, 99],
+  };
+  assertEquals(crossMilestoneHeldDependencies(graph, issue), [9, 5]);
+  // An issue with no milestone compares against "", so #6 is held too.
+  assertEquals(
+    crossMilestoneHeldDependencies(graph, {
+      number: 11,
+      milestone: null,
+      dependsOn: [9, 5, 6],
+    }),
+    [9, 5, 6],
+  );
 });

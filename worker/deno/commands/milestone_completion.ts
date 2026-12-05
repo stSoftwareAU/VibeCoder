@@ -10,6 +10,7 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
+import { refusedLabelNames } from "../lib/issue_filter.ts";
 import type { Command, CommandResult, WorkerConfig } from "../types.ts";
 import { runGhCommand } from "../lib/github.ts";
 import { checkAndHandleMilestoneCompletions } from "../lib/milestone_completion.ts";
@@ -36,6 +37,7 @@ export const milestoneCompletionCommand: Command = {
     const logs: string[] = [];
     const result = await checkAndHandleMilestoneCompletions({
       repos,
+      refusedLabels: refusedLabelNames(config),
       ghCommandFn: runGhCommand,
       // Issue #3528: re-check the live `gh` login against the service-account
       // allowlist before any milestone write.

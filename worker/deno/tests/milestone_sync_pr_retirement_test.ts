@@ -380,6 +380,13 @@ Deno.test("checkAndHandleMilestoneCompletions - an unmerged final PR from an ear
   };
   const base = completionGh(sink);
   const result = await checkAndHandleMilestoneCompletions({
+    refusedLabels: [
+      "needs-revision",
+      "refine-issue",
+      "planning",
+      "question",
+      "needs-human",
+    ],
     repos: ["owner/repo"],
     ghCommandFn: (args: string[]): Promise<string> => {
       const key = args.join(" ");
@@ -416,6 +423,13 @@ Deno.test("checkAndHandleMilestoneCompletions - the open sync PR is closed befor
     deleteBranch: false,
   };
   const result = await checkAndHandleMilestoneCompletions({
+    refusedLabels: [
+      "needs-revision",
+      "refine-issue",
+      "planning",
+      "question",
+      "needs-human",
+    ],
     repos: ["owner/repo"],
     ghCommandFn: completionGh(sink),
     log: () => {},

@@ -194,6 +194,13 @@ function createMockDeps(
   overrides: Partial<MilestoneCompletionDeps> = {},
 ): MilestoneCompletionDeps {
   return {
+    refusedLabels: [
+      "needs-revision",
+      "refine-issue",
+      "planning",
+      "question",
+      "needs-human",
+    ],
     repos: ["owner/repo"],
     ghCommandFn: async (_args: string[]) => "[]",
     log: (_msg: string) => {},
