@@ -989,7 +989,7 @@ Deno.test("a yanked crate retained unchanged with no newer version passes as a t
     r.message,
     [
       "advisory-qualify verdict: pass",
-      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible newer replacement: no-patch, candidate none published n/a, eligible n/a",
+      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible newer replacement: no-patch, candidate none published n/a, eligible n/a, recheck 2026-12-10T00:00:00.000Z",
     ].join("\n"),
   );
 });
@@ -1092,7 +1092,7 @@ Deno.test("a yanked crate's replacement is judged by the configured minimum age:
     success: true,
     message: [
       YANKED_PASS_HEADER,
-      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible newer replacement: too-young, candidate 1.6.1 published 2026-12-02T23:00:00.000Z, eligible 2026-12-03T23:00:00.000Z",
+      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible newer replacement: too-young, candidate 1.6.1 published 2026-12-02T23:00:00.000Z, eligible 2026-12-03T23:00:00.000Z, recheck 2026-12-03T23:00:00.000Z",
     ].join("\n"),
   });
   // 25 hours old clears a 24-hour minimum, so it fails naming 1.6.1; the same
@@ -1116,7 +1116,7 @@ Deno.test("a yanked crate's replacement is judged by the configured minimum age:
     success: true,
     message: [
       YANKED_PASS_HEADER,
-      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible newer replacement: too-young, candidate 1.6.1 published 2026-12-01T23:00:00.000Z, eligible 2026-12-03T23:00:00.000Z",
+      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible newer replacement: too-young, candidate 1.6.1 published 2026-12-01T23:00:00.000Z, eligible 2026-12-03T23:00:00.000Z, recheck 2026-12-03T23:00:00.000Z",
     ].join("\n"),
   });
 });

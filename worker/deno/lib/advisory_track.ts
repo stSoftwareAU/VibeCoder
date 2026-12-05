@@ -18,6 +18,7 @@ import type { AdvisoryGroup } from "./advisory_identity.ts";
 import { sharesAdvisory } from "./advisory_identity.ts";
 import type { FixSuitability } from "./advisory_fix_suitability.ts";
 import {
+  DEFAULT_REVIEW_INTERVAL_HOURS,
   type ExposureFinding,
   mergeExposureFindings,
   parseTrackingMarker,
@@ -70,7 +71,6 @@ export interface AdvisoryTrackResult {
   message: string;
 }
 
-export const DEFAULT_REVIEW_INTERVAL_HOURS = 168;
 const DEFAULT_TRUSTED_AUTHORS = ["app/github-actions", "github-actions[bot]"];
 
 const errorText = (error: unknown): string =>

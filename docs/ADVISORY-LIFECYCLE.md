@@ -389,8 +389,11 @@ The minimum age is the gate's configured age. Then:
 - A suitable replacement fails the gate:
   `retained yanked <label> has an eligible replacement <v> published <p>: update to it`.
 - No suitable replacement passes, with the line
-  `tracked registry finding (passes, not a clean scan): <label> is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible newer replacement: <reason>, candidate <c> published <p>, eligible <e>`.
-  This finding is printed only. No tracking issue is filed for it, because
+  `tracked registry finding (passes, not a clean scan): <label> is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible newer replacement: <reason>, candidate <c> published <p>, eligible <e>, recheck <r>`.
+  `<r>` comes from `recheckFor`, the rule a deferred tracking issue uses: the
+  too-young candidate's eligible time, otherwise one
+  `DEFAULT_REVIEW_INTERVAL_HOURS` (168 hours) after the scan. This finding is
+  printed only. No tracking issue is filed for it, because
   `advisory-track` does not read it.
 - An unknown result fails: `cannot confirm whether retained yanked <label> has an eligible replacement: <reason>`.
 - A failed versions lookup fails: `replacement lookup failed for retained yanked <label>: <cause>`.

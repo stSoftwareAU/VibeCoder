@@ -17,7 +17,9 @@
  *    record exposure for it; new or increased exposure is a failure;
  *  - no eligible replacement: a strictly newer, non-prerelease version that is
  *    compatible and clears the minimum dependency age. One that exists is a
- *    failure naming it; when none exists the crate passes as a tracked finding.
+ *    failure naming it; when none exists the crate passes as a tracked finding
+ *    carrying a recheck date: the too-young candidate's eligible time, else one
+ *    default review interval on (the same rule as a deferred tracking issue).
  * A failed lookup, a version the index has no record of, or an answer that
  * cannot confirm the replacement state is a failure, never a pass.
  *
@@ -34,7 +36,12 @@ import {
   packageKey,
   sortedDistinctPackages,
 } from "./advisory_introduced_packages.ts";
-import { exposureNotIncreased, inline } from "./advisory_lifecycle.ts";
+import {
+  DEFAULT_REVIEW_INTERVAL_HOURS,
+  exposureNotIncreased,
+  inline,
+  recheckFor,
+} from "./advisory_lifecycle.ts";
 import type { CrateIndexEntry } from "./crates_sparse_index.ts";
 import { errorText } from "./default_branch_ancestry.ts";
 import type { LockPackage } from "./deno_lock_inventory.ts";
@@ -205,7 +212,12 @@ export async function checkRetainedYankedCrates(
           inline(suitability.candidate ?? "none")
         } published ${
           inline(suitability.candidatePublishedAt ?? "n/a")
-        }, eligible ${inline(suitability.eligibleAt ?? "n/a")}`,
+        }, eligible ${inline(suitability.eligibleAt ?? "n/a")}, recheck ${
+          inline(
+            recheckFor(suitability, deps.now, DEFAULT_REVIEW_INTERVAL_HOURS) ??
+              "n/a",
+          )
+        }`,
       );
     } else {
       failures.push(

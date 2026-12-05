@@ -108,6 +108,9 @@ const TRACKING_STATES: readonly TrackingState[] = [
 ];
 const HOUR_MS = 3_600_000;
 
+/** How long a deferred advisory waits before its next review, when nothing sooner is known. */
+export const DEFAULT_REVIEW_INTERVAL_HOURS = 168;
+
 /** Render the first-line marker the worker writes into a tracking issue body. */
 export function renderTrackingMarker(
   t: Omit<TrackedAdvisory, "issueNumber">,
@@ -187,7 +190,7 @@ function fixedVersionText(s: FixSuitability): string {
 }
 
 /** When a deferred advisory is next reviewed: the too-young eligibility date, else one interval on. */
-function recheckFor(
+export function recheckFor(
   s: FixSuitability,
   now: Date,
   hours: number,
