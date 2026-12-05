@@ -1,3 +1,4 @@
+import { DeliveredFixRefreshHeld } from "./delivered_fix_refresh.ts";
 import { BABYSITTER_HANDOFF_MARKER } from "./babysitter_retry_state.ts";
 /**
  * Stall repair for blocking PRs (Issue #2802, part of #2788).
@@ -465,10 +466,15 @@ export async function repairStalledPr(
       if (!synced.ok) {
         // Loud, not fatal: the lane still gets its rerun, and a PR that
         // cannot be synced stays stalled for the second trip to settle.
-        logger.warn("Stall repair: branch sync failed", {
-          ...where,
-          error: synced.error.message,
-        });
+        logger.warn(
+          synced.error instanceof DeliveredFixRefreshHeld
+            ? "Stall repair: branch sync held for the delivered-fix check"
+            : "Stall repair: branch sync failed",
+          {
+            ...where,
+            error: synced.error.message,
+          },
+        );
       }
       lanesToRun = lanesFor(stall);
       action = "first-trip";
