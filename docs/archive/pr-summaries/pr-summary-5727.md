@@ -4,6 +4,7 @@ A repository-admin finding's repair (`admin_only_repair`) now checks read-only
 before it writes. A refusal is scoped to that finding and no longer backs off
 the whole repository. Old local fleet-wide tally markers are not rewritten and
 organisation ruleset paths are not read, so part of the issue is still open.
+
 Part of #5727.
 
 - `repairAdminOnlyFinding` (`worker/deno/lib/admin_only_finding.ts`) runs five
