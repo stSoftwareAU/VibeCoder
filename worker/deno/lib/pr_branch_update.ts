@@ -390,11 +390,13 @@ export interface PrBranchExecutionDeps {
    * Delivered-fix overlap check for behind-only updates (Issue #5691).
    *
    * GitHub's update-branch merge happens server-side, where the delivered-fix
-   * guard never sees it. When this is set, a behind PR whose own files overlap
-   * what the base delivered — or whose overlap could not be checked — must
-   * pass {@link trialMergeDeliveredFixCheck} before `requestReadyRefresh`
-   * runs; an independent PR goes straight to the refresh. Omit it and every
-   * behind PR takes the GitHub refresh exactly as before.
+   * guard never sees it. When this is set, a behind PR that is not independent
+   * of what the base delivered (its files overlap, it shares code or tests with
+   * the delivered change under different file names, or the overlap could not
+   * be checked) must pass {@link trialMergeDeliveredFixCheck} before
+   * `requestReadyRefresh` runs; an independent PR goes straight to the
+   * refresh. Omit it and every behind PR takes the GitHub refresh exactly as
+   * before.
    */
   deliveredFixOverlap?: (
     repo: string,
@@ -406,10 +408,10 @@ export interface PrBranchExecutionDeps {
    * (Issue #5691).
    *
    * Runs in the repository `setupRepo` prepared, for a behind PR that
-   * overlaps a delivered fix or could not be checked. `ok` lets the GitHub
-   * refresh run with all its gates; otherwise the PR is held this cycle with
-   * `detail` as the evidence. Omit it and such a PR is refreshed unchecked,
-   * with a warning.
+   * is not independent of a delivered fix (overlap, shared code or tests, or
+   * an incomplete check). `ok` lets the GitHub refresh run with all its
+   * gates; otherwise the PR is held this cycle with `detail` as the
+   * evidence. Omit it and such a PR is refreshed unchecked, with a warning.
    */
   trialMergeDeliveredFixCheck?: (params: {
     repoPath: string;

@@ -215,6 +215,15 @@ export const IN_GATE_SCRIPT_SUITES: ReadonlyMap<string, string> = new Map([
     "the required gate; retained in the gate because that is the AWS " +
     "Emulator check's last link to a red check (Issue #5110)",
   ],
+  [
+    "tests/review_fleet_prs_trial_permissions_5691_test.ts",
+    "reads run.sh's launch lines for gate.ts and post.ts and runs a Deno " +
+    "harness under exactly those --allow-* flags, so the review-fleet-prs " +
+    "reviewer's trial merge is proven to run with the permissions it ships " +
+    "with; about a second a test without the git guard shim, so kept past " +
+    "the unit-test budget and retained in the gate because a missing flag " +
+    "made every trial fail (Issue #5691)",
+  ],
 ]);
 
 /**
@@ -282,12 +291,6 @@ export const SCRIPT_READING_UNIT_TESTS: ReadonlyMap<string, string> = new Map([
     "tests/issue_5110_aws_emulator_workflow_test.ts",
     "stat()s infra/cloudformation/test-aws-emulator.sh for the executable bit; " +
     "never spawns it, and runs in milliseconds",
-  ],
-  [
-    "tests/review_fleet_prs_trial_permissions_5691_test.ts",
-    "reads run.sh with Deno.readTextFile to extract the --allow-* flags it " +
-    "launches gate.ts and post.ts with, then runs a Deno harness under them " +
-    "(Issue #5691); it never spawns run.sh itself",
   ],
 ]);
 
