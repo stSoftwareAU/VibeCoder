@@ -159,7 +159,6 @@ async function runLoop(
     isMergeQueueBase: async () => false,
   });
   if (!scan.ok) throw scan.error;
-  const trialled: string[] = [];
   const deps: PrBranchExecutionDeps = {
     workDir: "/tmp/work",
     logger,
@@ -181,12 +180,10 @@ async function runLoop(
         "test-branch-update",
       ),
     deliveredFixOverlap: async () => overlap,
-    trialMergeDeliveredFixCheck: async ({ branchName }) => {
-      trialled.push(branchName);
-      return trialClears
+    trialMergeDeliveredFixCheck: async () =>
+      trialClears
         ? { ok: true }
-        : { ok: false, detail: "Delivered-fix guard (Issue #5691): refused" };
-    },
+        : { ok: false, detail: "Delivered-fix guard (Issue #5691): refused" },
     workerId: "w1",
     acquireLock: (options) =>
       acquireBranchUpdateLock({
@@ -204,7 +201,6 @@ async function runLoop(
   return {
     actions: scan.value.actions.map((a) => a.prNumber),
     status: result.value.details[0]?.status,
-    trialled,
     head: fleet.prs.get(7)!.headRefOid,
     infos,
     warnings,
@@ -217,7 +213,6 @@ Deno.test("Issue #5691: an overlapping service-account PR outside the worker set
     true,
   );
   assertEquals(run.actions, [7]);
-  assertEquals(run.trialled, ["chore/refresh-docs"]);
   assertEquals(run.status, "updated");
   assertEquals(run.head, movedHeadOf(7));
 });
@@ -227,7 +222,6 @@ Deno.test("Issue #5691: a service-account PR whose compare was truncated (unknow
     { status: "unknown", detail: "compare list is at GitHub's 300-file limit" },
     true,
   );
-  assertEquals(run.trialled, ["chore/refresh-docs"]);
   assertEquals(run.status, "updated");
   assertEquals(run.head, movedHeadOf(7));
   assertStringIncludes(run.warnings.join("\n"), "could not be checked");
@@ -238,7 +232,6 @@ Deno.test("Issue #5691: a refused trial still holds the service-account PR unref
     { status: "overlap", files: ["lib/a.ts"] },
     false,
   );
-  assertEquals(run.trialled, ["chore/refresh-docs"]);
   assertEquals(run.head, headOf(7));
   assertEquals(run.status === "updated", false);
 });

@@ -60,6 +60,7 @@ export class FakeFleet {
   readonly comments: CommentRow[] = [];
   readonly liveReads = new Map<number, number>();
   readonly parents = new Map<string, string[]>();
+  baseRefName = BASE;
   baseSha = BASE_SHA;
   afterComment?: (body: string) => Promise<void>;
   strict = true;
@@ -189,7 +190,7 @@ export class FakeFleet {
         mergeable: pr.mergeable === "MERGEABLE",
         merge_commit_sha: pr.mergeSha,
         head: { sha: pr.headRefOid },
-        base: { ref: BASE, sha: this.baseSha },
+        base: { ref: this.baseRefName, sha: this.baseSha },
       });
     }
     // The fake base has a single-commit history, so any other commit is off it.
@@ -230,7 +231,7 @@ export class FakeFleet {
         conclusion: this.gate.get(pr.headRefOid)?.toUpperCase() ?? null,
       }],
       isDraft: pr.isDraft,
-      baseRefName: BASE,
+      baseRefName: this.baseRefName,
       headRefOid: pr.headRefOid,
       autoMergeRequest: pr.autoMergeRequest,
       reviewDecision: pr.reviewDecision,

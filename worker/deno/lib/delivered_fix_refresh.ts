@@ -35,7 +35,7 @@ export interface DeliveredFixCheckedRefreshOptions {
   repo: string;
   prNumber: number;
   gh: (args: string[]) => Promise<string>;
-  /** Base the caller expects the PR to target, passed on to the refresh. */
+  /** Base the caller expects; the refresh always pins the checked base name. */
   expectedBase?: string;
   /**
    * Head the caller read. The check always pins the refresh to the head SHA it
@@ -144,7 +144,8 @@ export async function requestDeliveredFixCheckedRefresh(
       );
     }
     if (
-      options.expectedHead !== undefined && options.expectedHead !== headRefOid
+      (expectedBase !== undefined && expectedBase !== baseRefName) ||
+      (options.expectedHead !== undefined && options.expectedHead !== headRefOid)
     ) {
       return {
         ok: false,
@@ -176,15 +177,13 @@ export async function requestDeliveredFixCheckedRefresh(
         );
       }
     }
-    // `expectedBase` goes through unchanged: the refresh refuses a PR whose
-    // base is no longer the expected one.
+    // Pin both checked refs, even when the caller supplied no expectations.
+    // A retarget or push must be checked again before requesting a refresh.
     return await requestReadyBranchUpdate(
       repo,
       prNumber,
       gh,
-      expectedBase,
-      // The checked head, even when the caller supplied none: the refresh is
-      // refused if the PR moved to a head this check never examined.
+      baseRefName,
       headRefOid,
       options.sleepFn,
       options.authorOptions,

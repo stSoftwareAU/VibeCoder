@@ -16,9 +16,10 @@ This PR routes all four through one new function,
   existing compare-API overlap pre-filter (`fetchDeliveredFixOverlap`), which
   needs no clone. Both compares use the head SHA, not the mutable branch name.
 - An independent PR goes on to `requestReadyBranchUpdate()` as before, with
-  every #4613 gate, pinned to the checked head SHA even when the caller passed
-  no `expectedHead`. A PR pushed after the check is refused ("PR base or head
-  changed before branch update") and is checked afresh on the next pass.
+  every #4613 gate, pinned to the checked base name and head SHA even when
+  the caller supplied neither expectation. A PR pushed or retargeted after
+  the check is refused ("PR base or head changed before branch update") and
+  is checked afresh on the next pass.
 - A PR that overlaps a fix the base delivered is held. So is one whose overlap,
   base or head could not be read; a missing or empty branch name or head commit
   is named in the hold (`baseRefName`, `headRefName` or `headRefOid`). No
@@ -72,9 +73,9 @@ partial (see below). Part of #5691.
   refused before any compare. The optional `trialMerge` also receives the
   checked SHA; the babysitter's trial already refuses a branch that is no longer
   at the head it read.
-- **`expectedBase` and the ownership sleep pass through unchanged.** The
-  merge-block lane still passes no base, so its `[base-refresh]` log line is
-  unchanged.
+- **The checked base is pinned too.** A caller-supplied `expectedBase` must
+  match the checked base before any compare; the updater always receives the
+  checked base name. The ownership sleep passes through unchanged.
 
 ### Undiscoverable Facts
 
@@ -274,6 +275,9 @@ were run locally at this revision (see Targeted runs).
       refreshed (a caller `expectedHead` that differs from the checked head is
       refused before any compare);
     - a PR read with no `headRefOid` holds;
+    - a PR retargeted after the overlap check, with no caller `expectedBase`,
+      is not refreshed; the next pass checks the new base and holds it;
+    - a mismatched caller `expectedBase` is refused before comparing;
     - a head pushed after the overlap check, with no caller `expectedHead`, is
       not refreshed and sends no `update-branch` PUT; the next pass checks the
       new, overlapping head and holds it;

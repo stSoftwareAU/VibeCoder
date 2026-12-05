@@ -279,3 +279,67 @@ Deno.test("Issue #5691: a caller expectedHead that differs from the checked head
   assertEquals(compares, 0);
   assertEquals(observe(fleet), { head: headOf(PR), locks: 0 });
 });
+
+Deno.test("Issue #5691: a PR retargeted after the overlap check is not refreshed unchecked", async () => {
+  const fleet = new FakeFleet([readyPr(PR)]);
+  deliver(fleet, "lib/independent.ts");
+  const release = "release";
+  fleet.compareFiles.set(`${headOf(PR)}...${release}`, ["lib/replay.ts"]);
+  fleet.compareFiles.set(`${release}...${headOf(PR)}`, ["lib/replay.ts"]);
+  let puts = 0;
+  const gh = (args: string[]) => {
+    if (args.includes("PUT")) puts++;
+    if (
+      args[0] === "pr" && args[1] === "view" &&
+      args.at(-1)?.includes("isDraft") &&
+      fleet.baseRefName === BASE
+    ) {
+      fleet.baseRefName = release;
+      fleet.baseSha = "f".repeat(40);
+    }
+    return fleet.gh(args);
+  };
+
+  // No caller expectedBase, as in the merge-block escalation lane.
+  const result = await refresh(gh);
+  assertEquals(result.ok, false);
+  if (result.ok) return;
+  assertStringIncludes(result.error.message, "base or head changed");
+  assertEquals(fleet.baseRefName, release);
+  assertEquals(puts, 0);
+  assertEquals(observe(fleet), { head: headOf(PR), locks: 0 });
+
+  // A fresh pass checks the new base and holds the overlapping PR.
+  const next = await refresh(gh);
+  assertEquals(next.ok, false);
+  if (next.ok) return;
+  assertEquals(next.error instanceof DeliveredFixRefreshHeld, true);
+  assertStringIncludes(next.error.message, "lib/replay.ts");
+  assertEquals(puts, 0);
+  assertEquals(observe(fleet), { head: headOf(PR), locks: 0 });
+});
+
+Deno.test("Issue #5691: a caller expectedBase that differs from the checked base is refused before any compare", async () => {
+  const fleet = new FakeFleet([readyPr(PR)]);
+  deliver(fleet, "lib/unrelated_feature.ts");
+  let compares = 0;
+  const gh = (args: string[]) => {
+    if (args[1]?.includes("/compare/")) compares++;
+    return fleet.gh(args);
+  };
+
+  const result = await requestDeliveredFixCheckedRefresh({
+    repo: REPO,
+    prNumber: PR,
+    gh,
+    expectedBase: "release",
+    authorOptions: { fleetAuthors: [AUTHOR] },
+    source: "test-5691",
+  });
+
+  assertEquals(result.ok, false);
+  if (result.ok) return;
+  assertStringIncludes(result.error.message, "base or head changed");
+  assertEquals(compares, 0);
+  assertEquals(observe(fleet), { head: headOf(PR), locks: 0 });
+});
