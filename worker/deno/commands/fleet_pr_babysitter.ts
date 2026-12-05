@@ -39,6 +39,7 @@ import { type EnvLookup, processEnvLookup } from "../lib/env_lookup.ts";
 import { installConsoleRedaction } from "../lib/console_redaction.ts";
 import { runGhCommand } from "../lib/github.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
+import { trialMergeDeliveredFixCheck } from "../lib/git_pull.ts";
 import { runGitArgv } from "../lib/git_timeout.ts";
 import {
   createWriteRepoAllowlistContext,
@@ -123,7 +124,10 @@ import {
   saveShiftLeftLedger,
 } from "../lib/shift_left_failures.ts";
 import { RUN_FAILURE_TARGET_REPO } from "../lib/run_failure_issue.ts";
-import { requestReadyBranchUpdate } from "../lib/required_branch_checks_4613.ts";
+import {
+  DeliveredFixRefreshHeld,
+  requestDeliveredFixCheckedRefresh,
+} from "../lib/delivered_fix_refresh.ts";
 import { redactSecrets } from "../lib/secret_redaction.ts";
 import { getRepoConfig } from "../lib/repo_config.ts";
 import { issueNumberFromBranch } from "../lib/issue_branch_candidates.ts";
@@ -2785,6 +2789,7 @@ export interface FixDeps {
   startLockRenewal?: typeof startBranchUpdateLockRenewal;
   commit?: typeof validateAndCommit;
   mergeBase?: typeof mergeBaseForRepair;
+  trialMergeDeliveredFixCheck?: typeof trialMergeDeliveredFixCheck;
   env?: (name: string) => string | undefined;
   armAutoMerge?: typeof armBabysitterAutoMerge;
   /** Decides whether a failed-CI PR's failures are already red on its base (Issue #4921). */
@@ -3257,20 +3262,57 @@ export async function fix(
         ghCommandFn: gh,
       });
       lockReleased = true;
-      const update = await requestReadyBranchUpdate(
+      // Issue #5691: GitHub's update-branch merges the base server-side, past
+      // the delivered-fix guard; a PR that overlaps a delivered fix, or cannot
+      // be checked, is held for the branch-update loop's trial merge.
+      const update = await requestDeliveredFixCheckedRefresh({
         repo,
-        pr.number,
+        prNumber: pr.number,
         gh,
-        pr.baseRefName,
-        pr.headRefOid,
-        sleep,
-        { fleetAuthors: authors },
-        "babysitter-behind",
-        deps.baseRefreshCounterDir,
-      );
+        expectedBase: pr.baseRefName,
+        expectedHead: pr.headRefOid,
+        sleepFn: sleep,
+        authorOptions: { fleetAuthors: authors },
+        source: "babysitter-behind",
+        counterDir: deps.baseRefreshCounterDir,
+        ...(pr.isCrossRepository === false &&
+            !isFleetAuthor(pr.author.login, authors)
+          ? {
+            trialMerge: async (head: string, base: string) => {
+              if (head !== pr.headRefName || base !== pr.baseRefName) {
+                return {
+                  ok: false as const,
+                  detail: "PR refs changed before trial",
+                };
+              }
+              dir = await Deno.makeTempDir({
+                prefix: `fleet-pr-babysitter-${Deno.pid}-`,
+              });
+              dir = await Deno.realPath(dir);
+              await (deps.clone ?? cloneForRepair)(repo, dir);
+              const verdict = await (deps.trialMergeDeliveredFixCheck ??
+                trialMergeDeliveredFixCheck)(head, base, { cwd: dir });
+              if (!verdict.ok) return verdict;
+              const checkedHead = (await exec("git", [
+                "rev-parse",
+                "--verify",
+                "HEAD^{commit}",
+              ], dir)).trim();
+              return checkedHead === pr.headRefOid ? { ok: true as const } : {
+                ok: false as const,
+                detail: "PR head changed before trial",
+              };
+            },
+          }
+          : {}),
+      });
       if (!update.ok) {
         console.log(
-          `${repo}#${pr.number}: branch refresh skipped or failed: ${update.error.message}; next action: re-read branch-refresh eligibility; next eligible at ${
+          `${repo}#${pr.number}: ${
+            update.error instanceof DeliveredFixRefreshHeld
+              ? "branch refresh held for the delivered-fix check"
+              : "branch refresh skipped or failed"
+          }: ${update.error.message}; next action: re-read branch-refresh eligibility; next eligible at ${
             new Date(Date.now() + 5 * 60_000).toISOString()
           }`,
         );

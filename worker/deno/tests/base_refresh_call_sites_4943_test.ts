@@ -2,7 +2,10 @@
  * Call-site tests for the production callers of requestReadyBranchUpdate
  * (Issue #4943). Each test drives one caller through its real entry point and
  * asserts the `source=` token on the `[base-refresh]` decision line, so that
- * reverting or changing that caller's source argument turns the test red.
+ * reverting or changing that caller's source argument turns the test red. The
+ * Issue #5691 tests drive the same callers with a PR that overlaps a delivered
+ * fix and assert the opposite: no `[base-refresh]` line, no `update-branch`
+ * PUT, and a `branch refresh held` message.
  *
  * Not covered here: merge_block_escalation.ts's default updater. It reads the
  * fleet identity from CONFIG_PATH and GITHUB_USER, and handleMergeAttempt
@@ -17,6 +20,15 @@ import { createProductionRunCoreDeps } from "../lib/run_core_production_deps.ts"
 import { createLogger } from "../lib/logger.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import { strictRefreshFixture } from "./support/strict_refresh_fixture.ts";
+import {
+  AUTHOR,
+  BASE,
+  FakeFleet,
+  headOf,
+  movedHeadOf,
+  readyPr,
+  REPO,
+} from "./support/base_refresh_fleet.ts";
 import { updateBranch } from "../../../.claude/skills/review-fleet-prs/scripts/branch_update.ts";
 import { fix } from "../commands/fleet_pr_babysitter.ts";
 import { BASE_REFRESH_COUNTERS_FILE } from "../lib/repair_base_merge_4943.ts";
@@ -171,6 +183,70 @@ Deno.test("babysitter behind path logs source=babysitter-behind and persists its
   }
 });
 
+// Issue #5691: the same behind path holds a PR that overlaps a delivered fix
+// instead of asking GitHub to merge the base past the delivered-fix guard (the
+// test above is the independent control).
+Deno.test("babysitter behind path holds an overlapping PR instead of refreshing it (Issue #5691)", async () => {
+  const fleet = strictRefreshFixture("owner/repo", "main", "VibeCoderST", {
+    overlap: true,
+  });
+  const stateDir = await Deno.makeTempDir({
+    prefix: "base_refresh_5691_babysitter_",
+  });
+  const initial = {
+    ...BEHIND_PR,
+    author: { login: "VibeCoderST" },
+    headRefOid: fleet.head,
+  };
+  let puts = 0;
+  const gh = async (args: string[]) => {
+    if (
+      args[0] === "pr" && args[1] === "view" &&
+      args.at(-1)?.includes("statusCheckRollup")
+    ) {
+      return JSON.stringify(initial);
+    }
+    if (args.includes("PUT")) puts++;
+    return await fleet.gh(args);
+  };
+  const logged: string[] = [];
+  const originalLog = console.log;
+  console.log = (...args: unknown[]) => {
+    logged.push(args.map(String).join(" "));
+  };
+  try {
+    const { lines } = await captureBaseRefreshLines(() =>
+      fix(
+        "owner/repo",
+        initial,
+        ["VibeCoderST"],
+        "VibeCoderST",
+        { appId: "1", installationId: "1", privateKeyPath: "/unused" },
+        "/unused",
+        gh,
+        async () => {},
+        3,
+        {
+          armAutoMerge: async () => {},
+          stateDir,
+          baseRefreshCounterDir: stateDir,
+        },
+      )
+    );
+    assertEquals(puts, 0);
+    assertEquals(lines, []);
+    const held = logged.filter((line) =>
+      line.includes("branch refresh held for the delivered-fix check")
+    );
+    assertEquals(held.length, 1);
+    assertStringIncludes(held[0]!, "branch refresh held (Issue #5691)");
+    assertStringIncludes(held[0]!, "lib/x.ts");
+  } finally {
+    console.log = originalLog;
+    await Deno.remove(stateDir, { recursive: true });
+  }
+});
+
 const LANE_REPO = "org/repo-a";
 const LANE_WORKER = "worker-bot";
 
@@ -231,6 +307,268 @@ Deno.test("production merge-block repair lane logs source=merge-block-repair", a
       persisted.counters["baseRefresh.refresh-requested.merge-block-repair"],
       1,
     );
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+});
+
+// Issue #5691: a PR that overlaps a delivered fix is held, not refreshed, by
+// the stall-repair sync (the independent PR above is the positive control).
+Deno.test("production merge-block repair lane holds an overlapping PR instead of refreshing it (Issue #5691)", async () => {
+  const refresh = strictRefreshFixture(LANE_REPO, "main", LANE_WORKER, {
+    overlap: true,
+  });
+  const workDir = await Deno.makeTempDir({
+    prefix: "base_refresh_5691_repair_",
+  });
+  try {
+    let syncResult: { ok: true } | { ok: false; error: Error } | undefined;
+    const warnings: string[] = [];
+    const { deps } = await createProductionRunCoreDeps({
+      repoDir: workDir,
+      workDir,
+      githubUser: LANE_WORKER,
+      logger: createLogger({ write: () => {} }),
+      config: {
+        ...buildDefaultWorkerConfig(),
+        workDir,
+        repos: [LANE_REPO],
+        fleetPrAuthors: [LANE_WORKER],
+      },
+      stallRepairGhCommandFn: refresh.gh,
+      stallRepairPassFn: async (options) => {
+        syncResult = await options.repair.syncBranch({
+          repo: LANE_REPO,
+          prNumber: 11,
+          headRefName: "feature",
+          baseRefName: "main",
+        });
+        if (!syncResult.ok) {
+          warnings.push(syncResult.error.message);
+        }
+        return { ok: true, value: [] };
+      },
+    });
+    assert((await deps.scanBlockingPrStalls!()).ok);
+    assert(syncResult, "the stall pass must invoke its production sync");
+    assertEquals(syncResult.ok, false);
+    assertEquals(warnings.length, 1);
+    assertStringIncludes(warnings[0]!, "branch refresh held (Issue #5691)");
+    assertEquals(
+      refresh.calls.filter((args) => args.includes("PUT")).length,
+      0,
+    );
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+});
+
+// lib/run_core_production_deps.ts: the auto-merge sweep's updateBranchFn holds
+// an overlapping armed PR that is behind its base.
+Deno.test("production auto-merge sweep holds an overlapping behind PR instead of refreshing it (Issue #5691)", async () => {
+  const refresh = strictRefreshFixture(LANE_REPO, "main", LANE_WORKER, {
+    overlap: true,
+  });
+  const prNumber = 42;
+  const live = {
+    state: "OPEN",
+    isDraft: false,
+    baseRefName: "main",
+    headRefName: "feature",
+    headRefOid: refresh.head,
+    mergeable: "MERGEABLE",
+    autoMergeRequest: { enabledAt: "2026-01-01T00:00:00Z" },
+    mergeStateStatus: "BEHIND",
+    reviewDecision: "",
+    labels: [],
+  };
+  const gh = (args: string[]): Promise<string> => {
+    if (
+      (args[0] === "api" && args[1] !== "graphql" &&
+        !args[1]?.endsWith("/comments")) ||
+      (args[0] === "issue" && args[1] === "comment")
+    ) {
+      if (args.some((arg) => arg.includes("BRANCH_REFRESH_REFUSAL"))) {
+        return Promise.resolve("[]");
+      }
+      return refresh.gh(args);
+    }
+    if (args[0] === "pr" && args[1] === "list") {
+      return Promise.resolve(JSON.stringify([{
+        number: prNumber,
+        title: "A change",
+        baseRefName: "main",
+        headRefName: "feature",
+        isDraft: false,
+      }]));
+    }
+    if (args[0] === "pr" && args[1] === "view") {
+      return Promise.resolve(JSON.stringify(live));
+    }
+    if (args[0] === "api" && args[1] === "graphql") {
+      return Promise.resolve(JSON.stringify({
+        data: {
+          repository: {
+            defaultBranchRef: { name: "main" },
+            pullRequest: {
+              headRefName: "feature",
+              baseRefName: "main",
+              autoMergeRequest: live.autoMergeRequest,
+              timelineItems: { nodes: [] },
+            },
+          },
+        },
+      }));
+    }
+    if (args[0] === "api") return Promise.resolve("[]");
+    return Promise.resolve("");
+  };
+  const logged: string[] = [];
+  const workDir = await Deno.makeTempDir({
+    prefix: "base_refresh_5691_sweep_",
+  });
+  try {
+    const { deps } = await createProductionRunCoreDeps({
+      repoDir: workDir,
+      workDir,
+      githubUser: LANE_WORKER,
+      logger: createLogger({ write: (line: string) => logged.push(line) }),
+      config: {
+        ...buildDefaultWorkerConfig(),
+        workDir,
+        repos: [LANE_REPO],
+        allowedAuthors: [LANE_WORKER],
+        fleetPrAuthors: [],
+      },
+      autoMergeGhCommandFn: gh,
+    });
+    assert((await deps.ensureAutoMerge!()).ok, "the sweep itself must succeed");
+    assertEquals(
+      refresh.calls.filter((args) => args.includes("PUT")).length,
+      0,
+    );
+    assert(
+      logged.some((line) => line.includes("branch refresh held (Issue #5691)")),
+      `the sweep must record the hold: ${logged.join("\n")}`,
+    );
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+});
+
+Deno.test("operator-scoped behind PR refreshes only after its guarded local trial clears", async () => {
+  for (const mode of ["overlap", "truncated", "regressed", "head-moved"]) {
+    const fleet = strictRefreshFixture("owner/repo", "main", "VibeCoderST", {
+      overlap: mode !== "truncated",
+    });
+    const stateDir = await Deno.makeTempDir({
+      prefix: "base_refresh_5691_operator_",
+    });
+    const initial = {
+      ...BEHIND_PR,
+      author: { login: "operator-scoped-author" },
+      headRefOid: fleet.head,
+    };
+    let updated = false;
+    const gh = async (args: string[]) => {
+      if (
+        args[0] === "pr" && args[1] === "view" &&
+        args.at(-1)?.includes("statusCheckRollup")
+      ) {
+        return JSON.stringify({
+          ...initial,
+          headRefOid: updated ? "d".repeat(40) : fleet.head,
+        });
+      }
+      if (mode === "truncated" && args[1]?.includes("/compare/")) {
+        return JSON.stringify(
+          args[1].endsWith(`${fleet.head}...main`)
+            ? Array.from({ length: 300 }, (_, i) => `lib/delivered-${i}.ts`)
+            : ["lib/independent.ts"],
+        );
+      }
+      if (args.includes("PUT")) updated = true;
+      return await fleet.gh(args);
+    };
+    try {
+      await fix(
+        "owner/repo",
+        initial,
+        ["VibeCoderST"],
+        "VibeCoderST",
+        { appId: "1", installationId: "1", privateKeyPath: "/unused" },
+        "/unused",
+        gh,
+        async () => {},
+        3,
+        {
+          armAutoMerge: async () => {},
+          stateDir,
+          clone: async () => {},
+          trialMergeDeliveredFixCheck: () =>
+            Promise.resolve(
+              mode === "regressed"
+                ? { ok: false, detail: "delivered fix regressed" }
+                : { ok: true },
+            ),
+          run: () =>
+            Promise.resolve(
+              mode === "head-moved" ? "e".repeat(40) : fleet.head,
+            ),
+        },
+      );
+      assertEquals(updated, mode === "overlap" || mode === "truncated");
+    } finally {
+      await Deno.remove(stateDir, { recursive: true });
+    }
+  }
+});
+
+Deno.test("production branch-update lane refreshes a plain service-account PR but not an unrelated author's PR", async () => {
+  const fleet = new FakeFleet([readyPr(7), readyPr(8)]);
+  const workDir = await Deno.makeTempDir({
+    prefix: "branch_update_5691_production_",
+  });
+  const gh = (args: string[]): Promise<string> => {
+    if (args[0] === "pr" && args[1] === "list") {
+      return Promise.resolve(JSON.stringify([7, 8].map((number) => ({
+        number,
+        headRefName: `feature-${number}`,
+        baseRefName: BASE,
+        author: { login: number === 7 ? "stservice" : "unrelated-author" },
+        isCrossRepository: false,
+        body: "No worker marker",
+      }))));
+    }
+    if (args[0] === "api" && args[1] === `repos/${REPO}`) {
+      return Promise.resolve(BASE);
+    }
+    if (args[0] === "api" && args[1] === "graphql") {
+      return Promise.reject(new Error("batch unavailable"));
+    }
+    if (args.includes(".behind_by // 0")) return Promise.resolve("3");
+    if (args.includes(".mergeable")) return Promise.resolve("MERGEABLE");
+    return fleet.gh(args);
+  };
+  try {
+    const { deps } = await createProductionRunCoreDeps({
+      repoDir: workDir,
+      workDir,
+      githubUser: AUTHOR,
+      logger: createLogger({ write: () => {} }),
+      config: {
+        ...buildDefaultWorkerConfig(),
+        workDir,
+        repos: [REPO],
+        serviceAccounts: [AUTHOR, "stservice"],
+        fleetPrAuthors: [],
+      },
+      branchUpdateGhCommandFn: gh,
+    });
+    const result = await withInstantTimers(() => deps.updateOpenPrBranches());
+    assert(result.ok);
+    assertEquals(fleet.prs.get(7)!.headRefOid, movedHeadOf(7));
+    assertEquals(fleet.prs.get(8)!.headRefOid, headOf(8));
   } finally {
     await Deno.remove(workDir, { recursive: true });
   }

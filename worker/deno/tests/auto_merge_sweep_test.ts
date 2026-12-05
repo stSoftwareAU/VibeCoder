@@ -11,6 +11,7 @@
  */
 
 import { assert, assertEquals } from "@std/assert";
+import { DeliveredFixRefreshHeld } from "../lib/delivered_fix_refresh.ts";
 import {
   resetAnnouncedDraftsForTest,
   type SweepablePr,
@@ -1633,5 +1634,38 @@ Deno.test("Issue #4291: a PR still carrying the retired standing-violation label
     assert(result.ok);
     assertEquals(state.attempted, [{ repo: VC, prNumber: 100 }]);
     assertEquals(state.baseChecks.map((c) => c.prNumber), [100]);
+  }
+});
+
+Deno.test("auto-merge sweep distinguishes a delivered-fix hold from an ordinary refresh refusal", async () => {
+  for (const held of [true, false]) {
+    const message = held ? "delivered-fix trial required" : "network failure";
+    const { options } = harness({ [REPOS[0]!]: [{ number: 42 }] }, {
+      prLiveState: () =>
+        Promise.resolve({
+          open: true,
+          mergeable: "MERGEABLE",
+          armed: true,
+          behind: true,
+        }),
+      updateBranchFn: () =>
+        Promise.resolve({
+          ok: false,
+          error: held
+            ? new DeliveredFixRefreshHeld(message)
+            : new Error(message),
+        }),
+    });
+    const outcomes: EnableAutoMergeResult[] = [];
+    const result = await sweepAutoMerge({
+      ...options,
+      repos: [REPOS[0]!],
+      recordOutcome: (_repo, _prNumber, outcome) => outcomes.push(outcome),
+    });
+    assert(result.ok);
+    assertEquals(outcomes, [{
+      result: AutoMergeResult.Failed,
+      message: held ? message : `branch update failed: ${message}`,
+    }]);
   }
 });

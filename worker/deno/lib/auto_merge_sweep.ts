@@ -42,6 +42,7 @@
  * Uses Australian English throughout (behaviour, colour, organisation).
  */
 
+import { DeliveredFixRefreshHeld } from "./delivered_fix_refresh.ts";
 import { RepoLoopQuotaStop } from "./repo_loop_quota_stop.ts";
 import { isRetryableError } from "./retry.ts";
 import { sanitiseLogField } from "./issue_finder_logger.ts";
@@ -559,7 +560,9 @@ export async function sweepAutoMerge(
                 }
                 : {
                   result: AutoMergeResult.Failed,
-                  message: `branch update failed: ${update.error.message}`,
+                  message: update.error instanceof DeliveredFixRefreshHeld
+                    ? update.error.message
+                    : `branch update failed: ${update.error.message}`,
                 },
             );
             if (update.ok) {

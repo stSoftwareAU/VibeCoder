@@ -3679,8 +3679,24 @@ commit out again; it moves no branch ref and pushes nothing. A refused trial (a
 finding, a conflict, an unverified guard or a failed repository setup) holds
 the PR: no refresh is requested, a warning names the PR, the overlapping files
 and the evidence, and the update details record `Held: <evidence>`. The next
-cycle retries it. An independent PR goes straight to the refresh. Milestone
+cycle retries it. An independent PR goes straight to the refresh. The loop
+selects worker PRs, bot PRs this host pushed to and same-repository PRs from
+this host, a fleet PR author or a service account (`fleetAuthors` in
+`selectBranchUpdatePrs`), so fleet PRs held by the lanes below have this trial
+merge to refresh them. Operator-scoped non-fleet PRs in the babysitter use the
+same guard in a temporary clone. Milestone
 branches already pass through the guard on every sync. Issue #5691.
+
+The `behind_target` escalation, the stall-repair branch sync, the auto-merge
+sweep's strict-base refresh and the fleet PR babysitter's behind refresh use
+`requestDeliveredFixCheckedRefresh` (`delivered_fix_refresh.ts`). It reads the PR's base and head branch and runs
+the same compare-API overlap check, with no clone, before asking for the
+refresh. An independent PR goes on to `requestReadyBranchUpdate()` as before. A
+PR that overlaps a delivered fix, or whose overlap, head or base could not be
+read, is held: no refresh is requested and the lane gets a `branch refresh
+held` error naming the PR and the overlapping files, unless a guarded local
+trial merge clears it. The branch-update loop handles fleet PRs; the babysitter
+can trial-merge an operator-scoped non-fleet PR in its temporary clone.
 
 ```mermaid
 flowchart TD
@@ -3701,7 +3717,8 @@ flowchart TD
 | PR merge-conflict resolution (`verifyMergeBeforePush`, `merge_fast_checks.ts`) | After the fast checks pass, `verifyMergeBeforePush` calls `checkDeliveredFixes` directly (not the `withDeliveredFixGuard` wrapper); a regression spends a repair round like a failed check; a guard that cannot run defers the push. |
 | PR raise and pre-push repair merges (`mergeOntoBase`, `pr_raise_sync.ts`) | The merge is undone with `git reset --keep <pre-merge sha>` and declined with the evidence. At PR raise the decline goes to the one-pass agent merge (`runDeclinedRebasePass`), whose prompt carries the same rule; on a pre-push merge the fix is pushed without the base. |
 | `mergeBaseIntoBranch` (`git_pull.ts`): work-start sync, `updatePrBranch`, `ensurePrMergeable` | The same undo-and-fail, so the branch is left behind with the evidence in the error, rather than pushing the regression. |
-| Branch-update loop trial merge (`trialMergeDeliveredFixCheck`, `git_pull.ts`) | A GitHub-side `update-branch` refresh is not guarded, so a behind PR that overlaps a delivered fix (or cannot be checked) is trial-merged locally first, without pushing; a regression, conflict or unverified guard holds the PR this cycle with the evidence (Issue #5691). |
+| Branch-update loop trial merge (`trialMergeDeliveredFixCheck`, `git_pull.ts`) | A GitHub-side `update-branch` refresh merges server-side without the guard, so a behind PR that overlaps a delivered fix (or cannot be checked) is trial-merged locally first, without pushing; a regression, conflict or unverified guard holds the PR this cycle with the evidence (Issue #5691). |
+| Checked refresh (`requestDeliveredFixCheckedRefresh`, `delivered_fix_refresh.ts`): the `behind_target` escalation, stall-repair sync, auto-merge sweep and fleet PR babysitter's behind refresh | The overlap pre-filter runs first, with no clone; an overlapping or unreadable PR is held with a `branch refresh held` error naming the files, and only a clearing local trial merge permits refresh; an independent PR is refreshed as before (Issue #5691). |
 | `runDeclinedRebasePass` (`branch_conflict_pass.ts`) | After the agent's pass the guard runs against the pre-attempt tip; a regression or unverified guard restores the tip and hands off. |
 
 The repair rule (`DELIVERED_FIX_REPAIR_RULE`) rides in the gate-repair prompt, the declined-rebase pass and the CI-fix prompt (`{{DELIVERED_FIX_REPAIR_RULE}}` in `prompts/ci_fix/prompt.md`). A CI-fix run on a branch already level with its base meets no guard, so the rule there covers a failing test that expects a value or behaviour contradicted by the current trusted base, even after synchronisation: the repair reads base files and history and preserves the delivered behaviour unless an explicitly authorised new contract change is independently reviewed. The CI-repair triage rule (`CONTRACT_TRIAGE_REPAIR_RULE`, Issue #5694) rides in the same three prompts and has the repair classify a check that fails after a sync as an obsolete expectation, a genuine production regression or an infrastructure failure before it changes code or tests.

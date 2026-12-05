@@ -635,13 +635,20 @@ start and PR raise — see
 behind and pushes plainly. That merge is checked by the
 [delivered-fix guard](INTERNALS.md#-delivered-fix-guard-delivered_fix_guardts):
 a regression is undone and the branch is left behind, with the evidence in
-the log. Nothing holds it there: a GitHub-side `update-branch` refresh (the
-branch-update loop and the `behind_target` escalation) merges the base without
-the guard, so the guard covers the worker's own merges only. The branch-update
-loop keeps that refresh for every behind PR, but a PR that overlaps a
-delivered fix, or whose overlap could not be checked, must first pass a local,
-no-push trial merge that clears the guard (Issue #5691); a refused trial holds
-the PR with the evidence in the log, and the next cycle retries it.
+the log. Nothing holds it there: a GitHub-side `update-branch` refresh still
+merges the base on the server without the guard, so the guard itself covers the
+worker's own merges only. The branch-update loop keeps that refresh for every
+behind PR, but a PR that overlaps a delivered fix, or whose overlap could not
+be checked, must first pass a local, no-push trial merge that clears the guard
+(Issue #5691); a refused trial holds the PR with the evidence in the log, and
+the next cycle retries it. The `behind_target` escalation, the stall-repair
+branch sync, the auto-merge sweep and the fleet PR babysitter's behind refresh
+run the same overlap check before they refresh and, for such a PR, request no
+refresh: they hold it for that trial instead. The loop selects worker PRs, bot
+PRs the host pushed to and same-repository PRs from the host, a fleet PR author
+or a service account, so those PRs have the trial to refresh them; a PR from
+any other author scoped in by an operator receives a guarded trial merge in
+its babysitter clone before the shared refresh is requested.
 `enforcePreMergeRequirements` (`direct_merge.ts`)
 then refuses the merge while CI is pending or failing, while the branch is
 still behind (`behind_target`), or while the head moved since the CI read
@@ -1387,7 +1394,11 @@ requests this refresh for every behind PR. A PR that overlaps a delivered fix,
 or whose overlap could not be checked, keeps the refresh and its gates, but
 first a local, no-push trial merge must clear the delivered-fix guard
 (Issue #5691); a refused trial holds the PR with the evidence in the log and the
-update details, and the next cycle retries it.
+update details, and the next cycle retries it. The `behind_target` escalation,
+the stall-repair branch sync, the auto-merge sweep's strict-base refresh and the
+fleet PR babysitter's behind refresh run the same overlap check first and hold
+such a PR with the evidence in the lane's error, leaving the trial merge to
+refresh it.
 
 ### Repair merges and refresh attribution (Issue #4943)
 
@@ -1409,9 +1420,11 @@ rechecks its historical failure evidence at that boundary.
 Behind-only refreshes continue through `requestReadyBranchUpdate()` and the
 shared owner above. A PR that overlaps a delivered fix, or cannot be checked,
 must first clear a local, no-push trial merge through the delivered-fix guard
-(Issue #5691), and is held until the trial clears. Required checks and valid
-review approval remain gates for that request. A merge queue still tests the proposed head and does not need a
-behind-only refresh. Genuine conflict repairs remain on their conflict-repair
+(Issue #5691), and is held until the trial clears. The `behind_target`
+escalation, stall-repair sync, auto-merge sweep and fleet PR babysitter hold
+it without requesting the refresh. Required checks
+and valid review approval remain gates for that request. A merge queue still
+tests the proposed head and does not need a behind-only refresh. Genuine conflict repairs remain on their conflict-repair
 path.
 
 Repair mergeability tracking and the auto-merge sweep update the persisted

@@ -3,6 +3,7 @@ export function strictRefreshFixture(
   repo = "owner/repo",
   base = "main",
   author = "VibeCoderST",
+  options: { overlap?: boolean } = {},
 ) {
   const head = "a".repeat(40);
   const state = {
@@ -48,6 +49,7 @@ export function strictRefreshFixture(
         state: "OPEN",
         isDraft: false,
         baseRefName: base,
+        headRefName: "feature",
         headRefOid: head,
         autoMergeRequest: {},
         reviewDecision: state.decision,
@@ -89,6 +91,17 @@ export function strictRefreshFixture(
     if (endpoint === "--method") {
       if (state.refusal) throw new Error(state.refusal);
       return "{}";
+    }
+    // Issue #5691: the delivered-fix check compares the head commit with the base branch. By default
+    // the branch and base change no files, so every PR is independent of the
+    // base; with `overlap` both directions change the same file, as the real
+    // `--jq` filter would print it. A compare of two commit SHAs is not
+    // answered.
+    if (
+      args[0] === "api" &&
+      /\/compare\/(?![0-9a-f]{40}\.\.\.[0-9a-f]{40}(?:$|\?))/.test(endpoint)
+    ) {
+      return options.overlap ? JSON.stringify(["lib/x.ts"]) : "[]";
     }
     if (endpoint.includes("/pulls?state=all")) return "1\n";
     if (endpoint.includes("/pulls/")) {
