@@ -693,13 +693,25 @@ Deno.test("updateBranchOnce treats a PR read without its branch name as a retrya
   }
 });
 
-// A trial that could not run is retryable; a trial that ran and was refused is
-// recorded at that head (Issue #5691).
+// A trial that could not run carries `retryable` and is skipped; a trial that
+// ran and was refused is recorded at that head (Issue #5691). The trial's
+// flag, not its wording, decides: the real trial sets it on each of these
+// causes (review_fleet_prs_trial_merge_5691_test.ts).
 for (
   const [label, detail, retryable] of [
     [
       "could not run",
       "trial merge could not fetch origin/feature: network",
+      true,
+    ],
+    [
+      "guard could not run",
+      "delivered-fix guard (Issue #5691) could not run: git grep timed out",
+      true,
+    ],
+    [
+      "failed without conflicting",
+      "trial merge of main into feature failed: fatal: unable to write index",
       true,
     ],
     ["was refused", "trial merge of main into feature conflicted", false],
@@ -730,7 +742,12 @@ for (
             { fleetAuthors: ["VibeCoderST"] },
             undefined,
             { auditDir: `${dir}/audit`, runId: "base-refresh-5691-trial" },
-            () => Promise.resolve({ ok: false as const, detail }),
+            () =>
+              Promise.resolve(
+                retryable
+                  ? { ok: false as const, detail, retryable: true as const }
+                  : { ok: false as const, detail },
+              ),
           )
         );
         assertEquals(fleet.calls.some((c) => c.includes("PUT")), false);

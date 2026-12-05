@@ -1773,7 +1773,7 @@ export async function trialMergeDeliveredFixCheck(
   branchName: string,
   baseBranch: string,
   options: GitCommandOptions,
-): Promise<{ ok: true } | { ok: false; detail: string }> {
+): Promise<{ ok: true } | { ok: false; detail: string; retryable?: true }> {
   // Refuse an option-injecting ref before any git runs (Issue #12).
   let fetchBranch: string[];
   let fetchBase: string;
@@ -1799,6 +1799,7 @@ export async function trialMergeDeliveredFixCheck(
         detail: `trial merge could not fetch ${args[args.length - 1]}: ${
           describeGitFailure(fetched, { lines: 6, from: "head" })
         }`,
+        retryable: true,
       };
     }
   }
@@ -1813,6 +1814,7 @@ export async function trialMergeDeliveredFixCheck(
       detail: `trial merge could not check out ${branchRef}: ${
         describeGitFailure(checkout, { lines: 6, from: "head" })
       }`,
+      retryable: true,
     };
   }
   const tip = await runGitCommand(
@@ -1826,6 +1828,7 @@ export async function trialMergeDeliveredFixCheck(
     return {
       ok: false,
       detail: `trial merge could not read the tip of ${branchRef}`,
+      retryable: true,
     };
   }
 
@@ -1837,10 +1840,15 @@ export async function trialMergeDeliveredFixCheck(
       ok: false,
       detail: `trial merge could not fetch enough history to merge ` +
         `${baseBranch} into ${branchName}: ${deepened.error.message}`,
+      retryable: true,
     };
   }
 
-  let verdict: { ok: true } | { ok: false; detail: string };
+  // `retryable` marks a trial that could not run (git failed, a merge that
+  // failed without conflicting, a guard that could not run): the same head
+  // may pass on a later attempt. A conflict or a delivered-fix finding is a
+  // refusal of this head and carries no flag.
+  let verdict: { ok: true } | { ok: false; detail: string; retryable?: true };
   const merged = await runGitCommand(
     ["merge", "--no-edit", "--end-of-options", fetchBase],
     options,
@@ -1868,6 +1876,7 @@ export async function trialMergeDeliveredFixCheck(
       detail: `trial merge of ${baseBranch} into ${branchName} ${outcome}: ${
         describeGitFailure(merged, { lines: 6, from: "head" })
       }${abortNote}`,
+      ...(outcome === "failed" ? { retryable: true as const } : {}),
     };
   } else {
     const guard = await checkDeliveredFixes({
@@ -1886,6 +1895,7 @@ export async function trialMergeDeliveredFixCheck(
       verdict = {
         ok: false,
         detail: `${DELIVERED_FIX_GUARD_COMMAND} could not run: ${guard.detail}`,
+        retryable: true,
       };
     }
   }
@@ -1900,8 +1910,8 @@ export async function trialMergeDeliveredFixCheck(
       describeGitFailure(restored, { lines: 6, from: "head" })
     }`;
     return verdict.ok
-      ? { ok: false, detail: `trial merge ${note}` }
-      : { ok: false, detail: `${verdict.detail}\n(${note})` };
+      ? { ok: false, detail: `trial merge ${note}`, retryable: true }
+      : { ...verdict, detail: `${verdict.detail}\n(${note})` };
   }
   return verdict;
 }

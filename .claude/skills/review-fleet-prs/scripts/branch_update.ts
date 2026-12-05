@@ -78,17 +78,23 @@ export function needsBranchUpdate(
     askedFor !== pr.headRefOid;
 }
 
+// `retryable`: the delivered-fix check could not run (the PR could not be
+// read, or the trial merge could not run), so the same head is tried again
+// rather than recorded as failed (Issue #5691).
 export type BranchUpdateResult =
   | { updated: true }
-  | { updated: false; error: string; held?: true };
+  | { updated: false; error: string; held?: true; retryable?: true };
 
-/** A local trial merge of a PR head into its base (Issue #5691). */
+/**
+ * A local trial merge of a PR head into its base (Issue #5691). A failure
+ * sets `retryable` when the trial could not run, rather than refusing the head.
+ */
 export type DeliveredFixTrial = (
   repo: string,
   head: string,
   base: string,
   headSha: string,
-) => Promise<{ ok: true } | { ok: false; detail: string }>;
+) => Promise<{ ok: true } | { ok: false; detail: string; retryable?: true }>;
 
 const firstLine = (error: unknown): string =>
   redactSecrets(
@@ -99,7 +105,8 @@ const firstLine = (error: unknown): string =>
 /**
  * Trial-merge the PR head into its base in a throwaway no-checkout clone and
  * run the delivered-fix check on the result. Never throws: a trial that cannot
- * run is a refusal, so the PR is held rather than refreshed unchecked.
+ * run is a refusal, so the PR is held rather than refreshed unchecked; it
+ * carries `retryable` so the head is tried again on a later pass.
  */
 export async function trialMergeInTempClone(
   repo: string,
@@ -108,7 +115,7 @@ export async function trialMergeInTempClone(
   headSha: string,
   runGh: RunGh = runGhCommand,
   gitEnv?: Record<string, string>,
-): Promise<{ ok: true } | { ok: false; detail: string }> {
+): Promise<{ ok: true } | { ok: false; detail: string; retryable?: true }> {
   let dir: string;
   try {
     dir = await Deno.makeTempDir({ prefix: "review-fleet-prs-trial-" });
@@ -116,6 +123,7 @@ export async function trialMergeInTempClone(
     return {
       ok: false,
       detail: `trial merge could not run: ${firstLine(error)}`,
+      retryable: true,
     };
   }
   try {
@@ -135,6 +143,7 @@ export async function trialMergeInTempClone(
         detail: `trial merge could not run \u2014 clone failed: ${
           firstLine(error)
         }`,
+        retryable: true,
       };
     }
     // A repository-local identity, so the trial's merge commit (never
@@ -159,6 +168,7 @@ export async function trialMergeInTempClone(
                 : set.error,
             )
           }`,
+          retryable: true,
         };
       }
     }
@@ -179,6 +189,7 @@ export async function trialMergeInTempClone(
             rev.ok ? rev.value.stderr || `exited ${rev.value.code}` : rev.error,
           )
         }`,
+        retryable: true,
       };
     }
     return rev.value.stdout.trim() === headSha
@@ -188,6 +199,7 @@ export async function trialMergeInTempClone(
     return {
       ok: false,
       detail: `trial merge could not run: ${firstLine(error)}`,
+      retryable: true,
     };
   } finally {
     try {
@@ -309,9 +321,12 @@ export async function updateBranch(
   });
   if (result.ok) return { updated: true };
   const error = result.error.message.split("\n")[0]!;
-  return result.error instanceof DeliveredFixRefreshHeld
-    ? { updated: false, error, held: true }
-    : { updated: false, error };
+  if (!(result.error instanceof DeliveredFixRefreshHeld)) {
+    return { updated: false, error };
+  }
+  return result.error.retryable
+    ? { updated: false, error, held: true, retryable: true }
+    : { updated: false, error, held: true };
 }
 
 // Gate and parallel post processes share one request lease per PR. Re-read
@@ -349,10 +364,16 @@ export async function updateBranchOnce(
           undefined,
           deliveredFixTrial,
         );
+        // A delivered-fix check that could not run (an unreadable PR, or a
+        // trial whose clone, git, merge or guard failed) is `retryable`: a
+        // skip. A trial that ran and refused the head (a delivered-fix finding
+        // or a conflicting merge) is recorded at that head like other refresh
+        // failures (Issue #5691).
         if (result.updated) {
           await writeMemory(dir, BRANCH_UPDATE_FILE, { [key]: pr.headSha });
         } else {
           if (
+            result.retryable ||
             [
               "must be in service_accounts or fleet_pr_authors",
               "merge-queue base is exempt",
@@ -365,14 +386,6 @@ export async function updateBranchOnce(
               "required current-head checks have not passed",
               "required-check read failed:",
               "test merge or required checks changed before branch update",
-              // An unreadable PR, or a trial that could not run (clone, git
-              // identity, fetch, checkout), is a retryable skip. A trial that
-              // ran and was refused (a delivered-fix finding or a conflicting
-              // merge) is recorded at that head like other refresh failures
-              // (Issue #5691).
-              "trial merge could not ",
-              "could not be read to check it against delivered fixes",
-              "its branch name or head commit was not returned",
             ].some((marker) => result.error.includes(marker))
           ) {
             console.warn(`${key} branch refresh skipped: ${result.error}`);

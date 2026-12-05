@@ -23,9 +23,10 @@ This PR routes that lane through the existing
   line reads `<repo>#<n> branch update held for the delivered-fix check: ...`,
   logged as a warning. Like other refresh failures, it is not retried at that
   head.
-- A trial that could not run (clone, fetch or git failure), and a PR whose view
-  could not be read or lacked its branch name or head commit, are retryable
-  skips, tried again on the next pass.
+- A trial that could not run (a clone, fetch or git failure, a merge that failed
+  without conflicting, or a delivered-fix guard that could not run), and a PR
+  whose view could not be read or lacked its branch name or head commit, are
+  retryable skips, tried again on the next pass.
 
 With this lane checked, every refresh path in the worker and the reviewer runs
 the delivered-fix check before the base is merged in. Closes #5691.
@@ -48,12 +49,17 @@ the delivered-fix check before the base is merged in. Closes #5691.
 - **Fail closed, but retry what is transient.** A refused trial is evidence
   about the PR head, so it is recorded against that head and retried only when
   the head changes. An unreadable PR or a trial that could not run says nothing
-  about the head, so it is retried on the next pass. The split uses
-  worker-written markers in `updateBranchOnce`'s existing skip list:
-  `could not be read to check it against delivered fixes`,
-  `its branch name or head commit was not returned` and `trial merge could not`.
-  A guard finding or conflict detail never starts with those words, and any
-  mismatch fails towards a retry, never a refresh.
+  about the head, so it is retried on the next pass. The split is by cause, not
+  by wording: `trialMergeDeliveredFixCheck` (`worker/deno/lib/git_pull.ts`)
+  sets `retryable: true` on a fetch, checkout, tip-read or deepen failure, a
+  merge that failed without conflicting, a guard that came back `unverified`,
+  and a failed restore. `trialMergeInTempClone` sets it on its own clone,
+  identity and rev-parse failures. `requestDeliveredFixCheckedRefresh` carries
+  it, and sets it on an unreadable PR view, as `DeliveredFixRefreshHeld`'s
+  `retryable` field. `updateBranch` returns it, and `updateBranchOnce` skips a
+  `retryable` result without writing FAILED memory. A conflict or a guard
+  finding carries no flag and is recorded at that head. The other lanes that
+  call the trial ignore the new optional field.
 - **The trial does not depend on host git config.** The clone gets a local
   `user.name` and `user.email`, because the trial's merge commit (never pushed)
   would otherwise fail on a host with no global identity.
@@ -88,7 +94,7 @@ flowchart TD
     C -->|"PR unreadable"| S["retryable skip<br/>next pass"]
     C -->|"overlap or unknown"| T["trialMergeInTempClone<br/>throwaway clone, no push"]
     T -->|clears at checked head| R
-    T -->|"could not run"| S
+    T -->|"could not run (retryable)"| S
     T -->|"guard finding or conflict"| H["held: no update-branch<br/>recorded at this head"]
 ```
 
@@ -142,7 +148,10 @@ flowchart TD
   and keep public issue/log evidence anonymised — evidence:
   `worker/deno/tests/base_refresh_call_sites_4943_test.ts::review-fleet-prs branch update of an overlapping PR proceeds when its own trial merge clears (Issue #5691)`
   (overlap alone does not reject),
-  `worker/deno/tests/review_fleet_prs_dependabot_test.ts::Dependabot upkeep retries an overlapping behind head whose trial merge could not run (Issue #5691)`
+  `worker/deno/tests/review_fleet_prs_dependabot_test.ts::Dependabot upkeep retries an overlapping behind head whose trial merge could not run (Issue #5691)`,
+  `worker/deno/tests/review_fleet_prs_dependabot_test.ts::Dependabot upkeep retries a head whose delivered-fix guard or trial merge could not run, and records no failure (Issue #5691)`
+  and
+  `worker/deno/tests/review_fleet_prs_trial_merge_5691_test.ts::trialMergeInTempClone marks a delivered-fix guard that could not run as retryable`
   (an infrastructure failure is not recorded as a finding) — reviewer: met —
   reason: the reviewer flagged a failed clone being recorded at the head like a
   finding; that was fixed after review, and the retry test above covers it.
@@ -197,7 +206,13 @@ flowchart TD
       finding;
     - a head SHA that moved is refused as "PR head changed before trial";
     - a failed clone is "trial merge could not run — clone failed" with its
-      cause.
+      cause, flagged `retryable`;
+    - "trialMergeInTempClone marks a delivered-fix guard that could not run as
+      retryable" and "... marks a merge that failed without conflicting as
+      retryable": a `git` on `PATH` that fails only `git grep` (used by the
+      guard, not the trial) or only `git merge`, so the real guard comes back
+      `unverified` and the real merge fails without conflicting. The refused
+      case asserts no flag.
   - `worker/deno/tests/base_refresh_call_sites_4943_test.ts`:
     - "review-fleet-prs branch update of an overlapping PR is held when its own
       trial merge refuses" and "... proceeds when its own trial merge clears";
@@ -206,16 +221,24 @@ flowchart TD
     - "updateBranchOnce treats a PR read without its branch name as a retryable
       skip";
     - "updateBranchOnce skips without recording when the trial merge could not
-      run" and "... records at the head when the trial merge was refused".
+      run", "... guard could not run", "... failed without conflicting" (each a
+      `retryable` trial; FAILED memory stays empty) and "... records at the
+      head when the trial merge was refused" (no flag).
   - `worker/deno/tests/review_fleet_prs_dependabot_test.ts`: "Dependabot upkeep
     holds an overlapping behind head the trial merge cannot clear, once per
     head" (upkeep line, no `update-branch`, no second trial at that head) and
     "Dependabot upkeep retries an overlapping behind head whose trial merge
-    could not run" (clone tried on both passes, no upkeep line).
+    could not run" (clone tried on both passes, no upkeep line), and "Dependabot
+    upkeep retries a head whose delivered-fix guard or trial merge could not
+    run, and records no failure" (a guard `could not run` and a merge `failed:`
+    trial, each run on both passes with FAILED memory empty).
 - **Red before green:** with the identity-setting calls removed, three of the
   four real-git tests failed with "Committer identity unknown". The retryable
   skip test failed (it returned a held result) before its markers were added.
-  The held and trial tests could not pass on the base, which sends the
+  With `updateBranchOnce`'s `result.retryable` check replaced by `false`, the
+  two Dependabot retry tests failed (the head was recorded as failed and the
+  trial not run again). The held and trial tests could not pass on the base,
+  which sends the
   `update-branch` PUT with no trial.
 - **Edited existing tests, no assertion removed:**
   - `worker/deno/tests/review_fleet_prs_backlog_3225_test.ts`: "updateBranch
@@ -232,11 +255,22 @@ flowchart TD
     `[]`, so the existing #3663 tests still reach `update-branch`.
   - `worker/deno/tests/base_refresh_call_sites_4943_test.ts`: "review-fleet-prs
     branch update logs source=review-fleet-prs" also asserts an independent PR
-    gets no trial; its logging assertions are unchanged.
+    gets no trial; its logging assertions are unchanged. The "updateBranchOnce
+    ... trial merge" table's stub trial now returns `retryable: true` for its
+    could-not-run rows, as the real trial does, because the classification no
+    longer reads the detail text.
 - **Full gate:** `./quality.sh < /dev/null` passed on `28d46c428` (deno tests
   parallel and serial, completeness checks, lint, type check, fmt, semgrep,
   gitleaks, markdownlint); config integration and checkov were skipped (no
-  `.config.json`, checkov not installed).
+  `.config.json`, checkov not installed). The `retryable` fix came after that
+  run. For it, the changed and related test files (the four above plus
+  `trial_merge_delivered_fix_5691_test.ts`, `delivered_fix_refresh_5691_test.ts`,
+  `pr_branch_update_delivered_fix_5691_test.ts`,
+  `base_refresh_production_paths_4943_test.ts`,
+  `clean_merge_delivered_fix_5691_test.ts` and
+  `milestone_sync_delivered_fix_5691_test.ts`), `deno check`, `deno lint`,
+  `deno fmt` and markdownlint were run; the worker re-runs the full gate on the
+  head.
 - **Not checked:** no live run against GitHub or a real `gh repo clone`; the
   merge-block lane's independent path is still untested, because its default
   updater reads the host's identity (as PR #5779 recorded).

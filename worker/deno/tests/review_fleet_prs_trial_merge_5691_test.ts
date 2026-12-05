@@ -142,6 +142,7 @@ Deno.test("trialMergeInTempClone refuses a branch that restores a delivered fix'
     assertStringIncludes(result.detail, "Delivered-fix guard");
     assertStringIncludes(result.detail, "30840");
     assertStringIncludes(result.detail, "src/replay.ts");
+    assertEquals(result.retryable, undefined, "a refusal is not retryable");
     assertEquals(await exists(origin.cloneDirs[0]!), false);
   });
 });
@@ -175,4 +176,78 @@ Deno.test("trialMergeInTempClone reports a clone failure as a trial that could n
     result.detail,
   );
   assertStringIncludes(result.detail, "clone refused: network down");
+  assertEquals(result.retryable, true);
+});
+
+/**
+ * A directory holding a `git` that fails one subcommand and runs the real git
+ * for every other, so a test can break one step of the trial.
+ */
+async function gitFailingOn(subcommand: string): Promise<string> {
+  const out = await new Deno.Command("sh", {
+    args: ["-c", "command -v git"],
+    stdout: "piped",
+  }).output();
+  const realGit = new TextDecoder().decode(out.stdout).trim();
+  const bin = await Deno.makeTempDir({ prefix: "trial-merge-5691-bin-" });
+  await Deno.writeTextFile(
+    `${bin}/git`,
+    `#!/bin/sh\nfor a in "$@"; do [ "$a" = ${subcommand} ] && ` +
+      `{ echo "simulated ${subcommand} failure" >&2; exit 2; }; done\n` +
+      `exec "${realGit}" "$@"\n`,
+  );
+  await Deno.chmod(`${bin}/git`, 0o755);
+  return bin;
+}
+
+Deno.test("trialMergeInTempClone marks a delivered-fix guard that could not run as retryable", async () => {
+  await withOrigin(async (origin) => {
+    const bin = await gitFailingOn("grep");
+    try {
+      const result = await trialMergeInTempClone(
+        REPO,
+        "stale",
+        "main",
+        await tipOf(origin.bare, "stale"),
+        origin.runGh,
+        {
+          ...NO_HOST_GIT_CONFIG,
+          PATH: `${bin}:${Deno.env.get("PATH") ?? ""}`,
+        },
+      );
+      assert(!result.ok);
+      assertStringIncludes(result.detail, "could not run");
+      assertStringIncludes(result.detail, "simulated grep failure");
+      assertEquals(result.retryable, true);
+    } finally {
+      await Deno.remove(bin, { recursive: true });
+    }
+  });
+});
+
+Deno.test("trialMergeInTempClone marks a merge that failed without conflicting as retryable", async () => {
+  await withOrigin(async (origin) => {
+    const bin = await gitFailingOn("merge");
+    try {
+      const result = await trialMergeInTempClone(
+        REPO,
+        "feature",
+        "main",
+        origin.featureSha,
+        origin.runGh,
+        {
+          ...NO_HOST_GIT_CONFIG,
+          PATH: `${bin}:${Deno.env.get("PATH") ?? ""}`,
+        },
+      );
+      assert(!result.ok);
+      assertStringIncludes(
+        result.detail,
+        "trial merge of main into feature failed:",
+      );
+      assertEquals(result.retryable, true);
+    } finally {
+      await Deno.remove(bin, { recursive: true });
+    }
+  });
 });

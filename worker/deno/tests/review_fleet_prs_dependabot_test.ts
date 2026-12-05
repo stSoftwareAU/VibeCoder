@@ -294,6 +294,56 @@ Deno.test("Dependabot upkeep retries an overlapping behind head whose trial merg
   }
 });
 
+Deno.test("Dependabot upkeep retries a head whose delivered-fix guard or trial merge could not run, and records no failure (Issue #5691)", async () => {
+  for (
+    const detail of [
+      "delivered-fix guard (Issue #5691) could not run: git grep timed out",
+      "trial merge of Develop into dependabot/npm_and_yarn/x failed: fatal: unable to write new index file",
+    ]
+  ) {
+    const dir = await Deno.makeTempDir();
+    try {
+      const behind = pr({
+        mergeStateStatus: "BEHIND",
+        reviews: approved,
+        autoMergeRequest: { enabledAt: "t" },
+      });
+      let trials = 0;
+      const deliveredFixTrial: DeliveredFixTrial = () => {
+        trials++;
+        return Promise.resolve({
+          ok: false as const,
+          detail,
+          retryable: true as const,
+        });
+      };
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const { calls, result } = await upkeep([behind], dir, undefined, {
+          overlap: true,
+          deliveredFixTrial,
+        });
+        assertEquals(result.upkeep, [], detail);
+        assertEquals(
+          calls.some((c) => c[3]?.endsWith("/update-branch")),
+          false,
+        );
+      }
+      assertEquals(trials, 2, detail);
+      let failed: Record<string, string> = {};
+      try {
+        failed = JSON.parse(
+          await Deno.readTextFile(`${dir}/dependabot-failed.json`),
+        );
+      } catch (error) {
+        if (!(error instanceof Deno.errors.NotFound)) throw error;
+      }
+      assertEquals(failed, {}, detail);
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  }
+});
+
 Deno.test("Dependabot branch update refusal reports its cause and waits for another head (Issue #3663)", async () => {
   const dir = await Deno.makeTempDir();
   try {

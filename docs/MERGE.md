@@ -1437,8 +1437,9 @@ it without requesting the refresh. The review-fleet-prs reviewer runs its own
 temporary-clone trial for an overlapping or uncheckable PR (an independent PR
 gets none) and requests the refresh only when the trial clears; a refused trial
 holds the PR (upkeep reports `branch update held for the delivered-fix check`)
-and is not retried at that head, while a trial that could not run (clone, fetch
-or git failure) is skipped and retried on the next pass. Required checks
+and is not retried at that head, while a trial that could not run (a clone,
+fetch or git failure, a merge that failed without conflicting, or a
+delivered-fix guard that could not run) is skipped and retried on the next pass. Required checks
 and valid review approval remain gates for that request. A merge queue still
 tests the proposed head and does not need a behind-only refresh. Genuine conflict repairs remain on their conflict-repair
 path.
