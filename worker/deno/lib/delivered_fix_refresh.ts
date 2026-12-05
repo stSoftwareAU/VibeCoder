@@ -145,7 +145,8 @@ export async function requestDeliveredFixCheckedRefresh(
     }
     if (
       (expectedBase !== undefined && expectedBase !== baseRefName) ||
-      (options.expectedHead !== undefined && options.expectedHead !== headRefOid)
+      (options.expectedHead !== undefined &&
+        options.expectedHead !== headRefOid)
     ) {
       return {
         ok: false,
