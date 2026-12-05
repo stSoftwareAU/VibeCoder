@@ -5,7 +5,8 @@ delivered-fix check. GitHub's `update-branch` merges the base server-side, so
 the delivered-fix guard never sees that merge. The four lanes are the
 merge-block `behind_target` escalation, the stall-repair branch sync, the
 auto-merge sweep's strict-base refresh and the fleet PR babysitter's behind
-refresh. None of them has a clone, so none can trial-merge.
+refresh. These normally run without a clone. An operator-scoped non-fleet
+babysitter PR can use its temporary clone for a guarded trial merge.
 
 This PR routes all four through one new function,
 `requestDeliveredFixCheckedRefresh`
@@ -19,8 +20,9 @@ This PR routes all four through one new function,
   base or head could not be read; a missing or empty branch name is named in the
   hold (`baseRefName` or `headRefName`). No `update-branch` request is made, and
   the lane gets a `DeliveredFixRefreshHeld` error naming the PR and the
-  overlapping files. Only the branch-update loop's local trial merge (from
-  #5768) may then refresh it.
+  overlapping files. A clearing local trial merge permits refresh: the
+  branch-update loop handles fleet PRs, and the babysitter handles an
+  operator-scoped non-fleet PR in its temporary clone.
 - Each lane now reports a hold as a hold:
   - merge-block: "its branch refresh is held";
   - auto-merge sweep: the hold's own message;
@@ -35,13 +37,13 @@ partial (see below). Part of #5691.
 ### Intent and Rationale
 
 - #5768's own summary named these lanes as the remaining unguarded server-side
-  refreshes. With them checked, the branch-update loop's trial merge is the only
-  way a worker lane refreshes a PR that overlaps a delivered fix. The
+  refreshes. With them checked, a local guarded trial merge is required before
+  a worker lane refreshes a PR that overlaps a delivered fix. The
   review-fleet-prs reviewer (a Claude Code skill, not a worker lane) still
   refreshes unchecked; see Undiscoverable Facts.
 - A lane with no clone cannot run the guard itself. Holding the PR for the
-  loop's trial merge reuses an existing path rather than adding a second
-  trial-merge site or a new approval gate.
+  loop's trial merge reuses the existing guard. The operator-scoped babysitter
+  path uses that same guard, not a new approval gate.
 
 ### Essential Design Decisions
 
@@ -239,6 +241,12 @@ flowchart TD
   Review-enforced rules checked: dummy and "how" tests, and over-engineering.
 
 ## Test Plan
+
+Additional review regressions exercise the production branch-update lane with
+service-account and unrelated-author PRs, the operator-scoped babysitter with
+overlap, truncated compare, regression and moved-head outcomes, and the
+stall-repair and auto-merge sweep refusal messages. These new tests await CI;
+the historical test results below refer to their stated earlier revisions.
 
 - **New tests:**
   - `worker/deno/tests/delivered_fix_refresh_5691_test.ts`, run over the

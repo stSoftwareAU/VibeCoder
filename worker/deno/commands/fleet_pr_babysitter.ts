@@ -3298,12 +3298,10 @@ export async function fix(
                 "--verify",
                 "HEAD^{commit}",
               ], dir)).trim();
-              return checkedHead === pr.headRefOid
-                ? { ok: true as const }
-                : {
-                  ok: false as const,
-                  detail: "PR head changed before trial",
-                };
+              return checkedHead === pr.headRefOid ? { ok: true as const } : {
+                ok: false as const,
+                detail: "PR head changed before trial",
+              };
             },
           }
           : {}),
