@@ -107,6 +107,7 @@ export async function trialMergeInTempClone(
   base: string,
   headSha: string,
   runGh: RunGh = runGhCommand,
+  gitEnv?: Record<string, string>,
 ): Promise<{ ok: true } | { ok: false; detail: string }> {
   let dir: string;
   try {
@@ -144,7 +145,10 @@ export async function trialMergeInTempClone(
         ["user.email", "review-fleet-prs-trial@users.noreply.github.com"],
       ] as const
     ) {
-      const set = await runGitCommand(["config", key, value], { cwd: dir });
+      const set = await runGitCommand(["config", key, value], {
+        cwd: dir,
+        env: gitEnv,
+      });
       if (!set.ok || set.value.code !== 0) {
         return {
           ok: false,
@@ -158,11 +162,14 @@ export async function trialMergeInTempClone(
         };
       }
     }
-    const verdict = await trialMergeDeliveredFixCheck(head, base, { cwd: dir });
+    const verdict = await trialMergeDeliveredFixCheck(head, base, {
+      cwd: dir,
+      env: gitEnv,
+    });
     if (!verdict.ok) return verdict;
     const rev = await runGitCommand(
       ["rev-parse", "--verify", "HEAD^{commit}"],
-      { cwd: dir },
+      { cwd: dir, env: gitEnv },
     );
     if (!rev.ok || rev.value.code !== 0) {
       return {

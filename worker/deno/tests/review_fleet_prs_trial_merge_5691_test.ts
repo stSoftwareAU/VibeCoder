@@ -16,21 +16,6 @@ import { NO_HOST_GIT_CONFIG } from "./support/no_host_git_config.ts";
 
 const REPO = "o/r";
 
-/** Runs `fn` with the host's git config shut out of every git child process. */
-async function withShieldedGitEnv<T>(fn: () => Promise<T>): Promise<T> {
-  const keys = Object.keys(NO_HOST_GIT_CONFIG);
-  const saved = keys.map((key) => [key, Deno.env.get(key)] as const);
-  try {
-    for (const key of keys) Deno.env.set(key, NO_HOST_GIT_CONFIG[key]!);
-    return await fn();
-  } finally {
-    for (const [key, value] of saved) {
-      if (value === undefined) Deno.env.delete(key);
-      else Deno.env.set(key, value);
-    }
-  }
-}
-
 interface Origin {
   root: string;
   bare: string;
@@ -107,7 +92,7 @@ async function makeOrigin(root: string): Promise<Origin> {
 async function withOrigin(run: (origin: Origin) => Promise<void>) {
   const root = await Deno.makeTempDir({ prefix: "trial-merge-5691-" });
   try {
-    await withShieldedGitEnv(async () => await run(await makeOrigin(root)));
+    await run(await makeOrigin(root));
   } finally {
     await Deno.remove(root, { recursive: true });
   }
@@ -135,6 +120,7 @@ Deno.test("trialMergeInTempClone clears an independent branch without a host git
       "main",
       origin.featureSha,
       origin.runGh,
+      NO_HOST_GIT_CONFIG,
     );
     assertEquals(result, { ok: true });
     assertEquals(origin.cloneDirs.length, 1);
@@ -150,6 +136,7 @@ Deno.test("trialMergeInTempClone refuses a branch that restores a delivered fix'
       "main",
       await tipOf(origin.bare, "stale"),
       origin.runGh,
+      NO_HOST_GIT_CONFIG,
     );
     assert(!result.ok, "a branch restoring the obsolete cap must be refused");
     assertStringIncludes(result.detail, "Delivered-fix guard");
@@ -167,6 +154,7 @@ Deno.test("trialMergeInTempClone refuses a head that moved since the review", as
       "main",
       "c".repeat(40),
       origin.runGh,
+      NO_HOST_GIT_CONFIG,
     );
     assertEquals(result, { ok: false, detail: "PR head changed before trial" });
   });
@@ -179,6 +167,7 @@ Deno.test("trialMergeInTempClone reports a clone failure as a trial that could n
     "main",
     "a".repeat(40),
     () => Promise.reject(new Error("clone refused: network down")),
+    NO_HOST_GIT_CONFIG,
   );
   assert(!result.ok);
   assert(
