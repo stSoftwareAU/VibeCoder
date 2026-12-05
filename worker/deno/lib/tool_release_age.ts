@@ -219,6 +219,14 @@ export function clearsMinimumAge(
   return nowMs - publishedAtMs >= minimumHours * 3_600_000;
 }
 
+/** The instant (ms) a version published at `publishedAtMs` clears `minimumHours`. */
+export function minimumAgeEligibleAtMs(
+  publishedAtMs: number,
+  minimumHours: number,
+): number {
+  return publishedAtMs + minimumHours * 3_600_000;
+}
+
 /**
  * Pure age evaluator: decide whether a resolved candidate clears the window.
  *

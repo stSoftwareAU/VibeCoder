@@ -162,7 +162,7 @@ export function parseTrackingMarker(
 }
 
 /** Scrub a free-text value and collapse newlines so it stays on one bullet. */
-const inline = (text: string): string =>
+export const inline = (text: string): string =>
   scrubUntrustedText(text).replace(/[\r\n]+/g, " ");
 
 /** A bullet's comma-separated values, or `n/a` when there are none. */

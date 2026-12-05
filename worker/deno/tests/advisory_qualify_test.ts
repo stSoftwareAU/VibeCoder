@@ -775,3 +775,157 @@ Deno.test("a supported candidate lock with an unsupported base basename is refus
     "unsupported lockfile base/package-lock.json",
   );
 });
+
+// Introduced-package registry check (Issue #5717).
+const registryDeps = (
+  files: Record<string, string>,
+  crates: Record<string, { publishedAt: string; yanked: boolean }> | Error,
+  times: Record<string, string> = {},
+) => {
+  const deps = makeDeps(files, fakeOsv({}), {}, times);
+  deps.osv.fetchCrateVersions = () =>
+    crates instanceof Error ? Promise.reject(crates) : Promise.resolve(crates);
+  return deps;
+};
+const hoursAgo = (h: number): string =>
+  new Date(NOW.getTime() - h * 3_600_000).toISOString();
+const NEW_CRATE = crateBlock("newcrate", "1.0.0");
+const newCrateFiles = () => ({
+  "base/Cargo.lock": cargoLock([]),
+  "cand/Cargo.lock": cargoLock([NEW_CRATE]),
+});
+
+Deno.test("an unchanged lockfile makes no introduced-package registry lookups", async () => {
+  const text = cargoLock([SMALLVEC]);
+  const deps = registryDeps(
+    { "base/Cargo.lock": text, "cand/Cargo.lock": text },
+    new Error("must not be called"),
+  );
+  deps.osv.fetch = fakeOsv({});
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, deps);
+  assertEquals(r.success, true, r.message);
+  assertEquals(r.message, "advisory-qualify verdict: pass");
+});
+
+Deno.test("a newly introduced crate published 1h ago fails; 48h ago passes", async () => {
+  const young = registryDeps(newCrateFiles(), {
+    "1.0.0": { publishedAt: hoursAgo(1), yanked: false },
+  });
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, young);
+  assertEquals(r.success, false);
+  assertEquals(
+    r.message,
+    [
+      "advisory-qualify verdict: fail",
+      `failure: newly introduced crates.io:newcrate@1.0.0 is younger than the 24h minimum dependency age: published ${
+        hoursAgo(1)
+      }, eligible ${hoursAgo(-23)}`,
+    ].join("\n"),
+  );
+  const old = registryDeps(newCrateFiles(), {
+    "1.0.0": { publishedAt: hoursAgo(48), yanked: false },
+  });
+  const ok = await runAdvisoryQualify(CARGO_OPTIONS, old);
+  assertEquals(ok.success, true, ok.message);
+  assertEquals(ok.message, "advisory-qualify verdict: pass");
+});
+
+Deno.test("a crate published exactly the minimum age ago passes", async () => {
+  const deps = registryDeps(newCrateFiles(), {
+    "1.0.0": { publishedAt: hoursAgo(24), yanked: false },
+  });
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, deps);
+  assertEquals(r.success, true, r.message);
+});
+
+Deno.test("a newly introduced yanked crate fails; the same unyanked passes", async () => {
+  const yanked = registryDeps(newCrateFiles(), {
+    "1.0.0": { publishedAt: hoursAgo(500), yanked: true },
+  });
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, yanked);
+  assertEquals(r.success, false);
+  assertEquals(
+    r.message,
+    [
+      "advisory-qualify verdict: fail",
+      "failure: crates.io:newcrate@1.0.0 is yanked on crates.io",
+    ].join("\n"),
+  );
+  const fine = registryDeps(newCrateFiles(), {
+    "1.0.0": { publishedAt: hoursAgo(500), yanked: false },
+  });
+  assertEquals(
+    (await runAdvisoryQualify(CARGO_OPTIONS, fine)).success,
+    true,
+  );
+});
+
+Deno.test("a crates.io lookup failure fails closed with the cause", async () => {
+  const deps = registryDeps(newCrateFiles(), new Error("crates.io 503"));
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, deps);
+  assertEquals(r.success, false);
+  assertStringIncludes(
+    r.message,
+    "failure: registry lookup failed for crates.io:newcrate@1.0.0: crates.io 503",
+  );
+});
+
+Deno.test("a version absent from the registry data fails closed", async () => {
+  const deps = registryDeps(newCrateFiles(), {
+    "9.9.9": { publishedAt: hoursAgo(500), yanked: false },
+  });
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, deps);
+  assertEquals(r.success, false);
+  assertStringIncludes(
+    r.message,
+    "failure: registry has no record of crates.io:newcrate@1.0.0",
+  );
+});
+
+Deno.test("deno.lock: a young introduced npm package fails; an excluded one passes with no lookup", async () => {
+  const files = {
+    "base/deno.lock": lock([]),
+    "cand/deno.lock": lock(["fresh@1.0.0"]),
+    "deno.json": CONFIG,
+  };
+  const young = registryDeps(files, new Error("unused"), {
+    "1.0.0": hoursAgo(2),
+  });
+  const r = await runAdvisoryQualify(OPTIONS, young);
+  assertEquals(r.success, false);
+  assertEquals(
+    r.message,
+    [
+      "advisory-qualify verdict: fail",
+      `failure: newly introduced npm:fresh@1.0.0 is younger than the 24h minimum dependency age: published ${
+        hoursAgo(2)
+      }, eligible ${hoursAgo(-22)}`,
+    ].join("\n"),
+  );
+  const excluded = registryDeps(
+    {
+      ...files,
+      "deno.json": JSON.stringify({
+        minimumDependencyAge: { age: "P1D", exclude: ["npm:fresh"] },
+      }),
+    },
+    new Error("unused"),
+  );
+  const ok = await runAdvisoryQualify(OPTIONS, excluded);
+  assertEquals(ok.success, true, ok.message);
+});
+
+Deno.test("a version bump of an existing package is checked as introduced", async () => {
+  const files = {
+    "base/deno.lock": lock(["fresh@1.0.0"]),
+    "cand/deno.lock": lock(["fresh@1.0.1"]),
+    "deno.json": CONFIG,
+  };
+  const deps = registryDeps(files, new Error("unused"), {
+    "1.0.0": hoursAgo(500),
+    "1.0.1": hoursAgo(1),
+  });
+  const r = await runAdvisoryQualify(OPTIONS, deps);
+  assertEquals(r.success, false);
+  assertStringIncludes(r.message, "failure: newly introduced npm:fresh@1.0.1");
+});
