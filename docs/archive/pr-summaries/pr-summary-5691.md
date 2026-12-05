@@ -7,16 +7,17 @@ used by the reviewer's gate and post paths). GitHub's `update-branch` merges
 server-side, so the delivered-fix guard never saw that merge.
 
 This PR routes that lane through the existing
-`requestDeliveredFixCheckedRefresh` (`worker/deno/lib/delivered_fix_refresh.ts`):
+`requestDeliveredFixCheckedRefresh`
+(`worker/deno/lib/delivered_fix_refresh.ts`):
 
-- An independent PR is refreshed exactly as before, with every #4613 gate and
-  no trial.
+- An independent PR is refreshed exactly as before, with every #4613 gate and no
+  trial.
 - A PR that overlaps a fix the base delivered, or whose overlap cannot be
-  decided, is trial-merged by the reviewer itself
-  (`trialMergeInTempClone`). The trial runs in a throwaway
-  `gh repo clone --no-checkout` clone with its own local git identity, and
-  never pushes. It calls the existing `trialMergeDeliveredFixCheck`. Only a
-  trial that clears at the checked head lets the refresh be requested.
+  decided, is trial-merged by the reviewer itself (`trialMergeInTempClone`). The
+  trial runs in a throwaway `gh repo clone --no-checkout` clone with its own
+  local git identity, and never pushes. It calls the existing
+  `trialMergeDeliveredFixCheck`. Only a trial that clears at the checked head
+  lets the refresh be requested.
 - A trial that ran and was refused (a delivered-fix finding or a conflicting
   merge) holds the PR. No `update-branch` request is sent. The gate's upkeep
   line reads `<repo>#<n> branch update held for the delivered-fix check: ...`,
@@ -46,29 +47,29 @@ the delivered-fix check before the base is merged in. Closes #5691.
 
 - **Fail closed, but retry what is transient.** A refused trial is evidence
   about the PR head, so it is recorded against that head and retried only when
-  the head changes. An unreadable PR or a trial that could not run says
-  nothing about the head, so it is retried on the next pass. The split uses
+  the head changes. An unreadable PR or a trial that could not run says nothing
+  about the head, so it is retried on the next pass. The split uses
   worker-written markers in `updateBranchOnce`'s existing skip list:
   `could not be read to check it against delivered fixes`,
-  `its branch name or head commit was not returned` and
-  `trial merge could not `. A guard finding or conflict detail never starts
-  with those words, and any mismatch fails towards a retry, never a refresh.
+  `its branch name or head commit was not returned` and `trial merge could not`.
+  A guard finding or conflict detail never starts with those words, and any
+  mismatch fails towards a retry, never a refresh.
 - **The trial does not depend on host git config.** The clone gets a local
   `user.name` and `user.email`, because the trial's merge commit (never pushed)
   would otherwise fail on a host with no global identity.
 - **The checked head is pinned.** The trial confirms the clone is at the head
-  SHA the overlap check examined; a different SHA is refused as
-  "PR head changed before trial".
+  SHA the overlap check examined; a different SHA is refused as "PR head changed
+  before trial".
 
 ### Undiscoverable Facts
 
 - Intent revalidation: clear — reviewed main@77df1186720a — since
   2026-12-01T00:54:59Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
   delivered by this issue. Classification: **actionable**. PRs #5722, #5760,
-  #5768 and #5779 delivered the earlier parts of this issue and are merged;
-  this PR delivers the remaining unchecked refresh lane.
-- The owner's 3 December comment describes equivalent fixes that Git merged
-  into duplicated source. A duplicated `static`/`const` declaration (the atomic
+  #5768 and #5779 delivered the earlier parts of this issue and are merged; this
+  PR delivers the remaining unchecked refresh lane.
+- The owner's 3 December comment describes equivalent fixes that Git merged into
+  duplicated source. A duplicated `static`/`const` declaration (the atomic
   counter) is detected by the guard from #5768. Two `format!` argument lists
   joined into one call are not, and are left to the compilation gates.
 - A held PR is reconciled through the existing paths: the branch-update loop's
@@ -122,8 +123,8 @@ flowchart TD
   and from earlier PRs
   `worker/deno/tests/clean_merge_delivered_fix_5691_test.ts`,
   `worker/deno/tests/milestone_sync_delivered_fix_5691_test.ts` and
-  `worker/deno/tests/merge_fast_checks_delivered_fix_5691_test.ts` —
-  reviewer: met
+  `worker/deno/tests/merge_fast_checks_delivered_fix_5691_test.ts` — reviewer:
+  met
 - **met** — Deterministic temporary-Git fixture: old milestone introduces a
   replay consumer/tests with old budget 30,840; default changes approved safety
   cap to 2,200; sync yields stale expectations. Assert repair/rollup retains the
@@ -156,45 +157,44 @@ flowchart TD
 - **violation** — A new precondition must not stop existing tests short: three
   #4613 tests stopped at the new delivered-fix PR read and never reached the
   readiness guard — evidence:
-  `worker/deno/tests/review_fleet_prs_backlog_3225_test.ts:359` — reason:
-  fixed in this diff (each fixture answers the delivered-fix read and compares,
-  keeps the unreadable readiness answer, and asserts the readiness read was
-  reached)
+  `worker/deno/tests/review_fleet_prs_backlog_3225_test.ts:359` — reason: fixed
+  in this diff (each fixture answers the delivered-fix read and compares, keeps
+  the unreadable readiness answer, and asserts the readiness read was reached)
 - **violation** — Every outcome of a branch you add needs a test, and the
   production default trial was never run with real git — evidence:
-  `.claude/skills/review-fleet-prs/scripts/branch_update.ts:104` — reason:
-  fixed in this diff (`worker/deno/tests/review_fleet_prs_trial_merge_5691_test.ts`
-  covers clear, guard refusal, moved head and clone failure with real git and
-  no host git config)
+  `.claude/skills/review-fleet-prs/scripts/branch_update.ts:104` — reason: fixed
+  in this diff (`worker/deno/tests/review_fleet_prs_trial_merge_5691_test.ts`
+  covers clear, guard refusal, moved head and clone failure with real git and no
+  host git config)
 - **violation** — Docs must match the head code: "runs its own trial for every
   PR it refreshes", and the reviewer listed among lanes that cannot trial-merge
   — evidence: `docs/INTERNALS.md:3700` — reason: fixed in this diff (also
   `worker/deno/lib/delivered_fix_refresh.ts` header)
 - **violation** — Docs must match the head code: every hold described as held
   and not retried at that head — evidence:
-  `.claude/skills/review-fleet-prs/references/edge-cases.md:38` — reason:
-  fixed in this diff (also `.claude/skills/review-fleet-prs/SKILL.md` and
+  `.claude/skills/review-fleet-prs/references/edge-cases.md:38` — reason: fixed
+  in this diff (also `.claude/skills/review-fleet-prs/SKILL.md` and
   `docs/MERGE.md`)
-- **clean** — checked: secret redaction of trial details; fail-loud trial
-  (never a pass on error, cleanup failure logged); the failure reason names
-  the cause; no test-only members (`held` is read by `gate.ts`, and the trial
-  and git-env seams have production defaults); temp directories only through
+- **clean** — checked: secret redaction of trial details; fail-loud trial (never
+  a pass on error, cleanup failure logged); the failure reason names the cause;
+  no test-only members (`held` is read by `gate.ts`, and the trial and git-env
+  seams have production defaults); temp directories only through
   `Deno.makeTempDir`; persisted memory shape unchanged; Australian English;
   issue citations. Review-enforced rules checked: dummy and "how" tests, check
-  where you insert, over-engineering, documentation-drift scoping. A held
-  result is now logged with `console.warn`, per the log-level guidance the
-  reviewer noted as optional.
+  where you insert, over-engineering, documentation-drift scoping. A held result
+  is now logged with `console.warn`, per the log-level guidance the reviewer
+  noted as optional.
 
 ## Test Plan
 
 - **New tests:**
   - `worker/deno/tests/review_fleet_prs_trial_merge_5691_test.ts`, real git
-    against a local bare origin with the host's git config shut out through
-    the injected git environment:
+    against a local bare origin with the host's git config shut out through the
+    injected git environment:
     - an independent branch clears, with no host identity, and the clone is
       removed;
-    - a branch whose consumer still uses 30,840 is refused with the real
-      guard's finding;
+    - a branch whose consumer still uses 30,840 is refused with the real guard's
+      finding;
     - a head SHA that moved is refused as "PR head changed before trial";
     - a failed clone is "trial merge could not run — clone failed" with its
       cause.
@@ -203,14 +203,14 @@ flowchart TD
       trial merge refuses" and "... proceeds when its own trial merge clears";
       both assert the trial got the repo, head branch, base and head SHA, and
       the held case sends no PUT;
-    - "updateBranchOnce treats a PR read without its branch name as a
-      retryable skip";
+    - "updateBranchOnce treats a PR read without its branch name as a retryable
+      skip";
     - "updateBranchOnce skips without recording when the trial merge could not
       run" and "... records at the head when the trial merge was refused".
-  - `worker/deno/tests/review_fleet_prs_dependabot_test.ts`: "Dependabot
-    upkeep holds an overlapping behind head the trial merge cannot clear, once
-    per head" (upkeep line, no `update-branch`, no second trial at that head)
-    and "Dependabot upkeep retries an overlapping behind head whose trial merge
+  - `worker/deno/tests/review_fleet_prs_dependabot_test.ts`: "Dependabot upkeep
+    holds an overlapping behind head the trial merge cannot clear, once per
+    head" (upkeep line, no `update-branch`, no second trial at that head) and
+    "Dependabot upkeep retries an overlapping behind head whose trial merge
     could not run" (clone tried on both passes, no upkeep line).
 - **Red before green:** with the identity-setting calls removed, three of the
   four real-git tests failed with "Committer identity unknown". The retryable
@@ -219,14 +219,14 @@ flowchart TD
   `update-branch` PUT with no trial.
 - **Edited existing tests, no assertion removed:**
   - `worker/deno/tests/review_fleet_prs_backlog_3225_test.ts`: "updateBranch
-    refuses an unreadable ready state…", "updateBranchOnce refuses an
-    unreadable ready state…" and "pass: unreadable refresh policy is logged as
-    a retryable skip (Issue #4613)". Their fakes answered every `pr view` with
-    an unreadable body, so they stopped at the new delivered-fix read. They now
-    answer that read and the compares validly, keep the unreadable readiness
-    answer, and assert the readiness read is reached. The first also asserts
-    its error, "PR base or head changed before branch update". PR 40 uses a
-    40-hex head SHA, because the check requires one.
+    refuses an unreadable ready state…", "updateBranchOnce refuses an unreadable
+    ready state…" and "pass: unreadable refresh policy is logged as a retryable
+    skip (Issue #4613)". Their fakes answered every `pr view` with an unreadable
+    body, so they stopped at the new delivered-fix read. They now answer that
+    read and the compares validly, keep the unreadable readiness answer, and
+    assert the readiness read is reached. The first also asserts its error, "PR
+    base or head changed before branch update". PR 40 uses a 40-hex head SHA,
+    because the check requires one.
   - `worker/deno/tests/review_fleet_prs_dependabot_test.ts`: the upkeep, post
     and `updateBranchOnce` fakes return `headRefName` and answer compares with
     `[]`, so the existing #3663 tests still reach `update-branch`.
