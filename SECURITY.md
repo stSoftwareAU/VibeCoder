@@ -223,14 +223,20 @@ dependency manifests. It applies in **two** places, and both must hold:
    `@stsoftware/*` packages
    bypass the window (0h, per). For the `bump-deps.sh` path the window is the
    fleet floor (`VIBE_BUMP_QUARANTINE_HOURS`, default 24h) raised to the
-   repository's own `minimumDependencyAge` from its root `deno.json` (else
-   `deno.jsonc`) when that is longer, rounded up to whole hours; a shorter
-   configured age never lowers the floor (Issue #5751). When
-   the root `deno.json` (else `deno.jsonc`) cannot be read or parsed, or is
-   not a JSON object, or its `minimumDependencyAge` has no recognisable age,
-   the window is unknown, so the bump is **fail-closed**: the script is not
-   run and the bump is `rejected_by_quarantine`, naming the file and the
-   problem. The
+   longest age the repository itself configures, rounded up to whole hours; a
+   shorter configured age never lowers the floor (Issue #5751). The configured
+   ages are read from the root `deno.json` (else `deno.jsonc`)
+   `minimumDependencyAge`, the top-level `minimumReleaseAge` of the first
+   Renovate config that exists (`renovate.json`, `renovate.json5`,
+   `.github/renovate.json`, `.github/renovate.json5`, `.gitlab/renovate.json`,
+   `.gitlab/renovate.json5`, `.renovaterc`, `.renovaterc.json`,
+   `.renovaterc.json5`; `packageRules` and the `package.json` `renovate` key are
+   not read), and `pnpm-workspace.yaml` `minimumReleaseAge` (minutes). A Renovate
+   `minimumReleaseAge: null` or a missing key is simply absent. When any of those
+   files cannot be read or parsed, is not an object, or carries an age that is
+   not recognised, the window is unknown, so the bump is **fail-closed**: the
+   script is not run and the bump is `rejected_by_quarantine`, naming the file
+   and the problem. The
    fleet floor itself must be a
    positive whole number of hours: `VIBE_BUMP_QUARANTINE_HOURS=0` (or any other
    non-positive or malformed value) is rejected with a logged warning and falls

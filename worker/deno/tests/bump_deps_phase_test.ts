@@ -1034,6 +1034,23 @@ Deno.test(
 );
 
 Deno.test(
+  "createBumpDepsRuntimeDeps.readConfiguredAge - a longer Renovate minimumReleaseAge wins over deno.json",
+  async () => {
+    await withTempRepo({
+      "deno.json": '{"minimumDependencyAge":"P1D"}',
+      "renovate.json": '{"minimumReleaseAge":"3 days"}',
+    }, async (dir) => {
+      const bumpDeps = createBumpDepsRuntimeDeps(createMockDeps());
+      assertEquals(await bumpDeps.readConfiguredAge(dir), {
+        kind: "hours",
+        hours: 72,
+        source: "renovate.json",
+      });
+    });
+  },
+);
+
+Deno.test(
   "workOnIssueBumpDeps - an unreadable configured age refuses the bump and says so",
   async () => {
     const warnings: string[] = [];

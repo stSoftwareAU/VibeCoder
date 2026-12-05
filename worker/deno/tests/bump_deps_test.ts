@@ -35,6 +35,7 @@ import {
   type BumpAgeVerdict,
 } from "../lib/bump_age_audit.ts";
 import { readConfiguredMinimumDependencyAge } from "../lib/deno_minimum_dependency_age.ts";
+import { readRenovateMinimumReleaseAge } from "../lib/configured_dependency_age.ts";
 import type { Result } from "../types.ts";
 
 /** An audit result with nothing to block. */
@@ -874,6 +875,32 @@ Deno.test("runBumpDeps refuses overflowing or excessive configured ages before m
     assertEquals(b.working, b.before);
     assertEquals(b.committed, b.before);
   }
+});
+
+Deno.test("runBumpDeps - an invalid Renovate release age refuses the bump and names the file", async () => {
+  let runScriptCalled = false;
+  const result = await runBumpDeps(
+    { repoPath: "/tmp/repo" },
+    makeDeps({
+      readConfiguredAge: () =>
+        Promise.resolve(
+          readRenovateMinimumReleaseAge(
+            '{"minimumReleaseAge":false}',
+            "renovate.json",
+          ),
+        ),
+      runScript: () => {
+        runScriptCalled = true;
+        return Promise.resolve({ exitCode: 0, output: "" });
+      },
+    }),
+  );
+  assertEquals(result.status, "rejected_by_quarantine");
+  assertStringIncludes(
+    result.rejectionReason ?? "",
+    "configured minimum release age in renovate.json",
+  );
+  assertEquals(runScriptCalled, false);
 });
 
 Deno.test("runBumpDeps exports the configured window so the script selects an aged predecessor", async () => {

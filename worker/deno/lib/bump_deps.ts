@@ -23,11 +23,12 @@
  *     (default `24` hours).
  *
  * The exported window is the fleet floor, raised to the repository's own
- * `minimumDependencyAge` in its root `deno.json`/`deno.jsonc` when that is
- * longer (Issue #5751); a shorter configured age never lowers it. When that
- * file cannot be read or parsed, or its `minimumDependencyAge` has no
- * recognisable age, the window is unknown, so the bump is refused without
- * running the script.
+ * configured release age when that is longer (Issue #5751): the strictest of
+ * `minimumDependencyAge` in its root `deno.json`/`deno.jsonc`, its Renovate
+ * `minimumReleaseAge` and its pnpm `minimumReleaseAge`. A shorter configured
+ * age never lowers it. When any of those files cannot be read or parsed, or
+ * its age setting has no recognisable value, the window is unknown, so the
+ * bump is refused without running the script.
  *
  * That window is not left on the honour system (Issue #3659): before the
  * bump is committed the worker verifies the ages of the versions the
@@ -66,9 +67,10 @@ export interface BumpInfo {
    *                           published inside `VIBE_BUMP_QUARANTINE_HOURS`;
    *                           modifications were reverted (Issue #3659). Also
    *                           used, with no files and the script never run,
-   *                           when the root `deno.json`/`deno.jsonc` cannot be
-   *                           read or parsed, or its `minimumDependencyAge` has
-   *                           no recognisable age, so the window is unknown
+   *                           when a configured release-age file (`deno.json`/
+   *                           `deno.jsonc`, Renovate or `pnpm-workspace.yaml`)
+   *                           cannot be read or parsed, or its age setting has
+   *                           no recognisable value, so the window is unknown
    *                           (Issue #5751).
    * - `rejected_by_audit`  — script applied a bump but the post-bump
    *                           quality gate only passed without it. Set
@@ -122,9 +124,9 @@ export interface BumpDepsParams {
   hasWorkflowScope?: boolean;
   /**
    * Fleet quarantine floor in hours for newly-published external deps.
-   * The repo's longer configured `minimumDependencyAge` wins over it
-   * (Issue #5751). The effective window is propagated as
-   * `VIBE_BUMP_QUARANTINE_HOURS`. Defaults to `24`.
+   * The repo's longer configured release age wins over it (Issue #5751).
+   * The effective window is propagated as `VIBE_BUMP_QUARANTINE_HOURS`.
+   * Defaults to `24`.
    */
   quarantineHours?: number;
   /** Issue number, included in the bump commit message when supplied. */
@@ -164,10 +166,11 @@ export interface BumpDepsDeps {
     message: string,
   ) => Promise<Result<string>>;
   /**
-   * Read the repo root's configured `minimumDependencyAge` from `deno.json`,
-   * else `deno.jsonc` (Issue #5751). Must not throw — a read error is
-   * `invalid`, as is a file that cannot be parsed, is not a JSON object, or
-   * whose `minimumDependencyAge` has no recognisable age.
+   * Read the repo root's configured release age from `deno.json` (else
+   * `deno.jsonc`), its Renovate config and `pnpm-workspace.yaml`, and return
+   * the strictest (Issue #5751). Must not throw — a read error is `invalid`,
+   * as is a file that cannot be parsed, is not a JSON object, or whose age
+   * setting has no recognisable value.
    */
   readConfiguredAge: (repoPath: string) => Promise<ConfiguredDependencyAge>;
   /**
@@ -424,7 +427,7 @@ export async function runBumpDeps(
       files: [],
       output: "",
       rejectionReason:
-        `The repository's configured minimumDependencyAge in ${configured.source} could not be read (${configured.reason}), so the release-age window is unknown and the bump was not run.`,
+        `The repository's configured minimum release age in ${configured.source} could not be read (${configured.reason}), so the release-age window is unknown and the bump was not run.`,
     };
   }
   const quarantineHours = effectiveQuarantineHours(

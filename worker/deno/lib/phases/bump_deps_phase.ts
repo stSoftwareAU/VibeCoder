@@ -46,7 +46,10 @@ import {
   defaultBumpAgeDeps,
   unreadableBumpAgeAudit,
 } from "../bump_age_audit.ts";
-import { readConfiguredMinimumDependencyAge } from "../deno_minimum_dependency_age.ts";
+import {
+  readRepoConfiguredDependencyAge,
+  readRepoTextFile,
+} from "../configured_dependency_age.ts";
 import { assertNever } from "../assert_never.ts";
 import type { Result } from "../../types.ts";
 import { detectTool } from "../quality_helpers.ts";
@@ -232,23 +235,11 @@ export function createBumpDepsRuntimeDeps(
       return { ok: true, value: head.value.stdout.trim() };
     },
 
-    readConfiguredAge: async (repoPath) => {
-      for (const name of ["deno.json", "deno.jsonc"]) {
-        let text: string;
-        try {
-          text = await Deno.readTextFile(`${repoPath}/${name}`);
-        } catch (err) {
-          if (err instanceof Deno.errors.NotFound) continue;
-          return {
-            kind: "invalid",
-            source: name,
-            reason: err instanceof Error ? err.message : String(err),
-          };
-        }
-        return readConfiguredMinimumDependencyAge(text, name, new Date());
-      }
-      return { kind: "absent" };
-    },
+    readConfiguredAge: (repoPath) =>
+      readRepoConfiguredDependencyAge(
+        readRepoTextFile(repoPath),
+        new Date(),
+      ),
 
     auditBumpedVersions: async (cwd, files, quarantineHours, cutoffMs) => {
       // Diff the bump's own files against HEAD so only the versions this
