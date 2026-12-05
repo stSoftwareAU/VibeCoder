@@ -900,6 +900,10 @@ Deno.test("runBumpDeps - an invalid Renovate release age refuses the bump and na
     result.rejectionReason ?? "",
     "configured minimum release age in renovate.json",
   );
+  assertStringIncludes(
+    result.rejectionReason ?? "",
+    "minimumReleaseAge is not a duration string",
+  );
   assertEquals(runScriptCalled, false);
 });
 

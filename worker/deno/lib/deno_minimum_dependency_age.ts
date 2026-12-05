@@ -126,7 +126,11 @@ export function isValidDependencyAgeHours(hours: number): boolean {
     hours <= MAX_DEPENDENCY_AGE_HOURS;
 }
 
-/** What a repository's own `minimumDependencyAge` setting asks for. */
+/**
+ * What a repository's configured release age asks for (Deno
+ * `minimumDependencyAge`, or a Renovate/pnpm `minimumReleaseAge` read by
+ * configured_dependency_age.ts).
+ */
 export type ConfiguredDependencyAge =
   | { kind: "absent" }
   | { kind: "hours"; hours: number; source: string; cutoffMs?: number }

@@ -91,7 +91,10 @@ Deno.test("readRenovateMinimumReleaseAge - a boolean is invalid", () => {
     ),
     "renovate.json",
   );
-  assertEquals(reason.includes("minimumReleaseAge"), true);
+  assertEquals(
+    reason.includes("minimumReleaseAge is not a duration string"),
+    true,
+  );
 });
 
 Deno.test("readRenovateMinimumReleaseAge - an unrecognised string is invalid and quoted", () => {
@@ -106,10 +109,11 @@ Deno.test("readRenovateMinimumReleaseAge - an unrecognised string is invalid and
 });
 
 Deno.test("readRenovateMinimumReleaseAge - unparseable text is invalid", () => {
-  invalidReason(
+  const reason = invalidReason(
     readRenovateMinimumReleaseAge("{ nope", "renovate.json"),
     "renovate.json",
   );
+  assertEquals(reason.includes("cannot be parsed"), true);
 });
 
 Deno.test("readRenovateMinimumReleaseAge - JSONC comments are accepted", () => {
@@ -124,6 +128,27 @@ Deno.test("readRenovateMinimumReleaseAge - JSONC comments are accepted", () => {
     ),
     { kind: "hours", hours: 72, source: "renovate.json" },
   );
+});
+
+Deno.test("readRenovateMinimumReleaseAge - a renovate.json5 with unquoted keys and single quotes is read", () => {
+  assertEquals(
+    readRenovateMinimumReleaseAge(
+      "{\n  // keep three days back\n  minimumReleaseAge: '3 days',\n}\n",
+      "renovate.json5",
+    ),
+    { kind: "hours", hours: 72, source: "renovate.json5" },
+  );
+});
+
+Deno.test("readRenovateMinimumReleaseAge - JSON5 syntax in a plain renovate.json is invalid", () => {
+  const reason = invalidReason(
+    readRenovateMinimumReleaseAge(
+      "{\n  // keep three days back\n  minimumReleaseAge: '3 days',\n}\n",
+      "renovate.json",
+    ),
+    "renovate.json",
+  );
+  assertEquals(reason.includes("cannot be parsed"), true);
 });
 
 // =============================================================================
@@ -141,19 +166,27 @@ Deno.test("readPnpmMinimumReleaseAge - minutes are read as hours", () => {
 });
 
 Deno.test("readPnpmMinimumReleaseAge - a string is invalid", () => {
-  invalidReason(
+  const reason = invalidReason(
     readPnpmMinimumReleaseAge(
       'minimumReleaseAge: "3d"\n',
       "pnpm-workspace.yaml",
     ),
     "pnpm-workspace.yaml",
   );
+  assertEquals(
+    reason.includes("not a finite, non-negative number of minutes"),
+    true,
+  );
 });
 
 Deno.test("readPnpmMinimumReleaseAge - a negative number is invalid", () => {
-  invalidReason(
+  const reason = invalidReason(
     readPnpmMinimumReleaseAge("minimumReleaseAge: -1\n", "pnpm-workspace.yaml"),
     "pnpm-workspace.yaml",
+  );
+  assertEquals(
+    reason.includes("not a finite, non-negative number of minutes"),
+    true,
   );
 });
 
@@ -174,23 +207,25 @@ Deno.test("readPnpmMinimumReleaseAge - an empty file is absent", () => {
 });
 
 Deno.test("readPnpmMinimumReleaseAge - malformed YAML is invalid", () => {
-  invalidReason(
+  const reason = invalidReason(
     readPnpmMinimumReleaseAge(
       "minimumReleaseAge: [1, 2\n",
       "pnpm-workspace.yaml",
     ),
     "pnpm-workspace.yaml",
   );
+  assertEquals(reason.includes("cannot be parsed"), true);
 });
 
 Deno.test("readPnpmMinimumReleaseAge - a top-level YAML list is invalid", () => {
-  invalidReason(
+  const reason = invalidReason(
     readPnpmMinimumReleaseAge(
       "- minimumReleaseAge\n- 4320\n",
       "pnpm-workspace.yaml",
     ),
     "pnpm-workspace.yaml",
   );
+  assertEquals(reason.includes("not a YAML mapping"), true);
 });
 
 // =============================================================================
@@ -295,7 +330,23 @@ Deno.test("readRepoConfiguredDependencyAge - an invalid pnpm file makes the resu
       readRepoTextFile(dir),
       NOW,
     );
-    invalidReason(result, "pnpm-workspace.yaml");
+    const reason = invalidReason(result, "pnpm-workspace.yaml");
+    assertEquals(
+      reason.includes("not a finite, non-negative number of minutes"),
+      true,
+    );
+  });
+});
+
+Deno.test("readRepoConfiguredDependencyAge - a renovate.json5 in .github is read as JSON5", async () => {
+  await withRepo({
+    ".github/renovate.json5":
+      "{\n  // keep three days back\n  minimumReleaseAge: '3 days',\n}\n",
+  }, async (dir) => {
+    assertEquals(
+      await readRepoConfiguredDependencyAge(readRepoTextFile(dir), NOW),
+      { kind: "hours", hours: 72, source: ".github/renovate.json5" },
+    );
   });
 });
 

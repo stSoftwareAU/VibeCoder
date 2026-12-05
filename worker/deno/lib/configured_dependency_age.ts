@@ -8,8 +8,9 @@
  *   - `deno.json` / `deno.jsonc` — `minimumDependencyAge` (via
  *     `readConfiguredMinimumDependencyAge`, the Deno enforcement setting).
  *   - Renovate — the top-level `minimumReleaseAge` of the first Renovate
- *     config file that exists, in Renovate's own precedence order. The
- *     `renovate` key in package.json is NOT read.
+ *     config file that exists, in Renovate's own precedence order. A
+ *     `.json5` file is parsed as JSON5 and the others as JSONC, as Renovate
+ *     does. The `renovate` key in package.json is NOT read.
  *   - pnpm — `minimumReleaseAge` in `pnpm-workspace.yaml`, a number of
  *     minutes.
  *
@@ -25,6 +26,7 @@
  */
 
 import { parse as parseYaml } from "@std/yaml/parse";
+import JSON5 from "json5";
 import { stripJsonc } from "./jsonc.ts";
 import {
   type ConfiguredDependencyAge,
@@ -68,7 +70,8 @@ function messageOf(error: unknown): string {
  * that does not parse, a non-string value, or an age beyond the technical
  * bound is invalid.
  *
- * @param text - Raw Renovate config text (JSON or JSON5/JSONC).
+ * @param text - Raw Renovate config text. A `.json5` file is parsed as JSON5
+ *   and any other file as JSONC, as Renovate does.
  * @param source - File name, quoted in any `hours`/`invalid` result.
  */
 export function readRenovateMinimumReleaseAge(
@@ -82,7 +85,9 @@ export function readRenovateMinimumReleaseAge(
   });
   let parsed: unknown;
   try {
-    parsed = JSON.parse(stripJsonc(text));
+    parsed = source.endsWith(".json5")
+      ? JSON5.parse(text)
+      : JSON.parse(stripJsonc(text));
   } catch (error) {
     return invalid(
       `the file cannot be parsed (${messageOf(error).slice(0, 120)})`,
