@@ -201,3 +201,8 @@ Issue numbers this diff cites:
   `execute_phase_host_disk_park_5077_test.ts`): `ok | 130 passed | 0 failed`
   at the first commit. After the review fixes, the concurrent-holds file passes
   `10 passed | 0 failed`, together with 4423 and 3178 at `53 passed | 0 failed`.
+- `./quality.sh < /dev/null` on the head: exit 0, `Result: PASSED (with skipped
+  checks)`. Every stage passed, `deno tests` included, except two that were
+  skipped in this container: config integration (no `.config.json`) and checkov
+  (no checkov binary or image). A first attempt was cut off by a 900s timeout
+  during `deno tests`; the re-run finished in about 17 minutes.
