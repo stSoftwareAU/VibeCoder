@@ -84,17 +84,6 @@ export type BranchUpdateResult =
   | { updated: true }
   | { updated: false; error: string; held?: true; retryable?: true };
 
-/**
- * A local trial merge of a PR head into its base (Issue #5691). A failure
- * sets `retryable` when the trial could not run, rather than refusing the head.
- */
-export type DeliveredFixTrial = (
-  repo: string,
-  head: string,
-  base: string,
-  headSha: string,
-) => Promise<{ ok: true } | { ok: false; detail: string; retryable?: true }>;
-
 const firstLine = (error: unknown): string =>
   redactSecrets(
     (error instanceof Error ? error.message : String(error)).split("\n")[0] ??
@@ -237,10 +226,7 @@ export async function updateBranch(
   reviewer: string | undefined,
   audit: BranchUpdateAudit,
   ownershipSleepFn?: (ms: number) => Promise<void>,
-  deliveredFixTrial?: DeliveredFixTrial,
 ): Promise<BranchUpdateResult> {
-  const trial: DeliveredFixTrial = deliveredFixTrial ??
-    ((r, h, b, s) => trialMergeInTempClone(r, h, b, s, runGh));
   const options = authorOptions ?? {
     env: () => undefined,
     loadConfigFn: () =>
@@ -306,8 +292,9 @@ export async function updateBranch(
     }
   };
   // Issue #5691: GitHub's update-branch merges the base server-side, past the
-  // delivered-fix guard. Dependabot PRs never reach the worker's branch-update
-  // loop, so this lane trial-merges a PR itself whenever the base delivered code.
+  // delivered-fix guard. The reviewer trial-merges any PR the shared check does
+  // not call independent (Dependabot PRs never reach the worker's branch-update
+  // loop).
   const result = await requestDeliveredFixCheckedRefresh({
     repo: pr.repo,
     prNumber: pr.number,
@@ -318,8 +305,8 @@ export async function updateBranch(
     authorOptions: options,
     source: "review-fleet-prs",
     counterDir: audit.counterDir,
-    trialMerge: (head, base, headSha) => trial(pr.repo, head, base, headSha),
-    trialWhenBaseDelivered: true,
+    trialMerge: (head, base, headSha) =>
+      trialMergeInTempClone(pr.repo, head, base, headSha, runGh),
   });
   if (result.ok) return { updated: true };
   const error = result.error.message.split("\n")[0]!;
@@ -341,7 +328,6 @@ export async function updateBranchOnce(
   authorOptions: AlertDedupAuthorOptions | undefined,
   reviewer: string | undefined,
   audit: BranchUpdateAudit,
-  deliveredFixTrial?: DeliveredFixTrial,
 ): Promise<BranchUpdateResult | undefined> {
   await Deno.mkdir(dir, { recursive: true });
   const key = prKey(pr.repo, pr.number);
@@ -363,8 +349,6 @@ export async function updateBranchOnce(
           authorOptions,
           reviewer,
           audit,
-          undefined,
-          deliveredFixTrial,
         );
         // A delivered-fix check that could not run (an unreadable PR, or a
         // trial whose clone, git, merge or guard failed) is `retryable`: a
@@ -382,6 +366,7 @@ export async function updateBranchOnce(
               "base does not require strict up-to-date checks",
               "base refresh owned by",
               "PR base or head changed before branch update",
+              "PR base or head changed before the delivered-fix check",
               "PR no longer ready for a branch update",
               "PR changed while its required checks were read",
               "PR test merge changed while required checks were read",

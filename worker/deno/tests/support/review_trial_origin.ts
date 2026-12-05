@@ -16,8 +16,6 @@
 
 import { commit, git, head, write } from "./delivered_fix_fixture.ts";
 import { NO_HOST_GIT_CONFIG } from "./no_host_git_config.ts";
-import { trialMergeInTempClone } from "../../../../.claude/skills/review-fleet-prs/scripts/branch_update.ts";
-import type { DeliveredFixTrial } from "../../../../.claude/skills/review-fleet-prs/scripts/branch_update.ts";
 
 export type TrialBranch = "feature" | "stale" | "conflict";
 
@@ -45,8 +43,6 @@ export interface TrialOrigin {
   gh(
     otherwise: (args: string[]) => Promise<string>,
   ): (args: string[]) => Promise<string>;
-  /** The production trial, shielded from the host's git config and hooks. */
-  trial: DeliveredFixTrial;
   dispose(): Promise<void>;
 }
 
@@ -133,15 +129,6 @@ export async function makeTrialOrigin(
     tips: { feature, stale, conflict },
     cloneDirs,
     gh,
-    trial: (repo, headBranch, baseBranch, headSha) =>
-      trialMergeInTempClone(
-        repo,
-        headBranch,
-        baseBranch,
-        headSha,
-        gh(() => Promise.reject(new Error("the trial only clones"))),
-        NO_HOST_GIT_CONFIG,
-      ),
     dispose: () => Deno.remove(root, { recursive: true }),
   };
 }

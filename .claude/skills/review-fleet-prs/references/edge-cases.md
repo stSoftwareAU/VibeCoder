@@ -37,10 +37,12 @@ head, with `expected_head_sha` set to the approved head so a push the fleet
 made meanwhile makes GitHub refuse rather than update a head nobody
 reviewed. Before the request the PR is checked against fixes its base
 delivered (Issue #5691): a PR is trial-merged first in a temporary clone
-(no push) whenever its base delivered code or tests (or that could not be read),
-since a file-name overlap check cannot see a clean merge that
-restores an obsolete value through a differently named consumer, and the PR is
-refreshed only if the trial clears. The upkeep
+(no push) unless it is independent of what its base delivered (one side changed
+only prose, lockfiles or `docs/`), since a different file name does not show that
+a clean merge cannot restore an obsolete value through a consumer in a
+differently named file (the base changed `src/budget.ts`, the PR adds
+`src/replay.ts`); the PR is refreshed only if the trial clears, and an
+independent PR is refreshed with no trial. The upkeep
 line is `<repo>#<n> branch update requested`; a refusal is
 `branch update failed: ...`, and a held PR reads
 `branch update held for the delivered-fix check: branch refresh held (Issue #5691): ...`;
@@ -48,7 +50,7 @@ both are logged and not retried at that head. A held PR is recorded at that
 head only when the trial ran and was refused (a guard finding or a conflicting
 merge). A trial that could not run (a clone, fetch or git failure, a merge that
 failed without conflicting, or a delivered-fix guard that could not run) and a
-PR whose view could not be read or lacked its branch name or head commit are skipped:
+PR whose view could not be read, lacked its branch name or head commit, or whose base or head moved before the delivered-fix check ("PR base or head changed before the delivered-fix check") are skipped:
 logged as `branch refresh skipped`, with no upkeep line, and tried again on the
 next pass. An
 unapproved PR is left as it is: it is reviewed first, and `scripts/post.ts`

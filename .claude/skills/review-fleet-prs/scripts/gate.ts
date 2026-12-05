@@ -94,7 +94,6 @@ import {
 } from "./test_change_policy.ts";
 import {
   approvedAtHead,
-  type DeliveredFixTrial,
   needsBranchUpdate,
   updateBranchOnce,
 } from "./branch_update.ts";
@@ -1269,8 +1268,6 @@ export async function pass(
   reviewer: string,
   deps: {
     gh?: (args: string[]) => Promise<string>;
-    /** Local trial merge for a delivered-fix check (Issue #5691); tests inject it. */
-    deliveredFixTrial?: DeliveredFixTrial;
     dir?: string;
     limit?: number;
     /** PRs (owner/name#n) already in a review round on this host. */
@@ -1421,7 +1418,6 @@ export async function pass(
             counterDir: `${dir}/audit`,
             runId: `reviewer:gate:${new Date(now()).toISOString()}`,
           },
-          deps.deliveredFixTrial,
         );
       if (result?.updated) {
         if (!DRY_RUN) updateAsked[key] = pr.headRefOid;

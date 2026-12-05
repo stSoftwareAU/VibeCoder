@@ -174,7 +174,6 @@ for (const branch of ["feature", "stale"] as const) {
             undefined,
             { auditDir, runId: "base-refresh-5691-test" },
             undefined,
-            origin.trial,
           )
         );
         const puts = fleet.calls.filter((c) => c.includes("--method"));
@@ -226,7 +225,6 @@ Deno.test("review-fleet-prs branch update refreshes without a trial when its bas
         undefined,
         { auditDir, runId: "base-refresh-5691-docs" },
         undefined,
-        origin.trial,
       )
     );
     assertEquals(value, { updated: true });
@@ -789,7 +787,6 @@ Deno.test("updateBranchOnce skips a head whose clone failed without recording it
         { fleetAuthors: ["VibeCoderST"] },
         undefined,
         audit,
-        undefined,
       )
     );
     // The default trial clones through the offline `gh`, which refuses.
@@ -804,10 +801,52 @@ Deno.test("updateBranchOnce skips a head whose clone failed without recording it
         { fleetAuthors: ["VibeCoderST"] },
         undefined,
         audit,
-        origin.trial,
       )
     );
     assertEquals(later, { updated: true });
+    assertEquals(fleet.calls.filter((c) => c.includes("--method")).length, 1);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+    await origin.dispose();
+  }
+});
+
+Deno.test("updateBranchOnce skips a head that moved before the delivered-fix read without recording it, then tries the same head again (Issue #5691)", async () => {
+  const origin = await makeTrialOrigin();
+  const dir = await Deno.makeTempDir({ prefix: "base_refresh_5691_moved_" });
+  try {
+    const fleet = await fleetOnOrigin(origin, "feature", {
+      delivered: DELIVERED_FILES,
+      branch: BRANCH_FILES.feature,
+    });
+    const { pr, audit } = onceArgs(fleet, dir);
+    let moved = true;
+    const gh = async (args: string[]) => {
+      const out = await origin.gh(fleet.gh)(args);
+      if (moved && args[0] === "pr" && args[1] === "view") {
+        return JSON.stringify({
+          ...JSON.parse(out),
+          headRefOid: "b".repeat(40),
+        });
+      }
+      return out;
+    };
+    const run = () =>
+      withInstantTimers(() =>
+        updateBranchOnce(
+          pr,
+          dir,
+          gh,
+          { fleetAuthors: ["VibeCoderST"] },
+          undefined,
+          audit,
+        )
+      );
+    assertEquals(await run(), undefined);
+    assertEquals(fleet.calls.some((c) => c.includes("--method")), false);
+    assertEquals(await readMemory(dir, FAILED_FILE), {});
+    moved = false;
+    assertEquals(await run(), { updated: true });
     assertEquals(fleet.calls.filter((c) => c.includes("--method")).length, 1);
   } finally {
     await Deno.remove(dir, { recursive: true });
@@ -840,7 +879,6 @@ for (const refused of ["stale", "conflict"] as const) {
               { fleetAuthors: ["VibeCoderST"] },
               undefined,
               audit,
-              origin.trial,
             )
           );
         const value = await run();

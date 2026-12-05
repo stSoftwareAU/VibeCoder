@@ -10,7 +10,6 @@ import {
 } from "@std/assert";
 import { updateBranchOnce } from "../../../.claude/skills/review-fleet-prs/scripts/branch_update.ts";
 import { dependabotAction } from "../../../.claude/skills/review-fleet-prs/scripts/dependabot.ts";
-import type { DeliveredFixTrial } from "../../../.claude/skills/review-fleet-prs/scripts/branch_update.ts";
 import {
   pass,
   type SearchPr,
@@ -72,13 +71,11 @@ async function upkeep(
   options: {
     compare?: { delivered: string[]; branch: string[] };
     clone?: (args: string[]) => Promise<string>;
-    deliveredFixTrial?: DeliveredFixTrial;
   } = {},
 ) {
   const calls: string[][] = [];
   const result = await pass(new Set(["o/r"]), new Set(["nleck"]), "nleck", {
     dir,
-    deliveredFixTrial: options.deliveredFixTrial,
     gh: (args) => {
       calls.push(args);
       if (args[0] === "api" && args[1] === "graphql") {
@@ -260,7 +257,6 @@ Deno.test("Dependabot upkeep holds a cross-file replay of a delivered fix once p
     const options = {
       compare: { delivered: DELIVERED_FILES, branch: BRANCH_FILES.stale },
       clone: origin.gh(() => Promise.reject(new Error("only clones"))),
-      deliveredFixTrial: origin.trial,
     };
     const first = await upkeep([behind], dir, undefined, options);
     assertEquals(first.result.upkeep.length, 1);
@@ -279,6 +275,33 @@ Deno.test("Dependabot upkeep holds a cross-file replay of a delivered fix once p
     assertEquals(origin.cloneDirs.length, 1, "a recorded head is not retried");
   } finally {
     await origin.dispose();
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("Dependabot upkeep refreshes a lockfile-only PR without a trial when the base delivered code (Issue #5691)", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const behind = pr({
+      mergeStateStatus: "BEHIND",
+      reviews: approved,
+      autoMergeRequest: { enabledAt: "t" },
+    });
+    const { calls, result } = await upkeep([behind], dir, undefined, {
+      compare: {
+        delivered: DELIVERED_FILES,
+        branch: ["package-lock.json", "docs/notes.md"],
+      },
+      clone: () =>
+        Promise.reject(new Error("an independent PR needs no clone")),
+    });
+    assertEquals(result.upkeep, ["o/r#30 branch update requested"]);
+    assertEquals(updateRequested(calls), true);
+    assertEquals(
+      calls.some((c) => c[0] === "repo" && c[1] === "clone"),
+      false,
+    );
+  } finally {
     await Deno.remove(dir, { recursive: true });
   }
 });
@@ -318,7 +341,6 @@ Deno.test("Dependabot upkeep retries a head whose trial could not clone, records
     const online = await upkeep([behind], dir, undefined, {
       compare,
       clone: origin.gh(() => Promise.reject(new Error("only clones"))),
-      deliveredFixTrial: origin.trial,
     });
     assertEquals(online.result.upkeep, ["o/r#30 branch update requested"]);
     assertEquals(updateRequested(online.calls), true);
