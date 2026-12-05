@@ -28,8 +28,9 @@ criteria are still partial or missing (see below). Part of #5717.
   too-young or yanked package with no advisory and still pass, against the
   owner's "too-young newly introduced version … still fails" and the dependency
   selection rule in `SECURITY.md`.
-- Only versions the candidate adds are checked, so an unchanged lockfile makes no
-  registry lookups for this check, and unrelated PRs are not slowed or failed.
+- Only versions the candidate adds are checked, so an unchanged lockfile makes
+  no registry lookups for this check, and unrelated PRs are not slowed or
+  failed.
 
 ### Essential Design Decisions
 
@@ -55,14 +56,20 @@ criteria are still partial or missing (see below). Part of #5717.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@d7c07313f8d5 — since 2026-12-01T18:58:25Z (issue opened) — 7 overlapping, 0 cited by an owner, 1 delivered by this issue — INCOMPLETE: `commands/notify_audit_failure.ts` is not a file at that path on main and no commit since the issue was opened touched it, so it was not checked. **Classification: partially superseded.**
-  - #5765 and #5782 (merged) delivered the lifecycle, tracker, qualification
-    and workflows. #5752/#5755/#5778 (Issue #5751) own version selection.
+- Intent revalidation: review — reviewed main@d7c07313f8d5 — since
+  2026-12-01T18:58:25Z (issue opened) — 7 overlapping, 0 cited by an owner, 1
+  delivered by this issue — INCOMPLETE: `commands/notify_audit_failure.ts` is
+  not a file at that path on main and no commit since the issue was opened
+  touched it, so it was not checked. **Classification: partially superseded.**
+  - #5765 and #5782 (merged) delivered the lifecycle, tracker, qualification and
+    workflows. #5752/#5755/#5778 (Issue #5751) own version selection.
   - The INCOMPLETE path is `worker/deno/commands/notify_audit_failure.ts`; the
-    issue gave it without its `worker/deno/` prefix. This diff does not touch it.
+    issue gave it without its `worker/deno/` prefix. This diff does not touch
+    it.
 - The independent reviewer agents could not run on their configured model: both
-  failed with `You've reached your Fable limit … (error type rate_limit, HTTP 429)`.
-  They were re-dispatched on Opus with the same brief, and their verdicts are
+  failed with
+  `You've reached your Fable limit … (error type rate_limit, HTTP 429)`. They
+  were re-dispatched on Opus with the same brief, and their verdicts are
   recorded below.
 
 ## Evidence
@@ -86,8 +93,10 @@ flowchart LR
 
 - **Red run against the base gate.** I restored `origin/main`'s
   `worker/deno/lib/advisory_qualify.ts`, kept the new tests, and ran
-  `deno task test:unit tests/advisory_qualify_test.ts`. Result: `35 passed | 6
-  failed`; the six new failing-gate cases went red. With the change, all pass.
+  `deno task test:unit tests/advisory_qualify_test.ts`. Result:
+  `35 passed | 6
+  failed`; the six new failing-gate cases went red. With the
+  change, all pass.
 - **The new pure-module tests** failed before the module existed (module not
   found).
 
@@ -115,13 +124,15 @@ flowchart LR
   unfixable finding passes advisory qualification but files issue — evidence:
   `worker/deno/tests/advisory_qualify_test.ts`,
   `worker/deno/tests/advisory_introduced_packages_test.ts` — reviewer: partial —
-  reason: there is no demonstration on a representative Deno/Rust fleet repo, and
-  no Rust template uses the commands.
+  reason: there is no demonstration on a representative Deno/Rust fleet repo,
+  and no Rust template uses the commands.
 - **partial** — A published patched version is not necessarily a suitable fix —
-  evidence: `worker/deno/tests/advisory_introduced_packages_test.ts::a crate
-  younger than the minimum age fails with the eligibility time` — reviewer:
-  partial — reason: no command can grant the authorised emergency exception, and
-  the existing emergency-override rules are not reconciled with the owner.
+  evidence:
+  `worker/deno/tests/advisory_introduced_packages_test.ts::a crate
+  younger than the minimum age fails with the eligibility time`
+  — reviewer: partial — reason: no command can grant the authorised emergency
+  exception, and the existing emergency-override rules are not reconciled with
+  the owner.
 - **missing** — First reconcile the standards and agree any numerical
   remediation deadlines with the owner; then implement the scanner/lifecycle
   against that single contract — reviewer: missing — reason: no owner-agreed
@@ -129,12 +140,13 @@ flowchart LR
 - **partial** — Non-regression qualification is mandatory, not merely a
   recommendation — evidence:
   `worker/deno/tests/advisory_qualify_test.ts::a newly introduced crate published
-  1h ago fails; 48h ago passes`, `worker/deno/tests/advisory_qualify_test.ts::a
-  newly introduced yanked crate fails; the same unyanked passes` — reviewer:
-  partial — reason: this diff closes the too-young, yanked-new and unknown-registry
-  failure conditions. A yanked pin already on the base still has no retention
-  qualification, `Cargo.lock` feature changes are not compared, and the
-  unrelated-PR merge is not demonstrated.
+  1h ago fails; 48h ago passes`,
+  `worker/deno/tests/advisory_qualify_test.ts::a
+  newly introduced yanked crate fails; the same unyanked passes`
+  — reviewer: partial — reason: this diff closes the too-young, yanked-new and
+  unknown-registry failure conditions. A yanked pin already on the base still
+  has no retention qualification, `Cargo.lock` feature changes are not compared,
+  and the unrelated-PR merge is not demonstrated.
 - **unrequested** — `inline` is now exported from
   `worker/deno/lib/advisory_lifecycle.ts`, and the tables in
   `docs/ADVISORY-LIFECYCLE.md` are re-padded — reviewer: unrequested — reason:
@@ -152,27 +164,27 @@ flowchart LR
   closure — evidence: `worker/deno/lib/advisory_introduced_packages.ts:71` —
   reason: fixed in this diff (shared `fetchRegistryVersions` in
   `worker/deno/lib/osv_advisory_scan.ts`, called by both).
-- **violation** — DRY: release-age decision and the eligible-at formula
-  restated — evidence: `worker/deno/lib/advisory_introduced_packages.ts:104` —
-  reason: fixed in this diff (new `minimumAgeEligibleAtMs` in
+- **violation** — DRY: release-age decision and the eligible-at formula restated
+  — evidence: `worker/deno/lib/advisory_introduced_packages.ts:104` — reason:
+  fixed in this diff (new `minimumAgeEligibleAtMs` in
   `worker/deno/lib/tool_release_age.ts`, also used by
   `worker/deno/lib/advisory_fix_suitability.ts`. The age comparison stays with
   `clearsMinimumAge`. `evaluateReleaseAge` is not reused because its verdict
   text describes deferring a tool upgrade, not failing a merge gate).
-- **violation** — docs disagree: `SECURITY.md` listed only the old gate
-  failures — evidence: `SECURITY.md:299` — reason: fixed in this diff.
+- **violation** — docs disagree: `SECURITY.md` listed only the old gate failures
+  — evidence: `SECURITY.md:299` — reason: fixed in this diff.
 - **violation** — absolute claim "an unchanged lockfile makes no registry
   lookups" — evidence: `docs/ADVISORY-LIFECYCLE.md:311` — reason: fixed in this
   diff (scoped to this check; the test is renamed to "… makes no
   introduced-package registry lookups").
 - **clean** — failure-reason tests assert the cause; refusal tests are refused
-  by the rule they name, each with an allowed control. Existing tests still reach
-  their own reasons: `advisory_qualify_test.ts` new-exposure cases. Reason text
-  is scrubbed through `inline`. There are no hidden files, workflow changes or
-  persisted-shape changes. Australian English is used throughout. Review-enforced
-  rules checked: dummy/"how" tests, "Nothing exists only for a test to read",
-  "Check where you insert", "A new precondition must not stop existing tests
-  short", "Avoid over-engineering".
+  by the rule they name, each with an allowed control. Existing tests still
+  reach their own reasons: `advisory_qualify_test.ts` new-exposure cases. Reason
+  text is scrubbed through `inline`. There are no hidden files, workflow changes
+  or persisted-shape changes. Australian English is used throughout.
+  Review-enforced rules checked: dummy/"how" tests, "Nothing exists only for a
+  test to read", "Check where you insert", "A new precondition must not stop
+  existing tests short", "Avoid over-engineering".
 
 ## Test Plan
 
@@ -201,11 +213,13 @@ flowchart LR
 - No existing assertion was changed or removed. The existing new-exposure tests
   at `advisory_qualify_test.ts` (npm:lodash, crates.io:smallvec) now also trip
   the new check, and they still assert and reach their own exposure reasons.
-- Targeted run on the final head (`deno task test:unit` over the advisory,
-  OSV, fix-suitability and tool-release-age test files): 218 passed, 0 failed.
-- `./quality.sh < /dev/null` on the final code head 7c895725a: `Result: PASSED
-  (with skipped checks)`. Config integration was skipped (no `.config.json`),
-  and checkov was skipped (not on PATH; the CI checkov job is authoritative).
+- Targeted run on the final head (`deno task test:unit` over the advisory, OSV,
+  fix-suitability and tool-release-age test files): 218 passed, 0 failed.
+- `./quality.sh < /dev/null` on the final code head 7c895725a:
+  `Result: PASSED
+  (with skipped checks)`. Config integration was skipped (no
+  `.config.json`), and checkov was skipped (not on PATH; the CI checkov job is
+  authoritative).
 
 Not done or not checked:
 
