@@ -1,11 +1,11 @@
 ## Summary
 
-A watchdog reap that follows a guest-suspension credit (Issue #5544) now says so.
-`run.sh` adds `, <n>s of it credited for guest suspension` to the deadline reason
-when it extended the deadline, and the filed issue's **Reason** line becomes
-"The launcher's watchdog deadline expired after <n>s of guest suspension was
-credited back to it (Issue #5544)." An uncredited deadline reap reads exactly
-as before.
+A watchdog reap that follows a guest-suspension credit (Issue #5544) now says
+so. `run.sh` adds `, <n>s of it credited for guest suspension` to the deadline
+reason when it extended the deadline, and the filed issue's **Reason** line
+becomes "The launcher's watchdog deadline expired after <n>s of guest suspension
+was credited back to it (Issue #5544)." An uncredited deadline reap reads
+exactly as before.
 
 This PR does not find or fix what wedged the container: that needs the evidence
 kept only in GRQ-23's `~/logs/hard-kill-archive/`, which this container cannot
@@ -36,7 +36,9 @@ read. Part of #5674.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@88e3a904696e — since 2026-11-30T09:34:08Z (issue opened) — 0 overlapping, 0 cited by an owner, 0 delivered by this issue. Classified **actionable**.
+- Intent revalidation: clear — reviewed main@88e3a904696e — since
+  2026-11-30T09:34:08Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
+  delivered by this issue. Classified **actionable**.
 - PR #5683 (merged) delivered an earlier part: the host-clock figure on the
   **Silent before capture** line.
 - From the `stSoftwareAU/GRQ-VibeCoder-logs` mirror, for GRQ-AutoTrader#7405 in
@@ -77,8 +79,8 @@ Issue numbers this diff cites:
 ## Reproduction
 
 - **symptom** — the filed report read "**Reason:** The launcher's watchdog
-  deadline expired." for a reap that came about 2400s after the deadline,
-  hiding the suspension credit that extended it
+  deadline expired." for a reap that came about 2400s after the deadline, hiding
+  the suspension credit that extended it
 - **status** — `partial` — reason: the regression tests were observed failing
   against the unfixed code and passing after the fix (see Test Plan), but the
   hard kill itself and the cause of the wedge were not reproduced, because the
@@ -103,13 +105,17 @@ Issue numbers this diff cites:
   - Added "Issue #5674: a credited deadline reason with trailing text is
     rejected". This one already passed on base, because the old validator also
     refuses that string. It pins the refusal.
-  - Red on base: `82 passed | 1 failed` (`hard-kill evidence field "reason" has
-    an invalid shape`). After the fix: `83 passed | 0 failed`.
+  - Red on base: `82 passed | 1 failed`
+    (`hard-kill evidence field "reason" has
+    an invalid shape`). After the
+    fix: `83 passed | 0 failed`.
 - `worker/deno/tests/run_sh_launcher_test.ts`:
   - "run.sh - a guest suspended for ever is still reaped after one extra
-    deadline (Issue #5544)" now expects `the launcher's 8s watchdog deadline
-    expired, 4s of it credited for guest suspension`. Its config credits 4s, so
-    the old expectation is intentionally changed by this issue.
+    deadline (Issue #5544)" now expects
+    `the launcher's 8s watchdog deadline
+    expired, 4s of it credited for guest suspension`.
+    Its config credits 4s, so the old expectation is intentionally changed by
+    this issue.
   - The uncredited tests (`6s watchdog deadline expired`) are unchanged and
     still pin the old wording when nothing was credited.
   - `deno test -A tests/run_sh_launcher_test.ts --filter 5544`: red on base
