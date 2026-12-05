@@ -249,7 +249,7 @@ Deno.test("Dependabot upkeep holds an overlapping behind head the trial merge ca
     assertEquals(trials, [[
       "o/r",
       "dependabot/npm_and_yarn/x",
-      "main",
+      "Develop",
       HEAD_SHA,
     ]]);
     assertEquals(

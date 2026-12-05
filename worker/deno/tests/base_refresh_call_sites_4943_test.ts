@@ -705,44 +705,49 @@ for (
     ["was refused", "trial merge of main into feature conflicted", false],
   ] as const
 ) {
-  Deno.test(`updateBranchOnce ${
-    retryable ? "skips without recording" : "records at the head"
-  } when the trial merge ${label} (Issue #5691)`, async () => {
-    const fleet = strictRefreshFixture("owner/repo", "main", "VibeCoderST", {
-      overlap: true,
-    });
-    const dir = await Deno.makeTempDir({ prefix: "base_refresh_5691_trial_" });
-    try {
-      const value = await withInstantTimers(() =>
-        updateBranchOnce(
-          {
-            repo: "owner/repo",
-            number: 10,
-            headSha: fleet.head,
-            baseRefName: "main",
-          },
-          dir,
-          fleet.gh,
-          { fleetAuthors: ["VibeCoderST"] },
-          undefined,
-          { auditDir: `${dir}/audit`, runId: "base-refresh-5691-trial" },
-          () => Promise.resolve({ ok: false as const, detail }),
-        )
-      );
-      assertEquals(fleet.calls.some((c) => c.includes("PUT")), false);
-      if (retryable) {
-        assertEquals(value, undefined);
-        assertEquals(await readMemory(dir, FAILED_FILE), {});
-      } else {
-        assert(value !== undefined && !value.updated);
-        assertEquals(value.held, true);
-        assertStringIncludes(value.error, detail);
-        assertEquals(await readMemory(dir, FAILED_FILE), {
-          "owner/repo#10 branch-update": fleet.head,
-        });
+  Deno.test(
+    `updateBranchOnce ${
+      retryable ? "skips without recording" : "records at the head"
+    } when the trial merge ${label} (Issue #5691)`,
+    async () => {
+      const fleet = strictRefreshFixture("owner/repo", "main", "VibeCoderST", {
+        overlap: true,
+      });
+      const dir = await Deno.makeTempDir({
+        prefix: "base_refresh_5691_trial_",
+      });
+      try {
+        const value = await withInstantTimers(() =>
+          updateBranchOnce(
+            {
+              repo: "owner/repo",
+              number: 10,
+              headSha: fleet.head,
+              baseRefName: "main",
+            },
+            dir,
+            fleet.gh,
+            { fleetAuthors: ["VibeCoderST"] },
+            undefined,
+            { auditDir: `${dir}/audit`, runId: "base-refresh-5691-trial" },
+            () => Promise.resolve({ ok: false as const, detail }),
+          )
+        );
+        assertEquals(fleet.calls.some((c) => c.includes("PUT")), false);
+        if (retryable) {
+          assertEquals(value, undefined);
+          assertEquals(await readMemory(dir, FAILED_FILE), {});
+        } else {
+          assert(value !== undefined && !value.updated);
+          assertEquals(value.held, true);
+          assertStringIncludes(value.error, detail);
+          assertEquals(await readMemory(dir, FAILED_FILE), {
+            "owner/repo#10 branch-update": fleet.head,
+          });
+        }
+      } finally {
+        await Deno.remove(dir, { recursive: true });
       }
-    } finally {
-      await Deno.remove(dir, { recursive: true });
-    }
-  });
+    },
+  );
 }

@@ -142,7 +142,7 @@ export async function trialMergeInTempClone(
       const [key, value] of [
         ["user.name", "review-fleet-prs trial merge"],
         ["user.email", "review-fleet-prs-trial@users.noreply.github.com"],
-      ]
+      ] as const
     ) {
       const set = await runGitCommand(["config", key, value], { cwd: dir });
       if (!set.ok || set.value.code !== 0) {
@@ -150,7 +150,9 @@ export async function trialMergeInTempClone(
           ok: false,
           detail: `trial merge could not run: ${
             firstLine(
-              set.ok ? set.value.stderr || `git config ${key} failed` : set.error,
+              set.ok
+                ? set.value.stderr || `git config ${key} failed`
+                : set.error,
             )
           }`,
         };
