@@ -1963,7 +1963,10 @@ build artefacts.
   against the same free space. The hold is taken provisionally before the
   admission is decided and is dropped as soon as the admission refuses; a
   concurrent admission checked in that window counts it, which errs towards
-  deferring (Issue #5797).
+  deferring (Issue #5797). Holds are re-read after the cache root is listed and
+  again before each removal, so a lane admitted mid-check is never pruned and
+  its headroom is counted; a lane admitted while its own cache is being removed
+  waits for that removal to finish (Issue #5797).
   Short of the headroom, other checkouts' target directories are pruned,
   largest first, skipping any written to in the last 20 minutes, any whose
   checkout holds headroom (its agent run is live, however long ago the cache

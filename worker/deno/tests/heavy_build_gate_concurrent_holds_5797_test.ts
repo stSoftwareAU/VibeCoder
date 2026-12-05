@@ -125,6 +125,11 @@ async function withCargoCheckouts<T>(
   }
 }
 
+/** Let every pending microtask and a zero-length timer run, so queued work settles. */
+function nextTurn(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 Deno.test("concurrent holds - a second lane is refused against the first lane's admitted headroom (Issue #5797)", async () => {
   await withCargoCheckouts(2, (dirs) => {
     const [laneA, laneB] = dirs as [string, string];
@@ -429,4 +434,134 @@ Deno.test({
       await stub.dispose();
     }
   },
+});
+
+Deno.test("concurrent holds - a hold taken while maintenance lists the cache root protects that lane's cache and defers maintenance (Issue #5797)", async () => {
+  await withCargoCheckouts(2, (dirs) => {
+    const [laneA, laneB] = dirs as [string, string];
+    const host: Host = { gb: 60 };
+    return armed(host, async () => {
+      // Lane B's 15 GB cache was last written 30 minutes ago: idle by age alone.
+      const laneBCache: EphemeralTargetDir = {
+        path: cargoTargetDirForCheckout(laneB),
+        bytes: 15 * GB,
+        lastWriteMs: NOW - 30 * 60_000,
+      };
+      const removed: string[] = [];
+      const listingStarted = Promise.withResolvers<void>();
+      const listingGate = Promise.withResolvers<void>();
+      let listings = 0;
+      const root: EphemeralRootDeps = {
+        // Only maintenance's first listing is held open; later listings resolve at once.
+        listTargetDirs: async () => {
+          listings += 1;
+          if (listings === 1) {
+            listingStarted.resolve();
+            await listingGate.promise;
+          }
+          return [laneBCache];
+        },
+        removeDir: (path) => {
+          removed.push(path);
+          return Promise.resolve();
+        },
+        nowMs: () => NOW,
+      };
+      try {
+        const maintenance = heavyBuildAdmission(laneA, root);
+        await listingStarted.promise;
+        // Lane B is admitted on its own cache credit while maintenance's listing is open.
+        assertEquals(
+          await parkInFlightBuild(laneB, root, undefined, {
+            holdHeadroom: true,
+          }),
+          null,
+        );
+        listingGate.resolve();
+        const admission = await maintenance;
+        // Lane B's hold is live when maintenance resumes: its cache is held, not pruned.
+        assertEquals(removed, []);
+        if (admission.mode !== "merge-only") {
+          throw new Error(`expected merge-only, got ${admission.mode}`);
+        }
+        assertStringIncludes(admission.reason, "held sibling caches 15.0 GB");
+        assertStringIncludes(
+          admission.reason,
+          "25.0 GB of headroom held by 1 admitted cargo build that started during this check (Issue #5797)",
+        );
+        // Positive control: once lane B's run ends, its idle cache is prunable again.
+        releaseCargoBuildHeadroom(laneB);
+        const fresh = await heavyBuildAdmission(laneA, root);
+        assertEquals(removed, [laneBCache.path]);
+        assertEquals(fresh.mode, "build");
+      } finally {
+        listingGate.resolve();
+      }
+    });
+  });
+});
+
+Deno.test("concurrent holds - a lane admitted while its cache is being pruned waits for the removal to finish (Issue #5797)", async () => {
+  await withCargoCheckouts(2, (dirs) => {
+    const [laneA, laneB] = dirs as [string, string];
+    // 50 GB, not 60: maintenance is short even after removing lane B's 15 GB, so its
+    // verdict does not depend on whether lane B's provisional hold is still live.
+    const host: Host = { gb: 50 };
+    return armed(host, async () => {
+      // Lane B's 15 GB cache was last written 30 minutes ago: idle by age alone.
+      const laneBCache: EphemeralTargetDir = {
+        path: cargoTargetDirForCheckout(laneB),
+        bytes: 15 * GB,
+        lastWriteMs: NOW - 30 * 60_000,
+      };
+      const events: string[] = [];
+      const removed: string[] = [];
+      const removalStarted = Promise.withResolvers<void>();
+      const removalGate = Promise.withResolvers<void>();
+      const root: EphemeralRootDeps = {
+        listTargetDirs: () =>
+          Promise.resolve(
+            [laneBCache].filter((d) => !removed.includes(d.path)),
+          ),
+        removeDir: async (path) => {
+          events.push("removal started");
+          removalStarted.resolve();
+          await removalGate.promise;
+          removed.push(path);
+          events.push("removal finished");
+        },
+        nowMs: () => NOW,
+      };
+      try {
+        // Maintenance starts removing lane B's idle cache, and that removal stays open.
+        const maintenance = heavyBuildAdmission(laneA, root);
+        await removalStarted.promise;
+        const parkB = parkInFlightBuild(laneB, root, undefined, {
+          holdHeadroom: true,
+        }).then((verdict) => {
+          events.push("park settled");
+          return verdict;
+        });
+        await nextTurn();
+        await nextTurn();
+        // Lane B has not settled: its cache is still being removed.
+        assertEquals(events, ["removal started"]);
+        removalGate.resolve();
+        const verdict = await parkB;
+        const admission = await maintenance;
+        assertEquals(events, [
+          "removal started",
+          "removal finished",
+          "park settled",
+        ]);
+        assertEquals(removed, [laneBCache.path]);
+        // Lane B listed its cache after the removal: it is gone, so the bare floor refuses.
+        if (verdict === null) throw new Error("expected lane B parked");
+        assertStringIncludes(verdict, "cargo builds wait for CI");
+        assertEquals(admission.mode, "merge-only");
+      } finally {
+        removalGate.resolve();
+      }
+    });
+  });
 });

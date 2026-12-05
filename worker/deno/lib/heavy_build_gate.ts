@@ -92,7 +92,9 @@
  * The hold is taken provisionally before the admission is decided, so concurrent
  * calls cannot both count the same space, and is dropped as soon as the admission
  * refuses. A concurrent admission checked in that window counts it, which errs
- * towards deferring.
+ * towards deferring. Holds are re-read live after a cache root is listed and
+ * again before each removal, and an admission waits for an in-progress prune of
+ * its own cache.
  *
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
@@ -325,15 +327,23 @@ export function deferralSkipsCargoForMerge(
  */
 const cargoHeadroomHolds = new Map<string, number>();
 
+/**
+ * Target directories a prune is removing right now, keyed by path (Issue #5797).
+ * The entry is dropped when the removal settles, and `done` never rejects.
+ */
+const pruningDirs = new Map<
+  string,
+  { root: string; done: Promise<void> }
+>();
+
 /** Headroom held by admitted cargo builds in other checkouts (Issue #5797). */
 export interface OtherCargoBuildHolds {
   bytes: number;
-  count: number;
   /** The holding checkouts: their builds are live, so their caches are never pruned. */
-  checkoutPaths?: string[];
+  checkoutPaths: string[];
 }
 
-/** The headroom, count and paths of admitted cargo builds in other checkouts (Issue #5797). */
+/** The headroom and paths of admitted cargo builds in other checkouts (Issue #5797). */
 function heldByOtherCargoBuilds(checkoutPath: string): OtherCargoBuildHolds {
   let bytes = 0;
   const checkoutPaths: string[] = [];
@@ -342,7 +352,59 @@ function heldByOtherCargoBuilds(checkoutPath: string): OtherCargoBuildHolds {
     bytes += held;
     checkoutPaths.push(key);
   }
-  return { bytes, count: checkoutPaths.length, checkoutPaths };
+  return { bytes, checkoutPaths };
+}
+
+/**
+ * Headroom held now by other checkouts that `snapshotPaths` does not list: holds
+ * taken after the snapshot was read (Issue #5797).
+ */
+function lateHolds(
+  checkoutPath: string,
+  snapshotPaths: readonly string[],
+): { bytes: number; count: number } {
+  let bytes = 0;
+  let count = 0;
+  for (const [key, held] of cargoHeadroomHolds) {
+    if (key === checkoutPath || snapshotPaths.includes(key)) continue;
+    bytes += held;
+    count += 1;
+  }
+  return { bytes, count };
+}
+
+/**
+ * Remove one directory as a registered prune, so an admission for its checkout
+ * waits for the removal (Issue #5797). The registration happens synchronously,
+ * before the removal's first await; the removal's own error still propagates.
+ */
+async function removeWhilePruning(
+  path: string,
+  root: string,
+  deps: EphemeralRootDeps,
+): Promise<void> {
+  const { promise: done, resolve: settle } = Promise.withResolvers<void>();
+  pruningDirs.set(path, { root, done });
+  try {
+    await deps.removeDir(path);
+  } finally {
+    pruningDirs.delete(path);
+    settle();
+  }
+}
+
+/**
+ * Wait until no prune of `checkoutPath`'s own cache is in progress (Issue #5797),
+ * so the lane lists and builds into a cache that is no longer being deleted.
+ */
+async function awaitPendingPrunes(checkoutPath: string): Promise<void> {
+  const waits: Promise<void>[] = [];
+  for (const [path, entry] of pruningDirs) {
+    if (belongsTo(path, checkoutKey(checkoutPath, entry.root))) {
+      waits.push(entry.done);
+    }
+  }
+  await Promise.all(waits);
 }
 
 /**
@@ -363,7 +425,9 @@ export function releaseCargoBuildHeadroom(checkoutPath: string): void {
  * sync into a merge-only one (Issue #4326). The checkout's own directories
  * (its incremental cache) and any written to recently or held by another
  * admitted build (another slot's build in progress, Issue #5797) are never
- * pruned. With `creditOwnCache`, the bytes already in
+ * pruned. Holds are re-read live after the listing and again before each
+ * removal (Issue #5797): a hold taken meanwhile counts against free space, and
+ * its checkout's cache is left alone. With `creditOwnCache`, the bytes already in
  * the checkout's own directories count towards the headroom, capped at it, so
  * the floor itself is never relaxed (Issue #4423). With `dryRun`, nothing is
  * removed: the verdict is the one a real run would reach if every removal
@@ -388,15 +452,18 @@ export async function enforceEphemeralCargoBudget(
   let terms = `${formatGb(input.hostFreeBytes)} free, floor ` +
     `${formatGb(input.floorBytes)} + headroom ${formatGb(headroom)}`;
   const otherBytes = input.otherBuildHolds?.bytes ?? 0;
-  const otherCount = input.otherBuildHolds?.count ?? 0;
+  const snapshotPaths = input.otherBuildHolds?.checkoutPaths ?? [];
+  const otherCount = snapshotPaths.length;
   if (otherBytes > 0) {
     terms +=
       `; ${formatGb(otherBytes)} of headroom held by ${otherCount} other ` +
       `admitted cargo build${otherCount === 1 ? "" : "s"} in this worker ` +
       `(Issue #5797)`;
   }
-  let shortfall = needed - (input.hostFreeBytes - otherBytes);
-  if (shortfall <= 0) {
+  // Issue #5797: the shortfall as the snapshot stood. Holds taken after it are
+  // added at every check (`currentShortfall`), never cached.
+  const baseShortfall = needed - (input.hostFreeBytes - otherBytes);
+  if (baseShortfall <= 0) {
     return {
       proceed: true,
       prunedBytes: 0,
@@ -430,12 +497,17 @@ export async function enforceEphemeralCargoBudget(
 
   const key = checkoutKey(input.checkoutPath, root);
   const now = deps.nowMs();
-  // Issue #5797: a checkout holding headroom has a live agent run, so its cache
-  // is active however long ago it was last written, and is never pruned.
-  const heldKeys = (input.otherBuildHolds?.checkoutPaths ?? [])
-    .map((path) => checkoutKey(path, root));
+  // Issue #5797: holds are read live after the listing and again before each
+  // removal. A checkout holding headroom has a live agent run, so its cache is
+  // active however long ago it was last written, and is never pruned.
+  const heldKeys = (): string[] =>
+    [
+      ...snapshotPaths,
+      ...heldByOtherCargoBuilds(input.checkoutPath).checkoutPaths,
+    ].map((path) => checkoutKey(path, root));
+  const heldNow = heldKeys();
   const isHeld = (d: EphemeralTargetDir) =>
-    heldKeys.some((held) => belongsTo(d.path, held));
+    heldNow.some((held) => belongsTo(d.path, held));
   const isActiveSibling = (d: EphemeralTargetDir) =>
     isHeld(d) || now - d.lastWriteMs < EPHEMERAL_TARGET_IN_USE_MS;
   const sumBytes = (list: EphemeralTargetDir[]) =>
@@ -454,21 +526,31 @@ export async function enforceEphemeralCargoBudget(
     (heldBytes > 0 ? `held sibling caches ${formatGb(heldBytes)}, ` : "") +
     `idle sibling caches ${formatGb(idleBytes)}`;
   terms += `; ${inventory}`;
-  if (input.creditOwnCache) {
-    // A build into an existing cache is incremental: what is already there was
-    // part of the from-scratch build the headroom reserves (Issue #4423).
-    const credit = Math.min(ownBytes, headroom);
-    if (credit > 0) {
-      shortfall -= credit;
-      terms += `; ${formatGb(credit)} already in this checkout's cache`;
-      if (shortfall <= 0) {
-        return {
-          proceed: true,
-          prunedBytes: 0,
-          skipCargoBuild: false,
-          detail: `within budget (${terms}) (Issue #4423)`,
-        };
-      }
+  // Issue #5797: headroom held since the snapshot counts against free space, and
+  // the removals so far come off, at every check; nothing here is cached.
+  const lateTerms = (): string => {
+    const late = lateHolds(input.checkoutPath, snapshotPaths);
+    if (late.bytes <= 0) return "";
+    const builds = late.count === 1 ? "build" : "builds";
+    return `; ${formatGb(late.bytes)} of headroom held by ${late.count} ` +
+      `admitted cargo ${builds} that started during this check (Issue #5797)`;
+  };
+  let pruned = 0;
+  const ownCredit = input.creditOwnCache ? Math.min(ownBytes, headroom) : 0;
+  const currentShortfall = () =>
+    baseShortfall + lateHolds(input.checkoutPath, snapshotPaths).bytes -
+    pruned - ownCredit;
+  // A build into an existing cache is incremental: what is already there was
+  // part of the from-scratch build the headroom reserves (Issue #4423).
+  if (ownCredit > 0) {
+    terms += `; ${formatGb(ownCredit)} already in this checkout's cache`;
+    if (currentShortfall() <= 0) {
+      return {
+        proceed: true,
+        prunedBytes: 0,
+        skipCargoBuild: false,
+        detail: `within budget (${terms}${lateTerms()}) (Issue #4423)`,
+      };
     }
   }
   const candidates = dirs
@@ -476,31 +558,35 @@ export async function enforceEphemeralCargoBudget(
     .filter((d) => !isActiveSibling(d))
     .sort((a, b) => b.bytes - a.bytes);
 
-  let pruned = 0;
   const failures: string[] = [];
   for (const dir of candidates) {
-    if (shortfall <= 0) break;
+    if (currentShortfall() <= 0) break;
+    // Issue #5797: holds are re-read here, in the same synchronous step that
+    // starts the removal, so a checkout that has taken headroom keeps its cache.
+    if (heldKeys().some((held) => belongsTo(dir.path, held))) continue;
     try {
-      if (!input.dryRun) await deps.removeDir(dir.path);
+      if (!input.dryRun) await removeWhilePruning(dir.path, root, deps);
       pruned += dir.bytes;
-      shortfall -= dir.bytes;
     } catch (err) {
       failures.push(
         `${dir.path}: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }
+  const stillShort = currentShortfall();
+  const stillShortText = formatGb(stillShort);
   const prunedNote = `pruned ${formatGb(pruned)} of idle target dirs` +
     (input.dryRun
       ? " (dry run; no files removed)"
       : "; bytes are reusable inside the guest, not verified host space returned") +
     (failures.length > 0 ? `; could not remove ${failures.join(", ")}` : "");
-  if (shortfall <= 0) {
+  if (stillShort <= 0) {
     return {
       proceed: true,
       prunedBytes: pruned,
       skipCargoBuild: false,
-      detail: `ephemeral cargo root back within budget (${terms}) — ` +
+      detail:
+        `ephemeral cargo root back within budget (${terms}${lateTerms()}) — ` +
         `${prunedNote} (Issue #3178)`,
     };
   }
@@ -514,8 +600,8 @@ export async function enforceEphemeralCargoBudget(
       proceed: false,
       prunedBytes: pruned,
       skipCargoBuild: true,
-      detail: `ephemeral cargo root over budget (${terms}) — ${prunedNote} ` +
-        `and ${formatGb(shortfall)} is still short, so ` +
+      detail: `ephemeral cargo root over budget (${terms}${lateTerms()}) — ` +
+        `${prunedNote} and ${formatGb(stillShort)} is still short, so ` +
         `${CARGO_BUILD_SKIPPED_FOR_MERGE} (Issue #3178 budget; Issue #4326 skip)`,
     };
   }
@@ -523,9 +609,9 @@ export async function enforceEphemeralCargoBudget(
     proceed: false,
     prunedBytes: pruned,
     skipCargoBuild: false,
-    detail: `ephemeral cargo root over budget (${terms}) — ${prunedNote} and ` +
-      `${formatGb(shortfall)} is still short, so the build is refused ` +
-      `(Issue #3178)`,
+    detail: `ephemeral cargo root over budget (${terms}${lateTerms()}) — ` +
+      `${prunedNote} and ${stillShortText} is still short, so the build ` +
+      `is refused (Issue #3178)`,
   };
 }
 
@@ -593,6 +679,8 @@ async function admissionFromReading(
     otherBuildHolds?: OtherCargoBuildHolds;
   },
 ): Promise<HeavyBuildAdmission> {
+  // Issue #5797: a lane never lists or builds into a cache another lane is deleting.
+  await awaitPendingPrunes(checkoutPath);
   const low = judgeHostDiskForBuild(reading);
   if (low !== null) return { mode: "defer", reason: low };
   // The budget is about the ephemeral root, which builds use only where the
@@ -738,7 +826,8 @@ export function inFlightHostDiskGateEnabled(): boolean {
  * count the same space, and is dropped as soon as the admission refuses. A
  * concurrent admission checked in that window counts it, which errs towards
  * deferring. The caller must call {@link releaseCargoBuildHeadroom} when its
- * run ends.
+ * run ends. Holds are re-read live after the inventory and before each removal,
+ * and the admission waits for an in-progress prune of its own cache (Issue #5797).
  */
 export async function parkInFlightBuild(
   checkoutPath: string,
