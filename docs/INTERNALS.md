@@ -6957,7 +6957,9 @@ links to its issue for the full rationale.
   **0h**; `renovate.json` disables Renovate's `deno` manager so it never
   double-gates them. **npm / cargo / GitHub Actions** keep the existing 24h
   quarantine via Renovate's `minimumReleaseAge` and `VIBE_BUMP_QUARANTINE_HOURS`
-  (numbers unchanged), and GitHub Actions are pinned to commit SHAs. The
+  (numbers unchanged; for `bump-deps.sh` a repo's longer
+  `minimumDependencyAge` raises that window and never lowers it, Issue
+  #5751), and GitHub Actions are pinned to commit SHAs. The
   coding-guidelines prompt (`prompts/coding_guidelines/`) documents the bump
   pattern. The phase does **not** run on a milestone child run (Issue #1775):
   when `state.milestoneBranch` is set the script is never invoked,

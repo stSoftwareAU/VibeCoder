@@ -166,6 +166,30 @@ Deno.test("evaluateSpecifierAge - exactly at the window is eligible", () => {
   assertEquals(verdict.eligible, true);
 });
 
+Deno.test("Issue #5751 - a too-young version's reason names its earliest eligibility", () => {
+  const published = "2026-12-01T00:00:00Z";
+  const now = new Date("2026-12-01T10:00:00Z");
+
+  const day = evaluateSpecifierAge(CHALK, published, 24, now);
+  assertEquals(day.eligible, false);
+  assertEquals(day.indeterminate, false);
+  assertStringIncludes(
+    day.reason,
+    "earliest eligibility 2026-12-02T00:00:00.000Z",
+  );
+
+  const week = evaluateSpecifierAge(CHALK, published, 168, now);
+  assertEquals(week.eligible, false);
+  assertStringIncludes(
+    week.reason,
+    "earliest eligibility 2026-12-08T00:00:00.000Z",
+  );
+
+  const old = evaluateSpecifierAge(CHALK, "2026-11-29T00:00:00Z", 24, now);
+  assertEquals(old.eligible, true);
+  assertEquals(old.reason.includes("earliest eligibility"), false);
+});
+
 Deno.test("evaluateSpecifierAge - an unknown publish time is indeterminate", () => {
   const verdict = evaluateSpecifierAge(CHALK, undefined, 24, NOW);
   assertEquals(verdict.indeterminate, true);
@@ -763,4 +787,25 @@ Deno.test("unreadableBumpAgeAudit - a diff that cannot be read is not ok", () =>
   assertEquals(result.unverifiable.length, 1);
   assertStringIncludes(result.reason, "could not be read");
   assertStringIncludes(result.reason, "no HEAD");
+});
+
+Deno.test("invalid quarantine windows fail closed even when the release time is unavailable", () => {
+  for (const hours of [Infinity, NaN, 0, -1, 400_000_000 * 24]) {
+    const verdict = evaluateSpecifierAge(CHALK, undefined, hours, NOW);
+    assertEquals(verdict.eligible, false);
+    assertEquals(verdict.indeterminate, false);
+    assertStringIncludes(verdict.reason, "Invalid release-age quarantine");
+  }
+});
+
+Deno.test("a release near the maximum representable date cannot crash the audit", () => {
+  const verdict = evaluateSpecifierAge(
+    CHALK,
+    new Date(8.64e15).toISOString(),
+    24,
+    NOW,
+  );
+  assertEquals(verdict.eligible, false);
+  assertEquals(verdict.indeterminate, false);
+  assertStringIncludes(verdict.reason, "outside the supported date range");
 });

@@ -221,7 +221,17 @@ dependency manifests. It applies in **two** places, and both must hold:
    adopt a five-minute-old release with zero embargo on a host holding
    `GH_TOKEN`, the App private key and `ANTHROPIC_API_KEY`. Internal
    `@stsoftware/*` packages
-   bypass the window (0h, per), and the window itself must be a
+   bypass the window (0h, per). For the `bump-deps.sh` path the window is the
+   fleet floor (`VIBE_BUMP_QUARANTINE_HOURS`, default 24h) raised to the
+   repository's own `minimumDependencyAge` from its root `deno.json` (else
+   `deno.jsonc`) when that is longer, rounded up to whole hours; a shorter
+   configured age never lowers the floor (Issue #5751). When
+   the root `deno.json` (else `deno.jsonc`) cannot be read or parsed, or is
+   not a JSON object, or its `minimumDependencyAge` has no recognisable age,
+   the window is unknown, so the bump is **fail-closed**: the script is not
+   run and the bump is `rejected_by_quarantine`, naming the file and the
+   problem. The
+   fleet floor itself must be a
    positive whole number of hours: `VIBE_BUMP_QUARANTINE_HOURS=0` (or any other
    non-positive or malformed value) is rejected with a logged warning and falls
    back to 24h, so the embargo cannot be switched off silently. The

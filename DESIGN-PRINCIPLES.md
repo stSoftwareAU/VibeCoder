@@ -2801,6 +2801,11 @@ never overlap:
   matching `stSoftwareAU` package (Issue #5120), matched by first-party names
   only.
 
+  A repo's longer configured `minimumDependencyAge` (root `deno.json`, else
+  `deno.jsonc`) raises the `bump-deps.sh` window above the
+  `VIBE_BUMP_QUARANTINE_HOURS` floor and never lowers it, so the configured age is used rather than a universal 24h (Issue
+  #5751).
+
   The `bump-deps.sh` window is **verified rather than advised**.
   Exporting `VIBE_BUMP_QUARANTINE_HOURS` into a repo-supplied script left the
   policy on the honour system — the managed repo decided whether the worker's
