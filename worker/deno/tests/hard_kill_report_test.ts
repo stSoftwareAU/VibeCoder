@@ -1721,6 +1721,29 @@ Deno.test("Issue #5161: the deadline reason still publishes the deadline wording
   );
 });
 
+Deno.test("Issue #5674: a credited deadline reason parses and publishes the credit", () => {
+  const credited = makeEvidence({
+    reason:
+      "the launcher's 4784s watchdog deadline expired, 2392s of it credited for guest suspension",
+  });
+  const parsed = parseHardKillEvidence(json(credited));
+  const sig = hardKillSignature(parsed);
+  const control = makeEvidence();
+  assertEquals(sig.failureClass, hardKillSignature(control).failureClass);
+  assertStringIncludes(
+    formatHardKillBody(parsed, sig),
+    "**Reason:** The launcher's watchdog deadline expired after 2392s of guest suspension was credited back to it (Issue #5544).",
+  );
+});
+
+Deno.test("Issue #5674: a credited deadline reason with trailing text is rejected", () => {
+  const ev = makeEvidence({
+    reason:
+      "the launcher's 4784s watchdog deadline expired, 2392s of it credited for guest suspension; rm -rf /",
+  });
+  assertThrowsWith(() => parseHardKillEvidence(json(ev)), '"reason"');
+});
+
 Deno.test("Issue #5161: an invented guest-silence reason is rejected", () => {
   const ev = makeEvidence({
     reason:

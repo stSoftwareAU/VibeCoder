@@ -122,6 +122,10 @@ const GUEST_SILENT_REASON =
 const EARLY_REAP_UNFINISHED_REASON =
   /^the launcher's early silent-guest reap exited [0-9]{1,10} before it finished$/;
 
+/** The deadline reason when guest-suspension time was credited (Issue #5674). */
+const CREDITED_DEADLINE_REASON =
+  /^the launcher's [0-9]{1,10}s watchdog deadline expired, ([0-9]{1,10})s of it credited for guest suspension$/;
+
 /** Fixed public explanations; never publish the evidence file's free text. */
 function publicReason(trigger: string, reason: string): string {
   if (trigger !== "watchdog") {
@@ -129,6 +133,12 @@ function publicReason(trigger: string, reason: string): string {
   }
   if (GUEST_SILENT_REASON.test(reason)) {
     return "The launcher's watchdog found the guest silent and not answering its exec probe.";
+  }
+  const credited = CREDITED_DEADLINE_REASON.exec(reason);
+  if (credited) {
+    return `The launcher's watchdog deadline expired after ${
+      credited[1]
+    }s of guest suspension was credited back to it (Issue #5544).`;
   }
   return EARLY_REAP_UNFINISHED_REASON.test(reason)
     ? "The launcher's watchdog found the guest silent and not answering its exec probe; its early reap was cut short and the watchdog finished it."
@@ -422,7 +432,7 @@ export function parseHardKillEvidence(text: string): HardKillEvidence {
       ? new RegExp(
         `${
           /^the launcher's (?:[0-9]{1,10}s )?watchdog deadline expired$/.source
-        }|${GUEST_SILENT_REASON.source}|${EARLY_REAP_UNFINISHED_REASON.source}`,
+        }|${GUEST_SILENT_REASON.source}|${EARLY_REAP_UNFINISHED_REASON.source}|${CREDITED_DEADLINE_REASON.source}`,
       )
       : /^pre-launch scan found (?:no live launcher process for it|it [0-9]{1,10}s old, past the [0-9]{1,10}s deadline)$/,
   );
