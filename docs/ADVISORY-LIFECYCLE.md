@@ -39,7 +39,10 @@ Behaviour of each job:
   read from the base checkout (`base/<inventory>/deno.json`), so a PR's own edit
   to `minimumDependencyAge` cannot decide its own qualification.
 - `advisory-tracking` runs only on the schedule, or on a manual dispatch from
-  the default branch.
+  the default branch. Tracker runs share the job-level concurrency group
+  `advisory-tracking` with `cancel-in-progress: false`, so two runs never write
+  at once and a push to main does not cancel one. `checkTrackingConcurrency` in
+  `dependency_audit_workflow.ts` enforces this through `audit_config_test.ts`.
 - `deno-audit` (plain `deno audit`) is retained as a second advisory feed, but
   runs only on the schedule and on manual dispatch. It fails on unchanged
   exposure, so it is a between-merge disclosure detector and no longer a PR

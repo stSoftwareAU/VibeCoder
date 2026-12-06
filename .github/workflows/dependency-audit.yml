@@ -82,11 +82,13 @@ permissions:
   contents: read
 
 # Issue #2972: cancel superseded PR/push runs. Only the latest commit's
-# result matters for a check, so a per-ref group with cancellation
-# stops rapid pushes spawning parallel, redundant runs. Scheduled and
-# manual runs key off a distinct ref, so the weekly re-audit is unaffected.
+# result matters for a check, so a per-event, per-ref group with
+# cancellation stops rapid pushes spawning parallel, redundant runs. The
+# event name is in the key because scheduled, manual and push runs all share
+# `refs/heads/main`: without it a push to main would cancel a scheduled or
+# manual run on that same ref (Issue #5717).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -204,6 +206,12 @@ jobs:
     permissions:
       contents: read
       issues: write
+    # Issue #5717: one tracker writes at a time. A second scheduled or
+    # manual run waits instead of filing beside it, and is never cancelled
+    # partway through its issue writes.
+    concurrency:
+      group: advisory-tracking
+      cancel-in-progress: false
     env:
       # Issue #606: opt into Node.js 24 to avoid deprecation warnings for
       # actions still bundled with Node.js 20.

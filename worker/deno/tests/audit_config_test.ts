@@ -37,6 +37,7 @@ import {
   checkQualificationPrOnly,
   checkQualificationTriggers,
   checkQualityWiring,
+  checkTrackingConcurrency,
   checkTrackingJob,
   findPullRequestTarget,
 } from "../lib/dependency_audit_workflow.ts";
@@ -366,6 +367,7 @@ Deno.test("real workflows satisfy every fix-aware qualification invariant", () =
   assertEquals(checkQualificationJob(qualification), []);
   assertEquals(checkQualificationPrOnly(qualification), []);
   assertEquals(checkTrackingJob(audit), []);
+  assertEquals(checkTrackingConcurrency(audit), []);
   assertEquals(findPullRequestTarget(audit), []);
   assertEquals(findPullRequestTarget(qualification), []);
   assertEquals(findPullRequestTarget(loadQuality()), []);
@@ -470,6 +472,53 @@ Deno.test("invariant (d) - tracking on pull_request or a stray issues: write is 
   const wf3 = validWorkflow();
   delete wf3.jobs["advisory-tracking"].permissions.issues;
   assert(checkTrackingJob(wf3).some((m) => m.includes("issues: write")));
+});
+
+Deno.test("invariant (i) - tracker runs are serialised and never cancelled", () => {
+  const TOP_BASE = {
+    group: "${{ github.workflow }}-${{ github.ref }}",
+    "cancel-in-progress": true,
+  };
+  // deno-lint-ignore no-explicit-any
+  const build = (job?: unknown, top?: unknown): any => {
+    const wf = validWorkflow();
+    if (job !== undefined) wf.jobs["advisory-tracking"].concurrency = job;
+    if (top !== undefined) wf.concurrency = top;
+    return wf;
+  };
+  const jobOk = { group: "advisory-tracking", "cancel-in-progress": false };
+
+  assertEquals(
+    checkTrackingConcurrency(build(jobOk, {
+      group:
+        "${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}",
+      "cancel-in-progress": true,
+    })),
+    [],
+  );
+  assertEquals(checkTrackingConcurrency(build("advisory-tracking")), []);
+
+  const refused = (wf: unknown, substring: string) => {
+    const out = checkTrackingConcurrency(wf);
+    assertEquals(out.length, 1, out.join("; "));
+    assert(out[0]?.includes(substring), out[0]);
+  };
+  refused(build(), "must declare a job-level concurrency group");
+  refused(
+    build({ group: "advisory-${{ github.ref }}" }),
+    "same for every tracker run",
+  );
+  refused(
+    build({ group: "advisory-tracking", "cancel-in-progress": true }),
+    "must not cancel in progress",
+  );
+  refused(build(jobOk, TOP_BASE), "github.event_name");
+  assertEquals(
+    checkTrackingConcurrency(
+      build(jobOk, { ...TOP_BASE, "cancel-in-progress": false }),
+    ),
+    [],
+  );
 });
 
 Deno.test("invariant (e) - a pull_request_target trigger is reported", () => {

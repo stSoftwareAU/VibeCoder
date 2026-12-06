@@ -151,6 +151,17 @@ export function checkQualificationJob(workflow: Workflow): string[] {
   return out;
 }
 
+/** Per-run or per-event values a tracker concurrency group must not use. */
+const PER_RUN_CONTEXTS = [
+  "github.ref",
+  "github.event_name",
+  "github.run_id",
+  "github.run_number",
+  "github.run_attempt",
+  "github.sha",
+  "github.head_ref",
+];
+
 /** (d) advisory-tracking runs only on schedule/dispatch and alone has issues: write. */
 export function checkTrackingJob(workflow: Workflow): string[] {
   const jobs = workflow?.jobs ?? {};
@@ -188,6 +199,56 @@ export function checkTrackingJob(workflow: Workflow): string[] {
       if (name !== "advisory-tracking" && name !== "deno-audit") {
         out.push(`job ${name} must not have issues: write`);
       }
+    }
+  }
+  return out;
+}
+
+/** (i) advisory-tracking runs one at a time and is never cancelled mid-write. */
+export function checkTrackingConcurrency(workflow: Workflow): string[] {
+  const job = workflow?.jobs?.["advisory-tracking"];
+  if (!job) return ["advisory-tracking job is missing"];
+  const out: string[] = [];
+  const conc = job.concurrency;
+  if (conc === undefined || conc === null || conc === "") {
+    out.push(
+      "advisory-tracking must declare a job-level concurrency group so tracker runs never write at once",
+    );
+  } else {
+    const group = typeof conc === "string" ? conc : conc.group;
+    if (typeof group !== "string" || group.trim() === "") {
+      out.push(
+        "advisory-tracking concurrency group must be a non-blank string",
+      );
+    } else {
+      const varying = PER_RUN_CONTEXTS.find((c) => group.includes(c));
+      if (varying) {
+        out.push(
+          `advisory-tracking concurrency group must be the same for every tracker run, but references ${varying}`,
+        );
+      }
+    }
+    const cancel = typeof conc === "object"
+      ? conc["cancel-in-progress"]
+      : false;
+    if (cancel !== undefined && cancel !== false) {
+      out.push(
+        "advisory-tracking must not cancel in progress: a cancelled tracker stops partway through its issue writes",
+      );
+    }
+  }
+  // A cancelling workflow-level group must not be shared across events, or a
+  // push to the default branch would cancel a scheduled or manual run.
+  const top = workflow?.concurrency;
+  if (top && typeof top === "object") {
+    const cancel = top["cancel-in-progress"];
+    if (
+      cancel !== undefined && cancel !== false &&
+      !String(top.group ?? "").includes("github.event_name")
+    ) {
+      out.push(
+        "workflow concurrency group must include github.event_name so a push or pull_request run never cancels a scheduled or manual run",
+      );
     }
   }
   return out;
