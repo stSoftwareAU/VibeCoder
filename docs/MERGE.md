@@ -1339,9 +1339,8 @@ branch `disrupted`: no `merge-fallback` issue is filed, no roll-back is
 attempted, gate repair stops, and the branch is left exactly as it was for a
 later cycle. A PR conflict run cut short the same way is not charged either. A
 spent balance is parked like a usage limit rather than walking the model ladder,
-so it adds nothing to a failure streak or a repo back-off. The worker keeps one
-self-closing alert issue per provider in VibeCoder — see
-[INTERNALS.md → the provider-outage alert](INTERNALS.md#-the-provider-outage-alert).
+so it adds nothing to a failure streak or a repo back-off. Provider authentication failures belong in operational health, not GitHub
+issues — see [INTERNALS.md → Provider outages and operational health](INTERNALS.md#-provider-outages-and-operational-health).
 
 A disrupted attempt is re-attempted rather than charged, and is bounded
 separately: `DEFAULT_MAX_DISRUPTED_ATTEMPTS` disruptions on one PR means the
