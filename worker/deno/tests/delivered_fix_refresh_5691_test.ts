@@ -385,12 +385,13 @@ const ADVANCED_BASE_SHA = "e".repeat(40);
 async function refreshWithTrial(
   fleet: FakeFleet,
   trialMerge: (baseSha: string) => void,
+  gh = fleet.gh,
 ) {
   const baseSeenByTrial: string[] = [];
   const result = await requestDeliveredFixCheckedRefresh({
     repo: REPO,
     prNumber: PR,
-    gh: fleet.gh,
+    gh,
     authorOptions: { fleetAuthors: [AUTHOR] },
     source: "test-5691",
     trialMerge: (_head, _base, _headSha, baseSha) => {
@@ -462,4 +463,36 @@ Deno.test("Issue #5691: an unreadable base commit holds the refresh as unchecked
   assertEquals((result.error as DeliveredFixRefreshHeld).retryable, true);
   assertStringIncludes(result.error.message, "base commit unreadable");
   assertEquals(observe(fleet), { head: headOf(PR), locks: 0 });
+});
+
+Deno.test("Issue #5691: a lagging test merge cannot authorise an advanced live base", async () => {
+  const fleet = new FakeFleet([readyPr(PR)]);
+  deliver(fleet, "lib/replay.ts");
+  const gh = (args: string[]) => {
+    const endpoint = args[1] ?? "";
+    if (endpoint.includes("/git/commits/")) {
+      return Promise.resolve(JSON.stringify({
+        parents: [{ sha: BASE_SHA }, { sha: headOf(PR) }],
+      }));
+    }
+    if (endpoint.endsWith(`/compare/${ADVANCED_BASE_SHA}...${BASE_SHA}`)) {
+      return Promise.resolve(JSON.stringify({ status: "behind" }));
+    }
+    return fleet.gh(args);
+  };
+  const first = await refreshWithTrial(fleet, () => {
+    fleet.baseSha = ADVANCED_BASE_SHA;
+  }, gh);
+  assertEquals(first.baseSeenByTrial, [BASE_SHA]);
+  assertEquals(first.result.ok, false);
+  assertEquals(fleet.parents.size, 0);
+  assertEquals(observe(fleet), { head: headOf(PR), locks: 0 });
+
+  const next = await refreshWithTrial(fleet, () => {});
+  assertEquals(next.baseSeenByTrial, [ADVANCED_BASE_SHA]);
+  assertEquals(next.result.ok, true);
+  assertEquals(fleet.parents.get(movedHeadOf(PR)), [
+    headOf(PR),
+    ADVANCED_BASE_SHA,
+  ]);
 });

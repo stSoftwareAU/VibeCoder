@@ -906,3 +906,35 @@ for (const refused of ["stale", "conflict"] as const) {
     },
   );
 }
+
+Deno.test("Issue #5691: a non-strict base advance allows a same-head retry", async () => {
+  const fleet = new FakeFleet([readyPr(10)]);
+  fleet.strict = false;
+  const dir = await Deno.makeTempDir();
+  const pr = { repo: REPO, number: 10, headSha: headOf(10), baseRefName: BASE };
+  const advanced = "e".repeat(40);
+  let puts = 0;
+  const run = () =>
+    updateBranchOnce(
+      pr,
+      dir,
+      (args) => {
+        if (args.includes("PUT")) puts++;
+        if (args[1]?.includes("/rules/branches/")) fleet.baseSha = advanced;
+        return fleet.gh(args);
+      },
+      { fleetAuthors: [AUTHOR] },
+      undefined,
+      { auditDir: dir, runId: "base-retry" },
+    );
+  try {
+    assertEquals(await run(), undefined);
+    assertEquals(await readMemory(dir, FAILED_FILE), {});
+    assertEquals(puts, 0);
+    assertEquals((await run())?.updated, true);
+    assertEquals(puts, 1);
+    assertEquals(fleet.parents.get(movedHeadOf(10)), [pr.headSha, advanced]);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});

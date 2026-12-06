@@ -653,13 +653,16 @@ async function requestReadyBranchUpdateInner(
     const baseMovedMessage = (observed: string) =>
       `base moved since the delivered-fix check: it cleared ${expectedBaseSha}, ` +
       `the refresh would merge ${observed} (Issue #5691)`;
-    if (!policy.strict) {
+    const checkLiveBaseTip = async () => {
       if (expectedBaseSha !== undefined) {
         const liveTip = await readLiveBaseTip(repo, baseRefName, gh);
         if (liveTip.toLowerCase() !== expectedBaseSha.toLowerCase()) {
-          return { ok: false, error: new Error(baseMovedMessage(liveTip)) };
+          throw new Error(baseMovedMessage(liveTip));
         }
       }
+    };
+    if (!policy.strict) {
+      await checkLiveBaseTip();
       return await requestBranchUpdate(
         repo,
         prNumber,
@@ -888,6 +891,8 @@ async function requestReadyBranchUpdateInner(
           "PR test merge or required checks changed before branch update",
         );
       }
+      // The test merge can still name an ancestor of the live branch.
+      await checkLiveBaseTip();
     } catch (error) {
       await releaseBaseRefreshOwner(
         port,
