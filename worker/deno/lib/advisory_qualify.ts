@@ -5,8 +5,13 @@
  * on either side, fails the gate rather than reading as clean. It also checks
  * every package version the candidate introduces (absent from the base)
  * against the registry: too young for the minimum dependency age, yanked on
- * crates.io, or unconfirmable all fail the gate. Base packages are not
- * rechecked.
+ * crates.io, or unconfirmable all fail the gate. For Cargo.lock, every
+ * crates.io crate the base and the candidate both keep is looked up in the
+ * crates.io sparse index; a failed lookup or a version the index has no record
+ * of fails the gate. One the index lists as yanked must also have the same
+ * Cargo.lock checksum on both sides matching the index, exposure that does not
+ * grow, and no eligible replacement; with no replacement it passes as a
+ * tracked registry finding. Other base packages are not rechecked.
  *
  * All I/O is injected through {@link AdvisoryQualifyDeps}.
  */
@@ -19,14 +24,29 @@ import {
   qualifyMergeCandidate,
   type TrackedRisk,
 } from "./advisory_lifecycle.ts";
+import {
+  checkRetainedYankedCrates,
+  lockedNames,
+  lockedVersions,
+  retainedCrates,
+} from "./advisory_yanked_retention.ts";
 import type { LockPackage } from "./deno_lock_inventory.ts";
-import { parseCargoLockInventory } from "./cargo_lock_inventory.ts";
+import type { CrateIndexEntry } from "./crates_sparse_index.ts";
+import {
+  type CargoDependent,
+  parseCargoLockInventory,
+} from "./cargo_lock_inventory.ts";
+import {
+  type ManifestRequirements,
+  parseManifestRequirements,
+} from "./cargo_requirements.ts";
 import { parseDenoLockInventory } from "./deno_lock_inventory.ts";
 import {
   isValidExcludeEntry,
   parseMinimumDependencyAgeHours,
 } from "./deno_minimum_dependency_age.ts";
 import { type OsvScanDeps, scanPackagesWithOsv } from "./osv_advisory_scan.ts";
+import { errorText } from "./default_branch_ancestry.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 
 export interface AdvisoryQualifyOptions {
@@ -39,6 +59,12 @@ export interface AdvisoryQualifyOptions {
    * setting, so the caller passes it explicitly; there is no default.
    */
   minimumAgeHours?: string;
+  /**
+   * Comma-separated `Cargo.toml` paths of the candidate checkout (Cargo.lock
+   * only): the repository's own crates, whose requirements decide whether an
+   * older release of a retained yanked crate is an eligible replacement.
+   */
+  manifests?: string;
   /** Inventory label recorded on findings. */
   inventory?: string;
   /**
@@ -52,6 +78,11 @@ export interface AdvisoryQualifyDeps {
   readTextFile: (path: string) => Promise<string>;
   appendTextFile: (path: string, text: string) => Promise<void>;
   osv: OsvScanDeps;
+  /**
+   * The crates.io sparse index of a crate: checksum and yanked flag by version.
+   * Consulted for each crate both lockfiles retain (Cargo.lock only).
+   */
+  fetchCrateIndex: (name: string) => Promise<Record<string, CrateIndexEntry>>;
 }
 
 export interface AdvisoryQualifyResult {
@@ -61,9 +92,6 @@ export interface AdvisoryQualifyResult {
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
-
-const errorText = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
 
 /**
  * A glob where only `*` is a wildcard, anchored at both ends. Matched by
@@ -185,6 +213,18 @@ interface ScanResult {
   uncovered: string[];
   /** The parsed packages; empty when the lockfile could not be parsed. */
   packages: LockPackage[];
+  /**
+   * Cargo.lock checksums by `name@version` (null when absent); empty for
+   * deno.lock and for a failed scan.
+   */
+  checksums: Map<string, string | null>;
+  /**
+   * Exposure tokens by `name@version`; empty for a failed scan. The parsed
+   * lockfile's exposure, as the retention check compares it.
+   */
+  exposure: Map<string, string[]>;
+  /** Cargo.lock dependents by `name@version`; empty otherwise. */
+  dependents: Map<string, CargoDependent[]>;
 }
 
 /**
@@ -203,11 +243,16 @@ export async function scanLockText(
     scan: { kind: "failed" as const, reason },
     uncovered: [] as string[],
     packages: [] as LockPackage[],
+    checksums: new Map<string, string | null>(),
+    exposure: new Map<string, string[]>(),
+    dependents: new Map<string, CargoDependent[]>(),
   });
   let parsed: {
     packages: LockPackage[];
     exposureByPackage: Map<string, string[]>;
     uncovered: string[];
+    checksums: Map<string, string | null>;
+    dependents: Map<string, CargoDependent[]>;
   };
   try {
     const kind = lockKind(lockPath);
@@ -217,9 +262,18 @@ export async function scanLockText(
         packages: deno.packages,
         exposureByPackage: deno.exposureByPackage,
         uncovered: deno.uncoveredJsr,
+        checksums: new Map<string, string | null>(),
+        dependents: new Map<string, CargoDependent[]>(),
       };
     } else if (kind === "Cargo.lock") {
-      parsed = parseCargoLockInventory(lockText);
+      const cargo = parseCargoLockInventory(lockText);
+      parsed = {
+        packages: cargo.packages,
+        exposureByPackage: cargo.exposureByPackage,
+        uncovered: cargo.uncovered,
+        checksums: cargo.checksumByPackage,
+        dependents: cargo.dependentsByPackage,
+      };
     } else {
       return failed(unsupportedLockMessage(lockPath));
     }
@@ -232,7 +286,14 @@ export async function scanLockText(
     osv,
   );
   if (scan.kind !== "complete") {
-    return { scan, uncovered: parsed.uncovered, packages: parsed.packages };
+    return {
+      scan,
+      uncovered: parsed.uncovered,
+      packages: parsed.packages,
+      checksums: parsed.checksums,
+      exposure: new Map<string, string[]>(),
+      dependents: parsed.dependents,
+    };
   }
   const findings = [];
   for (const finding of scan.findings) {
@@ -257,6 +318,9 @@ export async function scanLockText(
     scan: { kind: "complete", findings },
     uncovered: parsed.uncovered,
     packages: parsed.packages,
+    checksums: parsed.checksums,
+    exposure: parsed.exposureByPackage,
+    dependents: parsed.dependents,
   };
 }
 
@@ -278,6 +342,9 @@ async function readScan(
       },
       uncovered: [],
       packages: [],
+      checksums: new Map(),
+      exposure: new Map(),
+      dependents: new Map(),
     };
   }
   const result = await scanLockText(text, path, inventory, resolver, deps.osv);
@@ -289,6 +356,9 @@ async function readScan(
       },
       uncovered: [],
       packages: [],
+      checksums: new Map(),
+      exposure: new Map(),
+      dependents: new Map(),
     };
   }
   return result;
@@ -346,6 +416,11 @@ export async function runAdvisoryQualify(
   const hasAge = options.minimumAgeHours !== undefined &&
     options.minimumAgeHours.trim() !== "";
 
+  const manifestPaths = (options.manifests ?? "").split(",").map((p) =>
+    p.trim()
+  ).filter((p) => p !== "");
+  const hasManifests = manifestPaths.length > 0;
+
   let resolver: (packageName: string) => number | null;
   if (kind === "deno.lock") {
     if (hasAge) {
@@ -354,6 +429,11 @@ export async function runAdvisoryQualify(
       );
     }
     if (!hasConfig) return refuse("--config is required for deno.lock");
+    if (hasManifests) {
+      return refuse(
+        "--manifest is not allowed with deno.lock; it names Cargo.toml files",
+      );
+    }
     try {
       resolver = minimumAgeResolverFromConfig(
         await deps.readTextFile(config!),
@@ -381,6 +461,16 @@ export async function runAdvisoryQualify(
     resolver = () => hours;
   }
 
+  // A manifest that cannot be read is a refusal, not a missing requirement.
+  const manifests: ManifestRequirements[] = [];
+  for (const path of manifestPaths) {
+    try {
+      manifests.push(parseManifestRequirements(await deps.readTextFile(path)));
+    } catch (error: unknown) {
+      return refuse(`cannot read Cargo manifest ${path}: ${errorText(error)}`);
+    }
+  }
+
   const [base, candidate] = await Promise.all([
     readScan(baseLock!, "base", inventory!, resolver, deps),
     readScan(candidateLock!, "candidate", inventory!, resolver, deps),
@@ -391,22 +481,56 @@ export async function runAdvisoryQualify(
   });
 
   // Only when both scans completed: a failed scan already fails the verdict.
-  const introducedReasons =
-    base.scan.kind === "complete" && candidate.scan.kind === "complete"
-      ? await checkIntroducedPackages(
+  let introducedReasons: string[] = [];
+  let retention: { failures: string[]; tracked: string[] } = {
+    failures: [],
+    tracked: [],
+  };
+  if (base.scan.kind === "complete" && candidate.scan.kind === "complete") {
+    [introducedReasons, retention] = await Promise.all([
+      checkIntroducedPackages(
         introducedPackages(base.packages, candidate.packages),
         resolver,
         deps.osv,
-      )
-      : [];
-  const pass = verdict.verdict === "pass" && introducedReasons.length === 0;
+      ),
+      kind === "Cargo.lock"
+        ? checkRetainedYankedCrates(
+          retainedCrates(base.packages, candidate.packages),
+          {
+            base: { checksums: base.checksums, exposure: base.exposure },
+            candidate: {
+              checksums: candidate.checksums,
+              exposure: candidate.exposure,
+            },
+          },
+          resolver,
+          {
+            fetchCrateIndex: deps.fetchCrateIndex,
+            fetchTimeData: deps.osv.fetchTimeData,
+            fetchCrateVersions: deps.osv.fetchCrateVersions,
+            now: deps.osv.now,
+          },
+          {
+            dependents: candidate.dependents,
+            manifests,
+            locked: lockedVersions(candidate.packages),
+            lockedNames: lockedNames(candidate.packages),
+          },
+        )
+        : { failures: [], tracked: [] },
+    ]);
+  }
+  const pass = verdict.verdict === "pass" &&
+    introducedReasons.length === 0 && retention.failures.length === 0;
 
   const lines = [`advisory-qualify verdict: ${pass ? "pass" : "fail"}`];
   if (verdict.verdict === "fail") {
     lines.push(...verdict.reasons.map((r) => `failure: ${r}`));
   }
   lines.push(...introducedReasons.map((r) => `failure: ${r}`));
+  lines.push(...retention.failures.map((r) => `failure: ${r}`));
   lines.push(...verdict.trackedRisks.map(describeRisk));
+  lines.push(...retention.tracked);
   if (candidate.uncovered.length > 0) {
     lines.push(
       `${candidate.uncovered.length} packages are not covered by any advisory feed and were not scanned (JSR, or git and non-crates.io registry crates)`,
