@@ -3425,6 +3425,61 @@ Deno.test("run.sh - a trim-refused host within its volume's own size of the floo
   }
 });
 
+Deno.test("run.sh - a trim-refused host within its volume's own size of the floor resets it when reusing the worker image", async () => {
+  // GRQ-23 16:50Z: 430 MB above the floor with a 22 GB image over 6 GB of
+  // live data; the pool drained minutes later and the cycle was lost.
+  const floorKb = 15 * 1024 * 1024;
+  const harness = await setupHarness({
+    STUB_IMAGE_INSPECT_EXIT: "0",
+    // 32 MB above the floor, under the 64 MB the image holds.
+    STUB_DF_AVAIL_KB: String(floorKb + 32 * 1024),
+    STUB_DF_TOTAL_KB: String(460 * 1024 * 1024),
+    VIBE_HOST_DISK_LOW_FLOOR_GB: "15",
+    VIBE_HOST_DISK_LOW_FLOOR_PERCENT: "0",
+    VIBE_WORK_VOLUME_HEAL_MIN_GB: "0",
+  });
+  try {
+    const store =
+      `${harness.tmpDir}/home/Library/Application Support/com.apple.container`;
+    await Deno.mkdir(`${store}/volumes/${WORK_VOLUME_NAME}`, {
+      recursive: true,
+    });
+    await Deno.writeFile(
+      `${store}/volumes/${WORK_VOLUME_NAME}/volume.img`,
+      new Uint8Array(64 * 1024 * 1024),
+    );
+    // The previous launch's own reading: this runtime refused the trim.
+    await Deno.mkdir(harness.logDir, { recursive: true });
+    await Deno.writeTextFile(
+      `${harness.logDir}/host-disk.json`,
+      JSON.stringify({
+        availableBytes: 1,
+        totalBytes: 2,
+        measuredAt: 0,
+        path: store,
+        workVolumeTrimRefused: true,
+      }),
+    );
+
+    const outcome = await runLauncher(harness);
+    assertEquals(outcome.code, 0, outcome.stderr);
+    assertEquals(await buildCount(harness), 0);
+    assert(await recorded(harness, "run"));
+    assertEquals(await removedVolumes(harness), [WORK_VOLUME_NAME]);
+    const order = await invocationOrder(harness);
+    const removal = order.findIndex((step) =>
+      /^volume-(rm|delete|remove)$/.test(step)
+    );
+    assert(removal >= 0 && removal < order.indexOf("run-init"), String(order));
+    const log = await runCoreLog(harness);
+    assertStringIncludes(log, `pre-launch reset of ${WORK_VOLUME_NAME}`);
+    assertStringIncludes(log, "is within 64 MB of the claiming");
+    assertStringIncludes(log, "Issue #2253");
+  } finally {
+    await harness.cleanup();
+  }
+});
+
 Deno.test("run.sh - the same margin on a runtime that honours the trim resets nothing (Issue #2253)", async () => {
   const floorKb = 15 * 1024 * 1024;
   const harness = await setupHarness({

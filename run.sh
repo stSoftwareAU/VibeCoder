@@ -1551,13 +1551,22 @@ unrecovered_repeat_detail() {
 # above the floor with a 22 GB image over 6 GB of live data, drained the pool
 # minutes later, and lost the cycle. So a trim-refused volume is reset when
 # the free space is within its own allocation of the floor, not only below it.
-reset_work_volumes_before_build() {
+reset_work_volumes_before_launch() {
+  local reset_phase="$1"
   local avail_kb total_kb floor_kb floor_detail volume kb trim_refused=false
   avail_kb="$(host_disk_field_kb 2)"
   total_kb="$(host_disk_field_kb 4)"
   [[ "${avail_kb}" =~ ^[0-9]+$ && "${total_kb}" =~ ^[1-9][0-9]*$ ]] || return 0
   floor_kb="$(claim_floor_kb "${total_kb}")"
   host_disk_trim_refused && trim_refused=true
+
+  # With an existing image, the volume init can try a fresh trim and the
+  # post-init heal handles a host already below the floor. The early check
+  # covers the headroom above the floor that the post-init heal leaves alone.
+  if [[ "${reset_phase}" == "pre-launch" ]] &&
+    { [[ "${trim_refused}" != true ]] || ((avail_kb < floor_kb)); }; then
+    return 0
+  fi
 
   # Issue #4498: reclaim regenerable build caches first. Nothing below may
   # destroy a work volume until the host has been given the chance to recover
@@ -1612,8 +1621,8 @@ reset_work_volumes_before_build() {
       continue
     fi
     if ((avail_kb >= floor_kb)); then
-      echo "[run.sh] resetting volume ${volume} before the build: $((avail_kb / 1024)) MB free is within the $((kb / 1024)) MB it holds of the claiming ${floor_detail}, and this runtime returns no trimmed blocks (Issue #2253)" >&2
-      log_run_core "work-volume: pre-build reset of ${volume} - $((avail_kb / 1024)) MB free is within $((kb / 1024)) MB of the claiming ${floor_detail}; what ${volume} holds now is what a trim-refused cycle allocates again, so the host would drain mid-cycle (Issue #2253)"
+      echo "[run.sh] ${reset_phase} reset of volume ${volume}: $((avail_kb / 1024)) MB free is within the $((kb / 1024)) MB it holds of the claiming ${floor_detail}, and this runtime returns no trimmed blocks (Issue #2253)" >&2
+      log_run_core "work-volume: ${reset_phase} reset of ${volume} - $((avail_kb / 1024)) MB free is within $((kb / 1024)) MB of the claiming ${floor_detail}; what ${volume} holds now is what a trim-refused cycle allocates again, so the host would drain mid-cycle (Issue #2253)"
     else
       echo "[run.sh] resetting volume ${volume} before the build: $((avail_kb / 1024)) MB free is below the claiming ${floor_detail} and it holds $((kb / 1024)) MB (Issue #2092)" >&2
       log_run_core "work-volume: pre-build reset of ${volume} - $((avail_kb / 1024)) MB free is below the claiming ${floor_detail} and ${volume} holds $((kb / 1024)) MB in ${container_store}; the build comes first, and a host that cannot build must still reclaim its disk (Issue #2092)"
@@ -1622,7 +1631,7 @@ reset_work_volumes_before_build() {
       mkdir -p "$(dirname "${HEAL_STATE_FILE}")" 2>/dev/null || true
       printf '%s\n' "$(date +%s)" >"${HEAL_STATE_FILE}" 2>/dev/null || true
     else
-      log_run_core "work-volume: pre-build reset of ${volume} failed - see the runtime error above (Issue #2092)"
+      log_run_core "work-volume: ${reset_phase} reset of ${volume} failed - see the runtime error above"
     fi
   done
 }
@@ -1662,10 +1671,12 @@ heal_builder() {
 
 # Content-derived identity: a changed container definition is a different
 # reference, so an absent reference is exactly the rebuild signal (#4062).
+reused_worker_image=true
 if ! "${RUNTIME}" "${exists_args[@]}" >/dev/null 2>&1; then
+  reused_worker_image=false
   echo "[run.sh] building ${IMAGE}" >&2
   record_phase image_build
-  reset_work_volumes_before_build
+  reset_work_volumes_before_launch pre-build
   BUILD_LOG="$(mktemp "${TMPDIR:-/tmp}/vibe-build.XXXXXX")"
 
   build_status=0
@@ -1960,6 +1971,9 @@ run_volume_init() {
   note_trim_refusals "${out}"
   return "${status}"
 }
+if [[ "${reused_worker_image}" == true ]]; then
+  reset_work_volumes_before_launch pre-launch
+fi
 run_volume_init
 
 # Where the host's free space is measured: the container store when it
