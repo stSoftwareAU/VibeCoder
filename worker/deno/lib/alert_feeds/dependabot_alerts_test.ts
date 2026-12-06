@@ -126,6 +126,7 @@ Deno.test("normaliseDependabotAlerts - maps every field", () => {
   const expected: DependabotAlert = {
     number: 7,
     ghsaId: "GHSA-0000-0000-0007",
+    advisoryIds: ["GHSA-0000-0000-0007"],
     packageName: "lodash",
     ecosystem: "npm",
     severity: "high",
@@ -350,4 +351,48 @@ Deno.test("normaliseDependabotAlerts - malformed identifier is undefined", () =>
   ]);
   assertEquals(alert?.firstPatchedVersion, undefined);
   assertEquals(alert?.vulnerableVersionRange, "");
+});
+
+// ---------------------------------------------------------------------------
+// Advisory ids for lifecycle matching (Issue #5717)
+// ---------------------------------------------------------------------------
+
+/** A raw alert whose `security_advisory` is replaced by `advisory`. */
+function rawAlertWithAdvisory(
+  advisory: Record<string, unknown>,
+): Record<string, unknown> {
+  return {
+    ...rawAlert(5, "high", "serde", "rust"),
+    security_advisory: { severity: "high", summary: "s", ...advisory },
+  };
+}
+
+Deno.test("normaliseDependabotAlerts - collects GHSA, CVE and listed identifiers as advisory ids, one spelling each", () => {
+  const [alert] = normaliseDependabotAlerts([
+    rawAlertWithAdvisory({
+      ghsa_id: "GHSA-2222-3333-4444",
+      cve_id: "CVE-2026-1234",
+      identifiers: [
+        { type: "GHSA", value: "GHSA-2222-3333-4444" },
+        { type: "CVE", value: "cve-2026-1234" },
+        { type: "OTHER", value: "RUSTSEC-2026-0001" },
+        { type: "BROKEN", value: 42 },
+        "not-an-object",
+      ],
+    }),
+  ]);
+  assertEquals(alert?.advisoryIds, [
+    "GHSA-2222-3333-4444",
+    "CVE-2026-1234",
+    "RUSTSEC-2026-0001",
+  ]);
+});
+
+Deno.test("normaliseDependabotAlerts - absent or malformed advisory ids yield only what is present", () => {
+  const [cveOnly, none] = normaliseDependabotAlerts([
+    rawAlertWithAdvisory({ cve_id: "CVE-2026-1234", identifiers: "nope" }),
+    rawAlertWithAdvisory({ ghsa_id: 7, cve_id: null }),
+  ]);
+  assertEquals(cveOnly?.advisoryIds, ["CVE-2026-1234"]);
+  assertEquals(none?.advisoryIds, []);
 });

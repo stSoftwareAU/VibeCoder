@@ -46,6 +46,22 @@ Behaviour of each job:
   gate. Its failure notifier runs with `--outage-only`: an advisory finding
   files no generic issue (`advisory-tracking` tracks it per advisory), while an
   outage or an unclassifiable log still files one.
+- The Dependabot alert feed (`worker/deno/lib/alert_feeds/dependabot_alerts.ts`)
+  keeps the first patched version and the vulnerable range, and its finding
+  shows them. The `alert-feed` idle task skips an alert when an open tracking
+  issue (marker `vibe-advisory-track`) covers it: one of the alert's advisory
+  ids (its GHSA id, CVE id or any listed identifier, so a tracker whose aliases
+  hold the CVE but no GHSA id still matches; GitHub lists no RUSTSEC id, so a
+  RUSTSEC-only tracker does not) shares an id with the issue's
+  aliases (case-insensitive), and the alert's package maps
+  to the issue's dependency key through `dependabotDependencyKey` (Dependabot
+  `npm` to `npm:<package>`, `rust` to `crates.io:<crate>`; other ecosystems are
+  never matched). Only issues by the tracker's trusted logins
+  (`app/github-actions`, `github-actions[bot]`) count, read through
+  `listTrackedAdvisories`, the function `advisory-track` uses. The scan summary
+  names the tracking issue's number. The listing is read only when a Dependabot
+  alert is npm or rust with a recognised advisory id; if it fails or reaches its
+  1000-issue limit, the scan fails and files no issue.
 - Qualification compares the resolved npm instance keys (including peer
   contexts), integrity and reverse-reachable dependency edges for each affected
   version, including direct specifier and workspace roots. A newly reachable
@@ -88,11 +104,10 @@ Behaviour of each job:
 
 ### Not done yet
 
-- The Dependabot alert feed (`worker/deno/lib/alert_feeds/dependabot_alerts.ts`)
-  now keeps the first patched version and the vulnerable range, and the
-  alert-feed finding shows them, but it still does not feed this lifecycle: it
-  reads high and critical alerts only and files its own issues. Only OSV (and
-  `deno audit` on the schedule) feed the lifecycle.
+- The Dependabot alert feed does not feed this lifecycle: it reads high and
+  critical alerts only, and files its own `alert-feed` issue for any alert the
+  lifecycle does not track. Only OSV (and `deno audit` on the schedule) feed the
+  lifecycle.
 - VibeCoder itself has no `Cargo.lock`, so its own workflows list only the two
   Deno inventories. No Rust fleet workflow template invokes these commands yet:
   the fleet `cargo-audit` template still runs plain `cargo audit`.
