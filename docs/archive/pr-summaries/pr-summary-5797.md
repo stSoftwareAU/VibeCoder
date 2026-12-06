@@ -207,4 +207,11 @@ and own-cache credit rules cited around the change).
   `claude_runner_host_disk_4390`, `ephemeral_root_telemetry_5105`,
   `host_disk_test.ts` and `cargo_claim_deferral_4540`: `ok | 146 passed | 0 failed`.
   `deno check` on the three changed lib files and `deno lint` clean.
-<!-- vibe-quality-gate-skipped reason="the last two runs were parked by the host-disk guard during ./quality.sh; this summary is committed before the gate runs and is updated with its result" -->
+- `./quality.sh < /dev/null` on the head: exit 0, `Result: PASSED (with skipped
+  checks)`; every stage passed, `deno tests` included, except config integration
+  (no `.config.json`) and checkov (no checkov binary or image), which were
+  skipped in this container. A first run failed only at gitleaks, which
+  flagged the PEM markers in `worker/deno/lib/github_app_auth.ts` from the
+  repository's initial commit: a `--depth=1` fetch of `main` in this run had cut
+  the base's history, widening `77df1186..HEAD` to the root. The re-run on the
+  unshallowed repository scanned the branch range and passed.
