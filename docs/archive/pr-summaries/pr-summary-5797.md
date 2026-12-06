@@ -238,14 +238,16 @@ merge-only and own-cache credit rules cited around the change).
 
 ## Test Plan
 
-- `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts` (new, 22
-  tests). Measured footprint (6): a lane whose build left 42.1 GB (84.5 → 42.4
+- `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts` (new, 23
+  tests). Measured footprint (7): a lane whose build left 42.1 GB (84.5 → 42.4
   GB) or 38.7 GB (77.6 → 38.9 GB) is refused a repeat start on the same space
   and its claim deferred, and admitted on a 200 GB host; an incremental step
   whose cache is still there is admitted; an unreadable cache root is logged
   `unavailable`, not 0 GB, and leaves the headroom; a smaller later measurement
-  keeps the larger; another lane subtracts a measured hold. With
-  `cargoBuildHeadroomBytes` forced to the default 25 GB, 4 of the 6 went red; the
+  keeps the larger; another lane subtracts a measured hold; a missing cache
+  root measures 0 GB. With
+  `cargoBuildHeadroomBytes` forced to the default 25 GB, 4 of the first 6 went red (run before the review-driven
+  fixture changes, not repeated after them); the
   incremental and unreadable-root tests guard against over-deferring and pass
   either way. The runClaudeWithTimeout test now also checks the footprint line
   is logged when the run ends. Concurrent holds (16): second lane refused against a held headroom and admitted after release
