@@ -38,6 +38,7 @@ function dependabotAlert(
   return {
     number,
     ghsaId,
+    advisoryIds: [ghsaId],
     packageName: pkg,
     ecosystem: "npm",
     severity: "high",

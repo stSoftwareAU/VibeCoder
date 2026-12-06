@@ -15,7 +15,8 @@ isolated**: each alert is filed as an issue in the affected repository itself.
 ## What the fetchers read
 
 - **Dependabot alerts.** Open Dependabot alerts filtered to **high/critical**
-  severity, normalised to package, ecosystem, advisory (GHSA) id, and summary.
+  severity, normalised to package, ecosystem, advisory ids (GHSA, CVE and any
+  listed identifier), and summary.
 - **Code-scanning alerts.** Open code-scanning alerts filtered to
   **high/critical** severity (the GHAS security-severity level), normalised to
   rule id and description.
@@ -46,8 +47,10 @@ as issue-body data — they are never interpreted as instructions.
 
 The scan also **skips a Dependabot alert that an open advisory tracking issue
 already covers** (body marker `vibe-advisory-track`, written by the scheduled
-`advisory-track` command). The alert's GHSA id must share an id with the
-tracking issue's aliases (case-insensitive) and its package must map to the
+`advisory-track` command). One of the alert's advisory ids (its GHSA id, CVE
+id or any listed identifier) must share an id with the tracking issue's aliases
+(case-insensitive), so a tracker that lists the CVE but no GHSA id still
+matches, and the alert's package must map to the
 issue's dependency key: Dependabot `npm` to `npm:<package>`, `rust` to
 `crates.io:<crate>`. Other ecosystems are never matched and are filed as
 before. Only tracking issues authored by the tracker's trusted logins count. A

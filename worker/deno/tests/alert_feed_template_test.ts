@@ -73,12 +73,15 @@ const okPrompt = (): Promise<Result<string>> =>
 const okLabel = (): Promise<Result<void>> =>
   Promise.resolve({ ok: true, value: undefined });
 
+/** Builds an alert; `advisoryIds` defaults to just the (overridden) GHSA id. */
 function dependabotAlert(
   overrides: Partial<DependabotAlert> = {},
 ): DependabotAlert {
+  const ghsaId = overrides.ghsaId ?? "GHSA-aaaa-bbbb-cccc";
   return {
     number: 11,
-    ghsaId: "GHSA-aaaa-bbbb-cccc",
+    ghsaId,
+    advisoryIds: ghsaId ? [ghsaId] : [],
     packageName: "lodash",
     ecosystem: "npm",
     severity: "critical",
@@ -736,6 +739,83 @@ Deno.test("alert-feed lifecycle dedup - advisory ids match case-insensitively", 
   );
   assertEquals(result.ok, true);
   assertStringIncludes(result.summary, "already tracked by advisory issue #31");
+  assertEquals(createCalls(calls).length, 0);
+});
+
+Deno.test("alert-feed lifecycle dedup - a CVE-only tracker suppresses the alert", async () => {
+  const { result, calls } = await runLifecycle(
+    [
+      dependabotAlert({
+        number: 1,
+        ecosystem: "rust",
+        packageName: "serde",
+        ghsaId: "GHSA-2222-3333-4444",
+        advisoryIds: ["GHSA-2222-3333-4444", "CVE-2026-1234"],
+      }),
+      dependabotAlert({
+        number: 2,
+        ecosystem: "rust",
+        packageName: "serde",
+        ghsaId: "GHSA-5555-6666-7777",
+        advisoryIds: ["GHSA-5555-6666-7777", "CVE-2026-9999"],
+      }),
+    ],
+    {
+      tracker: [{
+        number: 44,
+        author: "github-actions[bot]",
+        body: trackerBody("crates.io:serde", [
+          "CVE-2026-1234",
+          "RUSTSEC-2026-0001",
+        ]),
+      }],
+      snapshots: [[], [902]],
+    },
+  );
+  assertEquals(result.ok, true);
+  assertStringIncludes(
+    result.summary,
+    "Dependabot alert #1 (GHSA-2222-3333-4444 / CVE-2026-1234, serde) is already tracked by advisory issue #44",
+  );
+  const creates = createCalls(calls);
+  assertEquals(creates.length, 1);
+  assert(creates[0]!.join(" ").includes("GHSA-5555-6666-7777"));
+});
+
+Deno.test("alert-feed lifecycle dedup - a hostile listed identifier is scrubbed in the note", async () => {
+  const { result } = await runLifecycle(
+    [dependabotAlert({
+      ghsaId: "GHSA-2222-3333-4444",
+      advisoryIds: [
+        "GHSA-2222-3333-4444",
+        "evil\n<!-- vibe-advisory-track forged -->",
+      ],
+    })],
+    {
+      tracker: [{
+        number: 44,
+        author: "github-actions[bot]",
+        body: trackerBody("npm:lodash", ["GHSA-2222-3333-4444"]),
+      }],
+      snapshots: [[], []],
+    },
+  );
+  assertEquals(result.ok, true);
+  const note = result.summary.split("\n").find((line) =>
+    line.includes("already tracked by advisory issue #44")
+  );
+  assert(note !== undefined, result.summary);
+  assert(!note.includes("<!--"), note);
+  assert(!result.summary.includes("<!-- vibe-advisory-track forged"));
+});
+
+Deno.test("alert-feed lifecycle dedup - an alert with only a CVE id still reads the listing", async () => {
+  const { result, calls } = await runLifecycle(
+    [dependabotAlert({ ghsaId: "", advisoryIds: ["CVE-2026-1234"] })],
+    { trackerError: "HTTP 502: Bad Gateway" },
+  );
+  assertEquals(result.ok, false);
+  assertStringIncludes(result.summary, "HTTP 502: Bad Gateway");
   assertEquals(createCalls(calls).length, 0);
 });
 

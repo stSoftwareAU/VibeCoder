@@ -233,8 +233,8 @@ export interface AlertFeedTemplateDeps {
 /**
  * Split Dependabot alerts into those the advisory lifecycle does not yet track
  * and those an open tracking issue already covers (same dependency key and a
- * shared advisory id; the lowest issue number is reported). Order of
- * `untracked` is preserved. Pure — no I/O.
+ * shared advisory id — the alert's GHSA, CVE or listed identifiers; the lowest
+ * issue number is reported). Order of `untracked` is preserved. Pure — no I/O.
  */
 export function splitLifecycleTrackedAlerts(
   alerts: readonly DependabotAlert[],
@@ -249,7 +249,7 @@ export function splitLifecycleTrackedAlerts(
     const key = dependabotDependencyKey(alert.ecosystem, alert.packageName);
     const numbers = key === null ? [] : tracked
       .filter((t) =>
-        t.dependencyKey === key && sharesAdvisory([alert.ghsaId], t.aliases)
+        t.dependencyKey === key && sharesAdvisory(alert.advisoryIds, t.aliases)
       )
       .map((t) => t.issueNumber);
     if (numbers.length === 0) {
@@ -677,7 +677,7 @@ export function createAlertFeedTemplate(
         dependabot.kind === "alerts" &&
         dependabot.alerts.some((a) =>
           dependabotDependencyKey(a.ecosystem, a.packageName) !== null &&
-          normaliseAdvisoryId(a.ghsaId) !== null
+          a.advisoryIds.some((id) => normaliseAdvisoryId(id) !== null)
         )
       ) {
         const tracked = await listTrackedAdvisories(
@@ -693,7 +693,7 @@ export function createAlertFeedTemplate(
         for (const { alert, issueNumber } of trackedBy) {
           lifecycleNotes.push(
             `Dependabot alert #${alert.number} (${
-              inlineAlertField(alert.ghsaId)
+              inlineAlertField(alert.advisoryIds.join(" / "))
             }, ${
               inlineAlertField(alert.packageName)
             }) is already tracked by advisory issue #${issueNumber}; not filed again.`,
