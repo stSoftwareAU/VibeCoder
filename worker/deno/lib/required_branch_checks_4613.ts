@@ -558,6 +558,15 @@ export async function requestReadyBranchUpdate(
   return result;
 }
 
+/** Whether `repo` and `prNumber` are well formed for a branch update. */
+export function validBranchUpdateTarget(
+  repo: string,
+  prNumber: number,
+): boolean {
+  return /^[\w.-]+\/[\w.-]+$/.test(repo) && Number.isInteger(prNumber) &&
+    prNumber > 0;
+}
+
 /** Re-read the PR and current-head contract before asking for a refresh. */
 async function requestReadyBranchUpdateInner(
   repo: string,
@@ -568,10 +577,7 @@ async function requestReadyBranchUpdateInner(
   ownershipSleepFn?: (ms: number) => Promise<void>,
   ownershipAuthorOptions?: AlertDedupAuthorOptions,
 ): Promise<Result<void>> {
-  if (
-    !/^[\w.-]+\/[\w.-]+$/.test(repo) || !Number.isInteger(prNumber) ||
-    prNumber <= 0
-  ) {
+  if (!validBranchUpdateTarget(repo, prNumber)) {
     return {
       ok: false,
       error: new Error("Invalid repository or PR number for branch update"),

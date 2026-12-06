@@ -137,6 +137,7 @@ import {
   updateBranchRefreshRefusals,
 } from "./branch_refresh_refusal_streak.ts";
 import { checkPrBaseIntegrity } from "./pr_base_integrity.ts";
+import { requestDeliveredFixCheckedRefresh } from "./delivered_fix_refresh.ts";
 import { requestReadyBranchUpdate } from "./required_branch_checks_4613.ts";
 import { fetchDeliveredFixOverlap } from "./delivered_fix_overlap.ts";
 import { readPrLiveState } from "./pr_live_state.ts";
@@ -819,6 +820,8 @@ export interface ProductionDepsOptions {
   autoMergeGhCommandFn?: (args: string[]) => Promise<string>;
   /** GitHub runner for the blocking-PR stall pass and its guarded refresh. */
   stallRepairGhCommandFn?: (args: string[]) => Promise<string>;
+  /** GitHub runner for the PR branch-update lane. */
+  branchUpdateGhCommandFn?: (args: string[]) => Promise<string>;
   /** Stall-pass seam for exercising production repair wiring. */
   stallRepairPassFn?: typeof runStallRepairPass;
 
@@ -3216,8 +3219,12 @@ export async function createProductionRunCoreDeps(
     // -- Priority 1.6: Update PR branches (Issue #1280) --
     async updateOpenPrBranches() {
       try {
+        const gh = options.branchUpdateGhCommandFn ?? runGhCommand;
         const getDefaultBranch = async (repo: string): Promise<string> => {
-          const branchResult = await getRepoDefaultBranch(repo);
+          const branchResult = await getRepoDefaultBranch(
+            repo,
+            options.branchUpdateGhCommandFn,
+          );
           if (branchResult.ok) return branchResult.value;
           return "main"; // allow-hardcoded-branch — fallback after dynamic detection
         };
@@ -3237,7 +3244,7 @@ export async function createProductionRunCoreDeps(
                 repo,
                 issueCache,
                 50,
-                runGhCommand,
+                gh,
               );
               // Worker PRs by body marker (not author) so identity changes
               // don't orphan existing PRs, plus the bot PRs this host has
@@ -3247,8 +3254,15 @@ export async function createProductionRunCoreDeps(
                 repo,
                 prs,
                 githubUser,
+                fleetAuthors: [
+                  githubUser,
+                  ...resolveEffectiveFleetPrAuthors(
+                    config.fleetPrAuthors,
+                    config.serviceAccounts,
+                  ),
+                ],
                 fetchCommitAuthorLogins: (prRepo, prNumber) =>
-                  fetchPrCommitAuthorLogins(prRepo, prNumber, runGhCommand),
+                  fetchPrCommitAuthorLogins(prRepo, prNumber, gh),
                 log: (message: string) => logger.warn(message),
               });
             } catch {
@@ -3260,7 +3274,7 @@ export async function createProductionRunCoreDeps(
             baseBranch: string,
             headBranch: string,
           ): Promise<number> => {
-            const output = await runGhCommand([
+            const output = await gh([
               "api",
               `repos/${repo}/compare/${baseBranch}...${headBranch}`,
               "--jq",
@@ -3270,12 +3284,12 @@ export async function createProductionRunCoreDeps(
           },
           // Issue #4424: a base behind a merge queue is not updated for
           // being behind — the queue tests the PR against its future head.
-          isMergeQueueBase: makeIsMergeQueueBase(runGhCommand),
+          isMergeQueueBase: makeIsMergeQueueBase(gh),
           getMergeableStatus: async (
             repo: string,
             prNumber: number,
           ): Promise<string> => {
-            const output = await runGhCommand([
+            const output = await gh([
               "pr",
               "view",
               String(prNumber),
@@ -3303,7 +3317,7 @@ export async function createProductionRunCoreDeps(
                 // Issue #470: orients the ahead/behind comparison.
                 headRefName: pr.headRefName,
               })),
-              runGhCommand,
+              gh,
               issueCache,
             );
             if (!result.ok) {
@@ -3346,25 +3360,37 @@ export async function createProductionRunCoreDeps(
           baseRefreshCounterDir: workDir,
           logger,
           workerId,
+          ...(options.branchUpdateGhCommandFn
+            ? {
+              acquireLock: (lockOptions) =>
+                acquireBranchUpdateLock({
+                  ...lockOptions,
+                  ghCommandFn: gh,
+                  authorOptions: { fleetAuthors: maintenanceAuthors },
+                }),
+              releaseLock: (lockOptions) =>
+                releaseBranchUpdateLock({ ...lockOptions, ghCommandFn: gh }),
+            }
+            : {}),
           // Issue #335: count consecutive failures per (repo, branch) so a
           // branch that can never be updated is escalated once instead of
           // retried at WARNING on every cycle.
           failureStreak: {
             statePath: prBranchFailureStatePath(workDir),
             cycleId: resolveRunId(),
-            ghFn: (args: string[]) => runGhCommand(args),
+            ghFn: (args: string[]) => gh(args),
           },
           // Issue #386: re-check the PR is still open at the point of the
           // push. A PR that merged inside the scan→push window is a no-op,
           // not the `(stale info)` push failure it used to be reported as.
-          getPrState: makeGhPrStateFetcher(runGhCommand),
+          getPrState: makeGhPrStateFetcher(gh),
           // Issue #4613: plain behind updates use GitHub's guarded refresh
           // request and shared per-base owner; conflicts still use repair.
           requestReadyRefresh: (repo, prNumber, base) =>
             requestReadyBranchUpdate(
               repo,
               prNumber,
-              runGhCommand,
+              gh,
               base,
               undefined,
               undefined,
@@ -3376,7 +3402,7 @@ export async function createProductionRunCoreDeps(
           // uncheckable) must pass a local, no-push trial merge checked by
           // the delivered-fix guard before update-branch runs.
           deliveredFixOverlap: (repo, base, head) =>
-            fetchDeliveredFixOverlap(repo, base, head, runGhCommand),
+            fetchDeliveredFixOverlap(repo, base, head, gh),
           trialMergeDeliveredFixCheck: async (
             { repoPath, branchName, baseBranch },
           ) => {
@@ -3970,17 +3996,15 @@ export async function createProductionRunCoreDeps(
             nowSeconds: () => Math.floor(Date.now() / 1000),
             // Runs under the pass's lease on this repository.
             syncBranch: async (target) => {
-              const result = await requestReadyBranchUpdate(
-                target.repo,
-                target.prNumber,
-                options.stallRepairGhCommandFn ?? runGhCommand,
-                target.baseRefName,
-                undefined,
-                undefined,
-                { fleetAuthors: maintenanceAuthors },
-                "merge-block-repair",
-                workDir,
-              );
+              const result = await requestDeliveredFixCheckedRefresh({
+                repo: target.repo,
+                prNumber: target.prNumber,
+                gh: options.stallRepairGhCommandFn ?? runGhCommand,
+                expectedBase: target.baseRefName,
+                authorOptions: { fleetAuthors: maintenanceAuthors },
+                source: "merge-block-repair",
+                counterDir: workDir,
+              });
               return result.ok
                 ? { ok: true, value: "GitHub branch refresh requested" }
                 : result;
@@ -4100,17 +4124,15 @@ export async function createProductionRunCoreDeps(
         // and per-base ownership with the other updater lanes.
         updateBranchFn: (repo, prNumber, base) =>
           base
-            ? requestReadyBranchUpdate(
+            ? requestDeliveredFixCheckedRefresh({
               repo,
               prNumber,
               gh,
-              base,
-              undefined,
-              undefined,
-              { fleetAuthors: maintenanceAuthors },
-              "auto-merge-sweep",
-              workDir,
-            )
+              expectedBase: base,
+              authorOptions: { fleetAuthors: maintenanceAuthors },
+              source: "auto-merge-sweep",
+              counterDir: workDir,
+            })
             : Promise.resolve({
               ok: false,
               error: new Error("PR base is unknown"),
