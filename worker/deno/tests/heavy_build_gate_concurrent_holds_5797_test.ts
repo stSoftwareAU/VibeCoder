@@ -125,7 +125,10 @@ async function withCargoCheckouts<T>(
   }
 }
 
-/** Let every pending microtask and a zero-length timer run, so queued work settles. */
+/**
+ * Yield one zero-delay macrotask, so every promise job already queued runs first.
+ * It waits on no wall-clock time; it only drains microtasks.
+ */
 function nextTurn(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
@@ -501,12 +504,10 @@ Deno.test("concurrent holds - a hold taken while maintenance lists the cache roo
   });
 });
 
-Deno.test("concurrent holds - a lane admitted while its cache is being pruned waits for the removal to finish (Issue #5797)", async () => {
+Deno.test("concurrent holds - a lane's admission waits for an in-progress removal of its own cache before listing it (Issue #5797)", async () => {
   await withCargoCheckouts(2, (dirs) => {
     const [laneA, laneB] = dirs as [string, string];
-    // 50 GB, not 60: maintenance is short even after removing lane B's 15 GB, so its
-    // verdict does not depend on whether lane B's provisional hold is still live.
-    const host: Host = { gb: 50 };
+    const host: Host = { gb: 60 };
     return armed(host, async () => {
       // Lane B's 15 GB cache was last written 30 minutes ago: idle by age alone.
       const laneBCache: EphemeralTargetDir = {
@@ -518,11 +519,15 @@ Deno.test("concurrent holds - a lane admitted while its cache is being pruned wa
       const removed: string[] = [];
       const removalStarted = Promise.withResolvers<void>();
       const removalGate = Promise.withResolvers<void>();
+      const laneBProbed = Promise.withResolvers<void>();
+      let probes = 0;
       const root: EphemeralRootDeps = {
-        listTargetDirs: () =>
-          Promise.resolve(
+        listTargetDirs: () => {
+          events.push("listed");
+          return Promise.resolve(
             [laneBCache].filter((d) => !removed.includes(d.path)),
-          ),
+          );
+        },
         removeDir: async (path) => {
           events.push("removal started");
           removalStarted.resolve();
@@ -532,36 +537,175 @@ Deno.test("concurrent holds - a lane admitted while its cache is being pruned wa
         },
         nowMs: () => NOW,
       };
+      // The first probe is maintenance's; the second is lane B's.
+      registerHeavyBuildDiskProbe(() => {
+        probes += 1;
+        if (probes === 2) laneBProbed.resolve();
+        return Promise.resolve(reading(host.gb));
+      });
       try {
-        // Maintenance starts removing lane B's idle cache, and that removal stays open.
+        // Maintenance lists, then starts removing lane B's idle cache, and that removal stays open.
         const maintenance = heavyBuildAdmission(laneA, root);
         await removalStarted.promise;
-        const parkB = parkInFlightBuild(laneB, root, undefined, {
-          holdHeadroom: true,
-        }).then((verdict) => {
-          events.push("park settled");
-          return verdict;
+        const admitB = heavyBuildAdmission(laneB, root).then((admission) => {
+          events.push("B settled");
+          return admission;
         });
+        await laneBProbed.promise;
         await nextTurn();
-        await nextTurn();
-        // Lane B has not settled: its cache is still being removed.
-        assertEquals(events, ["removal started"]);
+        // Lane B has not listed: it waits for the removal of its own cache first.
+        assertEquals(events, ["listed", "removal started"]);
         removalGate.resolve();
-        const verdict = await parkB;
-        const admission = await maintenance;
+        const admissionB = await admitB;
+        const admissionA = await maintenance;
         assertEquals(events, [
+          "listed",
           "removal started",
           "removal finished",
-          "park settled",
+          "listed",
+          "B settled",
         ]);
         assertEquals(removed, [laneBCache.path]);
-        // Lane B listed its cache after the removal: it is gone, so the bare floor refuses.
-        if (verdict === null) throw new Error("expected lane B parked");
-        assertStringIncludes(verdict, "cargo builds wait for CI");
-        assertEquals(admission.mode, "merge-only");
+        assertEquals(admissionA.mode, "build");
+        // Lane B listed after the removal: its cache is gone and 11 GB is still short.
+        assertEquals(admissionB.mode, "merge-only");
+      } finally {
+        removalGate.resolve();
+        registerHeavyBuildDiskProbe(() => Promise.resolve(reading(host.gb)));
+      }
+    });
+  });
+});
+
+Deno.test("concurrent holds - a re-check before each removal keeps a lane's cache that took a hold during the check (Issue #5797)", async () => {
+  await withCargoCheckouts(3, (dirs) => {
+    const [laneA, laneB, laneC] = dirs as [string, string, string];
+    const host: Host = { gb: 50 };
+    return armed(host, async () => {
+      // Both siblings were last written 30 minutes ago: idle by age alone. Lane C's
+      // 20 GB is larger, so it is pruned first.
+      const laneCCache: EphemeralTargetDir = {
+        path: cargoTargetDirForCheckout(laneC),
+        bytes: 20 * GB,
+        lastWriteMs: NOW - 30 * 60_000,
+      };
+      const laneBCache: EphemeralTargetDir = {
+        path: cargoTargetDirForCheckout(laneB),
+        bytes: 15 * GB,
+        lastWriteMs: NOW - 30 * 60_000,
+      };
+      let listed: EphemeralTargetDir[] = [laneCCache, laneBCache];
+      const removed: string[] = [];
+      const removalStarted = Promise.withResolvers<void>();
+      const removalGate = Promise.withResolvers<void>();
+      const root: EphemeralRootDeps = {
+        listTargetDirs: () => Promise.resolve(listed),
+        removeDir: async (path) => {
+          if (path === laneCCache.path) {
+            removalStarted.resolve();
+            await removalGate.promise;
+          }
+          removed.push(path);
+        },
+        nowMs: () => NOW,
+      };
+      try {
+        // Maintenance needs 71 GB and has 50: 21 GB short. It starts removing lane C's cache.
+        const maintenance = heavyBuildAdmission(laneA, root);
+        await removalStarted.promise;
+        // At 200 GB lane B is within budget without listing, so it takes its hold unpruned.
+        host.gb = 200;
+        assertEquals(
+          await parkInFlightBuild(laneB, root, undefined, {
+            holdHeadroom: true,
+          }),
+          null,
+        );
+        // Lane B now holds 25 GB while maintenance's removal of lane C is still open.
+        host.gb = 50;
+        removalGate.resolve();
+        const admission = await maintenance;
+        // Lane B's hold is taken after the snapshot, so the re-check before its removal
+        // skips its cache: only lane C's is removed, and the shortfall is still open.
+        assertEquals(removed, [laneCCache.path]);
+        if (admission.mode !== "merge-only") {
+          throw new Error(`expected merge-only, got ${admission.mode}`);
+        }
+        assertStringIncludes(
+          admission.reason,
+          "25.0 GB of headroom held by 1 admitted cargo build that started during this check (Issue #5797)",
+        );
+        // Positive control: once lane B's run ends and only its cache is listed, the
+        // same 60 GB reading removes it and admits lane A.
+        releaseCargoBuildHeadroom(laneB);
+        removed.length = 0;
+        listed = [laneBCache];
+        host.gb = 60;
+        const fresh = await heavyBuildAdmission(laneA, root);
+        assertEquals(removed, [laneBCache.path]);
+        assertEquals(fresh.mode, "build");
       } finally {
         removalGate.resolve();
       }
     });
   });
+});
+
+/**
+ * Replay one incident's free-space readings as concurrent lanes (Issue #5797).
+ * Lane A is admitted at the first reading and holds its headroom. Every later
+ * reading refuses lane B's repeat start. From 46 GB up the park names the hold
+ * and the claim scan defers the cargo repository locally. Below the floor the
+ * park gives the host-disk floor reason, and the claim scan returns null: a host
+ * below its floor is left to the host-disk claim gate. A final positive control
+ * releases lane A's hold and admits lane B at the first reading.
+ */
+async function replayCycle(
+  readings: readonly [number, ...number[]],
+): Promise<void> {
+  await withCargoCheckouts(2, (dirs) => {
+    const [laneA, laneB] = dirs as [string, string];
+    const [first] = readings;
+    const host: Host = { gb: first };
+    return armed(host, async () => {
+      const root = fakeRoot([]);
+      assertEquals(
+        await parkInFlightBuild(laneA, root, undefined, { holdHeadroom: true }),
+        null,
+      );
+      for (const freeGb of readings.slice(1)) {
+        host.gb = freeGb;
+        const parked = await parkInFlightBuild(laneB, root, undefined, {
+          holdHeadroom: true,
+        });
+        assert(parked !== null, `expected lane B parked at ${freeGb} GB`);
+        const deferral = await cargoClaimDeferral(laneB, root);
+        if (freeGb < 46) {
+          assertStringIncludes(parked, "host disk below its floor");
+          assertEquals(deferral, null);
+        } else {
+          assertStringIncludes(parked, HOLD_NOTE);
+          assert(
+            deferral !== null,
+            `expected the claim deferred at ${freeGb} GB`,
+          );
+        }
+      }
+      // Positive control: lane A's run ends, and the first reading admits lane B.
+      releaseCargoBuildHeadroom(laneA);
+      host.gb = first;
+      assertEquals(
+        await parkInFlightBuild(laneB, root, undefined, { holdHeadroom: true }),
+        null,
+      );
+    });
+  });
+}
+
+Deno.test("concurrent holds - replaying the 84.5 → 42.4 GB cycle refuses every repeat cargo start while the first holds its headroom (Issue #5797)", async () => {
+  await replayCycle([84.5, 83.0, 79.9, 59.7, 71.0, 56.5, 42.4]);
+});
+
+Deno.test("concurrent holds - replaying the 77.6 → 38.9 GB cycle refuses every repeat cargo start while the first holds its headroom (Issue #5797)", async () => {
+  await replayCycle([77.6, 70.2, 62.4, 62.1, 61.1, 38.9]);
 });
