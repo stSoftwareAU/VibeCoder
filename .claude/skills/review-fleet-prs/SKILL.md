@@ -214,9 +214,10 @@ escalation.
    trial clears, and no CI runs for the trial. A
    trial that ran and was refused holds the PR (upkeep reports it as held for
    the delivered-fix check) and is not retried at that head; a trial that could
-   not run, a PR view that could not be read, or a PR whose base or head moved
-   before the delivered-fix check ("PR base or head changed before the
-   delivered-fix check") is skipped
+   not run, a PR view that could not be read, a base commit that could not be
+   read, a base that moved during the trial ("PR base changed before trial"),
+   or a PR whose base or head moved before the delivered-fix check ("PR base or
+   head changed before the delivered-fix check") is skipped
    (`branch refresh skipped`, no upkeep line) and retried on the next pass. The reviewer gate and post paths journal each `update-branch` API request through
    the hash-chained audit writer with its PR number and action outcome. Export
    that audit directory with the review records for completion reports.
