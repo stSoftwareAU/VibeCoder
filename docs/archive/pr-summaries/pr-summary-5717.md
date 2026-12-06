@@ -199,15 +199,19 @@ flowchart TD
 ## Test Plan
 
 - `worker/deno/tests/alert_feed_template_test.ts` — added tests that drive
-  `createAlertFeedTemplate(...).runTask` with the existing gh stub. Tracker
+  `createAlertFeedTemplate(...).runTask` against a stateful fake of the
+  `gh issue` boundary (`makeIssueStore`). The fake accepts only the supported
+  `create` and `list` shapes, stores created issues per repository and derives
+  every listing from that state (`--label`, `--limit`). The tests assert the
+  resulting issues in the affected repository, not recorded calls. Tracker
   bodies come from the real `renderTrackingMarker`.
   - "skips a tracked advisory, files the rest": allowed control in the same run.
   - "an untrusted tracker author does not suppress".
   - "a different package does not suppress".
   - "rust alerts match crates.io trackers".
   - "advisory ids match case-insensitively".
-  - "a failed listing fails closed": asserts the `HTTP 502` cause and zero
-    creates.
+  - "a failed listing fails closed": asserts the `HTTP 502` cause and that the
+    repository holds no issue afterwards.
   - "a full listing page fails closed": asserts `may be truncated`.
   - "a listing just under the page limit is trusted".
   - "an untracked ecosystem is filed even when the listing is unreadable" and
@@ -242,7 +246,7 @@ flowchart TD
   `tests/advisory_identity_test.ts`,
   `lib/alert_feeds/dependabot_alerts_test.ts`,
   `tests/alert_fingerprint_grammar_test.ts` and
-  `tests/alert_issue_body_untrusted_fence_test.ts` (stdin from `/dev/null`): 131
+  `tests/alert_issue_body_untrusted_fence_test.ts` (stdin from `/dev/null`): 132
   passed, 0 failed. `deno check`, `deno lint` and `deno fmt` are clean on the
   changed TypeScript files.
 - `./quality.sh < /dev/null` (before the `advisoryIds` increment; the worker

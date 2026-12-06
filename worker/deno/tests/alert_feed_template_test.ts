@@ -124,12 +124,6 @@ function makeGhStub(scenario: {
   dedup?: Array<{ number: number; body: string }>;
   createNumbers?: number[];
   wrapperOpen?: boolean;
-  /** Answer to the lifecycle tracker listing (`--json number,body,author`). */
-  tracker?: Array<{ number: number; body: string; author: string }>;
-  /** Throw this message on the tracker listing. */
-  trackerError?: string;
-  /** Raw listing override (e.g. a full page). */
-  trackerRaw?: string;
 }): { gh: (args: string[]) => Promise<string>; calls: string[][] } {
   const calls: string[][] = [];
   let snapshotCount = 0;
@@ -159,21 +153,6 @@ function makeGhStub(scenario: {
       return Promise.resolve(
         JSON.stringify(result.map((n) => ({ number: n }))),
       );
-    }
-    if (jsonField === "number,body,author") {
-      if (scenario.trackerError !== undefined) {
-        return Promise.reject(new Error(scenario.trackerError));
-      }
-      if (scenario.trackerRaw !== undefined) {
-        return Promise.resolve(scenario.trackerRaw);
-      }
-      return Promise.resolve(JSON.stringify(
-        (scenario.tracker ?? []).map((t) => ({
-          number: t.number,
-          body: t.body,
-          author: { login: t.author },
-        })),
-      ));
     }
     if (jsonField === "number,body") {
       return Promise.resolve(JSON.stringify(scenario.dedup ?? []));
@@ -558,192 +537,365 @@ Deno.test("alert-feed - claim handler dispatches wrapper to runTask", async () =
 // Advisory-lifecycle dedup (Issue #5717)
 // ---------------------------------------------------------------------------
 
-function trackerBody(key: string, aliases: string[]): string {
-  return renderTrackingMarker({
-    dependencyKey: key,
-    aliases,
-    state: "actionable",
-    firstSeen: "2026-12-01T00:00:00.000Z",
-    recheckAt: null,
-  }) + "\n- Advisory aliases: tracked";
+const REPO = "acme/widget";
+const OTHER_REPO = "acme/other";
+
+interface FakeIssue {
+  number: number;
+  title: string;
+  body: string;
+  labels: string[];
+  author: string;
+}
+
+/**
+ * Stateful fake of the `gh issue` boundary. It accepts only the `create` and
+ * `list` shapes the worker uses, refuses anything else (an unknown repo, flag
+ * or JSON field throws, as `gh` would), stores every created issue per
+ * repository, and derives every list answer from that stored state, honouring
+ * `--label` and `--limit`.
+ */
+function makeIssueStore(opts: {
+  issues?: FakeIssue[];
+  /** Fail any listing that asks for the `author` field (the tracker listing). */
+  failAuthorListing?: string;
+} = {}): {
+  gh: (args: string[]) => Promise<string>;
+  issuesIn: (repo: string) => FakeIssue[];
+} {
+  const repos = new Map<string, FakeIssue[]>([
+    [REPO, [...(opts.issues ?? [])]],
+    [OTHER_REPO, []],
+  ]);
+  const flags = (args: string[], from: number) => {
+    const out = new Map<string, string[]>();
+    for (let i = from; i < args.length; i += 2) {
+      const flag = args[i]!;
+      const value = args[i + 1];
+      if (!flag.startsWith("--") || value === undefined) {
+        throw new Error(`fake gh: malformed arguments ${args.join(" ")}`);
+      }
+      out.set(flag, [...(out.get(flag) ?? []), value]);
+    }
+    return out;
+  };
+  const one = (f: Map<string, string[]>, name: string): string => {
+    const v = f.get(name);
+    if (v === undefined || v.length !== 1) {
+      throw new Error(`fake gh: expected exactly one ${name}`);
+    }
+    return v[0]!;
+  };
+  const repoOf = (name: string): FakeIssue[] => {
+    const issues = repos.get(name);
+    if (issues === undefined) {
+      throw new Error(`fake gh: Could not resolve to a Repository ${name}`);
+    }
+    return issues;
+  };
+  const gh = (args: string[]): Promise<string> => {
+    try {
+      if (args[0] !== "issue") throw new Error(`fake gh: ${args.join(" ")}`);
+      const f = flags(args, 2);
+      if (args[1] === "create") {
+        const issues = repoOf(one(f, "--repo"));
+        const title = one(f, "--title");
+        const body = one(f, "--body");
+        if (title.trim() === "" || body.trim() === "") {
+          throw new Error("fake gh: title and body are required");
+        }
+        const known = new Set(["--repo", "--title", "--body", "--label"]);
+        for (const name of f.keys()) {
+          if (!known.has(name)) {
+            throw new Error(`fake gh: unknown flag ${name}`);
+          }
+        }
+        const all = [...repos.values()].flat();
+        const number = Math.max(899, ...all.map((i) => i.number)) + 1;
+        issues.push({
+          number,
+          title,
+          body,
+          labels: f.get("--label") ?? [],
+          author: "github-actions[bot]",
+        });
+        return Promise.resolve(
+          `https://github.com/${one(f, "--repo")}/issues/${number}`,
+        );
+      }
+      if (args[1] === "list") {
+        const issues = repoOf(one(f, "--repo"));
+        if (one(f, "--state") !== "open") {
+          throw new Error("fake gh: only open listings are supported");
+        }
+        const fields = one(f, "--json").split(",");
+        const limit = Number(one(f, "--limit"));
+        const label = f.get("--label")?.[0];
+        if (
+          opts.failAuthorListing !== undefined && fields.includes("author")
+        ) {
+          throw new Error(opts.failAuthorListing);
+        }
+        const project = (i: FakeIssue) =>
+          Object.fromEntries(fields.map((field) => {
+            switch (field) {
+              case "number":
+                return [field, i.number];
+              case "title":
+                return [field, i.title];
+              case "body":
+                return [field, i.body];
+              case "author":
+                return [field, { login: i.author }];
+              default:
+                throw new Error(`fake gh: unknown JSON field ${field}`);
+            }
+          }));
+        return Promise.resolve(JSON.stringify(
+          issues
+            .filter((i) => label === undefined || i.labels.includes(label))
+            .slice(0, limit)
+            .map(project),
+        ));
+      }
+      throw new Error(`fake gh: unsupported command ${args.join(" ")}`);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  };
+  return { gh, issuesIn: (repo) => repoOf(repo) };
+}
+
+function trackerIssue(
+  number: number,
+  author: string,
+  key: string,
+  aliases: string[],
+): FakeIssue {
+  return {
+    number,
+    title: `Advisory ${key}`,
+    body: renderTrackingMarker({
+      dependencyKey: key,
+      aliases,
+      state: "actionable",
+      firstSeen: "2026-12-01T00:00:00.000Z",
+      recheckAt: null,
+    }) + "\n- Advisory aliases: tracked",
+    labels: [],
+    author,
+  };
 }
 
 async function runLifecycle(
   alerts: DependabotAlert[],
-  scenario: Parameters<typeof makeGhStub>[0],
+  store: Parameters<typeof makeIssueStore>[0] = {},
 ) {
-  const { gh, calls } = makeGhStub(scenario);
+  const fake = makeIssueStore(store);
   const t = createAlertFeedTemplate({
-    ghCommandFn: gh,
+    ghCommandFn: fake.gh,
     loadPromptFn: okPrompt,
     ensureLabelFn: okLabel,
     fetchDependabotAlertsFn: () => Promise.resolve(dependabotResult(alerts)),
     fetchCodeScanningAlertsFn: () => Promise.resolve(codeScanningResult([])),
   });
   const result = await t.runTask({
-    repo: "acme/widget",
+    repo: REPO,
     workDir: "/tmp/work",
     idleTaskIssueNumber: 1,
   });
-  return { result, calls };
+  const alertIssues = fake.issuesIn(REPO).filter((i) =>
+    i.labels.includes(ALERT_FEED_LABEL)
+  );
+  return { result, fake, alertIssues };
 }
 
 Deno.test("alert-feed lifecycle dedup - skips a tracked advisory, files the rest", async () => {
-  const { result, calls } = await runLifecycle(
+  const { result, fake, alertIssues } = await runLifecycle(
     [
       dependabotAlert({ number: 1, ghsaId: "GHSA-2222-3333-4444" }),
       dependabotAlert({ number: 2, ghsaId: "GHSA-5555-6666-7777" }),
     ],
     {
-      tracker: [{
-        number: 77,
-        author: "github-actions[bot]",
-        body: trackerBody("npm:lodash", ["GHSA-2222-3333-4444"]),
-      }],
-      snapshots: [[], [901]],
+      issues: [
+        trackerIssue(77, "github-actions[bot]", "npm:lodash", [
+          "GHSA-2222-3333-4444",
+        ]),
+      ],
     },
   );
   assertEquals(result.ok, true);
   assertStringIncludes(result.summary, "already tracked by advisory issue #77");
-  const creates = createCalls(calls);
-  assertEquals(creates.length, 1);
-  assert(creates[0]!.join(" ").includes("GHSA-5555-6666-7777"));
+  // Only the untracked advisory was filed, in the affected repository.
+  assertEquals(alertIssues.length, 1);
+  const filed = alertIssues[0]!;
+  assertStringIncludes(filed.title + filed.body, "GHSA-5555-6666-7777");
+  assert(!(filed.title + filed.body).includes("GHSA-2222-3333-4444"));
+  assertEquals(
+    [...filed.labels].sort(),
+    [ALERT_FEED_LABEL, "severity:critical"],
+  );
+  assertStringIncludes(result.summary, `#${filed.number}`);
+  assertEquals(
+    fake.issuesIn(REPO).map((i) => i.number).sort((a, b) => a - b),
+    [77, filed.number],
+  );
+  assertEquals(fake.issuesIn(OTHER_REPO), []);
 });
 
 Deno.test("alert-feed lifecycle dedup - an untrusted tracker author does not suppress", async () => {
-  const { result, calls } = await runLifecycle(
+  const { result, alertIssues } = await runLifecycle(
     [dependabotAlert({ ghsaId: "GHSA-2222-3333-4444" })],
     {
-      tracker: [{
-        number: 77,
-        author: "mallory",
-        body: trackerBody("npm:lodash", ["GHSA-2222-3333-4444"]),
-      }],
+      issues: [
+        trackerIssue(77, "mallory", "npm:lodash", ["GHSA-2222-3333-4444"]),
+      ],
     },
   );
   assertEquals(result.ok, true);
-  assertEquals(createCalls(calls).length, 1);
+  assertEquals(alertIssues.length, 1);
+  assertStringIncludes(
+    alertIssues[0]!.title + alertIssues[0]!.body,
+    "GHSA-2222-3333-4444",
+  );
 });
 
 Deno.test("alert-feed lifecycle dedup - a different package does not suppress", async () => {
-  const { calls } = await runLifecycle(
+  const { result, alertIssues } = await runLifecycle(
     [dependabotAlert({ ghsaId: "GHSA-2222-3333-4444" })],
     {
-      tracker: [{
-        number: 77,
-        author: "github-actions[bot]",
-        body: trackerBody("npm:other", ["GHSA-2222-3333-4444"]),
-      }],
+      issues: [
+        trackerIssue(77, "github-actions[bot]", "npm:other", [
+          "GHSA-2222-3333-4444",
+        ]),
+      ],
     },
   );
-  assertEquals(createCalls(calls).length, 1);
+  assertEquals(result.ok, true);
+  assertEquals(alertIssues.length, 1);
+  assertStringIncludes(
+    alertIssues[0]!.title + alertIssues[0]!.body,
+    "GHSA-2222-3333-4444",
+  );
 });
 
 Deno.test("alert-feed lifecycle dedup - rust alerts match crates.io trackers", async () => {
-  const { result, calls } = await runLifecycle(
+  const { result, fake, alertIssues } = await runLifecycle(
     [dependabotAlert({
       ghsaId: "GHSA-2222-3333-4444",
       ecosystem: "rust",
       packageName: "serde",
     })],
     {
-      tracker: [{
-        number: 12,
-        author: "app/github-actions",
-        body: trackerBody("crates.io:serde", ["GHSA-2222-3333-4444"]),
-      }],
+      issues: [
+        trackerIssue(12, "app/github-actions", "crates.io:serde", [
+          "GHSA-2222-3333-4444",
+        ]),
+      ],
     },
   );
   assertEquals(result.ok, true);
   assertStringIncludes(result.summary, "already tracked by advisory issue #12");
-  assertEquals(createCalls(calls).length, 0);
+  assertEquals(alertIssues, []);
+  assertEquals(fake.issuesIn(REPO).map((i) => i.number), [12]);
 });
 
 Deno.test("alert-feed lifecycle dedup - a failed listing fails closed", async () => {
-  const { result, calls } = await runLifecycle(
+  const { result, fake } = await runLifecycle(
     [dependabotAlert({ ghsaId: "GHSA-2222-3333-4444" })],
-    { trackerError: "HTTP 502: Bad Gateway" },
+    { failAuthorListing: "HTTP 502: Bad Gateway" },
   );
   assertEquals(result.ok, false);
   assertStringIncludes(result.summary, "HTTP 502: Bad Gateway");
-  assertEquals(createCalls(calls).length, 0);
+  assertEquals(fake.issuesIn(REPO), []);
+  assertEquals(fake.issuesIn(OTHER_REPO), []);
 });
 
 Deno.test("alert-feed lifecycle dedup - a full listing page fails closed", async () => {
-  const full = Array.from({ length: 1000 }, (_, i) => ({
+  const full: FakeIssue[] = Array.from({ length: 1000 }, (_, i) => ({
     number: i + 1,
+    title: `Issue ${i + 1}`,
     body: "",
-    author: { login: "someone" },
+    labels: [],
+    author: "someone",
   }));
-  const { result, calls } = await runLifecycle(
+  const { result, fake } = await runLifecycle(
     [dependabotAlert({ ghsaId: "GHSA-2222-3333-4444" })],
-    { trackerRaw: JSON.stringify(full) },
+    { issues: full },
   );
   assertEquals(result.ok, false);
   assertStringIncludes(result.summary, "may be truncated");
-  assertEquals(createCalls(calls).length, 0);
+  assertEquals(fake.issuesIn(REPO).length, 1000);
 });
 
 Deno.test("alert-feed lifecycle dedup - an untracked ecosystem is filed even when the listing is unreadable", async () => {
-  const { result, calls } = await runLifecycle(
+  const { result, fake, alertIssues } = await runLifecycle(
     [dependabotAlert({
       ecosystem: "pip",
       packageName: "requests",
       ghsaId: "GHSA-2222-3333-4444",
     })],
-    { trackerError: "HTTP 502: Bad Gateway", snapshots: [[], [5]] },
+    { failAuthorListing: "HTTP 502: Bad Gateway" },
   );
   assertEquals(result.ok, true);
-  assertEquals(createCalls(calls).length, 1);
+  assertEquals(alertIssues.length, 1);
+  assertStringIncludes(
+    alertIssues[0]!.title + alertIssues[0]!.body,
+    "requests",
+  );
+  assertEquals(fake.issuesIn(OTHER_REPO), []);
 });
 
 Deno.test("alert-feed lifecycle dedup - an unrecognised advisory id is filed even when the listing is unreadable", async () => {
-  const { result, calls } = await runLifecycle(
+  const { result, alertIssues } = await runLifecycle(
     [dependabotAlert({ ghsaId: "GHSA-aaaa-bbbb-cccc" })],
-    { trackerError: "HTTP 502: Bad Gateway", snapshots: [[], [5]] },
+    { failAuthorListing: "HTTP 502: Bad Gateway" },
   );
   assertEquals(result.ok, true);
-  assertEquals(createCalls(calls).length, 1);
+  assertEquals(alertIssues.length, 1);
+  assertStringIncludes(alertIssues[0]!.title + alertIssues[0]!.body, "lodash");
 });
 
 Deno.test("alert-feed lifecycle dedup - a listing just under the page limit is trusted", async () => {
-  const entries = Array.from({ length: 998 }, (_, i) => ({
+  const issues: FakeIssue[] = Array.from({ length: 998 }, (_, i) => ({
     number: i + 1,
+    title: `Issue ${i + 1}`,
     body: "plain body",
-    author: { login: "github-actions[bot]" },
+    labels: [],
+    author: "github-actions[bot]",
   }));
-  entries.push({
-    number: 2000,
-    body: trackerBody("npm:lodash", ["GHSA-2222-3333-4444"]),
-    author: { login: "github-actions[bot]" },
-  });
-  const { result, calls } = await runLifecycle(
+  issues.push(
+    trackerIssue(2000, "github-actions[bot]", "npm:lodash", [
+      "GHSA-2222-3333-4444",
+    ]),
+  );
+  const { result, alertIssues } = await runLifecycle(
     [dependabotAlert({ ghsaId: "GHSA-2222-3333-4444" })],
-    { trackerRaw: JSON.stringify(entries) },
+    { issues },
   );
   assertEquals(result.ok, true);
   assertStringIncludes(result.summary, "#2000");
-  assertEquals(createCalls(calls).length, 0);
+  assertEquals(alertIssues, []);
 });
 
 Deno.test("alert-feed lifecycle dedup - advisory ids match case-insensitively", async () => {
-  const { result, calls } = await runLifecycle(
+  const { result, alertIssues } = await runLifecycle(
     [dependabotAlert({ number: 3, ghsaId: "GHSA-CFGH-JMPQ-RVWX" })],
     {
-      tracker: [{
-        number: 31,
-        author: "github-actions[bot]",
-        body: trackerBody("npm:lodash", ["GHSA-cfgh-jmpq-rvwx"]),
-      }],
+      issues: [
+        trackerIssue(31, "github-actions[bot]", "npm:lodash", [
+          "GHSA-cfgh-jmpq-rvwx",
+        ]),
+      ],
     },
   );
   assertEquals(result.ok, true);
   assertStringIncludes(result.summary, "already tracked by advisory issue #31");
-  assertEquals(createCalls(calls).length, 0);
+  assertEquals(alertIssues, []);
 });
 
 Deno.test("alert-feed lifecycle dedup - a CVE-only tracker suppresses the alert", async () => {
-  const { result, calls } = await runLifecycle(
+  const { result, alertIssues } = await runLifecycle(
     [
       dependabotAlert({
         number: 1,
@@ -761,15 +913,12 @@ Deno.test("alert-feed lifecycle dedup - a CVE-only tracker suppresses the alert"
       }),
     ],
     {
-      tracker: [{
-        number: 44,
-        author: "github-actions[bot]",
-        body: trackerBody("crates.io:serde", [
+      issues: [
+        trackerIssue(44, "github-actions[bot]", "crates.io:serde", [
           "CVE-2026-1234",
           "RUSTSEC-2026-0001",
         ]),
-      }],
-      snapshots: [[], [902]],
+      ],
     },
   );
   assertEquals(result.ok, true);
@@ -777,13 +926,15 @@ Deno.test("alert-feed lifecycle dedup - a CVE-only tracker suppresses the alert"
     result.summary,
     "Dependabot alert #1 (GHSA-2222-3333-4444 / CVE-2026-1234, serde) is already tracked by advisory issue #44",
   );
-  const creates = createCalls(calls);
-  assertEquals(creates.length, 1);
-  assert(creates[0]!.join(" ").includes("GHSA-5555-6666-7777"));
+  // The advisory the tracker does not cover is the one that remains filed.
+  assertEquals(alertIssues.length, 1);
+  const filed = alertIssues[0]!.title + alertIssues[0]!.body;
+  assertStringIncludes(filed, "GHSA-5555-6666-7777");
+  assert(!filed.includes("GHSA-2222-3333-4444"));
 });
 
 Deno.test("alert-feed lifecycle dedup - a hostile listed identifier is scrubbed in the note", async () => {
-  const { result } = await runLifecycle(
+  const { result, alertIssues } = await runLifecycle(
     [dependabotAlert({
       ghsaId: "GHSA-2222-3333-4444",
       advisoryIds: [
@@ -792,15 +943,15 @@ Deno.test("alert-feed lifecycle dedup - a hostile listed identifier is scrubbed 
       ],
     })],
     {
-      tracker: [{
-        number: 44,
-        author: "github-actions[bot]",
-        body: trackerBody("npm:lodash", ["GHSA-2222-3333-4444"]),
-      }],
-      snapshots: [[], []],
+      issues: [
+        trackerIssue(44, "github-actions[bot]", "npm:lodash", [
+          "GHSA-2222-3333-4444",
+        ]),
+      ],
     },
   );
   assertEquals(result.ok, true);
+  assertEquals(alertIssues, []);
   const note = result.summary.split("\n").find((line) =>
     line.includes("already tracked by advisory issue #44")
   );
@@ -810,13 +961,45 @@ Deno.test("alert-feed lifecycle dedup - a hostile listed identifier is scrubbed 
 });
 
 Deno.test("alert-feed lifecycle dedup - an alert with only a CVE id still reads the listing", async () => {
-  const { result, calls } = await runLifecycle(
+  const { result, fake } = await runLifecycle(
     [dependabotAlert({ ghsaId: "", advisoryIds: ["CVE-2026-1234"] })],
-    { trackerError: "HTTP 502: Bad Gateway" },
+    { failAuthorListing: "HTTP 502: Bad Gateway" },
   );
   assertEquals(result.ok, false);
   assertStringIncludes(result.summary, "HTTP 502: Bad Gateway");
-  assertEquals(createCalls(calls).length, 0);
+  assertEquals(fake.issuesIn(REPO), []);
+});
+
+Deno.test("alert-feed lifecycle dedup fake - refuses an unknown repository", async () => {
+  const fake = makeIssueStore();
+  let error: unknown;
+  try {
+    await fake.gh([
+      "issue",
+      "create",
+      "--repo",
+      "acme/missing",
+      "--title",
+      "t",
+      "--body",
+      "b",
+    ]);
+  } catch (e) {
+    error = e;
+  }
+  assertStringIncludes(String(error), "Could not resolve to a Repository");
+  // The same call against a known repository is accepted and stored.
+  await fake.gh([
+    "issue",
+    "create",
+    "--repo",
+    REPO,
+    "--title",
+    "t",
+    "--body",
+    "b",
+  ]);
+  assertEquals(fake.issuesIn(REPO).length, 1);
 });
 
 Deno.test("splitLifecycleTrackedAlerts - lowest issue number wins and order is kept", () => {
