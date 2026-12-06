@@ -16,10 +16,10 @@ tracker's trusted logins, covers the same advisory and dependency:
 - **Advisory:** one of the alert's advisory ids shares an id with the issue's
   aliases (`sharesAdvisory`, case-insensitive). The Dependabot parser now keeps
   every id the advisory names (`advisoryIds`: the GHSA id, the CVE id and each
-  `identifiers[].value`; ids that differ only in case are kept once). A
-  tracker whose aliases hold the CVE but no GHSA id therefore still matches.
-  GitHub lists only GHSA and CVE identifiers, so a RUSTSEC-only tracker still
-  does not match.
+  `identifiers[].value`; ids that differ only in case are kept once). A tracker
+  whose aliases hold the CVE but no GHSA id therefore still matches. GitHub
+  lists only GHSA and CVE identifiers, so a RUSTSEC-only tracker still does not
+  match.
 - **Dependency:** the alert's package maps to the issue's dependency key through
   the new `dependabotDependencyKey`. Dependabot `npm` maps to `npm:<package>`
   and `rust` to `crates.io:<crate>`. No other ecosystem matches.
@@ -143,9 +143,9 @@ flowchart TD
   unfixable finding passes advisory qualification but files issue — evidence:
   `worker/deno/tests/alert_feed_template_test.ts::alert-feed lifecycle dedup - a CVE-only tracker suppresses the alert`,
   `worker/deno/lib/alert_feeds/dependabot_alerts_test.ts::normaliseDependabotAlerts - collects GHSA, CVE and listed identifiers as advisory ids, one spelling each`
-  — reviewer: partial — reason: the deadline transition cannot be tested
-  because no deadline exists, and nothing is demonstrated on a representative
-  Deno/Rust fleet repo.
+  — reviewer: partial — reason: the deadline transition cannot be tested because
+  no deadline exists, and nothing is demonstrated on a representative Deno/Rust
+  fleet repo.
 - **partial** — A published patched version is not necessarily a suitable fix —
   evidence: `worker/deno/lib/advisory_fix_suitability.ts` (earlier PRs) —
   reviewer: partial — reason: no command reads an authorised emergency
@@ -154,9 +154,9 @@ flowchart TD
 - **partial** — First reconcile the standards and agree any numerical
   remediation deadlines with the owner; then implement the scanner/lifecycle
   against that single contract — evidence: `CODING-STANDARDS.md` (fix-aware,
-  tracked-risk rule; earlier PRs) — reviewer: partial — reason: no issue
-  comment shows the owner agreeing numerical remediation deadlines, and the
-  contract defines none. Only the owner can supply them.
+  tracked-risk rule; earlier PRs) — reviewer: partial — reason: no issue comment
+  shows the owner agreeing numerical remediation deadlines, and the contract
+  defines none. Only the owner can supply them.
 - **partial** — Non-regression qualification is mandatory, not merely a
   recommendation — evidence: `worker/deno/tests/advisory_qualify_test.ts`
   (earlier PRs) — reviewer: partial — reason: it is enforced in VibeCoder's
@@ -215,35 +215,36 @@ flowchart TD
   - Pure test "splitLifecycleTrackedAlerts - lowest issue number wins and order
     is kept".
   - The diff adds a `number,body,author` branch to `makeGhStub`, which existing
-    fixtures never reach. The `dependabotAlert` helper now derives
-    `advisoryIds` from the `ghsaId` a test passes, so existing tests that
-    override only `ghsaId` keep their meaning. The only existing expectation
-    that changed is noted under `dependabot_alerts_test.ts` below.
+    fixtures never reach. The `dependabotAlert` helper now derives `advisoryIds`
+    from the `ghsaId` a test passes, so existing tests that override only
+    `ghsaId` keep their meaning. The only existing expectation that changed is
+    noted under `dependabot_alerts_test.ts` below.
   - "a CVE-only tracker suppresses the alert": a rust alert with a GHSA and a
     CVE against a `crates.io:serde` tracker whose aliases are only
     `CVE-2026-1234` and `RUSTSEC-2026-0001`, with a control that is still filed.
     It failed before the change (both alerts were filed).
-  - "a hostile listed identifier is scrubbed in the note": no `<!--` reaches
-    the run summary. It fails when `inlineAlertField` is removed from the note.
+  - "a hostile listed identifier is scrubbed in the note": no `<!--` reaches the
+    run summary. It fails when `inlineAlertField` is removed from the note.
   - "an alert with only a CVE id still reads the listing": `ghsaId` empty, a
-    failing listing, and the run fails closed. It failed before the change
-    (`ok` was true, because the listing was never read).
+    failing listing, and the run fails closed. It failed before the change (`ok`
+    was true, because the listing was never read).
 - `worker/deno/lib/alert_feeds/dependabot_alerts_test.ts`: "collects GHSA, CVE
-  and listed identifiers as advisory ids, one spelling each" and "absent or malformed advisory ids
-  yield only what is present". Both failed before the field existed. "maps
-  every field" now also expects `advisoryIds`. This adds to the expectation and
-  removes nothing from it.
+  and listed identifiers as advisory ids, one spelling each" and "absent or
+  malformed advisory ids yield only what is present". Both failed before the
+  field existed. "maps every field" now also expects `advisoryIds`. This adds to
+  the expectation and removes nothing from it.
 - `worker/deno/tests/advisory_identity_test.ts::dependabotDependencyKey maps Dependabot ecosystems to lifecycle keys`
   covers npm, `Rust` (case), pip and an empty package.
 - `worker/deno/tests/advisory_track_test.ts` passes unchanged, so moving the
   listing into `listTrackedAdvisories` kept every message and its ordering.
 - `deno test --no-check -A` over `tests/alert_feed_template_test.ts`,
   `tests/alert_feed_dedup_test.ts`, `tests/advisory_track_test.ts`,
-  `tests/advisory_identity_test.ts`, `lib/alert_feeds/dependabot_alerts_test.ts`,
+  `tests/advisory_identity_test.ts`,
+  `lib/alert_feeds/dependabot_alerts_test.ts`,
   `tests/alert_fingerprint_grammar_test.ts` and
-  `tests/alert_issue_body_untrusted_fence_test.ts` (stdin from `/dev/null`):
-  131 passed, 0 failed. `deno check`, `deno lint` and `deno fmt` are clean on
-  the changed TypeScript files.
+  `tests/alert_issue_body_untrusted_fence_test.ts` (stdin from `/dev/null`): 131
+  passed, 0 failed. `deno check`, `deno lint` and `deno fmt` are clean on the
+  changed TypeScript files.
 - `./quality.sh < /dev/null` (before the `advisoryIds` increment; the worker
   re-runs it on this head): passed (exit 0), including deno tests, lint, type
   check, fmt, semgrep, gitleaks and markdownlint. Two checks were skipped by the
