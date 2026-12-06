@@ -18,6 +18,7 @@ import type { AdvisoryGroup } from "./advisory_identity.ts";
 import { sharesAdvisory } from "./advisory_identity.ts";
 import type { FixSuitability } from "./advisory_fix_suitability.ts";
 import {
+  DEFAULT_REVIEW_INTERVAL_HOURS,
   type ExposureFinding,
   mergeExposureFindings,
   parseTrackingMarker,
@@ -35,6 +36,7 @@ import {
 } from "./advisory_qualify.ts";
 import { spawnGh } from "./gh_spawn.ts";
 import type { OsvScanDeps } from "./osv_advisory_scan.ts";
+import { errorText } from "./default_branch_ancestry.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 
 export interface GhResult {
@@ -70,11 +72,7 @@ export interface AdvisoryTrackResult {
   message: string;
 }
 
-export const DEFAULT_REVIEW_INTERVAL_HOURS = 168;
 const DEFAULT_TRUSTED_AUTHORS = ["app/github-actions", "github-actions[bot]"];
-
-const errorText = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
 
 /** Budget for one `gh` call; the chokepoint clamps it to the run timeline. */
 const GH_TIMEOUT_MS = 60_000;
