@@ -218,10 +218,10 @@ flowchart TD
     "an unrecognised advisory id is filed even when the listing is unreadable".
   - Pure test "splitLifecycleTrackedAlerts - lowest issue number wins and order
     is kept".
-  - The `dependabotAlert` helper now derives `advisoryIds`
-    from the `ghsaId` a test passes, so existing tests that override only
-    `ghsaId` keep their meaning. The only existing expectation that changed is
-    noted under `dependabot_alerts_test.ts` below.
+  - The `dependabotAlert` helper now derives `advisoryIds` from the `ghsaId` a
+    test passes, so existing tests that override only `ghsaId` keep their
+    meaning. The only existing expectation that changed is noted under
+    `dependabot_alerts_test.ts` below.
   - "a CVE-only tracker suppresses the alert": a rust alert with a GHSA and a
     CVE against a `crates.io:serde` tracker whose aliases are only
     `CVE-2026-1234` and `RUSTSEC-2026-0001`, with a control that is still filed.
