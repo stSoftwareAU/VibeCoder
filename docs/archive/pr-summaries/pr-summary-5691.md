@@ -295,8 +295,8 @@ fakes.
     `worker/deno/tests/review_fleet_prs_trial_permissions_5691_test.ts`.
     `deno fmt`, `deno lint` and `deno check` were clean on the three changed
     files.
-- **PR #5803 review fix (base pinning):** the 24 test files that use the
-  shared fixtures or the changed functions, plus
+- **PR #5803 review fix (base pinning):** the 24 test files that use the shared
+  fixtures or the changed functions, plus
   `worker/deno/tests/trial_merge_reviewed_base_5691_test.ts`, passed with 465
   passed and 0 failed; `deno fmt --check` and `deno lint` were clean. With
   `expectedBaseSha` not passed to the updater, the two advancing-base tests in
@@ -307,9 +307,10 @@ fakes.
   `worker/deno/tests/support/review_trial_origin.ts`) now report a base commit;
   `worker/deno/tests/test_merge_lagging_base_5115_test.ts` deletes it to keep
   its unreadable-tip case. The full gate was not re-run after this fix.
-- **Full gate (earlier head):** `./quality.sh` passed on `8448dd50` ("Result: PASSED (with
-  skipped checks)"). Config integration and checkov were skipped because their
-  tools are not on this host; CI's checkov job stays authoritative.
+- **Full gate (earlier head):** `./quality.sh` passed on `8448dd50` ("Result:
+  PASSED (with skipped checks)"). Config integration and checkov were skipped
+  because their tools are not on this host; CI's checkov job stays
+  authoritative.
 - **Earlier pre-push blocks:** one earlier attempt's pre-push gate failed on
   `worker/deno/tests/fleet_experiment_synthetic_test.ts` ("a large sample with a
   clear price gap gives the control as leading arm"). This PR changes neither
