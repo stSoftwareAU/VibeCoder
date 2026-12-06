@@ -9,8 +9,8 @@ one agent provider.
 
 ## This attempt
 
-- 2026-12-06T07:25:04Z — execute hit the Claude subscription usage limit after
-  2438s; 0 uncommitted file(s) preserved; 2 commit(s) added to the branch
+- 2026-12-06T07:25:10Z — execute hit the Claude subscription usage limit after
+  2444s; 0 uncommitted file(s) preserved; 3 commit(s) added to the branch
 - Branch: `issue-5717-implement-fix-aware-dependency-audit-and-deduplica`
 - Wind-down notice: not delivered — the interruption arrived without warning
 
@@ -18,6 +18,8 @@ one agent provider.
 
 Commits this run added to the branch, newest first:
 
+- wip: handover note for the interrupted run on issue #5717 Vibe-Coder-Run-Id:
+  vibe-mxbfdsqb-4cf466
 - Never cancel scheduled or manual audit runs mid-write (Issue #5717)
 - Serialise advisory tracking runs and stop pushes cancelling them (Issue #5717)
 
@@ -26,11 +28,11 @@ committed on this branch.
 
 ## What remains
 
-The run was interrupted after 2438s, so it never reported completion: whatever
+The run was interrupted after 2444s, so it never reported completion: whatever
 the issue still asks for beyond the changes above is outstanding.
 
 Diff `issue-5717-implement-fix-aware-dependency-audit-and-deduplica` against its
-base branch to see the 2 commit(s) and 0 preserved file(s) named above, continue
+base branch to see the 3 commit(s) and 0 preserved file(s) named above, continue
 from them, and do not revert them unless they are wrong.
 
 The closing deliverables are outstanding too unless the list above names them:
@@ -47,9 +49,9 @@ a blocker it reported.
 
 Earlier runs on this issue were interrupted too:
 
+- 2026-12-06T07:25:04Z — execute hit the Claude subscription usage limit after
+  2438s; 0 uncommitted file(s) preserved; 2 commit(s) added to the branch
 - 2026-12-05T04:01:54Z — execute was parked at the host disk floor after 2474s;
   0 uncommitted file(s) preserved; 2 commit(s) added to the branch
 - 2026-12-03T10:58:41Z — execute timed out after 5422s; 0 uncommitted file(s)
   preserved; 12 commit(s) added to the branch
-- 2026-12-03T00:13:12Z — execute was parked at the host disk floor after 855s; 0
-  uncommitted file(s) preserved; 1 commit(s) added to the branch
