@@ -1957,7 +1957,10 @@ build artefacts.
   such credit. The issue-run quality gate, which builds no cargo itself, is
   parked only below the floor (Issue #5739).
   An agent step admitted in a cargo checkout holds its headroom until the
-  agent run ends. Every other cargo admission in the same worker (a step's park,
+  agent run ends; a maintenance build (the milestone sweep's merge verification
+  and the issue run's pre-cut sync) holds it from its admission until the
+  repository's pass or the sync ends, so an agent admitted while it runs
+  subtracts it whichever started first. Every other cargo admission in the same worker (a step's park,
   a maintenance build, a merge gate and the issue scan's dry run) subtracts the
   headroom other checkouts hold, so concurrent lanes cannot each be admitted
   against the same free space. The hold is taken provisionally before the
@@ -1970,13 +1973,15 @@ build artefacts.
   When a held agent run ends, the worker measures the target cache that
   checkout's build left and logs it (`cargo build in <checkout> left <n> GB in
   its target cache`, or `unavailable` with the cause when the cache root cannot
-  be read, never 0 GB). A checkout whose build left more than 25 GB needs that
-  much headroom from then on (the checkout's headroom: 25 GB, or its measured
-  footprint if larger), for its own admission, its hold and the issue scan's
+  be read, never 0 GB). A repository whose build left more than 25 GB needs that
+  much headroom from then on, in every lane and in the shared clone the scan
+  reads (the repository's headroom: 25 GB, or its measured footprint if larger,
+  keyed by the checkout path's final segment), for its own admission, its hold and the issue scan's
   dry run, so a build that outgrew the default is not started again on
   the same space and the scan defers it locally. The largest figure is kept
   until the worker restarts; the bytes already in the checkout's cache still
-  count towards it, so an incremental step is not refused (Issue #5797).
+  count towards it (own-cache credit stays per checkout), so an incremental step
+  is not refused (Issue #5797).
   Short of the headroom, other checkouts' target directories are pruned,
   largest first, skipping any written to in the last 20 minutes, any whose
   checkout holds headroom (its agent run is live, however long ago the cache

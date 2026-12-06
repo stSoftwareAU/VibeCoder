@@ -95,8 +95,9 @@
  * towards deferring. Holds are re-read live after a cache root is listed and
  * again before each removal, and an admission waits for an in-progress prune of
  * its own cache. When a held run ends, the target cache its build left is
- * measured ({@link recordCargoBuildFootprint}); a checkout whose build left more
- * than the default headroom needs that much headroom from then on
+ * measured ({@link recordCargoBuildFootprint}); a repository whose build left more
+ * than the default headroom needs that much headroom from then on, in every lane
+ * and in the shared clone the claim scan reads
  * ({@link cargoBuildHeadroomBytes}), so a build that outgrew the default is not
  * started again on the same space, and the claim scan defers it locally.
  *
@@ -421,27 +422,41 @@ export function releaseCargoBuildHeadroom(checkoutPath: string): boolean {
 }
 
 /**
- * The largest target cache a held cargo build in each checkout was measured to
- * leave, keyed by checkout path, in this worker process (Issue #5797).
+ * The largest target cache a held cargo build was measured to leave, keyed by
+ * repository identity ({@link repositoryIdentity}), in this worker process
+ * (Issue #5797).
  */
 const measuredCargoFootprints = new Map<string, number>();
 
 /**
+ * The repository a checkout path belongs to (Issue #5797): its final path
+ * segment. The shared clone (`<work root>/<repo>`) the claim scan and the
+ * maintenance passes use and a lane worktree (`worktrees/<lane>/<repo>`) name
+ * the repository alike, so a footprint measured in one lane is known to the
+ * scan and to every other lane. Own-cache credit stays specific to the actual
+ * checkout ({@link checkoutKey}).
+ */
+function repositoryIdentity(checkoutPath: string): string {
+  const trimmed = checkoutPath.trim().replace(/\/+/g, "/").replace(/\/+$/, "");
+  return trimmed.slice(trimmed.lastIndexOf("/") + 1) || trimmed;
+}
+
+/**
  * The headroom a cargo build in `checkoutPath` needs (Issue #5797): the default
- * 25 GB, or the largest cache a build there was measured to leave if that is
- * more, so a checkout whose build outgrew the default is not started again on
- * the same space.
+ * 25 GB, or the largest cache a build of that repository (in any lane or the
+ * shared clone) was measured to leave if that is more, so a build that outgrew
+ * the default is not started again on the same space.
  */
 export function cargoBuildHeadroomBytes(checkoutPath: string): number {
   return Math.max(
     EPHEMERAL_CARGO_HEADROOM_BYTES,
-    measuredCargoFootprints.get(checkoutPath) ?? 0,
+    measuredCargoFootprints.get(repositoryIdentity(checkoutPath)) ?? 0,
   );
 }
 
 /**
  * Measure the target cache a held cargo build in `checkoutPath` left, once its
- * agent run has ended, and keep the largest figure as that checkout's
+ * agent run has ended, and keep the largest figure as that repository's
  * headroom (Issue #5797). Returns one line for the log, with `measured` false
  * when the cache root cannot be read: that is reported as unavailable, never as
  * 0 GB, and leaves the headroom as it was. The default listing is the strict
@@ -478,9 +493,10 @@ export async function recordCargoBuildFootprint(
   const bytes = dirs
     .filter((d) => belongsTo(d.path, key))
     .reduce((sum, d) => sum + d.bytes, 0);
-  // SIMPLE-ON-PURPOSE: keeps the largest figure for the worker's lifetime, so one outsized build raises that checkout's headroom until the worker restarts — upgrade when a checkout is deferred on a host whose later builds stay well under it
-  if (bytes > (measuredCargoFootprints.get(checkoutPath) ?? 0)) {
-    measuredCargoFootprints.set(checkoutPath, bytes);
+  // SIMPLE-ON-PURPOSE: keeps the largest figure for the worker's lifetime, so one outsized build raises that repository's headroom until the worker restarts — upgrade when a repository is deferred on a host whose later builds stay well under it
+  const identity = repositoryIdentity(checkoutPath);
+  if (bytes > (measuredCargoFootprints.get(identity) ?? 0)) {
+    measuredCargoFootprints.set(identity, bytes);
   }
   return {
     measured: true,
@@ -530,7 +546,7 @@ export async function enforceEphemeralCargoBudget(
   let terms = `${formatGb(input.hostFreeBytes)} free, floor ` +
     `${formatGb(input.floorBytes)} + headroom ${formatGb(headroom)}`;
   if (headroom > EPHEMERAL_CARGO_HEADROOM_BYTES) {
-    terms += ` (measured: a build in this checkout left that much cache, ` +
+    terms += ` (measured: a build of this repository left that much cache, ` +
       `Issue #5797)`;
   }
   const otherBytes = input.otherBuildHolds?.bytes ?? 0;
@@ -738,18 +754,45 @@ export type HeavyBuildAdmission =
  * The one call a maintenance pass makes before it runs a repository build or
  * test in `checkoutPath`.
  *
+ * With `holdHeadroom` (Issue #5797) an admitted cargo build holds its headroom
+ * as {@link parkInFlightBuild} does, so an agent admitted while the maintenance
+ * build runs subtracts it whichever started first. The hold is dropped when the
+ * admission refuses; otherwise the caller must call
+ * {@link releaseCargoBuildHeadroom} in a `finally` when the build ends.
+ *
  * @returns How the pass proceeds; see {@link HeavyBuildAdmission}
  */
 export async function heavyBuildAdmission(
   checkoutPath: string,
   deps: EphemeralRootDeps = productionEphemeralRootDeps,
-  options: { creditOwnCache?: boolean } = {},
+  options: { creditOwnCache?: boolean; holdHeadroom?: boolean } = {},
 ): Promise<HeavyBuildAdmission> {
   if (probe === undefined) return { mode: "build" };
-  return await admissionFromReading(await probe(), checkoutPath, deps, {
-    ...options,
-    otherBuildHolds: heldByOtherCargoBuilds(checkoutPath),
-  });
+  const reading = await probe();
+  // Issue #5797: a maintenance build holds its headroom exactly as an agent run
+  // does, so an agent admitted after it subtracts that space. As in
+  // parkInFlightBuild, the others' holds are read and this one is set with no
+  // await between them. Only a cargo checkout holds: any other has no build to
+  // reserve for.
+  const held = options.holdHeadroom === true &&
+    (await holdsCargoProject(checkoutPath));
+  const others = heldByOtherCargoBuilds(checkoutPath);
+  if (held) {
+    cargoHeadroomHolds.set(checkoutPath, cargoBuildHeadroomBytes(checkoutPath));
+  }
+  try {
+    const admission = await admissionFromReading(reading, checkoutPath, deps, {
+      creditOwnCache: options.creditOwnCache,
+      otherBuildHolds: others,
+    });
+    if (admission.mode !== "build" && held) {
+      cargoHeadroomHolds.delete(checkoutPath);
+    }
+    return admission;
+  } catch (err) {
+    if (held) cargoHeadroomHolds.delete(checkoutPath);
+    throw err;
+  }
 }
 
 async function admissionFromReading(

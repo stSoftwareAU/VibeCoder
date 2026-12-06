@@ -9,14 +9,21 @@ holds its 25 GB headroom until its agent run ends, and every other cargo
 admission in the worker subtracts the headroom other checkouts hold: the
 in-flight park, the maintenance and milestone build, the merge gate's cargo
 skip, and the issue scan's dry run, which therefore defers a cargo repository
-locally instead of claiming and parking it.
+locally instead of claiming and parking it. A maintenance build (the milestone
+sweep's merge verification and the issue run's pre-cut sync) takes the same hold
+when it is admitted and releases it when its repository pass or sync ends,
+whatever the outcome, so an agent admitted while it runs counts its headroom
+whichever started first.
 
 When a held agent run ends, the worker measures the target cache that checkout's
 build left and logs it; a cache root that cannot be read is logged as
-`unavailable` with the cause, never as 0 GB. A checkout whose build left more
-than 25 GB needs that much headroom from then on, so a lane whose own build grew
-by 42.1 GB (the 84.5 → 42.4 GB drop) is refused a repeat start at 84.5 GB once
-its cache has been released, and the issue scan defers it locally. An
+`unavailable` with the cause, never as 0 GB. A repository whose build left more
+than 25 GB needs that much headroom from then on, in every lane and in the
+shared clone the claim scan reads (the figure is keyed by repository, the final
+path segment of `<work>/<repo>` and `<work>/worktrees/<lane>/<repo>`; own-cache
+credit stays per checkout). So a lane whose own build grew by 42.1 GB (the
+84.5 → 42.4 GB drop) is refused a repeat start at 84.5 GB once its cache has
+been released, and the issue scan defers it locally on the shared clone. An
 incremental step whose cache is still there is credited with it and admitted,
 and a 200 GB host admits the repeat.
 
@@ -49,13 +56,21 @@ log archive, which this container cannot reach. Part of #5797.
 
 ### Essential Design Decisions
 
-- Holds live in memory in the worker process, keyed by checkout path. Only the
-  agent step takes one (`parkInFlightBuild(..., { holdHeadroom: true })` from
-  `runClaudeWithTimeout`), released in that function's `finally`. A hold never
+- Holds live in memory in the worker process, keyed by checkout path. The agent
+  step takes one (`parkInFlightBuild(..., { holdHeadroom: true })` from
+  `runClaudeWithTimeout`), released in that function's `finally`. A maintenance
+  build takes one through `heavyBuildAdmission(..., { holdHeadroom: true })`
+  (cargo checkouts only; dropped at once when the admission refuses): the sweep
+  releases it in the repository pass's `finally`
+  (`SyncMilestoneBranchesDeps.releaseBuildHoldFn`), and the issue run's presync
+  in a `finally` around the sync. The merge gate's and resolution gate's cargo
+  runs happen inside those scopes. A hold never
   outlives the process, so a crash leaves no stale state. Holds in separate
   processes or containers on one host do not see each other; the lanes concerned
   share one process. Two overlapping runs in the same checkout would share one
-  key; a lane runs its steps one after another.
+  key, so the first to end releases it; a lane runs its steps one after another,
+  and a presync's agent rung in the shared clone ends the shared hold early
+  (`SIMPLE-ON-PURPOSE`: no reference counting).
 - The hold is set in the same synchronous block that reads the others' holds,
   before the admission's first await, and dropped once a refusal is decided. The
   pruning loop re-reads live holds after the listing and before each removal,
@@ -66,8 +81,8 @@ log archive, which this container cannot reach. Part of #5797.
   is counted again and a second lane is deferred more readily. The floor, the 25
   GB headroom, pruning of idle caches only, and WIP preservation are unchanged.
 - The measured footprint is the checkout's own target cache when its held run
-  ends, kept per checkout path in the worker process; the largest figure wins
-  (`SIMPLE-ON-PURPOSE`: one outsized build raises that checkout's headroom until
+  ends, kept per repository identity in the worker process; the largest figure
+  wins (`SIMPLE-ON-PURPOSE`: one outsized build raises that repository's headroom until
   the worker restarts). It feeds `enforceEphemeralCargoBudget`'s default
   headroom and the hold, so every admission reads the same figure. Measuring
   lists the shared cache root as the admissions already do, once per held run.
@@ -128,7 +143,11 @@ merge-only and own-cache credit rules cited around the change).
   removed: with the post-listing re-read absent, maintenance removed the held
   lane's cache (`[path]` vs `[]`); with `awaitPendingPrunes` absent, the lane
   listed its cache while it was being removed; with the pre-removal re-check
-  absent, lane B's cache was removed. All pass at the head.
+  absent, lane B's cache was removed. All pass at the head. The review's two
+  production-path reproductions are now regression tests: the shared-clone claim
+  scan after a lane's measurement (distinct `<work>/<repo>` and
+  `<work>/worktrees/lane-1/<repo>` paths), and maintenance admitted first at
+  84.5 GB then an agent at 83 GB. They were not run against the previous head.
 - **regression test** —
   `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts::concurrent holds - a second lane is refused against the first lane's admitted headroom (Issue #5797)`
 
@@ -143,10 +162,20 @@ merge-only and own-cache credit rules cited around the change).
   "measured footprint - a lane whose build left 38.7 GB (77.6 → 38.9 GB) is not
   started again on 77.6 GB", the two concurrent-lane replays ("replaying the
   84.5 → 42.4 GB cycle…", "replaying the 77.6 → 38.9 GB cycle…") and "a healthy
-  host admits both lanes while the first holds its headroom" — reviewer: met
-  (both cycles are replayed as one lane's own growth and as concurrent lanes;
-  repeat starts are refused and the claim scan defers locally; a 200 GB host
-  proceeds. The replays are scenarios, not the incidents' established cause.)
+  host admits both lanes while the first holds its headroom", plus the two
+  production paths: "the claim scan on the shared clone defers a repository whose
+  lane build left 42.1 GB, though the lane's cache is gone" (with its
+  healthy-host control and "one repository's footprint does not defer another
+  repository"), and "an agent started after an admitted maintenance build counts
+  its headroom" with "a healthy host admits maintenance and an agent together"
+  and "a refused maintenance admission and a non-cargo checkout hold nothing" —
+  reviewer: met (both cycles are replayed as one lane's own growth and as
+  concurrent lanes; repeat starts are refused, the claim scan defers locally on
+  the shared clone, a maintenance build and an agent cannot both count one
+  headroom in either start order; a 200 GB host proceeds. The replays are
+  scenarios, not the incidents' established cause. Two caveats: the milestone
+  merge gate's own cargo runs are covered by the hold taken at admission, not by
+  a hold of their own, and a sweep gated only when a branch is behind.)
 - **partial** — "Measure and report attributable growth including
   unavailable/in-progress readings (not falsely zero); verify active-cache
   exclusion and concurrency safety." — evidence:
@@ -159,6 +188,8 @@ merge-only and own-cache credit rules cited around the change).
   — reviewer: partial — reason: each checkout's cargo target cache is now
   measured and logged, but growth on the rootfs, the image store and the work
   volume is still not attributed, and the footprint lives in worker memory only.
+  (A maintenance build's own footprint is not measured: only held agent runs
+  are.)
 - **missing** — "Verify launcher parity and a subsequent real affected-host
   Rust-heavy cycle completing without a host-disk park. If the actual cause is
   already covered by a landed change, prove the deployed version and successful
@@ -227,6 +258,14 @@ merge-only and own-cache credit rules cited around the change).
   reason: not fixed; they run in other processes and cannot read the worker's
   in-memory footprint, so the host reclaim may stop short of what a measured
   checkout's admission needs (that checkout then defers rather than parks).
+- **violation** — "Dummy tests and how tests are refused" rule 2: the
+  in-progress-removal test asserted the exact `listTargetDirs`/`removeDir`
+  call sequence — evidence:
+  `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts` — reason:
+  fixed in this diff (the rendezvous stays; the test now asserts that lane B is
+  not admitted while the removal is open, that its cache was removed once, and
+  that after the removal the missing cache gets no credit, so lane B is
+  merge-only)
 - **clean** — Australian English; SIMPLE-ON-PURPOSE format; DRY (holds
   subtracted only in `enforceEphemeralCargoBudget`, all four callers pass them);
   replaced `shortfall` left no copy; nothing exists only for a test; fail loud
@@ -239,8 +278,10 @@ merge-only and own-cache credit rules cited around the change).
 
 ## Test Plan
 
-- `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts` (new, 23
-  tests). Measured footprint (7): a lane whose build left 42.1 GB (84.5 → 42.4
+- `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts` (new, 28
+  tests). Measured footprint (9): the shared-clone claim scan defers after a
+  lane's measurement with the lane's cache gone, and another repository is not
+  deferred; a lane whose build left 42.1 GB (84.5 → 42.4
   GB) or 38.7 GB (77.6 → 38.9 GB) is refused a repeat start on the same space
   and its claim deferred, and admitted on a 200 GB host; an incremental step
   whose cache is still there is admitted; an unreadable cache root is logged
@@ -260,31 +301,40 @@ merge-only and own-cache credit rules cited around the change).
   during maintenance's listing protects the cache and makes maintenance
   merge-only; an admission waits for an in-progress removal of its own cache;
   the pre-removal re-check keeps a cache whose lane took a hold mid-prune; both
-  incident cycles replayed. The healthy-host and no-hold tests pass on base by
+  incident cycles replayed. Maintenance hold (3): an agent started after an
+  admitted maintenance build is refused at 83 GB and admitted after the release;
+  a 200 GB host admits both; a refused maintenance admission and a non-cargo
+  checkout hold nothing. The healthy-host and no-hold tests pass on base by
   design (they guard against over-deferring).
+- `worker/deno/tests/heavy_build_gate_3178_test.ts` and
+  `milestone_presync_merge_only_4326_test.ts` each gain one test (the other
+  tests in them are unchanged; the presync file's `runPresync` helper takes an
+  optional extra-arguments parameter): the sweep releases the gate's hold when a
+  repository's pass ends, built or deferred; the presync releases it after a
+  landed sync, a deferral and a throwing sync.
 - `worker/deno/tests/host_disk_root_age_5797_test.ts` (new): the age wording
   (red on base); the unmeasured and failed-refresh cases pin unchanged wording
   and pass on base.
-- No existing test was edited.
-- On the head: the two new files plus `heavy_build_gate_3178`,
-  `_agent_release_5105`, `_in_flight_4413`, `_in_flight_4423`,
-  `_reservations_5105`, `quality_gate_cargo_headroom_5739`,
-  `execute_phase_host_disk_park_5077`, `claude_runner_host_disk_4390`,
-  `ephemeral_root_telemetry_5105`, `host_disk_test.ts` and
-  `cargo_claim_deferral_4540`: `ok | 146 passed | 0 failed`. `deno check` on the
-  three changed lib files and `deno lint` clean.
-- After the measured footprint was added: the concurrent-holds file (23 tests),
-  `host_disk_root_age_5797`, `execute_phase_host_disk_park_5077`,
-  `claude_runner_host_disk_4390`, `cargo_claim_deferral_4540` and the
-  `heavy_build_gate_3178` / `_in_flight_*` / `_agent_release_5105` /
-  `_reservations_5105` files: `ok | 105 passed | 0 failed`;
-  `quality_gate_cargo_headroom_5739` and `ephemeral_root_telemetry_5105`:
-  `ok |
-  25 passed | 0 failed`; `deno check` and `deno lint` clean on the
-  changed files. A wider run that also included `host_disk_test.ts` hung past 10
-  minutes and was stopped, so `host_disk_test.ts` was not re-run after this
-  change, which does not touch `host_disk.ts`. The quality gate below predates
-  the measured footprint; the worker re-runs it.
+- No test that exists on `main` was edited. Two tests this branch added earlier
+  changed: the in-progress-removal test (call-order assertions replaced by
+  admission and state assertions, see the standards review) and the presync
+  file's `runPresync` helper (an optional extra-arguments parameter).
+- On the head, run in this container: the concurrent-holds file (28 tests),
+  `host_disk_root_age_5797`, `heavy_build_gate_3178` and
+  `milestone_presync_merge_only_4326` (74 passed, 0 failed), then every
+  `milestone_*`, `heavy_build_gate*`, `claude_runner*`, `cargo_claim*`,
+  `execute_phase_host_disk*`, `quality_gate_cargo*`, `ephemeral_root*` and
+  `host_disk_root*` test file: 2105 passed, 1 failed, 1 ignored. The one failure,
+  `milestone_sync_gate_repair_test.ts::syncMilestoneBranchWithDefault - a clean
+  merge's compiler failure is repaired before delivery`, fails at its push step
+  on a `deno fmt --check` pre-push in its own temporary repository ("Found 1 not
+  formatted file"); this diff does not touch that path, and it was not run on
+  `main` here, so CI on the pushed head decides. `host_disk_test.ts` was not run
+  (it hung past 10 minutes earlier and this diff does not touch `host_disk.ts`
+  after the earlier commits). `deno lint` on `lib` and `tests` and `deno check`
+  on `lib/*.ts` and the three changed test files are clean.
+- The quality gate below predates this round's changes; CI and the worker re-run
+  it.
 - `./quality.sh < /dev/null` on the earlier head: exit 0,
   `Result: PASSED (with skipped
   checks)`; every stage passed, `deno tests`

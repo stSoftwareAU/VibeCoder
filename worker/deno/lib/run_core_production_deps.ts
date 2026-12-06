@@ -582,6 +582,7 @@ import {
   hostDiskLaunchStopReason,
   readHostDiskReservationsForProbe,
   registerHeavyBuildDiskProbe,
+  releaseCargoBuildHeadroom,
   releaseCheckoutTargetDirs,
 } from "./heavy_build_gate.ts";
 import { syncWithMergeOnlyBindings } from "./milestone_merge_only.ts";
@@ -7518,8 +7519,17 @@ async function syncMilestoneBranchesFn(
     // build and test; below the host floor it waits. The clone's ephemeral
     // target dirs go when the pass ends rather than at the relaunch. Issue
     // #4326: over the ephemeral cargo budget the sync lands without the build.
+    // Issue #5797: an admitted sync holds its headroom until the repository's
+    // pass ends, so an agent admitted meanwhile does not count the same space.
     heavyBuildGateFn: (repo) =>
-      heavyBuildAdmission(`${workDir}/${repo.split("/")[1]}`),
+      heavyBuildAdmission(
+        `${workDir}/${repo.split("/")[1]}`,
+        undefined,
+        { holdHeadroom: true },
+      ),
+    releaseBuildHoldFn: (repo) => {
+      releaseCargoBuildHeadroom(`${workDir}/${repo.split("/")[1]}`);
+    },
     releaseBuildArtefactsFn: async (repo) => {
       if (!workVolumeTrimRefusedForLaunch()) return;
       const released = await releaseCheckoutTargetDirs(

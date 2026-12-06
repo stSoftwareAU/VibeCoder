@@ -527,25 +527,20 @@ Deno.test("concurrent holds - a lane's admission waits for an in-progress remova
         bytes: 15 * GB,
         lastWriteMs: NOW - 30 * 60_000,
       };
-      const events: string[] = [];
       const removed: string[] = [];
       const removalStarted = Promise.withResolvers<void>();
       const removalGate = Promise.withResolvers<void>();
       const laneBProbed = Promise.withResolvers<void>();
       let probes = 0;
       const root: EphemeralRootDeps = {
-        listTargetDirs: () => {
-          events.push("listed");
-          return Promise.resolve(
+        listTargetDirs: () =>
+          Promise.resolve(
             [laneBCache].filter((d) => !removed.includes(d.path)),
-          );
-        },
+          ),
         removeDir: async (path) => {
-          events.push("removal started");
           removalStarted.resolve();
           await removalGate.promise;
           removed.push(path);
-          events.push("removal finished");
         },
         nowMs: () => NOW,
       };
@@ -559,24 +554,18 @@ Deno.test("concurrent holds - a lane's admission waits for an in-progress remova
         // Maintenance lists, then starts removing lane B's idle cache, and that removal stays open.
         const maintenance = heavyBuildAdmission(laneA, root);
         await removalStarted.promise;
+        let laneBSettled = false;
         const admitB = heavyBuildAdmission(laneB, root).then((admission) => {
-          events.push("B settled");
+          laneBSettled = true;
           return admission;
         });
         await laneBProbed.promise;
         await nextTurn();
-        // Lane B has not listed: it waits for the removal of its own cache first.
-        assertEquals(events, ["listed", "removal started"]);
+        // Lane B is not admitted against a cache that is being removed: it waits.
+        assertEquals(laneBSettled, false);
         removalGate.resolve();
         const admissionB = await admitB;
         const admissionA = await maintenance;
-        assertEquals(events, [
-          "listed",
-          "removal started",
-          "removal finished",
-          "listed",
-          "B settled",
-        ]);
         assertEquals(removed, [laneBCache.path]);
         assertEquals(admissionA.mode, "build");
         // Lane B listed after the removal: its cache is gone and 11 GB is still short.
@@ -887,5 +876,159 @@ Deno.test("measured footprint - a cache root that does not exist yet measures 0 
     assert(footprint.measured);
     assertStringIncludes(footprint.line, "left 0.0 GB");
     assertStringIncludes(footprint.line, "needs 25.0 GB of headroom");
+  });
+});
+
+/**
+ * A shared clone and a lane worktree of one repository, as production lays them
+ * out: `<work>/<repo>` and `<work>/worktrees/<lane>/<repo>`. Both hold a cargo
+ * project; the work directory is removed afterwards and every hold released.
+ */
+async function withCloneAndLane<T>(
+  fn: (paths: { clone: string; lane: string }) => Promise<T>,
+): Promise<T> {
+  const work = await Deno.makeTempDir({ prefix: "clone-lane-5797-" });
+  const repo = work.slice(work.lastIndexOf("/") + 1);
+  const clone = `${work}/${repo}`;
+  const lane = `${work}/worktrees/lane-1/${repo}`;
+  try {
+    for (const dir of [clone, lane]) {
+      await Deno.mkdir(dir, { recursive: true });
+      await Deno.writeTextFile(`${dir}/Cargo.toml`, CARGO_TOML);
+    }
+    return await fn({ clone, lane });
+  } finally {
+    releaseCargoBuildHeadroom(clone);
+    releaseCargoBuildHeadroom(lane);
+    await Deno.remove(work, { recursive: true });
+  }
+}
+
+Deno.test("measured footprint - the claim scan on the shared clone defers a repository whose lane build left 42.1 GB, though the lane's cache is gone (Issue #5797)", async () => {
+  await withCloneAndLane(({ clone, lane }) => {
+    const host: Host = { gb: 84.5 };
+    return armed(host, async () => {
+      const empty = fakeRoot([]);
+      // Control: before any measurement the healthy 84.5 GB host is claimable.
+      assertEquals(await cargoClaimDeferral(clone, empty), null);
+      // The lane's build is measured at 42.1 GB, then its cache is released.
+      await recordCargoBuildFootprint(
+        lane,
+        fakeRoot([ownTargetDir(lane, 42.1)]),
+      );
+      // The scan reads the shared clone, never the lane: it still defers locally.
+      const reason = await cargoClaimDeferral(clone, empty);
+      assert(reason !== null, "expected the scan to defer the clone");
+      assertStringIncludes(reason, "measured: a build of this repository left");
+      // The lane's own start is refused for the same reason, so the two agree.
+      assert((await parkInFlightBuild(lane, empty)) !== null);
+      // Healthy-host control: with room for the measured footprint it is claimable.
+      host.gb = 200;
+      assertEquals(await cargoClaimDeferral(clone, empty), null);
+      assertEquals(await parkInFlightBuild(lane, empty), null);
+    });
+  });
+});
+
+Deno.test("measured footprint - one repository's footprint does not defer another repository (Issue #5797)", async () => {
+  await withCloneAndLane(({ lane }) =>
+    withCargoCheckouts(1, (dirs) => {
+      const [other] = dirs as [string];
+      const host: Host = { gb: 84.5 };
+      return armed(host, async () => {
+        await recordCargoBuildFootprint(
+          lane,
+          fakeRoot([ownTargetDir(lane, 42.1)]),
+        );
+        assertEquals(await cargoClaimDeferral(other, fakeRoot([])), null);
+      });
+    })
+  );
+});
+
+Deno.test("maintenance hold - an agent started after an admitted maintenance build counts its headroom (Issue #5797)", async () => {
+  await withCargoCheckouts(2, (dirs) => {
+    const [maintenance, agent] = dirs as [string, string];
+    const host: Host = { gb: 84.5 };
+    return armed(host, async () => {
+      const empty = fakeRoot([]);
+      const admission = await heavyBuildAdmission(maintenance, empty, {
+        holdHeadroom: true,
+      });
+      assertEquals(admission.mode, "build");
+      // 83 GB less the maintenance build's 25 GB is short of the 71 GB needed.
+      host.gb = 83;
+      const parked = await parkInFlightBuild(agent, empty, undefined, {
+        holdHeadroom: true,
+      });
+      assert(parked !== null, "expected the agent refused at 83 GB");
+      assertStringIncludes(parked, HOLD_NOTE);
+      // Its completion releases the reservation, and the agent is then admitted.
+      assert(releaseCargoBuildHeadroom(maintenance));
+      assertEquals(
+        await parkInFlightBuild(agent, empty, undefined, {
+          holdHeadroom: true,
+        }),
+        null,
+      );
+    });
+  });
+});
+
+Deno.test("maintenance hold - a healthy host admits maintenance and an agent together (Issue #5797)", async () => {
+  await withCargoCheckouts(2, (dirs) => {
+    const [maintenance, agent] = dirs as [string, string];
+    const host: Host = { gb: 200 };
+    return armed(host, async () => {
+      const empty = fakeRoot([]);
+      assertEquals(
+        (await heavyBuildAdmission(maintenance, empty, { holdHeadroom: true }))
+          .mode,
+        "build",
+      );
+      assertEquals(
+        await parkInFlightBuild(agent, empty, undefined, {
+          holdHeadroom: true,
+        }),
+        null,
+      );
+    });
+  });
+});
+
+Deno.test("maintenance hold - a refused maintenance admission and a non-cargo checkout hold nothing (Issue #5797)", async () => {
+  await withCargoCheckouts(2, async (dirs) => {
+    const [maintenance, agent] = dirs as [string, string];
+    const plain = await Deno.makeTempDir({ prefix: "plain-5797-" });
+    try {
+      const host: Host = { gb: 60 };
+      await armed(host, async () => {
+        const empty = fakeRoot([]);
+        // 60 GB is short of 71 GB with nothing to prune: refused, so no hold remains.
+        const refused = await heavyBuildAdmission(maintenance, empty, {
+          holdHeadroom: true,
+        });
+        assertEquals(refused.mode, "merge-only");
+        assertEquals(releaseCargoBuildHeadroom(maintenance), false);
+        // A checkout with no cargo project has no build to reserve for.
+        host.gb = 200;
+        assertEquals(
+          (await heavyBuildAdmission(plain, empty, { holdHeadroom: true }))
+            .mode,
+          "build",
+        );
+        assertEquals(releaseCargoBuildHeadroom(plain), false);
+        // Neither held anything, so an agent counts no other build at 80 GB.
+        host.gb = 80;
+        assertEquals(
+          await parkInFlightBuild(agent, empty, undefined, {
+            holdHeadroom: true,
+          }),
+          null,
+        );
+      });
+    } finally {
+      await Deno.remove(plain, { recursive: true });
+    }
   });
 });

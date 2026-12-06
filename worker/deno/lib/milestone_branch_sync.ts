@@ -477,6 +477,12 @@ export interface MilestoneBranchSyncDeps {
    */
   heavyBuildGateFn?: (repo: string) => Promise<HeavyBuildAdmission>;
   /**
+   * Release the headroom {@link heavyBuildGateFn} held for a repository's pass
+   * (Issue #5797). Called when the repository's pass ends, whatever the
+   * outcome and whether or not a sync ran; must not throw.
+   */
+  releaseBuildHoldFn?: (repo: string) => void;
+  /**
    * Release the build artefacts a repository's pass left in the ephemeral
    * cargo root once the pass is over, rather than leaving them to the
    * relaunch (Issue #3178). Called only when a sync ran; best-effort.
@@ -3604,6 +3610,7 @@ export async function syncMilestoneBranches(
         `Milestone branch sync failed for ${repo}: ${message}`,
       );
     } finally {
+      deps.releaseBuildHoldFn?.(repo);
       if (builtInClone && deps.releaseBuildArtefactsFn) {
         await deps.releaseBuildArtefactsFn(repo).catch((err) =>
           logAt(
