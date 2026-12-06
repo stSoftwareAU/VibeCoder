@@ -9,8 +9,8 @@ one agent provider.
 
 ## This attempt
 
-- 2026-12-05T04:01:54Z — execute was parked at the host disk floor after 2474s;
-  0 uncommitted file(s) preserved; 2 commit(s) added to the branch
+- 2026-12-06T07:25:04Z — execute hit the Claude subscription usage limit after
+  2438s; 0 uncommitted file(s) preserved; 2 commit(s) added to the branch
 - Branch: `issue-5717-implement-fix-aware-dependency-audit-and-deduplica`
 - Wind-down notice: not delivered — the interruption arrived without warning
 
@@ -18,16 +18,15 @@ one agent provider.
 
 Commits this run added to the branch, newest first:
 
-- Compare retained yanked crate exposure and share the lookup rules (Issue
-  #5717)
-- Qualify retention of a yanked crate already on the base (Issue #5717)
+- Never cancel scheduled or manual audit runs mid-write (Issue #5717)
+- Serialise advisory tracking runs and stop pushes cancelling them (Issue #5717)
 
 The working tree was clean at the interruption — the work above is already
 committed on this branch.
 
 ## What remains
 
-The run was interrupted after 2474s, so it never reported completion: whatever
+The run was interrupted after 2438s, so it never reported completion: whatever
 the issue still asks for beyond the changes above is outstanding.
 
 Diff `issue-5717-implement-fix-aware-dependency-audit-and-deduplica` against its
@@ -48,6 +47,8 @@ a blocker it reported.
 
 Earlier runs on this issue were interrupted too:
 
+- 2026-12-05T04:01:54Z — execute was parked at the host disk floor after 2474s;
+  0 uncommitted file(s) preserved; 2 commit(s) added to the branch
 - 2026-12-03T10:58:41Z — execute timed out after 5422s; 0 uncommitted file(s)
   preserved; 12 commit(s) added to the branch
 - 2026-12-03T00:13:12Z — execute was parked at the host disk floor after 855s; 0
