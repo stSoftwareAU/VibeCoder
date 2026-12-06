@@ -1956,20 +1956,28 @@ build artefacts.
   such a step, up to the checkout's headroom (Issue #4423); a maintenance build gets no
   such credit. The issue-run quality gate, which builds no cargo itself, is
   parked only below the floor (Issue #5739).
-  An agent step admitted in a cargo checkout holds its headroom until the
-  agent run ends; a maintenance build (the milestone sweep's merge verification
-  and the issue run's pre-cut sync) holds it from its admission until the
-  repository's pass or the sync ends, so an agent admitted while it runs
-  subtracts it whichever started first. Every other cargo admission in the same worker (a step's park,
-  a maintenance build, a merge gate and the issue scan's dry run) subtracts the
-  headroom other checkouts hold, so concurrent lanes cannot each be admitted
-  against the same free space. The hold is taken provisionally before the
-  admission is decided and is dropped as soon as the admission refuses; a
+  Each admitted cargo build holds its checkout's headroom through a per-caller
+  hold. An agent run holds it until the run ends; the milestone sweep's merge
+  verification holds it until the repository's pass ends; the issue run's
+  pre-cut sync holds it until the sync ends; a PR merge-conflict resolution's
+  pre-push cargo checks hold it from admission until the checks pass, fail or
+  are refused, across repair rounds; and the security-fix discrimination's
+  cargo tests hold it until the discrimination run ends. A nested agent run in
+  the same checkout (for example a conflict-repair agent inside one of those
+  builds) takes its own hold and releases only that one, so the outer build's
+  hold lasts until the outer build ends. A run whose admission took no hold
+  releases nothing. The issue-run quality gate builds no cargo and takes no
+  hold. Every cargo admission in the same worker process subtracts the
+  headroom other checkouts hold, so concurrent lanes in one worker cannot each
+  be admitted against the same free space, whichever started first. Holds live
+  in the worker process only: separate worker processes or containers on one
+  host do not see each other's holds. The hold is taken provisionally before
+  the admission is decided and is dropped as soon as the admission refuses; a
   concurrent admission checked in that window counts it, which errs towards
-  deferring (Issue #5797). Holds are re-read after the cache root is listed and
-  again before each removal, so a lane admitted mid-check is never pruned and
-  its headroom is counted; a lane admitted while its own cache is being removed
-  waits for that removal to finish (Issue #5797).
+  deferring (Issue #5797). Holds are re-read after the cache root is listed
+  and again before each removal, so a lane admitted mid-check is never pruned
+  and its headroom is counted; a lane admitted while its own cache is being
+  removed waits for that removal to finish (Issue #5797).
   When a held agent run ends, the worker measures the target cache that
   checkout's build left and logs it (`cargo build in <checkout> left <n> GB in
   its target cache`, or `unavailable` with the cause when the cache root cannot

@@ -615,7 +615,6 @@ Deno.test("concurrent holds - a lane's admission waits for an in-progress remova
 Deno.test("concurrent holds - a re-check before each removal keeps a lane's cache that took a hold during the check (Issue #5797)", async () => {
   await withCargoCheckouts(3, (dirs) => {
     const [laneA, laneB, laneC] = dirs as [string, string, string];
-    const holdA = trackHold(newCargoBuildHold(laneA));
     const holdB = trackHold(newCargoBuildHold(laneB));
     const host: Host = { gb: 50 };
     return armed(host, async () => {
@@ -909,7 +908,6 @@ Deno.test("measured footprint - another lane subtracts the measured headroom a l
 Deno.test("measured footprint - a cache root that does not exist yet measures 0 GB and keeps the default headroom (Issue #5797)", async () => {
   await withCargoCheckouts(1, async (dirs) => {
     const [lane] = dirs as [string];
-    const holdLane = trackHold(newCargoBuildHold(lane));
     const footprint = await recordCargoBuildFootprint(lane, {
       ...fakeRoot([]),
       listTargetDirs: () => Promise.reject(new Deno.errors.NotFound("absent")),
