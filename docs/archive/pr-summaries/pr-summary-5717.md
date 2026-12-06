@@ -218,8 +218,7 @@ flowchart TD
     "an unrecognised advisory id is filed even when the listing is unreadable".
   - Pure test "splitLifecycleTrackedAlerts - lowest issue number wins and order
     is kept".
-  - The diff adds a `number,body,author` branch to `makeGhStub`, which existing
-    fixtures never reach. The `dependabotAlert` helper now derives `advisoryIds`
+  - The `dependabotAlert` helper now derives `advisoryIds`
     from the `ghsaId` a test passes, so existing tests that override only
     `ghsaId` keep their meaning. The only existing expectation that changed is
     noted under `dependabot_alerts_test.ts` below.
