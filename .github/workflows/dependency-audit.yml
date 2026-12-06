@@ -81,15 +81,16 @@ on:
 permissions:
   contents: read
 
-# Issue #2972: cancel superseded PR/push runs. Only the latest commit's
-# result matters for a check, so a per-event, per-ref group with
-# cancellation stops rapid pushes spawning parallel, redundant runs. The
-# event name is in the key because scheduled, manual and push runs all share
-# `refs/heads/main`: without it a push to main would cancel a scheduled or
-# manual run on that same ref (Issue #5717).
+# Issue #2972: superseded pull_request and push runs are cancelled. Only the
+# latest commit's result matters for a check, so a per-event, per-ref group
+# stops rapid pushes spawning parallel, redundant runs. Scheduled and manual
+# runs are never cancelled, because they run `advisory-tracking`, which a
+# cancel would stop partway through its issue writes. The event name is in the
+# key so a push to main cannot cancel a scheduled or manual run on the same
+# `refs/heads/main` (Issue #5717).
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
   deno-audit:

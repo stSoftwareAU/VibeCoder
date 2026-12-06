@@ -204,7 +204,14 @@ export function checkTrackingJob(workflow: Workflow): string[] {
   return out;
 }
 
-/** (i) advisory-tracking runs one at a time and is never cancelled mid-write. */
+/** The only workflow-level `cancel-in-progress` expression accepted. */
+export const ALLOWED_TOP_LEVEL_CANCEL =
+  "${{ github.event_name == 'pull_request' || github.event_name == 'push' }}";
+
+/**
+ * (i) advisory-tracking runs one at a time and is never cancelled mid-write,
+ * by its own job group or by a workflow-level group (allow-list, fail closed).
+ */
 export function checkTrackingConcurrency(workflow: Workflow): string[] {
   const job = workflow?.jobs?.["advisory-tracking"];
   if (!job) return ["advisory-tracking job is missing"];
@@ -237,15 +244,22 @@ export function checkTrackingConcurrency(workflow: Workflow): string[] {
       );
     }
   }
-  // A cancelling workflow-level group must not be shared across events, or a
-  // push to the default branch would cancel a scheduled or manual run.
+  // Workflow-level cancellation also stops the tracker mid-write, whatever the
+  // job-level setting says. GitHub expressions cannot be evaluated here, so
+  // only an allow-list passes: absent, literal false, or the one expression
+  // that cancels pull_request and push runs alone (keyed by event).
   const top = workflow?.concurrency;
   if (top && typeof top === "object") {
     const cancel = top["cancel-in-progress"];
-    if (
-      cancel !== undefined && cancel !== false &&
-      !String(top.group ?? "").includes("github.event_name")
-    ) {
+    if (cancel === undefined || cancel === false) return out;
+    const normalised = typeof cancel === "string"
+      ? cancel.trim().replace(/\s+/g, " ")
+      : undefined;
+    if (normalised !== ALLOWED_TOP_LEVEL_CANCEL) {
+      out.push(
+        `workflow-level cancel-in-progress must be false for schedule and workflow_dispatch runs (use ${ALLOWED_TOP_LEVEL_CANCEL}): a cancelled run stops advisory-tracking partway through its issue writes`,
+      );
+    } else if (!String(top.group ?? "").includes("github.event_name")) {
       out.push(
         "workflow concurrency group must include github.event_name so a push or pull_request run never cancels a scheduled or manual run",
       );

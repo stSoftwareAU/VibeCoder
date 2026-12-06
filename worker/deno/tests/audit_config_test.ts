@@ -475,10 +475,10 @@ Deno.test("invariant (d) - tracking on pull_request or a stray issues: write is 
 });
 
 Deno.test("invariant (i) - tracker runs are serialised and never cancelled", () => {
-  const TOP_BASE = {
-    group: "${{ github.workflow }}-${{ github.ref }}",
-    "cancel-in-progress": true,
-  };
+  const EXPR =
+    "${{ github.event_name == 'pull_request' || github.event_name == 'push' }}";
+  const EVENT_GROUP =
+    "${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}";
   // deno-lint-ignore no-explicit-any
   const build = (job?: unknown, top?: unknown): any => {
     const wf = validWorkflow();
@@ -490,13 +490,18 @@ Deno.test("invariant (i) - tracker runs are serialised and never cancelled", () 
 
   assertEquals(
     checkTrackingConcurrency(build(jobOk, {
-      group:
-        "${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}",
-      "cancel-in-progress": true,
+      group: EVENT_GROUP,
+      "cancel-in-progress": EXPR,
     })),
     [],
   );
   assertEquals(checkTrackingConcurrency(build("advisory-tracking")), []);
+  assertEquals(
+    checkTrackingConcurrency(
+      build(jobOk, { group: EVENT_GROUP, "cancel-in-progress": false }),
+    ),
+    [],
+  );
 
   const refused = (wf: unknown, substring: string) => {
     const out = checkTrackingConcurrency(wf);
@@ -512,12 +517,25 @@ Deno.test("invariant (i) - tracker runs are serialised and never cancelled", () 
     build({ group: "advisory-tracking", "cancel-in-progress": true }),
     "must not cancel in progress",
   );
-  refused(build(jobOk, TOP_BASE), "github.event_name");
-  assertEquals(
-    checkTrackingConcurrency(
-      build(jobOk, { ...TOP_BASE, "cancel-in-progress": false }),
-    ),
-    [],
+  refused(build({ "cancel-in-progress": false }), "non-blank string");
+  refused(build({ group: "  " }), "non-blank string");
+  refused(
+    build(jobOk, { group: EVENT_GROUP, "cancel-in-progress": true }),
+    "must be false for schedule and workflow_dispatch",
+  );
+  refused(
+    build(jobOk, {
+      group: "${{ github.workflow }}-${{ github.ref }}",
+      "cancel-in-progress": EXPR,
+    }),
+    "github.event_name",
+  );
+  refused(
+    build(jobOk, {
+      group: EVENT_GROUP,
+      "cancel-in-progress": "${{ github.event_name != 'schedule' }}",
+    }),
+    "must be false for schedule and workflow_dispatch",
   );
 });
 
