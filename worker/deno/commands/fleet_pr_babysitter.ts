@@ -39,7 +39,10 @@ import { type EnvLookup, processEnvLookup } from "../lib/env_lookup.ts";
 import { installConsoleRedaction } from "../lib/console_redaction.ts";
 import { runGhCommand } from "../lib/github.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
-import { trialMergeDeliveredFixCheck } from "../lib/git_pull.ts";
+import {
+  trialMergeAtReviewedHead,
+  trialMergeDeliveredFixCheck,
+} from "../lib/git_pull.ts";
 import { runGitArgv } from "../lib/git_timeout.ts";
 import {
   createWriteRepoAllowlistContext,
@@ -3278,7 +3281,12 @@ export async function fix(
         ...(pr.isCrossRepository === false &&
             !isFleetAuthor(pr.author.login, authors)
           ? {
-            trialMerge: async (head: string, base: string) => {
+            trialMerge: async (
+              head: string,
+              base: string,
+              _headSha: string,
+              baseSha: string,
+            ) => {
               if (head !== pr.headRefName || base !== pr.baseRefName) {
                 return {
                   ok: false as const,
@@ -3290,18 +3298,26 @@ export async function fix(
               });
               dir = await Deno.realPath(dir);
               await (deps.clone ?? cloneForRepair)(repo, dir);
-              const verdict = await (deps.trialMergeDeliveredFixCheck ??
-                trialMergeDeliveredFixCheck)(head, base, { cwd: dir });
-              if (!verdict.ok) return verdict;
-              const checkedHead = (await exec("git", [
-                "rev-parse",
-                "--verify",
-                "HEAD^{commit}",
-              ], dir)).trim();
-              return checkedHead === pr.headRefOid ? { ok: true as const } : {
-                ok: false as const,
-                detail: "PR head changed before trial",
-              };
+              return await trialMergeAtReviewedHead(
+                head,
+                base,
+                pr.headRefOid,
+                {
+                  cwd: dir,
+                  baseSha,
+                  readBase: (d) =>
+                    exec("git", [
+                      "rev-parse",
+                      "--verify",
+                      `refs/remotes/origin/${base}^{commit}`,
+                    ], d),
+                  ...(deps.trialMergeDeliveredFixCheck
+                    ? { check: deps.trialMergeDeliveredFixCheck }
+                    : {}),
+                  readHead: (d) =>
+                    exec("git", ["rev-parse", "--verify", "HEAD^{commit}"], d),
+                },
+              );
             },
           }
           : {}),

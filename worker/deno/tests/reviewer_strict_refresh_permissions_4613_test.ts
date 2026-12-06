@@ -38,10 +38,10 @@ for (const script of ["gate", "post", "post-shim"]) {
         const out = await new Deno.Command(Deno.execPath(), {
           args: [
             "run",
-            "--allow-run=gh,osascript",
+            "--allow-run=gh,git,osascript",
             "--allow-read",
             "--allow-write",
-            "--allow-env=HOME,XDG_STATE_HOME",
+            "--allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED",
             "--preload",
             new URL(
               "./fixtures/reviewer_strict_refresh_preload.ts",

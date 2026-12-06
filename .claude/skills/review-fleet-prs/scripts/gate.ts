@@ -24,7 +24,7 @@
 //
 // Each pass also rewrites summary.md in the log directory (see review_log.ts).
 //
-// Usage: deno run --allow-run=gh --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME gate.ts
+// Usage: deno run --allow-run=gh,git --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED gate.ts
 //          [--config=<path>] [--repo=<owner/name>] [--watch=<seconds>]
 //          [--sleep-first] [--limit=<n>] [--in-flight=<owner/name#n>,...]
 //          [--host=<name>]
@@ -1426,9 +1426,12 @@ export async function pass(
         );
       } else if (result) {
         failed[`${key} branch-update`] = pr.headRefOid;
-        const line = `${key} branch update failed: ${result.error}`;
+        const line = `${key} branch update ${
+          result.held ? "held for the delivered-fix check" : "failed"
+        }: ${result.error}`;
         upkeep.push(line);
-        console.error(line);
+        if (result.held) console.warn(line);
+        else console.error(line);
       }
     }
     // Rule 2's one exception (Issue #3142): a red dependency audit CI-fix
@@ -1730,7 +1733,8 @@ export async function fetchRepoTextAtRef(
     const emptyFile = body?.type === "file" && body.size === 0 &&
       body.encoding === "base64";
     if (
-      typeof body?.content !== "string" || (body.content === "" && !emptyFile) ||
+      typeof body?.content !== "string" ||
+      (body.content === "" && !emptyFile) ||
       (body.encoding !== undefined && body.encoding !== "base64")
     ) {
       throw new Error("no base64 content in the response");
