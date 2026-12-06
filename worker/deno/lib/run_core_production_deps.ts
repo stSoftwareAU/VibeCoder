@@ -4303,6 +4303,12 @@ export async function createProductionRunCoreDeps(
           issueCache,
           {
             watermarkPath: mergedReconcileWatermarkPath(workDir),
+            // Reserve GitHub capacity for issue claims, including the first
+            // cycle before a previous quota reading exists. Rotate so a
+            // repeatedly held-back PR cannot starve other repos or PRs.
+            maxPullRequests: 20,
+            maxGhCalls: 100,
+            rotation: Math.floor(Date.now() / 3_600_000),
             // Issue #1770: a child reopened by a milestone roll-back stays
             // reopened. Only the fleet's own roll-back marker suppresses the
             // close, so the maintenance author set is what is trusted here.
