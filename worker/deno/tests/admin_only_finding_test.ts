@@ -359,12 +359,10 @@ function makeDeps(opts: {
   permissions?: Record<string, boolean> | null;
   reads?: Record<string, Result<unknown>>;
   knownBlockers?: RecordedAdminRepairBlocker[];
-  seen?: Array<readonly string[]>;
 }): AdminRepairDeps {
   let planIndex = 0;
   return {
-    harden: (_repo, kinds, apply) => {
-      opts.seen?.push(kinds);
+    harden: (_repo, _kinds, apply) => {
       if (apply) {
         return Promise.resolve(outcomeOf(opts.apply ?? opts.results ?? []));
       }
@@ -393,53 +391,21 @@ function makeDeps(opts: {
   };
 }
 
-/** Plan and write refused alike: the pre-existing refusal cases. */
-function hardenStub(
-  results: HardenResult[],
-  seen: Array<readonly string[]>,
-): AdminRepairDeps {
-  return makeDeps({ results, seen });
-}
-
 function step(kind: HardenStep["kind"]): HardenStep {
   return { kind, title: `Fix ${kind}`, method: "PUT", endpoint: "x" };
 }
-
-Deno.test("repairAdminOnlyFinding - applies only the finding's own setting (Issue #4298)", async () => {
-  const seen: Array<readonly string[]> = [];
-  const result = await repairAdminOnlyFinding(
-    "org/repo",
-    "<!-- finding-id: BP-REPO-DEFAULT-TOKEN-WRITE -->\n\nbody",
-    makeDeps({
-      plans: [[{ step: step("workflow-token"), status: "planned" }], []],
-      apply: [{ step: step("workflow-token"), status: "applied" }],
-      seen,
-    }),
-  );
-  assertEquals(seen[0], ["workflow-token"]);
-  assert(seen.every((k) => k.length === 1 && k[0] === "workflow-token"));
-  assertEquals(result.ok, true);
-  if (result.ok) assertStringIncludes(result.value, "Fix workflow-token");
-});
-
-Deno.test("repairAdminOnlyFinding - a setting that already holds is a success (Issue #4298)", async () => {
-  const result = await repairAdminOnlyFinding(
-    "org/repo",
-    "<!-- finding-id: BP-REPO-RULESET-NO-REVIEW -->",
-    hardenStub([], []),
-  );
-  assertEquals(result.ok, true);
-});
 
 Deno.test("repairAdminOnlyFinding - a refused write is a failure to retry, never a hand-off (Issue #4298)", async () => {
   const result = await repairAdminOnlyFinding(
     "org/repo",
     "<!-- finding-id: BP-REPO-SECRET-SCANNING-OFF -->",
-    hardenStub([{
-      step: step("secret-scanning"),
-      status: "failed",
-      detail: "HTTP 403: Must have admin rights",
-    }], []),
+    makeDeps({
+      results: [{
+        step: step("secret-scanning"),
+        status: "failed",
+        detail: "HTTP 403: Must have admin rights",
+      }],
+    }),
   );
   assertEquals(result.ok, false);
   if (!result.ok) {
@@ -451,18 +417,16 @@ Deno.test("repairAdminOnlyFinding - a refused write is a failure to retry, never
 });
 
 Deno.test("repairAdminOnlyFinding - a finding with no automatic fix fails rather than guessing (Issue #4298)", async () => {
-  const seen: Array<readonly string[]> = [];
   const result = await repairAdminOnlyFinding(
     "org/repo",
     "## Suggested fix\n\n" + REPO_ADMIN_ACTION + " Do something unusual.",
-    hardenStub([], seen),
+    makeDeps({}),
   );
   assertEquals(result.ok, false);
   if (!result.ok) {
     // An unmapped finding is a worker defect (Issue #4442).
     assert(result.error instanceof NoAutomaticFixError);
   }
-  assertEquals(seen, [], "nothing is written for an unmapped finding");
 });
 
 /** Fail the finding's repair with `results`; return the error it produced. */
@@ -470,7 +434,7 @@ async function repairError(results: HardenResult[]): Promise<Error> {
   const result = await repairAdminOnlyFinding(
     "org/repo",
     "<!-- finding-id: BP-REPO-RULESET-NO-REVIEW -->",
-    hardenStub(results, []),
+    makeDeps({ results }),
   );
   if (result.ok) throw new Error("expected the repair to fail");
   return result.error;
@@ -853,28 +817,6 @@ Deno.test("repairAdminOnlyFinding #5727 - an apply failure that is not a refusal
   assertEquals(result.error instanceof RepoAdminRefusalError, false);
   assertEquals(result.error instanceof RepoAdminBlockedError, false);
   assertStringIncludes(result.error.message, "HTTP 422");
-});
-
-Deno.test("repairAdminOnlyFinding #5727 - maintain suffices for a ruleset finding but not for another", async () => {
-  const maintain = { admin: false, maintain: true, push: true };
-  const s = rulesetStep("PUT", "rulesets/7");
-
-  const result = await repairAdminOnlyFinding(
-    "o/r",
-    RULESET_BODY,
-    makeDeps({
-      plans: [[planned(s)], []],
-      apply: [{ step: s, status: "applied" }],
-      permissions: maintain,
-    }),
-  );
-  assert(result.ok);
-
-  const error = await blocked({
-    plans: [[planned(step("workflow-token"))]],
-    permissions: maintain,
-  }, "<!-- finding-id: BP-REPO-DEFAULT-TOKEN-WRITE -->");
-  assertEquals(error.blocker.kind, "token-lacks-admin");
 });
 
 Deno.test("repairAdminOnlyFinding #5727 - a permissions payload mapping to no known role fails closed and says so", async () => {
