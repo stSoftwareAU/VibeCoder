@@ -215,4 +215,7 @@ flowchart TD
 - `deno test --no-check -A` over `tests/alert_feed_template_test.ts`,
   `tests/alert_feed_dedup_test.ts`, `tests/advisory_track_test.ts` and
   `tests/advisory_identity_test.ts`: 88 passed, 0 failed.
-- `./quality.sh < /dev/null` — see the result line below.
+- `./quality.sh < /dev/null`: passed (exit 0), including deno tests, lint,
+  type check, fmt, semgrep, gitleaks and markdownlint. Two checks were skipped
+  by the gate itself: config integration (no `.config.json`) and checkov (no
+  checkov on PATH; the CI checkov job stays authoritative).
