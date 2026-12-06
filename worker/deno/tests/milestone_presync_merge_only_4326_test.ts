@@ -102,6 +102,7 @@ function runPresync(
   workDir: string,
   sync: IssueRunPresyncArgs["syncMilestoneBranchFn"],
   runAgentFn: IssueRunPresyncArgs["runAgentFn"],
+  extra: Partial<IssueRunPresyncArgs> = {},
 ) {
   return presyncMilestoneBranchForIssueRun(
     {
@@ -123,6 +124,7 @@ function runPresync(
           ok: true as const,
           value: { code: 0, stdout: "a".repeat(40), stderr: "" },
         }),
+      ...extra,
     } satisfies IssueRunPresyncArgs,
   );
 }
@@ -221,5 +223,58 @@ Deno.test("presync - a build admission hands the sync no merge-only gates and th
   } finally {
     await Deno.remove(tree, { recursive: true }).catch(() => {});
     await Deno.remove(workDir, { recursive: true }).catch(() => {});
+  }
+});
+
+Deno.test("presync - the headroom the merge's build held is released when the sync ends, however it ends (Issue #5797)", async () => {
+  const tree = await cargoTree();
+  const workDir = await Deno.makeTempDir({
+    prefix: "issue-5797-presync-work-",
+  });
+  try {
+    const agent = agentSpy();
+    let released = 0;
+    const releaseBuildHoldFn = () => {
+      released++;
+    };
+    // A sync that lands.
+    await runPresync(
+      { mode: "build" },
+      tree,
+      workDir,
+      recordingSync().fn,
+      agent.fn,
+      { releaseBuildHoldFn },
+    );
+    assertEquals(released, 1, "a landed sync releases its hold");
+    // A deferral by the admission: the merge never ran.
+    await runPresync(
+      { mode: "defer", reason: "below the floor" },
+      tree,
+      workDir,
+      recordingSync().fn,
+      agent.fn,
+      { releaseBuildHoldFn },
+    );
+    assertEquals(released, 2, "a deferred admission releases its hold");
+    // A sync that throws.
+    const throwing = (() =>
+      Promise.reject(
+        new Error("sync blew up"),
+      )) as unknown as IssueRunPresyncArgs[
+        "syncMilestoneBranchFn"
+      ];
+    await runPresync(
+      { mode: "build" },
+      tree,
+      workDir,
+      throwing,
+      agent.fn,
+      { releaseBuildHoldFn },
+    ).catch(() => undefined);
+    assertEquals(released, 3, "a throwing sync releases its hold");
+  } finally {
+    await Deno.remove(tree, { recursive: true });
+    await Deno.remove(workDir, { recursive: true });
   }
 });

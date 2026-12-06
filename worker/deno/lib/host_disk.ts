@@ -50,6 +50,7 @@ import {
   parseNumber,
   resolveSetting,
 } from "./config_precedence.ts";
+import { formatDuration } from "./logger.ts";
 import { runWithTimeout } from "./subprocess_timeout.ts";
 import {
   classifyWorkVolumeRatchet,
@@ -612,10 +613,13 @@ export class HostDiskMonitor {
   /** The launcher's largest-host-directories text, if it wrote one. */
   private largestDirs: string | undefined = undefined;
   /**
-   * Bytes the ephemeral cargo root holds on the container's own layer, fed by
-   * the work-volume report (Issue #5105); null = not measured.
+   * The ephemeral cargo root's last completed measurement: the bytes it holds
+   * on the container's own layer, fed by the work-volume report (Issue #5105),
+   * and when that figure was taken via this.now() (Issue #5797). One value, so
+   * the bytes and their timestamp cannot drift apart; null = not measured.
    */
-  private ephemeralCargoRootBytes: number | null = null;
+  private ephemeralCargoRootMeasurement: { bytes: number; at: number } | null =
+    null;
   /** Why the monitor's own refresh of the root failed; null when it did not. */
   private ephemeralCargoRootError: string | null = null;
   private ephemeralCargoRootSampleAt: number | undefined;
@@ -635,7 +639,9 @@ export class HostDiskMonitor {
    * estimate's detail names it instead. `null` means not measured.
    */
   recordEphemeralCargoRootBytes(bytes: number | null): void {
-    this.ephemeralCargoRootBytes = bytes;
+    this.ephemeralCargoRootMeasurement = bytes === null
+      ? null
+      : { bytes, at: this.now() };
     if (bytes !== null && bytes > this.ephemeralCargoRootPeakBytes) {
       this.ephemeralCargoRootPeakBytes = bytes;
     }
@@ -658,7 +664,7 @@ export class HostDiskMonitor {
       try {
         this.recordEphemeralCargoRootBytes(await measure());
       } catch (error) {
-        this.ephemeralCargoRootBytes = null;
+        this.ephemeralCargoRootMeasurement = null;
         this.ephemeralCargoRootError = error instanceof Error
           ? error.message
           : String(error);
@@ -673,23 +679,31 @@ export class HostDiskMonitor {
     });
   }
 
-  /** The launch-baseline detail's ephemeral-root suffix (Issue #5105). */
+  /**
+   * The launch-baseline detail's ephemeral-root suffix (Issue #5105). While a
+   * refresh is in progress the last completed figure is named with its age,
+   * so a figure recorded at cycle start cannot read as a current zero (Issue
+   * #5797).
+   */
   private ephemeralCargoRootDetail(): string {
     if (this.ephemeralCargoRootRefresh !== undefined) {
-      const last = this.ephemeralCargoRootBytes === null
+      const measurement = this.ephemeralCargoRootMeasurement;
+      const last = measurement === null
         ? "no completed measurement"
-        : `last measured ${formatGb(this.ephemeralCargoRootBytes)}`;
+        : `last measured ${formatGb(measurement.bytes)} ${
+          formatDuration(
+            Math.max(0, Math.round((this.now() - measurement.at) / 1000)),
+          )
+        } ago; growth since then is not measured yet`;
       return ` — ephemeral cargo root refresh in progress (${last}) on the container's own layer; its growth since the launcher's reading is not in this estimate (Issue #5105)`;
     }
     if (this.ephemeralCargoRootError !== null) {
       return ` — ephemeral cargo root unknown on the container's own layer: ${this.ephemeralCargoRootError}; its growth since the launcher's reading is not in this estimate (Issue #5105)`;
     }
-    if (
-      this.ephemeralCargoRootBytes === null ||
-      this.ephemeralCargoRootBytes <= 0
-    ) return "";
+    const measurement = this.ephemeralCargoRootMeasurement;
+    if (measurement === null || measurement.bytes <= 0) return "";
     return ` — ephemeral cargo root ${
-      formatGb(this.ephemeralCargoRootBytes)
+      formatGb(measurement.bytes)
     } on the container's own layer; its growth since the launcher's reading is not in this estimate (Issue #5105)`;
   }
 
@@ -785,7 +799,7 @@ export class HostDiskMonitor {
       (this.ephemeralCargoRootApplies?.() ?? true) &&
       (this.ephemeralCargoRootRefresh !== undefined ||
         this.ephemeralCargoRootError !== null ||
-        this.ephemeralCargoRootBytes === null)
+        this.ephemeralCargoRootMeasurement === null)
     ) return undefined;
     return this.workVolumeGrowthTotal + this.ephemeralCargoRootPeakBytes;
   }

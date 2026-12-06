@@ -707,6 +707,30 @@ Deno.test("syncMilestoneBranches - a host above its floor syncs as before, then 
   assertEquals(released, ["stSoftwareAU/GRQ-AutoTrader"]);
 });
 
+Deno.test("syncMilestoneBranches - the headroom the gate held is released when the repository's pass ends, built or deferred (Issue #5797)", async () => {
+  for (const mode of ["build", "defer"] as const) {
+    const released: string[] = [];
+    await syncMilestoneBranches(sweepDeps(
+      {
+        heavyBuildGateFn: () =>
+          Promise.resolve<HeavyBuildAdmission>(
+            mode === "build" ? { mode } : { mode, reason: "below the floor" },
+          ),
+        releaseBuildHoldFn: (repo: string) => {
+          released.push(repo);
+        },
+      },
+      [],
+      [],
+    ));
+    assertEquals(
+      released,
+      ["stSoftwareAU/GRQ-AutoTrader"],
+      `${mode}: the hold is released once`,
+    );
+  }
+});
+
 Deno.test("syncMilestoneBranches - a level branch is not deferred: there is nothing to build", async () => {
   const synced: string[] = [];
   const logs: string[] = [];

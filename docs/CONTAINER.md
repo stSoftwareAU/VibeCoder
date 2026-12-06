@@ -1375,7 +1375,7 @@ floor. The 25 GB is admission headroom that the running work may consume;
 requiring it afresh on every poll killed admitted agents at 66.4 GB free on
 a host with a 46 GB floor (Issue #4390). The next build step still needs the
 admission budget, less what the checkout's own target directories already
-hold (capped at the 25 GB, so the floor is never relaxed): its build is
+hold (capped at the checkout's headroom, so the floor is never relaxed): its build is
 incremental, and a run that was admitted and built is not refused a later
 step for the space its own build used (Issue #4423). Active polling does not
 prune other checkouts.
@@ -1953,12 +1953,40 @@ build artefacts.
   checkout that holds a cargo project; a checkout with no cargo project is
   held to the floor only, and nothing is pruned for its step (Issue #4413).
   The cargo checkout's own target directories count towards the headroom for
-  such a step, up to the 25 GB (Issue #4423); a maintenance build gets no
+  such a step, up to the checkout's headroom (Issue #4423); a maintenance build gets no
   such credit. The issue-run quality gate, which builds no cargo itself, is
   parked only below the floor (Issue #5739).
+  An agent step admitted in a cargo checkout holds its headroom until the
+  agent run ends; a maintenance build (the milestone sweep's merge verification
+  and the issue run's pre-cut sync) holds it from its admission until the
+  repository's pass or the sync ends, so an agent admitted while it runs
+  subtracts it whichever started first. Every other cargo admission in the same worker (a step's park,
+  a maintenance build, a merge gate and the issue scan's dry run) subtracts the
+  headroom other checkouts hold, so concurrent lanes cannot each be admitted
+  against the same free space. The hold is taken provisionally before the
+  admission is decided and is dropped as soon as the admission refuses; a
+  concurrent admission checked in that window counts it, which errs towards
+  deferring (Issue #5797). Holds are re-read after the cache root is listed and
+  again before each removal, so a lane admitted mid-check is never pruned and
+  its headroom is counted; a lane admitted while its own cache is being removed
+  waits for that removal to finish (Issue #5797).
+  When a held agent run ends, the worker measures the target cache that
+  checkout's build left and logs it (`cargo build in <checkout> left <n> GB in
+  its target cache`, or `unavailable` with the cause when the cache root cannot
+  be read, never 0 GB). A repository whose build left more than 25 GB needs that
+  much headroom from then on, in every lane and in the shared clone the scan
+  reads (the repository's headroom: 25 GB, or its measured footprint if larger,
+  keyed by the checkout path's final segment), for its own admission, its hold and the issue scan's
+  dry run, so a build that outgrew the default is not started again on
+  the same space and the scan defers it locally. The largest figure is kept
+  until the worker restarts; the bytes already in the checkout's cache still
+  count towards it (own-cache credit stays per checkout), so an incremental step
+  is not refused (Issue #5797).
   Short of the headroom, other checkouts' target directories are pruned,
-  largest first, skipping any written to in the last 20 minutes and the
-  building checkout's own incremental cache. The report separates own, recent
+  largest first, skipping any written to in the last 20 minutes, any whose
+  checkout holds headroom (its agent run is live, however long ago the cache
+  was last written; Issue #5797) and the building checkout's own incremental
+  cache. The report separates own, recent
   sibling and idle sibling cache sizes. A missing cache root is empty; other
   read errors remain visible. Dry runs explicitly report that no files were
   removed, and deleted guest bytes are labelled reusable inside the guest,
@@ -2064,7 +2092,10 @@ caches 0.6 GB · other 0.2 GB
   refresh starts and the detail and floor-trip log say nothing about the root. Forced build probes cannot bypass the refresh throttle: there is
   one walk in flight, followed by a quiet sample interval (60 s by default).
   While it runs, the detail says `refresh in progress` and labels any earlier
-  figure as `last measured`. The next probing check after completion names
+  figure as `last measured` with its age, and says growth since then is not
+  measured yet, so a figure from the start of the cycle (often 0.0 GB just
+  after the release) is not read as the current size (Issue #5797). The next
+  probing check after completion names
   the new figure, or `unknown` with the cause if the refresh failed. Where
   the trim is honoured the work-volume line is unchanged.
 

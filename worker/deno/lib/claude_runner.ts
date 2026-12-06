@@ -35,6 +35,8 @@ import {
   inFlightHostDiskGateEnabled,
   parkInFlightBuild,
   parkRunningBuild,
+  recordCargoBuildFootprint,
+  releaseCargoBuildHeadroom,
 } from "./heavy_build_gate.ts";
 import {
   GUEST_MEMORY_HANDLE_KILL,
@@ -1377,10 +1379,20 @@ export async function scanAgentCiCargoChecks(
 export async function runClaudeWithTimeout(
   options: RunClaudeOptions,
 ): Promise<Result<ClaudeExecutionResult>> {
-  return await withLifecycleInvocation(
-    options,
-    () => runClaudeWithTimeoutBody(options),
-  );
+  try {
+    return await withLifecycleInvocation(
+      options,
+      () => runClaudeWithTimeoutBody(options),
+    );
+  } finally {
+    // The headroom an admitted cargo build held lasts only for this run, and
+    // the cache its build left sets that checkout's next headroom (Issue #5797).
+    if (options.cwd && releaseCargoBuildHeadroom(options.cwd)) {
+      const footprint = await recordCargoBuildFootprint(options.cwd);
+      if (footprint.measured) options.logger?.info(footprint.line);
+      else options.logger?.warn(footprint.line);
+    }
+  }
 }
 
 async function runClaudeWithTimeoutBody(
@@ -1462,6 +1474,7 @@ async function runClaudeWithTimeoutBody(
           (sessionTimeoutSeconds - MIN_AGENT_SESSION_SECONDS) * 1000,
           clock,
         ),
+        { holdHeadroom: true },
       );
     if (park) {
       return { ok: false, error: new HostDiskParkError(park, false) };
