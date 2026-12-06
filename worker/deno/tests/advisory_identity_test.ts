@@ -13,6 +13,7 @@
 import { assert, assertEquals, assertThrows } from "@std/assert";
 import {
   type AdvisoryObservation,
+  dependabotDependencyKey,
   dependencyKey,
   groupByAdvisory,
   maxSeverity,
@@ -173,4 +174,13 @@ Deno.test("groupByAdvisory joins transitively within one key only", () => {
   const groups = groupByAdvisory(items, (i) => i);
   assertEquals(groups.map((g) => g.length).sort(), [1, 3]);
   assertEquals(groups.find((g) => g.length === 1)![0]!.key, "npm:b");
+});
+
+Deno.test("dependabotDependencyKey maps Dependabot ecosystems to lifecycle keys", () => {
+  assertEquals(dependabotDependencyKey("npm", "lodash"), "npm:lodash");
+  assertEquals(dependabotDependencyKey("Rust", "serde"), "crates.io:serde");
+  assertEquals(dependabotDependencyKey(" npm ", " lodash "), "npm:lodash");
+  assertEquals(dependabotDependencyKey("pip", "requests"), null);
+  assertEquals(dependabotDependencyKey("npm", "  "), null);
+  assertEquals(dependabotDependencyKey("rust", ""), null);
 });

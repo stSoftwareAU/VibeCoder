@@ -31,6 +31,14 @@
  *     every open `alert-feed` issue's markers back and skips any alert whose
  *     fingerprint is already open, so a re-run over the same alerts files
  *     nothing.
+ *   - **Advisory-lifecycle dedup (Issue #5717).** A Dependabot alert whose
+ *     advisory id and dependency (`npm:<package>`, or `crates.io:<crate>` for
+ *     Dependabot's `rust` ecosystem) an open advisory tracking issue already
+ *     covers is not filed again; the summary notes the covering issue. Only
+ *     tracking issues by trusted authors count, and the listing is the
+ *     tracker's own ({@link listTrackedAdvisories}). It is read only when an
+ *     alert could be covered; a listing failure fails the run and files
+ *     nothing, rather than risk a duplicate on an unread listing.
  *   - **Label-ensure first.** The `alert-feed` label is not seeded anywhere
  *     else, so `runTask` ensures it exists before any filing.
  *   - **Fail-loud.** A fetcher `error` (network / 5xx / malformed) forces a
@@ -90,6 +98,17 @@ import {
   fenceUntrustedIssueText,
   scrubUntrustedText,
 } from "../prompt_delimiter.ts";
+import {
+  dependabotDependencyKey,
+  normaliseAdvisoryId,
+  sharesAdvisory,
+} from "../advisory_identity.ts";
+import type { TrackedAdvisory } from "../advisory_lifecycle.ts";
+import {
+  DEFAULT_TRUSTED_AUTHORS,
+  type GhRunner,
+  listTrackedAdvisories,
+} from "../advisory_track.ts";
 import type { Result } from "../../types.ts";
 
 // ---------------------------------------------------------------------------
@@ -209,6 +228,42 @@ export interface AlertFeedTemplateDeps {
   fetchCodeScanningAlertsFn?: (
     repo: string,
   ) => Promise<CodeScanningAlertsResult>;
+  /**
+   * Open advisory-lifecycle tracking issues (Issue #5717). Defaults to the
+   * tracker's own listing through `ghCommandFn`; throws when unreadable.
+   */
+  listTrackedAdvisoriesFn?: (repo: string) => Promise<TrackedAdvisory[]>;
+}
+
+/**
+ * Split Dependabot alerts into those the advisory lifecycle does not yet track
+ * and those an open tracking issue already covers (same dependency key and a
+ * shared advisory id; the lowest issue number is reported). Order of
+ * `untracked` is preserved. Pure — no I/O.
+ */
+export function splitLifecycleTrackedAlerts(
+  alerts: readonly DependabotAlert[],
+  tracked: readonly TrackedAdvisory[],
+): {
+  untracked: DependabotAlert[];
+  trackedBy: { alert: DependabotAlert; issueNumber: number }[];
+} {
+  const untracked: DependabotAlert[] = [];
+  const trackedBy: { alert: DependabotAlert; issueNumber: number }[] = [];
+  for (const alert of alerts) {
+    const key = dependabotDependencyKey(alert.ecosystem, alert.packageName);
+    const numbers = key === null ? [] : tracked
+      .filter((t) =>
+        t.dependencyKey === key && sharesAdvisory([alert.ghsaId], t.aliases)
+      )
+      .map((t) => t.issueNumber);
+    if (numbers.length === 0) {
+      untracked.push(alert);
+    } else {
+      trackedBy.push({ alert, issueNumber: Math.min(...numbers) });
+    }
+  }
+  return { untracked, trackedBy };
 }
 
 // ---------------------------------------------------------------------------
@@ -543,6 +598,19 @@ export function createAlertFeedTemplate(
     ((repo) => defaultFetchDependabotAlerts(repo));
   const fetchCodeScanningAlertsFn = deps.fetchCodeScanningAlertsFn ??
     ((repo) => defaultFetchCodeScanningAlerts(repo));
+  const ghRunner: GhRunner = async (args) => {
+    try {
+      return { code: 0, stdout: await ghCommandFn(args), stderr: "" };
+    } catch (error: unknown) {
+      return {
+        code: 1,
+        stdout: "",
+        stderr: error instanceof Error ? error.message : String(error),
+      };
+    }
+  };
+  const listTrackedAdvisoriesFn = deps.listTrackedAdvisoriesFn ??
+    ((repo) => listTrackedAdvisories(repo, ghRunner, DEFAULT_TRUSTED_AUTHORS));
 
   async function buildIssueBody(opts: IdleTaskBodyOptions): Promise<string> {
     // Issue #2077: the wrapper body IS the prompt, fully substituted at file
@@ -605,11 +673,41 @@ export function createAlertFeedTemplate(
       ]);
 
       // 4. Collect findings + non-fatal feed notes + hard errors.
-      const { findings, feedNotes, errors } = collectAlertFindings(
+      //    Dependabot alerts an open advisory tracking issue already covers are
+      //    dropped first (Issue #5717); an unreadable listing throws, so the run
+      //    fails and files nothing.
+      let dependabotForFiling = dependabot;
+      const lifecycleNotes: string[] = [];
+      if (
+        dependabot.kind === "alerts" &&
+        dependabot.alerts.some((a) =>
+          dependabotDependencyKey(a.ecosystem, a.packageName) !== null &&
+          normaliseAdvisoryId(a.ghsaId) !== null
+        )
+      ) {
+        const tracked = await listTrackedAdvisoriesFn(opts.repo);
+        const { untracked, trackedBy } = splitLifecycleTrackedAlerts(
+          dependabot.alerts,
+          tracked,
+        );
+        dependabotForFiling = { kind: "alerts", alerts: untracked };
+        for (const { alert, issueNumber } of trackedBy) {
+          lifecycleNotes.push(
+            `Dependabot alert #${alert.number} (${
+              inlineAlertField(alert.ghsaId)
+            }, ${
+              inlineAlertField(alert.packageName)
+            }) is already tracked by advisory issue #${issueNumber}; not filed again.`,
+          );
+        }
+      }
+      const collected = collectAlertFindings(
         opts.repo,
-        dependabot,
+        dependabotForFiling,
         codeScanning,
       );
+      const { findings, errors } = collected;
+      const feedNotes = [...collected.feedNotes, ...lifecycleNotes];
 
       // 5. Read the known-open fingerprints and skip alerts that already have
       //    an open issue (per-alert dedup — Issue #3395).

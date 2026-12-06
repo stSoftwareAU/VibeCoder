@@ -33,6 +33,7 @@ import {
   createAlertFeedTemplate,
   renderAlertFeedSummary,
   renderAlertFindingBody,
+  splitLifecycleTrackedAlerts,
 } from "../lib/idle_task_templates/alert_feed_template.ts";
 import type {
   DependabotAlert,
@@ -51,6 +52,7 @@ import {
   handleIdleTaskIssue,
   type HandleIdleTaskIssueDeps,
 } from "../lib/idle_task_claim_handler.ts";
+import { renderTrackingMarker } from "../lib/advisory_lifecycle.ts";
 import type { Logger, Result } from "../types.ts";
 
 // ---------------------------------------------------------------------------
@@ -119,6 +121,12 @@ function makeGhStub(scenario: {
   dedup?: Array<{ number: number; body: string }>;
   createNumbers?: number[];
   wrapperOpen?: boolean;
+  /** Answer to the lifecycle tracker listing (`--json number,body,author`). */
+  tracker?: Array<{ number: number; body: string; author: string }>;
+  /** Throw this message on the tracker listing. */
+  trackerError?: string;
+  /** Raw listing override (e.g. a full page). */
+  trackerRaw?: string;
 }): { gh: (args: string[]) => Promise<string>; calls: string[][] } {
   const calls: string[][] = [];
   let snapshotCount = 0;
@@ -148,6 +156,21 @@ function makeGhStub(scenario: {
       return Promise.resolve(
         JSON.stringify(result.map((n) => ({ number: n }))),
       );
+    }
+    if (jsonField === "number,body,author") {
+      if (scenario.trackerError !== undefined) {
+        return Promise.reject(new Error(scenario.trackerError));
+      }
+      if (scenario.trackerRaw !== undefined) {
+        return Promise.resolve(scenario.trackerRaw);
+      }
+      return Promise.resolve(JSON.stringify(
+        (scenario.tracker ?? []).map((t) => ({
+          number: t.number,
+          body: t.body,
+          author: { login: t.author },
+        })),
+      ));
     }
     if (jsonField === "number,body") {
       return Promise.resolve(JSON.stringify(scenario.dedup ?? []));
@@ -526,4 +549,162 @@ Deno.test("alert-feed - claim handler dispatches wrapper to runTask", async () =
   assertEquals(result.handled, true);
   assertEquals(result.ok, true);
   assertEquals(result.summary, "no findings");
+});
+
+// ---------------------------------------------------------------------------
+// Advisory-lifecycle dedup (Issue #5717)
+// ---------------------------------------------------------------------------
+
+function trackerBody(key: string, aliases: string[]): string {
+  return renderTrackingMarker({
+    dependencyKey: key,
+    aliases,
+    state: "actionable",
+    firstSeen: "2026-12-01T00:00:00.000Z",
+    recheckAt: null,
+  }) + "\n- Advisory aliases: tracked";
+}
+
+async function runLifecycle(
+  alerts: DependabotAlert[],
+  scenario: Parameters<typeof makeGhStub>[0],
+) {
+  const { gh, calls } = makeGhStub(scenario);
+  const t = createAlertFeedTemplate({
+    ghCommandFn: gh,
+    loadPromptFn: okPrompt,
+    ensureLabelFn: okLabel,
+    fetchDependabotAlertsFn: () => Promise.resolve(dependabotResult(alerts)),
+    fetchCodeScanningAlertsFn: () => Promise.resolve(codeScanningResult([])),
+  });
+  const result = await t.runTask({
+    repo: "acme/widget",
+    workDir: "/tmp/work",
+    idleTaskIssueNumber: 1,
+  });
+  return { result, calls };
+}
+
+const trackerListings = (calls: string[][]): string[][] =>
+  calls.filter((c) => c.includes("number,body,author"));
+
+Deno.test("alert-feed lifecycle dedup - skips a tracked advisory, files the rest", async () => {
+  const { result, calls } = await runLifecycle(
+    [
+      dependabotAlert({ number: 1, ghsaId: "GHSA-2222-3333-4444" }),
+      dependabotAlert({ number: 2, ghsaId: "GHSA-5555-6666-7777" }),
+    ],
+    {
+      tracker: [{
+        number: 77,
+        author: "github-actions[bot]",
+        body: trackerBody("npm:lodash", ["GHSA-2222-3333-4444"]),
+      }],
+      snapshots: [[], [901]],
+    },
+  );
+  assertEquals(result.ok, true);
+  assertStringIncludes(result.summary, "already tracked by advisory issue #77");
+  const creates = createCalls(calls);
+  assertEquals(creates.length, 1);
+  assert(creates[0]!.join(" ").includes("GHSA-5555-6666-7777"));
+});
+
+Deno.test("alert-feed lifecycle dedup - an untrusted tracker author does not suppress", async () => {
+  const { result, calls } = await runLifecycle(
+    [dependabotAlert({ ghsaId: "GHSA-2222-3333-4444" })],
+    {
+      tracker: [{
+        number: 77,
+        author: "mallory",
+        body: trackerBody("npm:lodash", ["GHSA-2222-3333-4444"]),
+      }],
+    },
+  );
+  assertEquals(result.ok, true);
+  assertEquals(createCalls(calls).length, 1);
+});
+
+Deno.test("alert-feed lifecycle dedup - a different package does not suppress", async () => {
+  const { calls } = await runLifecycle(
+    [dependabotAlert({ ghsaId: "GHSA-2222-3333-4444" })],
+    {
+      tracker: [{
+        number: 77,
+        author: "github-actions[bot]",
+        body: trackerBody("npm:other", ["GHSA-2222-3333-4444"]),
+      }],
+    },
+  );
+  assertEquals(createCalls(calls).length, 1);
+});
+
+Deno.test("alert-feed lifecycle dedup - rust alerts match crates.io trackers", async () => {
+  const { result, calls } = await runLifecycle(
+    [dependabotAlert({
+      ghsaId: "GHSA-2222-3333-4444",
+      ecosystem: "rust",
+      packageName: "serde",
+    })],
+    {
+      tracker: [{
+        number: 12,
+        author: "app/github-actions",
+        body: trackerBody("crates.io:serde", ["GHSA-2222-3333-4444"]),
+      }],
+    },
+  );
+  assertEquals(result.ok, true);
+  assertStringIncludes(result.summary, "already tracked by advisory issue #12");
+  assertEquals(createCalls(calls).length, 0);
+});
+
+Deno.test("alert-feed lifecycle dedup - a failed listing fails closed", async () => {
+  const { result, calls } = await runLifecycle(
+    [dependabotAlert({ ghsaId: "GHSA-2222-3333-4444" })],
+    { trackerError: "HTTP 502: Bad Gateway" },
+  );
+  assertEquals(result.ok, false);
+  assertStringIncludes(result.summary, "HTTP 502: Bad Gateway");
+  assertEquals(createCalls(calls).length, 0);
+});
+
+Deno.test("alert-feed lifecycle dedup - a full listing page fails closed", async () => {
+  const full = Array.from({ length: 1000 }, (_, i) => ({
+    number: i + 1,
+    body: "",
+    author: { login: "someone" },
+  }));
+  const { result, calls } = await runLifecycle(
+    [dependabotAlert({ ghsaId: "GHSA-2222-3333-4444" })],
+    { trackerRaw: JSON.stringify(full) },
+  );
+  assertEquals(result.ok, false);
+  assertEquals(createCalls(calls).length, 0);
+});
+
+Deno.test("alert-feed lifecycle dedup - an untracked ecosystem never reads the listing", async () => {
+  const { result, calls } = await runLifecycle(
+    [dependabotAlert({ ecosystem: "pip", packageName: "requests" })],
+    { snapshots: [[], [5]] },
+  );
+  assertEquals(result.ok, true);
+  assertEquals(trackerListings(calls).length, 0);
+  assertEquals(createCalls(calls).length, 1);
+});
+
+Deno.test("splitLifecycleTrackedAlerts - lowest issue number wins and order is kept", () => {
+  const a = dependabotAlert({ number: 1, ghsaId: "GHSA-2222-3333-4444" });
+  const b = dependabotAlert({ number: 2, ghsaId: "GHSA-5555-6666-7777" });
+  const rec = (issueNumber: number) => ({
+    issueNumber,
+    dependencyKey: "npm:lodash",
+    aliases: ["GHSA-2222-3333-4444"],
+    state: "actionable" as const,
+    firstSeen: "2026-12-01T00:00:00.000Z",
+    recheckAt: null,
+  });
+  const out = splitLifecycleTrackedAlerts([a, b], [rec(9), rec(4)]);
+  assertEquals(out.untracked, [b]);
+  assertEquals(out.trackedBy, [{ alert: a, issueNumber: 4 }]);
 });
