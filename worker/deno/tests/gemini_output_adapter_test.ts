@@ -783,7 +783,6 @@ Deno.test({
       });
       assertEquals(status.availability, "unavailable");
       assertEquals(status.reason, "observed-authentication-failure");
-
     } finally {
       resetAutomaticProviderState();
       await Deno.remove(workDir, { recursive: true });
