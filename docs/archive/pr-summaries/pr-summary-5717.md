@@ -29,6 +29,7 @@ with the covering issue number.
 Earlier merged PRs #5765, #5782, #5794 and #5795 delivered the lifecycle, the
 tracker, non-regression qualification, the introduced-version check and
 yanked-pin retention. Several criteria are still partial or missing (see below).
+
 Part of #5717.
 
 ## Spec
@@ -76,8 +77,8 @@ Part of #5717.
   `qualifyMergeCandidate`) re-coded in workflow shell. That is a second copy of
   the rule in another language, so I left it for a design that keeps one owner.
 - Dependabot names Cargo crates `rust`: this is the GitHub advisory database's
-  ecosystem name. I did not observe a live alert in this run, because the
-  `gh` API was rate-limited.
+  ecosystem name. I did not observe a live alert in this run, because the `gh`
+  API was rate-limited.
 - Both reviewer agents failed on their configured model with
   `You've reached your Fable limit … (error type rate_limit, HTTP 429)`. I
   re-dispatched them on Opus with the same brief.
@@ -129,21 +130,21 @@ flowchart TD
   `worker/deno/tests/advisory_track_test.ts` (earlier PRs) — reviewer: missing —
   reason: this diff adds only one thing here. A deferred tracking issue is no
   longer shadowed by an `alert-feed` issue that would invite a repair run. The
-  deferral itself came from #5765. Still missing: a removal/replacement
-  proposal path and a remediation deadline, and the retained yanked recheck date
-  is not scheduled.
+  deferral itself came from #5765. Still missing: a removal/replacement proposal
+  path and a remediation deadline, and the retained yanked recheck date is not
+  scheduled.
 - **partial** — Tests: repeated observations dedup, cross-feed aliases,
   unfixable finding passes advisory qualification but files issue — evidence:
   `worker/deno/tests/alert_feed_template_test.ts::alert-feed lifecycle dedup - advisory ids match case-insensitively`,
   `worker/deno/tests/advisory_identity_test.ts::dependabotDependencyKey maps Dependabot ecosystems to lifecycle keys`
   — reviewer: partial — reason: there is no demonstration on a representative
-  Deno/Rust fleet repo, and no test of concurrent filing across separate
-  tracker runs.
+  Deno/Rust fleet repo, and no test of concurrent filing across separate tracker
+  runs.
 - **partial** — A published patched version is not necessarily a suitable fix —
   evidence: `worker/deno/tests/advisory_fix_suitability_test.ts` (earlier PRs) —
-  reviewer: missing — reason: this diff adds nothing here (earlier PRs
-  delivered selection). No command reads an emergency exception, and the
-  override rules have not been reconciled with the owner.
+  reviewer: missing — reason: this diff adds nothing here (earlier PRs delivered
+  selection). No command reads an emergency exception, and the override rules
+  have not been reconciled with the owner.
 - **missing** — First reconcile the standards and agree any numerical
   remediation deadlines with the owner; then implement the scanner/lifecycle
   against that single contract — reviewer: met — reason: the reviewer said "met
@@ -180,10 +181,10 @@ flowchart TD
   this diff. The test asserts `may be truncated`, and a 999-entry allowed
   control was added.
 - **clean** — "Check where you insert" (review-enforced) at every hunk boundary;
-  fail-loud listing; one owner for the listing and trusted logins; trusted-author
-  filtering; untrusted fields through `inlineAlertField`; failure-reason test
-  asserts the cause; docs and prompt claims match head code; Australian English.
-  The reviewer's optional notes were also fixed: the unused
+  fail-loud listing; one owner for the listing and trusted logins;
+  trusted-author filtering; untrusted fields through `inlineAlertField`;
+  failure-reason test asserts the cause; docs and prompt claims match head code;
+  Australian English. The reviewer's optional notes were also fixed: the unused
   `listTrackedAdvisoriesFn` seam was removed, and the `renderAlertFeedSummary`
   doc comment now names the new notes.
 
@@ -215,7 +216,7 @@ flowchart TD
 - `deno test --no-check -A` over `tests/alert_feed_template_test.ts`,
   `tests/alert_feed_dedup_test.ts`, `tests/advisory_track_test.ts` and
   `tests/advisory_identity_test.ts`: 88 passed, 0 failed.
-- `./quality.sh < /dev/null`: passed (exit 0), including deno tests, lint,
-  type check, fmt, semgrep, gitleaks and markdownlint. Two checks were skipped
-  by the gate itself: config integration (no `.config.json`) and checkov (no
-  checkov on PATH; the CI checkov job stays authoritative).
+- `./quality.sh < /dev/null`: passed (exit 0), including deno tests, lint, type
+  check, fmt, semgrep, gitleaks and markdownlint. Two checks were skipped by the
+  gate itself: config integration (no `.config.json`) and checkov (no checkov on
+  PATH; the CI checkov job stays authoritative).
