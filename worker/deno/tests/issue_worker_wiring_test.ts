@@ -13,6 +13,7 @@ import {
 } from "@std/assert";
 import type { Logger } from "../types.ts";
 import {
+  adminRepairDeps,
   type ClaudeDeps,
   type ConfigDeps,
   type CrashHandlingDeps,
@@ -543,4 +544,84 @@ Deno.test("createDefaultDeps - wires the real security-fix discrimination runner
   } finally {
     await Deno.remove(repoPath, { recursive: true });
   }
+});
+
+// ---------------------------------------------------------------------------
+// adminRepairDeps — the production seams of the repository-admin repair (Issue #5727)
+// ---------------------------------------------------------------------------
+
+/** A fake `gh` answering the workflow-token reads with an open setting. */
+function fakeAdminGh(repo: string, fail?: Error) {
+  const calls: string[][] = [];
+  const gh = (args: string[]): Promise<string> => {
+    calls.push(args);
+    if (fail) return Promise.reject(fail);
+    const endpoint = args[1] ?? "";
+    if (args.includes("--method")) return Promise.resolve("{}");
+    if (endpoint === `repos/${repo}/actions/permissions/workflow`) {
+      return Promise.resolve(JSON.stringify({
+        default_workflow_permissions: "write",
+        can_approve_pull_request_reviews: true,
+      }));
+    }
+    if (endpoint === `repos/${repo}`) {
+      return Promise.resolve(JSON.stringify({
+        visibility: "public",
+        private: false,
+        permissions: { admin: true },
+      }));
+    }
+    return Promise.reject(new Error("gh: Not Found (HTTP 404)"));
+  };
+  return { gh, calls };
+}
+
+const isWrite = (args: string[]): boolean =>
+  args.some((a, i) =>
+    args[i - 1] === "--method" && /^(PUT|PATCH|POST|DELETE)$/.test(a)
+  );
+
+Deno.test("adminRepairDeps #5727 - harden(apply=false) sends no write and harden(apply=true) sends one", async () => {
+  const repo = `wiring-test/repo-${Date.now()}`;
+  const dry = fakeAdminGh(repo);
+  const dryOutcome = await adminRepairDeps(dry.gh, []).harden(
+    repo,
+    ["workflow-token"],
+    false,
+  );
+  assertEquals(
+    dryOutcome.results.filter((r) => r.step.kind === "workflow-token")
+      .map((r) => r.status),
+    ["planned"],
+  );
+  assertEquals(dry.calls.filter(isWrite), []);
+
+  const live = fakeAdminGh(repo);
+  await adminRepairDeps(live.gh, []).harden(repo, ["workflow-token"], true);
+  assertEquals(live.calls.filter(isWrite).length >= 1, true);
+});
+
+Deno.test("adminRepairDeps #5727 - readGitHub returns parsed JSON, or the gh error text on failure", async () => {
+  const ok = fakeAdminGh("o/r");
+  const read = await adminRepairDeps(ok.gh, []).readGitHub("repos/o/r");
+  assertEquals(read, {
+    ok: true,
+    value: {
+      visibility: "public",
+      private: false,
+      permissions: { admin: true },
+    },
+  });
+  assertEquals(ok.calls, [["api", "repos/o/r"]]);
+
+  const failing = fakeAdminGh("o/r", new Error("HTTP 403: Forbidden"));
+  const failed = await adminRepairDeps(failing.gh, []).readGitHub("repos/o/r");
+  assertEquals(failed.ok, false);
+  if (!failed.ok) assertStringIncludes(failed.error.message, "HTTP 403");
+
+  const known = [{
+    fingerprint: "f".repeat(64),
+    kind: "write-refused" as const,
+  }];
+  assertEquals(adminRepairDeps(ok.gh, known).knownBlockers, known);
 });

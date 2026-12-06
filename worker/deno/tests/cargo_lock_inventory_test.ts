@@ -393,3 +393,72 @@ dependencies = ["foo 1.0.0"]
     false,
   );
 });
+
+Deno.test("checksumByPackage holds crates.io checksums, null when absent, and omits path crates", () => {
+  const text = header + `
+[[package]]
+name = "with-sum"
+version = "1.2.3"
+source = "${CRATES}"
+checksum = "abc123"
+
+[[package]]
+name = "no-sum"
+version = "2.0.0"
+source = "${CRATES}"
+
+[[package]]
+name = "local"
+version = "0.1.0"
+`;
+  const { checksumByPackage } = parseCargoLockInventory(text);
+  assertEquals(checksumByPackage.size, 2);
+  assertEquals(checksumByPackage.get("with-sum@1.2.3"), "abc123");
+  assertEquals(checksumByPackage.get("no-sum@2.0.0"), null);
+  assertEquals(checksumByPackage.has("local@0.1.0"), false);
+});
+
+Deno.test("dependentsByPackage names each direct dependent of a crates.io package and where it comes from", () => {
+  const GIT_SOURCE = "git+https://github.com/example/fork?rev=abc#abc123";
+  const text = `${header}
+[[package]]
+name = "app"
+version = "0.1.0"
+dependencies = [
+ "forked",
+ "widget",
+]
+
+[[package]]
+name = "forked"
+version = "0.3.0"
+source = "${GIT_SOURCE}"
+dependencies = [
+ "smallvec",
+]
+
+[[package]]
+name = "smallvec"
+version = "1.6.0"
+source = "${CRATES}"
+checksum = "aaaa"
+
+[[package]]
+name = "widget"
+version = "2.0.0"
+source = "${CRATES}"
+checksum = "bbbb"
+dependencies = [
+ "smallvec",
+]
+`;
+  const { dependentsByPackage } = parseCargoLockInventory(text);
+  assertEquals(dependentsByPackage.get("smallvec@1.6.0"), [
+    { name: "forked", version: "0.3.0", origin: "other" },
+    { name: "widget", version: "2.0.0", origin: "crates.io" },
+  ]);
+  assertEquals(dependentsByPackage.get("widget@2.0.0"), [
+    { name: "app", version: "0.1.0", origin: "path" },
+  ]);
+  assertEquals(dependentsByPackage.has("app@0.1.0"), false);
+});

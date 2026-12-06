@@ -467,7 +467,9 @@ Three dedup mechanisms operate on different surfaces and do not overlap:
 3. **`alert-feed` dedup** — the `alert-feed` idle task reads a repo's
    code-scanning and Dependabot feeds and files an issue per **new**
    high/critical alert, deduping on its own
-   `<!-- alert-fingerprint: … -->` marker. Because the scanner's own alerts are
+   `<!-- alert-fingerprint: … -->` marker. It also skips a Dependabot alert
+   that an open advisory tracking issue already covers (see
+   [`ADVISORY-LIFECYCLE.md`](ADVISORY-LIFECYCLE.md)). Because the scanner's own alerts are
    now on that feed, a high/critical scanner finding can be seen twice: once as
    the Phase 4 issue and once, later, as an `alert-feed` issue derived from the
    uploaded SARIF. Close the duplicate — they share the underlying finding, and

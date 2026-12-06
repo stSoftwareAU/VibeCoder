@@ -28,9 +28,10 @@ import type { GitHubClient, WorkerConfig } from "../types.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import {
   NoAutomaticFixError,
+  type RecordedAdminRepairBlocker,
   repairAdminOnlyFinding,
 } from "../lib/admin_only_finding.ts";
-import type { HardenResult } from "../lib/repo_settings_harden.ts";
+import { hardenRepo, type HardenResult } from "../lib/repo_settings_harden.ts";
 import { classifyRunFailure } from "../lib/run_outcome_classifier.ts";
 import { UNFINISHED_RETRY_HEADING } from "../lib/unfinished_issue_retry.ts";
 
@@ -49,6 +50,10 @@ interface StubGhCalls {
   postComment: Array<{ repo: string; issueNumber: number; body: string }>;
   closeIssue: Array<{ repo: string; issueNumber: number; comment?: string }>;
   ensureLabelExists: Array<{ repo: string; label: string }>;
+  /** Comments already on the issue before this run (body and author). */
+  existingComments?: Array<
+    { body: string; author: string; createdAt?: string }
+  >;
 }
 
 function makeStubGhClient(calls: StubGhCalls): GitHubClient {
@@ -61,11 +66,19 @@ function makeStubGhClient(calls: StubGhCalls): GitHubClient {
     // comment, mirroring production where getIssueComments refetches.
     getIssueComments: () =>
       Promise.resolve(
-        calls.postComment.map((c, i) => ({
+        [
+          ...(calls.existingComments ?? []),
+          ...calls.postComment.map((c) => ({
+            body: c.body,
+            author: "testbot",
+          })),
+        ].map((c, i) => ({
           id: i + 1,
           body: c.body,
-          author: "testbot",
-          createdAt: new Date().toISOString(),
+          author: c.author,
+          createdAt: "createdAt" in c && typeof c.createdAt === "string"
+            ? c.createdAt
+            : new Date().toISOString(),
           reactions: { thumbsUp: 0, eyes: 0, confused: 0 },
         })),
       ),
@@ -3487,15 +3500,23 @@ Deno.test("workOnIssue #4298 - a repository-admin finding is applied by the work
  * reports `results`, as `hardenRepo` does: it never throws (Issue #4442).
  */
 function repairReporting(results: HardenResult[]) {
-  return (repo: string, body: string) =>
-    repairAdminOnlyFinding(repo, body, () =>
-      Promise.resolve({
-        results,
-        coordinates: [],
-        referenceCount: 0,
-        templateReferenceCount: 0,
-        unreadable: [],
-      }));
+  return (
+    repo: string,
+    body: string,
+    knownBlockers: readonly RecordedAdminRepairBlocker[],
+  ) =>
+    repairAdminOnlyFinding(repo, body, {
+      harden: () =>
+        Promise.resolve({
+          results,
+          coordinates: [],
+          referenceCount: 0,
+          templateReferenceCount: 0,
+          unreadable: [],
+        }),
+      readGitHub: () => Promise.resolve({ ok: true, value: {} }),
+      knownBlockers,
+    });
 }
 
 Deno.test("workOnIssue #4298 - a refused repository-admin fix is a failure to retry, not a hand-off", async () => {
@@ -3531,6 +3552,174 @@ Deno.test("workOnIssue #4298 - a refused repository-admin fix is a failure to re
     calls.addLabel.some((c) => c.label === ctx.config.needsHumanLabel),
     false,
   );
+});
+
+/** A stateful GitHub boundary for the real worker repair and hardener. */
+function workflowService(cache: string) {
+  const state = {
+    permission: "write",
+    admin: true,
+    readable: true,
+    hideAfterWrite: false,
+    refuseWrite: false,
+    writes: [] as string[],
+  };
+  const repair = (
+    repo: string,
+    body: string,
+    knownBlockers: readonly RecordedAdminRepairBlocker[],
+  ) => {
+    const endpoint = `repos/${repo}/actions/permissions/workflow`;
+    const repoInfo = () => ({
+      private: true,
+      permissions: { admin: state.admin, push: true },
+    });
+    return repairAdminOnlyFinding(repo, body, {
+      knownBlockers,
+      readGitHub: (path) =>
+        Promise.resolve(
+          path === `repos/${repo}`
+            ? { ok: true, value: repoInfo() }
+            : { ok: false, error: new Error("HTTP 404") },
+        ),
+      harden: (target, onlyKinds, apply) =>
+        hardenRepo(target, {
+          apply,
+          onlyKinds,
+          defaultBranchCachePath: cache,
+          ghCommandFn: async (args) => {
+            if (args.includes(".default_branch")) return "main";
+            const method = args.indexOf("--method");
+            if (method >= 0) {
+              const write = args.slice(method + 1, method + 3).join(" ");
+              state.writes.push(write);
+              if (
+                write !== `PUT ${endpoint}` || state.refuseWrite || !state.admin
+              ) throw new Error("HTTP 403: Forbidden");
+              const request = JSON.parse(
+                await Deno.readTextFile(args[args.indexOf("--input") + 1]!),
+              );
+              state.permission = request.default_workflow_permissions;
+              if (state.hideAfterWrite) state.readable = false;
+              return "{}";
+            }
+            if (args[1] === `repos/${repo}`) return JSON.stringify(repoInfo());
+            if (args[1] === endpoint && state.readable) {
+              return JSON.stringify({
+                default_workflow_permissions: state.permission,
+                can_approve_pull_request_reviews: false,
+              });
+            }
+            throw new Error("gh: Not Found (HTTP 404)");
+          },
+        }),
+    });
+  };
+  const ctx = makeContext({
+    issueBody: "<!-- finding-id: BP-REPO-DEFAULT-TOKEN-WRITE -->",
+  });
+  const run = async (
+    existingComments: StubGhCalls["existingComments"] = [],
+  ) => {
+    const calls = makeStubGhCalls();
+    calls.existingComments = existingComments;
+    const result = await workOnIssue(
+      ctx,
+      createMockDeps({
+        github: {
+          createClient: () => makeStubGhClient(calls),
+          repairRepoSettingsFinding: repair,
+        },
+      }),
+    );
+    return { calls, result };
+  };
+  return { state, run };
+}
+
+Deno.test("workOnIssue #5727 - closes a workflow permission finding only after observing the required setting", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    for (
+      const scenario of [
+        "already correct",
+        "initial 404",
+        "verification 404",
+        "verified write",
+        "no admin",
+      ]
+    ) {
+      const { state, run } = workflowService(`${dir}/cache.json`);
+      state.permission = scenario === "already correct" ? "read" : "write";
+      state.readable = scenario !== "initial 404";
+      state.admin = scenario !== "no admin";
+      state.hideAfterWrite = scenario === "verification 404";
+      const { result, calls } = await run();
+      const success = scenario === "already correct" ||
+        scenario === "verified write";
+      assertEquals(result.success, success, result.reason);
+      assertEquals(calls.closeIssue.length, success ? 1 : 0);
+      const wrote = scenario === "verified write" ||
+        scenario === "verification 404";
+      assertEquals(
+        state.writes,
+        wrote ? ["PUT repos/org/repo/actions/permissions/workflow"] : [],
+      );
+      assertEquals(
+        state.permission,
+        wrote || scenario === "already correct" ? "read" : "write",
+      );
+      if (!success) {
+        assertEquals(result.classification?.failureClass, "repo-config");
+        assertEquals(calls.postComment.length, 1);
+        assertStringIncludes(
+          calls.postComment[0]!.body,
+          scenario === "no admin" ? "token-lacks-admin" : "read-refused",
+        );
+      }
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("workOnIssue #5727 - only a fresh worker marker suppresses a previously refused write", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    for (
+      const [author, date, suppress] of [
+        ["TestBot", new Date(Date.now() - 86400000).toISOString(), true],
+        ["someone-else", new Date().toISOString(), false],
+        ["TestBot", new Date(Date.now() - 8 * 86400000).toISOString(), false],
+        ["TestBot", "", false],
+        ["TestBot", "not-a-date", false],
+      ] as const
+    ) {
+      const { state, run } = workflowService(`${dir}/cache.json`);
+      state.refuseWrite = true;
+      const first = await run();
+      assertEquals(first.result.classification?.failureClass, "repo-config");
+      assertEquals(first.calls.closeIssue.length, 0);
+      assertEquals(first.calls.postComment.length, 1);
+      const body = first.calls.postComment[0]!.body;
+      assertStringIncludes(body, "vibe-admin-repair-blocker");
+      assertStringIncludes(body, "write-refused");
+      state.refuseWrite = false;
+      const second = await run([{ body, author, createdAt: date }]);
+      assertEquals(
+        second.result.expectedSkip === true,
+        suppress,
+        second.result.reason,
+      );
+      assertEquals(second.result.success, !suppress);
+      assertEquals(second.calls.closeIssue.length, suppress ? 0 : 1);
+      if (suppress) assertEquals(second.calls.postComment.length, 0);
+      assertEquals(state.writes.length, suppress ? 1 : 2);
+      assertEquals(state.permission, suppress ? "write" : "read");
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
 });
 
 Deno.test("workOnIssue #4442 - an unmapped repository-admin finding stays a worker-crash, not a repo-config refusal", async () => {

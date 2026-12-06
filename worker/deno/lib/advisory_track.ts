@@ -18,6 +18,7 @@ import type { AdvisoryGroup } from "./advisory_identity.ts";
 import { sharesAdvisory } from "./advisory_identity.ts";
 import type { FixSuitability } from "./advisory_fix_suitability.ts";
 import {
+  DEFAULT_REVIEW_INTERVAL_HOURS,
   type ExposureFinding,
   mergeExposureFindings,
   parseTrackingMarker,
@@ -35,6 +36,7 @@ import {
 } from "./advisory_qualify.ts";
 import { spawnGh } from "./gh_spawn.ts";
 import type { OsvScanDeps } from "./osv_advisory_scan.ts";
+import { errorText } from "./default_branch_ancestry.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 
 export interface GhResult {
@@ -70,11 +72,10 @@ export interface AdvisoryTrackResult {
   message: string;
 }
 
-export const DEFAULT_REVIEW_INTERVAL_HOURS = 168;
-const DEFAULT_TRUSTED_AUTHORS = ["app/github-actions", "github-actions[bot]"];
-
-const errorText = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
+export const DEFAULT_TRUSTED_AUTHORS = [
+  "app/github-actions",
+  "github-actions[bot]",
+];
 
 /** Budget for one `gh` call; the chokepoint clamps it to the run timeline. */
 const GH_TIMEOUT_MS = 60_000;
@@ -101,6 +102,60 @@ class TrackFailure extends Error {}
 
 /** Most open issues one listing reads; a full page is treated as truncated. */
 export const ISSUE_LIST_LIMIT = 1000;
+
+/**
+ * The open tracking issues of `repo` written by a trusted author, parsed from
+ * their marker. Fails closed with a TrackFailure on a failed, unusable or
+ * possibly truncated listing.
+ */
+export async function listTrackedAdvisories(
+  repo: string,
+  gh: GhRunner,
+  trusted: readonly string[],
+): Promise<TrackedAdvisory[]> {
+  const listed = await gh([
+    "issue",
+    "list",
+    "--repo",
+    repo,
+    "--state",
+    "open",
+    "--json",
+    "number,body,author",
+    "--limit",
+    String(ISSUE_LIST_LIMIT),
+  ]);
+  if (listed.code !== 0) {
+    throw new TrackFailure(`gh issue list failed: ${stderrLine(listed)}`);
+  }
+  const tracked: TrackedAdvisory[] = [];
+  try {
+    const issues = JSON.parse(listed.stdout) as {
+      number: number;
+      body: string | null;
+      author?: { login?: string } | null;
+    }[];
+    if (!Array.isArray(issues)) throw new Error("not an array");
+    if (issues.length >= ISSUE_LIST_LIMIT) {
+      throw new TrackFailure(
+        `gh issue list returned ${issues.length} open issues, reaching the limit of ${ISSUE_LIST_LIMIT}; the listing may be truncated, so no tracking issue was changed`,
+      );
+    }
+    for (const issue of issues) {
+      if (!trusted.includes(issue.author?.login ?? "")) continue;
+      const marker = parseTrackingMarker(issue.body ?? "");
+      if (marker !== null) {
+        tracked.push({ issueNumber: issue.number, ...marker });
+      }
+    }
+  } catch (error: unknown) {
+    if (error instanceof TrackFailure) throw error;
+    throw new TrackFailure(
+      `gh issue list returned unusable output: ${errorText(error)}`,
+    );
+  }
+  return tracked;
+}
 
 function describe(action: ReconcileAction): string {
   switch (action.kind) {
@@ -235,47 +290,7 @@ export async function runAdvisoryTrack(
         `gh repo view returned unusable output: ${errorText(error)}`,
       );
     }
-    const listed = await deps.gh([
-      "issue",
-      "list",
-      "--repo",
-      repo,
-      "--state",
-      "open",
-      "--json",
-      "number,body,author",
-      "--limit",
-      String(ISSUE_LIST_LIMIT),
-    ]);
-    if (listed.code !== 0) {
-      throw new TrackFailure(`gh issue list failed: ${stderrLine(listed)}`);
-    }
-    const tracked: TrackedAdvisory[] = [];
-    try {
-      const issues = JSON.parse(listed.stdout) as {
-        number: number;
-        body: string | null;
-        author?: { login?: string } | null;
-      }[];
-      if (!Array.isArray(issues)) throw new Error("not an array");
-      if (issues.length >= ISSUE_LIST_LIMIT) {
-        throw new TrackFailure(
-          `gh issue list returned ${issues.length} open issues, reaching the limit of ${ISSUE_LIST_LIMIT}; the listing may be truncated, so no tracking issue was changed`,
-        );
-      }
-      for (const issue of issues) {
-        if (!trusted.includes(issue.author?.login ?? "")) continue;
-        const marker = parseTrackingMarker(issue.body ?? "");
-        if (marker !== null) {
-          tracked.push({ issueNumber: issue.number, ...marker });
-        }
-      }
-    } catch (error: unknown) {
-      if (error instanceof TrackFailure) throw error;
-      throw new TrackFailure(
-        `gh issue list returned unusable output: ${errorText(error)}`,
-      );
-    }
+    const tracked = await listTrackedAdvisories(repo, deps.gh, trusted);
 
     // 3. Reconcile.
     const suitabilityOf = (g: AdvisoryGroup): FixSuitability => {
