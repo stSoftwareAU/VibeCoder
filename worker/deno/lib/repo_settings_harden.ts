@@ -1870,6 +1870,8 @@ export interface HardenRepoOptions {
 
 /** What {@link hardenRepo} found and did. */
 export interface HardenRepoOutcome {
+  /** Findings whose desired value was observed in this read of GitHub. */
+  verifiedFindings?: string[];
   results: HardenResult[];
   /** {@link SECRET_PROTECTION_SKIP_NOTE} when that step was exempted. */
   skipNote?: string;
@@ -2155,6 +2157,48 @@ async function hardenRepoInto(
       ]),
     ].sort();
   }
+  // An empty plan also occurs for absent or unsupported API surfaces. Record
+  // affirmative observations for the repair caller before applying any write.
+  const verified: string[] = [];
+  if (snapshot.workflow?.default_workflow_permissions === "read") {
+    verified.push("BP-REPO-DEFAULT-TOKEN-WRITE");
+  }
+  if (snapshot.workflow?.can_approve_pull_request_reviews === false) {
+    verified.push("BP-REPO-ACTIONS-MAY-APPROVE-PRS");
+  }
+  if (snapshot.actions?.sha_pinning_required === true) {
+    verified.push("BP-REPO-SHA-PIN-NOT-ENFORCED");
+  }
+  const mode = snapshot.actions?.allowed_actions;
+  if (mode === "selected" || mode === "local_only") {
+    verified.push("BP-REPO-ACTIONS-ALLOW-ALL");
+  }
+  const patterns = snapshot.selectedActions?.patterns_allowed;
+  if (
+    mode === "local_only" || (mode === "selected" && Array.isArray(patterns) &&
+      !allowListFault && !outcome.templateFault &&
+      outcome.unreadable.length === 0 &&
+      buildAllowedActionPatterns(outcome.coordinates).every((p) =>
+        allowListCovers(patterns, p)
+      ))
+  ) {
+    verified.push("BP-REPO-ACTIONS-ALLOW-LIST-INCOMPLETE");
+  }
+  if (
+    snapshot.rules?.some((r) =>
+      r.type === "pull_request" && approvalCount(r.parameters) >= 1
+    )
+  ) verified.push("BP-REPO-RULESET-NO-REVIEW");
+  if (snapshot.security?.secret_scanning?.status === "enabled") {
+    verified.push("BP-REPO-SECRET-SCANNING-OFF");
+  }
+  if (
+    snapshot.security?.secret_scanning_push_protection?.status === "enabled"
+  ) verified.push("BP-REPO-PUSH-PROTECTION-OFF");
+  if (snapshot.privateVulnerabilityReporting?.enabled === true) {
+    verified.push("BP-REPO-PVR-OFF");
+  }
+  outcome.verifiedFindings = verified;
   const plan = planRepoSettingsHardening(snapshot, {
     thirdPartyPatterns: buildAllowedActionPatterns(outcome.coordinates),
     defaultBranch: branch,

@@ -13,6 +13,10 @@
  */
 
 import { assert, assertEquals, assertThrows } from "@std/assert";
+import {
+  repairAdminOnlyFinding,
+  RepoAdminBlockedError,
+} from "../lib/admin_only_finding.ts";
 import { parseAllowActionArg } from "../commands/repo_settings_harden.ts";
 import { buildMilestoneRulesetBody } from "../lib/repo_rulesets.ts";
 import {
@@ -977,6 +981,81 @@ function rulesetService(repo: string) {
   };
   return { gh, state: () => structuredClone(stored) };
 }
+
+Deno.test("repairAdminOnlyFinding - maintain repairs only the review rule, and only admin can repair workflow permissions", async () => {
+  const repo = uniqueRepo();
+  const service = rulesetService(repo);
+  const workflowPath = `repos/${repo}/actions/permissions/workflow`;
+  let workflow = {
+    default_workflow_permissions: "write",
+    can_approve_pull_request_reviews: true,
+  };
+  const writes: string[] = [];
+  const gh = async (args: string[]): Promise<string> => {
+    const method = args.indexOf("--method");
+    if (method >= 0) {
+      const path = args[method + 2]!;
+      writes.push(path);
+      if (args[method + 1] === "PUT" && path === workflowPath) {
+        workflow = JSON.parse(
+          await Deno.readTextFile(args[args.indexOf("--input") + 1]!),
+        );
+        return JSON.stringify(workflow);
+      }
+    } else if (args[1] === workflowPath) {
+      return JSON.stringify(workflow);
+    } else if (args[1] === `repos/${repo}/rules/branches/main`) {
+      const stored = service.state();
+      return JSON.stringify(
+        stored.rules.map((rule) => ({ ...rule, ruleset_id: stored.id })),
+      );
+    }
+    return await service.gh(args);
+  };
+  const repair = (findingId: string, admin: boolean) =>
+    repairAdminOnlyFinding(repo, `<!-- finding-id: ${findingId} -->`, {
+      harden: (target, onlyKinds, apply) =>
+        hardenRepo(target, {
+          onlyKinds,
+          apply,
+          ghCommandFn: gh,
+          defaultBranchCachePath: BRANCH_CACHE,
+        }),
+      knownBlockers: [],
+      readGitHub: () =>
+        Promise.resolve({
+          ok: true,
+          value: { permissions: { admin, maintain: true, push: true } },
+        }),
+    });
+
+  const original = service.state();
+  const restricted = await repair("BP-REPO-DEFAULT-TOKEN-WRITE", false);
+  assert(!restricted.ok && restricted.error instanceof RepoAdminBlockedError);
+  assertEquals(restricted.error.blocker.kind, "token-lacks-admin");
+  await repair("BP-REPO-UNKNOWN", true);
+  assertEquals(writes, []);
+  const approval = await repair("BP-REPO-RULESET-NO-REVIEW", false);
+  assert(approval.ok, approval.ok ? undefined : approval.error.message);
+  const expected = { ...structuredClone(original), bypass_actors: [] };
+  expected.rules[0]!.parameters!.required_approving_review_count = 1;
+  assertEquals(service.state(), expected);
+  assertEquals(workflow, {
+    default_workflow_permissions: "write",
+    can_approve_pull_request_reviews: true,
+  });
+  const alreadyCorrect = await repair("BP-REPO-RULESET-NO-REVIEW", false);
+  assert(alreadyCorrect.ok && alreadyCorrect.value.includes("already holds"));
+  assertEquals(writes, [`repos/${repo}/rulesets/7`]);
+  const token = await repair("BP-REPO-DEFAULT-TOKEN-WRITE", true);
+  assert(token.ok);
+  assertEquals(workflow, {
+    default_workflow_permissions: "read",
+    can_approve_pull_request_reviews: false,
+  });
+  assertEquals(service.state(), expected);
+  assertEquals(writes, [`repos/${repo}/rulesets/7`, workflowPath]);
+});
 
 Deno.test("hardenRepo - code-owner review is left on for VibeCoder, whatever the case, and still turned off elsewhere (Issue #5676)", async () => {
   for (const repo of ["stSoftwareAU/VibeCoder", "stsoftwareau/vibecoder"]) {
