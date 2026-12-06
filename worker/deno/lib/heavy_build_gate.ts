@@ -86,8 +86,9 @@
  *
  * Issue #5797: lanes in one worker process read the same host free space, so
  * two admitted cargo builds could each count the same headroom and both park
- * the host. An admitted cargo build ({@link parkInFlightBuild} with
- * `holdHeadroom`) holds its headroom in this process until its agent run ends,
+ * the host. An admitted cargo build ({@link parkInFlightBuild} with a
+ * {@link CargoBuildHold}) holds its headroom in this process until its owner
+ * releases that hold when its agent run ends,
  * and every other cargo admission subtracts the headroom other checkouts hold.
  * The hold is taken provisionally before the admission is decided, so concurrent
  * calls cannot both count the same space, and is dropped as soon as the admission
@@ -328,9 +329,10 @@ export function deferralSkipsCargoForMerge(
 
 /**
  * Headroom held by admitted cargo builds, keyed by checkout path (Issue #5797).
- * Held in this worker process only; {@link releaseCargoBuildHeadroom} ends a hold.
+ * `owners` counts the {@link CargoBuildHold}s on the checkout; the entry goes
+ * when the last one is released. Held in this worker process only.
  */
-const cargoHeadroomHolds = new Map<string, number>();
+const cargoHeadroomHolds = new Map<string, { bytes: number; owners: number }>();
 
 /**
  * Target directories a prune is removing right now, keyed by path (Issue #5797).
@@ -354,7 +356,7 @@ function heldByOtherCargoBuilds(checkoutPath: string): OtherCargoBuildHolds {
   const checkoutPaths: string[] = [];
   for (const [key, held] of cargoHeadroomHolds) {
     if (key === checkoutPath) continue;
-    bytes += held;
+    bytes += held.bytes;
     checkoutPaths.push(key);
   }
   return { bytes, checkoutPaths };
@@ -372,7 +374,7 @@ function lateHolds(
   let count = 0;
   for (const [key, held] of cargoHeadroomHolds) {
     if (key === checkoutPath || snapshotPaths.includes(key)) continue;
-    bytes += held;
+    bytes += held.bytes;
     count += 1;
   }
   return { bytes, count };
@@ -412,13 +414,63 @@ async function awaitPendingPrunes(checkoutPath: string): Promise<void> {
   await Promise.all(waits);
 }
 
+/** One caller's claim on a checkout's cargo build headroom (Issue #5797). */
+export interface CargoBuildHold {
+  readonly checkoutPath: string;
+  /** Whether this caller holds headroom now. */
+  held: boolean;
+}
+
+/** A hold on `checkoutPath` that takes nothing until a park or admission takes it (Issue #5797). */
+export function newCargoBuildHold(checkoutPath: string): CargoBuildHold {
+  return { checkoutPath, held: false };
+}
+
 /**
- * Release the headroom an admitted cargo build in `checkoutPath` holds
- * (Issue #5797). Returns whether a hold was released; false when nothing was
- * held.
+ * Take `hold` on its checkout as one more owner (Issue #5797). The caller must
+ * have checked that the hold is not already held.
  */
-export function releaseCargoBuildHeadroom(checkoutPath: string): boolean {
-  return cargoHeadroomHolds.delete(checkoutPath);
+function takeCargoBuildHold(hold: CargoBuildHold): void {
+  const existing = cargoHeadroomHolds.get(hold.checkoutPath);
+  cargoHeadroomHolds.set(hold.checkoutPath, {
+    bytes: Math.max(
+      existing?.bytes ?? 0,
+      cargoBuildHeadroomBytes(hold.checkoutPath),
+    ),
+    owners: (existing?.owners ?? 0) + 1,
+  });
+  hold.held = true;
+}
+
+/**
+ * Release this caller's hold only (Issue #5797). Returns whether it held; a hold
+ * that never held, or was already released, releases nothing and returns false.
+ * Another owner's hold on the same checkout is never touched.
+ */
+export function releaseCargoBuildHold(hold: CargoBuildHold): boolean {
+  if (!hold.held) return false;
+  hold.held = false;
+  const entry = cargoHeadroomHolds.get(hold.checkoutPath);
+  if (entry !== undefined) {
+    entry.owners -= 1;
+    if (entry.owners <= 0) cargoHeadroomHolds.delete(hold.checkoutPath);
+  }
+  return true;
+}
+
+/**
+ * Throw when `hold` names a different checkout from the one a call admits
+ * (Issue #5797).
+ */
+function assertHoldForCheckout(
+  hold: CargoBuildHold | undefined,
+  checkoutPath: string,
+): void {
+  if (hold !== undefined && hold.checkoutPath !== checkoutPath) {
+    throw new Error(
+      `cargo build hold is for ${hold.checkoutPath}, not ${checkoutPath} (Issue #5797)`,
+    );
+  }
 }
 
 /**
@@ -754,19 +806,23 @@ export type HeavyBuildAdmission =
  * The one call a maintenance pass makes before it runs a repository build or
  * test in `checkoutPath`.
  *
- * With `holdHeadroom` (Issue #5797) an admitted cargo build holds its headroom
- * as {@link parkInFlightBuild} does, so an agent admitted while the maintenance
- * build runs subtracts it whichever started first. The hold is dropped when the
- * admission refuses; otherwise the caller must call
- * {@link releaseCargoBuildHeadroom} in a `finally` when the build ends.
+ * With `hold` (Issue #5797) an admitted cargo build holds its headroom as
+ * {@link parkInFlightBuild} does, so an agent admitted while the maintenance
+ * build runs subtracts it whichever started first. A hold the caller already
+ * holds is not taken again and is not dropped on refusal: the caller owns it and
+ * releases it with {@link releaseCargoBuildHold} in a `finally` when the build
+ * ends. Otherwise the hold is taken here and dropped if the admission refuses
+ * or throws.
  *
  * @returns How the pass proceeds; see {@link HeavyBuildAdmission}
+ * @throws When `hold` names a checkout other than `checkoutPath`
  */
 export async function heavyBuildAdmission(
   checkoutPath: string,
   deps: EphemeralRootDeps = productionEphemeralRootDeps,
-  options: { creditOwnCache?: boolean; holdHeadroom?: boolean } = {},
+  options: { creditOwnCache?: boolean; hold?: CargoBuildHold } = {},
 ): Promise<HeavyBuildAdmission> {
+  assertHoldForCheckout(options.hold, checkoutPath);
   if (probe === undefined) return { mode: "build" };
   const reading = await probe();
   // Issue #5797: a maintenance build holds its headroom exactly as an agent run
@@ -774,23 +830,24 @@ export async function heavyBuildAdmission(
   // parkInFlightBuild, the others' holds are read and this one is set with no
   // await between them. Only a cargo checkout holds: any other has no build to
   // reserve for.
-  const held = options.holdHeadroom === true &&
-    (await holdsCargoProject(checkoutPath));
+  const hold = options.hold;
+  const ownHold = hold !== undefined && !hold.held &&
+      (await holdsCargoProject(checkoutPath))
+    ? hold
+    : undefined;
   const others = heldByOtherCargoBuilds(checkoutPath);
-  if (held) {
-    cargoHeadroomHolds.set(checkoutPath, cargoBuildHeadroomBytes(checkoutPath));
-  }
+  if (ownHold !== undefined) takeCargoBuildHold(ownHold);
   try {
     const admission = await admissionFromReading(reading, checkoutPath, deps, {
       creditOwnCache: options.creditOwnCache,
       otherBuildHolds: others,
     });
-    if (admission.mode !== "build" && held) {
-      cargoHeadroomHolds.delete(checkoutPath);
+    if (admission.mode !== "build" && ownHold !== undefined) {
+      releaseCargoBuildHold(ownHold);
     }
     return admission;
   } catch (err) {
-    if (held) cargoHeadroomHolds.delete(checkoutPath);
+    if (ownHold !== undefined) releaseCargoBuildHold(ownHold);
     throw err;
   }
 }
@@ -945,21 +1002,26 @@ export function inFlightHostDiskGateEnabled(): boolean {
  * discrimination, the merge fast checks, the quality gate) parks at once as
  * before; only the agent step opts in, bounded by its finish deadline.
  *
- * With `holdHeadroom` (Issue #5797) an admitted cargo build holds the headroom
- * in this process, so other lanes' admissions subtract it. The hold is taken
+ * With `hold` (Issue #5797) an admitted cargo build holds the headroom in this
+ * process, so other lanes' admissions subtract it. The hold is taken
  * provisionally before the admission is decided, so concurrent calls cannot both
  * count the same space, and is dropped as soon as the admission refuses. A
  * concurrent admission checked in that window counts it, which errs towards
- * deferring. The caller must call {@link releaseCargoBuildHeadroom} when its
- * run ends. Holds are re-read live after the inventory and before each removal,
- * and the admission waits for an in-progress prune of its own cache (Issue #5797).
+ * deferring. A hold the caller already holds is not taken again and is not
+ * dropped on refusal: the caller owns it and must call
+ * {@link releaseCargoBuildHold} when its run ends. Holds are re-read live after
+ * the inventory and before each removal, and the admission waits for an
+ * in-progress prune of its own cache (Issue #5797).
+ *
+ * @throws When `hold` names a checkout other than `checkoutPath`
  */
 export async function parkInFlightBuild(
   checkoutPath: string,
   deps: EphemeralRootDeps = productionEphemeralRootDeps,
   wait: BabysitterDipWait = NO_BABYSITTER_DIP_WAIT,
-  options: { holdHeadroom?: boolean } = {},
+  options: { hold?: CargoBuildHold } = {},
 ): Promise<string | null> {
+  assertHoldForCheckout(options.hold, checkoutPath);
   if (!inFlightGateEnabled) return null;
   if (probe === undefined) return null;
   const reading = await waitOutBabysitterDip(wait, await probe());
@@ -973,19 +1035,51 @@ export async function parkInFlightBuild(
   // block with no await between them, so a concurrent call sees it (run-to-completion).
   const others = heldByOtherCargoBuilds(checkoutPath);
   // SIMPLE-ON-PURPOSE: holds the checkout's full headroom for the agent's whole run, ignoring what its build already wrote — upgrade when lanes are deferred on hosts with more than floor + 2×headroom free
-  if (options.holdHeadroom) {
-    cargoHeadroomHolds.set(checkoutPath, cargoBuildHeadroomBytes(checkoutPath));
+  const hold = options.hold;
+  const ownHold = hold !== undefined && !hold.held ? hold : undefined;
+  if (ownHold !== undefined) takeCargoBuildHold(ownHold);
+  let admission: HeavyBuildAdmission;
+  try {
+    admission = await admissionFromReading(reading, checkoutPath, deps, {
+      creditOwnCache: true,
+      otherBuildHolds: others,
+    });
+  } catch (err) {
+    if (ownHold !== undefined) releaseCargoBuildHold(ownHold);
+    throw err;
   }
-  const admission = await admissionFromReading(reading, checkoutPath, deps, {
-    creditOwnCache: true,
-    otherBuildHolds: others,
-  });
-  if (admission.mode !== "build" && options.holdHeadroom) {
-    cargoHeadroomHolds.delete(checkoutPath);
+  if (admission.mode !== "build" && ownHold !== undefined) {
+    releaseCargoBuildHold(ownHold);
   }
   return inFlightParkReason(
     admission.mode === "build" ? null : admission.reason,
   );
+}
+
+/**
+ * A park that holds the headroom of each checkout it admits, one hold per
+ * checkout path, until {@link release} is called (Issue #5797). For callers that
+ * build in one or more checkouts and release in a `finally`. Parking the same
+ * checkout twice takes one owner, so one release frees it.
+ */
+export function holdingInFlightPark(): {
+  park(checkoutPath: string): Promise<string | null>;
+  release(): void;
+} {
+  const holds = new Map<string, CargoBuildHold>();
+  return {
+    park(checkoutPath: string): Promise<string | null> {
+      let hold = holds.get(checkoutPath);
+      if (hold === undefined) {
+        hold = newCargoBuildHold(checkoutPath);
+        holds.set(checkoutPath, hold);
+      }
+      return parkInFlightBuild(checkoutPath, undefined, undefined, { hold });
+    },
+    release(): void {
+      for (const hold of holds.values()) releaseCargoBuildHold(hold);
+    },
+  };
 }
 
 /** How {@link parkInFlightBuild} waits out a babysitter-driven dip (Issue #5105). */

@@ -577,12 +577,14 @@ import {
   ReservationSightings,
 } from "./host_disk_reservations.ts";
 import {
+  type CargoBuildHold,
   cargoClaimDeferredRepos,
   heavyBuildAdmission,
   hostDiskLaunchStopReason,
+  newCargoBuildHold,
   readHostDiskReservationsForProbe,
   registerHeavyBuildDiskProbe,
-  releaseCargoBuildHeadroom,
+  releaseCargoBuildHold,
   releaseCheckoutTargetDirs,
 } from "./heavy_build_gate.ts";
 import { syncWithMergeOnlyBindings } from "./milestone_merge_only.ts";
@@ -7511,6 +7513,9 @@ async function syncMilestoneBranchesFn(
     log: bindLogger(logger),
   });
 
+  // Issue #5797: one hold per repository, taken by its pass's first gate call and
+  // released when that pass ends. Later gate calls in the same pass reuse it.
+  const repoBuildHolds = new Map<string, CargoBuildHold>();
   await syncMilestoneBranches({
     repos,
     ghCommandFn: runGhCommand,
@@ -7521,14 +7526,19 @@ async function syncMilestoneBranchesFn(
     // #4326: over the ephemeral cargo budget the sync lands without the build.
     // Issue #5797: an admitted sync holds its headroom until the repository's
     // pass ends, so an agent admitted meanwhile does not count the same space.
-    heavyBuildGateFn: (repo) =>
-      heavyBuildAdmission(
-        `${workDir}/${repo.split("/")[1]}`,
-        undefined,
-        { holdHeadroom: true },
-      ),
+    heavyBuildGateFn: (repo) => {
+      const path = `${workDir}/${repo.split("/")[1]}`;
+      let hold = repoBuildHolds.get(repo);
+      if (hold === undefined) {
+        hold = newCargoBuildHold(path);
+        repoBuildHolds.set(repo, hold);
+      }
+      return heavyBuildAdmission(path, undefined, { hold });
+    },
     releaseBuildHoldFn: (repo) => {
-      releaseCargoBuildHeadroom(`${workDir}/${repo.split("/")[1]}`);
+      const hold = repoBuildHolds.get(repo);
+      if (hold !== undefined) releaseCargoBuildHold(hold);
+      repoBuildHolds.delete(repo);
     },
     releaseBuildArtefactsFn: async (repo) => {
       if (!workVolumeTrimRefusedForLaunch()) return;

@@ -30,13 +30,15 @@ import type { EnvLookup } from "./env_lookup.ts";
 import { buildCacheEnvForCheckout } from "./ephemeral_build_cache.ts";
 import {
   babysitterDipWaitWithin,
+  type CargoBuildHold,
   HOST_DISK_PARK_NOTE,
   HostDiskParkError,
   inFlightHostDiskGateEnabled,
+  newCargoBuildHold,
   parkInFlightBuild,
   parkRunningBuild,
   recordCargoBuildFootprint,
-  releaseCargoBuildHeadroom,
+  releaseCargoBuildHold,
 } from "./heavy_build_gate.ts";
 import {
   GUEST_MEMORY_HANDLE_KILL,
@@ -1379,16 +1381,20 @@ export async function scanAgentCiCargoChecks(
 export async function runClaudeWithTimeout(
   options: RunClaudeOptions,
 ): Promise<Result<ClaudeExecutionResult>> {
+  // This run's own claim on its checkout's cargo headroom (Issue #5797). A nested
+  // run in the same checkout holds its own, so releasing it never frees an outer
+  // run's hold.
+  const hold = options.cwd ? newCargoBuildHold(options.cwd) : undefined;
   try {
     return await withLifecycleInvocation(
       options,
-      () => runClaudeWithTimeoutBody(options),
+      () => runClaudeWithTimeoutBody(options, hold),
     );
   } finally {
     // The headroom an admitted cargo build held lasts only for this run, and
     // the cache its build left sets that checkout's next headroom (Issue #5797).
-    if (options.cwd && releaseCargoBuildHeadroom(options.cwd)) {
-      const footprint = await recordCargoBuildFootprint(options.cwd);
+    if (hold && releaseCargoBuildHold(hold)) {
+      const footprint = await recordCargoBuildFootprint(hold.checkoutPath);
       if (footprint.measured) options.logger?.info(footprint.line);
       else options.logger?.warn(footprint.line);
     }
@@ -1397,6 +1403,7 @@ export async function runClaudeWithTimeout(
 
 async function runClaudeWithTimeoutBody(
   options: RunClaudeOptions,
+  hold: CargoBuildHold | undefined,
 ): Promise<Result<ClaudeExecutionResult>> {
   const {
     prompt,
@@ -1474,7 +1481,7 @@ async function runClaudeWithTimeoutBody(
           (sessionTimeoutSeconds - MIN_AGENT_SESSION_SECONDS) * 1000,
           clock,
         ),
-        { holdHeadroom: true },
+        { hold },
       );
     if (park) {
       return { ok: false, error: new HostDiskParkError(park, false) };

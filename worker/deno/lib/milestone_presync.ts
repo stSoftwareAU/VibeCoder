@@ -76,7 +76,8 @@ import { syncMilestoneBranchWithDefault } from "./git_pull.ts";
 import {
   type HeavyBuildAdmission,
   heavyBuildAdmission,
-  releaseCargoBuildHeadroom,
+  newCargoBuildHold,
+  releaseCargoBuildHold,
 } from "./heavy_build_gate.ts";
 import { bindMilestoneConflictAgent } from "./milestone_conflict_agent_binding.ts";
 import { syncWithMergeOnlyBindings } from "./milestone_merge_only.ts";
@@ -632,11 +633,6 @@ export interface IssueRunPresyncArgs {
    * Issue #4326). Defaults to `heavyBuildAdmission` against `cwd`.
    */
   heavyBuildAdmissionFn?: () => Promise<HeavyBuildAdmission>;
-  /**
-   * Release the headroom the default admission held for the merge's build
-   * (Issue #5797). Defaults to {@link releaseCargoBuildHeadroom} against `cwd`.
-   */
-  releaseBuildHoldFn?: () => void;
   syncMilestoneBranchFn?: typeof syncMilestoneBranchWithDefault;
   runAgentFn?: typeof runClaudeWithRetry;
   runGitCommandFn?: typeof runGitCommand;
@@ -822,6 +818,9 @@ export async function presyncMilestoneBranchForIssueRun(
     agentTimeoutMs: config.claudeTimeout * 1000,
   });
 
+  // Issue #5797: the merge's build holds its headroom under this sync's own hold,
+  // released on every path below, including a throw.
+  const buildHold = newCargoBuildHold(cwd);
   // One at a time per repository: the merge below resets and checks out the
   // shared clone, and two lanes can hold one repository since Issue #923.
   try {
@@ -851,7 +850,7 @@ export async function presyncMilestoneBranchForIssueRun(
         defaultTipSha: () => readLocalDefaultTip(defaultBranch, cwd),
         heavyBuildAdmission: args.heavyBuildAdmissionFn ??
           // Issue #5797: the merge's build holds its headroom until the sync ends.
-          (() => heavyBuildAdmission(cwd, undefined, { holdHeadroom: true })),
+          (() => heavyBuildAdmission(cwd, undefined, { hold: buildHold })),
         milestoneTipSha: () =>
           readRefSha(`origin/${milestoneBranch}`, gitOptions, gitFn),
         ...(ghFn
@@ -911,6 +910,6 @@ export async function presyncMilestoneBranchForIssueRun(
       }));
   } finally {
     // Issue #5797: the merge's build is over on every path, including a throw.
-    (args.releaseBuildHoldFn ?? (() => releaseCargoBuildHeadroom(cwd)))();
+    releaseCargoBuildHold(buildHold);
   }
 }
