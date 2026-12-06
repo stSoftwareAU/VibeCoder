@@ -30,6 +30,15 @@ This PR closes both gaps:
   (`worker/deno/lib/git_pull.ts`) runs the delivered-fix check on the trial
   merge and confirms the clone is at the reviewed head. The reviewer's trial and
   the babysitter's behind-PR trial both call it.
+- **The refresh is pinned to the base commit that was checked (PR #5803
+  review).** `requestDeliveredFixCheckedRefresh` reads the base branch's commit
+  once (`readLiveBaseTip`, `required_branch_checks_4613.ts`), compares that
+  commit with the head commit, hands it to the trial as `baseSha`, and passes it
+  to `requestReadyBranchUpdate` as `expectedBaseSha`. A trial that merged
+  another base is retryable (`trialMergeAtReviewedHead`), and the updater
+  refuses a test merge whose base parent differs (a non-strict base: a live tip
+  that differs) before the `update-branch` request, so a fix delivered during
+  the trial is never merged unchecked.
 - **A failed trial is classified by a flag.** A trial that could not run is
   flagged `retryable` (`trialMergeDeliveredFixCheck`, `git_pull.ts`) and is
   tried again on the next pass. A refused one is held at that head.
@@ -216,6 +225,14 @@ fakes.
     common stems).
   - `worker/deno/tests/delivered_fix_refresh_5691_test.ts`: a PR that changes
     code under a different file name is held.
+  - `worker/deno/tests/delivered_fix_refresh_5691_test.ts` also covers the
+    moving base: a stable base is refreshed with the trial and the refresh both
+    seeing the cleared base commit; a base advanced during the trial (strict and
+    non-strict) is refused with no `update-branch` request; an unreadable base
+    commit holds the refresh as retryable.
+  - `worker/deno/tests/trial_merge_reviewed_base_5691_test.ts`: a trial whose
+    `origin/<base>` is the cleared commit passes, one whose base moved is
+    retryable, and a missing ref could not run (real git).
   - `worker/deno/tests/pr_branch_update_delivered_fix_5691_test.ts`: "a PR
     restoring an obsolete value through a differently named file is held by the
     real trial, and a docs-only PR is refreshed with no trial".
@@ -278,7 +295,19 @@ fakes.
     `worker/deno/tests/review_fleet_prs_trial_permissions_5691_test.ts`.
     `deno fmt`, `deno lint` and `deno check` were clean on the three changed
     files.
-- **Full gate:** `./quality.sh` passed on `8448dd50` ("Result: PASSED (with
+- **PR #5803 review fix (base pinning):** the 24 test files that use the
+  shared fixtures or the changed functions, plus
+  `worker/deno/tests/trial_merge_reviewed_base_5691_test.ts`, passed with 465
+  passed and 0 failed; `deno fmt --check` and `deno lint` were clean. With
+  `expectedBaseSha` not passed to the updater, the two advancing-base tests in
+  `worker/deno/tests/delivered_fix_refresh_5691_test.ts` failed (red), and they
+  pass with it. The shared fixtures
+  (`worker/deno/tests/support/strict_refresh_fixture.ts`,
+  `worker/deno/tests/support/base_refresh_fleet.ts`,
+  `worker/deno/tests/support/review_trial_origin.ts`) now report a base commit;
+  `worker/deno/tests/test_merge_lagging_base_5115_test.ts` deletes it to keep
+  its unreadable-tip case. The full gate was not re-run after this fix.
+- **Full gate (earlier head):** `./quality.sh` passed on `8448dd50` ("Result: PASSED (with
   skipped checks)"). Config integration and checkov were skipped because their
   tools are not on this host; CI's checkov job stays authoritative.
 - **Earlier pre-push blocks:** one earlier attempt's pre-push gate failed on

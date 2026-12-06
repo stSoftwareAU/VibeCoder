@@ -3697,8 +3697,14 @@ The `behind_target` escalation, the stall-repair branch sync, the auto-merge
 sweep's strict-base refresh, the fleet PR babysitter's behind refresh and the
 review-fleet-prs reviewer's behind-branch refresh use
 `requestDeliveredFixCheckedRefresh` (`delivered_fix_refresh.ts`). It reads the
-PR's base and head branch and runs the same compare-API overlap check, with no clone, before asking for the
-refresh. An independent PR goes on to `requestReadyBranchUpdate()` as before. A
+PR's base and head branch, reads the base branch's commit once, and runs the
+same compare-API overlap check, with no clone, against that base commit and the
+head commit before asking for the refresh. The comparison, any trial and the
+refresh are pinned to that one base commit: a trial that merged another base
+(`trialMergeAtReviewedHead`'s `baseSha`) is retryable, and
+`requestReadyBranchUpdate` refuses, before the `update-branch` request, a test
+merge whose base parent (or, for a non-strict base, the live base tip) is not
+the checked commit. An independent PR goes on to `requestReadyBranchUpdate()` as before. A
 PR that overlaps a delivered fix, shares code or tests with one, or whose
 overlap, head or base could not be read, is held: no refresh is requested and
 the lane gets a `branch refresh held` error naming the PR and the delivered or

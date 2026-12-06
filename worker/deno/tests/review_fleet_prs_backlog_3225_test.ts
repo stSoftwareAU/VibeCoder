@@ -332,7 +332,7 @@ const isDeliveredFixRead = (args: string[]) =>
   args[args.indexOf("--json") + 1] === DELIVERED_FIX_FIELDS;
 const isCompare = (args: string[]) =>
   args[0] === "api" && (args[1]?.includes("/compare/") ?? false);
-/** Answers the delivered-fix reads (Issue #5691) as an independent PR. */
+/** Answers the delivered-fix reads, base commit included (Issue #5691), as an independent PR. */
 function answerDeliveredFix(
   args: string[],
   headRefOid: string,
@@ -343,6 +343,9 @@ function answerDeliveredFix(
       headRefName: "feature",
       headRefOid,
     });
+  }
+  if (args[0] === "api" && args[1] === "repos/acme/app/branches/main") {
+    return JSON.stringify({ commit: { sha: "c".repeat(40) } });
   }
   return isCompare(args) ? "[]" : undefined;
 }

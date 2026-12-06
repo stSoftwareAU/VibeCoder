@@ -403,16 +403,7 @@ async function baseParentOnLiveBase(
   baseParent: string,
   gh: (args: string[]) => Promise<string>,
 ): Promise<boolean> {
-  const branch = object(
-    JSON.parse(
-      await gh(["api", `repos/${repo}/branches/${encodeURIComponent(base)}`]),
-    ),
-    "live base branch",
-  );
-  const liveTip = shaOf(branch.commit);
-  if (typeof liveTip !== "string" || !/^[a-f0-9]{40}$/i.test(liveTip)) {
-    throw new Error("live base tip is unreadable");
-  }
+  const liveTip = await readLiveBaseTip(repo, base, gh);
   const compare = object(
     JSON.parse(
       await gh(["api", `repos/${repo}/compare/${liveTip}...${baseParent}`]),
@@ -423,6 +414,25 @@ async function baseParentOnLiveBase(
     throw new Error("base compare status is unreadable");
   }
   return compare.status === "behind" || compare.status === "identical";
+}
+
+/** The commit SHA the live `base` branch points at; throws when unreadable. */
+export async function readLiveBaseTip(
+  repo: string,
+  base: string,
+  gh: (args: string[]) => Promise<string>,
+): Promise<string> {
+  const branch = object(
+    JSON.parse(
+      await gh(["api", `repos/${repo}/branches/${encodeURIComponent(base)}`]),
+    ),
+    "live base branch",
+  );
+  const liveTip = shaOf(branch.commit);
+  if (typeof liveTip !== "string" || !/^[a-f0-9]{40}$/i.test(liveTip)) {
+    throw new Error("live base tip is unreadable");
+  }
+  return liveTip;
 }
 
 /**
@@ -506,6 +516,7 @@ export async function requestReadyBranchUpdate(
   ownershipAuthorOptions: AlertDedupAuthorOptions | undefined,
   source: string,
   counterDir?: string,
+  expectedBaseSha?: string,
 ): Promise<Result<void>> {
   const result = await requestReadyBranchUpdateInner(
     repo,
@@ -515,6 +526,7 @@ export async function requestReadyBranchUpdate(
     expectedHead,
     ownershipSleepFn,
     ownershipAuthorOptions,
+    expectedBaseSha,
   );
   try {
     const facts = {
@@ -576,6 +588,7 @@ async function requestReadyBranchUpdateInner(
   expectedHead?: string,
   ownershipSleepFn?: (ms: number) => Promise<void>,
   ownershipAuthorOptions?: AlertDedupAuthorOptions,
+  expectedBaseSha?: string,
 ): Promise<Result<void>> {
   if (!validBranchUpdateTarget(repo, prNumber)) {
     return {
@@ -637,7 +650,16 @@ async function requestReadyBranchUpdateInner(
         error: new Error("merge-queue base is exempt from behind-only refresh"),
       };
     }
+    const baseMovedMessage = (observed: string) =>
+      `base moved since the delivered-fix check: it cleared ${expectedBaseSha}, ` +
+      `the refresh would merge ${observed} (Issue #5691)`;
     if (!policy.strict) {
+      if (expectedBaseSha !== undefined) {
+        const liveTip = await readLiveBaseTip(repo, baseRefName, gh);
+        if (liveTip.toLowerCase() !== expectedBaseSha.toLowerCase()) {
+          return { ok: false, error: new Error(baseMovedMessage(liveTip)) };
+        }
+      }
       return await requestBranchUpdate(
         repo,
         prNumber,
@@ -758,8 +780,8 @@ async function requestReadyBranchUpdateInner(
         }
       },
     );
-    const readCurrentTestMerge = () =>
-      retryWithBackoff(
+    const readCurrentTestMerge = async () => {
+      const read = await retryWithBackoff(
         () => readTestMerge(repo, prNumber, baseRefName, headRefOid, gh),
         {
           maxAttempts: 4,
@@ -769,6 +791,17 @@ async function requestReadyBranchUpdateInner(
             error.message === TEST_MERGE_STALE,
         },
       );
+      // The server-side merge must take the base the delivered-fix check
+      // cleared; a later base, which may carry a fix the check never saw, is
+      // refused before the PUT (Issue #5691).
+      if (
+        expectedBaseSha !== undefined &&
+        read.baseSha.toLowerCase() !== expectedBaseSha.toLowerCase()
+      ) {
+        throw new Error(baseMovedMessage(read.baseSha));
+      }
+      return read;
+    };
     const merge = await readCurrentTestMerge();
     if (
       !await readRequiredChecksPassed(

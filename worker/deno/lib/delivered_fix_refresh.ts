@@ -22,6 +22,7 @@ import {
 } from "./delivered_fix_overlap.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 import {
+  readLiveBaseTip,
   requestReadyBranchUpdate,
   validBranchUpdateTarget,
 } from "./required_branch_checks_4613.ts";
@@ -60,11 +61,16 @@ export interface DeliveredFixCheckedRefreshOptions {
   counterDir?: string;
   /**
    * Optional local trial for a PR outside the branch-update loop's set. It is
-   * given the head branch name and the head SHA the delivered-fix check
-   * examined; a trial that resolves the branch must confirm it is at that SHA,
-   * because the refresh is pinned to it.
+   * given the head branch name, the base branch name, and the head and base
+   * SHAs the delivered-fix check examined; a trial that resolves either ref
+   * must confirm it is at that SHA, because the refresh is pinned to both.
    */
-  trialMerge?: (head: string, base: string, headSha: string) => Promise<
+  trialMerge?: (
+    head: string,
+    base: string,
+    headSha: string,
+    baseSha: string,
+  ) => Promise<
     { ok: true } | { ok: false; detail: string; retryable?: true }
   >;
 }
@@ -171,11 +177,27 @@ export async function requestDeliveredFixCheckedRefresh(
         ),
       };
     }
-    // Compare the immutable head commit, never the mutable branch name, so a
-    // push after this read cannot swap in a head the check never examined.
+    // Snapshot the base commit once. The comparison, the trial and the
+    // refresh are all pinned to it, so a fix delivered to the base while they
+    // run is never merged unchecked (Issue #5691).
+    let baseSha: string;
+    try {
+      baseSha = await readLiveBaseTip(repo, baseRefName, gh);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return held(
+        prNumber,
+        `could not be checked against delivered fixes (base commit unreadable: ${
+          redactSecrets(message.split("\n")[0] ?? "")
+        })`,
+        true,
+      );
+    }
+    // Compare immutable commits, never mutable branch names, so a push after
+    // this read cannot swap in a head or base the check never examined.
     const overlap = await fetchDeliveredFixOverlap(
       repo,
-      baseRefName,
+      baseSha,
       headRefOid,
       gh,
     );
@@ -188,6 +210,7 @@ export async function requestDeliveredFixCheckedRefresh(
         headRefName,
         baseRefName,
         headRefOid,
+        baseSha,
       );
       if (!trial.ok) {
         return held(
@@ -197,8 +220,9 @@ export async function requestDeliveredFixCheckedRefresh(
         );
       }
     }
-    // Pin both checked refs, even when the caller supplied no expectations.
-    // A retarget or push must be checked again before requesting a refresh.
+    // Pin the checked refs and base commit, even when the caller supplied no
+    // expectations. A retarget, push or base move must be checked again before
+    // requesting a refresh.
     return await requestReadyBranchUpdate(
       repo,
       prNumber,
@@ -209,6 +233,7 @@ export async function requestDeliveredFixCheckedRefresh(
       options.authorOptions,
       options.source,
       options.counterDir,
+      baseSha,
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

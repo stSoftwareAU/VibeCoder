@@ -139,6 +139,7 @@ async function fleetOnOrigin(
     head: origin.tips[branch],
     headRefName: branch,
     compare,
+    baseSha: origin.baseTip,
   });
 }
 
@@ -640,9 +641,13 @@ Deno.test("operator-scoped behind PR refreshes only after its guarded local tria
                 ? { ok: false, detail: "delivered fix regressed" }
                 : { ok: true },
             ),
-          run: () =>
+          run: (_command, args) =>
             Promise.resolve(
-              mode === "head-moved" ? "e".repeat(40) : fleet.head,
+              args.some((arg) => arg.startsWith("refs/remotes/origin/"))
+                ? fleet.baseSha
+                : mode === "head-moved"
+                ? "e".repeat(40)
+                : fleet.head,
             ),
         },
       );

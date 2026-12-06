@@ -71,6 +71,8 @@ async function upkeep(
   options: {
     compare?: { delivered: string[]; branch: string[] };
     clone?: (args: string[]) => Promise<string>;
+    /** The base branch's commit; a real origin passes its own tip. */
+    baseSha?: string;
   } = {},
 ) {
   const calls: string[][] = [];
@@ -106,14 +108,19 @@ async function upkeep(
         return Promise.resolve("[[]]");
       }
       if (args[0] === "api" && args[1]?.includes("/branches/")) {
-        return Promise.resolve('{"protection":null}');
+        return Promise.resolve(JSON.stringify({
+          protection: null,
+          commit: { sha: options.baseSha ?? "c".repeat(40) },
+        }));
       }
       if (args[0] === "repo" && args[1] === "clone" && options.clone) {
         return options.clone(args);
       }
       if (args[0] === "api" && args[1]?.includes("/compare/")) {
         // `head...base` is what the base delivered; `base...head` the branch's.
-        const delivered = /\/compare\/[0-9a-f]{40}\.\.\./.test(args[1]);
+        const delivered = prs.some((item) =>
+          args[1]!.includes(`/compare/${item.headRefOid}...`)
+        );
         return Promise.resolve(JSON.stringify(
           options.compare
             ? (delivered ? options.compare.delivered : options.compare.branch)
@@ -256,6 +263,7 @@ Deno.test("Dependabot upkeep holds a cross-file replay of a delivered fix once p
     });
     const options = {
       compare: { delivered: DELIVERED_FILES, branch: BRANCH_FILES.stale },
+      baseSha: origin.baseTip,
       clone: origin.gh(() => Promise.reject(new Error("only clones"))),
     };
     const first = await upkeep([behind], dir, undefined, options);
@@ -327,6 +335,7 @@ Deno.test("Dependabot upkeep retries a head whose trial could not clone, records
     };
     const offline = {
       compare,
+      baseSha: origin.baseTip,
       clone: () => Promise.reject(new Error("clone refused: network down")),
     };
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -340,6 +349,7 @@ Deno.test("Dependabot upkeep retries a head whose trial could not clone, records
     );
     const online = await upkeep([behind], dir, undefined, {
       compare,
+      baseSha: origin.baseTip,
       clone: origin.gh(() => Promise.reject(new Error("only clones"))),
     });
     assertEquals(online.result.upkeep, ["o/r#30 branch update requested"]);
@@ -416,7 +426,7 @@ elif [ "$1" = "api" ] && echo "$2" | grep -q '/compare/'; then
 elif [ "$1" = "api" ] && echo "$2" | grep -q '/rules/branches/'; then
   echo '[[]]'
 elif [ "$1" = "api" ] && echo "$2" | grep -q '/branches/'; then
-  echo '{"protection":null}'
+  echo '{"protection":null,"commit":{"sha":"cccccccccccccccccccccccccccccccccccccccc"}}'
 elif [ "$1 $2 $3" = "api --method PUT" ]; then
   touch "${dir}/updating"
   if [ -n "${options.barrier ?? ""}" ]; then
@@ -776,7 +786,9 @@ Deno.test("upkeep memory surfaces an atomic replacement failure (Issue #3663)", 
               return Promise.resolve("[[]]");
             }
             if (args[1]?.includes("/branches/")) {
-              return Promise.resolve('{"protection":null}');
+              return Promise.resolve(
+                '{"protection":null,"commit":{"sha":"cccccccccccccccccccccccccccccccccccccccc"}}',
+              );
             }
             return Promise.resolve("{}");
           },
@@ -833,7 +845,9 @@ Deno.test("a persistence lock timeout after the API request stays a loud write f
               return Promise.resolve("[[]]");
             }
             if (args[1]?.includes("/branches/")) {
-              return Promise.resolve('{"protection":null}');
+              return Promise.resolve(
+                '{"protection":null,"commit":{"sha":"cccccccccccccccccccccccccccccccccccccccc"}}',
+              );
             }
             calls++;
             return Promise.resolve("{}");

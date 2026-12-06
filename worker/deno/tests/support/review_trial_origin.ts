@@ -37,6 +37,8 @@ export interface TrialOrigin {
   bare: string;
   /** Tip of each branch, by branch name. */
   tips: Record<TrialBranch, string>;
+  /** Tip of the base branch: the commit the delivered-fix check clears. */
+  baseTip: string;
   /** Every directory a `gh repo clone` was asked to fill. */
   cloneDirs: string[];
   /** Answers `gh repo clone`; any other call is passed on to `otherwise`. */
@@ -98,6 +100,7 @@ export async function makeTrialOrigin(
     "src/budget_test.ts": CAP_TEST("2_200"),
   });
   await commit(work, "Deliver the cap fix (Issue #1)");
+  const baseTip = await head(work);
   await git(bare, ["init", "-q", "--bare"]);
   await git(work, ["remote", "add", "origin", bare]);
   await git(work, [
@@ -147,6 +150,7 @@ export async function makeTrialOrigin(
   return {
     bare,
     tips: { feature, stale, conflict },
+    baseTip,
     cloneDirs,
     gh,
     dispose: () => Deno.remove(root, { recursive: true }),

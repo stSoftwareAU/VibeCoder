@@ -19,6 +19,7 @@ import { BRANCH_UPDATE_LOCK_PREFIX } from "../lib/pr_branch_lock.ts";
 import {
   AUTHOR,
   BASE,
+  BASE_SHA,
   FakeFleet,
   headOf,
   movedHeadOf,
@@ -373,5 +374,92 @@ Deno.test("Issue #5691: a caller expectedBase that differs from the checked base
     "PR base or head changed before the delivered-fix check",
   );
   assertEquals(compares, 0);
+  assertEquals(observe(fleet), { head: headOf(PR), locks: 0 });
+});
+
+// A fix delivered to the base while the trial runs must not reach the
+// server-side refresh unchecked: the comparison, the trial and the refresh are
+// all pinned to the base commit the check cleared.
+const ADVANCED_BASE_SHA = "e".repeat(40);
+
+async function refreshWithTrial(
+  fleet: FakeFleet,
+  trialMerge: (baseSha: string) => void,
+) {
+  const baseSeenByTrial: string[] = [];
+  const result = await requestDeliveredFixCheckedRefresh({
+    repo: REPO,
+    prNumber: PR,
+    gh: fleet.gh,
+    authorOptions: { fleetAuthors: [AUTHOR] },
+    source: "test-5691",
+    trialMerge: (_head, _base, _headSha, baseSha) => {
+      baseSeenByTrial.push(baseSha);
+      trialMerge(baseSha);
+      return Promise.resolve({ ok: true });
+    },
+  });
+  return { result, baseSeenByTrial };
+}
+
+Deno.test("Issue #5691: a trial that clears the stable base is followed by the refresh, pinned to that base", async () => {
+  const fleet = new FakeFleet([readyPr(PR)]);
+  deliver(fleet, "lib/replay.ts");
+  const { result, baseSeenByTrial } = await refreshWithTrial(fleet, () => {});
+
+  assertEquals(result.ok, true);
+  assertEquals(baseSeenByTrial, [BASE_SHA]);
+  assertEquals(observe(fleet), { head: movedHeadOf(PR), locks: 0 });
+  // The refreshed head's base parent is the base the trial cleared.
+  assertEquals(fleet.parents.get(movedHeadOf(PR)), [headOf(PR), BASE_SHA]);
+});
+
+Deno.test("Issue #5691: a base that advances during the trial is refused before the update-branch request", async () => {
+  const fleet = new FakeFleet([readyPr(PR)]);
+  deliver(fleet, "lib/replay.ts");
+  const { result, baseSeenByTrial } = await refreshWithTrial(fleet, () => {
+    // The base delivers a fix and GitHub regenerates the PR's test merge on it.
+    fleet.baseSha = ADVANCED_BASE_SHA;
+  });
+
+  assertEquals(baseSeenByTrial, [BASE_SHA]);
+  assertEquals(result.ok, false);
+  if (result.ok) return;
+  assertStringIncludes(result.error.message, "base moved since");
+  assertStringIncludes(result.error.message, BASE_SHA);
+  assertStringIncludes(result.error.message, ADVANCED_BASE_SHA);
+  assertEquals(fleet.parents.size, 0);
+  assertEquals(observe(fleet), { head: headOf(PR), locks: 0 });
+});
+
+Deno.test("Issue #5691: a non-strict base that advances during the trial is refused before the update-branch request", async () => {
+  const fleet = new FakeFleet([readyPr(PR)]);
+  fleet.strict = false;
+  deliver(fleet, "lib/replay.ts");
+  const { result } = await refreshWithTrial(fleet, () => {
+    fleet.baseSha = ADVANCED_BASE_SHA;
+  });
+
+  assertEquals(result.ok, false);
+  if (result.ok) return;
+  assertStringIncludes(result.error.message, "base moved since");
+  assertEquals(observe(fleet), { head: headOf(PR), locks: 0 });
+});
+
+Deno.test("Issue #5691: an unreadable base commit holds the refresh as unchecked and retryable", async () => {
+  const fleet = new FakeFleet([readyPr(PR)]);
+  deliver(fleet, "docs/notes.md");
+  const gh = (args: string[]) =>
+    args[1]?.includes("/branches/") && !args[1].includes("/rules/")
+      ? Promise.reject(new Error("HTTP 502 reading the base"))
+      : fleet.gh(args);
+
+  const result = await refresh(gh);
+
+  assertEquals(result.ok, false);
+  if (result.ok) return;
+  assertEquals(result.error instanceof DeliveredFixRefreshHeld, true);
+  assertEquals((result.error as DeliveredFixRefreshHeld).retryable, true);
+  assertStringIncludes(result.error.message, "base commit unreadable");
   assertEquals(observe(fleet), { head: headOf(PR), locks: 0 });
 });

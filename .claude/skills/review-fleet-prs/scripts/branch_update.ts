@@ -94,7 +94,9 @@ const firstLine = (error: unknown): string =>
  * Trial-merge the PR head into its base in a throwaway no-checkout clone and
  * run the delivered-fix check on the result. Never throws: a trial that cannot
  * run is a refusal, so the PR is held rather than refreshed unchecked; it
- * carries `retryable` so the head is tried again on a later pass.
+ * carries `retryable` so the head is tried again on a later pass. `baseSha`,
+ * the base commit the delivered-fix check cleared, makes a trial that merged
+ * any other base retryable (Issue #5691).
  */
 export async function trialMergeInTempClone(
   repo: string,
@@ -103,6 +105,7 @@ export async function trialMergeInTempClone(
   headSha: string,
   runGh: RunGh,
   gitEnv?: Record<string, string>,
+  baseSha?: string,
 ): Promise<{ ok: true } | { ok: false; detail: string; retryable?: true }> {
   // `runGh` is the caller's own runner (gate.ts and post.ts spawn only `gh`),
   // so the trial needs no more `gh` permission than they have.
@@ -165,6 +168,7 @@ export async function trialMergeInTempClone(
     return await trialMergeAtReviewedHead(head, base, headSha, {
       cwd: dir,
       env: gitEnv,
+      ...(baseSha !== undefined ? { baseSha } : {}),
     });
   } catch (error) {
     return {
@@ -286,8 +290,16 @@ export async function updateBranch(
     authorOptions: options,
     source: "review-fleet-prs",
     counterDir: audit.counterDir,
-    trialMerge: (head, base, headSha) =>
-      trialMergeInTempClone(pr.repo, head, base, headSha, runGh),
+    trialMerge: (head, base, headSha, baseSha) =>
+      trialMergeInTempClone(
+        pr.repo,
+        head,
+        base,
+        headSha,
+        runGh,
+        undefined,
+        baseSha,
+      ),
   });
   if (result.ok) return { updated: true };
   const error = result.error.message.split("\n")[0]!;

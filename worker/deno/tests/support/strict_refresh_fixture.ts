@@ -13,9 +13,12 @@ export function strictRefreshFixture(
      * delivered) and `base...head` (the branch's own); overrides `overlap`.
      */
     compare?: { delivered: string[]; branch: string[] };
+    /** The base branch's commit; default is the fixture's own `c` commit. */
+    baseSha?: string;
   } = {},
 ) {
   const head = options.head ?? "a".repeat(40);
+  const baseSha = options.baseSha ?? "c".repeat(40);
   const state = {
     decision: "APPROVED",
     conclusion: "success",
@@ -102,16 +105,14 @@ export function strictRefreshFixture(
       if (state.refusal) throw new Error(state.refusal);
       return "{}";
     }
-    // Issue #5691: the delivered-fix check compares the head commit with the base branch. By default
+    // Issue #5691: the delivered-fix check compares the head commit with the base commit. By default
     // the branch and base change no files, so every PR is independent of the
     // base; with `overlap` both directions change the same file, as the real
-    // `--jq` filter would print it. A compare of two commit SHAs is not
-    // answered.
+    // `--jq` filter would print it. Only compares with `--jq` list files.
     if (
-      args[0] === "api" &&
-      /\/compare\/(?![0-9a-f]{40}\.\.\.[0-9a-f]{40}(?:$|\?))/.test(endpoint)
+      args[0] === "api" && /\/compare\//.test(endpoint) && args.includes("--jq")
     ) {
-      const delivered = /\/compare\/[0-9a-f]{40}\.\.\./.test(endpoint);
+      const delivered = endpoint.includes(`/compare/${head}...`);
       return JSON.stringify(
         options.compare
           ? (delivered ? options.compare.delivered : options.compare.branch)
@@ -130,12 +131,12 @@ export function strictRefreshFixture(
           ? "e".repeat(40)
           : "b".repeat(40),
         head: { sha: head },
-        base: { ref: base, sha: "c".repeat(40) },
+        base: { ref: base, sha: baseSha },
       });
     }
     if (endpoint.includes("/git/commits/")) {
       return JSON.stringify({
-        parents: [{ sha: "c".repeat(40) }, { sha: head }],
+        parents: [{ sha: baseSha }, { sha: head }],
       });
     }
     if (endpoint.includes("/rules/branches/")) {
@@ -156,7 +157,10 @@ export function strictRefreshFixture(
       });
     }
     if (endpoint.includes("/branches/")) {
-      return JSON.stringify({ protection: state.protection });
+      return JSON.stringify({
+        protection: state.protection,
+        commit: { sha: baseSha },
+      });
     }
     if (endpoint.includes("/check-runs?")) {
       return JSON.stringify([{
@@ -175,5 +179,5 @@ export function strictRefreshFixture(
     }
     throw new Error(`Unexpected refresh command: ${args.join(" ")}`);
   };
-  return { gh, state, calls, comments, head };
+  return { gh, state, calls, comments, head, baseSha };
 }

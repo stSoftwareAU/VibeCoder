@@ -3281,7 +3281,12 @@ export async function fix(
         ...(pr.isCrossRepository === false &&
             !isFleetAuthor(pr.author.login, authors)
           ? {
-            trialMerge: async (head: string, base: string) => {
+            trialMerge: async (
+              head: string,
+              base: string,
+              _headSha: string,
+              baseSha: string,
+            ) => {
               if (head !== pr.headRefName || base !== pr.baseRefName) {
                 return {
                   ok: false as const,
@@ -3299,6 +3304,13 @@ export async function fix(
                 pr.headRefOid,
                 {
                   cwd: dir,
+                  baseSha,
+                  readBase: (d) =>
+                    exec("git", [
+                      "rev-parse",
+                      "--verify",
+                      `refs/remotes/origin/${base}^{commit}`,
+                    ], d),
                   ...(deps.trialMergeDeliveredFixCheck
                     ? { check: deps.trialMergeDeliveredFixCheck }
                     : {}),
