@@ -585,9 +585,6 @@ async function runLifecycle(
   return { result, calls };
 }
 
-const trackerListings = (calls: string[][]): string[][] =>
-  calls.filter((c) => c.includes("number,body,author"));
-
 Deno.test("alert-feed lifecycle dedup - skips a tracked advisory, files the rest", async () => {
   const { result, calls } = await runLifecycle(
     [
@@ -680,17 +677,66 @@ Deno.test("alert-feed lifecycle dedup - a full listing page fails closed", async
     { trackerRaw: JSON.stringify(full) },
   );
   assertEquals(result.ok, false);
+  assertStringIncludes(result.summary, "may be truncated");
   assertEquals(createCalls(calls).length, 0);
 });
 
-Deno.test("alert-feed lifecycle dedup - an untracked ecosystem never reads the listing", async () => {
+Deno.test("alert-feed lifecycle dedup - an untracked ecosystem is filed even when the listing is unreadable", async () => {
   const { result, calls } = await runLifecycle(
-    [dependabotAlert({ ecosystem: "pip", packageName: "requests" })],
-    { snapshots: [[], [5]] },
+    [dependabotAlert({
+      ecosystem: "pip",
+      packageName: "requests",
+      ghsaId: "GHSA-2222-3333-4444",
+    })],
+    { trackerError: "HTTP 502: Bad Gateway", snapshots: [[], [5]] },
   );
   assertEquals(result.ok, true);
-  assertEquals(trackerListings(calls).length, 0);
   assertEquals(createCalls(calls).length, 1);
+});
+
+Deno.test("alert-feed lifecycle dedup - an unrecognised advisory id is filed even when the listing is unreadable", async () => {
+  const { result, calls } = await runLifecycle(
+    [dependabotAlert({ ghsaId: "GHSA-aaaa-bbbb-cccc" })],
+    { trackerError: "HTTP 502: Bad Gateway", snapshots: [[], [5]] },
+  );
+  assertEquals(result.ok, true);
+  assertEquals(createCalls(calls).length, 1);
+});
+
+Deno.test("alert-feed lifecycle dedup - a listing just under the page limit is trusted", async () => {
+  const entries = Array.from({ length: 998 }, (_, i) => ({
+    number: i + 1,
+    body: "plain body",
+    author: { login: "github-actions[bot]" },
+  }));
+  entries.push({
+    number: 2000,
+    body: trackerBody("npm:lodash", ["GHSA-2222-3333-4444"]),
+    author: { login: "github-actions[bot]" },
+  });
+  const { result, calls } = await runLifecycle(
+    [dependabotAlert({ ghsaId: "GHSA-2222-3333-4444" })],
+    { trackerRaw: JSON.stringify(entries) },
+  );
+  assertEquals(result.ok, true);
+  assertStringIncludes(result.summary, "#2000");
+  assertEquals(createCalls(calls).length, 0);
+});
+
+Deno.test("alert-feed lifecycle dedup - advisory ids match case-insensitively", async () => {
+  const { result, calls } = await runLifecycle(
+    [dependabotAlert({ number: 3, ghsaId: "GHSA-CFGH-JMPQ-RVWX" })],
+    {
+      tracker: [{
+        number: 31,
+        author: "github-actions[bot]",
+        body: trackerBody("npm:lodash", ["GHSA-cfgh-jmpq-rvwx"]),
+      }],
+    },
+  );
+  assertEquals(result.ok, true);
+  assertStringIncludes(result.summary, "already tracked by advisory issue #31");
+  assertEquals(createCalls(calls).length, 0);
 });
 
 Deno.test("splitLifecycleTrackedAlerts - lowest issue number wins and order is kept", () => {

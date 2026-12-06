@@ -228,11 +228,6 @@ export interface AlertFeedTemplateDeps {
   fetchCodeScanningAlertsFn?: (
     repo: string,
   ) => Promise<CodeScanningAlertsResult>;
-  /**
-   * Open advisory-lifecycle tracking issues (Issue #5717). Defaults to the
-   * tracker's own listing through `ghCommandFn`; throws when unreadable.
-   */
-  listTrackedAdvisoriesFn?: (repo: string) => Promise<TrackedAdvisory[]>;
 }
 
 /**
@@ -504,7 +499,9 @@ export function renderAlertFindingBody(
  *   - No newly-filed issues, no notes, no errors → `"no findings"`.
  *   - One or more newly-filed → `"Alert-feed scan complete. Filed N issues:
  *     #A, #B, …"` with numbers sorted ascending.
- *   - Feed-unavailable notes are appended on a trailing sentence (non-fatal).
+ *   - Notes are appended on a trailing sentence (non-fatal): feed-unavailable
+ *     notes, and notes for Dependabot alerts already tracked by an advisory
+ *     tracking issue (Issue #5717).
  *   - A fetcher error is appended and forces the wrapper result to `ok: false`.
  *
  * Exported so tests can assert on the exact wording.
@@ -609,8 +606,6 @@ export function createAlertFeedTemplate(
       };
     }
   };
-  const listTrackedAdvisoriesFn = deps.listTrackedAdvisoriesFn ??
-    ((repo) => listTrackedAdvisories(repo, ghRunner, DEFAULT_TRUSTED_AUTHORS));
 
   async function buildIssueBody(opts: IdleTaskBodyOptions): Promise<string> {
     // Issue #2077: the wrapper body IS the prompt, fully substituted at file
@@ -685,7 +680,11 @@ export function createAlertFeedTemplate(
           normaliseAdvisoryId(a.ghsaId) !== null
         )
       ) {
-        const tracked = await listTrackedAdvisoriesFn(opts.repo);
+        const tracked = await listTrackedAdvisories(
+          opts.repo,
+          ghRunner,
+          DEFAULT_TRUSTED_AUTHORS,
+        );
         const { untracked, trackedBy } = splitLifecycleTrackedAlerts(
           dependabot.alerts,
           tracked,
