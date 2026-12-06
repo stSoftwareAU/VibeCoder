@@ -1041,21 +1041,14 @@ radius of unexpected exits:
 
 Implemented in Deno TypeScript.
 
-### 🚨 The provider-outage alert
+### 🚨 Provider outages and operational health
 
-When the agent provider refuses this account outright — a spent balance
-(HTTP 402, `BALANCE_EXHAUSTED_RE` in `agent_output.ts`) or a refused
-credential — every task fails the same way (Issue #2613).
-[provider_outage_alert.ts](../worker/deno/lib/provider_outage_alert.ts) keeps
-**one** open issue per provider in VibeCoder while that lasts. `claude_runner.ts`
-reports each run's outcome to the process-wide alerter installed in `mod.ts`.
-The first refusal files the alert, naming the provider, the error and the
-first-seen time. A later refusal edits it in place and keeps first-seen. The
-first run that succeeds closes it with a recovery comment. Dedup matches a
-`<!-- vibe-provider-outage provider="…" first-seen="…" -->` body marker that a
-fleet account authored, and a failed search files nothing. A 429/5xx or a
-routine subscription window never alerts, because those clear on their own
-and the usage-limit path already parks them.
+Provider authentication failures are operational health failures, not GitHub
+work items. Report them through the existing worker and babysitter health
+paths, with the provider and actionable reason in private logs. The runner
+records the structured outage for automatic provider routing; it does not
+create, edit or close GitHub issues for provider outages. Routine quota
+exhaustion remains a normal park, not a service failure.
 
 A spent balance is a **usage limit**, not a rate limit. It is parked and never
 walks the model ladder, and it charges no failure streak or repo back-off. A

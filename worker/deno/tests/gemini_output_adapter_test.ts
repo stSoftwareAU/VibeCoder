@@ -27,11 +27,6 @@ import {
   resetAutomaticProviderState,
   setAutomaticProviderRoutingActive,
 } from "../lib/provider_auto_state.ts";
-import {
-  installProviderOutageAlerter,
-  isProviderOutageAlertable,
-  type ProviderRunOutcome,
-} from "../lib/provider_outage_alert.ts";
 import { envFrom } from "./support/env_lookup.ts";
 import { withAgentStub } from "./support/agent_stub.ts";
 import { fakeClock } from "./support/fake_clock.ts";
@@ -717,7 +712,6 @@ Deno.test({
       });
       assertEquals(status.availability, "exhausted");
     } finally {
-      installProviderOutageAlerter(undefined);
       resetAutomaticProviderState();
       await Deno.remove(workDir, { recursive: true });
     }
@@ -756,7 +750,6 @@ Deno.test({
       });
       assertEquals(status.availability, "exhausted");
     } finally {
-      installProviderOutageAlerter(undefined);
       resetAutomaticProviderState();
       await Deno.remove(workDir, { recursive: true });
     }
@@ -765,18 +758,12 @@ Deno.test({
 
 Deno.test({
   name:
-    "runClaudeWithRetry - a replayed Gemini rejected credential is an authentication outage and one alert (Issue #5340)",
+    "runClaudeWithRetry - a replayed Gemini rejected credential is an authentication outage (Issue #5340)",
   permissions: { run: true, read: true, write: true, env: true },
   ignore: Deno.build.os === "windows",
   async fn() {
     resetAutomaticProviderState();
     setAutomaticProviderRoutingActive(true);
-    const calls: { provider: string; outcome: ProviderRunOutcome }[] = [];
-    installProviderOutageAlerter({
-      observe: async (provider, outcome) => {
-        calls.push({ provider, outcome });
-      },
-    });
     const workDir = await Deno.makeTempDir({ prefix: "gemini_5340_status_" });
     try {
       const { result, observedAt } = await replayGeminiRun(
@@ -796,15 +783,7 @@ Deno.test({
       });
       assertEquals(status.availability, "unavailable");
       assertEquals(status.reason, "observed-authentication-failure");
-
-      assertEquals(calls.length, 1, "exactly one alert call");
-      assertEquals(calls[0]?.provider, "gemini");
-      const outcome = calls[0]?.outcome;
-      assert(outcome !== undefined && !outcome.succeeded);
-      assertEquals(outcome.failure?.category, "authentication");
-      assert(isProviderOutageAlertable(outcome.failure));
     } finally {
-      installProviderOutageAlerter(undefined);
       resetAutomaticProviderState();
       await Deno.remove(workDir, { recursive: true });
     }
