@@ -9,8 +9,8 @@ one agent provider.
 
 ## This attempt
 
-- 2026-12-06T07:08:27Z — execute hit the Claude subscription usage limit after
-  2418s; 0 uncommitted file(s) preserved; 25 commit(s) added to the branch
+- 2026-12-06T07:08:33Z — execute hit the Claude subscription usage limit after
+  2424s; 0 uncommitted file(s) preserved; 26 commit(s) added to the branch
 - Branch: `issue-5797-prevent-recurrent-mid-cycle-host-disk-parks-by-adm-redo-2`
 - Wind-down notice: not delivered — the interruption arrived without warning
 
@@ -18,6 +18,8 @@ one agent provider.
 
 Commits this run added to the branch, newest first:
 
+- wip: handover note for the interrupted run on issue #5797 Vibe-Coder-Run-Id:
+  vibe-mxbg1s67-453451
 - WIP checkpoint: periodic agent progress snapshot
 - WIP checkpoint: periodic agent progress snapshot
 - Merge remote-tracking branch
@@ -61,11 +63,11 @@ committed on this branch.
 
 ## What remains
 
-The run was interrupted after 2418s, so it never reported completion: whatever
+The run was interrupted after 2424s, so it never reported completion: whatever
 the issue still asks for beyond the changes above is outstanding.
 
 Diff `issue-5797-prevent-recurrent-mid-cycle-host-disk-parks-by-adm-redo-2`
-against its base branch to see the 25 commit(s) and 0 preserved file(s) named
+against its base branch to see the 26 commit(s) and 0 preserved file(s) named
 above, continue from them, and do not revert them unless they are wrong.
 
 The closing deliverables are outstanding too unless the list above names them:
@@ -82,6 +84,8 @@ a blocker it reported.
 
 Earlier runs on this issue were interrupted too:
 
+- 2026-12-06T07:08:27Z — execute hit the Claude subscription usage limit after
+  2418s; 0 uncommitted file(s) preserved; 25 commit(s) added to the branch
 - 2026-12-06T00:19:35Z — execute was parked at the host disk floor after 1811s;
   0 uncommitted file(s) preserved; 2 commit(s) added to the branch
 - 2026-12-05T23:19:10Z — execute was parked at the host disk floor after 84s; 0
