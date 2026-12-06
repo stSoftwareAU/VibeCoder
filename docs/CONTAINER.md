@@ -1375,7 +1375,7 @@ floor. The 25 GB is admission headroom that the running work may consume;
 requiring it afresh on every poll killed admitted agents at 66.4 GB free on
 a host with a 46 GB floor (Issue #4390). The next build step still needs the
 admission budget, less what the checkout's own target directories already
-hold (capped at the 25 GB, so the floor is never relaxed): its build is
+hold (capped at the checkout's headroom, so the floor is never relaxed): its build is
 incremental, and a run that was admitted and built is not refused a later
 step for the space its own build used (Issue #4423). Active polling does not
 prune other checkouts.
@@ -1953,10 +1953,10 @@ build artefacts.
   checkout that holds a cargo project; a checkout with no cargo project is
   held to the floor only, and nothing is pruned for its step (Issue #4413).
   The cargo checkout's own target directories count towards the headroom for
-  such a step, up to the 25 GB (Issue #4423); a maintenance build gets no
+  such a step, up to the checkout's headroom (Issue #4423); a maintenance build gets no
   such credit. The issue-run quality gate, which builds no cargo itself, is
   parked only below the floor (Issue #5739).
-  An agent step admitted in a cargo checkout holds the 25 GB headroom until the
+  An agent step admitted in a cargo checkout holds its headroom until the
   agent run ends. Every other cargo admission in the same worker (a step's park,
   a maintenance build, a merge gate and the issue scan's dry run) subtracts the
   headroom other checkouts hold, so concurrent lanes cannot each be admitted
@@ -1967,6 +1967,16 @@ build artefacts.
   again before each removal, so a lane admitted mid-check is never pruned and
   its headroom is counted; a lane admitted while its own cache is being removed
   waits for that removal to finish (Issue #5797).
+  When a held agent run ends, the worker measures the target cache that
+  checkout's build left and logs it (`cargo build in <checkout> left <n> GB in
+  its target cache`, or `unavailable` with the cause when the cache root cannot
+  be read, never 0 GB). A checkout whose build left more than 25 GB needs that
+  much headroom from then on (the checkout's headroom: 25 GB, or its measured
+  footprint if larger), for its own admission, its hold and the issue scan's
+  dry run, so a build that outgrew the default is not started again on
+  the same space and the scan defers it locally. The largest figure is kept
+  until the worker restarts; the bytes already in the checkout's cache still
+  count towards it, so an incremental step is not refused (Issue #5797).
   Short of the headroom, other checkouts' target directories are pruned,
   largest first, skipping any written to in the last 20 minutes, any whose
   checkout holds headroom (its agent run is live, however long ago the cache

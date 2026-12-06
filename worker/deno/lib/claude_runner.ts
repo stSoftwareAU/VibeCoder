@@ -35,6 +35,7 @@ import {
   inFlightHostDiskGateEnabled,
   parkInFlightBuild,
   parkRunningBuild,
+  recordCargoBuildFootprint,
   releaseCargoBuildHeadroom,
 } from "./heavy_build_gate.ts";
 import {
@@ -1384,8 +1385,13 @@ export async function runClaudeWithTimeout(
       () => runClaudeWithTimeoutBody(options),
     );
   } finally {
-    // The headroom an admitted cargo build held lasts only for this run (Issue #5797).
-    if (options.cwd) releaseCargoBuildHeadroom(options.cwd);
+    // The headroom an admitted cargo build held lasts only for this run, and
+    // the cache its build left sets that checkout's next headroom (Issue #5797).
+    if (options.cwd && releaseCargoBuildHeadroom(options.cwd)) {
+      const footprint = await recordCargoBuildFootprint(options.cwd);
+      if (footprint.measured) options.logger?.info(footprint.line);
+      else options.logger?.warn(footprint.line);
+    }
   }
 }
 

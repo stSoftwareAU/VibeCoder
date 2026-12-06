@@ -32,6 +32,7 @@ import {
   heavyBuildAdmission,
   type HeavyBuildDiskReading,
   parkInFlightBuild,
+  recordCargoBuildFootprint,
   registerHeavyBuildDiskProbe,
   releaseCargoBuildHeadroom,
   shouldSkipEphemeralCargoBuild,
@@ -379,9 +380,10 @@ Deno.test({
   async fn() {
     const clock = fakeClock();
     const ready = Promise.withResolvers<void>();
+    const infos: string[] = [];
     const logger = {
-      info: () => {},
-      warn: () => {},
+      info: (message: string) => infos.push(message),
+      warn: (message: string) => infos.push(message),
       error: () => {},
       debug: () => {},
       security: () => {},
@@ -430,6 +432,16 @@ Deno.test({
           assertEquals(result.value.exitCode, 0);
           // Once the run has returned, the hold is released and the lane is admitted.
           assertEquals(await parkInFlightBuild(other, root), null);
+          // The run's end measured the cache its build left (Issue #5797).
+          assert(
+            infos.some((line) =>
+              line.startsWith(`cargo build in ${stub.dir} left `) ||
+              line.startsWith(
+                `cargo build footprint in ${stub.dir} unavailable`,
+              )
+            ),
+            `expected the footprint logged, got ${JSON.stringify(infos)}`,
+          );
         }));
     } finally {
       await releaseAgentStub(stub);
@@ -708,4 +720,172 @@ Deno.test("concurrent holds - replaying the 84.5 → 42.4 GB cycle refuses every
 
 Deno.test("concurrent holds - replaying the 77.6 → 38.9 GB cycle refuses every repeat cargo start while the first holds its headroom (Issue #5797)", async () => {
   await replayCycle([77.6, 70.2, 62.4, 62.1, 61.1, 38.9]);
+});
+
+/**
+ * Replay one incident as a single lane whose own build left the whole drop in
+ * its target cache (Issue #5797). This is a scenario, not the incidents'
+ * established cause. The first start is admitted on the default headroom; when
+ * its run ends the cache is measured, and once the target release has emptied
+ * it, a repeat start on the same space is refused and the claim scan defers the
+ * repository locally. A positive control admits the repeat on a healthy host.
+ */
+async function replaySingleLaneGrowth(
+  firstGb: number,
+  lastGb: number,
+): Promise<void> {
+  const grownGb = Math.round((firstGb - lastGb) * 10) / 10;
+  await withCargoCheckouts(1, (dirs) => {
+    const [lane] = dirs as [string];
+    const host: Host = { gb: firstGb };
+    return armed(host, async () => {
+      const empty = fakeRoot([]);
+      assertEquals(
+        await parkInFlightBuild(lane, empty, undefined, { holdHeadroom: true }),
+        null,
+      );
+      host.gb = lastGb;
+      assert(releaseCargoBuildHeadroom(lane));
+      // Another checkout's 40 GB cache is not this lane's footprint.
+      const footprint = await recordCargoBuildFootprint(
+        lane,
+        fakeRoot([
+          ownTargetDir(lane, grownGb),
+          ownTargetDir(`${lane}-other-checkout`, 40),
+        ]),
+      );
+      assert(footprint.measured);
+      const logged = footprint.line;
+      assertStringIncludes(logged, `left ${grownGb.toFixed(1)} GB`);
+      assertStringIncludes(
+        logged,
+        `next admission needs ${grownGb.toFixed(1)} GB of headroom`,
+      );
+      // The target release emptied the cache; the host is back where it began.
+      host.gb = firstGb;
+      const repeat = await parkInFlightBuild(lane, empty, undefined, {
+        holdHeadroom: true,
+      });
+      assert(repeat !== null, `expected the repeat start refused`);
+      assertStringIncludes(
+        repeat,
+        `headroom ${grownGb.toFixed(1)} GB (measured`,
+      );
+      const deferral = await cargoClaimDeferral(lane, empty);
+      assert(deferral !== null, "expected the claim deferred locally");
+      // A refused start holds nothing.
+      assertEquals(releaseCargoBuildHeadroom(lane), false);
+      // Positive control: a healthy host still admits the repeat.
+      host.gb = 200;
+      assertEquals(
+        await parkInFlightBuild(lane, empty, undefined, { holdHeadroom: true }),
+        null,
+      );
+    });
+  });
+}
+
+Deno.test("measured footprint - a lane whose build left 42.1 GB (84.5 → 42.4 GB) is not started again on 84.5 GB (Issue #5797)", async () => {
+  await replaySingleLaneGrowth(84.5, 42.4);
+});
+
+Deno.test("measured footprint - a lane whose build left 38.7 GB (77.6 → 38.9 GB) is not started again on 77.6 GB (Issue #5797)", async () => {
+  await replaySingleLaneGrowth(77.6, 38.9);
+});
+
+Deno.test("measured footprint - an incremental step whose cache is still there is admitted (Issue #5797)", async () => {
+  await withCargoCheckouts(1, (dirs) => {
+    const [lane] = dirs as [string];
+    // Short of 46 + 42.1 − 25 = 63.1 GB, so a credit still capped at 25 GB would refuse it.
+    const host: Host = { gb: 60 };
+    return armed(host, async () => {
+      const cached = fakeRoot([ownTargetDir(lane, 42.1)]);
+      await recordCargoBuildFootprint(lane, cached);
+      // The 42.1 GB already in the checkout's cache counts towards its headroom.
+      assertEquals(await parkInFlightBuild(lane, cached), null);
+    });
+  });
+});
+
+Deno.test("measured footprint - an unreadable cache root is reported unavailable, not 0 GB, and leaves the headroom (Issue #5797)", async () => {
+  await withCargoCheckouts(1, (dirs) => {
+    const [lane] = dirs as [string];
+    const host: Host = { gb: 84.5 };
+    return armed(host, async () => {
+      await recordCargoBuildFootprint(
+        lane,
+        fakeRoot([ownTargetDir(lane, 42.1)]),
+      );
+      const footprint = await recordCargoBuildFootprint(lane, {
+        ...fakeRoot([]),
+        listTargetDirs: () => Promise.reject(new Error("du timed out")),
+      });
+      assertEquals(footprint.measured, false);
+      assertStringIncludes(footprint.line, "unavailable");
+      assertStringIncludes(footprint.line, "du timed out");
+      assertStringIncludes(footprint.line, "headroom stays 42.1 GB");
+      assert(!footprint.line.includes("0.0 GB"), footprint.line);
+      // The measured headroom survives the failed read: a repeat start is still refused.
+      assert((await parkInFlightBuild(lane, fakeRoot([]))) !== null);
+    });
+  });
+});
+
+Deno.test("measured footprint - a smaller later measurement keeps the larger headroom (Issue #5797)", async () => {
+  await withCargoCheckouts(1, (dirs) => {
+    const [lane] = dirs as [string];
+    const host: Host = { gb: 84.5 };
+    return armed(host, async () => {
+      await recordCargoBuildFootprint(
+        lane,
+        fakeRoot([ownTargetDir(lane, 42.1)]),
+      );
+      const { line } = await recordCargoBuildFootprint(
+        lane,
+        fakeRoot([ownTargetDir(lane, 3)]),
+      );
+      assertStringIncludes(line, "next admission needs 42.1 GB of headroom");
+      assert((await parkInFlightBuild(lane, fakeRoot([]))) !== null);
+    });
+  });
+});
+
+Deno.test("measured footprint - another lane subtracts the measured headroom a lane holds (Issue #5797)", async () => {
+  await withCargoCheckouts(2, (dirs) => {
+    const [laneA, laneB] = dirs as [string, string];
+    const host: Host = { gb: 200 };
+    return armed(host, async () => {
+      await recordCargoBuildFootprint(
+        laneA,
+        fakeRoot([ownTargetDir(laneA, 42.1)]),
+      );
+      const empty = fakeRoot([]);
+      assertEquals(
+        await parkInFlightBuild(laneA, empty, undefined, {
+          holdHeadroom: true,
+        }),
+        null,
+      );
+      // 46 floor + 25 headroom + 42.1 held = 113.1 GB needed.
+      host.gb = 110;
+      const parked = await parkInFlightBuild(laneB, empty);
+      assert(parked !== null, "expected lane B parked at 110 GB");
+      assertStringIncludes(parked, "42.1 GB of headroom held by 1 other");
+      host.gb = 114;
+      assertEquals(await parkInFlightBuild(laneB, empty), null);
+    });
+  });
+});
+
+Deno.test("measured footprint - a cache root that does not exist yet measures 0 GB and keeps the default headroom (Issue #5797)", async () => {
+  await withCargoCheckouts(1, async (dirs) => {
+    const [lane] = dirs as [string];
+    const footprint = await recordCargoBuildFootprint(lane, {
+      ...fakeRoot([]),
+      listTargetDirs: () => Promise.reject(new Deno.errors.NotFound("absent")),
+    });
+    assert(footprint.measured);
+    assertStringIncludes(footprint.line, "left 0.0 GB");
+    assertStringIncludes(footprint.line, "needs 25.0 GB of headroom");
+  });
 });

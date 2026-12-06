@@ -11,6 +11,15 @@ in-flight park, the maintenance and milestone build, the merge gate's cargo
 skip, and the issue scan's dry run, which therefore defers a cargo repository
 locally instead of claiming and parking it.
 
+When a held agent run ends, the worker measures the target cache that
+checkout's build left and logs it; a cache root that cannot be read is logged
+as `unavailable` with the cause, never as 0 GB. A checkout whose build left
+more than 25 GB needs that much headroom from then on, so a lane whose own build
+grew by 42.1 GB (the 84.5 → 42.4 GB drop) is refused a repeat start at 84.5 GB
+once its cache has been released, and the issue scan defers it locally. An
+incremental step whose cache is still there is credited with it and admitted,
+and a 200 GB host admits the repeat.
+
 A holding checkout's cache is never pruned. Holds are re-read after the cache
 root is listed and again before each removal, so a lane admitted mid-check keeps
 its cache and its headroom is counted; a lane admitted while its own cache is
@@ -56,6 +65,14 @@ log archive, which this container cannot reach. Part of #5797.
   not shrink as the build writes, so free space already reflecting that growth
   is counted again and a second lane is deferred more readily. The floor, the 25
   GB headroom, pruning of idle caches only, and WIP preservation are unchanged.
+- The measured footprint is the checkout's own target cache when its held run
+  ends, kept per checkout path in the worker process; the largest figure wins
+  (`SIMPLE-ON-PURPOSE`: one outsized build raises that checkout's headroom until
+  the worker restarts). It feeds `enforceEphemeralCargoBudget`'s default
+  headroom and the hold, so every admission reads the same figure. Measuring
+  lists the shared cache root as the admissions already do, once per held run.
+  It measures target caches only: growth elsewhere (rootfs, image store, work
+  volume) is not attributed.
 - The ephemeral root's bytes and their timestamp are stored as one value
   (`ephemeralCargoRootMeasurement`), so the age can never describe a different
   figure.
@@ -119,38 +136,44 @@ merge-only and own-cache credit rules cited around the change).
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — "Deterministic regression reproduces the observed 84.5→42.4 GB
-  and 77.6→38.9 GB pressure patterns; admission/cleanup prevents repeat
-  expensive starts, while a genuinely healthy host can proceed." — evidence:
-  `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts::concurrent holds - replaying the 84.5 → 42.4 GB cycle refuses every repeat cargo start while the first holds its headroom (Issue #5797)`,
-  the 77.6 → 38.9 GB replay, and "a healthy host admits both lanes while the
-  first holds its headroom" — reviewer: partial — reason: both cycles are now
-  replayed reading by reading as refused repeat starts and claim-scan deferrals,
-  but a park caused by a single admitted lane's own growth is not prevented, and
-  the replay cannot be tied to the incidents' real cause.
+- **met** — "Deterministic regression reproduces the observed 84.5→42.4 GB and
+  77.6→38.9 GB pressure patterns; admission/cleanup prevents repeat expensive
+  starts, while a genuinely healthy host can proceed." — evidence:
+  `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts::measured footprint - a lane whose build left 42.1 GB (84.5 → 42.4 GB) is not started again on 84.5 GB (Issue #5797)`,
+  "measured footprint - a lane whose build left 38.7 GB (77.6 → 38.9 GB) is not
+  started again on 77.6 GB", the two concurrent-lane replays ("replaying the
+  84.5 → 42.4 GB cycle…", "replaying the 77.6 → 38.9 GB cycle…") and "a healthy
+  host admits both lanes while the first holds its headroom" — reviewer: met
+  (both cycles are replayed as one lane's own growth and as concurrent lanes;
+  repeat starts are refused and the claim scan defers locally; a 200 GB host
+  proceeds. The replays are scenarios, not the incidents' established cause.)
 - **partial** — "Measure and report attributable growth including
   unavailable/in-progress readings (not falsely zero); verify active-cache
   exclusion and concurrency safety." — evidence:
+  `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts::measured footprint - an unreadable cache root is reported unavailable, not 0 GB, and leaves the headroom (Issue #5797)`,
   `worker/deno/tests/host_disk_root_age_5797_test.ts::Issue #5797 - the refresh names the age of the last completed root figure`,
-  `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts::concurrent holds - a hold taken while maintenance lists the cache root protects that lane's cache and defers maintenance (Issue #5797)`,
-  "a lane's admission waits for an in-progress removal of its own cache before
-  listing it", "a re-check before each removal keeps a lane's cache that took a
-  hold during the check" — reviewer: partial — reason: the in-progress reading
-  is no longer a bare zero and active-cache exclusion and in-process concurrency
-  are tested, but growth is not attributed across rootfs, store, caches and work
-  volume, and holds in separate processes do not see each other.
+  "another lane's admission does not prune a held lane's idle cache", "a re-check
+  before each removal keeps a lane's cache that took a hold during the check",
+  "two lanes started together at 84.5 GB admit exactly one", "a lane's admission
+  waits for an in-progress removal of its own cache before listing it" —
+  reviewer: partial — reason: each checkout's cargo target cache is now
+  measured and logged, but growth on the rootfs, the image store and the work
+  volume is still not attributed, and the footprint lives in worker memory only.
 - **missing** — "Verify launcher parity and a subsequent real affected-host
   Rust-heavy cycle completing without a host-disk park. If the actual cause is
   already covered by a landed change, prove the deployed version and successful
   recovery rather than layering another implementation." — reviewer: missing —
-  reason: needs the affected host's deployed version, its logs and a live Rust
-  cycle there; none is reachable from this container.
+  reason: needs the affected 460.4 GB host's deployed launcher and worker
+  version, its private logs and a live Rust cycle there; none is reachable from
+  this container.
 - **met** — "Keep the existing protective floor and WIP preservation; no
   destructive unverified host cleanup." — evidence:
-  `worker/deno/lib/heavy_build_gate.ts` (floor and headroom arithmetic
-  unchanged; pruning narrowed to idle, unheld caches),
+  `worker/deno/lib/heavy_build_gate.ts` (`judgeHostDiskForBuild` and
+  `cargoBudgetNeededBytes` unchanged; holds and the measured footprint only add
+  headroom; pruning only skips more, and no removal path is added),
   `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts::concurrent holds - another lane's admission does not prune a held lane's idle cache (Issue #5797)`,
-  `worker/deno/tests/execute_phase_host_disk_park_5077_test.ts` — reviewer: met
+  `worker/deno/tests/execute_phase_host_disk_park_5077_test.ts` (the park path
+  that preserves WIP is untouched) — reviewer: met
 
 ## Standards Review
 
@@ -173,6 +196,36 @@ merge-only and own-cache credit rules cited around the change).
 - **violation** — KISS/DRY: `OtherCargoBuildHolds.count` duplicated
   `checkoutPaths.length` and `checkoutPaths` was optional — evidence:
   `worker/deno/lib/heavy_build_gate.ts:340` — reason: fixed in this diff
+- **violation** — "Never Fail Silently": the footprint's default listing
+  counted an unreadable target dir as 0 GB — evidence:
+  `worker/deno/lib/heavy_build_gate.ts` (`recordCargoBuildFootprint`) — reason:
+  fixed in this diff (defaults to `strictlyMeasuredTargetDirs`, which rejects)
+- **violation** — log levels: the unavailable footprint was logged at INFO —
+  evidence: `worker/deno/lib/claude_runner.ts` (`runClaudeWithTimeout` finally)
+  — reason: fixed in this diff (`{ measured, line }`; unavailable goes to WARN)
+- **violation** — "A test must be able to fail on the wrong input": no fixture
+  had a sibling cache, the incremental test passed with a 25 GB credit cap, and
+  the unavailable test checked only the default headroom — evidence:
+  `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts` — reason:
+  fixed in this diff (40 GB sibling excluded; incremental at 60 GB; unavailable
+  after a 42.1 GB measurement keeps 42.1 GB and still refuses)
+- **violation** — "Every outcome of a branch you add needs a test": the
+  missing-root branch — reason: fixed in this diff (test "a cache root that does
+  not exist yet measures 0 GB and keeps the default headroom")
+- **violation** — docs: `docs/CONTAINER.md` still said the credit and hold were
+  the fixed 25 GB — reason: fixed in this diff
+- **violation** — the runner test reads the host's real cache root, so it
+  accepts either a `left` or an `unavailable` line — evidence:
+  `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts`
+  (runClaudeWithTimeout test) — reason: not fixed; the exact figures are pinned
+  by the direct `recordCargoBuildFootprint` tests, and the runner test only
+  proves the wiring. Also not fixed: no test asserts that a run without a hold
+  logs no footprint line.
+- **violation** — DRY / twinned rule: `worker/deno/commands/reclaim_host_caches.ts`
+  and `worker/deno/lib/fleet_babysitter_container.ts` still use the fixed 25 GB
+  — reason: not fixed; they run in other processes and cannot read the worker's
+  in-memory footprint, so the host reclaim may stop short of what a measured
+  checkout's admission needs (that checkout then defers rather than parks).
 - **clean** — Australian English; SIMPLE-ON-PURPOSE format; DRY (holds
   subtracted only in `enforceEphemeralCargoBudget`, all four callers pass them);
   replaced `shortfall` left no copy; nothing exists only for a test; fail loud
@@ -185,8 +238,17 @@ merge-only and own-cache credit rules cited around the change).
 
 ## Test Plan
 
-- `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts` (new, 16
-  tests): second lane refused against a held headroom and admitted after release
+- `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts` (new, 22
+  tests). Measured footprint (6): a lane whose build left 42.1 GB (84.5 → 42.4
+  GB) or 38.7 GB (77.6 → 38.9 GB) is refused a repeat start on the same space
+  and its claim deferred, and admitted on a 200 GB host; an incremental step
+  whose cache is still there is admitted; an unreadable cache root is logged
+  `unavailable`, not 0 GB, and leaves the headroom; a smaller later measurement
+  keeps the larger; another lane subtracts a measured hold. With
+  `cargoBuildHeadroomBytes` forced to the default 25 GB, 4 of the 6 went red; the
+  incremental and unreadable-root tests guard against over-deferring and pass
+  either way. The runClaudeWithTimeout test now also checks the footprint line
+  is logged when the run ends. Concurrent holds (16): second lane refused against a held headroom and admitted after release
   (84.5/83.0 GB; 77.6/70.2 GB with a 10 GB own-cache credit); held lane's idle
   cache never pruned; healthy 200/190 GB host admits both; two lanes started
   together admit one; refused lane holds nothing; claim scan, maintenance
@@ -208,7 +270,18 @@ merge-only and own-cache credit rules cited around the change).
   `ephemeral_root_telemetry_5105`, `host_disk_test.ts` and
   `cargo_claim_deferral_4540`: `ok | 146 passed | 0 failed`. `deno check` on the
   three changed lib files and `deno lint` clean.
-- `./quality.sh < /dev/null` on the head: exit 0,
+- After the measured footprint was added: the concurrent-holds file (23
+  tests), `host_disk_root_age_5797`, `execute_phase_host_disk_park_5077`,
+  `claude_runner_host_disk_4390`, `cargo_claim_deferral_4540` and the
+  `heavy_build_gate_3178` / `_in_flight_*` / `_agent_release_5105` /
+  `_reservations_5105` files: `ok | 105 passed | 0 failed`;
+  `quality_gate_cargo_headroom_5739` and `ephemeral_root_telemetry_5105`: `ok |
+  25 passed | 0 failed`; `deno check` and `deno lint` clean on the changed
+  files. A wider run that also included `host_disk_test.ts` hung past 10
+  minutes and was stopped, so `host_disk_test.ts` was not re-run after this
+  change, which does not touch `host_disk.ts`. The quality gate below predates
+  the measured footprint; the worker re-runs it.
+- `./quality.sh < /dev/null` on the earlier head: exit 0,
   `Result: PASSED (with skipped
   checks)`; every stage passed, `deno tests`
   included, except config integration (no `.config.json`) and checkov (no
