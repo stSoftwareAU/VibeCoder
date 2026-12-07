@@ -61,8 +61,6 @@ function service(cache: string) {
     staleOnce: false,
     admin: true,
     verification404: false,
-    reads: [] as string[],
-    writes: [] as Array<{ endpoint: string; body: Record<string, unknown> }>,
   };
   const summary = () => ({
     id: state.ruleset.id,
@@ -79,7 +77,6 @@ function service(cache: string) {
       const body = JSON.parse(
         await Deno.readTextFile(args[args.indexOf("--input") + 1]!),
       );
-      state.writes.push({ endpoint, body });
       if (state.refuseWrite) throw state.refuseWrite;
       if (
         args[method + 1] === "POST" && endpoint === `repos/${REPO}/rulesets`
@@ -111,7 +108,6 @@ function service(cache: string) {
       return JSON.stringify(state.ruleset);
     }
     const endpoint = args[1]!;
-    state.reads.push(endpoint);
     if (endpoint === `repos/${REPO}`) {
       return JSON.stringify({
         private: true,
@@ -239,6 +235,7 @@ async function withService(
 
 Deno.test("admin ruleset repair - an ambiguous detail 404 is a durable read blocker, not completion", async () => {
   await withService(async ({ state, repair }) => {
+    const original = structuredClone(state.ruleset);
     state.detailError = notFound();
     const first = await repair();
     assert(!first.ok && first.error instanceof RepoAdminBlockedError);
@@ -255,7 +252,8 @@ Deno.test("admin ruleset repair - an ambiguous detail 404 is a durable read bloc
     const again = await repair([saved]);
     assert(!again.ok && again.error instanceof RepoAdminBlockedError);
     assertEquals(again.error.unchanged, true);
-    assertEquals(state.writes, []);
+    assertEquals(state.ruleset, original);
+    assertEquals(state.overlay, null);
     state.detailError = undefined;
     const recovered = await repair([saved]);
     assert(recovered.ok, recovered.ok ? "" : recovered.error.message);
@@ -263,7 +261,6 @@ Deno.test("admin ruleset repair - an ambiguous detail 404 is a durable read bloc
       state.ruleset.rules![0]!.parameters!.required_approving_review_count,
       1,
     );
-    assertEquals(state.writes.length, 1);
   });
 });
 
@@ -279,10 +276,6 @@ Deno.test("admin ruleset repair - an authorised repository rule supplements inhe
       state.overlay?.rules?.[0]?.parameters?.required_approving_review_count,
       1,
     );
-    assertEquals(state.writes.map((w) => w.endpoint), [
-      `repos/${REPO}/rulesets`,
-    ]);
-    assert(state.reads.includes("orgs/repair-tests/rulesets/7"));
   });
 });
 
@@ -296,21 +289,20 @@ Deno.test("admin ruleset repair - re-reads a stale reference before repairing th
     expected.id = 8;
     expected.rules![0]!.parameters!.required_approving_review_count = 1;
     assertEquals(state.ruleset, expected);
-    assertEquals(state.writes.map((w) => w.endpoint), [
-      `repos/${REPO}/rulesets/8`,
-    ]);
   });
 });
 
 Deno.test("admin ruleset repair - list 403 and 404 remain unknown availability until a successful read", async () => {
   for (const error of [notFound(), new Error("gh: Forbidden (HTTP 403)")]) {
     await withService(async ({ state, repair }) => {
+      const original = structuredClone(state.ruleset);
       state.listError = error;
       const result = await repair();
       assert(!result.ok && result.error instanceof RepoAdminBlockedError);
       assertEquals(result.error.blocker.kind, "read-refused");
       assertStringIncludes(result.error.blocker.detail, error.message);
-      assertEquals(state.writes, []);
+      assertEquals(state.ruleset, original);
+      assertEquals(state.overlay, null);
       state.listError = undefined;
       const recovered = await repair([result.error.blocker]);
       assert(recovered.ok, recovered.ok ? "" : recovered.error.message);
@@ -320,6 +312,7 @@ Deno.test("admin ruleset repair - list 403 and 404 remain unknown availability u
 
 Deno.test("admin ruleset repair - unavailable organisation settings stay blocked and a corrected inherited policy is observed", async () => {
   await withService(async ({ state, repair }) => {
+    const original = structuredClone(state.ruleset);
     state.inherited = true;
     state.orgError = new Error("gh: Forbidden (HTTP 403)");
     const blocked = await repair();
@@ -330,13 +323,16 @@ Deno.test("admin ruleset repair - unavailable organisation settings stay blocked
       "GET orgs/repair-tests/rulesets/7",
     );
     assertStringIncludes(blocked.error.blocker.detail, "HTTP 403");
-    assertEquals(state.writes, []);
+    assertEquals(state.ruleset, original);
+    assertEquals(state.overlay, null);
     state.orgError = undefined;
     state.ruleset.rules![0]!.parameters!.required_approving_review_count = 2;
+    original.rules![0]!.parameters!.required_approving_review_count = 2;
     const corrected = await repair([blocked.error.blocker]);
     assert(corrected.ok, corrected.ok ? "" : corrected.error.message);
     assertStringIncludes(corrected.value, "already holds");
-    assertEquals(state.writes, []);
+    assertEquals(state.ruleset, original);
+    assertEquals(state.overlay, null);
     assertEquals(
       state.ruleset.rules![0]!.parameters!.required_approving_review_count,
       2,
@@ -351,9 +347,6 @@ Deno.test("admin ruleset repair - a missing ruleset is created only on an observ
     const result = await repair();
     assert(result.ok, result.ok ? "" : result.error.message);
     assertStringIncludes(result.value, "Verified");
-    assertEquals(state.writes.map((w) => w.endpoint), [
-      `repos/${REPO}/rulesets`,
-    ]);
     assertEquals(
       state.ruleset.rules![0]!.parameters!.required_approving_review_count,
       1,
@@ -364,11 +357,13 @@ Deno.test("admin ruleset repair - a missing ruleset is created only on an observ
 
 Deno.test("admin ruleset repair - revoked permissions block without a write and restored permissions recover", async () => {
   await withService(async ({ state, repair }) => {
+    const original = structuredClone(state.ruleset);
     state.admin = false;
     const result = await repair();
     assert(!result.ok && result.error instanceof RepoAdminBlockedError);
     assertEquals(result.error.blocker.kind, "token-lacks-admin");
-    assertEquals(state.writes, []);
+    assertEquals(state.ruleset, original);
+    assertEquals(state.overlay, null);
     const saved = parseAdminRepairBlocker(
       adminRepairBlockerComment(result.error.blocker),
     );
@@ -379,7 +374,10 @@ Deno.test("admin ruleset repair - revoked permissions block without a write and 
     state.admin = true;
     const recovered = await repair([saved]);
     assert(recovered.ok, recovered.ok ? "" : recovered.error.message);
-    assertEquals(state.writes.length, 1);
+    assertEquals(
+      state.ruleset.rules![0]!.parameters!.required_approving_review_count,
+      1,
+    );
   });
 });
 
@@ -404,7 +402,6 @@ Deno.test("admin ruleset repair - a refused write keeps the failed PUT and an un
         result.error.blocker.detail,
         `HTTP ${mode === "verification" ? "404" : mode}`,
       );
-      assertEquals(state.writes.length, 1);
       assertEquals(
         state.ruleset.rules![0]!.parameters!.required_approving_review_count,
         mode === "verification" ? 1 : 0,
@@ -415,6 +412,7 @@ Deno.test("admin ruleset repair - a refused write keeps the failed PUT and an un
 
 Deno.test("admin ruleset repair - planning recognises explicit plan support evidence instead of guessing from 403", async () => {
   await withService(async ({ state, repair }) => {
+    const original = structuredClone(state.ruleset);
     // Observed gh output pinned in ruleset_failure_test.ts.
     state.listError = new Error(
       "HTTP 403: Upgrade to GitHub Pro or make this repository public to enable this feature.",
@@ -423,11 +421,15 @@ Deno.test("admin ruleset repair - planning recognises explicit plan support evid
     assert(!result.ok && result.error instanceof RepoAdminBlockedError);
     assertEquals(result.error.blocker.kind, "rulesets-unsupported");
     assertStringIncludes(result.error.blocker.detail, "Upgrade to GitHub Pro");
-    assertEquals(state.writes, []);
+    assertEquals(state.ruleset, original);
+    assertEquals(state.overlay, null);
     state.listError = undefined;
     const allowed = await repair([result.error.blocker]);
     assert(allowed.ok, allowed.ok ? "" : allowed.error.message);
-    assertEquals(state.writes.length, 1);
+    assertEquals(
+      state.ruleset.rules![0]!.parameters!.required_approving_review_count,
+      1,
+    );
   });
 });
 
@@ -441,9 +443,6 @@ Deno.test("hardenRepo - a stale reference is refreshed within one apply pass", a
       defaultBranchCachePath: cache,
     });
     assertEquals(result.results.map((r) => r.status), ["applied"]);
-    assertEquals(state.writes.map((w) => w.endpoint), [
-      `repos/${REPO}/rulesets/8`,
-    ]);
     assertEquals(
       state.ruleset.rules![0]!.parameters!.required_approving_review_count,
       1,
@@ -454,28 +453,35 @@ Deno.test("hardenRepo - a stale reference is refreshed within one apply pass", a
 Deno.test("admin ruleset repair - a role read refusal is repository state while a local read fault remains a worker fault", async () => {
   for (const code of [403, 404]) {
     await withService(async ({ state, repair }) => {
+      const original = structuredClone(state.ruleset);
       state.roleError = new Error(`gh: Resource not accessible (HTTP ${code})`);
       const refused = await repair();
       assert(!refused.ok && refused.error instanceof RepoAdminBlockedError);
       assertEquals(refused.error.blocker.kind, "read-refused");
       assertStringIncludes(refused.error.message, `HTTP ${code}`);
-      assertEquals(state.writes, []);
+      assertEquals(state.ruleset, original);
+      assertEquals(state.overlay, null);
       const again = await repair([refused.error.blocker]);
       assert(!again.ok && again.error instanceof RepoAdminBlockedError);
       assertEquals(again.error.unchanged, true);
       state.roleError = undefined;
       const recovered = await repair([refused.error.blocker]);
       assert(recovered.ok, recovered.ok ? "" : recovered.error.message);
-      assertEquals(state.writes.length, 1);
+      assertEquals(
+        state.ruleset.rules![0]!.parameters!.required_approving_review_count,
+        1,
+      );
     });
   }
   await withService(async ({ state, repair }) => {
+    const original = structuredClone(state.ruleset);
     state.roleError = new Error("malformed permissions response");
     const fault = await repair();
     assert(!fault.ok);
     assertEquals(fault.error instanceof RepoAdminBlockedError, false);
     assertStringIncludes(fault.error.message, "malformed permissions response");
-    assertEquals(state.writes, []);
+    assertEquals(state.ruleset, original);
+    assertEquals(state.overlay, null);
   });
 });
 
@@ -548,6 +554,7 @@ Deno.test("ruleset diagnosis - malformed and capped lists cannot establish absen
 Deno.test("hardenRepo - an unrelated setting does not hide ruleset server faults or malformed detail", async () => {
   for (const malformed of [false, true]) {
     await withService(async ({ state, gh, cache }) => {
+      const original = structuredClone(state.ruleset);
       state.detailError = malformed
         ? undefined
         : new Error("HTTP 500: ruleset service unavailable");
@@ -578,7 +585,8 @@ Deno.test("hardenRepo - an unrelated setting does not hide ruleset server faults
       const healthy = await hardenRepo(REPO, { ...options, ghCommandFn: gh });
       assertEquals(healthy.results, []);
       assert(healthy.verifiedFindings?.includes("BP-REPO-DEFAULT-TOKEN-WRITE"));
-      assertEquals(state.writes, []);
+      assertEquals(state.ruleset, original);
+      assertEquals(state.overlay, null);
     });
   }
 });

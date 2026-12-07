@@ -1,4 +1,4 @@
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import { assert, assertEquals } from "@std/assert";
 import {
   formatFastFailureCommentMarker,
   formatRepoFastFailureMarker,
@@ -39,10 +39,8 @@ function lookup(
   fail: boolean | string = false,
   repeatPages = false,
 ) {
-  const calls: string[][] = [];
   const warnings: string[] = [];
   const read = async (args: string[]) => {
-    calls.push(args);
     if (args[0] === "search") {
       return JSON.stringify([{
         number: 99,
@@ -73,7 +71,7 @@ function lookup(
       warn: (m) => warnings.push(m),
       nowSeconds: () => NOW,
     });
-  return { scan, calls, warnings };
+  return { scan, warnings };
 }
 
 Deno.test("fleet backoff - legacy admin tallies release independent work on restart without deleting history", async () => {
@@ -89,10 +87,6 @@ Deno.test("fleet backoff - legacy admin tallies release independent work on rest
     assertEquals(result.failedOwners, []);
   }
   assertEquals(comments, before);
-  assertEquals(
-    h.calls.filter((args) => args[0] !== "search" && args[0] !== "api"),
-    [],
-  );
 });
 
 Deno.test("fleet backoff - malformed or incomplete evidence cannot clear a hold", async () => {
@@ -135,7 +129,6 @@ Deno.test("fleet backoff - malformed or incomplete evidence cannot clear a hold"
   );
   assertEquals([...(await full.scan()).backedOff.keys()], [REPO]);
   assert(full.warnings.some((w) => w.includes("exceeded 20 pages")));
-  assertEquals(full.calls.filter((args) => args[0] === "api").length, 20);
   // Complete, valid evidence is the allowed control for the same hold.
   assertEquals([
     ...(await lookup([admin, admin, admin]).scan()).backedOff.keys(),
@@ -210,5 +203,4 @@ Deno.test("fleet backoff - quoted markers and quoted action names do not exclude
     event(undefined, "HTTP 404"),
   ]);
   assertEquals([...(await h.scan()).backedOff.keys()], [REPO]);
-  assertStringIncludes(h.calls[0]!.join(" "), "--owner acme");
 });
