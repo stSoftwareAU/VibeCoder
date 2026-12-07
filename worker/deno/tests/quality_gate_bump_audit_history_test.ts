@@ -217,6 +217,8 @@ async function runAudit(
   state: PhaseState,
   opts: RunOptions,
 ): Promise<RunOutcome> {
+  // A previous repair may already be published when this run resumes.
+  await opts.fixRun(s.clone);
   let gateRuns = 0;
   let handleIssueFailureCalled = false;
   const warnings: Array<{ message: string; error: string }> = [];
@@ -240,7 +242,6 @@ async function runAudit(
     git: { runGitCommand },
     claude: {
       runClaudeWithRetry: (async () => {
-        await opts.fixRun(s.clone);
         return {
           ok: true,
           value: { exitCode: 0, output: "fixed", timedOut: false },
@@ -305,9 +306,9 @@ Deno.test(
     try {
       let fixSha = "";
       const state = makeState(s.clone, appliedBump(s));
-      // Gate: fail (initial), fail (after fix run), pass (audit, no bump).
+      // The pushed repair is preserved; the saved graph passes the fallback.
       const outcome = await runAudit(s, state, {
-        verdicts: [false, false, true],
+        verdicts: [false, true],
         fixRun: async (clone) => {
           fixSha = await fixRunCommitsAndPushes(clone);
         },
@@ -319,7 +320,7 @@ Deno.test(
         state.bumpInfo?.rejectionReason,
         "audit must still record why the bump was dropped",
       );
-      assertEquals(outcome.gateRuns, 3);
+      assertEquals(outcome.gateRuns, 2);
 
       // The bump is gone from the tree the PR will carry ...
       assertEquals(
@@ -401,7 +402,11 @@ Deno.test(
       assertEquals(outcome.status, "failure");
       assertEquals(state.bumpInfo?.status, "applied");
       assertEquals(outcome.handleIssueFailureCalled, true);
-      assertEquals(outcome.gateRuns, 3, "the audit rerun still happens");
+      assertEquals(
+        outcome.gateRuns,
+        3,
+        "initial, fallback and one repair check run",
+      );
 
       // HEAD is exactly the pushed remediation commit: the audit's revert is
       // gone, and nothing published was rewound.
@@ -434,7 +439,7 @@ Deno.test(
       let fixSha = "";
       const state = makeState(s.clone, appliedBump(s, false));
       const outcome = await runAudit(s, state, {
-        verdicts: [false, false, true],
+        verdicts: [false, true],
         fixRun: async (clone) => {
           fixSha = await fixRunCommitsAndPushes(clone);
         },
@@ -473,7 +478,7 @@ Deno.test(
       const outcome = await runAudit(s, state, {
         // Even a passing audit verdict must not be reachable: the gate must
         // run only twice because the audit never gets to rerun it.
-        verdicts: [false, false, true],
+        verdicts: [false, false],
         fixRun: async (clone) => {
           fixSha = await commitFile(
             clone,
@@ -516,3 +521,58 @@ Deno.test(
     }
   },
 );
+
+Deno.test("bump audit - restore optional graph before paid repair and keep unrelated failures blocking", async () => {
+  for (const unrelated of [false, true]) {
+    const s = await buildScenario();
+    try {
+      const state = makeState(s.clone, appliedBump(s));
+      let agents = 0;
+      let gates = 0;
+      const deps = createMockDeps({
+        git: { runGitCommand },
+        quality: {
+          runQualityGate: async () => {
+            gates++;
+            const graph = await Deno.readTextFile(`${s.clone}/package.json`);
+            const passed = !unrelated && graph === '{"dep":"1.0.0"}\n';
+            return {
+              ok: true,
+              value: {
+                checks: [],
+                summary: { text: passed ? "passed" : "failed", passed },
+                passed,
+                output: passed
+                  ? "passed"
+                  : "assertion failed in supported behaviour",
+              },
+            };
+          },
+        },
+        claude: {
+          runClaudeWithRetry: (() => {
+            agents++;
+            return Promise.resolve({
+              ok: false,
+              error: new Error("repair did not fix the unrelated failure"),
+            });
+          }) as never,
+        },
+      });
+      const result = await workOnIssueQualityGate(makeContext(), state, deps);
+      assertEquals(result.status, unrelated ? "failure" : "continue");
+      assertEquals(agents, unrelated ? 1 : 0);
+      assertEquals(gates, unrelated ? 3 : 2);
+      assertEquals(
+        await Deno.readTextFile(`${s.clone}/package.json`),
+        unrelated ? '{"dep":"2.0.0"}\n' : '{"dep":"1.0.0"}\n',
+      );
+      assertEquals(
+        await Deno.readTextFile(`${s.clone}/feature.txt`),
+        "the substantive change\n",
+      );
+    } finally {
+      await Deno.remove(s.root, { recursive: true });
+    }
+  }
+});

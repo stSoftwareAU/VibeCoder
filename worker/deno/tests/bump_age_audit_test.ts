@@ -820,13 +820,15 @@ Deno.test("auditBumpDiff - unknown npm and JSR ages refuse optional changes with
 +"dep": "${registry}:${name}@1.0.1"
 `;
     const rejected = await auditBumpDiff(diff, 72, {
-      fetchPublishTime: () => Promise.resolve(undefined), now: () => NOW,
+      fetchPublishTime: () => Promise.resolve(undefined),
+      now: () => NOW,
     });
     assertEquals(rejected.ok, false);
     assertStringIncludes(rejected.reason, `${name}@1.0.1`);
     assertStringIncludes(rejected.reason, "could not be verified");
     const accepted = await auditBumpDiff(diff, 72, {
-      fetchPublishTime: () => Promise.resolve(hoursAgo(96)), now: () => NOW,
+      fetchPublishTime: () => Promise.resolve(hoursAgo(96)),
+      now: () => NOW,
     });
     assertEquals(accepted.ok, true);
     assertEquals(accepted.reason, "");

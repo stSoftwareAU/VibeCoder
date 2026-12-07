@@ -16,19 +16,11 @@
  *
  *  - **Internal `@stsoftware/*` packages bypass the window** (0h), the
  *    same internal/external split as Issue #1613.
- *  - **An unverifiable age does not block** (fail-open), matching
- *    `npm_package_age.ts`: an offline or rate-limited host must not turn
- *    every bump into a rejection. Indeterminate verdicts are reported so
- *    the gap is visible rather than silent (Issue #3234).
- *
- * A third boundary was added by Issue #3951: an **unrecognised**
- * dependency change fails **closed**. A line the scanner cannot pin to a
- * single release — an open-ended range, a tag, a foreign ecosystem's
- * manifest — is not the same as a release whose publish time a flaky
- * registry would not serve. The first means the embargo never looked at
- * the code; the second means it looked and could not see. Only the
- * second fails open. An unreadable diff is likewise `ok: false`: before
- * #3951 it returned an empty audit, which the caller read as compliance.
+ *  - **An unverifiable age refuses the optional refresh.** Registry failures
+ *    and unknown dates are indeterminate, never evidence of an eligible graph.
+ *    The saved pre-refresh graph still goes through the required quality gate.
+ *  - **An unrecognised dependency change fails closed.** An open-ended range,
+ *    tag or unreadable diff is refused rather than passed unchecked.
  *
  * Pure and fully injectable so it unit-tests with no network access.
  *
@@ -87,8 +79,8 @@ export interface BumpAgeAuditResult {
    */
   unverifiable: UnverifiableBumpLine[];
   /**
-   * True only when nothing is definitively too new **and** nothing is
-   * unverifiable.
+   * True only when every external specifier is verified as eligible and
+   * no dependency change is unverifiable.
    */
   ok: boolean;
   /** Rejection reason when `ok` is false; empty string otherwise. */
@@ -165,7 +157,7 @@ function registryLabel(registry: BumpedSpecifier["registry"]): string {
  * Pure age evaluator: decide whether a specifier clears the window.
  *
  * `publishedAt` of `undefined` (unknown) or an unparseable timestamp
- * yields an indeterminate verdict rather than a block.
+ * yields an indeterminate verdict, which refuses the optional refresh.
  *
  * A definitively too-young version's `reason` also names its
  * `earliest eligibility <ISO>` (publish time + floor, ISO-8601 UTC), the one
@@ -237,10 +229,8 @@ export function evaluateSpecifierAge(
  * Verify every specifier a bump introduced against the window.
  *
  * Internal `@stsoftware/*` packages are skipped outright (no lookup).
- * `ok` is false when a specifier is definitively too new, and when a
- * crates.io publish time could not be resolved (Issue #4325). That second
- * case defers the bump to the next cycle. It is not a permanent refusal:
- * the same pin passes once crates.io answers and the version is old enough.
+ * `ok` is false when a specifier is too young or its publication date
+ * cannot be resolved. Unknown registry evidence cannot qualify a new pin.
  */
 export async function auditBumpedSpecifiers(
   specifiers: readonly BumpedSpecifier[],

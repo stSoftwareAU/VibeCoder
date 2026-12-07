@@ -52,7 +52,10 @@ import {
 } from "../configured_dependency_age.ts";
 import { assertNever } from "../assert_never.ts";
 import type { Result } from "../../types.ts";
-import { classifyStagedPath, gitignoreReallowed } from "../pre_commit_safety.ts";
+import {
+  classifyStagedPath,
+  gitignoreReallowed,
+} from "../pre_commit_safety.ts";
 import { detectTool } from "../quality_helpers.ts";
 import { commandOutputWithTimeout } from "../subprocess_timeout.ts";
 import { prependExecutableDir } from "../path_bootstrap.ts";
@@ -110,8 +113,9 @@ export function createBumpDepsRuntimeDeps(
       try {
         const stat = await Deno.stat(path);
         return stat.isFile;
-      } catch {
-        return false;
+      } catch (error) {
+        if (error instanceof Deno.errors.NotFound) return false;
+        throw error;
       }
     },
 
@@ -155,20 +159,28 @@ export function createBumpDepsRuntimeDeps(
       const files = await runtime.getModifiedFiles(cwd);
       if (files.length === 0) return { ok: true, value: undefined };
       const saved = await runtime.commitFiles(
-        cwd, files, "chore: checkpoint deliberate changes before optional dependency refresh",
+        cwd,
+        files,
+        "chore: checkpoint deliberate changes before optional dependency refresh",
       );
       return saved.ok ? { ok: true, value: undefined } : saved;
     },
 
     getModifiedFiles: async (cwd: string): Promise<string[]> => {
       const files = new Set<string>();
-      for (const args of [
-        ["diff", "--no-renames", "--name-only", "-z", "HEAD", "--"],
-        ["ls-files", "--others", "--exclude-standard", "-z"],
-      ]) {
+      for (
+        const args of [
+          ["diff", "--no-renames", "--name-only", "-z", "HEAD", "--"],
+          ["ls-files", "--others", "--exclude-standard", "-z"],
+        ]
+      ) {
         const result = await deps.git.runGitCommand(args, { cwd });
         if (!result.ok || result.value.code !== 0) {
-          throw new Error(`Cannot inventory dependency refresh files: ${result.ok ? result.value.stderr : result.error.message}`);
+          throw new Error(
+            `Cannot inventory dependency refresh files: ${
+              result.ok ? result.value.stderr : result.error.message
+            }`,
+          );
         }
         for (const file of result.value.stdout.split("\0")) {
           if (file.length > 0) files.add(file);
@@ -183,19 +195,55 @@ export function createBumpDepsRuntimeDeps(
       // tracked bump paths; clean only new paths the bump itself created.
       const listed = await deps.git.runGitCommand(["ls-files", "-z"], { cwd });
       if (!listed.ok || listed.value.code !== 0) {
-        throw new Error("Cannot inventory tracked files for dependency rollback");
+        throw new Error(
+          "Cannot inventory tracked files for dependency rollback",
+        );
       }
-      const tracked = new Set(listed.value.stdout.split("\0"));
+      const base = await deps.git.runGitCommand([
+        "ls-tree",
+        "-r",
+        "--name-only",
+        "-z",
+        "HEAD",
+      ], { cwd });
+      if (!base.ok || base.value.code !== 0) {
+        throw new Error(
+          "Cannot inventory the saved dependency graph for rollback",
+        );
+      }
+      const tracked = new Set([
+        ...listed.value.stdout.split("\0"),
+        ...base.value.stdout.split("\0"),
+      ]);
       const groups = [
-        ["restore", "--source=HEAD", "--staged", "--worktree", "--", ...files.filter((f) => tracked.has(f))],
+        [
+          "restore",
+          "--source=HEAD",
+          "--staged",
+          "--worktree",
+          "--",
+          ...files.filter((f) => tracked.has(f)),
+        ],
         ["clean", "-f", "--", ...files.filter((f) => !tracked.has(f))],
       ];
       for (const args of groups) {
         if (args.length === (args[0] === "restore" ? 5 : 3)) continue;
-        const result = await deps.git.runGitCommand(args, { cwd });
+        const result = await deps.git.runGitCommand([
+          "--literal-pathspecs",
+          ...args,
+        ], { cwd });
         if (!result.ok || result.value.code !== 0) {
-          throw new Error(`Dependency rollback failed: ${result.ok ? result.value.stderr : result.error.message}`);
+          throw new Error(
+            `Dependency rollback failed: ${
+              result.ok ? result.value.stderr : result.error.message
+            }`,
+          );
         }
+      }
+      if ((await runtime.getModifiedFiles(cwd)).length > 0) {
+        throw new Error(
+          "Dependency rollback did not restore the saved working graph",
+        );
       }
     },
 
@@ -204,8 +252,11 @@ export function createBumpDepsRuntimeDeps(
         ["rev-parse", "HEAD"],
         { cwd },
       );
-      if (!result.ok) {
-        return { ok: false, error: result.error };
+      if (!result.ok || result.value.code !== 0) {
+        return {
+          ok: false,
+          error: result.ok ? new Error(result.value.stderr) : result.error,
+        };
       }
       const sha = result.value.stdout.trim();
       if (sha.length === 0) {
@@ -223,28 +274,43 @@ export function createBumpDepsRuntimeDeps(
       message: string,
     ): Promise<Result<string>> => {
       // Check before staging, including the repo's existing hidden-path exceptions.
-      const violations = files.filter((f) => classifyStagedPath(f) === "violation");
+      const violations = files.filter((f) =>
+        classifyStagedPath(f) === "violation"
+      );
       const exempt = await gitignoreReallowed({
-        violations, options: { cwd }, run: deps.git.runGitCommand,
+        violations,
+        options: { cwd },
+        run: deps.git.runGitCommand,
       });
       if (violations.some((f) => !exempt.has(f))) {
-        return { ok: false, error: new Error("Dependency refresh checkpoint refused unsafe paths") };
+        return {
+          ok: false,
+          error: new Error(
+            "Dependency refresh checkpoint refused unsafe paths",
+          ),
+        };
       }
       // Stage only the bump's own files. Avoid `git add -A` so we never
       // sweep in unrelated working-tree changes.
       const add = await deps.git.runGitCommand(
-        ["add", "--", ...files],
+        ["--literal-pathspecs", "add", "--", ...files],
         { cwd },
       );
       if (!add.ok || add.value.code !== 0) {
-        return { ok: false, error: add.ok ? new Error(add.value.stderr) : add.error };
+        return {
+          ok: false,
+          error: add.ok ? new Error(add.value.stderr) : add.error,
+        };
       }
       const commit = await deps.git.runGitCommand(
         ["commit", "-m", message],
         { cwd },
       );
       if (!commit.ok || commit.value.code !== 0) {
-        return { ok: false, error: commit.ok ? new Error(commit.value.stderr) : commit.error };
+        return {
+          ok: false,
+          error: commit.ok ? new Error(commit.value.stderr) : commit.error,
+        };
       }
       const head = await deps.git.runGitCommand(
         ["rev-parse", "HEAD"],

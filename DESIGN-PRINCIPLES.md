@@ -2820,27 +2820,17 @@ never overlap:
   versions the script actually wrote (from the bump diff), resolves each
   publish time from npm, JSR, or crates.io, and reverts the bump as
   `rejected_by_quarantine` when one landed inside the window. Internal
-  `@stsoftware/*` packages are exempt (0h). An npm or JSR age that cannot be
-  resolved is logged as unverified rather than blocking, so an offline host
-  still bumps. A crates.io age that cannot be resolved defers the bump to the
-  next cycle (Issue #4325): the pin is not adopted unchecked, and it is not
-  refused for good.
+  `@stsoftware/*` packages are exempt (0h). Unknown npm, JSR and crates.io
+  publication dates refuse the optional refresh; an outage is not an eligible
+  graph. An unrecognised dependency change also fails closed: an open-ended
+  range, tag, unsupported manifest or unreadable diff must not pass unchecked.
+  `worker/deno/lib/bump_diff_scan.ts` identifies the supported dependency lines.
 
-  Two failure modes, two directions. A release whose publish
-  time npm or JSR would not serve **fails open** — an offline or rate-limited
-  host must not turn every bump into a rejection. crates.io is the exception:
-  an unreachable crates.io API defers that bump until the next cycle. A
-  dependency change the scanner cannot recognise at all **fails closed**: an
-  open-ended range or tag (`>=1.0.0`, `*`, `latest`) names no single release,
-  a foreign ecosystem's manifest (`Gemfile`, `go.mod`, `requirements.txt`) has
-  no publish time this worker can resolve, and an unreadable diff shows nothing
-  at all. `Cargo.lock` and `Cargo.toml` pins are crates.io releases: the
-  worker reads each version's `created_at` and holds a young one back the same
-  way it holds back a young npm release. The first means the embargo looked
-  and could not see; the second means it never got to look, and silence must
-  not read as compliance.
-  `worker/deno/lib/bump_diff_scan.ts` draws that line, and covers the shapes the
-  first parser missed — range specifiers, `deno.lock` and the npm lockfiles.
+  Before refresh, pending deliberate edits are committed separately so the
+  pre-refresh HEAD records the working graph. Rollback restores the bump's
+  paths from that checkpoint, including staged additions and deletions, and
+  refuses to continue if restoration fails or the script changes HEAD. The
+  saved graph still runs through the required quality gate.
 
 The split is described for the worker's own bump behaviour in the
 coding-guidelines prompt (`prompts/coding_guidelines/`) and for the cross-repo

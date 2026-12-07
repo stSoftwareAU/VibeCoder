@@ -7010,7 +7010,12 @@ links to its issue for the full rationale.
   `minimumDependencyAge` in root `deno.json` (else `deno.jsonc`), the first
   Renovate config's `minimumReleaseAge`, or `pnpm-workspace.yaml`
   `minimumReleaseAge` — raises that window and never lowers it, Issue #5751),
-  and GitHub Actions are pinned to commit SHAs. The
+  and GitHub Actions are pinned to commit SHAs. Before an optional refresh,
+  pending deliberate edits are checkpointed in their own commit. A rejected
+  refresh restores that graph; unknown registry ages refuse optional changes.
+  A quality failure first tries reverting the optional bump and running the
+  same gate, before paying for a repair. Unrelated failures still follow the
+  normal repair path. The
   coding-guidelines prompt (`prompts/coding_guidelines/`) documents the bump
   pattern. The phase does **not** run on a milestone child run (Issue #1775):
   when `state.milestoneBranch` is set the script is never invoked,

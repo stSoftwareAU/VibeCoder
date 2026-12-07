@@ -179,7 +179,7 @@ export interface BumpDepsDeps {
    * Verify the release ages of the dependency versions the bump wrote
    * into `files`, against `quarantineHours` (Issue #3659). Must not
    * throw — a publish time a registry would not serve is reported as
-   * indeterminate and does not block.
+   * indeterminate and refuses the optional refresh.
    *
    * A dependency change the audit cannot recognise at all — an
    * open-ended range, a tag, a foreign ecosystem's manifest, or a diff
@@ -455,8 +455,11 @@ export async function runBumpDeps(
   const checkpoint = await deps.checkpointWorkingTree(params.repoPath);
   if (!checkpoint.ok) {
     return {
-      status: "rejected_by_script", files: [], output: "",
-      rejectionReason: `Pre-refresh checkpoint failed; the bump was not run: ${checkpoint.error.message}`,
+      status: "rejected_by_script",
+      files: [],
+      output: "",
+      rejectionReason:
+        `Pre-refresh checkpoint failed; the bump was not run: ${checkpoint.error.message}`,
     };
   }
 
@@ -465,8 +468,11 @@ export async function runBumpDeps(
   const beforeShaResult = await deps.getHeadSha(params.repoPath);
   if (!beforeShaResult.ok) {
     return {
-      status: "rejected_by_script", files: [], output: "",
-      rejectionReason: `Could not capture the pre-refresh commit; the bump was not run: ${beforeShaResult.error.message}`,
+      status: "rejected_by_script",
+      files: [],
+      output: "",
+      rejectionReason:
+        `Could not capture the pre-refresh commit; the bump was not run: ${beforeShaResult.error.message}`,
     };
   }
   const beforeSha = beforeShaResult.value;
@@ -479,7 +485,9 @@ export async function runBumpDeps(
 
   const afterSha = await deps.getHeadSha(params.repoPath);
   if (!afterSha.ok || afterSha.value !== beforeSha) {
-    throw new Error("Dependency refresh changed HEAD or HEAD could not be verified; automatic rollback refused");
+    throw new Error(
+      "Dependency refresh changed HEAD or HEAD could not be verified; automatic rollback refused",
+    );
   }
 
   if (exitCode !== 0) {

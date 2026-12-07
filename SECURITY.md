@@ -207,7 +207,8 @@ dependency manifests. It applies in **two** places, and both must hold:
    **verified, not advised**: `worker/deno/lib/bump_age_audit.ts`
    reads the versions the script actually wrote, resolves each publish time
    from its registry, and reverts the bump as `rejected_by_quarantine` when one
-   is inside the window — a managed repo's own script no longer decides whether
+   is inside the window or its publication date is unknown — a managed repo's
+   own script no longer decides whether
    the worker's supply-chain policy applies. That audit is **fail-closed on
    what it cannot read**: it recognises range specifiers
    (`jsr:@std/yaml@^1.9.9`), `deno.lock` / `package-lock.json` / `yarn.lock` /
@@ -237,6 +238,12 @@ dependency manifests. It applies in **two** places, and both must hold:
    not recognised, the window is unknown, so the bump is **fail-closed**: the
    script is not run and the bump is `rejected_by_quarantine`, naming the file
    and the problem. The
+   pre-refresh working graph is checkpointed in a separate commit before the
+   script runs, including deliberate PR dependency edits. Unsafe pending paths
+   refuse the checkpoint before staging. Rollback restores only the optional
+   refresh's paths, and a failed rollback or script-authored commit stops the
+   run rather than claiming restoration succeeded. The saved graph still
+   faces the required quality gate. The
    fleet floor itself must be a
    positive whole number of hours: `VIBE_BUMP_QUARANTINE_HOURS=0` (or any other
    non-positive or malformed value) is rejected with a logged warning and falls
@@ -266,11 +273,9 @@ dependency manifests. It applies in **two** places, and both must hold:
    a minutes-old commit.
 
 The toolchain gate **fails closed**: a release whose age cannot be verified is
-not installed, and the skip is logged as a warning. This is stricter than the
-dependency-manifest checks, which stay best-effort so an offline operator setup
-still works — deferring an optional toolchain upgrade costs nothing, whereas
-adopting an unverifiable binary that replaces `claude` or `deno` costs
-everything.
+not installed, and the skip is logged as a warning. Optional toolchain upgrades
+and optional dependency refreshes can be omitted while the existing versions
+remain subject to their required checks.
 
 The step honours `SKIP_SOFTWARE_UPDATE` (whole step) and
 `SKIP_CLAUDE_UPDATE` / `SKIP_GH_UPDATE` / `SKIP_DENO_UPDATE` (per tool) on every
