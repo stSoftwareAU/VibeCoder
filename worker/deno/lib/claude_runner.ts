@@ -37,8 +37,8 @@ import {
   newCargoBuildHold,
   parkInFlightBuild,
   parkRunningBuild,
-  recordCargoBuildFootprint,
-  releaseCargoBuildHold,
+  finishCargoBuildHold,
+  type EphemeralRootDeps,
 } from "./heavy_build_gate.ts";
 import {
   GUEST_MEMORY_HANDLE_KILL,
@@ -554,6 +554,9 @@ export interface ClaudeRunResult {
 
 /** Options for running Claude with timeout. */
 export interface RunClaudeOptions {
+  /** Target-cache measurement; defaults to the strict production filesystem reader. */
+  buildFootprintDeps?: EphemeralRootDeps;
+
   /** Enforced read/research-only CLI; caller publishes the returned discussion. */
   discussionOnly?: boolean;
   /**
@@ -1392,10 +1395,8 @@ export async function runClaudeWithTimeout(
   } finally {
     // The headroom an admitted cargo build held lasts only for this run, and
     // the cache its build left sets that checkout's next headroom (Issue #5797).
-    if (hold && releaseCargoBuildHold(hold)) {
-      const footprint = await recordCargoBuildFootprint(hold.checkoutPath);
-      if (footprint.measured) options.logger?.info(footprint.line);
-      else options.logger?.warn(footprint.line);
+    if (hold) {
+      await finishCargoBuildHold(hold, (level, line) => options.logger?.[level](line), options.buildFootprintDeps);
     }
   }
 }

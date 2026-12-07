@@ -259,7 +259,7 @@ export async function runSecurityFixDiscrimination(
       holding.park,
     );
   } finally {
-    holding.release();
+    await holding.release();
   }
 }
 

@@ -584,7 +584,7 @@ import {
   newCargoBuildHold,
   readHostDiskReservationsForProbe,
   registerHeavyBuildDiskProbe,
-  releaseCargoBuildHold,
+  finishCargoBuildHold,
   releaseCheckoutTargetDirs,
 } from "./heavy_build_gate.ts";
 import { syncWithMergeOnlyBindings } from "./milestone_merge_only.ts";
@@ -2382,7 +2382,7 @@ export async function createProductionRunCoreDeps(
       trimRefused: hostDisk.workVolumeTrimRefused,
       ...reservations,
     };
-  });
+  }, workerLogDir);
   // Built once so a non-fault probe warning is reported once per directory,
   // not once per cycle (Issue #3179).
   const checkRootFs = createRootFilesystemCheck({
@@ -7535,9 +7535,9 @@ async function syncMilestoneBranchesFn(
       }
       return heavyBuildAdmission(path, undefined, { hold });
     },
-    releaseBuildHoldFn: (repo) => {
+    releaseBuildHoldFn: async (repo) => {
       const hold = repoBuildHolds.get(repo);
-      if (hold !== undefined) releaseCargoBuildHold(hold);
+      if (hold !== undefined) await finishCargoBuildHold(hold, (level, line) => logger[level](line));
       repoBuildHolds.delete(repo);
     },
     releaseBuildArtefactsFn: async (repo) => {

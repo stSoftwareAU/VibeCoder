@@ -77,7 +77,7 @@ import {
   type HeavyBuildAdmission,
   heavyBuildAdmission,
   newCargoBuildHold,
-  releaseCargoBuildHold,
+  finishCargoBuildHold,
 } from "./heavy_build_gate.ts";
 import { bindMilestoneConflictAgent } from "./milestone_conflict_agent_binding.ts";
 import { syncWithMergeOnlyBindings } from "./milestone_merge_only.ts";
@@ -910,6 +910,6 @@ export async function presyncMilestoneBranchForIssueRun(
       }));
   } finally {
     // Issue #5797: the merge's build is over on every path, including a throw.
-    releaseCargoBuildHold(buildHold);
+    await finishCargoBuildHold(buildHold, (level, line) => logger[level](line));
   }
 }

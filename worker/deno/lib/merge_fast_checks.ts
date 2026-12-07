@@ -796,6 +796,6 @@ export async function verifyMergeBeforePush(
       touched = relisted.value;
     }
   } finally {
-    holding.release();
+    await holding.release();
   }
 }

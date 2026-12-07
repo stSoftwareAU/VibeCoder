@@ -19,7 +19,7 @@ export const HOST_DISK_RESERVATIONS_DIR = "host-disk-reservations";
 export const BABYSITTER_LAUNCH_FOOTPRINT_BYTES = 16 * 1024 ** 3;
 
 export interface HostDiskReservation {
-  holder: "babysitter";
+  holder: "babysitter" | "worker-cargo";
   /** Container name; used as the file name `${id}.json`. */
   id: string;
   bytes: number;
@@ -46,7 +46,7 @@ function isNonNegativeSafeInt(v: unknown): v is number {
 function invalidField(r: unknown): string | null {
   if (typeof r !== "object" || r === null || Array.isArray(r)) return "body";
   const o = r as Record<string, unknown>;
-  if (o.holder !== "babysitter") return "holder";
+  if (o.holder !== "babysitter" && o.holder !== "worker-cargo") return "holder";
   if (typeof o.id !== "string" || !ID_RE.test(o.id)) return "id";
   if (!isPositiveSafeInt(o.bytes)) return "bytes";
   if (!isNonNegativeSafeInt(o.availableAtAdmission)) {
@@ -72,7 +72,7 @@ export function parseHostDiskReservation(
   if (invalidField(o) !== null) return null;
   const v = o as HostDiskReservation;
   return {
-    holder: "babysitter",
+    holder: v.holder,
     id: v.id,
     bytes: v.bytes,
     availableAtAdmission: v.availableAtAdmission,

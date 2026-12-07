@@ -481,7 +481,7 @@ export interface MilestoneBranchSyncDeps {
    * (Issue #5797). Called when the repository's pass ends, whatever the
    * outcome and whether or not a sync ran; must not throw.
    */
-  releaseBuildHoldFn?: (repo: string) => void;
+  releaseBuildHoldFn?: (repo: string) => void | Promise<void>;
   /**
    * Release the build artefacts a repository's pass left in the ephemeral
    * cargo root once the pass is over, rather than leaving them to the
@@ -3610,7 +3610,7 @@ export async function syncMilestoneBranches(
         `Milestone branch sync failed for ${repo}: ${message}`,
       );
     } finally {
-      deps.releaseBuildHoldFn?.(repo);
+      await deps.releaseBuildHoldFn?.(repo);
       if (builtInClone && deps.releaseBuildArtefactsFn) {
         await deps.releaseBuildArtefactsFn(repo).catch((err) =>
           logAt(

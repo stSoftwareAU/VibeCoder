@@ -2519,3 +2519,34 @@ Deno.test("command: the routine age comes from host_cache_reclaim_routine_age_ho
     assertEquals(await exists(cache), false);
   });
 });
+
+Deno.test("reclaim revalidates a cache that becomes active during size measurement", async () => {
+  await withRoot(async (root) => {
+    const cache = await makeCache(root, "target", { ageMs: STALE_MS });
+    let active = false;
+    const result = await reclaimHostCaches(oneGibOptions([root]), reclaimDeps({
+      processSnapshot: async () => active ? [`cargo --target-dir ${cache}`] : await NO_PROCESSES(),
+      dirSizeBytes: async () => { active = true; return GIB; },
+    }));
+    assertEquals(removedPaths(result), []);
+    assertEquals(await exists(`${cache}/debug/libdep.rlib`), true);
+    assertStringIncludes(result.skipped.find((r) => r.path === cache)?.reason ?? "", "held open by a running process");
+    active = false;
+    const allowed = await reclaimHostCaches(oneGibOptions([root]), reclaimDeps());
+    assertEquals(removedPaths(allowed), [cache]);
+  });
+});
+
+Deno.test("reclaim stops with a reported failure if process revalidation becomes unavailable", async () => {
+  await withRoot(async (root) => {
+    const cache = await makeCache(root, "target", { ageMs: STALE_MS });
+    let measured = false;
+    const result = await reclaimHostCaches(oneGibOptions([root]), reclaimDeps({
+      processSnapshot: async () => { if (measured) throw new Error("lsof unavailable during recheck"); return await NO_PROCESSES(); },
+      dirSizeBytes: async () => { measured = true; return GIB; },
+    }));
+    assertEquals(removedPaths(result), []);
+    assertEquals(await exists(`${cache}/debug/libdep.rlib`), true);
+    assertStringIncludes(result.processTableError ?? "missing error", "lsof unavailable during recheck");
+  });
+});

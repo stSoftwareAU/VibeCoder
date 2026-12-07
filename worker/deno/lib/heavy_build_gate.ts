@@ -105,10 +105,19 @@
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
 
+import {
+  type CargoBuildFootprint,
+  cargoRepositoryIdentity,
+  readCargoBuildFootprints,
+  recordDurableCargoBuildFootprint,
+} from "./cargo_build_footprints.ts";
+import { withFileLock } from "./file_lock.ts";
 import type { Clock } from "./clock.ts";
 import { formatGb, type HostDiskStatus } from "./host_disk.ts";
 import {
   accountHostDiskReservations,
+  HOST_DISK_RESERVATIONS_DIR,
+  writeHostDiskReservation,
   babysitterDipCreditBytes,
   type HostDiskReservation,
   readLiveHostDiskReservations,
@@ -237,7 +246,7 @@ export async function readHostDiskReservationsForProbe(
   warn: (message: string) => void,
 ): Promise<HostDiskReservation[]> {
   try {
-    return await readLiveHostDiskReservations(dir, nowMs);
+    return (await readLiveHostDiskReservations(dir, nowMs)).filter((r) => r.holder === "babysitter");
   } catch (err) {
     warn(
       `Could not read host disk reservations in ${dir}: ${
@@ -419,6 +428,8 @@ export interface CargoBuildHold {
   readonly checkoutPath: string;
   /** Whether this caller holds headroom now. */
   held: boolean;
+  /** This invocation's shared-ledger file, removed only by its owner. */
+  reservationPath?: string;
 }
 
 /** A hold on `checkoutPath` that takes nothing until a park or admission takes it (Issue #5797). */
@@ -449,6 +460,11 @@ function takeCargoBuildHold(hold: CargoBuildHold): void {
  */
 export function releaseCargoBuildHold(hold: CargoBuildHold): boolean {
   if (!hold.held) return false;
+  if (hold.reservationPath !== undefined) {
+    try { Deno.removeSync(hold.reservationPath); }
+    catch (error) { if (!(error instanceof Deno.errors.NotFound)) throw error; }
+    delete hold.reservationPath;
+  }
   hold.held = false;
   const entry = cargoHeadroomHolds.get(hold.checkoutPath);
   if (entry !== undefined) {
@@ -456,6 +472,25 @@ export function releaseCargoBuildHold(hold: CargoBuildHold): boolean {
     if (entry.owners <= 0) cargoHeadroomHolds.delete(hold.checkoutPath);
   }
   return true;
+}
+
+/** Measure before releasing this invocation's hold, including maintenance builds. */
+export async function finishCargoBuildHold(
+  hold: CargoBuildHold,
+  log: (level: "info" | "warn", line: string) => void,
+  deps?: EphemeralRootDeps,
+): Promise<void> {
+  if (!hold.held) return;
+  if (deps === undefined && cargoFootprintLogDir === undefined) {
+    releaseCargoBuildHold(hold);
+    return;
+  }
+  try {
+    const result = await recordCargoBuildFootprint(hold.checkoutPath, deps);
+    log(result.measured ? "info" : "warn", result.line);
+  } finally {
+    releaseCargoBuildHold(hold);
+  }
 }
 
 /**
@@ -478,20 +513,10 @@ function assertHoldForCheckout(
  * repository identity ({@link repositoryIdentity}), in this worker process
  * (Issue #5797).
  */
-const measuredCargoFootprints = new Map<string, number>();
+const measuredCargoFootprints = new Map<string, CargoBuildFootprint>();
 
-/**
- * The repository a checkout path belongs to (Issue #5797): its final path
- * segment. The shared clone (`<work root>/<repo>`) the claim scan and the
- * maintenance passes use and a lane worktree (`worktrees/<lane>/<repo>`) name
- * the repository alike, so a footprint measured in one lane is known to the
- * scan and to every other lane. Own-cache credit stays specific to the actual
- * checkout ({@link checkoutKey}).
- */
-function repositoryIdentity(checkoutPath: string): string {
-  const trimmed = checkoutPath.trim().replace(/\/+/g, "/").replace(/\/+$/, "");
-  return trimmed.slice(trimmed.lastIndexOf("/") + 1) || trimmed;
-}
+/** The host-mounted log directory; unset for ad hoc callers and isolated tests. */
+let cargoFootprintLogDir: string | undefined;
 
 /**
  * The headroom a cargo build in `checkoutPath` needs (Issue #5797): the default
@@ -499,11 +524,20 @@ function repositoryIdentity(checkoutPath: string): string {
  * shared clone) was measured to leave if that is more, so a build that outgrew
  * the default is not started again on the same space.
  */
-export function cargoBuildHeadroomBytes(checkoutPath: string): number {
-  return Math.max(
-    EPHEMERAL_CARGO_HEADROOM_BYTES,
-    measuredCargoFootprints.get(repositoryIdentity(checkoutPath)) ?? 0,
-  );
+function largestCargoFootprint(checkoutPath?: string, logDir = cargoFootprintLogDir): CargoBuildFootprint | undefined {
+  const identity = checkoutPath === undefined ? undefined : cargoRepositoryIdentity(checkoutPath);
+  const records = logDir === undefined ? [] : readCargoBuildFootprints(logDir);
+  const local = identity === undefined ? undefined : measuredCargoFootprints.get(identity);
+  if (local) records.push(local);
+  return records.filter((r) => identity === undefined || r.repository === identity)
+    .sort((a, b) => b.bytes - a.bytes || b.measuredAt - a.measuredAt)[0];
+}
+
+export function cargoBuildHeadroomBytes(
+  checkoutPath?: string,
+  logDir: string | undefined = cargoFootprintLogDir,
+): number {
+  return Math.max(EPHEMERAL_CARGO_HEADROOM_BYTES, largestCargoFootprint(checkoutPath, logDir)?.bytes ?? 0);
 }
 
 /**
@@ -545,10 +579,23 @@ export async function recordCargoBuildFootprint(
   const bytes = dirs
     .filter((d) => belongsTo(d.path, key))
     .reduce((sum, d) => sum + d.bytes, 0);
-  // SIMPLE-ON-PURPOSE: keeps the largest figure for the worker's lifetime, so one outsized build raises that repository's headroom until the worker restarts — upgrade when a repository is deferred on a host whose later builds stay well under it
-  const identity = repositoryIdentity(checkoutPath);
-  if (bytes > (measuredCargoFootprints.get(identity) ?? 0)) {
-    measuredCargoFootprints.set(identity, bytes);
+  const identity = cargoRepositoryIdentity(checkoutPath);
+  if (bytes >= (measuredCargoFootprints.get(identity)?.bytes ?? 0)) {
+    measuredCargoFootprints.set(identity, { repository: identity, bytes, measuredAt: deps.nowMs() });
+  }
+  if (cargoFootprintLogDir !== undefined) {
+    try {
+      await recordDurableCargoBuildFootprint(cargoFootprintLogDir, {
+        repository: identity,
+        bytes: Math.round(bytes),
+        measuredAt: deps.nowMs(),
+      });
+    } catch (error) {
+      return {
+        measured: false,
+        line: `cargo build in ${checkoutPath} left ${formatGb(bytes)} in its target cache; durable measurement unavailable: ${error} (Issue #5797)`,
+      };
+    }
   }
   return {
     measured: true,
@@ -598,8 +645,9 @@ export async function enforceEphemeralCargoBudget(
   let terms = `${formatGb(input.hostFreeBytes)} free, floor ` +
     `${formatGb(input.floorBytes)} + headroom ${formatGb(headroom)}`;
   if (headroom > EPHEMERAL_CARGO_HEADROOM_BYTES) {
-    terms += ` (measured: a build of this repository left that much cache, ` +
-      `Issue #5797)`;
+    const measured = largestCargoFootprint(input.checkoutPath);
+    const ageMinutes = measured === undefined ? "unknown" : Math.max(0, Math.floor((deps.nowMs() - measured.measuredAt) / 60_000));
+    terms += ` (measured target-cache high water; age ${ageMinutes} min; current growth unmeasured, Issue #5797)`;
   }
   const otherBytes = input.otherBuildHolds?.bytes ?? 0;
   const snapshotPaths = input.otherBuildHolds?.checkoutPaths ?? [];
@@ -766,12 +814,16 @@ export async function enforceEphemeralCargoBudget(
 }
 
 /** Babysitter reservation bytes not yet consumed out of `free` (Issue #5105). */
-function outstandingReservationBytes(
+async function outstandingReservationBytes(
   reading: HeavyBuildDiskReading,
   free: number,
-): number {
-  return accountHostDiskReservations(reading.hostDiskReservations ?? [], free)
-    .outstandingBytes;
+): Promise<number> {
+  const otherWorkers = cargoFootprintLogDir === undefined ? [] :
+    (await readLiveHostDiskReservations(`${cargoFootprintLogDir}/${HOST_DISK_RESERVATIONS_DIR}`, Date.now()))
+      .filter((r) => r.holder === "worker-cargo" && !r.id.startsWith(workerReservationPrefix));
+  // Worker holds stay conservative: no un-attributed host growth consumes them.
+  return accountHostDiskReservations(reading.hostDiskReservations ?? [], free).outstandingBytes +
+    otherWorkers.reduce((sum, r) => sum + r.bytes, 0);
 }
 
 /** The registered source of host-disk readings. */
@@ -783,8 +835,34 @@ let probe: (() => Promise<HeavyBuildDiskReading>) | undefined;
  */
 export function registerHeavyBuildDiskProbe(
   next: (() => Promise<HeavyBuildDiskReading>) | undefined,
+  footprintLogDir?: string,
 ): void {
   probe = next;
+  cargoFootprintLogDir = footprintLogDir;
+}
+
+const workerReservationPrefix = `worker-${crypto.randomUUID()}-`;
+
+async function withCargoAdmission<T>(run: () => Promise<T>): Promise<T> {
+  if (cargoFootprintLogDir === undefined) return await run();
+  const dir = `${cargoFootprintLogDir}/${HOST_DISK_RESERVATIONS_DIR}`;
+  await Deno.mkdir(dir, { recursive: true });
+  return await withFileLock(`${dir}/admission.lock`, run);
+}
+
+async function publishCargoHold(hold: CargoBuildHold | undefined, reading: HeavyBuildDiskReading): Promise<void> {
+  if (!hold?.held || hold.reservationPath !== undefined || cargoFootprintLogDir === undefined ||
+    !reading.trimRefused || reading.status.availableBytes === undefined) return;
+  const now = Date.now();
+  hold.reservationPath = await writeHostDiskReservation(`${cargoFootprintLogDir}/${HOST_DISK_RESERVATIONS_DIR}`, {
+    holder: "worker-cargo",
+    id: `${workerReservationPrefix}${crypto.randomUUID()}`,
+    bytes: Math.round(cargoBuildHeadroomBytes(hold.checkoutPath)),
+    availableAtAdmission: Math.round(reading.status.availableBytes),
+    admittedAt: now,
+    // Beyond the worker's invocation cap; a crash leaves a conservative finite hold.
+    expiresAt: now + 24 * 60 * 60_000,
+  });
 }
 
 /**
@@ -822,6 +900,7 @@ export async function heavyBuildAdmission(
   deps: EphemeralRootDeps = productionEphemeralRootDeps,
   options: { creditOwnCache?: boolean; hold?: CargoBuildHold } = {},
 ): Promise<HeavyBuildAdmission> {
+  return await withCargoAdmission(async () => {
   assertHoldForCheckout(options.hold, checkoutPath);
   if (probe === undefined) return { mode: "build" };
   const reading = await probe();
@@ -845,11 +924,13 @@ export async function heavyBuildAdmission(
     if (admission.mode !== "build" && ownHold !== undefined) {
       releaseCargoBuildHold(ownHold);
     }
+    if (admission.mode === "build") await publishCargoHold(hold, reading);
     return admission;
   } catch (err) {
     if (ownHold !== undefined) releaseCargoBuildHold(ownHold);
     throw err;
   }
+  });
 }
 
 async function admissionFromReading(
@@ -875,7 +956,7 @@ async function admissionFromReading(
   if (reading.floorBytes === undefined) return { mode: "build" };
   const verdict = await enforceEphemeralCargoBudget({
     checkoutPath,
-    hostFreeBytes: free - outstandingReservationBytes(reading, free),
+    hostFreeBytes: free - await outstandingReservationBytes(reading, free),
     floorBytes: reading.floorBytes,
     creditOwnCache: options.creditOwnCache,
     otherBuildHolds: options.otherBuildHolds,
@@ -1024,7 +1105,7 @@ export async function parkInFlightBuild(
   assertHoldForCheckout(options.hold, checkoutPath);
   if (!inFlightGateEnabled) return null;
   if (probe === undefined) return null;
-  const reading = await waitOutBabysitterDip(wait, await probe());
+  let reading = await waitOutBabysitterDip(wait, await probe());
   // No cargo project: only the host floor applies, and nothing is pruned (Issue #4413).
   if (!(await holdsCargoProject(checkoutPath))) {
     // Not parkRunningBuild: a dip still explained once the wait bound has
@@ -1033,6 +1114,8 @@ export async function parkInFlightBuild(
   }
   // Issue #5797: the others' holds are read and this hold is set in one synchronous
   // block with no await between them, so a concurrent call sees it (run-to-completion).
+  return await withCargoAdmission(async () => {
+  if (probe !== undefined) reading = await probe();
   const others = heldByOtherCargoBuilds(checkoutPath);
   // SIMPLE-ON-PURPOSE: holds the checkout's full headroom for the agent's whole run, ignoring what its build already wrote — upgrade when lanes are deferred on hosts with more than floor + 2×headroom free
   const hold = options.hold;
@@ -1044,6 +1127,7 @@ export async function parkInFlightBuild(
       creditOwnCache: true,
       otherBuildHolds: others,
     });
+    if (admission.mode === "build") await publishCargoHold(hold, reading);
   } catch (err) {
     if (ownHold !== undefined) releaseCargoBuildHold(ownHold);
     throw err;
@@ -1054,6 +1138,7 @@ export async function parkInFlightBuild(
   return inFlightParkReason(
     admission.mode === "build" ? null : admission.reason,
   );
+  });
 }
 
 /**
@@ -1062,9 +1147,11 @@ export async function parkInFlightBuild(
  * build in one or more checkouts and release in a `finally`. Parking the same
  * checkout twice takes one owner, so one release frees it.
  */
-export function holdingInFlightPark(): {
+export function holdingInFlightPark(
+  log: (level: "info" | "warn", line: string) => void = (level, line) => console[level](line),
+): {
   park(checkoutPath: string): Promise<string | null>;
-  release(): void;
+  release(): Promise<void>;
 } {
   const holds = new Map<string, CargoBuildHold>();
   return {
@@ -1076,8 +1163,12 @@ export function holdingInFlightPark(): {
       }
       return parkInFlightBuild(checkoutPath, undefined, undefined, { hold });
     },
-    release(): void {
-      for (const hold of holds.values()) releaseCargoBuildHold(hold);
+    async release(): Promise<void> {
+      for (const hold of holds.values()) {
+        // Ad hoc callers have no durable telemetry destination.
+        if (cargoFootprintLogDir === undefined) releaseCargoBuildHold(hold);
+        else await finishCargoBuildHold(hold, log);
+      }
     },
   };
 }
@@ -1171,7 +1262,7 @@ export async function cargoClaimDeferral(
   if (!(await holdsCargoProject(checkoutPath))) return null;
   const verdict = await enforceEphemeralCargoBudget({
     checkoutPath,
-    hostFreeBytes: free - outstandingReservationBytes(reading, free),
+    hostFreeBytes: free - await outstandingReservationBytes(reading, free),
     floorBytes: reading.floorBytes,
     creditOwnCache: true,
     dryRun: true,
@@ -1246,7 +1337,7 @@ export async function shouldSkipEphemeralCargoBuild(
   if (reading.floorBytes === undefined) return false;
   const verdict = await enforceEphemeralCargoBudget({
     checkoutPath,
-    hostFreeBytes: free - outstandingReservationBytes(reading, free),
+    hostFreeBytes: free - await outstandingReservationBytes(reading, free),
     floorBytes: reading.floorBytes,
     otherBuildHolds: heldByOtherCargoBuilds(checkoutPath),
   }, deps);

@@ -49,7 +49,8 @@ import {
   readHostCacheReclaimConfig,
   reclaimHostCaches,
 } from "../lib/host_cache_reclaim.ts";
-import { EPHEMERAL_CARGO_HEADROOM_BYTES } from "../lib/heavy_build_gate.ts";
+import { cargoBuildHeadroomBytes } from "../lib/heavy_build_gate.ts";
+import { resolveLogDirForCommand } from "./log_dir.ts";
 
 /** Prefix on every line of the command's message (run.sh parses it). */
 export const HOST_CACHE_RECLAIM_TAG = "[HOST_CACHE_RECLAIM]";
@@ -228,6 +229,8 @@ export async function runReclaimHostCaches(
     };
   }
 
+  const { logDir } = await resolveLogDirForCommand({ configFile: configPath, env });
+  const cargoHeadroomBytes = cargoBuildHeadroomBytes(undefined, logDir);
   const freeBytes = freeKb * KB;
   const floorBytes = floorKb * KB;
   const headroomBytes = headroomBytesFor(config.headroomGb);
@@ -236,7 +239,7 @@ export async function runReclaimHostCaches(
   // the floor. Issue #5744: a host that is not short still runs the routine
   // sweep, which removes only caches idle past the routine age.
   const short = freeBytes <
-    floorBytes + Math.max(headroomBytes, EPHEMERAL_CARGO_HEADROOM_BYTES);
+    floorBytes + Math.max(headroomBytes, cargoHeadroomBytes);
   const routineMinAgeMs = minAgeMsFor(config.routineAgeHours);
 
   const style = hostPathStyle();
@@ -258,7 +261,7 @@ export async function runReclaimHostCaches(
     freeBytes,
     floorBytes,
     headroomBytes,
-    cargoHeadroomBytes: EPHEMERAL_CARGO_HEADROOM_BYTES,
+    cargoHeadroomBytes,
     minAgeMs: minAgeMsFor(config.minAgeHours),
     routineMinAgeMs,
     roots,

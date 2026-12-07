@@ -442,6 +442,7 @@ Deno.test({
             prompt: "test",
             cwd: stub.dir,
             agentBinaryPath: stub.path,
+            buildFootprintDeps: fakeRoot([ownTargetDir(stub.dir, 30)]),
             clock,
             logger,
             timeoutSeconds: 3600,
@@ -466,15 +467,7 @@ Deno.test({
           // Once the run has returned, the hold is released and the lane is admitted.
           assertEquals(await parkInFlightBuild(other, root), null);
           // The run's end measured the cache its build left (Issue #5797).
-          assert(
-            infos.some((line) =>
-              line.startsWith(`cargo build in ${stub.dir} left `) ||
-              line.startsWith(
-                `cargo build footprint in ${stub.dir} unavailable`,
-              )
-            ),
-            `expected the footprint logged, got ${JSON.stringify(infos)}`,
-          );
+          assert(infos.some((line) => line.includes(`cargo build in ${stub.dir} left 30.0 GB in its target cache`)), JSON.stringify(infos));
         }));
     } finally {
       await releaseAgentStub(stub);
@@ -960,7 +953,7 @@ Deno.test("measured footprint - the claim scan on the shared clone defers a repo
       // The scan reads the shared clone, never the lane: it still defers locally.
       const reason = await cargoClaimDeferral(clone, empty);
       assert(reason !== null, "expected the scan to defer the clone");
-      assertStringIncludes(reason, "measured: a build of this repository left");
+      assertStringIncludes(reason, "measured target-cache high water; age 0 min; current growth unmeasured");
       // The lane's own start is refused for the same reason, so the two agree.
       assert((await parkInFlightBuild(lane, empty)) !== null);
       // Healthy-host control: with room for the measured footprint it is claimable.
@@ -1205,7 +1198,7 @@ Deno.test("holding park - a parked checkout's headroom is held until release (Is
         if (parked === null) throw new Error("expected lane B parked");
         assertStringIncludes(parked, HOLD_NOTE);
       } finally {
-        pass.release();
+        await pass.release();
       }
       assertEquals(
         await parkInFlightBuild(laneB, root, undefined, { hold: holdB }),
@@ -1233,13 +1226,13 @@ Deno.test("holding park - parking one checkout twice takes one owner, so one rel
         if (parked === null) throw new Error("expected lane B parked");
         assertStringIncludes(parked, HOLD_NOTE);
         // One release ends the checkout's single owner: lane B is admitted.
-        pass.release();
+        await pass.release();
         assertEquals(
           await parkInFlightBuild(laneB, root, undefined, { hold: holdB }),
           null,
         );
       } finally {
-        pass.release();
+        await pass.release();
       }
     });
   });
