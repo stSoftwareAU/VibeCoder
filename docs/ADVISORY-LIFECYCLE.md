@@ -552,7 +552,9 @@ ones. Tests inject all four.
 
 The existing `runBumpDeps` path checkpoints pending tracked and non-ignored
 untracked work before invoking the repository's native bump script. This
-includes deliberate PR dependency changes. A script, age or commit rejection
+includes deliberate PR dependency changes. The age audit refuses unknown npm,
+JSR and crates.io publication dates as well as immature releases, retaining a
+redacted registry error cause when one was supplied. A script, age or commit rejection
 restores the saved graph; an unreadable working tree, changed HEAD during
 restoration or failed restoration stops the run. Ignored files, other branches,
 stashes, reflogs and local configuration are not cleaned or reset.

@@ -1070,7 +1070,7 @@ Deno.test(
   },
 );
 
-for (const failure of ["script", "age", "commit"] as const) {
+for (const failure of ["script", "age", "commit", "renamed"] as const) {
   Deno.test(`optional ${failure} failure preserves deliberate dependency edits and source work`, async () => {
     const root = await Deno.makeTempDir({ prefix: "bump-transaction-" });
     try {
@@ -1108,7 +1108,8 @@ for (const failure of ["script", "age", "commit"] as const) {
         git: {
           runGitCommand: async (args, opts) => {
             if (
-              failure === "commit" && args[0] === "commit" &&
+              (failure === "commit" || failure === "renamed") &&
+              args[0] === "commit" &&
               args.includes("chore: bump dependencies via bump-deps.sh")
             ) {
               return {
@@ -1140,12 +1141,15 @@ for (const failure of ["script", "age", "commit"] as const) {
           `${cwd}/optional-new.txt`,
           "discard optional output",
         );
+        if (failure === "renamed") {
+          await gitOk(["mv", "feature.ts", "renamed-feature.ts"], cwd);
+        }
         return {
           exitCode: failure === "script" ? 1 : 0,
           output: "optional refresh attempted",
         };
       };
-      if (failure === "commit") {
+      if (failure === "commit" || failure === "renamed") {
         runtime.auditBumpedVersions = () =>
           Promise.resolve(emptyBumpAgeAudit());
       }

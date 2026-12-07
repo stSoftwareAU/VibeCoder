@@ -180,7 +180,7 @@ export interface BumpDepsDeps {
    * Verify the release ages of the dependency versions the bump wrote
    * into `files`, against `quarantineHours` (Issue #3659). Must not
    * throw — a publish time a registry would not serve is reported as
-   * indeterminate and does not block.
+   * indeterminate and refuses the optional refresh.
    *
    * A dependency change the audit cannot recognise at all — an
    * open-ended range, a tag, a foreign ecosystem's manifest, or a diff

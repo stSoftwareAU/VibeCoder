@@ -126,12 +126,13 @@ and each is gated on the same window by
 | `gh` extensions  | the ref `gh` would install: the latest release tag for a binary extension, the default branch's HEAD commit for a script one | Yes — `gh extension install <repo> --pin <ref> --force` |
 | Deno             | GitHub releases `denoland/deno`        | Yes — `deno upgrade <version>`       |
 
-Three rules differ from the manifest checks above and are deliberate:
+The toolchain path applies these controls:
 
 - **Fail-closed.** An unverifiable release age (registry unreachable, no dated
-  release, `gh api` failure) **blocks** the upgrade and logs a warning. Manifest
-  checks are best-effort so an offline setup still works; deferring an optional
-  toolchain upgrade costs nothing, so the safer default applies here.
+  release, `gh api` failure) **blocks** the upgrade and logs a warning. Optional
+  dependency refreshes also refuse unknown publication dates and restore the
+  saved graph for normal qualification; an offline registry never authorises
+  an unverified version.
 - **No wholesale `gh extension upgrade --all`.** Extensions are enumerated with
   `gh extension list` and upgraded one at a time so each third-party repository
   is age-checked individually. If the list cannot be read, nothing is upgraded.

@@ -236,8 +236,11 @@ export function createBumpDepsRuntimeDeps(
       // that snapshot, including an index changed by a rejected bump commit.
       const tracked = (await checkedGit(cwd, [
         "--literal-pathspecs",
-        "ls-files",
+        "ls-tree",
+        "-r",
+        "--name-only",
         "-z",
+        "HEAD",
         "--",
         ...files,
       ]))
@@ -254,6 +257,25 @@ export function createBumpDepsRuntimeDeps(
         ]);
       }
       const created = files.filter((path) => !tracked.includes(path));
+      const stagedAdditions = created.length === 0
+        ? []
+        : (await checkedGit(cwd, [
+          "--literal-pathspecs",
+          "ls-files",
+          "-z",
+          "--",
+          ...created,
+        ])).split("\0").filter((path) => path !== "");
+      if (stagedAdditions.length > 0) {
+        await checkedGit(cwd, [
+          "--literal-pathspecs",
+          "restore",
+          "--source=HEAD",
+          "--staged",
+          "--",
+          ...stagedAdditions,
+        ]);
+      }
       if (created.length > 0) {
         await checkedGit(cwd, [
           "--literal-pathspecs",

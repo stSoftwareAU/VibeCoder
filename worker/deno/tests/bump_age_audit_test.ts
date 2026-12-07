@@ -230,11 +230,9 @@ Deno.test("auditBumpedSpecifiers - passes a dependency older than the window", a
   assertEquals(result.reason, "");
 });
 
-Deno.test("auditBumpedSpecifiers - an unverifiable age does not block", async () => {
-  // Fail-open, matching `npm_package_age.ts`: an offline host must not
-  // turn every bump into a rejection. The verdict is still reported.
+Deno.test("auditBumpedSpecifiers - an unverifiable age refuses the optional refresh", async () => {
   const result = await auditBumpedSpecifiers([CHALK], 24, makeDeps({}));
-  assertEquals(result.ok, true);
+  assertEquals(result.ok, false);
   assertEquals(result.indeterminate.length, 1);
 });
 
@@ -257,13 +255,14 @@ Deno.test("auditBumpedSpecifiers - internal @stsoftware packages bypass the wind
   assertEquals(fetched, []);
 });
 
-Deno.test("auditBumpedSpecifiers - a fetch that throws is indeterminate, not fatal", async () => {
+Deno.test("auditBumpedSpecifiers - a failed lookup refuses the bump with its cause", async () => {
   const result = await auditBumpedSpecifiers([CHALK], 24, {
     fetchPublishTime: () => Promise.reject(new Error("network down")),
     now: () => NOW,
   });
-  assertEquals(result.ok, true);
+  assertEquals(result.ok, false);
   assertEquals(result.indeterminate.length, 1);
+  assertStringIncludes(result.reason, "network down");
 });
 
 Deno.test("auditBumpedSpecifiers - reports every blocked dependency in the reason", async () => {
@@ -633,15 +632,13 @@ Deno.test("auditBumpDiff - an unrecognised dependency line blocks even beside a 
   assertStringIncludes(result.reason, "npm:evil@>=1.0.0");
 });
 
-Deno.test("auditBumpDiff - an unresolvable publish time still fails open", async () => {
-  // Unchanged policy (Issue #3659): a registry that would not answer is
-  // not the same as a dependency change the scanner never recognised.
+Deno.test("auditBumpDiff - an unresolvable publish time refuses the optional refresh", async () => {
   const diff = `--- a/deno.json
 +++ b/deno.json
 +    "chalk": "npm:chalk@5.6.2"
 `;
   const result = await auditBumpDiff(diff, 24, makeDeps({}));
-  assertEquals(result.ok, true);
+  assertEquals(result.ok, false);
   assertEquals(result.indeterminate.length, 1);
   assertEquals(result.unverifiable, []);
 });
@@ -808,4 +805,30 @@ Deno.test("a release near the maximum representable date cannot crash the audit"
   assertEquals(verdict.eligible, false);
   assertEquals(verdict.indeterminate, false);
   assertStringIncludes(verdict.reason, "outside the supported date range");
+});
+
+Deno.test("a mixed eligible and unknown graph cannot pass age qualification", async () => {
+  const jsr: BumpedSpecifier = {
+    registry: "jsr",
+    name: "@std/assert",
+    version: "1.0.14",
+  };
+  const result = await auditBumpedSpecifiers(
+    [CHALK, jsr],
+    24,
+    makeDeps({ "npm:chalk@5.6.2": hoursAgo(72) }),
+  );
+  assertEquals(result.ok, false);
+  assertEquals(result.blocked, []);
+  assertEquals(result.indeterminate.map((v) => v.specifier), [jsr]);
+  const allowed = await auditBumpedSpecifiers(
+    [CHALK, jsr],
+    24,
+    makeDeps({
+      "npm:chalk@5.6.2": hoursAgo(72),
+      "jsr:@std/assert@1.0.14": hoursAgo(48),
+    }),
+  );
+  assertEquals(allowed.ok, true);
+  assertEquals(allowed.indeterminate, []);
 });

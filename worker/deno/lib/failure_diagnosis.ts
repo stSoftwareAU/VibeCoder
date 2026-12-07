@@ -311,6 +311,9 @@ export interface WorkerGateMarker {
   readonly category: WorkerGateCategory;
 }
 
+/** Refused optional refresh; quoted registry output cannot choose the failure category. */
+export const BUMP_AGE_AUDIT_MARKER = "Dependency refresh refused:";
+
 /**
  * Every worker-written gate refusal, keyed by the prefix its failure reason
  * opens with (Issue #3735). A failure reason that quotes text the worker did
@@ -330,6 +333,7 @@ export interface WorkerGateMarker {
 export const WORKER_GATE_MARKERS: readonly WorkerGateMarker[] = [
   { marker: SUMMARY_RULE_GATE_MARKER, category: "summary_incomplete" },
   { marker: SECURITY_FIX_GATE_MARKER, category: "security_fix_gate" },
+  { marker: BUMP_AGE_AUDIT_MARKER, category: "security_fix_gate" },
   { marker: PRE_PUSH_GATE_MARKER, category: "pre_push_gate" },
   { marker: CRITERIA_UNMET_GATE_MARKER, category: "criteria_unmet" },
 ];

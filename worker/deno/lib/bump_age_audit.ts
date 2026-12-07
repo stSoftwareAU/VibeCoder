@@ -12,23 +12,10 @@
  * `name@version` publish time from its registry, and blocks the bump
  * when one was published inside the window.
  *
- * Two deliberate boundaries:
- *
- *  - **Internal `@stsoftware/*` packages bypass the window** (0h), the
- *    same internal/external split as Issue #1613.
- *  - **An unverifiable age does not block** (fail-open), matching
- *    `npm_package_age.ts`: an offline or rate-limited host must not turn
- *    every bump into a rejection. Indeterminate verdicts are reported so
- *    the gap is visible rather than silent (Issue #3234).
- *
- * A third boundary was added by Issue #3951: an **unrecognised**
- * dependency change fails **closed**. A line the scanner cannot pin to a
- * single release — an open-ended range, a tag, a foreign ecosystem's
- * manifest — is not the same as a release whose publish time a flaky
- * registry would not serve. The first means the embargo never looked at
- * the code; the second means it looked and could not see. Only the
- * second fails open. An unreadable diff is likewise `ok: false`: before
- * #3951 it returned an empty audit, which the caller read as compliance.
+ * Internal `@stsoftware/*` packages keep their documented 0h exemption.
+ * An unknown publication date, unrecognised dependency change or unreadable
+ * diff refuses the optional refresh. The caller restores the pre-refresh
+ * graph and subjects it to the same required qualification gates.
  *
  * Pure and fully injectable so it unit-tests with no network access.
  *
@@ -41,6 +28,8 @@ import {
   readTextBounded,
   withRequestTimeout,
 } from "./bounded_fetch.ts";
+import { BUMP_AGE_AUDIT_MARKER } from "./failure_diagnosis.ts";
+import { redactSecrets } from "./secret_redaction.ts";
 import { fetchNpmTimeData } from "./npm_package_age.ts";
 import { isValidDependencyAgeHours } from "./deno_minimum_dependency_age.ts";
 import { scanBumpDiff } from "./bump_diff_scan.ts";
@@ -87,8 +76,8 @@ export interface BumpAgeAuditResult {
    */
   unverifiable: UnverifiableBumpLine[];
   /**
-   * True only when nothing is definitively too new **and** nothing is
-   * unverifiable.
+   * True only when no version is too new or indeterminate and every
+   * dependency change is verifiable.
    */
   ok: boolean;
   /** Rejection reason when `ok` is false; empty string otherwise. */
@@ -116,9 +105,10 @@ export function emptyBumpAgeAudit(): BumpAgeAuditResult {
  * is exactly the silent pass #3234 forbids.
  */
 export function unreadableBumpAgeAudit(detail: string): BumpAgeAuditResult {
-  const reason = `The bump diff could not be read, so the release-age ` +
+  const reason =
+    `${BUMP_AGE_AUDIT_MARKER} The bump diff could not be read, so the release-age ` +
     `quarantine could not be verified for any of the versions the bump ` +
-    `introduced: ${detail}`;
+    `introduced: ${redactSecrets(detail)}`;
   return {
     verdicts: [],
     blocked: [],
@@ -161,20 +151,11 @@ function registryLabel(registry: BumpedSpecifier["registry"]): string {
   return registry;
 }
 
-/** Crates.io lookups that could not be resolved, so the bump waits. */
-function deferredCrates(
-  verdicts: readonly BumpAgeVerdict[],
-): BumpAgeVerdict[] {
-  return verdicts.filter((v) =>
-    v.indeterminate && v.specifier.registry === "crates"
-  );
-}
-
 /**
  * Pure age evaluator: decide whether a specifier clears the window.
  *
  * `publishedAt` of `undefined` (unknown) or an unparseable timestamp
- * yields an indeterminate verdict rather than a block.
+ * yields an indeterminate verdict; the aggregate audit refuses it.
  *
  * A definitively too-young version's `reason` also names its
  * `earliest eligibility <ISO>` (publish time + floor, ISO-8601 UTC), the one
@@ -246,10 +227,9 @@ export function evaluateSpecifierAge(
  * Verify every specifier a bump introduced against the window.
  *
  * Internal `@stsoftware/*` packages are skipped outright (no lookup).
- * `ok` is false when a specifier is definitively too new, and when a
- * crates.io publish time could not be resolved (Issue #4325). That second
- * case defers the bump to the next cycle. It is not a permanent refusal:
- * the same pin passes once crates.io answers and the version is old enough.
+ * `ok` is false when a specifier is too new or its publication date is
+ * unknown. Reassessment needs a registry result or eligible input change;
+ * an optional refresh failure never excuses a failing required gate.
  */
 export async function auditBumpedSpecifiers(
   specifiers: readonly BumpedSpecifier[],
@@ -261,25 +241,31 @@ export async function auditBumpedSpecifiers(
   for (const spec of specifiers) {
     if (isInternalPackage(spec.name)) continue;
     let publishedAt: string | undefined;
+    let lookupError: string | undefined;
     try {
       publishedAt = await deps.fetchPublishTime(spec);
-    } catch {
-      publishedAt = undefined;
+    } catch (error) {
+      lookupError = redactSecrets(
+        error instanceof Error ? error.message : String(error),
+      );
     }
-    verdicts.push(
-      evaluateSpecifierAge(
-        spec,
-        publishedAt,
-        quarantineHours,
-        deps.now(),
-        cutoffMs,
-      ),
+    const verdict = evaluateSpecifierAge(
+      spec,
+      publishedAt,
+      quarantineHours,
+      deps.now(),
+      cutoffMs,
     );
+    if (lookupError !== undefined) {
+      verdict.reason =
+        `${BUMP_AGE_AUDIT_MARKER} ${verdict.reason} Registry lookup failed: ${lookupError}`;
+    }
+    verdicts.push(verdict);
   }
 
   const blocked = verdicts.filter((v) => !v.eligible && !v.indeterminate);
   const indeterminate = verdicts.filter((v) => v.indeterminate);
-  const deferred = deferredCrates(indeterminate);
+  const deferred = indeterminate;
   return {
     verdicts,
     blocked,
@@ -319,12 +305,14 @@ function buildAuditReason(
   }
   if (deferred.length > 0) {
     parts.push(
-      `The bump is deferred to the next cycle because a crates.io publish ` +
-        `time could not be resolved for ${deferred.length} dependency ` +
+      `The optional bump is deferred to the next cycle because a registry publish ` +
+        `time could not be verified for ${deferred.length} dependency ` +
         `version(s): ${deferred.map((v) => v.reason).join(" ")}`,
     );
   }
-  return parts.join(" ");
+  return parts.length === 0
+    ? ""
+    : `${BUMP_AGE_AUDIT_MARKER} ${parts.join(" ")}`;
 }
 
 /**
@@ -349,7 +337,7 @@ export async function auditBumpDiff(
     deps,
     cutoffMs,
   );
-  const deferred = deferredCrates(aged.indeterminate);
+  const deferred = aged.indeterminate;
   return {
     ...aged,
     unverifiable: scan.unverifiable,

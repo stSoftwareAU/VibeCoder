@@ -260,11 +260,12 @@ dependency manifests. It applies in **two** places, and both must hold:
    a minutes-old commit.
 
 The toolchain gate **fails closed**: a release whose age cannot be verified is
-not installed, and the skip is logged as a warning. This is stricter than the
-dependency-manifest checks, which stay best-effort so an offline operator setup
-still works — deferring an optional toolchain upgrade costs nothing, whereas
-adopting an unverifiable binary that replaces `claude` or `deno` costs
-everything.
+not installed, and the skip is logged as a warning. Optional dependency refreshes
+also refuse unknown publication dates across npm, JSR and crates.io. Their
+caller restores the saved pre-refresh graph and runs the same required gates;
+a registry outage does not authorise an unverified upgrade or a false pass.
+The release-age audit retains the registry error cause with secrets redacted,
+under the worker-written `Dependency refresh refused:` marker.
 
 The step honours `SKIP_SOFTWARE_UPDATE` (whole step) and
 `SKIP_CLAUDE_UPDATE` / `SKIP_GH_UPDATE` / `SKIP_DENO_UPDATE` (per tool) on every

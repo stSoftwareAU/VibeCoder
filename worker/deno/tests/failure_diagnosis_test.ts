@@ -13,6 +13,7 @@ import {
   assertThrows,
 } from "@std/assert";
 import {
+  BUMP_AGE_AUDIT_MARKER,
   CLONE_CORRUPT_MARKER,
   detectFailureCategory,
   extractKeyErrorLines,
@@ -1010,6 +1011,21 @@ Deno.test("phase failure result literals declare causes instead of deriving them
         await Deno.readTextFile(new URL(entry.name, root)),
       ),
       entry.name + " reclassifies a worker-written result",
+    );
+  }
+});
+
+Deno.test("optional refresh reasons classify by the worker marker before quoted registry text", () => {
+  for (
+    const cause of [
+      "rate limit exceeded",
+      "timeout",
+      "Error: connection refused",
+    ]
+  ) {
+    assertEquals(
+      detectFailureCategory(`${BUMP_AGE_AUDIT_MARKER} ${cause}`),
+      "security_fix_gate",
     );
   }
 });
