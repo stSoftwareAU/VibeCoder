@@ -83,86 +83,6 @@ flowchart TD
     S -->|Repository, unknown or incomplete| H[Keep repository hold]
 ```
 
-## Acceptance Criteria
-
-<!-- vibe-spec-review inputs="diff+issue-body" -->
-
-- **met** — Inspect existing admin repair and repository backoff paths;
-  determine whether the ruleset is missing, inherited, stale ID, endpoint
-  unsupported or token lacks authorised admin access. Use read-only capability
-  checks and supported repo/org ruleset paths; no privilege escalation or weaker
-  rules. — evidence: `worker/deno/lib/admin_only_finding.ts::diagnoseRefusal`,
-  `worker/deno/lib/repo_settings_harden.ts::readRulesetSummaries` and
-  `worker/deno/tests/admin_ruleset_recovery_test.ts` — reviewer: met
-- **met** — Reconcile already-correct settings as completed only with evidence;
-  if a supported authorised repair exists, apply and verify it. If external
-  authority is missing, record precise blocker, deduplicate and recheck when
-  state changes, avoiding identical failed writes or agent turns. — evidence:
-  merged [PR #5800](https://github.com/stSoftwareAU/VibeCoder/pull/5800),
-  `worker/deno/tests/admin_ruleset_recovery_test.ts`,
-  `worker/deno/tests/admin_only_finding_test.ts` and
-  `worker/deno/tests/issue_worker_test.ts` — reviewer: met
-- **met** — Scope backoff to the affected action/repository as appropriate;
-  automatically clear stale backoff after verified recovery, keep unrelated
-  eligible work progressing without bypassing required review policy. Retain
-  failure evidence and truthful health reporting. — evidence:
-  `worker/deno/tests/repo_fast_failure_recovery_test.ts`,
-  `worker/deno/tests/repo_fast_failure_tracker_test.ts`,
-  `worker/deno/tests/run_core_production_deps_fast_failure_test.ts` and
-  `worker/deno/tests/default_branch_approval_test.ts` — reviewer: met
-- **met** — Add deterministic tests of missing/inherited rulesets, 404/403,
-  already corrected state, repair success, backoff/restart and independent work.
-  Extend existing paths, not another retry loop. — evidence:
-  `worker/deno/tests/admin_ruleset_recovery_test.ts`,
-  `worker/deno/tests/repo_fast_failure_recovery_test.ts` and
-  `worker/deno/tests/run_core_production_deps_fast_failure_test.ts` — reviewer: met
-
-- **unrequested** — Stabilise the existing file-lock publication test —
-  reviewer: unrequested — reason: the full gate failed because its timer-driven
-  observer saw none of forty short-lived lock holders. This validation repair
-  retains both safety assertions and the forty contenders; lock production code is unchanged.
-- **unrequested** — Retain synchronous I/O in the existing log-prefix scan —
-  reviewer: unrequested — reason: restoring its asynchronous base
-  implementation failed the full gate at 1.02s against its existing 1.00s
-  budget. File selection, forbidden literals and assertions are unchanged; no
-  threshold was relaxed.
-
-- **unrequested** — Set `infraRetryBackoffMs: 0` in the shared
-  `worker/deno/tests/issue_worker_test.ts` configuration helper —
-  reviewer: unrequested — reason: the Spec reviewer found no issue-specific
-  connection for this suite-wide timing change. It keeps existing retry tests
-  fast through the existing configuration seam; production defaults are unchanged.
-
-## Standards Review
-
-<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
-
-Independent Standards reviewer findings, preserved without reranking:
-
-- **violation** — The new lock-test observer wait has no bound or rejection
-  path — evidence: `worker/deno/tests/file_lock_test.ts:299` — reason:
-  unresolved. If the observer never reads the lock, holders wait indefinitely
-  and cleanup cannot run. The standard requires bounded rendezvous. This pass
-  limits code corrections to the two recovery suites named by the pre-PR
-  verifier; this additional reviewer finding is retained for review.
-- **violation** — A new tally regression asserts mock interaction — evidence:
-  `worker/deno/tests/repo_fast_failure_issue_test.ts:970` — reason: unresolved.
-  The `stub.calls` assertion checks for an edit request despite existing stored
-  body, comment-count and returned-decision assertions. This is outside the two
-  recovery suites named by the pre-PR verifier and is retained for review.
-- **clean** — New recovery tests exercise production repair, hardening and
-  issue-selection paths and assert stored protections, blocker causes,
-  eligibility and preservation of history.
-- **clean** — Ruleset list reads have an explicit 20-page cap and reject
-  malformed or incomplete lists; tally failures retain the hold and warn.
-- **clean** — Phase classification and fleet hold reclassification each have
-  a shared production owner. No new dependency or single-implementation
-  abstraction appears.
-- **clean** — Optional phase attributes retain legacy marker compatibility;
-  fixtures cover legacy comments, restart recovery and local action history.
-- **clean** — Operator documentation covers changed diagnosis, verification,
-  evidence retention and back-off behaviour.
-
 ## Test Plan
 
 Completion findings addressed in this pass:
@@ -319,3 +239,24 @@ Skipped/not checked: full quality after restoring the synchronous scan; config
 integration, Checkov and the gate's excluded integration suites; required CI,
 live settings writes, the historical production 404's cause, the original
 pre-push output's omitted middle, and production fleet measurement. Two additional Standards violations above remain unresolved.
+
+## Acceptance Criteria
+
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **met** — Inspect existing admin repair and repository backoff paths; determine whether the ruleset is missing, inherited, stale ID, endpoint unsupported or token lacks authorised admin access. Use read-only capability checks and supported repo/org ruleset paths; no privilege escalation or weaker rules. — evidence: `worker/deno/lib/admin_only_finding.ts::diagnoseRefusal and readTokenRole; worker/deno/lib/repo_settings_harden.ts::rulesetReadEndpoint and readRulesetSummaries; worker/deno/tests/admin_ruleset_recovery_test.ts covers ambiguous 403/404, inherited protection, stale references, explicit plan limitation` — reviewer: met
+- **met** — Reconcile already-correct settings as completed only with evidence; if a supported authorised repair exists, apply and verify it. If external authority is missing, record precise blocker, deduplicate and recheck when state changes, avoiding identical failed writes or agent turns. — evidence: `worker/deno/lib/admin_only_finding.ts::repairAdminOnlyFinding and planRefusalBlocker require verified findings, preserve refused requests and deduplicate blockers; worker/deno/tests/admin_ruleset_recovery_test.ts exercises unchanged blockers, restored authority, already-correct inherited policy, suc` — reviewer: met
+- **met** — Scope backoff to the affected action/repository as appropriate; automatically clear stale backoff after verified recovery, keep unrelated eligible work progressing without bypassing required review policy. Retain failure evidence and truthful health reporting. — evidence: `worker/deno/lib/repo_fast_failure_issue.ts::tallyBackOffApplies; worker/deno/lib/repo_fast_failure_tracker.ts::lookupFleetDiagnosticBackOffs and pruneEvents; worker/deno/tests/run_core_production_deps_fast_failure_test.ts::fast-failure deps - findNextIssue releases an action-only legacy backoff but` — reviewer: met
+- **met** — Add deterministic tests of missing/inherited rulesets, 404/403, already corrected state, repair success, backoff/restart and independent work. Extend existing paths, not another retry loop. — evidence: `worker/deno/tests/admin_ruleset_recovery_test.ts covers missing/inherited rulesets, 403/404, corrected state and repair outcomes; worker/deno/tests/repo_fast_failure_recovery_test.ts covers restart recovery and conservative holds; worker/deno/tests/run_core_production_deps_fast_failure_test.ts exerc` — reviewer: met
+- **unrequested** — Replace the file-lock publication test's polling observer with a filesystem watcher and holder rendezvous. — evidence: `worker/deno/tests/file_lock_test.ts:267` — reviewer: unrequested — reason: This changes an unrelated concurrency test rather than implementing repository-admin repair or backoff recovery.
+- **unrequested** — Convert the log-prefix lint test to synchronous filesystem reads. — evidence: `worker/deno/tests/log_level_prefix_lint_test.ts:24` — reviewer: unrequested — reason: This is a separate test-performance change with no direct acceptance-criterion connection.
+- **unrequested** — Disable infrastructure retry delays throughout the shared issue-worker test configuration. — evidence: `worker/deno/tests/issue_worker_test.ts:128` — reviewer: unrequested — reason: The suite-wide configuration change extends beyond the issue-specific recovery behaviour.
+
+## Standards Review
+
+<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+- **violation** — The new observer rendezvous has no timeout or rejection propagation; a missing observation can indefinitely block the holder and prevent cleanup, contrary to the bounded-rendezvous requirement. — evidence: `worker/deno/tests/file_lock_test.ts:299` — reason: Unresolved on a changed line; this read-only turn made no fix, so 'fixed in this diff' would be false.
+- **violation** — The tally regression asserts a mock edit invocation despite already checking stored body, comment count and returned decisions, contrary to the prohibition on mock-interaction assertions. — evidence: `worker/deno/tests/repo_fast_failure_issue_test.ts:968` — reason: Unresolved on a changed line; this read-only turn made no fix, so 'fixed in this diff' would be false.
+- **violation** — New release-path assertions inspect comment requests extracted from recorded CLI calls rather than comments persisted by a stateful service fake. — evidence: `worker/deno/tests/run_core_production_deps_fast_failure_test.ts:224` — reason: Unresolved on changed lines; the request-derived assertions remain and cannot truthfully be reported as fixed.
+- **clean** — Checked Australian English, Deno TypeScript, reuse of existing repair and selection paths, shared phase classification, legacy marker compatibility, bounded pagination, conservative handling of incomplete evidence, preservation of review protections and corresponding operator documentation. git diff
