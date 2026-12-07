@@ -2645,16 +2645,17 @@ flowchart TD
   stored expiry, so a repaired repository recovers with no operator action.
   A single fast failure followed by a success clears that host's history
   outright. The fleet-wide back-off marker is different: once added to the
-  tally issue's body it stays — the worker never removes it, so it persists
-  until a human closes the issue, except for the evidence-based action
-  reclassification below. The window governs the initial threshold, not the
-  lifetime of a genuine repository or unknown back-off.
+  tally issue's body it remains as evidence. The lookup honours it until the
+  issue closes, with the evidence-based action reclassification below as an
+  exception. The window governs the initial threshold, not the lifetime of a
+  genuine repository or unknown back-off.
 - **On every fast failure, on any host.** The worker finds the open,
   fleet-authored tally issue for the repository (lowest issue number wins when
   more than one is somehow open); if none exists it creates one, labelled `bug`
   (retried once without the label if the repository refuses it). It then adds
   one comment of the form `<!-- vibe-fast-failure host="<host>" at="<ISO time>"
-  issue="<repo>#<n>" phase="<phase>" -->` plus a one-line human-readable reason. For a multiline
+  issue="<repo>#<n>" phase="<phase>" -->` plus a one-line human-readable reason.
+  For a multiline
   Git failure, the detail skips generic trailing lines such as `Aborting`, git's
   `Please commit your changes or stash them…` / `Please move or remove them…`
   advice and the indented path list (dropped before the last-20-lines window is

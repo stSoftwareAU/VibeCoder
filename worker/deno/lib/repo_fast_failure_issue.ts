@@ -15,11 +15,11 @@
  * it with host, timestamp, issue and phase. The tally counts repository
  * failures in the policy window; action refusals retain their own evidence.
  *
- * The module has exactly two states, never more:
+ * The issue body records two stages:
  *
  * - **Tallying** — the issue exists and is collecting marker comments, but
  *   the count has not yet reached the threshold.
- * - **Backed off** — the count reached the threshold, so
+ * - **Back-off recorded** — the count reached the threshold, so
  *   `formatRepoFastFailureMarker` (the same back-off marker
  *   `repo_fast_failure_tracker.ts` already reads via
  *   `lookupFleetDiagnosticBackOffs`, Issue #2955) is added to the body.
