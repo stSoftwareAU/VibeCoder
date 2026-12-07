@@ -112,8 +112,8 @@ Behaviour of each job:
 
 ### Not done yet
 
-- The Dependabot alert feed does not feed this lifecycle: it reads high and
-  critical alerts only, and files its own `alert-feed` issue for any alert the
+- The Dependabot alert feed does not feed this lifecycle: it reads low, medium,
+  high and critical alerts, and files its own `alert-feed` issue for any alert the
   lifecycle does not track. Only OSV (and `deno audit` on the schedule) feed the
   lifecycle.
 - VibeCoder itself has no `Cargo.lock`, so its own workflows list only the two
@@ -270,7 +270,9 @@ next verified scan migrates them in place. An absent coverage field is unknown
 and cannot authorise resolution. Original values are quote-free and at most
 200 characters; the optional coverage list is bounded to 16,384 characters. `parseTrackingMarker` reads only the
 first line, tolerates a trailing carriage return, and returns `null` for any
-malformed marker.
+malformed marker. The writer refuses to emit an unreadable marker; a trusted
+issue whose first-line marker is unreadable fails listing rather than silently
+filing a duplicate.
 
 `stateFor` maps the suitability to a state:
 
@@ -530,8 +532,11 @@ ones. Tests inject all four.
   naming the id and the package. A possibly compromised artefact must not pass.
 - One observation is made per package version and advisory, with source `osv`,
   the advisory id and its aliases, and the lockfile as inventory.
-- Fix candidates are the distinct `fixed` versions for that npm or crates.io
-  package that are semver-greater than the resolved version. A version that
+- Fixed boundaries identify patched release lines. Candidates include those
+  boundaries and compatible later versions in the npm or crates.io registry.
+  Every compatible candidate is queried against fresh OSV data, and a version
+  with any advisory is excluded. Candidate verification errors fail the scan.
+  Verification is reused only within that scan, never across scans. A version that
   does not parse is kept as a candidate with unknown compatibility, so it
   surfaces as `unknown`.
   Patch status is `patched` with any candidate, `no-patch` when an affected
@@ -539,10 +544,10 @@ ones. Tests inject all four.
   ranges or none names the package.
 - A candidate is compatible when it is greater, not a prerelease, and in the
   same major (or the same major and minor for `0.x`). A yanked crates.io version
-  is never compatible (`compatible: false`). Publication dates come from the npm
+  is never compatible (`compatible: false`), and a candidate with an OSV
+  advisory is excluded. Publication dates come from the npm
   registry `time` map or the crates.io versions API, fetched only when the patch
-  status is `patched`; a failed lookup leaves every date null, which becomes
-  `unknown` when a minimum age applies, with the reason
+  status is `patched`; a failed lookup gives `unknown`, with the reason
   `publication dates unavailable for <package>:
   <registry error>` so the cause
   is named in the qualification report.

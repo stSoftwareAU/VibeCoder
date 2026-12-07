@@ -1084,3 +1084,31 @@ Deno.test("alert-feed issue-write failures fail the run with the cause", async (
     "Resource not accessible by integration",
   );
 });
+
+for (
+  const [suffix, expected] of [[
+    `${"9".repeat(100_000)}x`,
+    "no valid issue URL",
+  ], ["9".repeat(100_000), "invalid issue number"]] as const
+) {
+  Deno.test(`an unconfirmed issue URL fails filing (${expected})`, async () => {
+    const { gh } = makeGhStub({ snapshots: [[], []] });
+    const template = createAlertFeedTemplate({
+      ghCommandFn: (args) =>
+        args[0] === "issue" && args[1] === "create"
+          ? Promise.resolve(`https://github.com/acme/widget/issues/${suffix}`)
+          : gh(args),
+      ensureLabelFn: okLabel,
+      fetchDependabotAlertsFn: () =>
+        Promise.resolve(dependabotResult([dependabotAlert()])),
+      fetchCodeScanningAlertsFn: () => Promise.resolve(codeScanningResult([])),
+    });
+    const result = await template.runTask({
+      repo: REPO,
+      workDir: "/unused",
+      idleTaskIssueNumber: 1,
+    });
+    assertEquals(result.ok, false);
+    assertStringIncludes(result.summary, expected);
+  });
+}

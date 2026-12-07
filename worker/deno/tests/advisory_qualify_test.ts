@@ -1539,3 +1539,21 @@ Deno.test("a dep: reference hides the optional dependency's implicit Cargo featu
     );
   }
 });
+
+Deno.test("qualification reports the selected later eligible registry patch on unchanged exposure", async () => {
+  const files = {
+    "base/deno.lock": lock(["lodash@4.17.20"]),
+    "cand/deno.lock": lock(["lodash@4.17.20"]),
+    "deno.json": CONFIG,
+  };
+  const result = await runAdvisoryQualify(
+    OPTIONS,
+    makeDeps(files, fakeOsv(HITS, 200, FIXABLE_VULN), {}, {
+      "4.17.21": "2026-12-02T12:00:00Z",
+      "4.17.22": "2026-11-01T00:00:00Z",
+    }),
+  );
+  assertEquals(result.success, true);
+  assertStringIncludes(result.message, "suitable fix 4.17.22 available");
+  assertEquals(result.message.includes("no suitable fix"), false);
+});

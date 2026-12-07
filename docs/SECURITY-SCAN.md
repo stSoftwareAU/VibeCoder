@@ -380,7 +380,7 @@ flowchart LR
     R --> B["Build SARIF 2.1.0<br/>rule id = SEC-hex · CWE tag · security-severity<br/>security_sarif.ts"]:::phase
     B --> U["gzip + base64 → gh api POST<br/>repos/OWNER/REPO/code-scanning/sarifs<br/>security_sarif_upload.ts"]:::phase
     U --> T["Code-scanning triage surface<br/>dedups against tool alerts"]:::output
-    T --> A["alert-feed idle task<br/>files only NEW high/critical tool alerts"]:::output
+    T --> A["alert-feed idle task<br/>files NEW dependency alerts at every severity<br/>and high/critical code-scanning alerts"]:::output
 ```
 
 ### What lands in the SARIF
@@ -467,7 +467,8 @@ Three dedup mechanisms operate on different surfaces and do not overlap:
    (CodeQL, Dependabot) sit alongside them on the same triage surface.
 3. **`alert-feed` dedup** — the `alert-feed` idle task reads a repo's
    code-scanning and Dependabot feeds and files an issue per **new**
-   high/critical alert, deduping on its own
+   dependency alert of any severity or high/critical code-scanning alert,
+   deduping on its own
    `<!-- alert-fingerprint: … -->` marker. It also skips a Dependabot alert
    that an open advisory tracking issue already covers (see
    [`ADVISORY-LIFECYCLE.md`](ADVISORY-LIFECYCLE.md)). Because the scanner's own alerts are

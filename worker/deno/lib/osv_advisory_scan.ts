@@ -332,14 +332,11 @@ export async function scanPackagesWithOsv(
   }
 }
 
-async function scan(
+/** Query fresh OSV results for exact versions; missing or malformed batches fail closed. */
+async function queryAdvisories(
   packages: readonly LockPackage[],
-  options: OsvScanOptions,
   deps: OsvScanDeps,
-): Promise<ExposureFinding[]> {
-  if (packages.length === 0) return [];
-
-  // 1. Which advisory ids affect each package version.
+): Promise<{ pkg: LockPackage; id: string }[]> {
   const hits: { pkg: LockPackage; id: string }[] = [];
   for (let start = 0; start < packages.length; start += BATCH_SIZE) {
     const chunk = packages.slice(start, start + BATCH_SIZE);
@@ -372,6 +369,17 @@ async function scan(
       }
     });
   }
+  return hits;
+}
+
+async function scan(
+  packages: readonly LockPackage[],
+  options: OsvScanOptions,
+  deps: OsvScanDeps,
+): Promise<ExposureFinding[]> {
+  if (packages.length === 0) return [];
+
+  const hits = await queryAdvisories(packages, deps);
   if (hits.length === 0) return [];
 
   // 2. Each distinct advisory record, fetched once.
@@ -398,6 +406,10 @@ async function scan(
     return cached;
   };
 
+  // Per-scan only: verification is never reused by a later scan or revision.
+  const verifiedCandidates = new Map<string, boolean>();
+  const candidateKey = (p: LockPackage) =>
+    `${p.ecosystem}:${p.name}@${p.version}`;
   const observations: AdvisoryObservation[] = [];
   const suitabilities: { obs: AdvisoryObservation; s: FixSuitability }[] = [];
   for (const { pkg, id } of hits) {
@@ -440,7 +452,21 @@ async function scan(
       const times = "times" in data ? data.times : null;
       registryError = "error" in data ? data.error : undefined;
       const resolved = parseSemver(pkg.version);
-      candidates = fixed.map((version) => ({
+      const versions = new Set(fixed);
+      for (const version of Object.keys(times ?? {})) {
+        const parsed = parseSemver(version);
+        if (
+          resolved === null || parsed === null ||
+          !isCompatible(resolved, parsed)
+        ) continue;
+        if (
+          fixed.some((boundary) => {
+            const first = parseSemver(boundary);
+            return first !== null && compareSemver(parsed, first) >= 0;
+          })
+        ) versions.add(version);
+      }
+      candidates = [...versions].map((version) => ({
         version,
         publishedAt: times?.[version]?.publishedAt ?? null,
         compatible: fixCandidateCompatible(
@@ -450,6 +476,30 @@ async function scan(
           times?.[version],
         ),
       }));
+      const pending = candidates.filter((c) => c.compatible === true)
+        .map((c) => ({ ...pkg, version: c.version }))
+        .filter((p) => !verifiedCandidates.has(candidateKey(p)));
+      const unsafe = new Set(
+        (await queryAdvisories(pending, deps)).map((hit) =>
+          candidateKey(hit.pkg)
+        ),
+      );
+      for (const candidate of pending) {
+        verifiedCandidates.set(
+          candidateKey(candidate),
+          !unsafe.has(candidateKey(candidate)),
+        );
+      }
+      candidates = candidates.map((c) =>
+        c.compatible === true
+          ? {
+            ...c,
+            compatible: verifiedCandidates.get(
+              candidateKey({ ...pkg, version: c.version }),
+            )!,
+          }
+          : c
+      );
     }
     const assessed = assessFixSuitability({
       dependencyKey,
@@ -461,7 +511,7 @@ async function scan(
     // An unknown caused by an unreachable registry must name that cause.
     suitabilities.push({
       obs,
-      s: assessed.kind === "unknown" && registryError !== undefined
+      s: registryError !== undefined
         ? {
           kind: "unknown",
           reason:

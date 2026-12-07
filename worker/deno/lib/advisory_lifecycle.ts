@@ -139,13 +139,15 @@ export function renderTrackingMarker(
   if (t.aliases.length === 0) {
     throw new Error("tracking marker requires at least one advisory alias");
   }
-  return `<!-- vibe-advisory-track key="${t.dependencyKey}" aliases="${
+  const marker = `<!-- vibe-advisory-track key="${t.dependencyKey}" aliases="${
     t.aliases.join(",")
   }" state="${t.state}" first-seen="${t.firstSeen}" recheck="${
     t.recheckAt ?? ""
   }"${
     t.coverage === undefined ? "" : ` coverage="${t.coverage.join(",")}"`
   } -->`;
+  if (parseTrackingMarker(marker) === null) throw new Error("tracking marker contains invalid or oversized fields");
+  return marker;
 }
 
 /** Parse the marker from the body's first line only; anything malformed is null. */

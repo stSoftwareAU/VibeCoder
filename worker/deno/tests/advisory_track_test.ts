@@ -893,3 +893,38 @@ for (
     assertEquals(h.untouched(), true);
   });
 }
+
+Deno.test("a later eligible registry patch promotes the existing issue despite an immature first fix", async () => {
+  const h = harness({
+    issues: [{ number: 7, body: MARKER, author: BOT }],
+    times: {
+      "4.17.21": "2026-12-02T12:00:00Z",
+      "4.17.22": "2026-11-01T00:00:00Z",
+    },
+  });
+  const result = await runAdvisoryTrack(OPTIONS, h.deps);
+  assertEquals(result.success, true);
+  assertEquals(h.open().map((i) => i.number), [7]);
+  assertEquals(parseTrackingMarker(h.store.get(7)!.body)?.state, "actionable");
+  assertStringIncludes(
+    h.store.get(7)!.body,
+    "Verified fixed version: 4.17.22 via age-eligible",
+  );
+});
+
+Deno.test("an unreadable trusted tracking marker fails instead of filing a duplicate", async () => {
+  const h = harness({
+    issues: [{
+      number: 7,
+      body: MARKER.replace('state="deferred"', 'state="unreadable"'),
+      author: BOT,
+    }],
+  });
+  const result = await runAdvisoryTrack(OPTIONS, h.deps);
+  assertEquals(result.success, false);
+  assertStringIncludes(
+    result.message,
+    "unreadable advisory tracking marker in #7",
+  );
+  assertEquals(h.untouched(), true);
+});

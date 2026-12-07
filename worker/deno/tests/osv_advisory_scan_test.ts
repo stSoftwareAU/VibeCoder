@@ -948,3 +948,95 @@ Deno.test("fetchCrateVersions refuses a body without a versions array", async ()
     );
   }
 });
+
+Deno.test("the scanner selects the newest eligible registry patch beyond the first fixed boundary", async () => {
+  const osv = fakeOsv({
+    hits: { "lodash@4.17.20": [GHSA] },
+    vulns: {
+      [GHSA]: vuln(GHSA, "lodash", [{ introduced: "0" }, { fixed: "4.17.21" }]),
+    },
+  });
+  const scan = await scanPackagesWithOsv(
+    [pkg("lodash", "4.17.20")],
+    OPTIONS,
+    deps(osv.fetch, {
+      lodash: {
+        "4.17.21": "2026-11-20T00:00:00Z",
+        "4.17.22": "2026-11-01T00:00:00Z",
+        "4.17.23": "2026-12-02T12:00:00Z",
+      },
+    }),
+  );
+  assertEquals(scan.kind === "complete" && scan.findings[0]?.suitability, {
+    kind: "suitable",
+    version: "4.17.22",
+    publishedAt: "2026-11-01T00:00:00Z",
+    via: "age-eligible",
+  });
+});
+
+Deno.test("candidate verification excludes a later vulnerable release and keeps a safe eligible patch", async () => {
+  const osv = fakeOsv({
+    hits: { "lodash@4.17.20": [GHSA], "lodash@4.17.22": [GHSA_2] },
+    vulns: {
+      [GHSA]: vuln(GHSA, "lodash", [{ introduced: "0" }, { fixed: "4.17.21" }]),
+    },
+  });
+  const scan = await scanPackagesWithOsv(
+    [pkg("lodash", "4.17.20")],
+    OPTIONS,
+    deps(osv.fetch, {
+      lodash: {
+        "4.17.21": "2026-12-02T12:00:00Z",
+        "4.17.22": "2026-11-01T00:00:00Z",
+        "4.17.23": "2026-11-20T00:00:00Z",
+      },
+    }),
+  );
+  assertEquals(scan.kind === "complete" && scan.findings[0]?.suitability, {
+    kind: "suitable",
+    version: "4.17.23",
+    publishedAt: "2026-11-20T00:00:00Z",
+    via: "age-eligible",
+  });
+});
+
+Deno.test("a candidate verification outage fails after the installed version and advisory were read", async () => {
+  for (const unavailable of [true, false]) {
+    let recordRead = false;
+    const osv = fakeOsv({
+      querybatch: (body) => {
+        const queries = (body as { queries: { version: string }[] }).queries;
+        if (queries.every((q) => q.version === "4.17.20")) {
+          return Response.json({
+            results: queries.map(() => ({ vulns: [{ id: GHSA }] })),
+          });
+        }
+        return unavailable
+          ? new Response("unavailable", { status: 503 })
+          : Response.json({ results: queries.map(() => ({})) });
+      },
+      vulns: {
+        [GHSA]: vuln(GHSA, "lodash", [{ introduced: "0" }, {
+          fixed: "4.17.21",
+        }]),
+      },
+      vulnResponse: () => {
+        recordRead = true;
+        return undefined;
+      },
+    });
+    const scan = await scanPackagesWithOsv(
+      [pkg("lodash", "4.17.20")],
+      OPTIONS,
+      deps(osv.fetch, { lodash: { "4.17.21": "2026-11-01T00:00:00Z" } }),
+    );
+    assertEquals(recordRead, true);
+    if (unavailable) {
+      assertEquals(failedReason(scan), "OSV querybatch returned HTTP 503");
+    } else {assertEquals(
+        scan.kind === "complete" && scan.findings[0]?.suitability.kind,
+        "suitable",
+      );}
+  }
+});

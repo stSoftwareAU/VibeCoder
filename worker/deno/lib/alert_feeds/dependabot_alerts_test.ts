@@ -1,11 +1,11 @@
 /**
- * Tests for dependabot_alerts.ts — open high/critical Dependabot alerts
+ * Tests for dependabot_alerts.ts — open Dependabot alerts of every severity
  * fetcher (Issue #3392, part of #3386).
  *
  * Every test exercises the real functions against an injected `gh` runner —
  * no filesystem, no network. The load-bearing behaviours are pinned:
  *
- *   - a mixed-severity fixture returns ONLY high/critical (filter regression
+ *   - a mixed-severity fixture retains low through critical (severity regression
  *     guard),
  *   - a paginated fixture returns every page (truncation guard),
  *   - 403/404 fixtures return `feed-unavailable` — NOT an empty `alerts`

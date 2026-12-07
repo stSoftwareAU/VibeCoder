@@ -109,6 +109,7 @@ import {
   type GhRunner,
   listTrackedAdvisories,
 } from "../advisory_track.ts";
+import { redactSecrets } from "../secret_redaction.ts";
 import type { Result } from "../../types.ts";
 
 // ---------------------------------------------------------------------------
@@ -564,7 +565,7 @@ async function fileAlertFinding(
   } catch (error) {
     throw new Error(
       `alert-feed issue creation failed: ${
-        error instanceof Error ? error.message : String(error)
+        redactSecrets(error instanceof Error ? error.message : String(error))
       }`,
     );
   }

@@ -160,6 +160,14 @@ export async function listTrackedAdvisories(
       }
       if (!trusted.includes(issue.author.login)) continue;
       const marker = parseTrackingMarker(issue.body ?? "");
+      if (
+        marker === null &&
+        (issue.body ?? "").startsWith("<!-- vibe-advisory-track ")
+      ) {
+        throw new TrackFailure(
+          `unreadable advisory tracking marker in #${issue.number}`,
+        );
+      }
       if (marker !== null) {
         tracked.push({ issueNumber: Number(issue.number), ...marker });
       }

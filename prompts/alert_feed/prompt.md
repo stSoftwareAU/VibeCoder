@@ -1,6 +1,7 @@
-# Alert Feed — New High/Critical Security Alerts
-Raise one GitHub issue per **new, untracked high/critical security alert** in this
-repository, so a dependency vulnerability or a code-scanning finding becomes a
+# Alert Feed — New Security Alerts
+Raise one GitHub issue per **new, untracked dependency alert of any severity**
+and per **new, untracked high/critical code-scanning alert** in this repository,
+so a dependency vulnerability or a code-scanning finding becomes a
 tracked, label-driven unit of work rather than sitting unnoticed in the
 Security tab. Use Australian English (behaviour, colour, organisation, analyse)
 in all human-readable output.
@@ -14,8 +15,8 @@ isolated**: each alert is filed as an issue in the affected repository itself.
 
 ## What the fetchers read
 
-- **Dependabot alerts.** Open Dependabot alerts filtered to **high/critical**
-  severity, normalised to package, ecosystem, advisory ids (GHSA, CVE and any
+- **Dependabot alerts.** Open Dependabot alerts at **low, medium, high and
+  critical** severity, normalised to package, ecosystem, advisory ids (GHSA, CVE and any
   listed identifier), and summary.
 - **Code-scanning alerts.** Open code-scanning alerts filtered to
   **high/critical** severity (the GHAS security-severity level), normalised to
@@ -28,11 +29,14 @@ disabled or inaccessible, which is *not* the same as zero alerts), and a hard
 
 ## Findings — one issue per new alert
 
-Every new high/critical alert not covered by the advisory lifecycle is filed as its own issue labelled `alert-feed` plus
+Every new dependency alert, or high/critical code-scanning alert, not covered
+by the advisory lifecycle is filed as its own issue labelled `alert-feed` plus
 one `severity:*`:
 
 - **Critical alert → `severity:critical`.**
 - **High alert → `severity:high`.**
+- **Medium dependency alert → `severity:medium`.**
+- **Low dependency alert → `severity:low`.**
 
 Each issue leads with the alert's stable per-alert fingerprint, embedded as a
 hidden `<!-- alert-fingerprint: … -->` marker, then the alert's source,
@@ -62,7 +66,9 @@ at all.
 
 ## Fail-loud contract
 
-A fetcher hard **error** surfaces loudly and forces this wrapper to a failed
+An empty response, malformed alert entry or unknown dependency severity is an
+incomplete feed, not zero findings. An unconfirmed issue write fails the run
+with its error cause. A fetcher hard **error** surfaces loudly and forces this wrapper to a failed
 outcome — an incomplete scan is never reconciled as "no findings". A
 **feed-unavailable** result is reported on this wrapper as an explicit note but
 is not itself a fault (the feed is simply disabled or inaccessible for this
