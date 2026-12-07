@@ -581,7 +581,10 @@ async function planRefusalBlocker(
   const lacksRole = roleRead.ok && !capable.includes(role);
   return new RepoAdminBlockedError({
     kind: diagnoses.find((d) => d.kind === "ruleset-inherited")?.kind ??
-      (lacksRole ? "token-lacks-admin" : diagnoses[0]?.kind ?? "read-refused"),
+      (lacksRole
+        ? "token-lacks-admin"
+        : diagnoses.find((d) => d.kind === "rulesets-unsupported")?.kind ??
+          diagnoses[0]?.kind ?? "read-refused"),
     findingId,
     detail: `the read-only plan was refused — ${message}${
       diagnoses.map((d) => d.note).join("")

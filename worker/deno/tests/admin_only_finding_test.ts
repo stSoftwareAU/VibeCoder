@@ -714,6 +714,31 @@ Deno.test("repairAdminOnlyFinding #5727 - explicit write limitations survive suc
   }
 });
 
+Deno.test("repairAdminOnlyFinding #5727 - explicit plan evidence takes precedence over an ambiguous earlier read", async () => {
+  const branchRead = rulesetStep("PUT", "repos/o/r/rules/branches/main");
+  const listRead = rulesetStep("PUT", "repos/o/r/rulesets");
+  const planLimit =
+    "HTTP 403: Upgrade to GitHub Pro or make this repository public to enable this feature.";
+  const error = await blocked({
+    plans: [[
+      refusedWrite(branchRead, "HTTP 403: Resource not accessible"),
+      refusedWrite(listRead, planLimit),
+    ]],
+  });
+  assertEquals(error.blocker.kind, "rulesets-unsupported");
+  assertStringIncludes(error.blocker.detail, planLimit);
+  assertStringIncludes(error.blocker.detail, "No write was sent");
+  const allowed = await repairAdminOnlyFinding(
+    "o/r",
+    RULESET_BODY,
+    makeDeps({
+      plans: [[]],
+    }),
+  );
+  assert(allowed.ok);
+  assertStringIncludes(allowed.value, "already holds");
+});
+
 Deno.test("repairAdminOnlyFinding #5727 - a refused POST keeps an ambiguous 404 unknown and confirms a missing ruleset from the list", async () => {
   const s = rulesetStep("POST", "rulesets");
   const unsupported = await blocked({
