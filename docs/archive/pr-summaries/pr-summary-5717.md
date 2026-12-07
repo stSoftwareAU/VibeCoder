@@ -6,6 +6,15 @@ retains low and medium findings, and incomplete histories cannot silently trigge
 duplicate filing. Preserved the checkpointed tracker concurrency changes.
 Part of #5717.
 
+- [x] Revalidate earlier deliveries and record the remaining acceptance scope.
+- [x] Verify the shared minimum-age/tracked-risk contract without inventing deadlines.
+- [ ] Complete fleet scan/qualification templates and native exposure coverage.
+- [ ] Adopt existing alert issues and finish cross-feed lifecycle reconciliation.
+- [ ] Complete cross-writer arbitration, priority and mitigation transitions.
+- [ ] Finish refresh lifecycle reporting beyond the implemented safe rollback.
+- [ ] Cover the remaining acceptance cases beyond the focused regressions.
+- [ ] Complete the final quality gate, independent reviews and live fleet evidence.
+
 ## Spec
 
 ### Intent and Rationale
@@ -212,8 +221,9 @@ compatibility also remain unfinished. No issue was filed for this remainder.
 
 Security self-check: new GitHub response fields are validated; Git operations
 use argument arrays and the existing path-safety owner; public tracking bodies
-withhold inventory/exposure details; error credentials are redacted; no token
-scope, external dependency or path-confinement guard was added by this change.
+withhold inventory/exposure details; tracker errors and publication-age and
+checkpoint refusal reasons redact credentials. No token scope, external
+dependency or path-confinement guard was added by this change.
 The marker change reads the old persisted shape and tests its migration.
 
 Issue provenance additionally checked: #3735: Fleet PRs add failure reasons
