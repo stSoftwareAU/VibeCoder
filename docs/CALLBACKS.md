@@ -714,6 +714,13 @@ not an issue or a provider. It does **not** receive run-only scalars (`RESULT`,
 `REPOSITORY`, `ISSUE_NUMBER`, `EXIT_CODE`, …), so it cannot be mistaken for a
 run hook.
 
+A cycle may also carry `providerAvailability` and the scalar
+`VIBECODER_PROVIDER_AVAILABILITY`: `unavailable` means all providers eligible
+under the configured routing policy are blocked, while `available` requires
+an agent health check to have passed. The field is omitted when the worker
+cannot establish either fact. A host-wide agent usage pause is reported before
+waiting for quota; a GitHub-only pause is not evidence of provider exhaustion.
+
 `mode`, `telemetry.turns` and `telemetry.model` were **added** to schema 2
 without a version bump (Issue #2100), exactly as
 [Versioning](#versioning--the-contract-is-additive) requires. All three are
