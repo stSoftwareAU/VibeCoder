@@ -54,6 +54,13 @@ bodies before reporting eligibility. Closes #5727.
 
 ## Evidence
 
+Issue provenance checked:
+
+- #5727: Self-heal inaccessible repository-admin repairs without repeatedly
+  failing or freezing unrelated work.
+- #2642: Unit tests should be fast: planning_processor tests take 1–3 s each
+  with every dependency mocked; add a unit-test time budget.
+
 Backend/CLI change. REST fixtures follow GitHub's
 [repository rulesets API](https://docs.github.com/en/rest/repos/rules) and
 [organisation rulesets API](https://docs.github.com/en/rest/orgs/rules).
@@ -112,6 +119,10 @@ Executor assessment; independent Spec review has not run.
   the full gate failed because its timer-driven observer saw none of forty
   short-lived lock holders. This validation repair retains both safety
   assertions and the forty contenders; lock production code is unchanged.
+- **unrequested** — Retain synchronous I/O in the existing log-prefix scan —
+  reason: restoring its asynchronous base implementation failed the full gate
+  at 1.02s against its existing 1.00s budget. File selection, forbidden literals
+  and assertions are unchanged; no threshold was relaxed.
 
 ## Standards Review
 
@@ -120,15 +131,15 @@ instruction. No independent verdict or provenance is claimed.
 
 The executor checked authority, preservation of protections, bounded reads,
 fail-loud errors, marker anchoring, persisted-data compatibility, scope, real
-production callers, retained assertions and documentation. The unrelated
-log-prefix scan optimisation was removed; its original assertions and
-implementation pass the focused suite.
+production callers, retained assertions and documentation. The log-prefix scan
+optimisation is retained after the base implementation failed the gate; its
+original file selection and assertions remain.
 
 ## Test Plan
 
 - Final focused `deno task test:unit` run: **602 passed**, zero failed (555
-  parallel, 47 serial). Formatting, lint and Deno type checks passed for the changed
-  TypeScript files. Type checking was run from `worker/deno` with its config and
+  parallel, 47 serial). Formatting, lint and Deno type checks passed for the
+  changed TypeScript files. Type checking was run from `worker/deno` with its config and
   frozen lockfile.
 - `worker/deno/tests/admin_only_finding_test.ts`: the tests named
   `explicit write limitations survive successful diagnostic reads` and
@@ -205,14 +216,46 @@ implementation pass the focused suite.
   repair uses the existing field allowlist and capability checks; a write is
   successful only after observing the required value. No hidden path or secret
   is staged.
+- Full quality attempts in this run:
+  1. Failed in `worker/deno/tests/file_lock_test.ts` with `the watcher never saw
+     the lock file at all`, plus formatting of the newly added tally test. Both
+     were repaired and their focused checks passed.
+  2. Timed out at the command's 1,080-second limit during the serial pass. No
+     process from that attempt remained; this was not a pass.
+  3. Completed both Deno test passes successfully, but the gate rejected the
+     asynchronous log-prefix scan's duration:
+
+     ```text
+     FAIL: every test in tests/log_level_prefix_lint_test.ts (1, 1.02s) is over the 1.00s unit-test budget — find what the mocks miss and make it fast, or list the file in INTEGRATION_TEST_FILES or SLOW_UNIT_TEST_KEEP_FILES with a reason (Issue #2642)
+     ```
+
+     The existing synchronous scan was restored afterwards. The final focused
+     run passed all 602 tests; its formatter, lint and type checks passed. The
+     full gate has not been rerun after that restoration because this run's
+     Error Recovery instructions cap full-gate attempts at three.
+- On the third quality run, completeness/workflow checks, Markdown/Mermaid,
+  Semgrep, gitleaks, release-tag ruleset, lint, type checking and formatting
+  passed. Config integration skipped with `deno or .config.json not available`;
+  Checkov skipped because no pinned binary/container route was installed. The
+  gate excludes its existing 43 integration suites. Parallel JUnit recorded
+  zero failures/errors and four skipped cases, including passing results for
+  the lock watcher and malformed-body regressions.
+- `deno task pr-summary-check --base origin/main` with the issue body and labels:
+  closure, prompt scrubbing, placeholders and closing-keyword checks passed;
+  **one gate blocked**, independent two-axis review, with zero unchecked gates.
+  No independent review marker or verdict was fabricated under the explicit
+  no-delegation instruction.
 
 ## Merge verification
 
-The foreground quality gate will be rerun after the tally validation and
-file-lock fixture repairs. Required CI and independent reviews
-remain pending. The summary review gate will be reported without fabricating
-review provenance.
+A green full quality gate on the final head, required CI and independent reviews
+remain unverified. No PR was created in this executor run after the three-attempt
+cap. The branch is preserved for the next completion attempt.
 
-Skipped/not checked: live settings mutation, the historical production 404's
-cause, the original pre-push failure's omitted middle output, production fleet
-measurement and independent reviews.
+Resume command: `timeout 1500 ./quality.sh < /dev/null` with the restored
+synchronous scan, followed by the required independent review and summary checks.
+
+Skipped/not checked: full quality after restoring the synchronous scan; config
+integration, Checkov and the gate's excluded integration suites; required CI,
+independent reviews, live settings writes, the historical production 404's cause,
+the original pre-push output's omitted middle, and production fleet measurement.
