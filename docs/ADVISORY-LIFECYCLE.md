@@ -47,7 +47,9 @@ Behaviour of each job:
   outside that workflow concurrency group. `checkTrackingConcurrency` in `dependency_audit_workflow.ts`
   enforces both through `audit_config_test.ts`.
 - `deno-audit` (plain `deno audit`) is retained as a second advisory feed, but
-  runs only on the schedule and on manual dispatch. It fails on unchanged
+  runs only on the schedule and on manual dispatch. Its matrix runs the two
+  inventories independently with `fail-fast: false`, so a worker audit failure
+  does not skip the seed audit. It fails on unchanged
   exposure, so it is a between-merge disclosure detector and no longer a PR
   gate. Its failure notifier runs with `--outage-only`: an advisory finding
   files no generic issue (`advisory-tracking` tracks it per advisory), while an

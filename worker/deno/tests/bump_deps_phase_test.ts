@@ -1201,3 +1201,57 @@ Deno.test("a failed working-tree read cannot be mistaken for a clean optional bu
     "index could not be read",
   );
 });
+
+Deno.test("a pre-refresh checkpoint refuses credential paths before staging them", async () => {
+  const root = await Deno.makeTempDir({ prefix: "bump-safety-" });
+  try {
+    const remote = await seedGitRemote(root, "main", [{
+      branch: "main",
+      subject: "seed",
+      files: { "feature.ts": "original" },
+    }]);
+    const repoPath = `${root}/clone`;
+    await cloneGitFixture(remote, repoPath);
+    await Deno.writeTextFile(
+      `${repoPath}/.env`,
+      "a private working credential",
+    );
+    const worker = createMockDeps({
+      git: {
+        runGitCommand: async (args, opts) => {
+          const r = await git(args, opts?.cwd ?? repoPath);
+          return r.code === 0
+            ? { ok: true, value: { ...r, timedOut: false } }
+            : { ok: false, error: new Error(r.stderr) };
+        },
+      },
+    });
+    const runtime = createBumpDepsRuntimeDeps(worker);
+    const refused = await runtime.savePreRefreshGraph(repoPath);
+    assertEquals(refused.ok, false);
+    if (!refused.ok) {
+      assertStringIncludes(
+        refused.error.message,
+        "Refusing unsafe pre-refresh or bump paths: .env",
+      );
+    }
+    assertEquals(
+      await gitOk(["diff", "--cached", "--name-only"], repoPath),
+      "",
+    );
+    assertEquals(
+      await Deno.readTextFile(`${repoPath}/.env`),
+      "a private working credential",
+    );
+    await Deno.remove(`${repoPath}/.env`);
+    await Deno.writeTextFile(`${repoPath}/feature.ts`, "deliberate work");
+    const saved = await runtime.savePreRefreshGraph(repoPath);
+    assertEquals(saved.ok, true);
+    assertEquals(
+      await gitOk(["show", "HEAD:feature.ts"], repoPath),
+      "deliberate work",
+    );
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});

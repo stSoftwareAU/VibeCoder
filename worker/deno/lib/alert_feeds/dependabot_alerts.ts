@@ -1,15 +1,15 @@
 /**
  * Dependabot alerts fetcher (Issue #3392, part of #3386).
  *
- * Reads a repository's **open Dependabot alerts** filtered to
- * **high/critical severity only** and returns a normalised, typed list.
+ * Reads a repository's **open Dependabot alerts** across
+ * **low, medium, high and critical severity** and returns a normalised, typed list.
  * This is a pure fetch-and-normalise library — it files no issues and takes
  * no side effects beyond the injected `gh` call.
  *
  * Three outcomes are distinguished explicitly and must never be collapsed
  * into one another (fail-loud, Issue #3234):
  *
- *   - `alerts`            — 0..n normalised high/critical alerts.
+ *   - `alerts`            — 0..n normalised dependency alerts of every severity.
  *   - `feed-unavailable`  — HTTP 403/404: the caller has no access, or
  *                           Dependabot alerts are disabled for the repo.
  *                           This is NOT the same as "zero alerts"; the
@@ -34,11 +34,16 @@
 import { normaliseAdvisoryId } from "../advisory_identity.ts";
 import { runGhCommand } from "../github.ts";
 
-/** Severities this feed reports. High/critical only (Issue #3392 scope). */
-export type AlertSeverity = "high" | "critical";
+/** Dependency severities reported by the GitHub REST API. */
+export type AlertSeverity = "low" | "medium" | "high" | "critical";
 
-/** The high/critical severities retained after filtering. */
-const REPORTED_SEVERITIES: ReadonlySet<string> = new Set(["high", "critical"]);
+/** Every supported dependency severity; unknown values fail the feed. */
+const REPORTED_SEVERITIES: ReadonlySet<string> = new Set([
+  "low",
+  "medium",
+  "high",
+  "critical",
+]);
 
 /** A single normalised open Dependabot alert. */
 export interface DependabotAlert {
@@ -58,7 +63,7 @@ export interface DependabotAlert {
   packageName: string;
   /** Package ecosystem, e.g. `npm`, `pip`, `cargo` (free text, verbatim). */
   ecosystem: string;
-  /** Advisory severity, filtered to high/critical. */
+  /** Advisory severity, including low and medium dependency findings. */
   severity: AlertSeverity;
   /** One-line advisory summary (free text, carried verbatim as data). */
   summary: string;
@@ -96,9 +101,9 @@ export type GhApiRunner = (args: string[]) => Promise<string>;
 const REPO_SLUG = /^[^/\s]+\/[^/\s]+$/;
 
 /**
- * Build the `gh api` argument list for open high/critical Dependabot alerts.
+ * Build the `gh api` argument list for open Dependabot alerts of every severity.
  *
- * `state=open&severity=high,critical` filters server-side; `per_page=100`
+ * `state=open&severity=low,medium,high,critical` includes every severity; `per_page=100`
  * plus `--paginate` guarantees every page is returned (gh merges the pages
  * into a single JSON array), so a repo with more than 100 open alerts is
  * never silently truncated. The in-code severity filter in
@@ -109,7 +114,7 @@ const REPO_SLUG = /^[^/\s]+\/[^/\s]+$/;
 export function buildDependabotAlertsArgs(repo: string): string[] {
   return [
     "api",
-    `repos/${repo}/dependabot/alerts?state=open&severity=high,critical&per_page=100`,
+    `repos/${repo}/dependabot/alerts?state=open&severity=low,medium,high,critical&per_page=100`,
     "--paginate",
   ];
 }
@@ -181,8 +186,8 @@ function advisoryIdsOf(advisory: Record<string, unknown>): string[] {
 }
 
 /**
- * Normalise the raw Dependabot alerts API array into typed alerts, filtered
- * to high/critical severity.
+ * Normalise the raw Dependabot alerts API array into typed alerts of every
+ * dependency severity.
  *
  * The raw shape follows the GitHub REST Dependabot alerts response:
  * `security_advisory.{ghsa_id,cve_id,identifiers,severity,summary}`,
@@ -194,9 +199,8 @@ function advisoryIdsOf(advisory: Record<string, unknown>): string[] {
  *
  * Throws when the payload is not a JSON array (a hard, surfaced error — the
  * caller must not treat a malformed response as "no alerts"). Individual
- * entries that are not objects, or whose severity is not high/critical, are
- * dropped by the severity filter — that is expected behaviour, not a silent
- * failure.
+ * entries that are not objects, or whose severity is missing or unrecognised,
+ * fail the feed rather than concealing an incomplete result.
  *
  * Pure helper (extracted for unit testing).
  */
@@ -212,7 +216,7 @@ export function normaliseDependabotAlerts(raw: unknown): DependabotAlert[] {
   const alerts: DependabotAlert[] = [];
   for (const entry of raw) {
     const record = asRecord(entry);
-    if (!record) continue;
+    if (!record) throw new Error("Dependabot alert entry is not an object");
 
     const advisory = asRecord(record.security_advisory) ?? {};
     const vulnerability = asRecord(record.security_vulnerability) ?? {};
@@ -221,7 +225,9 @@ export function normaliseDependabotAlerts(raw: unknown): DependabotAlert[] {
     // per-vulnerability severity. Lower-cased for a stable comparison.
     const severityRaw = (str(advisory, "severity") ||
       str(vulnerability, "severity")).toLowerCase();
-    if (!REPORTED_SEVERITIES.has(severityRaw)) continue;
+    if (!REPORTED_SEVERITIES.has(severityRaw)) {
+      throw new Error("Dependabot alert severity is missing or unrecognised");
+    }
 
     // Package/ecosystem: security_vulnerability.package first, then the
     // top-level dependency.package.
@@ -262,7 +268,7 @@ export function normaliseDependabotAlerts(raw: unknown): DependabotAlert[] {
 }
 
 /**
- * Fetch a repository's open high/critical Dependabot alerts.
+ * Fetch a repository's open Dependabot alerts of every severity.
  *
  * @param repo  `owner/repo` slug.
  * @param runGh Injected `gh` runner (defaults to the retrying `runGhCommand`).
@@ -294,8 +300,10 @@ export async function fetchDependabotAlerts(
 
   const trimmedRaw = raw.trim();
   if (!trimmedRaw) {
-    // gh emits nothing when a paginated array endpoint has no results.
-    return { kind: "alerts", alerts: [] };
+    return {
+      kind: "error",
+      error: "Dependabot alerts response is empty; expected a JSON array",
+    };
   }
 
   let parsed: unknown;

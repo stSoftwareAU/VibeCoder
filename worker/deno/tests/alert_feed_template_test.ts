@@ -35,9 +35,10 @@ import {
   renderAlertFindingBody,
   splitLifecycleTrackedAlerts,
 } from "../lib/idle_task_templates/alert_feed_template.ts";
-import type {
-  DependabotAlert,
-  DependabotAlertsResult,
+import {
+  type DependabotAlert,
+  type DependabotAlertsResult,
+  fetchDependabotAlerts,
 } from "../lib/alert_feeds/dependabot_alerts.ts";
 import type {
   CodeScanningAlert,
@@ -1016,4 +1017,70 @@ Deno.test("splitLifecycleTrackedAlerts - lowest issue number wins and order is k
   const out = splitLifecycleTrackedAlerts([a, b], [rec(9), rec(4)]);
   assertEquals(out.untracked, [b]);
   assertEquals(out.trackedBy, [{ alert: a, issueNumber: 4 }]);
+});
+
+Deno.test("low and medium dependency alerts retain their severity when filed", async () => {
+  const feed = await fetchDependabotAlerts(
+    REPO,
+    () =>
+      Promise.resolve(JSON.stringify([
+        {
+          number: 1,
+          security_advisory: {
+            ghsa_id: "GHSA-2222-3333-4444",
+            severity: "low",
+          },
+          security_vulnerability: {
+            package: { name: "lodash", ecosystem: "npm" },
+            first_patched_version: null,
+          },
+        },
+        {
+          number: 2,
+          security_advisory: {
+            ghsa_id: "GHSA-5555-6666-7777",
+            severity: "medium",
+          },
+          security_vulnerability: {
+            package: { name: "lodash", ecosystem: "npm" },
+            first_patched_version: null,
+          },
+        },
+      ])),
+  );
+  assertEquals(feed.kind, "alerts");
+  if (feed.kind !== "alerts") throw new Error("expected alerts");
+  const { result, alertIssues } = await runLifecycle(feed.alerts);
+  assertEquals(result.ok, true);
+  assertEquals(alertIssues.length, 2);
+  assertEquals(
+    alertIssues.map((i) => i.labels.filter((l) => l.startsWith("severity:"))),
+    [["severity:low"], ["severity:medium"]],
+  );
+  assertStringIncludes(alertIssues[0]!.body, "**Severity:** low");
+  assertStringIncludes(alertIssues[1]!.body, "**Severity:** medium");
+});
+
+Deno.test("alert-feed issue-write failures fail the run with the cause", async () => {
+  const { gh } = makeGhStub({ snapshots: [[], []] });
+  const template = createAlertFeedTemplate({
+    ghCommandFn: (args) =>
+      args[0] === "issue" && args[1] === "create"
+        ? Promise.reject(new Error("Resource not accessible by integration"))
+        : gh(args),
+    ensureLabelFn: okLabel,
+    fetchDependabotAlertsFn: () =>
+      Promise.resolve(dependabotResult([dependabotAlert()])),
+    fetchCodeScanningAlertsFn: () => Promise.resolve(codeScanningResult([])),
+  });
+  const result = await template.runTask({
+    repo: REPO,
+    workDir: "/unused",
+    idleTaskIssueNumber: 1,
+  });
+  assertEquals(result.ok, false);
+  assertStringIncludes(
+    result.summary,
+    "Resource not accessible by integration",
+  );
 });

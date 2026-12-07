@@ -347,7 +347,16 @@ function validWorkflow(): any {
       "deno-audit": {
         if: "${{ github.event_name == 'schedule' }}",
         permissions: { contents: "read", issues: "write" },
-        steps: [],
+        strategy: {
+          "fail-fast": false,
+          matrix: { inventory: ["worker/deno", "container/deno-seed"] },
+        },
+        steps: [{
+          name: "Run deno audit",
+          run: "deno task audit",
+          "working-directory": "${{ matrix.inventory }}",
+          env: { INVENTORY: "${{ matrix.inventory }}" },
+        }],
       },
       "advisory-tracking": {
         if:
@@ -598,4 +607,55 @@ Deno.test("invariant (c) - a candidate-side --config is reported", () => {
       'deno run mod.ts advisory-qualify --base-lock "base/$INVENTORY/deno.lock"',
   }];
   assert(checkQualificationJob(wf).some((m) => m.includes("--config")));
+});
+
+Deno.test("scheduled Deno disclosure scans run both inventories independently", () => {
+  const job = loadWorkflow().jobs["deno-audit"];
+  assertEquals(job.strategy?.matrix?.inventory, [
+    "worker/deno",
+    "container/deno-seed",
+  ]);
+  assertEquals(job.strategy?.["fail-fast"], false);
+});
+
+Deno.test("scheduled audit validator rejects serial, cancelled and incomplete inventory execution", () => {
+  assertEquals(checkDenoAuditNotPrGate(validWorkflow()), []);
+  for (
+    const change of [
+      (job: ReturnType<typeof validWorkflow>) => {
+        job.strategy["fail-fast"] = true;
+      },
+      (job: ReturnType<typeof validWorkflow>) => {
+        job.strategy["max-parallel"] = 1;
+      },
+      (job: ReturnType<typeof validWorkflow>) => {
+        job.strategy.matrix.inventory = ["worker/deno"];
+      },
+      (job: ReturnType<typeof validWorkflow>) => {
+        job.strategy.matrix.exclude = [{ inventory: "worker/deno" }];
+      },
+      (job: ReturnType<typeof validWorkflow>) => {
+        job.steps[0]["working-directory"] = "worker/deno";
+      },
+      (job: ReturnType<typeof validWorkflow>) => {
+        job.steps[0].env.INVENTORY = "worker/deno";
+      },
+      (job: ReturnType<typeof validWorkflow>) => {
+        job.steps[0]["continue-on-error"] = true;
+      },
+      (job: ReturnType<typeof validWorkflow>) => {
+        job.steps[0].if = "false";
+      },
+    ]
+  ) {
+    const wf = validWorkflow();
+    change(wf.jobs["deno-audit"]);
+    assertEquals(checkDenoAuditNotPrGate(wf).length, 1);
+  }
+  const wrapped = validWorkflow();
+  wrapped.jobs["deno-audit"].steps[0]["working-directory"] =
+    "${{  matrix.inventory  }}";
+  wrapped.jobs["deno-audit"].steps[0].env.INVENTORY =
+    "${{\n matrix.inventory\n }}";
+  assertEquals(checkDenoAuditNotPrGate(wrapped), []);
 });

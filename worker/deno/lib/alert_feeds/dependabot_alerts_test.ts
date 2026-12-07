@@ -70,7 +70,7 @@ function throwingRunner(message: string): GhApiRunner {
 // buildDependabotAlertsArgs
 // ---------------------------------------------------------------------------
 
-Deno.test("buildDependabotAlertsArgs - targets open high/critical with pagination", () => {
+Deno.test("buildDependabotAlertsArgs - targets every open severity with pagination", () => {
   const args = buildDependabotAlertsArgs("stSoftwareAU/VibeCoder");
   assertEquals(args[0], "api");
   const path = args[1] ?? "";
@@ -79,7 +79,10 @@ Deno.test("buildDependabotAlertsArgs - targets open high/critical with paginatio
     "endpoint path present",
   );
   assert(path.includes("state=open"), "filters to open alerts");
-  assert(path.includes("severity=high,critical"), "filters to high/critical");
+  assert(
+    path.includes("severity=low,medium,high,critical"),
+    "includes every dependency severity",
+  );
   assert(path.includes("per_page=100"), "requests the max page size");
   assert(args.includes("--paginate"), "follows every page");
 });
@@ -108,16 +111,21 @@ Deno.test("parseHttpStatus - null when no status present", () => {
 // normaliseDependabotAlerts
 // ---------------------------------------------------------------------------
 
-Deno.test("normaliseDependabotAlerts - filters mixed severities to high/critical", () => {
+Deno.test("normaliseDependabotAlerts - retains low, medium, high and critical severities", () => {
   const raw = [
     rawAlert(1, "low", "a"),
     rawAlert(2, "high", "b"),
-    rawAlert(3, "moderate", "c"),
+    rawAlert(3, "medium", "c"),
     rawAlert(4, "critical", "d"),
   ];
   const alerts = normaliseDependabotAlerts(raw);
-  assertEquals(alerts.map((a) => a.number), [2, 4]);
-  assertEquals(alerts.map((a) => a.severity), ["high", "critical"]);
+  assertEquals(alerts.map((a) => a.number), [1, 2, 3, 4]);
+  assertEquals(alerts.map((a) => a.severity), [
+    "low",
+    "high",
+    "medium",
+    "critical",
+  ]);
 });
 
 Deno.test("normaliseDependabotAlerts - maps every field", () => {
@@ -192,7 +200,7 @@ Deno.test("normaliseDependabotAlerts - throws on non-array (never a silent empty
 // fetchDependabotAlerts — outcomes
 // ---------------------------------------------------------------------------
 
-Deno.test("fetchDependabotAlerts - returns filtered high/critical alerts", async () => {
+Deno.test("fetchDependabotAlerts - returns every open dependency alert severity", async () => {
   const seen = { args: [] as string[] };
   const runner = fixedRunner(
     [
@@ -205,7 +213,7 @@ Deno.test("fetchDependabotAlerts - returns filtered high/critical alerts", async
   const result = await fetchDependabotAlerts("o/r", runner);
   assertEquals(result.kind, "alerts");
   if (result.kind !== "alerts") throw new Error("unreachable");
-  assertEquals(result.alerts.map((a) => a.number), [2, 3]);
+  assertEquals(result.alerts.map((a) => a.number), [1, 2, 3]);
   // Confirms the built args reached the runner (the pagination mechanism).
   assert(seen.args.includes("--paginate"));
 });
@@ -215,9 +223,15 @@ Deno.test("fetchDependabotAlerts - empty feed returns empty alerts list", async 
   assertEquals(result, { kind: "alerts", alerts: [] });
 });
 
-Deno.test("fetchDependabotAlerts - blank gh output returns empty alerts list", async () => {
+Deno.test("fetchDependabotAlerts - blank gh output is incomplete evidence", async () => {
   const result = await fetchDependabotAlerts("o/r", () => Promise.resolve(""));
-  assertEquals(result, { kind: "alerts", alerts: [] });
+  assertEquals(result.kind, "error");
+  if (result.kind === "error") {
+    assertEquals(
+      result.error,
+      "Dependabot alerts response is empty; expected a JSON array",
+    );
+  }
 });
 
 Deno.test("fetchDependabotAlerts - 403 returns feed-unavailable, not empty", async () => {
@@ -396,3 +410,26 @@ Deno.test("normaliseDependabotAlerts - absent or malformed advisory ids yield on
   assertEquals(cveOnly?.advisoryIds, ["CVE-2026-1234"]);
   assertEquals(none?.advisoryIds, []);
 });
+
+for (
+  const raw of [[null], [{
+    number: 1,
+    security_advisory: { severity: "unknown" },
+  }]]
+) {
+  Deno.test(`malformed alert entries fail the feed: ${JSON.stringify(raw)}`, async () => {
+    const result = await fetchDependabotAlerts("o/r", fixedRunner(raw));
+    assertEquals(result.kind, "error");
+    if (result.kind === "error") {
+      assert(result.error.includes("Dependabot alert"));
+    }
+    const valid = await fetchDependabotAlerts(
+      "o/r",
+      fixedRunner([rawAlert(1, "low", "a")]),
+    );
+    assertEquals(
+      valid.kind === "alerts" && valid.alerts.map((a) => a.packageName),
+      ["a"],
+    );
+  });
+}

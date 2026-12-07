@@ -4,7 +4,7 @@
  *
  * Consumes the two alert fetchers — `dependabot_alerts.ts` (Issue #3392) and
  * `code_scanning_alerts.ts` (Issue #3393) — and files **one issue per new
- * high/critical alert in the affected repo itself** (per-repo isolation,
+ * dependency alert or high/critical code alert in the affected repo itself** (per-repo isolation,
  * Issue #3239). This is detect-and-file only: the scan never fixes an alert —
  * each filed issue rides the normal per-repo, label-driven `work-on` workflow
  * later.
@@ -119,7 +119,7 @@ const NAME = "alert-feed";
 
 const DESCRIPTION =
   "Consume the repository's Dependabot and code-scanning alert feeds and file " +
-  "one issue per new high/critical alert in the repository itself. " +
+  "one issue per new dependency alert or high/critical code alert in the repository itself. " +
   "Detect-and-file — never opens a pull request and never fixes an alert.";
 
 /** Label every filed alert-feed finding (and the wrapper) carries. */
@@ -139,7 +139,7 @@ const COOLDOWN_HOURS = 168;
 
 /**
  * Body fingerprint uniquely identifying an alert-feed wrapper. Anchored to the
- * prompt's H1 `# Alert Feed — New High/Critical Security Alerts (v1)`.
+ * prompt's H1 `# Alert Feed — New Security Alerts`.
  */
 export const ALERT_FEED_BODY_FINGERPRINT = /^#+\s+Alert Feed\b/m;
 
@@ -147,8 +147,8 @@ export const ALERT_FEED_BODY_FINGERPRINT = /^#+\s+Alert Feed\b/m;
 // Public types
 // ---------------------------------------------------------------------------
 
-/** Severity attached to an alert finding. High/critical only. */
-export type AlertSeverity = "high" | "critical";
+/** Dependency severities; code-scanning findings retain their high/critical scope. */
+export type AlertSeverity = DependabotAlert["severity"];
 
 /** Feed an alert originated from — used for the title prefix and fingerprint. */
 export type AlertSource = "dependabot" | "code-scanning";
@@ -159,7 +159,7 @@ export interface AlertFinding {
   fingerprint: string;
   /** Which feed produced the alert. */
   source: AlertSource;
-  /** Advisory severity, filtered to high/critical. */
+  /** Advisory severity from the source feed. */
   severity: AlertSeverity;
   /** Issue title (carries the severity emoji prefix). */
   title: string;
@@ -191,7 +191,7 @@ export interface AlertFinding {
 
 /** The findings + non-fatal notes collected from a pair of feed results. */
 export interface CollectedAlertFindings {
-  /** One finding per high/critical alert across both feeds. */
+  /** One finding per dependency alert or high/critical code-scanning alert. */
   findings: AlertFinding[];
   /** Human-readable notes about feeds that were unavailable (403/404). */
   feedNotes: string[];
@@ -265,9 +265,9 @@ export function splitLifecycleTrackedAlerts(
 // Finding assembly (pure)
 // ---------------------------------------------------------------------------
 
-/** Severity emoji — critical is the loudest, high one step down. */
+/** Severity indicator for dependency and code-scanning findings. */
 function severityEmoji(severity: AlertSeverity): string {
-  return severity === "critical" ? "🔴" : "🟠";
+  return { critical: "🔴", high: "🟠", medium: "🟡", low: "🔵" }[severity];
 }
 
 /**
@@ -536,13 +536,13 @@ export function renderAlertFeedSummary(
 // Finding filer
 // ---------------------------------------------------------------------------
 
-/** File a single alert finding, returning its number or `null` on gh failure. */
+/** File a single alert finding; an unconfirmed write fails the run. */
 async function fileAlertFinding(
   repo: string,
   finding: AlertFinding,
   footer: string,
   ghCommandFn: (args: string[]) => Promise<string>,
-): Promise<number | null> {
+): Promise<number> {
   const body = renderAlertFindingBody(finding, footer);
   const args: string[] = [
     "issue",
@@ -561,13 +561,23 @@ async function fileAlertFinding(
   let raw: string;
   try {
     raw = await ghCommandFn(args);
-  } catch {
-    return null;
+  } catch (error) {
+    throw new Error(
+      `alert-feed issue creation failed: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
   }
-  const m = raw.trim().match(/\/issues\/(\d+)\s*$/);
-  if (!m || !m[1]) return null;
-  const number = parseInt(m[1], 10);
-  if (!Number.isFinite(number)) return null;
+  const m = raw.trim().match(/\/issues\/(\d+)$/);
+  if (!m || !m[1]) {
+    throw new Error("alert-feed issue creation returned no valid issue URL");
+  }
+  const number = Number(m[1]);
+  if (!Number.isSafeInteger(number) || number <= 0) {
+    throw new Error(
+      "alert-feed issue creation returned an invalid issue number",
+    );
+  }
   return number;
 }
 
@@ -589,7 +599,7 @@ export function createAlertFeedTemplate(
         repo,
         ALERT_FEED_LABEL,
         ALERT_FEED_LABEL_COLOUR,
-        "A new high/critical Dependabot or code-scanning alert",
+        "A dependency alert or high/critical code-scanning alert",
       ));
   const fetchDependabotAlertsFn = deps.fetchDependabotAlertsFn ??
     ((repo) => defaultFetchDependabotAlerts(repo));

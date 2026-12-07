@@ -301,7 +301,17 @@ export function createBumpDepsRuntimeDeps(
           pending,
           "Checkpoint deliberate changes before optional dependency refresh",
         );
-        if (saved.ok) preRefreshSha = saved.value;
+        if (saved.ok) {
+          if ((await modifiedFiles(cwd)).length > 0) {
+            return {
+              ok: false,
+              error: new Error(
+                "pre-refresh checkpoint did not capture every working change",
+              ),
+            };
+          }
+          preRefreshSha = saved.value;
+        }
         return saved;
       }
       const sha = (await checkedGit(cwd, ["rev-parse", "HEAD"])).trim();

@@ -292,5 +292,55 @@ export function checkDenoAuditNotPrGate(workflow: Workflow): string[] {
   if (!cond.includes("schedule")) {
     return ["deno-audit must run on schedule"];
   }
-  return [];
+  const out: string[] = [];
+  const matrix = job.strategy?.matrix;
+  if (
+    !matrix || typeof matrix !== "object" ||
+    Object.keys(matrix).some((key) => key !== "inventory")
+  ) {
+    out.push(
+      "deno-audit must declare a static inventory matrix without exclusions",
+    );
+  }
+  for (const inventory of REQUIRED_INVENTORIES) {
+    if (
+      !Array.isArray(matrix?.inventory) || !matrix.inventory.includes(inventory)
+    ) {
+      out.push(`deno-audit matrix is missing inventory ${inventory}`);
+    }
+  }
+  if (job.strategy?.["fail-fast"] !== false) {
+    out.push(
+      "deno-audit must set fail-fast: false so one inventory cannot cancel another",
+    );
+  }
+  const parallel = job.strategy?.["max-parallel"];
+  if (parallel !== undefined && (!Number.isInteger(parallel) || parallel < 2)) {
+    out.push("deno-audit max-parallel must allow both inventories");
+  }
+  const audit = (Array.isArray(job.steps) ? job.steps : []).find((
+    step: { name?: unknown },
+  ) => step?.name === "Run deno audit");
+  const expression = (value: unknown) =>
+    typeof value === "string"
+      ? value.replaceAll(" ", "").replaceAll("\t", "").replaceAll("\n", "")
+        .replaceAll("\r", "")
+      : "";
+  if (
+    expression(audit?.["working-directory"]) !== "${{matrix.inventory}}" ||
+    expression(audit?.env?.INVENTORY) !== "${{matrix.inventory}}"
+  ) {
+    out.push(
+      "deno-audit audit step must use matrix.inventory for its directory and INVENTORY environment",
+    );
+  }
+  if (
+    job["continue-on-error"] || audit?.["continue-on-error"] ||
+    audit?.if !== undefined
+  ) {
+    out.push(
+      "deno-audit inventories must run without suppressed errors or conditional audit steps",
+    );
+  }
+  return out;
 }

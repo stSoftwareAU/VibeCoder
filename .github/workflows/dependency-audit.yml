@@ -98,9 +98,13 @@ jobs:
     # unchanged exposure that has no suitable fix, so it must not gate
     # unrelated PRs. The PR gate is advisory-qualification.yml (via quality.yml).
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
-    name: Audit Deno dependencies
+    name: Audit Deno dependencies (${{ matrix.inventory }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        inventory: [worker/deno, container/deno-seed]
     # Issue #2691 (SCR-AUTO-UPDATE): a *scheduled* audit failure must
     # raise an actionable item, so this job alone is granted `issues:
     # write` to file a tracking issue when the audit fails. The other
@@ -134,36 +138,22 @@ jobs:
           key: deno-${{ runner.os }}-${{ hashFiles('worker/deno/deno.lock') }}
           # Exact key only, no restore-keys (Issue #4404, GHA-SUPPLY-010).
 
+      # Each inventory has an independent runner: one failed scan cannot skip
+      # the other disclosure detector. pipefail preserves the audit's status.
       - name: Run deno audit
+        working-directory: ${{ matrix.inventory }}
+        env:
+          INVENTORY: ${{ matrix.inventory }}
         run: |
           set -euo pipefail
-          echo "=== Auditing Deno dependencies (worker/deno/deno.lock) ==="
-          # Invoke the canonical `audit` task from deno.json so CI can
-          # never drift from the local command. A known-vulnerable
-          # dependency fails the job.
-          #
-          # Fail-closed (Issue #3955): the task carries no
-          # --ignore-registry-errors, which returns exit code 0 when the
-          # advisory service errors. An unreachable service means "did not
-          # audit", not "audited, clean" — and on the weekly run nothing
-          # else re-examines an unchanged deno.lock (Renovate's deno
-          # manager is disabled, #2536), so a masked outage is an audit
-          # that silently never happened.
-          #
-          # `pipefail` keeps deno's exit status through the tee; the log
-          # lets the notify step below tell an outage from an advisory.
-          ( cd worker/deno && deno task audit ) 2>&1 \
-            | tee "$RUNNER_TEMP/deno-audit.log"
-
-          echo "=== Auditing Deno dependencies (container/deno-seed/deno.lock) ==="
-          # Issue #14: the container seed's npm/JSR pins (@playwright/mcp and
-          # its playwright-core, plus the seeded JSR entries) get the same
-          # fail-closed advisory scan as the worker's tree — previously they
-          # had none. `deno audit` here carries no registry-error opt-out for
-          # the same reason, and appends to the shared log so the
-          # scheduled-failure notifier still classifies outage vs advisory.
-          ( cd container/deno-seed && deno audit ) 2>&1 \
-            | tee -a "$RUNNER_TEMP/deno-audit.log"
+          if [[ "$INVENTORY" == "worker/deno" ]]; then
+            deno task audit 2>&1 | tee "$RUNNER_TEMP/deno-audit.log"
+          elif [[ "$INVENTORY" == "container/deno-seed" ]]; then
+            deno audit 2>&1 | tee "$RUNNER_TEMP/deno-audit.log"
+          else
+            echo "Unsupported Deno audit inventory: $INVENTORY" >&2
+            exit 1
+          fi
 
       # Issue #2691 (SCR-AUTO-UPDATE): turn the detection above into a
       # notification channel. On a *scheduled* run only (a fresh advisory
