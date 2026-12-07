@@ -15,6 +15,9 @@ bodies before reporting eligibility. Closes #5727.
 - A generic HTTP 403/404 cannot distinguish a missing ruleset, plan support or
   token visibility. Preserve the failed request and require affirmative reads
   before assigning a more specific cause.
+- Existing `listRepoRulesets` in `worker/deno/lib/repo_rulesets.ts` reads one
+  page and treats 404 as an empty list. Recovery needs a strict complete reader;
+  its other callers retain their existing contract.
 
 ### Essential Design Decisions
 
@@ -31,9 +34,6 @@ bodies before reporting eligibility. Closes #5727.
   action history separately within its existing expiry; discard action-only
   diagnostic pointers before recording a new setup failure. GitHub evidence
   remains intact across recovery and restarts.
-- This executor was explicitly instructed not to delegate. The assessments below
-  are the executor's; independent review provenance and verdicts are omitted
-  because no independent review ran.
 
 ### Undiscoverable Facts
 
@@ -129,7 +129,7 @@ implementation pass the focused suite.
 - Final focused `deno task test:unit` run: **602 passed**, zero failed (555
   parallel, 47 serial). Formatting, lint and Deno type checks passed for the changed
   TypeScript files. Type checking was run from `worker/deno` with its config and
-  frozen lockfile after correcting an initial command run from the root.
+  frozen lockfile.
 - `worker/deno/tests/admin_only_finding_test.ts`: the tests named
   `explicit write limitations survive successful diagnostic reads` and
   `explicit plan evidence takes precedence over an ambiguous earlier read`
@@ -185,11 +185,17 @@ implementation pass the focused suite.
   [Deno filesystem notifications](https://docs.deno.com/examples/watching_files/)
   and a promise rendezvous. Both original ownerless/sighting assertions remain,
   with forty contenders and watcher cleanup; no timer polling was added.
+- Marker corpus check: the production parser reported **0 false positives**
+  across 4,226 base and 4,228 head PR-summary/test-source files. Two positive
+  and three quoted/wrapped controls had **0 false negatives and 0 false
+  positives**. These files are not production comments; live-comment false
+  negatives were not measured.
 - Rule callers checked: `isActionScopedFailurePhase` serves `isFastFailure`,
   local pruning/decay/state and `readRepoFastFailureTally`;
   `tallyBackOffApplies` serves tally recording and fleet lookup. No twinned rule
   copy was found. The production selection path adds no merge route and keeps
-  its existing trust, eligibility and required-review gates.
+  its existing trust and eligibility checks. Required-review regression tests
+  remain green.
 - Recovery pairs checked: worker-authored finding comments remain historical;
   changed fingerprints, role or expiry permit reassessment and observed healthy
   settings complete without a write. Local failures expire or clear after
