@@ -220,3 +220,16 @@ Deno.test("fleet sync provides the immutable local artefact and requires the sta
     assertEquals(body.includes("`Dependency qualification / track`"), false);
   }
 });
+
+Deno.test("fleet distribution checksum matches the committed gate snapshot", async () => {
+  const spec = WORKFLOW_SPECS.find((s) => s.id === "dependency-qualification")!;
+  const source = spec.supportingFiles![0]!;
+  const bytes = await Deno.readFile(
+    new URL(`../../../${source.path}`, import.meta.url),
+  );
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  assertEquals(
+    [...digest].map((b) => b.toString(16).padStart(2, "0")).join(""),
+    source.sha256,
+  );
+});

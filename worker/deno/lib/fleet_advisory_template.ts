@@ -39,8 +39,8 @@ export const fleetAdvisorySpec: WorkflowSpec = {
   supportingFiles: [{
     path: "quality/fleet-advisory.js",
     source:
-      "https://raw.githubusercontent.com/stSoftwareAU/VibeCoder/d0fde20e8e0435dbd38ad571513513ba2ffcd8d4/quality/fleet-advisory.js",
-    sha256: "c47a1867674111d8a97c3b622f97a9d7a19ea6bdf4a307480446a47a175337df",
+      "https://raw.githubusercontent.com/stSoftwareAU/VibeCoder/87f1560fe058e79621132bf28a89ec44e810d407/quality/fleet-advisory.js",
+    sha256: "cf87b9cd9d9e21652532043ebf50f457e8ea631f81802603fbfde16fc1a1edf6",
   }],
   implementationNotes:
     "Commit the gate snapshot in this repository. It runs without remote module imports. Configure `quality/dependency-audit.json` with the repository's `cargoMinimumAgeHours` when Cargo is present, any exact inventory exclusions, and `trustedAuthors` when adopting legacy issues from another fleet account. Deno reads its own adjacent deno.json/deno.jsonc minimum age. Preserve every deliberate dependency edit. Replace unconditional PR vulnerability-only audit gates with this qualification check; retain scanner-only reporting on a schedule if required. Require the qualification matrix checks under branch protection or the existing required Quality job, including unchanged lockfiles. A registry or scan failure remains a failure. This workflow does not replace native build/test checks.",
