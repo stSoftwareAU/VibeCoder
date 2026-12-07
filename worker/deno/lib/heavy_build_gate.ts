@@ -919,6 +919,7 @@ function outstandingReservationBytes(
 
 async function holdsAcrossWorkers(
   checkoutPath: string,
+  availableBytes: number,
   local = heldByOtherCargoBuilds(checkoutPath),
 ): Promise<OtherCargoBuildHolds> {
   if (cargoFootprintLogDir === undefined) return local;
@@ -931,7 +932,8 @@ async function holdsAcrossWorkers(
     );
   // Do not attribute an unexplained drop in host free space to worker holds.
   return {
-    bytes: local.bytes + other.reduce((sum, r) => sum + r.bytes, 0),
+    bytes: local.bytes +
+      accountHostDiskReservations(other, availableBytes).outstandingBytes,
     checkoutPaths: [
       ...local.checkoutPaths,
       ...other.map((r) => r.checkoutPath!),
@@ -1106,6 +1108,7 @@ async function admissionFromReading(
     creditOwnCache: options.creditOwnCache,
     otherBuildHolds: await holdsAcrossWorkers(
       checkoutPath,
+      free,
       options.otherBuildHolds,
     ),
   }, deps);
@@ -1419,7 +1422,7 @@ export async function cargoClaimDeferral(
     floorBytes: reading.floorBytes,
     creditOwnCache: true,
     dryRun: true,
-    otherBuildHolds: await holdsAcrossWorkers(checkoutPath),
+    otherBuildHolds: await holdsAcrossWorkers(checkoutPath, free),
   }, deps);
   return verdict.proceed ? null : verdict.detail;
 }
@@ -1492,7 +1495,7 @@ export async function shouldSkipEphemeralCargoBuild(
     checkoutPath,
     hostFreeBytes: free - outstandingReservationBytes(reading, free),
     floorBytes: reading.floorBytes,
-    otherBuildHolds: await holdsAcrossWorkers(checkoutPath),
+    otherBuildHolds: await holdsAcrossWorkers(checkoutPath, free),
   }, deps);
   return verdict.skipCargoBuild;
 }

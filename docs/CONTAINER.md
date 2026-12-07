@@ -1981,9 +1981,12 @@ build artefacts.
   also publishes each invocation's hold into the existing
   `host-disk-reservations` directory in the mounted host log directory.
   Worker and babysitter admissions serialise the read/admit/write transaction
-  with `admission.lock`; a busy transaction defers a new start locally. Other workers subtract those holds and protect their
+  with `admission.lock`; a busy transaction defers a new start locally. Other
+  workers subtract those holds and protect their
   checkout caches; babysitter starts count them alongside repair reservations.
-  Only babysitter reservations can explain a below-floor dip. Normal completion
+  Only babysitter reservations receive consumption credit or can explain a
+  below-floor dip; an unexplained free-space drop never shrinks worker holds.
+  Normal completion
   removes the invocation's own record; a crashed worker's record expires after
   24 hours, conservatively deferring work meanwhile. The hold is taken provisionally before
   the admission is decided and is dropped as soon as the admission refuses; a

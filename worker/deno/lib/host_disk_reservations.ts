@@ -183,7 +183,11 @@ export interface ReservationAccount {
   outstandingBytes: number;
 }
 
-/** Returns the reserved, consumed and outstanding byte totals for the live reservations. */
+/**
+ * Reserved, credited-consumed and outstanding bytes. Only babysitter records
+ * receive consumption credit; worker cargo holds remain fully reserved because
+ * a host free-space drop does not attribute their growth (Issue #5797).
+ */
 export function accountHostDiskReservations(
   live: readonly HostDiskReservation[],
   availableBytes: number,
@@ -192,9 +196,13 @@ export function accountHostDiskReservations(
     return { reservedBytes: 0, consumedBytes: 0, outstandingBytes: 0 };
   }
   const reservedBytes = live.reduce((s, r) => s + r.bytes, 0);
-  const earliest = live.reduce((a, b) => (b.admittedAt < a.admittedAt ? b : a));
-  const consumedBytes = Math.min(
-    reservedBytes,
+  const babysitters = live.filter((r) => r.holder === "babysitter");
+  const babysitterBytes = babysitters.reduce((sum, r) => sum + r.bytes, 0);
+  const earliest = babysitters.length === 0
+    ? undefined
+    : babysitters.reduce((a, b) => b.admittedAt < a.admittedAt ? b : a);
+  const consumedBytes = earliest === undefined ? 0 : Math.min(
+    babysitterBytes,
     Math.max(0, earliest.availableAtAdmission - availableBytes),
   );
   return {
