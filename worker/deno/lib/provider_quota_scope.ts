@@ -22,6 +22,7 @@ import {
   readRateLimitSignal,
 } from "./rate_limit_signal.ts";
 import { refreshAutomaticProviderRouting } from "./provider_auto_runtime.ts";
+import { recordAutomaticProviderAvailability } from "./provider_auto_state.ts";
 import { heldProviderCredentialLabel } from "./credential_preflight.ts";
 
 /** Default vendor for a usage signal that never named one. */
@@ -90,6 +91,8 @@ export async function isHostRateLimitPauseActive(
   options: {
     /** Which credential label this run holds for a provider (Issue #2002). */
     heldCredentialLabel?: (providerId: string) => string | undefined;
+    /** Override the router for deterministic tests. */
+    refreshRouting?: typeof refreshAutomaticProviderRouting;
     /** Where the one-line "not pausing" explanation goes. */
     log?: (message: string) => void;
   } = {},
@@ -103,17 +106,21 @@ export async function isHostRateLimitPauseActive(
 
   // GitHub is shared infrastructure, not a provider choice. No coding-agent
   // selection can route around it.
-  if (signal && (signal.kind ?? "github") === "github") return true;
+  const githubBlocked = signal !== undefined &&
+    (signal.kind ?? "github") === "github";
 
   try {
-    const automatic = await refreshAutomaticProviderRouting({
-      workDir,
-      enabledProviderIds,
-      ...(signal ? { signal } : {}),
-      ...(nowFn ? { now: nowFn() * 1000 } : {}),
-    });
+    const automatic =
+      await (options.refreshRouting ?? refreshAutomaticProviderRouting)({
+        workDir,
+        enabledProviderIds,
+        ...(signal && !githubBlocked ? { signal } : {}),
+        ...(nowFn ? { now: nowFn() * 1000 } : {}),
+      });
+    if (githubBlocked) return true;
     if (automatic.automatic) return automatic.shouldPause;
   } catch (error) {
+    recordAutomaticProviderAvailability(undefined);
     // Fail closed. A malformed/unreadable auto-mode declaration must never
     // fall through to a spawn that could select a metered credential.
     console.error(
@@ -124,6 +131,7 @@ export async function isHostRateLimitPauseActive(
     return true;
   }
 
+  if (githubBlocked) return true;
   if (!signal) return false;
   const blocked = signal.provider?.trim() || LEGACY_USAGE_SIGNAL_PROVIDER;
   const held = (options.heldCredentialLabel ?? heldProviderCredentialLabel)(

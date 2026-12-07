@@ -368,6 +368,7 @@ import {
   writeRateLimitSignal,
 } from "./rate_limit_signal.ts";
 import { isHostRateLimitPauseActive } from "./provider_quota_scope.ts";
+import { latestAutomaticProviderAvailability } from "./provider_auto_state.ts";
 import { fallbackPolicyFromWorkerConfig } from "./provider_fallback_policy.ts";
 import {
   deriveIdleReason,
@@ -5756,6 +5757,8 @@ export async function createProductionRunCoreDeps(
     async circuitBreakerGetSleepInterval() {
       return await circuitBreakerGetSleep(circuitBreakerConfig);
     },
+    providerAvailability: latestAutomaticProviderAvailability,
+
     async isRateLimitActive() {
       // Issue #1696: a Claude usage signal must not drain a host that
       // still has a healthy Codex (or other) provider.

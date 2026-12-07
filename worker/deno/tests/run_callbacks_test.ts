@@ -558,6 +558,28 @@ Deno.test("run_callbacks - the cycle document names the end reason (Issue #1955)
   assert(!("issueNumber" in document));
 });
 
+Deno.test("cycle callback reports provider availability when known", () => {
+  const unavailable = {
+    ...cycleContext(),
+    providerAvailability: "unavailable",
+  } as CycleCallbackContext;
+  assertEquals(
+    buildCycleCallbackDocument(unavailable).providerAvailability,
+    "unavailable",
+  );
+  assertEquals(
+    buildCycleCallbackEnv(unavailable, "/tmp/context", () => undefined)
+      .VIBECODER_PROVIDER_AVAILABILITY,
+    "unavailable",
+  );
+  const unknown = cycleContext();
+  assertEquals(
+    buildCycleCallbackEnv(unknown, "/tmp/context", () => undefined)
+      .VIBECODER_PROVIDER_AVAILABILITY,
+    undefined,
+  );
+});
+
 Deno.test("run_callbacks - absence reasons and outcome export as scalars (Issues #1947 #1948)", () => {
   const env = buildCallbackEnv(
     context({

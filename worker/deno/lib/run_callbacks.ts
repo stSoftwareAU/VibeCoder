@@ -502,6 +502,8 @@ export interface CycleCallbackContext {
   claimsTaken: number;
   endReason: CycleEndReason;
   fleetSummary: CycleFleetSummary;
+  /** Availability of the configured provider policy, when assessed this cycle. */
+  providerAvailability?: "available" | "unavailable";
   /**
    * Present while the host is parked on its disk floor (Issue #5658). A park
    * is a wait, so it reaches no run hook; the hook decides how long is too
@@ -522,6 +524,8 @@ export interface TerminalScanCycle {
   claimsTaken: number;
   endReason: CycleEndReason;
   fleetSummary: CycleFleetSummary;
+  /** Availability of the configured provider policy, when assessed this cycle. */
+  providerAvailability?: "available" | "unavailable";
 }
 
 /**
@@ -799,6 +803,9 @@ export function buildCycleCallbackDocument(
   if (context.hostPark !== undefined) {
     document.hostPark = context.hostPark;
   }
+  if (context.providerAvailability !== undefined) {
+    document.providerAvailability = context.providerAvailability;
+  }
   return document;
 }
 
@@ -932,6 +939,7 @@ export function buildCycleCallbackEnv(
   put(env, "VIBECODER_CLAIMS_ATTEMPTED", context.claimsAttempted);
   put(env, "VIBECODER_CLAIMS_TAKEN", context.claimsTaken);
   put(env, "VIBECODER_CYCLE_END_REASON", context.endReason);
+  put(env, "VIBECODER_PROVIDER_AVAILABILITY", context.providerAvailability);
   if (context.hostPark !== undefined) {
     put(env, "VIBECODER_HOST_PARK_CATEGORY", context.hostPark.category);
     put(env, "VIBECODER_HOST_PARK_SINCE", context.hostPark.since);
