@@ -2,7 +2,8 @@
 
 Complete read-only ruleset diagnosis and recovery of stale action-scoped
 back-offs through the existing hardener and issue-selection paths. Preserve
-repository failure holds and the historical evidence. Closes #5727.
+repository failure holds and the historical evidence; reject incomplete tally
+bodies before reporting eligibility. Closes #5727.
 
 ## Spec
 
@@ -88,6 +89,7 @@ Executor assessment; independent Spec review has not run.
   if a supported authorised repair exists, apply and verify it. If external
   authority is missing, record precise blocker, deduplicate and recheck when
   state changes, avoiding identical failed writes or agent turns. — evidence:
+  merged [PR #5800](https://github.com/stSoftwareAU/VibeCoder/pull/5800),
   `worker/deno/tests/admin_ruleset_recovery_test.ts`,
   `worker/deno/tests/admin_only_finding_test.ts` and
   `worker/deno/tests/issue_worker_test.ts`.
@@ -106,6 +108,11 @@ Executor assessment; independent Spec review has not run.
   `worker/deno/tests/repo_fast_failure_recovery_test.ts` and
   `worker/deno/tests/run_core_production_deps_fast_failure_test.ts`.
 
+- **unrequested** — Stabilise the existing file-lock publication test — reason:
+  the full gate failed because its timer-driven observer saw none of forty
+  short-lived lock holders. This validation repair retains both safety
+  assertions and the forty contenders; lock production code is unchanged.
+
 ## Standards Review
 
 Independent Standards review has not run under the explicit no-delegation
@@ -119,8 +126,8 @@ implementation pass the focused suite.
 
 ## Test Plan
 
-- Focused `deno task test:unit` run: **588 passed**, zero failed (541 parallel,
-  47 serial). Formatting, lint and Deno type checks passed for the changed
+- Final focused `deno task test:unit` run: **602 passed**, zero failed (555
+  parallel, 47 serial). Formatting, lint and Deno type checks passed for the changed
   TypeScript files. Type checking was run from `worker/deno` with its config and
   frozen lockfile after correcting an initial command run from the root.
 - `worker/deno/tests/admin_only_finding_test.ts`: the tests named
@@ -162,6 +169,22 @@ implementation pass the focused suite.
   Refusal details and positive controls remain covered. Worker retry tests use
   the existing zero-delay configuration seam. Production release assertions
   retain count/absence checks and add phase checks.
+- `worker/deno/tests/repo_fast_failure_issue_test.ts::an unreadable body cannot
+  report a repository hold as released` failed against base production code:
+  an omitted body returned `recorded`, `backedOff: false` instead of
+  `suppressed: gh_failed`. It now passes for omitted/null/non-string bodies,
+  with valid and explicitly empty controls, and checks warning cause, retained
+  body/comments and absence of replacement writes. The base run used
+  `--no-check` because other tests in the file name this branch's optional phase
+  API; the selected regression uses the existing base fake and API. Final-head
+  type checks passed.
+- `worker/deno/tests/file_lock_test.ts::the lock file is never seen without its
+  record` failed in the first full gate with `the watcher never saw the lock
+  file at all`; its isolated suite was green before the repair, confirming a
+  scheduling-dependent fixture. The observer now uses
+  [Deno filesystem notifications](https://docs.deno.com/examples/watching_files/)
+  and a promise rendezvous. Both original ownerless/sighting assertions remain,
+  with forty contenders and watcher cleanup; no timer polling was added.
 - Rule callers checked: `isActionScopedFailurePhase` serves `isFastFailure`,
   local pruning/decay/state and `readRepoFastFailureTally`;
   `tallyBackOffApplies` serves tally recording and fleet lookup. No twinned rule
@@ -179,7 +202,8 @@ implementation pass the focused suite.
 
 ## Merge verification
 
-The foreground quality gate is running. Required CI and independent reviews
+The foreground quality gate will be rerun after the tally validation and
+file-lock fixture repairs. Required CI and independent reviews
 remain pending. The summary review gate will be reported without fabricating
 review provenance.
 
