@@ -637,8 +637,18 @@ The optional repository file `quality/dependency-audit.json` accepts:
 
 Unreadable or malformed policy and failed inventory reads fail the gate. An
 empty discovered inventory is a failure, not a claim of clean dependencies.
-The source can be bundled with Deno and committed into each affected repository;
-no repository needs a shared reusable action or runtime import from VibeCoder.
+`quality/fleet-advisory.js` is the self-contained snapshot for committing into
+each affected repository. It has no runtime import from VibeCoder. Rebuild it
+from the source with Deno's native bundler, using the pinned toolchain:
+
+```bash
+deno bundle --no-config --no-lock --platform=deno --minify \
+  worker/deno/fleet_advisory.ts -o quality/fleet-advisory.js
+```
+
+The source modules remain the policy owners and their shared tests cover both
+worker commands and fleet dispatch. The snapshot lets each repository commit,
+review and run its own gate without a shared reusable action.
 
 ## Optional refresh transaction
 
