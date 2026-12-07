@@ -33,7 +33,12 @@ function event(phase: string | undefined, reason: string, author = "vibe-bot") {
   };
 }
 
-function lookup(comments: unknown[], body = BODY, fail = false) {
+function lookup(
+  comments: unknown,
+  body = BODY,
+  fail: boolean | string = false,
+  repeatPages = false,
+) {
   const calls: string[][] = [];
   const warnings: string[] = [];
   const read = async (args: string[]) => {
@@ -49,10 +54,13 @@ function lookup(comments: unknown[], body = BODY, fail = false) {
     }
     if (
       args[0] === "api" &&
-      args[1] === `repos/${REPO}/issues/99/comments?per_page=100&page=1`
+      args[1]?.startsWith(`repos/${REPO}/issues/99/comments?per_page=100&page=`)
     ) {
+      if (typeof fail === "string") return fail;
       if (fail) throw new Error("HTTP 403: comments unavailable");
-      return JSON.stringify(comments);
+      return JSON.stringify(
+        repeatPages || args[1].endsWith("&page=1") ? comments : [],
+      );
     }
     throw new Error(`unexpected gh call: ${args.join(" ")}`);
   };
@@ -85,6 +93,53 @@ Deno.test("fleet backoff - legacy admin tallies release independent work on rest
     h.calls.filter((args) => args[0] !== "search" && args[0] !== "api"),
     [],
   );
+});
+
+Deno.test("fleet backoff - malformed or incomplete evidence cannot clear a hold", async () => {
+  const admin = event("admin_only_repair", "HTTP 404");
+  for (
+    const [comments, cause] of [
+      [{}, "Expected a comments array"],
+      [[{}], "missing body"],
+      [[{ ...admin, user: null }], "no readable author"],
+      [
+        [{ ...admin, body: '<!-- vibe-fast-failure host="unfinished' }],
+        "malformed fast-failure tally marker",
+      ],
+      [[{
+        ...admin,
+        body: admin.body.replace(
+          new Date((NOW - 10) * 1000).toISOString(),
+          "not-a-date",
+        ),
+      }], "timestamp is unreadable"],
+      [
+        [{ ...admin, body: admin.body.replace(`${REPO}#7`, "acme/other#7") }],
+        "different repository",
+      ],
+    ] as const
+  ) {
+    const h = lookup(comments);
+    assertEquals([...(await h.scan()).backedOff.keys()], [REPO]);
+    assert(h.warnings.some((w) => w.includes(cause)), h.warnings.join("\n"));
+  }
+  const empty = lookup([], BODY, "");
+  assertEquals([...(await empty.scan()).backedOff.keys()], [REPO]);
+  assert(empty.warnings.some((w) => w.includes("empty comments response")));
+
+  const full = lookup(
+    Array.from({ length: 100 }, () => admin),
+    BODY,
+    false,
+    true,
+  );
+  assertEquals([...(await full.scan()).backedOff.keys()], [REPO]);
+  assert(full.warnings.some((w) => w.includes("exceeded 20 pages")));
+  assertEquals(full.calls.filter((args) => args[0] === "api").length, 20);
+  // Complete, valid evidence is the allowed control for the same hold.
+  assertEquals([
+    ...(await lookup([admin, admin, admin]).scan()).backedOff.keys(),
+  ], []);
 });
 
 Deno.test("fleet backoff - genuine setup, ambiguous and mixed legacy failures still back off", async () => {

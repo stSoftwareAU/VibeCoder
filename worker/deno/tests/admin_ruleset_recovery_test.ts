@@ -8,6 +8,7 @@ import {
 } from "../lib/admin_only_finding.ts";
 import {
   hardenRepo,
+  readRulesetSummaries,
   type RulesetSnapshot,
 } from "../lib/repo_settings_harden.ts";
 
@@ -180,7 +181,9 @@ function service(cache: string) {
         }),
       readGitHub: async (endpoint) => {
         try {
-          if (endpoint === `repos/${REPO}` && state.roleError) throw state.roleError;
+          if (endpoint === `repos/${REPO}` && state.roleError) {
+            throw state.roleError;
+          }
           return { ok: true, value: JSON.parse(await gh(["api", endpoint])) };
         } catch (error) {
           return {
@@ -443,4 +446,70 @@ Deno.test("admin ruleset repair - a role read refusal is repository state while 
     assertStringIncludes(fault.error.message, "malformed permissions response");
     assertEquals(state.writes, []);
   });
+});
+
+Deno.test("ruleset diagnosis - complete pagination distinguishes an absent id from an unreadable later page", async () => {
+  const first = Array.from(
+    { length: 30 },
+    (_, i) => ({ id: i + 1, source_type: "Repository" }),
+  );
+  const final = { id: 31, source_type: "Organization", source: "repair-tests" };
+  const pageTwo = `repos/${REPO}/rulesets?per_page=30&page=2`;
+  const found = await readRulesetSummaries(
+    REPO,
+    async (endpoint) => ({
+      ok: true,
+      value: endpoint === pageTwo ? [final] : first,
+    }),
+  );
+  assert(found.ok);
+  assertEquals(found.value.length, 31);
+  assertEquals(found.value[30], final);
+  const refused = await readRulesetSummaries(
+    REPO,
+    async (endpoint) =>
+      endpoint === pageTwo
+        ? { ok: false, error: new Error("HTTP 403: Resource not accessible") }
+        : { ok: true, value: first },
+  );
+  assert(!refused.ok);
+  assertEquals(refused.endpoint, pageTwo);
+  assertStringIncludes(
+    refused.error.message,
+    "HTTP 403: Resource not accessible",
+  );
+});
+
+Deno.test("ruleset diagnosis - malformed and capped lists cannot establish absence", async () => {
+  for (const value of [null, {}, [null], [{ id: 0 }], [{ id: 1.5 }]]) {
+    const result = await readRulesetSummaries(
+      REPO,
+      () => Promise.resolve({ ok: true, value }),
+    );
+    assert(!result.ok);
+    assertEquals(result.endpoint, `repos/${REPO}/rulesets`);
+    assertStringIncludes(
+      result.error.message,
+      "expected a rulesets array with positive ids",
+    );
+  }
+  const capped = await readRulesetSummaries(
+    REPO,
+    () =>
+      Promise.resolve({
+        ok: true,
+        value: Array.from({ length: 30 }, (_, i) => ({ id: i + 1 })),
+      }),
+  );
+  assert(!capped.ok);
+  assertEquals(capped.endpoint, `repos/${REPO}/rulesets?per_page=30&page=20`);
+  assertStringIncludes(
+    capped.error.message,
+    "exceeded 20 pages; list is incomplete",
+  );
+  const empty = await readRulesetSummaries(
+    REPO,
+    () => Promise.resolve({ ok: true, value: [] }),
+  );
+  assertEquals(empty, { ok: true, value: [] });
 });

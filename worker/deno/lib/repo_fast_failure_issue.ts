@@ -226,11 +226,19 @@ export async function readRepoFastFailureTally(
   authors: AlertDedupAuthorOptions,
   log: (message: string) => void,
 ): Promise<RepoFastFailureTally> {
-  const raw = await fetchIssueCommentPages(diagnosticRepo, issueNumber, async (args) => {
-    const response = await gh(args);
-    if (!response.trim()) throw new Error(`empty comments response for ${diagnosticRepo}#${issueNumber}`);
-    return response;
-  });
+  const raw = await fetchIssueCommentPages(
+    diagnosticRepo,
+    issueNumber,
+    async (args) => {
+      const response = await gh(args);
+      if (!response.trim()) {
+        throw new Error(
+          `empty comments response for ${diagnosticRepo}#${issueNumber}`,
+        );
+      }
+      return response;
+    },
+  );
   const rows = raw.map((entry) => {
     if (typeof entry !== "object" || entry === null) {
       throw new Error("malformed fast-failure tally comment");
@@ -244,11 +252,15 @@ export async function readRepoFastFailureTally(
       author: typeof row.user?.login === "string" ? row.user.login : null,
     };
   });
+  const candidates = rows.filter((row) =>
+    parseFastFailureCommentMarker(row.body) !== undefined ||
+    row.body.startsWith("<!-- vibe-fast-failure ")
+  );
+  if (candidates.some((row) => row.author === null)) {
+    throw new Error("fast-failure tally marker has no readable author");
+  }
   const verified = await selectFleetAuthoredComments(
-    rows.filter((row) =>
-      parseFastFailureCommentMarker(row.body) !== undefined ||
-      row.body.startsWith("<!-- vibe-fast-failure ")
-    ),
+    candidates,
     `repo-fast-failure tally ${repo}`,
     authors,
     log,

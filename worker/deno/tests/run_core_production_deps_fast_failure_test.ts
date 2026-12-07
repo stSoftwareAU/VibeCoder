@@ -16,8 +16,8 @@ import type { ProductionDepsOptions } from "../lib/run_core_production_deps.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import {
   backedOffRepos,
-  recordRepoFastFailure,
   loadRepoFastFailureStates,
+  recordRepoFastFailure,
   resolveRepoFastFailurePolicy,
 } from "../lib/repo_fast_failure_tracker.ts";
 import { createLogger } from "../lib/logger.ts";
@@ -373,7 +373,9 @@ Deno.test("fast-failure deps - findNextIssue releases an action-only legacy back
         try {
           assertEquals((await deps.refreshTrustedAuthors!()).ok, true);
           const result = await deps.findNextIssue({
-            ...(setupFailures === 0 ? { excludeRepos: new Set([otherRepo]) } : {}),
+            ...(setupFailures === 0
+              ? { excludeRepos: new Set([otherRepo]) }
+              : {}),
             onScanSummary: (summary) => lines.push(JSON.stringify(summary)),
           });
           assert(result.ok, result.ok ? "" : result.error.message);

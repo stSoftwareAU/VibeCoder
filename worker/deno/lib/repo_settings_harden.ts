@@ -1874,14 +1874,26 @@ export function rulesetReadEndpoint(
 export async function readRulesetSummaries(
   repo: string,
   read: (endpoint: string) => Promise<Result<unknown>>,
-): Promise<Result<RulesetSnapshot[]>> {
+): Promise<
+  { ok: true; value: RulesetSnapshot[] } | {
+    ok: false;
+    error: Error;
+    endpoint: string;
+  }
+> {
   const entries: RulesetSnapshot[] = [];
   // The initial endpoint uses GitHub's default page size (30).
   for (let page = 1; page <= 20; page++) {
     const endpoint = `repos/${repo}/rulesets` +
       (page === 1 ? "" : `?per_page=30&page=${page}`);
     const response = await read(endpoint);
-    if (!response.ok) return response;
+    if (!response.ok) {
+      return {
+        ok: false,
+        error: new Error(`GET ${endpoint}: ${response.error.message}`),
+        endpoint,
+      };
+    }
     if (
       !Array.isArray(response.value) ||
       response.value.some((r) =>
@@ -1891,6 +1903,7 @@ export async function readRulesetSummaries(
     ) {
       return {
         ok: false,
+        endpoint,
         error: new Error(
           `GET ${endpoint}: expected a rulesets array with positive ids`,
         ),
@@ -1901,6 +1914,7 @@ export async function readRulesetSummaries(
   }
   return {
     ok: false,
+    endpoint: `repos/${repo}/rulesets?per_page=30&page=20`,
     error: new Error(
       `GET repos/${repo}/rulesets: exceeded 20 pages; list is incomplete`,
     ),
@@ -2137,7 +2151,7 @@ async function hardenRepoInto(
     } catch (error) {
       return {
         ok: false,
-        error: new Error(`GET ${endpoint}: ${errorMessage(error)}`),
+        error: new Error(errorMessage(error)),
       };
     }
   };
@@ -2197,7 +2211,7 @@ async function hardenRepoInto(
     results.push(
       readFailure(
         "milestone-branch-create",
-        `repos/${repo}/rulesets`,
+        listed.endpoint,
         listed.error.message,
       ),
     );

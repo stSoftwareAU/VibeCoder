@@ -512,8 +512,14 @@ function pruneEvents(
     .filter((event) => event.at + policy.windowSeconds > nowSeconds)
     .sort((a, b) => b.at - a.at);
   return [
-    ...live.filter((event) => !isActionScopedFailurePhase(event.phase)).slice(0, REPO_FAST_FAILURE_MAX_EVENTS),
-    ...live.filter((event) => isActionScopedFailurePhase(event.phase)).slice(0, REPO_FAST_FAILURE_MAX_EVENTS),
+    ...live.filter((event) => !isActionScopedFailurePhase(event.phase)).slice(
+      0,
+      REPO_FAST_FAILURE_MAX_EVENTS,
+    ),
+    ...live.filter((event) => isActionScopedFailurePhase(event.phase)).slice(
+      0,
+      REPO_FAST_FAILURE_MAX_EVENTS,
+    ),
   ].sort((a, b) => b.at - a.at);
 }
 
@@ -536,7 +542,9 @@ function decayRecords(
   for (const [repo, record] of Object.entries(repos)) {
     const failures = pruneEvents(record.failures, nowSeconds, policy);
     if (failures.length === 0) continue;
-    live[repo] = failures.some((event) => !isActionScopedFailurePhase(event.phase))
+    live[repo] = failures.some((event) =>
+        !isActionScopedFailurePhase(event.phase)
+      )
       ? { ...record, failures }
       : { failures };
   }
