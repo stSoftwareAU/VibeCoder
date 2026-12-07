@@ -187,8 +187,8 @@ Deno.test("selectCargoGraph - native parent downgrade permits an aged child and 
   });
 });
 
-Deno.test("selectCargoGraph - yanked-only predecessors are exhausted, registry errors stay unknown", async () => {
-  for (const unknown of [false, true]) {
+Deno.test("selectCargoGraph - yanked-only predecessors are exhausted, registry errors and missing parent data stay unknown", async () => {
+  for (const scenario of ["verified", "unavailable", "missing-parent", "prerelease"]) {
     await withCargoGraph(async ({ dir, cargo, read, baseline }) => {
       const result = await selectCargoGraph({
         baseline,
@@ -208,22 +208,30 @@ Deno.test("selectCargoGraph - yanked-only predecessors are exhausted, registry e
             precise,
           ),
         versions: (name): Promise<Record<string, RegistryVersionInfo>> =>
-          unknown
+          scenario === "unavailable"
             ? Promise.reject(new Error("registry HTTP 503"))
+            : scenario === "missing-parent" && name === "parent"
+            ? Promise.resolve({})
             : Promise.resolve({
               "1.0.0": { publishedAt: OLD, yanked: name === "child" },
               "1.1.0": {
                 publishedAt: name === "child" ? YOUNG : OLD,
                 yanked: false,
               },
+              ...(scenario === "prerelease"
+                ? { "1.2.0-rc.1": { publishedAt: OLD, yanked: false } }
+                : {}),
             }),
         qualify: () =>
           Promise.resolve({ success: true, message: "verified graph" }),
       });
-      assertEquals(result.kind, unknown ? "unknown" : "exhausted");
+      assertEquals(result.kind, scenario === "verified" ? "exhausted" : "unknown");
       assertStringIncludes(
         result.reason,
-        unknown ? "registry HTTP 503" : "eligible graph",
+        scenario === "unavailable" ? "registry HTTP 503"
+          : scenario === "missing-parent" ? "parent@1.1.0"
+          : scenario === "prerelease" ? "prerelease"
+          : "eligible graph",
       );
       assertEquals(
         parseCargoLockInventory(await read()).packages.find((p) =>

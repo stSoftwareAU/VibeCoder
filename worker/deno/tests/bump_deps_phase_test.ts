@@ -807,6 +807,14 @@ Deno.test(
         makeContext(),
         makeState(),
         createMockDeps(),
+        rejectingBumpDeps("previous script failure"),
+        statePath,
+      );
+      assertEquals((await loadBumpScriptStreaks(statePath))["org/repo"]?.count, 1);
+      await workOnIssueBumpDeps(
+        makeContext(),
+        makeState(),
+        createMockDeps(),
         makeBumpDeps({
           getModifiedFiles: () => Promise.resolve(["deno.json"]),
           auditBumpedVersions: () =>

@@ -112,9 +112,7 @@ export function createBumpDepsRuntimeDeps(
   deps: WorkerDeps,
   ageDeps: BumpAgeDeps = defaultBumpAgeDeps(),
   scriptTimeoutMs: number = BUMP_SCRIPT_TIMEOUT_MS,
-  cargoDeps: BumpCargoSelectionDeps = defaultBumpCargoSelectionDeps(
-    deps.git.runGitCommand,
-  ),
+  cargoDeps?: BumpCargoSelectionDeps,
 ): BumpDepsDeps {
   const runtime: BumpDepsDeps = {
     fileExists: async (path: string): Promise<boolean> => {
@@ -337,7 +335,13 @@ export function createBumpDepsRuntimeDeps(
       ),
 
     qualifyGraph: (cwd, files, hours, cutoffMs) =>
-      qualifyCargoRefresh(cwd, files, hours, cutoffMs, cargoDeps),
+      qualifyCargoRefresh(
+        cwd,
+        files,
+        hours,
+        cutoffMs,
+        cargoDeps ?? defaultBumpCargoSelectionDeps(deps.git.runGitCommand),
+      ),
 
     auditBumpedVersions: async (cwd, files, quarantineHours, cutoffMs) => {
       // Diff the bump's own files against HEAD so only the versions this
@@ -616,9 +620,11 @@ export async function workOnIssueBumpDeps(
       }
       break;
     case "rejected_by_quarantine":
-      // The script did not fail: either the embargo rejected its output, or
-      // it never ran because the configured minimum age could not be read
-      // (Issue #5751). Not a script-failure streak (Issue #207): leave it.
+      // Changed files prove the script succeeded. An unreadable policy stops
+      // it before execution, so that case cannot clear a prior script fault.
+      if (streakStatePath && info.files.length > 0) {
+        await clearBumpScriptStreak(streakStatePath, ctx.repo);
+      }
       deps.logger.warn(
         "bump-deps: bump refused by the release-age quarantine",
         { reason: info.rejectionReason, files: info.files.length },

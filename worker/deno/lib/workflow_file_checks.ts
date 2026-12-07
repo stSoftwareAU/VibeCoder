@@ -218,7 +218,7 @@ export const WORKFLOW_FILE_CHECKS: readonly WorkflowFileCheck[] = [
   },
   {
     id: "dependency-age-selection",
-    label: "native dependency commands preserve minimum release age",
+    label: "native Deno commands avoid explicit zero-age overrides",
     run: (files) =>
       fromPerFileScanner(
         scanDependencyAgeBypasses(files, { honourSuppressions: false }),

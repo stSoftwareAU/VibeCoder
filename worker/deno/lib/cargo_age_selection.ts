@@ -126,6 +126,11 @@ export async function selectCargoGraph(
     }
     for (const target of targets.values()) {
       const registry = await versions(target.name);
+      const current = registry[target.version];
+      if (!current || !Number.isFinite(Date.parse(current.publishedAt))) {
+        unknown = `Registry publication data is unknown for ${key(target)}`;
+        return false;
+      }
       let unknownDate = false;
       const candidates = Object.entries(registry).filter(([version, info]) => {
         const parsed = parseSemver(version);
