@@ -80,6 +80,7 @@ Deno.test("TROUBLESHOOTING.md documents the bump status a failed deno pre-flight
     commitFiles: () => Promise.resolve({ ok: true, value: "cafebabe" }),
     auditBumpedVersions: () => Promise.resolve(emptyBumpAgeAudit()),
     readConfiguredAge: () => Promise.resolve({ kind: "absent" }),
+    describeGraph: () => Promise.resolve('{"inventories":{}}'),
   };
   const result = await runBumpDeps({ repoPath: "/tmp/repo" }, deps);
   assertEquals(result.status, "rejected_by_script");

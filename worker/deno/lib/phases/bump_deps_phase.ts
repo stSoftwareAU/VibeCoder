@@ -47,6 +47,8 @@ import {
   unreadableBumpAgeAudit,
 } from "../bump_age_audit.ts";
 import { readConfiguredMinimumDependencyAge } from "../deno_minimum_dependency_age.ts";
+import { parseDenoLockInventory } from "../deno_lock_inventory.ts";
+import { parseCargoLockInventory } from "../cargo_lock_inventory.ts";
 import { assertNever } from "../assert_never.ts";
 import { appendRunIdTrailer, getRunId } from "../run_id.ts";
 import type { Result } from "../../types.ts";
@@ -340,6 +342,23 @@ export function createBumpDepsRuntimeDeps(
     },
 
     commitFiles,
+
+    describeGraph: async (cwd) => {
+      const paths = (await checkedGit(cwd, ["ls-files", "-z"])).split("\0").filter((path) => path === "deno.lock" || path.endsWith("/deno.lock") || path === "Cargo.lock" || path.endsWith("/Cargo.lock"));
+      const inventories: Record<string, string[]> = {};
+      for (const path of paths) {
+        const text = await Deno.readTextFile(`${cwd}/${path}`);
+        if (path.endsWith("deno.lock")) {
+          const parsed = parseDenoLockInventory(text);
+          inventories[path] = [...parsed.packages.map((p) => `${p.ecosystem}:${p.name}@${p.version}`), ...parsed.uncoveredJsr.map((p) => `jsr:${p}`)].sort();
+        } else {
+          const parsed = parseCargoLockInventory(text);
+          inventories[path] = [...parsed.packages.map((p) => `${p.ecosystem}:${p.name}@${p.version}`), ...parsed.uncovered].sort();
+        }
+      }
+      // JSON string escapes keep repository text inside the public code fence.
+      return JSON.stringify({inventories, ...(paths.length === 0 ? {notChecked:"no tracked Deno or Cargo lockfiles"} : {})}, null, 2).replaceAll("`", "\\u0060").replaceAll("<", "\\u003c").replaceAll(">", "\\u003e");
+    },
 
     readConfiguredAge: async (repoPath) => {
       for (const name of ["deno.json", "deno.jsonc"]) {

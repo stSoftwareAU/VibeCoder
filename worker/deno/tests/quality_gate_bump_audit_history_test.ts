@@ -19,13 +19,13 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
-import { assert, assertEquals } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { workOnIssueQualityGate } from "../lib/phases/quality_gate_remediation_phase.ts";
 import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
 import { createMockDeps } from "../lib/issue_worker_wiring.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
-import type { BumpInfo } from "../lib/bump_deps.ts";
+import { buildBumpRejectionComment, type BumpInfo } from "../lib/bump_deps.ts";
 import {
   NO_HOST_GIT_CONFIG,
   NO_HOST_HOOKS_ARGS,
@@ -516,3 +516,25 @@ Deno.test(
     }
   },
 );
+
+Deno.test("quality fallback reports the actual restored graph including later deliberate edits", async () => {
+  const s = await buildScenario();
+  try {
+    const state = makeState(s.clone, appliedBump(s));
+    const outcome = await runAudit(s, state, {
+      verdicts: [false, false, true],
+      fixRun: async (clone) => {
+        await commitFile(clone, "deno.lock", '{"version":"5","npm":{"dep@1.1.0":{}}}', "keep deliberate dependency edit");
+      },
+    });
+    assertEquals(outcome.status, "continue");
+    assertEquals(outcome.gateRuns, 3);
+    assertEquals(state.bumpInfo?.status, "rejected_by_audit");
+    const report = buildBumpRejectionComment(state.bumpInfo!);
+    assertStringIncludes(report, "npm:dep@1.1.0");
+    assertEquals(report.includes("npm:dep@1.0.0"), false);
+    assertEquals(await Deno.readTextFile(`${s.clone}/deno.lock`), '{"version":"5","npm":{"dep@1.1.0":{}}}');
+  } finally {
+    await Deno.remove(s.root, {recursive:true});
+  }
+});

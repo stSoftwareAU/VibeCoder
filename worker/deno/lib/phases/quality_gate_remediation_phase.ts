@@ -20,6 +20,7 @@ import type {
 } from "../issue_worker_types.ts";
 import type { WorkerDeps } from "../issue_worker_wiring.ts";
 import type { BumpInfo } from "../bump_deps.ts";
+import { createBumpDepsRuntimeDeps } from "./bump_deps_phase.ts";
 import {
   formatQualityFailureMessage,
   GATE_EXCERPT_HEAD_CHARS,
@@ -429,6 +430,7 @@ async function attemptBumpAudit(
     state.bumpInfo = {
       ...bumpInfo,
       status: "rejected_by_audit",
+      retainedGraph: await createBumpDepsRuntimeDeps(deps).describeGraph(state.repoPath),
       rejectionReason:
         "Quality gate failed with the bump applied but passed once it was reverted. The bump has been dropped from this PR.",
     };

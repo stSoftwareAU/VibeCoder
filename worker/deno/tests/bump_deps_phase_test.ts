@@ -29,7 +29,7 @@ import {
 } from "../lib/phases/bump_deps_phase.ts";
 import { emptyEnv, envFrom } from "./support/env_lookup.ts";
 import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
-import { type BumpDepsDeps, runBumpDeps } from "../lib/bump_deps.ts";
+import { type BumpDepsDeps, buildBumpRejectionComment, runBumpDeps } from "../lib/bump_deps.ts";
 import { cloneGitFixture, seedGitRemote } from "./support/git_fixture.ts";
 import { git, gitOk } from "./support/git_repo_fixture.ts";
 import { type BumpAgeDeps, emptyBumpAgeAudit } from "../lib/bump_age_audit.ts";
@@ -85,6 +85,7 @@ function makeBumpDeps(overrides: Partial<BumpDepsDeps> = {}): BumpDepsDeps {
       Promise.resolve({ ok: true, value: "222bbb" }),
     auditBumpedVersions: () => Promise.resolve(emptyBumpAgeAudit()),
     readConfiguredAge: () => Promise.resolve({ kind: "absent" }),
+    describeGraph: () => Promise.resolve('{"inventories":{}}'),
     ...overrides,
   };
 }
@@ -1029,6 +1030,21 @@ async function withTempRepo(
   }
 }
 
+Deno.test("restored graph reporting reads Deno and Cargo versions and identifies absent coverage", async () => {
+  await withTempRepo({
+    "deno.lock": '{"version":"5","npm":{"dep@1.1.0":{}},"jsr":{"@scope/pkg@2.0.0":{}}}',
+    "Cargo.lock": 'version = 4\n[[package]]\nname = "time"\nversion = "0.3.40"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n',
+  }, async (dir) => {
+    let listing = "deno.lock\0Cargo.lock\0";
+    const runtime = createBumpDepsRuntimeDeps(createMockDeps({git:{runGitCommand: () => Promise.resolve({ok:true,value:{code:0,stdout:listing,stderr:""}})}}));
+    assertEquals(JSON.parse(await runtime.describeGraph(dir)), {inventories:{"deno.lock":["jsr:@scope/pkg@2.0.0","npm:dep@1.1.0"],"Cargo.lock":["crates.io:time@0.3.40"]}});
+    await Deno.writeTextFile(`${dir}/deno.lock`, "{");
+    await assertRejects(() => runtime.describeGraph(dir), SyntaxError);
+    listing = "package-lock.json\0";
+    assertEquals(JSON.parse(await runtime.describeGraph(dir)), {inventories:{},notChecked:"no tracked Deno or Cargo lockfiles"});
+  });
+});
+
 Deno.test(
   "createBumpDepsRuntimeDeps.readConfiguredAge - reads a deno.jsonc object-form age",
   async () => {
@@ -1249,6 +1265,10 @@ for (
         result.status,
         failure === "age" ? "rejected_by_quarantine" : "rejected_by_script",
       );
+      const report = buildBumpRejectionComment(result);
+      assertStringIncludes(report, "npm:dep@1.1.0");
+      assertEquals(report.includes("npm:dep@1.0.0"), false);
+      assertEquals(report.includes("npm:dep@1.2.0"), false);
       assertEquals(
         await Deno.readTextFile(`${repoPath}/deno.json`),
         intentionalConfig,

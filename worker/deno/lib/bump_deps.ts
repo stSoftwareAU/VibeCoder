@@ -48,7 +48,7 @@ import type { Result } from "../types.ts";
 import type { BumpAgeAuditResult } from "./bump_age_audit.ts";
 import { truncateLogTail } from "./log_tail.ts";
 import { redactSecrets } from "./secret_redaction.ts";
-import { redactedTail } from "./redacted_text.ts";
+import { redactedHeadTail, redactedTail } from "./redacted_text.ts";
 import {
   type ConfiguredDependencyAge,
   isValidDependencyAgeHours,
@@ -108,6 +108,8 @@ export interface BumpInfo {
    * Only set when `status === "applied"`.
    */
   beforeBumpSha?: string;
+  /** Resolved Deno/Cargo versions measured after a successful rollback. */
+  retainedGraph?: string;
   /** Human-readable rejection reason, suitable for a PR comment. */
   rejectionReason?: string;
   /**
@@ -164,6 +166,8 @@ export interface BumpDepsDeps {
   revertWorkingTree: (cwd: string, files: string[]) => Promise<void>;
   /** Checkpoint deliberate working changes before refreshing; return the saved HEAD SHA. */
   savePreRefreshGraph: (cwd: string) => Promise<Result<string>>;
+  /** Read resolved versions from the current restored graph for the public report. */
+  describeGraph: (cwd: string) => Promise<string>;
   /**
    * Stage `files` and create a commit with `message`. Returns the new
    * HEAD SHA on success.
@@ -325,6 +329,7 @@ export function buildBumpRejectionComment(info: BumpInfo): string {
       info.files.map((f) => `- \`${f}\``).join("\n")
     }`
     : "";
+  const retained = info.retainedGraph === undefined ? "" : `\n\n**Retained resolved versions (restored graph; long reports abridged):**\n\n\`\`\`text\n${redactedHeadTail(info.retainedGraph, 12000, 12000).replaceAll("`", "\\u0060")}\n\`\`\``;
   // Redacted whole, then cut (Issue #1257): this comment is public, and the
   // raw slice here bypassed the compliant `formatBumpOutputTail` above.
   const tail = info.output.length > 0
@@ -332,7 +337,7 @@ export function buildBumpRejectionComment(info: BumpInfo): string {
       redactedTail(info.output, BUMP_COMMENT_TAIL_CHARS)
     }\n\`\`\`\n\n</details>`
     : "";
-  return `### ${heading}${reason}${filesBlock}${tail}`;
+  return `### ${heading}${reason}${filesBlock}${retained}${tail}`;
 }
 
 /**
@@ -488,6 +493,7 @@ export async function runBumpDeps(
     const outputTail = formatBumpOutputTail(output);
     return {
       status: "rejected_by_script",
+      retainedGraph: await deps.describeGraph(params.repoPath),
       files,
       output,
       outputTail,
@@ -516,6 +522,7 @@ export async function runBumpDeps(
     await deps.revertWorkingTree(params.repoPath, files);
     return {
       status: "rejected_by_quarantine",
+      retainedGraph: await deps.describeGraph(params.repoPath),
       files,
       output,
       rejectionReason: ages.reason,
@@ -528,6 +535,7 @@ export async function runBumpDeps(
     await deps.revertWorkingTree(params.repoPath, files);
     return {
       status: "rejected_by_script",
+      retainedGraph: await deps.describeGraph(params.repoPath),
       files,
       output: `${output}\n\nCould not commit bump: ${commit.error.message}`,
       outputTail: formatBumpOutputTail(
