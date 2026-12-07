@@ -1,102 +1,81 @@
 ## Summary
 
-Checkpoint deliberate working edits before optional dependency refreshes, select
-eligible Cargo graphs with bounded native resolution, and try a validated
-rollback before paid quality repair. Read Renovate and pnpm release-age settings,
-refuse unknown publication ages, and file deduplicated workflow findings for
-explicit native Deno age bypasses. Part of #5751.
+Preserve deliberate dependency edits across optional refreshes, select eligible
+Cargo graphs with bounded native resolution, and try a validated rollback before
+paid quality repair. Read Renovate/pnpm age settings and detect explicit native
+Deno workflow age bypasses. Cargo now also searches safe alternatives after a
+known advisory refusal while retaining independent upgrades. Part of #5751.
 
 ## Spec
 
 ### Intent and Rationale
 
-- Optional refresh failure must preserve the graph the substantive PR intended
-  to ship. A separate checkpoint makes that graph available to both immediate
-  rollback and the later quality fallback.
+- A failed optional refresh must preserve the graph the substantive PR intended
+  to ship; required quality checks still run on the restored graph.
 - Cargo owns compatibility and feature resolution. Registry dates and yank flags
-  constrain candidate selection; the existing advisory qualifier owns the final
-  security decision.
+  constrain selection; the shared advisory qualifier owns exposure decisions.
 
 ### Essential Design Decisions
 
-- `readRepoConfiguredDependencyAge` reads Deno, the first Renovate configuration
-  in native precedence, and pnpm. `effectiveQuarantineHours` keeps the fleet floor
-  and rounds the longest window up. Scoped Renovate settings conservatively raise
-  the whole refresh window; native Renovate still owns package matching.
-- Cargo searches stable releases, including registry ancestors, with at most
-  sixteen native trials per lockfile. Budget exhaustion, incomplete registry
-  evidence, unsearched eligible prereleases and scanner failures remain unknown.
-  A shared-qualifier refusal stops that search and triggers fallback; it does not
-  yet search further for an advisory-safe alternative. Deno/npm selection stays
-  in each repository's native updater.
-- The fallback applies to the optional bump commit. The saved graph must pass
-  the same required quality gate; an unrelated failure still gets normal repair
-  and remains blocking. Published repair commits are preserved by forward revert.
-- Internal exemptions remain. External emergencies require maintainer approval
-  of the exact package/version under the existing security procedure.
+- `readRepoConfiguredDependencyAge` combines Deno, the first Renovate config in
+  native precedence, and pnpm with the fleet floor. Scoped Renovate settings
+  conservatively raise the scalar window; native tooling owns package matching.
+- Cargo searches eligible stable crate and ancestor versions within sixteen
+  native trials per lockfile. Complete scans reporting new/increased exposure
+  supply affected packages for further trials. Unknown registry, resolver or
+  scanner results stop selection; every alternative still needs qualification.
+- Only the optional bump is reverted. Deliberate PR edits and published repair
+  commits survive; unrelated failures and required remediation remain blocking.
+- Internal exemptions remain. External emergency exceptions require explicit
+  maintainer authorisation for the exact package/version.
 
 ### Undiscoverable Facts
 
 - Intent revalidation: review — reviewed main@932c9d50dffd — since 2026-12-02T23:51:20Z (issue opened) — 6 overlapping, 0 cited by an owner, 2 delivered by this issue
-  Classification: **partially superseded**. Reviewed each listed commit through
-  the API and its PR. No tracked `INTENT.md` exists at this head.
-- Earlier deliveries `3d6165ced692` (#5752), `f3bbfe5c4a11` (#5755) and
-  `d7c07313f8d5` (#5778) established selection policy, age-only CI handling and
-  configured Deno ages. `54ba28fbc3f5` (#5765) supplies advisory qualification.
-  The regression contracts in #5790, #5696, #5760 and #5769 are preserved.
-- The checkpointed JSON5/Renovate/pnpm work is retained. JSON5 2.2.3 is imported
-  by the configuration reader and container seed; both lockfile additions trace
-  to those imports, and the dependency inventory records them.
-- This executor was explicitly instructed not to delegate. No independent
-  reviewer was dispatched and no reviewer provenance is claimed. The issue uses
-  `## Acceptance`, rather than the closure gate's criteria headings.
+  Classification: **partially superseded**. Read the eight listed commits through
+  the GitHub API and verified their merged PRs. No `INTENT.md` exists here.
+- #5752 (`3d6165ced692`), #5755 (`f3bbfe5c4a11`) and #5778
+  (`d7c07313f8d5`) delivered policy and age-only routing; #5765
+  (`54ba28fbc3f5`) delivered advisory qualification. Preserve the newer
+  regression contracts in #5790, #5696, #5760 and #5769.
+- The executor was explicitly instructed not to delegate. No independent
+  reviewer was dispatched and no reviewer provenance is claimed. The issue
+  uses `## Acceptance`, rather than the closure gate's criteria headings.
+- Checkpointed Renovate/JSON5/pnpm work is retained. The two JSON5 2.2.3
+  lockfile additions trace to the worker import and container seed import.
 
 ## Evidence
 
-Backend/CLI changes; no UI files or screenshots.
+Backend/CLI change; verification uses deterministic local registries, real git,
+real Cargo resolution and production entry points.
 
 ```mermaid
 flowchart TD
-    A[Read effective age] --> B[Checkpoint deliberate graph]
-    B --> C[Run repository updater]
-    C --> D[Native Cargo selection and shared qualification]
-    D --> E[Audit changed release ages]
-    E -->|qualifies| F[Commit optional refresh and run quality]
-    C -->|failure| G[Restore checkpoint graph]
-    D -->|refusal or unknown| G
-    E -->|refusal or unknown| G
-    F -->|quality fails| H[Forward revert optional commit]
-    H --> I[Run same quality gate]
-    I -->|passes| J[Continue substantive delivery]
-    I -->|fails| K[Restore optional graph and retain blocking repair]
-    G --> I
+    A[Read age policy and checkpoint deliberate graph] --> B[Run repository updater]
+    B --> C[Native Cargo selection]
+    C --> D[Shared advisory qualification]
+    D -->|known exposure refusal| C
+    D -->|qualified| E[Audit age and commit optional refresh]
+    B -->|failure| F[Restore saved graph]
+    C -->|unknown or exhausted| F
+    E --> G[Required quality gate]
+    G -->|failure| F
+    F --> H[Run same required quality gate]
+    H -->|passes| I[Continue substantive delivery]
+    H -->|fails| J[Keep failure blocking]
 ```
 
-| Requirement | Reconciled delivery |
+| Requirement | Delivery and limits |
 | --- | --- |
-| Canonical selection policy and no automatic exception | Earlier #5752/#5755; canonical security procedure still requires exact package/version approval. This diff expands the configured-window reader. |
-| Direct/transitive native selection and transactional refresh | Cargo implementation and real local-registry tests added here; saved-graph rollback and quality fallback added here. Other native ecosystems remain incomplete. |
-| Deterministic incidents and suppression | Earlier CI age-only handling retained; optional quality fallback now avoids a paid repair when the restored graph passes. Shared dependency/constraint incidents and material-change suppression remain missing. |
-| Fleet detection and behavioural coverage | Native Deno literal zero-age bypass pre-filer, workflow gate and deduplicated filing added here. Broader ecosystem detection and no-repeat incident coverage remain missing. |
-| Advisory ownership | `qualifyCargoRefresh` calls the existing `runAdvisoryQualify`; advisory lifecycle code is unchanged. |
-| Mandatory non-regression qualification | Existing qualifier compares resolved identities, paths and retained-yank checks. This diff exercises that owner for Cargo refreshes; a fleet merge with a canonical tracked-risk issue was not demonstrated. |
+| Canonical age policy | Earlier #5752/#5755 policy retained; configuration reader expanded here. |
+| Native selection and rollback | Cargo trials and transactional rollback are implemented; other ecosystem parent/transitive trials remain incomplete. |
+| Advisory qualification | Existing `runAdvisoryQualify` remains the owner. Its known exposure feedback now drives Cargo retries without parsing diagnostic text. |
+| Fleet detection | Deduplicated explicit native Deno zero-age workflow findings; broader ecosystem detection remains incomplete. |
+| Incident suppression | Existing dated age-only routing retained; shared dependency/constraint incidents and material-change suppression remain missing. |
 
-The workflow matcher was run over all sixteen workflow YAML files from
-`origin/main` and the working head: zero findings in each corpus, with no observed
-false positives or false negatives for its explicit-literal scope. Markdown
-archives and test source are outside that scanner's input set. Existing template
-conformance tests exercise the complete check table.
-
-Renovate configuration precedence follows its
-[documented file locations](https://docs.renovatebot.com/configuration-options/#locations-for-configuration-filenames).
-The native Cargo fixture uses a local registry with actual index records,
-checksums and crate archives, rather than an optimistic fake resolver.
-
-Issue provenance checked in this run:
-
-- #5751: Enforce dependency minimum age at selection, not by stalling unrelated PRs.
-- #5717: Implement fix-aware dependency audit and deduplicated CVE issue lifecycle
-  across the fleet (open).
+Issue provenance verified: #5751, “Enforce dependency minimum age at selection,
+not by stalling unrelated PRs”; #5717, “Implement fix-aware dependency audit and
+deduplicated CVE issue lifecycle across the fleet” (open).
 
 ## Acceptance Criteria
 
@@ -107,82 +86,70 @@ Issue provenance checked in this run:
 
 ## Test Plan
 
-- `worker/deno/tests/configured_dependency_age_test.ts`: Deno precedence,
-  Renovate JSONC/JSON5/package fallback, scoped windows, pnpm minutes and invalid
-  settings. Scoped seven-day selection and JSONC precedence were observed red
-  before the reader changes.
-- `worker/deno/tests/bump_refresh_transaction_test.ts`: real git and bash drive
-  the production runtime. Script failure and unknown/young ages restore deliberate
-  dependency edits; eligible refreshes remain separately revertible; staged
-  additions/deletions, unsafe paths and script-authored commits are covered.
-  Deliberate-edit preservation and unknown npm/JSR refusal were observed red
-  before their fixes.
-- `worker/deno/tests/cargo_age_selection_test.ts`: actual Cargo resolves an aged
-  child through a parent downgrade while retaining an independent upgrade;
-  yanked constraints, missing registry data, bounded attempts, different windows,
-  exact threshold crossing, scanner failure and path confinement are covered.
-  The production `runBumpDeps` test drives the default runtime adapter with real
-  git/Cargo and production registry-response parsers. Missing parent metadata and
-  unsearched prereleases were observed misclassified before their fixes.
-- `worker/deno/tests/worker_gate_markers_3735_test.ts` exercises the new registered
-  selection category through the existing classifiers and label-release sweeps.
-  The production Cargo HTTP-503 cause and actual script output containing
-  `rate limit` were observed misclassified before the new marker; both causes
-  remain visible while their category is fixed. The Cargo success fixture uses
-  the production command runner against its local registry.
-- `worker/deno/tests/quality_gate_bump_audit_history_test.ts` and
-  `worker/deno/tests/quality_gate_phase_bump_audit_test.ts`: fallback succeeds
-  before any paid repair, preserves substantive and published repair commits,
-  and leaves unrelated failures blocking. The new paid-repair regression was
-  observed red before changing the phase order.
-- `worker/deno/tests/dependency_age_workflow_scanner_test.ts`,
-  `worker/deno/tests/github_actions_audit_template_test.ts`,
-  `worker/deno/tests/changed_workflow_gate_test.ts`,
-  `worker/deno/tests/workflow_file_checks_test.ts` and
-  `worker/deno/tests/workflow_template_audit_conformance_test.ts`: wrapped native
-  commands, look-alikes, malformed YAML, deduplicated filing, gate refusal and
-  clean workflow controls. No protected branch or monitored repository was edited.
-- Edited expectations in `worker/deno/tests/bump_age_audit_test.ts` now refuse
-  unknown external ages, as the issue requires; the indeterminate classification,
-  internal exemption and aged controls remain. No assertions were removed.
-- The history-test gate count changes from three to two when fallback passes
-  because it precedes paid repair. Already-published repair fixtures are installed
-  before the invocation; their commit/feature preservation assertions remain.
-  Four audit-template fixtures now parse their actual valid YAML so an unreadable
-  workflow finding cannot mask the original test target. Existing assertions remain.
-- `worker/deno/tests/bump_deps_phase_test.ts` seeds the real script-failure store:
-  a successful script rejected by age policy clears its old fault; an unreadable
-  policy leaves the unmeasured fault recorded. The clearing case was observed red
-  before the fix. `worker/deno/tests/deno_path_docs_test.ts` only gains required
-  dependency seams; its existing assertions remain.
-- Focused validation: 123 tests passed after the full-gate integration fixes;
-  278 passed after the refusal-marker and production-runner changes. Selected
-  lint and type checks passed. The first full gate found six integration
-  failures, now fixed; the second passed both Deno test passes but caught the
-  pending refusal test's formatting. Final full-gate validation is not yet
-  verified.
-- Related rules checked: SECURITY.md's configured-age and exact emergency
-  authorisation policy, CODING-STANDARDS.md's advisory non-regression rule,
-  injected dependency guidance, CI-fix policy and reviewer brief. The new issue
-  prompt bullet, scanner documentation and workflow check label consistently
-  describe explicit native Deno zero-age overrides and unreadable YAML. Applied
-  that rule to this diff: its violating examples are test inputs, and no actual
-  workflow contains such an override.
+- `worker/deno/tests/cargo_age_selection_test.ts` drives `runBumpDeps` with
+  real Cargo and a local registry. Age and advisory cases both retain
+  `independent@1.1.0` while selecting `child@1.0.0` and `parent@1.0.0`.
+  The advisory case failed on the checkpointed implementation before the fix:
+  selection returned `rejected_by_quarantine` for new/increased child exposure.
+  It passes after the fix. This was a branch regression run, not a claim of
+  reproducing the production incident against default-branch code.
+- That production test also injects an OSV HTTP 503, checks its cause and
+  verifies exact saved-graph restoration. The existing bound, unknown-age,
+  threshold, yanked-predecessor and confinement cases remain.
+- `worker/deno/tests/advisory_qualify_test.ts` retains its advisory-refusal and
+  registry-cause assertions, adds affected-package feedback and verifies registry
+  failure supplies none. The refusal fixture now supplies valid age data so
+  only the advisory rule refuses it; no behaviour assertions were removed.
+- Focused command: `deno task test:unit tests/cargo_age_selection_test.ts
+  tests/advisory_qualify_test.ts tests/advisory_lifecycle_test.ts` — 106 passed.
+- Earlier focused run of `worker/deno/tests/configured_dependency_age_test.ts`,
+  `worker/deno/tests/cargo_age_selection_test.ts`,
+  `worker/deno/tests/bump_refresh_transaction_test.ts`,
+  `worker/deno/tests/quality_gate_bump_audit_history_test.ts` and
+  `worker/deno/tests/dependency_age_workflow_scanner_test.ts` — 50 passed.
+- Targeted Deno formatting, lint and type checks passed.
+- `timeout 180 ./quality.sh < /dev/null` — timed out (exit 124) while the
+  Deno test stage was still running. Completeness, workflow hygiene, source
+  targets, Mermaid, Markdown, Semgrep, Gitleaks and release-tag ruleset checks
+  reported passes. Config integration and Checkov reported skips. The gate as
+  a whole did not pass; no test-stage success is claimed.
+- `deno task pr-summary-check --base origin/main --issue-body-file
+  /tmp/issue-5751-body.md --labels top-priority` with this summary — zero
+  blocked gates and zero not checked. Review/closure/reproduction were
+  explicitly not applicable; no independent review is claimed.
+
+<!-- vibe-quality-gate-skipped required="208s" remaining="182s" -->
+
+**Full quality gate retry skipped — not enough run budget.** The first attempt
+was run and timed out, rather than skipped. The worker budget refuses another
+full-gate run: it requires 208s and reports 182s remaining. Resume with
+`timeout 600 ./quality.sh < /dev/null` before treating this branch as PR-ready.
+- Prior branch test changes preserve deliberate-edit rollback, staged additions
+  and deletions, healthy streak clearing and unrelated-failure blocking. Quality
+  history counts change because fallback precedes paid repair. Unknown external
+  publication ages now refuse refreshes, as the issue requires.
+- Related rules checked: SECURITY.md's configured-age/emergency policy,
+  CODING-STANDARDS.md's non-regression policy, injected dependency guidelines,
+  CI-fix policy and reviewer brief. The changed Cargo operator text and helper
+  comments agree: known exposure can drive bounded retries; unknown evidence
+  stops them. Applied this rule to the diff; no automatic exception was added.
 
 ## Deno regression avoided
 
-JSON5 is pinned through Deno imports and lockfiles; no Node manifest, package
-manager lockfile or Node tooling was introduced.
+JSON5 uses pinned Deno imports and lockfiles; no Node tooling was introduced.
 
 ## Merge verification
 
-Required CI and routine code review remain unverified. No PR lifecycle action or
-manual push was performed by this executor.
+Full quality validation, required CI and independent review remain unverified.
+No push or PR lifecycle
+action was assigned to this executor.
 
 ## Remaining work and risks
 
 Shared dependency incidents, material-change suppression, complete native
 selection across managed ecosystems and the fleet tracked-risk merge
-demonstration remain outstanding. Live registry/AWS/browser integration was not
-run; Cargo resolution used a deterministic local registry. No skipped check is
-claimed as passed.
+verification remain outstanding. Next implementation step: connect a canonical
+repo/dependency/constraint incident to CI routing, with verified recheck inputs
+and healthy-state clearing, then complete the other native selection paths.
+The full gate must be completed before creating a PR. Live-registry incident
+reproduction and a fleet merge were not performed.
