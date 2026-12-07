@@ -495,14 +495,14 @@ const DELIVERED_FILES = ["src/billing/cap.ts"];
  *
  * The delivered-fix overlap check (Issue #5691) is answered from the compare
  * API: the base delivered {@link DELIVERED_FILES} and the branch changed
- * `branchFiles` (by default a disjoint file, so the PR is independent and
+ * `branchFiles` (by default only a docs file, so the PR is independent and
  * keeps the GitHub refresh).
  */
 async function strictRefreshPutCount(
   author: string,
   config: Partial<WorkerConfig>,
   seedOwner: boolean,
-  branchFiles: string[] = ["src/feature/report.ts"],
+  branchFiles: string[] = ["docs/notes.md"],
 ): Promise<number> {
   _resetMergeQueueMemo();
   const refresh = strictRefreshFixture(MERGE_QUEUE_REPO, "main", author);
