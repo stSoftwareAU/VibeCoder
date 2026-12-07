@@ -39,11 +39,11 @@ export const fleetAdvisorySpec: WorkflowSpec = {
   supportingFiles: [{
     path: "quality/fleet-advisory.js",
     source:
-      "https://raw.githubusercontent.com/stSoftwareAU/VibeCoder/87f1560fe058e79621132bf28a89ec44e810d407/quality/fleet-advisory.js",
-    sha256: "cf87b9cd9d9e21652532043ebf50f457e8ea631f81802603fbfde16fc1a1edf6",
+      "https://api.github.com/repos/stSoftwareAU/VibeCoder/git/blobs/12bd8c0f1f92407e15077185231a3dd828d81e31",
+    sha256: "38ef87e8f36f52d5c713a696f19addd0c6e69e503c87a9de2b2ead6321477c15",
   }],
   implementationNotes:
-    "Commit the gate snapshot in this repository. It runs without remote module imports. Configure `quality/dependency-audit.json` with the repository's `cargoMinimumAgeHours` when Cargo is present, any exact inventory exclusions, and `trustedAuthors` when adopting legacy issues from another fleet account. Deno reads its own adjacent deno.json/deno.jsonc minimum age. Preserve every deliberate dependency edit. Replace unconditional PR vulnerability-only audit gates with this qualification check; retain scanner-only reporting on a schedule if required. Require the qualification matrix checks under branch protection or the existing required Quality job, including unchanged lockfiles. A registry or scan failure remains a failure. This workflow does not replace native build/test checks.",
+    'Download the content-addressed blob with `gh api -H "Accept: application/vnd.github.raw+json" repos/stSoftwareAU/VibeCoder/git/blobs/12bd8c0f1f92407e15077185231a3dd828d81e31 > quality/fleet-advisory.js`, verify the published SHA-256, and commit the gate snapshot in this repository. It runs without remote module imports. Configure `quality/dependency-audit.json` with the repository\'s `cargoMinimumAgeHours` when Cargo is present, any exact inventory exclusions, and `trustedAuthors` when adopting legacy issues from another fleet account. Deno reads its own adjacent deno.json/deno.jsonc minimum age. Preserve every deliberate dependency edit. Replace unconditional PR vulnerability-only audit gates with this qualification check; retain scanner-only reporting on a schedule if required. Require the qualification matrix checks under branch protection or the existing required Quality job, including unchanged lockfiles. A registry or scan failure remains a failure. This workflow does not replace native build/test checks.',
   template: `name: Dependency qualification
 on:
   pull_request:

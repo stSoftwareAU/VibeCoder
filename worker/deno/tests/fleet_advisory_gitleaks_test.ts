@@ -78,10 +78,17 @@ Deno.test({
       const body = btoa(String.fromCharCode(...bytes));
       const header = ["-----BEGIN ", "PRIVATE KEY-----"].join("");
       const footer = ["-----END ", "PRIVATE KEY-----"].join("");
-      // No file/line-wide exclusion: the genuine key shares a minified line with the constants.
+      // Put the key on the final line of the exact exempt constant sequence.
+      const location = artifact.indexOf("const isPkcs8 = pem.includes(");
+      if (location < 0) {
+        throw new Error("bundled header-constant layout changed");
+      }
+      const end = artifact.indexOf("\n", location);
       await Deno.writeTextFile(
         file,
-        `${artifact.replaceAll("\n", "")} ${header}\n${body}\n${footer}`,
+        `${artifact.slice(0, end)} ${header}\n${body}\n${footer}${
+          artifact.slice(end)
+        }`,
       );
       const rejected = await scan();
       assertEquals(rejected.code, 1);

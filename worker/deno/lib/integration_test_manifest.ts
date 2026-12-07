@@ -174,6 +174,10 @@ export const INTEGRATION_TEST_FILES: readonly string[] = [
  */
 export const IN_GATE_SCRIPT_SUITES: ReadonlyMap<string, string> = new Map([
   [
+    "tests/fleet_advisory_gitleaks_test.ts",
+    "Runs the real pinned Gitleaks CLI against the distributed gate and a generated private key on the same line. Native configuration semantics cannot be established by a mock; retained in the gate to prevent a secret-scanning exception from suppressing real keys (Issue #5717).",
+  ],
+  [
     "tests/launcher_harness_reclaim_stub_test.ts",
     "runs the real run.sh through the shared harness to prove host cache " +
     "reclaim is intercepted before it can delete host caches; 2.87s for " +

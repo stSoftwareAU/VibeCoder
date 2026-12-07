@@ -1,8 +1,8 @@
 # Gitleaks configuration for VibeCoder.
 #
-# Extends the upstream default rule set and allowlists ONLY test files that
-# exist to exercise secret redaction against synthetic credentials, plus the
-# archived PR summaries that quote those same fixtures in prose:
+# Extends the upstream default rule set. Exceptions cover synthetic redaction
+# fixtures and their archived quotations, non-secret marker literals, and the
+# exact bundled PEM-header validation constants below. Test fixtures include:
 #
 #  - secret_redaction_test.ts (Issue #3203): fake PEM "private key"
 #    blocks fed to `redactSecrets()`.
@@ -238,4 +238,14 @@ description = "Exact bundled PEM-header validation constants (Issue #5717)"
 regexTarget = "match"
 regexes = [
   '''^-----BE[G]IN RSA PRIVATE KEY-----",n="-----END RSA PRIVATE KEY-----",r=e\.includes\(t\),o=e\.includes\("-----BE[G]IN PRIVATE KEY-----$''',
+]
+
+[[rules.allowlists]]
+description = "Exact unminified PEM-header validation constants (Issue #5717)"
+regexTarget = "match"
+regexes = [
+  '''^-----BE[G]IN RSA PRIVATE KEY-----";
+  const pemFooter = "-----END RSA PRIVATE KEY-----";
+  const isPkcs1 = pem\.includes\(pemHeader\);
+  const isPkcs8 = pem\.includes\("-----BE[G]IN PRIVATE KEY-----$''',
 ]

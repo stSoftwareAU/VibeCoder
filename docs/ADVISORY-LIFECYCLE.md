@@ -648,13 +648,20 @@ each affected repository. It has no runtime import from VibeCoder. Rebuild it
 from the source with Deno's native bundler, using the pinned toolchain:
 
 ```bash
-deno bundle --no-config --no-lock --platform=deno --minify \
+deno bundle --no-config --no-lock --platform=deno \
   worker/deno/fleet_advisory.ts -o quality/fleet-advisory.js
 ```
 
 The source modules remain the policy owners and their shared tests cover both
 worker commands and fleet dispatch. The snapshot lets each repository commit,
 review and run its own gate without a shared reusable action.
+
+Keep the snapshot unminified so source scanners can analyse individual functions.
+The gate-specific Gitleaks exceptions match the exact minified and unminified
+PEM-header validation constant sequences, matching the finding rather than its
+whole line or file. A native scanner contract test verifies that a generated
+private key sharing that line is still refused. Its explicit unit-budget
+exception pays for the real external engine; the global timing budget is unchanged.
 
 `setup workflow-sync` offers `dependency-qualification` to Deno or Rust
 repositories with a root `deno.lock` or `Cargo.lock`. The issue body supplies an

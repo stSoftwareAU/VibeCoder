@@ -524,6 +524,7 @@ run there, with the steps in the
 | Kind | What | Path | State |
 | ---- | ---- | ---- | ----- |
 | Drift test | this page's drift test | `worker/deno/tests/token_economizer_trial_docs_test.ts` | present |
+| Generated gate | Regenerate after removing TokenEconomizer configuration so the repository-owned advisory gate retains no embedded trial configuration | `quality/fleet-advisory.js` | present |
 | Doc link | the README Documentation-table row | `README.md` | present |
 | Doc link | the link in the RTK trial's related documentation | `docs/RTK-OUTPUT-TRIAL.md` | present |
 | Doc link | the link in the Repo-context trial's related documentation | `docs/REPO-CONTEXT-TRIAL.md` | present |
