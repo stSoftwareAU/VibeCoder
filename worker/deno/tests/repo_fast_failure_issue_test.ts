@@ -855,3 +855,35 @@ Deno.test("escalateRepeatCloneCorruption - a failed back-off edit warns but stil
   assertEquals(stub.issues.get(77)!.labels, ["needs-human"]);
   assertEquals(stub.issues.get(77)!.comments.length, 1);
 });
+
+Deno.test("recordRepoFastFailureTally - new phases and legacy evidence share one count without removing history", async () => {
+  const stub = createGhStub();
+  const now = 1_800_000_000;
+  const body = `${formatRepoFastFailureMarker(REPO)}\n\n**Backed off** at ${new Date(now * 1000).toISOString()}: 3 fast failures across the fleet in the last 24 h (threshold 3). Every host now skips ${REPO} until this issue is closed.\n\n${formatRepoFastFailureTallyBody(REPO, POLICY)}`;
+  stub.seedIssue(77, body);
+  const issue = stub.issues.get(77)!;
+  for (let i = 0; i < 3; i++) issue.comments.push({
+    author: "vibe-bot", createdAt: new Date((now - i) * 1000).toISOString(),
+    body: `${formatFastFailureCommentMarker({ host: "old-host", at: new Date((now - i) * 1000).toISOString(), issue: `${REPO}#7` })}\nadmin_only_repair after 12s: HTTP 404`,
+  });
+  for (let i = 1; i <= 3; i++) {
+    const recorded = await recordRepoFastFailureTally({ ...baseOpts(stub.ghFn), phase: "setup", machineId: "new-host", nowSeconds: () => now });
+    assert(recorded.action === "recorded");
+    assertEquals(recorded.count, i);
+    assertEquals(recorded.backedOff, i === 3);
+  }
+  assertEquals(issue.body, body);
+  assertEquals(issue.comments.length, 6);
+  assertEquals(issue.comments.slice(3).map((c) => parseFastFailureCommentMarker(c.body)?.phase), ["setup", "setup", "setup"]);
+});
+
+Deno.test("parseFastFailureCommentMarker - hostile attribute runs and quoted markers cannot become events", () => {
+  const marker = formatFastFailureCommentMarker({ host: "host", at: "2026-12-07T00:00:00Z", issue: `${REPO}#7`, phase: "setup" });
+  assertEquals(parseFastFailureCommentMarker(marker)?.phase, "setup");
+  for (const body of [
+    `<!-- vibe-fast-failure host="${"a".repeat(100_000)}!`,
+    `\`\`\`\n${marker}\n\`\`\``,
+    `> ${marker}`,
+    `worker wrapper\n\n${marker}`,
+  ]) assertEquals(parseFastFailureCommentMarker(body), undefined);
+});

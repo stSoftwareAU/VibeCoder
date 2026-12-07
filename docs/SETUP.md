@@ -355,6 +355,23 @@ audit-issue comment or close. Each line then counts `planned` instead of
 `applied` and lists the steps it `would apply`. A subcommand without a dry
 run refuses `--dry-run` rather than ignoring it and writing for real.
 
+**Finding repairs at run time.** A repository-admin finding uses the same
+hardener with the fleet token, scoped to its step. A review-count repair
+preserves merge methods, code-owner review, status checks, signatures and
+bypass actors. It completes only after reading the required value, including
+after a write. The setup-wide pass below still reconciles its broader policy.
+
+Ruleset reads keep the failing method, endpoint and id. A detail 404 triggers
+one refresh of the ruleset references and effective branch rules before a
+repair is planned. Organisation sources are read through
+`orgs/{org}/rulesets/{id}` and are not written by a finding repair. A 403/404
+alone leaves access or availability unknown; a fresh complete list can
+confirm a vanished id, and GitHub's explicit plan-limit message can identify
+unsupported rulesets. Inaccessible settings remain blocked. The finding's
+worker-authored blocker comment is reused while its fingerprint is unchanged
+and younger than seven days; changed read evidence, planned writes or token
+role allow a fresh decision. Historical comments remain after recovery.
+
 For each monitored repository, in order:
 
 1. **CODEOWNERS** — the default `.github/CODEOWNERS` writer runs against the

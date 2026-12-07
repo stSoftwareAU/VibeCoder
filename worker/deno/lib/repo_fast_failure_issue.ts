@@ -12,9 +12,8 @@
  * #2592 — never the worker repository), carrying a machine-readable marker
  * `<!-- VIBE_REPO_FAST_FAILURE_TALLY:<owner/repo> -->`. Every host that
  * records a fast failure for that repository posts one marker comment to
- * it: `<!-- vibe-fast-failure host="…" at="…" issue="…" -->`. The tally is
- * simply how many of those comments, from fleet-authored hosts, fall inside
- * the policy window.
+ * it with host, timestamp, issue and phase. The tally counts repository
+ * failures in the policy window; action refusals retain their own evidence.
  *
  * The module has exactly two states, never more:
  *
@@ -24,8 +23,10 @@
  *   `formatRepoFastFailureMarker` (the same back-off marker
  *   `repo_fast_failure_tracker.ts` already reads via
  *   `lookupFleetDiagnosticBackOffs`, Issue #2955) is added to the body.
- *   Every host then honours the back-off fleet-wide, and closing the issue
- *   releases it.
+ *   Every host honours the back-off fleet-wide. A complete trusted tally
+ *   releases its blocking effect when proven action refusals caused the
+ *   threshold; unknown events and repeat clone corruption retain the hold.
+ *   The issue and its comments remain as evidence; closing it also releases it.
  *
  * A tally-only body (no back-off marker yet) therefore does **not** put the
  * repository in the fleet-wide back-off set — only the second state does.
@@ -136,7 +137,7 @@ export function resolveRepoFastFailureTarget(repo: string): string {
 
 /** Characters outside this allowlist cannot appear in a marker attribute. */
 function sanitiseMarkerValue(value: string): string {
-  return (value ?? "").replace(/[^A-Za-z0-9_.:#/-]/g, "-");
+  return (value ?? "").replace(/[^A-Za-z0-9_.:+#/-]/g, "-");
 }
 
 /** One recorded fast-failure comment event. */
@@ -173,11 +174,11 @@ export function formatFastFailureCommentMarker(
     " -->";
 }
 
-/** The marker regex, anchored to the opener and closer of our own marker. */
+/** The complete first line written by the worker; quoted markers do not count. */
 const FAST_FAILURE_COMMENT_MARKER_RE =
   /^<!-- vibe-fast-failure host="([^"]*)" at="([^"]*)" issue="([^"]*)"(?: phase="([^"]*)")? -->$/;
 
-/** Parse a fast-failure comment marker out of a comment body, if present. */
+/** Parse the worker marker on line one, accepting legacy markers without a phase. */
 export function parseFastFailureCommentMarker(
   body: string,
 ): FastFailureCommentEvent | undefined {
@@ -225,7 +226,11 @@ export async function readRepoFastFailureTally(
   authors: AlertDedupAuthorOptions,
   log: (message: string) => void,
 ): Promise<RepoFastFailureTally> {
-  const raw = await fetchIssueCommentPages(diagnosticRepo, issueNumber, gh);
+  const raw = await fetchIssueCommentPages(diagnosticRepo, issueNumber, async (args) => {
+    const response = await gh(args);
+    if (!response.trim()) throw new Error(`empty comments response for ${diagnosticRepo}#${issueNumber}`);
+    return response;
+  });
   const rows = raw.map((entry) => {
     if (typeof entry !== "object" || entry === null) {
       throw new Error("malformed fast-failure tally comment");
@@ -265,6 +270,7 @@ export async function readRepoFastFailureTally(
       throw new Error("fast-failure tally timestamp is unreadable");
     }
     if (
+      at <= now + CLOCK_SKEW_ALLOWANCE_SECONDS &&
       isActionScopedFailurePhase(event.phase ?? legacyActionPhase(row.body))
     ) {
       tally.actionScoped++;
@@ -615,11 +621,10 @@ export async function recordRepoFastFailureTally(
         "--repo",
         targetRepo,
         "--json",
-        "body,comments",
+        "body",
       ]);
       const parsed = JSON.parse(raw) as {
         body?: string;
-        comments?: unknown;
       };
       body = parsed.body ?? "";
       tally = await readRepoFastFailureTally(

@@ -23,7 +23,7 @@
  * the finding, then the write, then a fresh read-only plan to verify it. A
  * refusal is diagnosed with read-only GETs into one precise, deduplicated
  * blocker record, and the identical write is never repeated until the planned
- * write or the token's role changes, or the record is
+ * write, diagnosed reads or the token's role changes, or the record is
  * {@link ADMIN_REPAIR_BLOCKER_RECHECK_DAYS} days old.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
@@ -238,14 +238,14 @@ export type AdminRepairBlockerKind =
   | "token-lacks-admin"
   // the ruleset is an organisation ruleset
   | "ruleset-inherited"
-  // PUT rulesets/{id} refused and GET repos/{repo}/rulesets/{id} now fails NotFound
+  // a detail read is NotFound and a fresh complete list confirms the id is absent
   | "stale-ruleset-id"
-  // POST rulesets refused and the rulesets list is NotFound or Permission
+  // GitHub explicitly identifies a plan limitation; 403/404 alone is not evidence
   | "rulesets-unsupported"
-  // POST rulesets refused (no repository ruleset to edit) and the list reads fine
+  // creation was refused and a fresh complete list confirms no rulesets exist
   | "ruleset-missing"
   // the read-only plan itself was refused (a surface read failed 403/404, or the
-  // finding's own step was held) while the token's role is capable or unreadable; no write sent
+  // finding's own step was held), or verification could not observe the setting
   | "read-refused"
   // any other repository or token refusal
   | "write-refused";
@@ -262,7 +262,7 @@ const BLOCKER_KINDS: readonly AdminRepairBlockerKind[] = [
 
 /**
  * How long a recorded blocker suppresses the identical write. The fingerprint
- * covers only the finding, the token's role and the planned writes, so a
+ * covers the finding, token role and planned writes or diagnosed reads, so a
  * change the plan cannot see (rulesets becoming available on the plan, an
  * organisation ruleset removed) is rechecked with one write at most weekly.
  */
@@ -273,7 +273,7 @@ export interface AdminRepairBlocker {
   kind: AdminRepairBlockerKind;
   findingId: string;
   detail: string;
-  /** SHA-256 hex of the finding, the token's role and the planned writes. */
+  /** SHA-256 hex of the finding, token role and planned writes or diagnosed reads. */
   fingerprint: string;
 }
 
@@ -327,7 +327,7 @@ export function adminRepairBlockerComment(
     `- Finding: ${blocker.findingId}\n` +
     `- Blocker: ${blocker.kind}\n` +
     `- Detail: ${blocker.detail}\n\n` +
-    `The worker will not repeat this write until the planned write or the token's role changes (it re-plans read-only on each claim) or this record is ${ADMIN_REPAIR_BLOCKER_RECHECK_DAYS} days old. A newly diagnosed blocker still steps the failed-once ladder.`;
+    `The worker will not repeat this write until the planned write, diagnosed read evidence or the token's role changes (it re-plans read-only on each claim) or this record is ${ADMIN_REPAIR_BLOCKER_RECHECK_DAYS} days old. A newly diagnosed blocker still steps the failed-once ladder.`;
 }
 
 /**
@@ -534,8 +534,8 @@ function unchangedBlocker(
  * shows up before any write. It is recorded as one blocker, fingerprinted over
  * the finding, the token's role and the refused reads, so an unchanged refusal
  * is skipped rather than re-planned into the same failure. A token below the
- * needed role is `token-lacks-admin`; otherwise, including a role that could
- * not be read, it is `read-refused`, naming the refused reads.
+ * needed role is `token-lacks-admin`; ruleset evidence can identify inheritance,
+ * a vanished id or explicit plan limitations. Ambiguous access stays refused.
  */
 async function planRefusalBlocker(
   repo: string,

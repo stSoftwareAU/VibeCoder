@@ -1400,3 +1400,30 @@ Deno.test("recordRepoFastFailure - admin-repair events do not touch other reposi
     assertEquals((await backedOffRepos(options)).size, 0);
   });
 });
+
+Deno.test("recordRepoFastFailure - action history survives mutations without evicting setup evidence or keeping a stale diagnostic", async () => {
+  await withWorkDir(async (workDir) => {
+    const now = 1_800_000_000;
+    const options = { workDir, hostname: HOST, nowSeconds: clockAt(now) };
+    for (let i = 0; i < 3; i++) await record(workDir, now - 100 - i);
+    for (let i = 0; i < 25; i++) await record(workDir, now - i, { phase: "admin_only_repair" });
+    const states = await loadRepoFastFailureStates(options);
+    assertEquals(states.map((s) => [s.count, s.backedOff]), [[3, true]]);
+    const stored = await readRepoFastFailureFile(workDir, HOST);
+    assert(typeof stored !== "string");
+    assertEquals(stored.repos[REPO]!.failures.filter((e) => e.phase === "setup").length, 3);
+    assertEquals(stored.repos[REPO]!.failures.filter((e) => e.phase === "admin_only_repair").length, 20);
+
+    const otherRepo = "stSoftwareAU/action-only";
+    await record(workDir, now, { repo: otherRepo, phase: "admin_only_repair" });
+    const attached = await recordRepoFastFailureDiagnostic({ ...options, repo: otherRepo, diagnosticRepo: otherRepo, diagnosticIssue: 99 });
+    assert(attached.ok);
+    const newSetup = await record(workDir, now, { repo: otherRepo });
+    assertEquals(newSetup.count, 1);
+    assertEquals(newSetup.backedOff, false);
+    assertEquals(newSetup.diagnosticIssue, undefined);
+    const history = await readRepoFastFailureFile(workDir, HOST);
+    assert(typeof history !== "string");
+    assertEquals(history.repos[otherRepo]!.failures.map((e) => e.phase).sort(), ["admin_only_repair", "setup"]);
+  });
+});

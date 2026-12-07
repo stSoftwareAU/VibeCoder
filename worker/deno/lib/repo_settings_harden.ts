@@ -68,8 +68,8 @@
  * Every step is planned from the CURRENT settings (nothing is written that
  * already holds), shown in dry-run, and applied only under `--apply`.
  * `hardenRepo` runs the whole read-plan-apply pass for one repository and
- * never throws; a read that fails with anything but a 404 is a `failed`
- * result and plans nothing (Issue #2626).
+ * never throws. Ruleset reads retain 403/404 as failed evidence; other optional
+ * surfaces can treat a 404 as absent (Issue #2626).
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
@@ -1595,14 +1595,12 @@ async function applyRulesetReviews(
   step: HardenStep,
   gh: GhCommandFn,
 ): Promise<HardenResult> {
+  const branch = step.endpoint.replace(/^rulesets\//, "");
   let request: NonNullable<HardenResult["request"]> = {
     method: "GET",
-    endpoint: `repos/${repo}/rules/branches/${
-      encodeURIComponent(step.endpoint.replace(/^rulesets\//, ""))
-    }`,
+    endpoint: `repos/${repo}/rules/branches/${encodeURIComponent(branch)}`,
   };
   try {
-    const branch = step.endpoint.replace(/^rulesets\//, "");
     // Every ruleset that puts a pull_request rule on the branch, read live:
     // a name never decides it (Issue #2685), and more than one may carry it.
     const rules = JSON.parse(
@@ -1840,8 +1838,8 @@ type SurfaceRead<T> =
   | { ok: false; detail: string };
 
 /**
- * One settings read (Issue #2626): a 404 is an absent surface, any other
- * error is a failure — never a silent `undefined` a plan could be built on.
+ * One settings read: optional surfaces may treat 404 as absent. Rules APIs
+ * require an affirmative response, so their 404 remains a failed read.
  */
 async function readSurface<T>(
   gh: GhCommandFn,

@@ -17,18 +17,18 @@ import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import {
   backedOffRepos,
   recordRepoFastFailure,
+  loadRepoFastFailureStates,
+  resolveRepoFastFailurePolicy,
 } from "../lib/repo_fast_failure_tracker.ts";
 import { createLogger } from "../lib/logger.ts";
 import { _resetGhSpawnRunner, _setGhSpawnRunner } from "../lib/gh_spawn.ts";
 import type { RunOutcome } from "../lib/run_outcome.ts";
-import { loadRepoFastFailureStates } from "../lib/repo_fast_failure_tracker.ts";
 import {
   formatFastFailureCommentMarker,
   formatRepoFastFailureMarker,
   formatRepoFastFailureTallyBody,
   parseFastFailureCommentMarker,
 } from "../lib/repo_fast_failure_issue.ts";
-import { resolveRepoFastFailurePolicy } from "../lib/repo_fast_failure_tracker.ts";
 import { envFrom } from "./support/env_lookup.ts";
 
 const REPO = "org/broken";
@@ -257,7 +257,7 @@ Deno.test("fast-failure deps - findNextIssue releases an action-only legacy back
       }\n${phase} after 12s: gh: Not Found (HTTP 404)`,
       user: { login: "test-user" },
     }));
-    const gh = async (args: string[]): Promise<string> => {
+    const gh = async (args: readonly string[]): Promise<string> => {
       if (args[0] === "search") {
         return JSON.stringify([{
           number: 99,

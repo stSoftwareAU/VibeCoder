@@ -51,6 +51,7 @@ function service(cache: string) {
     listed: true,
     inherited: false,
     orgError: undefined as Error | undefined,
+    roleError: undefined as Error | undefined,
     branchEmpty: false,
     detailError: undefined as Error | undefined,
     listError: undefined as Error | undefined,
@@ -179,6 +180,7 @@ function service(cache: string) {
         }),
       readGitHub: async (endpoint) => {
         try {
+          if (endpoint === `repos/${REPO}` && state.roleError) throw state.roleError;
           return { ok: true, value: JSON.parse(await gh(["api", endpoint])) };
         } catch (error) {
           return {
@@ -412,5 +414,33 @@ Deno.test("hardenRepo - a stale reference is refreshed within one apply pass", a
       state.ruleset.rules![0]!.parameters!.required_approving_review_count,
       1,
     );
+  });
+});
+
+Deno.test("admin ruleset repair - a role read refusal is repository state while a local read fault remains a worker fault", async () => {
+  for (const code of [403, 404]) {
+    await withService(async ({ state, repair }) => {
+      state.roleError = new Error(`gh: Resource not accessible (HTTP ${code})`);
+      const refused = await repair();
+      assert(!refused.ok && refused.error instanceof RepoAdminBlockedError);
+      assertEquals(refused.error.blocker.kind, "read-refused");
+      assertStringIncludes(refused.error.message, `HTTP ${code}`);
+      assertEquals(state.writes, []);
+      const again = await repair([refused.error.blocker]);
+      assert(!again.ok && again.error instanceof RepoAdminBlockedError);
+      assertEquals(again.error.unchanged, true);
+      state.roleError = undefined;
+      const recovered = await repair([refused.error.blocker]);
+      assert(recovered.ok, recovered.ok ? "" : recovered.error.message);
+      assertEquals(state.writes.length, 1);
+    });
+  }
+  await withService(async ({ state, repair }) => {
+    state.roleError = new Error("malformed permissions response");
+    const fault = await repair();
+    assert(!fault.ok);
+    assertEquals(fault.error instanceof RepoAdminBlockedError, false);
+    assertStringIncludes(fault.error.message, "malformed permissions response");
+    assertEquals(state.writes, []);
   });
 });
