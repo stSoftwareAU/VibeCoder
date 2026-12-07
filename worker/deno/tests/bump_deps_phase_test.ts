@@ -74,6 +74,7 @@ function makeBumpDeps(overrides: Partial<BumpDepsDeps> = {}): BumpDepsDeps {
   return {
     fileExists: () => Promise.resolve(true),
     runScript: () => Promise.resolve({ exitCode: 0, output: "" }),
+    checkpointWorkingTree: () => Promise.resolve({ ok: true, value: undefined }),
     getModifiedFiles: () => Promise.resolve([]),
     revertWorkingTree: () => Promise.resolve(),
     getHeadSha: (): Promise<Result<string>> =>
@@ -1084,3 +1085,4 @@ Deno.test(
     assertStringIncludes(joined, "it cannot be parsed");
   },
 );
+

@@ -95,8 +95,8 @@ export interface BumpInfo {
   /** Commit SHA of the bump commit. Only set when `status === "applied"`. */
   sha?: string;
   /**
-   * HEAD SHA before the bump commit was created. Captured so the audit
-   * gate can `git reset --hard` back to it without inspecting the log.
+   * Exact pre-refresh HEAD, including checkpointed deliberate working edits.
+   * The quality fallback reverts the optional bump commit without rewinding it.
    * Only set when `status === "applied"`.
    */
   beforeBumpSha?: string;
@@ -137,6 +137,8 @@ export interface BumpDepsParams {
 export interface BumpDepsDeps {
   /** True when `path` exists and is a regular file. */
   fileExists: (path: string) => Promise<boolean>;
+  /** Commit pending deliberate edits before the optional bump; no push. */
+  checkpointWorkingTree: (cwd: string) => Promise<Result<void>>;
   /** Run the script, capturing combined stdout+stderr. */
   runScript: (
     cwd: string,
@@ -402,9 +404,8 @@ export function buildBumpAppliedNote(info: BumpInfo | undefined): string {
 /**
  * Run the per-repo bump-deps script and classify the outcome.
  *
- * Always returns a populated `BumpInfo` — never throws. Failures from
- * git or the script itself are folded into the `status`/`output` fields
- * so the calling phase can decide how to proceed.
+ * Returns a populated `BumpInfo` for optional refresh failures. A failed
+ * rollback throws: continuing with an unknown working graph is unsafe.
  */
 export async function runBumpDeps(
   params: BumpDepsParams,
@@ -450,16 +451,36 @@ export async function runBumpDeps(
     VIBE_BUMP_QUARANTINE_HOURS: String(quarantineHours),
   };
 
-  // Capture HEAD before running so we can record `beforeBumpSha` on
-  // success — used by the audit gate to revert cheaply.
+  // Keep deliberate PR edits outside the optional bump commit and its revert.
+  const checkpoint = await deps.checkpointWorkingTree(params.repoPath);
+  if (!checkpoint.ok) {
+    return {
+      status: "rejected_by_script", files: [], output: "",
+      rejectionReason: `Pre-refresh checkpoint failed; the bump was not run: ${checkpoint.error.message}`,
+    };
+  }
+
+  // The exact saved graph, including deliberate working edits.
+
   const beforeShaResult = await deps.getHeadSha(params.repoPath);
-  const beforeSha = beforeShaResult.ok ? beforeShaResult.value : undefined;
+  if (!beforeShaResult.ok) {
+    return {
+      status: "rejected_by_script", files: [], output: "",
+      rejectionReason: `Could not capture the pre-refresh commit; the bump was not run: ${beforeShaResult.error.message}`,
+    };
+  }
+  const beforeSha = beforeShaResult.value;
 
   const { exitCode, output } = await deps.runScript(
     params.repoPath,
     scriptPath,
     env,
   );
+
+  const afterSha = await deps.getHeadSha(params.repoPath);
+  if (!afterSha.ok || afterSha.value !== beforeSha) {
+    throw new Error("Dependency refresh changed HEAD or HEAD could not be verified; automatic rollback refused");
+  }
 
   if (exitCode !== 0) {
     const files = await deps.getModifiedFiles(params.repoPath);

@@ -161,15 +161,6 @@ function registryLabel(registry: BumpedSpecifier["registry"]): string {
   return registry;
 }
 
-/** Crates.io lookups that could not be resolved, so the bump waits. */
-function deferredCrates(
-  verdicts: readonly BumpAgeVerdict[],
-): BumpAgeVerdict[] {
-  return verdicts.filter((v) =>
-    v.indeterminate && v.specifier.registry === "crates"
-  );
-}
-
 /**
  * Pure age evaluator: decide whether a specifier clears the window.
  *
@@ -279,7 +270,7 @@ export async function auditBumpedSpecifiers(
 
   const blocked = verdicts.filter((v) => !v.eligible && !v.indeterminate);
   const indeterminate = verdicts.filter((v) => v.indeterminate);
-  const deferred = deferredCrates(indeterminate);
+  const deferred = indeterminate;
   return {
     verdicts,
     blocked,
@@ -319,7 +310,7 @@ function buildAuditReason(
   }
   if (deferred.length > 0) {
     parts.push(
-      `The bump is deferred to the next cycle because a crates.io publish ` +
+      `The bump is deferred to the next cycle because a registry publish ` +
         `time could not be resolved for ${deferred.length} dependency ` +
         `version(s): ${deferred.map((v) => v.reason).join(" ")}`,
     );
@@ -349,7 +340,7 @@ export async function auditBumpDiff(
     deps,
     cutoffMs,
   );
-  const deferred = deferredCrates(aged.indeterminate);
+  const deferred = aged.indeterminate;
   return {
     ...aged,
     unverifiable: scan.unverifiable,
