@@ -417,6 +417,9 @@ export function buildCycleCallbackContext(
     claimsTaken: cycle.claimsTaken,
     endReason: cycle.endReason,
     fleetSummary: cycle.fleetSummary,
+    ...(cycle.providerAvailability === undefined
+      ? {}
+      : { providerAvailability: cycle.providerAvailability }),
     ...(hostPark !== undefined ? { hostPark } : {}),
   };
 }

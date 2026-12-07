@@ -32,13 +32,36 @@ export interface RecordAutomaticProviderOutageOptions {
   readonly retryAt?: number;
 }
 
+export type AutomaticProviderAvailability =
+  | `candidate:${string}`
+  | "unavailable";
+
+let automaticProviderAvailability: AutomaticProviderAvailability | undefined;
+
+/** The latest automatic-routing result, without credentials or quota details. */
+export function latestAutomaticProviderAvailability():
+  | AutomaticProviderAvailability
+  | undefined {
+  return automaticProviderAvailability;
+}
+
+/** Record whether automatic routing found an eligible candidate. */
+export function recordAutomaticProviderAvailability(
+  value: AutomaticProviderAvailability | undefined,
+): void {
+  automaticProviderAvailability = value;
+}
+
 let automaticRoutingActive = false;
 const outages = new Map<string, AutomaticProviderOutage>();
 
 /** Enable/disable outage recording for this process. */
 export function setAutomaticProviderRoutingActive(active: boolean): void {
   automaticRoutingActive = active;
-  if (!active) outages.clear();
+  if (!active) {
+    outages.clear();
+    automaticProviderAvailability = undefined;
+  }
 }
 
 /** Whether the automatic router is active for the current worker process. */
@@ -93,4 +116,5 @@ export function clearAutomaticProviderOutage(provider: string): void {
 export function resetAutomaticProviderState(): void {
   automaticRoutingActive = false;
   outages.clear();
+  automaticProviderAvailability = undefined;
 }

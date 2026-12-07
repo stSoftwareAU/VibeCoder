@@ -601,6 +601,128 @@ Deno.test("run_core callbacks - an idle cycle fires the cycle heartbeat (Issue #
   assertEquals(cycles[0]!.claimsTaken, 0);
 });
 
+Deno.test("a host-wide provider usage pause is reported before waiting", async () => {
+  const events: string[] = [];
+  const time = clock();
+  const deps = createMockDeps({
+    ...time,
+    isRateLimitActive: () => Promise.resolve(true),
+    getRateLimitBlockKind: () => Promise.resolve("usage"),
+    getRateLimitRemainingSeconds: () => Promise.resolve(0),
+    sleep: () => {
+      events.push("sleep");
+      time.burnCycle();
+      return Promise.resolve();
+    },
+    runCycleCallback: (cycle) => {
+      events.push(cycle.providerAvailability ?? "unknown");
+      return Promise.resolve();
+    },
+  });
+  await runCycle(deps, 1);
+  assertEquals(events.slice(0, 2), ["unavailable", "sleep"]);
+});
+
+Deno.test("an exhausted provider with no healthy fallback is reported before retrying", async () => {
+  const events: string[] = [];
+  const time = clock();
+  const deps = createMockDeps({
+    ...time,
+    checkClaudeHealth: () =>
+      Promise.resolve({ ok: true, value: { healthy: false, exitCode: 3 } }),
+    sleep: () => {
+      events.push("sleep");
+      time.burnCycle();
+      return Promise.resolve();
+    },
+    runCycleCallback: (cycle) => {
+      events.push(cycle.providerAvailability ?? "unknown");
+      return Promise.resolve();
+    },
+  });
+  await runCycle(deps, 1);
+  assertEquals(events.slice(0, 2), ["unavailable", "sleep"]);
+});
+
+Deno.test("a pinned provider can report recovery after its health check", async () => {
+  const cycles: Array<string | undefined> = [];
+  const time = clock();
+  const deps = createMockDeps({
+    ...time,
+    findNextIssue: () => {
+      time.burnCycle();
+      return Promise.resolve({ ok: true, value: null });
+    },
+    runCycleCallback: (cycle) => {
+      cycles.push(cycle.providerAvailability);
+      return Promise.resolve();
+    },
+  });
+  await runCycle(deps, 1);
+  assertEquals(cycles[0], "available");
+});
+
+Deno.test("cycle callback reports an exhausted provider pool even during a GitHub pause", async () => {
+  const cycles: Array<string | undefined> = [];
+  const time = clock();
+  const deps = createMockDeps({
+    ...time,
+    isRateLimitActive: () => Promise.resolve(true),
+    getRateLimitRemainingSeconds: () => Promise.resolve(0),
+    providerAvailability: () => "unavailable",
+    sleep: () => {
+      time.burnCycle();
+      return Promise.resolve();
+    },
+    runCycleCallback: (cycle) => {
+      cycles.push(cycle.providerAvailability);
+      return Promise.resolve();
+    },
+  });
+  await runCycle(deps, 1);
+  assertEquals(cycles[0], "unavailable");
+});
+
+Deno.test("a candidate does not claim recovery during a GitHub pause before its health check", async () => {
+  const cycles: Array<string | undefined> = [];
+  const time = clock();
+  const deps = createMockDeps({
+    ...time,
+    isRateLimitActive: () => Promise.resolve(true),
+    getRateLimitRemainingSeconds: () => Promise.resolve(0),
+    providerAvailability: () => "candidate:codex",
+    sleep: () => {
+      time.burnCycle();
+      return Promise.resolve();
+    },
+    runCycleCallback: (cycle) => {
+      cycles.push(cycle.providerAvailability);
+      return Promise.resolve();
+    },
+  });
+  await runCycle(deps, 1);
+  assertEquals(cycles[0], undefined);
+});
+
+Deno.test("cycle callback reports a candidate available only after a health check", async () => {
+  const cycles: Array<string | undefined> = [];
+  const time = clock();
+  const deps = createMockDeps({
+    ...time,
+    providerAvailability: () => "candidate:codex",
+    findNextIssue: () => {
+      time.burnCycle();
+      return Promise.resolve({ ok: true, value: null });
+    },
+    runCycleCallback: (cycle) => {
+      cycles.push(cycle.providerAvailability);
+      return Promise.resolve();
+    },
+  });
+  await runCycle(deps, 1);
+  assertEquals(cycles[0], "available");
+});
+
 Deno.test("run_core callbacks - the terminal run carries the run's CodeGraph figures (Issue #2162)", async () => {
   const { runs, runIssueCallbacks } = recorder();
   const time = clock();
