@@ -1142,15 +1142,6 @@ for (
       let savedHead = "";
       runtime.runScript = async (cwd) => {
         savedHead = (await gitOk(["rev-parse", "HEAD"], cwd)).trim();
-        assertEquals(
-          (await gitOk([
-            "show",
-            "-s",
-            "--format=%(trailers:key=Vibe-Coder-Run-Id,valueonly)",
-            savedHead,
-          ], cwd)).trim(),
-          getRunId(),
-        );
         await Deno.writeTextFile(
           `${cwd}/deno.json`,
           '{"imports":{"dep":"npm:dep@1.2.0"}}',
@@ -1228,6 +1219,15 @@ for (
         "preserve ignored state",
       );
       assertEquals(await gitOk(["status", "--porcelain"], repoPath), "");
+      assertEquals(
+        (await gitOk([
+          "show",
+          "-s",
+          "--format=%(trailers:key=Vibe-Coder-Run-Id,valueonly)",
+          savedHead,
+        ], repoPath)).trim(),
+        getRunId(),
+      );
     } finally {
       await Deno.remove(root, { recursive: true });
     }
