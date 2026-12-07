@@ -70,6 +70,8 @@ export interface PatchCandidate {
 
 export interface SecurityException {
   scope: string;
+  /** Exact release authorised by the maintainer; never a package-wide waiver. */
+  version: string;
   authorisedBy: string;
   evidenceUrl: string;
 }
@@ -141,6 +143,7 @@ function verdictFor(
 function validException(input: SuitabilityInput): boolean {
   const e = input.exception;
   return !!e &&
+    typeof e.version === "string" && parseSemver(e.version) !== null &&
     [e.scope, e.authorisedBy, e.evidenceUrl].every((v) => v.trim() !== "") &&
     e.evidenceUrl.startsWith("https://") && e.scope === input.dependencyKey;
 }
@@ -191,7 +194,8 @@ export function assessFixSuitability(input: SuitabilityInput): FixSuitability {
   }
 
   const dated = candidates.filter((c) =>
-    verdictFor(c, 0, nowMs) === "eligible"
+    verdictFor(c, 0, nowMs) === "eligible" &&
+    c.version === input.exception?.version
   );
   if (validException(input) && dated.length > 0) {
     const c = newest(dated);

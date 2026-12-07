@@ -5,16 +5,17 @@
  * Usage:
  *   deno run --allow-read --allow-run --allow-net --allow-env worker/deno/mod.ts advisory-track \
  *     --repo owner/repo --locks worker/deno/deno.lock[,more] \
- *     [--cargo-minimum-age-hours <hours>] [--review-interval-hours 168] [--trusted-author <login>]
+ *     [--cargo-minimum-age-hours <hours>] [--review-interval-hours 168] [--trusted-author <login[,login]>]
  *
  * --cargo-minimum-age-hours is required when --locks includes a Cargo.lock
  * (Cargo has no native minimum release age). Locks are deno.lock or Cargo.lock.
  *
  * Config-optional. Exits non-zero (success false) if a scan or `gh` call fails.
  */
-import type { Command, CommandResult } from "../types.ts";
+import type { Command, CommandResult, WorkerConfig } from "../types.ts";
 import {
   type AdvisoryTrackResult,
+  advisoryTrustedAuthors,
   runAdvisoryTrack,
   runGh,
 } from "../lib/advisory_track.ts";
@@ -34,6 +35,7 @@ export const advisoryTrackCommand: Command = {
     "Reconcile deduplicated advisory tracking issues from a fresh scan (Issue #5717)",
   async execute(
     args: Record<string, unknown>,
+    config: WorkerConfig,
   ): Promise<CommandResult<AdvisoryTrackResult>> {
     const rawInterval = numericFlagText(args["review-interval-hours"]);
     const interval = rawInterval === undefined || rawInterval === ""
@@ -68,7 +70,10 @@ export const advisoryTrackCommand: Command = {
       locks: str(args["locks"]),
       reviewIntervalHours: interval,
       cargoMinimumAgeHours: cargoAge,
-      trustedAuthor: str(args["trusted-author"]),
+      trustedAuthor: advisoryTrustedAuthors([
+        ...(config.serviceAccounts ?? []),
+        ...(config.fleetPrAuthors ?? []),
+      ], str(args["trusted-author"])).join(","),
     }, {
       readTextFile: (path) => Deno.readTextFile(path),
       osv: defaultOsvScanDeps(),

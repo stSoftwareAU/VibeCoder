@@ -46,6 +46,10 @@ import { ADVISORY_TRACK_FAILURE_MARKER } from "./failure_diagnosis.ts";
 import { guardedLabelArgs } from "./guarded_issue_labels.ts";
 import { isLabelAlreadyExistsError } from "./label_operations.ts";
 import { getLabelColour } from "../setup/label_definitions.ts";
+import {
+  isFleetAuthor,
+  resolveFleetMaintenanceAuthorSet,
+} from "./fleet_authors.ts";
 
 export interface GhResult {
   code: number;
@@ -85,6 +89,19 @@ export const DEFAULT_TRUSTED_AUTHORS = [
   "app/github-actions",
   "github-actions[bot]",
 ];
+
+/** Configured fleet identities plus Actions; an explicit CLI list replaces the set. */
+export function advisoryTrustedAuthors(
+  fleet: readonly string[] = [],
+  explicit?: string,
+): string[] {
+  return resolveFleetMaintenanceAuthorSet({
+    githubUser: "",
+    fleetPrAuthors: explicit === undefined
+      ? [...DEFAULT_TRUSTED_AUTHORS, ...fleet]
+      : explicit.split(","),
+  });
+}
 
 /** Budget for one `gh` call; the chokepoint clamps it to the run timeline. */
 const GH_TIMEOUT_MS = 60_000;
@@ -166,7 +183,7 @@ export async function listTrackedAdvisories(
           `issue ${issue.number} author.login is missing or invalid`,
         );
       }
-      if (!trusted.includes(issue.author.login)) continue;
+      if (!isFleetAuthor(issue.author.login, [...trusted])) continue;
       const marker = parseTrackingMarker(issue.body ?? "") ??
         parseLegacyAlertTracking(repo, issue.body ?? "", issue.createdAt);
       if (
@@ -338,10 +355,10 @@ export async function runAdvisoryTrack(
         "advisory-track: --cargo-minimum-age-hours (a non-negative number) is required when --locks includes a Cargo.lock",
     };
   }
-  const trusted = options.trustedAuthor !== undefined &&
-      options.trustedAuthor.trim() !== ""
-    ? [options.trustedAuthor.trim()]
-    : DEFAULT_TRUSTED_AUTHORS;
+  const trusted = advisoryTrustedAuthors(
+    [],
+    options.trustedAuthor?.trim() || undefined,
+  );
 
   try {
     // Local input errors are reported before contacting GitHub. Each scanned

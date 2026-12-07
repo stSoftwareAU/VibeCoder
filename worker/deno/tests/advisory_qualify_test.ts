@@ -379,6 +379,23 @@ Deno.test("minimumAgeResolverFromConfig handles each form", () => {
   );
 });
 
+Deno.test("qualification honours the configured JSONC minimum age", async () => {
+  const config =
+    '{\n// Preserve the repository age\n"minimumDependencyAge": {"age": "P2D", "exclude": ["npm:@stsoftware/*"],},\n}';
+  const files = {
+    "base/deno.lock": lock(["lodash@4.17.20"]),
+    "cand/deno.lock": lock(["lodash@4.17.20"]),
+    "deno.json": config,
+  };
+  const deps = makeDeps(files, fakeOsv(HITS, 200, FIXABLE_VULN), {}, {
+    "4.17.21": "2026-12-02T00:00:00Z",
+  });
+  const result = await runAdvisoryQualify(OPTIONS, deps);
+  assertEquals(result.success, true);
+  assertStringIncludes(result.message, "no suitable fix: too-young");
+  assertStringIncludes(result.message, "eligible 2026-12-04T00:00:00.000Z");
+});
+
 Deno.test("same versions with a new upstream dependency path fail qualification", async () => {
   const graph = (newPath: boolean, integrity = "a") =>
     JSON.stringify({

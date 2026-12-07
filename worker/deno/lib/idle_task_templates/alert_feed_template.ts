@@ -66,7 +66,10 @@ import {
 } from "../idle_task_template.ts";
 import { runGhCommand as defaultGhCommand } from "../github.ts";
 import { guardedLabelArgs } from "../guarded_issue_labels.ts";
-import type { AlertDedupAuthorOptions } from "../alert_dedup_authors.ts";
+import {
+  type AlertDedupAuthorOptions,
+  resolveAlertDedupAuthors,
+} from "../alert_dedup_authors.ts";
 import { hasFleetAuthoredOpenIssueTitled } from "../idle_task_wrapper_dedup.ts";
 import { loadPrompt as defaultLoadPrompt } from "../prompt_manager.ts";
 import {
@@ -105,7 +108,7 @@ import {
 } from "../advisory_identity.ts";
 import type { TrackedAdvisory } from "../advisory_lifecycle.ts";
 import {
-  DEFAULT_TRUSTED_AUTHORS,
+  advisoryTrustedAuthors,
   type GhRunner,
   listTrackedAdvisories,
 } from "../advisory_track.ts";
@@ -695,7 +698,12 @@ export function createAlertFeedTemplate(
         const tracked = await listTrackedAdvisories(
           opts.repo,
           ghRunner,
-          DEFAULT_TRUSTED_AUTHORS,
+          advisoryTrustedAuthors(
+            await resolveAlertDedupAuthors(
+              dedupAuthors,
+              (message) => console.warn(message),
+            ),
+          ),
         );
         const { untracked, trackedBy } = splitLifecycleTrackedAlerts(
           dependabot.alerts,

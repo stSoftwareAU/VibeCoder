@@ -30,6 +30,9 @@
  * See commands/version.ts for a simple example.
  */
 
+import { parseArgs } from "./lib/command_args.ts";
+export { parseArgs } from "./lib/command_args.ts";
+
 import { resolveHostConfigPath } from "./lib/host_config_path.ts";
 import { loadConfig, validateConfig } from "./lib/config.ts";
 import {
@@ -436,49 +439,6 @@ export function createDefaultRegistry(): CommandRegistry {
   registry.register(upgradeCommand);
 
   return registry;
-}
-
-/**
- * Parse command-line arguments into a structured format.
- *
- * @param args - Raw command-line arguments
- * @returns Parsed command name and arguments
- */
-export function parseArgs(
-  args: string[],
-): { command: string; args: Record<string, unknown> } {
-  if (args.length === 0) {
-    return { command: "help", args: {} };
-  }
-
-  const command = args[0]!;
-  const parsedArgs: Record<string, unknown> = {};
-
-  for (let i = 1; i < args.length; i++) {
-    const arg = args[i]!;
-
-    if (arg.startsWith("--")) {
-      const key = arg.slice(2);
-      const nextArg = args[i + 1];
-
-      // Check if next arg is a value or another flag
-      // Use explicit undefined check — empty string "" is a valid value
-      if (nextArg !== undefined && !nextArg.startsWith("--")) {
-        // Try to parse as JSON for complex values
-        try {
-          parsedArgs[key] = JSON.parse(nextArg);
-        } catch {
-          parsedArgs[key] = nextArg;
-        }
-        i++; // Skip the value
-      } else {
-        // Flag without value = true
-        parsedArgs[key] = true;
-      }
-    }
-  }
-
-  return { command, args: parsedArgs };
 }
 
 /**

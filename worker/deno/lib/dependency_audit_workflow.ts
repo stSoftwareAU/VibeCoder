@@ -11,6 +11,12 @@
  */
 
 import { readOnBlock } from "./workflow_trigger_scanner.ts";
+import {
+  commandIndex,
+  reachableCommands,
+  removeQuotes,
+} from "./shell_command_words.ts";
+import { parseArgs } from "./command_args.ts";
 
 // deno-lint-ignore no-explicit-any
 type Workflow = any;
@@ -191,6 +197,30 @@ export function checkTrackingJob(workflow: Workflow): string[] {
   }
   if (!stepRuns(job).some((r) => r.includes("advisory-track"))) {
     out.push("advisory-tracking does not run advisory-track");
+  }
+  const invocations = stepRuns(job).flatMap((run) => reachableCommands(run))
+    .map(({ words }) => words.map(removeQuotes))
+    .filter((words) =>
+      words[commandIndex(words)] === "deno" && words.includes("advisory-track")
+    );
+  const requiredAuthors = [
+    "app/github-actions",
+    "github-actions[bot]",
+    "vibecoderst",
+  ];
+  if (
+    invocations.length === 0 || invocations.some((words) => {
+      const parsed = parseArgs(words.slice(words.indexOf("advisory-track")))
+        .args["trusted-author"];
+      const raw = typeof parsed === "string" ? parsed : "";
+      const authors = raw.split(",").map((value) => value.trim().toLowerCase());
+      return authors.length !== requiredAuthors.length ||
+        requiredAuthors.some((author) => !authors.includes(author));
+    })
+  ) {
+    out.push(
+      "advisory-tracking must execute advisory-track with --trusted-author covering exactly Actions and VibeCoderST legacy writers",
+    );
   }
   // Only the tracking job and deno-audit's notifier may hold issues: write.
   for (const [name, j] of Object.entries(jobs)) {

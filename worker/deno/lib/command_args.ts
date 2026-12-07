@@ -1,5 +1,5 @@
 /**
- * Command-specific argument types and validation (Issue #630).
+ * Command argument parsing, types and validation (Issue #630).
  *
  * Provides typed argument interfaces for each command and validation
  * functions that return Result types for consistent error handling.
@@ -8,6 +8,49 @@
  */
 
 import type { Result } from "../types.ts";
+
+/**
+ * Parse command-line arguments into a structured format.
+ *
+ * @param args - Raw command-line arguments
+ * @returns Parsed command name and arguments
+ */
+export function parseArgs(
+  args: string[],
+): { command: string; args: Record<string, unknown> } {
+  if (args.length === 0) {
+    return { command: "help", args: {} };
+  }
+
+  const command = args[0]!;
+  const parsedArgs: Record<string, unknown> = {};
+
+  for (let i = 1; i < args.length; i++) {
+    const arg = args[i]!;
+
+    if (arg.startsWith("--")) {
+      const key = arg.slice(2);
+      const nextArg = args[i + 1];
+
+      // Check if next arg is a value or another flag
+      // Use explicit undefined check — empty string "" is a valid value
+      if (nextArg !== undefined && !nextArg.startsWith("--")) {
+        // Try to parse as JSON for complex values
+        try {
+          parsedArgs[key] = JSON.parse(nextArg);
+        } catch {
+          parsedArgs[key] = nextArg;
+        }
+        i++; // Skip the value
+      } else {
+        // Flag without value = true
+        parsedArgs[key] = true;
+      }
+    }
+  }
+
+  return { command, args: parsedArgs };
+}
 
 // =============================================================================
 // Assess Clarity Args

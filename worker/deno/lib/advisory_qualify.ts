@@ -48,6 +48,7 @@ import {
 import { type OsvScanDeps, scanPackagesWithOsv } from "./osv_advisory_scan.ts";
 import { errorText } from "./default_branch_ancestry.ts";
 import { redactSecrets } from "./secret_redaction.ts";
+import { stripJsonc } from "./jsonc.ts";
 
 export interface AdvisoryQualifyOptions {
   baseLock?: string;
@@ -129,7 +130,7 @@ export function minimumAgeResolverFromConfig(
 ): (packageName: string) => number | null {
   let config: unknown;
   try {
-    config = JSON.parse(configText);
+    config = JSON.parse(stripJsonc(configText));
   } catch (error: unknown) {
     throw new Error(`deno.json is not valid JSON: ${errorText(error)}`);
   }

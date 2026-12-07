@@ -64,8 +64,9 @@ Behaviour of each job:
   aliases (case-insensitive), and the alert's package maps
   to the issue's dependency key through `dependabotDependencyKey` (Dependabot
   `npm` to `npm:<package>`, `rust` to `crates.io:<crate>`; other ecosystems are
-  never matched). Only issues by the tracker's trusted logins
-  (`app/github-actions`, `github-actions[bot]`) count, read through
+  never matched). Only issues by trusted Actions logins
+  (`app/github-actions`, `github-actions[bot]`) and configured fleet maintenance
+  accounts count, compared case-insensitively and read through
   `listTrackedAdvisories`, the function `advisory-track` uses. The scan summary
   names the tracking issue's number. The listing is read only when a Dependabot
   alert is npm or rust with a recognised advisory id; if it fails or reaches its
@@ -173,8 +174,17 @@ does not turn an unknown assessment into a successful qualification.
 
 Before writing, the tracker requires a recognised repository visibility
 (`PUBLIC`, `PRIVATE` or `INTERNAL`) and a complete issue listing with valid
-numbers, bodies and authors. Unknown visibility and omitted required fields
+numbers, bodies, authors and labels on recognised tracking issues. Legacy
+adoption also requires a valid GitHub creation date. Unknown visibility and omitted required fields
 fail the run before any issue changes.
+
+`advisory-track` includes configured `service_accounts` and `fleet_pr_authors`
+alongside Actions writers. `--trusted-author` accepts a comma-separated explicit
+replacement list. VibeCoder's scheduled workflow supplies both Actions login
+forms and `VibeCoderST`, the legacy fleet writer. Its workflow validator checks
+the effective CLI value using the same argument parser as the worker, including
+line continuations and repeated flags; quoted examples and unreachable commands
+cannot satisfy the requirement.
 
 Before scanning, `advisory-track` pins the current default-branch revision
 through GitHub and compares the local lockfiles and Deno age configurations
@@ -254,7 +264,7 @@ The rules run in this order, and the first that applies decides:
    backport does not outrank a higher eligible version.
 5. An authorised scoped exception gives `suitable` with
    `via: "authorised-exception"`. The exception needs a `scope` equal to the
-   dependency key, non-blank `authorisedBy` and `evidenceUrl`, and an
+   dependency key and exact candidate `version`, non-blank `authorisedBy` and `evidenceUrl`, and an
    `evidenceUrl` starting with `https://`. It waives the age rule only: the
    candidate must still be compatible, have a valid semantic version and have
    a verified publication date no later than the scan.

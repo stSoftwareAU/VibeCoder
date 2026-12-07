@@ -362,7 +362,10 @@ function validWorkflow(): any {
         if:
           "${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}",
         permissions: { contents: "read", issues: "write" },
-        steps: [{ run: "deno run mod.ts advisory-track --repo x/y" }],
+        steps: [{
+          run:
+            "deno run mod.ts advisory-track --repo x/y --trusted-author app/github-actions,github-actions[bot],VibeCoderST",
+        }],
       },
     },
   };
@@ -394,6 +397,38 @@ Deno.test("synthetic valid workflows pass every invariant", () => {
   assertEquals(findPullRequestTarget(wf), []);
   assertEquals(findPullRequestTarget(q), []);
   assertEquals(checkDenoAuditNotPrGate(wf), []);
+});
+
+Deno.test("tracking job retains Actions and fleet legacy authors on reachable commands", () => {
+  const authors = "app/github-actions,github-actions[bot],VibeCoderST";
+  for (
+    const run of [
+      `deno run mod.ts advisory-track --trusted-author '${authors}'`,
+      `deno run mod.ts advisory-track \\\n  --trusted-author \\\n  "${authors}"`,
+      `# The identity below includes legacy fleet writers\n# and Actions writers.\ndeno run mod.ts advisory-track --trusted-author ${authors}`,
+      `deno run mod.ts advisory-track --trusted-author mallory --trusted-author ${authors}`,
+    ]
+  ) {
+    const wf = validWorkflow();
+    wf.jobs["advisory-tracking"].steps = [{ run }];
+    assertEquals(checkTrackingJob(wf), []);
+  }
+  for (
+    const run of [
+      "deno run mod.ts advisory-track",
+      "deno run mod.ts advisory-track --trusted-author app/github-actions,github-actions[bot]",
+      `deno run mod.ts advisory-track --trusted-author=${authors}`,
+      `deno run mod.ts advisory-track --trusted-author ${authors} --trusted-author mallory`,
+      `deno run mod.ts advisory-track --trusted-author '${authors},mallory'`,
+      `echo 'deno run mod.ts advisory-track --trusted-author ${authors}'`,
+      `if false; then deno run mod.ts advisory-track --trusted-author '${authors}'; fi`,
+      `# deno run mod.ts advisory-track --trusted-author '${authors}'`,
+    ]
+  ) {
+    const wf = validWorkflow();
+    wf.jobs["advisory-tracking"].steps = [{ run }];
+    assert(checkTrackingJob(wf).some((m) => m.includes("trusted-author")), run);
+  }
 });
 
 Deno.test("invariant (a) - quality.yml must call the qualification, unfiltered, under gate", () => {

@@ -239,6 +239,7 @@ jobs:
             --allow-run=gh --allow-read --allow-env \
             worker/deno/mod.ts advisory-track \
             --repo "$REPO" \
+            --trusted-author 'app/github-actions,github-actions[bot],VibeCoderST' \
             --locks worker/deno/deno.lock,container/deno-seed/deno.lock
 
   generate-sbom:

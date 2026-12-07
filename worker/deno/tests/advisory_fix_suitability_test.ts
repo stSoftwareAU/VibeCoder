@@ -189,6 +189,7 @@ Deno.test("no minimum makes a fresh patch suitable", () => {
 Deno.test("an authorised exception makes a too-young patch suitable", () => {
   const exception = {
     scope: "npm:left-pad",
+    version: "1.2.4",
     authorisedBy: "security-lead",
     evidenceUrl: "https://example.test/advisory/1",
   };
@@ -203,14 +204,46 @@ Deno.test("an authorised exception makes a too-young patch suitable", () => {
   );
 });
 
+Deno.test("an emergency exception authorises only the approved package version", () => {
+  const exception = {
+    scope: "npm:left-pad",
+    version: "1.2.4",
+    authorisedBy: "security-lead",
+    evidenceUrl: "https://example.test/approval",
+  };
+  const result = assessFixSuitability(
+    input({
+      exception,
+      candidates: [youngPatch, { ...youngPatch, version: "1.3.0" }],
+    }),
+  );
+  assertEquals(result, {
+    kind: "suitable",
+    version: "1.2.4",
+    publishedAt: youngPatch.publishedAt,
+    via: "authorised-exception",
+  });
+  assertEquals(
+    assessFixSuitability(
+      input({
+        exception: { ...exception, version: "1.2.3" },
+        candidates: [youngPatch],
+      }),
+    ),
+    youngSuitabilityResult,
+  );
+});
+
 Deno.test("an exception for another scope or non-https evidence is ignored", () => {
   const otherScope = {
     scope: "npm:other-pkg",
+    version: "1.2.4",
     authorisedBy: "security-lead",
     evidenceUrl: "https://example.test/advisory/1",
   };
   const httpEvidence = {
     scope: "npm:left-pad",
+    version: "1.2.4",
     authorisedBy: "security-lead",
     evidenceUrl: "http://example.test/advisory/1",
   };
@@ -231,6 +264,7 @@ Deno.test("an exception for another scope or non-https evidence is ignored", () 
 Deno.test("an exception never makes an incompatible patch suitable", () => {
   const exception = {
     scope: "npm:left-pad",
+    version: "2.0.0",
     authorisedBy: "security-lead",
     evidenceUrl: "https://example.test/advisory/1",
   };
@@ -247,6 +281,17 @@ Deno.test("an exception never makes an incompatible patch suitable", () => {
       candidate: "2.0.0",
       candidatePublishedAt: "2026-12-02T00:00:00Z",
       eligibleAt: null,
+    },
+  );
+  assertEquals(
+    assessFixSuitability(
+      input({ candidates: [{ ...major, compatible: true }], exception }),
+    ),
+    {
+      kind: "suitable",
+      version: "2.0.0",
+      publishedAt: "2026-12-02T00:00:00Z",
+      via: "authorised-exception",
     },
   );
 });
@@ -319,6 +364,7 @@ Deno.test("unknown publication dates cannot qualify even without an age floor", 
 Deno.test("an exception cannot authorise an unpublished candidate", () => {
   const exception = {
     scope: "npm:left-pad",
+    version: "1.2.4",
     authorisedBy: "maintainer",
     evidenceUrl: "https://example.test/approval",
   };

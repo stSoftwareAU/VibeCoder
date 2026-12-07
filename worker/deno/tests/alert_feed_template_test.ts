@@ -699,9 +699,11 @@ function trackerIssue(
 async function runLifecycle(
   alerts: DependabotAlert[],
   store: Parameters<typeof makeIssueStore>[0] = {},
+  fleetAuthors: string[] = [],
 ) {
   const fake = makeIssueStore(store);
   const t = createAlertFeedTemplate({
+    dedupAuthors: { fleetAuthors },
     ghCommandFn: fake.gh,
     loadPromptFn: okPrompt,
     ensureLabelFn: okLabel,
@@ -750,6 +752,21 @@ Deno.test("alert-feed lifecycle dedup - skips a tracked advisory, files the rest
     [77, filed.number],
   );
   assertEquals(fake.issuesIn(OTHER_REPO), []);
+});
+
+Deno.test("alert-feed lifecycle dedup trusts configured sibling writers", async () => {
+  const { result, alertIssues } = await runLifecycle(
+    [dependabotAlert({ ghsaId: "GHSA-2222-3333-4444" })],
+    {
+      issues: [
+        trackerIssue(77, "release-bot", "npm:lodash", ["GHSA-2222-3333-4444"]),
+      ],
+    },
+    ["ReLeAsE-bot"],
+  );
+  assertEquals(result.ok, true);
+  assertEquals(alertIssues.length, 0);
+  assertStringIncludes(result.summary, "already tracked by advisory issue #77");
 });
 
 Deno.test("alert-feed lifecycle dedup - an untrusted tracker author does not suppress", async () => {

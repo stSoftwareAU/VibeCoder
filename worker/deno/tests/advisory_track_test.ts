@@ -339,11 +339,24 @@ Deno.test("legacy adoption refuses missing first-seen evidence without filing", 
 });
 
 Deno.test("tracker adopts a configured fleet author's legacy issue alongside Actions writers", async () => {
-  const h = harness({issues: [{number: 7, body: legacyBody(), author: {login: "release-bot"}, createdAt: "2026-10-01T00:00:00Z"}]});
-  const result = await runAdvisoryTrack({...OPTIONS, trustedAuthor: "app/github-actions,ReLeAsE-bot"}, h.deps);
+  const h = harness({
+    issues: [{
+      number: 7,
+      body: legacyBody(),
+      author: { login: "release-bot" },
+      createdAt: "2026-10-01T00:00:00Z",
+    }],
+  });
+  const result = await runAdvisoryTrack({
+    ...OPTIONS,
+    trustedAuthor: "app/github-actions,ReLeAsE-bot",
+  }, h.deps);
   assertEquals(result.success, true);
   assertEquals([...h.store.keys()], [7]);
-  assertEquals(parseTrackingMarker(h.open()[0]!.body)?.firstSeen, "2026-10-01T00:00:00Z");
+  assertEquals(
+    parseTrackingMarker(h.open()[0]!.body)?.firstSeen,
+    "2026-10-01T00:00:00Z",
+  );
 });
 
 Deno.test("a new no-patch advisory creates a deferred issue with a recheck date", async () => {
