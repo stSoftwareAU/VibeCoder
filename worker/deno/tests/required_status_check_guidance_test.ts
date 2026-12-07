@@ -179,6 +179,7 @@ Deno.test("issueBody/issueBodyPartial - every security spec carries the guidance
     const checkName = checkNamesFromWorkflow(
       spec.template,
       spec.suggestedFilename,
+      spec.requiredCheckJobs,
     )[0]!;
     assertCarriesGuidance(issueBody(spec, CATALOGUE_PINS), checkName);
     assertCarriesGuidance(

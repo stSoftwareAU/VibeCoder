@@ -1504,6 +1504,7 @@ Deno.test("workflow_auditor - known root prerequisites remain inapplicable after
   assertEquals(result.ok, true);
   if (!result.ok) return;
   assertEquals(result.value.notApplicable.map((spec) => spec.id), [
+    "dependency-qualification",
     "cargo-audit",
     "cargo-upgrade",
     "cargo-quality",

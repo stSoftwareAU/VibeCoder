@@ -233,7 +233,10 @@ deno run --allow-env worker/deno/mod.ts help
 `setup workflow-sync` audits each monitored repository against the
 canonical workflow specifications in
 `worker/deno/lib/workflow_definitions.ts` and raises an issue for every
-spec whose detection patterns are absent. Each spec ships with a ready-to-paste
+spec whose required capabilities are absent. Most specs use detection patterns;
+the dependency-qualification spec checks supported YAML structure and reachable
+commands, plus the presence of its repository-owned gate file.
+Each spec ships with a ready-to-paste
 template, so a newly onboarded repo inherits the same CI baseline as
 the rest of the fleet.
 
@@ -249,8 +252,14 @@ Universal specs (applied to every repo regardless of language) include:
 Language-specific specs cover Rust, Deno, Node, Java, and Bash projects;
 see `WORKFLOW_SPECS` in `workflow_definitions.ts` for the complete list.
 Templates that run a project tool from the checkout root require a matching
-root marker before workflow sync files an issue. Cargo specs require a root
-`Cargo.toml`; Rust reported only by GitHub's language byte counts is not
+root marker before workflow sync files an issue. Cargo tool specs require a root
+`Cargo.toml`; the Deno/Rust `dependency-qualification` spec instead requires a
+root `deno.lock` or `Cargo.lock`. Its body supplies an immutable gate snapshot
+and checksum for the target repository to commit, with explicit Cargo age and
+legacy writer configuration where needed. PR qualification covers unchanged
+lockfiles and names a stable aggregate required check; scheduled reporting has
+separate write permissions. See [Advisory lifecycle](ADVISORY-LIFECYCLE.md#repository-owned-fleet-entry-point).
+Rust reported only by GitHub's language byte counts is not
 enough. Repository-wide scans remain eligible for nested projects: ShellCheck
 scans `.` and Java Dependency Check uses `path: .`. Java dependency updates
 use Dependabot's root `/` directory and are split by build system: the Maven

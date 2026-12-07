@@ -1,10 +1,14 @@
 /** Per-repository qualification: distribute a snapshot, never a central runtime gate. */
 import type { WorkflowSpec } from "./workflow_definitions.ts";
 import { pinnedAction } from "./pinned_actions.ts";
-import { assessFleetAdvisoryWorkflow, FLEET_ADVISORY_GROUPS } from "./fleet_advisory_workflow.ts";
+import {
+  assessFleetAdvisoryWorkflow,
+  FLEET_ADVISORY_GROUPS,
+} from "./fleet_advisory_workflow.ts";
 import tools from "../../../container/tools.json" with { type: "json" };
 
-const deno = tools.images.find((image) => image.provides.includes("deno"))!.tag.replace("bin-", "");
+const deno = tools.images.find((image) => image.provides.includes("deno"))!.tag
+  .replace("bin-", "");
 const rust = tools.toolchains.find((tool) => tool.id === "rust")!.version;
 const setup = `      - uses: ${pinnedAction("denoland/setup-deno")}
         with:
@@ -34,10 +38,12 @@ export const fleetAdvisorySpec: WorkflowSpec = {
   requiredCheckJobs: ["qualification"],
   supportingFiles: [{
     path: "quality/fleet-advisory.js",
-    source: "https://raw.githubusercontent.com/stSoftwareAU/VibeCoder/d0fde20e8e0435dbd38ad571513513ba2ffcd8d4/quality/fleet-advisory.js",
+    source:
+      "https://raw.githubusercontent.com/stSoftwareAU/VibeCoder/d0fde20e8e0435dbd38ad571513513ba2ffcd8d4/quality/fleet-advisory.js",
     sha256: "c47a1867674111d8a97c3b622f97a9d7a19ea6bdf4a307480446a47a175337df",
   }],
-  implementationNotes: "Commit the gate snapshot in this repository. It runs without remote module imports. Configure `quality/dependency-audit.json` with the repository's `cargoMinimumAgeHours` when Cargo is present, any exact inventory exclusions, and `trustedAuthors` when adopting legacy issues from another fleet account. Deno reads its own adjacent deno.json/deno.jsonc minimum age. Preserve every deliberate dependency edit. Replace unconditional PR vulnerability-only audit gates with this qualification check; retain scanner-only reporting on a schedule if required. Require the qualification matrix checks under branch protection or the existing required Quality job, including unchanged lockfiles. A registry or scan failure remains a failure. This workflow does not replace native build/test checks.",
+  implementationNotes:
+    "Commit the gate snapshot in this repository. It runs without remote module imports. Configure `quality/dependency-audit.json` with the repository's `cargoMinimumAgeHours` when Cargo is present, any exact inventory exclusions, and `trustedAuthors` when adopting legacy issues from another fleet account. Deno reads its own adjacent deno.json/deno.jsonc minimum age. Preserve every deliberate dependency edit. Replace unconditional PR vulnerability-only audit gates with this qualification check; retain scanner-only reporting on a schedule if required. Require the qualification matrix checks under branch protection or the existing required Quality job, including unchanged lockfiles. A registry or scan failure remains a failure. This workflow does not replace native build/test checks.",
   template: `name: Dependency qualification
 on:
   pull_request:

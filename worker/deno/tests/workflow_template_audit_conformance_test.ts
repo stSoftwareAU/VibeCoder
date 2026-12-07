@@ -364,7 +364,9 @@ Deno.test(
       );
       assertEquals(
         concurrency["cancel-in-progress"],
-        spec.id === "dependency-qualification" ? "${{ github.event_name == 'pull_request' }}" : true,
+        spec.id === "dependency-qualification"
+          ? "${{ github.event_name == 'pull_request' }}"
+          : true,
         `${spec.id}: concurrency group must cancel superseded runs`,
       );
     }

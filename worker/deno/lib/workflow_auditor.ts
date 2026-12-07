@@ -246,7 +246,12 @@ async function fetchWorkflowContent(
   runner: (cmd: string[]) => Promise<CommandOutput>,
   localRepoPath?: string,
 ): Promise<Result<string | undefined, string>> {
-  return await fetchRepositoryContent(repo, `.github/workflows/${filename}`, runner, localRepoPath);
+  return await fetchRepositoryContent(
+    repo,
+    `.github/workflows/${filename}`,
+    runner,
+    localRepoPath,
+  );
 }
 
 /** Read a required repository file; only an explicit 404 establishes absence. */
@@ -536,7 +541,8 @@ export async function auditRepoWorkflows(
     }
 
     for (const [foundIn, content, groups] of sources) {
-      const missingGroups = spec.assessWorkflow?.(content) ?? findMissingGroups(content, groups);
+      const missingGroups = spec.assessWorkflow?.(content) ??
+        findMissingGroups(content, groups);
       const satisfiedCount = totalGroups - missingGroups.length;
       if (satisfiedCount > bestSatisfiedCount) {
         bestSatisfiedCount = satisfiedCount;
@@ -547,11 +553,20 @@ export async function auditRepoWorkflows(
 
     if (bestSatisfiedCount > 0 && spec.supportingFiles) {
       for (const file of spec.supportingFiles) {
-        const result = await fetchRepositoryContent(repo, file.path, runner, options.localRepoPath);
+        const result = await fetchRepositoryContent(
+          repo,
+          file.path,
+          runner,
+          options.localRepoPath,
+        );
         if (!result.ok) return result;
         if (result.value === undefined || result.value.trim() === "") {
           const group = spec.detectionPatternGroups[totalGroups - 1]!;
-          if (!bestMissingGroups.some((g) => g === group || g.join("|") === group.join("|"))) {
+          if (
+            !bestMissingGroups.some((g) =>
+              g === group || g.join("|") === group.join("|")
+            )
+          ) {
             bestMissingGroups = [...bestMissingGroups, group];
             bestSatisfiedCount--;
           }

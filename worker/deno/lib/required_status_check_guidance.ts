@@ -84,7 +84,9 @@ export function checkNamesFromWorkflow(
 
   const name = workflowName === "" ? fallbackName : workflowName;
   if (jobs.length === 0) return [name];
-  const required = requiredJobIds === undefined ? jobs : jobs.filter((job) => requiredJobIds.includes(job.id));
+  const required = requiredJobIds === undefined
+    ? jobs
+    : jobs.filter((job) => requiredJobIds.includes(job.id));
   if (requiredJobIds?.some((id) => !jobs.some((job) => job.id === id))) {
     throw new Error("required workflow job is absent from the template");
   }

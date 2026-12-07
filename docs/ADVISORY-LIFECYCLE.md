@@ -120,8 +120,10 @@ Behaviour of each job:
   lifecycle does not track. OSV supplies lifecycle findings; scheduled
   `deno audit` is an independent disclosure detector.
 - VibeCoder itself has no `Cargo.lock`, so its own workflows list only the two
-  Deno inventories. No Rust fleet workflow template invokes these commands yet:
-  the fleet `cargo-audit` template still runs plain `cargo audit`.
+  Deno inventories. The fleet `dependency-qualification` template supports Deno
+  and Rust repositories with a root lockfile. The older `cargo-audit` template
+  still runs plain `cargo audit`; the new sync instructions require replacing
+  unconditional PR vulnerability gates when adopting qualification.
 - A retained yanked crate is qualified as described under
   [Retained yanked crates](#retained-yanked-crates), but its tracked registry
   finding is printed only and no tracking issue is filed for it, because
@@ -649,6 +651,30 @@ deno bundle --no-config --no-lock --platform=deno --minify \
 The source modules remain the policy owners and their shared tests cover both
 worker commands and fleet dispatch. The snapshot lets each repository commit,
 review and run its own gate without a shared reusable action.
+
+`setup workflow-sync` offers `dependency-qualification` to Deno or Rust
+repositories with a root `deno.lock` or `Cargo.lock`. The issue body supplies an
+immutable source URL and SHA-256 for the snapshot and tells the implementing PR
+to commit it locally. Repositories with only nested projects are not selected
+by this catalogue entry yet. Once installed, discovery includes nested tracked
+inventories and unions the base and candidate paths; exclusions come from the
+base policy. Adding or removing a whole inventory currently fails closed when
+the corresponding checkout cannot be read.
+
+The template runs on every non-draft PR without lockfile path filters. The
+matrix has `fail-fast: false`; a stable `qualification` job checks both
+discovery and matrix success so missing, skipped or failed work cannot make
+that required check green. PR jobs have read-only tokens. Scheduled and
+default-branch manual reporting has `issues: write` and a non-cancelling shared
+concurrency group. There is no post-merge validation job.
+
+`fleet_advisory_workflow.ts` assesses the supported YAML structure and reachable
+commands rather than accepting a tool name in a comment. The auditor also
+checks that the repository's local snapshot is present and non-empty; it does
+not verify its contents or hash. Unknown file reads fail the audit. Both missing
+and partial sync requests include the snapshot, policy and migration steps.
+Required-check guidance names the stable aggregate job instead of reporting
+jobs or changing matrix names.
 
 ## Optional refresh transaction
 

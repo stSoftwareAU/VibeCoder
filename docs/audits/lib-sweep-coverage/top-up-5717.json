@@ -23,6 +23,8 @@
     "worker/deno/lib/deno_lock_inventory.ts",
     "worker/deno/lib/dependency_audit_workflow.ts",
     "worker/deno/lib/fleet_advisory.ts",
+    "worker/deno/lib/fleet_advisory_template.ts",
+    "worker/deno/lib/fleet_advisory_workflow.ts",
     "worker/deno/lib/osv_advisory_scan.ts"
   ],
   "sweptAt": "015d6a37e8e0dea8ead436b12b7e8ba2728d339b"

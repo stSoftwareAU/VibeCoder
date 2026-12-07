@@ -262,17 +262,24 @@ function categoryLabel(spec: WorkflowSpec): string {
  */
 function requiredCheckGuidance(spec: WorkflowSpec): string {
   if (spec.category !== "security") return "";
-  const checkNames = checkNamesFromWorkflow(spec.template, specRepoPath(spec), spec.requiredCheckJobs);
+  const checkNames = checkNamesFromWorkflow(
+    spec.template,
+    specRepoPath(spec),
+    spec.requiredCheckJobs,
+  );
   return `\n${requiredStatusCheckSection(checkNames)}\n`;
 }
 
 /** Supporting artefacts are committed by each repository, alongside its workflow. */
 function supportingFileGuidance(spec: WorkflowSpec): string {
-  const files = spec.supportingFiles?.map((file) =>
-    `- Copy [the immutable snapshot](${file.source}) to \`${file.path}\`; verify SHA-256 \`${file.sha256}\` before committing it.`
-  ).join("\n") ?? "";
+  const files =
+    spec.supportingFiles?.map((file) =>
+      `- Copy [the immutable snapshot](${file.source}) to \`${file.path}\`; verify SHA-256 \`${file.sha256}\` before committing it.`
+    ).join("\n") ?? "";
   if (!files && !spec.implementationNotes) return "";
-  return `### Repository-owned gate files\n\n${files}\n\n${spec.implementationNotes ?? ""}\n\n`;
+  return `### Repository-owned gate files\n\n${files}\n\n${
+    spec.implementationNotes ?? ""
+  }\n\n`;
 }
 
 /**
@@ -463,7 +470,11 @@ export function issueBodyPartial(
 
 ### Current status
 
-The **${spec.name}** workflow appears to be partially configured in \`${filePath}\`. ${spec.assessWorkflow ? "The auditor checks the supported workflow structure and reachable commands. An alternative implementation needs its own equivalent validation before treating it as present." : 'The auditor checks each capability by substring-matching a finite list of expected patterns, so a "not detected" entry below may also mean the workflow is configured correctly via an alternative implementation that is not in the auditor\'s pattern list. Please review before treating the gap as a real one — and close this issue as not-applicable if every capability is in fact present via an unlisted alternative.'}
+The **${spec.name}** workflow appears to be partially configured in \`${filePath}\`. ${
+    spec.assessWorkflow
+      ? "The auditor checks the supported workflow structure and reachable commands. An alternative implementation needs its own equivalent validation before treating it as present."
+      : 'The auditor checks each capability by substring-matching a finite list of expected patterns, so a "not detected" entry below may also mean the workflow is configured correctly via an alternative implementation that is not in the auditor\'s pattern list. Please review before treating the gap as a real one — and close this issue as not-applicable if every capability is in fact present via an unlisted alternative.'
+  }
 
 ### Capabilities detected
 
