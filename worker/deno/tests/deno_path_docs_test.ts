@@ -76,7 +76,7 @@ Deno.test("TROUBLESHOOTING.md documents the bump status a failed deno pre-flight
       Promise.resolve({ exitCode: 1, output: "ERROR: deno is required" }),
     getModifiedFiles: () => Promise.resolve(["deno.lock"]),
     revertWorkingTree: () => Promise.resolve(),
-    getHeadSha: () => Promise.resolve({ ok: true, value: "deadbeef" }),
+    savePreRefreshGraph: () => Promise.resolve({ ok: true, value: "deadbeef" }),
     commitFiles: () => Promise.resolve({ ok: true, value: "cafebabe" }),
     auditBumpedVersions: () => Promise.resolve(emptyBumpAgeAudit()),
     readConfiguredAge: () => Promise.resolve({ kind: "absent" }),

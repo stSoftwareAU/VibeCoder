@@ -76,7 +76,7 @@ function makeDeps(overrides: Partial<BumpDepsDeps> = {}): BumpDepsDeps {
     runScript: () => Promise.resolve({ exitCode: 0, output: "" }),
     getModifiedFiles: () => Promise.resolve([]),
     revertWorkingTree: () => Promise.resolve(),
-    getHeadSha: (): Promise<Result<string>> =>
+    savePreRefreshGraph: (): Promise<Result<string>> =>
       Promise.resolve({ ok: true, value: "deadbeef" }),
     commitFiles: (): Promise<Result<string>> =>
       Promise.resolve({ ok: true, value: "cafebabe" }),
@@ -158,7 +158,8 @@ Deno.test(
           Promise.resolve({ exitCode: 0, output: "bumped 2 deps" }),
         getModifiedFiles: () =>
           Promise.resolve(["package.json", "package-lock.json"]),
-        getHeadSha: () => Promise.resolve({ ok: true, value: "111aaa" }),
+        savePreRefreshGraph: () =>
+          Promise.resolve({ ok: true, value: "111aaa" }),
         commitFiles: (cwd, files, message) => {
           commits.push({ cwd, files, message });
           return Promise.resolve({ ok: true, value: "222bbb" });
@@ -934,4 +935,36 @@ Deno.test("runBumpDeps exports the configured window so the script selects an ag
   assertEquals(result.status, "applied");
   assertEquals(working, "5.6.1");
   assertEquals(committed, "5.6.1");
+});
+
+Deno.test("a failed pre-refresh checkpoint prevents the optional script running", async () => {
+  let invoked = false;
+  const result = await runBumpDeps(
+    { repoPath: "/unused" },
+    makeDeps({
+      savePreRefreshGraph: () =>
+        Promise.resolve({
+          ok: false,
+          error: new Error("checkpoint hook refused"),
+        }),
+      runScript: () => {
+        invoked = true;
+        throw new Error("unsafe invocation");
+      },
+    }),
+  );
+  assertEquals(result.status, "rejected_by_script");
+  assertStringIncludes(result.rejectionReason ?? "", "checkpoint hook refused");
+  assertEquals(invoked, false);
+  const control = await runBumpDeps(
+    { repoPath: "/unused" },
+    makeDeps({
+      runScript: () => {
+        invoked = true;
+        return Promise.resolve({ exitCode: 0, output: "already eligible" });
+      },
+    }),
+  );
+  assertEquals(control.status, "noop");
+  assertEquals(invoked, true);
 });

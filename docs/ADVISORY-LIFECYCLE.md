@@ -530,3 +530,32 @@ ones. Tests inject all four.
 - Observations merge with `mergeObservations`. A group takes the suitability of
   an `unknown` member if there is one, else of a `suitable` member, else the
   first `no-suitable-fix`. The most demanding member decides.
+
+## Optional refresh transaction
+
+The existing `runBumpDeps` path checkpoints pending tracked and non-ignored
+untracked work before invoking the repository's native bump script. This
+includes deliberate PR dependency changes. A script, age or commit rejection
+restores the saved graph; an unreadable working tree, changed HEAD during
+restoration or failed restoration stops the run. Ignored files, other branches,
+stashes, reflogs and local configuration are not cleaned or reset.
+
+The optional bump remains its own commit. The existing quality fallback reverts
+that commit and runs the same quality gate once. Passing the restored graph
+permits substantive delivery; required remediation, unknown results and
+unrelated failures still have to pass their required checks. A generic bump
+script does not describe independent update groups, so this path rolls its
+changes back together rather than guessing which transitive edits can be kept.
+
+```mermaid
+flowchart LR
+    A[Deliberate working graph] --> S[Checkpoint]
+    S --> U[One optional native refresh]
+    U -->|script or age rejection| R[Restore saved graph]
+    U --> B[Separate bump commit]
+    B --> Q[Required gates]
+    Q -->|failure| V[Revert bump and revalidate]
+    R --> G[Required gates]
+    V -->|passes| P[Substantive delivery]
+    V -->|fails| F[Remain blocked]
+```

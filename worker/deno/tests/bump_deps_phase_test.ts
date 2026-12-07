@@ -19,7 +19,7 @@
  * Australian English used throughout (behaviour, organisation, etc.).
  */
 
-import { assertEquals, assertStringIncludes } from "@std/assert";
+import { assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import {
   buildBumpScriptEnv,
   createBumpDepsRuntimeDeps,
@@ -29,7 +29,9 @@ import {
 } from "../lib/phases/bump_deps_phase.ts";
 import { emptyEnv, envFrom } from "./support/env_lookup.ts";
 import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
-import type { BumpDepsDeps } from "../lib/bump_deps.ts";
+import { type BumpDepsDeps, runBumpDeps } from "../lib/bump_deps.ts";
+import { cloneGitFixture, seedGitRemote } from "./support/git_fixture.ts";
+import { git, gitOk } from "./support/git_repo_fixture.ts";
 import { type BumpAgeDeps, emptyBumpAgeAudit } from "../lib/bump_age_audit.ts";
 import { createMockDeps } from "../lib/issue_worker_wiring.ts";
 import { loadBumpScriptStreaks } from "../lib/bump_script_failure_streak.ts";
@@ -76,7 +78,7 @@ function makeBumpDeps(overrides: Partial<BumpDepsDeps> = {}): BumpDepsDeps {
     runScript: () => Promise.resolve({ exitCode: 0, output: "" }),
     getModifiedFiles: () => Promise.resolve([]),
     revertWorkingTree: () => Promise.resolve(),
-    getHeadSha: (): Promise<Result<string>> =>
+    savePreRefreshGraph: (): Promise<Result<string>> =>
       Promise.resolve({ ok: true, value: "111aaa" }),
     commitFiles: (): Promise<Result<string>> =>
       Promise.resolve({ ok: true, value: "222bbb" }),
@@ -131,7 +133,7 @@ Deno.test(
         Promise.resolve({ exitCode: 0, output: "bumped 2 deps" }),
       getModifiedFiles: () =>
         Promise.resolve(["package.json", "package-lock.json"]),
-      getHeadSha: () => Promise.resolve({ ok: true, value: "111aaa" }),
+      savePreRefreshGraph: () => Promise.resolve({ ok: true, value: "111aaa" }),
       commitFiles: () => Promise.resolve({ ok: true, value: "222bbb" }),
     });
 
@@ -1067,3 +1069,131 @@ Deno.test(
     assertStringIncludes(joined, "it cannot be parsed");
   },
 );
+
+for (const failure of ["script", "age", "commit"] as const) {
+  Deno.test(`optional ${failure} failure preserves deliberate dependency edits and source work`, async () => {
+    const root = await Deno.makeTempDir({ prefix: "bump-transaction-" });
+    try {
+      const repoPath = `${root}/clone`;
+      const remote = await seedGitRemote(root, "main", [{
+        branch: "main",
+        subject: "base",
+        files: {
+          "deno.json": '{"imports":{"dep":"npm:dep@1.0.0"}}',
+          "deno.lock": '{"version":"5","npm":{"dep@1.0.0":{}}}',
+          "feature.ts": 'export const value = "base";',
+          "bump-deps.sh": "exit 0\n",
+          ".gitignore": "ignored.txt\n",
+        },
+      }]);
+      await cloneGitFixture(remote, repoPath);
+      const intentionalConfig = '{"imports":{"dep":"npm:dep@1.1.0"}}';
+      const intentionalLock = '{"version":"5","npm":{"dep@1.1.0":{}}}';
+      await Deno.writeTextFile(`${repoPath}/deno.json`, intentionalConfig);
+      await Deno.writeTextFile(`${repoPath}/deno.lock`, intentionalLock);
+      await Deno.writeTextFile(
+        `${repoPath}/feature.ts`,
+        'export const value = "feature";',
+      );
+      await Deno.writeTextFile(
+        `${repoPath}/new-feature.txt`,
+        "intentional untracked work",
+      );
+      await Deno.writeTextFile(
+        `${repoPath}/ignored.txt`,
+        "preserve ignored state",
+      );
+      await gitOk(["add", "deno.json"], repoPath);
+      const worker = createMockDeps({
+        git: {
+          runGitCommand: async (args, opts) => {
+            if (
+              failure === "commit" && args[0] === "commit" &&
+              args.includes("chore: bump dependencies via bump-deps.sh")
+            ) {
+              return {
+                ok: false,
+                error: new Error("commit hook refused optional bump"),
+              };
+            }
+            const r = await git(args, opts?.cwd ?? repoPath);
+            return r.code === 0
+              ? { ok: true, value: { ...r, timedOut: false } }
+              : { ok: false, error: new Error(r.stderr) };
+          },
+        },
+      });
+      const runtime = createBumpDepsRuntimeDeps(
+        worker,
+        makeAgeDeps({ "npm:dep@1.2.0": "2026-08-02T11:00:00Z" }),
+      );
+      runtime.runScript = async (cwd) => {
+        await Deno.writeTextFile(
+          `${cwd}/deno.json`,
+          '{"imports":{"dep":"npm:dep@1.2.0"}}',
+        );
+        await Deno.writeTextFile(
+          `${cwd}/deno.lock`,
+          '{"version":"5","npm":{"dep@1.2.0":{}}}',
+        );
+        await Deno.writeTextFile(
+          `${cwd}/optional-new.txt`,
+          "discard optional output",
+        );
+        return {
+          exitCode: failure === "script" ? 1 : 0,
+          output: "optional refresh attempted",
+        };
+      };
+      if (failure === "commit") {
+        runtime.auditBumpedVersions = () =>
+          Promise.resolve(emptyBumpAgeAudit());
+      }
+      const result = await runBumpDeps({ repoPath }, runtime);
+      assertEquals(
+        result.status,
+        failure === "age" ? "rejected_by_quarantine" : "rejected_by_script",
+      );
+      assertEquals(
+        await Deno.readTextFile(`${repoPath}/deno.json`),
+        intentionalConfig,
+      );
+      assertEquals(
+        await Deno.readTextFile(`${repoPath}/deno.lock`),
+        intentionalLock,
+      );
+      assertEquals(
+        await Deno.readTextFile(`${repoPath}/feature.ts`),
+        'export const value = "feature";',
+      );
+      assertEquals(
+        await Deno.readTextFile(`${repoPath}/new-feature.txt`),
+        "intentional untracked work",
+      );
+      assertEquals(
+        await Deno.readTextFile(`${repoPath}/ignored.txt`),
+        "preserve ignored state",
+      );
+      assertEquals(await gitOk(["status", "--porcelain"], repoPath), "");
+    } finally {
+      await Deno.remove(root, { recursive: true });
+    }
+  });
+}
+
+Deno.test("a failed working-tree read cannot be mistaken for a clean optional bump", async () => {
+  const runtime = createBumpDepsRuntimeDeps(createMockDeps({
+    git: {
+      runGitCommand: () =>
+        Promise.resolve({
+          ok: false,
+          error: new Error("index could not be read"),
+        }),
+    },
+  }));
+  await assertRejects(
+    () => runtime.getModifiedFiles("/unused"),
+    Error,
+    "index could not be read",
+  );
+});

@@ -54,6 +54,10 @@ import { commandOutputWithTimeout } from "../subprocess_timeout.ts";
 import { prependExecutableDir } from "../path_bootstrap.ts";
 import { type EnvLookup, processEnvLookup } from "../env_lookup.ts";
 import { buildUntrustedCommandEnv } from "../untrusted_command_env.ts";
+import {
+  classifyStagedPath,
+  gitignoreReallowed,
+} from "../pre_commit_safety.ts";
 
 /** A repository `bump-deps.sh` gets minutes. A hang is a failed bump, not a pass. */
 const BUMP_SCRIPT_TIMEOUT_MS = 20 * 60 * 1000;
@@ -101,13 +105,82 @@ export function createBumpDepsRuntimeDeps(
   ageDeps: BumpAgeDeps = defaultBumpAgeDeps(),
   scriptTimeoutMs: number = BUMP_SCRIPT_TIMEOUT_MS,
 ): BumpDepsDeps {
+  let preRefreshSha: string | undefined;
+  const checkedGit = async (cwd: string, args: string[]): Promise<string> => {
+    const result = await deps.git.runGitCommand(args, { cwd });
+    if (!result.ok || result.value.code !== 0) {
+      throw new Error(
+        `bump-deps git ${args[0]} failed: ${
+          result.ok ? result.value.stderr : result.error.message
+        }`,
+      );
+    }
+    return result.value.stdout;
+  };
+  const modifiedFiles = async (cwd: string): Promise<string[]> => {
+    const status = await checkedGit(cwd, [
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--untracked-files=all",
+    ]);
+    const records = status.split("\0");
+    const files = new Set<string>();
+    for (let i = 0; i < records.length; i++) {
+      const entry = records[i]!;
+      if (entry === "") continue;
+      files.add(entry.slice(3));
+      if (entry.slice(0, 2).includes("R") || entry.slice(0, 2).includes("C")) {
+        const original = records[++i];
+        if (!original) {
+          throw new Error("bump-deps: incomplete renamed path in git status");
+        }
+        files.add(original);
+      }
+    }
+    return [...files];
+  };
+  const commitFiles = async (
+    cwd: string,
+    files: string[],
+    message: string,
+  ): Promise<Result<string>> => {
+    try {
+      const violations = files.filter((path) =>
+        classifyStagedPath(path) === "violation"
+      );
+      const exemptions = await gitignoreReallowed({
+        violations,
+        options: { cwd },
+        run: deps.git.runGitCommand,
+      });
+      const refused = violations.filter((path) => !exemptions.has(path));
+      if (refused.length > 0) {
+        throw new Error(
+          `Refusing unsafe pre-refresh or bump paths: ${refused.join(", ")}`,
+        );
+      }
+      await checkedGit(cwd, ["--literal-pathspecs", "add", "--", ...files]);
+      await checkedGit(cwd, ["commit", "-m", message]);
+      return {
+        ok: true,
+        value: (await checkedGit(cwd, ["rev-parse", "HEAD"])).trim(),
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error : new Error(String(error)),
+      };
+    }
+  };
   return {
     fileExists: async (path: string): Promise<boolean> => {
       try {
         const stat = await Deno.stat(path);
         return stat.isFile;
-      } catch {
-        return false;
+      } catch (error) {
+        if (error instanceof Deno.errors.NotFound) return false;
+        throw error;
       }
     },
 
@@ -147,90 +220,80 @@ export function createBumpDepsRuntimeDeps(
       }
     },
 
-    getModifiedFiles: async (cwd: string): Promise<string[]> => {
-      const status = await deps.git.runGitCommand(
-        ["status", "--porcelain"],
-        { cwd },
-      );
-      if (!status.ok) return [];
-      const files = new Set<string>();
-      for (const line of status.value.stdout.split("\n")) {
-        if (line.length === 0) continue;
-        // Porcelain format: "XY <path>" — XY is two-character status code.
-        // For renames "XY orig -> new" we want the new path.
-        const trimmed = line.slice(3);
-        const arrow = trimmed.indexOf(" -> ");
-        const path = arrow >= 0 ? trimmed.slice(arrow + 4) : trimmed;
-        if (path.length > 0) files.add(path);
-      }
-      return [...files];
-    },
+    getModifiedFiles: modifiedFiles,
 
-    revertWorkingTree: async (cwd: string, files: string[]): Promise<void> => {
+    revertWorkingTree: async (cwd, files) => {
       if (files.length === 0) return;
-      // Revert tracked modifications. Errors are non-fatal — `git clean`
-      // below mops up any new untracked files the script left behind.
-      await deps.git.runGitCommand(
-        ["checkout", "--", ...files],
-        { cwd },
-      );
-      // Remove untracked files the script may have created. Limit to
-      // the listed paths so we never delete unrelated working-tree
-      // content. `--` separates options from pathspecs.
-      await deps.git.runGitCommand(
-        ["clean", "-f", "--", ...files],
-        { cwd },
-      );
+      if (
+        preRefreshSha === undefined ||
+        (await checkedGit(cwd, ["rev-parse", "HEAD"])).trim() !== preRefreshSha
+      ) {
+        throw new Error(
+          "bump-deps: HEAD changed after the pre-refresh checkpoint; refusing to discard state",
+        );
+      }
+      // Every pre-refresh change was checkpointed. Restore tracked paths from
+      // that snapshot, including an index changed by a rejected bump commit.
+      const tracked = (await checkedGit(cwd, [
+        "--literal-pathspecs",
+        "ls-files",
+        "-z",
+        "--",
+        ...files,
+      ]))
+        .split("\0").filter((path) => path !== "");
+      if (tracked.length > 0) {
+        await checkedGit(cwd, [
+          "--literal-pathspecs",
+          "restore",
+          "--source=HEAD",
+          "--staged",
+          "--worktree",
+          "--",
+          ...tracked,
+        ]);
+      }
+      const created = files.filter((path) => !tracked.includes(path));
+      if (created.length > 0) {
+        await checkedGit(cwd, [
+          "--literal-pathspecs",
+          "clean",
+          "-f",
+          "--",
+          ...created,
+        ]);
+      }
+      const remaining = await modifiedFiles(cwd);
+      if (remaining.length > 0) {
+        throw new Error(
+          `bump-deps: restoration left modified paths: ${remaining.join(", ")}`,
+        );
+      }
     },
 
-    getHeadSha: async (cwd: string): Promise<Result<string>> => {
-      const result = await deps.git.runGitCommand(
-        ["rev-parse", "HEAD"],
-        { cwd },
-      );
-      if (!result.ok) {
-        return { ok: false, error: result.error };
+    savePreRefreshGraph: async (cwd) => {
+      const pending = await modifiedFiles(cwd);
+      if (pending.length > 0) {
+        const saved = await commitFiles(
+          cwd,
+          pending,
+          "Checkpoint deliberate changes before optional dependency refresh",
+        );
+        if (saved.ok) preRefreshSha = saved.value;
+        return saved;
       }
-      const sha = result.value.stdout.trim();
-      if (sha.length === 0) {
+      const sha = (await checkedGit(cwd, ["rev-parse", "HEAD"])).trim();
+      if (sha === "") {
         return {
           ok: false,
           error: new Error("git rev-parse HEAD returned empty"),
         };
       }
+      preRefreshSha = sha;
       return { ok: true, value: sha };
     },
 
-    commitFiles: async (
-      cwd: string,
-      files: string[],
-      message: string,
-    ): Promise<Result<string>> => {
-      // Stage only the bump's own files. Avoid `git add -A` so we never
-      // sweep in unrelated working-tree changes.
-      const add = await deps.git.runGitCommand(
-        ["add", "--", ...files],
-        { cwd },
-      );
-      if (!add.ok) {
-        return { ok: false, error: add.error };
-      }
-      const commit = await deps.git.runGitCommand(
-        ["commit", "-m", message],
-        { cwd },
-      );
-      if (!commit.ok) {
-        return { ok: false, error: commit.error };
-      }
-      const head = await deps.git.runGitCommand(
-        ["rev-parse", "HEAD"],
-        { cwd },
-      );
-      if (!head.ok) {
-        return { ok: false, error: head.error };
-      }
-      return { ok: true, value: head.value.stdout.trim() };
-    },
+    commitFiles,
 
     readConfiguredAge: async (repoPath) => {
       for (const name of ["deno.json", "deno.jsonc"]) {

@@ -6,8 +6,13 @@
  * The script's contract:
  *
  *   - Exit 0 → bump applied (or no-op when already current).
- *   - Exit non-zero → bump attempted and failed; the worker reverts any
- *     working-tree modifications and continues without the bump.
+ *   - Exit non-zero → bump attempted and failed; the worker restores the
+ *     saved pre-refresh working graph and continues to normal qualification.
+ *
+ * Before the script runs, deliberate tracked and non-ignored untracked edits
+ * are checkpointed in their own commit. The optional bump is a later commit,
+ * so age rejection and the quality fallback preserve intentional PR edits.
+ * No optional failure excuses a failing required gate.
  *
  * On a successful, non-empty bump the worker commits the modified files
  * as a separate commit so the audit gate (in `quality_gate_remediation_phase`)
@@ -94,7 +99,8 @@ export interface BumpInfo {
   sha?: string;
   /**
    * HEAD SHA before the bump commit was created. Captured so the audit
-   * gate can `git reset --hard` back to it without inspecting the log.
+   * gate can identify the pre-refresh graph. The audit reverts the bump
+   * commit without rewinding later commits.
    * Only set when `status === "applied"`.
    */
   beforeBumpSha?: string;
@@ -152,8 +158,8 @@ export interface BumpDepsDeps {
    * fails.
    */
   revertWorkingTree: (cwd: string, files: string[]) => Promise<void>;
-  /** Current HEAD SHA in `cwd`. */
-  getHeadSha: (cwd: string) => Promise<Result<string>>;
+  /** Checkpoint deliberate working changes before refreshing; return the saved HEAD SHA. */
+  savePreRefreshGraph: (cwd: string) => Promise<Result<string>>;
   /**
    * Stage `files` and create a commit with `message`. Returns the new
    * HEAD SHA on success.
@@ -399,9 +405,9 @@ export function buildBumpAppliedNote(info: BumpInfo | undefined): string {
 /**
  * Run the per-repo bump-deps script and classify the outcome.
  *
- * Always returns a populated `BumpInfo` — never throws. Failures from
- * git or the script itself are folded into the `status`/`output` fields
- * so the calling phase can decide how to proceed.
+ * Script, age and commit rejections return `BumpInfo`. An unreadable working
+ * tree or failed restoration throws: continuing could lose deliberate work or
+ * validate an unintended graph.
  */
 export async function runBumpDeps(
   params: BumpDepsParams,
@@ -447,10 +453,18 @@ export async function runBumpDeps(
     VIBE_BUMP_QUARANTINE_HOURS: String(quarantineHours),
   };
 
-  // Capture HEAD before running so we can record `beforeBumpSha` on
-  // success — used by the audit gate to revert cheaply.
-  const beforeShaResult = await deps.getHeadSha(params.repoPath);
-  const beforeSha = beforeShaResult.ok ? beforeShaResult.value : undefined;
+  // The snapshot includes deliberate dependency edits, not just the old HEAD.
+  const beforeShaResult = await deps.savePreRefreshGraph(params.repoPath);
+  if (!beforeShaResult.ok) {
+    return {
+      status: "rejected_by_script",
+      files: [],
+      output: "",
+      rejectionReason:
+        `Could not save the pre-refresh graph; optional refresh was not run: ${beforeShaResult.error.message}`,
+    };
+  }
+  const beforeSha = beforeShaResult.value;
 
   const { exitCode, output } = await deps.runScript(
     params.repoPath,
