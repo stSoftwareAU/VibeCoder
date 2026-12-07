@@ -1134,7 +1134,7 @@ Deno.test(
     const joined = warnings.join("\n");
     assertStringIncludes(
       joined,
-      "bump-deps: bump refused by the release-age quarantine",
+      "bump-deps: optional refresh refused by release-age or graph qualification",
     );
     assertStringIncludes(joined, "it cannot be parsed");
   },

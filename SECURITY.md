@@ -248,7 +248,10 @@ dependency manifests. It applies in **two** places, and both must hold:
    can survive that search. Reaching the bound or an unknown registry,
    resolver or scanner result is unknown, never a verified no-eligible-graph
    finding. Unsearched eligible prereleases also prevent a verified exhaustion
-   finding. The pre-refresh working graph is checkpointed in a separate commit
+   finding. Bump rejection reasons and thrown failures, and direct Cargo
+   qualification refusal reasons, open with a registered worker marker
+   (`dependency_selection`), so quoted tool output cannot change their category.
+   The pre-refresh working graph is checkpointed in a separate commit
    before the script runs, including deliberate PR dependency edits. Unsafe pending paths
    refuse the checkpoint before staging. Rollback restores only the optional
    refresh's paths, and a failed rollback or script-authored commit stops the

@@ -127,6 +127,8 @@ export type FailureCategory =
    * short; the worker did not malfunction.
    */
   | "criteria_unmet"
+  /** Optional dependency selection or qualification refused the refreshed graph. */
+  | "dependency_selection"
   | "unknown";
 
 /** Clarity status — whether the issue was assessed for clarity before failure. */
@@ -163,6 +165,7 @@ export type CategoryDisplay =
   | "pre-push-gate"
   /** Issue #4146: the run did not meet every acceptance criterion. */
   | "criteria-unmet"
+  | "dependency-selection"
   | "unknown";
 
 /** Parsed diagnostic context for zero-output failures (Issue #533). */
@@ -298,12 +301,17 @@ export const PRE_PUSH_GATE_MARKER =
 export const CRITERIA_UNMET_GATE_MARKER =
   "the run did not meet every acceptance criterion";
 
+/** Quotes registry/resolver/scan causes without letting them select a category. */
+export const DEPENDENCY_SELECTION_GATE_MARKER =
+  "the dependency refresh did not pass the worker's selection gate";
+
 /** The failure categories a registered worker gate marker carries. */
 export type WorkerGateCategory =
   | "summary_incomplete"
   | "security_fix_gate"
   | "pre_push_gate"
-  | "criteria_unmet";
+  | "criteria_unmet"
+  | "dependency_selection";
 
 /** A worker-written gate marker and the failure category its refusal carries. */
 export interface WorkerGateMarker {
@@ -332,6 +340,10 @@ export const WORKER_GATE_MARKERS: readonly WorkerGateMarker[] = [
   { marker: SECURITY_FIX_GATE_MARKER, category: "security_fix_gate" },
   { marker: PRE_PUSH_GATE_MARKER, category: "pre_push_gate" },
   { marker: CRITERIA_UNMET_GATE_MARKER, category: "criteria_unmet" },
+  {
+    marker: DEPENDENCY_SELECTION_GATE_MARKER,
+    category: "dependency_selection",
+  },
 ];
 
 /** The gate category `message` opens with, or `null` when it opens with none. */
@@ -397,8 +409,7 @@ const WORKER_GATE_RECORD_HEAD_RE =
 
 /**
  * Whether a posted failure-record comment body records a worker gate refusal:
- * any {@link WORKER_GATE_MARKERS} category (summary, security-fix or pre-push
- * gate; Issues #3431, #3454, PR #3716; Issue #3735). The record embeds the
+ * any category registered in {@link WORKER_GATE_MARKERS}. The record embeds the
  * reason under a heading, so the gate marker is no longer at the start of the
  * body. The sweeps that re-classify posted bodies (`host_fault_release.ts`,
  * `milestone_branch_refusal_release.ts`) use this to leave such a record
@@ -736,6 +747,7 @@ const VALID_FAILURE_CATEGORIES: ReadonlySet<string> = new Set<FailureCategory>([
   "security_fix_gate",
   "pre_push_gate",
   "criteria_unmet",
+  "dependency_selection",
   "unknown",
 ]);
 
@@ -883,6 +895,8 @@ export function getFailureCategoryDisplay(
       return "pre-push-gate";
     case "criteria_unmet":
       return "criteria-unmet";
+    case "dependency_selection":
+      return "dependency-selection";
     case "unknown":
       return "unknown";
     default:
@@ -1233,6 +1247,11 @@ export function getFailureDiagnosis(
 - No PR was raised and no follow-up issue was filed: the branch stays pushed, and the next run resumes it to finish the job
 - The normal retry and \`failed-once\` rules apply`;
 
+    case "dependency_selection":
+      return `- The optional dependency refresh did not pass selection or qualification
+- The recorded reason names the age, registry, resolver or scanner cause
+- The saved graph still requires the repository's quality and security checks`;
+
     case "evidence_missing":
       return `- The PR was blocked because screenshot evidence is required for UI changes
 - This is a process requirement, not related to issue complexity
@@ -1352,6 +1371,8 @@ export function getFailureDiagnosisOneliner(
     // refused the run and named each criterion (Issue #4146).
     case "criteria_unmet":
       return "The run did not meet every acceptance criterion — no PR was raised; the next run resumes the branch to finish the job.";
+    case "dependency_selection":
+      return "The optional dependency refresh did not qualify — see its recorded cause; the saved graph still requires the repository's checks.";
     case "internal_error":
       return "Likely cause: internal tooling or CLI error (not related to issue complexity).";
     case "unknown":

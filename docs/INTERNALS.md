@@ -6493,8 +6493,7 @@ for the sweep-then-re-clone repair ladder that produces this category.
 
 #### Worker gate markers are one registry (Issue #3735)
 
-Each failure reason that opens with a worker-written marker (the
-`summary_incomplete`, `security_fix_gate` and `pre_push_gate` markers below) is
+Each failure reason that opens with a registered worker-written marker is
 one entry in `WORKER_GATE_MARKERS` in `failure_diagnosis.ts`: the marker mapped
 to its `FailureCategory`. `detectFailureCategory` and `detectHostFault`
 (`host_fault.ts`) read the registry with `startsWith` on the message
@@ -6508,7 +6507,7 @@ source category and call `detectFailureCategory` only for raw reasons.
 message. The host-fault and milestone-refusal label-release sweeps skip any
 posted failure comment that `isWorkerGateFailureRecord` recognises: one whose
 head `**Category:**` line names a registered gate category's display
-(`summary-incomplete`, `security-fix-gate`, `pre-push-gate`). They separately
+as derived from the registry. They separately
 preserve substantive `quality-failure` records through
 `isSummaryOrQualityFailureRecord`, including verifier records without a
 repository-quality Source line.
@@ -6518,6 +6517,14 @@ registry entry with its own category, plus its hostile quotes in
 `worker/deno/tests/worker_gate_markers_3735_test.ts`, which runs every entry
 through every classifier for the raw reason, and checks the posted comment is a
 worker gate record that neither label-release sweep releases.
+
+`runBumpDeps` rejection reasons and thrown failures, and direct Cargo refresh
+qualification reasons, use the registered `dependency_selection` category
+(display `dependency-selection`). Cargo's reason retains the selection's
+`exhausted` or `unknown` outcome and registry, resolver or scanner cause; quoted
+tool text cannot turn it into a timeout or rate-limit category. This refusal
+restores the optional graph through the bump phase; the saved graph still faces
+the required quality gate.
 
 #### `summary_incomplete` is its own failure category (Issue #3431)
 

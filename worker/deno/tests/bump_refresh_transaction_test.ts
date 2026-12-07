@@ -3,6 +3,7 @@ import { assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import { runBumpDeps } from "../lib/bump_deps.ts";
 import { createBumpDepsRuntimeDeps } from "../lib/phases/bump_deps_phase.ts";
 import { createMockDeps } from "../lib/issue_worker_wiring.ts";
+import { detectFailureCategory } from "../lib/failure_diagnosis.ts";
 
 import {
   NO_HOST_GIT_CONFIG,
@@ -73,17 +74,25 @@ const runtime = (publishedAt: string | undefined = "2026-12-01T00:00:00Z") =>
   );
 
 Deno.test("runBumpDeps production - rejected refresh preserves deliberate working graph", async () => {
-  await withRefreshRepo(`${UPDATE}\nexit 1`, async (dir, git) => {
-    const result = await runBumpDeps({ repoPath: dir }, runtime());
-    assertEquals(result.status, "rejected_by_script");
-    assertEquals(await Deno.readTextFile(`${dir}/deno.json`), DELIBERATE);
-    assertEquals(
-      await Deno.readTextFile(`${dir}/feature.txt`),
-      "substantive work\n",
-    );
-    assertEquals(await git("show", "HEAD:deno.json"), DELIBERATE.trim());
-    assertEquals(await git("status", "--porcelain"), "");
-  });
+  await withRefreshRepo(
+    `${UPDATE}\nprintf '%s' 'fixture rate limit'\nexit 1`,
+    async (dir, git) => {
+      const result = await runBumpDeps({ repoPath: dir }, runtime());
+      assertEquals(result.status, "rejected_by_script");
+      assertStringIncludes(result.rejectionReason ?? "", "fixture rate limit");
+      assertEquals(
+        detectFailureCategory(result.rejectionReason ?? ""),
+        "dependency_selection",
+      );
+      assertEquals(await Deno.readTextFile(`${dir}/deno.json`), DELIBERATE);
+      assertEquals(
+        await Deno.readTextFile(`${dir}/feature.txt`),
+        "substantive work\n",
+      );
+      assertEquals(await git("show", "HEAD:deno.json"), DELIBERATE.trim());
+      assertEquals(await git("status", "--porcelain"), "");
+    },
+  );
 });
 
 Deno.test("runBumpDeps production - age and unknown-registry refusals restore the saved graph", async () => {

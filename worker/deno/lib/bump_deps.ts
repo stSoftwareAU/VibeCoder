@@ -44,6 +44,7 @@ import type { BumpAgeAuditResult } from "./bump_age_audit.ts";
 import { truncateLogTail } from "./log_tail.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 import { redactedTail } from "./redacted_text.ts";
+import { DEPENDENCY_SELECTION_GATE_MARKER } from "./failure_diagnosis.ts";
 import {
   type ConfiguredDependencyAge,
   isValidDependencyAgeHours,
@@ -71,7 +72,10 @@ export interface BumpInfo {
    *                           `deno.jsonc`, Renovate or `pnpm-workspace.yaml`)
    *                           cannot be read or parsed, or its age setting has
    *                           no recognisable value, so the window is unknown
-   *                           (Issue #5751).
+   *                           (Issue #5751). Native graph qualification refusals
+   *                           also use this compatibility status; the reason
+   *                           distinguishes exhausted selection from unknown
+   *                           registry, resolver or scanner evidence.
    * - `rejected_by_audit`  — script applied a bump but the post-bump
    *                           quality gate only passed without it. Set
    *                           by the audit gate, not by this library.
@@ -296,7 +300,7 @@ const BUMP_COMMENT_TAIL_CHARS = 4000;
 const BUMP_REJECTION_HEADINGS = {
   rejected_by_script: "Dependency bump rejected by `bump-deps.sh`",
   rejected_by_quarantine:
-    "Dependency bump rejected by the release-age quarantine",
+    "Dependency refresh refused by release-age quarantine or graph qualification",
   rejected_by_audit: "Dependency bump rejected by quality audit",
 } as const;
 
@@ -408,6 +412,13 @@ export function buildBumpAppliedNote(info: BumpInfo | undefined): string {
 // Main entry point
 // =============================================================================
 
+function selectionReason(reason: string): string {
+  const marked = reason.startsWith(DEPENDENCY_SELECTION_GATE_MARKER)
+    ? reason
+    : `${DEPENDENCY_SELECTION_GATE_MARKER}: ${reason}`;
+  return redactSecrets(marked);
+}
+
 /**
  * Run the per-repo bump-deps script and classify the outcome.
  *
@@ -415,6 +426,23 @@ export function buildBumpAppliedNote(info: BumpInfo | undefined): string {
  * rollback throws: continuing with an unknown working graph is unsafe.
  */
 export async function runBumpDeps(
+  params: BumpDepsParams,
+  deps: BumpDepsDeps,
+): Promise<BumpInfo> {
+  try {
+    const result = await runBumpDepsAttempt(params, deps);
+    if (result.rejectionReason !== undefined) {
+      result.rejectionReason = selectionReason(result.rejectionReason);
+    }
+    return result;
+  } catch (error) {
+    throw new Error(selectionReason(
+      error instanceof Error ? error.message : String(error),
+    ));
+  }
+}
+
+async function runBumpDepsAttempt(
   params: BumpDepsParams,
   deps: BumpDepsDeps,
 ): Promise<BumpInfo> {

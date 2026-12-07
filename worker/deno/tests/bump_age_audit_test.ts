@@ -632,9 +632,8 @@ Deno.test("auditBumpDiff - an unrecognised dependency line blocks even beside a 
   assertStringIncludes(result.reason, "npm:evil@>=1.0.0");
 });
 
-Deno.test("auditBumpDiff - an unresolvable publish time still fails open", async () => {
-  // Unchanged policy (Issue #3659): a registry that would not answer is
-  // not the same as a dependency change the scanner never recognised.
+Deno.test("auditBumpDiff - an unresolvable publish time refuses the refresh", async () => {
+  // Preserve the unknown-age classification while refusing unverified changes.
   const diff = `--- a/deno.json
 +++ b/deno.json
 +    "chalk": "npm:chalk@5.6.2"

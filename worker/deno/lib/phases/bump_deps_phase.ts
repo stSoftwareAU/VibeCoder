@@ -626,7 +626,7 @@ export async function workOnIssueBumpDeps(
         await clearBumpScriptStreak(streakStatePath, ctx.repo);
       }
       deps.logger.warn(
-        "bump-deps: bump refused by the release-age quarantine",
+        "bump-deps: optional refresh refused by release-age or graph qualification",
         { reason: info.rejectionReason, files: info.files.length },
       );
       break;

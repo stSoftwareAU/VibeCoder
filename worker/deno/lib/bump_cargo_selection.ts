@@ -9,6 +9,7 @@ import type { runGitCommand } from "./git_timeout.ts";
 import { commandOutputWithTimeout } from "./subprocess_timeout.ts";
 import { buildUntrustedCommandEnv } from "./untrusted_command_env.ts";
 import { redactSecrets } from "./secret_redaction.ts";
+import { DEPENDENCY_SELECTION_GATE_MARKER } from "./failure_diagnosis.ts";
 
 export interface BumpCargoSelectionDeps {
   git: typeof runGitCommand;
@@ -172,7 +173,7 @@ export async function qualifyCargoRefresh(
           ok: false,
           error: new Error(
             redactSecrets(
-              `Cargo selection ${result.kind}: ${result.reason}${
+              `${DEPENDENCY_SELECTION_GATE_MARKER}: Cargo selection ${result.kind}: ${result.reason}${
                 result.eligibleAt
                   ? `; earliest eligibility ${result.eligibleAt}`
                   : ""
@@ -188,7 +189,7 @@ export async function qualifyCargoRefresh(
       ok: false,
       error: new Error(
         redactSecrets(
-          `Cargo selection unknown: ${
+          `${DEPENDENCY_SELECTION_GATE_MARKER}: Cargo selection unknown: ${
             error instanceof Error ? error.message : String(error)
           }`,
         ),
