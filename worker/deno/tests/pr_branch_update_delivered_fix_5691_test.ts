@@ -4,7 +4,8 @@
  * delivered — or whose overlap could not be checked — keeps the #4613
  * refresh and all its gates, but must first pass a local, no-push trial
  * merge checked by the guard. A refused trial holds the PR with the evidence;
- * an independent PR goes straight to the refresh. No behind PR ever takes the
+ * an independent PR (one side changed only paths the guard never reads) goes
+ * straight to the refresh. No behind PR ever takes the
  * local merge-and-push path.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
@@ -36,7 +37,18 @@ import {
   readyPr,
   REPO,
 } from "./support/base_refresh_fleet.ts";
-import type { DeliveredFixOverlap } from "../lib/delivered_fix_overlap.ts";
+import {
+  type DeliveredFixOverlap,
+  fetchDeliveredFixOverlap,
+} from "../lib/delivered_fix_overlap.ts";
+import { trialMergeDeliveredFixCheck } from "../lib/git_pull.ts";
+import { NO_HOST_GIT_CONFIG } from "./support/no_host_git_config.ts";
+import { git } from "./support/delivered_fix_fixture.ts";
+import {
+  BRANCH_FILES,
+  DELIVERED_FILES,
+  makeTrialOrigin,
+} from "./support/review_trial_origin.ts";
 import type { Logger, Result } from "../types.ts";
 
 const REFUSAL =
@@ -361,4 +373,111 @@ Deno.test("Issue #5691: without a trial merge wired, an overlapping PR is refres
   assertEquals(observe(fleet, 42).refreshed, true);
   const unchecked = rec.warnings.find((m) => m.includes("unchecked"));
   assertStringIncludes(unchecked ?? "", "PR #42");
+});
+
+/**
+ * A compare API answering the two lists for `branch` against `main`: what the
+ * base delivered (`branch...main`) and what the branch changed (`main...branch`).
+ */
+function compareGh(
+  branch: string,
+  branchFiles: string[],
+): (args: string[]) => Promise<string> {
+  const answers: Record<string, string[]> = {
+    [`repos/${REPO}/compare/${branch}...${BASE}`]: DELIVERED_FILES,
+    [`repos/${REPO}/compare/${BASE}...${branch}`]: branchFiles,
+  };
+  return (args) => {
+    const answer = answers[args[1] ?? ""];
+    return answer === undefined || args[0] !== "api"
+      ? Promise.reject(new Error(`unexpected gh args ${args.join(" ")}`))
+      : Promise.resolve(JSON.stringify(answer));
+  };
+}
+
+Deno.test("Issue #5691: a PR restoring an obsolete value through a differently named file is held by the real trial, and a docs-only PR is refreshed with no trial", async () => {
+  const origin = await makeTrialOrigin();
+  const cloneRoot = await Deno.makeTempDir({ prefix: "pr_branch_5691_clone_" });
+  try {
+    const rec = newRecorder();
+    const fleet = newFleet(42, 43);
+    let refreshes: number[] = [];
+    let trials: string[] = [];
+    const deps = makeDeps(rec, fleet, {}, new Set(), {
+      requestReadyRefresh: (repo, prNumber, base) => {
+        refreshes = [...refreshes, prNumber];
+        return requestReadyBranchUpdate(
+          repo,
+          prNumber,
+          fleet.gh,
+          base,
+          undefined,
+          noSleep,
+          { fleetAuthors: [AUTHOR] },
+          "test-branch-update",
+        );
+      },
+      // The REAL overlap check over a fake compare API.
+      deliveredFixOverlap: (repo, base, head) =>
+        fetchDeliveredFixOverlap(
+          repo,
+          base,
+          head,
+          compareGh(
+            head,
+            head === "stale" ? BRANCH_FILES.stale : ["docs/notes.md"],
+          ),
+        ),
+      // The REAL trial merge over a real clone of the bare origin.
+      trialMergeDeliveredFixCheck: async ({ branchName, baseBranch }) => {
+        trials = [...trials, branchName];
+        const cwd = `${cloneRoot}/clone-${trials.length}`;
+        await git(cloneRoot, [
+          "clone",
+          "--no-checkout",
+          "--quiet",
+          origin.bare,
+          cwd,
+        ]);
+        await git(cwd, ["config", "user.name", "t"]);
+        await git(cwd, ["config", "user.email", "t@example.com"]);
+        return await trialMergeDeliveredFixCheck(branchName, baseBranch, {
+          cwd,
+          env: NO_HOST_GIT_CONFIG,
+        });
+      },
+    });
+    const actions = [
+      makeAction({ prNumber: 42, branchName: "stale" }),
+      makeAction({ prNumber: 43, branchName: "docs-only" }),
+    ];
+
+    const result = await executePrBranchUpdates(actions, deps);
+
+    assertEquals(result.ok, true);
+    if (!result.ok) return;
+    const [stale, docs] = result.value.details;
+    assertEquals(stale?.status, "failed");
+    assertStringIncludes(stale?.message ?? "", "Delivered-fix guard");
+    assertEquals(observe(fleet, 42).refreshed, false);
+    assertEquals(docs?.status, "updated");
+    assertEquals(observe(fleet, 43).refreshed, true);
+    // The stale PR never reached the refresh; the docs-only PR never needed a trial.
+    assertEquals(refreshes, [43]);
+    assertEquals(trials, ["stale"]);
+    // A cross-file route is expected, so it is logged at info, not warn.
+    assertEquals(
+      rec.infos.some((m) =>
+        m.includes("PR #42") && m.includes("differently named file")
+      ),
+      true,
+    );
+    assertEquals(
+      rec.warnings.some((m) => m.includes("trial-merging locally")),
+      false,
+    );
+  } finally {
+    await Deno.remove(cloneRoot, { recursive: true });
+    await origin.dispose();
+  }
 });

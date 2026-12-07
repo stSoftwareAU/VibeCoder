@@ -634,8 +634,8 @@ gate_pass() {
   list=$(in_flight_list)
   [[ -n $list ]] && in_flight_arg=("--in-flight=$list")
 
-  ready=$(cd "$SCRIPTS_DIR" && deno run --allow-run=gh --allow-read \
-    --allow-write --allow-env=HOME,XDG_STATE_HOME gate.ts --config="$CONFIG" --limit="$free" \
+  ready=$(cd "$SCRIPTS_DIR" && deno run --allow-run=gh,git --allow-read \
+    --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED gate.ts --config="$CONFIG" --limit="$free" \
     --host="$HOST_NAME" ${REVIEWER[@]+"${REVIEWER[@]}"} ${repo_arg[@]+"${repo_arg[@]}"} \
     ${in_flight_arg[@]+"${in_flight_arg[@]}"} 2>"$errfile")
   gate_rc=$?
@@ -653,8 +653,8 @@ gate_pass() {
   while IFS= read -r entry; do
     jq -c '{pr: del(.review), review}' <<<"$entry" >"$input"
     log "audit send-back: $(jq -r '"\(.repo)#\(.number)"' <<<"$entry"): $(
-      cd "$SCRIPTS_DIR" && deno run --allow-run=gh,osascript --allow-read \
-        --allow-write --allow-env=HOME,XDG_STATE_HOME post.ts \
+      cd "$SCRIPTS_DIR" && deno run --allow-run=gh,git,osascript --allow-read \
+        --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED post.ts \
         --input="$input" --config="$CONFIG" ${REVIEWER[@]+"${REVIEWER[@]}"} --no-model 2>&1)"
   done < <(jq -c '.auditBlocked[]?' <<<"$ready" 2>/dev/null)
   OVER_LIMIT=$(jq -r '.skipped["over-limit"] // 0' <<<"$ready" 2>/dev/null)

@@ -162,10 +162,6 @@ export const ISSUE_CREATE_ROUTING_ALLOWLIST: ReadonlyMap<string, string> =
       "#335 PR branch-update failure-streak issue, filed in the repo whose branch failed to update; not yet routed",
     ],
     [
-      "worker/deno/lib/provider_outage_alert.ts",
-      "#2613 provider-outage alert, filed in the worker's own repo by design (PROVIDER_OUTAGE_TARGET_REPO); fleet-health diagnostic; not yet routed",
-    ],
-    [
       "worker/deno/lib/references_refresh.ts",
       "#665 references refresh sweep issue, filed in the swept repository (slug); not yet routed",
     ],

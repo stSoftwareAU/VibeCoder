@@ -68,7 +68,7 @@ export class FakeFleet {
   /** Replace a PR's head on its Nth live read (a read that carries isDraft). */
   moveHead: { prNumber: number; atLiveRead: number; to: string } | null = null;
   /**
-   * Compare answers (Issue #5691), keyed `<from>...<to>` with the head as a commit SHA and the base as a branch name: the
+   * Compare answers (Issue #5691), keyed `<from>...<to>` with the head as a commit SHA and the base as its branch name (the fake maps the base's commit SHA back to it): the
    * changed filenames, or an error the compare API call fails with. A range
    * with no entry lists no files, so a PR reads as independent of the base.
    */
@@ -98,11 +98,11 @@ export class FakeFleet {
     }
     const branchCompare = /^repos\/[^/]+\/[^/]+\/compare\/(.+\.\.\..+)$/
       .exec(endpoint)?.[1];
-    if (
-      args[0] === "api" && branchCompare && args.includes("--jq") &&
-      !/^[0-9a-f]{40}\.\.\.[0-9a-f]{40}$/.test(branchCompare)
-    ) {
-      const answer = this.compareFiles.get(branchCompare) ?? [];
+    if (args[0] === "api" && branchCompare && args.includes("--jq")) {
+      // The check compares commits; answers are keyed by the base's name.
+      const key = branchCompare.replaceAll(BASE_SHA, this.baseRefName)
+        .replaceAll(this.baseSha, this.baseRefName);
+      const answer = this.compareFiles.get(key) ?? [];
       if (answer instanceof Error) throw answer;
       return JSON.stringify(answer);
     }

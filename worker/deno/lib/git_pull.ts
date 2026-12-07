@@ -11,6 +11,7 @@
 
 import type { Logger, Result } from "../types.ts";
 import { runGitCommand, runGitCommandChecked } from "./git_timeout.ts";
+import { redactSecrets } from "./secret_redaction.ts";
 import { cleanWorkingTree } from "./ignored_path_clean.ts";
 import { spawnGh } from "./gh_spawn.ts";
 import {
@@ -1773,7 +1774,7 @@ export async function trialMergeDeliveredFixCheck(
   branchName: string,
   baseBranch: string,
   options: GitCommandOptions,
-): Promise<{ ok: true } | { ok: false; detail: string }> {
+): Promise<{ ok: true } | { ok: false; detail: string; retryable?: true }> {
   // Refuse an option-injecting ref before any git runs (Issue #12).
   let fetchBranch: string[];
   let fetchBase: string;
@@ -1799,6 +1800,7 @@ export async function trialMergeDeliveredFixCheck(
         detail: `trial merge could not fetch ${args[args.length - 1]}: ${
           describeGitFailure(fetched, { lines: 6, from: "head" })
         }`,
+        retryable: true,
       };
     }
   }
@@ -1813,6 +1815,7 @@ export async function trialMergeDeliveredFixCheck(
       detail: `trial merge could not check out ${branchRef}: ${
         describeGitFailure(checkout, { lines: 6, from: "head" })
       }`,
+      retryable: true,
     };
   }
   const tip = await runGitCommand(
@@ -1826,6 +1829,7 @@ export async function trialMergeDeliveredFixCheck(
     return {
       ok: false,
       detail: `trial merge could not read the tip of ${branchRef}`,
+      retryable: true,
     };
   }
 
@@ -1837,10 +1841,15 @@ export async function trialMergeDeliveredFixCheck(
       ok: false,
       detail: `trial merge could not fetch enough history to merge ` +
         `${baseBranch} into ${branchName}: ${deepened.error.message}`,
+      retryable: true,
     };
   }
 
-  let verdict: { ok: true } | { ok: false; detail: string };
+  // `retryable` marks a trial that could not run (git failed, a merge that
+  // failed without conflicting, a guard that could not run): the same head
+  // may pass on a later attempt. A conflict or a delivered-fix finding is a
+  // refusal of this head and carries no flag.
+  let verdict: { ok: true } | { ok: false; detail: string; retryable?: true };
   const merged = await runGitCommand(
     ["merge", "--no-edit", "--end-of-options", fetchBase],
     options,
@@ -1868,6 +1877,7 @@ export async function trialMergeDeliveredFixCheck(
       detail: `trial merge of ${baseBranch} into ${branchName} ${outcome}: ${
         describeGitFailure(merged, { lines: 6, from: "head" })
       }${abortNote}`,
+      ...(outcome === "failed" ? { retryable: true as const } : {}),
     };
   } else {
     const guard = await checkDeliveredFixes({
@@ -1886,6 +1896,7 @@ export async function trialMergeDeliveredFixCheck(
       verdict = {
         ok: false,
         detail: `${DELIVERED_FIX_GUARD_COMMAND} could not run: ${guard.detail}`,
+        retryable: true,
       };
     }
   }
@@ -1900,10 +1911,106 @@ export async function trialMergeDeliveredFixCheck(
       describeGitFailure(restored, { lines: 6, from: "head" })
     }`;
     return verdict.ok
-      ? { ok: false, detail: `trial merge ${note}` }
-      : { ok: false, detail: `${verdict.detail}\n(${note})` };
+      ? { ok: false, detail: `trial merge ${note}`, retryable: true }
+      : { ...verdict, detail: `${verdict.detail}\n(${note})` };
   }
   return verdict;
+}
+
+/**
+ * Run the delivered-fix check on a trial merge in the clone at `options.cwd`,
+ * then confirm the clone's HEAD is the reviewed head SHA (Issue #5691). A head
+ * that moved, or a trial that could not run, is retryable.
+ */
+export async function trialMergeAtReviewedHead(
+  head: string,
+  base: string,
+  headSha: string,
+  options: {
+    cwd: string;
+    env?: Record<string, string>;
+    /** Test seam; production passes nothing. */
+    check?: typeof trialMergeDeliveredFixCheck;
+    /** The caller's own git runner; defaults to runGitCommand. */
+    readHead?: (cwd: string) => Promise<string>;
+    /**
+     * Base commit the delivered-fix check cleared. When given, the trial must
+     * have merged exactly that commit as `origin/<base>`; a base that moved
+     * since is retryable.
+     */
+    baseSha?: string;
+    /** The caller's own read of `refs/remotes/origin/<base>` in `cwd`. */
+    readBase?: (cwd: string) => Promise<string>;
+  },
+): Promise<{ ok: true } | { ok: false; detail: string; retryable?: true }> {
+  const firstLine = (error: unknown): string =>
+    redactSecrets(
+      (error instanceof Error ? error.message : String(error)).split("\n")[0] ??
+        "",
+    );
+  const { cwd, env } = options;
+  const verdict = await (options.check ?? trialMergeDeliveredFixCheck)(
+    head,
+    base,
+    { cwd, ...(env !== undefined ? { env } : {}) },
+  );
+  if (!verdict.ok) return verdict;
+  if (options.baseSha !== undefined) {
+    let baseTip: string;
+    if (options.readBase) {
+      baseTip = (await options.readBase(cwd)).trim();
+    } else {
+      const rev = await runGitCommand(
+        ["rev-parse", "--verify", `refs/remotes/origin/${base}^{commit}`],
+        { cwd, env },
+      );
+      if (!rev.ok || rev.value.code !== 0) {
+        return {
+          ok: false,
+          detail: `trial merge could not run: rev-parse base ${
+            firstLine(
+              rev.ok
+                ? rev.value.stderr || `exited ${rev.value.code}`
+                : rev.error,
+            )
+          }`,
+          retryable: true,
+        };
+      }
+      baseTip = rev.value.stdout.trim();
+    }
+    if (baseTip.toLowerCase() !== options.baseSha.toLowerCase()) {
+      return {
+        ok: false,
+        detail: "PR base changed before trial",
+        retryable: true,
+      };
+    }
+  }
+  if (options.readHead) {
+    const cloneHead = (await options.readHead(cwd)).trim();
+    return cloneHead === headSha
+      ? { ok: true }
+      : { ok: false, detail: "PR head changed before trial", retryable: true };
+  }
+  const rev = await runGitCommand(
+    ["rev-parse", "--verify", "HEAD^{commit}"],
+    { cwd, env },
+  );
+  if (!rev.ok || rev.value.code !== 0) {
+    return {
+      ok: false,
+      detail: `trial merge could not run: rev-parse ${
+        firstLine(
+          rev.ok ? rev.value.stderr || `exited ${rev.value.code}` : rev.error,
+        )
+      }`,
+      retryable: true,
+    };
+  }
+  return rev.value.stdout.trim() === headSha
+    ? { ok: true }
+    : { ok: false, detail: "PR head changed before trial", retryable: true };
 }
 
 /**
