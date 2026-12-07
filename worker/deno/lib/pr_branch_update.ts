@@ -41,7 +41,10 @@ import {
   logBaseRefreshDecision,
   persistBaseRefreshCounter,
 } from "./repair_base_merge_4943.ts";
-import type { DeliveredFixOverlap } from "./delivered_fix_overlap.ts";
+import {
+  type DeliveredFixOverlap,
+  describeDeliveredFixOverlap,
+} from "./delivered_fix_overlap.ts";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -387,11 +390,13 @@ export interface PrBranchExecutionDeps {
    * Delivered-fix overlap check for behind-only updates (Issue #5691).
    *
    * GitHub's update-branch merge happens server-side, where the delivered-fix
-   * guard never sees it. When this is set, a behind PR whose own files overlap
-   * what the base delivered — or whose overlap could not be checked — must
-   * pass {@link trialMergeDeliveredFixCheck} before `requestReadyRefresh`
-   * runs; an independent PR goes straight to the refresh. Omit it and every
-   * behind PR takes the GitHub refresh exactly as before.
+   * guard never sees it. When this is set, a behind PR that is not independent
+   * of what the base delivered (its files overlap, it shares code or tests with
+   * the delivered change under different file names, or the overlap could not
+   * be checked) must pass {@link trialMergeDeliveredFixCheck} before
+   * `requestReadyRefresh` runs; an independent PR goes straight to the
+   * refresh. Omit it and every behind PR takes the GitHub refresh exactly as
+   * before.
    */
   deliveredFixOverlap?: (
     repo: string,
@@ -403,10 +408,10 @@ export interface PrBranchExecutionDeps {
    * (Issue #5691).
    *
    * Runs in the repository `setupRepo` prepared, for a behind PR that
-   * overlaps a delivered fix or could not be checked. `ok` lets the GitHub
-   * refresh run with all its gates; otherwise the PR is held this cycle with
-   * `detail` as the evidence. Omit it and such a PR is refreshed unchecked,
-   * with a warning.
+   * is not independent of a delivered fix (overlap, shared code or tests, or
+   * an incomplete check). `ok` lets the GitHub refresh run with all its
+   * gates; otherwise the PR is held this cycle with `detail` as the
+   * evidence. Omit it and such a PR is refreshed unchecked, with a warning.
    */
   trialMergeDeliveredFixCheck?: (params: {
     repoPath: string;
@@ -700,6 +705,14 @@ export interface SelectBranchUpdatePrsOptions {
   /** This host's GitHub login. */
   githubUser: string;
   /**
+   * Fleet PR authors and service accounts the lanes without a clone refresh
+   * PRs for (Issue #5691). A same-repository PR from one of them is selected
+   * even with no worker marker or `issue-<n>-` branch, so a PR those lanes
+   * hold for the delivered-fix check always has this loop's trial merge to
+   * refresh it. Omitted, only the two original doors apply.
+   */
+  fleetAuthors?: readonly string[];
+  /**
    * Commit-author lookup, issued **only** for bot-authored same-repository
    * PRs so a non-bot PR costs no extra API call. Rejects on failure.
    */
@@ -715,9 +728,10 @@ export interface SelectBranchUpdatePrsOptions {
  * Select the open PRs whose branches the scan should keep current
  * (Issue #1849).
  *
- * Two doors: the worker's own PRs ({@link isWorkerPr}, by body marker or
- * `issue-<n>-` branch), and bot PRs this host has pushed a commit to
- * ({@link isHostPushedBotPr}). Only the second door needs the per-PR commit
+ * Three doors: the worker's own PRs ({@link isWorkerPr}, by body marker or
+ * `issue-<n>-` branch), same-repository PRs from a fleet author or service
+ * account (Issue #5691), and bot PRs this host has pushed a commit to
+ * ({@link isHostPushedBotPr}). Only the third door needs the per-PR commit
  * lookup, and it is issued only after the cheap bot/same-repo checks pass.
  */
 export async function selectBranchUpdatePrs(
@@ -725,6 +739,7 @@ export async function selectBranchUpdatePrs(
 ): Promise<PrBranchEntry[]> {
   const { repo, prs, githubUser, fetchCommitAuthorLogins, log } = options;
   const host = (githubUser ?? "").trim();
+  const fleetAuthors = [...(options.fleetAuthors ?? [])];
   const selected: PrBranchEntry[] = [];
 
   for (const pr of prs) {
@@ -736,6 +751,19 @@ export async function selectBranchUpdatePrs(
     // Worker PRs are identified by body marker (not author) so identity
     // changes don't orphan existing PRs.
     if (isWorkerPr(pr.body, pr.headRefName)) {
+      selected.push(entry);
+      continue;
+    }
+
+    // Issue #5691: the clone-free lanes hold an overlapping PR for this
+    // loop's trial merge, so a same-repository PR from a fleet author or
+    // service account is theirs to refresh even with no worker marker. A
+    // fork head (or unknown ownership) and an unsafe ref stay out.
+    if (
+      pr.isCrossRepository === false &&
+      isFleetAuthor(pr.authorLogin, fleetAuthors) &&
+      isSafeGitRef(pr.headRefName)
+    ) {
       selected.push(entry);
       continue;
     }
@@ -1339,11 +1367,12 @@ export async function executePrBranchUpdates(
 
     // Issue #5691: GitHub's update-branch merge is server-side and never
     // passes the delivered-fix guard. A PR that overlaps a fix the base
-    // delivered — or whose overlap could not be checked — keeps the GitHub
-    // refresh and every gate of it, but first a local, no-push trial merge
-    // must clear the delivered-fix guard. A refused trial holds the PR with
-    // the evidence; the next cycle retries it. An independent PR goes
-    // straight to the refresh.
+    // delivered, shares code with it under different file names, or whose
+    // overlap could not be checked keeps the GitHub refresh and every gate of
+    // it, but first a local, no-push trial merge must clear the delivered-fix
+    // guard. A refused trial holds the PR with the evidence; the next cycle
+    // retries it. Only an independent PR (one side changed nothing the guard
+    // reads) goes straight to the refresh.
     if (
       action.reason === "behind" && deps.requestReadyRefresh &&
       deps.deliveredFixOverlap
@@ -1353,27 +1382,18 @@ export async function executePrBranchUpdates(
         action.baseBranch,
         action.branchName,
       );
-      if (overlap.status !== "independent") {
-        let why: string;
-        if (overlap.status === "overlap") {
-          const shown = overlap.files.slice(0, 5).join(", ");
-          const extra = overlap.files.length > 5
-            ? ` and ${overlap.files.length - 5} more`
-            : "";
-          why = `overlaps a fix the base delivered (${shown}${extra})`;
-          deps.logger.info(
-            `PR #${action.prNumber} (${action.branchName}) ${why} — ` +
-              `trial-merging locally before the refresh (Issue #5691)`,
-            { repo: action.repo, prNumber: action.prNumber },
-          );
+      const why = describeDeliveredFixOverlap(overlap);
+      if (why !== undefined) {
+        const trialLine = `PR #${action.prNumber} (${action.branchName}) ` +
+          `${why} — trial-merging locally before the refresh (Issue #5691)`;
+        const trialContext = {
+          repo: action.repo,
+          prNumber: action.prNumber,
+        };
+        if (overlap.status !== "unknown") {
+          deps.logger.info(trialLine, trialContext);
         } else {
-          why = `could not be checked against delivered fixes ` +
-            `(${overlap.detail})`;
-          deps.logger.warn(
-            `PR #${action.prNumber} (${action.branchName}) ${why} — ` +
-              `trial-merging locally before the refresh (Issue #5691)`,
-            { repo: action.repo, prNumber: action.prNumber },
-          );
+          deps.logger.warn(trialLine, trialContext);
         }
         if (deps.trialMergeDeliveredFixCheck) {
           const held = await trialMergeHold(deps, action);

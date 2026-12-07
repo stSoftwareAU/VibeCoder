@@ -1381,6 +1381,128 @@ async function processedFor(path: string): Promise<number[]> {
   return state.repos["owner/repo"]?.processed ?? [];
 }
 
+Deno.test("merged reconciliation bounds work and retries the remainder", async () => {
+  const tempDir = await Deno.makeTempDir();
+  try {
+    const watermarkPath = `${tempDir}/state.json`;
+    const prs = JSON.stringify([5, 6, 7].map((number) => ({
+      number,
+      title: `Fix (#${number + 40})`,
+      headRefName: `issue-${number}`,
+      mergedAt: "2026-01-02T00:00:00Z",
+    })));
+    const first = createRecordingGh({
+      prs,
+      view: () => JSON.stringify({ state: "CLOSED", labels: [] }),
+    });
+    await closeIssuesForMergedPrs(
+      ["owner/repo"],
+      "bot",
+      first.fn,
+      "planning",
+      undefined,
+      { watermarkPath, maxPullRequests: 1, rotation: 0 },
+    );
+    assertEquals(
+      first.calls.filter((c) => c[0] === "issue" && c[1] === "view").length,
+      1,
+    );
+    assertEquals(await processedFor(watermarkPath), [5]);
+    const next = createRecordingGh({
+      prs,
+      view: () => JSON.stringify({ state: "CLOSED", labels: [] }),
+    });
+    await closeIssuesForMergedPrs(
+      ["owner/repo"],
+      "bot",
+      next.fn,
+      "planning",
+      undefined,
+      { watermarkPath, maxPullRequests: 1, rotation: 0 },
+    );
+    assertEquals(await processedFor(watermarkPath), [5, 6]);
+  } finally {
+    await Deno.remove(tempDir, { recursive: true });
+  }
+});
+
+Deno.test("merged reconciliation rotates past a repeatedly held-back PR", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const watermarkPath = `${dir}/state.json`;
+    const prs = JSON.stringify([5, 6].map((number) => ({
+      number,
+      title: `Fix (#${number + 40})`,
+      headRefName: `issue-${number}`,
+      mergedAt: "2026-01-02T00:00:00Z",
+    })));
+    const makeGh = () =>
+      createRecordingGh({
+        prs,
+        view: (issue) =>
+          issue === "45"
+            ? new Error("temporary failure")
+            : JSON.stringify({ state: "CLOSED", labels: [] }),
+      });
+    await closeIssuesForMergedPrs(
+      ["owner/repo"],
+      "bot",
+      makeGh().fn,
+      "planning",
+      undefined,
+      {
+        watermarkPath,
+        maxPullRequests: 1,
+        rotation: 0,
+        logger: { warn: () => {} },
+      },
+    );
+    assertEquals(await processedFor(watermarkPath), []);
+    await closeIssuesForMergedPrs(
+      ["owner/repo"],
+      "bot",
+      makeGh().fn,
+      "planning",
+      undefined,
+      {
+        watermarkPath,
+        maxPullRequests: 1,
+        rotation: 1,
+        logger: { warn: () => {} },
+      },
+    );
+    assertEquals(await processedFor(watermarkPath), [6]);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("merged reconciliation does not mark unfinished work when its GitHub call budget runs out", async () => {
+  const tempDir = await Deno.makeTempDir();
+  try {
+    const watermarkPath = `${tempDir}/state.json`;
+    const prs = JSON.stringify([{
+      number: 5,
+      title: "Fix (#42)",
+      headRefName: "issue-42",
+      mergedAt: "2026-01-02T00:00:00Z",
+    }]);
+    const gh = createRecordingGh({ prs });
+    await closeIssuesForMergedPrs(
+      ["owner/repo"],
+      "bot",
+      gh.fn,
+      "planning",
+      undefined,
+      { watermarkPath, maxGhCalls: 1 },
+    );
+    assertEquals(gh.calls.length, 1);
+    assertEquals(await processedFor(watermarkPath), []);
+  } finally {
+    await Deno.remove(tempDir, { recursive: true });
+  }
+});
+
 Deno.test("pr_issue_linking - the reconcile watermark suppresses issue views on the next cycle (Issue #4256)", async () => {
   const tempDir = await Deno.makeTempDir();
   try {

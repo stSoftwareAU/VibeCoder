@@ -71,7 +71,9 @@ async function run(overrides: Partial<Scenario> = {}) {
     }
     if (args[0] === "api" && endpoint === "repos/owner/repo/branches/main") {
       const branch = JSON.parse(await f.gh(args));
+      // The shared fixture reports a base commit; null means it is unreadable.
       if (opts.liveTip !== null) branch.commit = { sha: opts.liveTip };
+      else delete branch.commit;
       return JSON.stringify(branch);
     }
     const compare = /^repos\/owner\/repo\/compare\/([^/.]+)\.\.\.([^/.]+)$/

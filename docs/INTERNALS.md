@@ -1041,21 +1041,14 @@ radius of unexpected exits:
 
 Implemented in Deno TypeScript.
 
-### 🚨 The provider-outage alert
+### 🚨 Provider outages and operational health
 
-When the agent provider refuses this account outright — a spent balance
-(HTTP 402, `BALANCE_EXHAUSTED_RE` in `agent_output.ts`) or a refused
-credential — every task fails the same way (Issue #2613).
-[provider_outage_alert.ts](../worker/deno/lib/provider_outage_alert.ts) keeps
-**one** open issue per provider in VibeCoder while that lasts. `claude_runner.ts`
-reports each run's outcome to the process-wide alerter installed in `mod.ts`.
-The first refusal files the alert, naming the provider, the error and the
-first-seen time. A later refusal edits it in place and keeps first-seen. The
-first run that succeeds closes it with a recovery comment. Dedup matches a
-`<!-- vibe-provider-outage provider="…" first-seen="…" -->` body marker that a
-fleet account authored, and a failed search files nothing. A 429/5xx or a
-routine subscription window never alerts, because those clear on their own
-and the usage-limit path already parks them.
+Provider authentication failures are operational health failures, not GitHub
+work items. Report them through the existing worker and babysitter health
+paths, with the provider and actionable reason in private logs. The runner
+records the structured outage for automatic provider routing; it does not
+create, edit or close GitHub issues for provider outages. Routine quota
+exhaustion remains a normal park, not a service failure.
 
 A spent balance is a **usage limit**, not a rate limit. It is parked and never
 walks the model ladder, and it charges no failure streak or repo back-off. A
@@ -3668,7 +3661,13 @@ the compare API (`fetchDeliveredFixOverlap`, `delivered_fix_overlap.ts`)
 whether the base delivered changes overlapping a behind PR's own files: the
 same path, or a shared module stem once test markers are stripped. Stems
 shorter than four characters and common stems (`index`, `main`, `mod`, `lib`,
-`types`, `utils`, `README`) match only by exact path. An overlapping PR, or one
+`types`, `utils`, `README`) match only by exact path. With no such match, a PR
+that changed code or tests the guard reads while the base delivered such code
+or tests is `shared-code` (a stale consumer can sit in a differently named
+file, such as the base changing `src/budget.ts` and the PR adding
+`src/replay.ts`), and an incomplete compare list (300-file limit) is `unknown`.
+Otherwise the PR is independent: one side changed only paths the guard never
+reads (prose, lockfiles, `docs/`). Any non-independent PR, or one
 the check could not read, keeps the #4613 refresh (`requestReadyRefresh`) and
 all its gates (ready state, approval, required checks, the per-base owner and
 the #4943 counters), but first a local, no-push trial merge
@@ -3679,8 +3678,41 @@ commit out again; it moves no branch ref and pushes nothing. A refused trial (a
 finding, a conflict, an unverified guard or a failed repository setup) holds
 the PR: no refresh is requested, a warning names the PR, the overlapping files
 and the evidence, and the update details record `Held: <evidence>`. The next
-cycle retries it. An independent PR goes straight to the refresh. Milestone
+cycle retries it. Only an independent PR goes straight to the refresh. The loop
+selects worker PRs, bot PRs this host pushed to and same-repository PRs from
+this host, a fleet PR author or a service account (`fleetAuthors` in
+`selectBranchUpdatePrs`), so fleet PRs held by the lanes below have this trial
+merge to refresh them. Operator-scoped non-fleet PRs in the babysitter use the
+same guard in a temporary clone. Milestone
 branches already pass through the guard on every sync. Issue #5691.
+
+The `behind_target` escalation, the stall-repair branch sync, the auto-merge
+sweep's strict-base refresh, the fleet PR babysitter's behind refresh and the
+review-fleet-prs reviewer's behind-branch refresh use
+`requestDeliveredFixCheckedRefresh` (`delivered_fix_refresh.ts`). It reads the
+PR's base and head branch, reads the base branch's commit once, and runs the
+same compare-API overlap check, with no clone, against that base commit and the
+head commit before asking for the refresh. The comparison, any trial and the
+refresh are pinned to that one base commit: a trial that merged another base
+(`trialMergeAtReviewedHead`'s `baseSha`) is retryable, and
+`requestReadyBranchUpdate` refuses, before the `update-branch` request, a test
+merge whose base parent (or, for a non-strict base, the live base tip) is not
+the checked commit. An independent PR goes on to `requestReadyBranchUpdate()` as before. A
+PR that overlaps a delivered fix, shares code or tests with one, or whose
+overlap, head or base could not be read, is held: no refresh is requested and
+the lane gets a `branch refresh held` error naming the PR and the delivered or
+overlapping files, unless a guarded local
+trial merge clears it. The branch-update loop handles fleet PRs; the babysitter
+can trial-merge an operator-scoped non-fleet PR in its temporary clone. The
+reviewer trial-merges any non-independent PR under the same shared rule, in a
+temporary `gh repo clone --no-checkout` clone with no push and no CI, because
+Dependabot PRs are never selected by the branch-update loop. A refused trial (a guard finding or a
+conflicting merge) holds the PR and is not retried at that head; a trial that
+could not run (a clone, fetch or git failure, a merge that failed without
+conflicting, a delivered-fix guard that could not run, or a base that moved
+during the trial or whose commit could not be read) is skipped and retried on
+the next pass. The trial reports that cause as a `retryable` flag, not as
+text the caller must match.
 
 ```mermaid
 flowchart TD
@@ -3701,7 +3733,8 @@ flowchart TD
 | PR merge-conflict resolution (`verifyMergeBeforePush`, `merge_fast_checks.ts`) | After the fast checks pass, `verifyMergeBeforePush` calls `checkDeliveredFixes` directly (not the `withDeliveredFixGuard` wrapper); a regression spends a repair round like a failed check; a guard that cannot run defers the push. |
 | PR raise and pre-push repair merges (`mergeOntoBase`, `pr_raise_sync.ts`) | The merge is undone with `git reset --keep <pre-merge sha>` and declined with the evidence. At PR raise the decline goes to the one-pass agent merge (`runDeclinedRebasePass`), whose prompt carries the same rule; on a pre-push merge the fix is pushed without the base. |
 | `mergeBaseIntoBranch` (`git_pull.ts`): work-start sync, `updatePrBranch`, `ensurePrMergeable` | The same undo-and-fail, so the branch is left behind with the evidence in the error, rather than pushing the regression. |
-| Branch-update loop trial merge (`trialMergeDeliveredFixCheck`, `git_pull.ts`) | A GitHub-side `update-branch` refresh is not guarded, so a behind PR that overlaps a delivered fix (or cannot be checked) is trial-merged locally first, without pushing; a regression, conflict or unverified guard holds the PR this cycle with the evidence (Issue #5691). |
+| Branch-update loop trial merge (`trialMergeDeliveredFixCheck`, `git_pull.ts`) | A GitHub-side `update-branch` refresh merges server-side without the guard, so a behind PR that is not independent of the delivered fixes (overlap, shared code or tests, or an incomplete check) is trial-merged locally first, without pushing; a regression, conflict or unverified guard holds the PR this cycle with the evidence (Issue #5691). |
+| Checked refresh (`requestDeliveredFixCheckedRefresh`, `delivered_fix_refresh.ts`): the `behind_target` escalation, stall-repair sync, auto-merge sweep, fleet PR babysitter's behind refresh and the review-fleet-prs reviewer's refresh (`updateBranch`) | The overlap pre-filter runs first, with no clone; a PR that overlaps a delivered fix, shares code or tests with one, or could not be read is held with a `branch refresh held` error naming the files, and only a clearing local trial merge permits refresh. The lanes without a clone leave that trial to the branch-update loop; the reviewer trial-merges a non-independent PR itself in a temporary `gh repo clone --no-checkout` clone, no push, no CI, because Dependabot PRs are outside the loop; a refused trial is not retried at that head, while a trial that could not run (a clone, fetch or git failure, a merge that failed without conflicting, a delivered-fix guard that could not run, or a base that moved during the trial or whose commit could not be read; flagged `retryable`) is skipped and retried next pass. In every lane, the reviewer's included, a PR the pre-filter finds independent is refreshed as before, with no trial (Issue #5691). |
 | `runDeclinedRebasePass` (`branch_conflict_pass.ts`) | After the agent's pass the guard runs against the pre-attempt tip; a regression or unverified guard restores the tip and hands off. |
 
 The repair rule (`DELIVERED_FIX_REPAIR_RULE`) rides in the gate-repair prompt, the declined-rebase pass and the CI-fix prompt (`{{DELIVERED_FIX_REPAIR_RULE}}` in `prompts/ci_fix/prompt.md`). A CI-fix run on a branch already level with its base meets no guard, so the rule there covers a failing test that expects a value or behaviour contradicted by the current trusted base, even after synchronisation: the repair reads base files and history and preserves the delivered behaviour unless an explicitly authorised new contract change is independently reviewed. The CI-repair triage rule (`CONTRACT_TRIAGE_REPAIR_RULE`, Issue #5694) rides in the same three prompts and has the repair classify a check that fails after a sync as an obsolete expectation, a genuine production regression or an infrastructure failure before it changes code or tests.
@@ -4268,7 +4301,23 @@ detects two classes and resolves both itself:
   members. The cycle is broken in **issue-number order**: the lowest-numbered
   member becomes a candidate, and the rest wait on it as ordinary dependencies,
   clearing as it closes. A member that also waits on an open issue outside its
-  cycle is a real wait and stays blocked.
+  cycle is a real wait and stays blocked. The release test is owned by
+  `releasedCycleMembers` ([issue_dependencies.ts](../worker/deno/lib/issue_dependencies.ts)),
+  which both `collectWorkOnCandidates` and the milestone deadlock scan's
+  `orderingReleasable` call. The scan records that order as a `cycle-order`
+  evidence comment on the loop's lowest member, once per loop shape and
+  released member (a combination already recorded is not written again), with no
+  label or question
+  (Issue #5725). `orderingReleasable` leaves issues carrying a label work
+  selection refuses (the configured label names from `refusedLabelNames`, the
+  same list `filterAndSort` uses, e.g. `needs-human`) out of the ordering
+  graph, so a wait on one counts as a wait outside the cycle. A cross-repo
+  `Depends on owner/repo#N` blocks while it is open or its state cannot be read
+  (closed references are dropped), as in work selection. Only a reference to a
+  monitored repository from a trusted issue author is read, at most
+  `MAX_CROSS_REPO_STATE_READS` (20) per pass. Other references block unread.
+  If resolving external dependencies or pending deployment evidence would
+  release the cycle, the worker waits and rechecks without an owner question.
 - **Self-suppressing dead label** — a milestone-tracking issue carrying the
   `work-on` label, which the worker never actions (`filterAndSort` drops it).
   The worker strips the dead label.

@@ -60,12 +60,19 @@ export class FakeFleet {
   readonly comments: CommentRow[] = [];
   readonly liveReads = new Map<number, number>();
   readonly parents = new Map<string, string[]>();
+  baseRefName = BASE;
   baseSha = BASE_SHA;
   afterComment?: (body: string) => Promise<void>;
   strict = true;
   mergeQueue = false;
   /** Replace a PR's head on its Nth live read (a read that carries isDraft). */
   moveHead: { prNumber: number; atLiveRead: number; to: string } | null = null;
+  /**
+   * Compare answers (Issue #5691), keyed `<from>...<to>` with the head as a commit SHA and the base as its branch name (the fake maps the base's commit SHA back to it): the
+   * changed filenames, or an error the compare API call fails with. A range
+   * with no entry lists no files, so a PR reads as independent of the base.
+   */
+  readonly compareFiles = new Map<string, string[] | Error>();
   private nextId = 100;
 
   constructor(prs: Pr[]) {
@@ -88,6 +95,16 @@ export class FakeFleet {
       const id = this.addComment(body, Number(args[2]));
       await this.afterComment?.(body);
       return `https://github.com/${REPO}/issues/10#issuecomment-${id}`;
+    }
+    const branchCompare = /^repos\/[^/]+\/[^/]+\/compare\/(.+\.\.\..+)$/
+      .exec(endpoint)?.[1];
+    if (args[0] === "api" && branchCompare && args.includes("--jq")) {
+      // The check compares commits; answers are keyed by the base's name.
+      const key = branchCompare.replaceAll(BASE_SHA, this.baseRefName)
+        .replaceAll(this.baseSha, this.baseRefName);
+      const answer = this.compareFiles.get(key) ?? [];
+      if (answer instanceof Error) throw answer;
+      return JSON.stringify(answer);
     }
     if (args.includes("PUT")) {
       const path = args.find((arg) => arg.endsWith("/update-branch")) ?? "";
@@ -173,7 +190,7 @@ export class FakeFleet {
         mergeable: pr.mergeable === "MERGEABLE",
         merge_commit_sha: pr.mergeSha,
         head: { sha: pr.headRefOid },
-        base: { ref: BASE, sha: this.baseSha },
+        base: { ref: this.baseRefName, sha: this.baseSha },
       });
     }
     // The fake base has a single-commit history, so any other commit is off it.
@@ -214,7 +231,7 @@ export class FakeFleet {
         conclusion: this.gate.get(pr.headRefOid)?.toUpperCase() ?? null,
       }],
       isDraft: pr.isDraft,
-      baseRefName: BASE,
+      baseRefName: this.baseRefName,
       headRefOid: pr.headRefOid,
       autoMergeRequest: pr.autoMergeRequest,
       reviewDecision: pr.reviewDecision,

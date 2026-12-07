@@ -320,6 +320,25 @@ export function isIssueFleetAssigned(
 }
 
 /**
+ * The configured label names work selection refuses to pick up. One owner: the
+ * milestone deadlock scan reads this too, so its ordering agrees with
+ * `filterAndSort` (Issue #5725).
+ */
+export function refusedLabelNames(labels: FilterLabels): string[] {
+  return [
+    labels.needsRevisionLabel,
+    labels.refineIssueLabel,
+    labels.planningLabel,
+    labels.questionLabel,
+    // Issue #1470, #2031: needs-human — worker explicitly handed back to a
+    // human; never re-pick during discovery. Issue #2031 retired the
+    // standalone `needs-clarification` label and folded the clarification
+    // handoff onto `needs-human`.
+    labels.needsHumanLabel,
+  ];
+}
+
+/**
  * Filter and sort issues by excluding blocking labels.
  *
  * Filters out:
@@ -337,17 +356,7 @@ export function filterAndSort(
   issues: FilterableIssue[],
   labels: FilterLabels,
 ): FilterableIssue[] {
-  const blockingLabels = new Set([
-    labels.needsRevisionLabel,
-    labels.refineIssueLabel,
-    labels.planningLabel,
-    labels.questionLabel,
-    // Issue #1470, #2031: needs-human — worker explicitly handed back to a
-    // human; never re-pick during discovery. Issue #2031 retired the
-    // standalone `needs-clarification` label and folded the clarification
-    // handoff onto `needs-human`.
-    labels.needsHumanLabel,
-  ]);
+  const blockingLabels = new Set(refusedLabelNames(labels));
 
   return issues
     .filter((issue) => {

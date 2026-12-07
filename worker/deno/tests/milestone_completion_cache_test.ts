@@ -357,6 +357,13 @@ Deno.test("milestone_completion cache - tracking issue creation invalidates issu
     const ghFn = buildOrchestrationGhStub({});
 
     const deps: MilestoneCompletionDeps = {
+      refusedLabels: [
+        "needs-revision",
+        "refine-issue",
+        "planning",
+        "question",
+        "needs-human",
+      ],
       repos: ["owner/repo"],
       ghCommandFn: ghFn,
       log: () => {},
@@ -393,6 +400,13 @@ Deno.test("milestone_completion cache - summary PR creation invalidates prs_all_
     });
 
     const deps: MilestoneCompletionDeps = {
+      refusedLabels: [
+        "needs-revision",
+        "refine-issue",
+        "planning",
+        "question",
+        "needs-human",
+      ],
       repos: ["owner/repo"],
       ghCommandFn: ghFn,
       log: () => {},
@@ -449,6 +463,13 @@ Deno.test("milestone_completion cache - existing tracking issue served via cache
     };
 
     const deps: MilestoneCompletionDeps = {
+      refusedLabels: [
+        "needs-revision",
+        "refine-issue",
+        "planning",
+        "question",
+        "needs-human",
+      ],
       repos: ["owner/repo"],
       ghCommandFn: ghFn,
       log: () => {},

@@ -69,6 +69,7 @@ function dependabotAlert(
   return {
     number: 11,
     ghsaId: "GHSA-aaaa-bbbb-cccc",
+    advisoryIds: ["GHSA-aaaa-bbbb-cccc"],
     packageName: "lodash",
     ecosystem: "npm",
     severity: "critical",

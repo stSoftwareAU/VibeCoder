@@ -64,6 +64,26 @@ export function dependencyKey(ecosystem: string, packageName: string): string {
   return `${eco}:${pkg}`;
 }
 
+/**
+ * The advisory lifecycle's dependency key for a Dependabot alert's package, or
+ * null when the lifecycle does not track that ecosystem. Dependabot names Cargo
+ * crates `rust` (GitHub advisory ecosystem); the lifecycle keys them `crates.io`.
+ */
+export function dependabotDependencyKey(
+  ecosystem: string,
+  packageName: string,
+): string | null {
+  if (packageName.trim() === "") return null;
+  switch (ecosystem.trim().toLowerCase()) {
+    case "npm":
+      return dependencyKey("npm", packageName);
+    case "rust":
+      return dependencyKey("crates.io", packageName);
+    default:
+      return null;
+  }
+}
+
 function normaliseAll(ids: readonly string[]): string[] {
   return ids.map((id) => normaliseAdvisoryId(id)).filter((id): id is string =>
     id !== null

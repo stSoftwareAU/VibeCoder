@@ -108,6 +108,9 @@ const TRACKING_STATES: readonly TrackingState[] = [
 ];
 const HOUR_MS = 3_600_000;
 
+/** How long a deferred advisory waits before its next review, when nothing sooner is known. */
+export const DEFAULT_REVIEW_INTERVAL_HOURS = 168;
+
 /** Render the first-line marker the worker writes into a tracking issue body. */
 export function renderTrackingMarker(
   t: Omit<TrackedAdvisory, "issueNumber">,
@@ -162,7 +165,7 @@ export function parseTrackingMarker(
 }
 
 /** Scrub a free-text value and collapse newlines so it stays on one bullet. */
-const inline = (text: string): string =>
+export const inline = (text: string): string =>
   scrubUntrustedText(text).replace(/[\r\n]+/g, " ");
 
 /** A bullet's comma-separated values, or `n/a` when there are none. */
@@ -187,7 +190,7 @@ function fixedVersionText(s: FixSuitability): string {
 }
 
 /** When a deferred advisory is next reviewed: the too-young eligibility date, else one interval on. */
-function recheckFor(
+export function recheckFor(
   s: FixSuitability,
   now: Date,
   hours: number,
@@ -372,6 +375,14 @@ export function qualifyMergeCandidate(input: {
     : { verdict: "pass", trackedRisks };
 }
 
+/** True when every candidate exposure token (dependency path or resolved instance) is already on the base: the exposure is not new or increased. */
+export function exposureNotIncreased(
+  candidate: readonly string[],
+  base: readonly string[],
+): boolean {
+  return candidate.every((token) => base.includes(token));
+}
+
 /** True when a base finding covers the same dependency and advisory, versions and inventories. */
 function isUnchangedExposure(
   group: AdvisoryGroup,
@@ -385,7 +396,7 @@ function isUnchangedExposure(
     group.inventories.every((i) => b.inventories.includes(i)) &&
     (exposure === undefined ||
       (baseExposure !== undefined &&
-        exposure.every((token) => baseExposure.includes(token))))
+        exposureNotIncreased(exposure, baseExposure)))
   );
 }
 

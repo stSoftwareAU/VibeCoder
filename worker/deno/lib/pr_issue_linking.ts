@@ -896,7 +896,7 @@ export function mergedPrCloseComment(
 export async function closeIssuesForMergedPrs(
   repos: string[],
   _githubUser: string,
-  ghCommandFn: (args: string[]) => Promise<string> = defaultGhCommand,
+  runGh: (args: string[]) => Promise<string> = defaultGhCommand,
   planningLabel = "planning",
   cache?: IssueCache,
   options?: {
@@ -910,6 +910,11 @@ export async function closeIssuesForMergedPrs(
      * is still reconciled. Unset: every PR in the window is checked.
      */
     watermarkPath?: string;
+    /** Limits for this maintenance pass; unfinished work stays eligible. */
+    maxPullRequests?: number;
+    maxGhCalls?: number;
+    /** Offset changes between passes to give held-back items and repos a turn. */
+    rotation?: number;
     /**
      * Merge-landing check (Issue #4396): close only when the merged PR's
      * change is reachable from the default branch (or sits on a milestone
@@ -937,6 +942,24 @@ export async function closeIssuesForMergedPrs(
   },
 ): Promise<number> {
   let closedCount = 0;
+  let pullRequestsAttempted = 0;
+  let calls = 0;
+  let budgetExhausted = false;
+  const ghCommandFn = (args: string[]): Promise<string> => {
+    if (options?.maxGhCalls !== undefined && calls >= options.maxGhCalls) {
+      budgetExhausted = true;
+      return Promise.reject(
+        new Error("merged-PR reconciliation call budget exhausted"),
+      );
+    }
+    calls++;
+    return runGh(args);
+  };
+  const rotate = <T>(items: T[]): T[] => {
+    if (items.length === 0) return items;
+    const offset = (options?.rotation ?? 0) % items.length;
+    return [...items.slice(offset), ...items.slice(0, offset)];
+  };
 
   const logger = options?.logger ?? defaultLogger;
   const watermarkPath = options?.watermarkPath;
@@ -948,7 +971,8 @@ export async function closeIssuesForMergedPrs(
     : undefined;
   let stateDirty = false;
 
-  for (const repo of repos) {
+  for (const repo of rotate(repos)) {
+    if (budgetExhausted) break;
     let mergedPrs: MergedPR[];
     try {
       // Issue #2537: every merged PR, not just this host's — a milestone
@@ -972,8 +996,16 @@ export async function closeIssuesForMergedPrs(
     // deliberately open, an unlanded merge — stays unmarked for a retry.
     const finished: number[] = [];
 
-    for (const pr of mergedPrs) {
+    for (const pr of rotate(mergedPrs)) {
       if (state && isProcessed(state, repo, pr.number)) continue;
+      if (
+        options?.maxPullRequests !== undefined &&
+        pullRequestsAttempted >= options.maxPullRequests
+      ) {
+        budgetExhausted = true;
+        break;
+      }
+      pullRequestsAttempted++;
       let heldBack = false;
 
       // The issues this PR fixes: the title's trailing `(#N)` / `(Issue #N)`
@@ -1005,6 +1037,7 @@ export async function closeIssuesForMergedPrs(
         heldBack = true;
       }
       for (const issueNumber of issueNumbers) {
+        if (budgetExhausted) break;
         try {
           let issueOutput: string;
           try {
@@ -1163,7 +1196,8 @@ export async function closeIssuesForMergedPrs(
           heldBack = true;
         }
       }
-      if (!heldBack) finished.push(pr.number);
+      if (!heldBack && !budgetExhausted) finished.push(pr.number);
+      if (budgetExhausted) break;
     }
 
     if (state) {
@@ -1184,6 +1218,12 @@ export async function closeIssuesForMergedPrs(
     if (mutated && cache) {
       await cache.invalidate(repo, "issues_all");
     }
+  }
+
+  if (budgetExhausted) {
+    options?.logFn?.(
+      `[close-merged-pr] pass budget reached after ${pullRequestsAttempted} PRs and ${calls} GitHub calls; remaining work will be retried`,
+    );
   }
 
   if (watermarkPath && state && stateDirty) {

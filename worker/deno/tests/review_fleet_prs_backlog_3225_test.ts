@@ -326,6 +326,36 @@ Deno.test("needsBranchUpdate: only an approved, behind, non-draft fleet PR not a
   );
 });
 
+const DELIVERED_FIX_FIELDS = "baseRefName,headRefName,headRefOid";
+const isDeliveredFixRead = (args: string[]) =>
+  args[0] === "pr" && args[1] === "view" &&
+  args[args.indexOf("--json") + 1] === DELIVERED_FIX_FIELDS;
+const isCompare = (args: string[]) =>
+  args[0] === "api" && (args[1]?.includes("/compare/") ?? false);
+/** Answers the delivered-fix reads, base commit included (Issue #5691), as an independent PR. */
+function answerDeliveredFix(
+  args: string[],
+  headRefOid: string,
+): string | undefined {
+  if (isDeliveredFixRead(args)) {
+    return JSON.stringify({
+      baseRefName: "main",
+      headRefName: "feature",
+      headRefOid,
+    });
+  }
+  if (args[0] === "api" && args[1] === "repos/acme/app/branches/main") {
+    return JSON.stringify({ commit: { sha: "c".repeat(40) } });
+  }
+  return isCompare(args) ? "[]" : undefined;
+}
+/** The PR's readiness state was read: a `pr view` that is not the delivered-fix read. */
+function readinessWasRead(calls: string[][]): boolean {
+  return calls.some((args) =>
+    args[0] === "pr" && args[1] === "view" && !isDeliveredFixRead(args)
+  );
+}
+
 Deno.test("updateBranch refuses an unreadable ready state before requesting an update (Issue #4613)", async () => {
   const calls: string[][] = [];
   const result = await updateBranch(
@@ -337,13 +367,18 @@ Deno.test("updateBranch refuses an unreadable ready state before requesting an u
     },
     (args) => {
       calls.push(args);
-      return Promise.resolve("{}");
+      return Promise.resolve(answerDeliveredFix(args, "a".repeat(40)) ?? "{}");
     },
     undefined,
     undefined,
     { auditDir: "unused", runId: "reviewer:test" },
   );
   assertEquals(result.updated, false);
+  assertEquals(
+    (result as { error: string }).error,
+    "PR base or head changed before branch update",
+  );
+  assertEquals(readinessWasRead(calls), true);
   assertEquals(
     calls.some((args) => args.some((arg) => arg.endsWith("/update-branch"))),
     false,
@@ -364,6 +399,8 @@ Deno.test("updateBranchOnce refuses an unreadable ready state before the update 
       dir,
       async (args) => {
         calls.push(args);
+        const delivered = answerDeliveredFix(args, "a".repeat(40));
+        if (delivered !== undefined) return delivered;
         if (args[0] === "pr" && args[1] === "view") {
           return JSON.stringify({ state: "OPEN" });
         }
@@ -374,6 +411,7 @@ Deno.test("updateBranchOnce refuses an unreadable ready state before the update 
       { auditDir: `${dir}/audit`, runId: "reviewer:test" },
     );
     assertEquals(result, undefined);
+    assertEquals(readinessWasRead(calls), true);
     assertEquals(
       calls.some((args) => args.some((arg) => arg.endsWith("/update-branch"))),
       false,
@@ -506,14 +544,18 @@ Deno.test("pass: unreadable refresh policy is logged as a retryable skip (Issue 
   try {
     const pr = fleetPr(40, {
       mergeStateStatus: "BEHIND",
-      reviews: { nodes: [review(REVIEWER, "APPROVED", "head-40")] },
+      headRefOid: "4".repeat(40),
+      reviews: { nodes: [review(REVIEWER, "APPROVED", "4".repeat(40))] },
     });
     const unreadable = () => {
       const calls: string[][] = [];
       const inner = makeGh([pr]).gh;
       const gh = (args: string[]) => {
         calls.push(args);
-        return inner(args);
+        const delivered = answerDeliveredFix(args, pr.headRefOid);
+        return delivered !== undefined
+          ? Promise.resolve(delivered)
+          : inner(args);
       };
       return { gh, calls };
     };
@@ -536,6 +578,8 @@ Deno.test("pass: unreadable refresh policy is logged as a retryable skip (Issue 
       second.calls.some((c) => c[0] === "pr" && c[1] === "view"),
       true,
     );
+    assertEquals(readinessWasRead(first.calls), true);
+    assertEquals(readinessWasRead(second.calls), true);
   } finally {
     await Deno.remove(dir, { recursive: true });
   }

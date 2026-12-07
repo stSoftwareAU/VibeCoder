@@ -305,10 +305,24 @@ lockfile `paths` filter on `pull_request` and push, and contributes no required
 check. The qualification passes unchanged exposure as a tracked risk whether
 or not a suitable fix exists — no numerical remediation deadline is defined,
 so none is due yet, and the scheduled tracker promotes the issue to actionable
-when a suitable fix exists — while failing new or increased exposure. It reads
-the minimum dependency age from the base checkout, so a PR cannot relax the
-age applied to itself. Plain `deno audit` runs only on the schedule and on
-manual dispatch, as a disclosure detector, so it never blocks an unrelated PR.
+when a suitable fix exists — while failing new or increased exposure. It also
+fails a newly introduced package version that is too young for the minimum
+dependency age, yanked on crates.io, or whose registry record cannot be
+confirmed. For a `Cargo.lock` it also checks a crate retained unchanged from the
+base that is yanked on crates.io: the PR fails unless the crate's checksum is
+present, equal on base and candidate and equal to the crates.io sparse index,
+its exposure is unchanged, and no eligible replacement exists; the versions
+listing must agree with the sparse index. Every stable unyanked release, newer or older,
+is a replacement only where the actual Cargo graph allows it: every dependent's
+requirement allows it (a repository crate's is read from the `Cargo.toml` files
+given with `--manifest`, a crates.io dependent's from its sparse-index entry), it
+offers the features they request, and the dependencies it needs are already met
+by the candidate lockfile. A requirement, feature or dependency that is
+unavailable or unreadable is unknown, not evidence of no replacement. An unknown or failed lookup also fails. With all of these met the PR passes with a printed
+tracked-risk line, and no tracking issue is filed for it. The gate
+reads the minimum dependency age from the base checkout, so a PR cannot relax the age
+applied to itself. Plain `deno audit` runs only on the schedule and on manual
+dispatch, as a disclosure detector, so it never blocks an unrelated PR.
 Only the scheduled `advisory-tracking` job (and the failure notifier) hold
 `issues: write`; there is no `pull_request_target` trigger in either workflow.
 See [Advisory Lifecycle](docs/ADVISORY-LIFECYCLE.md).

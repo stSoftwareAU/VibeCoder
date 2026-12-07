@@ -31,6 +31,7 @@
  * Australian English throughout (behaviour, normalise, authorised).
  */
 
+import { normaliseAdvisoryId } from "../advisory_identity.ts";
 import { runGhCommand } from "../github.ts";
 
 /** Severities this feed reports. High/critical only (Issue #3392 scope). */
@@ -45,6 +46,14 @@ export interface DependabotAlert {
   number: number;
   /** GitHub Security Advisory id, e.g. `GHSA-xxxx-xxxx-xxxx` (or ""). */
   ghsaId: string;
+  /**
+   * Every advisory id the alert names: the GHSA id, the CVE id and each
+   * `identifiers[].value`, raw, keeping the first spelling of ids that
+   * canonicalise alike. Used to match advisory tracking issues whose aliases
+   * may hold the CVE but no GHSA id (Issue #5717). GitHub lists only GHSA and
+   * CVE identifiers here, so a RUSTSEC-only tracker is not matched.
+   */
+  advisoryIds: string[];
   /** Affected package name, e.g. `lodash` (free text, verbatim). */
   packageName: string;
   /** Package ecosystem, e.g. `npm`, `pip`, `cargo` (free text, verbatim). */
@@ -145,11 +154,38 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 /**
+ * The raw advisory ids an advisory names: `ghsa_id`, `cve_id` and each
+ * string `identifiers[].value`, in that order. Ids that canonicalise alike
+ * (`normaliseAdvisoryId`, else the exact string) keep only their first
+ * spelling. Absent or malformed fields contribute nothing.
+ */
+function advisoryIdsOf(advisory: Record<string, unknown>): string[] {
+  const identifiers = Array.isArray(advisory.identifiers)
+    ? advisory.identifiers
+    : [];
+  const ids = [
+    str(advisory, "ghsa_id"),
+    str(advisory, "cve_id"),
+    ...identifiers.map((entry) => {
+      const record = asRecord(entry);
+      return record ? str(record, "value") : "";
+    }),
+  ];
+  const seen = new Set<string>();
+  return ids.filter((id) => {
+    const canonical = normaliseAdvisoryId(id) ?? id;
+    if (id === "" || seen.has(canonical)) return false;
+    seen.add(canonical);
+    return true;
+  });
+}
+
+/**
  * Normalise the raw Dependabot alerts API array into typed alerts, filtered
  * to high/critical severity.
  *
  * The raw shape follows the GitHub REST Dependabot alerts response:
- * `security_advisory.{ghsa_id,severity,summary}`,
+ * `security_advisory.{ghsa_id,cve_id,identifiers,severity,summary}`,
  * `security_vulnerability.package.{ecosystem,name}` (falling back to
  * `dependency.package`), and `html_url`. It also retains the fix status:
  * `security_vulnerability.first_patched_version.identifier` (string, `null` when
@@ -212,6 +248,7 @@ export function normaliseDependabotAlerts(raw: unknown): DependabotAlert[] {
     alerts.push({
       number,
       ghsaId: str(advisory, "ghsa_id"),
+      advisoryIds: advisoryIdsOf(advisory),
       packageName: str(pkg, "name"),
       ecosystem: str(pkg, "ecosystem"),
       severity: severityRaw as AlertSeverity,

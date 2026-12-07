@@ -607,6 +607,13 @@ the startup sweeps (`pr-body-reconcile`, `close-merged-pr`, the milestone
 scans) is paced with every other caller rather than landing on GitHub in one
 burst. `gh repo clone` is not counted, because it is a long git transfer.
 
+The merged-PR issue reconciliation also limits each production pass to 20
+unprocessed PRs and 100 calls through its GitHub command adapter. This applies
+on the first cycle too, before a previous quota reading exists. Each pass
+rotates its starting repository and PR; completed items are recorded in the
+existing processed set, while interrupted and held-back items remain eligible
+for a later pass. Other maintenance and startup traffic have separate budgets.
+
 ### The `gh-calls-by-priority:` line — which pass spent the calls
 
 A third line attributes the same invocations to the cycle phase that

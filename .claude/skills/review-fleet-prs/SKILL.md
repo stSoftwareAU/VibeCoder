@@ -203,8 +203,22 @@ escalation.
    without a merge queue, a shared persisted owner lets one PR refresh at a
    time across hosts and lanes until it merges, fails required checks, closes,
    or the bounded owner expires. Other bases retain the existing updater
-   behaviour; merge-queue bases are not refreshed just for being behind. The
-   reviewer gate and post paths journal each `update-branch` API request through
+   behaviour; merge-queue bases are not refreshed just for being behind.
+   Before requesting a behind-branch refresh the reviewer checks the PR
+   against fixes its base delivered (Issue #5691): a PR is
+   trial-merged first, in a temporary clone (no push), unless it is independent
+   of what its base delivered (one side changed only prose, lockfiles or
+   `docs/`), because a different file name does not show that a clean merge
+   cannot restore an obsolete value through a consumer in a differently named
+   file; an independent PR is refreshed with no trial. The PR is refreshed only if the
+   trial clears, and no CI runs for the trial. A
+   trial that ran and was refused holds the PR (upkeep reports it as held for
+   the delivered-fix check) and is not retried at that head; a trial that could
+   not run, a PR view that could not be read, a base commit that could not be
+   read, a base that moved during the trial ("PR base changed before trial"),
+   or a PR whose base or head moved before the delivered-fix check ("PR base or
+   head changed before the delivered-fix check") is skipped
+   (`branch refresh skipped`, no upkeep line) and retried on the next pass. The reviewer gate and post paths journal each `update-branch` API request through
    the hash-chained audit writer with its PR number and action outcome. Export
    that audit directory with the review records for completion reports.
    A PR is never brought up to date before its review: the approval
@@ -292,7 +306,7 @@ ones behind it.
    with the Bash tool's `run_in_background: true`:
 
    ```bash
-   deno run --allow-run=gh --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME gate.ts --watch=300 [--repo=owner/name] [--limit=5]
+   deno run --allow-run=gh,git --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED gate.ts --watch=300 [--repo=owner/name] [--limit=5]
    ```
 
 2. Do nothing until it finishes: you are re-invoked when it exits. Do not
@@ -420,7 +434,7 @@ reviewer's reply>}` to a file in the scratchpad and run, from this skill's
 `scripts/` directory:
 
 ```bash
-deno run --allow-run=gh,osascript --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME post.ts --input=<file> --reviewer=<reviewer-login> --config=<config-path>
+deno run --allow-run=gh,git,osascript --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED post.ts --input=<file> --reviewer=<reviewer-login> --config=<config-path>
 ```
 
 Use the reviewer login and config path from the gate command. When the round's
