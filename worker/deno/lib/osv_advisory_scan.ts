@@ -18,8 +18,11 @@ import {
 } from "./advisory_identity.ts";
 import {
   assessFixSuitability,
+  compareSemver,
   type FixSuitability,
+  parseSemver,
   type PatchCandidate,
+  type Semver,
 } from "./advisory_fix_suitability.ts";
 import {
   type ExposureFinding,
@@ -29,6 +32,12 @@ import {
 import type { LockPackage } from "./deno_lock_inventory.ts";
 import { fetchNpmTimeData } from "./npm_package_age.ts";
 import { readTextBounded } from "./bounded_fetch.ts";
+
+export {
+  compareSemver,
+  parseSemver,
+  type Semver,
+} from "./advisory_fix_suitability.ts";
 
 export interface OsvScanDeps {
   /** Used for api.osv.dev. */
@@ -85,59 +94,6 @@ export const CRATE_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** A scan problem that must fail the whole scan. */
 class ScanFailure extends Error {}
-
-export interface Semver {
-  major: number;
-  minor: number;
-  patch: number;
-  pre: string[];
-}
-
-const SEMVER =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-
-/** Strict `MAJOR.MINOR.PATCH[-pre][+build]`; anything else is null. */
-export function parseSemver(text: string): Semver | null {
-  const m = SEMVER.exec(text);
-  if (!m) return null;
-  return {
-    major: Number(m[1]),
-    minor: Number(m[2]),
-    patch: Number(m[3]),
-    pre: m[4] === undefined ? [] : m[4].split("."),
-  };
-}
-
-const cmp = <T extends number | string>(a: T, b: T): number =>
-  a < b ? -1 : a > b ? 1 : 0;
-
-/** Semver precedence (build metadata ignored). */
-export function compareSemver(a: Semver, b: Semver): number {
-  const core = cmp(a.major, b.major) || cmp(a.minor, b.minor) ||
-    cmp(a.patch, b.patch);
-  if (core !== 0) return core;
-  if (a.pre.length === 0 || b.pre.length === 0) {
-    // A release outranks any prerelease of the same core version.
-    return a.pre.length === b.pre.length ? 0 : a.pre.length === 0 ? 1 : -1;
-  }
-  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
-    const x = a.pre[i];
-    const y = b.pre[i];
-    if (x === undefined) return -1;
-    if (y === undefined) return 1;
-    const xNum = /^\d+$/.test(x);
-    const yNum = /^\d+$/.test(y);
-    const c = xNum && yNum
-      ? cmp(Number(x), Number(y))
-      : xNum
-      ? -1
-      : yNum
-      ? 1
-      : cmp(x, y);
-    if (c !== 0) return c;
-  }
-  return 0;
-}
 
 /** Compatible: newer, not a prerelease, and within the same major (minor for 0.x). */
 function isCompatible(resolved: Semver, candidate: Semver): boolean {

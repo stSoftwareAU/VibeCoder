@@ -26,6 +26,7 @@ import {
   reconcileAdvisories,
   renderTrackingIssueBody,
   type TrackedAdvisory,
+  worstSuitability,
 } from "./advisory_lifecycle.ts";
 import {
   lockKind,
@@ -130,22 +131,37 @@ export async function listTrackedAdvisories(
   }
   const tracked: TrackedAdvisory[] = [];
   try {
-    const issues = JSON.parse(listed.stdout) as {
-      number: number;
-      body: string | null;
-      author?: { login?: string } | null;
-    }[];
+    const issues: unknown = JSON.parse(listed.stdout);
     if (!Array.isArray(issues)) throw new Error("not an array");
     if (issues.length >= ISSUE_LIST_LIMIT) {
       throw new TrackFailure(
         `gh issue list returned ${issues.length} open issues, reaching the limit of ${ISSUE_LIST_LIMIT}; the listing may be truncated, so no tracking issue was changed`,
       );
     }
+    const isRecord = (v: unknown): v is Record<string, unknown> =>
+      typeof v === "object" && v !== null && !Array.isArray(v);
     for (const issue of issues) {
-      if (!trusted.includes(issue.author?.login ?? "")) continue;
+      if (
+        !isRecord(issue) || !Number.isSafeInteger(issue.number) ||
+        Number(issue.number) <= 0
+      ) {
+        throw new Error("issue.number is missing or invalid");
+      }
+      if (
+        !("body" in issue) ||
+        (issue.body !== null && typeof issue.body !== "string")
+      ) {
+        throw new Error(`issue ${issue.number} body is missing or invalid`);
+      }
+      if (!isRecord(issue.author) || typeof issue.author.login !== "string") {
+        throw new Error(
+          `issue ${issue.number} author.login is missing or invalid`,
+        );
+      }
+      if (!trusted.includes(issue.author.login)) continue;
       const marker = parseTrackingMarker(issue.body ?? "");
       if (marker !== null) {
-        tracked.push({ issueNumber: issue.number, ...marker });
+        tracked.push({ issueNumber: Number(issue.number), ...marker });
       }
     }
   } catch (error: unknown) {
@@ -281,10 +297,12 @@ export async function runAdvisoryTrack(
     let publicRepository: boolean;
     try {
       const parsed = JSON.parse(view.stdout) as { visibility?: unknown };
-      if (typeof parsed.visibility !== "string") {
-        throw new Error("no visibility");
+      if (
+        !["PUBLIC", "PRIVATE", "INTERNAL"].includes(String(parsed.visibility))
+      ) {
+        throw new Error("visibility must be PUBLIC, PRIVATE or INTERNAL");
       }
-      publicRepository = parsed.visibility.toUpperCase() === "PUBLIC";
+      publicRepository = parsed.visibility === "PUBLIC";
     } catch (error: unknown) {
       throw new TrackFailure(
         `gh repo view returned unusable output: ${errorText(error)}`,
@@ -294,14 +312,15 @@ export async function runAdvisoryTrack(
 
     // 3. Reconcile.
     const suitabilityOf = (g: AdvisoryGroup): FixSuitability => {
-      const hit = merged.find((m) =>
+      const hits = merged.filter((m) =>
         m.group.dependencyKey === g.dependencyKey &&
         sharesAdvisory(m.group.aliases, g.aliases)
       );
-      if (hit === undefined) {
+      const suitability = worstSuitability(hits.map((m) => m.suitability));
+      if (suitability === undefined) {
         throw new Error(`no finding for ${g.dependencyKey}`);
       }
-      return hit.suitability;
+      return suitability;
     };
     const plan = reconcileAdvisories({
       scan: {

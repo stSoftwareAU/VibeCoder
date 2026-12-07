@@ -9,6 +9,59 @@ import {
   minimumAgeEligibleAtMs,
 } from "./tool_release_age.ts";
 
+export interface Semver {
+  major: number;
+  minor: number;
+  patch: number;
+  pre: string[];
+}
+
+const SEMVER =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
+/** Strict `MAJOR.MINOR.PATCH[-pre][+build]`; anything else is null. */
+export function parseSemver(text: string): Semver | null {
+  const m = SEMVER.exec(text);
+  if (!m) return null;
+  return {
+    major: Number(m[1]),
+    minor: Number(m[2]),
+    patch: Number(m[3]),
+    pre: m[4] === undefined ? [] : m[4].split("."),
+  };
+}
+
+const cmp = <T extends number | string>(a: T, b: T): number =>
+  a < b ? -1 : a > b ? 1 : 0;
+
+/** Semver precedence (build metadata ignored). */
+export function compareSemver(a: Semver, b: Semver): number {
+  const core = cmp(a.major, b.major) || cmp(a.minor, b.minor) ||
+    cmp(a.patch, b.patch);
+  if (core !== 0) return core;
+  if (a.pre.length === 0 || b.pre.length === 0) {
+    // A release outranks any prerelease of the same core version.
+    return a.pre.length === b.pre.length ? 0 : a.pre.length === 0 ? 1 : -1;
+  }
+  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) {
+    const x = a.pre[i];
+    const y = b.pre[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    const xNum = /^\d+$/.test(x);
+    const yNum = /^\d+$/.test(y);
+    const c = xNum && yNum
+      ? cmp(Number(x), Number(y))
+      : xNum
+      ? -1
+      : yNum
+      ? 1
+      : cmp(x, y);
+    if (c !== 0) return c;
+  }
+  return 0;
+}
+
 export interface PatchCandidate {
   version: string;
   publishedAt: string | null;
@@ -59,13 +112,12 @@ const compareNumbers = (
   y: number,
 ): number => (x < y ? -1 : x > y ? 1 : 0);
 
-/** Newest first by publication time, then higher version; missing dates rank oldest. */
+/** Highest semantic version first; publication time breaks equal-version ties. */
 function newestFirst(a: PatchCandidate, b: PatchCandidate): number {
-  const rank = (
-    c: PatchCandidate,
-  ): number => (Number.isNaN(publishedMs(c)) ? -Infinity : publishedMs(c));
-  return compareNumbers(rank(b), rank(a)) ||
-    b.version.localeCompare(a.version, undefined, { numeric: true });
+  const av = parseSemver(a.version);
+  const bv = parseSemver(b.version);
+  return (av !== null && bv !== null ? compareSemver(bv, av) : 0) ||
+    compareNumbers(publishedMs(b), publishedMs(a));
 }
 
 function newest(list: readonly PatchCandidate[]): PatchCandidate {
@@ -79,9 +131,10 @@ function verdictFor(
 ): Verdict {
   if (c.compatible === false) return "incompatible";
   if (c.compatible === null) return "indeterminate";
-  if (minHours <= 0) return "eligible";
   const ms = publishedMs(c);
-  if (Number.isNaN(ms)) return "indeterminate";
+  if (!Number.isFinite(ms) || ms > nowMs || parseSemver(c.version) === null) {
+    return "indeterminate";
+  }
   return clearsMinimumAge(ms, nowMs, minHours) ? "eligible" : "young";
 }
 
@@ -126,7 +179,6 @@ export function assessFixSuitability(input: SuitabilityInput): FixSuitability {
   const pick = (verdict: Verdict): PatchCandidate[] =>
     candidates.filter((c) => verdictFor(c, minHours, nowMs) === verdict);
 
-  // SIMPLE-ON-PURPOSE: newest by publication time stands in for semver order — upgrade when a feed publishes back-ported patches out of order
   const eligible = pick("eligible");
   if (eligible.length > 0) {
     const c = newest(eligible);
@@ -139,7 +191,7 @@ export function assessFixSuitability(input: SuitabilityInput): FixSuitability {
   }
 
   const dated = candidates.filter((c) =>
-    c.compatible === true && !Number.isNaN(publishedMs(c))
+    verdictFor(c, 0, nowMs) === "eligible"
   );
   if (validException(input) && dated.length > 0) {
     const c = newest(dated);

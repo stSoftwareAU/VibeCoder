@@ -14,6 +14,7 @@ import {
   mergeGroupFields,
   normaliseAdvisoryId,
   sharesAdvisory,
+  uniqSorted,
 } from "./advisory_identity.ts";
 import { scrubUntrustedText } from "./prompt_delimiter.ts";
 
@@ -273,7 +274,21 @@ export function reconcileAdvisories(input: {
   const claimed = new Set<number>(); // issues already matched to a group or closed
   const actions: ReconcileAction[] = [];
   const closes: CloseAction[] = [];
-  for (const group of scan.groups) {
+  // Historical aliases bridge feeds even when a later feed omits an old id.
+  const linked = groupByAdvisory<AdvisoryGroup | TrackedAdvisory>(
+    [...scan.groups, ...tracked],
+    (item) => ({ key: item.dependencyKey, aliases: item.aliases }),
+  );
+  for (const members of linked) {
+    const current = members.filter((m): m is AdvisoryGroup =>
+      "inventories" in m
+    );
+    if (current.length === 0) continue;
+    const group: AdvisoryGroup = {
+      dependencyKey: current[0]!.dependencyKey,
+      ...mergeGroupFields(current),
+      aliases: uniqSorted(members.flatMap((m) => m.aliases)),
+    };
     const suitability = suitabilityOf(group);
     const state = stateFor(suitability);
     const recheckAt = recheckFor(suitability, now, reviewIntervalHours);

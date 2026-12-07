@@ -257,3 +257,85 @@ Deno.test("a negative minimum age throws", () => {
     Error,
   );
 });
+
+Deno.test("eligible patches are ordered by version when a backport was published later", () => {
+  assertEquals(
+    assessFixSuitability(input({
+      candidates: [
+        {
+          version: "1.3.0",
+          publishedAt: "2026-11-01T00:00:00Z",
+          compatible: true,
+        },
+        {
+          version: "1.2.6",
+          publishedAt: "2026-11-20T00:00:00Z",
+          compatible: true,
+        },
+      ],
+    })),
+    {
+      kind: "suitable",
+      version: "1.3.0",
+      publishedAt: "2026-11-01T00:00:00Z",
+      via: "age-eligible",
+    },
+  );
+});
+
+Deno.test("unknown publication dates cannot qualify even without an age floor", () => {
+  assertEquals(
+    assessFixSuitability(input({
+      minimumAgeHours: 0,
+      candidates: [
+        { version: "1.2.4", publishedAt: null, compatible: true },
+      ],
+    })),
+    {
+      kind: "unknown",
+      reason: "compatibility or publication date unknown for 1.2.4",
+    },
+  );
+  assertEquals(
+    assessFixSuitability(input({
+      minimumAgeHours: 0,
+      candidates: [
+        {
+          version: "1.2.4",
+          publishedAt: "2026-11-01T00:00:00Z",
+          compatible: true,
+        },
+      ],
+    })),
+    {
+      kind: "suitable",
+      version: "1.2.4",
+      publishedAt: "2026-11-01T00:00:00Z",
+      via: "age-eligible",
+    },
+  );
+});
+
+Deno.test("an exception cannot authorise an unpublished candidate", () => {
+  const exception = {
+    scope: "npm:left-pad",
+    authorisedBy: "maintainer",
+    evidenceUrl: "https://example.test/approval",
+  };
+  assertEquals(
+    assessFixSuitability(input({
+      exception,
+      candidates: [
+        {
+          version: "1.2.4",
+          publishedAt: "2026-12-04T00:00:00Z",
+          compatible: true,
+        },
+      ],
+    })),
+    {
+      kind: "unknown",
+      reason: "compatibility or publication date unknown for 1.2.4",
+    },
+  );
+});

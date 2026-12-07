@@ -682,3 +682,54 @@ Deno.test("Cargo tracking defers a young fix until its configured eligibility ti
   assertEquals(promoted.state, "actionable");
   assertEquals(promoted.recheckAt, null);
 });
+
+Deno.test("a feed update preserves historical advisory aliases", async () => {
+  const previous = MARKER.replace(
+    `aliases="${GHSA}"`,
+    `aliases="CVE-2026-1234,${GHSA}"`,
+  );
+  const h = harness({ issues: [{ number: 7, body: previous, author: BOT }] });
+  const r = await runAdvisoryTrack(OPTIONS, h.deps);
+  assertEquals(r.success, true);
+  assertEquals(parseTrackingMarker(h.store.get(7)!.body)?.aliases, [
+    "CVE-2026-1234",
+    GHSA,
+  ]);
+  assertEquals(h.open().map((i) => i.number), [7]);
+});
+
+Deno.test("an unknown repository visibility stops before exposing inventories", async () => {
+  const h = harness({ visibility: "UNKNOWN" });
+  const r = await runAdvisoryTrack(OPTIONS, h.deps);
+  assertEquals(r.success, false);
+  assertStringIncludes(r.message, "visibility");
+  assertEquals(h.untouched(), true);
+  const allowed = harness({ visibility: "PUBLIC" });
+  assertEquals((await runAdvisoryTrack(OPTIONS, allowed.deps)).success, true);
+  assertStringIncludes(
+    allowed.open()[0]!.body,
+    "Inventories: withheld in a public repository",
+  );
+});
+
+Deno.test("a missing issue body is an incomplete listing, not an empty tracker set", async () => {
+  const h = harness({ issues: [{ number: 7, body: MARKER, author: BOT }] });
+  const original = h.deps.gh;
+  h.deps.gh = (args, stdin) =>
+    args[0] === "issue" && args[1] === "list"
+      ? Promise.resolve({
+        code: 0,
+        stdout: JSON.stringify([{ number: 7, author: BOT }]),
+        stderr: "",
+      })
+      : original(args, stdin);
+  const r = await runAdvisoryTrack(OPTIONS, h.deps);
+  assertEquals(r.success, false);
+  assertStringIncludes(r.message, "body");
+  assertEquals(h.untouched(), true);
+  const allowed = harness({
+    issues: [{ number: 7, body: MARKER, author: BOT }],
+  });
+  assertEquals((await runAdvisoryTrack(OPTIONS, allowed.deps)).success, true);
+  assertEquals(allowed.open().map((i) => i.number), [7]);
+});

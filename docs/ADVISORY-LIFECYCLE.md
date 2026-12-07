@@ -151,6 +151,11 @@ Behaviour of each job:
 - `assessFixSuitability` accepts an authorised emergency exception, but no
   command reads one yet, so no command can currently grant one.
 
+Before writing, the tracker requires a recognised repository visibility
+(`PUBLIC`, `PRIVATE` or `INTERNAL`) and a complete issue listing with valid
+numbers, bodies and authors. Unknown visibility and omitted required fields
+fail the run before any issue changes.
+
 The modules live in `worker/deno/lib/`. All I/O is injected: the OSV scanner
 receives its network access as dependencies, `crates_sparse_index.ts` receives
 its network access as a `fetchImpl` parameter, `advisory_qualify.ts` receives its
@@ -213,17 +218,19 @@ The rules run in this order, and the first that applies decides:
 2. Status `no-patch` with no candidates gives `no-suitable-fix`
    (`reason: "no-patch"`). With candidates listed, it gives `unknown`.
 3. Status `patched` with no candidates gives `unknown`.
-4. The newest eligible candidate wins. Eligible means compatible and, when a
-   minimum applies, published at least that long ago. The result is `suitable`
-   with `via: "age-eligible"`. Newest means by publication time, then by
-   version.
+4. The highest eligible semantic version wins; publication time breaks a tie
+   between equal versions. Eligible means compatible, with a verified
+   publication date no later than the scan, and old enough for any configured
+   minimum. The result is `suitable` with `via: "age-eligible"`. A later
+   backport does not outrank a higher eligible version.
 5. An authorised scoped exception gives `suitable` with
    `via: "authorised-exception"`. The exception needs a `scope` equal to the
    dependency key, non-blank `authorisedBy` and `evidenceUrl`, and an
    `evidenceUrl` starting with `https://`. It waives the age rule only: the
-   candidate must still be `compatible: true` and dated.
-6. A candidate whose compatibility is unknown, or whose publication date is
-   unknown while a minimum applies, gives `unknown`. This check precedes rule 7,
+   candidate must still be compatible, have a valid semantic version and have
+   a verified publication date no later than the scan.
+6. A candidate whose compatibility, semantic version or publication date is
+   unknown, or whose publication date is in the future, gives `unknown`. This check precedes rule 7,
    so an indeterminate candidate is never reported as a no-fix result.
 7. Compatible candidates that are too young give `no-suitable-fix` with
    `reason: "too-young"`. The result names the soonest such candidate and sets
@@ -240,6 +247,10 @@ again by the marker on the body's first line:
 ```text
 <!-- vibe-advisory-track key="npm:left-pad" aliases="GHSA-7p2c-4hm3-jw9x" state="deferred" first-seen="2026-12-01T00:00:00.000Z" recheck="2026-12-10T00:00:00.000Z" -->
 ```
+
+Historical aliases from matching trusted issues are retained when a feed
+omits an old identifier. Their transitive links also reconcile findings that
+arrive under different identifiers into the same issue.
 
 The fields are `key`, `aliases` (comma-separated, normalised), `state`,
 `first-seen` and `recheck` (empty when no review date applies). Values are
