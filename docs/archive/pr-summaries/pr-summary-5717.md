@@ -160,7 +160,9 @@ independent clean verdict.
   one is applicable and 15 explicitly not applicable. The base audit has five
   missing matrix invariants, the head has none; observed false positives and
   false negatives were zero for that known applicable case. File-scoped Actions
-  checks reported no findings for the changed audit workflow. No archive prose
+  checks reported no findings for the changed audit workflow. All five existing
+  action pins were resolved through GitHub and matched their version comments.
+  No archive prose
   corpus applies to this YAML validator.
 - Regression evidence: copied the current tests into a disposable worktree at
   `origin/main` (`932c9d50dffd`) with base production code. New history,
@@ -185,15 +187,40 @@ independent clean verdict.
 
 ## Merge verification
 
-The full gate is not yet verified. An initial 300-second attempt timed out;
-another was stopped to fix checkpoint-error redaction. The completed run
-reported 38,365 passed, one failed and four ignored tests in its parallel pass;
-its serial pass did not run. The failure was the category-cardinality assertion
-repaired above. A final run follows that repair. Configuration integration and
-Checkov were reported skipped, not passed.
-CI and independent code review remain unverified. No merge, deployment, external
-fleet write or issue lifecycle change was performed.
+The complete quality result is **unverified on the final head**. A completed
+run reported 38,365 passed, one failed and four ignored tests in its parallel
+pass, then skipped the serial pass because of that failure. The failure was the
+category-cardinality assertion repaired above; the focused repair suite passes.
+The final full rerun was stopped during its unit suite when the worker's
+`.vibe-run-budget.md` ordered wind-down. It had passed completeness, workflow
+hygiene, Mermaid, Markdown lint, SAST, secret scanning and ruleset checks.
+Configuration integration and Checkov were reported skipped, not passed.
 
-Skipped/not checked: independent reviews, successful live OSV qualification and
-fleet demonstrations. Remaining implementation risks are the fleet, feed and
-writer-concurrency gaps named above.
+<!-- vibe-quality-gate-skipped reason="budget" detail="complete final run unavailable: interrupted during unit suite at worker wind-down" -->
+
+Resume from commit `5b9e7d12`. Run `timeout 900 ./quality.sh < /dev/null` from
+the repository root with sufficient runway, then reconcile the acceptance gaps
+above. No PR was created over the incomplete gate. Independent Spec/Standards
+reviews remain blocked by the executor's explicit no-delegation instruction;
+the summary checker reports that block rather than fabricated provenance.
+
+The checkpoint-refusal path currently shares `rejected_by_script` and the
+existing bump-script rejection reporting/streak path; its reporting semantics
+remain part of the refresh lifecycle work to reconcile. Fleet templates,
+legacy alert adoption, global writer arbitration and full native graph
+compatibility also remain unfinished. No issue was filed for this remainder.
+
+Security self-check: new GitHub response fields are validated; Git operations
+use argument arrays and the existing path-safety owner; public tracking bodies
+withhold inventory/exposure details; error credentials are redacted; no token
+scope, external dependency or path-confinement guard was added by this change.
+The marker change reads the old persisted shape and tests its migration.
+
+Issue provenance additionally checked: #3735: Fleet PRs add failure reasons
+that quote tool or agent output without a leading worker marker every
+classifier checks first, so the quoted text picks the category
+(VibeCoder#3440, #3716).
+
+Skipped/not checked: the completed final quality gate, independent reviews,
+successful live OSV qualification and fleet demonstrations. Remaining risks are
+the implementation gaps named above; CI, merge and deployment are unverified.
