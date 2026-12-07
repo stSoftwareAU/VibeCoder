@@ -360,7 +360,10 @@ for (const free of [84.5, 200]) {
                   assert(result.ok);
                   assertEquals(result.value.exitCode, 0);
                   repaired = true;
-                  return { ok: true as const, value: { terminated: result.value.terminated ?? false } };
+                  return {
+                    ok: true as const,
+                    value: { terminated: result.value.terminated ?? false },
+                  };
                 },
               });
               try {

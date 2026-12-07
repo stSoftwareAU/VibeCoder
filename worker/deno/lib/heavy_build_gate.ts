@@ -1647,8 +1647,11 @@ async function lastWriteMs(path: string): Promise<number> {
     const sub of ["", "/debug", "/debug/deps", "/release", "/release/deps"]
   ) {
     try {
-      const mtime = (await Deno.stat(`${path}${sub}`)).mtime?.getTime() ?? 0;
-      latest = Math.max(latest, mtime);
+      const stat = await Deno.stat(`${path}${sub}`);
+      if (stat.mtime === null) {
+        throw new Error(`Cache write time unavailable: ${path}${sub}`);
+      }
+      latest = Math.max(latest, stat.mtime.getTime());
     } catch (error) {
       // Only a missing profile is absent; an unreadable cache is not idle.
       if (!(error instanceof Deno.errors.NotFound) || sub === "") throw error;
