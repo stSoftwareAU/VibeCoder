@@ -15,6 +15,7 @@ import { runBumpDeps } from "../lib/bump_deps.ts";
 import { createBumpDepsRuntimeDeps } from "../lib/phases/bump_deps_phase.ts";
 import { createMockDeps } from "../lib/issue_worker_wiring.ts";
 import { runFixtureGit } from "./support/no_host_git_config.ts";
+import { detectFailureCategory } from "../lib/failure_diagnosis.ts";
 
 const NOW = new Date("2026-12-07T00:00:00Z");
 const OLD = "2026-12-01T00:00:00Z";
@@ -184,6 +185,7 @@ Deno.test("selectCargoGraph - native parent downgrade permits an aged child and 
       ),
       ["child@1.0.0", "independent@1.1.0", "parent@1.0.0"],
     );
+
   });
 });
 
@@ -352,6 +354,20 @@ Deno.test("runBumpDeps production - native Cargo selection qualifies the resolve
       ),
       ["child@1.0.0", "independent@1.1.0", "parent@1.0.0"],
     );
+    const failed = await qualifyCargoRefresh(dir, ["Cargo.lock"], 24, undefined, {
+      git: runFixtureGit,
+      registry,
+      index: (name) => fetchCrateIndex(
+        name,
+        (async () => new Response("unavailable", { status: 503 })) as typeof fetch,
+      ),
+      runCargo: (_cwd, args) => cargo(...args, "--offline"),
+    });
+    assertEquals(failed.ok, false);
+    if (!failed.ok) {
+      assertStringIncludes(failed.error.message, "HTTP 503");
+      assertEquals(detectFailureCategory(failed.error.message), "dependency_selection");
+    }
   });
 });
 
