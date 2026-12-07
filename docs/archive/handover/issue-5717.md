@@ -9,9 +9,9 @@ one agent provider.
 
 ## This attempt
 
-- 2026-12-07T13:13:11Z — execute was released on schedule (cycle ended, finish
-  deadline reached, or run hard cap reached) after 6248s; 0 uncommitted file(s)
-  preserved; 32 commit(s) added to the branch
+- 2026-12-07T15:18:09Z — execute was released on schedule (cycle ended, finish
+  deadline reached, or run hard cap reached) after 6355s; 0 uncommitted file(s)
+  preserved; 17 commit(s) added to the branch
 - Branch: `issue-5717-implement-fix-aware-dependency-audit-and-deduplica`
 - Wind-down notice: delivered — the run was warned it was running out of budget
 
@@ -19,57 +19,40 @@ one agent provider.
 
 Commits this run added to the branch, newest first:
 
-- Record budget-limited validation and exact advisory resume scope (Issue #5717)
-- WIP checkpoint: periodic agent progress snapshot
-- Preserve marker classification tests across shared refusal contexts (Issue
+- Record verified advisory delivery and remaining completion gaps (Issue #5717)
+- Preserve an inspectable fleet gate and native secret-scan protection (Issue
   #5717)
-- Record verified advisory work and remaining acceptance gaps (Issue #5717)
-- Redact checkpoint refusal details and retain invalid-alias regression
-  protection (Issue #5717)
 - WIP checkpoint: periodic agent progress snapshot
-- Fail closed on incomplete advisory histories and preserve run traceability
-  (Issue #5717)
-- Merge current main into advisory implementation (Issue #5717)
-- Fail closed on unreadable advisory records and unverified refresh commits
+- Pin fleet distribution to the refreshed local gate artefact (Issue #5717)
+- Refresh the vendored advisory gate after OSV validation changes (Issue #5717)
+- Report actual resolved versions retained after optional refresh rollback
   (Issue #5717)
 - WIP checkpoint: periodic agent progress snapshot
+- Reject malformed OSV event ranges before no-fix qualification (Issue #5717)
+- Provision repository-owned dependency qualification across the fleet (Issue
+  #5717)
 - WIP checkpoint: periodic agent progress snapshot
-- Refuse unverified optional upgrades and preserve staged renames on rollback
-  (Issue #5717)
+- Publish a self-contained per-repository advisory gate snapshot (Issue #5717)
+- Add repository-owned fleet advisory dispatcher (Issue #5717)
+- Reconcile configured advisory writers and exact security exceptions (Issue
+  #5717)
 - WIP checkpoint: periodic agent progress snapshot
-- Require fresh default-branch evidence and inventory scope for advisory closure
-  (Issue #5717)
-- WIP checkpoint: periodic agent progress snapshot
-- Checkpoint deliberate changes before optional dependency refresh (Issue #5717)
-- Preserve advisory identities and verify eligible fix ordering (Issue #5717)
-- chore(actions): bump actions/setup-node from 7.1.0 to 7.2.0 in the
-  github-actions group (#5850)
-- Merge pull request #5844 from stSoftwareAU/fix/bound-merged-pr-reconciliation
-- Bound merged PR reconciliation before issue claims
-- Merge pull request #5830 from stSoftwareAU/fix/provider-auth-health-not-issues
-- Fix Deno formatting in authentication regression
-- Document provider faults as operational health, not work items
-- Document provider faults as operational health, not work items
-- Remove deleted alert module from live sweep inventory
-- Delete obsolete provider outage GitHub alert and tests
-- Delete obsolete provider outage GitHub alert and tests
-- Remove GitHub provider outage alert wiring
-- Remove GitHub provider outage alert wiring
-- Remove GitHub provider outage alert wiring
-- Remove GitHub provider outage alert wiring
-- Protect delivered fixes from semantic regressions in older PRs and milestone
-  rollups (Issue #5691) (#5803)
+- Promote advisory repairs without retrying deferred findings (Issue #5717)
+- Compare native Cargo features and reconcile racing advisory writers (Issue
+  #5717)
+- Adopt legacy advisory issues and distinguish refresh checkpoint refusal (Issue
+  #5717)
 
 The working tree was clean at the interruption — the work above is already
 committed on this branch.
 
 ## What remains
 
-The run was interrupted after 6248s, so it never reported completion: whatever
+The run was interrupted after 6355s, so it never reported completion: whatever
 the issue still asks for beyond the changes above is outstanding.
 
 Diff `issue-5717-implement-fix-aware-dependency-audit-and-deduplica` against its
-base branch to see the 32 commit(s) and 0 preserved file(s) named above,
+base branch to see the 17 commit(s) and 0 preserved file(s) named above,
 continue from them, and do not revert them unless they are wrong.
 
 The closing deliverables are outstanding too unless the list above names them:
@@ -86,9 +69,10 @@ a blocker it reported.
 
 Earlier runs on this issue were interrupted too:
 
+- 2026-12-07T13:13:11Z — execute was released on schedule (cycle ended, finish
+  deadline reached, or run hard cap reached) after 6248s; 0 uncommitted file(s)
+  preserved; 32 commit(s) added to the branch
 - 2026-12-06T07:25:10Z — execute hit the Claude subscription usage limit after
   2444s; 0 uncommitted file(s) preserved; 3 commit(s) added to the branch
 - 2026-12-06T07:25:04Z — execute hit the Claude subscription usage limit after
   2438s; 0 uncommitted file(s) preserved; 2 commit(s) added to the branch
-- 2026-12-05T04:01:54Z — execute was parked at the host disk floor after 2474s;
-  0 uncommitted file(s) preserved; 2 commit(s) added to the branch
