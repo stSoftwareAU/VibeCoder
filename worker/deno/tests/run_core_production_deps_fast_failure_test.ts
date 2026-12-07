@@ -29,6 +29,7 @@ import {
   formatRepoFastFailureTallyBody,
   parseFastFailureCommentMarker,
 } from "../lib/repo_fast_failure_issue.ts";
+import { createRepoFastFailureGhStub } from "./support/repo_fast_failure_github.ts";
 import { envFrom } from "./support/env_lookup.ts";
 
 const REPO = "org/broken";
@@ -137,33 +138,22 @@ Deno.test("fast-failure deps - recordRepoSuccess releases the back-off", async (
 
 /**
  * Release one `no_pr` outcome through the real production deps, with every
- * `gh` call answered by a recorder. Returns the sidecar's fast-failure count
- * for the repository and the calls that belong to the fast-failure tally.
+ * `gh` call answered by a stateful issue service. Returns the durable local
+ * count and the tally issues/comments stored by GitHub.
  */
 async function releaseNoPr(
   outcome: Extract<RunOutcome, { kind: "no_pr" }>,
-): Promise<{ count: number; tallyCalls: string[][]; tallyComments: string[] }> {
+): Promise<{ count: number; tallyBodies: string[]; tallyComments: string[] }> {
   const workDir = await Deno.makeTempDir({ prefix: "deps-fast-failure-" });
-  const calls: string[][] = [];
-  _setGhSpawnRunner((args) => {
-    calls.push([...args]);
-    return Promise.resolve({
-      code: 0,
-      success: true,
-      stdout: args[0] === "issue" && args[1] === "create"
-        ? `https://github.com/${REPO}/issues/9001`
-        : args[0] === "issue" && args[1] === "view" && args[2] === "9001"
-        ? JSON.stringify({
-          body: formatRepoFastFailureTallyBody(
-            REPO,
-            resolveRepoFastFailurePolicy(),
-          ),
-          comments: [],
-        })
-        : "[]",
-      stderr: "",
-    });
-  });
+  const github = createRepoFastFailureGhStub(9001, REPO, "test-user");
+  _setGhSpawnRunner(async (args) => ({
+    code: 0,
+    success: true,
+    stdout: args[0] === "issue" && args[2] === "21"
+      ? "[]"
+      : await github.ghFn([...args]),
+    stderr: "",
+  }));
   try {
     const { deps, cleanup } = await createProductionRunCoreDeps(
       options(workDir),
@@ -177,16 +167,10 @@ async function releaseNoPr(
     const states = await loadRepoFastFailureStates({ workDir });
     return {
       count: states.find((s) => s.repo === REPO)?.count ?? 0,
-      // The tally's own dedup search names the repository's marker.
-      tallyCalls: calls.filter((args) =>
-        args[0] === "issue" &&
-        args.some((a) => a.includes(`:${REPO}"`) && a.includes("in:body"))
+      tallyBodies: [...github.issues.values()].map((issue) => issue.body),
+      tallyComments: [...github.issues.values()].flatMap((issue) =>
+        issue.comments.map((comment) => comment.body)
       ),
-      tallyComments: calls.filter((args) =>
-        args[0] === "issue" && args[1] === "comment"
-      )
-        .map((args) => args[args.indexOf("--body") + 1] ?? "")
-        .filter((body) => parseFastFailureCommentMarker(body) !== undefined),
     };
   } finally {
     _resetGhSpawnRunner();
@@ -213,14 +197,16 @@ for (const category of ["unknown", "zero_output"] as const) {
       noPrOutcome("admin_only_repair", category),
     );
     assertEquals(result.count, 0);
-    assertEquals(result.tallyCalls, []);
+    assertEquals(result.tallyBodies, []);
     assertEquals(result.tallyComments, []);
   });
 
   Deno.test(`fast-failure deps - control: the same ${category} outcome in the setup phase is counted and tallied`, async () => {
     const result = await releaseNoPr(noPrOutcome("setup", category));
     assertEquals(result.count, 1);
-    assert(result.tallyCalls.length > 0, "the tally search must run");
+    assertEquals(result.tallyBodies, [
+      formatRepoFastFailureTallyBody(REPO, resolveRepoFastFailurePolicy()),
+    ]);
     assertEquals(
       result.tallyComments.map((body) =>
         parseFastFailureCommentMarker(body)?.phase
@@ -372,6 +358,12 @@ Deno.test("fast-failure deps - findNextIssue releases an action-only legacy back
         });
         try {
           assertEquals((await deps.refreshTrustedAuthors!()).ok, true);
+          assertEquals(
+            await deps.describeRepoFastFailures!(),
+            setupFailures === 0
+              ? null
+              : `repo-fast-failures: ${REPO}: backed off fleet-wide (${REPO}#99)`,
+          );
           const result = await deps.findNextIssue({
             ...(setupFailures === 0
               ? { excludeRepos: new Set([otherRepo]) }

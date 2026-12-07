@@ -1847,22 +1847,20 @@ export function rulesetReadEndpoint(
     : `repos/${repo}/rulesets/${ruleset.id}`;
 }
 
-/** Read the complete list before concluding that an id is absent. */
-export async function readRulesetSummaries(
-  repo: string,
+type RulesRead<T> =
+  | { ok: true; value: T[] }
+  | { ok: false; error: Error; endpoint: string };
+
+/** Bounded complete reads: a partial rules response cannot justify a repair. */
+async function readRulePages<T>(
+  path: string,
   read: (endpoint: string) => Promise<Result<unknown>>,
-): Promise<
-  { ok: true; value: RulesetSnapshot[] } | {
-    ok: false;
-    error: Error;
-    endpoint: string;
-  }
-> {
-  const entries: RulesetSnapshot[] = [];
-  // The initial endpoint uses GitHub's default page size (30).
+  valid: (entry: T) => boolean,
+  expected: string,
+): Promise<RulesRead<T>> {
+  const entries: T[] = [];
   for (let page = 1; page <= 20; page++) {
-    const endpoint = `repos/${repo}/rulesets` +
-      (page === 1 ? "" : `?per_page=30&page=${page}`);
+    const endpoint = path + (page === 1 ? "" : `?per_page=30&page=${page}`);
     const response = await read(endpoint);
     if (!response.ok) {
       return {
@@ -1871,19 +1869,11 @@ export async function readRulesetSummaries(
         endpoint,
       };
     }
-    if (
-      !Array.isArray(response.value) ||
-      response.value.some((r) =>
-        r === null || typeof r !== "object" || !Number.isSafeInteger(r.id) ||
-        r.id <= 0
-      )
-    ) {
+    if (!Array.isArray(response.value) || !response.value.every(valid)) {
       return {
         ok: false,
         endpoint,
-        error: new Error(
-          `GET ${endpoint}: expected a rulesets array with positive ids`,
-        ),
+        error: new Error(`GET ${endpoint}: expected ${expected}`),
       };
     }
     entries.push(...response.value);
@@ -1891,11 +1881,37 @@ export async function readRulesetSummaries(
   }
   return {
     ok: false,
-    endpoint: `repos/${repo}/rulesets?per_page=30&page=20`,
-    error: new Error(
-      `GET repos/${repo}/rulesets: exceeded 20 pages; list is incomplete`,
-    ),
+    endpoint: `${path}?per_page=30&page=20`,
+    error: new Error(`GET ${path}: exceeded 20 pages; list is incomplete`),
   };
+}
+
+/** Read the complete list before concluding that an id is absent. */
+export function readRulesetSummaries(
+  repo: string,
+  read: (endpoint: string) => Promise<Result<unknown>>,
+): Promise<RulesRead<RulesetSnapshot>> {
+  return readRulePages<RulesetSnapshot>(
+    `repos/${repo}/rulesets`,
+    read,
+    (r) =>
+      r !== null && typeof r === "object" && Number.isSafeInteger(r.id) &&
+      r.id > 0,
+    "a rulesets array with positive ids",
+  );
+}
+
+function readBranchRules(
+  repo: string,
+  branch: string,
+  read: (endpoint: string) => Promise<Result<unknown>>,
+): Promise<RulesRead<NonNullable<RepoSettingsSnapshot["rules"]>[number]>> {
+  return readRulePages(
+    `repos/${repo}/rules/branches/${encodeURIComponent(branch)}`,
+    read,
+    (r) => r !== null && typeof r === "object" && typeof r.type === "string",
+    "a branch rules array with rule types",
+  );
 }
 
 /** A failed result standing in for a surface that could not be read. */
@@ -2090,6 +2106,31 @@ async function hardenRepoInto(
     return undefined;
   };
 
+  const readApi = async (endpoint: string): Promise<Result<unknown>> => {
+    try {
+      return { ok: true, value: JSON.parse(await gh(["api", endpoint])) };
+    } catch (error) {
+      return {
+        ok: false,
+        error: new Error(errorMessage(error)),
+      };
+    }
+  };
+  const branchRules = async (): Promise<RepoSettingsSnapshot["rules"]> => {
+    const response = await readBranchRules(repo, branch, readApi);
+    if (response.ok) return response.value;
+    if (strictRulesets || !isNotFoundError(response.error)) {
+      results.push(
+        readFailure(
+          "ruleset-reviews",
+          response.endpoint,
+          response.error.message,
+        ),
+      );
+    }
+    return undefined;
+  };
+
   // One read of the repository serves both the security settings and the
   // visibility that decides whether hardening them is free (Issue #2225).
   const repoInfo = await read<{
@@ -2114,24 +2155,9 @@ async function hardenRepoInto(
     ...(typeof repoInfo?.allow_merge_commit === "boolean"
       ? { allowMergeCommit: repoInfo.allow_merge_commit }
       : {}),
-    rules: await read(
-      "ruleset-reviews",
-      `repos/${repo}/rules/branches/${encodeURIComponent(branch)}`,
-      !strictRulesets,
-    ),
+    rules: await branchRules(),
   };
-  // The repo's branch rulesets, each expanded (Issue #3912 follow-up): the
-  // rulesets API takes a complete ruleset on write.
-  const readApi = async (endpoint: string): Promise<Result<unknown>> => {
-    try {
-      return { ok: true, value: JSON.parse(await gh(["api", endpoint])) };
-    } catch (error) {
-      return {
-        ok: false,
-        error: new Error(errorMessage(error)),
-      };
-    }
-  };
+  // Expand branch rulesets: writes must preserve the complete protection.
   // A vanished id can be a stale list. Refresh the references and effective
   // branch rules once, before deciding which protection may be changed.
   const expand = async (entries: RulesetSnapshot[]) => {
@@ -2172,11 +2198,7 @@ async function hardenRepoInto(
     if (details.failures.some((r) => isNotFoundError(r.detail))) {
       listed = await readRulesetSummaries(repo, readApi);
       if (listed.ok) {
-        snapshot.rules = await read(
-          "ruleset-reviews",
-          `repos/${repo}/rules/branches/${encodeURIComponent(branch)}`,
-          !strictRulesets,
-        );
+        snapshot.rules = await branchRules();
         details = await expand(listed.value);
       }
     }

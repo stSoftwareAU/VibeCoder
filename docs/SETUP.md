@@ -361,7 +361,9 @@ preserves merge methods, code-owner review, status checks, signatures and
 bypass actors. It completes only after reading the required value, including
 after a write. The setup-wide pass below still reconciles its broader policy.
 
-Ruleset reads keep the failing method, endpoint and id. A detail 404 triggers
+The repair planner reads complete ruleset lists and effective branch-rule
+pages (up to 20 pages of 30 for each), and blocks on incomplete or malformed
+responses. Failed reads keep the method, endpoint and id. A detail 404 triggers
 one refresh of the ruleset references and effective branch rules before a
 repair is planned. Organisation sources are read through
 `orgs/{org}/rulesets/{id}` and are not edited by a finding repair. When an

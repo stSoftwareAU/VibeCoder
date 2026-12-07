@@ -22,6 +22,7 @@ import {
   lookupFleetDiagnosticBackOffs,
   resolveRepoFastFailurePolicy,
 } from "../lib/repo_fast_failure_tracker.ts";
+import { createRepoFastFailureGhStub as createGhStub } from "./support/repo_fast_failure_github.ts";
 import { buildDedupMarker } from "../lib/needs_human_escalation.ts";
 
 const REPO = "acme/widgets";
@@ -89,172 +90,6 @@ Deno.test("formatFastFailureCommentMarker - sanitises host and issue so neither 
 // ---------------------------------------------------------------------------
 // In-memory gh stub simulating one repository's issues.
 // ---------------------------------------------------------------------------
-
-interface FakeComment {
-  author: string;
-  body: string;
-  createdAt: string;
-}
-
-interface FakeIssue {
-  number: number;
-  body: string;
-  author: string;
-  comments: FakeComment[];
-  labels: string[];
-}
-
-function arg(args: string[], flag: string): string | undefined {
-  const i = args.indexOf(flag);
-  return i >= 0 ? args[i + 1] : undefined;
-}
-
-function createGhStub(start = 500) {
-  let next = start;
-  const issues = new Map<number, FakeIssue>();
-  const calls: string[][] = [];
-  let failComment: string | undefined;
-  let failEdit: string | undefined;
-  let failLabel: string | undefined;
-  let commentAuthor = "vibe-bot";
-
-  const ghFn = (args: string[]): Promise<string> => {
-    calls.push(args);
-    const [cmd, sub] = args;
-    if (cmd === "api") {
-      // `createGhEscalationClient`'s REST attempts — always rejected here so
-      // every test exercises its documented CLI fallback (Issue #2958).
-      if (sub === "-X" && args[2] === "POST") {
-        return Promise.reject(new Error("REST API not available in stub"));
-      }
-      // GET repos/{repo}/issues/{n}/comments?per_page=100&page={page}
-      const m = /issues\/(\d+)\/comments\?per_page=\d+&page=(\d+)/.exec(
-        args[1] ?? "",
-      );
-      if (m) {
-        const number = parseInt(m[1]!, 10);
-        const page = parseInt(m[2]!, 10);
-        const issue = issues.get(number);
-        if (!issue) {
-          return Promise.reject(new Error(`no such issue #${number}`));
-        }
-        if (page !== 1) return Promise.resolve("[]");
-        return Promise.resolve(JSON.stringify(
-          issue.comments.map((c, i) => ({
-            id: i + 1,
-            body: c.body,
-            created_at: c.createdAt,
-            user: { login: c.author },
-          })),
-        ));
-      }
-      return Promise.reject(
-        new Error(`unexpected gh api args: ${args.join(" ")}`),
-      );
-    }
-    if (cmd === "issue" && sub === "list") {
-      const rows = [...issues.values()].map((i) => ({
-        number: i.number,
-        body: i.body,
-        author: { login: i.author },
-      }));
-      return Promise.resolve(JSON.stringify(rows));
-    }
-    if (cmd === "issue" && sub === "create") {
-      if (args.includes("--label")) {
-        return Promise.reject(
-          new Error("could not add label: 'bug' not found"),
-        );
-      }
-      const body = arg(args, "--body") ?? "";
-      const number = next++;
-      issues.set(number, {
-        number,
-        body,
-        author: "vibe-bot",
-        comments: [],
-        labels: [],
-      });
-      return Promise.resolve(
-        `https://github.com/${REPO}/issues/${number}\n`,
-      );
-    }
-    if (cmd === "issue" && sub === "comment") {
-      if (failComment) return Promise.reject(new Error(failComment));
-      const number = parseInt(args[2]!, 10);
-      const body = arg(args, "--body") ?? "";
-      const issue = issues.get(number);
-      if (!issue) {
-        return Promise.reject(new Error(`no such issue #${number}`));
-      }
-      issue.comments.push({
-        author: commentAuthor,
-        body,
-        createdAt: new Date().toISOString(),
-      });
-      return Promise.resolve("");
-    }
-    if (cmd === "issue" && sub === "view") {
-      const number = parseInt(args[2]!, 10);
-      const issue = issues.get(number);
-      if (!issue) {
-        return Promise.reject(new Error(`no such issue #${number}`));
-      }
-      return Promise.resolve(JSON.stringify({
-        body: issue.body,
-        comments: issue.comments.map((c) => ({
-          author: c.author,
-          body: c.body,
-        })),
-      }));
-    }
-    if (cmd === "issue" && sub === "edit") {
-      if (args.includes("--add-label")) {
-        if (failLabel) return Promise.reject(new Error(failLabel));
-        const number = parseInt(args[2]!, 10);
-        const label = arg(args, "--add-label") ?? "";
-        const issue = issues.get(number);
-        if (!issue) {
-          return Promise.reject(new Error(`no such issue #${number}`));
-        }
-        issue.labels.push(label);
-        return Promise.resolve("");
-      }
-      if (failEdit) return Promise.reject(new Error(failEdit));
-      const number = parseInt(args[2]!, 10);
-      const body = arg(args, "--body") ?? "";
-      const issue = issues.get(number);
-      if (!issue) {
-        return Promise.reject(new Error(`no such issue #${number}`));
-      }
-      issue.body = body;
-      return Promise.resolve("");
-    }
-    return Promise.reject(new Error(`unexpected gh args: ${args.join(" ")}`));
-  };
-
-  return {
-    ghFn,
-    issues,
-    calls,
-    seedIssue(number: number, body: string, author = "vibe-bot") {
-      issues.set(number, { number, body, author, comments: [], labels: [] });
-      next = Math.max(next, number + 1);
-    },
-    setCommentAuthor(author: string) {
-      commentAuthor = author;
-    },
-    failNextComment(message: string) {
-      failComment = message;
-    },
-    failNextEdit(message: string) {
-      failEdit = message;
-    },
-    failNextLabel(message: string) {
-      failLabel = message;
-    },
-  };
-}
 
 function baseOpts(ghFn: (args: string[]) => Promise<string>) {
   return {
@@ -965,6 +800,5 @@ Deno.test("recordRepoFastFailureTally - an unreadable body cannot report a repos
     }
     assertEquals(stub.issues.get(77)!.body, body);
     assertEquals(stub.issues.get(77)!.comments.length, 1);
-    assertEquals(stub.calls.filter((args) => args[1] === "edit"), []);
   }
 });

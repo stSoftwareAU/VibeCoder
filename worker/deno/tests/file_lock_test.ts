@@ -266,6 +266,13 @@ Deno.test("withFileLock - the lock file is never seen without its record", async
     let sightings = 0;
     const observed = Promise.withResolvers<void>();
     const changes = Deno.watchFs(dir);
+    let observerFailure: unknown;
+    const deadline = setTimeout(() => {
+      observerFailure = new Error(
+        "lock observer did not see the published record",
+      );
+      observed.resolve();
+    }, 5_000);
     // Reads the file the way the lock breaker does, because that is the
     // observation the safety of a break rests on: a present lock file whose
     // record will not parse is what "ownerless" actually means.
@@ -287,10 +294,13 @@ Deno.test("withFileLock - the lock file is never seen without its record", async
         }
         observed.resolve();
       }
-    })();
+    })().catch((error) => {
+      observerFailure = error;
+      observed.resolve();
+    });
 
     try {
-      await Promise.all(
+      const results = await Promise.allSettled(
         Array.from(
           { length: 40 },
           () =>
@@ -301,10 +311,17 @@ Deno.test("withFileLock - the lock file is never seen without its record", async
             }, { pollMs: 1 }),
         ),
       );
+      if (observerFailure) throw observerFailure;
+      for (const result of results) {
+        if (result.status === "rejected") throw result.reason;
+        assertEquals(result.value, true);
+      }
     } finally {
+      clearTimeout(deadline);
       changes.close();
       await watcher;
     }
+    if (observerFailure) throw observerFailure;
 
     assertEquals(ownerless, 0, "a lock file was visible without its record");
     assert(sightings > 0, "the watcher never saw the lock file at all");

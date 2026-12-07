@@ -50,6 +50,7 @@ function service(cache: string) {
   const state = {
     ruleset,
     overlay: null as RulesetSnapshot | null,
+    leadingRulesets: [] as RulesetSnapshot[],
     listed: true,
     inherited: false,
     orgError: undefined as Error | undefined,
@@ -86,12 +87,12 @@ function service(cache: string) {
           id: 8,
           source_type: "Repository",
         } as RulesetSnapshot;
-        if (state.inherited) state.overlay = created;
-        else if (!state.listed) {
+        if (state.listed) state.overlay = created;
+        else {
           state.ruleset = created;
           state.listed = true;
           state.branchEmpty = false;
-        } else throw notFound();
+        }
       } else if (
         args[method + 1] === "PUT" && state.overlay &&
         endpoint === `repos/${REPO}/rulesets/${state.overlay.id}`
@@ -130,9 +131,16 @@ function service(cache: string) {
     if (endpoint === `repos/${REPO}/actions/permissions/selected-actions`) {
       return JSON.stringify({ patterns_allowed: [] });
     }
-    if (endpoint === `repos/${REPO}/rulesets`) {
+    const [path, query] = endpoint.split("?");
+    const pagination = new URLSearchParams(query);
+    const page = Number(pagination.get("page") ?? 1);
+    const pageSize = Number(pagination.get("per_page") ?? 30);
+    const paginate = <T>(values: T[]) =>
+      values.slice((page - 1) * pageSize, page * pageSize);
+    if (path === `repos/${REPO}/rulesets`) {
       if (state.listError) throw state.listError;
-      return JSON.stringify([
+      return JSON.stringify(paginate([
+        ...state.leadingRulesets,
         ...(state.listed ? [summary()] : []),
         ...(state.overlay
           ? [{
@@ -143,11 +151,19 @@ function service(cache: string) {
             source: REPO,
           }]
           : []),
-      ]);
+      ]));
     }
-    if (endpoint === `repos/${REPO}/rules/branches/main`) {
+    if (path === `repos/${REPO}/rules/branches/main`) {
       return JSON.stringify(
-        [
+        paginate([
+          ...state.leadingRulesets.flatMap((ruleset) =>
+            (ruleset.rules ?? []).map((rule) => ({
+              ...rule,
+              ruleset_id: ruleset.id,
+              ruleset_source_type: "Repository",
+              ruleset_source: REPO,
+            }))
+          ),
           ...(state.branchEmpty ? [] : state.ruleset.rules?.map((rule) => ({
             ...rule,
             ruleset_id: state.ruleset.id,
@@ -160,9 +176,13 @@ function service(cache: string) {
             ruleset_source_type: "Repository",
             ruleset_source: REPO,
           })) ?? []),
-        ],
+        ]),
       );
     }
+    const leading = state.leadingRulesets.find((ruleset) =>
+      endpoint === `repos/${REPO}/rulesets/${ruleset.id}`
+    );
+    if (leading) return JSON.stringify(leading);
     if (
       state.overlay && endpoint === `repos/${REPO}/rulesets/${state.overlay.id}`
     ) return JSON.stringify({ ...state.overlay, source: REPO });
@@ -617,4 +637,69 @@ Deno.test("admin ruleset repair - inherited protection stays intact when reposit
     );
     assertEquals(state.ruleset, original);
   });
+});
+
+Deno.test("admin ruleset repair - an approval on a later branch-rules page completes without changing protection", async () => {
+  await withService(async ({ state, repair }) => {
+    state.leadingRulesets = Array.from({ length: 30 }, (_, i) => ({
+      id: 100 + i,
+      source_type: "Repository",
+      target: "branch",
+      rules: [{ type: "required_signatures" }],
+    }));
+    state.ruleset.rules![0]!.parameters!.required_approving_review_count = 3;
+    state.admin = false;
+    const original = structuredClone(state.ruleset);
+    const result = await repair();
+    assert(result.ok, result.ok ? "" : result.error.message);
+    assertStringIncludes(result.value, "already holds");
+    assertEquals(state.ruleset, original);
+    assertEquals(state.overlay, null);
+  });
+});
+
+Deno.test("admin ruleset repair - incomplete branch-rule pages cannot justify a write or completion", async () => {
+  for (const mode of ["403", "404", "malformed", "capped"] as const) {
+    await withService(async ({ state, gh, cache }) => {
+      state.leadingRulesets = Array.from({ length: 30 }, (_, i) => ({
+        id: 100 + i,
+        source_type: "Repository",
+        target: "branch",
+        rules: [{ type: "required_signatures" }],
+      }));
+      const original = structuredClone(state.ruleset);
+      const path = `repos/${REPO}/rules/branches/main`;
+      const outcome = await hardenRepo(REPO, {
+        apply: true,
+        onlyKinds: ["default-branch-approval"],
+        defaultBranchCachePath: cache,
+        ghCommandFn: (args) => {
+          if (mode === "capped" && args[1]?.startsWith(path)) {
+            return Promise.resolve(JSON.stringify(
+              Array.from({ length: 30 }, () => ({ type: "required_signatures" })),
+            ));
+          }
+          if (args[1] === `${path}?per_page=30&page=2`) {
+            if (mode === "malformed") return Promise.resolve('[{}]');
+            throw new Error(`gh: refused branch rules (HTTP ${mode})`);
+          }
+          return gh(args);
+        },
+      });
+      assertEquals(state.overlay, null);
+      assertEquals(state.ruleset, original);
+      const failed = outcome.results.filter((r) => r.status === "failed");
+      assertEquals(failed.map((r) => r.request), [{
+        method: "GET",
+        endpoint: `${path}?per_page=30&page=${mode === "capped" ? 20 : 2}`,
+      }]);
+      assertStringIncludes(
+        failed[0]!.detail!,
+        mode === "capped" ? "exceeded 20 pages; list is incomplete"
+          : mode === "malformed" ? "expected a branch rules array with rule types"
+          : `HTTP ${mode}`,
+      );
+      assertEquals(outcome.verifiedFindings?.includes("BP-REPO-RULESET-NO-REVIEW"), false);
+    });
+  }
 });

@@ -123,11 +123,7 @@ function makeStubGhCalls(): StubGhCalls {
 // ---------------------------------------------------------------------------
 
 function makeConfig(overrides?: Partial<WorkerConfig>): WorkerConfig {
-  return {
-    ...buildDefaultWorkerConfig(),
-    infraRetryBackoffMs: 0,
-    ...overrides,
-  };
+  return { ...buildDefaultWorkerConfig(), ...overrides };
 }
 
 function makeContext(overrides?: Partial<IssueContext>): IssueContext {
