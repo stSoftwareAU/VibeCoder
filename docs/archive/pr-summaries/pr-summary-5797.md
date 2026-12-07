@@ -35,7 +35,8 @@ cache activity before removal. Correct stale measurement wording. Part of #5797.
   build peak or total host growth. Existing babysitter ledger records remain readable.
 - Each invocation releases its own hold. Production admissions share
   `host-disk-reservations/admission.lock`; a busy transaction defers locally.
-  Worker holds cannot excuse a below-floor dip. Normal completion removes their
+  Worker holds remain fully reserved after unexplained free-space drops and
+  cannot excuse a below-floor dip. Normal completion removes their
   records; crash records expire after 24 hours. A conservative full hold may defer
   work even after some of its allowance has been consumed.
 - Cache removal retains ownership, path, tag and protected-path checks. Host
@@ -97,10 +98,16 @@ flowchart TD
   `worker/deno/tests/security_fix_discrimination_cargo_hold_5797_test.ts` checks
   that a disposable production discrimination checkout inherits its source's
   larger requirement.
-- Provenance checked: #5797 — Prevent recurrent mid-cycle host-disk parks by
-  admitting Rust work with measured build headroom; #5744 — sweep idle cargo
-  caches every launch; #5105 — agent-owned ephemeral target release and rootfs
-  telemetry; #3178 — gate below-floor maintenance builds.
+- Provenance checked: #5797: Prevent recurrent mid-cycle host-disk parks by
+  admitting Rust work with measured build headroom.
+- #5744: Rust build caches are only reclaimed after a host hits the disk floor,
+  and agent-worktree targets are out of reach: sweep idle cargo caches every launch.
+- #5105: Agent-owned ephemeral cargo target dirs cannot be released mid-cycle
+  (EACCES), and container-rootfs growth is unmeasured, so a Rust-heavy cycle hits
+  the host disk floor.
+- #3178: Disk gate stops claims but not builds: a below-floor host ran a 23 GB
+  milestone-sync cargo build into the ephemeral root and the host ran out mid-run
+  (GRQ-23).
 
 ## Reproduction
 
@@ -113,6 +120,9 @@ flowchart TD
   production code in a disposable archive: the protected cache was removed.
   They pass with the fix. Restart deferral also failed against the unfixed
   checkpoint and passes with persistence; that is not claimed as a main-branch red.
+  The worker-hold accounting regressions also failed against main's accounting
+  function: it credited 15 GB of unexplained loss and allowed worker reservations
+  to explain a below-floor dip. Both pass after the shared-owner change.
 
 ## Acceptance Criteria
 
@@ -162,7 +172,12 @@ flowchart TD
   No dependency change was authored. The new module is registered in the required
   sweep coverage inventory. No twinned policy implementation was added: launcher
   reclaim and babysitter now consume the shared requirement owner.
-- Targeted Deno type checks and lint passed. The full quality gate has not yet run.
+- `accountHostDiskReservations` owns reservation consumption for worker and
+  babysitter admission. Worker holds keep their full allowance; existing
+  babysitter credit behaviour is retained. Its new negative and allowed controls
+  ran with the restart/babysitter regressions: 56 passed, zero failed.
+- Targeted Deno type checks and lint passed. A full quality invocation was stopped
+  to correct worker reservation consumption; a final full gate has not yet run.
 
 ## Merge verification
 
