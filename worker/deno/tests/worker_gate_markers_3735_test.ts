@@ -342,11 +342,9 @@ Deno.test("WORKER_GATE_MARKERS - the lookup-failed marker is deliberately not re
   );
 });
 
-Deno.test("WORKER_GATE_MARKERS - markers and categories are distinct, and no marker is a prefix of another (Issue #3735)", () => {
+Deno.test("WORKER_GATE_MARKERS - markers are distinct and unambiguous when contexts share a category", () => {
   const markers = WORKER_GATE_MARKERS.map((entry) => entry.marker);
-  const categories = WORKER_GATE_MARKERS.map((entry) => entry.category);
   assertEquals(new Set(markers).size, markers.length);
-  assertEquals(new Set(categories).size, categories.length);
   for (const a of markers) {
     for (const b of markers) {
       if (a !== b) {

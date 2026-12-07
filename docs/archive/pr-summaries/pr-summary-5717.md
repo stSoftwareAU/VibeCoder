@@ -94,7 +94,7 @@ independent clean verdict.
 
 ## Test Plan
 
-- Formatter, linter and type check passed for the 27 changed TypeScript files.
+- Formatter, linter and type check passed for the changed TypeScript files.
   The focused unit command passed 628 tests across the 14 changed test files
   and four existing Cargo/quality regression files on the final code head.
 - Selection and production wiring:
@@ -121,7 +121,9 @@ independent clean verdict.
   and blank responses, explicit empty arrays, failed/truncated histories,
   confirmed issue URLs and write failures with allowed controls. The old
   failed-history-as-empty expectation is intentionally replaced by refusal;
-  successful history/dedup assertions remain. Mixed severity fixtures now use
+  successful history/dedup assertions remain. The old blank Dependabot output
+  expectation now refuses; an explicit empty array remains accepted.
+  Mixed severity fixtures now use
   the API's `medium` value and retain the high/critical assertions.
 - Refresh and classification:
   `worker/deno/tests/bump_age_audit_test.ts`,
@@ -136,6 +138,14 @@ independent clean verdict.
   updates existing doubles without dropping assertions. The three prior
   unknown-age pass expectations now refuse, as required by the unknown-result
   policy. Existing age thresholds and internal exemptions remain protected.
+- `worker/deno/tests/worker_gate_markers_3735_test.ts`: removed the assertion
+  requiring one marker per category, which pinned registry layout rather than
+  classification behaviour. Distinct-marker and non-overlap assertions remain.
+  Existing per-marker classification/host-fault tests and
+  `worker/deno/tests/failure_diagnosis_test.ts` protect the shared category.
+  The completed full gate reproduced the obsolete assertion (4 categories,
+  7 markers); the focused repair run passed 308 tests, including
+  `worker/deno/tests/worker_gate_marker_rule_3735_test.ts`.
 - Existing caller regressions passed:
   `worker/deno/tests/cargo_candidate_eligibility_test.ts`,
   `worker/deno/tests/advisory_yanked_retention_test.ts`,
@@ -175,8 +185,12 @@ independent clean verdict.
 
 ## Merge verification
 
-The full gate is not yet verified. Its first attempt timed out at 300 seconds;
-the second was stopped before completion to fix checkpoint-error redaction.
+The full gate is not yet verified. An initial 300-second attempt timed out;
+another was stopped to fix checkpoint-error redaction. The completed run
+reported 38,365 passed, one failed and four ignored tests in its parallel pass;
+its serial pass did not run. The failure was the category-cardinality assertion
+repaired above. A final run follows that repair. Configuration integration and
+Checkov were reported skipped, not passed.
 CI and independent code review remain unverified. No merge, deployment, external
 fleet write or issue lifecycle change was performed.
 

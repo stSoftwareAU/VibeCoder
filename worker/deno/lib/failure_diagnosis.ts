@@ -328,7 +328,8 @@ export const ADVISORY_TRACK_FAILURE_MARKER = "Advisory tracking failed:";
  * `detectFailureCategory` and `detectHostFault` read it with `startsWith` on
  * the message (`workerGateCategoryOf`) before their free-text rules;
  * `classifyRunFailure` and `classifyCodingFailure` first test the category they
- * are given (`isWorkerGateCategory`); the host-fault and milestone-refusal
+ * are given (`isWorkerGateCategory`); several refusal contexts may share that
+ * category. Markers remain distinct and unambiguous. The host-fault and milestone-refusal
  * label-release sweeps skip a posted record whose head category is registered
  * (`isWorkerGateFailureRecord`). `shouldRetryInfrastructureFailure` follows
  * through `detectFailureCategory`. A new gate refusal is one entry here.
