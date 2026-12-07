@@ -14,6 +14,9 @@ access and genuine repository failures retain their safeguards. Closes #5727.
 - A 403/404 alone cannot establish absence, inheritance or plan support. Preserve
   the failed request and require affirmative read-only evidence for a more
   specific diagnosis.
+- Existing `listRepoRulesets` treats 404 as an empty list and reads one page.
+  Recovery uses a strict complete reader without changing that helper's other
+  callers.
 
 ### Essential Design Decisions
 
@@ -173,23 +176,38 @@ Direct executor review; independent review remains pending.
   These documents are not a production comment archive; false negatives in live
   comments were not measured. Positive legacy/current formats and rejected
   look-alikes passed their deterministic tests.
+- Rule wiring: `isActionScopedFailurePhase` serves `isFastFailure`,
+  `pruneEvents`, `decayRecords`, `repoFastFailureState` and
+  `readRepoFastFailureTally`. `tallyBackOffApplies` serves
+  `recordRepoFastFailureTally` and `lookupFleetDiagnosticBackOffs`; the tracker,
+  tally and production-selection suites above cover these paths.
 - Persistence/recovery pairs checked: refused findings keep historical comments
   while fingerprints, permission changes and expiry allow reassessment; observed
   healthy settings complete without a write. Local fast-failure events expire
   or clear after success, and action-only diagnostic pointers are discarded.
   Fleet holds are derived afresh from retained comments after restart.
-- Security: no new privilege source, organisation write, dependency or endpoint
-  for callers. Repository writes preserve their existing field allowlist and
-  require the existing capability check plus affirmative verification. The
+- Security: this recovery implementation adds no privilege source, organisation
+  write, dependency or caller endpoint. Repository writes preserve their
+  existing field allowlist and require the existing capability check plus
+  affirmative verification. The
   production selection change adds no merge path; required-review regressions
   remain green. No twinned rule copy was found for the shared classification
   owners.
-- The final full quality gate has not yet run after the diagnosis-order fix.
+- `./quality.sh < /dev/null`: **passed with skipped checks**, exit status zero.
+  Full Deno tests, type checks, lint, formatting, completeness/workflow checks,
+  Markdown/Mermaid validation, Semgrep, gitleaks and the release-tag ruleset check
+  passed. The unit gate excludes its existing 43 integration suites. Config
+  integration reported missing Deno/config prerequisites; Checkov reported no
+  installed binary or container scan route.
+- `deno task pr-summary-check --base origin/main`: **passed** with zero blocked
+  or unchecked gates. Its review-format check does not establish independent
+  review; the review assessments above are explicitly direct executor reviews.
 
 ## Merge verification
 
 Required CI and independent PR review remain pending.
 
-Skipped/not checked: final full gate and summary checks are pending; live
-settings mutation, the historical production 404's cause and independent
-subagent review were not performed. No production fleet measurement is claimed.
+Skipped/not checked: config integration, Checkov and the gate's excluded
+integration suites; live settings mutation, the historical production 404's
+cause and independent subagent review. No production fleet measurement is
+claimed. Independent PR review and required CI remain pending.
