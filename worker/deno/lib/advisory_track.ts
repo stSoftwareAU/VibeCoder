@@ -21,6 +21,7 @@ import {
   DEFAULT_REVIEW_INTERVAL_HOURS,
   type ExposureFinding,
   mergeExposureFindings,
+  parseLegacyAlertTracking,
   parseTrackingMarker,
   type ReconcileAction,
   reconcileAdvisories,
@@ -123,7 +124,7 @@ export async function listTrackedAdvisories(
     "--state",
     "open",
     "--json",
-    "number,body,author",
+    "number,body,author,createdAt",
     "--limit",
     String(ISSUE_LIST_LIMIT),
   ]);
@@ -160,7 +161,8 @@ export async function listTrackedAdvisories(
         );
       }
       if (!trusted.includes(issue.author.login)) continue;
-      const marker = parseTrackingMarker(issue.body ?? "");
+      const marker = parseTrackingMarker(issue.body ?? "") ??
+        parseLegacyAlertTracking(repo, issue.body ?? "", issue.createdAt);
       if (
         marker === null &&
         (issue.body ?? "").startsWith("<!-- vibe-advisory-track ")

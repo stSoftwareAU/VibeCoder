@@ -66,7 +66,9 @@ export interface BumpInfo {
    * - `noop`               — script ran cleanly and modified no files.
    * - `applied`            — script ran cleanly and the modifications
    *                           were committed.
-   * - `rejected_by_script` — the checkpoint, script or bump commit failed;
+   * - `rejected_by_checkpoint` — deliberate work could not be saved;
+   *                           the updater was never invoked.
+   * - `rejected_by_script` — the script or bump commit failed;
    *                           script changes were restored when it had run.
    * - `rejected_by_quarantine` — the bump introduced a dependency version
    *                           published inside `VIBE_BUMP_QUARANTINE_HOURS`;
@@ -88,6 +90,7 @@ export interface BumpInfo {
     | "absent"
     | "noop"
     | "applied"
+    | "rejected_by_checkpoint"
     | "rejected_by_script"
     | "rejected_by_quarantine"
     | "rejected_by_audit"
@@ -289,6 +292,8 @@ const BUMP_COMMENT_TAIL_CHARS = 4000;
 
 /** Comment heading per rejection status. */
 const BUMP_REJECTION_HEADINGS = {
+  rejected_by_checkpoint:
+    "Optional dependency refresh could not checkpoint deliberate changes",
   rejected_by_script: "Dependency bump rejected by `bump-deps.sh`",
   rejected_by_quarantine:
     "Dependency bump rejected by the release-age quarantine",
@@ -458,7 +463,7 @@ export async function runBumpDeps(
   const beforeShaResult = await deps.savePreRefreshGraph(params.repoPath);
   if (!beforeShaResult.ok) {
     return {
-      status: "rejected_by_script",
+      status: "rejected_by_checkpoint",
       files: [],
       output: "",
       rejectionReason:

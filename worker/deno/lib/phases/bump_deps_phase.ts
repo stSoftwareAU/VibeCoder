@@ -629,6 +629,14 @@ export async function workOnIssueBumpDeps(
         await clearBumpScriptStreak(streakStatePath, ctx.repo);
       }
       break;
+    case "rejected_by_checkpoint":
+      deps.logger.warn(
+        "bump-deps: pre-refresh checkpoint refused; updater was not run",
+        {
+          reason: info.rejectionReason,
+        },
+      );
+      break;
     case "rejected_by_script":
       logScriptRejection(deps, info);
       if (streakStatePath) {

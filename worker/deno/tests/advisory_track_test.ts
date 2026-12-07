@@ -14,6 +14,10 @@ import { parseTrackingMarker } from "../lib/advisory_lifecycle.ts";
 import type { WorkerConfig } from "../types.ts";
 import { advisoryTrackCommand } from "../commands/advisory_track.ts";
 import { parseArgs } from "../mod.ts";
+import {
+  buildDependabotFinding,
+  renderAlertFindingBody,
+} from "../lib/idle_task_templates/alert_feed_template.ts";
 
 const NOW = new Date("2026-12-03T00:00:00.000Z");
 const GHSA = "GHSA-7p2c-4hm3-jw9x";
@@ -77,11 +81,13 @@ interface StoredIssue {
   author: { login: string };
   state: "open" | "closed";
   comments: string[];
+  createdAt?: string;
 }
 interface ListedIssue {
   number: number;
   body: string;
   author: { login: string };
+  createdAt?: string;
 }
 
 /** The value following a `--flag` in gh arguments. */
@@ -173,7 +179,7 @@ function harness(opts: {
         state === "all" || i.state === state
       )
         .slice(0, limit)
-        .map(({ number, body, author }) => ({ number, body, author }));
+        .map((issue) => ({ ...issue }));
       return Promise.resolve(ok(JSON.stringify(open)));
     }
     if (args[1] === "create") {
@@ -239,6 +245,68 @@ const OPTIONS = { repo: REPO, locks: LOCK };
 const BOT = { login: "app/github-actions" };
 const MARKER =
   `<!-- vibe-advisory-track key="npm:lodash" aliases="${GHSA}" state="deferred" first-seen="2026-11-01T00:00:00.000Z" recheck="2026-12-01T00:00:00.000Z" -->\n- body`;
+
+const legacyBody = (packageName = "lodash", ecosystem = "npm") =>
+  renderAlertFindingBody(
+    buildDependabotFinding(REPO, {
+      number: 21,
+      ghsaId: GHSA,
+      advisoryIds: [GHSA],
+      packageName,
+      ecosystem,
+      severity: "high",
+      summary: "An upstream advisory",
+      htmlUrl: `https://github.com/${REPO}/security/dependabot/21`,
+      firstPatchedVersion: null,
+      vulnerableVersionRange: "<4.17.21",
+    }),
+    "Filed by the fleet",
+    "test-boundary",
+  );
+
+Deno.test("tracker adopts the real alert-feed body and preserves GitHub first seen", async () => {
+  const h = harness({
+    issues: [{
+      number: 7,
+      body: legacyBody(),
+      createdAt: "2026-10-01T00:00:00Z",
+      author: BOT,
+    }],
+  });
+  const result = await runAdvisoryTrack(OPTIONS, h.deps);
+  assertEquals(result.success, true);
+  assertEquals([...h.store.keys()], [7]);
+  assertEquals(
+    parseTrackingMarker(h.store.get(7)!.body)?.firstSeen,
+    "2026-10-01T00:00:00Z",
+  );
+  assertEquals(parseTrackingMarker(h.store.get(7)!.body)?.state, "deferred");
+});
+
+Deno.test("legacy adoption distinguishes packages sharing an advisory", async () => {
+  const body = legacyBody("other-package");
+  const h = harness({
+    issues: [{
+      number: 7,
+      body,
+      createdAt: "2026-10-01T00:00:00Z",
+      author: BOT,
+    }],
+  });
+  assertEquals((await runAdvisoryTrack(OPTIONS, h.deps)).success, true);
+  assertEquals(h.store.size, 2);
+  assertEquals(h.store.get(7)!.body, body);
+});
+
+Deno.test("legacy adoption refuses missing first-seen evidence without filing", async () => {
+  const h = harness({
+    issues: [{ number: 7, body: legacyBody(), author: BOT }],
+  });
+  const result = await runAdvisoryTrack(OPTIONS, h.deps);
+  assertEquals(result.success, false);
+  assertStringIncludes(result.message, "createdAt");
+  assert(h.untouched());
+});
 
 Deno.test("a new no-patch advisory creates a deferred issue with a recheck date", async () => {
   const h = harness({});

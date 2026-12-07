@@ -89,6 +89,57 @@ function makeBumpDeps(overrides: Partial<BumpDepsDeps> = {}): BumpDepsDeps {
   };
 }
 
+Deno.test("checkpoint refusal preserves the script streak and a healthy refresh clears it", async () => {
+  const dir = await Deno.makeTempDir();
+  const streakPath = `${dir}/streaks.json`;
+  const ctx = makeContext();
+  const deps = createMockDeps();
+  try {
+    await Deno.writeTextFile(
+      streakPath,
+      JSON.stringify({ [ctx.repo]: { count: 1 } }),
+    );
+    const state = makeState();
+    await workOnIssueBumpDeps(
+      ctx,
+      state,
+      deps,
+      makeBumpDeps({
+        savePreRefreshGraph: () =>
+          Promise.resolve({
+            ok: false,
+            error: new Error("checkpoint hook refused"),
+          }),
+        runScript: () => {
+          throw new Error("the updater must not run");
+        },
+      }),
+      streakPath,
+      emptyEnv,
+    );
+    assertEquals(state.bumpInfo?.status, "rejected_by_checkpoint");
+    assertStringIncludes(
+      state.bumpInfo?.rejectionReason ?? "",
+      "checkpoint hook refused",
+    );
+    assertEquals(await loadBumpScriptStreaks(streakPath), {
+      [ctx.repo]: { count: 1 },
+    });
+    await workOnIssueBumpDeps(
+      ctx,
+      state,
+      deps,
+      makeBumpDeps(),
+      streakPath,
+      emptyEnv,
+    );
+    assertEquals(state.bumpInfo?.status, "noop");
+    assertEquals(await loadBumpScriptStreaks(streakPath), {});
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
 // =============================================================================
 // Scenario 1 — script absent
 // =============================================================================

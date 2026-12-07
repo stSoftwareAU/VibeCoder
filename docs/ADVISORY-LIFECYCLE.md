@@ -267,6 +267,14 @@ Historical aliases from matching trusted issues are retained when a feed
 omits an old identifier. Their transitive links also reconcile findings that
 arrive under different identifiers into the same issue.
 
+The tracker also adopts trusted legacy alert-feed issues whose first line is
+the generated Dependabot fingerprint and whose header identifies the same npm
+or Rust package. It reads the package from the generated header before the
+untrusted advisory fence, never from the advisory summary. GitHub's `createdAt`
+becomes the first-seen evidence; missing or invalid dates fail the listing.
+Adoption alone supplies no inventory coverage and cannot authorise closure.
+The next affected scan migrates the same issue to the canonical marker.
+
 The original fields are `key`, `aliases` (comma-separated, normalised),
 `state`, `first-seen` and `recheck` (empty when no review date applies). New
 markers append `coverage`, a comma-separated list of SHA-256 digests of the
@@ -562,6 +570,11 @@ ones. Tests inject all four.
   first `no-suitable-fix`. The most demanding member decides.
 
 ## Optional refresh transaction
+
+A refused pre-refresh checkpoint is reported as `rejected_by_checkpoint`.
+It never invokes the updater or increments the broken-script streak. Existing
+script failures remain recorded until a later script run succeeds (or the
+script is removed); refusal does not establish script health.
 
 The existing `runBumpDeps` path checkpoints pending tracked and non-ignored
 untracked work in a commit carrying the worker run ID before invoking the

@@ -954,7 +954,7 @@ Deno.test("a failed pre-refresh checkpoint prevents the optional script running"
       },
     }),
   );
-  assertEquals(result.status, "rejected_by_script");
+  assertEquals(result.status, "rejected_by_checkpoint");
   assertStringIncludes(result.rejectionReason ?? "", "checkpoint hook refused");
   assertEquals((result.rejectionReason ?? "").includes(token), false);
   assertEquals(invoked, false);

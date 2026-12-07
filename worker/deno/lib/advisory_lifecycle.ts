@@ -10,12 +10,17 @@ import type { FixSuitability } from "./advisory_fix_suitability.ts";
 import {
   type AdvisoryGroup,
   compareStrings,
+  dependabotDependencyKey,
   groupByAdvisory,
   mergeGroupFields,
   normaliseAdvisoryId,
   sharesAdvisory,
   uniqSorted,
 } from "./advisory_identity.ts";
+import {
+  alertFingerprintMarker,
+  extractAlertFingerprints,
+} from "./alert_feeds/alert_fingerprint.ts";
 import { scrubUntrustedText } from "./prompt_delimiter.ts";
 
 /** Whether a tracked advisory awaits a fix, is ready to act on, or has unknown fix status. */
@@ -189,6 +194,47 @@ export function parseTrackingMarker(
     firstSeen,
     recheckAt: recheck === "" ? null : recheck,
     ...(coverage === undefined ? {} : { coverage }),
+  };
+}
+
+/** Read the alert-feed producer's legacy header, never its fenced advisory text. */
+export function parseLegacyAlertTracking(
+  repo: string,
+  body: string,
+  createdAt: unknown,
+): Omit<TrackedAdvisory, "issueNumber"> | null {
+  const [first = "", details = ""] = body.split("\n\n", 2);
+  const [fingerprint] = extractAlertFingerprints(first);
+  const prefix = `dependabot:${repo}:`;
+  if (
+    fingerprint === undefined || !fingerprint.startsWith(prefix) ||
+    first !== alertFingerprintMarker(fingerprint)
+  ) return null;
+  const alias = normaliseAdvisoryId(fingerprint.slice(prefix.length));
+  if (alias === null) return null;
+  const packages = details.split("\n").filter((line) =>
+    line.startsWith("**Package:** ")
+  );
+  if (packages.length !== 1) return null;
+  const value = packages[0]!.slice("**Package:** ".length);
+  const ecosystemAt = value.lastIndexOf(" (");
+  if (ecosystemAt < 0 || !value.endsWith(")")) return null;
+  const key = dependabotDependencyKey(
+    value.slice(ecosystemAt + 2, -1),
+    value.slice(0, ecosystemAt),
+  );
+  if (key === null || !DEPENDENCY_KEY.test(key)) return null;
+  if (
+    typeof createdAt !== "string" || !Number.isFinite(Date.parse(createdAt))
+  ) {
+    throw new Error("legacy alert createdAt is missing or invalid");
+  }
+  return {
+    dependencyKey: key,
+    aliases: [alias],
+    state: "unknown",
+    firstSeen: createdAt,
+    recheckAt: null,
   };
 }
 
