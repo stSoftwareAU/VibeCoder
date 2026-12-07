@@ -810,7 +810,10 @@ Deno.test(
         rejectingBumpDeps("previous script failure"),
         statePath,
       );
-      assertEquals((await loadBumpScriptStreaks(statePath))["org/repo"]?.count, 1);
+      assertEquals(
+        (await loadBumpScriptStreaks(statePath))["org/repo"]?.count,
+        1,
+      );
       await workOnIssueBumpDeps(
         makeContext(),
         makeState(),
@@ -835,6 +838,47 @@ Deno.test(
     }
   },
 );
+
+Deno.test("workOnIssueBumpDeps - an unreadable policy leaves an unmeasured script fault recorded", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "bump-phase-streak-" });
+  try {
+    const statePath = `${dir}/bump_script_failures.json`;
+    await workOnIssueBumpDeps(
+      makeContext(),
+      makeState(),
+      createMockDeps(),
+      rejectingBumpDeps("previous script failure"),
+      statePath,
+    );
+    assertEquals(
+      (await loadBumpScriptStreaks(statePath))["org/repo"]?.count,
+      1,
+    );
+    await workOnIssueBumpDeps(
+      makeContext(),
+      makeState(),
+      createMockDeps(),
+      makeBumpDeps({
+        readConfiguredAge: () =>
+          Promise.resolve({
+            kind: "invalid",
+            source: "deno.json",
+            reason: "cannot parse policy",
+          }),
+        runScript: () => {
+          throw new Error("An unreadable policy must stop before the script");
+        },
+      }),
+      statePath,
+    );
+    assertEquals(
+      (await loadBumpScriptStreaks(statePath))["org/repo"]?.count,
+      1,
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
 
 // =============================================================================
 // Milestone child run skips the bump (Issue #1775)

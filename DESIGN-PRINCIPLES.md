@@ -2833,8 +2833,8 @@ never overlap:
   saved graph still runs through the required quality gate.
 
   For changed Cargo lockfiles, `bump_cargo_selection.ts` uses the native
-  resolver to try eligible crate and ancestor versions, bounded to sixteen
-  trials per lockfile. It calls the existing advisory qualification for the
+  resolver to try eligible stable crate and ancestor versions, bounded to
+  sixteen trials per lockfile. It calls the existing advisory qualification for the
   complete resulting graph; registry, resolver and scan uncertainty refuse
   the optional refresh. Deno and npm selection remain with the repository's
   native updater; the worker audits their resulting diff.

@@ -188,7 +188,14 @@ Deno.test("selectCargoGraph - native parent downgrade permits an aged child and 
 });
 
 Deno.test("selectCargoGraph - yanked-only predecessors are exhausted, registry errors and missing parent data stay unknown", async () => {
-  for (const scenario of ["verified", "unavailable", "missing-parent", "prerelease"]) {
+  for (
+    const scenario of [
+      "verified",
+      "unavailable",
+      "missing-parent",
+      "prerelease",
+    ]
+  ) {
     await withCargoGraph(async ({ dir, cargo, read, baseline }) => {
       const result = await selectCargoGraph({
         baseline,
@@ -225,12 +232,18 @@ Deno.test("selectCargoGraph - yanked-only predecessors are exhausted, registry e
         qualify: () =>
           Promise.resolve({ success: true, message: "verified graph" }),
       });
-      assertEquals(result.kind, scenario === "verified" ? "exhausted" : "unknown");
+      assertEquals(
+        result.kind,
+        scenario === "verified" ? "exhausted" : "unknown",
+      );
       assertStringIncludes(
         result.reason,
-        scenario === "unavailable" ? "registry HTTP 503"
-          : scenario === "missing-parent" ? "parent@1.1.0"
-          : scenario === "prerelease" ? "prerelease"
+        scenario === "unavailable"
+          ? "registry HTTP 503"
+          : scenario === "missing-parent"
+          ? "parent@1.1.0"
+          : scenario === "prerelease"
+          ? "prerelease"
           : "eligible graph",
       );
       assertEquals(

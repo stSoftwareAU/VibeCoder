@@ -238,18 +238,18 @@ dependency manifests. It applies in **two** places, and both must hold:
    files cannot be read or parsed, is not an object, or carries an age that is
    not recognised, the window is unknown, so the bump is **fail-closed**: the
    script is not run and the bump is `rejected_by_quarantine`, naming the file
-   and the problem. The
+   and the problem.
    Cargo lockfiles also pass `qualifyCargoRefresh`: publication dates and
    sparse-index yank flags constrain candidates, Cargo resolves each trial
    through `cargo update --precise`, and the shared advisory qualification
    checks fresh scans of the saved and resulting graphs. A bounded search
-   (sixteen native trials per lockfile) tries eligible predecessors of the
+   (sixteen native trials per lockfile) tries eligible stable predecessors of the
    offending crate and its registry ancestors. Unrelated eligible upgrades
    can survive that search. Reaching the bound or an unknown registry,
    resolver or scanner result is unknown, never a verified no-eligible-graph
-   finding. The
-   pre-refresh working graph is checkpointed in a separate commit before the
-   script runs, including deliberate PR dependency edits. Unsafe pending paths
+   finding. Unsearched eligible prereleases also prevent a verified exhaustion
+   finding. The pre-refresh working graph is checkpointed in a separate commit
+   before the script runs, including deliberate PR dependency edits. Unsafe pending paths
    refuse the checkpoint before staging. Rollback restores only the optional
    refresh's paths, and a failed rollback or script-authored commit stops the
    run rather than claiming restoration succeeded. The saved graph still

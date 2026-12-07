@@ -47,7 +47,7 @@ const key = (p: Pick<LockPackage, "name" | "version">) =>
 /**
  * The registry supplies candidate versions; Cargo alone decides whether each
  * replacement resolves with the manifests and enabled features. Search the
- * offending crate then its ancestors, newest eligible releases first. The
+ * offending crate then its ancestors, newest eligible stable releases first. The
  * complete resulting lock graph must qualify before it is retained.
  *
  * Failure restores the graph supplied on entry. A budget or unknown registry,
@@ -66,7 +66,7 @@ export async function selectCargoGraph(
   let attempts = 0;
   let earliest = Infinity;
   let unknown: string | null = null;
-  let unknownCandidates = false;
+  let unsearchedCandidates: string | null = null;
   const versions = (name: string) => {
     let found = cache.get(name);
     if (!found) {
@@ -135,6 +135,10 @@ export async function selectCargoGraph(
       const candidates = Object.entries(registry).filter(([version, info]) => {
         const parsed = parseSemver(version);
         const time = Date.parse(info.publishedAt);
+        if (parsed && parsed.pre.length > 0 && eligible(info)) {
+          unsearchedCandidates =
+            "Eligible prerelease candidates require native prerelease constraints; stable selection did not prove exhaustion";
+        }
         if (
           parsed && parsed.pre.length === 0 && !info.yanked &&
           !Number.isFinite(time)
@@ -151,7 +155,10 @@ export async function selectCargoGraph(
         return version !== target.version && parsed &&
           parsed.pre.length === 0 && eligible(info);
       }).sort(([a], [b]) => compareSemver(parseSemver(b)!, parseSemver(a)!));
-      if (unknownDate) unknownCandidates = true;
+      if (unknownDate) {
+        unsearchedCandidates =
+          "Registry publication data is unknown for candidate releases";
+      }
       for (const [version] of candidates) {
         if (attempts >= options.maxAttempts) {
           unknown =
@@ -194,8 +201,8 @@ export async function selectCargoGraph(
   } catch (error) {
     unknown = error instanceof Error ? error.message : String(error);
   }
-  if (!qualified && unknownCandidates && unknown === null) {
-    unknown = "Registry publication data is unknown for candidate releases";
+  if (!qualified && unknown === null) {
+    unknown = unsearchedCandidates;
   }
   if (!qualified) await deps.writeLock(initial);
   return {
