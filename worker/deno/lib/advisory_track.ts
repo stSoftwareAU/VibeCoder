@@ -68,6 +68,7 @@ export interface AdvisoryTrackDeps {
   osv: OsvScanDeps;
   gh: GhRunner;
   now: Date;
+  cargoExposure: (lockPath: string) => Promise<Map<string, string[]>>;
 }
 
 export interface AdvisoryTrackResult {
@@ -409,12 +410,19 @@ export async function runAdvisoryTrack(
           `scan failed for ${lock}: ${errorText(error)}`,
         );
       }
+      const native = lockKind(lock) === "Cargo.lock"
+        ? await deps.cargoExposure(lock)
+        : undefined;
+      if (native !== undefined && await deps.readTextFile(lock) !== lockText) {
+        throw new TrackFailure(`${lock} changed during native resolution`);
+      }
       const scanned = await scanLockText(
         lockText,
         lock,
         lock,
         resolver,
         deps.osv,
+        native,
       );
       const { scan } = scanned;
       if (scan.kind === "failed") {
@@ -437,7 +445,7 @@ export async function runAdvisoryTrack(
     }
     const merged = mergeExposureFindings(findings);
 
-    const tracked = await listTrackedAdvisories(repo, deps.gh, trusted);
+    let tracked = await listTrackedAdvisories(repo, deps.gh, trusted);
 
     // 3. Reconcile.
     const membersOf = (g: AdvisoryGroup) =>
@@ -455,18 +463,20 @@ export async function runAdvisoryTrack(
       }
       return suitability;
     };
-    const plan = reconcileAdvisories({
-      scan: {
-        kind: "complete",
-        groups: merged.map((m) => m.group),
-        defaultBranch: true,
-        coverage,
-      },
-      tracked,
-      suitabilityOf,
-      now: deps.now,
-      reviewIntervalHours: interval,
-    });
+    const planFor = (records: readonly TrackedAdvisory[]) =>
+      reconcileAdvisories({
+        scan: {
+          kind: "complete",
+          groups: merged.map((m) => m.group),
+          defaultBranch: true,
+          coverage,
+        },
+        tracked: records,
+        suitabilityOf,
+        now: deps.now,
+        reviewIntervalHours: interval,
+      });
+    let plan = planFor(tracked);
     if (!plan.ok) throw new TrackFailure(`scan failed: ${plan.reason}`);
 
     if (await defaultRevision(repo, defaultBranch, deps.gh) !== revision) {
@@ -485,100 +495,121 @@ export async function runAdvisoryTrack(
     };
     const taken: string[] = [];
     const nowIso = deps.now.toISOString();
-    for (const action of plan.actions) {
-      switch (action.kind) {
-        case "create": {
-          const suitability = suitabilityOf(action.group);
-          await write(
-            [
+    const apply = async (actions: readonly ReconcileAction[]) => {
+      for (const action of actions) {
+        switch (action.kind) {
+          case "create": {
+            const suitability = suitabilityOf(action.group);
+            await write(
+              [
+                "issue",
+                "create",
+                "--repo",
+                repo,
+                "--title",
+                `Dependency advisory ${
+                  action.group.aliases[0]
+                } in ${action.group.dependencyKey}`,
+                "--body-file",
+                "-",
+              ],
+              redactSecrets(renderTrackingIssueBody({
+                group: action.group,
+                suitability,
+                state: action.state,
+                firstSeen: nowIso,
+                recheckAt: action.recheckAt,
+                publicRepository,
+                coverage,
+                revision,
+                exposure: exposureOf(action.group),
+              })),
+            );
+            break;
+          }
+          case "update":
+          case "promote": {
+            const keep = tracked.find((t) =>
+              t.issueNumber === action.issueNumber
+            )!;
+            await write(
+              [
+                "issue",
+                "edit",
+                String(action.issueNumber),
+                "--repo",
+                repo,
+                "--body-file",
+                "-",
+              ],
+              redactSecrets(renderTrackingIssueBody({
+                group: action.group,
+                suitability: suitabilityOf(action.group),
+                state: action.kind === "promote" ? "actionable" : action.state,
+                firstSeen: tracked.filter((t) =>
+                  t.dependencyKey === action.group.dependencyKey &&
+                  sharesAdvisory(t.aliases, action.group.aliases)
+                )
+                  .reduce(
+                    (earliest, t) =>
+                      Date.parse(t.firstSeen) < Date.parse(earliest)
+                        ? t.firstSeen
+                        : earliest,
+                    keep.firstSeen,
+                  ),
+                recheckAt: action.kind === "promote" ? null : action.recheckAt,
+                publicRepository,
+                coverage,
+                revision,
+                exposure: exposureOf(action.group),
+              })),
+            );
+            break;
+          }
+          case "close-duplicate":
+            await write([
               "issue",
-              "create",
-              "--repo",
-              repo,
-              "--title",
-              `Dependency advisory ${
-                action.group.aliases[0]
-              } in ${action.group.dependencyKey}`,
-              "--body-file",
-              "-",
-            ],
-            redactSecrets(renderTrackingIssueBody({
-              group: action.group,
-              suitability,
-              state: action.state,
-              firstSeen: nowIso,
-              recheckAt: action.recheckAt,
-              publicRepository,
-              coverage,
-              revision,
-              exposure: exposureOf(action.group),
-            })),
-          );
-          break;
-        }
-        case "update":
-        case "promote": {
-          const keep = tracked.find((t) =>
-            t.issueNumber === action.issueNumber
-          )!;
-          await write(
-            [
-              "issue",
-              "edit",
+              "close",
               String(action.issueNumber),
               "--repo",
               repo,
-              "--body-file",
-              "-",
-            ],
-            redactSecrets(renderTrackingIssueBody({
-              group: action.group,
-              suitability: suitabilityOf(action.group),
-              state: action.kind === "promote" ? "actionable" : action.state,
-              firstSeen: tracked.filter((t) =>
-                t.dependencyKey === action.group.dependencyKey &&
-                sharesAdvisory(t.aliases, action.group.aliases)
-              )
-                .reduce(
-                  (earliest, t) =>
-                    Date.parse(t.firstSeen) < Date.parse(earliest)
-                      ? t.firstSeen
-                      : earliest,
-                  keep.firstSeen,
-                ),
-              recheckAt: action.kind === "promote" ? null : action.recheckAt,
-              publicRepository,
-              coverage,
-              revision,
-              exposure: exposureOf(action.group),
-            })),
-          );
-          break;
+              "--comment",
+              `Duplicate of #${action.duplicateOf} (Issue #5717 advisory tracking).`,
+            ]);
+            break;
+          case "close-resolved":
+            await write([
+              "issue",
+              "close",
+              String(action.issueNumber),
+              "--repo",
+              repo,
+              "--comment",
+              `A fresh, complete default-branch scan of ${revision} no longer finds this advisory (Issue #5717).`,
+            ]);
+            break;
         }
-        case "close-duplicate":
-          await write([
-            "issue",
-            "close",
-            String(action.issueNumber),
-            "--repo",
-            repo,
-            "--comment",
-            `Duplicate of #${action.duplicateOf} (Issue #5717 advisory tracking).`,
-          ]);
-          break;
-        case "close-resolved":
-          await write([
-            "issue",
-            "close",
-            String(action.issueNumber),
-            "--repo",
-            repo,
-            "--comment",
-            `A fresh, complete default-branch scan of ${revision} no longer finds this advisory (Issue #5717).`,
-          ]);
-          break;
+        taken.push(describe(action));
       }
-      taken.push(describe(action));
+    };
+    await apply(plan.actions);
+    if (plan.actions.some((action) => action.kind === "create")) {
+      // One bounded read after create converges racing writers without search
+      // indexing delays. Reuse the verified scan, never run a repair retry loop.
+      tracked = await listTrackedAdvisories(repo, deps.gh, trusted);
+      plan = planFor(tracked);
+      if (!plan.ok) throw new TrackFailure(`scan failed: ${plan.reason}`);
+      if (plan.actions.some((action) => action.kind === "create")) {
+        throw new TrackFailure(
+          "new tracking issue was not visible on readback; no further issue was filed",
+        );
+      }
+      if (await defaultRevision(repo, defaultBranch, deps.gh) !== revision) {
+        throw new TrackFailure(
+          "default branch advanced before tracking convergence; recheck on the next scan",
+        );
+      }
+      await apply(plan.actions);
     }
     // Packages no advisory feed covers: say so, never imply they are clean.
     const unverifiedCoverage = tracked.filter((t) =>
@@ -594,13 +625,26 @@ export async function runAdvisoryTrack(
     const uncoveredNote = uncovered.length > 0
       ? `\n${uncovered.length} packages are not covered by any advisory feed and were not scanned (JSR, or git and non-crates.io registry crates)`
       : "";
+    const unknown = merged.flatMap((finding) =>
+      finding.suitability.kind === "unknown"
+        ? [`${finding.group.dependencyKey}: ${finding.suitability.reason}`]
+        : []
+    );
     return {
-      success: true,
-      message: (taken.length === 0
-        ? "advisory-track: no tracking issue changes needed"
-        : `advisory-track: ${taken.length} action(s)\n${
-          taken.map((t) => `- ${t}`).join("\n")
-        }`) + uncoveredNote + coverageNote,
+      success: unknown.length === 0,
+      message: redactSecrets(
+        (unknown.length === 0
+          ? ""
+          : `${ADVISORY_TRACK_FAILURE_MARKER} Unknown fix status: ${
+            unknown.join("; ")
+          }\n`) +
+          (taken.length === 0
+            ? "advisory-track: no tracking issue changes needed"
+            : `advisory-track: ${taken.length} action(s)\n${
+              taken.map((t) => `- ${t}`).join("\n")
+            }`) +
+          uncoveredNote + coverageNote,
+      ),
     };
   } catch (error: unknown) {
     if (error instanceof TrackFailure) {

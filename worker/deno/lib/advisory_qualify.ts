@@ -83,6 +83,8 @@ export interface AdvisoryQualifyDeps {
    * Consulted for each crate both lockfiles retain (Cargo.lock only).
    */
   fetchCrateIndex: (name: string) => Promise<Record<string, CrateIndexEntry>>;
+  /** Native Cargo metadata from this checkout, including default and all features. */
+  cargoExposure: (lockPath: string) => Promise<Map<string, string[]>>;
 }
 
 export interface AdvisoryQualifyResult {
@@ -238,6 +240,7 @@ export async function scanLockText(
   inventory: string,
   minimumAgeHoursFor: (packageName: string) => number | null,
   osv: OsvScanDeps,
+  cargoExposure?: Map<string, string[]>,
 ): Promise<ScanResult> {
   const failed = (reason: string) => ({
     scan: { kind: "failed" as const, reason },
@@ -267,6 +270,15 @@ export async function scanLockText(
       };
     } else if (kind === "Cargo.lock") {
       const cargo = parseCargoLockInventory(lockText);
+      if (cargoExposure !== undefined) {
+        for (const [key, exposure] of cargo.exposureByPackage) {
+          const native = cargoExposure.get(key);
+          if (native === undefined) {
+            throw new Error(`no native Cargo exposure for ${key}`);
+          }
+          exposure.push(...native);
+        }
+      }
       parsed = {
         packages: cargo.packages,
         exposureByPackage: cargo.exposureByPackage,
@@ -347,7 +359,35 @@ async function readScan(
       dependents: new Map(),
     };
   }
-  const result = await scanLockText(text, path, inventory, resolver, deps.osv);
+  let native: Map<string, string[]> | undefined;
+  try {
+    if (lockKind(path) === "Cargo.lock") {
+      native = await deps.cargoExposure(path);
+      if (await deps.readTextFile(path) !== text) {
+        throw new Error("Cargo.lock changed during native resolution");
+      }
+    }
+  } catch (error) {
+    return {
+      scan: {
+        kind: "failed",
+        reason: `${what} native Cargo resolution failed: ${errorText(error)}`,
+      },
+      uncovered: [],
+      packages: [],
+      checksums: new Map(),
+      exposure: new Map(),
+      dependents: new Map(),
+    };
+  }
+  const result = await scanLockText(
+    text,
+    path,
+    inventory,
+    resolver,
+    deps.osv,
+    native,
+  );
   if (result.scan.kind === "failed") {
     return {
       scan: {

@@ -11,6 +11,7 @@ import {
 } from "@std/assert";
 import { parseArgs } from "../mod.ts";
 import { fetchCrateVersions } from "../lib/osv_advisory_scan.ts";
+import { parseCargoLockInventory } from "../lib/cargo_lock_inventory.ts";
 import { advisoryQualifyCommand } from "../commands/advisory_qualify.ts";
 import type { WorkerConfig } from "../types.ts";
 import type { CrateIndexEntry } from "../lib/crates_sparse_index.ts";
@@ -122,6 +123,14 @@ function makeDeps(
       now: NOW,
     },
     fetchCrateIndex: crateIndex,
+    cargoExposure: (path) =>
+      Promise.resolve(
+        new Map(
+          parseCargoLockInventory(files[path]!).packages.map((
+            p,
+          ) => [`${p.name}@${p.version}`, []]),
+        ),
+      ),
   };
 }
 
@@ -477,6 +486,37 @@ const CRATE_HITS = { "smallvec@1.6.0": [CRATE_GHSA] };
 const cargoDeps = (files: Record<string, string>) =>
   makeDeps(files, fakeOsv(CRATE_HITS, 200, crateVuln));
 
+Deno.test("native Cargo features distinguish worsened exposure with unchanged lockfiles", async () => {
+  const text = cargoLock([SMALLVEC]);
+  const deps = cargoDeps({ "base/Cargo.lock": text, "cand/Cargo.lock": text });
+  deps.cargoExposure = (path) =>
+    Promise.resolve(
+      new Map([[
+        "smallvec@1.6.0",
+        path.startsWith("base/")
+          ? ['["default","safe"]']
+          : ['["default","safe"]', '["default","union"]'],
+      ]]),
+    );
+  const refused = await runAdvisoryQualify(CARGO_OPTIONS, deps);
+  assertEquals(refused.success, false);
+  assertStringIncludes(
+    refused.message,
+    "new or increased exposure for crates.io:smallvec",
+  );
+  deps.cargoExposure = () =>
+    Promise.resolve(new Map([["smallvec@1.6.0", ['["default","safe"]']]]));
+  assertEquals((await runAdvisoryQualify(CARGO_OPTIONS, deps)).success, true);
+  deps.cargoExposure = () =>
+    Promise.reject(new Error("error: failed to select a version for smallvec"));
+  const failed = await runAdvisoryQualify(CARGO_OPTIONS, deps);
+  assertEquals(failed.success, false);
+  assertStringIncludes(
+    failed.message,
+    "failed to select a version for smallvec",
+  );
+});
+
 Deno.test("an unchanged vulnerable crate with no suitable fix passes as a tracked risk naming crates.io:<crate>", async () => {
   const text = cargoLock([SMALLVEC]);
   const files = { "base/Cargo.lock": text, "cand/Cargo.lock": text };
@@ -727,6 +767,14 @@ Deno.test("through parseArgs, the command scans a Cargo.lock for --minimum-age-h
     await Deno.mkdir(`${dir}/c`);
     await Deno.writeTextFile(`${dir}/b/Cargo.lock`, cargoLock([]));
     await Deno.writeTextFile(`${dir}/c/Cargo.lock`, cargoLock([]));
+    for (const side of ["b", "c"]) {
+      await Deno.mkdir(`${dir}/${side}/src`);
+      await Deno.writeTextFile(`${dir}/${side}/src/lib.rs`, "");
+      await Deno.writeTextFile(
+        `${dir}/${side}/Cargo.toml`,
+        '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n',
+      );
+    }
     const run = (hours: string[]) => {
       const { args } = parseArgs([
         "advisory-qualify",

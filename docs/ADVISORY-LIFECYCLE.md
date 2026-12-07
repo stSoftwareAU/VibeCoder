@@ -151,7 +151,15 @@ Behaviour of each job:
   features, its defaults, and its table's chains). A parent whose dependents are
   not recorded or whose requests are unreadable leaves the release unknown. A
   parent's table that never names the pin needs no such record.
-- `Cargo.lock` records no features, so feature changes are not compared.
+- `Cargo.lock` records no features. Both commands additionally run native
+  `cargo metadata --locked --format-version 1`, first with default features
+  and then with `--all-features`. Their exposure tokens retain resolved
+  feature activation, dependency kinds, targets and reverse paths in each
+  scope. Paths and workspace package versions are normalised out. Increased
+  exposure in either scope fails qualification, including on unchanged
+  lockfiles. Missing/malformed metadata or failed native resolution fails
+  closed. Cargo execution requires `--allow-run=cargo` and the adjacent
+  manifests and source targets; these commands do not compile build scripts.
 - There is no numerical remediation deadline, because the policy defines none.
 - `assessFixSuitability` accepts an authorised emergency exception, but no
   command reads one yet, so no command can currently grant one.
@@ -159,6 +167,9 @@ Behaviour of each job:
 Tracker failures redact credentials and open with the registered worker marker
 `Advisory tracking failed:`; feed failures use `Alert feed failed:`. Quoted
 external errors therefore cannot choose their failure classification.
+An unknown fix assessment remains tracked as `unknown`, and the command
+returns failure with the registry or assessment cause. Recording that issue
+does not turn an unknown assessment into a successful qualification.
 
 Before writing, the tracker requires a recognised repository visibility
 (`PUBLIC`, `PRIVATE` or `INTERNAL`) and a complete issue listing with valid
@@ -175,7 +186,9 @@ The modules live in `worker/deno/lib/`. All I/O is injected: the OSV scanner
 receives its network access as dependencies, `crates_sparse_index.ts` receives
 its network access as a `fetchImpl` parameter, `advisory_qualify.ts` receives its
 file readers and writers, and `advisory_track.ts` receives a `gh` runner. The
-other modules do no I/O and read no environment.
+native Cargo reader uses the existing bounded, credential-filtered command
+runner for `cargo metadata`. The identity, suitability and lifecycle modules
+do no I/O and read no environment.
 
 | Module                            | Responsibility                                                                      |
 | --------------------------------- | ----------------------------------------------------------------------------------- |
@@ -187,6 +200,7 @@ other modules do no I/O and read no environment.
 | `dependency_audit_workflow.ts`    | Pure checks of the workflow invariants, run by `audit_config_test.ts`               |
 | `deno_lock_inventory.ts`          | Reads the npm packages and uncovered JSR entries from `deno.lock`                   |
 | `cargo_lock_inventory.ts`         | Reads crates.io packages and uncovered git/other crates from `Cargo.lock`           |
+| `cargo_resolved_exposure.ts`      | Native Cargo feature/activation resolution and normalised exposure tokens          |
 | `osv_advisory_scan.ts`            | Scans npm and crates.io packages through OSV and fails closed                       |
 | `advisory_introduced_packages.ts` | Fails newly introduced package versions that are too young, yanked or unconfirmable |
 | `advisory_yanked_retention.ts`    | Retained yanked crates.io pins: identity, replacement search, tracked risk          |
@@ -312,6 +326,13 @@ Actionable and unknown advisories carry no review date.
   escalation in place.
 - Other matches of the same group are `close-duplicate`, pointing at the kept
   issue.
+- After creating an issue, the tracker makes one bounded listing and
+  reconciliation pass using the same verified scan. Concurrent creations
+  converge on the lowest-numbered open issue; their earliest first-seen and
+  historical aliases are preserved. A missing creation on readback fails
+  loudly instead of filing another issue. Workflow concurrency remains the
+  primary exclusion for scheduled and manual tracker runs. This readback is
+  convergence, not an atomic GitHub issue-creation transaction.
 - A tracked issue that no group claims is `close-resolved` only when a
   complete default-branch scan covers every inventory digest in its marker.
   Legacy markers without coverage remain open and are reported as not checked

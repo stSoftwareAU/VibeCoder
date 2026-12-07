@@ -14,6 +14,7 @@ import { parseTrackingMarker } from "../lib/advisory_lifecycle.ts";
 import type { WorkerConfig } from "../types.ts";
 import { advisoryTrackCommand } from "../commands/advisory_track.ts";
 import { parseArgs } from "../mod.ts";
+import { parseCargoLockInventory } from "../lib/cargo_lock_inventory.ts";
 import {
   buildDependabotFinding,
   renderAlertFindingBody,
@@ -226,6 +227,14 @@ function harness(opts: {
     },
     gh,
     now: NOW,
+    cargoExposure: (path) =>
+      Promise.resolve(
+        new Map(
+          parseCargoLockInventory(files[path]!).packages.map((
+            p,
+          ) => [`${p.name}@${p.version}`, []]),
+        ),
+      ),
   };
   return {
     deps,
@@ -343,6 +352,34 @@ Deno.test("a repeated observation updates the existing issue instead of creating
   assertEquals(marker.recheckAt, "2026-12-10T00:00:00.000Z");
 });
 
+Deno.test("concurrent advisory writers converge on the same open tracking issue", async () => {
+  const h = harness({});
+  let listings = 0;
+  let release!: () => void;
+  const bothListed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const gh = h.deps.gh;
+  h.deps.gh = async (args, stdin) => {
+    const result = await gh(args, stdin);
+    if (args[0] === "issue" && args[1] === "list" && listings < 2) {
+      listings++;
+      if (listings === 2) release();
+      await bothListed;
+    }
+    return result;
+  };
+  const results = await Promise.all([
+    runAdvisoryTrack(OPTIONS, h.deps),
+    runAdvisoryTrack(OPTIONS, h.deps),
+  ]);
+  assertEquals(results.map((r) => r.success), [true, true]);
+  assertEquals(h.open().map((i) => i.number), [1]);
+  assertEquals(parseTrackingMarker(h.open()[0]!.body)?.state, "deferred");
+  assertEquals(h.closed().map((i) => i.number), [2]);
+  assertStringIncludes(h.closed()[0]!.comments[0]!, "Duplicate of #1");
+});
+
 Deno.test("a newly fixable advisory promotes the same issue", async () => {
   const h = harness({
     issues: [{ number: 7, body: MARKER, author: BOT }],
@@ -428,7 +465,8 @@ Deno.test("a fix whose publication date cannot be fetched is tracked as unknown"
   // A fix exists but the registry (fake: "registry down") cannot date it.
   h.deps.osv.fetch = fakeOsv({ "lodash@4.17.20": [GHSA] }, vuln("4.17.21"));
   const r = await runAdvisoryTrack(OPTIONS, h.deps);
-  assertEquals(r.success, true);
+  assertEquals(r.success, false);
+  assertStringIncludes(r.message, "registry down");
   const issue = h.store.get(1)!;
   assertEquals(parseTrackingMarker(issue.body)!.state, "unknown");
 });

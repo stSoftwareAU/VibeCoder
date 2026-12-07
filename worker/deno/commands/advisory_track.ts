@@ -23,6 +23,7 @@ import {
   parseMinimumAgeHours,
 } from "../lib/advisory_qualify.ts";
 import { defaultOsvScanDeps } from "../lib/osv_advisory_scan.ts";
+import { readCargoResolvedExposure } from "../lib/cargo_resolved_exposure.ts";
 
 const str = (v: unknown): string | undefined =>
   typeof v === "string" ? v.trim() : undefined;
@@ -73,6 +74,7 @@ export const advisoryTrackCommand: Command = {
       osv: defaultOsvScanDeps(),
       gh: runGh,
       now: new Date(),
+      cargoExposure: readCargoResolvedExposure,
     });
     return { success: result.success, message: result.message, data: result };
   },

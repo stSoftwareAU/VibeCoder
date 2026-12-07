@@ -12,6 +12,7 @@
  *   native minimum release age. --manifest, Cargo.lock only, lists the
  *   candidate's Cargo.toml files so an older release of a retained yanked crate
  *   is judged by the requirements that actually apply to it.)
+ * Cargo inventories additionally need --allow-run=cargo for native metadata.
  *
  * Config-optional. Exits non-zero (success false) unless the verdict is pass.
  */
@@ -24,6 +25,7 @@ import {
 } from "../lib/advisory_qualify.ts";
 import { fetchCrateIndex } from "../lib/crates_sparse_index.ts";
 import { defaultOsvScanDeps } from "../lib/osv_advisory_scan.ts";
+import { readCargoResolvedExposure } from "../lib/cargo_resolved_exposure.ts";
 
 const str = (v: unknown): string | undefined =>
   typeof v === "string" ? v.trim() : undefined;
@@ -56,6 +58,7 @@ export const advisoryQualifyCommand: Command = {
         Deno.writeTextFile(path, text, { append: true }),
       osv: defaultOsvScanDeps(),
       fetchCrateIndex: (name) => fetchCrateIndex(name),
+      cargoExposure: readCargoResolvedExposure,
     });
     return { success: result.success, message: result.message, data: result };
   },
