@@ -364,7 +364,10 @@ after a write. The setup-wide pass below still reconciles its broader policy.
 Ruleset reads keep the failing method, endpoint and id. A detail 404 triggers
 one refresh of the ruleset references and effective branch rules before a
 repair is planned. Organisation sources are read through
-`orgs/{org}/rulesets/{id}` and are not written by a finding repair. A 403/404
+`orgs/{org}/rulesets/{id}` and are not edited by a finding repair. When an
+inherited rule lacks the required approval, the planner can supplement it
+with repository-level protection; the existing token must authorise that
+write and a fresh observation must verify it. A 403/404
 alone leaves access or availability unknown; a fresh complete list can
 confirm a vanished id, and GitHub's explicit plan-limit message can identify
 unsupported rulesets. Inaccessible settings remain blocked. The finding's

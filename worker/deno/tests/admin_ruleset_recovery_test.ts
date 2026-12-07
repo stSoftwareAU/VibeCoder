@@ -49,6 +49,7 @@ function service(cache: string) {
   };
   const state = {
     ruleset,
+    overlay: null as RulesetSnapshot | null,
     listed: true,
     inherited: false,
     orgError: undefined as Error | undefined,
@@ -80,21 +81,28 @@ function service(cache: string) {
       );
       state.writes.push({ endpoint, body });
       if (state.refuseWrite) throw state.refuseWrite;
-      if (state.inherited) throw notFound();
       if (
-        args[method + 1] === "POST" && endpoint === `repos/${REPO}/rulesets` &&
-        !state.listed
+        args[method + 1] === "POST" && endpoint === `repos/${REPO}/rulesets`
       ) {
-        state.ruleset = {
+        const created = {
           ...body,
           id: 8,
           source_type: "Repository",
         } as RulesetSnapshot;
-        state.listed = true;
-        state.branchEmpty = false;
+        if (state.inherited) state.overlay = created;
+        else if (!state.listed) {
+          state.ruleset = created;
+          state.listed = true;
+          state.branchEmpty = false;
+        } else throw notFound();
+      } else if (
+        args[method + 1] === "PUT" && state.overlay &&
+        endpoint === `repos/${REPO}/rulesets/${state.overlay.id}`
+      ) {
+        state.overlay = { ...state.overlay, ...body };
       } else {
         if (
-          args[method + 1] !== "PUT" ||
+          state.inherited || args[method + 1] !== "PUT" ||
           endpoint !== `repos/${REPO}/rulesets/${state.ruleset.id}`
         ) throw notFound();
         state.ruleset = { ...state.ruleset, ...body };
@@ -128,18 +136,40 @@ function service(cache: string) {
     }
     if (endpoint === `repos/${REPO}/rulesets`) {
       if (state.listError) throw state.listError;
-      return JSON.stringify(state.listed ? [summary()] : []);
+      return JSON.stringify([
+        ...(state.listed ? [summary()] : []),
+        ...(state.overlay
+          ? [{
+            id: state.overlay.id,
+            name: state.overlay.name,
+            target: "branch",
+            source_type: "Repository",
+            source: REPO,
+          }]
+          : []),
+      ]);
     }
     if (endpoint === `repos/${REPO}/rules/branches/main`) {
       return JSON.stringify(
-        state.branchEmpty ? [] : state.ruleset.rules?.map((rule) => ({
-          ...rule,
-          ruleset_id: state.ruleset.id,
-          ruleset_source_type: summary().source_type,
-          ruleset_source: summary().source,
-        })),
+        [
+          ...(state.branchEmpty ? [] : state.ruleset.rules?.map((rule) => ({
+            ...rule,
+            ruleset_id: state.ruleset.id,
+            ruleset_source_type: summary().source_type,
+            ruleset_source: summary().source,
+          })) ?? []),
+          ...(state.overlay?.rules?.map((rule) => ({
+            ...rule,
+            ruleset_id: state.overlay!.id,
+            ruleset_source_type: "Repository",
+            ruleset_source: REPO,
+          })) ?? []),
+        ],
       );
     }
+    if (
+      state.overlay && endpoint === `repos/${REPO}/rulesets/${state.overlay.id}`
+    ) return JSON.stringify({ ...state.overlay, source: REPO });
     if (endpoint === `repos/${REPO}/rulesets/${state.ruleset.id}`) {
       if (state.staleOnce) {
         state.staleOnce = false;
@@ -237,21 +267,22 @@ Deno.test("admin ruleset repair - an ambiguous detail 404 is a durable read bloc
   });
 });
 
-Deno.test("admin ruleset repair - inherited detail is diagnosed on the organisation path without a write", async () => {
+Deno.test("admin ruleset repair - an authorised repository rule supplements inherited protection without editing it", async () => {
   await withService(async ({ state, repair }) => {
     state.inherited = true;
+    const original = structuredClone(state.ruleset);
     const result = await repair();
-    assert(!result.ok && result.error instanceof RepoAdminBlockedError);
-    assertEquals(result.error.blocker.kind, "ruleset-inherited");
-    assertStringIncludes(
-      result.error.blocker.detail,
-      "orgs/repair-tests/rulesets/7",
-    );
-    assertEquals(state.writes, []);
+    assert(result.ok, result.ok ? "" : result.error.message);
+    assertStringIncludes(result.value, "Verified");
+    assertEquals(state.ruleset, original);
     assertEquals(
-      state.ruleset.rules![0]!.parameters!.required_approving_review_count,
-      0,
+      state.overlay?.rules?.[0]?.parameters?.required_approving_review_count,
+      1,
     );
+    assertEquals(state.writes.map((w) => w.endpoint), [
+      `repos/${REPO}/rulesets`,
+    ]);
+    assert(state.reads.includes("orgs/repair-tests/rulesets/7"));
   });
 });
 
@@ -512,4 +543,70 @@ Deno.test("ruleset diagnosis - malformed and capped lists cannot establish absen
     () => Promise.resolve({ ok: true, value: [] }),
   );
   assertEquals(empty, { ok: true, value: [] });
+});
+
+Deno.test("hardenRepo - an unrelated setting does not hide ruleset server faults or malformed detail", async () => {
+  for (const malformed of [false, true]) {
+    await withService(async ({ state, gh, cache }) => {
+      state.detailError = malformed
+        ? undefined
+        : new Error("HTTP 500: ruleset service unavailable");
+      const read = (args: string[]) =>
+        malformed && args[1] === `repos/${REPO}/rulesets/7`
+          ? Promise.resolve(JSON.stringify({ id: 7 }))
+          : gh(args);
+      const options = {
+        apply: false,
+        onlyKinds: ["workflow-token"] as const,
+        ghCommandFn: read,
+        defaultBranchCachePath: cache,
+      };
+      const result = await hardenRepo(REPO, options);
+      const failures = result.results.filter((r) => r.status === "failed");
+      assertEquals(failures.length, 1);
+      assertEquals(failures[0]!.request, {
+        method: "GET",
+        endpoint: `repos/${REPO}/rulesets/7`,
+      });
+      assertStringIncludes(
+        failures[0]!.detail!,
+        malformed
+          ? "malformed ruleset detail"
+          : "HTTP 500: ruleset service unavailable",
+      );
+      state.detailError = undefined;
+      const healthy = await hardenRepo(REPO, { ...options, ghCommandFn: gh });
+      assertEquals(healthy.results, []);
+      assert(healthy.verifiedFindings?.includes("BP-REPO-DEFAULT-TOKEN-WRITE"));
+      assertEquals(state.writes, []);
+    });
+  }
+});
+
+Deno.test("admin ruleset repair - inherited protection stays intact when repository creation is refused", async () => {
+  await withService(async ({ state, repair }) => {
+    state.inherited = true;
+    state.refuseWrite = new Error(
+      "HTTP 403: Resource not accessible by integration",
+    );
+    const original = structuredClone(state.ruleset);
+    const refused = await repair();
+    assert(!refused.ok && refused.error instanceof RepoAdminBlockedError);
+    assertEquals(refused.error.blocker.kind, "write-refused");
+    assertStringIncludes(refused.error.message, `POST repos/${REPO}/rulesets`);
+    assertStringIncludes(
+      refused.error.message,
+      "HTTP 403: Resource not accessible by integration",
+    );
+    assertEquals(state.overlay, null);
+    assertEquals(state.ruleset, original);
+    state.refuseWrite = undefined;
+    const repaired = await repair();
+    assert(repaired.ok, repaired.ok ? "" : repaired.error.message);
+    assertEquals(
+      state.overlay?.rules?.[0]?.parameters?.required_approving_review_count,
+      1,
+    );
+    assertEquals(state.ruleset, original);
+  });
 });

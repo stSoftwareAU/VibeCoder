@@ -332,8 +332,9 @@ export function formatRepoFastFailureTallyBody(
     "",
     `When ${policy.threshold} fast failures fall inside a rolling ` +
     `${windowHours} h window the back-off marker is added to this issue, ` +
-    `and every host then skips ${repo} until this issue is closed (Issue ` +
-    `#2955).`,
+    `and hosts check the tally before honouring the hold (Issue #2955). ` +
+    `Proven action refusals can release its blocking effect without closing ` +
+    `this issue; repository or unknown failures retain the hold.`,
     "",
     "Closing this issue releases the back-off; a fresh tally starts from " +
     "the next fast failure.",
@@ -669,8 +670,10 @@ export async function recordRepoFastFailureTally(
         `**Backed off** at ${
           new Date(now * 1000).toISOString()
         }: ${count} fast failures across the fleet in the last ` +
-        `${windowHours} h (threshold ${opts.policy.threshold}). Every host ` +
-        `now skips ${repo} until this issue is closed.` + "\n\n" + body;
+        `${windowHours} h (threshold ${opts.policy.threshold}). Hosts ` +
+        `recheck the tally before skipping ${repo}: proven action refusals can ` +
+        `release this hold while its marker and comments remain as evidence.` +
+        "\n\n" + body;
       try {
         await editRepoFastFailureIssueBody(
           opts.ghFn,

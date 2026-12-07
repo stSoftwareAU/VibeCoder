@@ -162,8 +162,6 @@ export interface RepoSettingsSnapshot {
     parameters?: Record<string, unknown>;
     /** The ruleset the rule comes from (Issue #2680). */
     ruleset_id?: number;
-    ruleset_source_type?: string;
-    ruleset_source?: string;
   }>;
   /**
    * The repo's branch rulesets, each already expanded to its full object
@@ -249,7 +247,6 @@ export interface HardenStep {
   held?: {
     status: "skipped" | "failed";
     detail: string;
-    refusal?: HardenResult["refusal"];
   };
   /**
    * Steps this one needs (Issue #2690): when any step of these kinds failed
@@ -997,25 +994,6 @@ export function planDefaultBranchPullRequest(
       ),
     ),
   ];
-  const inherited = rulesets.find((r) =>
-    r.source_type !== undefined && r.source_type !== "Repository" &&
-    carrying.has(r.id)
-  );
-  if (approvalOnly && needApproval && carriers.length === 0 && inherited) {
-    return [{
-      kind: "default-branch-approval",
-      title: `Require one approving review on ${defaultBranch}`,
-      method: "PUT",
-      endpoint: `rulesets/${inherited.id}`,
-      held: {
-        status: "skipped",
-        refusal: "organisation-ruleset",
-        detail: `ruleset ${inherited.id} is inherited from ${
-          inherited.source ?? inherited.source_type
-        }; no repository write can edit it`,
-      },
-    }];
-  }
   const approvalTarget = needApproval ? carriers[0] ?? ours ?? null : undefined;
   const squashTarget = needSquash
     ? carriers.find((r) => targetsOnlyDefaultBranch(r, defaultBranch)) ??
@@ -1445,7 +1423,6 @@ export async function applyRepoSettingsPlan(
         step,
         status: step.held.status,
         detail: step.held.detail,
-        ...(step.held.refusal ? { refusal: step.held.refusal } : {}),
       });
       continue;
     }
@@ -2205,7 +2182,13 @@ async function hardenRepoInto(
     }
     if (listed.ok && details.failures.length === 0) {
       snapshot.rulesets = details.expanded;
-    } else if (strictRulesets) results.push(...details.failures);
+    } else {
+      results.push(
+        ...details.failures.filter((r) =>
+          strictRulesets || !isNotFoundError(r.detail)
+        ),
+      );
+    }
   }
   if (!listed.ok && (strictRulesets || !isNotFoundError(listed.error))) {
     results.push(

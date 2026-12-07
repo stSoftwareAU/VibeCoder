@@ -43,6 +43,10 @@ Deno.test("formatRepoFastFailureTallyBody - names the policy and marker", () => 
   assertStringIncludes(body, formatRepoFastFailureTallyMarker(REPO));
   assertStringIncludes(body, `${POLICY.threshold}`);
   assertStringIncludes(body, "24 h");
+  assertStringIncludes(
+    body,
+    "Proven action refusals can release its blocking effect without closing this issue",
+  );
   assert(isRepoFastFailureTallyIssue(body, REPO));
 });
 
@@ -341,6 +345,10 @@ Deno.test("recordRepoFastFailureTally - three fast failures from three hosts wit
   const issue = stub.issues.get(issueNumber)!;
   assertEquals(issue.comments.length, 3);
   assert(isRepoFastFailureIssue(issue.body, REPO));
+  assertStringIncludes(
+    issue.body,
+    "proven action refusals can release this hold while its marker and comments remain as evidence",
+  );
 });
 
 Deno.test("recordRepoFastFailureTally - a comment older than the window does not count towards back-off", async () => {
