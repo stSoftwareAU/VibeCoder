@@ -8,7 +8,8 @@
   "paths": [
     "worker/deno/lib/configured_dependency_age.ts",
     "worker/deno/lib/cargo_age_selection.ts",
-    "worker/deno/lib/bump_cargo_selection.ts"
+    "worker/deno/lib/bump_cargo_selection.ts",
+    "worker/deno/lib/dependency_age_workflow_scanner.ts"
   ],
   "sweptAt": "73ce4e13545fa73b37da3beeac43cc4003e7d980"
 }

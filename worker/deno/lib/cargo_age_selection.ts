@@ -66,6 +66,7 @@ export async function selectCargoGraph(
   let attempts = 0;
   let earliest = Infinity;
   let unknown: string | null = null;
+  let unknownCandidates = false;
   const versions = (name: string) => {
     let found = cache.get(name);
     if (!found) {
@@ -145,11 +146,7 @@ export async function selectCargoGraph(
         return version !== target.version && parsed &&
           parsed.pre.length === 0 && eligible(info);
       }).sort(([a], [b]) => compareSemver(parseSemver(b)!, parseSemver(a)!));
-      if (unknownDate && candidates.length === 0) {
-        unknown =
-          `Registry publication data is unknown for candidate releases of ${target.name}`;
-        return false;
-      }
+      if (unknownDate) unknownCandidates = true;
       for (const [version] of candidates) {
         if (attempts >= options.maxAttempts) {
           unknown =
@@ -183,13 +180,17 @@ export async function selectCargoGraph(
     if (
       !Number.isSafeInteger(options.maxAttempts) || options.maxAttempts < 1 ||
       !Number.isFinite(options.hours) || options.hours <= 0 ||
-      !Number.isFinite(options.now.getTime())
+      !Number.isFinite(options.now.getTime()) ||
+      (options.cutoffMs !== undefined && !Number.isFinite(options.cutoffMs))
     ) {
       throw new Error("Invalid Cargo age-selection budget, window or clock");
     }
     qualified = await visit(initial);
   } catch (error) {
     unknown = error instanceof Error ? error.message : String(error);
+  }
+  if (!qualified && unknownCandidates && unknown === null) {
+    unknown = "Registry publication data is unknown for candidate releases";
   }
   if (!qualified) await deps.writeLock(initial);
   return {
