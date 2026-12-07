@@ -494,8 +494,14 @@ Deno.test("a candidate Cargo.lock that adds a vulnerable crate fails", async () 
     "base/Cargo.lock": cargoLock([]),
     "cand/Cargo.lock": cargoLock([SMALLVEC]),
   };
-  const r = await runAdvisoryQualify(CARGO_OPTIONS, cargoDeps(files));
+  const deps = cargoDeps(files);
+  deps.osv.fetchCrateVersions = () =>
+    Promise.resolve({
+      "1.6.0": { publishedAt: "2026-11-01T00:00:00Z", yanked: false },
+    });
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, deps);
   assertEquals(r.success, false);
+  assertEquals(r.retryPackages, [{ name: "smallvec", version: "1.6.0" }]);
   assertStringIncludes(
     r.message,
     "new or increased exposure for crates.io:smallvec",
@@ -892,6 +898,7 @@ Deno.test("a crates.io lookup failure fails closed with the cause", async () => 
   const deps = registryDeps(newCrateFiles(), new Error("crates.io 503"));
   const r = await runAdvisoryQualify(CARGO_OPTIONS, deps);
   assertEquals(r.success, false);
+  assertEquals(r.retryPackages, undefined);
   assertStringIncludes(
     r.message,
     "failure: registry lookup failed for crates.io:newcrate@1.0.0: crates.io 503",

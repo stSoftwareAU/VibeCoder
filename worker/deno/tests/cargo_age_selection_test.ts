@@ -258,127 +258,163 @@ Deno.test("selectCargoGraph - yanked-only predecessors are exhausted, registry e
 });
 
 Deno.test("runBumpDeps production - native Cargo selection qualifies the resolved graph before committing", async () => {
-  await withCargoGraph(async ({ dir, read, baseline, cargo }) => {
-    await Deno.writeTextFile(`${dir}/Cargo.lock`, baseline);
-    await Deno.writeTextFile(
-      `${dir}/.gitignore`,
-      ".cargo/\nvendor/\nregistry/\ncargo-home/\n",
-    );
-    await Deno.writeTextFile(
-      `${dir}/bump-deps.sh`,
-      "#!/bin/bash\nset -euo pipefail\ncargo update --offline\n",
-    );
-    for (
-      const args of [
-        ["init", "-q"],
-        ["config", "user.name", "test"],
-        ["config", "user.email", "test@example.invalid"],
-        [
-          "add",
-          "Cargo.lock",
-          "Cargo.toml",
-          ".gitignore",
-          "src/lib.rs",
-          "bump-deps.sh",
-        ],
-        ["commit", "-qm", "initial graph"],
-      ]
-    ) {
-      const result = await runFixtureGit(args, { cwd: dir });
-      if (!result.ok) throw result.error;
-      assertEquals(result.value.code, 0, result.value.stderr);
-    }
-    const registry = {
-      now: NOW,
-      fetch: (async (_url: RequestInfo | URL, init?: RequestInit) => {
-        const body = JSON.parse(String(init?.body));
-        return new Response(
-          JSON.stringify({ results: body.queries.map(() => ({ vulns: [] })) }),
-        );
-      }) as typeof fetch,
-      fetchTimeData: () => Promise.resolve({}),
-      fetchCrateVersions: (name: string) =>
-        fetchCrateVersions(
-          name,
-          (async () =>
-            new Response(JSON.stringify({
-              versions: ["1.0.0", "1.1.0"].map((version) => ({
-                num: version,
-                created_at: name === "child" && version === "1.1.0"
-                  ? YOUNG
-                  : OLD,
-                yanked: false,
-              })),
-              meta: { total: 2, next_page: null },
-            }))) as typeof fetch,
-        ),
-    };
-    const index = (name: string) =>
-      fetchCrateIndex(
-        name,
-        (async () =>
-          new Response(
-            await Deno.readTextFile(
-              `${dir}/registry/index/${name.slice(0, 2)}/${
-                name.slice(2, 4)
-              }/${name}`,
-            ),
-          )) as typeof fetch,
+  for (const refusal of ["age", "advisory", "scanner"]) {
+    await withCargoGraph(async ({ dir, read, baseline, cargo }) => {
+      await Deno.writeTextFile(`${dir}/Cargo.lock`, baseline);
+      await Deno.writeTextFile(
+        `${dir}/.gitignore`,
+        ".cargo/\nvendor/\nregistry/\ncargo-home/\n",
       );
-    const result = await runBumpDeps(
-      { repoPath: dir },
-      createBumpDepsRuntimeDeps(
-        createMockDeps({ git: { runGitCommand: runFixtureGit } }),
-        {
-          now: () => NOW,
-          fetchPublishTime: (spec) =>
-            Promise.resolve(
-              spec.name === "child" && spec.version === "1.1.0" ? YOUNG : OLD,
-            ),
-        },
-        undefined,
-        {
-          ...defaultBumpCargoSelectionDeps(runFixtureGit),
-          git: runFixtureGit,
-          registry,
-          index,
-        },
-      ),
-    );
-    assertEquals(result.status, "applied", result.rejectionReason);
-    assertEquals(result.files, ["Cargo.lock"]);
-    assertEquals(
-      parseCargoLockInventory(await read()).packages.map((p) =>
-        `${p.name}@${p.version}`
-      ),
-      ["child@1.0.0", "independent@1.1.0", "parent@1.0.0"],
-    );
-    const failed = await qualifyCargoRefresh(
-      dir,
-      ["Cargo.lock"],
-      24,
-      undefined,
-      {
-        git: runFixtureGit,
-        registry,
-        index: (name) =>
-          fetchCrateIndex(
+      await Deno.writeTextFile(
+        `${dir}/bump-deps.sh`,
+        "#!/bin/bash\nset -euo pipefail\ncargo update --offline\n",
+      );
+      for (
+        const args of [
+          ["init", "-q"],
+          ["config", "user.name", "test"],
+          ["config", "user.email", "test@example.invalid"],
+          [
+            "add",
+            "Cargo.lock",
+            "Cargo.toml",
+            ".gitignore",
+            "src/lib.rs",
+            "bump-deps.sh",
+          ],
+          ["commit", "-qm", "initial graph"],
+        ]
+      ) {
+        const result = await runFixtureGit(args, { cwd: dir });
+        if (!result.ok) throw result.error;
+        assertEquals(result.value.code, 0, result.value.stderr);
+      }
+      const registry = {
+        now: NOW,
+        fetch: (async (url: RequestInfo | URL, init?: RequestInit) => {
+          if (refusal === "scanner") {
+            return new Response("unavailable", { status: 503 });
+          }
+          if (String(url).endsWith("/querybatch")) {
+            const body = JSON.parse(String(init?.body));
+            return new Response(JSON.stringify({
+              results: body.queries.map((
+                query: { package: { name: string }; version: string },
+              ) => ({
+                vulns:
+                  refusal === "advisory" && query.package.name === "child" &&
+                    query.version === "1.1.0"
+                    ? [{ id: "GHSA-2345-2345-2345" }]
+                    : [],
+              })),
+            }));
+          }
+          return new Response(JSON.stringify({
+            id: "GHSA-2345-2345-2345",
+            affected: [{
+              package: { ecosystem: "crates.io", name: "child" },
+              ranges: [{ type: "SEMVER", events: [{ introduced: "1.1.0" }] }],
+            }],
+          }));
+        }) as typeof fetch,
+        fetchTimeData: () => Promise.resolve({}),
+        fetchCrateVersions: (name: string) =>
+          fetchCrateVersions(
             name,
             (async () =>
-              new Response("unavailable", { status: 503 })) as typeof fetch,
+              new Response(JSON.stringify({
+                versions: ["1.0.0", "1.1.0"].map((version) => ({
+                  num: version,
+                  created_at:
+                    refusal === "age" && name === "child" && version === "1.1.0"
+                      ? YOUNG
+                      : OLD,
+                  yanked: false,
+                })),
+                meta: { total: 2, next_page: null },
+              }))) as typeof fetch,
           ),
-        runCargo: (_cwd, args) => cargo(...args, "--offline"),
-      },
-    );
-    assertEquals(failed.ok, false);
-    if (!failed.ok) {
-      assertStringIncludes(failed.error.message, "HTTP 503");
-      assertEquals(
-        detectFailureCategory(failed.error.message),
-        "dependency_selection",
+      };
+      const index = (name: string) =>
+        fetchCrateIndex(
+          name,
+          (async () =>
+            new Response(
+              await Deno.readTextFile(
+                `${dir}/registry/index/${name.slice(0, 2)}/${
+                  name.slice(2, 4)
+                }/${name}`,
+              ),
+            )) as typeof fetch,
+        );
+      const result = await runBumpDeps(
+        { repoPath: dir },
+        createBumpDepsRuntimeDeps(
+          createMockDeps({ git: { runGitCommand: runFixtureGit } }),
+          {
+            now: () => NOW,
+            fetchPublishTime: (spec) =>
+              Promise.resolve(
+                refusal === "age" && spec.name === "child" &&
+                  spec.version === "1.1.0"
+                  ? YOUNG
+                  : OLD,
+              ),
+          },
+          undefined,
+          {
+            ...defaultBumpCargoSelectionDeps(runFixtureGit),
+            git: runFixtureGit,
+            registry,
+            index,
+          },
+        ),
       );
-    }
-  });
+      if (refusal === "scanner") {
+        assertEquals(result.status, "rejected_by_quarantine");
+        assertStringIncludes(result.rejectionReason ?? "", "HTTP 503");
+        assertEquals(await read(), baseline);
+        return;
+      }
+      assertEquals(
+        result.status,
+        "applied",
+        `${refusal}: ${result.rejectionReason}`,
+      );
+      assertEquals(result.files, ["Cargo.lock"]);
+      assertEquals(
+        parseCargoLockInventory(await read()).packages.map((p) =>
+          `${p.name}@${p.version}`
+        ),
+        ["child@1.0.0", "independent@1.1.0", "parent@1.0.0"],
+      );
+      const failed = await qualifyCargoRefresh(
+        dir,
+        ["Cargo.lock"],
+        24,
+        undefined,
+        {
+          git: runFixtureGit,
+          registry,
+          index: (name) =>
+            fetchCrateIndex(
+              name,
+              (async () =>
+                new Response("unavailable", { status: 503 })) as typeof fetch,
+            ),
+          runCargo: (_cwd, args) => cargo(...args, "--offline"),
+        },
+      );
+      assertEquals(failed.ok, false);
+      if (!failed.ok) {
+        assertStringIncludes(failed.error.message, "HTTP 503");
+        assertEquals(
+          detectFailureCategory(failed.error.message),
+          "dependency_selection",
+        );
+      }
+    });
+  }
 });
 
 Deno.test("selectCargoGraph - configured windows and exact threshold change native selection", async () => {

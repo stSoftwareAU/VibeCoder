@@ -244,7 +244,10 @@ dependency manifests. It applies in **two** places, and both must hold:
    through `cargo update --precise`, and the shared advisory qualification
    checks fresh scans of the saved and resulting graphs. A bounded search
    (sixteen native trials per lockfile) tries eligible stable predecessors of the
-   offending crate and its registry ancestors. Unrelated eligible upgrades
+   offending crate and its registry ancestors. A complete shared qualification
+   that finds new or increased advisory exposure supplies the affected packages
+   for the same bounded search; each alternative must pass fresh qualification.
+   Registry or scanner uncertainty supplies no retry candidates. Unrelated eligible upgrades
    can survive that search. Reaching the bound or an unknown registry,
    resolver or scanner result is unknown, never a verified no-eligible-graph
    finding. Unsearched eligible prereleases also prevent a verified exhaustion

@@ -1,6 +1,7 @@
 /** Bounded native Cargo resolution of age-eligible graphs (Issue #5751). */
 import { parseCargoLockInventory } from "./cargo_lock_inventory.ts";
 import type { LockPackage } from "./deno_lock_inventory.ts";
+import type { AdvisoryQualifyResult } from "./advisory_qualify.ts";
 import {
   compareSemver,
   parseSemver,
@@ -24,7 +25,7 @@ export interface CargoAgeSelectionDeps {
   /** The shared fix-aware qualification, including fresh scans of both graphs. */
   qualify: (
     candidate: string,
-  ) => Promise<{ success: boolean; message: string }>;
+  ) => Promise<AdvisoryQualifyResult>;
 }
 
 export interface CargoAgeSelectionOptions {
@@ -101,9 +102,16 @@ export async function selectCargoGraph(
     if (!bad) {
       const qualification = await deps.qualify(text);
       if (qualification.success) return true;
-      unknown =
-        `Graph qualification refused the candidate: ${qualification.message}`;
-      return false;
+      bad = graph.packages.find((pkg) =>
+        qualification.retryPackages?.some((rejected) =>
+          key(rejected) === key(pkg)
+        )
+      );
+      if (!bad) {
+        unknown =
+          `Graph qualification refused the candidate: ${qualification.message}`;
+        return false;
+      }
     }
 
     // Include every registry ancestor: a parent's minimum can preclude every
