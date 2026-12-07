@@ -676,11 +676,14 @@ Deno.test("admin ruleset repair - incomplete branch-rule pages cannot justify a 
         ghCommandFn: (args) => {
           if (mode === "capped" && args[1]?.startsWith(path)) {
             return Promise.resolve(JSON.stringify(
-              Array.from({ length: 30 }, () => ({ type: "required_signatures" })),
+              Array.from(
+                { length: 30 },
+                () => ({ type: "required_signatures" }),
+              ),
             ));
           }
           if (args[1] === `${path}?per_page=30&page=2`) {
-            if (mode === "malformed") return Promise.resolve('[{}]');
+            if (mode === "malformed") return Promise.resolve("[{}]");
             throw new Error(`gh: refused branch rules (HTTP ${mode})`);
           }
           return gh(args);
@@ -695,11 +698,16 @@ Deno.test("admin ruleset repair - incomplete branch-rule pages cannot justify a 
       }]);
       assertStringIncludes(
         failed[0]!.detail!,
-        mode === "capped" ? "exceeded 20 pages; list is incomplete"
-          : mode === "malformed" ? "expected a branch rules array with rule types"
+        mode === "capped"
+          ? "exceeded 20 pages; list is incomplete"
+          : mode === "malformed"
+          ? "expected a branch rules array with rule types"
           : `HTTP ${mode}`,
       );
-      assertEquals(outcome.verifiedFindings?.includes("BP-REPO-RULESET-NO-REVIEW"), false);
+      assertEquals(
+        outcome.verifiedFindings?.includes("BP-REPO-RULESET-NO-REVIEW"),
+        false,
+      );
     });
   }
 });
