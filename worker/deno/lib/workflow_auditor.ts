@@ -246,10 +246,20 @@ async function fetchWorkflowContent(
   runner: (cmd: string[]) => Promise<CommandOutput>,
   localRepoPath?: string,
 ): Promise<Result<string | undefined, string>> {
+  return await fetchRepositoryContent(repo, `.github/workflows/${filename}`, runner, localRepoPath);
+}
+
+/** Read a required repository file; only an explicit 404 establishes absence. */
+async function fetchRepositoryContent(
+  repo: string,
+  path: string,
+  runner: (cmd: string[]) => Promise<CommandOutput>,
+  localRepoPath?: string,
+): Promise<Result<string | undefined, string>> {
   if (localRepoPath !== undefined) {
     try {
       const content = await Deno.readTextFile(
-        `${localRepoPath}/.github/workflows/${filename}`,
+        `${localRepoPath}/${path}`,
       );
       return { ok: true, value: content };
     } catch {
@@ -262,7 +272,7 @@ async function fetchWorkflowContent(
   const result = await runner([
     "gh",
     "api",
-    `repos/${repo}/contents/.github/workflows/${filename}`,
+    `repos/${repo}/contents/${path}`,
     "-H",
     "Accept: application/vnd.github.raw+json",
   ]);
@@ -273,7 +283,7 @@ async function fetchWorkflowContent(
     }
     return {
       ok: false,
-      error: `Failed to fetch workflow ${filename} for ${repo}: ${
+      error: `Failed to fetch ${path} for ${repo}: ${
         result.stderr || "unknown error"
       }`,
     };
@@ -526,12 +536,26 @@ export async function auditRepoWorkflows(
     }
 
     for (const [foundIn, content, groups] of sources) {
-      const missingGroups = findMissingGroups(content, groups);
+      const missingGroups = spec.assessWorkflow?.(content) ?? findMissingGroups(content, groups);
       const satisfiedCount = totalGroups - missingGroups.length;
       if (satisfiedCount > bestSatisfiedCount) {
         bestSatisfiedCount = satisfiedCount;
         bestFoundIn = foundIn;
         bestMissingGroups = missingGroups;
+      }
+    }
+
+    if (bestSatisfiedCount > 0 && spec.supportingFiles) {
+      for (const file of spec.supportingFiles) {
+        const result = await fetchRepositoryContent(repo, file.path, runner, options.localRepoPath);
+        if (!result.ok) return result;
+        if (result.value === undefined || result.value.trim() === "") {
+          const group = spec.detectionPatternGroups[totalGroups - 1]!;
+          if (!bestMissingGroups.some((g) => g === group || g.join("|") === group.join("|"))) {
+            bestMissingGroups = [...bestMissingGroups, group];
+            bestSatisfiedCount--;
+          }
+        }
       }
     }
 

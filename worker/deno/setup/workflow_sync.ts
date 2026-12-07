@@ -262,8 +262,17 @@ function categoryLabel(spec: WorkflowSpec): string {
  */
 function requiredCheckGuidance(spec: WorkflowSpec): string {
   if (spec.category !== "security") return "";
-  const checkNames = checkNamesFromWorkflow(spec.template, specRepoPath(spec));
+  const checkNames = checkNamesFromWorkflow(spec.template, specRepoPath(spec), spec.requiredCheckJobs);
   return `\n${requiredStatusCheckSection(checkNames)}\n`;
+}
+
+/** Supporting artefacts are committed by each repository, alongside its workflow. */
+function supportingFileGuidance(spec: WorkflowSpec): string {
+  const files = spec.supportingFiles?.map((file) =>
+    `- Copy [the immutable snapshot](${file.source}) to \`${file.path}\`; verify SHA-256 \`${file.sha256}\` before committing it.`
+  ).join("\n") ?? "";
+  if (!files && !spec.implementationNotes) return "";
+  return `### Repository-owned gate files\n\n${files}\n\n${spec.implementationNotes ?? ""}\n\n`;
 }
 
 /**
@@ -384,7 +393,7 @@ ${applyResolvedPins(spec.template, pins).trim()}
 2. ${COPY_PINS_AS_GIVEN_RULE}
 3. Save it as \`${specRepoPath(spec)}\` and push to the default branch.
 
-${workflowCheckSection()}
+${supportingFileGuidance(spec)}${workflowCheckSection()}
 ${requiredCheckGuidance(spec)}
 ---
 *Raised automatically by VibeCoder workflow sync.*
@@ -454,7 +463,7 @@ export function issueBodyPartial(
 
 ### Current status
 
-The **${spec.name}** workflow appears to be partially configured in \`${filePath}\`. The auditor checks each capability by substring-matching a finite list of expected patterns, so a "not detected" entry below may also mean the workflow is configured correctly via an alternative implementation that is not in the auditor's pattern list. Please review before treating the gap as a real one — and close this issue as not-applicable if every capability is in fact present via an unlisted alternative.
+The **${spec.name}** workflow appears to be partially configured in \`${filePath}\`. ${spec.assessWorkflow ? "The auditor checks the supported workflow structure and reachable commands. An alternative implementation needs its own equivalent validation before treating it as present." : 'The auditor checks each capability by substring-matching a finite list of expected patterns, so a "not detected" entry below may also mean the workflow is configured correctly via an alternative implementation that is not in the auditor\'s pattern list. Please review before treating the gap as a real one — and close this issue as not-applicable if every capability is in fact present via an unlisted alternative.'}
 
 ### Capabilities detected
 
@@ -477,7 +486,7 @@ ${applyResolvedPins(spec.template, pins).trim()}
 3. If every capability is in fact present via alternatives, close this issue as not-applicable. No workflow change is needed.
 4. Otherwise, commit the additions to the default branch.
 
-${checksBlock}${requiredCheckGuidance(spec)}
+${supportingFileGuidance(spec)}${checksBlock}${requiredCheckGuidance(spec)}
 ---
 *Raised automatically by VibeCoder workflow sync.*
 ${tag}`;

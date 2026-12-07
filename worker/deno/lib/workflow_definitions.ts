@@ -14,6 +14,7 @@ import {
   INTERNAL_SCOPE_EXCLUDES,
 } from "./deno_minimum_dependency_age.ts";
 import { pinnedAction, SEMGREP_IMAGE } from "./pinned_actions.ts";
+import { fleetAdvisorySpec } from "./fleet_advisory_template.ts";
 
 // ---------------------------------------------------------------------------
 // Shared hardening fragments (Issue #1639)
@@ -140,6 +141,14 @@ export interface WorkflowSpec {
    * as the implementation should be modelled as `[["A", "B", "C"]]`.
    */
   detectionPatternGroups: string[][];
+  /** Structural assessment for contracts that substring detection cannot establish. */
+  assessWorkflow?: (content: string) => string[][];
+  /** Immutable source artefacts that the target repository must commit locally. */
+  supportingFiles?: { path: string; source: string; sha256: string }[];
+  /** Repository-specific application steps rendered in both sync issue forms. */
+  implementationNotes?: string;
+  /** Stable job IDs whose checks enforce the workflow's PR result. */
+  requiredCheckJobs?: string[];
   /**
    * Human-readable capability label per detection group. Same length as
    * `detectionPatternGroups`; `capabilities[i]` describes the capability
@@ -1075,6 +1084,7 @@ export const WORKFLOW_SPECS: ReadonlyArray<WorkflowSpec> = [
   semgrep,
   dependencyReview,
   markdownLint,
+  fleetAdvisorySpec,
   // Rust
   cargoAudit,
   cargoUpgrade,

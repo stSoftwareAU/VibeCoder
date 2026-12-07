@@ -39,12 +39,14 @@ export const MILESTONE_RULESET_TARGET = "milestone/**";
  *
  * @param text Raw workflow YAML.
  * @param fallbackName Name to use when the workflow declares no `name:`.
+ * @param requiredJobIds Optional stable jobs to require, excluding reporting-only jobs.
  * @returns One name per job, or `[workflowName]` when no job is parseable.
  *   Never empty.
  */
 export function checkNamesFromWorkflow(
   text: string,
   fallbackName: string,
+  requiredJobIds?: readonly string[],
 ): string[] {
   const lines = text.split("\n");
   let workflowName = "";
@@ -82,7 +84,11 @@ export function checkNamesFromWorkflow(
 
   const name = workflowName === "" ? fallbackName : workflowName;
   if (jobs.length === 0) return [name];
-  return jobs.map((job) => `${name} / ${job.name ?? job.id}`);
+  const required = requiredJobIds === undefined ? jobs : jobs.filter((job) => requiredJobIds.includes(job.id));
+  if (requiredJobIds?.some((id) => !jobs.some((job) => job.id === id))) {
+    throw new Error("required workflow job is absent from the template");
+  }
+  return required.map((job) => `${name} / ${job.name ?? job.id}`);
 }
 
 /** Strip one layer of matching quotes from a scalar value. */
