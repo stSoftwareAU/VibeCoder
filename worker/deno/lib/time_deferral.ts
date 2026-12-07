@@ -30,6 +30,7 @@ import {
 } from "./worker_record_block.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 import { neutraliseAgentMarkers } from "./agent_marker_neutralisation.ts";
+import { parseTrackingMarker } from "./advisory_lifecycle.ts";
 import type { IssueFetcher } from "./issue_dependencies.ts";
 import type { GitHubClient, Logger } from "../types.ts";
 
@@ -163,8 +164,10 @@ export function parseTimeDeferralUntil(body: string): number | undefined {
   return undefined;
 }
 
-/** True while `body` records a `Deferred until` time still in the future. */
+/** Advisory repair waits for deterministic reassessment; other deferrals expire by time. */
 export function isTimeDeferred(body: string, nowMs: number): boolean {
+  const advisory = parseTrackingMarker(body);
+  if (advisory !== null && advisory.state !== "actionable") return true;
   const until = parseTimeDeferralUntil(body);
   return until !== undefined && nowMs < until;
 }

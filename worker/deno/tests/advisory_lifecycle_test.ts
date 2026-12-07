@@ -35,6 +35,42 @@ const FIRST_SEEN = "2026-12-01T00:00:00.000Z";
 const MARKER =
   '<!-- vibe-advisory-track key="npm:lodash" aliases="CVE-2026-1234,GHSA-7p2c-4hm3-jw9x" state="deferred" first-seen="2026-12-01T00:00:00.000Z" recheck="2026-12-08T00:00:00.000Z" -->';
 
+Deno.test("tracking markers read legacy ownership as unknown and reject reserved owned labels", () => {
+  const old = parseTrackingMarker(MARKER)!;
+  assertEquals(old.ownedLabels, undefined);
+  const owned = renderTrackingMarker({
+    ...old,
+    ownedLabels: ["security", "idle-task"],
+  });
+  assertEquals(parseTrackingMarker(owned)?.ownedLabels, [
+    "idle-task",
+    "security",
+  ]);
+  assertThrows(
+    () => renderTrackingMarker({ ...old, ownedLabels: ["work-on"] }),
+    Error,
+    "unmanaged owned label",
+  );
+  assertEquals(
+    parseTrackingMarker(
+      owned.replace(
+        'owned-labels="idle-task,security"',
+        'owned-labels="work-on"',
+      ),
+    ),
+    null,
+  );
+  assertEquals(
+    parseTrackingMarker(
+      owned.replace(
+        'owned-labels="idle-task,security"',
+        `owned-labels="${" ".repeat(65536)}!"`,
+      ),
+    ),
+    null,
+  );
+});
+
 const LODASH: AdvisoryGroup = {
   dependencyKey: "npm:lodash",
   aliases: ["CVE-2026-1234", "GHSA-7p2c-4hm3-jw9x"],

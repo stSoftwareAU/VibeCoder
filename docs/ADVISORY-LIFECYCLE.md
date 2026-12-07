@@ -302,6 +302,15 @@ malformed marker. The writer refuses to emit an unreadable marker; a trusted
 issue whose first-line marker is unreadable fails listing rather than silently
 filing a duplicate.
 
+Markers may also append `owned-labels`, containing only permitted tracking
+labels that were absent before the tracker added them. Old markers without it
+claim no label ownership. Label reconciliation preserves pre-existing shared
+labels and removes only obsolete owned labels. The tracker applies `security`
+and the current known `severity:*`; a suitable fix adds the permitted
+`idle-task` pickup label. Known exploitation, or critical severity without a
+suitable fix, adds `escalated` for mitigation review without scheduling a futile
+repair. Reserved pickup-priority labels and `needs-human` are not applied.
+
 `stateFor` maps the suitability to a state:
 
 - `actionable`: a suitable fix exists.
@@ -312,6 +321,11 @@ filing a duplicate.
 are reviewed on their `eligibleAt` date. Others are reviewed one
 `reviewIntervalHours` after the scan, which must be finite and above zero.
 Actionable and unknown advisories carry no review date.
+The shared discovery deferral owner recognises anchored canonical tracking
+markers. Deferred and unknown advisories stay out of paid repair execution
+until a deterministic scan promotes the same issue to actionable; a review
+date passing alone does not make a fix viable. Reassessment still runs on each
+fresh tracking scan, including after a minimum-age threshold crosses.
 
 `reconcileAdvisories` decides the actions for a scan:
 
@@ -340,8 +354,8 @@ Actionable and unknown advisories carry no review date.
   its duplicates.
 
 Escalation applies when `knownExploited` is set, or when severity is `critical`
-and the state is not actionable. The body renderer decides this; reconciliation
-actions carry no escalation flag.
+and the state is not actionable. `needsEscalation` owns this trigger for both
+the body text and the permitted labels.
 
 ```mermaid
 stateDiagram-v2

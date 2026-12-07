@@ -29,9 +29,43 @@ import {
   type TimeDeferralRequest,
 } from "../lib/time_deferral.ts";
 import { upsertWorkerRecordLine } from "../lib/worker_record_block.ts";
+import { renderTrackingMarker } from "../lib/advisory_lifecycle.ts";
 import type { GitHubClient, GitHubIssue, Logger } from "../types.ts";
 
 const NOW = Date.parse("2026-09-30T00:00:00Z");
+
+Deno.test("advisory repair stays deferred until deterministic reassessment promotes it", async () => {
+  const body = (state: "deferred" | "actionable" | "unknown") =>
+    renderTrackingMarker({
+      dependencyKey: "npm:lodash",
+      aliases: ["CVE-2026-1234"],
+      state,
+      firstSeen: "2026-09-01T00:00:00Z",
+      recheckAt: state === "deferred" ? "2026-09-02T00:00:00Z" : null,
+    });
+  for (const state of ["deferred", "unknown", "actionable"] as const) {
+    const deferred = state !== "actionable";
+    assertEquals(isTimeDeferred(body(state), NOW), deferred);
+    assertEquals(
+      await isIssueTimeDeferred(
+        { getIssueBody: () => Promise.resolve(body(state)) },
+        "org/repo",
+        1,
+        NOW,
+      ),
+      deferred,
+    );
+  }
+  for (
+    const quoted of [
+      `Quoted ${body("deferred")}`,
+      `\`${body("deferred")}\``,
+      `Report\n${body("deferred")}`,
+    ]
+  ) {
+    assertEquals(isTimeDeferred(quoted, NOW), false);
+  }
+});
 
 function marker(attrs: string): string {
   return `<!-- ${TIME_DEFERRAL_MARKER} ${attrs} -->`;

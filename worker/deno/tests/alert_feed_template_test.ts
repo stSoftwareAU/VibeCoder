@@ -654,6 +654,8 @@ function makeIssueStore(opts: {
                 return [field, { login: i.author }];
               case "createdAt":
                 return [field, "2026-12-01T00:00:00Z"];
+              case "labels":
+                return [field, i.labels.map((name) => ({ name }))];
               default:
                 throw new Error(`fake gh: unknown JSON field ${field}`);
             }

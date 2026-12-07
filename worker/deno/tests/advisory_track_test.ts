@@ -83,12 +83,14 @@ interface StoredIssue {
   state: "open" | "closed";
   comments: string[];
   createdAt?: string;
+  labels: string[];
 }
 interface ListedIssue {
   number: number;
   body: string;
   author: { login: string };
   createdAt?: string;
+  labels?: string[];
 }
 
 /** The value following a `--flag` in gh arguments. */
@@ -119,6 +121,7 @@ function harness(opts: {
       title: `seeded ${i.number}`,
       state: "open",
       comments: [],
+      labels: i.labels ?? [],
     });
   }
   const snapshot = () => structuredClone([...store.entries()]);
@@ -142,6 +145,9 @@ function harness(opts: {
           }),
         ),
       );
+    }
+    if (args[0] === "label" && args[1] === "create") {
+      return Promise.resolve(ok());
     }
     if (args[0] === "api") {
       if (args[1] === `repos/${REPO}/git/ref/heads/main`) {
@@ -180,7 +186,10 @@ function harness(opts: {
         state === "all" || i.state === state
       )
         .slice(0, limit)
-        .map((issue) => ({ ...issue }));
+        .map((issue) => ({
+          ...issue,
+          labels: issue.labels.map((name) => ({ name })),
+        }));
       return Promise.resolve(ok(JSON.stringify(open)));
     }
     if (args[1] === "create") {
@@ -192,6 +201,9 @@ function harness(opts: {
         author: BOT,
         state: "open",
         comments: [],
+        labels: args.flatMap((arg, i) =>
+          arg === "--label" ? [args[i + 1]!] : []
+        ),
       });
       return Promise.resolve(ok());
     }
@@ -199,8 +211,17 @@ function harness(opts: {
     if (issue === undefined) {
       return Promise.resolve({ code: 1, stdout: "", stderr: "not found" });
     }
-    if (args[1] === "edit") issue.body = stdin ?? "";
-    else if (args[1] === "close") {
+    if (args[1] === "edit") {
+      if (stdin !== undefined) issue.body = stdin;
+      for (let i = 0; i < args.length; i++) {
+        if (args[i] === "--add-label" && !issue.labels.includes(args[i + 1]!)) {
+          issue.labels.push(args[i + 1]!);
+        }
+        if (args[i] === "--remove-label") {
+          issue.labels = issue.labels.filter((l) => l !== args[i + 1]);
+        }
+      }
+    } else if (args[1] === "close") {
       issue.state = "closed";
       const comment = flagValue(args, "--comment");
       if (comment !== undefined) issue.comments.push(comment);
@@ -395,6 +416,66 @@ Deno.test("a newly fixable advisory promotes the same issue", async () => {
   assertEquals(marker.recheckAt, null);
   assertEquals(marker.firstSeen, "2026-11-01T00:00:00.000Z");
   assertStringIncludes(r.message, "promoted #7");
+});
+
+Deno.test("repair promotion and withdrawal manage only labels the tracker added", async () => {
+  const h = harness({ times: { "4.17.21": "2026-11-01T00:00:00Z" } });
+  assertEquals((await runAdvisoryTrack(OPTIONS, h.deps)).success, true);
+  assertEquals(h.open()[0]!.labels.sort(), [
+    "idle-task",
+    "security",
+    "severity:high",
+  ]);
+  assertEquals(parseTrackingMarker(h.open()[0]!.body)?.ownedLabels?.sort(), [
+    "idle-task",
+    "security",
+    "severity:high",
+  ]);
+  h.deps.osv.fetch = fakeOsv({ "lodash@4.17.20": [GHSA] }, vuln());
+  assertEquals((await runAdvisoryTrack(OPTIONS, h.deps)).success, true);
+  assertEquals(h.open()[0]!.labels.sort(), ["security", "severity:high"]);
+  assertEquals(parseTrackingMarker(h.open()[0]!.body)?.state, "deferred");
+  const shared = harness({
+    issues: [{
+      number: 7,
+      body: MARKER,
+      author: BOT,
+      labels: ["idle-task", "severity:low"],
+    }],
+  });
+  assertEquals((await runAdvisoryTrack(OPTIONS, shared.deps)).success, true);
+  assertEquals(shared.open()[0]!.labels.sort(), [
+    "idle-task",
+    "security",
+    "severity:high",
+    "severity:low",
+  ]);
+  assertEquals(
+    parseTrackingMarker(shared.open()[0]!.body)?.ownedLabels?.sort(),
+    ["security", "severity:high"],
+  );
+});
+
+Deno.test("a critical no-fix advisory signals mitigation without scheduling a futile repair", async () => {
+  const h = harness({
+    osvFetch: fakeOsv({ "lodash@4.17.20": [GHSA] }, {
+      ...vuln(),
+      database_specific: { severity: "CRITICAL" },
+    }),
+  });
+  assertEquals((await runAdvisoryTrack(OPTIONS, h.deps)).success, true);
+  assertEquals(h.open()[0]!.labels.sort(), [
+    "escalated",
+    "security",
+    "severity:critical",
+  ]);
+  assertStringIncludes(
+    h.open()[0]!.body,
+    "owner review for mitigation is required even without a suitable fix",
+  );
+  h.deps.osv.fetch = fakeOsv({ "lodash@4.17.20": [GHSA] }, vuln());
+  assertEquals((await runAdvisoryTrack(OPTIONS, h.deps)).success, true);
+  assertEquals(h.open()[0]!.labels.sort(), ["security", "severity:high"]);
 });
 
 Deno.test("two tracked issues for one advisory keep the lowest and close the other", async () => {

@@ -36,6 +36,10 @@ export interface TrackedAdvisory {
   recheckAt: string | null;
   /** Digests of every scanned inventory path; absent on legacy markers. */
   coverage?: string[];
+  /** Labels absent before this writer added them; only these may be removed. */
+  ownedLabels?: string[];
+  /** Current GitHub labels, populated by the trusted listing, never persisted. */
+  labels?: string[];
 }
 
 /** A feed scan; a failed scan must never drive closures. */
@@ -111,7 +115,16 @@ export type MergeQualification =
 
 /** Marker on the body's first line; values are quote-free and bounded to avoid backtracking. */
 const MARKER_PATTERN =
-  /^<!-- vibe-advisory-track key="([^"]{0,200})" aliases="([^"]{0,200})" state="([^"]{0,200})" first-seen="([^"]{0,200})" recheck="([^"]{0,200})"(?: coverage="([a-f0-9,]{1,16384})")? -->$/;
+  /^<!-- vibe-advisory-track key="([^"]{0,200})" aliases="([^"]{0,200})" state="([^"]{0,200})" first-seen="([^"]{0,200})" recheck="([^"]{0,200})"(?: coverage="([a-f0-9,]{1,16384})")?(?: owned-labels="([^"]{0,200})")? -->$/;
+const MANAGED_LABELS = new Set([
+  "security",
+  "severity:low",
+  "severity:medium",
+  "severity:high",
+  "severity:critical",
+  "idle-task",
+  "escalated",
+]);
 /** Feed-supplied dependency key; bounded and free of quotes, spaces and comment delimiters. */
 const DEPENDENCY_KEY = /^[a-z0-9._-]{1,40}:[A-Za-z0-9@/._+-]{1,160}$/;
 const TRACKING_STATES: readonly TrackingState[] = [
@@ -144,12 +157,17 @@ export function renderTrackingMarker(
   if (t.aliases.length === 0) {
     throw new Error("tracking marker requires at least one advisory alias");
   }
+  if (t.ownedLabels?.some((label) => !MANAGED_LABELS.has(label))) {
+    throw new Error("tracking marker contains an unmanaged owned label");
+  }
   const marker = `<!-- vibe-advisory-track key="${t.dependencyKey}" aliases="${
     t.aliases.join(",")
   }" state="${t.state}" first-seen="${t.firstSeen}" recheck="${
     t.recheckAt ?? ""
-  }"${
-    t.coverage === undefined ? "" : ` coverage="${t.coverage.join(",")}"`
+  }"${t.coverage === undefined ? "" : ` coverage="${t.coverage.join(",")}"`}${
+    t.ownedLabels === undefined
+      ? ""
+      : ` owned-labels="${uniqSorted(t.ownedLabels).join(",")}"`
   } -->`;
   if (parseTrackingMarker(marker) === null) {
     throw new Error("tracking marker contains invalid or oversized fields");
@@ -172,8 +190,15 @@ export function parseTrackingMarker(
     firstSeen = "",
     recheck = "",
     rawCoverage,
+    rawOwnedLabels,
   ] = match;
   const coverage = rawCoverage?.split(",");
+  const ownedLabels = rawOwnedLabels === undefined
+    ? undefined
+    : rawOwnedLabels === ""
+    ? []
+    : rawOwnedLabels.split(",");
+  if (ownedLabels?.some((label) => !MANAGED_LABELS.has(label))) return null;
   if (coverage?.some((value) => value.length !== 64)) return null;
   const aliases: string[] = [];
   for (const raw of rawAliases === "" ? [] : rawAliases.split(",")) {
@@ -194,6 +219,7 @@ export function parseTrackingMarker(
     firstSeen,
     recheckAt: recheck === "" ? null : recheck,
     ...(coverage === undefined ? {} : { coverage }),
+    ...(ownedLabels === undefined ? {} : { ownedLabels }),
   };
 }
 
@@ -275,9 +301,45 @@ export function recheckFor(
 }
 
 /** Owner review is required for a known-exploited advisory, or a critical one not yet actionable. */
-function needsEscalation(group: AdvisoryGroup, state: TrackingState): boolean {
+function needsEscalation(
+  group: AdvisoryGroup,
+  state: TrackingState,
+): boolean {
   return group.knownExploited ||
     (group.severity === "critical" && state !== "actionable");
+}
+
+/** Permitted severity, repair pickup and mitigation signals; reserved priorities are never applied. */
+export function trackingLabels(
+  group: AdvisoryGroup,
+  state: TrackingState,
+): string[] {
+  return [
+    "security",
+    ...(group.severity === "unknown" ? [] : [
+      `severity:${group.severity === "moderate" ? "medium" : group.severity}`,
+    ]),
+    ...(state === "actionable" ? ["idle-task"] : []),
+    ...(needsEscalation(group, state) ? ["escalated"] : []),
+  ];
+}
+
+/** Keep pre-existing labels; release only labels this writer recorded adding. */
+export function reconcileTrackingLabels(
+  tracked: Pick<TrackedAdvisory, "labels" | "ownedLabels">,
+  desired: readonly string[],
+) {
+  const present = tracked.labels ?? [];
+  const owned = tracked.ownedLabels ?? [];
+  return {
+    add: desired.filter((label) => !present.includes(label)),
+    remove: owned.filter((label) =>
+      present.includes(label) && !desired.includes(label)
+    ),
+    ownedLabels: desired.filter((label) =>
+      owned.includes(label) || !present.includes(label)
+    ),
+  };
 }
 
 /** Render the body of a tracking issue: its marker on line one, then a bullet list. */
@@ -291,6 +353,7 @@ export function renderTrackingIssueBody(input: {
   coverage?: string[];
   exposure?: readonly string[];
   revision?: string;
+  ownedLabels?: string[];
 }): string {
   const { group, suitability, state, firstSeen, recheckAt, publicRepository } =
     input;
@@ -306,6 +369,9 @@ export function renderTrackingIssueBody(input: {
       firstSeen,
       recheckAt,
       ...(input.coverage === undefined ? {} : { coverage: input.coverage }),
+      ...(input.ownedLabels === undefined
+        ? {}
+        : { ownedLabels: input.ownedLabels }),
     }),
     `- Advisory aliases: ${list(group.aliases)}`,
     `- Dependency: ${inline(group.dependencyKey)}`,

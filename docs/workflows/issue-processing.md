@@ -1051,6 +1051,13 @@ flowchart TD
 **Implementation:** [`worker_record_block.ts`](../../worker/deno/lib/worker_record_block.ts)
 (shared grammar for the `Depends on` and `Deferred until` lines).
 
+Advisory tracking has a separate deterministic deferral under the same
+discovery skip reason. An anchored canonical advisory marker in `deferred` or
+`unknown` state stays out of repair execution until a fresh tracker scan
+promotes it. Its next-review date schedules reassessment, not an automatic
+paid repair attempt; the agent time-deferral budget above does not apply.
+See [Advisory lifecycle](../ADVISORY-LIFECYCLE.md).
+
 **Fallback loop guard.** When Claude produces no changes **and** no useful
 output, the run returns a failure and the `failed-once` record and its
 escalating cooldown ([label_failure.ts](../../worker/deno/lib/label_failure.ts))

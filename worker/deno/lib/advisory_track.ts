@@ -25,8 +25,10 @@ import {
   parseTrackingMarker,
   type ReconcileAction,
   reconcileAdvisories,
+  reconcileTrackingLabels,
   renderTrackingIssueBody,
   type TrackedAdvisory,
+  trackingLabels,
   worstSuitability,
 } from "./advisory_lifecycle.ts";
 import {
@@ -41,6 +43,9 @@ import type { OsvScanDeps } from "./osv_advisory_scan.ts";
 import { errorText } from "./default_branch_ancestry.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 import { ADVISORY_TRACK_FAILURE_MARKER } from "./failure_diagnosis.ts";
+import { guardedLabelArgs } from "./guarded_issue_labels.ts";
+import { isLabelAlreadyExistsError } from "./label_operations.ts";
+import { getLabelColour } from "../setup/label_definitions.ts";
 
 export interface GhResult {
   code: number;
@@ -125,7 +130,7 @@ export async function listTrackedAdvisories(
     "--state",
     "open",
     "--json",
-    "number,body,author,createdAt",
+    "number,body,author,createdAt,labels",
     "--limit",
     String(ISSUE_LIST_LIMIT),
   ]);
@@ -173,7 +178,21 @@ export async function listTrackedAdvisories(
         );
       }
       if (marker !== null) {
-        tracked.push({ issueNumber: Number(issue.number), ...marker });
+        if (
+          !Array.isArray(issue.labels) ||
+          !issue.labels.every((label) =>
+            isRecord(label) && typeof label.name === "string"
+          )
+        ) {
+          throw new TrackFailure(
+            `issue ${issue.number} labels are missing or invalid`,
+          );
+        }
+        tracked.push({
+          issueNumber: Number(issue.number),
+          ...marker,
+          labels: issue.labels.map((label) => label.name),
+        });
       }
     }
   } catch (error: unknown) {
@@ -495,11 +514,38 @@ export async function runAdvisoryTrack(
     };
     const taken: string[] = [];
     const nowIso = deps.now.toISOString();
+    const ensuredLabels = new Set<string>();
+    const ensureLabels = async (labels: readonly string[]) => {
+      for (const label of labels) {
+        if (ensuredLabels.has(label)) continue;
+        const result = await deps.gh([
+          "label",
+          "create",
+          label,
+          "--repo",
+          repo,
+          "--color",
+          getLabelColour(label),
+        ]);
+        if (result.code !== 0 && !isLabelAlreadyExistsError(result.stderr)) {
+          throw new TrackFailure(
+            `could not ensure label ${label}: ${stderrLine(result)}`,
+          );
+        }
+        ensuredLabels.add(label);
+      }
+    };
     const apply = async (actions: readonly ReconcileAction[]) => {
       for (const action of actions) {
         switch (action.kind) {
           case "create": {
             const suitability = suitabilityOf(action.group);
+            const desired = trackingLabels(action.group, action.state);
+            const labelArgs = guardedLabelArgs(
+              desired,
+              "worker/deno/lib/advisory_track.ts",
+            );
+            await ensureLabels(desired);
             await write(
               [
                 "issue",
@@ -512,6 +558,7 @@ export async function runAdvisoryTrack(
                 } in ${action.group.dependencyKey}`,
                 "--body-file",
                 "-",
+                ...labelArgs,
               ],
               redactSecrets(renderTrackingIssueBody({
                 group: action.group,
@@ -523,6 +570,7 @@ export async function runAdvisoryTrack(
                 coverage,
                 revision,
                 exposure: exposureOf(action.group),
+                ownedLabels: desired,
               })),
             );
             break;
@@ -532,6 +580,17 @@ export async function runAdvisoryTrack(
             const keep = tracked.find((t) =>
               t.issueNumber === action.issueNumber
             )!;
+            const state = action.kind === "promote"
+              ? "actionable"
+              : action.state;
+            const desired = trackingLabels(action.group, state);
+            const labels = reconcileTrackingLabels(keep, desired);
+            const labelArgs = guardedLabelArgs(
+              labels.add,
+              "worker/deno/lib/advisory_track.ts",
+            )
+              .map((arg) => arg === "--label" ? "--add-label" : arg);
+            await ensureLabels(labels.add);
             await write(
               [
                 "issue",
@@ -541,11 +600,13 @@ export async function runAdvisoryTrack(
                 repo,
                 "--body-file",
                 "-",
+                ...labelArgs,
+                ...labels.remove.flatMap((label) => ["--remove-label", label]),
               ],
               redactSecrets(renderTrackingIssueBody({
                 group: action.group,
                 suitability: suitabilityOf(action.group),
-                state: action.kind === "promote" ? "actionable" : action.state,
+                state,
                 firstSeen: tracked.filter((t) =>
                   t.dependencyKey === action.group.dependencyKey &&
                   sharesAdvisory(t.aliases, action.group.aliases)
@@ -562,6 +623,7 @@ export async function runAdvisoryTrack(
                 coverage,
                 revision,
                 exposure: exposureOf(action.group),
+                ownedLabels: labels.ownedLabels,
               })),
             );
             break;

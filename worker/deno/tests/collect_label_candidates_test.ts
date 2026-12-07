@@ -27,6 +27,7 @@ import type { FilterableIssue } from "../lib/issue_filter.ts";
 import type { ClosedPR, OpenPR } from "../lib/issue_query.ts";
 import type { IssueFetcher } from "../lib/issue_dependencies.ts";
 import { buildWorkerRecordBlock } from "../lib/worker_record_block.ts";
+import { renderTrackingMarker } from "../lib/advisory_lifecycle.ts";
 import type { WorkerConfig } from "../types.ts";
 
 interface MockGhData {
@@ -796,34 +797,45 @@ Deno.test(
       issueView: { title: "Waiting on data that does not exist yet", body: "" },
     });
 
-    const deferredBody = buildWorkerRecordBlock([
-      "Deferred until 2999-01-01T00:00:00Z",
-    ]);
-    const fetcher: IssueFetcher = {
-      getSubIssues: () => Promise.resolve([]),
-      getIssueBody: (_repo: string, issueNumber: number) =>
-        Promise.resolve(issueNumber === 80 ? deferredBody : ""),
-      getIssueState: (_repo: string, issueNumber: number) =>
-        Promise.resolve({
-          number: issueNumber,
-          state: "OPEN" as const,
-          title: `#${issueNumber}`,
-        }),
-    };
+    const deferredBodies = [
+      buildWorkerRecordBlock([
+        "Deferred until 2999-01-01T00:00:00Z",
+      ]),
+      renderTrackingMarker({
+        dependencyKey: "npm:lodash",
+        aliases: ["CVE-2026-1234"],
+        state: "deferred",
+        firstSeen: "2020-01-01T00:00:00Z",
+        recheckAt: "2020-01-02T00:00:00Z",
+      }),
+    ];
+    for (const deferredBody of deferredBodies) {
+      const fetcher: IssueFetcher = {
+        getSubIssues: () => Promise.resolve([]),
+        getIssueBody: (_repo: string, issueNumber: number) =>
+          Promise.resolve(issueNumber === 80 ? deferredBody : ""),
+        getIssueState: (_repo: string, issueNumber: number) =>
+          Promise.resolve({
+            number: issueNumber,
+            state: "OPEN" as const,
+            title: `#${issueNumber}`,
+          }),
+      };
 
-    const result = await collectLabelCandidates(
-      "owner/repo",
-      config,
-      buildOptions(mockGh, createTestCache()),
-      [],
-      [],
-      fetcher,
-      [],
-    );
+      const result = await collectLabelCandidates(
+        "owner/repo",
+        config,
+        buildOptions(mockGh, createTestCache()),
+        [],
+        [],
+        fetcher,
+        [],
+      );
 
-    assertEquals(result.candidates.length, 0);
-    const entry = result.blockedDetails.find((b) => b.issueNumber === 80);
-    assertEquals(entry?.reason, "time-deferred");
+      assertEquals(result.candidates.length, 0);
+      const entry = result.blockedDetails.find((b) => b.issueNumber === 80);
+      assertEquals(entry?.reason, "time-deferred");
+    }
   },
 );
 
@@ -855,33 +867,44 @@ Deno.test(
       issueView: { title: "The deferral has expired", body: "" },
     });
 
-    const expiredBody = buildWorkerRecordBlock([
-      "Deferred until 2000-01-01T00:00:00Z",
-    ]);
-    const fetcher: IssueFetcher = {
-      getSubIssues: () => Promise.resolve([]),
-      getIssueBody: (_repo: string, issueNumber: number) =>
-        Promise.resolve(issueNumber === 81 ? expiredBody : ""),
-      getIssueState: (_repo: string, issueNumber: number) =>
-        Promise.resolve({
-          number: issueNumber,
-          state: "OPEN" as const,
-          title: `#${issueNumber}`,
-        }),
-    };
+    const releasedBodies = [
+      buildWorkerRecordBlock([
+        "Deferred until 2000-01-01T00:00:00Z",
+      ]),
+      renderTrackingMarker({
+        dependencyKey: "npm:lodash",
+        aliases: ["CVE-2026-1234"],
+        state: "actionable",
+        firstSeen: "2020-01-01T00:00:00Z",
+        recheckAt: null,
+      }),
+    ];
+    for (const expiredBody of releasedBodies) {
+      const fetcher: IssueFetcher = {
+        getSubIssues: () => Promise.resolve([]),
+        getIssueBody: (_repo: string, issueNumber: number) =>
+          Promise.resolve(issueNumber === 81 ? expiredBody : ""),
+        getIssueState: (_repo: string, issueNumber: number) =>
+          Promise.resolve({
+            number: issueNumber,
+            state: "OPEN" as const,
+            title: `#${issueNumber}`,
+          }),
+      };
 
-    const result = await collectLabelCandidates(
-      "owner/repo",
-      config,
-      buildOptions(mockGh, createTestCache()),
-      [],
-      [],
-      fetcher,
-      [],
-    );
+      const result = await collectLabelCandidates(
+        "owner/repo",
+        config,
+        buildOptions(mockGh, createTestCache()),
+        [],
+        [],
+        fetcher,
+        [],
+      );
 
-    assertEquals(result.candidates.length, 1);
-    assertEquals(result.candidates[0]?.number, 81);
+      assertEquals(result.candidates.length, 1);
+      assertEquals(result.candidates[0]?.number, 81);
+    }
   },
 );
 
