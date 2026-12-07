@@ -162,7 +162,10 @@ Deno.test("parseTrackingMarker ignores a marker quoted on a later line", () => {
 });
 
 Deno.test("parseTrackingMarker rejects an invalid alias", () => {
-  const rendered = MARKER.replace("GHSA-7p2c-4hm3-jw9x", "NOT-AN-ID");
+  const rendered = MARKER.replace(
+    "GHSA-7p2c-4hm3-jw9x",
+    "GHSA-7p2c-4hm3-jw9x,NOT-AN-ID",
+  );
   assertEquals(parseTrackingMarker(rendered), null);
 });
 

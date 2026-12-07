@@ -68,8 +68,8 @@ fails before filing; only an explicit empty array establishes empty history.
 
 ## Fail-loud contract
 
-An empty response, malformed alert entry or unknown dependency severity is an
-incomplete feed, not zero findings. An unconfirmed issue write fails the run
+For Dependabot, an empty response, malformed alert entry or unknown severity is
+an incomplete feed, not zero findings. An unconfirmed issue write fails the run
 with its error cause. A fetcher hard **error** surfaces loudly and forces this wrapper to a failed
 outcome — an incomplete scan is never reconciled as "no findings". A
 **feed-unavailable** result is reported on this wrapper as an explicit note but

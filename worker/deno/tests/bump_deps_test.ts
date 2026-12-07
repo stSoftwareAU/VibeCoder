@@ -938,6 +938,7 @@ Deno.test("runBumpDeps exports the configured window so the script selects an ag
 });
 
 Deno.test("a failed pre-refresh checkpoint prevents the optional script running", async () => {
+  const token = `ghp_${"a1B2c3D4e5".repeat(4).slice(0, 36)}`;
   let invoked = false;
   const result = await runBumpDeps(
     { repoPath: "/unused" },
@@ -945,7 +946,7 @@ Deno.test("a failed pre-refresh checkpoint prevents the optional script running"
       savePreRefreshGraph: () =>
         Promise.resolve({
           ok: false,
-          error: new Error("checkpoint hook refused"),
+          error: new Error(`checkpoint hook refused token ${token}`),
         }),
       runScript: () => {
         invoked = true;
@@ -955,6 +956,7 @@ Deno.test("a failed pre-refresh checkpoint prevents the optional script running"
   );
   assertEquals(result.status, "rejected_by_script");
   assertStringIncludes(result.rejectionReason ?? "", "checkpoint hook refused");
+  assertEquals((result.rejectionReason ?? "").includes(token), false);
   assertEquals(invoked, false);
   const control = await runBumpDeps(
     { repoPath: "/unused" },

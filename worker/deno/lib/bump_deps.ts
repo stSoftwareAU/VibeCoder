@@ -462,7 +462,9 @@ export async function runBumpDeps(
       files: [],
       output: "",
       rejectionReason:
-        `${BUMP_AGE_AUDIT_MARKER} Could not save the pre-refresh graph; optional refresh was not run: ${beforeShaResult.error.message}`,
+        `${BUMP_AGE_AUDIT_MARKER} Could not save the pre-refresh graph; optional refresh was not run: ${
+          redactSecrets(beforeShaResult.error.message)
+        }`,
     };
   }
   const beforeSha = beforeShaResult.value;

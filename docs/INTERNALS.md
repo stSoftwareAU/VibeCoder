@@ -7016,8 +7016,7 @@ links to its issue for the full rationale.
   the reason — the default branch's own PRs bump and the every-cycle sync
   carries those bumps down, so bumping again in a child would rewrite the same
   lockfile lines and conflict with the sync. Before an optional refresh, the
-  phase checkpoints deliberate tracked and non-ignored untracked edits
-  before running an optional refresh. Script, age and commit rejections restore
+  phase checkpoints deliberate tracked and non-ignored untracked edits. Script, age and commit rejections restore
   that saved graph, including deliberate PR dependency edits; failed restoration
   stops the run. A later quality fallback reverts the separate bump commit and
   re-runs the same quality gate. Required remediation and unrelated failures

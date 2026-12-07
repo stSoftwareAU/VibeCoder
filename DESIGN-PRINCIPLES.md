@@ -3031,8 +3031,7 @@ and claim handler.
   [`docs/DOCUMENTATION-AUDIT-SCAN.md`](docs/DOCUMENTATION-AUDIT-SCAN.md)); and
   `alert_feed_template.ts` (#14, native weekly Dependabot + code-scanning
   alert feed — one issue per new dependency alert of any severity or
-  high/critical code-scanning alert in the affected repo,
-  ); and `workflow_annotation_scan_template.ts` (#15, native weekly
+  high/critical code-scanning alert in the affected repo); and `workflow_annotation_scan_template.ts` (#15, native weekly
   scan of recent GitHub Actions workflow-run annotations — errors and warnings —
   filing one self-contained, version-agnostic issue per annotation class;
   complements the static `github-actions-audit` check #34 by catching the
