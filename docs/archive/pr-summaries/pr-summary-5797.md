@@ -64,6 +64,8 @@ cache activity before removal. Correct stale measurement wording. Part of #5797.
   the #3178 floor protection and #5105 telemetry paths, but do not prove complete
   release deployment; #5744 launcher parity on GRQ-25 remains unverified. This
   branch has not been deployed or observed completing a GRQ-25 Rust-heavy cycle.
+  A read-only SSH probe failed: `ssh: Could not resolve hostname grq-25:
+  Temporary failure in name resolution`.
 
 ## Evidence
 
@@ -176,14 +178,34 @@ flowchart TD
   babysitter admission. Worker holds keep their full allowance; existing
   babysitter credit behaviour is retained. Its new negative and allowed controls
   ran with the restart/babysitter regressions: 56 passed, zero failed.
-- Targeted Deno type checks and lint passed. A full quality invocation was stopped
-  to correct worker reservation consumption; a final full gate has not yet run.
+- Targeted Deno type checks and lint passed. `timeout 1200 ./quality.sh < /dev/null`
+  exited 124 during the repository-wide TypeScript check. Its full Deno test suite
+  passed (878.6 seconds), as did lint, completeness, Markdown, Mermaid, Semgrep,
+  gitleaks and the deterministic guard checks. Config integration and Checkov
+  were skipped. The overall full gate did not complete; it is not recorded green.
+- `deno fmt --check` passed across 4,066 files. The standalone repository-wide
+  `timeout 420 deno task check` was interrupted at the worker's wind-down notice
+  before returning a verdict; it is not a pass. Targeted checks of changed modules
+  passed earlier. Resume with `cd worker/deno && timeout 600 deno task check < /dev/null`,
+  then rerun `timeout 1200 ./quality.sh < /dev/null` from the repository root in a
+  run whose budget covers it.
+- `deno task pr-summary-check` passed with the saved issue body, base `main`
+  and labels `bug,top-priority`: zero blocked and zero unchecked
+  gates; the issue's plain Acceptance heading makes the two-axis review gates
+  not applicable. The executor instruction prohibited delegation.
+- A further full-gate invocation is skipped for budget.
+
+<!-- vibe-quality-gate-skipped required="1080s" remaining="467s" -->
+
+**Full quality gate skipped — not enough run budget.** The full gate is skipped: it needs 1080s (gate assumed 15m plus 180s to fix, commit and push) and only 467s of run budget remain. The targeted checks (formatter, linter, type check and the tests covering the change) were run instead; the worker runs the full gate again before the PR is raised.
 
 ## Merge verification
 
-CI and routine code review remain pending. Actual affected-host recovery is an
+Repository-wide TypeScript checking, CI, routine code review and a completed
+full quality invocation remain pending. Actual affected-host recovery is an
 outstanding acceptance requirement, beyond merge verification.
 
-Not performed: affected-host deployment/recovery and complete incident attribution.
+Not completed: repository-wide type checking and the full gate; affected-host
+deployment/recovery and complete incident attribution.
 Remaining risk: retained target-cache measurements can understate transient peaks
 or unrelated host growth; high-water reservations can conservatively defer work.
