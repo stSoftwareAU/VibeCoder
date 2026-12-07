@@ -2,8 +2,8 @@
 
 Completed ruleset-refusal diagnosis and evidence-based recovery of stale fleet
 back-offs. Unrelated issues remain eligible when a trusted tally proves that
-admin repairs caused its threshold; setup, clone and unknown failures keep
-their holds. Closes #5727.
+admin repairs caused its threshold; setup, clone and unknown failures keep their
+holds. Closes #5727.
 
 ## Spec
 
@@ -25,34 +25,36 @@ their holds. Closes #5727.
 - Finding repairs change the required approval setting without changing merge
   methods or other protections. Inaccessible reads and unverified writes cannot
   complete a finding; genuine local errors remain worker faults.
-- `isActionScopedFailurePhase` owns action classification;
-  `tallyBackOffApplies` owns fleet hold reclassification. Complete trusted
-  evidence can release an ordinary threshold hold when remaining repository or
-  unknown events are below the configured threshold, including old events.
-  Clone-corruption holds and incomplete evidence retain their blocking effect.
+- `isActionScopedFailurePhase` owns action classification; `tallyBackOffApplies`
+  owns fleet hold reclassification. Complete trusted evidence can release an
+  ordinary threshold hold when remaining repository or unknown events are below
+  the configured threshold, including old events. Clone-corruption holds and
+  incomplete evidence retain their blocking effect.
 - Persisted formats remain backward compatible: phase is optional on tally
-  markers, legacy worker prefixes are recognised at their anchored position,
-  and existing local records remain readable. GitHub history stays intact;
-  local evidence retains its normal expiry and separate per-scope bounds.
+  markers, legacy worker prefixes are recognised at their anchored position, and
+  existing local records remain readable. GitHub history stays intact; local
+  evidence retains its normal expiry and separate per-scope bounds.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@932c9d50dffd — since 2026-12-02T05:50:50Z (issue opened) — 0 overlapping, 0 cited by an owner, 0 delivered by this issue
-  Classification: **partially superseded** by merged PR #5800,
-  commit `c10d98c0f517f9125f881a4191d77dcfa086e946`.
+- Intent revalidation: clear — reviewed main@932c9d50dffd — since
+  2026-12-02T05:50:50Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
+  delivered by this issue Classification: **partially superseded** by merged PR
+  #5800, commit `c10d98c0f517f9125f881a4191d77dcfa086e946`.
 - The owner's recurrence report identified 48 admin-finding tally comments and
   manual mitigation. No production tally archive was supplied here; tests use
   deterministic fixtures rather than claim a fleet-wide measurement.
 - Read-only GitHub observations and the documented repository/organisation
-  endpoints informed the fixtures. The historical production 404's cause
-  remains unverified; this run made no live settings write.
+  endpoints informed the fixtures. The historical production 404's cause remains
+  unverified; this run made no live settings write.
 
 ## Evidence
 
 Backend/CLI only; no UI files or screenshots. The production planner, repair,
 release and `findNextIssue` paths are exercised by the tests below. Supported
-read paths follow GitHub's [repository rulesets API](https://docs.github.com/en/rest/repos/rules)
-and [organisation rulesets API](https://docs.github.com/en/rest/orgs/rules).
+read paths follow GitHub's
+[repository rulesets API](https://docs.github.com/en/rest/repos/rules) and
+[organisation rulesets API](https://docs.github.com/en/rest/orgs/rules).
 
 ```mermaid
 flowchart TD
@@ -98,11 +100,12 @@ flowchart TD
   Extend existing paths, not another retry loop. — evidence:
   `worker/deno/tests/admin_ruleset_recovery_test.ts`,
   `worker/deno/tests/repo_fast_failure_recovery_test.ts` and
-  `worker/deno/tests/run_core_production_deps_fast_failure_test.ts` — reviewer: met
+  `worker/deno/tests/run_core_production_deps_fast_failure_test.ts` — reviewer:
+  met
 - **unrequested** — Converted the log-prefix lint test's file traversal to
-  synchronous reads — reviewer: unrequested — reason: the first full gate
-  failed its per-file unit-duration check on this scan; the change removes
-  asynchronous I/O overhead while preserving its scan and assertion.
+  synchronous reads — reviewer: unrequested — reason: the first full gate failed
+  its per-file unit-duration check on this scan; the change removes asynchronous
+  I/O overhead while preserving its scan and assertion.
 
 ## Standards Review
 
@@ -110,8 +113,8 @@ flowchart TD
 
 - **violation** — Test-only ruleset snapshot members — evidence:
   `worker/deno/lib/repo_settings_harden.ts:165` and
-  `worker/deno/lib/repo_settings_harden.ts:166` — reason: fixed in this diff
-  by removing the unused fields.
+  `worker/deno/lib/repo_settings_harden.ts:166` — reason: fixed in this diff by
+  removing the unused fields.
 - **violation** — Unrelated settings could hide non-404 ruleset detail faults —
   evidence: `worker/deno/lib/repo_settings_harden.ts:2208` — reason: fixed in
   this diff; server and malformed responses fail loudly with a healthy control.
@@ -131,20 +134,20 @@ flowchart TD
   `origin/main` archive produced 15 failures and 8 passes. This reproduces the
   missing behaviours, not the historical production 404's underlying cause.
 - `worker/deno/tests/admin_ruleset_recovery_test.ts`: ambiguous 403/404,
-  inherited organisation reads and safe supplementation, stale/missing IDs,
-  role changes, unchanged blockers across restart, explicit plan limits,
-  refused writes, unreadable verification and complete-list requirements.
-- `worker/deno/tests/repo_fast_failure_recovery_test.ts`: 48 legacy admin
-  events across restart, mixed/setup/unknown tallies, clone holds, inaccessible
-  or malformed/capped evidence and quoted marker/phase look-alikes.
+  inherited organisation reads and safe supplementation, stale/missing IDs, role
+  changes, unchanged blockers across restart, explicit plan limits, refused
+  writes, unreadable verification and complete-list requirements.
+- `worker/deno/tests/repo_fast_failure_recovery_test.ts`: 48 legacy admin events
+  across restart, mixed/setup/unknown tallies, clone holds, inaccessible or
+  malformed/capped evidence and quoted marker/phase look-alikes.
 - `worker/deno/tests/repo_fast_failure_issue_test.ts` and
   `worker/deno/tests/repo_fast_failure_tracker_test.ts`: new/legacy markers,
   hostile marker inputs, truthful emitted recovery text, retained local action
   history and setup failures, and clearing stale diagnostic pointers.
 - `worker/deno/tests/run_core_production_deps_fast_failure_test.ts`: real
   release wiring and fresh `findNextIssue` factories retain setup holds and
-  select unrelated eligible work. Policy thresholds and fleet authors flow
-  from the production configuration.
+  select unrelated eligible work. Policy thresholds and fleet authors flow from
+  the production configuration.
 - Existing admin expectations now require affirmative list evidence for stale
   IDs and treat ambiguous HTTP status as unknown. Their write-cause and
   preservation assertions remain. `worker/deno/tests/issue_worker_test.ts`
@@ -153,14 +156,14 @@ flowchart TD
   original source scan and assertion with synchronous I/O.
 - Marker negative-document corpus: base 1,634 documents yielded one false
   positive; head 1,636 yielded zero. Positive old/new formats and rejected
-  look-alikes are covered by deterministic tests. No broader discovery
-  campaign was run.
+  look-alikes are covered by deterministic tests. No broader discovery campaign
+  was run.
 - Final targeted unit command: **490 passed** (445 parallel, 45 serial),
   covering the changed tests plus existing hardener/setup, fleet back-off and
   required-review regressions. Formatting, linting and type checks passed.
   Manifest checks passed: **851 passed, 1 ignored**.
-- `./quality.sh < /dev/null`: **passed with skipped checks**. Full unit
-  tests, lint, type checks, formatting, workflow/documentation checks, Semgrep,
+- `./quality.sh < /dev/null`: **passed with skipped checks**. Full unit tests,
+  lint, type checks, formatting, workflow/documentation checks, Semgrep,
   gitleaks and the release-tag ruleset check passed. The unit gate excludes its
   existing 43 integration suites. Config integration was skipped because its
   Deno/config prerequisites were unavailable; Checkov was skipped because
@@ -168,8 +171,8 @@ flowchart TD
 - `deno task pr-summary-check`: **passed**, with zero blocked or unchecked
   gates; reproduction status is not applicable to this issue's labels.
 - Security review: existing token authority, scoped write fields and affirmative
-  verification remain required. No privilege escalation, inherited-rule edit
-  or new dependency was introduced by this implementation.
+  verification remain required. No privilege escalation, inherited-rule edit or
+  new dependency was introduced by this implementation.
 
 ## Merge verification
 
