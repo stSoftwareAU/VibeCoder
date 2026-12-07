@@ -7,8 +7,9 @@
  * `${RUN_CORE_LOG_DIR}/host-disk-reservations`, guest-side
  * `${HOME}/logs/host-disk-reservations`), the same mounted log directory that
  * carries `host-disk.json` (see `HOST_DISK_REFRESH_FILE` in host_disk.ts).
- * Both sides admit new disk-growing work through the same function against the
- * same floor, and the worker credits back what a babysitter repair has consumed
+ * Worker cargo holds use the same directory (Issue #5797). Admissions take
+ * its `admission.lock` through the existing file-lock helper before reading and
+ * publishing reservations. Both sides preserve the same floor, and the worker credits back what a babysitter repair has consumed
  * (while it runs, and after it ends until a later launcher reading arrives) so
  * a babysitter-driven dip is a wait, not a kill.
  */
@@ -20,9 +21,11 @@ export const BABYSITTER_LAUNCH_FOOTPRINT_BYTES = 16 * 1024 ** 3;
 
 export interface HostDiskReservation {
   holder: "babysitter" | "worker-cargo";
-  /** Container name; used as the file name `${id}.json`. */
+  /** Container name or invocation ID; used as the file name `${id}.json`. */
   id: string;
   bytes: number;
+  /** Worker checkout protected from cache reclaim; absent on babysitter records. */
+  checkoutPath?: string;
   /** Host free bytes measured at admission. */
   availableAtAdmission: number;
   /** Epoch ms. */
@@ -49,6 +52,11 @@ function invalidField(r: unknown): string | null {
   if (o.holder !== "babysitter" && o.holder !== "worker-cargo") return "holder";
   if (typeof o.id !== "string" || !ID_RE.test(o.id)) return "id";
   if (!isPositiveSafeInt(o.bytes)) return "bytes";
+  if (
+    o.holder === "worker-cargo" && (typeof o.checkoutPath !== "string" ||
+      o.checkoutPath.length === 0 || o.checkoutPath.length > 4096 ||
+      o.checkoutPath.includes("\0"))
+  ) return "checkoutPath";
   if (!isNonNegativeSafeInt(o.availableAtAdmission)) {
     return "availableAtAdmission";
   }
@@ -75,6 +83,7 @@ export function parseHostDiskReservation(
     holder: v.holder,
     id: v.id,
     bytes: v.bytes,
+    ...(v.holder === "worker-cargo" ? { checkoutPath: v.checkoutPath } : {}),
     availableAtAdmission: v.availableAtAdmission,
     admittedAt: v.admittedAt,
     expiresAt: v.expiresAt,
@@ -147,7 +156,12 @@ export async function readLiveHostDiskReservations(
         throw e;
       }
       const r = parseHostDiskReservation(text);
-      if (r === null) continue;
+      if (r === null) {
+        if (entry.name.startsWith("worker-")) {
+          throw new Error(`Invalid worker cargo reservation ${entry.name}`);
+        }
+        continue;
+      }
       if (`${r.id}.json` !== entry.name) continue;
       if (r.expiresAt <= nowMs) continue;
       live.push(r);

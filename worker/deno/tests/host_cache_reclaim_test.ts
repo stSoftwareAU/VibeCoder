@@ -647,7 +647,7 @@ for (const { label, lsof, reason } of LSOF_FAILURES) {
       });
       const command = await runReclaimHostCaches(
         { config, "free-kb": "0", "floor-kb": String(KIB_PER_GIB) },
-        commandDeps({ processSnapshot }),
+        commandDeps(root, { processSnapshot }),
       );
       assertEquals(command.success, false);
       assertStringIncludes(
@@ -817,7 +817,7 @@ Deno.test("command: above the floor but short of the cargo build headroom, the r
         "free-kb": String(2 * KIB_PER_GIB),
         "floor-kb": String(KIB_PER_GIB),
       },
-      commandDeps({ dirSizeBytes: async () => 30 * GIB }),
+      commandDeps(root, { dirSizeBytes: async () => 30 * GIB }),
     );
     assertEquals(result.success, true);
     assertEquals(await exists(cache), false);
@@ -1732,10 +1732,12 @@ Deno.test("config: an unparseable file throws rather than defaulting", async () 
 
 /** Command deps that never touch the real `/tmp`, `ps` or `du`. */
 function commandDeps(
+  root: string,
   reclaim: Partial<HostCacheReclaimDeps> = {},
 ): ReclaimHostCachesDeps {
   return {
     env: () => undefined,
+    homeDir: root,
     defaultRoots: [],
     reclaim: reclaimDeps(reclaim),
   };
@@ -1763,7 +1765,7 @@ Deno.test("command: a disabled config removes nothing and says so", async () => 
     });
     const result = await runReclaimHostCaches(
       { config, "free-kb": "0", "floor-kb": String(KIB_PER_GIB) },
-      commandDeps(),
+      commandDeps(root),
     );
     assertEquals(result.success, true);
     assertEquals(
@@ -1788,7 +1790,7 @@ Deno.test("command: free space at the floor plus the cargo build headroom says t
         ),
         "floor-kb": String(KIB_PER_GIB),
       },
-      commandDeps(),
+      commandDeps(root),
     );
     assertEquals(result.success, true);
     assertStringIncludes(result.message, "nothing to do");
@@ -1804,7 +1806,7 @@ Deno.test("command: each removal and the summary are logged, one tagged line eac
     });
     const result = await runReclaimHostCaches(
       { config, "free-kb": "0", "floor-kb": String(KIB_PER_GIB) },
-      commandDeps({ dirSizeBytes: async () => 8 * GIB }),
+      commandDeps(root, { dirSizeBytes: async () => 8 * GIB }),
     );
     assertEquals(result.success, true);
     assertEquals(await exists(cache), false);
@@ -1843,7 +1845,7 @@ Deno.test("command: measured recovery is distinct from deleted sizes and probe e
           "floor-kb": String(93 * KIB_PER_GIB),
           "disk-path": root,
         },
-        commandDeps({
+        commandDeps(root, {
           dirSizeBytes: async () => 20 * GIB,
           readFreeBytes: async () => measured,
         }),
@@ -1874,7 +1876,7 @@ Deno.test("command: still short after reclaim names the largest host directories
     });
     const result = await runReclaimHostCaches(
       { config, "free-kb": "0", "floor-kb": String(100 * KIB_PER_GIB) },
-      commandDeps({
+      commandDeps(root, {
         dirSizeBytes: async (path) => {
           const index = /\/d(\d)$/.exec(path)?.[1];
           return index === undefined ? GIB / 2 : (Number(index) + 1) * GIB;
@@ -1908,7 +1910,7 @@ Deno.test("command: a process table failure is an unsuccessful run that removes 
     });
     const result = await runReclaimHostCaches(
       { config, "free-kb": "0", "floor-kb": String(KIB_PER_GIB) },
-      commandDeps({
+      commandDeps(root, {
         processSnapshot: async () => {
           throw new Error("ps exited 1");
         },
@@ -1937,7 +1939,7 @@ Deno.test("command: a failing lsof still names the largest host directories, and
     });
     const result = await runReclaimHostCaches(
       { config, "free-kb": "0", "floor-kb": String(KIB_PER_GIB) },
-      commandDeps({
+      commandDeps(root, {
         processSnapshot: () => defaultProcessSnapshot("posix", run, "linux"),
         dirSizeBytes: async (path) =>
           path.endsWith("/mmm") ? 9 * GIB : path.endsWith("/aaa") ? GIB : null,
@@ -1973,7 +1975,7 @@ Deno.test("command: --protect given as an array keeps the named cache", async ()
         "floor-kb": String(KIB_PER_GIB),
         protect: [cache],
       },
-      commandDeps(),
+      commandDeps(root),
     );
     assertEquals(result.success, true);
     assertEquals(await exists(cache), true);
@@ -1997,7 +1999,7 @@ Deno.test("command: --protect given as a single string keeps the named cache", a
         "floor-kb": String(KIB_PER_GIB),
         protect: cache,
       },
-      commandDeps(),
+      commandDeps(root),
     );
     assertEquals(result.success, true);
     assertEquals(await exists(cache), true);
@@ -2007,7 +2009,7 @@ Deno.test("command: --protect given as a single string keeps the named cache", a
 Deno.test("command: a missing --config is refused", async () => {
   const result = await runReclaimHostCaches(
     { "free-kb": "0", "floor-kb": "1" },
-    commandDeps(),
+    commandDeps(""),
   );
   assertEquals(result.success, false);
   assertStringIncludes(result.message, "--config");
@@ -2041,7 +2043,7 @@ for (const variable of ["CONFIG_FILE", "CONFIG_PATH"]) {
         "floor-kb": String(KIB_PER_GIB),
       };
       const deps = (path: string): ReclaimHostCachesDeps => ({
-        ...commandDeps(),
+        ...commandDeps(root),
         env: (name) => name === variable ? path : undefined,
         defaultRoots: [root],
       });
@@ -2056,7 +2058,7 @@ for (const variable of ["CONFIG_FILE", "CONFIG_PATH"]) {
       // read, and the same cache is removed, so the disabled file above is
       // what stopped it.
       const control = await runReclaimHostCaches(args, {
-        ...commandDeps(),
+        ...commandDeps(root),
         defaultRoots: [root],
       });
       assertEquals(control.success, true);
@@ -2076,7 +2078,7 @@ Deno.test("command: --base-dir resolves a relative CONFIG_FILE against the check
       "floor-kb": String(KIB_PER_GIB),
     };
     const relative = await runReclaimHostCaches(args, {
-      ...commandDeps(),
+      ...commandDeps(root),
       env: (name) =>
         name === "CONFIG_FILE" ? "../moved/config.json" : undefined,
       defaultRoots: [root],
@@ -2085,7 +2087,7 @@ Deno.test("command: --base-dir resolves a relative CONFIG_FILE against the check
     assertEquals(await exists(cache), true);
 
     const split = await runReclaimHostCaches(args, {
-      ...commandDeps(),
+      ...commandDeps(root),
       env: (name) =>
         name === "CONFIG_FILE"
           ? join(root, "moved", "config.json")
@@ -2127,7 +2129,7 @@ Deno.test("command: garbage numeric flags are refused", async () => {
     for (const [flags, flagName] of badValues) {
       const result = await runReclaimHostCaches(
         { config, ...flags },
-        commandDeps(),
+        commandDeps(root),
       );
       assertEquals(result.success, false, `refused ${JSON.stringify(flags)}`);
       assertStringIncludes(result.message, flagName);
@@ -2140,7 +2142,7 @@ Deno.test("command: a non-string --protect entry is refused, not dropped", async
     const config = await writeConfig(root, {});
     const result = await runReclaimHostCaches(
       { config, "free-kb": "0", "floor-kb": "1", protect: [42] },
-      commandDeps(),
+      commandDeps(root),
     );
     assertEquals(result.success, false);
     assertStringIncludes(result.message, "--protect");
@@ -2153,7 +2155,7 @@ Deno.test("command: an unreadable config is refused", async () => {
     await Deno.writeTextFile(config, "[1, 2, 3]");
     const result = await runReclaimHostCaches(
       { config, "free-kb": "0", "floor-kb": "1" },
-      commandDeps(),
+      commandDeps(root),
     );
     assertEquals(result.success, false);
     assertStringIncludes(result.message, "not a JSON object");
@@ -2479,7 +2481,7 @@ Deno.test("command: well above floor plus headroom, the routine sweep removes a 
         "free-kb": String(400 * KIB_PER_GIB),
         "floor-kb": String(20 * KIB_PER_GIB),
       },
-      commandDeps({ dirSizeBytes: async () => 8 * GIB }),
+      commandDeps(root, { dirSizeBytes: async () => 8 * GIB }),
     );
     assertEquals(result.success, true, result.message);
     assertEquals(await exists(old), false);
@@ -2513,7 +2515,7 @@ Deno.test("command: the routine age comes from host_cache_reclaim_routine_age_ho
         "free-kb": String(400 * KIB_PER_GIB),
         "floor-kb": String(20 * KIB_PER_GIB),
       },
-      commandDeps(),
+      commandDeps(root),
     );
     assertEquals(result.success, true, result.message);
     assertEquals(await exists(cache), false);
@@ -2524,15 +2526,28 @@ Deno.test("reclaim revalidates a cache that becomes active during size measureme
   await withRoot(async (root) => {
     const cache = await makeCache(root, "target", { ageMs: STALE_MS });
     let active = false;
-    const result = await reclaimHostCaches(oneGibOptions([root]), reclaimDeps({
-      processSnapshot: async () => active ? [`cargo --target-dir ${cache}`] : await NO_PROCESSES(),
-      dirSizeBytes: async () => { active = true; return GIB; },
-    }));
+    const result = await reclaimHostCaches(
+      oneGibOptions([root]),
+      reclaimDeps({
+        processSnapshot: async () =>
+          active ? [`cargo --target-dir ${cache}`] : await NO_PROCESSES(),
+        dirSizeBytes: async () => {
+          active = true;
+          return GIB;
+        },
+      }),
+    );
     assertEquals(removedPaths(result), []);
     assertEquals(await exists(`${cache}/debug/libdep.rlib`), true);
-    assertStringIncludes(result.skipped.find((r) => r.path === cache)?.reason ?? "", "held open by a running process");
+    assertStringIncludes(
+      result.skipped.find((r) => r.path === cache)?.reason ?? "",
+      "held open by a running process",
+    );
     active = false;
-    const allowed = await reclaimHostCaches(oneGibOptions([root]), reclaimDeps());
+    const allowed = await reclaimHostCaches(
+      oneGibOptions([root]),
+      reclaimDeps(),
+    );
     assertEquals(removedPaths(allowed), [cache]);
   });
 });
@@ -2541,12 +2556,24 @@ Deno.test("reclaim stops with a reported failure if process revalidation becomes
   await withRoot(async (root) => {
     const cache = await makeCache(root, "target", { ageMs: STALE_MS });
     let measured = false;
-    const result = await reclaimHostCaches(oneGibOptions([root]), reclaimDeps({
-      processSnapshot: async () => { if (measured) throw new Error("lsof unavailable during recheck"); return await NO_PROCESSES(); },
-      dirSizeBytes: async () => { measured = true; return GIB; },
-    }));
+    const result = await reclaimHostCaches(
+      oneGibOptions([root]),
+      reclaimDeps({
+        processSnapshot: async () => {
+          if (measured) throw new Error("lsof unavailable during recheck");
+          return await NO_PROCESSES();
+        },
+        dirSizeBytes: async () => {
+          measured = true;
+          return GIB;
+        },
+      }),
+    );
     assertEquals(removedPaths(result), []);
     assertEquals(await exists(`${cache}/debug/libdep.rlib`), true);
-    assertStringIncludes(result.processTableError ?? "missing error", "lsof unavailable during recheck");
+    assertStringIncludes(
+      result.processTableError ?? "missing error",
+      "lsof unavailable during recheck",
+    );
   });
 });

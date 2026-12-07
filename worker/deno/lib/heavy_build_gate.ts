@@ -24,7 +24,8 @@
  *   floor. Cheap maintenance — API calls, fetches, label work — never asks.
  * - **The ephemeral cargo root has a budget.** Where builds go to
  *   `/var/tmp/vibe-cargo-target`, a build starts only when the host has the
- *   floor **plus** {@link EPHEMERAL_CARGO_HEADROOM_BYTES} free — room for one
+ *   floor **plus** {@link cargoBuildHeadroomBytes} free (at least
+ *   {@link EPHEMERAL_CARGO_HEADROOM_BYTES}) — room for one
  *   build of the size that took GRQ-23 down. Short of that, idle checkouts'
  *   target directories are pruned (largest first). A build still not covered
  *   after pruning is not run, and the sync is not deferred. Merge-only mode
@@ -88,7 +89,7 @@
  * two admitted cargo builds could each count the same headroom and both park
  * the host. An admitted cargo build ({@link parkInFlightBuild} with a
  * {@link CargoBuildHold}) holds its headroom in this process until its owner
- * releases that hold when its agent run ends,
+ * releases that hold when its build lifecycle ends,
  * and every other cargo admission subtracts the headroom other checkouts hold.
  * The hold is taken provisionally before the admission is decided, so concurrent
  * calls cannot both count the same space, and is dropped as soon as the admission
@@ -96,11 +97,15 @@
  * towards deferring. Holds are re-read live after a cache root is listed and
  * again before each removal, and an admission waits for an in-progress prune of
  * its own cache. When a held run ends, the target cache its build left is
- * measured ({@link recordCargoBuildFootprint}); a repository whose build left more
+ * measured before release ({@link recordCargoBuildFootprint}); a repository whose build left more
  * than the default headroom needs that much headroom from then on, in every lane
  * and in the shared clone the claim scan reads
  * ({@link cargoBuildHeadroomBytes}), so a build that outgrew the default is not
  * started again on the same space, and the claim scan defers it locally.
+ * Production persists measurements in the mounted host log directory and
+ * publishes worker holds into the existing host-disk reservation ledger.
+ * Worker and babysitter starts share its admission lock. Only babysitter
+ * reservations can excuse a temporary dip below the floor.
  *
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
@@ -116,11 +121,11 @@ import type { Clock } from "./clock.ts";
 import { formatGb, type HostDiskStatus } from "./host_disk.ts";
 import {
   accountHostDiskReservations,
-  HOST_DISK_RESERVATIONS_DIR,
-  writeHostDiskReservation,
   babysitterDipCreditBytes,
+  HOST_DISK_RESERVATIONS_DIR,
   type HostDiskReservation,
   readLiveHostDiskReservations,
+  writeHostDiskReservation,
 } from "./host_disk_reservations.ts";
 import {
   commandOutputWithTimeout,
@@ -246,7 +251,9 @@ export async function readHostDiskReservationsForProbe(
   warn: (message: string) => void,
 ): Promise<HostDiskReservation[]> {
   try {
-    return (await readLiveHostDiskReservations(dir, nowMs)).filter((r) => r.holder === "babysitter");
+    return (await readLiveHostDiskReservations(dir, nowMs)).filter((r) =>
+      r.holder === "babysitter"
+    );
   } catch (err) {
     warn(
       `Could not read host disk reservations in ${dir}: ${
@@ -271,6 +278,8 @@ export interface EphemeralRootDeps {
   listTargetDirs: (root: string) => Promise<EphemeralTargetDir[]>;
   removeDir: (path: string) => Promise<void>;
   nowMs: () => number;
+  /** Fresh write-time check before reclaim; production always supplies it. */
+  lastWriteMs?: (path: string) => Promise<number>;
 }
 
 /**
@@ -339,7 +348,8 @@ export function deferralSkipsCargoForMerge(
 /**
  * Headroom held by admitted cargo builds, keyed by checkout path (Issue #5797).
  * `owners` counts the {@link CargoBuildHold}s on the checkout; the entry goes
- * when the last one is released. Held in this worker process only.
+ * when the last one is released. Production also publishes per-invocation
+ * records to the existing host-disk ledger for other processes.
  */
 const cargoHeadroomHolds = new Map<string, { bytes: number; owners: number }>();
 
@@ -453,6 +463,17 @@ function takeCargoBuildHold(hold: CargoBuildHold): void {
   hold.held = true;
 }
 
+function refreshCargoBuildHold(hold: CargoBuildHold | undefined): void {
+  if (!hold?.held) return;
+  const entry = cargoHeadroomHolds.get(hold.checkoutPath);
+  if (entry) {
+    entry.bytes = Math.max(
+      entry.bytes,
+      cargoBuildHeadroomBytes(hold.checkoutPath),
+    );
+  }
+}
+
 /**
  * Release this caller's hold only (Issue #5797). Returns whether it held; a hold
  * that never held, or was already released, releases nothing and returns false.
@@ -461,8 +482,11 @@ function takeCargoBuildHold(hold: CargoBuildHold): void {
 export function releaseCargoBuildHold(hold: CargoBuildHold): boolean {
   if (!hold.held) return false;
   if (hold.reservationPath !== undefined) {
-    try { Deno.removeSync(hold.reservationPath); }
-    catch (error) { if (!(error instanceof Deno.errors.NotFound)) throw error; }
+    try {
+      Deno.removeSync(hold.reservationPath);
+    } catch (error) {
+      if (!(error instanceof Deno.errors.NotFound)) throw error;
+    }
     delete hold.reservationPath;
   }
   hold.held = false;
@@ -486,6 +510,10 @@ export async function finishCargoBuildHold(
     return;
   }
   try {
+    log(
+      "info",
+      `cargo build footprint in ${hold.checkoutPath}: measurement in progress; current growth unmeasured (Issue #5797)`,
+    );
     const result = await recordCargoBuildFootprint(hold.checkoutPath, deps);
     log(result.measured ? "info" : "warn", result.line);
   } finally {
@@ -510,7 +538,7 @@ function assertHoldForCheckout(
 
 /**
  * The largest target cache a held cargo build was measured to leave, keyed by
- * repository identity ({@link repositoryIdentity}), in this worker process
+ * repository identity ({@link cargoRepositoryIdentity}), in this worker process
  * (Issue #5797).
  */
 const measuredCargoFootprints = new Map<string, CargoBuildFootprint>();
@@ -518,31 +546,44 @@ const measuredCargoFootprints = new Map<string, CargoBuildFootprint>();
 /** The host-mounted log directory; unset for ad hoc callers and isolated tests. */
 let cargoFootprintLogDir: string | undefined;
 
+function largestCargoFootprint(
+  checkoutPath?: string,
+  logDir = cargoFootprintLogDir,
+): CargoBuildFootprint | undefined {
+  const identity = checkoutPath === undefined
+    ? undefined
+    : cargoRepositoryIdentity(checkoutPath);
+  const records = logDir === undefined ? [] : readCargoBuildFootprints(logDir);
+  const local = identity === undefined
+    ? undefined
+    : measuredCargoFootprints.get(identity);
+  if (local) records.push(local);
+  return records.filter((r) =>
+    identity === undefined || r.repository === identity
+  )
+    .sort((a, b) => b.bytes - a.bytes || b.measuredAt - a.measuredAt)[0];
+}
+
 /**
  * The headroom a cargo build in `checkoutPath` needs (Issue #5797): the default
  * 25 GB, or the largest cache a build of that repository (in any lane or the
  * shared clone) was measured to leave if that is more, so a build that outgrew
- * the default is not started again on the same space.
+ * the default is not started again on the same space. With no checkout, use
+ * the largest persisted reading for the launcher's host reclaim target.
  */
-function largestCargoFootprint(checkoutPath?: string, logDir = cargoFootprintLogDir): CargoBuildFootprint | undefined {
-  const identity = checkoutPath === undefined ? undefined : cargoRepositoryIdentity(checkoutPath);
-  const records = logDir === undefined ? [] : readCargoBuildFootprints(logDir);
-  const local = identity === undefined ? undefined : measuredCargoFootprints.get(identity);
-  if (local) records.push(local);
-  return records.filter((r) => identity === undefined || r.repository === identity)
-    .sort((a, b) => b.bytes - a.bytes || b.measuredAt - a.measuredAt)[0];
-}
-
 export function cargoBuildHeadroomBytes(
   checkoutPath?: string,
   logDir: string | undefined = cargoFootprintLogDir,
 ): number {
-  return Math.max(EPHEMERAL_CARGO_HEADROOM_BYTES, largestCargoFootprint(checkoutPath, logDir)?.bytes ?? 0);
+  return Math.max(
+    EPHEMERAL_CARGO_HEADROOM_BYTES,
+    largestCargoFootprint(checkoutPath, logDir)?.bytes ?? 0,
+  );
 }
 
 /**
  * Measure the target cache a held cargo build in `checkoutPath` left, once its
- * agent run has ended, and keep the largest figure as that repository's
+ * build lifecycle has ended, and keep the largest figure as that repository's
  * headroom (Issue #5797). Returns one line for the log, with `measured` false
  * when the cache root cannot be read: that is reported as unavailable, never as
  * 0 GB, and leaves the headroom as it was. The default listing is the strict
@@ -557,6 +598,16 @@ export async function recordCargoBuildFootprint(
   },
   root: string = EPHEMERAL_CARGO_TARGET_ROOT,
 ): Promise<{ measured: boolean; line: string }> {
+  let headroomBefore: number;
+  try {
+    headroomBefore = cargoBuildHeadroomBytes(checkoutPath);
+  } catch (error) {
+    return {
+      measured: false,
+      line:
+        `cargo build footprint in ${checkoutPath} unavailable: ${error} (Issue #5797)`,
+    };
+  }
   let dirs: EphemeralTargetDir[];
   try {
     dirs = await deps.listTargetDirs(root);
@@ -569,9 +620,7 @@ export async function recordCargoBuildFootprint(
         line: `cargo build footprint in ${checkoutPath} unavailable: ${root} ` +
           `could not be read (${
             err instanceof Error ? err.message : String(err)
-          }); its headroom stays ${
-            formatGb(cargoBuildHeadroomBytes(checkoutPath))
-          } (Issue #5797)`,
+          }); its headroom stays ${formatGb(headroomBefore)} (Issue #5797)`,
       };
     }
   }
@@ -581,7 +630,16 @@ export async function recordCargoBuildFootprint(
     .reduce((sum, d) => sum + d.bytes, 0);
   const identity = cargoRepositoryIdentity(checkoutPath);
   if (bytes >= (measuredCargoFootprints.get(identity)?.bytes ?? 0)) {
-    measuredCargoFootprints.set(identity, { repository: identity, bytes, measuredAt: deps.nowMs() });
+    measuredCargoFootprints.set(identity, {
+      repository: identity,
+      bytes,
+      measuredAt: deps.nowMs(),
+    });
+  }
+  for (const [checkout, held] of cargoHeadroomHolds) {
+    if (cargoRepositoryIdentity(checkout) === identity) {
+      held.bytes = Math.max(held.bytes, bytes);
+    }
   }
   if (cargoFootprintLogDir !== undefined) {
     try {
@@ -593,7 +651,9 @@ export async function recordCargoBuildFootprint(
     } catch (error) {
       return {
         measured: false,
-        line: `cargo build in ${checkoutPath} left ${formatGb(bytes)} in its target cache; durable measurement unavailable: ${error} (Issue #5797)`,
+        line: `cargo build in ${checkoutPath} left ${
+          formatGb(bytes)
+        } in its target cache; durable measurement unavailable: ${error} (Issue #5797)`,
       };
     }
   }
@@ -646,8 +706,11 @@ export async function enforceEphemeralCargoBudget(
     `${formatGb(input.floorBytes)} + headroom ${formatGb(headroom)}`;
   if (headroom > EPHEMERAL_CARGO_HEADROOM_BYTES) {
     const measured = largestCargoFootprint(input.checkoutPath);
-    const ageMinutes = measured === undefined ? "unknown" : Math.max(0, Math.floor((deps.nowMs() - measured.measuredAt) / 60_000));
-    terms += ` (measured target-cache high water; age ${ageMinutes} min; current growth unmeasured, Issue #5797)`;
+    const ageMinutes = measured === undefined
+      ? "unknown"
+      : Math.max(0, Math.floor((deps.nowMs() - measured.measuredAt) / 60_000));
+    terms +=
+      ` (measured target-cache high water; age ${ageMinutes} min; current growth unmeasured, Issue #5797)`;
   }
   const otherBytes = input.otherBuildHolds?.bytes ?? 0;
   const snapshotPaths = input.otherBuildHolds?.checkoutPaths ?? [];
@@ -763,6 +826,13 @@ export async function enforceEphemeralCargoBudget(
     // starts the removal, so a checkout that has taken headroom keeps its cache.
     if (heldKeys().some((held) => belongsTo(dir.path, held))) continue;
     try {
+      if (
+        !input.dryRun && deps.lastWriteMs !== undefined &&
+        deps.nowMs() - await deps.lastWriteMs(dir.path) <
+          EPHEMERAL_TARGET_IN_USE_MS
+      ) continue;
+      // A hold acquired during write-time revalidation protects the cache too.
+      if (heldKeys().some((held) => belongsTo(dir.path, held))) continue;
       if (!input.dryRun) await removeWhilePruning(dir.path, root, deps);
       pruned += dir.bytes;
     } catch (err) {
@@ -814,16 +884,34 @@ export async function enforceEphemeralCargoBudget(
 }
 
 /** Babysitter reservation bytes not yet consumed out of `free` (Issue #5105). */
-async function outstandingReservationBytes(
+function outstandingReservationBytes(
   reading: HeavyBuildDiskReading,
   free: number,
-): Promise<number> {
-  const otherWorkers = cargoFootprintLogDir === undefined ? [] :
-    (await readLiveHostDiskReservations(`${cargoFootprintLogDir}/${HOST_DISK_RESERVATIONS_DIR}`, Date.now()))
-      .filter((r) => r.holder === "worker-cargo" && !r.id.startsWith(workerReservationPrefix));
-  // Worker holds stay conservative: no un-attributed host growth consumes them.
-  return accountHostDiskReservations(reading.hostDiskReservations ?? [], free).outstandingBytes +
-    otherWorkers.reduce((sum, r) => sum + r.bytes, 0);
+): number {
+  return accountHostDiskReservations(reading.hostDiskReservations ?? [], free)
+    .outstandingBytes;
+}
+
+async function holdsAcrossWorkers(
+  checkoutPath: string,
+  local = heldByOtherCargoBuilds(checkoutPath),
+): Promise<OtherCargoBuildHolds> {
+  if (cargoFootprintLogDir === undefined) return local;
+  const other = (await readLiveHostDiskReservations(
+    `${cargoFootprintLogDir}/${HOST_DISK_RESERVATIONS_DIR}`,
+    Date.now(),
+  ))
+    .filter((r) =>
+      r.holder === "worker-cargo" && !r.id.startsWith(workerReservationPrefix)
+    );
+  // Do not attribute an unexplained drop in host free space to worker holds.
+  return {
+    bytes: local.bytes + other.reduce((sum, r) => sum + r.bytes, 0),
+    checkoutPaths: [
+      ...local.checkoutPaths,
+      ...other.map((r) => r.checkoutPath!),
+    ],
+  };
 }
 
 /** The registered source of host-disk readings. */
@@ -850,19 +938,34 @@ async function withCargoAdmission<T>(run: () => Promise<T>): Promise<T> {
   return await withFileLock(`${dir}/admission.lock`, run);
 }
 
-async function publishCargoHold(hold: CargoBuildHold | undefined, reading: HeavyBuildDiskReading): Promise<void> {
-  if (!hold?.held || hold.reservationPath !== undefined || cargoFootprintLogDir === undefined ||
-    !reading.trimRefused || reading.status.availableBytes === undefined) return;
+async function publishCargoHold(
+  hold: CargoBuildHold | undefined,
+  reading: HeavyBuildDiskReading,
+): Promise<void> {
+  if (
+    !hold?.held ||
+    cargoFootprintLogDir === undefined ||
+    !reading.trimRefused || reading.status.availableBytes === undefined
+  ) return;
   const now = Date.now();
-  hold.reservationPath = await writeHostDiskReservation(`${cargoFootprintLogDir}/${HOST_DISK_RESERVATIONS_DIR}`, {
-    holder: "worker-cargo",
-    id: `${workerReservationPrefix}${crypto.randomUUID()}`,
-    bytes: Math.round(cargoBuildHeadroomBytes(hold.checkoutPath)),
-    availableAtAdmission: Math.round(reading.status.availableBytes),
-    admittedAt: now,
-    // Beyond the worker's invocation cap; a crash leaves a conservative finite hold.
-    expiresAt: now + 24 * 60 * 60_000,
-  });
+  hold.reservationPath = await writeHostDiskReservation(
+    `${cargoFootprintLogDir}/${HOST_DISK_RESERVATIONS_DIR}`,
+    {
+      holder: "worker-cargo",
+      checkoutPath: hold.checkoutPath,
+      id: hold.reservationPath === undefined
+        ? `${workerReservationPrefix}${crypto.randomUUID()}`
+        : hold.reservationPath.slice(
+          hold.reservationPath.lastIndexOf("/") + 1,
+          -5,
+        ),
+      bytes: Math.round(cargoBuildHeadroomBytes(hold.checkoutPath)),
+      availableAtAdmission: Math.round(reading.status.availableBytes),
+      admittedAt: now,
+      // Beyond the worker's invocation cap; a crash leaves a conservative finite hold.
+      expiresAt: now + 24 * 60 * 60_000,
+    },
+  );
 }
 
 /**
@@ -901,35 +1004,41 @@ export async function heavyBuildAdmission(
   options: { creditOwnCache?: boolean; hold?: CargoBuildHold } = {},
 ): Promise<HeavyBuildAdmission> {
   return await withCargoAdmission(async () => {
-  assertHoldForCheckout(options.hold, checkoutPath);
-  if (probe === undefined) return { mode: "build" };
-  const reading = await probe();
-  // Issue #5797: a maintenance build holds its headroom exactly as an agent run
-  // does, so an agent admitted after it subtracts that space. As in
-  // parkInFlightBuild, the others' holds are read and this one is set with no
-  // await between them. Only a cargo checkout holds: any other has no build to
-  // reserve for.
-  const hold = options.hold;
-  const ownHold = hold !== undefined && !hold.held &&
-      (await holdsCargoProject(checkoutPath))
-    ? hold
-    : undefined;
-  const others = heldByOtherCargoBuilds(checkoutPath);
-  if (ownHold !== undefined) takeCargoBuildHold(ownHold);
-  try {
-    const admission = await admissionFromReading(reading, checkoutPath, deps, {
-      creditOwnCache: options.creditOwnCache,
-      otherBuildHolds: others,
-    });
-    if (admission.mode !== "build" && ownHold !== undefined) {
-      releaseCargoBuildHold(ownHold);
+    assertHoldForCheckout(options.hold, checkoutPath);
+    if (probe === undefined) return { mode: "build" };
+    const reading = await probe();
+    // Issue #5797: a maintenance build holds its headroom exactly as an agent run
+    // does, so an agent admitted after it subtracts that space. As in
+    // parkInFlightBuild, the others' holds are read and this one is set with no
+    // await between them. Only a cargo checkout holds: any other has no build to
+    // reserve for.
+    const hold = options.hold;
+    const ownHold = hold !== undefined && !hold.held &&
+        (await holdsCargoProject(checkoutPath))
+      ? hold
+      : undefined;
+    refreshCargoBuildHold(hold);
+    const others = heldByOtherCargoBuilds(checkoutPath);
+    if (ownHold !== undefined) takeCargoBuildHold(ownHold);
+    try {
+      const admission = await admissionFromReading(
+        reading,
+        checkoutPath,
+        deps,
+        {
+          creditOwnCache: options.creditOwnCache,
+          otherBuildHolds: others,
+        },
+      );
+      if (admission.mode !== "build" && ownHold !== undefined) {
+        releaseCargoBuildHold(ownHold);
+      }
+      if (admission.mode === "build") await publishCargoHold(hold, reading);
+      return admission;
+    } catch (err) {
+      if (ownHold !== undefined) releaseCargoBuildHold(ownHold);
+      throw err;
     }
-    if (admission.mode === "build") await publishCargoHold(hold, reading);
-    return admission;
-  } catch (err) {
-    if (ownHold !== undefined) releaseCargoBuildHold(ownHold);
-    throw err;
-  }
   });
 }
 
@@ -956,10 +1065,13 @@ async function admissionFromReading(
   if (reading.floorBytes === undefined) return { mode: "build" };
   const verdict = await enforceEphemeralCargoBudget({
     checkoutPath,
-    hostFreeBytes: free - await outstandingReservationBytes(reading, free),
+    hostFreeBytes: free - outstandingReservationBytes(reading, free),
     floorBytes: reading.floorBytes,
     creditOwnCache: options.creditOwnCache,
-    otherBuildHolds: options.otherBuildHolds,
+    otherBuildHolds: await holdsAcrossWorkers(
+      checkoutPath,
+      options.otherBuildHolds,
+    ),
   }, deps);
   if (verdict.proceed) return { mode: "build" };
   return {
@@ -1115,29 +1227,30 @@ export async function parkInFlightBuild(
   // Issue #5797: the others' holds are read and this hold is set in one synchronous
   // block with no await between them, so a concurrent call sees it (run-to-completion).
   return await withCargoAdmission(async () => {
-  if (probe !== undefined) reading = await probe();
-  const others = heldByOtherCargoBuilds(checkoutPath);
-  // SIMPLE-ON-PURPOSE: holds the checkout's full headroom for the agent's whole run, ignoring what its build already wrote — upgrade when lanes are deferred on hosts with more than floor + 2×headroom free
-  const hold = options.hold;
-  const ownHold = hold !== undefined && !hold.held ? hold : undefined;
-  if (ownHold !== undefined) takeCargoBuildHold(ownHold);
-  let admission: HeavyBuildAdmission;
-  try {
-    admission = await admissionFromReading(reading, checkoutPath, deps, {
-      creditOwnCache: true,
-      otherBuildHolds: others,
-    });
-    if (admission.mode === "build") await publishCargoHold(hold, reading);
-  } catch (err) {
-    if (ownHold !== undefined) releaseCargoBuildHold(ownHold);
-    throw err;
-  }
-  if (admission.mode !== "build" && ownHold !== undefined) {
-    releaseCargoBuildHold(ownHold);
-  }
-  return inFlightParkReason(
-    admission.mode === "build" ? null : admission.reason,
-  );
+    if (probe !== undefined) reading = await probe();
+    const others = heldByOtherCargoBuilds(checkoutPath);
+    // SIMPLE-ON-PURPOSE: holds the checkout's full headroom for the agent's whole run, ignoring what its build already wrote — upgrade when lanes are deferred on hosts with more than floor + 2×headroom free
+    const hold = options.hold;
+    const ownHold = hold !== undefined && !hold.held ? hold : undefined;
+    if (ownHold !== undefined) takeCargoBuildHold(ownHold);
+    else refreshCargoBuildHold(hold);
+    let admission: HeavyBuildAdmission;
+    try {
+      admission = await admissionFromReading(reading, checkoutPath, deps, {
+        creditOwnCache: true,
+        otherBuildHolds: others,
+      });
+      if (admission.mode === "build") await publishCargoHold(hold, reading);
+    } catch (err) {
+      if (ownHold !== undefined) releaseCargoBuildHold(ownHold);
+      throw err;
+    }
+    if (admission.mode !== "build" && ownHold !== undefined) {
+      releaseCargoBuildHold(ownHold);
+    }
+    return inFlightParkReason(
+      admission.mode === "build" ? null : admission.reason,
+    );
   });
 }
 
@@ -1148,7 +1261,8 @@ export async function parkInFlightBuild(
  * checkout twice takes one owner, so one release frees it.
  */
 export function holdingInFlightPark(
-  log: (level: "info" | "warn", line: string) => void = (level, line) => console[level](line),
+  log: (level: "info" | "warn", line: string) => void = (level, line) =>
+    console[level](line),
 ): {
   park(checkoutPath: string): Promise<string | null>;
   release(): Promise<void>;
@@ -1262,11 +1376,11 @@ export async function cargoClaimDeferral(
   if (!(await holdsCargoProject(checkoutPath))) return null;
   const verdict = await enforceEphemeralCargoBudget({
     checkoutPath,
-    hostFreeBytes: free - await outstandingReservationBytes(reading, free),
+    hostFreeBytes: free - outstandingReservationBytes(reading, free),
     floorBytes: reading.floorBytes,
     creditOwnCache: true,
     dryRun: true,
-    otherBuildHolds: heldByOtherCargoBuilds(checkoutPath),
+    otherBuildHolds: await holdsAcrossWorkers(checkoutPath),
   }, deps);
   return verdict.proceed ? null : verdict.detail;
 }
@@ -1337,9 +1451,9 @@ export async function shouldSkipEphemeralCargoBuild(
   if (reading.floorBytes === undefined) return false;
   const verdict = await enforceEphemeralCargoBudget({
     checkoutPath,
-    hostFreeBytes: free - await outstandingReservationBytes(reading, free),
+    hostFreeBytes: free - outstandingReservationBytes(reading, free),
     floorBytes: reading.floorBytes,
-    otherBuildHolds: heldByOtherCargoBuilds(checkoutPath),
+    otherBuildHolds: await holdsAcrossWorkers(checkoutPath),
   }, deps);
   return verdict.skipCargoBuild;
 }
@@ -1490,12 +1604,15 @@ export async function measureDirectoryBytesStrictly(
  */
 async function lastWriteMs(path: string): Promise<number> {
   let latest = 0;
-  for (const sub of ["", "/debug", "/debug/deps", "/release/deps"]) {
+  for (
+    const sub of ["", "/debug", "/debug/deps", "/release", "/release/deps"]
+  ) {
     try {
       const mtime = (await Deno.stat(`${path}${sub}`)).mtime?.getTime() ?? 0;
       latest = Math.max(latest, mtime);
-    } catch {
-      // Absent: that profile was never built.
+    } catch (error) {
+      // Only a missing profile is absent; an unreadable cache is not idle.
+      if (!(error instanceof Deno.errors.NotFound) || sub === "") throw error;
     }
   }
   return latest;
@@ -1669,6 +1786,7 @@ export const productionEphemeralRootDeps: EphemeralRootDeps = {
   ),
   removeDir: (path: string) => removeTargetDir(path),
   nowMs: () => Date.now(),
+  lastWriteMs,
 };
 
 /**

@@ -1682,32 +1682,34 @@ export async function babysitterHostDiskAdmission(
     await (deps.holdsCargo ?? defaultHoldsCargo)(input.clone);
   const dir = await (deps.reservationDir ?? defaultReservationDir)();
   const requestBytes = BABYSITTER_LAUNCH_FOOTPRINT_BYTES +
-    (holdsCargo ? cargoBuildHeadroomBytes(input.clone, `${dir}/..`) : 0);
+    (holdsCargo
+      ? cargoBuildHeadroomBytes(input.clone, dir.slice(0, dir.lastIndexOf("/")))
+      : 0);
   await Deno.mkdir(dir, { recursive: true });
   return await withFileLock(`${dir}/admission.lock`, async () => {
-  const admittedAt = now();
-  const verdict = admitHostDiskLaunch({
-    availableBytes: reading.availableBytes,
-    floorBytes,
-    requestBytes,
-    live: await readLiveHostDiskReservations(dir, admittedAt),
-  });
-  if (!verdict.admit) {
-    throw new BabysitterDiskPark(
-      `babysitter ${
-        input.clone === undefined ? "Chromium check" : "repair"
-      } not started: ${verdict.reason}`,
-    );
-  }
-  const path = await writeHostDiskReservation(dir, {
-    holder: "babysitter",
-    id: input.containerName,
-    bytes: requestBytes,
-    availableAtAdmission: reading.availableBytes,
-    admittedAt,
-    expiresAt: admittedAt + input.timeoutMs + RESERVATION_EXPIRY_MARGIN_MS,
-  });
-  return { release: () => removeHostDiskReservation(path) };
+    const admittedAt = now();
+    const verdict = admitHostDiskLaunch({
+      availableBytes: reading.availableBytes,
+      floorBytes,
+      requestBytes,
+      live: await readLiveHostDiskReservations(dir, admittedAt),
+    });
+    if (!verdict.admit) {
+      throw new BabysitterDiskPark(
+        `babysitter ${
+          input.clone === undefined ? "Chromium check" : "repair"
+        } not started: ${verdict.reason}`,
+      );
+    }
+    const path = await writeHostDiskReservation(dir, {
+      holder: "babysitter",
+      id: input.containerName,
+      bytes: requestBytes,
+      availableAtAdmission: reading.availableBytes,
+      admittedAt,
+      expiresAt: admittedAt + input.timeoutMs + RESERVATION_EXPIRY_MARGIN_MS,
+    });
+    return { release: () => removeHostDiskReservation(path) };
   });
 }
 

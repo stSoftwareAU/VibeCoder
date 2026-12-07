@@ -467,7 +467,14 @@ Deno.test({
           // Once the run has returned, the hold is released and the lane is admitted.
           assertEquals(await parkInFlightBuild(other, root), null);
           // The run's end measured the cache its build left (Issue #5797).
-          assert(infos.some((line) => line.includes(`cargo build in ${stub.dir} left 30.0 GB in its target cache`)), JSON.stringify(infos));
+          assert(
+            infos.some((line) =>
+              line.includes(
+                `cargo build in ${stub.dir} left 30.0 GB in its target cache`,
+              )
+            ),
+            JSON.stringify(infos),
+          );
         }));
     } finally {
       await releaseAgentStub(stub);
@@ -953,7 +960,10 @@ Deno.test("measured footprint - the claim scan on the shared clone defers a repo
       // The scan reads the shared clone, never the lane: it still defers locally.
       const reason = await cargoClaimDeferral(clone, empty);
       assert(reason !== null, "expected the scan to defer the clone");
-      assertStringIncludes(reason, "measured target-cache high water; age 0 min; current growth unmeasured");
+      assertStringIncludes(
+        reason,
+        "measured target-cache high water; age 0 min; current growth unmeasured",
+      );
       // The lane's own start is refused for the same reason, so the two agree.
       assert((await parkInFlightBuild(lane, empty)) !== null);
       // Healthy-host control: with room for the measured footprint it is claimable.
@@ -1260,4 +1270,60 @@ Deno.test("cargo build hold - a hold for another checkout throws and takes nothi
       assertEquals(holdA.held, false);
     });
   });
+});
+
+Deno.test("cargo reclaim rechecks recent writes immediately before removing an idle sibling", async () => {
+  await withCargoCheckouts(
+    2,
+    ([maintenance, sibling]) =>
+      armed({ gb: 60 }, async () => {
+        const cache = {
+          ...ownTargetDir(sibling!, 15),
+          lastWriteMs: NOW - 30 * 60_000,
+        };
+        const removed: string[] = [];
+        const root = {
+          ...fakeRoot([cache]),
+          removeDir: async (path: string) => {
+            removed.push(path);
+          },
+          lastWriteMs: async () => NOW,
+        };
+        const refused = await heavyBuildAdmission(maintenance!, root);
+        assertEquals(refused.mode, "merge-only");
+        assertEquals(removed, []);
+        // The same cache remaining idle is a valid reclaim candidate.
+        const allowed = await heavyBuildAdmission(maintenance!, {
+          ...root,
+          lastWriteMs: async () => cache.lastWriteMs,
+        });
+        assertEquals(allowed.mode, "build");
+        assertEquals(removed, [cache.path]);
+      }),
+  );
+});
+
+Deno.test("cargo reclaim cannot treat an unavailable write-time recheck as idle", async () => {
+  await withCargoCheckouts(
+    2,
+    ([maintenance, sibling]) =>
+      armed({ gb: 60 }, async () => {
+        const removed: string[] = [];
+        const root = {
+          ...fakeRoot([{ ...ownTargetDir(sibling!, 15), lastWriteMs: 0 }]),
+          lastWriteMs: async () => {
+            throw new Error("write-time permission denied");
+          },
+          removeDir: async (path: string) => {
+            removed.push(path);
+          },
+        };
+        const result = await heavyBuildAdmission(maintenance!, root);
+        assertEquals(result.mode, "merge-only");
+        if (result.mode === "merge-only") {
+          assertStringIncludes(result.reason, "write-time permission denied");
+        }
+        assertEquals(removed, []);
+      }),
+  );
 });

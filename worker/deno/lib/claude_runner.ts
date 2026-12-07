@@ -31,14 +31,14 @@ import { buildCacheEnvForCheckout } from "./ephemeral_build_cache.ts";
 import {
   babysitterDipWaitWithin,
   type CargoBuildHold,
+  type EphemeralRootDeps,
+  finishCargoBuildHold,
   HOST_DISK_PARK_NOTE,
   HostDiskParkError,
   inFlightHostDiskGateEnabled,
   newCargoBuildHold,
   parkInFlightBuild,
   parkRunningBuild,
-  finishCargoBuildHold,
-  type EphemeralRootDeps,
 } from "./heavy_build_gate.ts";
 import {
   GUEST_MEMORY_HANDLE_KILL,
@@ -1396,7 +1396,11 @@ export async function runClaudeWithTimeout(
     // The headroom an admitted cargo build held lasts only for this run, and
     // the cache its build left sets that checkout's next headroom (Issue #5797).
     if (hold) {
-      await finishCargoBuildHold(hold, (level, line) => options.logger?.[level](line), options.buildFootprintDeps);
+      await finishCargoBuildHold(
+        hold,
+        (level, line) => options.logger?.[level](line),
+        options.buildFootprintDeps,
+      );
     }
   }
 }

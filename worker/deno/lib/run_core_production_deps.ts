@@ -579,12 +579,12 @@ import {
 import {
   type CargoBuildHold,
   cargoClaimDeferredRepos,
+  finishCargoBuildHold,
   heavyBuildAdmission,
   hostDiskLaunchStopReason,
   newCargoBuildHold,
   readHostDiskReservationsForProbe,
   registerHeavyBuildDiskProbe,
-  finishCargoBuildHold,
   releaseCheckoutTargetDirs,
 } from "./heavy_build_gate.ts";
 import { syncWithMergeOnlyBindings } from "./milestone_merge_only.ts";
@@ -7537,7 +7537,9 @@ async function syncMilestoneBranchesFn(
     },
     releaseBuildHoldFn: async (repo) => {
       const hold = repoBuildHolds.get(repo);
-      if (hold !== undefined) await finishCargoBuildHold(hold, (level, line) => logger[level](line));
+      if (hold !== undefined) {
+        await finishCargoBuildHold(hold, (level, line) => logger[level](line));
+      }
       repoBuildHolds.delete(repo);
     },
     releaseBuildArtefactsFn: async (repo) => {

@@ -18,6 +18,9 @@ import {
   assertRejects,
   assertStringIncludes,
 } from "@std/assert";
+import { runClaudeWithTimeout } from "../lib/claude_runner.ts";
+import { createAgentStub } from "./support/agent_stub.ts";
+import { fakeClock } from "./support/fake_clock.ts";
 import type { Logger } from "../types.ts";
 import {
   type FastCheckGit,
@@ -313,3 +316,87 @@ Deno.test("merge hold - a healthy host admits a competing cargo lane while the c
     });
   });
 });
+
+for (const free of [84.5, 200]) {
+  Deno.test({
+    name:
+      `merge verification retains its outer hold after a successful nested repair at ${free} GB`,
+    ignore: Deno.build.os === "windows",
+    async fn() {
+      const stub = await createAgentStub(
+        `printf '%s\\n' '{"type":"result","result":"repaired"}'\nexit 0\n`,
+      );
+      try {
+        await withCargoCheckouts(
+          2,
+          ([repo, other]) =>
+            armed({ gb: free }, async () => {
+              const otherHold = newCargoBuildHold(other!);
+              const verifying = Promise.withResolvers<void>();
+              const finish = Promise.withResolvers<MergeFastChecksOutcome>();
+              let repaired = false;
+              const run = verifyMergeBeforePush({
+                ...verifyOptions(repo!, async () => {
+                  if (!repaired) {
+                    return {
+                      status: "failed",
+                      failingCommand: "cargo check",
+                      output: "compiler error",
+                    };
+                  }
+                  verifying.resolve();
+                  return await finish.promise;
+                }, 1),
+                runRepairAgent: async () => {
+                  const result = await runClaudeWithTimeout({
+                    cwd: repo!,
+                    prompt: "repair",
+                    agentBinaryPath: stub.path,
+                    clock: fakeClock(),
+                    logger: silentLogger(),
+                    timeoutSeconds: 30,
+                    buildFootprintDeps: emptyRoot(),
+                  });
+                  assert(result.ok);
+                  assertEquals(result.value.exitCode, 0);
+                  repaired = true;
+                  return result;
+                },
+              });
+              try {
+                await Promise.race([
+                  verifying.promise,
+                  run.then(() => {
+                    throw new Error("verification did not follow the repair");
+                  }),
+                ]);
+                const competing = await parkInFlightBuild(
+                  other!,
+                  emptyRoot(),
+                  undefined,
+                  { hold: otherHold },
+                );
+                if (free === 200) assertEquals(competing, null);
+                else assertStringIncludes(competing ?? "admitted", HOLD_NOTE);
+                finish.resolve(PASSED);
+                assertEquals((await run).kind, "passed");
+                releaseCargoBuildHold(otherHold);
+                assertEquals(
+                  await parkInFlightBuild(other!, emptyRoot(), undefined, {
+                    hold: otherHold,
+                  }),
+                  null,
+                );
+              } finally {
+                finish.resolve(PASSED);
+                await run;
+                releaseCargoBuildHold(otherHold);
+              }
+            }),
+        );
+      } finally {
+        await stub.dispose();
+      }
+    },
+  });
+}

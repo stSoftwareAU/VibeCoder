@@ -229,7 +229,10 @@ export async function runReclaimHostCaches(
     };
   }
 
-  const { logDir } = await resolveLogDirForCommand({ configFile: configPath, env });
+  const { logDir } = await resolveLogDirForCommand({
+    configFile: configPath,
+    env: (name) => name === "HOME" ? deps.homeDir ?? env(name) : env(name),
+  });
   const cargoHeadroomBytes = cargoBuildHeadroomBytes(undefined, logDir);
   const freeBytes = freeKb * KB;
   const floorBytes = floorKb * KB;
@@ -311,7 +314,7 @@ export async function runReclaimHostCaches(
       message: tagged([
         `nothing to do: ${megabytes(freeBytes)} free is at or above the ` +
         `floor of ${megabytes(floorBytes)} plus the cargo build headroom of ` +
-        `${megabytes(EPHEMERAL_CARGO_HEADROOM_BYTES)}, and the routine sweep ` +
+        `${megabytes(cargoHeadroomBytes)}, and the routine sweep ` +
         `found no cache idle for ${config.routineAgeHours} h`,
       ]),
       data: {

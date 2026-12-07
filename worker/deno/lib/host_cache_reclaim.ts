@@ -1060,6 +1060,7 @@ export async function reclaimHostCaches(
   let freeBytes = options.freeBytes;
   let measuredFreeBytesAfter: number | undefined;
   let diskProbeError: string | undefined;
+  let processTableError: string | undefined;
   for (const cache of eligible) {
     // Past the target only the routine sweep acts, and oldest first means
     // every cache after the first one short of the routine age is short too.
@@ -1077,6 +1078,41 @@ export async function reclaimHostCaches(
     const refusal = await removalRefusal(cache, deps);
     if (refusal !== null) {
       skipped.push({ path: cache.path, reason: refusal });
+      continue;
+    }
+    // Inventory and du can outlast a new build's start; recheck activity now.
+    let currentProcesses: string[];
+    try {
+      currentProcesses = usableProcessTable(await deps.processSnapshot());
+    } catch (error) {
+      processTableError = errorText(error);
+      break;
+    }
+    const current = await judgeCandidate(
+      cache.path,
+      options,
+      protect,
+      currentProcesses,
+      deps,
+      pathSpellings(cache.path, roots.spellings, deps.style),
+    );
+    if (current.kind === "skip") {
+      skipped.push({ path: cache.path, reason: current.reason });
+      continue;
+    }
+    if (
+      routine && options.routineMinAgeMs !== undefined &&
+      current.idleMs < options.routineMinAgeMs
+    ) {
+      skipped.push({
+        path: cache.path,
+        reason: "became active inside the routine age before removal",
+      });
+      continue;
+    }
+    const finalRefusal = await removalRefusal(cache, deps);
+    if (finalRefusal !== null) {
+      skipped.push({ path: cache.path, reason: finalRefusal });
       continue;
     }
     try {
@@ -1110,6 +1146,7 @@ export async function reclaimHostCaches(
     freeBytesAfter: freeBytes,
     ...(measuredFreeBytesAfter === undefined ? {} : { measuredFreeBytesAfter }),
     ...(diskProbeError ? { diskProbeError } : {}),
+    ...(processTableError ? { processTableError } : {}),
     targetBytes,
     shortBytes: Math.max(
       0,

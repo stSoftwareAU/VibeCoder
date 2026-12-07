@@ -74,10 +74,10 @@ import {
 } from "./git_issue_branches.ts";
 import { syncMilestoneBranchWithDefault } from "./git_pull.ts";
 import {
+  finishCargoBuildHold,
   type HeavyBuildAdmission,
   heavyBuildAdmission,
   newCargoBuildHold,
-  finishCargoBuildHold,
 } from "./heavy_build_gate.ts";
 import { bindMilestoneConflictAgent } from "./milestone_conflict_agent_binding.ts";
 import { syncWithMergeOnlyBindings } from "./milestone_merge_only.ts";
