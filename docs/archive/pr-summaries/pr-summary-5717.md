@@ -1,255 +1,185 @@
-# PR Summary — Issue #5717: skip Dependabot alerts the advisory lifecycle already tracks
-
 ## Summary
 
-Before this change, the `alert-feed` idle task filed its own issue for every new
-high/critical Dependabot alert, deduplicating only against its own
-`alert-fingerprint` markers. An advisory that the scheduled tracker
-(`advisory-track`) already tracked therefore got a second issue. That duplicate
-invites a `work-on` repair run on a no-fix advisory the lifecycle has
-deliberately deferred.
-
-The alert feed now skips such an alert. A Dependabot alert is skipped when an
-open tracking issue (marker `vibe-advisory-track`), written by one of the
-tracker's trusted logins, covers the same advisory and dependency:
-
-- **Advisory:** one of the alert's advisory ids shares an id with the issue's
-  aliases (`sharesAdvisory`, case-insensitive). The Dependabot parser now keeps
-  every id the advisory names (`advisoryIds`: the GHSA id, the CVE id and each
-  `identifiers[].value`; ids that differ only in case are kept once). A tracker
-  whose aliases hold the CVE but no GHSA id therefore still matches. GitHub
-  lists only GHSA and CVE identifiers, so a RUSTSEC-only tracker still does not
-  match.
-- **Dependency:** the alert's package maps to the issue's dependency key through
-  the new `dependabotDependencyKey`. Dependabot `npm` maps to `npm:<package>`
-  and `rust` to `crates.io:<crate>`. No other ecosystem matches.
-
-The feed reads the tracker's own listing, `listTrackedAdvisories`. That listing
-was moved out of `runAdvisoryTrack` and exported, and its behaviour and messages
-are unchanged. The feed reads it only when an alert could match. A failed or
-possibly truncated listing fails the run and files nothing, so an unread listing
-can never produce a duplicate. Each skipped alert is noted in the run summary
-with the covering issue number.
-
-Earlier merged PRs #5765, #5782, #5794 and #5795 delivered the lifecycle, the
-tracker, non-regression qualification, the introduced-version check and
-yanked-pin retention. Every criterion is still partial (see below).
-
+Hardened fix selection, default-branch advisory reconciliation and optional
+refresh rollback. Scheduled Deno inventories run independently; Dependabot
+retains low and medium findings, and incomplete histories cannot silently trigger
+duplicate filing. Preserved the checkpointed tracker concurrency changes.
 Part of #5717.
 
 ## Spec
 
 ### Intent and Rationale
 
-- The issue asks for "one deduplicated issue per canonical upstream advisory and
-  affected dependency" and to "Reuse existing issues/markers and feeds". The
-  Dependabot feed was the remaining source of a second issue for a tracked
-  advisory.
-- The tracker's own listing and the shared alias matcher are called, not copied
-  (one owner per rule). The tracker and the feed therefore agree on which issues
-  count and how ids compare.
+- Extend the existing identity, suitability, lifecycle and dependency-bump
+  owners. Earlier merged deliveries already supply VibeCoder's required
+  non-regression qualification and canonical tracker; this diff addresses
+  verified gaps rather than replacing them.
+- Preserve deliberate PR dependency edits when an optional native refresh is
+  refused, while keeping required qualification and quality checks blocking.
 
 ### Essential Design Decisions
 
-- **Fail closed.** If the tracking-issue listing cannot be read, the whole
-  alert-feed run fails, including code-scanning alerts that the lifecycle never
-  covers. The alternative was to file anyway and risk the duplicate. The issue
-  says errors fail closed. The cost is that a repository with 1000 or more open
-  issues and an npm or rust alert gets no `alert-feed` filings until it falls
-  below the limit.
-- **Matched only where the lifecycle tracks.** Only npm and crates.io are
-  matched, since those are the only ecosystems the tracker scans. The alert's
-  GHSA, CVE and listed identifiers are all compared. The listing is read when
-  any of them is a recognised id, so a CVE-only alert also fails closed on an
-  unreadable listing. The fingerprint still uses only the alert number and GHSA
-  id, so existing `alert-feed` issues keep deduplicating.
-- **Only the tracker's trusted logins count** (`DEFAULT_TRUSTED_AUTHORS`, now
-  exported). A marker planted in an issue by anyone else cannot suppress an
-  alert.
+- Configured minimum ages remain selection constraints. Choose the highest
+  semantic version among dated, verified candidates admitted by the existing
+  compatibility checks, including releases beyond the first fixed boundary.
+  Those checks do not prove full native-resolver compatibility. No numerical
+  deadline is invented; commands still have no emergency-exception input.
+- Persisted markers gain optional inventory digests. Legacy markers remain
+  readable and migrate when affected; absent coverage cannot authorise closure.
+  Public issue bodies withhold inventory paths and exposure details.
+- Snapshot pending tracked and non-ignored untracked work before refreshing.
+  Restore the whole optional update on script, age or commit rejection; refuse
+  unexpected HEAD changes. The generic script supplies no independent update
+  groups, so selective retention is not implemented. The existing quality
+  fallback reverts the separate bump commit and revalidates.
+- Workflow concurrency covers scheduled/manual tracker jobs. Direct invocations
+  and separate alert-feed writers still lack shared transactional arbitration.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@c10d98c0f517 — since
-  2026-12-01T18:58:25Z (issue opened) — 7 overlapping, 0 cited by an owner, 1
-  delivered by this issue — INCOMPLETE: `commands/notify_audit_failure.ts` is
-  not a file at that path on main and no commit since the issue was opened
-  touched it, so it was not checked. **Classification: partially superseded.**
-  - #5765, #5782, #5794 and #5795 (all merged) delivered earlier parts.
-    #5752/#5755/#5778 (Issue #5751) own version selection.
-  - This diff does not touch the INCOMPLETE path
-    (`worker/deno/commands/notify_audit_failure.ts`).
-- I first considered making the Rust fleet `cargo-audit` template fix-aware. It
-  would need the Cargo reverse-reachability exposure rule (`cargoExposure`,
-  `qualifyMergeCandidate`) re-coded in workflow shell. That is a second copy of
-  the rule in another language, so I left it for a design that keeps one owner.
-- Dependabot names Cargo crates `rust`: this is the GitHub advisory database's
-  ecosystem name. I did not observe a live alert in this run, because the `gh`
-  API was rate-limited.
-- Both reviewer agents failed on their configured model with
-  `You've reached your Fable limit … (error type rate_limit, HTTP 429)`. I
-  re-dispatched them on Opus with the same brief.
+- Intent revalidation: review — reviewed main@932c9d50dffd — since 2026-12-01T18:58:25Z (issue opened) — 7 overlapping, 0 cited by an owner, 2 delivered by this issue — INCOMPLETE: `commands/notify_audit_failure.ts` is not a file at that path on main and no commit since the issue was opened touched it, so it was not checked. Classification: **partially superseded**. Reviewed the listed commits and their PRs through GitHub; the missing path is `worker/deno/commands/notify_audit_failure.ts`, delivered by #5765. `INTENT.md` is absent locally and returned HTTP 404 on main.
+- The issue's owner clarification authorises optimistic optional refresh with
+  transactional fallback, including intentional PR dependency edits. #5751:
+  Enforce dependency minimum age at selection, not by stalling unrelated PRs.
+- A live read-only VibeCoder qualification attempt failed for both snapshots:
+  `OSV querybatch request failed: fetch failed`. No live clean-scan or fleet
+  deployment claim follows from that result.
+- The executor instruction explicitly says “Do not delegate.” Independent
+  reviewer agents were not dispatched and no reviewer provenance is claimed.
+  Graft tools were absent from tool discovery; repository searches were used.
 
 ## Evidence
 
-Backend only; there are no UI files.
+Backend, CLI, workflow and documentation changes; no UI surface changed.
+
+| Scope | Delivery and remaining boundary |
+| --- | --- |
+| Delivered before this diff | #5765 supplies qualification/tracking; #5805 supplies cross-feed suppression for existing canonical issues. Existing Deno/Rust inventory, transitive-path and retained-yanked tests remain in place. |
+| Fix selection | `advisory_fix_suitability.ts` owns semantic ordering. `osv_advisory_scan.ts` queries registry candidates beyond the first fix and verifies them against fresh OSV results; candidate verification failures fail closed. |
+| Reconciliation | `advisory_track.ts` verifies local inputs against an immutable current default-branch snapshot, checks freshness before writes, retains historical aliases and earliest first seen, and resolves only verified inventory coverage. |
+| Optional refresh | `createBumpDepsRuntimeDeps` saves pending work, uses the existing path safety owner, restores tracked paths and removes only newly created listed paths. Ignored files, other branches, stash, reflogs and local config are not reset. |
+| Fleet remainder | Plain Rust fleet audit templates, Cargo feature/exposure comparison, legacy alert adoption, global writer arbitration and live fleet demonstrations remain incomplete. |
 
 ```mermaid
-flowchart TD
-    A[Dependabot alerts] --> B{any npm/rust alert<br/>with a recognised id?}
-    B -->|no| F[file untracked alerts as before]
-    B -->|yes| L[listTrackedAdvisories<br/>trusted authors only]
-    L -->|failed or truncated| X[run fails, nothing filed]
-    L -->|ok| S{same key and<br/>shared advisory id?}
-    S -->|yes| N[skip, note covering issue]
-    S -->|no| F
+flowchart LR
+    D[Deliberate working graph] --> S[Checkpoint]
+    S --> U[Optional native refresh]
+    U -->|rejection| R[Restore snapshot]
+    U -->|accepted| B[Separate bump commit]
+    R --> Q[Required qualification and quality]
+    B --> Q
+    F[Verified default-branch inventories] --> A[Fresh advisory scans]
+    A --> T[Aliases and inventory coverage]
+    T --> I[Update or promote existing issue]
+    T -->|complete matching scope| C[Resolve absent advisory]
 ```
-
-- **Red run:** I wrote the new tests before the implementation. Against the
-  unchanged production code, both test files failed at import because
-  `dependabotDependencyKey` and `splitLifecycleTrackedAlerts` did not exist yet.
-  Against the base, the Standards reviewer reports the behaviour tests "skips a
-  tracked advisory", "rust alerts match", "a failed listing fails closed" and "a
-  full listing page fails closed" as red.
-- **Guard check:** I removed the ecosystem half of the listing guard
-  temporarily. "an untracked ecosystem is filed even when the listing is
-  unreadable" failed, the only failure in its file. With the guard restored, all
-  pass.
 
 ## Acceptance Criteria
 
-<!-- vibe-spec-review inputs="diff+issue-body" -->
+No independent Spec review was run because this executor was instructed not to
+delegate. The following are implementation assessments, not reviewer verdicts.
 
-- **partial** — Use complete inventories and fresh advisory data on every
-  release-bound non-draft PR (unchanged lockfiles included) — evidence:
-  `worker/deno/tests/audit_config_test.ts` (earlier PRs),
-  `worker/deno/tests/alert_feed_template_test.ts::alert-feed lifecycle dedup - an alert with only a CVE id still reads the listing`
-  — reviewer: partial — reason: VibeCoder's own workflow is migrated, but the
-  reusable fleet patterns are not. The Rust fleet `cargo-audit` template still
-  runs plain `cargo audit`.
-- **partial** — File/reconcile one deduplicated issue per canonical upstream
-  advisory and affected dependency in each affected repo — evidence:
-  `worker/deno/lib/idle_task_templates/alert_feed_template.ts`,
-  `worker/deno/tests/alert_feed_template_test.ts::alert-feed lifecycle dedup - a CVE-only tracker suppresses the alert`
-  — reviewer: partial — reason: Dependabot is still read high/critical only and
-  does not feed the tracker. The deadline is a placeholder. Ecosystems other
-  than npm and Rust are never matched. An `alert-feed` issue filed before its
-  tracking issue exists is never reconciled.
-- **partial** — No available fix: report and create/update tracked issue, keep
-  it open, defer repair execution with a recheck date — evidence:
-  `worker/deno/lib/advisory_lifecycle.ts` (earlier PRs) — reviewer: partial —
-  reason: no safe removal or replacement is ever proposed. Promotion sets no
-  remediation deadline, and escalation is only text in the issue body.
-- **partial** — Tests: repeated observations dedup, cross-feed aliases,
-  unfixable finding passes advisory qualification but files issue — evidence:
-  `worker/deno/tests/alert_feed_template_test.ts::alert-feed lifecycle dedup - a CVE-only tracker suppresses the alert`,
-  `worker/deno/lib/alert_feeds/dependabot_alerts_test.ts::normaliseDependabotAlerts - collects GHSA, CVE and listed identifiers as advisory ids, one spelling each`
-  — reviewer: partial — reason: the deadline transition cannot be tested because
-  no deadline exists, and nothing is demonstrated on a representative Deno/Rust
-  fleet repo.
-- **partial** — A published patched version is not necessarily a suitable fix —
-  evidence: `worker/deno/lib/advisory_fix_suitability.ts` (earlier PRs) —
-  reviewer: partial — reason: no command reads an authorised emergency
-  exception, and the existing override rules have not been reconciled with the
-  owner.
-- **partial** — First reconcile the standards and agree any numerical
-  remediation deadlines with the owner; then implement the scanner/lifecycle
-  against that single contract — evidence: `CODING-STANDARDS.md` (fix-aware,
-  tracked-risk rule; earlier PRs) — reviewer: partial — reason: no issue comment
-  shows the owner agreeing numerical remediation deadlines, and the contract
-  defines none. Only the owner can supply them.
-- **partial** — Non-regression qualification is mandatory, not merely a
-  recommendation — evidence: `worker/deno/tests/advisory_qualify_test.ts`
-  (earlier PRs) — reviewer: partial — reason: it is enforced in VibeCoder's
-  required `gate` check only, not in the fleet templates. No unrelated PR has
-  yet been shown merging while its tracking issue stays open.
-- **unrequested** — `DEFAULT_TRUSTED_AUTHORS` exported from
-  `worker/deno/lib/advisory_track.ts` and the extracted `listTrackedAdvisories`
-  — reviewer: unrequested — reason: plumbing so the feed reuses the tracker's
-  listing and trusted logins instead of copying them. The reviewer found both
-  traceable.
+- **partial** — Use complete inventories and fresh advisory data on every release-bound non-draft PR (unchanged lockfiles included). Migrate VibeCoder's own audit workflow and reusable fleet patterns; run independent inventories/jobs in parallel; keep scheduled scans to detect disclosures between merges, never as a substitute for PR audit or a deployment gate. Distinguish scanner/registry errors or malformed results from successfully scanned no-fix advisories; errors fail closed. Prefer structured scanner output; do not blanket continue-on-error, ignore IDs indefinitely, or rely on free-text model guesses. — evidence: `worker/deno/tests/audit_config_test.ts`, `worker/deno/tests/advisory_qualify_test.ts`, `worker/deno/tests/osv_advisory_scan_test.ts` — reason: VibeCoder has the required check and parallel inventories; fleet workflow templates/ruleset migration and complete Cargo feature/exposure comparison remain unfinished.
+- **partial** — File/reconcile one deduplicated issue per canonical upstream advisory and affected dependency in each affected repo, including low/medium severity and confirmed no-fix cases; alias CVE/GHSA/RUSTSEC IDs, capture affected resolved versions/inventories, source URL, severity, exposure, first seen, verified fixed version (or explicitly none/unknown), fix availability date, remediation deadline per canonical policy, and next review. Reuse existing issues/markers and feeds, do not create an issue per PR or per scan; distinguish internal vulnerabilities and keep sensitive exploit/exposure detail private in public repos. Preserve least privilege: untrusted PR job read-only, issue writes via trusted reporting/scheduled service; no pull_request_target execution of untrusted code or token escalation. — evidence: `worker/deno/tests/advisory_track_test.ts`, `worker/deno/tests/alert_feed_template_test.ts`, `worker/deno/lib/alert_feeds/dependabot_alerts_test.ts` — reason: severity coverage, historical aliases, evidence and fail-closed histories are implemented; pre-existing alert-fingerprint issues are not adopted into the canonical lifecycle, internal/private feed reconciliation is incomplete, and separate writers can still race.
+- **partial** — No available fix: report and create/update tracked issue, keep it open, defer repair execution with a recheck date rather than burning agent tokens attempting the impossible. Recheck on subsequent scans/schedule; when a verified fix appears update the SAME issue, clear defer marker, assign actionable severity/priority and remediation deadline under agreed policy. Active exploitation/severe risk escalated for mitigation/owner review even without patch. A verified safe removal/replacement may be proposed and tested. Do not call unknown status no-fix. Fix available: enforce canonical pre-merge remediation rule; normal independent tests/reviews; no forced merges. Close only after fresh evidence default branch inventory is not affected (or verified non-exposure per policy), not just because a PR was opened or a feed became unavailable. — evidence: `worker/deno/tests/advisory_track_test.ts`, `worker/deno/tests/advisory_lifecycle_test.ts` — reason: fresh default-branch evidence, same-issue promotion and conservative closure are protected; priority automation, mitigation escalation beyond issue text and lifecycle integration of other feeds remain incomplete. Numerical deadlines are explicitly undefined under the current contract.
+- **partial** — Tests: repeated observations dedup, cross-feed aliases, unfixable finding passes advisory qualification but files issue, newly fixable promotes existing issue, deadline transition, mixed fixable/unfixable findings, unaffected versions, malformed/empty/unavailable feed, no stale results, PR unchanged-lock check required, concurrent filing, safe permissions, no duplicate post-merge validation. Retain SAST/secrets requirements and current supply-chain controls. Document migration and demonstrate on VibeCoder and a representative Deno/Rust fleet repo without blocking current AutoTrader deployment recovery. — evidence: the focused test files below and `docs/ADVISORY-LIFECYCLE.md` — reason: local deterministic Deno/Rust cases and workflow guards are covered; cross-writer concurrency, a policy-defined deadline transition and live fleet merge demonstrations are not established. The live OSV attempt failed closed.
 
 ## Standards Review
 
-<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
-
-- **violation** — docs promised a RUSTSEC match the code cannot make — evidence:
-  `docs/ADVISORY-LIFECYCLE.md`, `prompts/alert_feed/prompt.md`,
-  `worker/deno/lib/alert_feeds/dependabot_alerts.ts` — reason: fixed in this
-  diff. Each now says a tracker that lists the CVE but no GHSA id matches, and
-  that GitHub lists no RUSTSEC id.
-- **violation** — the run-summary note's ids were untested — evidence:
-  `worker/deno/lib/idle_task_templates/alert_feed_template.ts` — reason: fixed
-  in this diff. The CVE-only test asserts the full note, and "a hostile listed
-  identifier is scrubbed in the note" was added. Each test failed when its
-  behaviour was reverted.
-- **violation** — "de-duplicated" kept ids that differ only in case — evidence:
-  `worker/deno/lib/alert_feeds/dependabot_alerts.ts` — reason: fixed in this
-  diff. Ids are now compared on `normaliseAdvisoryId`, and the test expects one
-  spelling.
-- **violation** — earlier pass: compound listing guard tested on one half, a
-  "how" assertion on the listing call count, and a full-page test missing the
-  truncation rule — evidence: `worker/deno/tests/alert_feed_template_test.ts` —
-  reason: fixed in this diff.
-- **clean** — one owner per rule (`sharesAdvisory`, `normaliseAdvisoryId`,
-  `listTrackedAdvisories`); fail-closed listing guard on any recognised id;
-  untrusted fields through `inlineAlertField`; malformed `identifiers` ignored;
-  edited test expectations only add the new field, so no regression protection
-  is lost; Australian English.
+Independent Standards review was not run under the no-delegation executor
+constraint. Self-review checked secret-safe staging, least privilege, shared
+owners, additive persisted-marker compatibility, error causes/redaction,
+rollback state preservation and existing assertion protection. This is not an
+independent clean verdict.
 
 ## Test Plan
 
-- `worker/deno/tests/alert_feed_template_test.ts` — added tests that drive
-  `createAlertFeedTemplate(...).runTask` against a stateful fake of the
-  `gh issue` boundary (`makeIssueStore`). The fake accepts only the supported
-  `create` and `list` shapes, stores created issues per repository and derives
-  every listing from that state (`--label`, `--limit`). The tests assert the
-  resulting issues in the affected repository, not recorded calls. Tracker
-  bodies come from the real `renderTrackingMarker`.
-  - "skips a tracked advisory, files the rest": allowed control in the same run.
-  - "an untrusted tracker author does not suppress".
-  - "a different package does not suppress".
-  - "rust alerts match crates.io trackers".
-  - "advisory ids match case-insensitively".
-  - "a failed listing fails closed": asserts the `HTTP 502` cause and that the
-    repository holds no issue afterwards.
-  - "a full listing page fails closed": asserts `may be truncated`.
-  - "a listing just under the page limit is trusted".
-  - "an untracked ecosystem is filed even when the listing is unreadable" and
-    "an unrecognised advisory id is filed even when the listing is unreadable".
-  - Pure test "splitLifecycleTrackedAlerts - lowest issue number wins and order
-    is kept".
-  - The `dependabotAlert` helper now derives `advisoryIds` from the `ghsaId` a
-    test passes, so existing tests that override only `ghsaId` keep their
-    meaning. The only existing expectation that changed is noted under
-    `dependabot_alerts_test.ts` below.
-  - "a CVE-only tracker suppresses the alert": a rust alert with a GHSA and a
-    CVE against a `crates.io:serde` tracker whose aliases are only
-    `CVE-2026-1234` and `RUSTSEC-2026-0001`, with a control that is still filed.
-    It failed before the change (both alerts were filed).
-  - "a hostile listed identifier is scrubbed in the note": no `<!--` reaches the
-    run summary. It fails when `inlineAlertField` is removed from the note.
-  - "an alert with only a CVE id still reads the listing": `ghsaId` empty, a
-    failing listing, and the run fails closed. It failed before the change (`ok`
-    was true, because the listing was never read).
-- `worker/deno/lib/alert_feeds/dependabot_alerts_test.ts`: "collects GHSA, CVE
-  and listed identifiers as advisory ids, one spelling each" and "absent or
-  malformed advisory ids yield only what is present". Both failed before the
-  field existed. "maps every field" now also expects `advisoryIds`. This adds to
-  the expectation and removes nothing from it.
-- `worker/deno/tests/advisory_identity_test.ts::dependabotDependencyKey maps Dependabot ecosystems to lifecycle keys`
-  covers npm, `Rust` (case), pip and an empty package.
-- `worker/deno/tests/advisory_track_test.ts` passes unchanged, so moving the
-  listing into `listTrackedAdvisories` kept every message and its ordering.
-- `deno test --no-check -A` over `tests/alert_feed_template_test.ts`,
-  `tests/alert_feed_dedup_test.ts`, `tests/advisory_track_test.ts`,
-  `tests/advisory_identity_test.ts`,
-  `lib/alert_feeds/dependabot_alerts_test.ts`,
-  `tests/alert_fingerprint_grammar_test.ts` and
-  `tests/alert_issue_body_untrusted_fence_test.ts` (stdin from `/dev/null`): 132
-  passed, 0 failed. `deno check`, `deno lint` and `deno fmt` are clean on the
-  changed TypeScript files.
-- `./quality.sh < /dev/null` (before the `advisoryIds` increment; the worker
-  re-runs it on this head): passed (exit 0), including deno tests, lint, type
-  check, fmt, semgrep, gitleaks and markdownlint. Two checks were skipped by the
-  gate itself: config integration (no `.config.json`) and checkov (no checkov on
-  PATH; the CI checkov job stays authoritative).
+- Formatter, linter and type check passed for the 27 changed TypeScript files.
+  The focused unit command passed 628 tests across the 14 changed test files
+  and four existing Cargo/quality regression files on the final code head.
+- Selection and production wiring:
+  `worker/deno/tests/advisory_fix_suitability_test.ts`,
+  `worker/deno/tests/osv_advisory_scan_test.ts`,
+  `worker/deno/tests/advisory_qualify_test.ts` cover semantic ordering,
+  immature/unknown dates, existing scoped exception rules, later eligible
+  patches, vulnerable candidate exclusion and candidate verification outages.
+  “qualification reports the selected later eligible registry patch on unchanged
+  exposure” drives the qualifier; the tracker promotion test drives its caller.
+- Lifecycle and writer evidence:
+  `worker/deno/tests/advisory_lifecycle_test.ts`,
+  `worker/deno/tests/advisory_track_test.ts` cover legacy marker reads, historical
+  aliases, earliest first seen, same-issue promotion, default-byte mismatch,
+  branch advancement, missing fields, unknown visibility, public redaction,
+  matching/narrower coverage and failed scans. Existing closure fixtures now
+  supply verified scope; their resolution assertions remain. The invalid-alias
+  parser fixture retains a valid alias beside the invalid one, preserving the
+  original whole-marker refusal check after writer validation was added.
+- Feed handling:
+  `worker/deno/lib/alert_feeds/dependabot_alerts_test.ts`,
+  `worker/deno/tests/alert_feed_template_test.ts`,
+  `worker/deno/tests/alert_feed_dedup_test.ts` cover four severities, malformed
+  and blank responses, explicit empty arrays, failed/truncated histories,
+  confirmed issue URLs and write failures with allowed controls. The old
+  failed-history-as-empty expectation is intentionally replaced by refusal;
+  successful history/dedup assertions remain. Mixed severity fixtures now use
+  the API's `medium` value and retain the high/critical assertions.
+- Refresh and classification:
+  `worker/deno/tests/bump_age_audit_test.ts`,
+  `worker/deno/tests/bump_deps_test.ts`,
+  `worker/deno/tests/bump_deps_phase_test.ts`,
+  `worker/deno/tests/deno_path_docs_test.ts`,
+  `worker/deno/tests/failure_diagnosis_test.ts` cover mixed known/unknown ages,
+  real npm adapter failure causes, credential redaction, refused checkpoints,
+  deliberate staged/unstaged/untracked work, checkpoint-error redaction,
+  ignored state, staged renames,
+  script/age/commit failures and unexpected script commits. The interface rename
+  updates existing doubles without dropping assertions. The three prior
+  unknown-age pass expectations now refuse, as required by the unknown-result
+  policy. Existing age thresholds and internal exemptions remain protected.
+- Existing caller regressions passed:
+  `worker/deno/tests/cargo_candidate_eligibility_test.ts`,
+  `worker/deno/tests/advisory_yanked_retention_test.ts`,
+  `worker/deno/tests/quality_gate_bump_audit_history_test.ts`,
+  `worker/deno/tests/quality_gate_phase_bump_audit_test.ts`. The last two protect
+  the retained bump-revert/revalidation path and unrelated failure handling.
+- Workflow validation:
+  `worker/deno/tests/audit_config_test.ts` retains the existing permissions,
+  unchanged-lockfile qualification and no-post-merge guards; adds parallel
+  inventory, cancellation, exclusion and directory/environment
+  rejection cases. Corpus: all 16 workflow files on base and head were examined;
+  one is applicable and 15 explicitly not applicable. The base audit has five
+  missing matrix invariants, the head has none; observed false positives and
+  false negatives were zero for that known applicable case. File-scoped Actions
+  checks reported no findings for the changed audit workflow. No archive prose
+  corpus applies to this YAML validator.
+- Regression evidence: copied the current tests into a disposable worktree at
+  `origin/main` (`932c9d50dffd`) with base production code. New history,
+  selection, coverage and freshness cases failed there. A separate focused
+  rollback run reached the attempted refresh and reproduced `1.2.0` instead of
+  the saved deliberate `1.1.0` graph; the unexpected script commit was accepted
+  on base. Those cases pass on this branch. Failures from renamed old doubles
+  in the broad base run are not claimed as behavioural reproduction.
+- Rule/docs sweep checked dependency severity, optional refresh, publication
+  ordering and unknown-result wording across standards, injected coding/CI
+  prompts and operator docs. Related policy owners remain
+  `CODING-STANDARDS.md`, `SECURITY.md`, `prompts/coding_guidelines/prompt.md`
+  and `prompts/ci_fix/prompt.md`; #5751 already aligns their contract. Applied
+  the edited alert-feed rules to this diff and its examples: dependency
+  low/medium findings are included, code-scanning remains high/critical,
+  failed histories refuse filing, and unavailable feeds remain explicit notes.
+
+- `deno task pr-summary-check` passed closure, prompt scrubbing, result
+  placeholders and issue-reference checks. It blocked independent two-axis
+  review because no reviewer agents were run under the explicit no-delegation
+  instruction. Review provenance and verdicts were not fabricated.
+
+## Merge verification
+
+The full gate is not yet verified. Its first attempt timed out at 300 seconds;
+the second was stopped before completion to fix checkpoint-error redaction.
+CI and independent code review remain unverified. No merge, deployment, external
+fleet write or issue lifecycle change was performed.
+
+Skipped/not checked: independent reviews, successful live OSV qualification and
+fleet demonstrations. Remaining implementation risks are the fleet, feed and
+writer-concurrency gaps named above.
