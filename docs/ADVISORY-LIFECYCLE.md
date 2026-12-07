@@ -265,8 +265,8 @@ markers append `coverage`, a comma-separated list of SHA-256 digests of the
 inventory paths scanned. Digests preserve the coverage check without publishing
 private inventory paths. Old markers remain readable; while affected, their
 next verified scan migrates them in place. An absent coverage field is unknown
-and cannot authorise resolution. Values are
-quote-free and at most 200 characters. `parseTrackingMarker` reads only the
+and cannot authorise resolution. Original values are quote-free and at most
+200 characters; the optional coverage list is bounded to 16,384 characters. `parseTrackingMarker` reads only the
 first line, tolerates a trailing carriage return, and returns `null` for any
 malformed marker.
 

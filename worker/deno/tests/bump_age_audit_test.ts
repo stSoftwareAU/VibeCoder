@@ -30,6 +30,7 @@ import {
   unreadableBumpAgeAudit,
 } from "../lib/bump_age_audit.ts";
 import { pinnedVersion } from "../lib/bump_diff_scan.ts";
+import { fetchNpmTimeData } from "../lib/npm_package_age.ts";
 
 const NOW = new Date("2026-08-02T12:00:00Z");
 
@@ -831,4 +832,36 @@ Deno.test("a mixed eligible and unknown graph cannot pass age qualification", as
   );
   assertEquals(allowed.ok, true);
   assertEquals(allowed.indeterminate, []);
+});
+
+Deno.test("the bump audit retains the production npm adapter's HTTP failure cause", async () => {
+  const result = await auditBumpedSpecifiers([CHALK], 24, {
+    fetchPublishTime: async (spec) =>
+      (await fetchNpmTimeData(spec.name, {
+        fetchFn: () =>
+          Promise.resolve(new Response("unavailable", { status: 503 })),
+      }))[spec.version],
+    now: () => NOW,
+  });
+  assertEquals(result.ok, false);
+  assertStringIncludes(
+    result.reason,
+    "npm registry returned HTTP 503 for chalk",
+  );
+  assertEquals(result.indeterminate.map((v) => v.specifier), [CHALK]);
+});
+
+Deno.test("a refused registry lookup never writes its credential into the reason", async () => {
+  const credential = `ghp_${"a".repeat(36)}`;
+  const result = await auditBumpedSpecifiers([CHALK], 24, {
+    fetchPublishTime: () =>
+      Promise.reject(
+        new Error(`registry connection refused; token=${credential}`),
+      ),
+    now: () => NOW,
+  });
+  assertEquals(result.ok, false);
+  assertStringIncludes(result.reason, "registry connection refused");
+  assertEquals(result.reason.includes(credential), false);
+  assertStringIncludes(result.reason, "REDACTED");
 });
