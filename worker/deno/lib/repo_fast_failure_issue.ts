@@ -49,7 +49,6 @@ import {
   ALERT_DEDUP_JSON_FIELDS,
   type AlertDedupAuthorOptions,
   type AlertDedupRow,
-  parseIssueViewCommentRows,
   selectFleetAuthoredComments,
   selectFleetAuthoredMatches,
 } from "./alert_dedup_authors.ts";
@@ -67,6 +66,7 @@ import { escalateToHuman } from "./needs_human_escalation.ts";
 import { createGhEscalationClient } from "./gh_escalation_client.ts";
 import type { RepoFastFailurePolicy } from "./repo_fast_failure_tracker.ts";
 import type { Logger } from "../types.ts";
+import { fetchIssueCommentPages } from "./issue_comment_pages.ts";
 
 /** Marker prefix; the back-off body carries `<!-- VIBE_REPO_FAST_FAILURE:<repo> -->`. */
 export const REPO_FAST_FAILURE_MARKER_PREFIX = "VIBE_REPO_FAST_FAILURE";
@@ -147,6 +147,13 @@ export interface FastFailureCommentEvent {
   at: string;
   /** `<repo>#<issueNumber>` the failed run was claiming. */
   issue: string;
+  /** Absent on legacy comments; unknown phases retain their blocking effect. */
+  phase?: string;
+}
+
+/** An admin repair's refusal belongs to the finding, not the repository. */
+export function isActionScopedFailurePhase(phase: string | undefined): boolean {
+  return phase === "admin_only_repair";
 }
 
 /**
@@ -159,20 +166,135 @@ export function formatFastFailureCommentMarker(
   e: FastFailureCommentEvent,
 ): string {
   return `<!-- vibe-fast-failure host="${sanitiseMarkerValue(e.host)}" ` +
-    `at="${e.at}" issue="${sanitiseMarkerValue(e.issue)}" -->`;
+    `at="${sanitiseMarkerValue(e.at)}" issue="${
+      sanitiseMarkerValue(e.issue)
+    }"` +
+    (e.phase === undefined ? "" : ` phase="${sanitiseMarkerValue(e.phase)}"`) +
+    " -->";
 }
 
 /** The marker regex, anchored to the opener and closer of our own marker. */
 const FAST_FAILURE_COMMENT_MARKER_RE =
-  /<!-- vibe-fast-failure host="([^"]*)" at="([^"]*)" issue="([^"]*)" -->/;
+  /^<!-- vibe-fast-failure host="([^"]*)" at="([^"]*)" issue="([^"]*)"(?: phase="([^"]*)")? -->$/;
 
 /** Parse a fast-failure comment marker out of a comment body, if present. */
 export function parseFastFailureCommentMarker(
   body: string,
 ): FastFailureCommentEvent | undefined {
-  const match = FAST_FAILURE_COMMENT_MARKER_RE.exec(body ?? "");
+  const match = FAST_FAILURE_COMMENT_MARKER_RE.exec(
+    (body ?? "").split(/\r?\n/, 1)[0] ?? "",
+  );
   if (!match) return undefined;
-  return { host: match[1]!, at: match[2]!, issue: match[3]! };
+  return {
+    host: match[1]!,
+    at: match[2]!,
+    issue: match[3]!,
+    ...(match[4] === undefined ? {} : { phase: match[4] }),
+  };
+}
+
+/** The old writer put the phase before its quoted tool output on line two. */
+function legacyActionPhase(body: string): string | undefined {
+  const line = body.split(/\r?\n/, 2)[1] ?? "";
+  const prefix = "admin_only_repair after ";
+  if (!line.startsWith(prefix)) return undefined;
+  const end = line.indexOf("s: ", prefix.length);
+  if (end < 0) return undefined;
+  const seconds = line.slice(prefix.length, end);
+  return seconds.length > 0 && seconds.length < 20 &&
+      Number.isFinite(Number(seconds)) && Number(seconds) >= 0
+    ? "admin_only_repair"
+    : undefined;
+}
+
+/** Counts retain unknown events and separate proven action refusals. */
+export interface RepoFastFailureTally {
+  count: number;
+  repositoryCount: number;
+  actionScoped: number;
+}
+
+/** Read the full, author-verified tally; an unreadable page never clears a back-off. */
+export async function readRepoFastFailureTally(
+  repo: string,
+  diagnosticRepo: string,
+  issueNumber: number,
+  policy: RepoFastFailurePolicy,
+  now: number,
+  gh: (args: string[]) => Promise<string>,
+  authors: AlertDedupAuthorOptions,
+  log: (message: string) => void,
+): Promise<RepoFastFailureTally> {
+  const raw = await fetchIssueCommentPages(diagnosticRepo, issueNumber, gh);
+  const rows = raw.map((entry) => {
+    if (typeof entry !== "object" || entry === null) {
+      throw new Error("malformed fast-failure tally comment");
+    }
+    const row = entry as { body?: unknown; user?: { login?: unknown } };
+    if (typeof row.body !== "string") {
+      throw new Error("fast-failure tally comment missing body");
+    }
+    return {
+      body: row.body,
+      author: typeof row.user?.login === "string" ? row.user.login : null,
+    };
+  });
+  const verified = await selectFleetAuthoredComments(
+    rows.filter((row) =>
+      parseFastFailureCommentMarker(row.body) !== undefined ||
+      row.body.startsWith("<!-- vibe-fast-failure ")
+    ),
+    `repo-fast-failure tally ${repo}`,
+    authors,
+    log,
+  );
+  const tally = { count: 0, repositoryCount: 0, actionScoped: 0 };
+  for (const row of verified) {
+    const event = parseFastFailureCommentMarker(row.body);
+    if (!event) {
+      if (row.body.startsWith("<!-- vibe-fast-failure ")) {
+        throw new Error("malformed fast-failure tally marker");
+      }
+      continue;
+    }
+    if (!event.issue.startsWith(`${repo}#`)) {
+      throw new Error("fast-failure tally names a different repository");
+    }
+    const at = Date.parse(event.at) / 1000;
+    if (!Number.isFinite(at)) {
+      throw new Error("fast-failure tally timestamp is unreadable");
+    }
+    if (
+      isActionScopedFailurePhase(event.phase ?? legacyActionPhase(row.body))
+    ) {
+      tally.actionScoped++;
+      continue;
+    }
+    tally.repositoryCount++;
+    if (
+      at >= now - policy.windowSeconds &&
+      at <= now + CLOCK_SKEW_ALLOWANCE_SECONDS
+    ) tally.count++;
+  }
+  return tally;
+}
+
+/** Release only an ordinary tally whose threshold depended on action refusals. */
+export function tallyBackOffApplies(
+  body: string,
+  repo: string,
+  tally: RepoFastFailureTally,
+  policy: RepoFastFailurePolicy,
+): boolean {
+  if (!isRepoFastFailureIssue(body, repo)) return false;
+  const explanation = body.split("\n\n")[1] ?? "";
+  const ordinaryTally =
+    body.startsWith(`${formatRepoFastFailureMarker(repo)}\n\n`) &&
+    explanation.startsWith("**Backed off** at ") &&
+    explanation.includes(" fast failures across the fleet in the last ") &&
+    body.split("\n\n")[2] === formatRepoFastFailureTallyMarker(repo);
+  return !(ordinaryTally && tally.actionScoped > 0 &&
+    tally.repositoryCount < policy.threshold);
 }
 
 /** Tally issue body: marker first, then a short explanation of the design. */
@@ -220,6 +342,8 @@ export interface RecordRepoFastFailureTallyOptions
   failedIssueNumber: number;
   /** One-line reason; sanitised before it is posted. */
   reason: string;
+  /** Phase of the failed run; older callers and comments remain unknown. */
+  phase?: string;
   /** Host that recorded the fast failure. */
   machineId: string;
   policy: RepoFastFailurePolicy;
@@ -455,6 +579,7 @@ export async function recordRepoFastFailureTally(
       host: opts.machineId,
       at,
       issue: `${repo}#${opts.failedIssueNumber}`,
+      phase: opts.phase,
     });
     const commentBody = `${marker}\n${sanitiseReason(opts.reason)}`;
     try {
@@ -481,6 +606,7 @@ export async function recordRepoFastFailureTally(
     // 4. Count fleet-authored marker comments inside the window.
     let body: string;
     let count: number;
+    let tally: RepoFastFailureTally;
     try {
       const raw = await opts.ghFn([
         "issue",
@@ -496,27 +622,17 @@ export async function recordRepoFastFailureTally(
         comments?: unknown;
       };
       body = parsed.body ?? "";
-      // The marker predicate runs before the author check, so the discard
-      // log names a forged tally marker and not an ordinary comment
-      // (Issue #4357).
-      const rows = parseIssueViewCommentRows(parsed.comments).filter((row) =>
-        parseFastFailureCommentMarker(row.body) !== undefined
-      );
-      const verifiedRows = await selectFleetAuthoredComments(
-        rows,
-        `repo-fast-failure tally ${repo}`,
+      tally = await readRepoFastFailureTally(
+        repo,
+        targetRepo,
+        issueNumber,
+        opts.policy,
+        now,
+        opts.ghFn,
         opts,
         log,
       );
-      count = verifiedRows.filter((row) => {
-        const event = parseFastFailureCommentMarker(row.body);
-        if (!event) return false;
-        const at = Date.parse(event.at);
-        if (!Number.isFinite(at)) return false;
-        const atSeconds = at / 1000;
-        return atSeconds >= now - opts.policy.windowSeconds &&
-          atSeconds <= now + CLOCK_SKEW_ALLOWANCE_SECONDS;
-      }).length;
+      count = tally.count;
     } catch (err) {
       warn(
         `repo fast-failure tally count failed (${repo}, #${issueNumber}): ${err}`,
@@ -578,7 +694,7 @@ export async function recordRepoFastFailureTally(
       issueNumber,
       created,
       count,
-      backedOff: alreadyBackedOff,
+      backedOff: tallyBackOffApplies(body, repo, tally, opts.policy),
     });
   } catch (err) {
     // Belt and braces: the release path must never see an exception here.

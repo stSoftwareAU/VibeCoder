@@ -35,6 +35,7 @@ import { RULESET_CAPABLE } from "./worker_token_privilege_scanner.ts";
 import { escapeRegExp } from "./regexp_escape.ts";
 import { REPO_ADMIN_ACTION } from "./repo_settings_scanner.ts";
 import { classifyGitHubError, GitHubErrorCategory } from "./github_errors.ts";
+import { explainRulesetFailure } from "./ruleset_failure.ts";
 import {
   type HardenRepoOutcome,
   type HardenResult,
@@ -359,7 +360,9 @@ function refusalMessage(
 ): string {
   return `could not apply ${findingId}: ` +
     refused.map((r) =>
-      `${r.step.kind}: ${r.step.title}${r.detail ? ` — ${r.detail}` : ""}`
+      `${r.step.kind}: ${r.step.title}${
+        r.request ? ` (${r.request.method} ${r.request.endpoint})` : ""
+      }${r.detail ? ` — ${r.detail}` : ""}`
     ).join("; ");
 }
 
@@ -368,13 +371,14 @@ async function diagnoseRefusal(
   repo: string,
   refusal: HardenResult,
   deps: AdminRepairDeps,
+  planning = false,
 ): Promise<{ kind: AdminRepairBlockerKind; note: string }> {
   const endpoint = refusal.request?.endpoint ??
     (refusal.step.endpoint.startsWith("repos/") ||
         refusal.step.endpoint.startsWith("orgs/")
       ? refusal.step.endpoint
       : `repos/${repo}/${refusal.step.endpoint}`);
-  const readOnly = refusal.request?.method === "GET" ||
+  const readOnly = planning || refusal.request?.method === "GET" ||
     refusal.step.endpoint.startsWith("repos/");
   const fallback = refusal.refusal === "organisation-ruleset"
     ? "ruleset-inherited"
@@ -454,8 +458,8 @@ async function diagnoseRefusal(
     if (!list.ok) {
       // 403/404 alone cannot distinguish plan support from token visibility.
       const unsupported =
-        list.error.message.includes("Upgrade to GitHub Pro") ||
-        list.error.message.includes("not available on your plan");
+        explainRulesetFailure({ repo, error: list.error.message }).kind ===
+          "plan-required";
       return {
         kind: unsupported ? "rulesets-unsupported" : fallback,
         note:
@@ -540,11 +544,12 @@ async function planRefusalBlocker(
   refused: readonly HardenResult[],
   message: string,
   deps: AdminRepairDeps,
+  afterWrite = false,
 ): Promise<RepoAdminBlockedError> {
   const roleRead = await readTokenRole(repo, deps);
   const role = roleRead.ok ? roleRead.value.role : "unreadable";
   const diagnoses = await Promise.all(
-    refused.map((r) => diagnoseRefusal(repo, r, deps)),
+    refused.map((r) => diagnoseRefusal(repo, r, deps, true)),
   );
   const fingerprint = await sha256Hex(JSON.stringify({
     findingId,
@@ -559,7 +564,7 @@ async function planRefusalBlocker(
     ]),
   }));
   const known = unchangedBlocker(findingId, fingerprint, deps);
-  if (known) return known;
+  if (known && !afterWrite) return known;
   const roleNote = roleRead.ok
     ? `the worker's token has the ${role} permission on ${repo}`
     : roleRead.error.message;
@@ -572,7 +577,7 @@ async function planRefusalBlocker(
       diagnoses.map((d) => d.note).join("")
     }; ${roleNote}${
       lacksRole ? `; ${findingId} needs ${capable.join(" or ")}` : ""
-    }. No write was sent.`,
+    }. ${afterWrite ? "The write was not verified." : "No write was sent."}`,
     fingerprint,
   }, false);
 }
@@ -690,7 +695,32 @@ export async function repairAdminOnlyFinding(
   }
 
   const roleRead = await readTokenRole(repo, deps);
-  if (!roleRead.ok) return roleRead;
+  if (!roleRead.ok) {
+    const category = classifyGitHubError(roleRead.error.message).category;
+    if (
+      category !== GitHubErrorCategory.Permission &&
+      category !== GitHubErrorCategory.NotFound
+    ) return roleRead;
+    const fingerprint = await sha256Hex(
+      JSON.stringify({
+        findingId,
+        role: "unreadable",
+        steps: planned.map((
+          r,
+        ) => [r.step.method, r.step.endpoint, r.step.body ?? ""]),
+      }),
+    );
+    return {
+      ok: false,
+      error: unchangedBlocker(findingId, fingerprint, deps) ??
+        new RepoAdminBlockedError({
+          kind: "read-refused",
+          findingId,
+          fingerprint,
+          detail: roleRead.error.message + ". No write was sent.",
+        }, false),
+    };
+  }
   const { role, mappedRole } = roleRead.value;
 
   const fingerprint = await sha256Hex(JSON.stringify({
@@ -751,7 +781,18 @@ export async function repairAdminOnlyFinding(
   );
   if (left.length > 0) {
     if (left.every((r) => r.status !== "planned" && isRepoRefusal(r))) {
-      return await unverified(true);
+      return {
+        ok: false,
+        error: await planRefusalBlocker(
+          repo,
+          findingId,
+          capable,
+          left,
+          refusalMessage(findingId, left),
+          deps,
+          true,
+        ),
+      };
     }
     return {
       ok: false,

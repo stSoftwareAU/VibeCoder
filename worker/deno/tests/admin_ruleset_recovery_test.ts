@@ -50,6 +50,8 @@ function service(cache: string) {
     ruleset,
     listed: true,
     inherited: false,
+    orgError: undefined as Error | undefined,
+    branchEmpty: false,
     detailError: undefined as Error | undefined,
     listError: undefined as Error | undefined,
     refuseWrite: undefined as Error | undefined,
@@ -76,11 +78,25 @@ function service(cache: string) {
       );
       state.writes.push({ endpoint, body });
       if (state.refuseWrite) throw state.refuseWrite;
+      if (state.inherited) throw notFound();
       if (
-        state.inherited ||
-        endpoint !== `repos/${REPO}/rulesets/${state.ruleset.id}`
-      ) throw notFound();
-      state.ruleset = { ...state.ruleset, ...body };
+        args[method + 1] === "POST" && endpoint === `repos/${REPO}/rulesets` &&
+        !state.listed
+      ) {
+        state.ruleset = {
+          ...body,
+          id: 8,
+          source_type: "Repository",
+        } as RulesetSnapshot;
+        state.listed = true;
+        state.branchEmpty = false;
+      } else {
+        if (
+          args[method + 1] !== "PUT" ||
+          endpoint !== `repos/${REPO}/rulesets/${state.ruleset.id}`
+        ) throw notFound();
+        state.ruleset = { ...state.ruleset, ...body };
+      }
       if (state.verification404) state.detailError = notFound();
       return JSON.stringify(state.ruleset);
     }
@@ -114,7 +130,7 @@ function service(cache: string) {
     }
     if (endpoint === `repos/${REPO}/rules/branches/main`) {
       return JSON.stringify(
-        state.ruleset.rules?.map((rule) => ({
+        state.branchEmpty ? [] : state.ruleset.rules?.map((rule) => ({
           ...rule,
           ruleset_id: state.ruleset.id,
           ruleset_source_type: summary().source_type,
@@ -136,7 +152,19 @@ function service(cache: string) {
     if (
       endpoint === `orgs/repair-tests/rulesets/${state.ruleset.id}` &&
       state.inherited
-    ) return JSON.stringify({ ...state.ruleset, ...summary() });
+    ) {
+      if (state.orgError) throw state.orgError;
+      return JSON.stringify({ ...state.ruleset, ...summary() });
+    }
+    if (endpoint === `repos/${REPO}/topics`) {
+      return JSON.stringify({ names: [] });
+    }
+    if (endpoint === `repos/${REPO}/commits?sha=main&per_page=20`) {
+      return JSON.stringify([{
+        sha: "a".repeat(40),
+        commit: { message: "Fix parser (#12)" },
+      }]);
+    }
     throw notFound();
   };
   const repair = (knownBlockers: readonly RecordedAdminRepairBlocker[] = []) =>
@@ -160,7 +188,7 @@ function service(cache: string) {
         }
       },
     });
-  return { state, repair };
+  return { state, repair, gh, cache };
 }
 
 async function withService(
@@ -252,4 +280,137 @@ Deno.test("admin ruleset repair - list 403 and 404 remain unknown availability u
       assert(recovered.ok, recovered.ok ? "" : recovered.error.message);
     });
   }
+});
+
+Deno.test("admin ruleset repair - unavailable organisation settings stay blocked and a corrected inherited policy is observed", async () => {
+  await withService(async ({ state, repair }) => {
+    state.inherited = true;
+    state.orgError = new Error("gh: Forbidden (HTTP 403)");
+    const blocked = await repair();
+    assert(!blocked.ok && blocked.error instanceof RepoAdminBlockedError);
+    assertEquals(blocked.error.blocker.kind, "ruleset-inherited");
+    assertStringIncludes(
+      blocked.error.blocker.detail,
+      "GET orgs/repair-tests/rulesets/7",
+    );
+    assertStringIncludes(blocked.error.blocker.detail, "HTTP 403");
+    assertEquals(state.writes, []);
+    state.orgError = undefined;
+    state.ruleset.rules![0]!.parameters!.required_approving_review_count = 2;
+    const corrected = await repair([blocked.error.blocker]);
+    assert(corrected.ok, corrected.ok ? "" : corrected.error.message);
+    assertStringIncludes(corrected.value, "already holds");
+    assertEquals(state.writes, []);
+    assertEquals(
+      state.ruleset.rules![0]!.parameters!.required_approving_review_count,
+      2,
+    );
+  });
+});
+
+Deno.test("admin ruleset repair - a missing ruleset is created only on an observed PR-only branch and verified", async () => {
+  await withService(async ({ state, repair }) => {
+    state.listed = false;
+    state.branchEmpty = true;
+    const result = await repair();
+    assert(result.ok, result.ok ? "" : result.error.message);
+    assertStringIncludes(result.value, "Verified");
+    assertEquals(state.writes.map((w) => w.endpoint), [
+      `repos/${REPO}/rulesets`,
+    ]);
+    assertEquals(
+      state.ruleset.rules![0]!.parameters!.required_approving_review_count,
+      1,
+    );
+    assertEquals(state.ruleset.enforcement, "active");
+  });
+});
+
+Deno.test("admin ruleset repair - revoked permissions block without a write and restored permissions recover", async () => {
+  await withService(async ({ state, repair }) => {
+    state.admin = false;
+    const result = await repair();
+    assert(!result.ok && result.error instanceof RepoAdminBlockedError);
+    assertEquals(result.error.blocker.kind, "token-lacks-admin");
+    assertEquals(state.writes, []);
+    const saved = parseAdminRepairBlocker(
+      adminRepairBlockerComment(result.error.blocker),
+    );
+    assert(saved);
+    const unchanged = await repair([saved]);
+    assert(!unchanged.ok && unchanged.error instanceof RepoAdminBlockedError);
+    assertEquals(unchanged.error.unchanged, true);
+    state.admin = true;
+    const recovered = await repair([saved]);
+    assert(recovered.ok, recovered.ok ? "" : recovered.error.message);
+    assertEquals(state.writes.length, 1);
+  });
+});
+
+Deno.test("admin ruleset repair - a refused write keeps the failed PUT and an unreadable verification never completes", async () => {
+  for (const mode of ["403", "404", "verification"] as const) {
+    await withService(async ({ state, repair }) => {
+      state.verification404 = mode === "verification";
+      state.refuseWrite = mode === "verification"
+        ? undefined
+        : new Error(`gh: Not Found (HTTP ${mode})`);
+      const result = await repair();
+      assert(!result.ok && result.error instanceof RepoAdminBlockedError);
+      assertEquals(
+        result.error.blocker.kind,
+        mode === "verification" ? "read-refused" : "write-refused",
+      );
+      assertStringIncludes(
+        result.error.blocker.detail,
+        `${mode === "verification" ? "GET" : "PUT"} repos/${REPO}/rulesets/7`,
+      );
+      assertStringIncludes(
+        result.error.blocker.detail,
+        `HTTP ${mode === "verification" ? "404" : mode}`,
+      );
+      assertEquals(state.writes.length, 1);
+      assertEquals(
+        state.ruleset.rules![0]!.parameters!.required_approving_review_count,
+        mode === "verification" ? 1 : 0,
+      );
+    });
+  }
+});
+
+Deno.test("admin ruleset repair - planning recognises explicit plan support evidence instead of guessing from 403", async () => {
+  await withService(async ({ state, repair }) => {
+    // Observed gh output pinned in ruleset_failure_test.ts.
+    state.listError = new Error(
+      "HTTP 403: Upgrade to GitHub Pro or make this repository public to enable this feature.",
+    );
+    const result = await repair();
+    assert(!result.ok && result.error instanceof RepoAdminBlockedError);
+    assertEquals(result.error.blocker.kind, "rulesets-unsupported");
+    assertStringIncludes(result.error.blocker.detail, "Upgrade to GitHub Pro");
+    assertEquals(state.writes, []);
+    state.listError = undefined;
+    const allowed = await repair([result.error.blocker]);
+    assert(allowed.ok, allowed.ok ? "" : allowed.error.message);
+    assertEquals(state.writes.length, 1);
+  });
+});
+
+Deno.test("hardenRepo - a stale reference is refreshed within one apply pass", async () => {
+  await withService(async ({ state, gh, cache }) => {
+    state.staleOnce = true;
+    const result = await hardenRepo(REPO, {
+      apply: true,
+      onlyKinds: ["default-branch-approval"],
+      ghCommandFn: gh,
+      defaultBranchCachePath: cache,
+    });
+    assertEquals(result.results.map((r) => r.status), ["applied"]);
+    assertEquals(state.writes.map((w) => w.endpoint), [
+      `repos/${REPO}/rulesets/8`,
+    ]);
+    assertEquals(
+      state.ruleset.rules![0]!.parameters!.required_approving_review_count,
+      1,
+    );
+  });
 });

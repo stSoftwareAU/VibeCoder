@@ -46,7 +46,13 @@ import {
 } from "./primary_quota_latch.ts";
 import { isHostDiskFaultText } from "./host_fault.ts";
 import { atomicWrite } from "./file_utils.ts";
-import { REPO_FAST_FAILURE_MARKER_PREFIX } from "./repo_fast_failure_issue.ts";
+import {
+  isActionScopedFailurePhase,
+  isRepoFastFailureTallyIssue,
+  readRepoFastFailureTally,
+  REPO_FAST_FAILURE_MARKER_PREFIX,
+  tallyBackOffApplies,
+} from "./repo_fast_failure_issue.ts";
 import { redactedLineTail, redactedTail } from "./redacted_text.ts";
 import { withStateLock } from "./state_mutex.ts";
 import { getHostname } from "./worker_identity.ts";
@@ -96,10 +102,6 @@ const NOT_REPO_FAULT: ReadonlySet<FailureCategory> = new Set<FailureCategory>([
  * has its own failed-once ladder). It never counts as a repository fast
  * failure, so it cannot back the whole repository off.
  */
-const ACTION_SCOPED_PHASES: ReadonlySet<string> = new Set([
-  "admin_only_repair",
-]);
-
 /** One fast failure, as recorded on disk. */
 export interface RepoFastFailureEvent {
   /** Epoch seconds when the run was released. */
@@ -266,7 +268,7 @@ export function isFastFailure(
   policy: RepoFastFailurePolicy,
 ): boolean {
   if (
-    candidate.phase !== undefined && ACTION_SCOPED_PHASES.has(candidate.phase)
+    isActionScopedFailurePhase(candidate.phase)
   ) return false;
   if (hostDiskIsNotThisRepository(candidate)) return false;
   if (NOT_REPO_FAULT.has(candidate.category)) return false;
@@ -516,10 +518,7 @@ function pruneEvents(
   policy: RepoFastFailurePolicy,
 ): RepoFastFailureEvent[] {
   return [...events]
-    .filter((event) =>
-      event.at + policy.windowSeconds > nowSeconds &&
-      !ACTION_SCOPED_PHASES.has(event.phase)
-    )
+    .filter((event) => event.at + policy.windowSeconds > nowSeconds)
     .sort((a, b) => b.at - a.at)
     .slice(0, REPO_FAST_FAILURE_MAX_EVENTS);
 }
@@ -562,7 +561,8 @@ export function repoFastFailureState(
   nowSeconds: number,
   policy: RepoFastFailurePolicy,
 ): RepoFastFailureState {
-  const events = pruneEvents(record?.failures ?? [], nowSeconds, policy);
+  const events = pruneEvents(record?.failures ?? [], nowSeconds, policy)
+    .filter((event) => !isActionScopedFailurePhase(event.phase));
   const newest = events[0];
   const backedOff = events.length >= policy.threshold;
   // The count drops below the threshold when the threshold-th newest event
@@ -824,6 +824,8 @@ export interface FleetDiagnosticLookupOptions extends AlertDedupAuthorOptions {
   cache: FleetDiagnosticCache;
   /** Minimum seconds between searches of one owner; default REPO_FAST_FAILURE_DIAGNOSTIC_RECHECK_SECONDS. */
   recheckSeconds?: number;
+  /** Same policy as the local tracker and tally writer. */
+  policy?: RepoFastFailurePolicy;
   /** Every lookup failure is logged here: the worker carries on without fleet back-offs. */
   warn: (message: string) => void;
 }
@@ -962,6 +964,30 @@ export async function lookupFleetDiagnosticBackOffs(
         );
         const byRepo = new Map<string, FleetDiagnosticRef>();
         for (const row of verified) {
+          if (isRepoFastFailureTallyIssue(row.body, row.backedOffRepo)) {
+            try {
+              const policy = options.policy ?? resolveRepoFastFailurePolicy();
+              const tally = await readRepoFastFailureTally(
+                row.backedOffRepo,
+                row.diagnosticRepo,
+                row.number,
+                policy,
+                now,
+                options.ghCommandFn,
+                options,
+                options.warn,
+              );
+              if (
+                !tallyBackOffApplies(row.body, row.backedOffRepo, tally, policy)
+              ) continue;
+            } catch (error) {
+              options.warn(
+                `repo-fast-failure tally ${row.diagnosticRepo}#${row.number}: ${
+                  error instanceof Error ? error.message : String(error)
+                } — retaining the back-off; scope is unknown`,
+              );
+            }
+          }
           const existing = byRepo.get(row.backedOffRepo);
           if (existing && existing.diagnosticIssue <= row.number) continue;
           byRepo.set(row.backedOffRepo, {

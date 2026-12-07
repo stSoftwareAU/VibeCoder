@@ -1478,8 +1478,16 @@ export async function applyRepoSettingsPlan(
     const endpoint = step.endpoint
       ? `repos/${repo}/${step.endpoint}`
       : `repos/${repo}`;
+    let request: NonNullable<HardenResult["request"]> = {
+      method: step.method,
+      endpoint,
+    };
     try {
       if (step.preWrite) {
+        request = {
+          method: step.preWrite.method,
+          endpoint: `repos/${repo}/${step.preWrite.endpoint}`,
+        };
         await ghWrite(
           options.ghCommandFn,
           step.preWrite.method,
@@ -1487,6 +1495,7 @@ export async function applyRepoSettingsPlan(
           step.preWrite.body,
         );
       }
+      request = { method: step.method, endpoint };
       await ghWrite(options.ghCommandFn, step.method, endpoint, step.body);
       out.push({ step, status: "applied" });
     } catch (err) {
@@ -1506,7 +1515,7 @@ export async function applyRepoSettingsPlan(
       out.push({
         step,
         status: "failed",
-        request: { method: step.method, endpoint },
+        request,
         detail: err instanceof Error ? err.message : String(err),
       });
     }
@@ -1586,6 +1595,12 @@ async function applyRulesetReviews(
   step: HardenStep,
   gh: GhCommandFn,
 ): Promise<HardenResult> {
+  let request: NonNullable<HardenResult["request"]> = {
+    method: "GET",
+    endpoint: `repos/${repo}/rules/branches/${
+      encodeURIComponent(step.endpoint.replace(/^rulesets\//, ""))
+    }`,
+  };
   try {
     const branch = step.endpoint.replace(/^rulesets\//, "");
     // Every ruleset that puts a pull_request rule on the branch, read live:
@@ -1606,6 +1621,7 @@ async function applyRulesetReviews(
     const desired = JSON.parse(step.body ?? "{}") as Record<string, unknown>;
     const needing: RulesetSnapshot[] = [];
     for (const id of carriers) {
+      request = { method: "GET", endpoint: `repos/${repo}/rulesets/${id}` };
       const ruleset = JSON.parse(
         await gh(["api", `repos/${repo}/rulesets/${id}`]),
       ) as RulesetSnapshot;
@@ -1638,6 +1654,10 @@ async function applyRulesetReviews(
           ? { ...r, parameters: { ...(r.parameters ?? {}), ...desired } }
           : r
       );
+      request = {
+        method: "PUT",
+        endpoint: `repos/${repo}/rulesets/${ruleset.id}`,
+      };
       await ghWrite(
         gh,
         "PUT",
@@ -1660,6 +1680,7 @@ async function applyRulesetReviews(
     return {
       step,
       status: "failed",
+      request,
       detail: err instanceof Error ? err.message : String(err),
     };
   }
@@ -2061,6 +2082,12 @@ async function hardenRepoInto(
     return;
   }
   const branch = defaultBranch.value;
+  const strictRulesets = options.onlyKinds === undefined ||
+    options.onlyKinds.some((kind) =>
+      kind === "default-branch-approval" || kind === "ruleset-reviews" ||
+      kind === "default-branch-squash-only" ||
+      kind === "milestone-branch-create" || kind === "copilot-code-review"
+    );
 
   // Reads each surface; a failure is recorded and the surface left undefined.
   const read = async <T>(
@@ -2101,22 +2128,11 @@ async function hardenRepoInto(
     rules: await read(
       "ruleset-reviews",
       `repos/${repo}/rules/branches/${encodeURIComponent(branch)}`,
-      options.onlyKinds !== undefined &&
-        !options.onlyKinds.some((kind) =>
-          kind === "default-branch-approval" || kind === "ruleset-reviews" ||
-          kind === "default-branch-squash-only" ||
-          kind === "milestone-branch-create" || kind === "copilot-code-review"
-        ),
+      !strictRulesets,
     ),
   };
   // The repo's branch rulesets, each expanded (Issue #3912 follow-up): the
   // rulesets API takes a complete ruleset on write.
-  const strictRulesets = options.onlyKinds === undefined ||
-    options.onlyKinds.some((kind) =>
-      kind === "default-branch-approval" || kind === "ruleset-reviews" ||
-      kind === "default-branch-squash-only" ||
-      kind === "milestone-branch-create" || kind === "copilot-code-review"
-    );
   const readApi = async (endpoint: string): Promise<Result<unknown>> => {
     try {
       return { ok: true, value: JSON.parse(await gh(["api", endpoint])) };
