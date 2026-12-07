@@ -637,9 +637,14 @@ export async function recordRepoFastFailureTally(
         "body",
       ]);
       const parsed = JSON.parse(raw) as {
-        body?: string;
-      };
-      body = parsed.body ?? "";
+        body?: unknown;
+      } | null;
+      if (typeof parsed?.body !== "string") {
+        throw new Error(
+          `expected a string body for fast-failure tally ${targetRepo}#${issueNumber}`,
+        );
+      }
+      body = parsed.body;
       tally = await readRepoFastFailureTally(
         repo,
         targetRepo,

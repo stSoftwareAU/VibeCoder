@@ -931,7 +931,9 @@ Deno.test("recordRepoFastFailureTally - an unreadable body cannot report a repos
     formatRepoFastFailureTallyBody(REPO, POLICY)
   }`;
   for (
-    const payload of [null, {}, { body: null }, { body: 42 }, { body }, { body: "" }]
+    const payload of [{}, null, { body: null }, { body: 42 }, { body }, {
+      body: "",
+    }]
   ) {
     const stub = createGhStub();
     stub.seedIssue(77, body);
@@ -942,7 +944,9 @@ Deno.test("recordRepoFastFailureTally - an unreadable body cannot report a repos
         if (args[0] !== "issue" || args[1] !== "view") return response;
         const parsed = JSON.parse(response);
         delete parsed.body;
-        return JSON.stringify(payload === null ? null : { ...parsed, ...payload });
+        return JSON.stringify(
+          payload === null ? null : { ...parsed, ...payload },
+        );
       }),
       machineId: "host-a",
       nowSeconds: () => 1_800_000_000,
@@ -955,9 +959,9 @@ Deno.test("recordRepoFastFailureTally - an unreadable body cannot report a repos
       assertEquals(warnings, []);
     } else {
       assertEquals(result, { action: "suppressed", reason: "gh_failed" });
-      assert(warnings.some((message) =>
-        message.includes("expected a string body")
-      ));
+      assert(
+        warnings.some((message) => message.includes("expected a string body")),
+      );
     }
     assertEquals(stub.issues.get(77)!.body, body);
     assertEquals(stub.issues.get(77)!.comments.length, 1);
