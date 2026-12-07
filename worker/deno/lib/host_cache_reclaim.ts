@@ -241,8 +241,9 @@ export interface HostCacheReclaimResult {
   /** Bytes still missing to clear the floor; zero once the floor is cleared. */
   shortBytes: number;
   /**
-   * Set when the process table could not be read. Nothing was removed and the
-   * caller must report the failure, not treat the run as a quiet no-op.
+   * Set when the initial process table or a pre-removal refresh could not be
+   * read. No further cache is removed; earlier completed removals remain in
+   * `removed`. The caller must report the failure.
    */
   processTableError?: string;
 }
@@ -970,7 +971,8 @@ function usableProcessTable(lines: unknown): string[] {
  * of `headroomBytes` and `cargoHeadroomBytes` (Issue #4540). Then it removes
  * the oldest eligible caches first and stops once `freeBytes` plus the bytes
  * removed reaches the target. If the process table cannot be read,
- * it removes nothing and reports `processTableError`.
+ * it stops removals and reports `processTableError`; an initial failure
+ * removes nothing, while a later failure retains completed removals.
  *
  * @param options - The space figures, the age rule, the roots and protections
  * @param overrides - Any dependency to replace (the rest are the production ones)

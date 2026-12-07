@@ -250,7 +250,7 @@ export async function runSecurityFixDiscrimination(
   park?: (cwd: string) => Promise<string | null>,
 ): Promise<SecurityFixDiscrimination> {
   if (park !== undefined) return await runCitedTests(input, seams, park, park);
-  const holding = holdingInFlightPark();
+  const holding = holdingInFlightPark({ repositoryPath: input.repoPath });
   try {
     return await runCitedTests(
       input,

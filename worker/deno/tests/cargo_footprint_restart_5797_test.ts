@@ -13,6 +13,7 @@ import {
   BabysitterDiskPark,
   babysitterHostDiskAdmission,
 } from "../lib/fleet_babysitter_container.ts";
+import { withFileLock } from "../lib/file_lock.ts";
 import * as gate from "../lib/heavy_build_gate.ts";
 import { cargoTargetDirForCheckout } from "../lib/ephemeral_build_cache.ts";
 
@@ -116,7 +117,11 @@ Deno.test("separate worker admissions serialise against the shared ledger and re
       gate.heavyBuildAdmission(a, noCache, { hold: holdA }),
       other.heavyBuildAdmission(b, noCache, { hold: holdB }),
     ]);
-    assertEquals(results.map((r) => r.mode).sort(), ["build", "merge-only"]);
+    assertEquals(results.filter((r) => r.mode === "build").length, 1);
+    assertEquals(
+      results.some((r) => r.mode === "merge-only" || r.mode === "defer"),
+      true,
+    );
     gate.releaseCargoBuildHold(holdA);
     other.releaseCargoBuildHold(holdB);
     assertEquals(
@@ -149,7 +154,7 @@ Deno.test("separate worker admissions serialise against the shared ledger and re
 
 Deno.test("babysitter uses durable measured cargo headroom and shares worker reservations", async () => {
   const root = await Deno.makeTempDir({ prefix: "cargo-babysitter-5797-" });
-  const clone = `${root}/RustRepair`;
+  const clone = `${root}/temporary-repair-clone`;
   const noCache: gate.EphemeralRootDeps = {
     listTargetDirs: async () => [],
     removeDir: async () => {
@@ -176,7 +181,7 @@ Deno.test("babysitter uses durable measured cargo headroom and shares worker res
       '[package]\nname="fixture"\n',
     );
     await recordDurableCargoBuildFootprint(root, {
-      repository: "RustRepair",
+      repository: "MeasuredWorkspace",
       bytes: Math.round(42.1 * GB),
       measuredAt: Date.now(),
     });
@@ -197,8 +202,8 @@ Deno.test("babysitter uses durable measured cargo headroom and shares worker res
       timeoutMs: 60_000,
     }, deps);
     await admitted.release();
-    // At 100 GiB either build fits alone; the worker plus babysitter do not.
-    free = 100;
+    // At 110 GiB either build fits alone; the worker plus babysitter do not.
+    free = 110;
     gate.registerHeavyBuildDiskProbe(async () => ({
       status: {
         level: "ok",
@@ -490,6 +495,78 @@ Deno.test("malformed worker reservations fail admission loudly and removal resto
     );
     assertEquals(readCargoBuildFootprints(root), []);
   } finally {
+    gate.registerHeavyBuildDiskProbe(undefined);
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("busy admission transactions defer locally without consuming a hold", async () => {
+  const root = await Deno.makeTempDir({ prefix: "cargo-busy-5797-" });
+  const clone = `${root}/BusyRepo`;
+  const hold = gate.newCargoBuildHold(clone);
+  const deps: gate.EphemeralRootDeps = {
+    listTargetDirs: async () => [],
+    removeDir: async () => {
+      throw new Error("no cache");
+    },
+    nowMs: Date.now,
+  };
+  try {
+    await Deno.mkdir(clone);
+    await Deno.writeTextFile(
+      `${clone}/Cargo.toml`,
+      '[package]\nname="fixture"\n',
+    );
+    await Deno.mkdir(`${root}/host-disk-reservations`);
+    gate.registerHeavyBuildDiskProbe(
+      async () => ({
+        status: {
+          level: "ok",
+          availableBytes: 200 * GB,
+          totalBytes: 460.4 * GB,
+          source: "launch-baseline",
+          detail: "host",
+        },
+        floorBytes: 46 * GB,
+        trimRefused: true,
+      }),
+      root,
+    );
+    await withFileLock(
+      `${root}/host-disk-reservations/admission.lock`,
+      async () => {
+        const result = await gate.heavyBuildAdmission(clone, deps, { hold });
+        assertEquals(result.mode, "defer");
+        if (result.mode === "defer") {
+          assertStringIncludes(result.reason, "defer locally");
+        }
+        await assertRejects(
+          () =>
+            babysitterHostDiskAdmission({
+              containerName: "busy-repair",
+              clone,
+              timeoutMs: 60_000,
+            }, {
+              measure: async () => ({
+                availableBytes: 200 * GB,
+                totalBytes: 460.4 * GB,
+                usedBytes: 260.4 * GB,
+              }),
+              floor: async () => 46 * GB,
+              holdsCargo: async () => true,
+              reservationDir: async () => `${root}/host-disk-reservations`,
+            }),
+          BabysitterDiskPark,
+          "admission is busy",
+        );
+      },
+    );
+    assertEquals(
+      (await gate.heavyBuildAdmission(clone, deps, { hold })).mode,
+      "build",
+    );
+  } finally {
+    gate.releaseCargoBuildHold(hold);
     gate.registerHeavyBuildDiskProbe(undefined);
     await Deno.remove(root, { recursive: true });
   }

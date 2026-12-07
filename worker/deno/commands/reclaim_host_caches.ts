@@ -271,7 +271,7 @@ export async function runReclaimHostCaches(
     protect,
   }, reclaimDeps);
 
-  if (result.processTableError !== undefined) {
+  if (result.processTableError !== undefined && result.removed.length === 0) {
     // Nothing was removed, so the host is still below its floor. Sizing the
     // largest directories does not need the process table, and run.sh reads
     // the `largest host directories:` line before it checks the exit status,
@@ -306,7 +306,10 @@ export async function runReclaimHostCaches(
       );
     }
   }
-  if (!short && result.removed.length === 0 && !result.diskProbeError) {
+  if (
+    !short && result.removed.length === 0 && !result.diskProbeError &&
+    !result.processTableError
+  ) {
     // A routine sweep that found nothing idle long enough: one line, not a
     // list of every cache it kept, because it runs on every launch.
     return {
@@ -359,6 +362,12 @@ export async function runReclaimHostCaches(
     );
   }
 
+  if (result.processTableError) {
+    lines.push(
+      `process table recheck failed — stopped removing caches: ${result.processTableError}`,
+    );
+  }
+
   let largest: HostDirectorySize[] | undefined;
   if (
     (result.measuredFreeBytesAfter ?? result.freeBytesAfter) <
@@ -379,5 +388,9 @@ export async function runReclaimHostCaches(
     shortBytes: result.shortBytes,
     ...(largest ? { largest } : {}),
   };
-  return { success: !result.diskProbeError, message: tagged(lines), data };
+  return {
+    success: !result.diskProbeError && !result.processTableError,
+    message: tagged(lines),
+    data,
+  };
 }

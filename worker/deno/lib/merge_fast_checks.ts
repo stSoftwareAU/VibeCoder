@@ -698,7 +698,9 @@ export async function verifyMergeBeforePush(
 
   // Issue #5797: each checkout this verification admits keeps its cargo headroom
   // held until it returns, across repair rounds and the nested repair agent.
-  const holding = holdingInFlightPark();
+  const holding = holdingInFlightPark({
+    log: (level, line) => logger[level](line),
+  });
   const park = opts.park ?? holding.park;
   try {
     for (;;) {

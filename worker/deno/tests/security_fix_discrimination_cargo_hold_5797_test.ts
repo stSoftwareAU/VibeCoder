@@ -30,9 +30,11 @@ import {
   type HeavyBuildDiskReading,
   newCargoBuildHold,
   parkInFlightBuild,
+  recordCargoBuildFootprint,
   registerHeavyBuildDiskProbe,
   releaseCargoBuildHold,
 } from "../lib/heavy_build_gate.ts";
+import { cargoTargetDirForCheckout } from "../lib/ephemeral_build_cache.ts";
 import {
   NO_HOST_GIT_CONFIG,
   NO_HOST_HOOKS_ARGS,
@@ -317,6 +319,57 @@ Deno.test("discrimination hold - a healthy host admits a competing cargo lane wh
         gate.resolve();
         await run.catch(() => undefined);
         releaseCargoBuildHold(holdOther);
+      }
+    });
+  });
+});
+
+Deno.test("discrimination disposable checkout inherits its source repository's measured headroom", async () => {
+  await withFixture(async ({ root, other, tmp }) => {
+    const measured = await recordCargoBuildFootprint(root, {
+      ...emptyRoot(),
+      listTargetDirs: async () => [{
+        path: cargoTargetDirForCheckout(root),
+        bytes: 42.1 * GB,
+        lastWriteMs: NOW,
+      }],
+    });
+    assertEquals(measured.measured, true);
+    await armed({ gb: 100 }, async () => {
+      const started = Promise.withResolvers<void>();
+      const complete = Promise.withResolvers<void>();
+      let first = true;
+      const run = runSecurityFixDiscrimination(
+        input(root),
+        seamsWithCargo(async (cwd) => {
+          if (first) {
+            first = false;
+            started.resolve();
+            await complete.promise;
+          }
+          return await markerCargo(cwd);
+        }, tmp),
+      );
+      try {
+        await Promise.race([
+          started.promise,
+          run.then((verdict) => {
+            throw new Error(
+              `cited cargo test did not start: ${JSON.stringify(verdict)}`,
+            );
+          }),
+        ]);
+        const competing = await parkInFlightBuild(other, emptyRoot());
+        assertStringIncludes(
+          competing ?? "admitted",
+          "42.1 GB of headroom held",
+        );
+        complete.resolve();
+        assertEquals((await run).kind, "checked");
+        assertEquals(await parkInFlightBuild(other, emptyRoot()), null);
+      } finally {
+        complete.resolve();
+        await run;
       }
     });
   });

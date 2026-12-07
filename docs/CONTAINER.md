@@ -1981,7 +1981,7 @@ build artefacts.
   also publishes each invocation's hold into the existing
   `host-disk-reservations` directory in the mounted host log directory.
   Worker and babysitter admissions serialise the read/admit/write transaction
-  with `admission.lock`. Other workers subtract those holds and protect their
+  with `admission.lock`; a busy transaction defers a new start locally. Other workers subtract those holds and protect their
   checkout caches; babysitter starts count them alongside repair reservations.
   Only babysitter reservations can explain a below-floor dip. Normal completion
   removes the invocation's own record; a crashed worker's record expires after
@@ -2000,14 +2000,16 @@ build artefacts.
   be read, never 0 GB). A repository whose build left more than 25 GB needs that
   much headroom from then on, in every lane and in the shared clone the scan
   reads (the repository's headroom: 25 GB, or its measured footprint if larger,
-  keyed by the checkout path's final segment), for its own admission, its hold and the issue scan's
+  keyed by the checkout path's final segment; disposable discrimination
+  checkouts use their source repository), for its own admission, its hold and the issue scan's
   dry run, so a build that outgrew the default is not started again on
   the same space and the scan defers it locally. The largest figure is kept
   in `<host log directory>/cargo-build-footprints-v1.json`, so it survives
   restarts and is shared with the host reclaim command and babysitter. Updates
   use the existing file lock and atomic writer. The launcher reclaim uses the
   largest persisted repository reading; babysitter cargo repairs use their
-  clone's repository reading plus their container footprint. A high water has
+  largest persisted reading plus their container footprint (their disposable
+  clone name does not identify a repository). A high water has
   no automatic expiry: a smaller later build does not erase the larger observed
   requirement. Admission names its age and says current growth is unmeasured.
   Existing cache bytes still count towards headroom, capped at the requirement;

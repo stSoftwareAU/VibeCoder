@@ -2577,3 +2577,42 @@ Deno.test("reclaim stops with a reported failure if process revalidation becomes
     );
   });
 });
+
+Deno.test("command reports completed removals when a later process recheck fails", async () => {
+  await withRoot(async (root) => {
+    const first = await makeCache(root, "first", { ageMs: VERY_STALE_MS });
+    const second = await makeCache(root, "second", { ageMs: STALE_MS });
+    const config = await writeConfig(root, {
+      host_cache_reclaim_roots: [root],
+    });
+    let removedFirst = false;
+    const result = await runReclaimHostCaches(
+      { config, "free-kb": "0", "floor-kb": String(10 * KIB_PER_GIB) },
+      commandDeps(root, {
+        processSnapshot: async () => {
+          if (removedFirst) {
+            throw new Error("process table lost after first removal");
+          }
+          return await NO_PROCESSES();
+        },
+        remove: async (path) => {
+          await Deno.remove(path, { recursive: true });
+          removedFirst = true;
+        },
+      }),
+    );
+    assertEquals(result.success, false);
+    assertEquals(result.data?.removed.map((r) => r.path), [first]);
+    assertEquals(await exists(first), false);
+    assertEquals(await exists(second), true);
+    assertStringIncludes(
+      result.message,
+      "process table recheck failed — stopped removing caches",
+    );
+    assertStringIncludes(
+      result.message,
+      "process table lost after first removal",
+    );
+    assertEquals(result.message.includes("removed nothing"), false);
+  });
+});
