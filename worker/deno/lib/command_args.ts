@@ -1,5 +1,5 @@
 /**
- * Command argument parsing, types and validation (Issue #630).
+ * Command argument parsing, types and validation shared with workflow checks.
  *
  * Provides typed argument interfaces for each command and validation
  * functions that return Result types for consistent error handling.

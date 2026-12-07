@@ -227,3 +227,15 @@ paths = [
   # a path allowlist clears it.
   '''worker/deno/tests/gh_body_redaction_input_escaping_5416_test\.ts''',
 ]
+
+# The native bundle puts these PEM-header validation constants on one line.
+# Only this exact non-key match is exempt; other secrets on that line still scan.
+[[rules]]
+id = "private-key"
+
+[[rules.allowlists]]
+description = "Exact bundled PEM-header validation constants (Issue #5717)"
+regexTarget = "match"
+regexes = [
+  '''^-----BE[G]IN RSA PRIVATE KEY-----",n="-----END RSA PRIVATE KEY-----",r=e\.includes\(t\),o=e\.includes\("-----BE[G]IN PRIVATE KEY-----$''',
+]

@@ -17,6 +17,7 @@ import {
   type FixSuitability,
   type SuitabilityInput,
 } from "../lib/advisory_fix_suitability.ts";
+import { parseSemver } from "../lib/osv_advisory_scan.ts";
 
 function input(over: Partial<SuitabilityInput>): SuitabilityInput {
   return {
@@ -28,6 +29,17 @@ function input(over: Partial<SuitabilityInput>): SuitabilityInput {
     ...over,
   };
 }
+
+Deno.test("the existing semver API rejects hostile numeric and prerelease tails", () => {
+  assertEquals(parseSemver(`${"9".repeat(100000)}!`), null);
+  assertEquals(parseSemver(`1.2.3-${"a".repeat(100000)}!`), null);
+  assertEquals(parseSemver("1.2.3-rc.1"), {
+    major: 1,
+    minor: 2,
+    patch: 3,
+    pre: ["rc", "1"],
+  });
+});
 
 const youngPatch = {
   version: "1.2.4",

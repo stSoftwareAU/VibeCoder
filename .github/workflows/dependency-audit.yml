@@ -81,7 +81,7 @@ on:
 permissions:
   contents: read
 
-# Issue #2972: superseded pull_request and push runs are cancelled. Only the
+# Issue #5717: superseded pull_request and push runs are cancelled. Only the
 # latest commit's result matters for a check, so a per-event, per-ref group
 # stops rapid pushes spawning parallel, redundant runs. Scheduled and manual
 # runs are never cancelled, because they run `advisory-tracking`, which a
