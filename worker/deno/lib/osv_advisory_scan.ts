@@ -241,13 +241,26 @@ function parseVuln(requestedId: string, body: unknown): VulnRecord {
     const ranges = (entry.ranges ?? []) as unknown[];
     const fixed: string[] = [];
     for (const [r, range] of ranges.entries()) {
-      if (!isRecord(range) || !Array.isArray(range.events)) {
-        throw malformed(what, `affected[${i}].ranges[${r}].events`);
+      const field = `affected[${i}].ranges[${r}].events`;
+      if (
+        !isRecord(range) || !Array.isArray(range.events) ||
+        range.events.length === 0
+      ) {
+        throw malformed(what, field);
       }
+      let introduced = false;
       for (const event of range.events as unknown[]) {
-        if (!isRecord(event)) {
-          throw malformed(what, `affected[${i}].ranges[${r}].events`);
+        if (!isRecord(event)) throw malformed(what, field);
+        const kinds = ["introduced", "fixed", "last_affected", "limit"].filter((
+          kind,
+        ) => kind in event);
+        if (
+          kinds.length !== 1 || typeof event[kinds[0]!] !== "string" ||
+          event[kinds[0]!] === ""
+        ) {
+          throw malformed(what, field);
         }
+        if (kinds[0] === "introduced") introduced = true;
         if (event.fixed !== undefined) {
           if (typeof event.fixed !== "string") {
             throw malformed(what, `affected[${i}].ranges[${r}].events.fixed`);
@@ -255,6 +268,7 @@ function parseVuln(requestedId: string, body: unknown): VulnRecord {
           fixed.push(event.fixed);
         }
       }
+      if (!introduced) throw malformed(what, field);
     }
     const key = `${ecosystemKey}:${name}`;
     const list = affected.get(key) ?? [];

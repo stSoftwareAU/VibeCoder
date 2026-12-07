@@ -160,6 +160,46 @@ Deno.test("scan with no vulnerabilities is complete and empty", async () => {
   assertEquals(scan, { kind: "complete", findings: [] });
 });
 
+Deno.test("malformed OSV range events cannot qualify as confirmed no-patch", async () => {
+  // OSV schema: events are non-empty, contain introduced, and name one event kind.
+  for (
+    const events of [[], [{}], [{ fixed: "4.17.21" }], [{
+      introduced: "0",
+      fixed: "4.17.21",
+    }], [{ introduced: "0" }, { typo: "4.17.21" }]]
+  ) {
+    const osv = fakeOsv({
+      hits: { "lodash@4.17.20": [GHSA] },
+      vulns: { [GHSA]: vuln(GHSA, "lodash", events) },
+    });
+    const result = await scanPackagesWithOsv(
+      [pkg("lodash", "4.17.20")],
+      OPTIONS,
+      deps(osv.fetch, { lodash: { "4.17.21": "2026-01-01T00:00:00Z" } }),
+    );
+    assertStringIncludes(failedReason(result), "affected[0].ranges[0].events");
+  }
+  const valid = fakeOsv({
+    hits: { "lodash@4.17.20": [GHSA] },
+    vulns: { [GHSA]: vuln(GHSA, "lodash", [{ introduced: "0" }]) },
+  });
+  const result = await scanPackagesWithOsv(
+    [pkg("lodash", "4.17.20")],
+    OPTIONS,
+    deps(valid.fetch),
+  );
+  assertEquals(result.kind, "complete");
+  if (result.kind === "complete") {
+    assertEquals(result.findings[0]!.suitability, {
+      kind: "no-suitable-fix",
+      reason: "no-patch",
+      candidate: null,
+      candidatePublishedAt: null,
+      eligibleAt: null,
+    });
+  }
+});
+
 Deno.test("an old eligible fix is suitable, with severity and source details", async () => {
   const osv = fakeOsv({
     hits: { "lodash@4.17.20": [GHSA] },
@@ -307,7 +347,11 @@ Deno.test("a registry time-data rejection with a minimum age gives unknown", asy
 Deno.test("an advisory that does not name the package gives unknown fix status", async () => {
   const osv = fakeOsv({
     hits: { "lodash@4.17.20": [GHSA] },
-    vulns: { [GHSA]: vuln(GHSA, "some-other-package", [{ fixed: "1.0.1" }]) },
+    vulns: {
+      [GHSA]: vuln(GHSA, "some-other-package", [{ introduced: "0" }, {
+        fixed: "1.0.1",
+      }]),
+    },
   });
   const scan = await scanPackagesWithOsv(
     [pkg("lodash", "4.17.20")],
@@ -414,7 +458,9 @@ Deno.test("a next_page_token fails the scan as unsupported", async () => {
 Deno.test("a malicious-package MAL- record fails the scan naming the id and package", async () => {
   const osv = fakeOsv({
     hits: { "evil-pkg@1.0.0": ["MAL-2026-0001"] },
-    vulns: { "MAL-2026-0001": vuln("MAL-2026-0001", "evil-pkg", []) },
+    vulns: {
+      "MAL-2026-0001": vuln("MAL-2026-0001", "evil-pkg", [{ introduced: "0" }]),
+    },
   });
   const scan = await scanPackagesWithOsv(
     [pkg("evil-pkg", "1.0.0")],
@@ -516,7 +562,9 @@ Deno.test("an unknown member outranks a suitable member in the same group", asyn
         [{ introduced: "0" }, { fixed: "4.17.21" }],
         { aliases: [CVE] },
       ),
-      [GHSA_2]: vuln(GHSA_2, "other-package", [{ fixed: "9.9.9" }], {
+      [GHSA_2]: vuln(GHSA_2, "other-package", [{ introduced: "0" }, {
+        fixed: "9.9.9",
+      }], {
         aliases: [CVE],
       }),
     },

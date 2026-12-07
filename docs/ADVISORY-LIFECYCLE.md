@@ -83,6 +83,10 @@ Behaviour of each job:
   have no advisory feed. Both commands report how many there are as not covered
   by any feed, never as clean: `advisory-qualify` in its verdict and job
   summary, `advisory-track` in its result message.
+- OSV range events must be non-empty, include an `introduced` event and name
+  exactly one recognised event kind per event, following the
+  [OSV schema](https://github.com/ossf/osv-schema/blob/main/validation/schema.json).
+  Malformed events fail the scan instead of qualifying as confirmed no-patch.
 - `Cargo.lock` is scanned through the OSV `crates.io` ecosystem. Cargo has no
   native minimum release age, so the caller passes it explicitly
   (`--minimum-age-hours` for `advisory-qualify`, `--cargo-minimum-age-hours` for
