@@ -370,7 +370,8 @@ with repository-level protection; the existing token must authorise that
 write and a fresh observation must verify it. A 403/404
 alone leaves access or availability unknown; a fresh complete list can
 confirm a vanished id, and GitHub's explicit plan-limit message can identify
-unsupported rulesets. Inaccessible settings remain blocked. The finding's
+unsupported rulesets on a read or write, even when a later diagnostic read
+succeeds. Inaccessible settings remain blocked. The finding's
 worker-authored blocker comment is reused while its fingerprint is unchanged
 and younger than seven days; changed read evidence, planned writes or token
 role allow a fresh decision. Historical comments remain after recovery.

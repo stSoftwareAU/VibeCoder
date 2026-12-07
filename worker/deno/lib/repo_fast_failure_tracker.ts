@@ -897,8 +897,9 @@ function parseFleetSearchRows(raw: string): FleetSearchRow[] | null {
  * the fleet honours a diagnostic any host has filed — not only the host
  * whose own sidecar recorded the failures.
  *
- * One `gh` call per owner per `recheckSeconds`, cached across calls within a
- * process. A failed lookup never throws: it falls back to the last good
+ * One `gh search` per owner per `recheckSeconds`, plus bounded comment reads
+ * for matched fleet tallies, cached across calls within a process. A failed
+ * lookup never throws: it falls back to the last good
  * result when one exists, or reports the owner's fleet state as unknown.
  *
  * A failure is a degraded-but-continuing case (only this host's own back-offs

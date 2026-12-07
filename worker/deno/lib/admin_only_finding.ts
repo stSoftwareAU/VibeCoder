@@ -409,6 +409,16 @@ async function diagnoseRefusal(
     };
   }
   const idMatch = /^rulesets\/(\d+)$/.exec(relative);
+  if (
+    (relative === "rulesets" || idMatch) &&
+    explainRulesetFailure({ repo, error: refusal.detail ?? "" }).kind ===
+      "plan-required"
+  ) {
+    return {
+      kind: "rulesets-unsupported",
+      note: "; GitHub explicitly identified a rulesets plan limitation",
+    };
+  }
   if (idMatch) {
     const path = `repos/${repo}/rulesets/${idMatch[1]}`;
     const read = await deps.readGitHub(path);

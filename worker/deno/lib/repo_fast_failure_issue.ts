@@ -160,8 +160,8 @@ export function isActionScopedFailurePhase(phase: string | undefined): boolean {
 /**
  * The marker a fast-failure tally comment carries.
  *
- * `host` and `issue` are sanitised against an allowlist so neither can break
- * out of the attribute or the comment itself.
+ * Every attribute is sanitised against an allowlist so none can break out
+ * of the attribute or the comment itself.
  */
 export function formatFastFailureCommentMarker(
   e: FastFailureCommentEvent,

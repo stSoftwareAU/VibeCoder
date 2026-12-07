@@ -678,6 +678,42 @@ Deno.test("repairAdminOnlyFinding #5727 - a refused PUT of an organisation rules
   assertEquals(flagged.blocker.kind, "ruleset-inherited");
 });
 
+Deno.test("repairAdminOnlyFinding #5727 - explicit write limitations survive successful diagnostic reads", async () => {
+  // Observed rulesets write response also used by ruleset_failure_test.ts.
+  const cause =
+    "HTTP 403: Upgrade to GitHub Pro or make this repository public to enable this feature.";
+  for (
+    const s of [
+      rulesetStep("POST", "rulesets"),
+      rulesetStep("PUT", "rulesets/7"),
+    ]
+  ) {
+    const error = await blocked({
+      plans: [[planned(s)]],
+      apply: [refusedWrite(s, cause)],
+      reads: {
+        "repos/o/r/rulesets": { ok: true, value: [] },
+        "repos/o/r/rulesets/7": {
+          ok: true,
+          value: { id: 7, source_type: "Repository" },
+        },
+      },
+    });
+    assertEquals(error.blocker.kind, "rulesets-unsupported");
+    assertStringIncludes(error.blocker.detail, cause);
+    const allowed = await repairAdminOnlyFinding(
+      "o/r",
+      RULESET_BODY,
+      makeDeps({
+        plans: [[planned(s)], []],
+        apply: [{ step: s, status: "applied" }],
+      }),
+    );
+    assert(allowed.ok);
+    assertStringIncludes(allowed.value, "Verified by a fresh read-only plan");
+  }
+});
+
 Deno.test("repairAdminOnlyFinding #5727 - a refused POST keeps an ambiguous 404 unknown and confirms a missing ruleset from the list", async () => {
   const s = rulesetStep("POST", "rulesets");
   const unsupported = await blocked({
