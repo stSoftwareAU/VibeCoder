@@ -563,7 +563,9 @@ includes deliberate PR dependency changes. The age audit refuses unknown npm,
 JSR and crates.io publication dates as well as immature releases, retaining a
 redacted registry error cause when one was supplied. A script, age or commit rejection
 restores the saved graph; an unreadable working tree, changed HEAD during
-restoration or failed restoration stops the run. Ignored files, other branches,
+restoration or failed restoration stops the run. A script that commits or changes HEAD
+also fails before its graph can bypass the age audit; those commits are
+preserved for diagnosis. Ignored files, other branches,
 stashes, reflogs and local configuration are not cleaned or reset.
 
 The optional bump remains its own commit. The existing quality fallback reverts

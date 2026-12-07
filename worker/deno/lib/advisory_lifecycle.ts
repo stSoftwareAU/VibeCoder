@@ -146,7 +146,9 @@ export function renderTrackingMarker(
   }"${
     t.coverage === undefined ? "" : ` coverage="${t.coverage.join(",")}"`
   } -->`;
-  if (parseTrackingMarker(marker) === null) throw new Error("tracking marker contains invalid or oversized fields");
+  if (parseTrackingMarker(marker) === null) {
+    throw new Error("tracking marker contains invalid or oversized fields");
+  }
   return marker;
 }
 

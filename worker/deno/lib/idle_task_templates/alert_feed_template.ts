@@ -109,6 +109,7 @@ import {
   type GhRunner,
   listTrackedAdvisories,
 } from "../advisory_track.ts";
+import { ALERT_FEED_FAILURE_MARKER } from "../failure_diagnosis.ts";
 import { redactSecrets } from "../secret_redaction.ts";
 import type { Result } from "../../types.ts";
 
@@ -754,11 +755,20 @@ export function createAlertFeedTemplate(
       // feed produced were still filed.
       return {
         ok: errors.length === 0,
-        summary: renderAlertFeedSummary(newlyFiled, feedNotes, errors),
+        summary: errors.length === 0
+          ? renderAlertFeedSummary(newlyFiled, feedNotes, errors)
+          : `${ALERT_FEED_FAILURE_MARKER} ${
+            redactSecrets(renderAlertFeedSummary(newlyFiled, feedNotes, errors))
+          }`,
       };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      return { ok: false, summary: `alert-feed threw: ${message}` };
+      return {
+        ok: false,
+        summary: `${ALERT_FEED_FAILURE_MARKER} alert-feed threw: ${
+          redactSecrets(message)
+        }`,
+      };
     }
   }
 

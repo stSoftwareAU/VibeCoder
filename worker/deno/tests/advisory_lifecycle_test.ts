@@ -162,13 +162,7 @@ Deno.test("parseTrackingMarker ignores a marker quoted on a later line", () => {
 });
 
 Deno.test("parseTrackingMarker rejects an invalid alias", () => {
-  const rendered = renderTrackingMarker({
-    dependencyKey: "npm:lodash",
-    aliases: ["CVE-2026-1234", "NOT-AN-ID"],
-    state: "deferred",
-    firstSeen: FIRST_SEEN,
-    recheckAt: null,
-  });
+  const rendered = MARKER.replace("GHSA-7p2c-4hm3-jw9x", "NOT-AN-ID");
   assertEquals(parseTrackingMarker(rendered), null);
 });
 
@@ -815,5 +809,33 @@ Deno.test("a partial inventory cannot discard a broader duplicate's coverage", (
   assertEquals(
     run(full, [narrower, broader], () => NO_PATCH).map((a) => a.kind),
     ["update", "close-duplicate"],
+  );
+});
+
+Deno.test("the writer refuses a marker the reader cannot consume", () => {
+  const valid = {
+    dependencyKey: "npm:lodash",
+    aliases: ["CVE-2026-1234"],
+    state: "deferred" as const,
+    firstSeen: FIRST_SEEN,
+    recheckAt: null,
+  };
+  assertThrows(
+    () => renderTrackingMarker({ ...valid, aliases: ["NOT-AN-ID"] }),
+    Error,
+    "tracking marker contains invalid or oversized fields",
+  );
+  assertEquals(parseTrackingMarker(renderTrackingMarker(valid)), valid);
+  assertThrows(
+    () =>
+      renderTrackingMarker({
+        ...valid,
+        coverage: Array.from(
+          { length: 253 },
+          (_, i) => i.toString(16).padStart(64, "0"),
+        ),
+      }),
+    Error,
+    "tracking marker contains invalid or oversized fields",
   );
 });

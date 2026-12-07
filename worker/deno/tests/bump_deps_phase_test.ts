@@ -1070,7 +1070,15 @@ Deno.test(
   },
 );
 
-for (const failure of ["script", "age", "commit", "renamed"] as const) {
+for (
+  const failure of [
+    "script",
+    "age",
+    "commit",
+    "renamed",
+    "self-commit",
+  ] as const
+) {
   Deno.test(`optional ${failure} failure preserves deliberate dependency edits and source work`, async () => {
     const root = await Deno.makeTempDir({ prefix: "bump-transaction-" });
     try {
@@ -1128,7 +1136,9 @@ for (const failure of ["script", "age", "commit", "renamed"] as const) {
         worker,
         makeAgeDeps({ "npm:dep@1.2.0": "2026-08-02T11:00:00Z" }),
       );
+      let savedHead = "";
       runtime.runScript = async (cwd) => {
+        savedHead = (await gitOk(["rev-parse", "HEAD"], cwd)).trim();
         await Deno.writeTextFile(
           `${cwd}/deno.json`,
           '{"imports":{"dep":"npm:dep@1.2.0"}}',
@@ -1144,6 +1154,13 @@ for (const failure of ["script", "age", "commit", "renamed"] as const) {
         if (failure === "renamed") {
           await gitOk(["mv", "feature.ts", "renamed-feature.ts"], cwd);
         }
+        if (failure === "self-commit") {
+          await gitOk(
+            ["add", "deno.json", "deno.lock", "optional-new.txt"],
+            cwd,
+          );
+          await gitOk(["commit", "-m", "unverified script commit"], cwd);
+        }
         return {
           exitCode: failure === "script" ? 1 : 0,
           output: "optional refresh attempted",
@@ -1152,6 +1169,26 @@ for (const failure of ["script", "age", "commit", "renamed"] as const) {
       if (failure === "commit" || failure === "renamed") {
         runtime.auditBumpedVersions = () =>
           Promise.resolve(emptyBumpAgeAudit());
+      }
+      if (failure === "self-commit") {
+        await assertRejects(
+          () => runBumpDeps({ repoPath }, runtime),
+          Error,
+          "script changed HEAD after the pre-refresh checkpoint",
+        );
+        assertEquals(
+          await gitOk(["show", `${savedHead}:deno.json`], repoPath),
+          intentionalConfig,
+        );
+        assertEquals(
+          await gitOk(["show", "HEAD:deno.json"], repoPath),
+          '{"imports":{"dep":"npm:dep@1.2.0"}}',
+        );
+        assertEquals(
+          await Deno.readTextFile(`${repoPath}/ignored.txt`),
+          "preserve ignored state",
+        );
+        return;
       }
       const result = await runBumpDeps({ repoPath }, runtime);
       assertEquals(

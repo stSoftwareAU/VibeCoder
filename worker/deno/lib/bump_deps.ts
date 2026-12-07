@@ -65,8 +65,8 @@ export interface BumpInfo {
    * - `noop`               — script ran cleanly and modified no files.
    * - `applied`            — script ran cleanly and the modifications
    *                           were committed.
-   * - `rejected_by_script` — script exited non-zero; modifications were
-   *                           reverted before the phase returned.
+   * - `rejected_by_script` — the checkpoint, script or bump commit failed;
+   *                           script changes were restored when it had run.
    * - `rejected_by_quarantine` — the bump introduced a dependency version
    *                           published inside `VIBE_BUMP_QUARANTINE_HOURS`;
    *                           modifications were reverted (Issue #3659). Also

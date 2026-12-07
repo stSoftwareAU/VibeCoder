@@ -118,6 +118,14 @@ export function createBumpDepsRuntimeDeps(
     return result.value.stdout;
   };
   const modifiedFiles = async (cwd: string): Promise<string[]> => {
+    if (
+      preRefreshSha !== undefined &&
+      (await checkedGit(cwd, ["rev-parse", "HEAD"])).trim() !== preRefreshSha
+    ) {
+      throw new Error(
+        "bump-deps: script changed HEAD after the pre-refresh checkpoint; refusing unverified graph changes",
+      );
+    }
     const status = await checkedGit(cwd, [
       "status",
       "--porcelain=v1",
@@ -294,6 +302,7 @@ export function createBumpDepsRuntimeDeps(
     },
 
     savePreRefreshGraph: async (cwd) => {
+      preRefreshSha = undefined;
       const pending = await modifiedFiles(cwd);
       if (pending.length > 0) {
         const saved = await commitFiles(
@@ -530,9 +539,10 @@ async function trackScriptRejection(
 
 /**
  * Run the per-repo bump-deps script (if present) and record the outcome
- * on `state.bumpInfo` for downstream phases. Always returns
- * `{ status: "continue" }` — bump failures are surfaced via PR comment
- * by the completion phase rather than aborting the worker run.
+ * on `state.bumpInfo` for downstream phases. Handled optional script, age and
+ * commit rejections continue to normal qualification and a completion comment.
+ * Unreadable or unexpected repository state, including a script changing HEAD,
+ * throws rather than continuing with an unverified graph.
  *
  * `streakStatePath` overrides where the per-repo rejection streak
  * (Issue #207) is persisted; it defaults to the worker's work directory and
