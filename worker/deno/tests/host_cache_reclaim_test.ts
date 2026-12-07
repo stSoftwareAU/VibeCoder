@@ -2616,3 +2616,31 @@ Deno.test("command reports completed removals when a later process recheck fails
     assertEquals(result.message.includes("removed nothing"), false);
   });
 });
+
+Deno.test("routine reclaim rechecks its longer idle age after sizing a candidate", async () => {
+  await withRoot(async (root) => {
+    const cache = await makeCache(root, "target", { ageMs: VERY_STALE_MS });
+    const options = oneGibOptions([root], {
+      freeBytes: 200 * GIB,
+      routineMinAgeMs: 168 * HOUR,
+    });
+    const result = await reclaimHostCaches(
+      options,
+      reclaimDeps({
+        dirSizeBytes: async () => {
+          await ageTree(cache, 100 * HOUR);
+          return GIB;
+        },
+      }),
+    );
+    assertEquals(removedPaths(result), []);
+    assertEquals(await exists(`${cache}/debug/libdep.rlib`), true);
+    assertStringIncludes(
+      result.skipped.find((r) => r.path === cache)?.reason ?? "",
+      "inside the routine age",
+    );
+    await ageTree(cache, VERY_STALE_MS);
+    const idle = await reclaimHostCaches(options, reclaimDeps());
+    assertEquals(removedPaths(idle), [cache]);
+  });
+});
