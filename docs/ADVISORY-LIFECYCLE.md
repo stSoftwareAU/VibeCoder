@@ -42,8 +42,9 @@ Behaviour of each job:
   the default branch. Tracker runs share the job-level concurrency group
   `advisory-tracking` with `cancel-in-progress: false`, and the workflow-level
   group (keyed by event) cancels only superseded `pull_request` and `push`
-  runs, so two tracker runs never write at once and none is cancelled partway
-  through. `checkTrackingConcurrency` in `dependency_audit_workflow.ts`
+  runs, so these workflow tracker jobs do not write at once or cancel each
+  other partway through. Direct CLI invocations and alert-feed writers are
+  outside that workflow concurrency group. `checkTrackingConcurrency` in `dependency_audit_workflow.ts`
   enforces both through `audit_config_test.ts`.
 - `deno-audit` (plain `deno audit`) is retained as a second advisory feed, but
   runs only on the schedule and on manual dispatch. It fails on unchanged
@@ -156,6 +157,12 @@ Before writing, the tracker requires a recognised repository visibility
 numbers, bodies and authors. Unknown visibility and omitted required fields
 fail the run before any issue changes.
 
+Before scanning, `advisory-track` pins the current default-branch revision
+through GitHub and compares the local lockfiles and Deno age configurations
+byte-for-byte with that immutable snapshot. It re-reads the default-branch ref
+before issue writes and refuses a changed revision. Independent inventory
+scans run in parallel; every result must complete before reconciliation.
+
 The modules live in `worker/deno/lib/`. All I/O is injected: the OSV scanner
 receives its network access as dependencies, `crates_sparse_index.ts` receives
 its network access as a `fetchImpl` parameter, `advisory_qualify.ts` receives its
@@ -252,8 +259,13 @@ Historical aliases from matching trusted issues are retained when a feed
 omits an old identifier. Their transitive links also reconcile findings that
 arrive under different identifiers into the same issue.
 
-The fields are `key`, `aliases` (comma-separated, normalised), `state`,
-`first-seen` and `recheck` (empty when no review date applies). Values are
+The original fields are `key`, `aliases` (comma-separated, normalised),
+`state`, `first-seen` and `recheck` (empty when no review date applies). New
+markers append `coverage`, a comma-separated list of SHA-256 digests of the
+inventory paths scanned. Digests preserve the coverage check without publishing
+private inventory paths. Old markers remain readable; while affected, their
+next verified scan migrates them in place. An absent coverage field is unknown
+and cannot authorise resolution. Values are
 quote-free and at most 200 characters. `parseTrackingMarker` reads only the
 first line, tolerates a trailing carriage return, and returns `null` for any
 malformed marker.
@@ -282,8 +294,11 @@ Actionable and unknown advisories carry no review date.
   escalation in place.
 - Other matches of the same group are `close-duplicate`, pointing at the kept
   issue.
-- A tracked issue that no group claims is `close-resolved`. This happens only on
-  a complete default-branch scan.
+- A tracked issue that no group claims is `close-resolved` only when a
+  complete default-branch scan covers every inventory digest in its marker.
+  Legacy markers without coverage remain open and are reported as not checked
+  for resolution. A narrower scan cannot overwrite a broader tracker or close
+  its duplicates.
 
 Escalation applies when `knownExploited` is set, or when severity is `critical`
 and the state is not actionable. The body renderer decides this; reconciliation
@@ -312,6 +327,8 @@ order:
 - `Advisory aliases`, `Dependency`, `Affected resolved versions`.
 - `Inventories`: in a public repository this reads
   `withheld in a public repository`, and the inventories are not listed.
+- `Exposure`: graph evidence in private repositories; withheld in public ones.
+  `Assessed default-branch revision` records the verified snapshot.
 - `Severity`, `Sources`, `Source URLs`, `First seen`.
 - `Verified fixed version`: `<version> via <via>` when suitable; `unknown`;
   `none` for no-patch; otherwise

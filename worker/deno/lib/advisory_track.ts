@@ -411,8 +411,14 @@ export async function runAdvisoryTrack(
       }
       return { findings: scan.findings, uncovered: scanned.uncovered };
     }));
-    const failures = scans.filter((s): s is PromiseRejectedResult => s.status === "rejected");
-    if (failures.length > 0) throw new TrackFailure(failures.map((s) => errorText(s.reason)).join("; "));
+    const failures = scans.filter((s): s is PromiseRejectedResult =>
+      s.status === "rejected"
+    );
+    if (failures.length > 0) {
+      throw new TrackFailure(
+        failures.map((s) => errorText(s.reason)).join("; "),
+      );
+    }
     for (const result of scans) {
       if (result.status !== "fulfilled") continue; // rejected scans failed the run above
       findings.push(...result.value.findings);
@@ -423,11 +429,15 @@ export async function runAdvisoryTrack(
     const tracked = await listTrackedAdvisories(repo, deps.gh, trusted);
 
     // 3. Reconcile.
-    const suitabilityOf = (g: AdvisoryGroup): FixSuitability => {
-      const hits = merged.filter((m) =>
+    const membersOf = (g: AdvisoryGroup) =>
+      merged.filter((m) =>
         m.group.dependencyKey === g.dependencyKey &&
         sharesAdvisory(m.group.aliases, g.aliases)
       );
+    const exposureOf = (g: AdvisoryGroup) =>
+      [...new Set(membersOf(g).flatMap((m) => [...(m.exposure ?? [])]))].sort();
+    const suitabilityOf = (g: AdvisoryGroup): FixSuitability => {
+      const hits = membersOf(g);
       const suitability = worstSuitability(hits.map((m) => m.suitability));
       if (suitability === undefined) {
         throw new Error(`no finding for ${g.dependencyKey}`);
@@ -489,6 +499,8 @@ export async function runAdvisoryTrack(
               recheckAt: action.recheckAt,
               publicRepository,
               coverage,
+              revision,
+              exposure: exposureOf(action.group),
             })),
           );
           break;
@@ -512,10 +524,22 @@ export async function runAdvisoryTrack(
               group: action.group,
               suitability: suitabilityOf(action.group),
               state: action.kind === "promote" ? "actionable" : action.state,
-              firstSeen: keep.firstSeen,
+              firstSeen: tracked.filter((t) =>
+                t.dependencyKey === action.group.dependencyKey &&
+                sharesAdvisory(t.aliases, action.group.aliases)
+              )
+                .reduce(
+                  (earliest, t) =>
+                    Date.parse(t.firstSeen) < Date.parse(earliest)
+                      ? t.firstSeen
+                      : earliest,
+                  keep.firstSeen,
+                ),
               recheckAt: action.kind === "promote" ? null : action.recheckAt,
               publicRepository,
               coverage,
+              revision,
+              exposure: exposureOf(action.group),
             })),
           );
           break;
@@ -539,7 +563,7 @@ export async function runAdvisoryTrack(
             "--repo",
             repo,
             "--comment",
-            "A fresh, complete default-branch scan no longer finds this advisory (Issue #5717).",
+            `A fresh, complete default-branch scan of ${revision} no longer finds this advisory (Issue #5717).`,
           ]);
           break;
       }

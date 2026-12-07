@@ -29,7 +29,7 @@ export interface TrackedAdvisory {
   state: TrackingState;
   firstSeen: string;
   recheckAt: string | null;
-  /** Digest of the complete inventory scope; absent on legacy markers. */
+  /** Digests of every scanned inventory path; absent on legacy markers. */
   coverage?: string[];
 }
 
@@ -239,6 +239,8 @@ export function renderTrackingIssueBody(input: {
   recheckAt: string | null;
   publicRepository: boolean;
   coverage?: string[];
+  exposure?: readonly string[];
+  revision?: string;
 }): string {
   const { group, suitability, state, firstSeen, recheckAt, publicRepository } =
     input;
@@ -261,6 +263,14 @@ export function renderTrackingIssueBody(input: {
     publicRepository
       ? "- Inventories: withheld in a public repository"
       : `- Inventories: ${list(group.inventories)}`,
+    ...(input.exposure === undefined ? [] : [
+      publicRepository
+        ? "- Exposure: withheld in a public repository"
+        : `- Exposure: ${list(input.exposure)}`,
+    ]),
+    ...(input.revision === undefined
+      ? []
+      : [`- Assessed default-branch revision: ${input.revision}`]),
     `- Severity: ${group.severity}`,
     `- Sources: ${list(group.sources)}`,
     `- Source URLs: ${list(group.sourceUrls)}`,
@@ -279,7 +289,8 @@ export function renderTrackingIssueBody(input: {
 
 /**
  * Decide the tracking-issue actions for a scan. A failed scan returns ok:false
- * with no actions; closes-as-resolved only happen on a complete default-branch scan.
+ * with no actions; resolution needs a complete default-branch scan covering
+ * the issue's recorded inventory scope. Legacy markers cannot prove that scope.
  */
 export function reconcileAdvisories(input: {
   scan: ScanOutcome;
@@ -329,7 +340,13 @@ export function reconcileAdvisories(input: {
       actions.push({ kind: "create", group, state, recheckAt });
       continue;
     }
-    claimed.add(keep.issueNumber);
+    for (const match of matches) claimed.add(match.issueNumber);
+    // A narrower scan cannot overwrite or de-duplicate a broader record.
+    if (
+      matches.some((match) =>
+        match.coverage?.some((v) => !scan.coverage?.includes(v))
+      )
+    ) continue;
     for (const d of duplicates) {
       claimed.add(d.issueNumber);
       closes.push({
@@ -338,11 +355,6 @@ export function reconcileAdvisories(input: {
         duplicateOf: keep.issueNumber,
       });
     }
-    // A narrower scan cannot overwrite a record of a broader inventory set.
-    if (
-      keep.coverage !== undefined &&
-      !keep.coverage.every((v) => scan.coverage?.includes(v))
-    ) continue;
     if (state === "actionable" && keep.state !== "actionable") {
       actions.push({
         kind: "promote",
@@ -479,6 +491,11 @@ export function mergeExposureFindings(
         ...mergeGroupFields(groups),
       },
       suitability: worstSuitability(members.map((m) => m.suitability))!,
+      ...(members.some((m) => m.exposure !== undefined)
+        ? {
+          exposure: uniqSorted(members.flatMap((m) => [...(m.exposure ?? [])])),
+        }
+        : {}),
     });
   }
   return merged.sort((a, b) =>

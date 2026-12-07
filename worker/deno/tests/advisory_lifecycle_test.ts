@@ -800,3 +800,20 @@ Deno.test("a complete scan cannot resolve an issue from a different inventory sc
     issueNumber: 10,
   }]);
 });
+
+Deno.test("a partial inventory cannot discard a broader duplicate's coverage", () => {
+  const narrower = tracked(7);
+  const broader = tracked(9, { coverage: ["a".repeat(64), "b".repeat(64)] });
+  assertEquals(
+    run(complete([LODASH]), [narrower, broader], () => NO_PATCH),
+    [],
+  );
+  const full = {
+    ...complete([LODASH]),
+    coverage: ["a".repeat(64), "b".repeat(64)],
+  };
+  assertEquals(
+    run(full, [narrower, broader], () => NO_PATCH).map((a) => a.kind),
+    ["update", "close-duplicate"],
+  );
+});

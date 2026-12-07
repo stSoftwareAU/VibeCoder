@@ -253,6 +253,11 @@ Deno.test("a new no-patch advisory creates a deferred issue with a recheck date"
   assertEquals(marker.recheckAt, "2026-12-10T00:00:00.000Z");
   assertEquals(marker.firstSeen, NOW.toISOString());
   assertStringIncludes(issue.body, `- Inventories: ${LOCK}`);
+  assertStringIncludes(issue.body, "- Exposure:");
+  assertStringIncludes(
+    issue.body,
+    `- Assessed default-branch revision: ${"a".repeat(40)}`,
+  );
   assertStringIncludes(r.message, "created issue for npm:lodash");
 });
 
@@ -321,7 +326,9 @@ Deno.test("a tracked issue no longer found is closed as resolved", async () => {
   assertEquals(h.store.get(7)!.state, "closed");
   assertEquals(h.store.get(7)!.body, scopedBody);
   assertEquals(h.store.get(7)!.comments, [
-    "A fresh, complete default-branch scan no longer finds this advisory (Issue #5717).",
+    `A fresh, complete default-branch scan of ${
+      "a".repeat(40)
+    } no longer finds this advisory (Issue #5717).`,
   ]);
 });
 
@@ -384,6 +391,7 @@ Deno.test("a public repository body withholds inventories", async () => {
   await runAdvisoryTrack(OPTIONS, h.deps);
   const body = h.store.get(1)!.body;
   assertStringIncludes(body, "- Inventories: withheld in a public repository");
+  assertStringIncludes(body, "- Exposure: withheld in a public repository");
   assertEquals(body.includes(LOCK), false);
 });
 
@@ -810,15 +818,26 @@ Deno.test("an old marker without inventory coverage is kept open after an empty 
 
 Deno.test("a narrower inventory scan neither overwrites nor resolves a broader tracker", async () => {
   const otherLock = "container/deno-seed/deno.lock";
-  const full = harness({ files: {
-    [LOCK]: lockText(["lodash@4.17.20"]), "worker/deno/deno.json": CONFIG,
-    [otherLock]: lockText(["lodash@4.17.20"]), "container/deno-seed/deno.json": CONFIG,
-  } });
-  assertEquals((await runAdvisoryTrack({ ...OPTIONS, locks: `${LOCK},${otherLock}` }, full.deps)).success, true);
+  const full = harness({
+    files: {
+      [LOCK]: lockText(["lodash@4.17.20"]),
+      "worker/deno/deno.json": CONFIG,
+      [otherLock]: lockText(["lodash@4.17.20"]),
+      "container/deno-seed/deno.json": CONFIG,
+    },
+  });
+  assertEquals(
+    (await runAdvisoryTrack(
+      { ...OPTIONS, locks: `${LOCK},${otherLock}` },
+      full.deps,
+    )).success,
+    true,
+  );
   const body = full.open()[0]!.body;
   assertEquals(parseTrackingMarker(body)?.coverage?.length, 2);
   for (const affected of [true, false]) {
-    const narrow = harness({ issues: [{ number: 1, body, author: BOT }],
+    const narrow = harness({
+      issues: [{ number: 1, body, author: BOT }],
       ...(affected ? {} : { osvFetch: fakeOsv({}, {}) }),
     });
     const r = await runAdvisoryTrack(OPTIONS, narrow.deps);
@@ -828,3 +847,49 @@ Deno.test("a narrower inventory scan neither overwrites nor resolves a broader t
     assertStringIncludes(r.message, "coverage");
   }
 });
+
+Deno.test("deduplication keeps the earliest first-seen date across trusted issues", async () => {
+  const h = harness({
+    issues: [
+      { number: 7, body: MARKER, author: BOT },
+      {
+        number: 9,
+        body: MARKER.replace(
+          "2026-11-01T00:00:00.000Z",
+          "2026-10-01T00:00:00.000Z",
+        ),
+        author: BOT,
+      },
+    ],
+  });
+  assertEquals((await runAdvisoryTrack(OPTIONS, h.deps)).success, true);
+  assertEquals(h.open().map((i) => i.number), [7]);
+  assertEquals(
+    parseTrackingMarker(h.store.get(7)!.body)?.firstSeen,
+    "2026-10-01T00:00:00.000Z",
+  );
+});
+
+for (
+  const [endpoint, replacement, message] of [
+    ["git/ref/heads/main", { object: {} }, "object.sha"],
+    ["contents/", { type: "file", encoding: "base64" }, "base64 content"],
+  ] as const
+) {
+  Deno.test(`incomplete ${endpoint} evidence prevents tracking writes`, async () => {
+    const h = harness({ issues: [{ number: 7, body: MARKER, author: BOT }] });
+    const original = h.deps.gh;
+    h.deps.gh = (args, stdin) =>
+      args[0] === "api" && args[1]?.includes(endpoint)
+        ? Promise.resolve({
+          code: 0,
+          stdout: JSON.stringify(replacement),
+          stderr: "",
+        })
+        : original(args, stdin);
+    const r = await runAdvisoryTrack(OPTIONS, h.deps);
+    assertEquals(r.success, false);
+    assertStringIncludes(r.message, message);
+    assertEquals(h.untouched(), true);
+  });
+}
