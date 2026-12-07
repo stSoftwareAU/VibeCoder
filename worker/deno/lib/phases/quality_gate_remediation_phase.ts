@@ -430,7 +430,9 @@ async function attemptBumpAudit(
     state.bumpInfo = {
       ...bumpInfo,
       status: "rejected_by_audit",
-      retainedGraph: await createBumpDepsRuntimeDeps(deps).describeGraph(state.repoPath),
+      retainedGraph: await createBumpDepsRuntimeDeps(deps).describeGraph(
+        state.repoPath,
+      ),
       rejectionReason:
         "Quality gate failed with the bump applied but passed once it was reverted. The bump has been dropped from this PR.",
     };

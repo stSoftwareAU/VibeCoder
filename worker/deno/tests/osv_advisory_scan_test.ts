@@ -162,10 +162,12 @@ Deno.test("scan with no vulnerabilities is complete and empty", async () => {
 
 Deno.test("malformed OSV range events cannot qualify as confirmed no-patch", async () => {
   // OSV schema: events are non-empty, contain introduced, and name one event kind.
-  const cases: Record<string, string>[][] = [[], [{}], [{ fixed: "4.17.21" }], [{
+  const cases: Record<string, string>[][] = [[], [{}], [{ fixed: "4.17.21" }], [
+    {
       introduced: "0",
       fixed: "4.17.21",
-    }], [{ introduced: "0" }, { typo: "4.17.21" }]];
+    },
+  ], [{ introduced: "0" }, { typo: "4.17.21" }]];
   for (const events of cases) {
     const osv = fakeOsv({
       hits: { "lodash@4.17.20": [GHSA] },

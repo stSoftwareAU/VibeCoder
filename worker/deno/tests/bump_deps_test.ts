@@ -971,3 +971,22 @@ Deno.test("a failed pre-refresh checkpoint prevents the optional script running"
   assertEquals(control.status, "noop");
   assertEquals(invoked, true);
 });
+
+Deno.test("restored version reports redact before abridging and contain code fences", () => {
+  const token = `ghp_${"a1B2c3D4e5".repeat(4).slice(0, 36)}`;
+  const comment = buildBumpRejectionComment({
+    status: "rejected_by_script",
+    files: [],
+    output: "",
+    rejectionReason: "native updater could not resolve",
+    retainedGraph: `npm:safe@1.1.0 ${"x".repeat(11990)}${token} ${
+      "y".repeat(30000)
+    }\n\`\`\`\n@unexpected`,
+  });
+  assertStringIncludes(comment, "npm:safe@1.1.0");
+  assertStringIncludes(comment, "native updater could not resolve");
+  assertEquals(comment.includes(token), false);
+  assertEquals(comment.includes("a1B2c3D4e5"), false);
+  assertStringIncludes(comment, "\\u0060\\u0060\\u0060");
+  assertStringIncludes(comment, "long reports abridged");
+});

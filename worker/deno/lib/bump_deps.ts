@@ -329,7 +329,14 @@ export function buildBumpRejectionComment(info: BumpInfo): string {
       info.files.map((f) => `- \`${f}\``).join("\n")
     }`
     : "";
-  const retained = info.retainedGraph === undefined ? "" : `\n\n**Retained resolved versions (restored graph; long reports abridged):**\n\n\`\`\`text\n${redactedHeadTail(info.retainedGraph, 12000, 12000).replaceAll("`", "\\u0060")}\n\`\`\``;
+  const retained = info.retainedGraph === undefined
+    ? ""
+    : `\n\n**Retained resolved versions (restored graph; long reports abridged):**\n\n\`\`\`text\n${
+      redactedHeadTail(info.retainedGraph, 12000, 12000).replaceAll(
+        "`",
+        "\\u0060",
+      )
+    }\n\`\`\``;
   // Redacted whole, then cut (Issue #1257): this comment is public, and the
   // raw slice here bypassed the compliant `formatBumpOutputTail` above.
   const tail = info.output.length > 0

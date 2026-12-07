@@ -706,6 +706,16 @@ unrelated failures still have to pass their required checks. A generic bump
 script does not describe independent update groups, so this path rolls its
 changes back together rather than guessing which transitive edits can be kept.
 
+After script, age, commit or quality fallback, the rejection report reads
+resolved versions from tracked Deno/Cargo lockfiles in the restored checkout.
+Quality fallback measures again after any later deliberate commits, rather
+than reporting an old snapshot as the retained result. JSR and non-registry
+Cargo entries are included as inventory data, without claiming advisory
+coverage. Repositories without these lockfiles are explicitly not checked by
+this version report; native gates still decide whether their graph qualifies.
+An unreadable or malformed retained lockfile fails the report. Public reports
+redact secrets before abridging long output and escape code-fence content.
+
 ```mermaid
 flowchart LR
     A[Deliberate working graph] --> S[Checkpoint]

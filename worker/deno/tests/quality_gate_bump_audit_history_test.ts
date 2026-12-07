@@ -524,7 +524,12 @@ Deno.test("quality fallback reports the actual restored graph including later de
     const outcome = await runAudit(s, state, {
       verdicts: [false, false, true],
       fixRun: async (clone) => {
-        await commitFile(clone, "deno.lock", '{"version":"5","npm":{"dep@1.1.0":{}}}', "keep deliberate dependency edit");
+        await commitFile(
+          clone,
+          "deno.lock",
+          '{"version":"5","npm":{"dep@1.1.0":{}}}',
+          "keep deliberate dependency edit",
+        );
       },
     });
     assertEquals(outcome.status, "continue");
@@ -533,8 +538,11 @@ Deno.test("quality fallback reports the actual restored graph including later de
     const report = buildBumpRejectionComment(state.bumpInfo!);
     assertStringIncludes(report, "npm:dep@1.1.0");
     assertEquals(report.includes("npm:dep@1.0.0"), false);
-    assertEquals(await Deno.readTextFile(`${s.clone}/deno.lock`), '{"version":"5","npm":{"dep@1.1.0":{}}}');
+    assertEquals(
+      await Deno.readTextFile(`${s.clone}/deno.lock`),
+      '{"version":"5","npm":{"dep@1.1.0":{}}}',
+    );
   } finally {
-    await Deno.remove(s.root, {recursive:true});
+    await Deno.remove(s.root, { recursive: true });
   }
 });
