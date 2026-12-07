@@ -1,17 +1,30 @@
 /** Bounded native Cargo resolution of age-eligible graphs (Issue #5751). */
 import { parseCargoLockInventory } from "./cargo_lock_inventory.ts";
 import type { LockPackage } from "./deno_lock_inventory.ts";
-import { compareSemver, parseSemver, type RegistryVersionInfo } from "./osv_advisory_scan.ts";
-import { clearsMinimumAge, minimumAgeEligibleAtMs } from "./tool_release_age.ts";
+import {
+  compareSemver,
+  parseSemver,
+  type RegistryVersionInfo,
+} from "./osv_advisory_scan.ts";
+import {
+  clearsMinimumAge,
+  minimumAgeEligibleAtMs,
+} from "./tool_release_age.ts";
 
 export interface CargoAgeSelectionDeps {
   readLock: () => Promise<string>;
   writeLock: (text: string) => Promise<void>;
   /** Runs cargo update -p name@lockedVersion --precise candidate. */
-  resolve: (name: string, lockedVersion: string, candidate: string) => Promise<{ code: number; output: string }>;
+  resolve: (
+    name: string,
+    lockedVersion: string,
+    candidate: string,
+  ) => Promise<{ code: number; output: string }>;
   versions: (name: string) => Promise<Record<string, RegistryVersionInfo>>;
   /** The shared fix-aware qualification, including fresh scans of both graphs. */
-  qualify: (candidate: string) => Promise<{ success: boolean; message: string }>;
+  qualify: (
+    candidate: string,
+  ) => Promise<{ success: boolean; message: string }>;
 }
 
 export interface CargoAgeSelectionOptions {
@@ -25,11 +38,11 @@ export interface CargoAgeSelectionOptions {
 export interface CargoAgeSelectionResult {
   kind: "qualified" | "exhausted" | "unknown";
   reason: string;
-  attempts: number;
   eligibleAt: string | null;
 }
 
-const key = (p: Pick<LockPackage, "name" | "version">) => `${p.name}@${p.version}`;
+const key = (p: Pick<LockPackage, "name" | "version">) =>
+  `${p.name}@${p.version}`;
 
 /**
  * The registry supplies candidate versions; Cargo alone decides whether each
@@ -45,7 +58,9 @@ export async function selectCargoGraph(
   deps: CargoAgeSelectionDeps,
 ): Promise<CargoAgeSelectionResult> {
   const initial = await deps.readLock();
-  const baseline = new Set(parseCargoLockInventory(options.baseline).packages.map(key));
+  const baseline = new Set(
+    parseCargoLockInventory(options.baseline).packages.map(key),
+  );
   const cache = new Map<string, Promise<Record<string, RegistryVersionInfo>>>();
   const seen = new Set<string>();
   let attempts = 0;
@@ -77,12 +92,16 @@ export async function selectCargoGraph(
         unknown = `Registry publication data is unknown for ${key(pkg)}`;
         return false;
       }
-      if (!eligible(info)) { bad = pkg; break; }
+      if (!eligible(info)) {
+        bad = pkg;
+        break;
+      }
     }
     if (!bad) {
       const qualification = await deps.qualify(text);
       if (qualification.success) return true;
-      unknown = `Graph qualification refused the candidate: ${qualification.message}`;
+      unknown =
+        `Graph qualification refused the candidate: ${qualification.message}`;
       return false;
     }
 
@@ -91,31 +110,59 @@ export async function selectCargoGraph(
     const targets = new Map<string, LockPackage>([[key(bad), bad]]);
     const queue = [bad];
     for (let i = 0; i < queue.length; i++) {
-      for (const parent of graph.dependentsByPackage.get(key(queue[i]!)) ?? []) {
+      for (
+        const parent of graph.dependentsByPackage.get(key(queue[i]!)) ?? []
+      ) {
         if (parent.origin !== "crates.io" || targets.has(key(parent))) continue;
-        const pkg = graph.packages.find((p) => p.name === parent.name && p.version === parent.version);
-        if (pkg) { targets.set(key(pkg), pkg); queue.push(pkg); }
+        const pkg = graph.packages.find((p) =>
+          p.name === parent.name && p.version === parent.version
+        );
+        if (pkg) {
+          targets.set(key(pkg), pkg);
+          queue.push(pkg);
+        }
       }
     }
     for (const target of targets.values()) {
       const registry = await versions(target.name);
+      let unknownDate = false;
       const candidates = Object.entries(registry).filter(([version, info]) => {
         const parsed = parseSemver(version);
         const time = Date.parse(info.publishedAt);
-        if (parsed && parsed.pre.length === 0 && !info.yanked && Number.isFinite(time) && !eligible(info)) {
+        if (
+          parsed && parsed.pre.length === 0 && !info.yanked &&
+          !Number.isFinite(time)
+        ) unknownDate = true;
+        if (
+          parsed && parsed.pre.length === 0 && !info.yanked &&
+          Number.isFinite(time) && !eligible(info)
+        ) {
           const due = minimumAgeEligibleAtMs(time, options.hours);
-          if (due > options.now.getTime() && options.cutoffMs === undefined) earliest = Math.min(earliest, due);
+          if (due > options.now.getTime() && options.cutoffMs === undefined) {
+            earliest = Math.min(earliest, due);
+          }
         }
-        return version !== target.version && parsed && parsed.pre.length === 0 && eligible(info);
+        return version !== target.version && parsed &&
+          parsed.pre.length === 0 && eligible(info);
       }).sort(([a], [b]) => compareSemver(parseSemver(b)!, parseSemver(a)!));
+      if (unknownDate && candidates.length === 0) {
+        unknown =
+          `Registry publication data is unknown for candidate releases of ${target.name}`;
+        return false;
+      }
       for (const [version] of candidates) {
         if (attempts >= options.maxAttempts) {
-          unknown = `Native resolution reached its ${options.maxAttempts}-attempt bound`;
+          unknown =
+            `Native resolution reached its ${options.maxAttempts}-attempt bound`;
           return false;
         }
         await deps.writeLock(text);
         attempts++;
-        const resolved = await deps.resolve(target.name, target.version, version);
+        const resolved = await deps.resolve(
+          target.name,
+          target.version,
+          version,
+        );
         if (resolved.code !== 0) {
           // Cargo's resolver reports requirement/feature incompatibility in
           // this diagnostic. Network and tool faults must remain unknown.
@@ -133,8 +180,11 @@ export async function selectCargoGraph(
   };
   let qualified = false;
   try {
-    if (!Number.isSafeInteger(options.maxAttempts) || options.maxAttempts < 1 ||
-      !Number.isFinite(options.hours) || options.hours <= 0 || !Number.isFinite(options.now.getTime())) {
+    if (
+      !Number.isSafeInteger(options.maxAttempts) || options.maxAttempts < 1 ||
+      !Number.isFinite(options.hours) || options.hours <= 0 ||
+      !Number.isFinite(options.now.getTime())
+    ) {
       throw new Error("Invalid Cargo age-selection budget, window or clock");
     }
     qualified = await visit(initial);
@@ -144,8 +194,10 @@ export async function selectCargoGraph(
   if (!qualified) await deps.writeLock(initial);
   return {
     kind: qualified ? "qualified" : unknown ? "unknown" : "exhausted",
-    reason: qualified ? "Native Cargo graph passed qualification" : unknown ?? "No eligible graph resolves under the verified registry and manifest constraints",
-    attempts,
-    eligibleAt: Number.isFinite(earliest) ? new Date(earliest).toISOString() : null,
+    reason: qualified ? "Native Cargo graph passed qualification" : unknown ??
+      "No eligible graph resolves under the verified registry and manifest constraints",
+    eligibleAt: Number.isFinite(earliest)
+      ? new Date(earliest).toISOString()
+      : null,
   };
 }

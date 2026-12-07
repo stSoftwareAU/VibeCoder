@@ -227,17 +227,27 @@ dependency manifests. It applies in **two** places, and both must hold:
    longest age the repository itself configures, rounded up to whole hours; a
    shorter configured age never lowers the floor (Issue #5751). The configured
    ages are read from the root `deno.json` (else `deno.jsonc`)
-   `minimumDependencyAge`, the top-level `minimumReleaseAge` of the first
-   Renovate config that exists (`renovate.json`, `renovate.json5`,
-   `.github/renovate.json`, `.github/renovate.json5`, `.gitlab/renovate.json`,
-   `.gitlab/renovate.json5`, `.renovaterc`, `.renovaterc.json`,
-   `.renovaterc.json5`; `packageRules` and the `package.json` `renovate` key are
-   not read), and `pnpm-workspace.yaml` `minimumReleaseAge` (minutes). A Renovate
+   `minimumDependencyAge`, the `minimumReleaseAge` settings in the first
+   Renovate config that exists (including JSONC locations and the deprecated
+   `package.json` `renovate` fallback, in Renovate's documented precedence),
+   and `pnpm-workspace.yaml` `minimumReleaseAge` (minutes). Scoped Renovate
+   settings conservatively raise the scalar bump window to their longest
+   age; native Renovate still owns package matching, and internal packages
+   retain their worker-audit exemption. A Renovate
    `minimumReleaseAge: null` or a missing key is simply absent. When any of those
    files cannot be read or parsed, is not an object, or carries an age that is
    not recognised, the window is unknown, so the bump is **fail-closed**: the
    script is not run and the bump is `rejected_by_quarantine`, naming the file
    and the problem. The
+   Cargo lockfiles also pass `qualifyCargoRefresh`: publication dates and
+   sparse-index yank flags constrain candidates, Cargo resolves each trial
+   through `cargo update --precise`, and the shared advisory qualification
+   checks fresh scans of the saved and resulting graphs. A bounded search
+   (sixteen native trials per lockfile) tries eligible predecessors of the
+   offending crate and its registry ancestors. Unrelated eligible upgrades
+   can survive that search. Reaching the bound or an unknown registry,
+   resolver or scanner result is unknown, never a verified no-eligible-graph
+   finding. The
    pre-refresh working graph is checkpointed in a separate commit before the
    script runs, including deliberate PR dependency edits. Unsafe pending paths
    refuse the checkpoint before staging. Rollback restores only the optional

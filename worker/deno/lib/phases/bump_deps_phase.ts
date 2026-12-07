@@ -50,6 +50,11 @@ import {
   readRepoConfiguredDependencyAge,
   readRepoTextFile,
 } from "../configured_dependency_age.ts";
+import {
+  type BumpCargoSelectionDeps,
+  defaultBumpCargoSelectionDeps,
+  qualifyCargoRefresh,
+} from "../bump_cargo_selection.ts";
 import { assertNever } from "../assert_never.ts";
 import type { Result } from "../../types.ts";
 import {
@@ -107,6 +112,9 @@ export function createBumpDepsRuntimeDeps(
   deps: WorkerDeps,
   ageDeps: BumpAgeDeps = defaultBumpAgeDeps(),
   scriptTimeoutMs: number = BUMP_SCRIPT_TIMEOUT_MS,
+  cargoDeps: BumpCargoSelectionDeps = defaultBumpCargoSelectionDeps(
+    deps.git.runGitCommand,
+  ),
 ): BumpDepsDeps {
   const runtime: BumpDepsDeps = {
     fileExists: async (path: string): Promise<boolean> => {
@@ -327,6 +335,9 @@ export function createBumpDepsRuntimeDeps(
         readRepoTextFile(repoPath),
         new Date(),
       ),
+
+    qualifyGraph: (cwd, files, hours, cutoffMs) =>
+      qualifyCargoRefresh(cwd, files, hours, cutoffMs, cargoDeps),
 
     auditBumpedVersions: async (cwd, files, quarantineHours, cutoffMs) => {
       // Diff the bump's own files against HEAD so only the versions this

@@ -2807,8 +2807,8 @@ never overlap:
   only.
 
   The longest age a repo configures (root `deno.json`, else `deno.jsonc`,
-  `minimumDependencyAge`; the first Renovate config's top-level
-  `minimumReleaseAge`; or `pnpm-workspace.yaml` `minimumReleaseAge`) raises the
+  `minimumDependencyAge`; the first Renovate config's longest
+  `minimumReleaseAge` (including scoped rules); or `pnpm-workspace.yaml` `minimumReleaseAge`) raises the
   `bump-deps.sh` window above the `VIBE_BUMP_QUARANTINE_HOURS` floor and never
   lowers it, so the configured age is used rather than a universal 24h (Issue
   #5751).
@@ -2831,6 +2831,13 @@ never overlap:
   paths from that checkpoint, including staged additions and deletions, and
   refuses to continue if restoration fails or the script changes HEAD. The
   saved graph still runs through the required quality gate.
+
+  For changed Cargo lockfiles, `bump_cargo_selection.ts` uses the native
+  resolver to try eligible crate and ancestor versions, bounded to sixteen
+  trials per lockfile. It calls the existing advisory qualification for the
+  complete resulting graph; registry, resolver and scan uncertainty refuse
+  the optional refresh. Deno and npm selection remain with the repository's
+  native updater; the worker audits their resulting diff.
 
 The split is described for the worker's own bump behaviour in the
 coding-guidelines prompt (`prompts/coding_guidelines/`) and for the cross-repo

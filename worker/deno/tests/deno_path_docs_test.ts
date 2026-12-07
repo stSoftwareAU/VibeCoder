@@ -72,6 +72,7 @@ Deno.test("TROUBLESHOOTING.md documents the bump status a failed deno pre-flight
   const deps: BumpDepsDeps = {
     checkpointWorkingTree: () =>
       Promise.resolve({ ok: true, value: undefined }),
+    qualifyGraph: () => Promise.resolve({ ok: true, value: undefined }),
     fileExists: () => Promise.resolve(true),
     // What an unattended host without ~/.deno/bin really sees.
     runScript: () =>

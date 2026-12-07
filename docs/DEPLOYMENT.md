@@ -1086,8 +1086,8 @@ claude "Take a screenshot of http://localhost:3000"
 > `VIBE_BUMP_QUARANTINE_HOURS` (default `24`, numbers unchanged).
 >
 > For `bump-deps.sh`, the longest age a repo configures (its root `deno.json`
-> (else `deno.jsonc`) `minimumDependencyAge`, its Renovate top-level
-> `minimumReleaseAge`, or its `pnpm-workspace.yaml` `minimumReleaseAge`) raises
+> (else `deno.jsonc`) `minimumDependencyAge`, its longest Renovate
+> `minimumReleaseAge` (including scoped settings), or its `pnpm-workspace.yaml` `minimumReleaseAge`) raises
 > that window above the `VIBE_BUMP_QUARANTINE_HOURS` floor and never lowers it
 > (Issue #5751).
 >

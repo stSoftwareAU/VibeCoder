@@ -7008,7 +7008,7 @@ links to its issue for the full rationale.
   quarantine via Renovate's `minimumReleaseAge` and `VIBE_BUMP_QUARANTINE_HOURS`
   (numbers unchanged; for `bump-deps.sh` the longest age a repo configures —
   `minimumDependencyAge` in root `deno.json` (else `deno.jsonc`), the first
-  Renovate config's `minimumReleaseAge`, or `pnpm-workspace.yaml`
+  Renovate config's longest `minimumReleaseAge` (including scoped rules), or `pnpm-workspace.yaml`
   `minimumReleaseAge` — raises that window and never lowers it, Issue #5751),
   and GitHub Actions are pinned to commit SHAs. Before an optional refresh,
   pending deliberate edits are checkpointed in their own commit. A rejected

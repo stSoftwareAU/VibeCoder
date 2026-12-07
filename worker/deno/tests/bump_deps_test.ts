@@ -83,6 +83,7 @@ function makeDeps(overrides: Partial<BumpDepsDeps> = {}): BumpDepsDeps {
       Promise.resolve({ ok: true, value: "deadbeef" }),
     commitFiles: (): Promise<Result<string>> =>
       Promise.resolve({ ok: true, value: "cafebabe" }),
+    qualifyGraph: () => Promise.resolve({ ok: true, value: undefined }),
     auditBumpedVersions: () => Promise.resolve(passingAudit()),
     readConfiguredAge: () => Promise.resolve({ kind: "absent" }),
     ...overrides,

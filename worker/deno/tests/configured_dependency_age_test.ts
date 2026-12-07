@@ -373,3 +373,66 @@ Deno.test("readRepoConfiguredDependencyAge - an empty directory is absent", asyn
     );
   });
 });
+
+Deno.test("readRepoConfiguredDependencyAge - Renovate JSONC precedence and package.json fallback follow native locations", async () => {
+  for (
+    const [files, hours, source] of [
+      [
+        {
+          "renovate.jsonc": '{"minimumReleaseAge":"5 days"}',
+          "renovate.json5": "{minimumReleaseAge:'2 days'}",
+        },
+        120,
+        "renovate.jsonc",
+      ],
+      [
+        { "package.json": '{"renovate":{"minimumReleaseAge":"4 days"}}' },
+        96,
+        "package.json",
+      ],
+      [
+        {
+          ".renovaterc.jsonc": '{"minimumReleaseAge":"6 days"}',
+          "package.json": '{"renovate":{"minimumReleaseAge":"4 days"}}',
+        },
+        144,
+        ".renovaterc.jsonc",
+      ],
+    ] as const
+  ) {
+    await withRepo(files, async (dir) => {
+      assertEquals(
+        await readRepoConfiguredDependencyAge(readRepoTextFile(dir), NOW),
+        { kind: "hours", hours, source },
+      );
+    });
+  }
+});
+
+Deno.test("readRenovateMinimumReleaseAge - scoped package ages raise the scalar floor and unreadable scopes remain unknown", () => {
+  assertEquals(
+    readRenovateMinimumReleaseAge(
+      JSON.stringify({
+        minimumReleaseAge: "1 day",
+        packageRules: [{
+          matchPackageNames: ["sensitive-package"],
+          minimumReleaseAge: "7 days",
+        }, { matchPackageNames: ["@stsoftware/**"], minimumReleaseAge: null }],
+      }),
+      "renovate.json",
+    ),
+    { kind: "hours", hours: 168, source: "renovate.json" },
+  );
+  const unknown = readRenovateMinimumReleaseAge(
+    JSON.stringify({
+      minimumReleaseAge: "1 day",
+      packageRules: [{ minimumReleaseAge: "unknown" }],
+    }),
+    "renovate.json",
+  );
+  assertEquals(unknown.kind, "invalid");
+  assertEquals(
+    invalidReason(unknown, "renovate.json").includes('"unknown"'),
+    true,
+  );
+});

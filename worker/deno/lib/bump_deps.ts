@@ -175,6 +175,13 @@ export interface BumpDepsDeps {
    * setting has no recognisable value.
    */
   readConfiguredAge: (repoPath: string) => Promise<ConfiguredDependencyAge>;
+  /** Qualify Cargo graphs and try bounded native age selection before auditing. */
+  qualifyGraph: (
+    cwd: string,
+    files: string[],
+    hours: number,
+    cutoffMs?: number,
+  ) => Promise<Result<void>>;
   /**
    * Verify the release ages of the dependency versions the bump wrote
    * into `files`, against `quarantineHours` (Issue #3659). Must not
@@ -509,11 +516,32 @@ export async function runBumpDeps(
     };
   }
 
-  const files = await deps.getModifiedFiles(params.repoPath);
+  let files = await deps.getModifiedFiles(params.repoPath);
   if (files.length === 0) {
     return { status: "noop", files: [], output };
   }
 
+  const graph = await deps.qualifyGraph(
+    params.repoPath,
+    files,
+    quarantineHours,
+    configured.kind === "hours" ? configured.cutoffMs : undefined,
+  );
+  if (!graph.ok) {
+    await deps.revertWorkingTree(
+      params.repoPath,
+      await deps.getModifiedFiles(params.repoPath),
+    );
+    return {
+      status: "rejected_by_quarantine",
+      files,
+      output,
+      rejectionReason: graph.error.message,
+    };
+  }
+  // Native selection may retain independent upgrades or restore some files.
+  files = await deps.getModifiedFiles(params.repoPath);
+  if (files.length === 0) return { status: "noop", files: [], output };
   // Verify the window the script was *told* to honour was actually
   // honoured (Issue #3659). Reject before committing, never after.
   const ages = await deps.auditBumpedVersions(

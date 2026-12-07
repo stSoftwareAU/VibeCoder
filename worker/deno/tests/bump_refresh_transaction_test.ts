@@ -3,10 +3,11 @@ import { assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import { runBumpDeps } from "../lib/bump_deps.ts";
 import { createBumpDepsRuntimeDeps } from "../lib/phases/bump_deps_phase.ts";
 import { createMockDeps } from "../lib/issue_worker_wiring.ts";
-import { runGitCommand } from "../lib/git_timeout.ts";
+
 import {
   NO_HOST_GIT_CONFIG,
   NO_HOST_HOOKS_ARGS,
+  runFixtureGit,
 } from "./support/no_host_git_config.ts";
 
 const ORIGINAL = '{"imports":{"chalk":"npm:chalk@5.0.0"}}\n';
@@ -63,10 +64,13 @@ async function withRefreshRepo(
 
 const UPDATE = `printf '%s\\n' '${BUMPED.trim()}' > deno.json`;
 const runtime = (publishedAt: string | undefined = "2026-12-01T00:00:00Z") =>
-  createBumpDepsRuntimeDeps(createMockDeps({ git: { runGitCommand } }), {
-    now: () => NOW,
-    fetchPublishTime: () => Promise.resolve(publishedAt),
-  });
+  createBumpDepsRuntimeDeps(
+    createMockDeps({ git: { runGitCommand: runFixtureGit } }),
+    {
+      now: () => NOW,
+      fetchPublishTime: () => Promise.resolve(publishedAt),
+    },
+  );
 
 Deno.test("runBumpDeps production - rejected refresh preserves deliberate working graph", async () => {
   await withRefreshRepo(`${UPDATE}\nexit 1`, async (dir, git) => {
@@ -87,7 +91,7 @@ Deno.test("runBumpDeps production - age and unknown-registry refusals restore th
     await withRefreshRepo(UPDATE, async (dir, git) => {
       // Explicit undefined must reach the real audit rather than a defaulted fixture.
       const deps = createBumpDepsRuntimeDeps(
-        createMockDeps({ git: { runGitCommand } }),
+        createMockDeps({ git: { runGitCommand: runFixtureGit } }),
         {
           now: () => NOW,
           fetchPublishTime: () => Promise.resolve(date),

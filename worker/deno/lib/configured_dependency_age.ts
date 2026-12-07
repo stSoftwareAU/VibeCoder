@@ -7,16 +7,17 @@
  *
  *   - `deno.json` / `deno.jsonc` — `minimumDependencyAge` (via
  *     `readConfiguredMinimumDependencyAge`, the Deno enforcement setting).
- *   - Renovate — the top-level `minimumReleaseAge` of the first Renovate
+ *   - Renovate — `minimumReleaseAge` settings in the first Renovate
  *     config file that exists, in Renovate's own precedence order. A
  *     `.json5` file is parsed as JSON5 and the others as JSONC, as Renovate
- *     does. The `renovate` key in package.json is NOT read.
+ *     does. The deprecated package.json `renovate` section is the last fallback.
  *   - pnpm — `minimumReleaseAge` in `pnpm-workspace.yaml`, a number of
  *     minutes.
  *
- * Only the top-level Renovate key counts: `packageRules` are not read,
- * because they scope an age to particular packages and so do not describe
- * the repository's window as a whole.
+ * Scoped Renovate ages (including `packageRules`) can raise the scalar bump
+ * window. This conservatively applies the longest configured age across the
+ * refresh; the native updater still owns package matching and internal
+ * packages retain their explicit exemption in the worker audit.
  *
  * Any setting that is present but cannot be understood is `invalid`, and an
  * `invalid` result wins over every other, so an unknown window is never
@@ -38,18 +39,23 @@ import { parseRenovateDurationHours } from "./renovate_release_age.ts";
 
 /**
  * Renovate's own config-file precedence order. Like Renovate, only the first
- * file that exists is read. The `renovate` key in package.json is not read.
+ * file that exists is read; package.json is the deprecated last fallback.
  */
 export const RENOVATE_CONFIG_FILES: readonly string[] = [
   "renovate.json",
+  "renovate.jsonc",
   "renovate.json5",
   ".github/renovate.json",
+  ".github/renovate.jsonc",
   ".github/renovate.json5",
   ".gitlab/renovate.json",
+  ".gitlab/renovate.jsonc",
   ".gitlab/renovate.json5",
   ".renovaterc",
   ".renovaterc.json",
+  ".renovaterc.jsonc",
   ".renovaterc.json5",
+  "package.json",
 ];
 
 /** Deno config files, in the order the root is read: `deno.json` first. */
@@ -63,7 +69,7 @@ function messageOf(error: unknown): string {
 }
 
 /**
- * Read the top-level `minimumReleaseAge` of a Renovate config file.
+ * Read the longest `minimumReleaseAge` in a Renovate config file.
  *
  * The value is a duration string or `null`. A missing or `null` key is
  * absent. A string is parsed with Renovate's own duration grammar; a string
@@ -98,19 +104,38 @@ export function readRenovateMinimumReleaseAge(
   ) {
     return invalid("the file is not a JSON object");
   }
-  const setting = (parsed as Record<string, unknown>).minimumReleaseAge;
-  if (setting === undefined || setting === null) return { kind: "absent" };
-  if (typeof setting !== "string") {
-    return invalid("minimumReleaseAge is not a duration string");
+  if (source === "package.json") {
+    parsed = (parsed as Record<string, unknown>).renovate;
+    if (parsed === undefined) return { kind: "absent" };
+    if (
+      parsed === null || typeof parsed !== "object" || Array.isArray(parsed)
+    ) {
+      return invalid("package.json renovate is not a JSON object");
+    }
   }
-
-  const hours = parseRenovateDurationHours(setting);
-  if (hours === null || !isValidDependencyAgeHours(hours)) {
-    return invalid(
-      `the age ${JSON.stringify(setting).slice(0, 80)} is not recognised`,
-    );
+  const ages: ConfiguredDependencyAge[] = [];
+  const pending: unknown[] = [parsed];
+  while (pending.length > 0) {
+    const entry = pending.pop();
+    if (entry === null || typeof entry !== "object") continue;
+    if (!Array.isArray(entry) && Object.hasOwn(entry, "minimumReleaseAge")) {
+      const setting = (entry as Record<string, unknown>).minimumReleaseAge;
+      if (setting !== null) {
+        if (typeof setting !== "string") {
+          return invalid("minimumReleaseAge is not a duration string");
+        }
+        const hours = parseRenovateDurationHours(setting);
+        if (hours === null || !isValidDependencyAgeHours(hours)) {
+          return invalid(
+            `the age ${JSON.stringify(setting).slice(0, 80)} is not recognised`,
+          );
+        }
+        ages.push({ kind: "hours", hours, source });
+      }
+    }
+    for (const child of Object.values(entry)) pending.push(child);
   }
-  return { kind: "hours", hours, source };
+  return strictestConfiguredAge(ages);
 }
 
 /**
