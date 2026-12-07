@@ -3,7 +3,7 @@
   "chunk": "top-up-5717",
   "title": "top-up: fix-aware advisory lifecycle",
   "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5717",
-  "definition": "modules added for fix-aware dependency advisories: advisory_identity.ts, advisory_fix_suitability.ts, advisory_introduced_packages.ts, advisory_lifecycle.ts, advisory_qualify.ts, advisory_track.ts, advisory_yanked_retention.ts, cargo_candidate_eligibility.ts, cargo_lock_inventory.ts, cargo_requirements.ts, crates_sparse_index.ts, deno_lock_inventory.ts, osv_advisory_scan.ts, dependency_audit_workflow.ts and the advisory-qualify / advisory-track commands (#5717)",
+  "definition": "Modules and commands implementing fix-aware dependency qualification, tracking and repository-owned fleet distribution (#5717).",
   "status": "claimed",
   "paths": [
     "worker/deno/commands/advisory_qualify.ts",
@@ -18,9 +18,11 @@
     "worker/deno/lib/cargo_candidate_eligibility.ts",
     "worker/deno/lib/cargo_lock_inventory.ts",
     "worker/deno/lib/cargo_requirements.ts",
+    "worker/deno/lib/cargo_resolved_exposure.ts",
     "worker/deno/lib/crates_sparse_index.ts",
-    "worker/deno/lib/dependency_audit_workflow.ts",
     "worker/deno/lib/deno_lock_inventory.ts",
+    "worker/deno/lib/dependency_audit_workflow.ts",
+    "worker/deno/lib/fleet_advisory.ts",
     "worker/deno/lib/osv_advisory_scan.ts"
   ],
   "sweptAt": "015d6a37e8e0dea8ead436b12b7e8ba2728d339b"

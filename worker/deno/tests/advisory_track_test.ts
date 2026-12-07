@@ -380,6 +380,24 @@ Deno.test("a new no-patch advisory creates a deferred issue with a recheck date"
   assertStringIncludes(r.message, "created issue for npm:lodash");
 });
 
+Deno.test("tracker verifies a JSONC-only Deno configuration on the default branch", async () => {
+  const h = harness({
+    files: {
+      [LOCK]: lockText(["lodash@4.17.20"]),
+      "worker/deno/deno.jsonc":
+        '// repository policy\n{"minimumDependencyAge":"P2D",}',
+    },
+  });
+  const read = h.deps.readTextFile;
+  h.deps.readTextFile = (path) =>
+    path === "worker/deno/deno.json"
+      ? Promise.reject(new Deno.errors.NotFound(path))
+      : read(path);
+  const result = await runAdvisoryTrack(OPTIONS, h.deps);
+  assertEquals(result.success, true);
+  assertEquals(parseTrackingMarker(h.open()[0]!.body)?.state, "deferred");
+});
+
 Deno.test("a repeated observation updates the existing issue instead of creating", async () => {
   const h = harness({ issues: [{ number: 7, body: MARKER, author: BOT }] });
   const r = await runAdvisoryTrack(OPTIONS, h.deps);

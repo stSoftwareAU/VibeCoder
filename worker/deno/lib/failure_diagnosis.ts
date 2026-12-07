@@ -319,6 +319,9 @@ export const ALERT_FEED_FAILURE_MARKER = "Alert feed failed:";
 
 /** Tracker failed; quoted scan or GitHub output cannot choose the category. */
 export const ADVISORY_TRACK_FAILURE_MARKER = "Advisory tracking failed:";
+/** A standalone fleet dependency gate failed; quoted tool output cannot choose its category. */
+export const DEPENDENCY_QUALIFICATION_FAILURE_MARKER =
+  "Dependency qualification failed:";
 
 /**
  * Every worker-written gate refusal, keyed by the prefix its failure reason
@@ -343,6 +346,10 @@ export const WORKER_GATE_MARKERS: readonly WorkerGateMarker[] = [
   { marker: BUMP_AGE_AUDIT_MARKER, category: "security_fix_gate" },
   { marker: ALERT_FEED_FAILURE_MARKER, category: "security_fix_gate" },
   { marker: ADVISORY_TRACK_FAILURE_MARKER, category: "security_fix_gate" },
+  {
+    marker: DEPENDENCY_QUALIFICATION_FAILURE_MARKER,
+    category: "security_fix_gate",
+  },
   { marker: PRE_PUSH_GATE_MARKER, category: "pre_push_gate" },
   { marker: CRITERIA_UNMET_GATE_MARKER, category: "criteria_unmet" },
 ];

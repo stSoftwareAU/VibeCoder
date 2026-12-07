@@ -434,9 +434,15 @@ export async function runAdvisoryTrack(
         if (lockKind(lock) === "Cargo.lock") {
           resolver = () => cargoAge!;
         } else {
-          const configPath = lock.includes("/")
+          let configPath = lock.includes("/")
             ? `${lock.slice(0, lock.lastIndexOf("/"))}/deno.json`
             : "deno.json";
+          try {
+            await deps.readTextFile(configPath);
+          } catch (error) {
+            if (!(error instanceof Deno.errors.NotFound)) throw error;
+            configPath += "c";
+          }
           resolver = minimumAgeResolverFromConfig(
             await verifiedFile(repo, revision, configPath, deps),
           );

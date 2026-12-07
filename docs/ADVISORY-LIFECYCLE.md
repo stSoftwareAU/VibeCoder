@@ -168,6 +168,8 @@ Behaviour of each job:
 Tracker failures redact credentials and open with the registered worker marker
 `Advisory tracking failed:`; feed failures use `Alert feed failed:`. Quoted
 external errors therefore cannot choose their failure classification.
+The standalone fleet entry point uses `Dependency qualification failed:` for
+discovery, policy and qualification errors under the same registered category.
 An unknown fix assessment remains tracked as `unknown`, and the command
 returns failure with the registry or assessment cause. Recording that issue
 does not turn an unknown assessment into a successful qualification.
@@ -613,6 +615,30 @@ ones. Tests inject all four.
 - Observations merge with `mergeObservations`. A group takes the suitability of
   an `unknown` member if there is one, else of a `suitable` member, else the
   first `no-suitable-fix`. The most demanding member decides.
+
+## Repository-owned fleet entry point
+
+`worker/deno/fleet_advisory.ts` dispatches through the same qualification,
+tracking and native Cargo owners as the worker commands. `inventory` lists
+tracked `deno.lock` and `Cargo.lock` files through git, unions base and candidate
+paths on a PR, and reports exact excluded paths separately. `qualify` reads the
+Deno age configuration or Cargo age policy from the base checkout. `track` is
+available in the standalone process only for a scheduled or manual run on the
+configured default branch. The workflow token remains the authority for writes.
+
+The optional repository file `quality/dependency-audit.json` accepts:
+
+- `exclude`: exact repository-relative lockfile paths, for example a committed
+  test fixture. No wildcard exclusions are accepted. Absence means none.
+- `cargoMinimumAgeHours`: the repository's explicit Cargo minimum; Cargo
+  qualification refuses an absent value.
+- `trustedAuthors`: an explicit replacement list of reporting and legacy fleet
+  logins. Absence retains the Actions defaults.
+
+Unreadable or malformed policy and failed inventory reads fail the gate. An
+empty discovered inventory is a failure, not a claim of clean dependencies.
+The source can be bundled with Deno and committed into each affected repository;
+no repository needs a shared reusable action or runtime import from VibeCoder.
 
 ## Optional refresh transaction
 
