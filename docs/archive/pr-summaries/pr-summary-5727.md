@@ -25,11 +25,11 @@ bodies before reporting eligibility. Closes #5727.
   organisation rulesets through their supported endpoint. An authorised
   repository rule may supplement inherited protection; finding repairs preserve
   other protections and merge methods and require fresh verification.
-- `isActionScopedFailurePhase` owns phase classification;
-  `tallyBackOffApplies` owns fleet hold reclassification. Release ordinary tally
-  holds only with complete, trusted action evidence and fewer remaining
-  repository/unknown events than the configured threshold, including old events.
-  Clone-corruption holds and incomplete evidence remain blocked.
+- `isActionScopedFailurePhase` owns phase classification; `tallyBackOffApplies`
+  owns fleet hold reclassification. Release ordinary tally holds only with
+  complete, trusted action evidence and fewer remaining repository/unknown
+  events than the configured threshold, including old events. Clone-corruption
+  holds and incomplete evidence remain blocked.
 - Retain backward compatibility with legacy markers and local records. Keep
   action history separately within its existing expiry; discard action-only
   diagnostic pointers before recording a new setup failure. GitHub evidence
@@ -37,12 +37,14 @@ bodies before reporting eligibility. Closes #5727.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@932c9d50dffd — since 2026-12-02T05:50:50Z (issue opened) — 0 overlapping, 0 cited by an owner, 0 delivered by this issue
-  Classification: **partially superseded** by merged PR #5800, commit
-  `c10d98c0f517f9125f881a4191d77dcfa086e946`, inspected through the GitHub API
-  and its PR. `INTENT.md` is absent locally and its contents API returns 404.
-- The owner's recurrence report describes 48 admin-finding tally comments.
-  Tests use synthetic fixtures; no production fleet measurement is claimed.
+- Intent revalidation: clear — reviewed main@932c9d50dffd — since
+  2026-12-02T05:50:50Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
+  delivered by this issue Classification: **partially superseded** by merged PR
+  #5800, commit `c10d98c0f517f9125f881a4191d77dcfa086e946`, inspected through
+  the GitHub API and its PR. `INTENT.md` is absent locally and its contents API
+  returns 404.
+- The owner's recurrence report describes 48 admin-finding tally comments. Tests
+  use synthetic fixtures; no production fleet measurement is claimed.
 - The issue comment and archived worker log both truncate the original
   2,170-file pre-push failure before its failing-test section. The original
   failing test cannot be identified from those retained records. The archived
@@ -120,8 +122,8 @@ Executor assessment; independent Spec review has not run.
   short-lived lock holders. This validation repair retains both safety
   assertions and the forty contenders; lock production code is unchanged.
 - **unrequested** — Retain synchronous I/O in the existing log-prefix scan —
-  reason: restoring its asynchronous base implementation failed the full gate
-  at 1.02s against its existing 1.00s budget. File selection, forbidden literals
+  reason: restoring its asynchronous base implementation failed the full gate at
+  1.02s against its existing 1.00s budget. File selection, forbidden literals
   and assertions are unchanged; no threshold was relaxed.
 
 ## Standards Review
@@ -139,32 +141,32 @@ original file selection and assertions remain.
 
 - Final focused `deno task test:unit` run: **602 passed**, zero failed (555
   parallel, 47 serial). Formatting, lint and Deno type checks passed for the
-  changed TypeScript files. Type checking was run from `worker/deno` with its config and
-  frozen lockfile.
+  changed TypeScript files. Type checking was run from `worker/deno` with its
+  config and frozen lockfile.
 - `worker/deno/tests/admin_only_finding_test.ts`: the tests named
   `explicit write limitations survive successful diagnostic reads` and
   `explicit plan evidence takes precedence over an ambiguous earlier read`
-  failed against an isolated `origin/main` archive with base production code
-  and existing doubles, then passed on this branch. Base returned
-  `ruleset-missing` and `read-refused` respectively instead of
-  `rulesets-unsupported`. The explicit HTTP 403 upgrade fixture also appears in
+  failed against an isolated `origin/main` archive with base production code and
+  existing doubles, then passed on this branch. Base returned `ruleset-missing`
+  and `read-refused` respectively instead of `rulesets-unsupported`. The
+  explicit HTTP 403 upgrade fixture also appears in
   `worker/deno/tests/ruleset_failure_test.ts`; this does not reproduce the
   historical production 404.
-- Added `worker/deno/tests/admin_ruleset_recovery_test.ts`: real planner/hardener
-  integration for stale/missing IDs, inherited protection, ambiguous 403/404,
-  explicit plan limitations, revoked/restored authority, unchanged blockers,
-  refused writes and fresh verification. Malformed, capped and incomplete list
-  reads cannot complete a repair.
+- Added `worker/deno/tests/admin_ruleset_recovery_test.ts`: real
+  planner/hardener integration for stale/missing IDs, inherited protection,
+  ambiguous 403/404, explicit plan limitations, revoked/restored authority,
+  unchanged blockers, refused writes and fresh verification. Malformed, capped
+  and incomplete list reads cannot complete a repair.
 - Added `worker/deno/tests/repo_fast_failure_recovery_test.ts`: legacy action
   tallies across restarts, mixed/setup/unknown failures, clone holds,
   inaccessible/malformed/capped evidence and quoted markers.
-- Extended `worker/deno/tests/repo_fast_failure_issue_test.ts` for phase emission,
-  legacy counting and hostile/quoted markers;
+- Extended `worker/deno/tests/repo_fast_failure_issue_test.ts` for phase
+  emission, legacy counting and hostile/quoted markers;
   `worker/deno/tests/repo_fast_failure_tracker_test.ts` for real temporary-store
   history retention and stale pointer removal; and
-  `worker/deno/tests/run_core_production_deps_fast_failure_test.ts` for production
-  release and `findNextIssue` wiring. An action-only hold permits issue 101;
-  a setup hold retains protection and selects independent issue 202.
+  `worker/deno/tests/run_core_production_deps_fast_failure_test.ts` for
+  production release and `findNextIssue` wiring. An action-only hold permits
+  issue 101; a setup hold retains protection and selects independent issue 202.
 - Existing regression suites passed in the focused run:
   `worker/deno/tests/issue_worker_test.ts`,
   `worker/deno/tests/issue_worker_wiring_test.ts`,
@@ -181,18 +183,21 @@ original file selection and assertions remain.
   the existing zero-delay configuration seam. Production release assertions
   retain count/absence checks and add phase checks.
 - `worker/deno/tests/repo_fast_failure_issue_test.ts::an unreadable body cannot
-  report a repository hold as released` failed against base production code:
-  an omitted body returned `recorded`, `backedOff: false` instead of
-  `suppressed: gh_failed`. It now passes for omitted/null/non-string bodies,
-  with valid and explicitly empty controls, and checks warning cause, retained
-  body/comments and absence of replacement writes. The base run used
-  `--no-check` because other tests in the file name this branch's optional phase
-  API; the selected regression uses the existing base fake and API. Final-head
-  type checks passed.
+  report a repository hold as released`
+  failed against base production code: an omitted body returned `recorded`,
+  `backedOff: false` instead of `suppressed: gh_failed`. It now passes for
+  omitted/null/non-string bodies, with valid and explicitly empty controls, and
+  checks warning cause, retained body/comments and absence of replacement
+  writes. The base run used `--no-check` because other tests in the file name
+  this branch's optional phase API; the selected regression uses the existing
+  base fake and API. Final-head type checks passed.
 - `worker/deno/tests/file_lock_test.ts::the lock file is never seen without its
-  record` failed in the first full gate with `the watcher never saw the lock
-  file at all`; its isolated suite was green before the repair, confirming a
-  scheduling-dependent fixture. The observer now uses
+  record`
+  failed in the first full gate with
+  `the watcher never saw the lock
+  file at all`; its isolated suite was green
+  before the repair, confirming a scheduling-dependent fixture. The observer now
+  uses
   [Deno filesystem notifications](https://docs.deno.com/examples/watching_files/)
   and a promise rendezvous. Both original ownerless/sighting assertions remain,
   with forty contenders and watcher cleanup; no timer polling was added.
@@ -217,9 +222,10 @@ original file selection and assertions remain.
   successful only after observing the required value. No hidden path or secret
   is staged.
 - Full quality attempts in this run:
-  1. Failed in `worker/deno/tests/file_lock_test.ts` with `the watcher never saw
-     the lock file at all`, plus formatting of the newly added tally test. Both
-     were repaired and their focused checks passed.
+  1. Failed in `worker/deno/tests/file_lock_test.ts` with
+     `the watcher never saw
+     the lock file at all`, plus formatting of the
+     newly added tally test. Both were repaired and their focused checks passed.
   2. Timed out at the command's 1,080-second limit during the serial pass. No
      process from that attempt remained; this was not a pass.
   3. Completed both Deno test passes successfully, but the gate rejected the
@@ -237,25 +243,27 @@ original file selection and assertions remain.
   Semgrep, gitleaks, release-tag ruleset, lint, type checking and formatting
   passed. Config integration skipped with `deno or .config.json not available`;
   Checkov skipped because no pinned binary/container route was installed. The
-  gate excludes its existing 43 integration suites. Parallel JUnit recorded
-  zero failures/errors and four skipped cases, including passing results for
-  the lock watcher and malformed-body regressions.
-- `deno task pr-summary-check --base origin/main` with the issue body and labels:
-  closure, prompt scrubbing, placeholders and closing-keyword checks passed;
-  **one gate blocked**, independent two-axis review, with zero unchecked gates.
-  No independent review marker or verdict was fabricated under the explicit
-  no-delegation instruction.
+  gate excludes its existing 43 integration suites. Parallel JUnit recorded zero
+  failures/errors and four skipped cases, including passing results for the lock
+  watcher and malformed-body regressions.
+- `deno task pr-summary-check --base origin/main` with the issue body and
+  labels: closure, prompt scrubbing, placeholders and closing-keyword checks
+  passed; **one gate blocked**, independent two-axis review, with zero unchecked
+  gates. No independent review marker or verdict was fabricated under the
+  explicit no-delegation instruction.
 
 ## Merge verification
 
 A green full quality gate on the final head, required CI and independent reviews
-remain unverified. No PR was created in this executor run after the three-attempt
-cap. The branch is preserved for the next completion attempt.
+remain unverified. No PR was created in this executor run after the
+three-attempt cap. The branch is preserved for the next completion attempt.
 
 Resume command: `timeout 1500 ./quality.sh < /dev/null` with the restored
-synchronous scan, followed by the required independent review and summary checks.
+synchronous scan, followed by the required independent review and summary
+checks.
 
 Skipped/not checked: full quality after restoring the synchronous scan; config
 integration, Checkov and the gate's excluded integration suites; required CI,
-independent reviews, live settings writes, the historical production 404's cause,
-the original pre-push output's omitted middle, and production fleet measurement.
+independent reviews, live settings writes, the historical production 404's
+cause, the original pre-push output's omitted middle, and production fleet
+measurement.
