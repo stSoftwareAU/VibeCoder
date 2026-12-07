@@ -104,6 +104,8 @@ function harness(opts: {
   };
   /** The fake issue tracker, keyed by issue number. */
   const store = new Map<number, StoredIssue>();
+  const remoteFiles = { ...files };
+  let revision = "a".repeat(40);
   for (const i of opts.issues ?? []) {
     store.set(i.number, {
       ...i,
@@ -126,8 +128,38 @@ function harness(opts: {
     }
     if (args[0] === "repo") {
       return Promise.resolve(
-        ok(JSON.stringify({ visibility: opts.visibility ?? "PRIVATE" })),
+        ok(
+          JSON.stringify({
+            visibility: opts.visibility ?? "PRIVATE",
+            defaultBranchRef: { name: "main" },
+          }),
+        ),
       );
+    }
+    if (args[0] === "api") {
+      if (args[1] === `repos/${REPO}/git/ref/heads/main`) {
+        return Promise.resolve(
+          ok(JSON.stringify({ object: { sha: revision } })),
+        );
+      }
+      const prefix = `repos/${REPO}/contents/`;
+      if (args[1]?.startsWith(prefix)) {
+        const path = decodeURIComponent(
+          args[1].slice(prefix.length).split("?")[0]!,
+        );
+        const value = remoteFiles[path];
+        return Promise.resolve(
+          value === undefined
+            ? { code: 1, stdout: "", stderr: `ENOENT: no remote file ${path}` }
+            : ok(
+              JSON.stringify({
+                type: "file",
+                encoding: "base64",
+                content: btoa(value),
+              }),
+            ),
+        );
+      }
     }
     if (args[0] !== "issue") {
       return Promise.resolve({ code: 1, stdout: "", stderr: "unsupported" });
@@ -192,6 +224,10 @@ function harness(opts: {
   return {
     deps,
     store,
+    remoteFiles,
+    setRevision: (sha: string) => {
+      revision = sha;
+    },
     /** True when no issue was created, edited or closed. */
     untouched: () => JSON.stringify(snapshot()) === JSON.stringify(initial),
     open: () => [...store.values()].filter((i) => i.state === "open"),
@@ -270,15 +306,20 @@ Deno.test("two tracked issues for one advisory keep the lowest and close the oth
 });
 
 Deno.test("a tracked issue no longer found is closed as resolved", async () => {
-  const h = harness({
+  const observed = harness({
     issues: [{ number: 7, body: MARKER, author: BOT }],
+  });
+  assertEquals((await runAdvisoryTrack(OPTIONS, observed.deps)).success, true);
+  const scopedBody = observed.store.get(7)!.body;
+  const h = harness({
+    issues: [{ number: 7, body: scopedBody, author: BOT }],
     files: { [LOCK]: lockText([]), "worker/deno/deno.json": CONFIG },
   });
   const r = await runAdvisoryTrack(OPTIONS, h.deps);
   assertEquals(r.success, true);
   assertEquals(h.open(), []);
   assertEquals(h.store.get(7)!.state, "closed");
-  assertEquals(h.store.get(7)!.body, MARKER);
+  assertEquals(h.store.get(7)!.body, scopedBody);
   assertEquals(h.store.get(7)!.comments, [
     "A fresh, complete default-branch scan no longer finds this advisory (Issue #5717).",
   ]);
@@ -732,4 +773,58 @@ Deno.test("a missing issue body is an incomplete listing, not an empty tracker s
   });
   assertEquals((await runAdvisoryTrack(OPTIONS, allowed.deps)).success, true);
   assertEquals(allowed.open().map((i) => i.number), [7]);
+});
+
+Deno.test("tracking refuses a local graph that differs from the current default branch", async () => {
+  const h = harness({});
+  h.remoteFiles[LOCK] = lockText([]);
+  const r = await runAdvisoryTrack(OPTIONS, h.deps);
+  assertEquals(r.success, false);
+  assertStringIncludes(r.message, "does not match the default-branch snapshot");
+  assertEquals(h.untouched(), true);
+});
+
+Deno.test("a default branch advancing during the scan leaves issues unchanged", async () => {
+  const h = harness({ issues: [{ number: 7, body: MARKER, author: BOT }] });
+  const fetch = h.deps.osv.fetch;
+  h.deps.osv.fetch = (input, init) => {
+    h.setRevision("b".repeat(40));
+    return fetch(input, init);
+  };
+  const r = await runAdvisoryTrack(OPTIONS, h.deps);
+  assertEquals(r.success, false);
+  assertStringIncludes(r.message, "default branch advanced");
+  assertEquals(h.untouched(), true);
+});
+
+Deno.test("an old marker without inventory coverage is kept open after an empty scan", async () => {
+  const h = harness({
+    issues: [{ number: 7, body: MARKER, author: BOT }],
+    osvFetch: fakeOsv({}, {}),
+  });
+  const r = await runAdvisoryTrack(OPTIONS, h.deps);
+  assertEquals(r.success, true);
+  assertEquals(h.open().map((i) => i.number), [7]);
+  assertStringIncludes(r.message, "coverage");
+});
+
+Deno.test("a narrower inventory scan neither overwrites nor resolves a broader tracker", async () => {
+  const otherLock = "container/deno-seed/deno.lock";
+  const full = harness({ files: {
+    [LOCK]: lockText(["lodash@4.17.20"]), "worker/deno/deno.json": CONFIG,
+    [otherLock]: lockText(["lodash@4.17.20"]), "container/deno-seed/deno.json": CONFIG,
+  } });
+  assertEquals((await runAdvisoryTrack({ ...OPTIONS, locks: `${LOCK},${otherLock}` }, full.deps)).success, true);
+  const body = full.open()[0]!.body;
+  assertEquals(parseTrackingMarker(body)?.coverage?.length, 2);
+  for (const affected of [true, false]) {
+    const narrow = harness({ issues: [{ number: 1, body, author: BOT }],
+      ...(affected ? {} : { osvFetch: fakeOsv({}, {}) }),
+    });
+    const r = await runAdvisoryTrack(OPTIONS, narrow.deps);
+    assertEquals(r.success, true);
+    assertEquals(narrow.open().map((i) => i.number), [1]);
+    assertEquals(narrow.store.get(1)!.body, body);
+    assertStringIncludes(r.message, "coverage");
+  }
 });

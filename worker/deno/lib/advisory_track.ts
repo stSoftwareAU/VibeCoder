@@ -173,6 +173,75 @@ export async function listTrackedAdvisories(
   return tracked;
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Read GitHub's current default-branch revision without assuming local history. */
+async function defaultRevision(
+  repo: string,
+  branch: string,
+  gh: GhRunner,
+): Promise<string> {
+  const result = await gh([
+    "api",
+    `repos/${repo}/git/ref/heads/${encodeURIComponent(branch)}`,
+  ]);
+  if (result.code !== 0) {
+    throw new TrackFailure(`default-branch read failed: ${stderrLine(result)}`);
+  }
+  const body: unknown = JSON.parse(result.stdout);
+  const sha = isRecord(body) && isRecord(body.object)
+    ? body.object.sha
+    : undefined;
+  if (
+    typeof sha !== "string" || sha.length !== 40 ||
+    ![...sha].every((c) => "0123456789abcdef".includes(c))
+  ) {
+    throw new TrackFailure("default-branch response has no valid object.sha");
+  }
+  return sha;
+}
+
+/** Verify the bytes being scanned belong to the immutable default-branch snapshot. */
+async function verifiedFile(
+  repo: string,
+  revision: string,
+  path: string,
+  deps: AdvisoryTrackDeps,
+): Promise<string> {
+  const [text, remote] = await Promise.all([
+    deps.readTextFile(path),
+    deps.gh([
+      "api",
+      `repos/${repo}/contents/${
+        path.split("/").map(encodeURIComponent).join("/")
+      }?ref=${revision}`,
+    ]),
+  ]);
+  if (remote.code !== 0) {
+    throw new TrackFailure(
+      `default-branch file ${path}: ${stderrLine(remote)}`,
+    );
+  }
+  const body: unknown = JSON.parse(remote.stdout);
+  if (
+    !isRecord(body) || body.type !== "file" || body.encoding !== "base64" ||
+    typeof body.content !== "string"
+  ) {
+    throw new TrackFailure(`default-branch file ${path} has no base64 content`);
+  }
+  const binary = atob(body.content.split("\n").join(""));
+  const decoded = new TextDecoder("utf-8", { fatal: true }).decode(
+    Uint8Array.from(binary, (c) => c.charCodeAt(0)),
+  );
+  if (decoded !== text) {
+    throw new TrackFailure(
+      `${path} does not match the default-branch snapshot`,
+    );
+  }
+  return text;
+}
+
 function describe(action: ReconcileAction): string {
   switch (action.kind) {
     case "create":
@@ -244,14 +313,76 @@ export async function runAdvisoryTrack(
     : DEFAULT_TRUSTED_AUTHORS;
 
   try {
+    // Local input errors are reported before contacting GitHub. Each scanned
+    // input is then compared byte-for-byte with the pinned remote snapshot.
+    const lockInputs = new Map(
+      await Promise.all(locks.map(async (lock) => {
+        try {
+          return [lock, await deps.readTextFile(lock)] as const;
+        } catch (error) {
+          throw new TrackFailure(
+            `scan failed for ${lock}: ${errorText(error)}`,
+          );
+        }
+      })),
+    );
+    // Repository visibility and the open tracking issues (reads).
+    const view = await deps.gh([
+      "repo",
+      "view",
+      repo,
+      "--json",
+      "visibility,defaultBranchRef",
+    ]);
+    if (view.code !== 0) {
+      throw new TrackFailure(`gh repo view failed: ${stderrLine(view)}`);
+    }
+    let publicRepository: boolean;
+    let defaultBranch: string;
+    try {
+      const parsed = JSON.parse(view.stdout) as {
+        visibility?: unknown;
+        defaultBranchRef?: { name?: unknown };
+      };
+      if (
+        !["PUBLIC", "PRIVATE", "INTERNAL"].includes(String(parsed.visibility))
+      ) {
+        throw new Error("visibility must be PUBLIC, PRIVATE or INTERNAL");
+      }
+      publicRepository = parsed.visibility === "PUBLIC";
+      if (
+        typeof parsed.defaultBranchRef?.name !== "string" ||
+        parsed.defaultBranchRef.name === ""
+      ) throw new Error("defaultBranchRef.name is missing");
+      defaultBranch = parsed.defaultBranchRef.name;
+    } catch (error: unknown) {
+      throw new TrackFailure(
+        `gh repo view returned unusable output: ${errorText(error)}`,
+      );
+    }
+    const revision = await defaultRevision(repo, defaultBranch, deps.gh);
+    const coverage = await Promise.all(
+      [...new Set(locks)].sort().map(async (lock) => {
+        const digest = await crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode(lock),
+        );
+        return [...new Uint8Array(digest)].map((v) =>
+          v.toString(16).padStart(2, "0")
+        ).join("");
+      }),
+    );
     // 1. Scan every lock; any failure stops before a single write.
     const findings: ExposureFinding[] = [];
     const uncovered: string[] = [];
-    for (const lock of locks) {
+    const scans = await Promise.allSettled(locks.map(async (lock) => {
       let lockText: string;
       let resolver: (packageName: string) => number | null;
       try {
-        lockText = await deps.readTextFile(lock);
+        lockText = await verifiedFile(repo, revision, lock, {
+          ...deps,
+          readTextFile: () => Promise.resolve(lockInputs.get(lock)!),
+        });
         if (lockKind(lock) === "Cargo.lock") {
           resolver = () => cargoAge!;
         } else {
@@ -259,7 +390,7 @@ export async function runAdvisoryTrack(
             ? `${lock.slice(0, lock.lastIndexOf("/"))}/deno.json`
             : "deno.json";
           resolver = minimumAgeResolverFromConfig(
-            await deps.readTextFile(configPath),
+            await verifiedFile(repo, revision, configPath, deps),
           );
         }
       } catch (error: unknown) {
@@ -278,36 +409,17 @@ export async function runAdvisoryTrack(
       if (scan.kind === "failed") {
         throw new TrackFailure(`scan failed for ${lock}: ${scan.reason}`);
       }
-      findings.push(...scan.findings);
-      uncovered.push(...scanned.uncovered);
+      return { findings: scan.findings, uncovered: scanned.uncovered };
+    }));
+    const failures = scans.filter((s): s is PromiseRejectedResult => s.status === "rejected");
+    if (failures.length > 0) throw new TrackFailure(failures.map((s) => errorText(s.reason)).join("; "));
+    for (const result of scans) {
+      if (result.status !== "fulfilled") continue; // rejected scans failed the run above
+      findings.push(...result.value.findings);
+      uncovered.push(...result.value.uncovered);
     }
     const merged = mergeExposureFindings(findings);
 
-    // 2. Repository visibility and the open tracking issues (reads).
-    const view = await deps.gh([
-      "repo",
-      "view",
-      repo,
-      "--json",
-      "visibility",
-    ]);
-    if (view.code !== 0) {
-      throw new TrackFailure(`gh repo view failed: ${stderrLine(view)}`);
-    }
-    let publicRepository: boolean;
-    try {
-      const parsed = JSON.parse(view.stdout) as { visibility?: unknown };
-      if (
-        !["PUBLIC", "PRIVATE", "INTERNAL"].includes(String(parsed.visibility))
-      ) {
-        throw new Error("visibility must be PUBLIC, PRIVATE or INTERNAL");
-      }
-      publicRepository = parsed.visibility === "PUBLIC";
-    } catch (error: unknown) {
-      throw new TrackFailure(
-        `gh repo view returned unusable output: ${errorText(error)}`,
-      );
-    }
     const tracked = await listTrackedAdvisories(repo, deps.gh, trusted);
 
     // 3. Reconcile.
@@ -327,6 +439,7 @@ export async function runAdvisoryTrack(
         kind: "complete",
         groups: merged.map((m) => m.group),
         defaultBranch: true,
+        coverage,
       },
       tracked,
       suitabilityOf,
@@ -335,6 +448,11 @@ export async function runAdvisoryTrack(
     });
     if (!plan.ok) throw new TrackFailure(`scan failed: ${plan.reason}`);
 
+    if (await defaultRevision(repo, defaultBranch, deps.gh) !== revision) {
+      throw new TrackFailure(
+        "default branch advanced during the scan; recheck on the next run",
+      );
+    }
     // 4. Writes, in order; the first failure stops the run.
     const write = async (args: string[], stdin?: string): Promise<void> => {
       const r = await deps.gh(args, stdin);
@@ -370,6 +488,7 @@ export async function runAdvisoryTrack(
               firstSeen: nowIso,
               recheckAt: action.recheckAt,
               publicRepository,
+              coverage,
             })),
           );
           break;
@@ -396,6 +515,7 @@ export async function runAdvisoryTrack(
               firstSeen: keep.firstSeen,
               recheckAt: action.kind === "promote" ? null : action.recheckAt,
               publicRepository,
+              coverage,
             })),
           );
           break;
@@ -426,6 +546,16 @@ export async function runAdvisoryTrack(
       taken.push(describe(action));
     }
     // Packages no advisory feed covers: say so, never imply they are clean.
+    const unverifiedCoverage = tracked.filter((t) =>
+      (t.coverage === undefined ||
+        !t.coverage.every((v) => coverage.includes(v))) &&
+      !plan.actions.some((a) =>
+        "issueNumber" in a && a.issueNumber === t.issueNumber
+      )
+    );
+    const coverageNote = unverifiedCoverage.length > 0
+      ? `\n${unverifiedCoverage.length} tracking issues kept open: inventory coverage is absent or differs; resolution was not checked for that scope`
+      : "";
     const uncoveredNote = uncovered.length > 0
       ? `\n${uncovered.length} packages are not covered by any advisory feed and were not scanned (JSR, or git and non-crates.io registry crates)`
       : "";
@@ -435,7 +565,7 @@ export async function runAdvisoryTrack(
         ? "advisory-track: no tracking issue changes needed"
         : `advisory-track: ${taken.length} action(s)\n${
           taken.map((t) => `- ${t}`).join("\n")
-        }`) + uncoveredNote,
+        }`) + uncoveredNote + coverageNote,
     };
   } catch (error: unknown) {
     if (error instanceof TrackFailure) {

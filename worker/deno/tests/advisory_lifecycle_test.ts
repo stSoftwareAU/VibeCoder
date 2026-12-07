@@ -92,6 +92,7 @@ const complete = (
   kind: "complete",
   groups,
   defaultBranch,
+  coverage: ["a".repeat(64)],
 });
 
 function tracked(
@@ -105,6 +106,7 @@ function tracked(
     state: "deferred",
     firstSeen: FIRST_SEEN,
     recheckAt: WEEK_LATER,
+    coverage: ["a".repeat(64)],
     ...over,
   };
 }
@@ -766,4 +768,35 @@ Deno.test("mergeExposureFindings lets unknown win over suitable and keeps the fi
     TOO_YOUNG,
   );
   assertEquals(mergeExposureFindings([]), []);
+});
+
+Deno.test("inventory-scoped markers round-trip while legacy markers remain readable", () => {
+  const legacy = parseTrackingMarker(MARKER)!;
+  const scoped = { ...legacy, coverage: ["b".repeat(64)] };
+  assertEquals(parseTrackingMarker(renderTrackingMarker(scoped)), scoped);
+  assertEquals(legacy.coverage, undefined);
+  const hostile = MARKER.replace(
+    " -->",
+    ` coverage="${"a".repeat(100_000)}!" -->`,
+  );
+  assertEquals(parseTrackingMarker(hostile), null);
+});
+
+Deno.test("a complete scan cannot resolve an issue from a different inventory scope", () => {
+  assertEquals(
+    run(
+      complete([]),
+      [tracked(10, { coverage: ["b".repeat(64)] })],
+      () => NO_PATCH,
+    ),
+    [],
+  );
+  assertEquals(
+    run(complete([]), [tracked(10, { coverage: undefined })], () => NO_PATCH),
+    [],
+  );
+  assertEquals(run(complete([]), [tracked(10)], () => NO_PATCH), [{
+    kind: "close-resolved",
+    issueNumber: 10,
+  }]);
 });

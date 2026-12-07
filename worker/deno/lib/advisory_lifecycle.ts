@@ -29,11 +29,18 @@ export interface TrackedAdvisory {
   state: TrackingState;
   firstSeen: string;
   recheckAt: string | null;
+  /** Digest of the complete inventory scope; absent on legacy markers. */
+  coverage?: string[];
 }
 
 /** A feed scan; a failed scan must never drive closures. */
 export type ScanOutcome =
-  | { kind: "complete"; groups: AdvisoryGroup[]; defaultBranch: boolean }
+  | {
+    kind: "complete";
+    groups: AdvisoryGroup[];
+    defaultBranch: boolean;
+    coverage?: string[];
+  }
   | { kind: "failed"; reason: string };
 
 /** A tracking-issue action produced by reconciliation. */
@@ -99,7 +106,7 @@ export type MergeQualification =
 
 /** Marker on the body's first line; values are quote-free and bounded to avoid backtracking. */
 const MARKER_PATTERN =
-  /^<!-- vibe-advisory-track key="([^"]{0,200})" aliases="([^"]{0,200})" state="([^"]{0,200})" first-seen="([^"]{0,200})" recheck="([^"]{0,200})" -->$/;
+  /^<!-- vibe-advisory-track key="([^"]{0,200})" aliases="([^"]{0,200})" state="([^"]{0,200})" first-seen="([^"]{0,200})" recheck="([^"]{0,200})"(?: coverage="([a-f0-9,]{1,16384})")? -->$/;
 /** Feed-supplied dependency key; bounded and free of quotes, spaces and comment delimiters. */
 const DEPENDENCY_KEY = /^[a-z0-9._-]{1,40}:[A-Za-z0-9@/._+-]{1,160}$/;
 const TRACKING_STATES: readonly TrackingState[] = [
@@ -119,6 +126,16 @@ export function renderTrackingMarker(
   if (!DEPENDENCY_KEY.test(t.dependencyKey)) {
     throw new Error(`rejected dependency key: ${t.dependencyKey}`);
   }
+  if (
+    t.coverage !== undefined &&
+    (t.coverage.length === 0 ||
+      t.coverage.some((value) =>
+        value.length !== 64 ||
+        ![...value].every((c) => "0123456789abcdef".includes(c))
+      ))
+  ) {
+    throw new Error("tracking coverage must contain SHA-256 inventory digests");
+  }
   if (t.aliases.length === 0) {
     throw new Error("tracking marker requires at least one advisory alias");
   }
@@ -126,7 +143,9 @@ export function renderTrackingMarker(
     t.aliases.join(",")
   }" state="${t.state}" first-seen="${t.firstSeen}" recheck="${
     t.recheckAt ?? ""
-  }" -->`;
+  }"${
+    t.coverage === undefined ? "" : ` coverage="${t.coverage.join(",")}"`
+  } -->`;
 }
 
 /** Parse the marker from the body's first line only; anything malformed is null. */
@@ -143,7 +162,10 @@ export function parseTrackingMarker(
     rawState = "",
     firstSeen = "",
     recheck = "",
+    rawCoverage,
   ] = match;
+  const coverage = rawCoverage?.split(",");
+  if (coverage?.some((value) => value.length !== 64)) return null;
   const aliases: string[] = [];
   for (const raw of rawAliases === "" ? [] : rawAliases.split(",")) {
     const id = normaliseAdvisoryId(raw);
@@ -162,6 +184,7 @@ export function parseTrackingMarker(
     state,
     firstSeen,
     recheckAt: recheck === "" ? null : recheck,
+    ...(coverage === undefined ? {} : { coverage }),
   };
 }
 
@@ -215,6 +238,7 @@ export function renderTrackingIssueBody(input: {
   firstSeen: string;
   recheckAt: string | null;
   publicRepository: boolean;
+  coverage?: string[];
 }): string {
   const { group, suitability, state, firstSeen, recheckAt, publicRepository } =
     input;
@@ -229,6 +253,7 @@ export function renderTrackingIssueBody(input: {
       state,
       firstSeen,
       recheckAt,
+      ...(input.coverage === undefined ? {} : { coverage: input.coverage }),
     }),
     `- Advisory aliases: ${list(group.aliases)}`,
     `- Dependency: ${inline(group.dependencyKey)}`,
@@ -313,6 +338,11 @@ export function reconcileAdvisories(input: {
         duplicateOf: keep.issueNumber,
       });
     }
+    // A narrower scan cannot overwrite a record of a broader inventory set.
+    if (
+      keep.coverage !== undefined &&
+      !keep.coverage.every((v) => scan.coverage?.includes(v))
+    ) continue;
     if (state === "actionable" && keep.state !== "actionable") {
       actions.push({
         kind: "promote",
@@ -332,7 +362,12 @@ export function reconcileAdvisories(input: {
   // Only a complete default-branch scan may close a record it no longer sees.
   if (scan.defaultBranch) {
     for (const t of tracked) {
-      if (!claimed.has(t.issueNumber)) {
+      if (
+        !claimed.has(t.issueNumber) && scan.coverage !== undefined &&
+        t.coverage !== undefined && t.coverage.every((v) =>
+          scan.coverage!.includes(v)
+        )
+      ) {
         closes.push({ kind: "close-resolved", issueNumber: t.issueNumber });
       }
     }
