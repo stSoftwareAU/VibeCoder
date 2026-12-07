@@ -43,6 +43,7 @@
  * Australian English used throughout (behaviour, organisation, etc.).
  */
 
+import { BUMP_AGE_AUDIT_MARKER } from "./failure_diagnosis.ts";
 import type { Result } from "../types.ts";
 import type { BumpAgeAuditResult } from "./bump_age_audit.ts";
 import { truncateLogTail } from "./log_tail.ts";
@@ -461,7 +462,7 @@ export async function runBumpDeps(
       files: [],
       output: "",
       rejectionReason:
-        `Could not save the pre-refresh graph; optional refresh was not run: ${beforeShaResult.error.message}`,
+        `${BUMP_AGE_AUDIT_MARKER} Could not save the pre-refresh graph; optional refresh was not run: ${beforeShaResult.error.message}`,
     };
   }
   const beforeSha = beforeShaResult.value;

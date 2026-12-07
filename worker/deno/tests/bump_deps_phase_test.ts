@@ -37,6 +37,7 @@ import { createMockDeps } from "../lib/issue_worker_wiring.ts";
 import { loadBumpScriptStreaks } from "../lib/bump_script_failure_streak.ts";
 import type { WorkerConfig } from "../types.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
+import { getRunId } from "../lib/run_id.ts";
 import type { Result } from "../types.ts";
 
 function makeConfig(): WorkerConfig {
@@ -1118,7 +1119,9 @@ for (
             if (
               (failure === "commit" || failure === "renamed") &&
               args[0] === "commit" &&
-              args.includes("chore: bump dependencies via bump-deps.sh")
+              args.some((arg) =>
+                arg.startsWith("chore: bump dependencies via bump-deps.sh")
+              )
             ) {
               return {
                 ok: false,
@@ -1139,6 +1142,15 @@ for (
       let savedHead = "";
       runtime.runScript = async (cwd) => {
         savedHead = (await gitOk(["rev-parse", "HEAD"], cwd)).trim();
+        assertEquals(
+          (await gitOk([
+            "show",
+            "-s",
+            "--format=%(trailers:key=Vibe-Coder-Run-Id,valueonly)",
+            savedHead,
+          ], cwd)).trim(),
+          getRunId(),
+        );
         await Deno.writeTextFile(
           `${cwd}/deno.json`,
           '{"imports":{"dep":"npm:dep@1.2.0"}}',

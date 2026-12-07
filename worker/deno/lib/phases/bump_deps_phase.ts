@@ -48,6 +48,7 @@ import {
 } from "../bump_age_audit.ts";
 import { readConfiguredMinimumDependencyAge } from "../deno_minimum_dependency_age.ts";
 import { assertNever } from "../assert_never.ts";
+import { appendRunIdTrailer, getRunId } from "../run_id.ts";
 import type { Result } from "../../types.ts";
 import { detectTool } from "../quality_helpers.ts";
 import { commandOutputWithTimeout } from "../subprocess_timeout.ts";
@@ -169,7 +170,11 @@ export function createBumpDepsRuntimeDeps(
         );
       }
       await checkedGit(cwd, ["--literal-pathspecs", "add", "--", ...files]);
-      await checkedGit(cwd, ["commit", "-m", message]);
+      await checkedGit(cwd, [
+        "commit",
+        "-m",
+        appendRunIdTrailer(message, getRunId()),
+      ]);
       return {
         ok: true,
         value: (await checkedGit(cwd, ["rev-parse", "HEAD"])).trim(),

@@ -125,6 +125,7 @@ function makeGhStub(scenario: {
   dedup?: Array<{ number: number; body: string }>;
   createNumbers?: number[];
   wrapperOpen?: boolean;
+  fingerprintFailure?: string;
 }): { gh: (args: string[]) => Promise<string>; calls: string[][] } {
   const calls: string[][] = [];
   let snapshotCount = 0;
@@ -156,6 +157,9 @@ function makeGhStub(scenario: {
       );
     }
     if (jsonField === "number,body") {
+      if (scenario.fingerprintFailure) {
+        return Promise.reject(new Error(scenario.fingerprintFailure));
+      }
       return Promise.resolve(JSON.stringify(scenario.dedup ?? []));
     }
     return Promise.resolve("[]");
@@ -1112,3 +1116,35 @@ for (
     assertStringIncludes(result.summary, expected);
   });
 }
+
+Deno.test("alert-feed - unreadable fingerprint history refuses filing and recovers on a successful read", async () => {
+  for (const fingerprintFailure of ["HTTP 502: Bad Gateway", undefined]) {
+    const fake = makeGhStub({
+      fingerprintFailure,
+      snapshots: [[], [99]],
+      createNumbers: [99],
+    });
+    const template = createAlertFeedTemplate({
+      ghCommandFn: fake.gh,
+      ensureLabelFn: okLabel,
+      loadPromptFn: okPrompt,
+      fetchDependabotAlertsFn: () => Promise.resolve(dependabotResult([])),
+      fetchCodeScanningAlertsFn: () =>
+        Promise.resolve(codeScanningResult([codeScanningAlert()])),
+    });
+    const result = await template.runTask({
+      repo: REPO,
+      workDir: "/unused",
+      idleTaskIssueNumber: 1,
+    });
+    assertEquals(result.ok, fingerprintFailure === undefined);
+    if (fingerprintFailure) {
+      assertStringIncludes(result.summary, "Alert feed failed:");
+      assertStringIncludes(result.summary, fingerprintFailure);
+      assertEquals(createCalls(fake.calls), []);
+    } else {
+      assertEquals(createCalls(fake.calls).length, 1);
+      assertStringIncludes(result.summary, "#99");
+    }
+  }
+});

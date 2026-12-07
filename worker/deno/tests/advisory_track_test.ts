@@ -928,3 +928,19 @@ Deno.test("an unreadable trusted tracking marker fails instead of filing a dupli
   );
   assertEquals(h.untouched(), true);
 });
+
+Deno.test("tracker failures redact credentials and keep their cause under a worker marker", async () => {
+  const token = `ghp_${"a1B2c3D4e5".repeat(4).slice(0, 36)}`;
+  const h = harness({});
+  const read = h.deps.readTextFile;
+  h.deps.readTextFile = () =>
+    Promise.reject(new Error(`rate limit at registry with token ${token}`));
+  const failed = await runAdvisoryTrack(OPTIONS, h.deps);
+  assertEquals(failed.success, false);
+  assertEquals(failed.message.startsWith("Advisory tracking failed:"), true);
+  assertStringIncludes(failed.message, "rate limit at registry");
+  assertEquals(failed.message.includes(token), false);
+  assert(h.untouched());
+  h.deps.readTextFile = read;
+  assertEquals((await runAdvisoryTrack(OPTIONS, h.deps)).success, true);
+});

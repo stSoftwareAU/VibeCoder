@@ -31,8 +31,6 @@
  * Australian English throughout (behaviour, normalise, authorised).
  */
 
-import { parseGhJsonArray } from "../idle_task_snapshot.ts";
-
 // ---------------------------------------------------------------------------
 // Token grammar (Issue #1275)
 // ---------------------------------------------------------------------------
@@ -186,43 +184,64 @@ export function extractAlertFingerprints(body: string): string[] {
  * Return the set of alert fingerprints already carried by open issues in
  * `repo` labelled `label` — the known-open list the next run dedups against.
  *
- * A gh failure or malformed payload returns an empty set so a transient lookup
- * hiccup never crashes the run — the worst case is the run re-proposes a
- * finding, which the template's snapshot diff still catches (mirrors
- * `listKnownOpenFindingIds`).
+ * A failed, malformed or possibly truncated listing throws before filing.
+ * Only an explicit empty array establishes that there are no existing issues.
  */
 export async function listKnownOpenAlertFingerprints(
   repo: string,
   label: string,
   ghCommandFn: (args: string[]) => Promise<string>,
 ): Promise<Set<string>> {
-  const out = new Set<string>();
-  let raw: string;
+  const raw = await ghCommandFn([
+    "issue",
+    "list",
+    "--repo",
+    repo,
+    "--state",
+    "open",
+    "--label",
+    label,
+    "--json",
+    "number,body",
+    "--limit",
+    "200",
+  ]);
+  let rows: unknown;
   try {
-    raw = await ghCommandFn([
-      "issue",
-      "list",
-      "--repo",
-      repo,
-      "--state",
-      "open",
-      "--label",
-      label,
-      "--json",
-      "number,body",
-      "--limit",
-      "200",
-    ]);
+    rows = JSON.parse(raw);
   } catch {
-    return out;
+    throw new Error(
+      `list ${label} alert fingerprints: response is not valid JSON`,
+    );
   }
-  for (
-    const item of parseGhJsonArray(raw, `list ${label} alert fingerprints`)
-  ) {
-    if (item === null || typeof item !== "object") continue;
-    const body = (item as { body?: unknown }).body;
-    if (typeof body !== "string") continue;
-    for (const fingerprint of extractAlertFingerprints(body)) {
+  if (!Array.isArray(rows)) {
+    throw new Error(
+      `list ${label} alert fingerprints: response is not an array`,
+    );
+  }
+  if (rows.length >= 200) {
+    throw new Error(
+      `list ${label} alert fingerprints: listing may be truncated at 200 issues`,
+    );
+  }
+  const out = new Set<string>();
+  for (const item of rows) {
+    if (
+      item === null || typeof item !== "object" || Array.isArray(item) ||
+      !Number.isSafeInteger(item.number) || item.number <= 0
+    ) {
+      throw new Error(
+        `list ${label} alert fingerprints: issue number is missing or invalid`,
+      );
+    }
+    if (
+      !("body" in item) || (item.body !== null && typeof item.body !== "string")
+    ) {
+      throw new Error(
+        `list ${label} alert fingerprints: issue ${item.number} body is missing or invalid`,
+      );
+    }
+    for (const fingerprint of extractAlertFingerprints(item.body ?? "")) {
       out.add(fingerprint);
     }
   }

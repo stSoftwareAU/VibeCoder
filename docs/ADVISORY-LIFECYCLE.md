@@ -69,7 +69,9 @@ Behaviour of each job:
   `listTrackedAdvisories`, the function `advisory-track` uses. The scan summary
   names the tracking issue's number. The listing is read only when a Dependabot
   alert is npm or rust with a recognised advisory id; if it fails or reaches its
-  1000-issue limit, the scan fails and files no issue.
+  1000-issue limit, the scan fails and files no issue. The legacy alert-fingerprint
+  lookup also refuses failed, malformed and possibly truncated listings (200
+  issues); an explicit empty array alone establishes an empty history.
 - Qualification compares the resolved npm instance keys (including peer
   contexts), integrity and reverse-reachable dependency edges for each affected
   version, including direct specifier and workspace roots. A newly reachable
@@ -114,8 +116,8 @@ Behaviour of each job:
 
 - The Dependabot alert feed does not feed this lifecycle: it reads low, medium,
   high and critical alerts, and files its own `alert-feed` issue for any alert the
-  lifecycle does not track. Only OSV (and `deno audit` on the schedule) feed the
-  lifecycle.
+  lifecycle does not track. OSV supplies lifecycle findings; scheduled
+  `deno audit` is an independent disclosure detector.
 - VibeCoder itself has no `Cargo.lock`, so its own workflows list only the two
   Deno inventories. No Rust fleet workflow template invokes these commands yet:
   the fleet `cargo-audit` template still runs plain `cargo audit`.
@@ -153,6 +155,10 @@ Behaviour of each job:
 - There is no numerical remediation deadline, because the policy defines none.
 - `assessFixSuitability` accepts an authorised emergency exception, but no
   command reads one yet, so no command can currently grant one.
+
+Tracker failures redact credentials and open with the registered worker marker
+`Advisory tracking failed:`; feed failures use `Alert feed failed:`. Quoted
+external errors therefore cannot choose their failure classification.
 
 Before writing, the tracker requires a recognised repository visibility
 (`PUBLIC`, `PRIVATE` or `INTERNAL`) and a complete issue listing with valid
@@ -558,7 +564,8 @@ ones. Tests inject all four.
 ## Optional refresh transaction
 
 The existing `runBumpDeps` path checkpoints pending tracked and non-ignored
-untracked work before invoking the repository's native bump script. This
+untracked work in a commit carrying the worker run ID before invoking the
+repository's native bump script. This
 includes deliberate PR dependency changes. The age audit refuses unknown npm,
 JSR and crates.io publication dates as well as immature releases, retaining a
 redacted registry error cause when one was supplied. A script, age or commit rejection

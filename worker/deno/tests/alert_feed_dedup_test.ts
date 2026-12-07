@@ -15,7 +15,7 @@
  *     colon-bearing alert fingerprint).
  */
 
-import { assert, assertEquals } from "@std/assert";
+import { assert, assertEquals, assertRejects } from "@std/assert";
 import type { DependabotAlert } from "../lib/alert_feeds/dependabot_alerts.ts";
 import {
   alertFingerprintMarker,
@@ -134,11 +134,64 @@ Deno.test("listKnownOpenAlertFingerprints - parses fingerprints from open issue 
   assertEquals(set, new Set([a, b]));
 });
 
-Deno.test("listKnownOpenAlertFingerprints - gh failure returns empty set (never throws)", async () => {
-  const gh = (_args: string[]) => Promise.reject(new Error("gh boom"));
-  const set = await listKnownOpenAlertFingerprints("o/r", "alert-feed", gh);
-  assertEquals(set, new Set<string>());
+Deno.test("listKnownOpenAlertFingerprints - failed reads cannot be treated as no existing issues", async () => {
+  await assertRejects(
+    () =>
+      listKnownOpenAlertFingerprints(
+        "o/r",
+        "alert-feed",
+        () => Promise.reject(new Error("HTTP 502: Bad Gateway")),
+      ),
+    Error,
+    "HTTP 502: Bad Gateway",
+  );
+  assertEquals(
+    await listKnownOpenAlertFingerprints(
+      "o/r",
+      "alert-feed",
+      () => Promise.resolve("[]"),
+    ),
+    new Set<string>(),
+  );
 });
+
+for (
+  const [raw, cause] of [
+    ["", "not valid JSON"],
+    ["{broken", "not valid JSON"],
+    ["{}", "not an array"],
+    ['[{"number":1}]', "body is missing or invalid"],
+    ['[{"number":1,"body":7}]', "body is missing or invalid"],
+    ['[{"body":""}]', "number is missing or invalid"],
+    [
+      JSON.stringify(
+        Array.from({ length: 200 }, (_, i) => ({ number: i + 1, body: "" })),
+      ),
+      "may be truncated",
+    ],
+  ] as const
+) {
+  Deno.test(`listKnownOpenAlertFingerprints - refuses ${cause}: ${raw.slice(0, 25)}`, async () => {
+    await assertRejects(
+      () =>
+        listKnownOpenAlertFingerprints(
+          "o/r",
+          "alert-feed",
+          () => Promise.resolve(raw),
+        ),
+      Error,
+      cause,
+    );
+    assertEquals(
+      await listKnownOpenAlertFingerprints(
+        "o/r",
+        "alert-feed",
+        () => Promise.resolve('[{"number":1,"body":null}]'),
+      ),
+      new Set<string>(),
+    );
+  });
+}
 
 Deno.test("listKnownOpenAlertFingerprints - passes the label through to gh", async () => {
   let captured: string[] = [];

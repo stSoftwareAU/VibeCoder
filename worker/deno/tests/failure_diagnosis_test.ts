@@ -13,6 +13,7 @@ import {
   assertThrows,
 } from "@std/assert";
 import {
+  ADVISORY_TRACK_FAILURE_MARKER,
   ALERT_FEED_FAILURE_MARKER,
   BUMP_AGE_AUDIT_MARKER,
   CLONE_CORRUPT_MARKER,
@@ -1024,7 +1025,13 @@ Deno.test("optional refresh reasons classify by the worker marker before quoted 
       "Error: connection refused",
     ]
   ) {
-    for (const marker of [BUMP_AGE_AUDIT_MARKER, ALERT_FEED_FAILURE_MARKER]) {
+    for (
+      const marker of [
+        BUMP_AGE_AUDIT_MARKER,
+        ALERT_FEED_FAILURE_MARKER,
+        ADVISORY_TRACK_FAILURE_MARKER,
+      ]
+    ) {
       assertEquals(
         detectFailureCategory(`${marker} ${cause}`),
         "security_fix_gate",

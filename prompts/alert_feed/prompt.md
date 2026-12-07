@@ -59,10 +59,12 @@ issue's dependency key: Dependabot `npm` to `npm:<package>`, `rust` to
 `crates.io:<crate>`. Other ecosystems are never matched and are filed as
 before. Only tracking issues authored by the tracker's trusted logins count. A
 skipped alert gets no `alert-feed` issue, and the scan summary notes the
-tracking issue's number. The open-issue listing is read only when an npm or rust
+tracking issue's number. The tracking-issue listing is read only when an npm or rust
 alert has a recognised advisory id, and it **fails closed**: if the listing
 fails or may be truncated (1000-issue limit), the scan fails and files no issue
-at all.
+at all. The alert-fingerprint history is read for every scan. A failed,
+malformed or possibly truncated fingerprint listing (200-issue limit) also
+fails before filing; only an explicit empty array establishes empty history.
 
 ## Fail-loud contract
 

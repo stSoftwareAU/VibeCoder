@@ -317,6 +317,9 @@ export const BUMP_AGE_AUDIT_MARKER = "Dependency refresh refused:";
 /** Alert reporting failed; quoted feed or GitHub output cannot choose the category. */
 export const ALERT_FEED_FAILURE_MARKER = "Alert feed failed:";
 
+/** Tracker failed; quoted scan or GitHub output cannot choose the category. */
+export const ADVISORY_TRACK_FAILURE_MARKER = "Advisory tracking failed:";
+
 /**
  * Every worker-written gate refusal, keyed by the prefix its failure reason
  * opens with (Issue #3735). A failure reason that quotes text the worker did
@@ -338,6 +341,7 @@ export const WORKER_GATE_MARKERS: readonly WorkerGateMarker[] = [
   { marker: SECURITY_FIX_GATE_MARKER, category: "security_fix_gate" },
   { marker: BUMP_AGE_AUDIT_MARKER, category: "security_fix_gate" },
   { marker: ALERT_FEED_FAILURE_MARKER, category: "security_fix_gate" },
+  { marker: ADVISORY_TRACK_FAILURE_MARKER, category: "security_fix_gate" },
   { marker: PRE_PUSH_GATE_MARKER, category: "pre_push_gate" },
   { marker: CRITERIA_UNMET_GATE_MARKER, category: "criteria_unmet" },
 ];

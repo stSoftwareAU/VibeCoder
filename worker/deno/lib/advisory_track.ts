@@ -1,8 +1,8 @@
 /**
- * Trusted scheduled advisory tracking (Issue #5717). The only writer of
- * advisory tracking issues: it scans every lockfile, merges the findings, and
- * reconciles them against the open tracking issues so each advisory has
- * exactly one issue, kept current and closed when no longer found.
+ * Trusted default-branch advisory tracking (Issue #5717). Scans the supplied
+ * lockfiles in parallel, merges their findings and reconciles trusted issues.
+ * Resolution requires verified default-branch bytes and matching inventory
+ * coverage; workflow concurrency serialises scheduled and manual writers.
  *
  * Fails closed: a failed scan or `gh` read returns before any write, and a
  * failed `gh` write stops the run. Open issues are listed without GitHub
@@ -39,6 +39,7 @@ import { spawnGh } from "./gh_spawn.ts";
 import type { OsvScanDeps } from "./osv_advisory_scan.ts";
 import { errorText } from "./default_branch_ancestry.ts";
 import { redactSecrets } from "./secret_redaction.ts";
+import { ADVISORY_TRACK_FAILURE_MARKER } from "./failure_diagnosis.ts";
 
 export interface GhResult {
   code: number;
@@ -601,11 +602,19 @@ export async function runAdvisoryTrack(
     };
   } catch (error: unknown) {
     if (error instanceof TrackFailure) {
-      return { success: false, message: `advisory-track: ${error.message}` };
+      return {
+        success: false,
+        message: `${ADVISORY_TRACK_FAILURE_MARKER} advisory-track: ${
+          redactSecrets(error.message)
+        }`,
+      };
     }
     return {
       success: false,
-      message: `advisory-track: unexpected error: ${errorText(error)}`,
+      message:
+        `${ADVISORY_TRACK_FAILURE_MARKER} advisory-track: unexpected error: ${
+          redactSecrets(errorText(error))
+        }`,
     };
   }
 }
