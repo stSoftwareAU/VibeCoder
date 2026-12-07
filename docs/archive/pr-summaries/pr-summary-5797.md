@@ -205,7 +205,15 @@ Repository-wide TypeScript checking, CI, routine code review and a completed
 full quality invocation remain pending. Actual affected-host recovery is an
 outstanding acceptance requirement, beyond merge verification.
 
-Not completed: repository-wide type checking and the full gate; affected-host
-deployment/recovery and complete incident attribution.
+A normal `git push` timed out after 180 seconds with no output. `git ls-remote`
+confirmed the feature branch at `e0013313`, which contains the source changes.
+The final validation-record commit remains local. After completing type checking,
+resume publication with `git push origin
+issue-5797-prevent-recurrent-mid-cycle-host-disk-parks-by-adm-redo-2`; no hook was
+bypassed.
+
+Not completed: repository-wide type checking, the full gate and publication of
+the final validation record; affected-host deployment/recovery and complete
+incident attribution.
 Remaining risk: retained target-cache measurements can understate transient peaks
 or unrelated host growth; high-water reservations can conservatively defer work.
