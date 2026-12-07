@@ -2676,7 +2676,8 @@ flowchart TD
 - **Failures in the diagnostic path are non-fatal.** A `gh` failure while
   finding, creating, commenting on, or editing the tally issue is logged at
   WARN with the repository and the error; the claim release still completes
-  either way.
+  either way. A tally response without a string `body` is reported as a failed
+  count; it is never treated as an empty body or used to replace the issue body.
 - **What the local state file still does.** The per-host
   `repo_fast_failures_<host>.json` sidecar still drives this
   host's own `backedOffUntil` and the `repo-fast-failures:` cycle-summary

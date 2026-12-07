@@ -925,3 +925,42 @@ Deno.test("parseFastFailureCommentMarker - hostile attribute runs and quoted mar
     ]
   ) assertEquals(parseFastFailureCommentMarker(body), undefined);
 });
+
+Deno.test("recordRepoFastFailureTally - an unreadable body cannot report a repository hold as released", async () => {
+  const body = `${formatRepoFastFailureMarker(REPO)}\n\nClone failure\n\n${
+    formatRepoFastFailureTallyBody(REPO, POLICY)
+  }`;
+  for (
+    const payload of [null, {}, { body: null }, { body: 42 }, { body }, { body: "" }]
+  ) {
+    const stub = createGhStub();
+    stub.seedIssue(77, body);
+    const warnings: string[] = [];
+    const result = await recordRepoFastFailureTally({
+      ...baseOpts(async (args) => {
+        const response = await stub.ghFn(args);
+        if (args[0] !== "issue" || args[1] !== "view") return response;
+        const parsed = JSON.parse(response);
+        delete parsed.body;
+        return JSON.stringify(payload === null ? null : { ...parsed, ...payload });
+      }),
+      machineId: "host-a",
+      nowSeconds: () => 1_800_000_000,
+      warn: (message) => warnings.push(message),
+    });
+    if (typeof payload?.body === "string") {
+      assert(result.action === "recorded");
+      assertEquals(result.backedOff, payload.body === body);
+      assertEquals(result.count, 1);
+      assertEquals(warnings, []);
+    } else {
+      assertEquals(result, { action: "suppressed", reason: "gh_failed" });
+      assert(warnings.some((message) =>
+        message.includes("expected a string body")
+      ));
+    }
+    assertEquals(stub.issues.get(77)!.body, body);
+    assertEquals(stub.issues.get(77)!.comments.length, 1);
+    assertEquals(stub.calls.filter((args) => args[1] === "edit"), []);
+  }
+});
