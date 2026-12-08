@@ -22,19 +22,18 @@ still caught. Closes #5851.
   `delivered-fix guard (Issue #5691): 1 finding(s) against fixes the base branch delivered`.
   Each refusal carries the same single finding: `restores-obsolete-value` on a
   recorded-volumes JSON fixture, where the value is a quoted `"6. volume"`
-  entry. The
-  build and tests are not what refused the tree.
-- The issue says to fix the gate, not the conflict. The guard's coincidence
-  rule (`isContractMatch` in `worker/deno/lib/delivered_fix_guard.ts`) is the
-  single owner of "is this value the fix's contract", so the change is made
-  there and reaches every caller of `checkDeliveredFixes`: milestone sync, PR
-  branch updates, trial merges and the fast merge checks.
+  entry. The build and tests are not what refused the tree.
+- The issue says to fix the gate, not the conflict. The guard's coincidence rule
+  (`isContractMatch` in `worker/deno/lib/delivered_fix_guard.ts`) is the single
+  owner of "is this value the fix's contract", so the change is made there and
+  reaches every caller of `checkDeliveredFixes`: milestone sync, PR branch
+  updates, trial merges and the fast merge checks.
 
 ### Essential Design Decisions
 
-- Data files are identified by extension only. Recorded market or API data
-  holds many numbers, so a five-digit value recurs there by chance; source,
-  config (`.yaml`, `.toml`) and test files keep the distinctive-value rule.
+- Data files are identified by extension only. Recorded market or API data holds
+  many numbers, so a five-digit value recurs there by chance; source, config
+  (`.yaml`, `.toml`) and test files keep the distinctive-value rule.
 - A data file is not exempt: a finding still stands when the data file is the
   fix's own file, restates a line the fix removed, or binds the value to a name
   the fix's removed line bound it to (now including a quoted JSON key).
@@ -45,15 +44,15 @@ still caught. Closes #5851.
 ### Undiscoverable Facts
 
 - Intent revalidation: unverified — reviewed main@2c303a92d46e — since
-  2026-12-07T09:40:44Z (issue opened). The worker's check was unverified
-  because the issue names the file without its directory. Run here:
+  2026-12-07T09:40:44Z (issue opened). The worker's check was unverified because
+  the issue names the file without its directory. Run here:
   `gh api "repos/stSoftwareAU/VibeCoder/commits?sha=main&since=2026-12-07T09:40:44Z&path=…"`
   for `worker/deno/lib/milestone_resolution_gate.ts`,
-  `worker/deno/lib/delivered_fix_guard.ts` and `INTENT.md` returned no
-  commits. Classification: **actionable**.
-- The repository, branch and finding came from this host's worker log, not
-  from the public issue; they are kept out of
-  this summary under Issue #4780 beyond the generic shape above.
+  `worker/deno/lib/delivered_fix_guard.ts` and `INTENT.md` returned no commits.
+  Classification: **actionable**.
+- The repository, branch and finding came from this host's worker log, not from
+  the public issue; they are kept out of this summary under Issue #4780 beyond
+  the generic shape above.
 - The held milestone is retried once either branch tip moves; the default branch
   has moved since the refusal, so the fixed guard applies on its next sync after
   deployment.
@@ -118,14 +117,15 @@ existing test was edited.
   (`worker/deno/tests/milestone_resolution_gate_test.ts`,
   `worker/deno/tests/milestone_gate_wedge_test.ts` and six others): 149 passed,
   0 failed.
-- `deno task test:unit < /dev/null` (the pre-push gate's command) on the
-  branch merged with `origin/main` at `2c303a92d4`: parallel pass 38407
-  passed, 0 failed; serial pass 975 passed, 0 failed. An earlier pre-push
-  run on a previous merge exited 1 without naming a test; it did not recur.
-- `./quality.sh < /dev/null` on the PR's own commit and again on the head
-  merged with `origin/main`, both: `Result: PASSED (with skipped
-  checks)`. Every stage that ran passed, including `deno tests` (2243s), `deno lint`,
+- `deno task test:unit < /dev/null` (the pre-push gate's command) on the branch
+  merged with `origin/main` at `2c303a92d4`: parallel pass 38407 passed, 0
+  failed; serial pass 975 passed, 0 failed. An earlier pre-push run on a
+  previous merge exited 1 without naming a test; it did not recur.
+- `./quality.sh < /dev/null` on the PR's own commit and again on the head merged
+  with `origin/main`, both: `Result: PASSED (with skipped
+  checks)`. Every
+  stage that ran passed, including `deno tests` (2243s), `deno lint`,
   `deno type check`, `deno fmt`, semgrep, gitleaks, markdownlint and mermaid.
   Two stages were skipped by the gate itself, both for tools this host lacks:
-  `config integration` (no `.config.json`) and `checkov` (not installed; the
-  CI checkov job is the authoritative run).
+  `config integration` (no `.config.json`) and `checkov` (not installed; the CI
+  checkov job is the authoritative run).
