@@ -568,6 +568,8 @@ export interface ActionScopedTallyReleaseResult {
   outcome: ActionScopedTallyReleaseOutcome;
   /** The redacted gh error behind a `failed` outcome. */
   cause?: string;
+  /** The freshly re-read body, set on a `skipped` outcome. */
+  currentBody?: string;
 }
 
 export interface ReleaseActionScopedTallyBackOffOptions {
@@ -667,7 +669,7 @@ export async function releaseActionScopedTallyBackOff(
   } catch (err) {
     return { outcome: "failed", cause: `re-read failed: ${errorText(err)}` };
   }
-  if (currentBody !== seenBody) return { outcome: "skipped" };
+  if (currentBody !== seenBody) return { outcome: "skipped", currentBody };
 
   const paragraphs = seenBody.split("\n\n");
   const explanation = paragraphs[1] ?? "";

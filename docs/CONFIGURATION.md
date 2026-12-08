@@ -2749,23 +2749,28 @@ contains action refusals and fewer repository-or-unknown events than the
 configured threshold, counting those remaining events even outside the
 current window. The release is written to the issue. The lookup re-reads the
 body; if it is unchanged, one body edit removes the back-off marker and its
-explanation paragraph, restores the tally body exactly as filed, and appends
-one release record after it. The record is a single paragraph. It opens
+explanation paragraph, restores the body as it stood before the back-off was
+added (including any earlier release record), and appends one release record
+after it. The record is a single paragraph. It opens
 `**Back-off released** at <ISO time>:`, names the action-refusal and
 repository-or-unknown counts and the threshold, and quotes the removed
-explanation verbatim on `> ` lines. No comment is posted. The tally body still
+explanation on `> ` lines, after the same sanitisation as other tally text
+(`<` and `>` neutralised, blank lines dropped). No comment is posted. The tally body still
 opens the issue, so a later threshold breach prepends a back-off again as
 usual, and a second release appends a second record and keeps the first. The
 issue stays open; its marker comments are history and are not deleted. A
 released tally does not hold its repository by itself, whatever the outcome of
 the write:
 
-- If the body changed since the lookup read it, the release is skipped and the
-  next lookup evaluates the issue again.
+- If the body changed since the lookup read it, the release is skipped. The
+  repository stays unheld unless the re-read body itself carries a hold that
+  still applies, in which case it is held. The issue is evaluated again at the
+  first lookup after the 600-second recheck window.
 - If the re-read or the body edit fails, nothing is written, the repository
   stays unheld, the cause is logged at WARN, and the release is retried at the
   first lookup after the 600-second recheck window. Until then the summary line
-  names the pending write.
+  names the pending write. A persistently refused release edit is retried at
+  most once per recheck window per host, with a WARN each time.
 
 Repeat clone corruption and other diagnostic bodies retain their holds: a
 repeat clone corruption on an ordinary tally back-off puts its own explanation

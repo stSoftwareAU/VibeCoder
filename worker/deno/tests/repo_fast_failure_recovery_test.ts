@@ -231,6 +231,25 @@ Deno.test("fleet backoff - a tally body changed between the search and the re-re
   assertEquals(h.body(), changed);
 });
 
+Deno.test("fleet backoff - a tally body changed to a repeat clone corruption between the search and the re-read is held, not released", async () => {
+  const cloneBody = `${
+    formatRepoFastFailureMarker(REPO)
+  }\n\n**Backed off** at ${
+    new Date(NOW * 1000).toISOString()
+  }: the clone of ${REPO} corrupted twice within 24 h on host-a (repeat clone corruption).\n\n${
+    formatRepoFastFailureTallyBody(REPO, POLICY)
+  }`;
+  const h = lookup(ADMIN_REFUSALS(48), BODY, false, false, {
+    changeBeforeView: cloneBody,
+  });
+  const result = await h.scan();
+  assertEquals([...result.backedOff.keys()], [REPO]);
+  assertEquals(result.released.size, 0);
+  assertEquals(h.edits, []);
+  assertEquals(h.posted, []);
+  assertEquals(h.body(), cloneBody);
+});
+
 Deno.test("fleet backoff - repository failures, a clone-corruption body or unreadable evidence are never released", async () => {
   const cloneBody = `${
     formatRepoFastFailureMarker(REPO)

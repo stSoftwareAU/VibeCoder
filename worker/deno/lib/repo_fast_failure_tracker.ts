@@ -50,7 +50,6 @@ import {
   type ActionScopedTallyReleaseOutcome,
   formatActionScopedReleaseCounts,
   isActionScopedFailurePhase,
-  isRepoFastFailureIssue,
   isRepoFastFailureTallyIssue,
   readRepoFastFailureTally,
   releaseActionScopedTallyBackOff,
@@ -1027,16 +1026,27 @@ export async function lookupFleetDiagnosticBackOffs(
               ) {
                 // Proven action refusals lifted an ordinary back-off: release
                 // it from the body, and keep the repository unheld either way.
-                if (isRepoFastFailureIssue(row.body, row.backedOffRepo)) {
-                  const release = await releaseActionScopedTallyBackOff({
-                    diagnosticRepo: row.diagnosticRepo,
-                    issueNumber: row.number,
-                    seenBody: row.body,
+                const release = await releaseActionScopedTallyBackOff({
+                  diagnosticRepo: row.diagnosticRepo,
+                  issueNumber: row.number,
+                  seenBody: row.body,
+                  tally,
+                  policy,
+                  ghFn: options.ghCommandFn,
+                  now,
+                });
+                // A body changed by another host since the search is judged
+                // as re-read: a genuine hold it installed still holds the
+                // repository, and is not recorded as a release.
+                const reheld = release.outcome === "skipped" &&
+                  release.currentBody !== undefined &&
+                  tallyBackOffApplies(
+                    release.currentBody,
+                    row.backedOffRepo,
                     tally,
                     policy,
-                    ghFn: options.ghCommandFn,
-                    now,
-                  });
+                  );
+                if (!reheld) {
                   ownerReleased.push({
                     repo: row.backedOffRepo,
                     diagnosticRepo: row.diagnosticRepo,
@@ -1058,8 +1068,8 @@ export async function lookupFleetDiagnosticBackOffs(
                         `${recheck}-second recheck window`,
                     );
                   }
+                  continue;
                 }
-                continue;
               }
             } catch (error) {
               options.warn(

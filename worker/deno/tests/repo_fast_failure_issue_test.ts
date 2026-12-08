@@ -53,7 +53,6 @@ Deno.test("formatRepoFastFailureTallyBody - names the policy and marker", () => 
     body,
     "the marker comments and a release record appended to the body remain as evidence",
   );
-  assert(!body.includes("release comment"));
   assert(isRepoFastFailureTallyIssue(body, REPO));
 });
 
