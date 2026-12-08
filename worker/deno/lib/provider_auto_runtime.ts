@@ -55,6 +55,7 @@ import { invalidateHealthCache } from "./health_check_cache.ts";
 import {
   automaticProviderOutage,
   clearAutomaticProviderOutage,
+  recordAutomaticProviderAvailability,
   setAutomaticProviderRoutingActive,
 } from "./provider_auto_state.ts";
 import {
@@ -577,6 +578,11 @@ export async function refreshAutomaticProviderRouting(options: {
   }));
 
   const selection = selectAutomaticProvider(statuses, { now });
+  recordAutomaticProviderAvailability(
+    selection.winner === null
+      ? "unavailable"
+      : `candidate:${selection.winner.provider}`,
+  );
   const decision = formatAutomaticProviderSelection(selection);
   if (decision !== lastDecision) {
     log(decision);
