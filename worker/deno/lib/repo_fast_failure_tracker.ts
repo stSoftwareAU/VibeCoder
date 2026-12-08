@@ -47,9 +47,13 @@ import {
 import { isHostDiskFaultText } from "./host_fault.ts";
 import { atomicWrite } from "./file_utils.ts";
 import {
+  type ActionScopedTallyReleaseOutcome,
+  formatActionScopedReleaseCounts,
   isActionScopedFailurePhase,
+  isRepoFastFailureIssue,
   isRepoFastFailureTallyIssue,
   readRepoFastFailureTally,
+  releaseActionScopedTallyBackOff,
   REPO_FAST_FAILURE_MARKER_PREFIX,
   tallyBackOffApplies,
 } from "./repo_fast_failure_issue.ts";
@@ -776,12 +780,30 @@ export interface FleetDiagnosticRef {
   diagnosticIssue: number;
 }
 
+/**
+ * A tally whose ordinary back-off proven action refusals lifted (Issue #5727).
+ * The repository is not held by it; the reference, its counts and the
+ * outcome of the release write are kept so the cycle summary names them.
+ */
+export interface FleetReleaseRef extends FleetDiagnosticRef {
+  /** Admin-only repair refusals, each scoped to its own action. */
+  actionScoped: number;
+  /** Repository-or-unknown failures inside the window and before it. */
+  repositoryCount: number;
+  threshold: number;
+  outcome: ActionScopedTallyReleaseOutcome;
+  /** The gh error behind a `failed` or `released-without-comment` outcome. */
+  cause?: string;
+}
+
 /** One owner's cached fleet-wide lookup. */
 export interface FleetDiagnosticCacheEntry {
   /** Epoch seconds of the last `gh` call, successful or not. */
   attemptedAt: number;
   /** Last good result; absent until a lookup has succeeded. */
   good?: FleetDiagnosticRef[];
+  /** Releases recorded by the last good lookup; replayed with `good`. */
+  releasedGood?: FleetReleaseRef[];
   goodAt?: number;
   lastError?: string;
   /**
@@ -839,6 +861,11 @@ export interface FleetDiagnosticLookupResult {
   backedOff: Map<string, FleetDiagnosticRef>;
   /** Owners whose lookup has never succeeded — their fleet state is unknown. */
   failedOwners: string[];
+  /**
+   * Repositories whose ordinary back-off proven action refusals lifted, keyed
+   * by `owner/repo`. Never in `backedOff`; the summary line names them.
+   */
+  released: Map<string, FleetReleaseRef>;
 }
 
 interface FleetSearchRow {
@@ -898,8 +925,12 @@ function parseFleetSearchRows(raw: string): FleetSearchRow[] | null {
  * whose own sidecar recorded the failures.
  *
  * One `gh search` per owner per `recheckSeconds`, plus bounded comment reads
- * for matched fleet tallies, cached across calls within a process. A failed
- * lookup never throws: it falls back to the last good
+ * for matched fleet tallies, cached across calls within a process. For each
+ * tally whose ordinary back-off proven action refusals have lifted, a fresh
+ * lookup also makes one body re-read, one body edit and one release comment
+ * ({@link releaseActionScopedTallyBackOff}); the repository is not held by
+ * such a tally in any outcome, and the outcome is kept in `released`. A
+ * failed lookup never throws: it falls back to the last good
  * result when one exists, or reports the owner's fleet state as unknown.
  *
  * A failure is a degraded-but-continuing case (only this host's own back-offs
@@ -918,6 +949,7 @@ export async function lookupFleetDiagnosticBackOffs(
     REPO_FAST_FAILURE_DIAGNOSTIC_RECHECK_SECONDS,
   );
   const backedOff = new Map<string, FleetDiagnosticRef>();
+  const released = new Map<string, FleetReleaseRef>();
   const failedOwners: string[] = [];
 
   for (const owner of options.owners()) {
@@ -931,10 +963,14 @@ export async function lookupFleetDiagnosticBackOffs(
       for (const ref of cached.good) {
         backedOff.set(ref.repo, ref);
       }
+      for (const ref of cached.releasedGood ?? []) {
+        released.set(ref.repo, ref);
+      }
       continue;
     }
 
     let good: FleetDiagnosticRef[] | undefined;
+    const ownerReleased: FleetReleaseRef[] = [];
     let failureMessage: string | undefined;
     try {
       // SIMPLE-ON-PURPOSE: one page of 100 results per owner — upgrade when
@@ -984,7 +1020,52 @@ export async function lookupFleetDiagnosticBackOffs(
               );
               if (
                 !tallyBackOffApplies(row.body, row.backedOffRepo, tally, policy)
-              ) continue;
+              ) {
+                // Proven action refusals lifted an ordinary back-off: release
+                // it from the body, and keep the repository unheld either way.
+                if (isRepoFastFailureIssue(row.body, row.backedOffRepo)) {
+                  const release = await releaseActionScopedTallyBackOff({
+                    repo: row.backedOffRepo,
+                    diagnosticRepo: row.diagnosticRepo,
+                    issueNumber: row.number,
+                    seenBody: row.body,
+                    tally,
+                    policy,
+                    ghFn: options.ghCommandFn,
+                    now,
+                  });
+                  if (release.outcome !== "not-applicable") {
+                    ownerReleased.push({
+                      repo: row.backedOffRepo,
+                      diagnosticRepo: row.diagnosticRepo,
+                      diagnosticIssue: row.number,
+                      actionScoped: tally.actionScoped,
+                      repositoryCount: tally.repositoryCount,
+                      threshold: policy.threshold,
+                      outcome: release.outcome,
+                      ...(release.cause === undefined
+                        ? {}
+                        : { cause: release.cause }),
+                    });
+                    if (
+                      release.outcome === "failed" ||
+                      release.outcome === "released-without-comment"
+                    ) {
+                      options.warn(
+                        `repo-fast-failure tally ${row.diagnosticRepo}#${row.number}: ` +
+                          `fleet back-off release ${
+                            release.outcome === "failed"
+                              ? "not applied"
+                              : "comment not posted"
+                          } (${row.backedOffRepo}): ${release.cause} — the ` +
+                          `repository is not held, and the release is retried ` +
+                          `on the next fleet lookup`,
+                      );
+                    }
+                  }
+                }
+                continue;
+              }
             } catch (error) {
               options.warn(
                 `repo-fast-failure tally ${row.diagnosticRepo}#${row.number}: ${
@@ -1009,9 +1090,17 @@ export async function lookupFleetDiagnosticBackOffs(
 
     if (good !== undefined) {
       // No `retryAt`: the window is `attemptedAt` plus the recheck interval.
-      options.cache.set(owner, { attemptedAt: now, good, goodAt: now });
+      options.cache.set(owner, {
+        attemptedAt: now,
+        good,
+        releasedGood: ownerReleased,
+        goodAt: now,
+      });
       for (const ref of good) {
         backedOff.set(ref.repo, ref);
+      }
+      for (const ref of ownerReleased) {
+        released.set(ref.repo, ref);
       }
       continue;
     }
@@ -1043,6 +1132,9 @@ export async function lookupFleetDiagnosticBackOffs(
       for (const ref of cached.good) {
         backedOff.set(ref.repo, ref);
       }
+      for (const ref of cached.releasedGood ?? []) {
+        released.set(ref.repo, ref);
+      }
     } else {
       failedOwners.push(owner);
       options.warn(
@@ -1053,7 +1145,7 @@ export async function lookupFleetDiagnosticBackOffs(
     }
   }
 
-  return { backedOff, failedOwners };
+  return { backedOff, failedOwners, released };
 }
 
 /**
@@ -1107,14 +1199,27 @@ function formatUntil(epochSeconds: number): string {
  * backed off fleet-wide but has no fast failures of its own on this host
  * gets its own part, sorted in with the rest.
  *
- * Returns `null` when neither `states` nor `fleet` has anything to say, so a
- * healthy fleet adds no noise to the cycle summary.
+ * `released`, when given, names every repository whose ordinary back-off
+ * proven action refusals lifted (Issue #5727), with the counts and the outcome
+ * of the release write — so an operator sees that a hold was released, or
+ * why it was not. A repository with local state gets the release appended to
+ * its part; one without gets its own part. A `released` outcome reads as
+ * released; `failed` and `skipped` read as not applied, with the cause.
+ *
+ * Returns `null` when `states`, `fleet` and `released` have nothing to say,
+ * so a healthy fleet adds no noise to the cycle summary.
  */
 export function formatRepoFastFailureSummary(
   states: readonly RepoFastFailureState[],
   fleet?: ReadonlyMap<string, FleetDiagnosticRef>,
+  released?: ReadonlyMap<string, FleetReleaseRef>,
 ): string | null {
-  if (states.length === 0 && (!fleet || fleet.size === 0)) return null;
+  if (
+    states.length === 0 && (!fleet || fleet.size === 0) &&
+    (!released || released.size === 0)
+  ) {
+    return null;
+  }
   const named = new Set(states.map((state) => state.repo));
   const parts = states.map((state) => {
     const plural = state.count === 1 ? "" : "s";
@@ -1131,7 +1236,11 @@ export function formatRepoFastFailureSummary(
     const fleetPart = fleetRef && !state.backedOff && !alreadyShown
       ? `, backed off fleet-wide (${fleetRef.diagnosticRepo}#${fleetRef.diagnosticIssue})`
       : "";
-    return `${state.repo}: ${state.count} fast failure${plural}${backOff}${diagnostic}${fleetPart}`;
+    const releasePart = released?.get(state.repo);
+    const releaseText = releasePart
+      ? `, ${describeFleetRelease(releasePart)}`
+      : "";
+    return `${state.repo}: ${state.count} fast failure${plural}${backOff}${diagnostic}${fleetPart}${releaseText}`;
   });
   const fleetOnly = [...(fleet?.values() ?? [])]
     .filter((ref) => !named.has(ref.repo))
@@ -1139,7 +1248,35 @@ export function formatRepoFastFailureSummary(
     .map((ref) =>
       `${ref.repo}: backed off fleet-wide (${ref.diagnosticRepo}#${ref.diagnosticIssue})`
     );
-  return `repo-fast-failures: ${[...parts, ...fleetOnly].join("; ")}`;
+  const releasedOnly = [...(released?.values() ?? [])]
+    .filter((ref) => !named.has(ref.repo))
+    .sort((a, b) => a.repo.localeCompare(b.repo))
+    .map((ref) => `${ref.repo}: ${describeFleetRelease(ref)}`);
+  return `repo-fast-failures: ${
+    [...parts, ...fleetOnly, ...releasedOnly].join("; ")
+  }`;
+}
+
+/** The summary text for one released tally (Issue #5727). */
+function describeFleetRelease(ref: FleetReleaseRef): string {
+  const counts = formatActionScopedReleaseCounts({
+    actionScoped: ref.actionScoped,
+    repositoryCount: ref.repositoryCount,
+    threshold: ref.threshold,
+  });
+  const pointer = ` (${ref.diagnosticRepo}#${ref.diagnosticIssue})`;
+  switch (ref.outcome) {
+    case "released":
+      return `fleet back-off released — ${counts}${pointer}`;
+    case "released-without-comment":
+      return `fleet back-off released — ${counts}; release comment not posted: ${ref.cause}${pointer}`;
+    case "skipped":
+      return `fleet back-off not applied — ${counts}; release skipped: tally body changed${pointer}`;
+    case "failed":
+      return `fleet back-off not applied — ${counts}; release write pending: ${ref.cause}${pointer}`;
+    case "not-applicable":
+      return `fleet back-off not applied — ${counts}${pointer}`;
+  }
 }
 
 /**
@@ -1152,13 +1289,19 @@ export async function describeRepoFastFailureBackOffs(
   options: RepoFastFailureOptions,
 ): Promise<string | null> {
   const states = await loadRepoFastFailureStates(options);
+  // Released tallies (Issue #5727) come from the same lookup as the back-offs,
+  // so the line agrees with the claim decision.
   const fleet = options.fleetDiagnostics
-    ? (await lookupFleetDiagnosticBackOffs({
+    ? await lookupFleetDiagnosticBackOffs({
       ...options.fleetDiagnostics,
       nowSeconds: options.nowSeconds,
-    })).backedOff
+    })
     : undefined;
-  return formatRepoFastFailureSummary(states, fleet);
+  return formatRepoFastFailureSummary(
+    states,
+    fleet?.backedOff,
+    fleet?.released,
+  );
 }
 
 /**

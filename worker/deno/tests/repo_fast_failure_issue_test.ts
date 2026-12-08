@@ -46,7 +46,7 @@ Deno.test("formatRepoFastFailureTallyBody - names the policy and marker", () => 
   assertStringIncludes(body, "24 h");
   assertStringIncludes(
     body,
-    "Proven action refusals can release its blocking effect without closing this issue",
+    "Proven action refusals can release the back-off by removing it from this issue's body without closing the issue",
   );
   assert(isRepoFastFailureTallyIssue(body, REPO));
 });
@@ -182,7 +182,7 @@ Deno.test("recordRepoFastFailureTally - three fast failures from three hosts wit
   assert(isRepoFastFailureIssue(issue.body, REPO));
   assertStringIncludes(
     issue.body,
-    "proven action refusals can release this hold while its marker and comments remain as evidence",
+    "proven action refusals can release this hold, which removes this back-off from the body; the marker and comments remain as evidence",
   );
 });
 

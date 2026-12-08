@@ -23,10 +23,14 @@
  *   `formatRepoFastFailureMarker` (the same back-off marker
  *   `repo_fast_failure_tracker.ts` already reads via
  *   `lookupFleetDiagnosticBackOffs`, Issue #2955) is added to the body.
- *   Every host honours the back-off fleet-wide. A complete trusted tally
- *   releases its blocking effect when proven action refusals caused the
- *   threshold; unknown events and repeat clone corruption retain the hold.
- *   The issue and its comments remain as evidence; closing it also releases it.
+ *   Every host honours the back-off fleet-wide. When a complete trusted tally
+ *   shows that proven action refusals caused the threshold, the lookup
+ *   releases the hold by removing the back-off from the body
+ *   ({@link releaseActionScopedTallyBackOff}), returning it to the first
+ *   stage, and posts a release comment with the counts and the removed
+ *   explanation. Unknown events and repeat clone corruption retain the hold.
+ *   The issue stays open: its marker comments and the release comment remain
+ *   as evidence, and closing it also releases the hold.
  *
  * A tally-only body (no back-off marker yet) therefore does **not** put the
  * repository in the fleet-wide back-off set — only the second state does.
@@ -342,8 +346,10 @@ export function formatRepoFastFailureTallyBody(
     `When ${policy.threshold} fast failures fall inside a rolling ` +
     `${windowHours} h window the back-off marker is added to this issue, ` +
     `and hosts check the tally before honouring the hold (Issue #2955). ` +
-    `Proven action refusals can release its blocking effect without closing ` +
-    `this issue; repository or unknown failures retain the hold.`,
+    `Proven action refusals can release the back-off by removing it from ` +
+    `this issue's body without closing the issue; the marker comments and ` +
+    `a release comment remain as evidence. Repository or unknown failures ` +
+    `retain the hold.`,
     "",
     "Closing this issue releases the back-off; a fresh tally starts from " +
     "the next fast failure.",
@@ -548,6 +554,180 @@ async function editRepoFastFailureIssueBody(
   ]);
 }
 
+/** What {@link releaseActionScopedTallyBackOff} did with one tally. */
+export type ActionScopedTallyReleaseOutcome =
+  /** Not an ordinary back-off that proven action refusals have lifted. */
+  | "not-applicable"
+  /** The back-off was removed from the body and the release comment posted. */
+  | "released"
+  /** The back-off was removed, but the release comment could not be posted. */
+  | "released-without-comment"
+  /** The body changed since the lookup read it; nothing was written. */
+  | "skipped"
+  /** The re-read or the body edit failed; the hold stays lifted for now. */
+  | "failed";
+
+export interface ActionScopedTallyReleaseResult {
+  outcome: ActionScopedTallyReleaseOutcome;
+  /** The gh error behind a `failed` or `released-without-comment` outcome. */
+  cause?: string;
+}
+
+export interface ReleaseActionScopedTallyBackOffOptions {
+  /** Repository the back-off is for. */
+  repo: string;
+  /** Repository the diagnostic issue is filed in. */
+  diagnosticRepo: string;
+  /** The diagnostic issue's number. */
+  issueNumber: number;
+  /** The body the lookup's search returned for this issue. */
+  seenBody: string;
+  /** The tally read from the issue's comments. */
+  tally: RepoFastFailureTally;
+  policy: RepoFastFailurePolicy;
+  /** gh runner: resolves stdout, rejects on failure. */
+  ghFn: (args: string[]) => Promise<string>;
+  /** Epoch seconds the release comment is stamped with. */
+  now: number;
+}
+
+/** The counts a release names: action refusals, repository failures, threshold. */
+export function formatActionScopedReleaseCounts(counts: {
+  actionScoped: number;
+  repositoryCount: number;
+  threshold: number;
+}): string {
+  const plural = (n: number, noun: string) =>
+    `${n} ${noun}${n === 1 ? "" : "s"}`;
+  return `${
+    plural(counts.actionScoped, "admin-only repair refusal")
+  } scoped to their action, ${
+    plural(counts.repositoryCount, "repository or unknown failure")
+  } (threshold ${counts.threshold})`;
+}
+
+/** Single-line text of an error, bounded so it fits a summary line. */
+function errorText(err: unknown): string {
+  return (err instanceof Error ? err.message : String(err))
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
+}
+
+/**
+ * Release an ordinary threshold back-off that proven action refusals have
+ * lifted (Issue #5727): the back-off marker and its explanation paragraph
+ * are removed, restoring the tally body exactly as it was before the
+ * back-off was added, and one release comment records the counts and the
+ * removed explanation as evidence.
+ *
+ * Only an ordinary back-off ({@link isOrdinaryTallyBackOff}) whose tally no
+ * longer applies is touched; anything else is `not-applicable` and written
+ * nothing. The body is re-read first and the release is skipped when it has
+ * changed, since another host may just have re-backed-off or released it.
+ *
+ * Never throws: the lookup that calls it is a degraded-but-continuing path.
+ * The caller decides whether the repository is held — it is not held in
+ * every outcome, so a failed write is named rather than hidden.
+ */
+export async function releaseActionScopedTallyBackOff(
+  opts: ReleaseActionScopedTallyBackOffOptions,
+): Promise<ActionScopedTallyReleaseResult> {
+  const {
+    repo,
+    diagnosticRepo,
+    issueNumber,
+    seenBody,
+    tally,
+    policy,
+    ghFn,
+    now,
+  } = opts;
+  if (
+    !isOrdinaryTallyBackOff(seenBody, repo) ||
+    tallyBackOffApplies(seenBody, repo, tally, policy)
+  ) {
+    return { outcome: "not-applicable" };
+  }
+
+  let currentBody: string;
+  try {
+    const parsed = JSON.parse(
+      await ghFn([
+        "issue",
+        "view",
+        String(issueNumber),
+        "--repo",
+        diagnosticRepo,
+        "--json",
+        "body",
+      ]),
+    ) as { body?: unknown } | null;
+    if (typeof parsed?.body !== "string") {
+      throw new Error(
+        `expected a string body for ${diagnosticRepo}#${issueNumber}`,
+      );
+    }
+    currentBody = parsed.body;
+  } catch (err) {
+    return { outcome: "failed", cause: `re-read failed: ${errorText(err)}` };
+  }
+  if (currentBody !== seenBody) return { outcome: "skipped" };
+
+  const paragraphs = seenBody.split("\n\n");
+  const explanation = paragraphs[1] ?? "";
+  try {
+    await editRepoFastFailureIssueBody(
+      ghFn,
+      diagnosticRepo,
+      issueNumber,
+      paragraphs.slice(2).join("\n\n"),
+    );
+  } catch (err) {
+    return { outcome: "failed", cause: `edit failed: ${errorText(err)}` };
+  }
+
+  const at = new Date(now * 1000).toISOString();
+  const quoted = safeForBody(explanation)
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n");
+  const comment = [
+    `<!-- vibe-repo-fast-failure-release at="${sanitiseMarkerValue(at)}" -->`,
+    `Fleet-wide back-off for **${repo}** released at ${at}: ` +
+    `${
+      formatActionScopedReleaseCounts({
+        actionScoped: tally.actionScoped,
+        repositoryCount: tally.repositoryCount,
+        threshold: policy.threshold,
+      })
+    }. ` +
+    `The back-off is removed from this issue's body; the marker comments ` +
+    `above remain as evidence.`,
+    "",
+    "The explanation removed from the body was:",
+    "",
+    quoted,
+  ].join("\n");
+  try {
+    await ghFn([
+      "issue",
+      "comment",
+      String(issueNumber),
+      "--repo",
+      diagnosticRepo,
+      "--body",
+      comment,
+    ]);
+  } catch (err) {
+    return {
+      outcome: "released-without-comment",
+      cause: `comment failed: ${errorText(err)}`,
+    };
+  }
+  return { outcome: "released" };
+}
+
 /**
  * Find (or create) the one fleet-wide tally issue for a repository, post a
  * marker comment recording this host's fast failure, count how many fall
@@ -686,7 +866,8 @@ export async function recordRepoFastFailureTally(
         }: ${count} fast failures across the fleet in the last ` +
         `${windowHours} h (threshold ${opts.policy.threshold}). Hosts ` +
         `recheck the tally before skipping ${repo}: proven action refusals can ` +
-        `release this hold while its marker and comments remain as evidence.` +
+        `release this hold, which removes this back-off from the body; the ` +
+        `marker and comments remain as evidence.` +
         "\n\n" + body;
       try {
         await editRepoFastFailureIssueBody(

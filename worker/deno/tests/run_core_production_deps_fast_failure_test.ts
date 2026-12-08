@@ -223,11 +223,14 @@ Deno.test("fast-failure deps - findNextIssue releases an action-only legacy back
     const otherRepo = "org/independent";
     const now = new Date().toISOString();
     const policy = resolveRepoFastFailurePolicy({ threshold: 1 });
-    const body = `${
-      formatRepoFastFailureMarker(REPO)
-    }\n\n**Backed off** at ${now}: 3 fast failures across the fleet in the last 24 h (threshold 1). Every host now skips ${REPO} until this issue is closed.\n\n${
-      formatRepoFastFailureTallyBody(REPO, policy)
-    }`;
+    // Stateful: the release edits this body, as GitHub would.
+    const diagnostic = {
+      body: `${
+        formatRepoFastFailureMarker(REPO)
+      }\n\n**Backed off** at ${now}: 3 fast failures across the fleet in the last 24 h (threshold 1). Every host now skips ${REPO} until this issue is closed.\n\n${
+        formatRepoFastFailureTallyBody(REPO, policy)
+      }`,
+    };
     const comments = [
       "admin_only_repair",
       "admin_only_repair",
@@ -247,7 +250,7 @@ Deno.test("fast-failure deps - findNextIssue releases an action-only legacy back
       if (args[0] === "search") {
         return JSON.stringify([{
           number: 99,
-          body,
+          body: diagnostic.body,
           state: "open",
           author: { login: "test-user" },
           repository: { nameWithOwner: REPO },
@@ -306,6 +309,14 @@ Deno.test("fast-failure deps - findNextIssue releases an action-only legacy back
         });
       }
       if (args[0] === "pr" && args[1] === "list") return "[]";
+      if (args[0] === "issue" && args[1] === "view") {
+        return JSON.stringify({ body: diagnostic.body });
+      }
+      if (args[0] === "issue" && args[1] === "edit") {
+        diagnostic.body = args[args.indexOf("--body") + 1]!;
+        return "";
+      }
+      if (args[0] === "issue" && args[1] === "comment") return "";
       throw new Error(`unexpected scan request: ${args.join(" ")}`);
     };
     _setGhSpawnRunner(async (args) => ({
@@ -360,8 +371,12 @@ Deno.test("fast-failure deps - findNextIssue releases an action-only legacy back
           assertEquals((await deps.refreshTrustedAuthors!()).ok, true);
           assertEquals(
             await deps.describeRepoFastFailures!(),
+            // The first scan writes the release and names it; the next
+            // process finds no back-off left in the body to name.
             setupFailures === 0
-              ? null
+              ? restart === 0
+                ? `repo-fast-failures: ${REPO}: fleet back-off released — 3 admin-only repair refusals scoped to their action, 0 repository or unknown failures (threshold 1) (${REPO}#99)`
+                : null
               : `repo-fast-failures: ${REPO}: backed off fleet-wide (${REPO}#99)`,
           );
           const result = await deps.findNextIssue({
