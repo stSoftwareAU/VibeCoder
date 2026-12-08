@@ -366,7 +366,10 @@ pages (up to 20 pages of 30 for each), and blocks on incomplete or malformed
 responses. Failed reads keep the method, endpoint and id. A detail 404 triggers
 one refresh of the ruleset references and effective branch rules before a
 repair is planned. Organisation sources are read through
-`orgs/{org}/rulesets/{id}` and are not edited by a finding repair. When an
+`orgs/{org}/rulesets/{id}`, falling back to the repository's
+`repos/{owner}/{repo}/rulesets/{id}` read (which also serves inherited
+rulesets) when the organisation read is refused, and are never edited by a
+finding repair. When an
 inherited rule lacks the required approval, the planner can supplement it
 with repository-level protection; the existing token must authorise that
 write and a fresh observation must verify it. A 403/404
