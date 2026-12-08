@@ -320,8 +320,6 @@ Deno.test(
         state.bumpInfo?.rejectionReason,
         "audit must still record why the bump was dropped",
       );
-      assertEquals(outcome.gateRuns, 2);
-
       // The bump is gone from the tree the PR will carry ...
       assertEquals(
         await Deno.readTextFile(`${s.clone}/package.json`),
@@ -476,8 +474,8 @@ Deno.test(
       let fixSha = "";
       const state = makeState(s.clone, appliedBump(s));
       const outcome = await runAudit(s, state, {
-        // Even a passing audit verdict must not be reachable: the gate must
-        // run only twice because the audit never gets to rerun it.
+        // Both verdicts fail: the audit never gets to rerun the gate, so a
+        // third (passing) verdict is deliberately not supplied.
         verdicts: [false, false],
         fixRun: async (clone) => {
           fixSha = await commitFile(

@@ -10,6 +10,7 @@ import { assertEquals, assertNotEquals } from "@std/assert";
 import {
   type CiFailureCategory,
   classifyCiFailure,
+  dependencyAgeSignalLines,
   HUMAN_STEP_MAX_LENGTH,
 } from "../lib/ci_failure_classifier.ts";
 
@@ -1064,4 +1065,18 @@ Deno.test("Issue #5751 - a concrete Deno lint diagnostic outranks an age error",
     ).category,
     "code-fix-required",
   );
+});
+
+Deno.test("ci_failure_classifier - dependencyAgeSignalLines keeps only age-signal lines", () => {
+  const text = [
+    "2026-12-04T00:00:00.0000000Z Installing left-pad",
+    "2026-12-04T00:00:01.0000000Z ##[error]ERR_PNPM_NO_MATURE_MATCHING_VERSION  No matching version found for is-odd@3.0.0",
+    "vibe-dependency-age: is-odd 3.0.0",
+    "time elapsed 3s",
+  ].join("\n");
+  assertEquals(dependencyAgeSignalLines(text), [
+    "2026-12-04T00:00:01.0000000Z ##[error]ERR_PNPM_NO_MATURE_MATCHING_VERSION  No matching version found for is-odd@3.0.0",
+    "vibe-dependency-age: is-odd 3.0.0",
+  ]);
+  assertEquals(dependencyAgeSignalLines("nothing here"), []);
 });

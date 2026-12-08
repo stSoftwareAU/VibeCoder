@@ -17,6 +17,22 @@ import { createMockDeps } from "../lib/issue_worker_wiring.ts";
 import { runFixtureGit } from "./support/no_host_git_config.ts";
 import { detectFailureCategory } from "../lib/failure_diagnosis.ts";
 
+/** Whether `cargo` and `tar` run on this host's PATH. */
+async function toolOnPath(tool: string): Promise<boolean> {
+  try {
+    const out = await new Deno.Command(tool, {
+      args: ["--version"],
+      stdout: "null",
+      stderr: "null",
+    }).output();
+    return out.success;
+  } catch {
+    return false;
+  }
+}
+
+const HAVE_CARGO = await toolOnPath("cargo") && await toolOnPath("tar");
+
 const NOW = new Date("2026-12-07T00:00:00Z");
 const OLD = "2026-12-01T00:00:00Z";
 const YOUNG = "2026-12-06T23:00:00Z";
@@ -148,59 +164,16 @@ async function withCargoGraph(
   }
 }
 
-Deno.test("selectCargoGraph - native parent downgrade permits an aged child and retains an independent upgrade", async () => {
-  await withCargoGraph(async ({ dir, cargo, read, baseline }) => {
-    const result = await selectCargoGraph({
-      baseline,
-      hours: 24,
-      now: NOW,
-      maxAttempts: 16,
-    }, {
-      readLock: read,
-      writeLock: (text) => Deno.writeTextFile(`${dir}/Cargo.lock`, text),
-      resolve: (name, version, precise) =>
-        cargo(
-          "update",
-          "--offline",
-          "-p",
-          `${name}@${version}`,
-          "--precise",
-          precise,
-        ),
-      versions: (name) =>
-        Promise.resolve({
-          "1.0.0": { publishedAt: OLD, yanked: false },
-          "1.1.0": {
-            publishedAt: name === "child" ? YOUNG : OLD,
-            yanked: false,
-          },
-        }),
-      qualify: () =>
-        Promise.resolve({ success: true, message: "verified graph" }),
-    });
-    assertEquals(result.kind, "qualified");
-    assertEquals(
-      parseCargoLockInventory(await read()).packages.map((p) =>
-        `${p.name}@${p.version}`
-      ),
-      ["child@1.0.0", "independent@1.1.0", "parent@1.0.0"],
-    );
-  });
-});
-
-Deno.test("selectCargoGraph - yanked-only predecessors are exhausted, registry errors and missing parent data stay unknown", async () => {
-  for (
-    const scenario of [
-      "verified",
-      "unavailable",
-      "missing-parent",
-      "prerelease",
-    ]
-  ) {
+// Ignored without cargo and tar on PATH: the fixture runs the real tools.
+Deno.test({
+  name:
+    "selectCargoGraph - native parent downgrade permits an aged child and retains an independent upgrade",
+  ignore: !HAVE_CARGO,
+  fn: async () => {
     await withCargoGraph(async ({ dir, cargo, read, baseline }) => {
       const result = await selectCargoGraph({
         baseline,
-        hours: 72,
+        hours: 24,
         now: NOW,
         maxAttempts: 16,
       }, {
@@ -215,311 +188,384 @@ Deno.test("selectCargoGraph - yanked-only predecessors are exhausted, registry e
             "--precise",
             precise,
           ),
-        versions: (name): Promise<Record<string, RegistryVersionInfo>> =>
-          scenario === "unavailable"
-            ? Promise.reject(new Error("registry HTTP 503"))
-            : scenario === "missing-parent" && name === "parent"
-            ? Promise.resolve({})
-            : Promise.resolve({
-              "1.0.0": { publishedAt: OLD, yanked: name === "child" },
-              "1.1.0": {
-                publishedAt: name === "child" ? YOUNG : OLD,
-                yanked: false,
-              },
-              ...(scenario === "prerelease"
-                ? { "1.2.0-rc.1": { publishedAt: OLD, yanked: false } }
-                : {}),
-            }),
+        versions: (name) =>
+          Promise.resolve({
+            "1.0.0": { publishedAt: OLD, yanked: false },
+            "1.1.0": {
+              publishedAt: name === "child" ? YOUNG : OLD,
+              yanked: false,
+            },
+          }),
         qualify: () =>
           Promise.resolve({ success: true, message: "verified graph" }),
       });
-      assertEquals(
-        result.kind,
-        scenario === "verified" ? "exhausted" : "unknown",
-      );
-      assertStringIncludes(
-        result.reason,
-        scenario === "unavailable"
-          ? "registry HTTP 503"
-          : scenario === "missing-parent"
-          ? "parent@1.1.0"
-          : scenario === "prerelease"
-          ? "prerelease"
-          : "eligible graph",
-      );
-      assertEquals(
-        parseCargoLockInventory(await read()).packages.find((p) =>
-          p.name === "child"
-        )?.version,
-        "1.1.0",
-      );
-    });
-  }
-});
-
-Deno.test("runBumpDeps production - native Cargo selection qualifies the resolved graph before committing", async () => {
-  for (const refusal of ["age", "advisory", "scanner"]) {
-    await withCargoGraph(async ({ dir, read, baseline, cargo }) => {
-      await Deno.writeTextFile(`${dir}/Cargo.lock`, baseline);
-      await Deno.writeTextFile(
-        `${dir}/.gitignore`,
-        ".cargo/\nvendor/\nregistry/\ncargo-home/\n",
-      );
-      await Deno.writeTextFile(
-        `${dir}/bump-deps.sh`,
-        "#!/bin/bash\nset -euo pipefail\ncargo update --offline\n",
-      );
-      for (
-        const args of [
-          ["init", "-q"],
-          ["config", "user.name", "test"],
-          ["config", "user.email", "test@example.invalid"],
-          [
-            "add",
-            "Cargo.lock",
-            "Cargo.toml",
-            ".gitignore",
-            "src/lib.rs",
-            "bump-deps.sh",
-          ],
-          ["commit", "-qm", "initial graph"],
-        ]
-      ) {
-        const result = await runFixtureGit(args, { cwd: dir });
-        if (!result.ok) throw result.error;
-        assertEquals(result.value.code, 0, result.value.stderr);
-      }
-      const registry = {
-        now: NOW,
-        fetch: (async (url: RequestInfo | URL, init?: RequestInit) => {
-          if (refusal === "scanner") {
-            return new Response("unavailable", { status: 503 });
-          }
-          if (String(url).endsWith("/querybatch")) {
-            const body = JSON.parse(String(init?.body));
-            return new Response(JSON.stringify({
-              results: body.queries.map((
-                query: { package: { name: string }; version: string },
-              ) => ({
-                vulns:
-                  refusal === "advisory" && query.package.name === "child" &&
-                    query.version === "1.1.0"
-                    ? [{ id: "GHSA-2345-2345-2345" }]
-                    : [],
-              })),
-            }));
-          }
-          return new Response(JSON.stringify({
-            id: "GHSA-2345-2345-2345",
-            affected: [{
-              package: { ecosystem: "crates.io", name: "child" },
-              ranges: [{ type: "SEMVER", events: [{ introduced: "1.1.0" }] }],
-            }],
-          }));
-        }) as typeof fetch,
-        fetchTimeData: () => Promise.resolve({}),
-        fetchCrateVersions: (name: string) =>
-          fetchCrateVersions(
-            name,
-            (async () =>
-              new Response(JSON.stringify({
-                versions: ["1.0.0", "1.1.0"].map((version) => ({
-                  num: version,
-                  created_at:
-                    refusal === "age" && name === "child" && version === "1.1.0"
-                      ? YOUNG
-                      : OLD,
-                  yanked: false,
-                })),
-                meta: { total: 2, next_page: null },
-              }))) as typeof fetch,
-          ),
-      };
-      const index = (name: string) =>
-        fetchCrateIndex(
-          name,
-          (async () =>
-            new Response(
-              await Deno.readTextFile(
-                `${dir}/registry/index/${name.slice(0, 2)}/${
-                  name.slice(2, 4)
-                }/${name}`,
-              ),
-            )) as typeof fetch,
-        );
-      const result = await runBumpDeps(
-        { repoPath: dir },
-        createBumpDepsRuntimeDeps(
-          createMockDeps({ git: { runGitCommand: runFixtureGit } }),
-          {
-            now: () => NOW,
-            fetchPublishTime: (spec) =>
-              Promise.resolve(
-                refusal === "age" && spec.name === "child" &&
-                  spec.version === "1.1.0"
-                  ? YOUNG
-                  : OLD,
-              ),
-          },
-          undefined,
-          {
-            ...defaultBumpCargoSelectionDeps(runFixtureGit),
-            git: runFixtureGit,
-            registry,
-            index,
-          },
-        ),
-      );
-      if (refusal === "scanner") {
-        assertEquals(result.status, "rejected_by_quarantine");
-        assertStringIncludes(result.rejectionReason ?? "", "HTTP 503");
-        assertEquals(await read(), baseline);
-        return;
-      }
-      assertEquals(
-        result.status,
-        "applied",
-        `${refusal}: ${result.rejectionReason}`,
-      );
-      assertEquals(result.files, ["Cargo.lock"]);
+      assertEquals(result.kind, "qualified");
       assertEquals(
         parseCargoLockInventory(await read()).packages.map((p) =>
           `${p.name}@${p.version}`
         ),
         ["child@1.0.0", "independent@1.1.0", "parent@1.0.0"],
       );
-      const failed = await qualifyCargoRefresh(
-        dir,
-        ["Cargo.lock"],
-        24,
-        undefined,
-        {
-          git: runFixtureGit,
-          registry,
-          index: (name) =>
-            fetchCrateIndex(
+    });
+  },
+});
+
+// Ignored without cargo and tar on PATH: the fixture runs the real tools.
+Deno.test({
+  name:
+    "selectCargoGraph - yanked-only predecessors are exhausted, registry errors and missing parent data stay unknown",
+  ignore: !HAVE_CARGO,
+  fn: async () => {
+    for (
+      const scenario of [
+        "verified",
+        "unavailable",
+        "missing-parent",
+        "prerelease",
+      ]
+    ) {
+      await withCargoGraph(async ({ dir, cargo, read, baseline }) => {
+        const result = await selectCargoGraph({
+          baseline,
+          hours: 72,
+          now: NOW,
+          maxAttempts: 16,
+        }, {
+          readLock: read,
+          writeLock: (text) => Deno.writeTextFile(`${dir}/Cargo.lock`, text),
+          resolve: (name, version, precise) =>
+            cargo(
+              "update",
+              "--offline",
+              "-p",
+              `${name}@${version}`,
+              "--precise",
+              precise,
+            ),
+          versions: (name): Promise<Record<string, RegistryVersionInfo>> =>
+            scenario === "unavailable"
+              ? Promise.reject(new Error("registry HTTP 503"))
+              : scenario === "missing-parent" && name === "parent"
+              ? Promise.resolve({})
+              : Promise.resolve({
+                "1.0.0": { publishedAt: OLD, yanked: name === "child" },
+                "1.1.0": {
+                  publishedAt: name === "child" ? YOUNG : OLD,
+                  yanked: false,
+                },
+                ...(scenario === "prerelease"
+                  ? { "1.2.0-rc.1": { publishedAt: OLD, yanked: false } }
+                  : {}),
+              }),
+          qualify: () =>
+            Promise.resolve({ success: true, message: "verified graph" }),
+        });
+        assertEquals(
+          result.kind,
+          scenario === "verified" ? "exhausted" : "unknown",
+        );
+        assertStringIncludes(
+          result.reason,
+          scenario === "unavailable"
+            ? "registry HTTP 503"
+            : scenario === "missing-parent"
+            ? "parent@1.1.0"
+            : scenario === "prerelease"
+            ? "prerelease"
+            : "eligible graph",
+        );
+        assertEquals(
+          parseCargoLockInventory(await read()).packages.find((p) =>
+            p.name === "child"
+          )?.version,
+          "1.1.0",
+        );
+      });
+    }
+  },
+});
+
+// Ignored without cargo and tar on PATH: the fixture runs the real tools.
+Deno.test({
+  name:
+    "runBumpDeps production - native Cargo selection qualifies the resolved graph before committing",
+  ignore: !HAVE_CARGO,
+  fn: async () => {
+    for (const refusal of ["age", "advisory", "scanner"]) {
+      await withCargoGraph(async ({ dir, read, baseline, cargo }) => {
+        await Deno.writeTextFile(`${dir}/Cargo.lock`, baseline);
+        await Deno.writeTextFile(
+          `${dir}/.gitignore`,
+          ".cargo/\nvendor/\nregistry/\ncargo-home/\n",
+        );
+        await Deno.writeTextFile(
+          `${dir}/bump-deps.sh`,
+          "#!/bin/bash\nset -euo pipefail\ncargo update --offline\n",
+        );
+        for (
+          const args of [
+            ["init", "-q"],
+            ["config", "user.name", "test"],
+            ["config", "user.email", "test@example.invalid"],
+            [
+              "add",
+              "Cargo.lock",
+              "Cargo.toml",
+              ".gitignore",
+              "src/lib.rs",
+              "bump-deps.sh",
+            ],
+            ["commit", "-qm", "initial graph"],
+          ]
+        ) {
+          const result = await runFixtureGit(args, { cwd: dir });
+          if (!result.ok) throw result.error;
+          assertEquals(result.value.code, 0, result.value.stderr);
+        }
+        const registry = {
+          now: NOW,
+          fetch: (async (url: RequestInfo | URL, init?: RequestInit) => {
+            if (refusal === "scanner") {
+              return new Response("unavailable", { status: 503 });
+            }
+            if (String(url).endsWith("/querybatch")) {
+              const body = JSON.parse(String(init?.body));
+              return new Response(JSON.stringify({
+                results: body.queries.map((
+                  query: { package: { name: string }; version: string },
+                ) => ({
+                  vulns:
+                    refusal === "advisory" && query.package.name === "child" &&
+                      query.version === "1.1.0"
+                      ? [{ id: "GHSA-2345-2345-2345" }]
+                      : [],
+                })),
+              }));
+            }
+            return new Response(JSON.stringify({
+              id: "GHSA-2345-2345-2345",
+              affected: [{
+                package: { ecosystem: "crates.io", name: "child" },
+                ranges: [{ type: "SEMVER", events: [{ introduced: "1.1.0" }] }],
+              }],
+            }));
+          }) as typeof fetch,
+          fetchTimeData: () => Promise.resolve({}),
+          fetchCrateVersions: (name: string) =>
+            fetchCrateVersions(
               name,
               (async () =>
-                new Response("unavailable", { status: 503 })) as typeof fetch,
+                new Response(JSON.stringify({
+                  versions: ["1.0.0", "1.1.0"].map((version) => ({
+                    num: version,
+                    created_at: refusal === "age" && name === "child" &&
+                        version === "1.1.0"
+                      ? YOUNG
+                      : OLD,
+                    yanked: false,
+                  })),
+                  meta: { total: 2, next_page: null },
+                }))) as typeof fetch,
             ),
-          runCargo: (_cwd, args) => cargo(...args, "--offline"),
-        },
-      );
-      assertEquals(failed.ok, false);
-      if (!failed.ok) {
-        assertStringIncludes(failed.error.message, "HTTP 503");
-        assertEquals(
-          detectFailureCategory(failed.error.message),
-          "dependency_selection",
+        };
+        const index = (name: string) =>
+          fetchCrateIndex(
+            name,
+            (async () =>
+              new Response(
+                await Deno.readTextFile(
+                  `${dir}/registry/index/${name.slice(0, 2)}/${
+                    name.slice(2, 4)
+                  }/${name}`,
+                ),
+              )) as typeof fetch,
+          );
+        const result = await runBumpDeps(
+          { repoPath: dir },
+          createBumpDepsRuntimeDeps(
+            createMockDeps({ git: { runGitCommand: runFixtureGit } }),
+            {
+              now: () => NOW,
+              fetchPublishTime: (spec) =>
+                Promise.resolve(
+                  refusal === "age" && spec.name === "child" &&
+                    spec.version === "1.1.0"
+                    ? YOUNG
+                    : OLD,
+                ),
+            },
+            undefined,
+            {
+              ...defaultBumpCargoSelectionDeps(runFixtureGit),
+              git: runFixtureGit,
+              registry,
+              index,
+            },
+          ),
         );
-      }
-    });
-  }
+        if (refusal === "scanner") {
+          assertEquals(result.status, "rejected_by_quarantine");
+          assertStringIncludes(result.rejectionReason ?? "", "HTTP 503");
+          assertEquals(await read(), baseline);
+          return;
+        }
+        assertEquals(
+          result.status,
+          "applied",
+          `${refusal}: ${result.rejectionReason}`,
+        );
+        assertEquals(result.files, ["Cargo.lock"]);
+        assertEquals(
+          parseCargoLockInventory(await read()).packages.map((p) =>
+            `${p.name}@${p.version}`
+          ),
+          ["child@1.0.0", "independent@1.1.0", "parent@1.0.0"],
+        );
+        const failed = await qualifyCargoRefresh(
+          dir,
+          ["Cargo.lock"],
+          24,
+          undefined,
+          {
+            git: runFixtureGit,
+            registry,
+            index: (name) =>
+              fetchCrateIndex(
+                name,
+                (async () =>
+                  new Response("unavailable", { status: 503 })) as typeof fetch,
+              ),
+            runCargo: (_cwd, args) => cargo(...args, "--offline"),
+          },
+        );
+        assertEquals(failed.ok, false);
+        if (!failed.ok) {
+          assertStringIncludes(failed.error.message, "HTTP 503");
+          assertEquals(
+            detectFailureCategory(failed.error.message),
+            "dependency_selection",
+          );
+        }
+      });
+    }
+  },
 });
 
-Deno.test("selectCargoGraph - configured windows and exact threshold change native selection", async () => {
-  for (
-    const [hours, now, newest] of [
-      [24, NOW, true],
-      [72, NOW, false],
-      [72, new Date("2026-12-08T00:00:00Z"), true],
-    ] as const
-  ) {
-    await withCargoGraph(async ({ dir, cargo, read, baseline }) => {
-      const result = await selectCargoGraph({
-        baseline,
-        hours,
-        now,
-        maxAttempts: 16,
-      }, {
-        readLock: read,
-        writeLock: (text) => Deno.writeTextFile(`${dir}/Cargo.lock`, text),
-        resolve: (name, version, precise) =>
-          cargo(
-            "update",
-            "--offline",
-            "-p",
-            `${name}@${version}`,
-            "--precise",
-            precise,
+// Ignored without cargo and tar on PATH: the fixture runs the real tools.
+Deno.test({
+  name:
+    "selectCargoGraph - configured windows and exact threshold change native selection",
+  ignore: !HAVE_CARGO,
+  fn: async () => {
+    for (
+      const [hours, now, newest] of [
+        [24, NOW, true],
+        [72, NOW, false],
+        [72, new Date("2026-12-08T00:00:00Z"), true],
+      ] as const
+    ) {
+      await withCargoGraph(async ({ dir, cargo, read, baseline }) => {
+        const result = await selectCargoGraph({
+          baseline,
+          hours,
+          now,
+          maxAttempts: 16,
+        }, {
+          readLock: read,
+          writeLock: (text) => Deno.writeTextFile(`${dir}/Cargo.lock`, text),
+          resolve: (name, version, precise) =>
+            cargo(
+              "update",
+              "--offline",
+              "-p",
+              `${name}@${version}`,
+              "--precise",
+              precise,
+            ),
+          versions: (name) =>
+            Promise.resolve({
+              "1.0.0": { publishedAt: OLD, yanked: false },
+              "1.1.0": {
+                publishedAt: name === "child" ? "2026-12-05T00:00:00Z" : OLD,
+                yanked: false,
+              },
+            }),
+          qualify: () =>
+            Promise.resolve({ success: true, message: "verified graph" }),
+        });
+        assertEquals(result.kind, "qualified", result.reason);
+        assertEquals(
+          parseCargoLockInventory(await read()).packages.map((p) =>
+            `${p.name}@${p.version}`
           ),
-        versions: (name) =>
-          Promise.resolve({
-            "1.0.0": { publishedAt: OLD, yanked: false },
-            "1.1.0": {
-              publishedAt: name === "child" ? "2026-12-05T00:00:00Z" : OLD,
-              yanked: false,
-            },
-          }),
-        qualify: () =>
-          Promise.resolve({ success: true, message: "verified graph" }),
+          newest
+            ? ["child@1.1.0", "independent@1.1.0", "parent@1.1.0"]
+            : ["child@1.0.0", "independent@1.1.0", "parent@1.0.0"],
+        );
       });
-      assertEquals(result.kind, "qualified", result.reason);
-      assertEquals(
-        parseCargoLockInventory(await read()).packages.map((p) =>
-          `${p.name}@${p.version}`
-        ),
-        newest
-          ? ["child@1.1.0", "independent@1.1.0", "parent@1.1.0"]
-          : ["child@1.0.0", "independent@1.1.0", "parent@1.0.0"],
-      );
-    });
-  }
+    }
+  },
 });
 
-Deno.test("selectCargoGraph - bounded search, unknown age and scanner failure cannot prove exhaustion", async () => {
-  for (const problem of ["bound", "age", "scanner"]) {
-    await withCargoGraph(async ({ dir, cargo, read, baseline }) => {
-      const original = await read();
-      const result = await selectCargoGraph({
-        baseline,
-        hours: 24,
-        now: NOW,
-        maxAttempts: 1,
-      }, {
-        readLock: read,
-        writeLock: (text) => Deno.writeTextFile(`${dir}/Cargo.lock`, text),
-        resolve: (name, version, precise) =>
-          cargo(
-            "update",
-            "--offline",
-            "-p",
-            `${name}@${version}`,
-            "--precise",
-            precise,
-          ),
-        versions: (name) =>
-          Promise.resolve({
-            "1.0.0": { publishedAt: OLD, yanked: false },
-            "1.1.0": {
-              publishedAt: name === "child"
-                ? problem === "age"
-                  ? "unknown"
-                  : problem === "bound"
-                  ? YOUNG
-                  : OLD
-                : OLD,
-              yanked: false,
-            },
-          }),
-        qualify: () =>
-          Promise.resolve({
-            success: false,
-            message: "advisory service HTTP 503",
-          }),
+// Ignored without cargo and tar on PATH: the fixture runs the real tools.
+Deno.test({
+  name:
+    "selectCargoGraph - bounded search, unknown age and scanner failure cannot prove exhaustion",
+  ignore: !HAVE_CARGO,
+  fn: async () => {
+    for (const problem of ["bound", "age", "scanner"]) {
+      await withCargoGraph(async ({ dir, cargo, read, baseline }) => {
+        const original = await read();
+        const result = await selectCargoGraph({
+          baseline,
+          hours: 24,
+          now: NOW,
+          maxAttempts: 1,
+        }, {
+          readLock: read,
+          writeLock: (text) => Deno.writeTextFile(`${dir}/Cargo.lock`, text),
+          resolve: (name, version, precise) =>
+            cargo(
+              "update",
+              "--offline",
+              "-p",
+              `${name}@${version}`,
+              "--precise",
+              precise,
+            ),
+          versions: (name) =>
+            Promise.resolve({
+              "1.0.0": { publishedAt: OLD, yanked: false },
+              "1.1.0": {
+                publishedAt: name === "child"
+                  ? problem === "age"
+                    ? "unknown"
+                    : problem === "bound"
+                    ? YOUNG
+                    : OLD
+                  : OLD,
+                yanked: false,
+              },
+            }),
+          qualify: () =>
+            Promise.resolve({
+              success: false,
+              message: "advisory service HTTP 503",
+            }),
+        });
+        assertEquals(result.kind, "unknown");
+        assertStringIncludes(
+          result.reason,
+          problem === "bound"
+            ? "1-attempt bound"
+            : problem === "age"
+            ? "publication data is unknown"
+            : "advisory service HTTP 503",
+        );
+        assertEquals(await read(), original);
       });
-      assertEquals(result.kind, "unknown");
-      assertStringIncludes(
-        result.reason,
-        problem === "bound"
-          ? "1-attempt bound"
-          : problem === "age"
-          ? "publication data is unknown"
-          : "advisory service HTTP 503",
-      );
-      assertEquals(await read(), original);
-    });
-  }
+    }
+  },
 });
 
 Deno.test("qualifyCargoRefresh - rejects traversal and symlink escape before modifying a lockfile", async () => {

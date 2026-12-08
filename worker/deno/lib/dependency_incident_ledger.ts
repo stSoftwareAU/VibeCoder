@@ -139,7 +139,8 @@ export async function recordDependencyIncident(
   verdict: DependencyAgeVerdict,
   prNumber: number,
   nowMs: number,
-): Promise<"recorded" | "reused" | "refused"> {
+  logger?: Logger,
+): Promise<"recorded" | "already-open" | "refused"> {
   const eligibleMs = Date.parse(verdict.eligibleAt);
   if (
     !Number.isFinite(eligibleMs) || eligibleMs <= nowMs ||
@@ -149,6 +150,12 @@ export async function recordDependencyIncident(
   }
   const read = await readLedger(stateDir);
   // A corrupt ledger is replaced: it could never have suppressed a repair.
+  if (read.kind === "corrupt") {
+    logger?.warn(
+      "Dependency incident ledger unreadable; replacing it (Issue #5751)",
+      { stateDir, reason: read.reason },
+    );
+  }
   const open = read.kind === "ok" ? unexpired(read.entries, nowMs) : [];
   const existing = open.find((e) =>
     e.repo === repo && e.dependency === verdict.dependency &&
@@ -158,7 +165,7 @@ export async function recordDependencyIncident(
     if (open.length !== (read.kind === "ok" ? read.entries.length : 0)) {
       await writeLedger(stateDir, open);
     }
-    return "reused";
+    return "already-open";
   }
   open.push({
     repo,
@@ -197,14 +204,15 @@ function mentionsToken(text: string, dependency: string): boolean {
 }
 
 /**
- * The unexpired incident for `repo` whose dependency appears in the failure
- * text as a whole token, or null. Expired records are pruned. Unreadable
+ * The unexpired incident for `repo` whose dependency appears as a whole token
+ * in the given age-signal text (the lines that carry the age signal, see
+ * `dependencyAgeSignalLines`, not the whole log), or null. Expired records are pruned. Unreadable
  * state returns null (never suppress a repair on unknown state).
  */
 export async function findOpenDependencyIncident(
   stateDir: string,
   repo: string,
-  failureText: string,
+  ageSignalText: string,
   nowMs: number,
   logger?: Logger,
 ): Promise<DependencyIncident | null> {
@@ -229,6 +237,6 @@ export async function findOpenDependencyIncident(
     }
   }
   return open.find((e) =>
-    e.repo === repo && mentionsToken(failureText, e.dependency)
+    e.repo === repo && mentionsToken(ageSignalText, e.dependency)
   ) ?? null;
 }

@@ -96,6 +96,7 @@ import {
 } from "./pr_branch_preparation.ts";
 import {
   classifyCiFailure,
+  dependencyAgeSignalLines,
   readDeclaredDependencyAge,
 } from "./ci_failure_classifier.ts";
 import {
@@ -1808,7 +1809,7 @@ async function _processCiWithHeartbeat(
       ? await findOpenDependencyIncident(
         stateDir,
         repo,
-        failureText,
+        dependencyAgeSignalLines(failureText).join("\n"),
         (processorDeps.now ?? Date.now)(),
         logger,
       )
@@ -2982,6 +2983,7 @@ async function _processCiWithHeartbeat(
             verdict,
             prNumber,
             (processorDeps.now ?? Date.now)(),
+            logger,
           );
           logger.info(
             `Dependency age incident ${outcome} (Issue #5751)`,

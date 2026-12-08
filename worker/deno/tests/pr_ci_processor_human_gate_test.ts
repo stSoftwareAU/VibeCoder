@@ -791,3 +791,39 @@ Deno.test("Issue #5751 - an incident for one package does not suppress another p
     await Deno.remove(stateDir, { recursive: true });
   }
 });
+
+Deno.test("Issue #5751 - a package named only elsewhere in the log does not suppress another package's age failure", async () => {
+  const now = () => Date.parse("2026-12-04T00:00:00Z");
+  const state = newPrState();
+  const stateDir = await Deno.makeTempDir();
+  try {
+    await runPass(
+      state,
+      makeInputFor("install", NATIVE_AGE_LEFT_PAD, "731", 41),
+      "a".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+      agentVerdict("2026-12-06T00:00:00Z"),
+    );
+    assertEquals(state.agentRuns, 1);
+    await runPass(
+      state,
+      makeInputFor(
+        "install",
+        "Progress: resolved left-pad@2.0.0\n" +
+          "ERR_PNPM_NO_MATURE_MATCHING_VERSION  No matching version found " +
+          "for is-odd@3.0.0 that satisfies the minimumReleaseAge",
+        "732",
+        42,
+      ),
+      "b".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+    );
+    assertEquals(state.agentRuns, 2, "the other package is still diagnosed");
+  } finally {
+    await Deno.remove(stateDir, { recursive: true });
+  }
+});

@@ -63,7 +63,10 @@ export interface BumpInfo {
    * - `applied`            — script ran cleanly and the modifications
    *                           were committed.
    * - `rejected_by_script` — script exited non-zero; modifications were
-   *                           reverted before the phase returned.
+   *                           reverted before the phase returned. Also
+   *                           used, with `scriptRan: false`, when the
+   *                           pre-refresh checkpoint or HEAD capture failed
+   *                           and the script never ran.
    * - `rejected_by_quarantine` — the bump introduced a dependency version
    *                           published inside `VIBE_BUMP_QUARANTINE_HOURS`;
    *                           modifications were reverted (Issue #3659). Also
@@ -104,6 +107,12 @@ export interface BumpInfo {
    * Only set when `status === "applied"`.
    */
   beforeBumpSha?: string;
+  /**
+   * `false` only when `rejected_by_script` was returned before the script
+   * ran (checkpoint refused or HEAD capture failed); such a rejection is not
+   * a bump-script fault and is not counted in the failure streak.
+   */
+  scriptRan?: boolean;
   /** Human-readable rejection reason, suitable for a PR comment. */
   rejectionReason?: string;
   /**
@@ -142,7 +151,10 @@ export interface BumpDepsDeps {
   /** True when `path` exists and is a regular file. */
   fileExists: (path: string) => Promise<boolean>;
   /** Commit pending deliberate edits before the optional bump; no push. */
-  checkpointWorkingTree: (cwd: string) => Promise<Result<void>>;
+  checkpointWorkingTree: (
+    cwd: string,
+    issueNumber?: number,
+  ) => Promise<Result<void>>;
   /** Run the script, capturing combined stdout+stderr. */
   runScript: (
     cwd: string,
@@ -487,10 +499,14 @@ async function runBumpDepsAttempt(
   };
 
   // Keep deliberate PR edits outside the optional bump commit and its revert.
-  const checkpoint = await deps.checkpointWorkingTree(params.repoPath);
+  const checkpoint = await deps.checkpointWorkingTree(
+    params.repoPath,
+    params.issueNumber,
+  );
   if (!checkpoint.ok) {
     return {
       status: "rejected_by_script",
+      scriptRan: false,
       files: [],
       output: "",
       rejectionReason:
@@ -504,6 +520,7 @@ async function runBumpDepsAttempt(
   if (!beforeShaResult.ok) {
     return {
       status: "rejected_by_script",
+      scriptRan: false,
       files: [],
       output: "",
       rejectionReason:

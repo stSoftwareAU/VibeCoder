@@ -161,13 +161,15 @@ export function createBumpDepsRuntimeDeps(
       }
     },
 
-    checkpointWorkingTree: async (cwd) => {
+    checkpointWorkingTree: async (cwd, issueNumber) => {
       const files = await runtime.getModifiedFiles(cwd);
       if (files.length === 0) return { ok: true, value: undefined };
       const saved = await runtime.commitFiles(
         cwd,
         files,
-        "chore: checkpoint deliberate changes before optional dependency refresh",
+        `chore: checkpoint deliberate changes before optional dependency refresh${
+          issueNumber ? ` (Issue #${issueNumber})` : ""
+        }`,
       );
       return saved.ok ? { ok: true, value: undefined } : saved;
     },
@@ -292,12 +294,13 @@ export function createBumpDepsRuntimeDeps(
         return {
           ok: false,
           error: new Error(
-            "Dependency refresh checkpoint refused unsafe paths",
+            "Dependency refresh refused to commit unsafe paths",
           ),
         };
       }
-      // Stage only the bump's own files. Avoid `git add -A` so we never
-      // sweep in unrelated working-tree changes.
+      // Stage only the files the caller names (the bump's own files, or the
+      // deliberate working-tree changes being checkpointed). Avoid `git add -A`
+      // so we never sweep in anything else.
       const add = await deps.git.runGitCommand(
         ["--literal-pathspecs", "add", "--", ...files],
         { cwd },
@@ -615,7 +618,9 @@ export async function workOnIssueBumpDeps(
       break;
     case "rejected_by_script":
       logScriptRejection(deps, info);
-      if (streakStatePath) {
+      // A refused checkpoint or failed HEAD capture never ran the script, so
+      // it is not evidence of a bump-script fault.
+      if (streakStatePath && info.scriptRan !== false) {
         await trackScriptRejection(ctx, deps, streakStatePath, info);
       }
       break;

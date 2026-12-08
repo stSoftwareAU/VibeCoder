@@ -2,7 +2,7 @@
  * Tests for the dependency-age incident ledger (Issue #5751).
  */
 
-import { assert, assertEquals } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   findOpenDependencyIncident,
   MAX_INCIDENT_HORIZON_MS,
@@ -113,13 +113,16 @@ Deno.test("parseDependencyAgeVerdict stays fast on hostile input", () => {
     ),
     null,
   );
-  // Version regex: an over-long near-valid version still parses linearly.
-  const started = performance.now();
-  parseDependencyAgeVerdict(
-    `left-pad 1${"0.".repeat(100_000)}!; eligible alternatives exhausted; ` +
-      "earliest eligibility 2026-12-06T00:00:00Z",
+  // Version regex: a long near-valid version under the detail bound reaches
+  // the VERSION pattern and is rejected by result.
+  assertEquals(
+    parseDependencyAgeVerdict(
+      "left-pad " + "1".repeat(3000) + "!" +
+        "; eligible alternatives exhausted; earliest eligibility " +
+        "2026-12-10T00:00:00Z",
+    ),
+    null,
   );
-  assert(performance.now() - started < 1000);
 });
 
 Deno.test("recordDependencyIncident records, reuses and refuses", async () => {
@@ -137,7 +140,7 @@ Deno.test("recordDependencyIncident records, reuses and refuses", async () => {
         8,
         NOW,
       ),
-      "reused",
+      "already-open",
     );
     const stored = JSON.parse(
       await Deno.readTextFile(`${stateDir}/dependency-incidents.json`),
@@ -224,6 +227,29 @@ Deno.test("findOpenDependencyIncident prunes expired entries", async () => {
   });
 });
 
+Deno.test("recordDependencyIncident warns before replacing a corrupt ledger", async () => {
+  await withDir(async (dir) => {
+    await Deno.writeTextFile(`${dir}/dependency-incidents.json`, "{not json");
+    const warnings: string[] = [];
+    const logger = {
+      warn: (message: string) => warnings.push(message),
+    } as unknown as Logger;
+    assertEquals(
+      await recordDependencyIncident(
+        dir,
+        "org/repo",
+        verdict(),
+        7,
+        NOW,
+        logger,
+      ),
+      "recorded",
+    );
+    assertEquals(warnings.length, 1);
+    assertStringIncludes(warnings[0]!, "replacing");
+  });
+});
+
 Deno.test("findOpenDependencyIncident treats a missing file as no incident", async () => {
   await withDir(async (dir) => {
     assertEquals(
@@ -237,8 +263,12 @@ Deno.test("findOpenDependencyIncident returns null and warns on a corrupt ledger
   await withDir(async (dir) => {
     await Deno.writeTextFile(`${dir}/dependency-incidents.json`, "{not json");
     const warnings: string[] = [];
+    const fields: Array<Record<string, unknown> | undefined> = [];
     const logger = {
-      warn: (message: string) => warnings.push(message),
+      warn: (message: string, f?: Record<string, unknown>) => {
+        warnings.push(message);
+        fields.push(f);
+      },
     } as unknown as Logger;
     assertEquals(
       await findOpenDependencyIncident(
@@ -251,5 +281,7 @@ Deno.test("findOpenDependencyIncident returns null and warns on a corrupt ledger
       null,
     );
     assertEquals(warnings.length, 1);
+    assertStringIncludes(warnings[0]!, "ledger unreadable");
+    assertStringIncludes(String(fields[0]?.reason), "JSON");
   });
 });

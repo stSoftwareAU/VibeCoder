@@ -616,18 +616,24 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   The worker records one incident per repository, dependency and version in
   `dependency-incidents.json` in the CI-check state directory
   ([dependency_incident_ledger.ts](../../worker/deno/lib/dependency_incident_ledger.ts)),
-  but only when the CI log was itself classified as a dependency-age failure (a
-  recognised release-age failure with no independent scanner, test or compiler
-  failure) and the eligibility time is in the future and no more than 30 days
-  away. While the incident is open, a later dependency-age failure on any PR in
-  that repository whose log names that dependency stands down with no agent run,
-  no attempt charged and no comment, exactly like a log that carries its own
-  dated verdict. Once the eligibility time passes the record is pruned and the
-  ordinary path runs again (one fresh diagnosis). An unreadable record never
-  suppresses a repair. Independent security and test failures retain their
-  normal routing. No CI script emits the log declaration yet; the incident
-  record is host-local, not fleet-wide; and registry-change (material change)
-  rechecks remain outstanding (Issue #5751).
+  but only when the CI-fix run made no change (the line is read from its
+  `.pr_response_message`), the CI log was itself classified as a dependency-age
+  failure (a recognised release-age failure with no independent scanner, test or
+  compiler failure) and the eligibility time is in the future and no more than
+  30 days away. While the incident is open, a later dependency-age failure on
+  any PR in that repository on the same host stands down only when one of its
+  age-failure lines (the `vibe-dependency-age:` line or the native age error
+  line, such as pnpm's `ERR_PNPM_NO_MATURE_MATCHING_VERSION`) names that
+  dependency; a mention elsewhere in the log does not count. A stand-down runs
+  no agent, charges no attempt and posts no comment, exactly like a log that
+  carries its own dated verdict. Expiry is the only clear: the CI-fix lane never
+  sees a passing check, so nothing else could report recovery. Once the
+  eligibility time passes the record is pruned and the ordinary path runs again
+  (one fresh diagnosis). An unreadable record never suppresses a repair.
+  Independent security and test failures retain their normal routing. No CI
+  script emits the log declaration yet; the incident record is host-local, not
+  fleet-wide; and registry-change (material change) rechecks remain outstanding
+  (Issue #5751).
 - **Human gate (`human-gate`):** A repository's check declares that only a
   person can clear it by printing a line whose content starts `vibe-human-gate:`
   — for example

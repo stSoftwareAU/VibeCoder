@@ -839,6 +839,40 @@ Deno.test(
   },
 );
 
+Deno.test(
+  "workOnIssueBumpDeps - a refused checkpoint is not counted in the script-failure streak",
+  async () => {
+    const dir = await Deno.makeTempDir({ prefix: "bump-phase-streak-" });
+    try {
+      const statePath = `${dir}/bump_script_failures.json`;
+      let scriptRuns = 0;
+      for (let run = 0; run < 3; run++) {
+        await workOnIssueBumpDeps(
+          makeContext(),
+          makeState(),
+          createMockDeps(),
+          makeBumpDeps({
+            runScript: () => {
+              scriptRuns++;
+              return Promise.resolve({ exitCode: 0, output: "" });
+            },
+            checkpointWorkingTree: () =>
+              Promise.resolve({
+                ok: false,
+                error: new Error("refused to commit unsafe paths"),
+              }),
+          }),
+          statePath,
+        );
+      }
+      assertEquals(scriptRuns, 0, "the script must not run");
+      assertEquals(await loadBumpScriptStreaks(statePath), {});
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  },
+);
+
 Deno.test("workOnIssueBumpDeps - an unreadable policy leaves an unmeasured script fault recorded", async () => {
   const dir = await Deno.makeTempDir({ prefix: "bump-phase-streak-" });
   try {
