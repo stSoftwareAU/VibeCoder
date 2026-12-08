@@ -726,9 +726,7 @@ Deno.test("re-proving the same failure on a new base moves the incident to that 
 
 function fakeGh(answer: string | Error) {
   return () =>
-    answer instanceof Error
-      ? Promise.reject(answer)
-      : Promise.resolve(answer);
+    answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
 }
 
 Deno.test("baseDependencyChangeCheck reads the compare API and fails open", async () => {
