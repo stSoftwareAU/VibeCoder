@@ -245,11 +245,10 @@ async function failedOutcomes(dir: string): Promise<string[]> {
   return failed;
 }
 
-Deno.test("repair delta routing: per-fixture risk, aggregate table and executable control", async () => {
+Deno.test("repair delta routing: per-fixture risk and aggregate table", async () => {
   const built: Built[] = [];
   try {
     const outcomes: Outcome[] = [];
-    const failures = new Map<string, string[]>();
     for (const fixture of FIXTURES) {
       const b = await build(fixture);
       built.push(b);
@@ -275,9 +274,6 @@ Deno.test("repair delta routing: per-fixture risk, aggregate table and executabl
         routed: result.dismissed.length === 1,
         ghCalls: calls.length,
       });
-      if (fixture.executable) {
-        failures.set(fixture.name, await failedOutcomes(b.dir));
-      }
     }
 
     const count = (truth: Fixture["truth"], routed: boolean) =>
@@ -307,8 +303,28 @@ Deno.test("repair delta routing: per-fixture risk, aggregate table and executabl
       lowRiskGhCalls: 0,
       extraAgentCalls: 0,
     });
+  } finally {
+    for (const b of built) await Deno.remove(b.dir, { recursive: true });
+  }
+});
 
-    // Executable negative control.
+// The repaired module needs no git history, so the control runs on plain files.
+Deno.test("repair delta evaluation: executable negative control", async () => {
+  const dirs: string[] = [];
+  try {
+    const failures = new Map<string, string[]>();
+    for (const fixture of FIXTURES.filter((f) => f.executable)) {
+      const dir = await Deno.makeTempDir({
+        prefix: `eval-5843-run-${fixture.name}-`,
+      });
+      dirs.push(dir);
+      await write(dir, {
+        "src/port.ts": PORT_OK,
+        ...fixture.base,
+        ...fixture.repair,
+      });
+      failures.set(fixture.name, await failedOutcomes(dir));
+    }
     for (
       const name of [
         "swallowed-exception",
@@ -324,6 +340,6 @@ Deno.test("repair delta routing: per-fixture risk, aggregate table and executabl
     assertEquals(failures.get("wrong-boundary"), ["65536"]);
     assertEquals(failures.get("genuine-fix"), [], "the genuine fix passes");
   } finally {
-    for (const b of built) await Deno.remove(b.dir, { recursive: true });
+    for (const dir of dirs) await Deno.remove(dir, { recursive: true });
   }
 });
