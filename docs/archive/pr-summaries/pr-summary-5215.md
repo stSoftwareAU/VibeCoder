@@ -131,9 +131,8 @@ assertion was edited or removed.
   #5215)`:
   compares 1,500 and 6,000 parameters/registrations with `assertLinearGrowth`,
   and asserts no findings or notes. This file is registered in the serial pass.
-  At commit 1849c160 the larger input took 38,092 ms versus 2,337 ms for
-  the smaller input, exceeding the 18,872 ms allowance: the guard failed.
-
+  At commit 1849c160 the larger input took 38,092 ms versus 2,337 ms for the
+  smaller input, exceeding the 18,872 ms allowance: the guard failed.
 
 Results:
 
@@ -147,9 +146,10 @@ Results:
   and the inline test pass on base too, as intended: the base scanner already
   refused them. The hostile test was added after this run.
 - The former output-only parameter-list test passed on the quadratic scanner;
-  its earlier red-run claim was incorrect after the wall-clock bound was removed.
-  The replacement growth detector was run against 1849c160 and failed as recorded
-  above. The trailing-value and property-path regressions are retained.
+  its earlier red-run claim was incorrect after the wall-clock bound was
+  removed. The replacement growth detector was run against 1849c160 and failed
+  as recorded above. The trailing-value and property-path regressions are
+  retained.
 - Head: `deno test tests/dummy_test_scan_5016_test.ts` gave 41 passed and 0
   failed. That file, the wiring test and the four `pre_pr_verifier` test files
   together gave 143 passed and 0 failed.
@@ -186,23 +186,24 @@ Not done or not checked:
 Named callbacks are resolved only within the same visible hunk, to a definition
 whose enclosing brackets also contain the registration. A forwarding helper's
 parameter stays unresolved. Cross-hunk scope is not guessed: it produces an
-unseen note. Regression tests cover non-asserting and asserting same-named locals
-in another test, positional/options/helper registrations, and a forwarding
-wrapper. Local runs use a temporary import map to published standard-library
-packages because direct JSR downloads stall; repository dependencies are unchanged.
+unseen note. Regression tests cover non-asserting and asserting same-named
+locals in another test, positional/options/helper registrations, and a
+forwarding wrapper. Local runs use a temporary import map to published
+standard-library packages because direct JSR downloads stall; repository
+dependencies are unchanged.
 
-Validation after the scope repair: 79 tests pass across the scanner, wiring
-and parallel-unsafe manifest suites. All four new scope regressions fail with
-the previous head scanner restored. These include a missing wrapper header in
+Validation after the scope repair: 79 tests pass across the scanner, wiring and
+parallel-unsafe manifest suites. All four new scope regressions fail with the
+previous head scanner restored. These include a missing wrapper header in
 another hunk and a destructured loop callback. Full hosted CI remains required.
 
 ## Large-diff and truncated-block repair
 
 Bracket tables are retained throughout each scan instead of evicted every 256
-bodies. Callback definitions and registrar parameters are indexed by name.
-A hunk with unmatched brackets yields an unseen note for named callbacks,
-because its scope ancestry is incomplete. This deliberately favours uncertainty
-over a false finding, including callbacks inside the same truncated hunk.
+bodies. Callback definitions and registrar parameters are indexed by name. A
+hunk with unmatched brackets yields an unseen note for named callbacks, because
+its scope ancestry is incomplete. This deliberately favours uncertainty over a
+false finding, including callbacks inside the same truncated hunk.
 
 Added growth guards for many asserting inline tests and many named callbacks,
 and a regression for both directions of cut blocks with asserting/non-asserting
@@ -210,8 +211,8 @@ locals. All 48 scanner tests pass locally with the temporary dependency map.
 Full hosted CI remains required.
 
 Both new growth guards fail against 2be8ac61: inline input grows from 2,544 ms
-to 31,591 ms at about 4x size; named registrations grow from 4,232 ms to
-63,447 ms. The cut-block regression also fails on that prior scanner.
+to 31,591 ms at about 4x size; named registrations grow from 4,232 ms to 63,447
+ms. The cut-block regression also fails on that prior scanner.
 
 ## Shared-name and nested-memory review repair
 
@@ -221,12 +222,12 @@ uses a forward scan without allocating or retaining another table. On the
 a46721e to 110,132 kB with this repair (separate Deno processes, same input).
 
 Definitions are keyed by enclosing opener and name; parameter-bearing functions
-are keyed by body opener. Lookup walks the registration's enclosing chain,
-never all definitions sharing a name. Both new shared-name growth tests fail
-on a46721e: callback blocks grew from 881 to 12,353 ms; registration helpers
-from 431 to 4,996 ms for approximately four times the input.
-All 84 scanner, wiring and manifest tests pass after repair. Local runs used
-the temporary dependency map described above; hosted CI remains required.
+are keyed by body opener. Lookup walks the registration's enclosing chain, never
+all definitions sharing a name. Both new shared-name growth tests fail on
+a46721e: callback blocks grew from 881 to 12,353 ms; registration helpers from
+431 to 4,996 ms for approximately four times the input. All 84 scanner, wiring
+and manifest tests pass after repair. Local runs used the temporary dependency
+map described above; hosted CI remains required.
 
 ## Nested-time and expression-helper follow-up
 
@@ -237,38 +238,40 @@ The repair above kept two gaps, both closed here.
   `const reg = (name, fn) => Deno.test({ name, fn })`. A dummy call
   `reg("y", () => {...})` became an `unseen` note instead of `no-assertion`.
   `registrarOf` now also checks expression-bodied arrows on the registration's
-  own line. New test: `an expression-bodied registration helper's calls are
-  judged (PR #5232)`. It fails on 4ba586e3 and passes here.
+  own line. New test:
+  `an expression-bodied registration helper's calls are
+  judged (PR #5232)`. It
+  fails on 4ba586e3 and passes here.
 - **Nested registrations re-read their arguments.** `callbackName` split each
   registration's whole argument text, which holds every registration nested
   inside it, and this ran in both passes. `flatArgs` now reads only the call's
   own level and steps over nested groups by their closing offset. The
-  helper-call argument uses it too. The scope index and the masked hunk text
-  are built once, in the first pass, and reused in the second.
+  helper-call argument uses it too. The scope index and the masked hunk text are
+  built once, in the first pass, and reused in the second.
 - **The first definition of a name in a scope wins, as before.** The repair
   above let the last one win.
 
-Measured through `scanDummyTests` on new-file diffs, in the same session on
-one host. The host was under load, so the absolute times are noisy; compare
-the columns.
+Measured through `scanDummyTests` on new-file diffs, in the same session on one
+host. The host was under load, so the absolute times are noisy; compare the
+columns.
 
-| Shape | Base | a46721e6 | 4ba586e3 | This head |
-| --- | --- | --- | --- | --- |
-| 6,000 nested `test("t", () => {` (141 KB): peak RSS | 113 MB | 868 MB | 203 MB | 117 MB |
-| Same: time | 9.8 s | 71.9 s | 27.9 s | 8.5 s |
-| 64,000 shared-name blocks (4.9 MB) | 1.1 s | over 120 s | 1.2 s | 1.1 s |
-| 64,000 shared-parameter helpers (4.7 MB) | 1.1 s | 75.0 s | 1.3 s | 1.3 s |
+| Shape                                               | Base   | a46721e6   | 4ba586e3 | This head |
+| --------------------------------------------------- | ------ | ---------- | -------- | --------- |
+| 6,000 nested `test("t", () => {` (141 KB): peak RSS | 113 MB | 868 MB     | 203 MB   | 117 MB    |
+| Same: time                                          | 9.8 s  | 71.9 s     | 27.9 s   | 8.5 s     |
+| 64,000 shared-name blocks (4.9 MB)                  | 1.1 s  | over 120 s | 1.2 s    | 1.1 s     |
+| 64,000 shared-parameter helpers (4.7 MB)            | 1.1 s  | 75.0 s     | 1.3 s    | 1.3 s     |
 
 The nested shape is quadratic on base too: each nested body is judged over its
 own text. This head keeps that cost at base's level and adds no guard for it.
 
 Results at this head:
 
-- `dummy_test_scan_5016_test.ts` and `dummy_test_scan_wiring_5016_test.ts`:
-  54 passed.
+- `dummy_test_scan_5016_test.ts` and `dummy_test_scan_wiring_5016_test.ts`: 54
+  passed.
 - The four pre-PR verifier files and `parallel_unsafe_test_manifest_test.ts`:
   148 passed.
 
 Red-run record, corrected: with the pre-verifier-fix scanner (1849c160), the
-trailing-value and property-path tests fail. The parameter-list test fails
-only through its `assertLinearGrowth` guard, not through its output.
+trailing-value and property-path tests fail. The parameter-list test fails only
+through its `assertLinearGrowth` guard, not through its output.

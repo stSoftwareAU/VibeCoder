@@ -1,10 +1,10 @@
 ## Summary
 
 Adds a secret-bearing field gate to the feature-abuse design lens and an AWS
-service-principal source-condition check to the cloud permission chains
-section of `prompts/security_scan/prompt.md` (148 words added in total), and
-updates the operator manual's restatements in `docs/SECURITY-SCAN.md` so
-they give the same answer.
+service-principal source-condition check to the cloud permission chains section
+of `prompts/security_scan/prompt.md` (148 words added in total), and updates the
+operator manual's restatements in `docs/SECURITY-SCAN.md` so they give the same
+answer.
 
 Closes #4817.
 
@@ -22,15 +22,15 @@ Closes #4817.
   double-file, matching the existing webhook bullet.
 - The AWS bullet is a finding only when a privileged action is exposed and
   nothing else in the file constrains the caller, to keep precision high.
-- The AWS bullet is filed standalone as a `confused-deputy` finding
-  (CWE-441), not an exploit-chain; for a role trust policy the privileged
-  action is the role's own permission grants, which is the exception to the
-  lone-permission rule.
+- The AWS bullet is filed standalone as a `confused-deputy` finding (CWE-441),
+  not an exploit-chain; for a role trust policy the privileged action is the
+  role's own permission grants, which is the exception to the lone-permission
+  rule.
 - The section scope line scopes the chain rules to IAM roles only; the
   service-principal bullet names the trust or resource policy it covers. The
-  operator manual's scope, lone-permission, filing and finding-list
-  restatements are updated to say the same thing, including the "finding
-  only when it exposes a privileged action" gate.
+  operator manual's scope, lone-permission, filing and finding-list restatements
+  are updated to say the same thing, including the "finding only when it exposes
+  a privileged action" gate.
 - Wording is paraphrased; no upstream text is copied.
 
 ### Undiscoverable Facts
@@ -44,16 +44,16 @@ Prompt and operator-manual change. `deno test` (run from `worker/deno`) on
 `security_scan_defensive_labels_test.ts`,
 `security_scan_house_vocabulary_test.ts`,
 `security_scan_secret_redaction_3047_test.ts`, `fence_coverage_repair_test.ts`,
-`references_doc_test.ts` and `idle_task_template_test.ts`: 72 passed, 0
-failed. `markdownlint-cli2` over the published Markdown set: 0 issues.
+`references_doc_test.ts` and `idle_task_template_test.ts`: 72 passed, 0 failed.
+`markdownlint-cli2` over the published Markdown set: 0 issues.
 
 ## Test Plan
 
-- No tests added or edited. Ran the seven prompt-drift / docs tests named
-  under Evidence: 72 passed, 0 failed.
+- No tests added or edited. Ran the seven prompt-drift / docs tests named under
+  Evidence: 72 passed, 0 failed.
 - The gate's checks that cover this markdown-only diff were run directly and
-  pass: `deno fmt --check` (3738 files), `deno lint` (3716 files),
-  `deno check` and `markdownlint-cli2` (0 issues).
+  pass: `deno fmt --check` (3738 files), `deno lint` (3716 files), `deno check`
+  and `markdownlint-cli2` (0 issues).
 - The full `./quality.sh` was not run to completion in this container; CI runs
   it on the pushed head.
 
@@ -86,9 +86,17 @@ failed. `markdownlint-cli2` over the published Markdown set: 0 issues.
   rules before adding one): the section scope said 'IAM roles only' while the
   bullet covered a 'trust or resource policy', the lone-permission rule names
   `sts:AssumeRole`, and the chain-only filing rules left the bullet with no
-  class, CWE or cap handling. — evidence: `prompts/security_scan/prompt.md:1256-1263` — reason: fixed in this diff (the scope line scopes the chain rules to IAM roles only and the bullet names the trust or resource policy it covers; the bullet names its lone-permission exception, files standalone as `confused-deputy`/CWE-441 against the cap, and the added prompt text totals 148 words within the 150-word budget; `docs/SECURITY-SCAN.md` restatements updated to match, including the 'finding only when it exposes a privileged action' gate in the filing and class-list entries).
-- **clean** — Checked and found compliant: Australian English in the added
-  text, the thin-pointer AGENTS.md rule (no standards added there), the
-  secret-bearing field bullet (A01 cross-link, one rule, no duplicate),
-  prompt-drift tests (72 pass), no new gate or human step, and a minimal diff
-  with no unrequested changes.
+  class, CWE or cap handling. — evidence:
+  `prompts/security_scan/prompt.md:1256-1263` — reason: fixed in this diff (the
+  scope line scopes the chain rules to IAM roles only and the bullet names the
+  trust or resource policy it covers; the bullet names its lone-permission
+  exception, files standalone as `confused-deputy`/CWE-441 against the cap, and
+  the added prompt text totals 148 words within the 150-word budget;
+  `docs/SECURITY-SCAN.md` restatements updated to match, including the 'finding
+  only when it exposes a privileged action' gate in the filing and class-list
+  entries).
+- **clean** — Checked and found compliant: Australian English in the added text,
+  the thin-pointer AGENTS.md rule (no standards added there), the secret-bearing
+  field bullet (A01 cross-link, one rule, no duplicate), prompt-drift tests (72
+  pass), no new gate or human step, and a minimal diff with no unrequested
+  changes.

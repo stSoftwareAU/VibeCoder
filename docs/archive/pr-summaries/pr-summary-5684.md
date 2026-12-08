@@ -1,12 +1,12 @@
 ## Summary
 
 A finished blocked declaration is no longer misread as an `interrupted` run,
-retried at once and reported to the health board as a host failure. A repeat
-on a dependency the issue was already deferred on keeps `main`'s contract: it
-is not deferred again, and takes the `failed-once` ladder with its cooldown,
-never `needs-human` (Issue #4227). A deferral whose `Depends on` line never
-reached the issue body is deferred again, up to three times, because the gate
-had nothing to hold it on. Closes #5684.
+retried at once and reported to the health board as a host failure. A repeat on
+a dependency the issue was already deferred on keeps `main`'s contract: it is
+not deferred again, and takes the `failed-once` ladder with its cooldown, never
+`needs-human` (Issue #4227). A deferral whose `Depends on` line never reached
+the issue body is deferred again, up to three times, because the gate had
+nothing to hold it on. Closes #5684.
 
 ## Spec
 
@@ -29,15 +29,15 @@ had nothing to hold it on. Closes #5684.
 
 ### Essential Design Decisions
 
-- **A repeat is re-deferred only when the gate could not have held.** That
-  means the issue body does not declare the dependency. The re-deferral is
-  capped by `MAX_UNRECORDED_DEFERRALS` (3) prior deferrals on that dependency,
-  so a body edit that keeps failing cannot buy an agent run on every scan. An
-  unreadable body is treated as recorded, which keeps the guard.
+- **A repeat is re-deferred only when the gate could not have held.** That means
+  the issue body does not declare the dependency. The re-deferral is capped by
+  `MAX_UNRECORDED_DEFERRALS` (3) prior deferrals on that dependency, so a body
+  edit that keeps failing cannot buy an agent run on every scan. An unreadable
+  body is treated as recorded, which keeps the guard.
 - **Any other repeat keeps the Issue #4227 contract**: the committed path
   retries the issue as not finished, and the no-changes path takes the failure
-  ladder. Nothing on this path applies `needs-human`; the design principle
-  that an approved issue is never handed back stands unchanged.
+  ladder. Nothing on this path applies `needs-human`; the design principle that
+  an approved issue is never handed back stands unchanged.
 - **Only the fleet's own markers count** (`countFleetDeferralsOnThread`: this
   host, `fleet_pr_authors` siblings and `service_accounts`). Anyone who can
   comment can paste the marker, so an outsider's marker is ignored and cannot
@@ -84,10 +84,9 @@ tests below.
 - `tests/handle_no_changes_blocked_deferral_test.ts`
   - Unchanged in meaning from `main`: a repeat on a recorded dependency is
     retried on the failure ladder, never deferred again, never closed and never
-    `needs-human`. The same holds when the marker is found only through the
-    full thread (#2936) or only through the fallback blob. The fixtures now
-    give the body the `Depends on` line, so the earlier deferral reached the
-    gate.
+    `needs-human`. The same holds when the marker is found only through the full
+    thread (#2936) or only through the fallback blob. The fixtures now give the
+    body the `Depends on` line, so the earlier deferral reached the gate.
   - New: a marker pasted by a non-fleet commenter is a first deferral and never
     applies `needs-human`; a sibling fleet account's marker counts as a repeat.
   - New: an unrecorded earlier deferral is deferred again; at the cap it takes
@@ -96,12 +95,12 @@ tests below.
     `detectRunInterrupted`, is never classified `interrupted`. This test fails
     with the `handle_no_changes_phase.ts` change reverted.
   - New: a blocked repeat on an `<!-- analysis-only -->` issue is retried
-    (`no_changes`, one not-finished comment) and never closed. It failed
-    before the fix (`early_exit`, `analysis_only_completed`).
+    (`no_changes`, one not-finished comment) and never closed. It failed before
+    the fix (`early_exit`, `analysis_only_completed`).
   - New: a blocked repeat whose answer names a file to change (asserted as a
-    described code change) gets one `## Not finished — retrying` comment and
-    no `## Retry: make the code change`. It fails with the `!blocked` guard on
-    the nudge removed.
+    described code change) gets one `## Not finished — retrying` comment and no
+    `## Retry: make the code change`. It fails with the `!blocked` guard on the
+    nudge removed.
 - `tests/declared_handoff_phase_3088_test.ts`: the committed-path repeat is
   retried as not finished, never a human, as on `main`; its fixture body now
   declares the dependency.
@@ -115,10 +114,10 @@ repeat, #2936 full-thread and fallback-blob tests in
 without the `Depends on` line plus one prior fleet deferral) the expected
 behaviour changes from a retry to a second deferral, because the earlier
 deferral never reached the gate. The requirement is #5684's Expected section:
-"Options include deferring again while the dependency is verifiably open, or
-the `failed-once` ladder with its cooldown." That old input is now covered
-by the new test "a deferral whose dependency never reached the body is deferred
-again", and its cap by "unrecorded deferrals stop at the cap and take the
-failure ladder". No behaviour assertion is removed: the retry, no
-`needs-human`, no second deferral and no close assertions all still run, on
-the recorded-body input where the repeat contract still applies.
+"Options include deferring again while the dependency is verifiably open, or the
+`failed-once` ladder with its cooldown." That old input is now covered by the
+new test "a deferral whose dependency never reached the body is deferred again",
+and its cap by "unrecorded deferrals stop at the cap and take the failure
+ladder". No behaviour assertion is removed: the retry, no `needs-human`, no
+second deferral and no close assertions all still run, on the recorded-body
+input where the repeat contract still applies.

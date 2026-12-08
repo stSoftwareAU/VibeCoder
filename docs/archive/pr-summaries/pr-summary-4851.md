@@ -68,31 +68,32 @@ failed final pushes now use the same verified remote-head refresh.
 - `worker/deno/tests/pr_feedback_processor_test.ts` covers a landed self-push
   followed by finalisation failure, a held review with a local-only commit, and
   a legacy body whose later local commit restores the old summary. Each requires
-  one edit containing the pushed summary and excludes local and uncommitted work.
+  one edit containing the pushed summary and excludes local and uncommitted
+  work.
 - `worker/deno/tests/pr_body_sync_test.ts` rejects a failed ancestry command;
   this covers the error operand of the lineage guard.
-- The obsolete held-review rule requiring zero local unpushed commits is replaced
-  by a verified remote-head requirement. The remaining behaviour excludes
-  unverified heads and retains the held outcome, covered by
+- The obsolete held-review rule requiring zero local unpushed commits is
+  replaced by a verified remote-head requirement. The remaining behaviour
+  excludes unverified heads and retains the held outcome, covered by
   `worker/deno/tests/pr_feedback_review_dismissal_3383_test.ts::review-fix hold - body sync requires a verified remote`
   and the real-Git held-review case above.
 
 - `worker/deno/tests/pr_feedback_processor_test.ts` — real-push cases cover
-  later and initial turn limits, a subsequent local-only
-  commit, agent error, scheduled release and timeout. Every case leaves a
-  different uncommitted summary and checks body content, digest, run ID, edit
-  count and outcome. The turn-limit cases preserve the original error object.
+  later and initial turn limits, a subsequent local-only commit, agent error,
+  scheduled release and timeout. Every case leaves a different uncommitted
+  summary and checks body content, digest, run ID, edit count and outcome. The
+  turn-limit cases preserve the original error object.
 - The new failure-path safety test covers gated heads, unreachable remotes,
   thrown verification, unsuccessful sync results and thrown sync errors. It
   checks sync exclusion, warning output and exactly one failure charge.
-- `worker/deno/tests/pr_body_sync_test.ts` includes the new
-  opted-in local-lineage rejection and the existing strict adoption and moved
-  remote-head protections.
+- `worker/deno/tests/pr_body_sync_test.ts` includes the new opted-in
+  local-lineage rejection and the existing strict adoption and moved remote-head
+  protections.
 - `worker/deno/tests/pr_feedback_review_dismissal_3383_test.ts` retains review
   settlement and verifies the remote-head guard on held reviews.
-- The expanded real-push test
-  retains every original assertion and strengthens the failure assertion to
-  preserve the original error; no existing assertion was weakened or removed.
+- The expanded real-push test retains every original assertion and strengthens
+  the failure assertion to preserve the original error; no existing assertion
+  was weakened or removed.
 - Targeted mutation checks failed with assertions for all eight changes tested:
   removing `runId`, negating the committed-head forwarding condition, removing
   `committedHeadSha` forwarding, removing the failure-path gated-head guard,

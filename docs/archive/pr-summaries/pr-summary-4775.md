@@ -39,10 +39,11 @@ Closes #4775.
   issue and no-issue paths; existing merged-base and unmerged prompt assertions
   remain in `worker/deno/tests/fleet_pr_babysitter_single_push_test.ts`.
 - The shared `rewrite it in the same fix` assertion is obsolete because the
-  no-issue path now says `rewrite this PR's summary in the same fix`. The rewrite
-  instruction remains covered by
+  no-issue path now says `rewrite this PR's summary in the same fix`. The
+  rewrite instruction remains covered by
   `worker/deno/tests/fleet_pr_babysitter_test.ts::repair prompt names the summary for the PR's issue`
-  and `worker/deno/tests/fleet_pr_babysitter_test.ts::repair prompt gives generic summary guidance without an issue number`.
+  and
+  `worker/deno/tests/fleet_pr_babysitter_test.ts::repair prompt gives generic summary guidance without an issue number`.
   `worker/deno/tests/fleet_pr_babysitter_test.ts::every repair rewrites CI-checked per-PR summary claims for the pushed head`
   now checks both paths and rejects `cover your change` on each.
 
@@ -59,10 +60,10 @@ Closes #4775.
   on the sandboxed macOS host: `mktemp -t` attempted a denied system temporary
   path. CI runs the shard on the pushed head.
 - `./quality.sh --sequential` passed formatting, lint, type checking,
-  markdownlint and Mermaid. Its parallel Deno suite panicked on this host's
-  Deno 2.9.0 while restoring test permissions; the repository pins 2.9.8.
-  The base commit's PR #4928 passed CI. Config integration, Semgrep and Checkov
-  were skipped because their local prerequisites were unavailable.
+  markdownlint and Mermaid. Its parallel Deno suite panicked on this host's Deno
+  2.9.0 while restoring test permissions; the repository pins 2.9.8. The base
+  commit's PR #4928 passed CI. Config integration, Semgrep and Checkov were
+  skipped because their local prerequisites were unavailable.
 - `deno task pr-summary-check --base origin/main` passed the applicable gates;
   three gates were not checked without an issue body or labels.
 - The 14-day review-log observation remains post-merge work.

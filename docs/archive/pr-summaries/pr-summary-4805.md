@@ -45,8 +45,8 @@ configuration, and the configured command to the gate and its retry prompt.
 ## Test Plan
 
 - `worker/deno/tests/quality_gate_phase_test.ts` covers checkout resolution,
-  Docker mounting, the no-cwd control, command paths and bare commands, and
-  the retry prompt naming a configured command. Its filesystem test executes
+  Docker mounting, the no-cwd control, command paths and bare commands, and the
+  retry prompt naming a configured command. Its filesystem test executes
   distinct checkout and worker scripts using an injected worker cwd, avoiding
   process-wide `Deno.chdir` while retaining the assertion that the checkout
   script runs. The direct spawn does not exercise the `agent` sudo path.
@@ -54,14 +54,14 @@ configuration, and the configured command to the gate and its retry prompt.
   configured command, skip setting, and the retry prompt naming a configured
   command, including committing remaining changes.
 - The obsolete process-wide cwd mutation in the filesystem test was replaced
-  because it races parallel tests. The required checkout-versus-worker
-  behaviour remains covered by
+  because it races parallel tests. The required checkout-versus-worker behaviour
+  remains covered by
   `worker/deno/tests/quality_gate_phase_test.ts::runQualityGateCheck - runs the checkout's quality.sh, not the worker's (Issue #4805)`;
   `worker/deno/tests/parallel_safety_cap_test.ts::parallel safety - no new test mutates process-wide state (Issue #880)`
   guards against reintroducing the mutation.
-- The `runCiFixWithQualityProbe` fixture previously set `workDir` and
-  `workRoot` to the same directory, so the checkout-cwd assertion could not
-  tell them apart. It now uses a distinct `workRoot` temp directory, so
+- The `runCiFixWithQualityProbe` fixture previously set `workDir` and `workRoot`
+  to the same directory, so the checkout-cwd assertion could not tell them
+  apart. It now uses a distinct `workRoot` temp directory, so
   `worker/deno/tests/pr_ci_processor_test.ts::processCiFailure - the post-Claude quality check runs ./quality.sh in the PR checkout (Issue #4805)`
   fails if the code regresses to `processorDeps.workRoot`.
 - Locally, the two test files passed together: 150 passed (96 in

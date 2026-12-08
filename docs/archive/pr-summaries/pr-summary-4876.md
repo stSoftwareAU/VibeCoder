@@ -80,7 +80,8 @@ Kept implementation, checks and tests on Deno; no dependencies were added and
 - `worker/deno/tests/quality_gate_budget_test.ts` and
   `worker/deno/tests/repo_config_test.ts` cover fitting and refused budgets for
   each push record. The inaccurate no-checks assertion was replaced with the
-  conditional verifier and changed-file guarantees; the full-gate exclusion remains pinned.
+  conditional verifier and changed-file guarantees; the full-gate exclusion
+  remains pinned.
 - `worker/deno/tests/pr_side_gate_guarantee_4876_test.ts` exercises real
   feedback, spelling and CI commands, capturing agent prompts. Spelling covers
   both absent and configured pre-flight commands and checks the spec passed to
@@ -96,9 +97,9 @@ Kept implementation, checks and tests on Deno; no dependencies were added and
   three comment types. The custom PR test asserts the gate refusal and 600 s
   budget.
 - `worker/deno/tests/pr_feedback_review_dismissal_3383_test.ts::review-fix verifier - persistent findings stay outstanding without push or dismissal, and the PR stays armed (Issue #4291)`
-  now checks the prompt and ShellCheck-only pre-flight specs while retaining every
-  existing assertion about verifier attempts, outstanding findings, pushes and
-  dismissal.
+  now checks the prompt and ShellCheck-only pre-flight specs while retaining
+  every existing assertion about verifier attempts, outstanding findings, pushes
+  and dismissal.
 
 The six reported mutation locations are addressed as follows (line numbers are
 those in the notice):
@@ -129,7 +130,8 @@ Validation for the review fix:
 
 The previous test assertion that every feedback skip record mentions a verifier
 is obsolete: only `pr_review` runs one. The remaining per-type guarantees are
-covered by `worker/deno/tests/pr_side_gate_guarantee_4876_test.ts::prFeedbackProcessorCommand - review prompt carries its push guarantee (Issue #4876)`
+covered by
+`worker/deno/tests/pr_side_gate_guarantee_4876_test.ts::prFeedbackProcessorCommand - review prompt carries its push guarantee (Issue #4876)`
 and the corresponding `issue` and `pr_review` cases, and by the matching
 `worker/deno/tests/run_core_production_deps_test.ts::run-core review feedback callback records its push guarantee (Issue #4876)`
 cases.

@@ -30,8 +30,8 @@ green. The failure record is now kept for faults in the babysitter itself.
 ### Essential Design Decisions
 
 - Only the "agent did not report that its fix was ready" outcome changes. Other
-  code failures, such as an exhausted session budget, still fail the pass, as
-  do scan errors and infrastructure, capability and race failures.
+  code failures, such as an exhausted session budget, still fail the pass, as do
+  scan errors and infrastructure, capability and race failures.
 - The subclass keeps `blockerClass: "code"`, so retry records, the
   substantive-attempt budget, attempt markers and the no-progress escalation
   issue are unchanged. The PR's outcome is still visible per PR.
@@ -50,8 +50,8 @@ green. The failure record is now kept for faults in the babysitter itself.
   paragraph).
 - The new test file failed before the change (the class did not exist) and
   passes after it. `fleet_pr_babysitter_test.ts`,
-  `babysitter_fix_orchestration_test.ts` and `babysitter_quota_park_5072_test.ts`
-  pass (208 tests in all).
+  `babysitter_fix_orchestration_test.ts` and
+  `babysitter_quota_park_5072_test.ts` pass (208 tests in all).
 - In the wider babysitter test run, three `babysitterSpawn` and
   `babysitterImageExists` tests in `fleet_babysitter_container_4738_test.ts`
   fail on this host with and without this change. CI passed them on #5644.

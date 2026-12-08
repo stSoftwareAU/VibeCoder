@@ -10,9 +10,9 @@ merge actually brought commits in, and a block refuses the push:
 - **Completion phase, just before `gh pr create`.** The last-minute catch-up in
   `completionBody` (`worker/deno/lib/phases/completion_phase.ts`) merges a base
   that moved while the gates ran. It then pushed with `pushUnpushedCommits`
-  directly. Now it runs the pre-push gate first, without formatting or an
-  agent recovery turn. A verdict block fails the run as `pre_push_gate`, and
-  no PR is raised. The claim-freshness check follows the catch-up push.
+  directly. Now it runs the pre-push gate first, without formatting or an agent
+  recovery turn. A verdict block fails the run as `pre_push_gate`, and no PR is
+  raised. The claim-freshness check follows the catch-up push.
 - **Repair passes (CI fix, review feedback, spelling).** Step 1c of
   `commitAndPushPending` (`worker/deno/lib/git_push.ts`) runs
   `mergeBaseBeforePush` after Step 1b's gate. A merge with outcome `updated` now
@@ -47,8 +47,8 @@ Closes #5646.
 - The completion re-gate uses the same comparable base and gate verdict but
   cannot create formatter or recovery commits after the pre-PR verifier and
   summary gates. A later run must take any repairs through those checks. The
-  normal gate retains its once-per-run recovery turn. The claim-freshness
-  check runs after the late gate and push to prevent a PR for a closed issue.
+  normal gate retains its once-per-run recovery turn. The claim-freshness check
+  runs after the late gate and push to prevent a PR for a closed issue.
 
 ### Undiscoverable Facts
 
@@ -84,14 +84,14 @@ flowchart LR
     R -- block --> X[push refused:<br/>completion fails as pre_push_gate,<br/>repair returns the gate error]
 ```
 
-- Earlier worker evidence: the blocked-catch-up test returned
-  `status: continue` before the original fix; the repair blocked-merge test
-  failed with "the merged result must be refused". The worker reported green
-  targeted runs before the final review changes.
+- Earlier worker evidence: the blocked-catch-up test returned `status: continue`
+  before the original fix; the repair blocked-merge test failed with "the merged
+  result must be refused". The worker reported green targeted runs before the
+  final review changes.
 - The repair test file now contains eight test cases. The updated completion
-  tests cover a repairable late block and issue closure during the gate.
-  The final review changes require a fresh CI run; no new local test result
-  is claimed.
+  tests cover a repairable late block and issue closure during the gate. The
+  final review changes require a fresh CI run; no new local test result is
+  claimed.
 - Issue numbers cited as provenance:
   - #5646: Shift left: fleet PRs keep failing CI on `deno test` that a local
     gate could catch (this issue).
@@ -108,12 +108,12 @@ flowchart LR
   - Added "a catch-up merge the gate blocks is never pushed and the PR is not
     raised". It asserts category `pre_push_gate`, a reason starting with
     `PRE_PUSH_GATE_MARKER`, no PR create and no push after the merge. Its
-    positive control: the `merge` event shows the catch-up path was reached.
-    The simulated agent could repair the block, so accepting a late recovery
-    and pushing would fail this test.
-  - "an issue closed during the catch-up gate never gets a PR": the issue
-    closes when the gate sees the merged tree; expects `early_exit`, the
-    stale-claim reason and no PR creation.
+    positive control: the `merge` event shows the catch-up path was reached. The
+    simulated agent could repair the block, so accepting a late recovery and
+    pushing would fail this test.
+  - "an issue closed during the catch-up gate never gets a PR": the issue closes
+    when the gate sees the merged tree; expects `early_exit`, the stale-claim
+    reason and no PR creation.
 - `worker/deno/tests/pr_push_base_sync_test.ts`, with real git and a moved
   `origin/main`:
   - Added "a fix whose merged result fails the pre-flight gate is not pushed,
@@ -135,12 +135,12 @@ flowchart LR
 - Guards: normal completion retains formatting, the recovery cap and host-disk
   park. The catch-up gate deliberately excludes formatting and agent recovery
   (and therefore recovery-specific host-disk parking) after the verifier and
-  summary gates. It keeps verdict and infrastructure failure classification,
-  and the freshness check runs afterwards. Repair re-gating retains Step 1b's
+  summary gates. It keeps verdict and infrastructure failure classification, and
+  the freshness check runs afterwards. Repair re-gating retains Step 1b's
   compare and baseline refs but always runs pre-flight on the merged tree.
 - Docs: `docs/INTERNALS.md` describes both merged-tree gates, the late gate's
-  no-recovery rule and the final freshness check. The repair helper doc
-  comments describe the merged-tree pre-flight gate.
+  no-recovery rule and the final freshness check. The repair helper doc comments
+  describe the merged-tree pre-flight gate.
 
 ## Not checked
 

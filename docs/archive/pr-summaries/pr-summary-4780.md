@@ -6,6 +6,7 @@ milestone repository's visibility (the same check #4318 added for run-failure
 issues) and files an opaque report for anything that is not positively public.
 The operator manual describes both diagnostic forms and where to find the full
 private report.
+
 Closes #4780.
 
 Version bump: `VERSION` is not touched by this change.
@@ -74,9 +75,9 @@ Backend only. `deno task test:unit` over `tests/milestone_gate_wedge_test.ts`,
   `milestone_branch_sync_test.ts` opts in only for its wedge test because its
   merge-fallback test relies on a private repo.
 - `./quality.sh` passed formatting, lint, type check, Markdown lint and
-  completeness checks. The full Deno test run aborted in the parallel pass
-  when Deno 2.9.0 panicked restoring test permissions on this host; the serial
-  pass did not run. The base commit's PR #4928 passed its CI gate. Semgrep and
+  completeness checks. The full Deno test run aborted in the parallel pass when
+  Deno 2.9.0 panicked restoring test permissions on this host; the serial pass
+  did not run. The base commit's PR #4928 passed its CI gate. Semgrep and
   Checkov were unavailable at the required versions, and config integration was
   skipped because its configuration was unavailable.
 - Mutation check: `isRepoPublic` is now pinned directly in

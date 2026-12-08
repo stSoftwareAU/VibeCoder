@@ -2,8 +2,8 @@
 
 ## Summary
 
-On Mac-Ultra-M2, every `au.com.stsoftware.fleet-pr-babysitter` pass from about
-7 to 27 November 2026 exited 1 within seconds, before reaching any PR:
+On Mac-Ultra-M2, every `au.com.stsoftware.fleet-pr-babysitter` pass from about 7
+to 27 November 2026 exited 1 within seconds, before reaching any PR:
 
 ```text
 PermissionDenied: Permission denied (os error 13): remove '/var/folders/.../T//fleet-pr-babysitter-94613-4eff95a74bfc4c63'
@@ -29,9 +29,9 @@ abandoned clone before removing it. A clone that still cannot be removed is a
 
 ### Essential Design Decisions
 
-- The permission repair uses `lstat` and only descends into real directories,
-  so a symbolic link planted in a clone cannot make the host change the mode of
-  a directory outside it.
+- The permission repair uses `lstat` and only descends into real directories, so
+  a symbolic link planted in a clone cannot make the host change the mode of a
+  directory outside it.
 - Only directories are changed (to 0700). Removing a file needs write access to
   its parent directory, not to the file itself.
 - The liveness-probe errors still throw. They say nothing about one clone, and
@@ -40,11 +40,11 @@ abandoned clone before removing it. A clone that still cannot be removed is a
 ### Undiscoverable Facts
 
 - The plist sends stdout and stderr to `/dev/null` on purpose. The supervisor
-  writes each pass's own log under `~/.vibe-coder/fleet-pr-babysitter/logs`,
-  and the error was recorded there.
-- What set the 000 mode is unknown. The directory was named `credentials`
-  inside a repair scratch directory, which points to something the agent ran in
-  the container.
+  writes each pass's own log under `~/.vibe-coder/fleet-pr-babysitter/logs`, and
+  the error was recorded there.
+- What set the 000 mode is unknown. The directory was named `credentials` inside
+  a repair scratch directory, which points to something the agent ran in the
+  container.
 
 ## Evidence
 
@@ -61,5 +61,7 @@ abandoned clone before removing it. A clone that still cannot be removed is a
 - `cleanup removes an abandoned clone holding an inaccessible directory`
 - `cleanup never changes the mode of a directory a clone links to`
 - `cleanup that cannot remove an abandoned clone warns and does not throw`
-- The existing `cleanup removes abandoned clones but preserves live and
-  unrelated directories` still passes, unchanged.
+- The existing
+  `cleanup removes abandoned clones but preserves live and
+  unrelated directories`
+  still passes, unchanged.

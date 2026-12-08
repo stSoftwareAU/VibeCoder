@@ -100,7 +100,8 @@ flowchart TD
 
 - CI repair: the isolated-provider refusal test now injects the same fake clock
   as the other runner calls in its file, keeping its deadline independent of
-  parallel load. `parallel_unsafe_test_manifest_test.ts::parallel-unsafe manifest - no wall-clock test is missing from it (Issue #940)`
+  parallel load.
+  `parallel_unsafe_test_manifest_test.ts::parallel-unsafe manifest - no wall-clock test is missing from it (Issue #940)`
   covers the classification; no twinned rule was found.
 - Real tool observed:
   `gh api repos/stSoftwareAU/VibeCoder/pulls/4611/reviews --jq '.[] | {id,state,user:.user.login,body}'`
@@ -139,7 +140,8 @@ flowchart TD
 
 - PR #4849 review: read-only verification pins the Claude provider and refuses
   any non-Claude fallback before spawning, preserving its tool and configuration
-  boundary. `worker/deno/tests/pre_pr_verifier_3395_test.ts::runPrePrVerifier readOnly: no shell or edit tools, isolated config, the evidence as files, and a prompt that names no denied tool (PR #4849 review)`
+  boundary.
+  `worker/deno/tests/pre_pr_verifier_3395_test.ts::runPrePrVerifier readOnly: no shell or edit tools, isolated config, the evidence as files, and a prompt that names no denied tool (PR #4849 review)`
   checks the provider and actual base-file content;
   `worker/deno/tests/claude_runner_provider_fallback_4034_test.ts::isolated Claude configuration refuses a non-Claude provider before spawn`
   checks the fallback boundary. The old file-existence assertion could not
@@ -175,8 +177,8 @@ flowchart TD
   `GH_TOKEN`, no runner token anywhere in the result, Bash and the protected
   paths and `/proc` denied; a write-granting token is refused), and
   `worker/deno/tests/pre_pr_verifier_3395_test.ts` one test for `parentEnv` and
-  `extraDisallowedTools` reaching the model run. Re-run at the head, 0 failed
-  in each: `worker/deno/tests/babysitter_fix_orchestration_test.ts` (47 tests at
+  `extraDisallowedTools` reaching the model run. Re-run at the head, 0 failed in
+  each: `worker/deno/tests/babysitter_fix_orchestration_test.ts` (47 tests at
   head), `worker/deno/tests/pre_pr_verifier_3395_test.ts` (76 tests at head) and
   `worker/deno/tests/fleet_pr_babysitter_test.ts` (116 tests at head).
 - PR #4849 review red checks (each restored): `fix()` not throwing on an outage
@@ -200,13 +202,13 @@ flowchart TD
   babysitter pass sets `readOnly: true`. Re-run at the head, 0 failed in each:
   `worker/deno/tests/pre_pr_verifier_3395_test.ts` (76 tests at head),
   `worker/deno/tests/babysitter_fix_orchestration_test.ts` (47 tests at head)
-  and `worker/deno/tests/fleet_pr_babysitter_test.ts` (116 tests at head).
-  Red checks (each restored): drop `isolateClaudeConfig`
-  from the verifier's ask, replace `Edit` in the read-only denial list, build
-  the prompt without the read-only branch, write an empty diff file, and drop
-  the runner's forwarding of `isolateClaudeConfig` → the corresponding test red
-  each time. The babysitter's `readOnly: true` call site: not red-checked
-  separately beyond its own assertion.
+  and `worker/deno/tests/fleet_pr_babysitter_test.ts` (116 tests at head). Red
+  checks (each restored): drop `isolateClaudeConfig` from the verifier's ask,
+  replace `Edit` in the read-only denial list, build the prompt without the
+  read-only branch, write an empty diff file, and drop the runner's forwarding
+  of `isolateClaudeConfig` → the corresponding test red each time. The
+  babysitter's `readOnly: true` call site: not red-checked separately beyond its
+  own assertion.
 - Existing tests edited only to supply the new required `verifyReviews` dep
   (`worker/deno/tests/fleet_pr_babysitter_test.ts`,
   `worker/deno/tests/babysitter_fix_orchestration_test.ts`); the one assertion

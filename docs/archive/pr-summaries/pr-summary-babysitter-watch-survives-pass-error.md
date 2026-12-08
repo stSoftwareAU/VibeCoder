@@ -2,18 +2,18 @@
 
 ## Summary
 
-The GRQ-health board has shown `Fleet PR Babysitter:GRQ-23` as failed since
-23 November 2026 at 20:24 UTC. On that host the babysitter ran by hand as
-`./fleet-pr-babysitter/run.sh --watch`, with no launch agent. The host disk
-fell to 0.2 GB free that evening, the worker image was missing, and each pass
-failed its Chromium check. The process was gone by the next five-minute pass,
-and its last log is that 20:24 failure. The host was not rebooted (up since 14
+The GRQ-health board has shown `Fleet PR Babysitter:GRQ-23` as failed since 23
+November 2026 at 20:24 UTC. On that host the babysitter ran by hand as
+`./fleet-pr-babysitter/run.sh --watch`, with no launch agent. The host disk fell
+to 0.2 GB free that evening, the worker image was missing, and each pass failed
+its Chromium check. The process was gone by the next five-minute pass, and its
+last log is that 20:24 failure. The host was not rebooted (up since 14
 November), so the watch process ended by itself and nothing restarted it.
 
-In the supervisor's `--watch` loop, only some of `pass()` was guarded.
-Creating the pass log (`Deno.open` with `createNew`) sits outside every
-`try`, and the `catch` around the child process writes to that log again. On a
-full disk either one throws ENOSPC out of `pass()`, and the loop exits.
+In the supervisor's `--watch` loop, only some of `pass()` was guarded. Creating
+the pass log (`Deno.open` with `createNew`) sits outside every `try`, and the
+`catch` around the child process writes to that log again. On a full disk either
+one throws ENOSPC out of `pass()`, and the loop exits.
 
 The loop now lives in an exported `runPasses`. A pass that throws is logged as
 `Babysitter pass error; the next pass retries: ...`, counts as a failed pass
@@ -38,8 +38,8 @@ without `--watch` still exits 1 instead of crashing.
 
 ### Undiscoverable Facts
 
-- `~/.vibe-coder/fleet-pr-babysitter/logs` on GRQ-23 holds 30 archives, all
-  from pid 73980. The last is 2026-11-23T20:24:02Z, with 0.2 GB free and
+- `~/.vibe-coder/fleet-pr-babysitter/logs` on GRQ-23 holds 30 archives, all from
+  pid 73980. The last is 2026-11-23T20:24:02Z, with 0.2 GB free and
   `the worker image is not built`.
 
 ## Evidence

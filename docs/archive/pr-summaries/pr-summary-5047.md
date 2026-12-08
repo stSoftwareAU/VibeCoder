@@ -102,9 +102,9 @@ flowchart TD
   - "prefetch - the prs_maint entry carries the labels the search reported".
   - "prefetch - a PR whose labels overflowed one page is left to the per-repo
     listing": the `prs_maint` entry for author A is not written and author B's
-    entry is. A's live listing holds a needs-human PR (held) and an unheld PR
-    #9 that the prefetch never saw. The actionable PRs are B's #8 (cached) and
-    #9 (live).
+    entry is. A's live listing holds a needs-human PR (held) and an unheld PR #9
+    that the prefetch never saw. The actionable PRs are B's #8 (cached) and #9
+    (live).
   - "listActionablePrs - a label-less entry left by the old prefetch is
     re-listed live": an old-shape seed, with persisted-data rule coverage. The
     live listing holds needs-human #7 and unheld #9. Only #9 is returned, and
@@ -122,8 +122,8 @@ flowchart TD
   second, `labels` was `undefined`. In the third, `prs_maint_A` was written. In
   the fourth, there was no live re-list. The control and the
   caller-without-labels test pass on base, as expected. Re-run after the
-  review's rewrite to outcome-only assertions: the same 4 of 6 fail on base
-  and all 6 pass on head.
+  review's rewrite to outcome-only assertions: the same 4 of 6 fail on base and
+  all 6 pass on head.
 - Fixture changes needed by the new old-shape precondition. No assertion was
   removed:
   - `worker/deno/tests/lifecycle_pr_observation_test.ts` ("CI maintenance never
