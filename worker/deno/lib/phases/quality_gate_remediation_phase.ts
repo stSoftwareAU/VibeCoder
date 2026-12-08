@@ -33,6 +33,7 @@ import {
 } from "../gate_stage_outcome.ts";
 import { redactedHeadTail } from "../redacted_text.ts";
 import {
+  DEPENDENCY_SELECTION_GATE_MARKER,
   detectFailureCategory,
   isInfrastructureFailure,
 } from "../failure_diagnosis.ts";
@@ -433,6 +434,10 @@ async function attemptBumpAudit(
     options: { strict: false, sequential: false, validatePrompts: false },
   });
 
+  // The recheck's stages describe the reverted tree; they stand only when the
+  // revert is kept. A bump that is not exonerated is re-applied below, so its
+  // gate stages must still describe the failure being reported.
+  const stagesBeforeRecheck = state.qualityGateStages;
   state.qualityGateStages = recheck.ok
     ? stageOutcomesFrom(recheck.value.checks)
     : [];
@@ -445,9 +450,11 @@ async function attemptBumpAudit(
   ) {
     return {
       status: "failure",
-      category: "internal_error",
+      // Not `internal_error`: that category is retried in-process as
+      // infrastructure, which would re-enter the audit on a tree it refused.
+      category: "dependency_selection",
       reason:
-        "Dependency fallback quality check left an unverified or dirty working tree; automatic restoration refused",
+        `${DEPENDENCY_SELECTION_GATE_MARKER}: the fallback quality check left an unverified or dirty working tree; automatic restoration refused`,
     };
   }
   const passedWithoutBump = recheck.ok && recheck.value.passed;
@@ -472,6 +479,7 @@ async function attemptBumpAudit(
   // above — `restoreSha` is the head the branch had before the audit, so
   // nothing that was ever pushed is rewound (Issue #1714).
   logger.info("bump audit: quality still fails without bump, restoring HEAD");
+  state.qualityGateStages = stagesBeforeRecheck;
   const restore = await deps.git.runGitCommand(
     ["reset", "--hard", restoreSha],
     { cwd: state.repoPath },
@@ -479,9 +487,9 @@ async function attemptBumpAudit(
   if (!restore.ok || restore.value.code !== 0) {
     return {
       status: "failure",
-      category: "internal_error",
+      category: "dependency_selection",
       reason:
-        "Dependency fallback could not restore the pre-audit HEAD; automatic repair stopped",
+        `${DEPENDENCY_SELECTION_GATE_MARKER}: the fallback could not restore the pre-audit HEAD; automatic repair stopped`,
     };
   }
   return null;
