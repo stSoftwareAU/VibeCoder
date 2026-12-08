@@ -12,5 +12,5 @@
     "worker/deno/lib/dependency_age_workflow_scanner.ts",
     "worker/deno/lib/dependency_incident_ledger.ts"
   ],
-  "sweptAt": "73ce4e13545fa73b37da3beeac43cc4003e7d980"
+  "sweptAt": "8e087310eaef79409ffea4f7368b397a8f6d93d0"
 }
