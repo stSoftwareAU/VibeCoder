@@ -108,7 +108,21 @@ flowchart TD
   retry delay; these warnings did not fail the runner.
 - Changed TypeScript passed formatting, lint and frozen-lockfile Deno checks.
   `deno task check:manifests`: **851 passed**, zero failed, one existing ignored
-  case. No dependency or stored-record shape change was required by this fix.
+  case. Local JSON records keep their shape; phase-bearing comments also read
+  the legacy marker shape. This fix adds no dependency.
+- `timeout 1500 ./quality.sh < /dev/null`: **passed with skipped checks**.
+  Both Deno test passes, lint, type checking, formatting, completeness,
+  workflow checks, Markdown/Mermaid, Semgrep, gitleaks and release-ruleset
+  checks passed. The runner reported 149 slow-test warnings without failing.
+  Config integration skipped with `deno or .config.json not available`;
+  Checkov skipped because neither its pinned binary nor container route was
+  installed. The gate excludes its existing 43 integration suites.
+- `deno task pr-summary-check --base origin/main` with the fetched issue body
+  and labels: **zero blocked, zero unchecked gates**.
+- Marker corpus: **zero false positives** across 4,328 base and 4,331 head
+  PR-summary/test-source files. Two accepted and ten quoted/wrapped controls
+  had zero false negatives and zero false positives. These are source corpora;
+  production comment false negatives were not measured.
 - Reproduced against an isolated `origin/main` archive with final test doubles:
   the later-page approval test missed an existing three-review requirement;
   the incomplete-page test created an unwanted overlay; the explicit plan-limit
@@ -173,9 +187,10 @@ flowchart TD
 
 ## Merge verification
 
-Full quality and the summary gate have not yet run on this final diff. Required
-CI and the worker's independent verifier remain pending.
+Local quality and summary gates passed. Required CI and the worker's independent
+verifier remain pending.
 
-Skipped/not checked: live settings writes, the historical production 404's exact
-cause, production fleet measurement and required CI. No fresh sub-agent review
-was dispatched under this executor's no-delegation instruction.
+Skipped/not checked: config integration, Checkov, the gate's excluded integration
+suites, live settings writes, the historical production 404's exact cause,
+production fleet measurement and required CI. No fresh sub-agent review was
+dispatched under this executor's no-delegation instruction.
