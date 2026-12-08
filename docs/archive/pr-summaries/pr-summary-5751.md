@@ -153,6 +153,22 @@ stand-down or recheck decision, not the requests the fake saw.
   single test three times in a row), and the PR touches nothing it reads, so it
   is treated as a timing flake under load.
 
+## Acceptance Criteria
+
+- **met** — Reuse one verified incident/recheck state per affected
+  dependency/constraint, and recheck on a material registry or base change —
+  evidence: `worker/deno/tests/dependency_incident_ledger_test.ts` and
+  `worker/deno/tests/pr_ci_processor_human_gate_test.ts` (fingerprint match,
+  material-change recheck, base-change recheck)
+- **missing** — Native resolution selects eligible direct and transitive
+  versions across Deno/npm, Actions and other managed ecosystems — reason: this
+  change covers the incident recheck only; native predecessor and parent
+  selection for those ecosystems is later work under #5751
+- **missing** — Pure optional bump PRs are withdrawn and recreated later, and
+  the fleet-wide best-practices audit files deduplicated issues — reason: not
+  part of this change; the incident record is host-local, and the live fleet
+  demonstration (GRQ-AutoTrader#7859 replay) was not run
+
 ## Merge verification
 
 Required CI and the routine code review run on the pushed head.
