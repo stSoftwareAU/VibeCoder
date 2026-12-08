@@ -6,7 +6,7 @@
  * with an injected diff/file reader and assert on the verdict it returns —
  * never on how the checks are called.
  *
- * `CLEAN` is a workflow that passes all eleven checks; each seeded fixture
+ * `CLEAN` is a workflow that passes every check; each seeded fixture
  * mutates exactly one thing so the finding it produces is attributable to one
  * check family.
  *
@@ -238,6 +238,15 @@ const SEEDED: readonly {
       "          npm install -g typescript\n          deno test --allow-none",
     ),
     idPrefix: "BP-CI-INSTALL-PIN-",
+  },
+  {
+    family: "dependency-age-selection",
+    path: CI_PATH,
+    text: seed(
+      "          deno test --allow-none",
+      "          deno update --minimum-dependency-age=0",
+    ),
+    idPrefix: "BP-DEPENDENCY-AGE-",
   },
   {
     family: "run-injection",

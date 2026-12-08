@@ -20,6 +20,7 @@ import {
   introducedPackages,
 } from "./advisory_introduced_packages.ts";
 import {
+  isUnchangedExposure,
   type QualificationScan,
   qualifyMergeCandidate,
   type TrackedRisk,
@@ -88,6 +89,8 @@ export interface AdvisoryQualifyDeps {
 export interface AdvisoryQualifyResult {
   success: boolean;
   message: string;
+  /** Cargo alternatives may be tried only after complete scans and known exposure refusals. */
+  retryPackages?: Pick<LockPackage, "name" | "version">[];
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -551,5 +554,23 @@ export async function runAdvisoryQualify(
       );
     }
   }
-  return { success: pass, message: lines.join("\n") };
+  const retryPackages = !pass && kind === "Cargo.lock" &&
+      base.scan.kind === "complete" && candidate.scan.kind === "complete" &&
+      candidate.scan.findings.every((f) => f.suitability.kind !== "unknown") &&
+      introducedReasons.length === 0 && retention.failures.length === 0
+    ? candidate.packages.filter((pkg) =>
+      candidate.scan.kind === "complete" &&
+      candidate.scan.findings.some((f) =>
+        f.group.dependencyKey === `crates.io:${pkg.name}` &&
+        f.group.resolvedVersions.includes(pkg.version) &&
+        base.scan.kind === "complete" &&
+        !isUnchangedExposure(f.group, f.exposure, base.scan.findings)
+      )
+    ).map(({ name, version }) => ({ name, version }))
+    : [];
+  return {
+    success: pass,
+    message: lines.join("\n"),
+    ...(retryPackages.length > 0 ? { retryPackages } : {}),
+  };
 }

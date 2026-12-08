@@ -632,7 +632,10 @@ export async function preserveRunWip(
     };
   }
   return {
-    wipNote: `WIP preservation failed (${preserved.reason}) — uncommitted ` +
+    wipNote:
+      `WIP preservation failed (${
+        "reason" in preserved ? preserved.reason : preserved.kind
+      }) — uncommitted ` +
       `work remains only in the local clone`,
     dirtyFiles,
     wipCommits,

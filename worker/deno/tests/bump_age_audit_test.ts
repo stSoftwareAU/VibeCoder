@@ -230,11 +230,10 @@ Deno.test("auditBumpedSpecifiers - passes a dependency older than the window", a
   assertEquals(result.reason, "");
 });
 
-Deno.test("auditBumpedSpecifiers - an unverifiable age does not block", async () => {
-  // Fail-open, matching `npm_package_age.ts`: an offline host must not
-  // turn every bump into a rejection. The verdict is still reported.
+Deno.test("auditBumpedSpecifiers - an unverifiable age refuses the refresh", async () => {
+  // Unknown registry evidence cannot qualify a new optional dependency.
   const result = await auditBumpedSpecifiers([CHALK], 24, makeDeps({}));
-  assertEquals(result.ok, true);
+  assertEquals(result.ok, false);
   assertEquals(result.indeterminate.length, 1);
 });
 
@@ -262,7 +261,7 @@ Deno.test("auditBumpedSpecifiers - a fetch that throws is indeterminate, not fat
     fetchPublishTime: () => Promise.reject(new Error("network down")),
     now: () => NOW,
   });
-  assertEquals(result.ok, true);
+  assertEquals(result.ok, false);
   assertEquals(result.indeterminate.length, 1);
 });
 
@@ -633,15 +632,14 @@ Deno.test("auditBumpDiff - an unrecognised dependency line blocks even beside a 
   assertStringIncludes(result.reason, "npm:evil@>=1.0.0");
 });
 
-Deno.test("auditBumpDiff - an unresolvable publish time still fails open", async () => {
-  // Unchanged policy (Issue #3659): a registry that would not answer is
-  // not the same as a dependency change the scanner never recognised.
+Deno.test("auditBumpDiff - an unresolvable publish time refuses the refresh", async () => {
+  // Preserve the unknown-age classification while refusing unverified changes.
   const diff = `--- a/deno.json
 +++ b/deno.json
 +    "chalk": "npm:chalk@5.6.2"
 `;
   const result = await auditBumpDiff(diff, 24, makeDeps({}));
-  assertEquals(result.ok, true);
+  assertEquals(result.ok, false);
   assertEquals(result.indeterminate.length, 1);
   assertEquals(result.unverifiable, []);
 });
@@ -808,4 +806,30 @@ Deno.test("a release near the maximum representable date cannot crash the audit"
   assertEquals(verdict.eligible, false);
   assertEquals(verdict.indeterminate, false);
   assertStringIncludes(verdict.reason, "outside the supported date range");
+});
+
+Deno.test("auditBumpDiff - unknown npm and JSR ages refuse optional changes with a registry cause", async () => {
+  for (const registry of ["npm", "jsr"] as const) {
+    const name = registry === "npm" ? "chalk" : "@std/assert";
+    const diff = `diff --git a/deno.json b/deno.json
+--- a/deno.json
++++ b/deno.json
+@@ -1 +1 @@
+-"dep": "${registry}:${name}@1.0.0"
++"dep": "${registry}:${name}@1.0.1"
+`;
+    const rejected = await auditBumpDiff(diff, 72, {
+      fetchPublishTime: () => Promise.resolve(undefined),
+      now: () => NOW,
+    });
+    assertEquals(rejected.ok, false);
+    assertStringIncludes(rejected.reason, `${name}@1.0.1`);
+    assertStringIncludes(rejected.reason, "could not be verified");
+    const accepted = await auditBumpDiff(diff, 72, {
+      fetchPublishTime: () => Promise.resolve(hoursAgo(96)),
+      now: () => NOW,
+    });
+    assertEquals(accepted.ok, true);
+    assertEquals(accepted.reason, "");
+  }
 });

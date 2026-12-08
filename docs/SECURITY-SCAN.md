@@ -129,9 +129,11 @@ and each is gated on the same window by
 Three rules differ from the manifest checks above and are deliberate:
 
 - **Fail-closed.** An unverifiable release age (registry unreachable, no dated
-  release, `gh api` failure) **blocks** the upgrade and logs a warning. Manifest
-  checks are best-effort so an offline setup still works; deferring an optional
-  toolchain upgrade costs nothing, so the safer default applies here.
+  release, `gh api` failure) **blocks** the upgrade and logs a warning. The
+  same holds for optional dependency refreshes: an unknown publication age
+  refuses the refresh (`rejected_by_quarantine`). Omitting an optional upgrade or
+  refresh costs nothing, because the existing versions remain subject to their
+  required checks.
 - **No wholesale `gh extension upgrade --all`.** Extensions are enumerated with
   `gh extension list` and upgraded one at a time so each third-party repository
   is age-checked individually. If the list cannot be read, nothing is upgraded.
