@@ -613,7 +613,9 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   finds no eligible graph, the agent ends `.pr_response_message` with
   `vibe-dependency-age: <dependency> <version>; eligible alternatives
   exhausted; earliest eligibility <ISO-8601 UTC>`.
-  The worker records one incident per repository, dependency and version in
+  The worker records one incident per repository, dependency, version and
+  fingerprint of the failure's normalised age-failure lines (log timestamps,
+  dates and pnpm's relative "released N hours ago" are masked) in
   `dependency-incidents.json` in the CI-check state directory
   ([dependency_incident_ledger.ts](../../worker/deno/lib/dependency_incident_ledger.ts)),
   but only when the CI-fix run made no change (the line is read from its
@@ -624,16 +626,20 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   any PR in that repository on the same host stands down only when one of its
   age-failure lines (the `vibe-dependency-age:` line or the native age error
   line, such as pnpm's `ERR_PNPM_NO_MATURE_MATCHING_VERSION`) names that
-  dependency; a mention elsewhere in the log does not count. A stand-down runs
+  dependency and its normalised age-failure lines are the same as the
+  incident's; a mention elsewhere in the log does not count. A changed
+  constraint, version or registry message is a material change: it does not
+  match, is diagnosed afresh and may record its own incident. A stand-down runs
   no agent, charges no attempt and posts no comment, exactly like a log that
-  carries its own dated verdict. Expiry is the only clear: the CI-fix lane never
-  sees a passing check, so nothing else could report recovery. Once the
+  carries its own dated verdict. Expiry is the only clear (a material change is
+  a non-match, not a clear): the CI-fix lane never sees a passing check, so
+  nothing else could report recovery. Once the
   eligibility time passes the record is pruned and the ordinary path runs again
   (one fresh diagnosis). An unreadable record never suppresses a repair.
   Independent security and test failures retain their normal routing. No CI
   script emits the log declaration yet; the incident record is host-local, not
-  fleet-wide; and registry-change (material change) rechecks remain outstanding
-  (Issue #5751).
+  fleet-wide (Issue #5751). Records written before the fingerprint existed match
+  by dependency alone until they expire.
 - **Human gate (`human-gate`):** A repository's check declares that only a
   person can clear it by printing a line whose content starts `vibe-human-gate:`
   — for example

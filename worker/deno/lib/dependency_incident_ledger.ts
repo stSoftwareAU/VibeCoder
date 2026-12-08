@@ -7,10 +7,14 @@
  * request, even after an agent had already proved that no eligible dependency
  * graph exists. The agent is asked to declare that proof as one
  * `vibe-dependency-age:` line in its `.pr_response_message`; this ledger
- * stores the verdict, per repo + dependency + version, until its earliest
- * eligibility passes. While a record is open, a native age failure naming the
- * same dependency stands down without an agent run. When the date passes the
- * record is pruned and the next failure is diagnosed afresh (the recheck).
+ * stores the verdict, per repo + dependency + version + a fingerprint of the
+ * failure's normalised age-failure lines, until its earliest eligibility
+ * passes. The fingerprint masks log timestamps, dates and pnpm's relative
+ * "released N hours ago", so the same failure repeated on later pull requests
+ * or runs stands down without an agent run. A material change (a different
+ * constraint, version or registry message) does not match, so it is diagnosed
+ * afresh and may record its own incident. When the date passes the record is
+ * pruned and the next failure is diagnosed afresh (the recheck).
  *
  * The ledger is advisory and fails open: unknown or unreadable state never
  * suppresses a repair.
@@ -18,6 +22,7 @@
 
 import { atomicWrite } from "./file_utils.ts";
 import type { Logger } from "../types.ts";
+import { normalisedDependencyAgeSignals } from "./ci_failure_classifier.ts";
 
 /** A parsed, dated, alternatives-exhausted age verdict. */
 export interface DependencyAgeVerdict {
@@ -33,6 +38,29 @@ export interface DependencyIncident extends DependencyAgeVerdict {
   repo: string;
   firstPr: number;
   recordedAt: string;
+  /**
+   * SHA-256 of the normalised age-failure lines the verdict answered. Optional
+   * only because records written before the fingerprint existed lack it; such
+   * records keep matching by dependency until they expire (at most 30 days).
+   */
+  signalFingerprint?: string;
+}
+
+/**
+ * Fingerprint of the normalised age-failure lines in `ageSignalText`, or null
+ * when there are none (no evidence to key on).
+ */
+export async function dependencyAgeSignalFingerprint(
+  ageSignalText: string,
+): Promise<string | null> {
+  const lines = normalisedDependencyAgeSignals(ageSignalText);
+  if (lines.length === 0) return null;
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(lines.join("\n")),
+  );
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 /**
@@ -146,14 +174,17 @@ function unexpired(
 
 /**
  * Record a verdict. Refused (nothing written) when the date is already past
- * or beyond {@link MAX_INCIDENT_HORIZON_MS}. An open record for the same
- * repo + dependency + version is kept unchanged.
+ * or beyond {@link MAX_INCIDENT_HORIZON_MS}, or when `ageSignalText` carries
+ * no age-failure line. An open record for the same repo + dependency + version
+ * + signal fingerprint is kept unchanged; a different fingerprint is a
+ * separate entry.
  */
 export async function recordDependencyIncident(
   stateDir: string,
   repo: string,
   verdict: DependencyAgeVerdict,
   prNumber: number,
+  ageSignalText: string,
   nowMs: number,
   logger?: Logger,
 ): Promise<"recorded" | "already-open" | "refused"> {
@@ -164,6 +195,8 @@ export async function recordDependencyIncident(
   ) {
     return "refused";
   }
+  const signalFingerprint = await dependencyAgeSignalFingerprint(ageSignalText);
+  if (signalFingerprint === null) return "refused";
   const read = await readLedger(stateDir);
   // A corrupt ledger is replaced: it could never have suppressed a repair.
   if (read.kind === "corrupt") {
@@ -175,7 +208,7 @@ export async function recordDependencyIncident(
   const open = read.kind === "ok" ? unexpired(read.entries, nowMs) : [];
   const existing = open.find((e) =>
     e.repo === repo && e.dependency === verdict.dependency &&
-    e.version === verdict.version
+    e.version === verdict.version && e.signalFingerprint === signalFingerprint
   );
   if (existing !== undefined) {
     if (open.length !== (read.kind === "ok" ? read.entries.length : 0)) {
@@ -191,6 +224,7 @@ export async function recordDependencyIncident(
     detail: verdict.detail,
     firstPr: prNumber,
     recordedAt: new Date(nowMs).toISOString(),
+    signalFingerprint,
   });
   await writeLedger(stateDir, open);
   return "recorded";
@@ -222,7 +256,11 @@ function mentionsToken(text: string, dependency: string): boolean {
 /**
  * The unexpired incident for `repo` whose dependency appears as a whole token
  * in the given age-signal text (the lines that carry the age signal, see
- * `dependencyAgeSignalLines`, not the whole log), or null. Expired records are pruned. Unreadable
+ * `dependencyAgeSignalLines`, not the whole log) and whose recorded signal
+ * fingerprint equals the text's, or null. A record that names the dependency
+ * but has a different fingerprint is a material change and is not matched, so
+ * the failure is rechecked. Records without a fingerprint (written before it
+ * existed) match by dependency alone. Expired records are pruned. Unreadable
  * state returns null (never suppress a repair on unknown state).
  */
 export async function findOpenDependencyIncident(
@@ -252,7 +290,21 @@ export async function findOpenDependencyIncident(
       });
     }
   }
-  return open.find((e) =>
+  const fingerprint = await dependencyAgeSignalFingerprint(ageSignalText);
+  const byDependency = open.filter((e) =>
     e.repo === repo && mentionsToken(ageSignalText, e.dependency)
-  ) ?? null;
+  );
+  const matched = byDependency.find((e) =>
+    e.signalFingerprint === undefined || e.signalFingerprint === fingerprint
+  );
+  if (matched !== undefined) return matched;
+  const changed = byDependency[0];
+  if (changed !== undefined) {
+    logger?.info(
+      "Dependency age resolver evidence changed; rechecking the failure " +
+        "(Issue #5751)",
+      { repo, dependency: changed.dependency, version: changed.version },
+    );
+  }
+  return null;
 }

@@ -331,6 +331,35 @@ export function dependencyAgeSignalLines(text: string): string[] {
   });
 }
 
+const RELATIVE_RELEASE_AGE =
+  /\(released (?:just now|\d+ (?:minutes?|hours?|days?) ago)\)/g;
+const ISO_DATE_TIME =
+  /\d{4}-\d{2}-\d{2}(?:t\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:z|[+-]\d{2}:\d{2})?)?/g;
+
+/**
+ * The age-signal lines of `text` (see {@link dependencyAgeSignalLines}) reduced
+ * to what identifies the failure (Issue #5751): prefixes peeled, pnpm's
+ * clock-relative `(released N hours ago)` and any ISO date or timestamp
+ * masked, whitespace collapsed, then deduplicated and sorted. The same failure
+ * seen on a later run normalises to the same lines; a changed constraint,
+ * version or registry message does not.
+ */
+export function normalisedDependencyAgeSignals(text: string): string[] {
+  const normalised = new Set<string>();
+  for (const line of text.split("\n")) {
+    const { content } = peelLogLine(line);
+    if (
+      !(content.startsWith(DEPENDENCY_AGE_TOKEN) ||
+        DEPENDENCY_AGE_TEXT_PATTERNS.some((p) => content.includes(p)))
+    ) continue;
+    const masked = content
+      .replace(RELATIVE_RELEASE_AGE, "(released <age>)")
+      .replace(ISO_DATE_TIME, "<date>");
+    normalised.add(masked.split(/\s+/).filter((w) => w !== "").join(" "));
+  }
+  return [...normalised].sort();
+}
+
 /**
  * Terminal download-outage signals for a 502/503/504 from a download host
  * (Issue #4965), read per line so a recovered retry cannot masquerade as the

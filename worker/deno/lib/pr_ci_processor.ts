@@ -2985,6 +2985,7 @@ async function _processCiWithHeartbeat(
             repo,
             verdict,
             prNumber,
+            dependencyAgeSignalLines(failureText).join("\n"),
             (processorDeps.now ?? Date.now)(),
             logger,
           );

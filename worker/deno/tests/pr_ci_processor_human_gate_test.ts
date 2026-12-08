@@ -855,3 +855,62 @@ Deno.test("Issue #5751 - a package named only elsewhere in the log does not supp
     await Deno.remove(stateDir, { recursive: true });
   }
 });
+
+Deno.test("Issue #5751 - a repeat with a different relative age stands down but a new immature release is rechecked", async () => {
+  const now = () => Date.parse("2026-12-04T00:00:00Z");
+  const state = newPrState();
+  const stateDir = await Deno.makeTempDir();
+  try {
+    const line = (stamp: string, age: string, version: string) =>
+      `${stamp} ##[error]ERR_PNPM_NO_MATURE_MATCHING_VERSION  Version ${version} ` +
+      `(released ${age}) of left-pad does not meet the ` +
+      "minimumReleaseAge constraint";
+    await runPass(
+      state,
+      makeInputFor(
+        "install",
+        line("2026-12-04T00:00:01.0000000Z", "5 hours ago", "2.0.0"),
+        "741",
+        51,
+      ),
+      "a".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+      agentVerdict("2026-12-06T00:00:00Z"),
+    );
+    assertEquals(state.agentRuns, 1);
+
+    await runPass(
+      state,
+      makeInputFor(
+        "install",
+        line("2026-12-04T07:45:09.0000000Z", "2 days ago", "2.0.0"),
+        "742",
+        52,
+      ),
+      "b".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+    );
+    assertEquals(state.agentRuns, 1, "the same failure stands down");
+
+    await runPass(
+      state,
+      makeInputFor(
+        "install",
+        line("2026-12-04T08:00:00.0000000Z", "5 hours ago", "3.0.0"),
+        "743",
+        53,
+      ),
+      "c".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+    );
+    assertEquals(state.agentRuns, 2, "a new immature release is rechecked");
+  } finally {
+    await Deno.remove(stateDir, { recursive: true });
+  }
+});
