@@ -1544,6 +1544,58 @@ Deno.test("a JSON golden binding the obsolete value to the fix's name is still r
   });
 });
 
+const WRAPPED_CAP_GOLDEN = '{\n  "SAFETY_CAP":\n    30840\n}\n';
+
+Deno.test("a JSON golden wrapping the fix's name and the obsolete value across lines is still regressed (Issue #5851)", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(dir, [
+      {
+        onMain: false,
+        subject: "Add the wrapped golden caps",
+        files: { "fixtures/golden/caps.json": WRAPPED_CAP_GOLDEN },
+      },
+      CAP_FIX_STEP,
+    ]);
+
+    const outcome = expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "regressed",
+    );
+    assertEquals(
+      findingOf(
+        outcome.findings,
+        "restores-obsolete-value",
+        "fixtures/golden/caps.json",
+      ).value,
+      "30840",
+    );
+  });
+});
+
+Deno.test("the resolution gate fails a tree whose JSON golden wraps the fix's name and the obsolete value (Issue #5851)", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(dir, [
+      {
+        onMain: false,
+        subject: "Add the wrapped golden caps",
+        files: { "fixtures/golden/caps.json": WRAPPED_CAP_GOLDEN },
+      },
+      CAP_FIX_STEP,
+    ]);
+
+    const verdict = await withDeliveredFixGuard(stubGate(PASSED).gate, {
+      git: realGit(dir),
+      sinceRef,
+      baseRef: "main",
+    })(dir);
+    assertEquals(verdict.status, "failed");
+  });
+});
+
 Deno.test("the resolution gate passes a tree whose only match is a coincidental data value (Issue #5851)", async () => {
   await withTempDir(async (dir) => {
     const sinceRef = await buildMilestone(dir, [

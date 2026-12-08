@@ -627,7 +627,8 @@ async function branchChangedFiles(
  * not by coincidence: the line sits in the fix's own file, or the value is
  * distinctive and the line is not in a recorded-data file (Issue #5851), or
  * the line restates a line the fix removed, or names what the removed line
- * named. In a recorded-data file a distinctive value needs one of the contract
+ * named, on its own line or across the lines of its hunk, as a JSON key and
+ * its value wrapped onto separate lines do. In a recorded-data file a distinctive value needs one of the contract
  * matches.
  */
 function isContractMatch(
@@ -635,6 +636,7 @@ function isContractMatch(
   value: string,
   path: string,
   text: string,
+  hunkNames: (value: string) => ReadonlySet<string>,
 ): boolean {
   if (path === file.path) return true;
   if (isDistinctiveValue(value) && !isDataPath(path)) return true;
@@ -642,6 +644,11 @@ function isContractMatch(
   const names = file.obsoleteValues.get(value);
   if (names === undefined) return false;
   for (const name of identifiersOf(text, value)) {
+    if (names.has(name)) return true;
+  }
+  // A binding wrapped across lines, as in `"NAME":\n  30840`, is read from
+  // the whole hunk, since no single line carries both the name and the value.
+  for (const name of hunkNames(value)) {
     if (names.has(name)) return true;
   }
   return false;
@@ -815,24 +822,37 @@ async function regressionFindings(
     const kind = TEST_PATH.test(section.path)
       ? "stale-test-expectation"
       : "restores-obsolete-value";
-    for (const line of section.added) {
-      const text = line.trim();
-      if (COMMENT_LINE.test(text)) continue;
-      for (const value of numericValues(text)) {
-        const owner = delivered.find((file) =>
-          file.obsoleteValues.has(value) &&
-          isContractMatch(file, value, section.path, text)
-        );
-        if (owner === undefined) continue;
-        if (!firstSeen(`value\0${section.path}\0${text}\0${value}`)) continue;
-        findings.push({
-          kind,
-          path: section.path,
-          fixPath: owner.path,
-          evidence: clip(text),
-          value,
-          fixCommits: [],
-        });
+    for (const hunk of section.hunks) {
+      // The hunk's added text with line breaks collapsed, read once per value.
+      const joined = collapseSpace(hunk.added.join(" "));
+      const namesByValue = new Map<string, ReadonlySet<string>>();
+      const hunkNames = (value: string): ReadonlySet<string> => {
+        let names = namesByValue.get(value);
+        if (names === undefined) {
+          names = identifiersOf(joined, value);
+          namesByValue.set(value, names);
+        }
+        return names;
+      };
+      for (const line of hunk.added) {
+        const text = line.trim();
+        if (COMMENT_LINE.test(text)) continue;
+        for (const value of numericValues(text)) {
+          const owner = delivered.find((file) =>
+            file.obsoleteValues.has(value) &&
+            isContractMatch(file, value, section.path, text, hunkNames)
+          );
+          if (owner === undefined) continue;
+          if (!firstSeen(`value\0${section.path}\0${text}\0${value}`)) continue;
+          findings.push({
+            kind,
+            path: section.path,
+            fixPath: owner.path,
+            evidence: clip(text),
+            value,
+            fixCommits: [],
+          });
+        }
       }
     }
   }
