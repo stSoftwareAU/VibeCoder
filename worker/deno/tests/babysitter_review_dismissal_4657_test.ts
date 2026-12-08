@@ -193,10 +193,19 @@ async function runFinish(options: FinishOptions): Promise<FinishRecord> {
         readPr: () => Promise.resolve({ ...pr }),
         validateAndCommit: () => Promise.resolve(),
         // The requested-reviews read answers with the reviews the repair was
-        // started from, so the findings check (Issue #4968) sees no change.
+        // started from, so the findings check (Issue #4968) sees no change. The
+        // Issue #5843 dismissal read parses the same list, so each row carries
+        // the commit and body GitHub sends; the change requests are never
+        // dismissed by it.
         gh: (args: string[]) =>
           args.some((arg) => arg.endsWith("/reviews"))
-            ? Promise.resolve(JSON.stringify([options.reviews]))
+            ? Promise.resolve(JSON.stringify([
+              options.reviews.map((review) => ({
+                commit_id: OLD_HEAD,
+                body: "",
+                ...review,
+              })),
+            ]))
             : options.github.gh(args),
         syncBodyFn: skipSync,
         headWaitDelayMs: 0,

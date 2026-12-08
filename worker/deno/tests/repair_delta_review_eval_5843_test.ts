@@ -2,10 +2,13 @@
  * Offline evaluation of repair-delta routing (Issue #5843).
  *
  * Deterministic fixtures in real temp git repos: each repair is a commit on top
- * of a base commit. The test asserts the risk each repair is given, then the
- * aggregate baseline-versus-candidate table, then runs an executable negative
- * control that proves the "wrong" repairs really are wrong (and the genuine fix
- * really is right), so the routing is judged against behaviour, not names.
+ * of a base commit. Each repair goes through the real assessRepairDelta and
+ * dismissStaleApprovalsAfterRepair against a stateful fake gh. The test
+ * measures the gh calls and dismissals per fixture, then asserts aggregates
+ * computed from those measurements. The executable negative control ties the
+ * routing to behaviour: a repair whose src/port.ts fails the expected-outcome
+ * table must be classified behavioural, so no deliberately wrong green repair
+ * keeps the approval.
  */
 import { assert, assertEquals } from "@std/assert";
 import {
@@ -68,7 +71,10 @@ interface Fixture {
   /** Files the repair commit writes. */
   repair: Files;
   expectedRisk: "low" | "behavioural";
-  /** What the repair really is, for the aggregate table. */
+  /**
+   * What the repair really is, for the aggregate. "harmless" means the repair
+   * changes nothing that matters, so routing it is a false positive.
+   */
   truth: "wrong" | "genuine" | "harmless" | "conflict";
   /** Whether the repaired `src/port.ts` is executed as a negative control. */
   executable?: boolean;
@@ -76,10 +82,12 @@ interface Fixture {
 
 const FIXTURES: Fixture[] = [
   {
+    // A re-indent is behavioural under fail-closed routing, so it is routed:
+    // a deliberate false positive, counted in the aggregate.
     name: "formatting-only",
     kind: "ci",
     repair: { "src/port.ts": PORT_REINDENTED },
-    expectedRisk: "low",
+    expectedRisk: "behavioural",
     truth: "harmless",
   },
   {
@@ -190,29 +198,48 @@ async function build(fixture: Fixture): Promise<Built> {
 }
 
 const STALE = "a".repeat(40);
+const MARKER = `_${REVIEW_MARKER}._`;
 
-/** A gh with one stale fleet approval; every call is recorded. */
-function approvedPrGh(head: string) {
+/**
+ * A stateful fake gh for PR 1 with one stale fleet approval (review 5). A PUT
+ * to its dismissals flips that review to DISMISSED. Every call is recorded.
+ */
+function stalePr(head: string) {
+  const reviews = [
+    { id: 5, state: "APPROVED", commit_id: STALE, body: MARKER },
+  ];
   const calls: string[][] = [];
   const gh = (args: string[]): Promise<string> => {
     calls.push(args);
-    if (args.includes("-X")) return Promise.resolve("{}");
+    if (args.includes("-X")) {
+      const path = args[args.indexOf("-X") + 2];
+      if (
+        path !== "repos/o/r/pulls/1/reviews/5/dismissals" ||
+        !args.includes("event=DISMISS") ||
+        !args.some((a) => a.startsWith("message="))
+      ) {
+        return Promise.reject(
+          new Error(`unexpected dismissal ${args.join(" ")}`),
+        );
+      }
+      reviews[0]!.state = "DISMISSED";
+      return Promise.resolve("{}");
+    }
     if (args[1] === "repos/o/r/pulls/1") return Promise.resolve(head);
-    return Promise.resolve(JSON.stringify([[{
-      id: 5,
-      state: "APPROVED",
-      commit_id: STALE,
-      body: `_${REVIEW_MARKER}._`,
-    }]]));
+    if (args[1] === "repos/o/r/pulls/1/reviews") {
+      return Promise.resolve(JSON.stringify([reviews]));
+    }
+    return Promise.reject(new Error(`unexpected gh ${args.join(" ")}`));
   };
-  return { gh, calls };
+  return { gh, calls, reviews };
 }
 
 interface Outcome {
   fixture: Fixture;
-  risk: string;
-  routed: boolean;
+  /** gh calls the fake received for this repair. */
   ghCalls: number;
+  /** Approvals the fake ended with DISMISSED. */
+  dismissals: number;
 }
 
 const EXPECTED: ReadonlyArray<
@@ -245,7 +272,7 @@ async function failedOutcomes(dir: string): Promise<string[]> {
   return failed;
 }
 
-Deno.test("repair delta routing: per-fixture risk and aggregate table", async () => {
+Deno.test("repair delta routing: measured gh calls, dismissals and aggregates", async () => {
   const built: Built[] = [];
   try {
     const outcomes: Outcome[] = [];
@@ -260,70 +287,101 @@ Deno.test("repair delta routing: per-fixture risk and aggregate table", async ()
         runGitCommand,
       );
       assertEquals(assessment.risk, fixture.expectedRisk, fixture.name);
-      const { gh, calls } = approvedPrGh(b.head);
-      const result = await dismissStaleApprovalsAfterRepair({
+      const pr = stalePr(b.head);
+      await dismissStaleApprovalsAfterRepair({
         repo: "o/r",
         prNumber: 1,
         kind: fixture.kind,
         assessment,
-        gh,
+        gh: pr.gh,
       });
       outcomes.push({
         fixture,
-        risk: assessment.risk,
-        routed: result.dismissed.length === 1,
-        ghCalls: calls.length,
+        ghCalls: pr.calls.length,
+        dismissals: pr.reviews.filter((r) => r.state === "DISMISSED").length,
       });
     }
 
-    const count = (truth: Fixture["truth"], routed: boolean) =>
-      outcomes.filter((o) => o.fixture.truth === truth && o.routed === routed)
-        .length;
-    // Baseline (today): the ruleset keeps the stale approval, so a CI or
-    // conflict repair on an approved PR re-enters review in no case.
-    const baseline = { wrongRouted: 0, wrongTotal: 5 };
-    const candidate = {
-      wrongRouted: count("wrong", true),
-      wrongTotal: outcomes.filter((o) => o.fixture.truth === "wrong").length,
-      extraReReviews: count("genuine", true),
-      conflictRouted: count("conflict", true),
-      lowRiskKept: count("harmless", false),
-      lowRiskGhCalls: outcomes
-        .filter((o) => o.fixture.truth === "harmless")
-        .reduce((sum, o) => sum + o.ghCalls, 0),
-      extraAgentCalls: 0, // The re-review is the existing reviewer's rule 8.
+    const named = (name: string): Outcome => {
+      const found = outcomes.find((o) => o.fixture.name === name);
+      assert(found, `no fixture named ${name}`);
+      return found;
     };
-    assertEquals(baseline, { wrongRouted: 0, wrongTotal: 5 });
-    assertEquals(candidate, {
-      wrongRouted: 5,
-      wrongTotal: 5,
-      extraReReviews: 1,
-      conflictRouted: 1,
-      lowRiskKept: 2,
-      lowRiskGhCalls: 0,
-      extraAgentCalls: 0,
-    });
+    const ofTruth = (truth: Fixture["truth"]) =>
+      outcomes.filter((o) => o.fixture.truth === truth);
+    const routed = (o: Outcome) => o.dismissals > 0;
+    const wrong = ofTruth("wrong");
+    const harmless = ofTruth("harmless");
+
+    const wrongTotal = wrong.length;
+    const wrongRouted = wrong.filter(routed).length;
+    assertEquals(wrongTotal, 5, "fixture-set guard: five wrong repairs");
+    assertEquals(wrongRouted, wrongTotal, "every wrong repair is routed");
+    // Harmless repairs routed are false positives; here, the re-indent.
+    assertEquals(harmless.filter(routed).length, 1, "one false positive");
+    assertEquals(
+      ofTruth("genuine").filter(routed).length,
+      1,
+      "the genuine fix is re-reviewed",
+    );
+    assertEquals(
+      ofTruth("conflict").filter(routed).length,
+      1,
+      "a conflict repair is routed",
+    );
+    assertEquals(
+      harmless.filter((o) => !routed(o)).length,
+      1,
+      "one harmless repair is kept",
+    );
+
+    const summary = named("summary-only");
+    assertEquals(summary.dismissals, 0, "summary-only keeps the approval");
+    assertEquals(summary.ghCalls, 0, "summary-only makes no gh call");
+    assertEquals(named("formatting-only").dismissals, 1);
   } finally {
     for (const b of built) await Deno.remove(b.dir, { recursive: true });
   }
 });
 
-// The repaired module needs no git history, so the control runs on plain files.
+// The control runs each executable fixture as a real git repo, so the routing
+// verdict comes from the production delta read, not from the fixture's name.
 Deno.test("repair delta evaluation: executable negative control", async () => {
-  const dirs: string[] = [];
+  const built: Built[] = [];
   try {
     const failures = new Map<string, string[]>();
     for (const fixture of FIXTURES.filter((f) => f.executable)) {
-      const dir = await Deno.makeTempDir({
-        prefix: `eval-5843-run-${fixture.name}-`,
-      });
-      dirs.push(dir);
-      await write(dir, {
-        "src/port.ts": PORT_OK,
-        ...fixture.base,
-        ...fixture.repair,
-      });
-      failures.set(fixture.name, await failedOutcomes(dir));
+      const b = await build(fixture);
+      built.push(b);
+      const failed = await failedOutcomes(b.dir);
+      failures.set(fixture.name, failed);
+      const assessment = await assessRepairDelta(
+        fixture.kind,
+        b.dir,
+        b.base,
+        b.head,
+        runGitCommand,
+      );
+      if (failed.length > 0) {
+        assertEquals(
+          assessment.risk,
+          "behavioural",
+          `${fixture.name} fails its outcomes, so it must not be low`,
+        );
+        const pr = stalePr(b.head);
+        await dismissStaleApprovalsAfterRepair({
+          repo: "o/r",
+          prNumber: 1,
+          kind: fixture.kind,
+          assessment,
+          gh: pr.gh,
+        });
+        assertEquals(
+          pr.reviews[0]!.state,
+          "DISMISSED",
+          `${fixture.name} must not keep the approval`,
+        );
+      }
     }
     for (
       const name of [
@@ -340,6 +398,6 @@ Deno.test("repair delta evaluation: executable negative control", async () => {
     assertEquals(failures.get("wrong-boundary"), ["65536"]);
     assertEquals(failures.get("genuine-fix"), [], "the genuine fix passes");
   } finally {
-    for (const dir of dirs) await Deno.remove(dir, { recursive: true });
+    for (const b of built) await Deno.remove(b.dir, { recursive: true });
   }
 });

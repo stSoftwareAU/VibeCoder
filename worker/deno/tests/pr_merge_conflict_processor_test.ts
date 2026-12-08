@@ -4198,66 +4198,164 @@ Deno.test("processMergeConflict preserves resolution and repair replies on succe
 // Stale fleet approval after a resolved conflict (Issue #5843)
 // ---------------------------------------------------------------------------
 
-/** A `gh` stand-in holding one fleet approval of an older head. */
-function staleApprovalGh(calls: string[][], failDismissal = false) {
+/** A review the stateful `gh` stand-in holds (Issue #5843). */
+interface FakeReview {
+  id: number;
+  state: string;
+  commit_id: string;
+  body: string;
+}
+
+/** What the stand-in holds for one run: reviews, dismissals and faults. */
+interface StaleApprovalState {
+  reviews: FakeReview[];
+  dismissals: { id: number; message: string }[];
+  /** Malformed dismissals the stand-in refused, each naming the fault. */
+  faults: string[];
+  calls: string[][];
+}
+
+/** The PR before the resolution: a fleet approval and a human approval. */
+function staleApprovalState(): StaleApprovalState {
+  return {
+    reviews: [
+      {
+        id: 31,
+        state: "APPROVED",
+        commit_id: "1".repeat(40),
+        body: `_${REVIEW_MARKER}._`,
+      },
+      { id: 32, state: "APPROVED", commit_id: "1".repeat(40), body: "LGTM" },
+    ],
+    dismissals: [],
+    faults: [],
+    calls: [],
+  };
+}
+
+/**
+ * Reads a dismissal's argv, or names what is wrong with it. A dismissal is
+ * `api -X PUT repos/org/repo/pulls/48/reviews/<id>/dismissals -f
+ * event=DISMISS -f message=<non-empty text>`.
+ */
+function readDismissal(args: string[]): { id: number; message: string } {
+  if (args[0] !== "api" || args[1] !== "-X" || args[2] !== "PUT") {
+    throw new Error(
+      `expected "api -X PUT", got "${args.slice(0, 3).join(" ")}"`,
+    );
+  }
+  const path = /^repos\/org\/repo\/pulls\/48\/reviews\/(\d+)\/dismissals$/
+    .exec(args[3] ?? "");
+  if (path === null) {
+    throw new Error(`expected a dismissal path, got "${args[3] ?? ""}"`);
+  }
+  const rest = args.slice(4);
+  const fields: string[] = [];
+  for (let i = 0; i < rest.length; i += 2) {
+    if (rest[i] !== "-f" || rest[i + 1] === undefined) {
+      throw new Error(`expected "-f <field>" at "${rest[i] ?? ""}"`);
+    }
+    fields.push(rest[i + 1]!);
+  }
+  if (fields.length !== 2) {
+    throw new Error(
+      `expected exactly event and message fields, got ${fields.length}`,
+    );
+  }
+  if (!fields.includes("event=DISMISS")) {
+    throw new Error(`expected event=DISMISS, got "${fields.join(" ")}"`);
+  }
+  const message = fields.find((f) => f.startsWith("message="))
+    ?.slice("message=".length) ?? "";
+  if (message.trim() === "") {
+    throw new Error("the dismissal carries no non-empty message");
+  }
+  return { id: Number(path[1]), message };
+}
+
+/**
+ * A stateful `gh` stand-in for the PR's reviews (Issue #5843). Reads answer the
+ * current review states, and a valid dismissal flips its review to DISMISSED. A
+ * malformed dismissal is recorded in `faults` and rejected. Every other call
+ * falls through to the default mock, including the PATCH and DELETE writes the
+ * processor makes on the comment thread.
+ */
+function staleApprovalGh(state: StaleApprovalState, failDismissal = false) {
   return (args: string[]): Promise<string> | undefined => {
     if (args[0] !== "api") return undefined;
-    calls.push(args);
+    state.calls.push(args);
     if (args.includes("-X") && args.some((a) => a.endsWith("/dismissals"))) {
-      return failDismissal
-        ? Promise.reject(new Error("HTTP 422"))
-        : Promise.resolve("{}");
+      let dismissal: { id: number; message: string };
+      try {
+        dismissal = readDismissal(args);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        state.faults.push(message);
+        return Promise.reject(new Error(message));
+      }
+      const review = state.reviews.find((r) => r.id === dismissal.id);
+      if (review === undefined) {
+        return Promise.reject(new Error(`no review ${dismissal.id}`));
+      }
+      if (failDismissal) return Promise.reject(new Error("HTTP 422"));
+      review.state = "DISMISSED";
+      state.dismissals.push(dismissal);
+      return Promise.resolve("{}");
     }
     if (args[1] === "repos/org/repo/pulls/48") {
       return Promise.resolve(`${"2".repeat(40)}\n`);
     }
     if (args[1] === "repos/org/repo/pulls/48/reviews") {
-      return Promise.resolve(JSON.stringify([[{
-        id: 31,
-        state: "APPROVED",
-        commit_id: "1".repeat(40),
-        body: `_${REVIEW_MARKER}._`,
-      }]]));
+      return Promise.resolve(
+        JSON.stringify([state.reviews.map((r) => ({ ...r }))]),
+      );
     }
     return undefined;
   };
 }
 
-const dismissalCalls = (calls: string[][]) =>
-  calls.filter((c) => c.some((a) => a.endsWith("/dismissals")));
+/** Each review as `id:state`, so a test asserts the final states at once. */
+const reviewStates = (reviews: FakeReview[]) =>
+  reviews.map((r) => `${r.id}:${r.state}`);
 
 Deno.test("processMergeConflict - a resolved conflict dismisses the stale fleet approval (Issue #5843)", async () => {
-  const calls: string[][] = [];
+  const state = staleApprovalState();
   const { result } = await runProcessor(
     makeInput(),
     makeGitScript(),
     undefined,
-    { ghInterceptor: staleApprovalGh(calls) },
+    { ghInterceptor: staleApprovalGh(state) },
   );
   assert(result.ok);
   assertEquals(result.value.merged, true);
-  const puts = dismissalCalls(calls);
-  assertEquals(puts.length, 1);
-  assert(puts[0]!.includes("repos/org/repo/pulls/48/reviews/31/dismissals"));
+  assertEquals(state.faults, []);
+  assertEquals(reviewStates(state.reviews), ["31:DISMISSED", "32:APPROVED"]);
+  assertEquals(state.dismissals.map((d) => d.id), [31]);
+  assert(
+    state.dismissals[0]!.message.includes("merge-conflict repair"),
+    state.dismissals[0]!.message,
+  );
 });
 
 Deno.test("processMergeConflict - a clean merge leaves the approval alone (Issue #5843)", async () => {
-  const calls: string[][] = [];
+  const state = staleApprovalState();
   const { result } = await runProcessor(
     makeInput(),
     makeGitScript({ mergeCode: 0, unmergedAfterMerge: [] }),
     undefined,
-    { ghInterceptor: staleApprovalGh(calls) },
+    { ghInterceptor: staleApprovalGh(state) },
   );
   assert(result.ok);
   assertEquals(
-    calls.filter((c) => c[1]?.startsWith("repos/org/repo/pulls/")),
+    state.calls.filter((c) => c[1]?.startsWith("repos/org/repo/pulls/")),
     [],
   );
+  assertEquals(state.dismissals.length, 0);
+  assertEquals(reviewStates(state.reviews), ["31:APPROVED", "32:APPROVED"]);
 });
 
 Deno.test("processMergeConflict - a failed dismissal is logged and does not fail the resolution (Issue #5843)", async () => {
-  const calls: string[][] = [];
+  const state = staleApprovalState();
   const errors: string[] = [];
   const logger = { ...makeSilentLogger() };
   logger.warn = (message: string) => {
@@ -4267,10 +4365,12 @@ Deno.test("processMergeConflict - a failed dismissal is logged and does not fail
     makeInput(),
     makeGitScript(),
     { logger },
-    { ghInterceptor: staleApprovalGh(calls, true) },
+    { ghInterceptor: staleApprovalGh(state, true) },
   );
   assert(result.ok);
   assertEquals(result.value.merged, true);
+  assertEquals(state.faults, []);
+  assertEquals(reviewStates(state.reviews), ["31:APPROVED", "32:APPROVED"]);
   assert(
     errors.some((m) => m.startsWith("Could not dismiss stale fleet approvals")),
     JSON.stringify(errors),

@@ -9,12 +9,14 @@
  * reviewer sees it.
  *
  * This module is the one owner of the fix, called by the CI, merge-conflict
- * and review-fix routes. It classifies a repair's own delta
- * as low-risk (whitespace only, or only the PR summary file) or behavioural,
- * and for a behavioural repair dismisses the fleet reviewer's approvals that
- * are not at the current head. The existing `/review-fleet-prs` reviewer then
- * reviews the delta since the dismissed approval, so no extra agent call is
- * needed. Human approvals (no fleet marker) are never touched.
+ * and review-fix routes. It classifies a repair's own delta as low-risk (no
+ * change at all, or only the PR summary file) or behavioural. Every other
+ * changed path is behavioural, including a whitespace-only or re-indented
+ * edit, because whitespace can change what a string literal or a Python or
+ * YAML block means. For a behavioural repair it dismisses the fleet reviewer's
+ * approvals that are not at the current head. The existing `/review-fleet-prs`
+ * reviewer then reviews the delta since the dismissed approval, so no extra
+ * agent call is needed. Human approvals (no fleet marker) are never touched.
  */
 import type { runGitCommand } from "./git_timeout.ts";
 import { hasReviewMarkerLine } from "./fleet_review_hold.ts";
@@ -29,18 +31,9 @@ const KIND_LABEL: Record<RepairKind, string> = {
   review: "review-fix",
 };
 
-/** One file a repair changed. */
-export interface RepairDeltaFile {
-  path: string;
-  /** Has a non-whitespace change; a binary change counts as substantive. */
-  substantive: boolean;
-}
-
 export interface RepairDeltaAssessment {
   risk: "low" | "behavioural";
   reason: string;
-  /** The behaviour-bearing paths. */
-  files: string[];
 }
 
 /** The most paths a reason names before it says how many more there are. */
@@ -49,40 +42,33 @@ const MAX_NAMED_FILES = 10;
 /** The PR summary file, which carries no behaviour. */
 const PR_SUMMARY_PATH = /^docs\/archive\/pr-summaries\/pr-summary-\d+\.md$/;
 
-/** Classify a repair's own delta as low-risk or behavioural. */
+/**
+ * Classify a repair's own delta, given the paths it changed, as low-risk or
+ * behavioural. Only "no change" and "only the PR summary file" are low-risk.
+ */
 export function classifyRepairDelta(
   kind: RepairKind,
-  files: readonly RepairDeltaFile[],
+  paths: readonly string[],
 ): RepairDeltaAssessment {
   if (kind === "conflict") {
     return {
       risk: "behavioural",
       reason: "a conflict resolution decides which side's behaviour survives",
-      files: files.filter(isBehaviourBearing).map((f) => f.path),
     };
   }
-  if (files.length === 0) {
-    return { risk: "low", reason: "no change", files: [] };
+  if (paths.length === 0) {
+    return { risk: "low", reason: "no change" };
   }
-  const behavioural = files.filter(isBehaviourBearing).map((f) => f.path);
+  const behavioural = paths.filter((path) => !PR_SUMMARY_PATH.test(path));
   if (behavioural.length === 0) {
-    return {
-      risk: "low",
-      reason: "only whitespace or the PR summary file changed",
-      files: [],
-    };
+    return { risk: "low", reason: "only the PR summary file changed" };
   }
   const named = behavioural.slice(0, MAX_NAMED_FILES).join(", ");
   const more = behavioural.length - MAX_NAMED_FILES;
   return {
     risk: "behavioural",
     reason: `the repair changed ${named}${more > 0 ? ` and ${more} more` : ""}`,
-    files: behavioural,
   };
-}
-
-function isBehaviourBearing(file: RepairDeltaFile): boolean {
-  return file.substantive && !PR_SUMMARY_PATH.test(file.path);
 }
 
 /** The fail-closed assessment: behavioural, so the approval is dismissed. */
@@ -90,7 +76,6 @@ export function failedClosedAssessment(cause: string): RepairDeltaAssessment {
   return {
     risk: "behavioural",
     reason: `the repair delta could not be read: ${cause}`,
-    files: [],
   };
 }
 
@@ -123,29 +108,13 @@ export async function assessRepairDelta(
       }
       return result.value.stdout;
     };
+    // Every content, mode or binary change to a path counts, with no
+    // whitespace filtering. --no-renames lists a moved file's old path too, so
+    // moving code into the summary file is still behavioural.
     const changed = splitNul(
       await read(["diff", "--no-renames", "--name-only", "-z"]),
     );
-    const numstat = await read([
-      "diff",
-      "--no-renames",
-      "-w",
-      "--ignore-blank-lines",
-      "--numstat",
-      "-z",
-    ]);
-    // With --no-renames each -z row is `added\tdeleted\tpath` then NUL.
-    const substantive = new Set<string>();
-    for (const row of splitNul(numstat)) {
-      const first = row.indexOf("\t");
-      const second = row.indexOf("\t", first + 1);
-      if (first < 0 || second < 0) continue;
-      substantive.add(row.slice(second + 1));
-    }
-    return classifyRepairDelta(
-      kind,
-      changed.map((path) => ({ path, substantive: substantive.has(path) })),
-    );
+    return classifyRepairDelta(kind, changed);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return failedClosedAssessment(message.trim().split("\n")[0] ?? message);
@@ -154,11 +123,6 @@ export async function assessRepairDelta(
 
 function splitNul(text: string): string[] {
   return text.split("\0").filter((part) => part !== "");
-}
-
-export interface StaleApprovalDismissal {
-  dismissed: number[];
-  kept: number[];
 }
 
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -217,14 +181,14 @@ export async function dismissStaleApprovalsAfterRepair(options: {
   assessment: RepairDeltaAssessment;
   gh: (args: string[]) => Promise<string>;
   log?: (message: string) => void;
-}): Promise<StaleApprovalDismissal> {
+}): Promise<void> {
   const { repo, prNumber, kind, assessment, gh } = options;
   const log = options.log ?? (() => {});
   if (assessment.risk === "low") {
     log(
       `${repo}#${prNumber}: the approval stands after the ${kind} repair: ${assessment.reason}`,
     );
-    return { dismissed: [], kept: [] };
+    return;
   }
   if (!REPO_PATTERN.test(repo)) {
     throw new Error(`Invalid repository "${repo}"`);
@@ -249,16 +213,12 @@ export async function dismissStaleApprovalsAfterRepair(options: {
       "--slurp",
     ]),
   );
-  const dismissed: number[] = [];
-  const kept: number[] = [];
+  let dismissed = 0;
   for (const review of reviews) {
     if (review.state !== "APPROVED" || !hasReviewMarkerLine(review.body)) {
       continue;
     }
-    if (review.commitId === head) {
-      kept.push(review.id);
-      continue;
-    }
+    if (review.commitId === head) continue;
     const short = review.commitId === null
       ? "an earlier commit"
       : review.commitId.slice(0, 12);
@@ -279,10 +239,9 @@ export async function dismissStaleApprovalsAfterRepair(options: {
       "-f",
       `message=${message}`,
     ]);
-    dismissed.push(review.id);
+    dismissed++;
   }
   log(
-    `${repo}#${prNumber}: dismissed ${dismissed.length} stale fleet approval(s) after the ${kind} repair (Issue #5843)`,
+    `${repo}#${prNumber}: dismissed ${dismissed} stale fleet approval(s) after the ${kind} repair (Issue #5843)`,
   );
-  return { dismissed, kept };
 }

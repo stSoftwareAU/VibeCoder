@@ -422,39 +422,43 @@ repair input.
 The ruleset keeps stale approvals (`dismiss_stale_reviews_on_push: false`), so a
 CI, conflict or review-fix repair pushed onto an already-approved PR could merge
 before the fleet reviewer (`/review-fleet-prs`, rule 8) reviewed what the repair
-changed. After a CI, conflict or review-fix repair, the repair's own delta is
-classified by `worker/deno/lib/repair_delta_review.ts`. The same classification
-runs at four call sites: the babysitter's CI and conflict repairs, the
-worker's CI-fix processor, its merge-conflict processor (when it resolved
-conflicts), and its PR-feedback (review-fix) processor (when it pushed a fix
-to the PR's own head).
+changed. After a pushed repair, the repair's own delta is classified by
+`worker/deno/lib/repair_delta_review.ts`. The babysitter routes every pushed
+repair through that classification: its CI, conflict and review repairs. It
+passes the kind `conflict` when the repair resolved a conflict, `review` when it
+answered reviews, and `ci` otherwise. The same classification runs in the
+worker's CI-fix processor, in its merge-conflict processor (when it resolved
+conflicts), and in its PR-feedback (review-fix) processor (when it pushed to the
+PR's own head).
 
 - A conflict resolution is always behavioural.
-- A repair whose only changes are whitespace or the PR's own
-  `docs/archive/pr-summaries/pr-summary-<N>.md` is low-risk.
-- Anything else is behavioural, including lockfiles, workflows, and test or
-  config files.
+- A repair that changes nothing, or changes nothing but a PR summary file
+  (`docs/archive/pr-summaries/pr-summary-<N>.md`), is low-risk.
+- Any other content change is behavioural, including whitespace-only and
+  formatting-only changes, lockfiles, workflows, and test or config files.
 - A delta that cannot be read is treated as behavioural.
 
 For a behavioural repair the runner dismisses the fleet reviewer's own
-approvals, with a message saying why, so the reviewer's rule-8 delta review runs
-before the PR merges. Only reviews carrying the `/review-fleet-prs` marker are
-dismissed, and human approvals are never touched. An approval at the PR's
-current head is kept. A low-risk repair, or one that pushed nothing, keeps the
-approval and makes no extra GitHub calls. No new check, reviewer, agent call or
-CI run is added. In the babysitter a dismissal failure throws, so the
-pending-publication record retries on the next scan as other publication
-failures do. The worker's own CI-fix, merge-conflict and review-fix processors
-log a failed dismissal as a warning and carry on, so there the approval can
-still stand until the reviewer's rule-8 review of the new head. The #4657
-verifier is unchanged: it still checks the earlier findings before it dismisses
-a change request, and nothing is verified twice.
+approvals, with a message naming the repair's kind and saying why, so the
+reviewer's rule-8 delta review runs before the PR merges. Only APPROVED reviews
+whose body carries the `/review-fleet-prs` marker on its own line are dismissed.
+Approvals without that line, such as human approvals, are kept, and so is an
+approval at the PR's current head. A low-risk repair, or one that pushed
+nothing, keeps the approval and makes no extra GitHub calls. No new check,
+reviewer, agent call or CI run is added. In the babysitter a dismissal failure
+throws, so the pending-publication record retries on the next scan as other
+publication failures do. The worker's own CI-fix, merge-conflict and review-fix
+processors log a failed dismissal as a warning and carry on, so there the
+approval can still stand until the reviewer's rule-8 review of the new head; the
+CI-fix processor still re-arms auto-merge. The #4657 verifier still verifies
+review findings once, before it dismisses a change request; nothing is verified
+twice.
 
 ```mermaid
 flowchart TD
     R["CI, conflict or review-fix repair pushed"] --> C{"Classify the repair's delta"}
-    C -->|"whitespace or own PR summary only"| K["Keep approval, no extra calls"]
-    C -->|"conflict, other change or unreadable"| D["Dismiss fleet approvals not at the current head"]
+    C -->|"no change, or only a PR summary file"| K["Keep approval, no extra calls"]
+    C -->|"conflict, other change or unreadable"| D["Dismiss marked fleet approvals not at the current head"]
     D --> V["Reviewer's rule-8 delta review runs"]
     V --> M["PR merges only after that review"]
 ```

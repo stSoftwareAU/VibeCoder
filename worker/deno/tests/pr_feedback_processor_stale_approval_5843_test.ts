@@ -1,7 +1,7 @@
 /**
  * After a pushed review fix the worker dismisses the fleet reviewer's stale
- * approval when the fix changed behaviour, and carries on when that dismissal
- * fails (Issue #5843).
+ * approval when the fix changed anything but the PR summary file, and carries
+ * on when that dismissal fails (Issue #5843).
  */
 import { assert, assertEquals } from "@std/assert";
 import {
@@ -20,6 +20,7 @@ const BEFORE = "1".repeat(40);
 const HEAD = "2".repeat(40);
 const FLEET_REVIEW_ID = 77;
 const HUMAN_REVIEW_ID = 88;
+const SUMMARY_PATH = "docs/archive/pr-summaries/pr-summary-42.md";
 
 function input(): PrFeedbackInput {
   return {
@@ -32,20 +33,95 @@ function input(): PrFeedbackInput {
   };
 }
 
+/** A review the fake `gh` holds; a valid dismissal flips its `state`. */
+interface FakeReview {
+  id: number;
+  state: string;
+  commit_id: string;
+  body: string;
+}
+
+/** A dismissal the fake accepted: the review it named and its message. */
+interface Dismissal {
+  id: number;
+  message: string;
+}
+
+/**
+ * Reads a write's argv as a dismissal, or names what is wrong with it. A
+ * dismissal is `api -X PUT repos/org/repo/pulls/42/reviews/<id>/dismissals
+ * -f event=DISMISS -f message=<non-empty text>`.
+ */
+function readDismissal(args: string[]): Dismissal {
+  if (args[0] !== "api" || args[1] !== "-X" || args[2] !== "PUT") {
+    throw new Error(
+      `expected "api -X PUT", got "${args.slice(0, 3).join(" ")}"`,
+    );
+  }
+  const path = /^repos\/org\/repo\/pulls\/42\/reviews\/(\d+)\/dismissals$/
+    .exec(args[3] ?? "");
+  if (path === null) {
+    throw new Error(`expected a dismissal path, got "${args[3] ?? ""}"`);
+  }
+  const rest = args.slice(4);
+  const fields: string[] = [];
+  for (let i = 0; i < rest.length; i += 2) {
+    if (rest[i] !== "-f" || rest[i + 1] === undefined) {
+      throw new Error(`expected "-f <field>" at "${rest[i] ?? ""}"`);
+    }
+    fields.push(rest[i + 1]!);
+  }
+  if (fields.length !== 2) {
+    throw new Error(
+      `expected exactly event and message fields, got ${fields.length}`,
+    );
+  }
+  if (!fields.includes("event=DISMISS")) {
+    throw new Error(`expected event=DISMISS, got "${fields.join(" ")}"`);
+  }
+  const message = fields.find((f) => f.startsWith("message="))
+    ?.slice("message=".length) ?? "";
+  if (message.trim() === "") {
+    throw new Error("the dismissal carries no non-empty message");
+  }
+  return { id: Number(path[1]), message };
+}
+
 interface Harness {
   deps: PrFeedbackProcessorDeps;
   ghCalls: string[][];
   warnings: string[];
+  /** The PR's reviews as the fake holds them now. */
+  reviews: FakeReview[];
+  /** Dismissals the fake accepted, in order. */
+  dismissals: Dismissal[];
+  /** Malformed writes the fake refused, each naming what was wrong. */
+  faults: string[];
 }
 
 function harness(tmpDir: string, options: {
-  /** `git diff` answers: the changed paths, and the substantive ones. */
+  /** The paths `git diff` reports as changed. */
   changed: string[];
-  substantive: string[];
   failDismissal?: boolean;
 }): Harness {
   const ghCalls: string[][] = [];
   const warnings: string[] = [];
+  const reviews: FakeReview[] = [
+    {
+      id: FLEET_REVIEW_ID,
+      state: "APPROVED",
+      commit_id: BEFORE,
+      body: `_${REVIEW_MARKER}._`,
+    },
+    {
+      id: HUMAN_REVIEW_ID,
+      state: "APPROVED",
+      commit_id: BEFORE,
+      body: "LGTM",
+    },
+  ];
+  const dismissals: Dismissal[] = [];
+  const faults: string[] = [];
   const logger: Logger = {
     info: () => {},
     warn: (message) => {
@@ -62,28 +138,30 @@ function harness(tmpDir: string, options: {
   const gh = openPrGh((args) => {
     ghCalls.push(args);
     if (args.includes("-X")) {
-      return options.failDismissal
-        ? Promise.reject(new Error("HTTP 422"))
-        : Promise.resolve("{}");
+      let dismissal: Dismissal;
+      try {
+        dismissal = readDismissal(args);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        faults.push(message);
+        return Promise.reject(new Error(message));
+      }
+      const review = reviews.find((r) => r.id === dismissal.id);
+      if (review === undefined) {
+        return Promise.reject(new Error(`no review ${dismissal.id}`));
+      }
+      if (options.failDismissal) {
+        return Promise.reject(new Error("HTTP 422"));
+      }
+      review.state = "DISMISSED";
+      dismissals.push(dismissal);
+      return Promise.resolve("{}");
     }
     if (args[0] === "api" && args[1] === "repos/org/repo/pulls/42") {
       return Promise.resolve(`${HEAD}\n`);
     }
     if (args[0] === "api" && args[1] === "repos/org/repo/pulls/42/reviews") {
-      return Promise.resolve(JSON.stringify([[
-        {
-          id: FLEET_REVIEW_ID,
-          state: "APPROVED",
-          commit_id: BEFORE,
-          body: `_${REVIEW_MARKER}._`,
-        },
-        {
-          id: HUMAN_REVIEW_ID,
-          state: "APPROVED",
-          commit_id: BEFORE,
-          body: "LGTM",
-        },
-      ]]));
+      return Promise.resolve(JSON.stringify([reviews.map((r) => ({ ...r }))]));
     }
     return Promise.resolve("");
   });
@@ -123,16 +201,6 @@ function harness(tmpDir: string, options: {
             value: { code: 0, stdout: nul(options.changed), stderr: "" },
           });
         }
-        if (args[0] === "diff" && args.includes("--numstat")) {
-          return Promise.resolve({
-            ok: true,
-            value: {
-              code: 0,
-              stdout: nul(options.substantive.map((p) => `1\t1\t${p}`)),
-              stderr: "",
-            },
-          });
-        }
         return Promise.resolve({
           ok: true,
           value: { code: 0, stdout: "", stderr: "" },
@@ -162,6 +230,9 @@ function harness(tmpDir: string, options: {
     } as PrFeedbackProcessorDeps,
     ghCalls,
     warnings,
+    reviews,
+    dismissals,
+    faults,
   };
 }
 
@@ -175,57 +246,52 @@ async function withWorkDir(body: (dir: string) => Promise<void>) {
   }
 }
 
-const dismissals = (calls: string[][]) =>
-  calls.filter((c) => c.some((a) => a.endsWith("/dismissals")));
 const reviewCalls = (calls: string[][]) =>
   calls.filter((c) => c.some((a) => a.includes("/pulls/42/reviews")));
+/** Each review as `id:state`, so a test asserts the final states at once. */
+const states = (reviews: FakeReview[]) =>
+  reviews.map((r) => `${r.id}:${r.state}`);
 
 Deno.test("a pushed behavioural review fix dismisses the stale fleet approval", () =>
   withWorkDir(async (dir) => {
-    const h = harness(dir, {
-      changed: ["src/a.ts"],
-      substantive: ["src/a.ts"],
-    });
+    const h = harness(dir, { changed: ["src/a.ts"] });
     const result = await processPrFeedback(input(), h.deps);
     assertEquals(result.ok, true);
     if (!result.ok) return;
     assertEquals(result.value.changesPushed, true);
 
-    const calls = dismissals(h.ghCalls);
-    assertEquals(calls.length, 1);
-    assert(
-      calls[0]!.includes(
-        `repos/org/repo/pulls/42/reviews/${FLEET_REVIEW_ID}/dismissals`,
-      ),
-      JSON.stringify(calls[0]),
-    );
+    assertEquals(h.faults, []);
     assertEquals(
-      h.ghCalls.some((c) =>
-        c.some((a) => a.includes(`/reviews/${HUMAN_REVIEW_ID}`))
-      ),
-      false,
-      "the human approval must not be dismissed",
+      states(h.reviews),
+      [`${FLEET_REVIEW_ID}:DISMISSED`, `${HUMAN_REVIEW_ID}:APPROVED`],
+      "only the fleet approval is dismissed; the human approval stands",
     );
-    const message = calls[0]!.find((a) => a.startsWith("message="));
-    assert(message?.includes("review-fix"), String(message));
+    assertEquals(h.dismissals.map((d) => d.id), [FLEET_REVIEW_ID]);
+    assert(
+      h.dismissals[0]!.message.includes("review-fix repair"),
+      h.dismissals[0]!.message,
+    );
   }));
 
-Deno.test("a pushed whitespace-only review fix keeps the approval and makes no review calls", () =>
+Deno.test("a pushed review fix that changes only the PR summary file keeps the approval and makes no review calls", () =>
   withWorkDir(async (dir) => {
-    const h = harness(dir, { changed: ["src/a.ts"], substantive: [] });
+    const h = harness(dir, { changed: [SUMMARY_PATH] });
     const result = await processPrFeedback(input(), h.deps);
     assertEquals(result.ok, true);
     if (!result.ok) return;
     assertEquals(result.value.changesPushed, true);
-    assertEquals(dismissals(h.ghCalls).length, 0);
+    assertEquals(h.dismissals.length, 0);
     assertEquals(reviewCalls(h.ghCalls).length, 0);
+    assertEquals(
+      states(h.reviews),
+      [`${FLEET_REVIEW_ID}:APPROVED`, `${HUMAN_REVIEW_ID}:APPROVED`],
+    );
   }));
 
 Deno.test("a failed dismissal is logged as a warning and the run carries on", () =>
   withWorkDir(async (dir) => {
     const h = harness(dir, {
       changed: ["src/a.ts"],
-      substantive: ["src/a.ts"],
       failDismissal: true,
     });
     const result = await processPrFeedback(input(), h.deps);
@@ -233,6 +299,11 @@ Deno.test("a failed dismissal is logged as a warning and the run carries on", ()
     if (!result.ok) return;
     assertEquals(result.value.changesPushed, true);
     assertEquals(result.value.processed, true);
+    assertEquals(h.faults, []);
+    assertEquals(
+      states(h.reviews),
+      [`${FLEET_REVIEW_ID}:APPROVED`, `${HUMAN_REVIEW_ID}:APPROVED`],
+    );
     assert(
       h.warnings.some((m) =>
         m.startsWith("Could not dismiss stale fleet approvals") &&

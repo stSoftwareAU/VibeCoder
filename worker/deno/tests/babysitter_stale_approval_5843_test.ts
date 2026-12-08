@@ -1,8 +1,9 @@
 /**
- * A behaviour-bearing CI or conflict repair dismisses the fleet reviewer's
- * stale approval so it re-reviews the repair (Issue #5843). These tests drive
- * the real `finishBabysitterRepair` against a real temp git clone, with fake
- * GitHub and command runners.
+ * A repair that pushed a behavioural delta (CI, merge-conflict or review-fix)
+ * dismisses the fleet reviewer's stale approval so it re-reviews the repair
+ * (Issue #5843). A summary-only or unchanged repair keeps the approval. These
+ * tests drive the real `finishBabysitterRepair` against a real temp git clone,
+ * with fake GitHub and command runners.
  */
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import {
@@ -43,7 +44,9 @@ async function makeClone(
   await git(dir, "config", "user.email", "t@example.com");
   await git(dir, "config", "user.name", "T");
   await git(dir, "config", "commit.gpgsign", "false");
-  await Deno.mkdir(`${dir}/src`, { recursive: true });
+  await Deno.mkdir(`${dir}/${file.slice(0, file.lastIndexOf("/"))}`, {
+    recursive: true,
+  });
   await Deno.writeTextFile(`${dir}/${file}`, base);
   await git(dir, "add", "-A");
   await git(dir, "commit", "-q", "-m", "base");
@@ -95,6 +98,8 @@ async function run(options: {
   kind: "ci" | "conflict" | "review";
   approvals: Approval[];
   reviews?: Reviews;
+  /** The PR is conflicting as well as in the given kind of repair. */
+  conflicting?: boolean;
   /** Resume the publication of an earlier repair that already pushed. */
   resume?: boolean;
   /** Keep the clone for a later run of the same repair. */
@@ -105,6 +110,7 @@ async function run(options: {
 }): Promise<Run> {
   const { clone } = options;
   const pr = makePr(clone, options.kind);
+  if (options.conflicting) pr.mergeable = "CONFLICTING";
   if (options.resume) pr.headRefOid = clone.newHead;
   const record: Run = { puts: [], reviewReads: 0, verifierCalls: 0, pushes: 0 };
   const requested = options.reviews ?? [];
@@ -173,10 +179,15 @@ async function run(options: {
               state: a.state ?? "APPROVED",
               commit_id: a.commit,
               body: a.body ?? MARKER_BODY,
+              user: { login: "fleet-reviewer" },
             }));
-            return Promise.resolve(
-              JSON.stringify([requested.length > 0 ? requested : rows]),
-            );
+            // A review repair's change requests are read alongside the approvals.
+            const changes = requested.map((r) => ({
+              commit_id: clone.oldHead,
+              body: "",
+              ...r,
+            }));
+            return Promise.resolve(JSON.stringify([[...changes, ...rows]]));
           }
           return Promise.reject(new Error(`unexpected gh ${args.join(" ")}`));
         },
@@ -233,15 +244,31 @@ Deno.test("a CI repair that swallows an exception dismisses the stale approval",
   assertEquals(result.verifierCalls, 0);
 });
 
-Deno.test("a whitespace-only CI repair keeps the approval and reads no reviews", async () => {
-  const clone = await makeClone(GOOD, REFORMATTED);
-  const result = await run({
-    clone,
-    kind: "ci",
-    approvals: [{ id: 9, commit: clone.oldHead }],
-  });
+const SUMMARY_PATH = "docs/archive/pr-summaries/pr-summary-77.md";
+
+Deno.test("a summary-only CI repair keeps the approval and makes no review reads", async () => {
+  const clone = await makeClone(
+    "# Summary\n\nOld summary.\n",
+    "# Summary\n\nNew summary.\n",
+    SUMMARY_PATH,
+  );
+  const approvals: Approval[] = [{ id: 9, commit: clone.oldHead }];
+  const result = await run({ clone, kind: "ci", approvals });
+  assertEquals(result.pushes, 1);
   assertEquals(result.puts.length, 0);
   assertEquals(result.reviewReads, 0);
+  assertEquals(approvals[0]!.state, undefined);
+});
+
+Deno.test("a whitespace-only re-indent is routed and dismisses the stale approval", async () => {
+  const clone = await makeClone(GOOD, REFORMATTED);
+  const approvals: Approval[] = [{ id: 9, commit: clone.oldHead }];
+  const result = await run({ clone, kind: "ci", approvals });
+  assertEquals(result.puts.length, 1);
+  assert(
+    result.puts[0]!.includes(`repos/${REPO}/pulls/77/reviews/9/dismissals`),
+  );
+  assertEquals(approvals[0]!.state, "DISMISSED");
 });
 
 Deno.test("a merge-conflict repair dismisses the stale approval", async () => {
@@ -277,21 +304,55 @@ Deno.test("a CI repair never touches a human approval", async () => {
   assertEquals(result.puts.length, 0);
 });
 
-Deno.test("a review-fix repair verifies once and dismisses no stale approval", async () => {
+const CHANGE_REQUEST = {
+  id: 5,
+  state: "CHANGES_REQUESTED",
+  user: { login: "reviewer" },
+  body: "fix it",
+};
+
+Deno.test("a review-fix repair verifies once and dismisses the stale fleet approval", async () => {
   const clone = await makeClone(GOOD, SWALLOWED);
+  const approvals: Approval[] = [{ id: 9, commit: clone.oldHead }];
   const result = await run({
     clone,
     kind: "review",
-    approvals: [],
-    reviews: [{
-      id: 5,
-      state: "CHANGES_REQUESTED",
-      user: { login: "reviewer" },
-      body: "fix it",
-    }] as Reviews,
+    approvals,
+    reviews: [CHANGE_REQUEST] as Reviews,
   });
-  assertEquals(result.puts.length, 0);
   assertEquals(result.verifierCalls, 1);
+  assertEquals(result.puts.length, 1);
+  assert(
+    result.puts[0]!.includes(`repos/${REPO}/pulls/77/reviews/9/dismissals`),
+  );
+  // The change request is never a stale-approval target; only the #4657 flow
+  // may dismiss it, and that flow is a no-op in this run.
+  assert(
+    !result.puts.some((args) => args.some((a) => a.includes("/reviews/5/"))),
+  );
+  assertEquals(approvals[0]!.state, "DISMISSED");
+});
+
+Deno.test("a review repair that also resolves a conflict dismisses the stale approval as a conflict repair", async () => {
+  const clone = await makeClone(GOOD, SWALLOWED);
+  const approvals: Approval[] = [{ id: 9, commit: clone.oldHead }];
+  const result = await run({
+    clone,
+    kind: "review",
+    conflicting: true,
+    approvals,
+    reviews: [CHANGE_REQUEST] as Reviews,
+  });
+  assertEquals(result.puts.length, 1);
+  assert(
+    result.puts[0]!.includes(`repos/${REPO}/pulls/77/reviews/9/dismissals`),
+  );
+  assert(
+    result.puts[0]!.some((arg) =>
+      arg.startsWith("message=") && arg.includes("A merge-conflict repair")
+    ),
+  );
+  assertEquals(approvals[0]!.state, "DISMISSED");
 });
 
 Deno.test("a resumed publication fails closed and dismisses the stale approval", async () => {

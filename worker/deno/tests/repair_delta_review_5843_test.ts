@@ -1,7 +1,8 @@
 /**
  * Repair-delta classification and stale-approval dismissal (Issue #5843).
  * Drives the public entry points: a real temp git repo for the delta read and
- * a fake gh that answers by its arguments for the dismissal.
+ * a stateful fake gh for the dismissal. Outcomes are judged by the reason text
+ * and by the final state of each review the fake holds.
  */
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import {
@@ -15,57 +16,59 @@ import { runGitCommand } from "../lib/git_timeout.ts";
 
 const SUMMARY = "docs/archive/pr-summaries/pr-summary-12.md";
 
-Deno.test("classify: whitespace-only and summary-only repairs are low-risk", () => {
-  assertEquals(
-    classifyRepairDelta("ci", [{ path: "src/a.ts", substantive: false }]).risk,
-    "low",
-  );
-  assertEquals(
-    classifyRepairDelta("ci", [{ path: SUMMARY, substantive: true }]).risk,
-    "low",
-  );
-  assertEquals(classifyRepairDelta("ci", []).risk, "low");
+Deno.test("classify: a summary-only or empty delta is low-risk", () => {
+  assertEquals(classifyRepairDelta("ci", [SUMMARY]), {
+    risk: "low",
+    reason: "only the PR summary file changed",
+  });
+  assertEquals(classifyRepairDelta("ci", []), {
+    risk: "low",
+    reason: "no change",
+  });
 });
 
 Deno.test("classify: look-alike summary paths are behavioural", () => {
-  for (
-    const path of [`${SUMMARY}.bak`, "src/pr-summary-1.md"]
-  ) {
-    const result = classifyRepairDelta("ci", [{ path, substantive: true }]);
+  for (const path of [`${SUMMARY}.bak`, "src/pr-summary-1.md"]) {
+    const result = classifyRepairDelta("ci", [path]);
     assertEquals(result.risk, "behavioural");
-    assertEquals(result.files, [path]);
+    assert(result.reason.includes(path), result.reason);
   }
 });
 
-Deno.test("classify: a mixed delta lists only the substantive path", () => {
-  const result = classifyRepairDelta("ci", [
-    { path: "src/fmt.ts", substantive: false },
-    { path: SUMMARY, substantive: true },
-    { path: "src/port.ts", substantive: true },
-  ]);
+Deno.test("classify: a mixed delta names only the non-summary path", () => {
+  const result = classifyRepairDelta("ci", [SUMMARY, "src/port.ts"]);
   assertEquals(result.risk, "behavioural");
-  assertEquals(result.files, ["src/port.ts"]);
-  assert(result.reason.includes("src/port.ts"));
-  assert(!result.reason.includes("src/fmt.ts"));
+  assert(result.reason.includes("src/port.ts"), result.reason);
+  assert(!result.reason.includes(SUMMARY), result.reason);
 });
 
 Deno.test("classify: reason caps the named paths and counts the rest", () => {
-  const files = Array.from({ length: 13 }, (_, i) => ({
-    path: `src/f${i}.ts`,
-    substantive: true,
-  }));
-  const result = classifyRepairDelta("ci", files);
-  assertEquals(result.files.length, 13);
-  assert(result.reason.includes("and 3 more"));
-  assert(!result.reason.includes("src/f10.ts"));
+  const paths = Array.from({ length: 13 }, (_, i) => `src/f${i}.ts`);
+  const result = classifyRepairDelta("ci", paths);
+  assertEquals(result.risk, "behavioural");
+  assert(result.reason.includes("and 3 more"), result.reason);
+  assert(!result.reason.includes("src/f10.ts"), result.reason);
 });
 
 Deno.test("classify: a conflict repair is behavioural whatever the files", () => {
-  const result = classifyRepairDelta("conflict", [
-    { path: "src/a.ts", substantive: false },
-  ]);
-  assertEquals(result.risk, "behavioural");
-  assert(result.reason.includes("conflict"));
+  for (const paths of [[], [SUMMARY], ["src/a.ts"]]) {
+    const result = classifyRepairDelta("conflict", paths);
+    assertEquals(result.risk, "behavioural");
+    assert(result.reason.includes("conflict"), result.reason);
+  }
+});
+
+Deno.test("classify: a review-fix repair is path-based like a CI repair", () => {
+  assertEquals(classifyRepairDelta("review", [SUMMARY]).risk, "low");
+  assertEquals(classifyRepairDelta("review", ["src/a.ts"]).risk, "behavioural");
+  assertEquals(
+    classifyRepairDelta("review", ["src/a.ts"]),
+    classifyRepairDelta("ci", ["src/a.ts"]),
+  );
+  assertEquals(
+    classifyRepairDelta("review", []),
+    classifyRepairDelta("ci", []),
+  );
 });
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
@@ -97,20 +100,111 @@ async function commitAll(dir: string, message: string): Promise<string> {
   return await git(dir, "rev-parse", "HEAD");
 }
 
-Deno.test("assess: whitespace-only reformat is low, code change is behavioural", async () => {
+Deno.test("assess: a pure re-indent of a TypeScript file is behavioural", async () => {
   await withRepo(async (dir) => {
-    await Deno.writeTextFile(`${dir}/a.ts`, "export const a = 1;\n");
+    const src = "export function f(): number {\n  return 1;\n}\n";
+    await Deno.writeTextFile(`${dir}/a.ts`, src);
     const base = await commitAll(dir, "base");
-    await Deno.writeTextFile(`${dir}/a.ts`, "export  const a =  1;\n\n");
-    const fmt = await commitAll(dir, "fmt");
-    await Deno.writeTextFile(`${dir}/a.ts`, "export const a = 2;\n");
-    const code = await commitAll(dir, "code");
+    await Deno.writeTextFile(`${dir}/a.ts`, src.replaceAll("  ", "    "));
+    const indent = await commitAll(dir, "indent");
 
-    const low = await assessRepairDelta("ci", dir, base, fmt, runGitCommand);
-    assertEquals(low.risk, "low");
-    const high = await assessRepairDelta("ci", dir, fmt, code, runGitCommand);
-    assertEquals(high.risk, "behavioural");
-    assertEquals(high.files, ["a.ts"]);
+    const result = await assessRepairDelta(
+      "ci",
+      dir,
+      base,
+      indent,
+      runGitCommand,
+    );
+    assertEquals(result.risk, "behavioural");
+    assert(result.reason.includes("a.ts"), result.reason);
+  });
+});
+
+Deno.test("assess: a whitespace change inside a string literal is behavioural", async () => {
+  await withRepo(async (dir) => {
+    await Deno.writeTextFile(
+      `${dir}/greet.ts`,
+      'export const greeting = "a b";\n',
+    );
+    const base = await commitAll(dir, "base");
+    await Deno.writeTextFile(
+      `${dir}/greet.ts`,
+      'export const greeting = "ab";\n',
+    );
+    const edited = await commitAll(dir, "edited");
+
+    const result = await assessRepairDelta(
+      "ci",
+      dir,
+      base,
+      edited,
+      runGitCommand,
+    );
+    assertEquals(result.risk, "behavioural");
+    assert(result.reason.includes("greet.ts"), result.reason);
+  });
+});
+
+Deno.test("assess: a Python re-indent is behavioural", async () => {
+  await withRepo(async (dir) => {
+    await Deno.writeTextFile(
+      `${dir}/f.py`,
+      "def f(x):\n    if x:\n        return 1\n    return 0\n",
+    );
+    const base = await commitAll(dir, "base");
+    await Deno.writeTextFile(
+      `${dir}/f.py`,
+      "def f(x):\n  if x:\n    return 1\n  return 0\n",
+    );
+    const reindent = await commitAll(dir, "reindent");
+
+    const result = await assessRepairDelta(
+      "ci",
+      dir,
+      base,
+      reindent,
+      runGitCommand,
+    );
+    assertEquals(result.risk, "behavioural");
+    assert(result.reason.includes("f.py"), result.reason);
+  });
+});
+
+Deno.test("assess: a summary-only change is low-risk", async () => {
+  await withRepo(async (dir) => {
+    await Deno.mkdir(`${dir}/docs/archive/pr-summaries`, { recursive: true });
+    await Deno.writeTextFile(`${dir}/${SUMMARY}`, "# Summary\n\nOriginal.\n");
+    const base = await commitAll(dir, "base");
+    await Deno.writeTextFile(`${dir}/${SUMMARY}`, "# Summary\n\nReworded.\n");
+    const summary = await commitAll(dir, "summary");
+
+    const result = await assessRepairDelta(
+      "ci",
+      dir,
+      base,
+      summary,
+      runGitCommand,
+    );
+    assertEquals(result, {
+      risk: "low",
+      reason: "only the PR summary file changed",
+    });
+  });
+});
+
+Deno.test("assess: no change is low-risk", async () => {
+  await withRepo(async (dir) => {
+    await Deno.writeTextFile(`${dir}/a.ts`, "x\n");
+    const base = await commitAll(dir, "base");
+
+    const result = await assessRepairDelta(
+      "ci",
+      dir,
+      base,
+      base,
+      runGitCommand,
+    );
+    assertEquals(result, { risk: "low", reason: "no change" });
   });
 });
 
@@ -126,7 +220,6 @@ Deno.test("assess: an unknown ref fails closed with git's cause, never throws", 
       runGitCommand,
     );
     assertEquals(result.risk, "behavioural");
-    assertEquals(result.files, []);
     assert(
       result.reason.startsWith("the repair delta could not be read: "),
       result.reason,
@@ -146,6 +239,7 @@ Deno.test("assess: an unknown ref fails closed with git's cause, never throws", 
 
 const HEAD = "a".repeat(40);
 const OLD = "b".repeat(40);
+const MARKER = `_${REVIEW_MARKER}._`;
 
 interface FakeReview {
   id: number;
@@ -154,14 +248,31 @@ interface FakeReview {
   body: string | null;
 }
 
+/**
+ * A stateful fake gh for PR 7. The reviews array is the server state: a
+ * successful PUT to .../reviews/<id>/dismissals carrying -f event=DISMISS and a
+ * message= arg flips that review to DISMISSED in place. With failDismissal
+ * every PUT is rejected and nothing changes.
+ */
 function fakeGh(reviews: FakeReview[], failDismissal = false) {
   const calls: string[][] = [];
   const gh = (args: string[]): Promise<string> => {
     calls.push(args);
     if (args.includes("-X")) {
-      return failDismissal
-        ? Promise.reject(new Error("HTTP 422"))
-        : Promise.resolve("{}");
+      if (failDismissal) return Promise.reject(new Error("HTTP 422"));
+      const path = args[args.indexOf("-X") + 2] ?? "";
+      const id = /^repos\/o\/r\/pulls\/7\/reviews\/(\d+)\/dismissals$/
+        .exec(path)?.[1];
+      const review = reviews.find((r) => String(r.id) === id);
+      const hasEvent = args.includes("event=DISMISS");
+      const hasMessage = args.some((a) => a.startsWith("message="));
+      if (!review || !hasEvent || !hasMessage) {
+        return Promise.reject(
+          new Error(`unexpected dismissal ${args.join(" ")}`),
+        );
+      }
+      review.state = "DISMISSED";
+      return Promise.resolve("{}");
     }
     if (args[1] === "repos/o/r/pulls/7") return Promise.resolve(`${HEAD}\n`);
     if (args[1] === "repos/o/r/pulls/7/reviews") {
@@ -172,10 +283,14 @@ function fakeGh(reviews: FakeReview[], failDismissal = false) {
   return { gh, calls };
 }
 
+/** The final state of each review as "id:state", in order. */
+function states(reviews: FakeReview[]): string[] {
+  return reviews.map((r) => `${r.id}:${r.state}`);
+}
+
 const behavioural: RepairDeltaAssessment = {
   risk: "behavioural",
   reason: "the repair changed src/a.ts",
-  files: ["src/a.ts"],
 };
 
 function run(gh: (a: string[]) => Promise<string>, assessment = behavioural) {
@@ -189,22 +304,30 @@ function run(gh: (a: string[]) => Promise<string>, assessment = behavioural) {
 }
 
 Deno.test("dismiss: a low-risk assessment makes no gh call", async () => {
-  const { gh, calls } = fakeGh([]);
-  const result = await run(gh, classifyRepairDelta("ci", []));
-  assertEquals(result, { dismissed: [], kept: [] });
+  const reviews: FakeReview[] = [
+    { id: 1, state: "APPROVED", commit_id: OLD, body: MARKER },
+  ];
+  const { gh, calls } = fakeGh(reviews);
+  await run(gh, classifyRepairDelta("ci", []));
   assertEquals(calls.length, 0);
+  assertEquals(states(reviews), ["1:APPROVED"]);
 });
 
 Deno.test("dismiss: only a stale fleet approval is dismissed", async () => {
-  const marker = `_${REVIEW_MARKER}._`;
-  const { gh, calls } = fakeGh([
-    { id: 1, state: "APPROVED", commit_id: OLD, body: marker },
-    { id: 2, state: "APPROVED", commit_id: HEAD, body: marker },
+  const reviews: FakeReview[] = [
+    { id: 1, state: "APPROVED", commit_id: OLD, body: MARKER },
+    { id: 2, state: "APPROVED", commit_id: HEAD, body: MARKER },
     { id: 3, state: "APPROVED", commit_id: OLD, body: "LGTM from a human" },
-    { id: 4, state: "CHANGES_REQUESTED", commit_id: OLD, body: marker },
+    { id: 4, state: "CHANGES_REQUESTED", commit_id: OLD, body: MARKER },
+  ];
+  const { gh, calls } = fakeGh(reviews);
+  await run(gh);
+  assertEquals(states(reviews), [
+    "1:DISMISSED",
+    "2:APPROVED",
+    "3:APPROVED",
+    "4:CHANGES_REQUESTED",
   ]);
-  const result = await run(gh);
-  assertEquals(result, { dismissed: [1], kept: [2] });
   const puts = calls.filter((c) => c.includes("-X"));
   assertEquals(puts.length, 1);
   assert(puts[0]!.includes("repos/o/r/pulls/7/reviews/1/dismissals"));
@@ -214,38 +337,41 @@ Deno.test("dismiss: only a stale fleet approval is dismissed", async () => {
 });
 
 Deno.test("dismiss: a review missing commit_id throws naming the field", async () => {
-  const { gh } = fakeGh([
-    { id: 1, state: "APPROVED", body: `_${REVIEW_MARKER}._` },
-  ]);
+  const reviews: FakeReview[] = [{ id: 1, state: "APPROVED", body: MARKER }];
+  const { gh } = fakeGh(reviews);
   await assertRejects(() => run(gh), Error, "commit_id");
+  assertEquals(states(reviews), ["1:APPROVED"]);
 });
 
 Deno.test("dismiss: a null commit_id is stale and dismissed as an earlier commit", async () => {
-  const { gh, calls } = fakeGh([
-    { id: 1, state: "APPROVED", commit_id: null, body: `_${REVIEW_MARKER}._` },
-  ]);
-  const result = await run(gh);
-  assertEquals(result, { dismissed: [1], kept: [] });
+  const reviews: FakeReview[] = [
+    { id: 1, state: "APPROVED", commit_id: null, body: MARKER },
+  ];
+  const { gh, calls } = fakeGh(reviews);
+  await run(gh);
+  assertEquals(states(reviews), ["1:DISMISSED"]);
   const put = calls.find((c) => c.includes("-X"))!;
   const message = put.find((a) => a.startsWith("message="))!;
   assert(message.includes("an earlier commit"), message);
 });
 
 Deno.test("dismiss: a null body on a non-marker review is ignored", async () => {
-  const { gh, calls } = fakeGh([
+  const reviews: FakeReview[] = [
     { id: 1, state: "COMMENTED", commit_id: OLD, body: null },
-  ]);
-  const result = await run(gh);
-  assertEquals(result, { dismissed: [], kept: [] });
+  ];
+  const { gh, calls } = fakeGh(reviews);
+  await run(gh);
+  assertEquals(states(reviews), ["1:COMMENTED"]);
   assertEquals(calls.filter((c) => c.includes("-X")).length, 0);
 });
 
-Deno.test("dismiss: a gh failure on the dismissal propagates", async () => {
-  const { gh } = fakeGh(
-    [{ id: 1, state: "APPROVED", commit_id: OLD, body: `_${REVIEW_MARKER}._` }],
-    true,
-  );
+Deno.test("dismiss: a gh failure on the dismissal propagates and leaves the approval", async () => {
+  const reviews: FakeReview[] = [
+    { id: 1, state: "APPROVED", commit_id: OLD, body: MARKER },
+  ];
+  const { gh } = fakeGh(reviews, true);
   await assertRejects(() => run(gh), Error, "HTTP 422");
+  assertEquals(states(reviews), ["1:APPROVED"]);
 });
 
 Deno.test("dismiss: refuses an invalid repo or PR number", async () => {
@@ -282,38 +408,25 @@ Deno.test("dismiss: a head that is not a commit id throws", async () => {
 });
 
 Deno.test("dismiss: a human approval quoting the marker in prose is not dismissed", async () => {
-  const { gh, calls } = fakeGh([
+  const reviews: FakeReview[] = [
     {
       id: 1,
       state: "APPROVED",
       commit_id: OLD,
       body: `Fine. Reviewed like _${REVIEW_MARKER}._ does, by hand.`,
     },
-  ]);
-  const result = await run(gh);
-  assertEquals(result, { dismissed: [], kept: [] });
+  ];
+  const { gh, calls } = fakeGh(reviews);
+  await run(gh);
+  assertEquals(states(reviews), ["1:APPROVED"]);
   assertEquals(calls.filter((c) => c.includes("-X")).length, 0);
 });
 
-Deno.test("classify: a review-fix repair is delta-based like a CI repair", () => {
-  const whitespace = [{ path: "src/a.ts", substantive: false }];
-  const code = [{ path: "src/a.ts", substantive: true }];
-  assertEquals(classifyRepairDelta("review", whitespace).risk, "low");
-  assertEquals(classifyRepairDelta("review", code).risk, "behavioural");
-  assertEquals(
-    classifyRepairDelta("review", whitespace),
-    classifyRepairDelta("ci", whitespace),
-  );
-  assertEquals(
-    classifyRepairDelta("review", code),
-    classifyRepairDelta("ci", code),
-  );
-});
-
-Deno.test("dismiss: a review-kind dismissal message says review-fix", async () => {
-  const { gh, calls } = fakeGh([
-    { id: 1, state: "APPROVED", commit_id: OLD, body: `_${REVIEW_MARKER}._` },
-  ]);
+Deno.test("dismiss: a review-kind dismissal is dismissed and says review-fix", async () => {
+  const reviews: FakeReview[] = [
+    { id: 1, state: "APPROVED", commit_id: OLD, body: MARKER },
+  ];
+  const { gh, calls } = fakeGh(reviews);
   await dismissStaleApprovalsAfterRepair({
     repo: "o/r",
     prNumber: 7,
@@ -321,6 +434,7 @@ Deno.test("dismiss: a review-kind dismissal message says review-fix", async () =
     assessment: behavioural,
     gh,
   });
+  assertEquals(states(reviews), ["1:DISMISSED"]);
   const put = calls.find((c) => c.includes("-X"))!;
   const message = put.find((a) => a.startsWith("message="))!;
   assert(message.includes("A review-fix repair changed"), message);
