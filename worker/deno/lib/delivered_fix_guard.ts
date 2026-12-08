@@ -169,9 +169,10 @@ const MIN_DELIVERED_LINE_CHARS = 8;
 const MIN_STEM_CHARS = 3;
 /**
  * A value this distinctive (five or more digits, four of them significant once
- * trailing zeros go) is reported wherever it is re-added. A shorter or rounder
- * value, such as an HTTP status or a port, is common enough to recur by
- * coincidence, so it is reported only with a contract match.
+ * trailing zeros go) is reported wherever it is re-added, except in a
+ * recorded-data file, where it needs a contract match (Issue #5851). A shorter
+ * or rounder value, such as an HTTP status or a port, is common enough to recur
+ * by coincidence, so it is reported only with a contract match.
  */
 const MIN_DISTINCTIVE_DIGITS = 5;
 const MIN_DISTINCTIVE_SIGNIFICANT = 4;
@@ -182,6 +183,10 @@ const BOUND_VALUE =
   /(?<![\w$])([A-Za-z_$][\w$]*)\s*(?:=\s*(?!=|>)|:\s*[A-Za-z_$][\w$]*\s*=(?!=|>)|:{1}(?!:)|===?|!==?|<=?|>=?)\s*(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
 const ASSERTED_VALUE =
   /\bassertEquals\s*\(\s*(?:[A-Za-z_$][\w$]*\.)*([A-Za-z_$][\w$]*)\s*,\s*(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
+// A JSON key bound to the value, as in `"NAME": 30840`. A key that is not an
+// identifier, such as `"6. volume"`, never matches.
+const QUOTED_KEY_VALUE =
+  /"([A-Za-z_$][\w$]*)"\s*:\s*"?(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
 const COMMON_WORDS: ReadonlySet<string> = new Set([
   "async",
   "await",
@@ -240,6 +245,15 @@ const EXCLUDED_EXTENSIONS: readonly string[] = [
   ".markdown",
   ".txt",
   ".rst",
+];
+// Recorded data (market data, API recordings) holds many numbers, so a
+// distinctive value recurs there by coincidence (Issue #5851).
+const DATA_EXTENSIONS: readonly string[] = [
+  ".json",
+  ".jsonl",
+  ".ndjson",
+  ".csv",
+  ".tsv",
 ];
 const LOCKFILE_NAMES: ReadonlySet<string> = new Set([
   "deno.lock",
@@ -369,6 +383,12 @@ export function isExcludedPath(path: string): boolean {
   return path.startsWith("docs/");
 }
 
+/** True for a recorded-data file, where a distinctive value is not evidence alone. */
+function isDataPath(path: string): boolean {
+  const lower = path.toLowerCase();
+  return DATA_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
 function splitNul(text: string): string[] {
   return text.split("\0").filter((token) => token.length > 0);
 }
@@ -437,10 +457,13 @@ function isDistinctiveValue(value: string): boolean {
     value.replace(/0+$/, "").length >= MIN_DISTINCTIVE_SIGNIFICANT;
 }
 
-/** Names directly assigned or compared to this value, not arbitrary identifiers. */
+/**
+ * Names directly assigned, compared or asserted to this value, or bound to it
+ * as a quoted JSON key, not arbitrary identifiers.
+ */
 function identifiersOf(text: string, value: string): Set<string> {
   const names = new Set<string>();
-  for (const pattern of [BOUND_VALUE, ASSERTED_VALUE]) {
+  for (const pattern of [BOUND_VALUE, ASSERTED_VALUE, QUOTED_KEY_VALUE]) {
     for (const match of text.matchAll(pattern)) {
       const name = match[1]!;
       if (
@@ -601,9 +624,11 @@ async function branchChangedFiles(
 
 /**
  * True when an added line re-adds an obsolete value as the fix's contract,
- * not by coincidence: the value is distinctive, or the line sits in the fix's
- * own file, restates a line the fix removed, or names what the removed line
- * named.
+ * not by coincidence: the line sits in the fix's own file, or the value is
+ * distinctive and the line is not in a recorded-data file (Issue #5851), or
+ * the line restates a line the fix removed, or names what the removed line
+ * named. In a recorded-data file a distinctive value needs one of the contract
+ * matches.
  */
 function isContractMatch(
   file: DeliveredFile,
@@ -611,7 +636,8 @@ function isContractMatch(
   path: string,
   text: string,
 ): boolean {
-  if (isDistinctiveValue(value) || path === file.path) return true;
+  if (path === file.path) return true;
+  if (isDistinctiveValue(value) && !isDataPath(path)) return true;
   if (file.obsoleteLines.has(text)) return true;
   const names = file.obsoleteValues.get(value);
   if (names === undefined) return false;

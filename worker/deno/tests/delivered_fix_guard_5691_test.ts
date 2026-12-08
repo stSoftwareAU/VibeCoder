@@ -1486,3 +1486,85 @@ Deno.test("a newly delivered report is not exempt merely because its binding dis
     "report(home);",
   );
 });
+
+Deno.test("a recorded data fixture carrying the obsolete value by coincidence is clear (Issue #5851)", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(dir, [
+      {
+        onMain: false,
+        subject: "Record the market volumes",
+        files: {
+          "fixtures/recorded/volumes.json":
+            '{\n  "2026-10-19": {"1. open": "331.67", "4. close": "319.1", "6. volume": "30840"}\n}\n',
+          "fixtures/recorded/volumes.csv":
+            "date,open,close,volume\n2026-10-19,331.67,319.1,30840\n",
+        },
+      },
+      CAP_FIX_STEP,
+    ]);
+
+    expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "clear",
+    );
+  });
+});
+
+Deno.test("a JSON golden binding the obsolete value to the fix's name is still regressed (Issue #5851)", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(dir, [
+      {
+        onMain: false,
+        subject: "Add the golden caps",
+        files: {
+          "fixtures/golden/caps.json": '{\n  "SAFETY_CAP": 30840\n}\n',
+        },
+      },
+      CAP_FIX_STEP,
+    ]);
+
+    const outcome = expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "regressed",
+    );
+    const golden = findingOf(
+      outcome.findings,
+      "restores-obsolete-value",
+      "fixtures/golden/caps.json",
+    );
+    assertEquals(golden.value, "30840");
+  });
+});
+
+Deno.test("the resolution gate passes a tree whose only match is a coincidental data value (Issue #5851)", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(dir, [
+      {
+        onMain: false,
+        subject: "Record the market volumes",
+        files: {
+          "fixtures/recorded/volumes.json":
+            '{\n  "2026-10-19": {"1. open": "331.67", "4. close": "319.1", "6. volume": "30840"}\n}\n',
+          "fixtures/recorded/volumes.csv":
+            "date,open,close,volume\n2026-10-19,331.67,319.1,30840\n",
+        },
+      },
+      CAP_FIX_STEP,
+    ]);
+
+    const verdict = await withDeliveredFixGuard(stubGate(PASSED).gate, {
+      git: realGit(dir),
+      sinceRef,
+      baseRef: "main",
+    })(dir);
+    assertEquals(verdict.status, "passed");
+  });
+});
