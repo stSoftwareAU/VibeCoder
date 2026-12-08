@@ -120,6 +120,7 @@ Provenance numbers this diff adds: #5727 only (this issue).
   `worker/deno/tests/repo_fast_failure_recovery_test.ts::fleet backoff - legacy admin tallies release independent work on restart without deleting history`,
   `::a tally body changed to a repeat clone corruption between the search and the re-read is held, not released`,
   `::describeRepoFastFailureBackOffs - the cycle line names the released hold`,
+  `::fleet backoff - the release names the all-time repository count the decision used, not the in-window count`,
   `worker/deno/tests/run_core_production_deps_fast_failure_test.ts`,
   `worker/deno/tests/repo_fast_failure_tracker_test.ts::formatRepoFastFailureSummary - names a released, unapplied or pending fleet release`
   — reviewer: met — reason: the reviewer's two risks were fixed after review (a
@@ -174,7 +175,7 @@ Provenance numbers this diff adds: #5727 only (this issue).
 ## Test Plan
 
 - `timeout 600 deno test -A` over these files, run on the final head: passed
-  (124 passed, 0 failed):
+  (125 passed, 0 failed):
   - `worker/deno/tests/repo_fast_failure_recovery_test.ts`
   - `worker/deno/tests/repo_fast_failure_tracker_test.ts`
   - `worker/deno/tests/repo_fast_failure_issue_test.ts`
@@ -195,6 +196,12 @@ Provenance numbers this diff adds: #5727 only (this issue).
     keep-last-good replay after a failed search.
   - A later breach then a second release keeps the first record.
   - `describeRepoFastFailureBackOffs` end to end.
+  - The counts a release shows: five admin refusals plus two fleet-authored
+    `setup` failures dated outside the window (in-window count 0, all-time
+    repository count 2). The release record and the health line both say "2
+    repository or unknown failures (threshold 3)" — the count the release
+    decision compares with the threshold. Observed red with the in-window count
+    displayed instead.
   - TDD: the first batch was observed red before implementing (8 failed on
     missing `released` / unequal summary lines); the clone-corruption re-read
     test was observed red (`backedOff` empty) before its fix.

@@ -424,6 +424,48 @@ Deno.test("describeRepoFastFailureBackOffs - the cycle line names the released h
   }
 });
 
+Deno.test("fleet backoff - the release names the all-time repository count the decision used, not the in-window count", async () => {
+  // Two fleet-authored setup failures dated outside the window: the in-window
+  // tally.count is 0 but the all-time tally.repositoryCount the release
+  // decision compares with the threshold is 2. The record and the health
+  // line must both show 2.
+  const outsideWindow = POLICY.windowSeconds + 3600;
+  const comments = [
+    ...ADMIN_REFUSALS(5),
+    event("setup", "git clone failed", "vibe-bot", outsideWindow),
+    event("setup", "git clone failed", "vibe-bot", outsideWindow),
+  ];
+  const counts = "5 admin-only repair refusals scoped to their action, " +
+    "2 repository or unknown failures (threshold 3)";
+  const h = lookup(comments);
+  const workDir = await Deno.makeTempDir();
+  try {
+    const line = await describeRepoFastFailureBackOffs({
+      workDir,
+      nowSeconds: () => NOW,
+      fleetDiagnostics: h.fleet(),
+    });
+    assertEquals(
+      line,
+      `repo-fast-failures: acme/widgets: fleet back-off released — ${counts} (acme/widgets#99)`,
+    );
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+  assertEquals(h.edits.length, 1);
+  assertEquals(
+    h.body(),
+    `${formatRepoFastFailureTallyBody(REPO, POLICY)}\n\n` +
+      `**Back-off released** at 2027-01-15T08:00:00.000Z: ${counts}. The ` +
+      "marker comments remain as evidence. The removed explanation was:\n" +
+      "> **Backed off** at 2027-01-15T08:00:00.000Z: 3 fast failures across " +
+      "the fleet in the last 24 h (threshold 3). Every host now skips " +
+      "acme/widgets until this issue is closed.",
+  );
+  const again = await lookup(comments).scan();
+  assertEquals(again.released.get(REPO)?.repositoryCount, 2);
+});
+
 Deno.test("fleet backoff - malformed or incomplete evidence cannot clear a hold", async () => {
   const admin = event("admin_only_repair", "HTTP 404");
   for (
