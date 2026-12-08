@@ -42,6 +42,7 @@ import { runGitCommand } from "../lib/git_timeout.ts";
 import {
   assessRepairDelta,
   dismissStaleApprovalsAfterRepair,
+  failedClosedAssessment,
 } from "../lib/repair_delta_review.ts";
 import {
   trialMergeAtReviewedHead,
@@ -2100,7 +2101,6 @@ export async function finishBabysitterRepair(
           runGit: deps.runGit ?? runHardenedRepairGit,
           gh,
         });
-        // A CI or conflict repair addresses no review, so nothing is verified.
         // When it pushed behaviour-bearing code, the fleet reviewer's approval
         // of the older head no longer covers it: dismiss it so the reviewer
         // reviews the repaired delta before merge (Issue #5843). A throw keeps
@@ -2110,20 +2110,24 @@ export async function finishBabysitterRepair(
           (expectedHead !== pr.headRefOid || change.pushedByEarlierRepair)
         ) {
           const kind = reason(pr) === "merge conflict" ? "conflict" : "ci";
-          const from = change.pushedByEarlierRepair &&
-              expectedHead === pr.headRefOid
-            ? `${expectedHead}^`
-            : change.checkBaseline !== undefined &&
-                change.checkBaseline !== "HEAD"
+          // A resumed publication no longer knows the repair's own delta, and
+          // `<head>^` needs history a shallow checkout lacks, so fail closed.
+          const from = change.checkBaseline !== undefined &&
+              change.checkBaseline !== "HEAD"
             ? change.checkBaseline
             : pr.headRefOid;
-          const assessment = await assessRepairDelta(
-            kind,
-            repoPath,
-            from,
-            expectedHead,
-            deps.runGit ?? runHardenedRepairGit,
-          );
+          const assessment = change.pushedByEarlierRepair &&
+              expectedHead === pr.headRefOid
+            ? failedClosedAssessment(
+              "the repair's own delta is not known on a resumed publication",
+            )
+            : await assessRepairDelta(
+              kind,
+              repoPath,
+              from,
+              expectedHead,
+              deps.runGit ?? runHardenedRepairGit,
+            );
           await dismissStaleApprovalsAfterRepair({
             repo,
             prNumber: pr.number,
@@ -2133,6 +2137,7 @@ export async function finishBabysitterRepair(
             log: (message) => console.log(message),
           });
         }
+        // A CI or conflict repair addresses no review, so nothing is verified.
         const checked = reviews.length === 0
           ? { verified: reviews, outage: undefined }
           : await reviewsVerifiedAtPublishedHead({

@@ -47,6 +47,7 @@ import {
 import {
   assessRepairDelta,
   dismissStaleApprovalsAfterRepair,
+  failedClosedAssessment,
 } from "./repair_delta_review.ts";
 import { prTitleForGraftQuery } from "./pr_title_read.ts";
 import {
@@ -2695,16 +2696,10 @@ async function _processCiWithHeartbeat(
     // approval of the old head stale, and the ruleset keeps it. Dismiss it so
     // the reviewer reviews the repair. A failure must not block the re-arm
     // below, but it is logged loudly.
-    // SIMPLE-ON-PURPOSE: a CI-fix push that includes a base merge counts the
-    // base's changes in the delta and so classifies behavioural — upgrade when
-    // the processor records the merged base separately from the fix.
+    // SIMPLE-ON-PURPOSE: a CI fix that merged the base counts the base's changes, so classifies behavioural — upgrade when the processor records the merged base apart from the fix
     try {
       const assessment = beforeSha === undefined
-        ? {
-          risk: "behavioural" as const,
-          reason: "the pre-repair head was not captured",
-          files: [],
-        }
+        ? failedClosedAssessment("the pre-repair head was not captured")
         : await assessRepairDelta(
           "ci",
           processorDeps.workDir ?? "",
@@ -2721,8 +2716,8 @@ async function _processCiWithHeartbeat(
         log: (message) => logger.info(message),
       });
     } catch (error) {
-      logger.error(
-        "Could not dismiss stale fleet approvals after a CI repair; the approval may still cover unreviewed code",
+      logger.warn(
+        "Could not dismiss stale fleet approvals after a CI repair; the approval stands, so the PR can merge before /review-fleet-prs reviews the repair (Issue #5843)",
         {
           repo,
           prNumber,

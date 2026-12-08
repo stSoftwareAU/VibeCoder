@@ -15,7 +15,8 @@
  * needed. Human approvals (no fleet marker) are never touched.
  */
 import type { runGitCommand } from "./git_timeout.ts";
-import { REVIEW_MARKER } from "./fleet_review_hold.ts";
+import { hasReviewMarkerLine } from "./fleet_review_hold.ts";
+import { redactSecrets } from "./secret_redaction.ts";
 
 export type RepairKind = "ci" | "conflict";
 
@@ -75,7 +76,8 @@ function isBehaviourBearing(file: RepairDeltaFile): boolean {
   return file.substantive && !PR_SUMMARY_PATH.test(file.path);
 }
 
-function failedClosed(cause: string): RepairDeltaAssessment {
+/** The fail-closed assessment: behavioural, so the approval is dismissed. */
+export function failedClosedAssessment(cause: string): RepairDeltaAssessment {
   return {
     risk: "behavioural",
     reason: `the repair delta could not be read: ${cause}`,
@@ -97,7 +99,7 @@ export async function assessRepairDelta(
   try {
     for (const ref of [from, to]) {
       if (ref === "" || ref.startsWith("-")) {
-        return failedClosed(`refusing the revision "${ref}"`);
+        return failedClosedAssessment(`refusing the revision "${ref}"`);
       }
     }
     const read = async (args: string[]): Promise<string> => {
@@ -137,7 +139,7 @@ export async function assessRepairDelta(
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return failedClosed(message.trim().split("\n")[0] ?? message);
+    return failedClosedAssessment(message.trim().split("\n")[0] ?? message);
   }
 }
 
@@ -241,7 +243,7 @@ export async function dismissStaleApprovalsAfterRepair(options: {
   const dismissed: number[] = [];
   const kept: number[] = [];
   for (const review of reviews) {
-    if (review.state !== "APPROVED" || !review.body.includes(REVIEW_MARKER)) {
+    if (review.state !== "APPROVED" || !hasReviewMarkerLine(review.body)) {
       continue;
     }
     if (review.commitId === head) {
@@ -251,11 +253,11 @@ export async function dismissStaleApprovalsAfterRepair(options: {
     const short = review.commitId === null
       ? "an earlier commit"
       : review.commitId.slice(0, 12);
-    const message = `A ${
+    const message = redactSecrets(`A ${
       kind === "ci" ? "CI" : "merge-conflict"
     } repair changed behaviour-bearing code after this approval of ${short}: ${
       assessment.reason.slice(0, 600)
-    }. The approval no longer covers the repaired code, so /review-fleet-prs reviews what changed since it before the PR merges (Issue #5843).`;
+    }. The approval no longer covers the repaired code, so /review-fleet-prs reviews what changed since it before the PR merges (Issue #5843).`);
     await gh([
       "api",
       "-X",

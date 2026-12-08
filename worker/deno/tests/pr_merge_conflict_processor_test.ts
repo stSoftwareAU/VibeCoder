@@ -18,6 +18,7 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { commitAndPushPending } from "../lib/git_push.ts";
+import { REVIEW_MARKER } from "../lib/fleet_review_hold.ts";
 import {
   commitFile,
   git,
@@ -4215,7 +4216,7 @@ function staleApprovalGh(calls: string[][], failDismissal = false) {
         id: 31,
         state: "APPROVED",
         commit_id: "1".repeat(40),
-        body: "_Automated review by /review-fleet-prs._",
+        body: `_${REVIEW_MARKER}._`,
       }]]));
     }
     return undefined;
@@ -4259,7 +4260,7 @@ Deno.test("processMergeConflict - a failed dismissal is logged and does not fail
   const calls: string[][] = [];
   const errors: string[] = [];
   const logger = { ...makeSilentLogger() };
-  logger.error = (message: string) => {
+  logger.warn = (message: string) => {
     errors.push(message);
   };
   const { result } = await runProcessor(

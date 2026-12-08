@@ -2261,8 +2261,8 @@ async function resolveConflict(
         log: (message) => logger.info(message),
       });
     } catch (error) {
-      logger.error(
-        "Could not dismiss stale fleet approvals after a conflict repair; the approval may still cover unreviewed code",
+      logger.warn(
+        "Could not dismiss stale fleet approvals after a conflict repair; the approval stands, so the PR can merge before /review-fleet-prs reviews the resolution (Issue #5843)",
         {
           repo,
           prNumber,

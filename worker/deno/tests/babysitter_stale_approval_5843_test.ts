@@ -91,9 +91,12 @@ async function run(options: {
   kind: "ci" | "conflict" | "review";
   approvals: Approval[];
   reviews?: Reviews;
+  /** Resume the publication of an earlier repair that already pushed. */
+  resume?: boolean;
 }): Promise<Run> {
   const { clone } = options;
   const pr = makePr(clone, options.kind);
+  if (options.resume) pr.headRefOid = clone.newHead;
   const record: Run = { puts: [], reviewReads: 0, verifierCalls: 0 };
   const requested = options.reviews ?? [];
   const exchange = await createExchangeDir("babysitter-5843-");
@@ -108,7 +111,7 @@ async function run(options: {
         renewalFailed: () => false,
         runCommand: (command, args) => {
           if (command === "git" && args[0] === "status") {
-            return Promise.resolve(" M x");
+            return Promise.resolve(options.resume ? "" : " M x");
           }
           if (command === "git" && args[0] === "rev-parse") {
             return Promise.resolve(clone.newHead);
@@ -173,7 +176,10 @@ async function run(options: {
           );
         },
       },
-      { exchange },
+      {
+        exchange,
+        ...(options.resume ? { pushedByEarlierRepair: true } : {}),
+      },
     );
   } finally {
     await Deno.remove(exchange, { recursive: true });
@@ -260,4 +266,18 @@ Deno.test("a review-fix repair verifies once and dismisses no stale approval", a
   });
   assertEquals(result.puts.length, 0);
   assertEquals(result.verifierCalls, 1);
+});
+
+Deno.test("a resumed publication fails closed and dismisses the stale approval", async () => {
+  const clone = await makeClone(GOOD, REFORMATTED);
+  const result = await run({
+    clone,
+    kind: "ci",
+    resume: true,
+    approvals: [{ id: 9, commit: clone.oldHead }],
+  });
+  assertEquals(result.puts.length, 1);
+  assert(
+    result.puts[0]!.includes(`repos/${REPO}/pulls/77/reviews/9/dismissals`),
+  );
 });

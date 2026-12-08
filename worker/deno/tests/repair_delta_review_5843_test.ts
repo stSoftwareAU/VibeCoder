@@ -140,6 +140,7 @@ Deno.test("assess: an unknown ref fails closed with git's cause, never throws", 
       runGitCommand,
     );
     assertEquals(dashed.risk, "behavioural");
+    assert(dashed.reason.includes("refusing the revision"), dashed.reason);
   });
 });
 
@@ -214,14 +215,14 @@ Deno.test("dismiss: only a stale fleet approval is dismissed", async () => {
 
 Deno.test("dismiss: a review missing commit_id throws naming the field", async () => {
   const { gh } = fakeGh([
-    { id: 1, state: "APPROVED", body: REVIEW_MARKER },
+    { id: 1, state: "APPROVED", body: `_${REVIEW_MARKER}._` },
   ]);
   await assertRejects(() => run(gh), Error, "commit_id");
 });
 
 Deno.test("dismiss: a null commit_id is stale and dismissed as an earlier commit", async () => {
   const { gh, calls } = fakeGh([
-    { id: 1, state: "APPROVED", commit_id: null, body: REVIEW_MARKER },
+    { id: 1, state: "APPROVED", commit_id: null, body: `_${REVIEW_MARKER}._` },
   ]);
   const result = await run(gh);
   assertEquals(result, { dismissed: [1], kept: [] });
@@ -241,7 +242,7 @@ Deno.test("dismiss: a null body on a non-marker review is ignored", async () => 
 
 Deno.test("dismiss: a gh failure on the dismissal propagates", async () => {
   const { gh } = fakeGh(
-    [{ id: 1, state: "APPROVED", commit_id: OLD, body: REVIEW_MARKER }],
+    [{ id: 1, state: "APPROVED", commit_id: OLD, body: `_${REVIEW_MARKER}._` }],
     true,
   );
   await assertRejects(() => run(gh), Error, "HTTP 422");
@@ -256,8 +257,7 @@ Deno.test("dismiss: refuses an invalid repo or PR number", async () => {
       kind: "ci",
       assessment: behavioural,
       gh,
-    })
-  );
+    }), Error, "Invalid repository");
   await assertRejects(() =>
     dismissStaleApprovalsAfterRepair({
       repo: "o/r",
@@ -265,6 +265,24 @@ Deno.test("dismiss: refuses an invalid repo or PR number", async () => {
       kind: "ci",
       assessment: behavioural,
       gh,
-    })
-  );
+    }), Error, "Invalid PR number");
+});
+
+Deno.test("dismiss: a head that is not a commit id throws", async () => {
+  const gh = (_args: string[]): Promise<string> => Promise.resolve("oops\n");
+  await assertRejects(() => run(gh), Error, "is not a commit id");
+});
+
+Deno.test("dismiss: a human approval quoting the marker in prose is not dismissed", async () => {
+  const { gh, calls } = fakeGh([
+    {
+      id: 1,
+      state: "APPROVED",
+      commit_id: OLD,
+      body: `Fine. Reviewed like _${REVIEW_MARKER}._ does, by hand.`,
+    },
+  ]);
+  const result = await run(gh);
+  assertEquals(result, { dismissed: [], kept: [] });
+  assertEquals(calls.filter((c) => c.includes("-X")).length, 0);
 });

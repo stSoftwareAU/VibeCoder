@@ -50,10 +50,10 @@ function harness(tmpDir: string, options: {
   let autoMerge = 0;
   const logger: Logger = {
     info: () => {},
-    warn: () => {},
-    error: (message) => {
+    warn: (message) => {
       errors.push(message);
     },
+    error: () => {},
     debug: () => {},
     security: () => {},
     skipReason: () => {},
@@ -222,7 +222,7 @@ Deno.test("an uncaptured pre-repair head fails closed to a dismissal", () =>
     assertEquals(puts(h.ghCalls).length, 1);
   }));
 
-Deno.test("a failed dismissal is logged as an error and auto-merge is still re-armed", () =>
+Deno.test("a failed dismissal is logged as a warning and auto-merge is still re-armed", () =>
   withWorkDir(async (dir) => {
     const h = harness(dir, {
       changed: ["src/a.ts"],
@@ -233,7 +233,8 @@ Deno.test("a failed dismissal is logged as an error and auto-merge is still re-a
     assertEquals(result.ok, true);
     assert(
       h.errors.some((m) =>
-        m.startsWith("Could not dismiss stale fleet approvals")
+        m.startsWith("Could not dismiss stale fleet approvals") &&
+        m.includes("the approval stands")
       ),
       JSON.stringify(h.errors),
     );
