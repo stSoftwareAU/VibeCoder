@@ -3,13 +3,14 @@
   "chunk": "top-up-5751",
   "title": "top-up: configured dependency release age",
   "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5751",
-  "definition": "modules added for configured release-age reading and bounded native Cargo selection for issue #5751",
+  "definition": "modules added for configured release-age reading, bounded native Cargo selection and the CI-fix dependency-age incident ledger for issue #5751",
   "status": "claimed",
   "paths": [
     "worker/deno/lib/configured_dependency_age.ts",
     "worker/deno/lib/cargo_age_selection.ts",
     "worker/deno/lib/bump_cargo_selection.ts",
-    "worker/deno/lib/dependency_age_workflow_scanner.ts"
+    "worker/deno/lib/dependency_age_workflow_scanner.ts",
+    "worker/deno/lib/dependency_incident_ledger.ts"
   ],
   "sweptAt": "73ce4e13545fa73b37da3beeac43cc4003e7d980"
 }
