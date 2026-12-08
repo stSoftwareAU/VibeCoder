@@ -118,8 +118,9 @@ existing test was edited.
   (`worker/deno/tests/milestone_resolution_gate_test.ts`,
   `worker/deno/tests/milestone_gate_wedge_test.ts` and six others): 149 passed,
   0 failed.
-- `./quality.sh` ran for 1700s on this host and was stopped by that bound
-  before the Deno test stage reported. The 20 stages that finished all passed
-  (including completeness checks, semgrep, gitleaks, markdownlint and mermaid).
-
-<!-- vibe-quality-gate-skipped reason="./quality.sh did not finish within the 1700s bound on this host; every stage that reported passed, and the targeted fmt, lint, check and unit suites above passed. The worker re-runs the gate before the PR is raised." -->
+- `./quality.sh < /dev/null` on the final head: `Result: PASSED (with skipped
+  checks)`. Every stage that ran passed, including `deno tests` (2243s), `deno lint`,
+  `deno type check`, `deno fmt`, semgrep, gitleaks, markdownlint and mermaid.
+  Two stages were skipped by the gate itself, both for tools this host lacks:
+  `config integration` (no `.config.json`) and `checkov` (not installed; the
+  CI checkov job is the authoritative run).
