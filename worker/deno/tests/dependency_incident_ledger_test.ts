@@ -727,7 +727,10 @@ Deno.test("baseDependencyChangeCheck reads the compare API and fails open", asyn
   assertEquals(await check("ahead\n2\nsrc/a.ts\nREADME.md\n"), false);
   assertEquals(await check("ahead\n2\nsrc/a.ts\nweb/pnpm-lock.yaml\n"), true);
   // GitHub reports the old path separately for a rename.
-  assertEquals(await check("ahead\n1\narchive/old-lock.txt\nweb/pnpm-lock.yaml\n"), true);
+  assertEquals(
+    await check("ahead\n1\narchive/old-lock.txt\nweb/pnpm-lock.yaml\n"),
+    true,
+  );
   assertEquals(await check("ahead\n1\nsrc/new.ts\nsrc/old.ts\n"), false);
   assertEquals(await check("ahead\n2\nsrc/a.ts\n"), true);
   assertEquals(await check("ahead\n0\n"), true);
