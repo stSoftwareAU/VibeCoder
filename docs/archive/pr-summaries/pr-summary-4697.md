@@ -45,18 +45,19 @@ flowchart LR
   Deno fmt and lint, and a direct Deno check that meets the milestone gate's
   read-only criteria, including a qualifying `check` task. Other commands
   require a writable checkout; checks refused by that probe or by a stale Deno
-  lockfile write refusal are left to CI when another check ran. The cargo target
-  write check still runs, and a private target it asks for is placed under the
-  clone root's `.vibe-fast-check-target` on the work volume: `/var/tmp` is a
-  noexec scratch mount on Docker and Podman, while `agent` cannot create a
-  directory under a sub-directory project, so the default `.vibe-cargo-target`
-  there would fail the build and charge a repair round (verifier finding).
-  `spawnFastCheck` takes an `environment` seam (`source`, `trimRefused`) so the
-  test can reach that path regardless of the host's trim verdict. The fallback
-  root is provisioned by the worker; a provisioning failure defers the check.
-  Trim-refused placement retains its separate ephemeral root. Main uses the
-  replacement `readOnlyCheckout` option for its milestone gate; the fast checks
-  now use that same option.
+  lockfile write refusal are left to CI when another check ran.
+  The cargo target write check still runs, and a private target it asks for is
+  placed under the clone root's `.vibe-fast-check-target` on the work volume:
+  `/var/tmp` is a noexec scratch mount on Docker and Podman, while `agent`
+  cannot create a directory under a sub-directory
+  project, so the default `.vibe-cargo-target` there would fail the build and
+  charge a repair round (verifier finding). `spawnFastCheck` takes an
+  `environment` seam (`source`, `trimRefused`) so the test can reach that path
+  regardless of the host's trim verdict. The fallback root is provisioned by
+  the worker; a provisioning failure defers the check. Trim-refused placement
+  retains its separate ephemeral root. Main uses the replacement
+  `readOnlyCheckout` option for its milestone gate; the fast checks now use
+  that same option.
 - A probe failure is told apart from a removed manifest by asking the worker
   whether the planned manifest is a file: absent means a failing check, present
   means an access fault (thrown, so unverified).
@@ -80,15 +81,14 @@ Backend change; no UI file is touched. The real-sudo test in
 
 ## Test Plan
 
-- PR #4795 review follow-up: the obsolete deferral of write-requiring checks in
-  unwritable projects is replaced by leaving those checks to CI when another
+- PR #4795 review follow-up: the obsolete deferral of write-requiring checks
+  in unwritable projects is replaced by leaving those checks to CI when another
   check ran. Other access faults and runs with no completed checks remain
   unverified. Coverage:
   `worker/deno/tests/merge_fast_checks_access_4697_test.ts::merge checks: nested write-requiring Deno and Cargo checks are left to CI`,
   `worker/deno/tests/merge_fast_checks_access_4697_test.ts::merge checks: unwritable project leaves a writing check to CI`,
   `worker/deno/tests/merge_fast_checks_access_4697_test.ts::merge checks: no runnable checks remains unverified`,
-  and
-  `worker/deno/tests/merge_fast_checks_access_4697_test.ts::merge checks: a stale Deno lockfile permission refusal is left to CI`.
+  and `worker/deno/tests/merge_fast_checks_access_4697_test.ts::merge checks: a stale Deno lockfile permission refusal is left to CI`.
   The first and last regressions failed before the fix. The milestone gate is
   the related policy and its lockfile refusal classifier is reused.
 
@@ -117,11 +117,11 @@ Backend change; no UI file is touched. The real-sudo test in
   `unverified`/`deferred` test red; always throwing for an absent manifest
   turned the missing-manifest test red. Setting the former
   `requireWritableCheckout` option to `true` in `spawnFastCheck` turned both
-  sub-directory Deno tests red (`probe 3`). Dropping the clone-root target
-  override made the cargo sub-directory real-sudo test fail with permission
-  denied. The original fake-spawn fixture used the clone root as the project
-  directory and did not distinguish the fallback; it now uses a nested project.
-  All changes restored.
+  sub-directory Deno tests red (`probe 3`).
+  Dropping the clone-root target override made the cargo sub-directory
+  real-sudo test fail with permission denied. The original fake-spawn fixture
+  used the clone root as the project directory and did not distinguish the
+  fallback; it now uses a nested project. All changes restored.
 - Edited existing tests: `tests/merge_fast_checks_test.ts` gained `isProbeCall`
   and `probePassed` helpers and the "isolates credentials" test returns early
   for the probe call. `tests/merge_fast_checks_credentials_4705_test.ts`:
@@ -148,12 +148,10 @@ Backend change; no UI file is touched. The real-sudo test in
 - PR #4795 review: the obsolete `/var/tmp` private target could not execute
   Cargo binaries on Docker and Podman. The replacement lives under the clone
   root on the work volume, retaining per-account isolation and support for
-  unwritable nested projects.
-  `worker/deno/tests/merge_fast_checks_access_4697_test.ts::merge checks: the private target on the work volume is outside noexec scratch mounts`
+  unwritable nested projects. `worker/deno/tests/merge_fast_checks_access_4697_test.ts::merge checks: the private target on the work volume is outside noexec scratch mounts`
   checks the configured scratch mounts; the private-target and real-sudo nested
   project tests cover selection and access. Both default runners pass the clone
-  root through to the spawn. No other copy of this target-selection rule was
-  found.
+  root through to the spawn. No other copy of this target-selection rule was found.
 - PR #4795 follow-up: the obsolete shared root override also redirected
   trim-refused builds to the persistent clone. The separate private fallback
   keeps trim-refused builds on the ephemeral root and provisions the clone-root
@@ -173,15 +171,14 @@ Backend change; no UI file is touched. The real-sudo test in
   and the private-target selection test, which verifies the provisioned mode.
   The ownership regression failed before the fix. No other copy of this
   clone-root provisioning rule was found.
-- PR #4795 access follow-up: the obsolete assumption that every check reads only
-  is replaced by per-command write probes; safe read-only checks still run in
-  unwritable projects. The fast target no longer shares the milestone target
+- PR #4795 access follow-up: the obsolete assumption that every check reads
+  only is replaced by per-command write probes; safe read-only checks still run
+  in unwritable projects. The fast target no longer shares the milestone target
   that an agent can own. Coverage:
   `worker/deno/tests/merge_fast_checks_access_4697_test.ts::merge checks: write requirements follow each command`,
   `worker/deno/tests/merge_fast_checks_access_4697_test.ts::merge checks: unwritable project leaves a writing check to CI`,
   `worker/deno/tests/merge_fast_checks_access_4697_test.ts::merge checks: a stale Deno lockfile permission refusal is left to CI`,
-  and
-  `worker/deno/tests/merge_fast_checks_access_4697_test.ts::merge checks: milestone cargo target does not block fast target`.
+  and `worker/deno/tests/merge_fast_checks_access_4697_test.ts::merge checks: milestone cargo target does not block fast target`.
   The milestone gate is the other copy of the Deno read-only rule; its helper
   and lockfile refusal classifier are reused. The three access and target
   regressions failed before the fix. The real-sudo nested-project fixtures now
@@ -190,8 +187,7 @@ Backend change; no UI file is touched. The real-sudo test in
   read-only checks run in a readable project and use a writable private cargo
   target, is covered by
   `worker/deno/tests/merge_fast_checks_access_4697_test.ts::real sudo: a project the agent can read but not write runs its fast check instead of being deferred (Issue #4782)`
-  and
-  `worker/deno/tests/merge_fast_checks_access_4697_test.ts::merge checks: a cargo check in a readable, unwritable sub-directory project gets a private target the account can write (Issue #4782)`.
+  and `worker/deno/tests/merge_fast_checks_access_4697_test.ts::merge checks: a cargo check in a readable, unwritable sub-directory project gets a private target the account can write (Issue #4782)`.
 
 ## Not done
 

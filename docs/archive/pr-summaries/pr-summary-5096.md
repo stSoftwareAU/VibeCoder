@@ -219,16 +219,16 @@ with or without --force; failed reads or over-limit bodies fail loud.
 The handler now forwards the verified wrapper body to the test-audit runner,
 which includes its requested scope inside the shared prompt trust boundary.
 Route tests execute the real handler and template with only external GitHub,
-clone/claim and agent boundaries faked. They assert findings and wrapper
-closure, and lose those findings if repository, scope or deadline is dropped.
-The old unconditional handler stub and call-count assertions were replaced. The
-redundant security-route stub test was removed; real security scheduling remains
-covered by the existing cadence tests. Picker tests now run the real weighted
-picker through the filing command and assert filed records.
+clone/claim and agent boundaries faked. They assert findings and wrapper closure,
+and lose those findings if repository, scope or deadline is dropped. The old
+unconditional handler stub and call-count assertions were replaced. The redundant
+security-route stub test was removed; real security scheduling remains covered
+by the existing cadence tests. Picker tests now run the real weighted picker
+through the filing command and assert filed records.
 
-The existing-wrapper regression fails on the old sweep. The focused suite of 133
-route, template, sweep and command tests passes, as does type checking of the
-production composition. Validation uses Deno 2.9.8 with a temporary cached
+The existing-wrapper regression fails on the old sweep. The focused suite of
+133 route, template, sweep and command tests passes, as does type checking of
+the production composition. Validation uses Deno 2.9.8 with a temporary cached
 standard-library import map because direct JSR downloads fail in this host.
 Repository dependency files are unchanged; hosted CI and fresh review remain
 required.
@@ -242,13 +242,12 @@ conservative scope decision, not an attempt to parse arbitrary prose as paths.
 
 Route tests now execute the production scan runner and budget, faking only
 external clone, GitHub, doc-process and agent boundaries. An unrelated public
-symbol returned by the doc process cannot enter a requested audit's prompt; a
-separate unscoped case proves the pre-pass still discovers it. Findings and
+symbol returned by the doc process cannot enter a requested audit's prompt;
+a separate unscoped case proves the pre-pass still discovers it. Findings and
 wrapper closure depend on the actual prompt, repository and bounded execution
 options. The authorised-route regressions fail with unconditional discovery
 restored and pass after the fix. Cadence tests now use the real weighted picker.
-All 100 tests in the opt-in route/filing, template, budget and route suites
-pass.
+All 100 tests in the opt-in route/filing, template, budget and route suites pass.
 
 ## Audit workflow CI repair
 

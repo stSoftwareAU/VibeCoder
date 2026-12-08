@@ -37,8 +37,8 @@ Version bump: `VERSION` is not changed by this PR.
   (including spaces before the full stop), plus the closing keywords the issue
   names. Recognising code-formatted or wrapped references is owned by #4808, not
   here.
-- `docs/CONFIGURATION.md` and `docs/INTERNALS.md` describe the linkage isolation
-  and the warning and gate reporting for files over the cap.
+- `docs/CONFIGURATION.md` and `docs/INTERNALS.md` describe the linkage
+  isolation and the warning and gate reporting for files over the cap.
 
 ### Undiscoverable Facts
 
@@ -110,5 +110,5 @@ Backend only. `worker/deno/tests/repo_formatters_4129_test.ts` runs the real
 - `./quality.sh`: lint, type check, fmt and markdownlint passed. The parallel
   test stage aborted on this macOS host when Deno 2.9.0 panicked over test
   permission pledges, so the serial stage did not run. The base commit's PR
-  #4938 passed CI. Semgrep was unavailable and Checkov did not match the CI pin;
-  both local stages skipped. CI runs these checks on the pushed head.
+  #4938 passed CI. Semgrep was unavailable and Checkov did not match the CI
+  pin; both local stages skipped. CI runs these checks on the pushed head.

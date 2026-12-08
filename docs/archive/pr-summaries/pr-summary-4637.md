@@ -90,13 +90,13 @@ flowchart TD
   the finding outstanding until publication is verified — evidence:
   `worker/deno/tests/fleet_pr_babysitter_test.ts::a failed description edit keeps reviews open, and a retry at the same head publishes and dismisses`
   — reviewer: met
-- **partial** — On a no-code-change repair, publish only a supportable
-  correction; a proposal is data, not authority — evidence:
+- **partial** — On a no-code-change repair, publish only a supportable correction; a
+  proposal is data, not authority — evidence:
   `worker/deno/tests/fleet_pr_babysitter_test.ts::a repair with no code change withholds the close after the sync and dismisses last`
   — reviewer: partial — reason: that test has an earlier push. When nothing was
   pushed and no committed summary exists, proposal prose is still published and
-  reviews dismissed without verifying its claims, although the close is
-  withheld. The remaining path is covered by
+  reviews dismissed without verifying its claims, although the close is withheld.
+  The remaining path is covered by
   `worker/deno/tests/fleet_pr_babysitter_test.ts::with nothing pushed and no committed summary, a proposal is published through the guard and never closes the issue (PR #4779 review)`.
 - **met** — Marker-less body, marker-bearing stale digest and summary-only
   repair are updated before the repair is reported complete — evidence:

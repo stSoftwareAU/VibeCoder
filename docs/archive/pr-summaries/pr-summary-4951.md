@@ -142,13 +142,13 @@ flowchart LR
 - Tests at head:
   `worker/deno/tests/fleet_pr_prefetch_draft_ci_scan_4951_test.ts` (6 tests at
   head), `worker/deno/tests/pr_maintenance_draft_ci_4951_test.ts` (4 tests at
-  head), `worker/deno/tests/draft_ci_by_design_4951_test.ts` (7 tests at head,
-  the last being the check-run pagination regression; after the #5030 review
-  they assert which checks are kept and dropped, not how often the skipped list
-  is read), one added to `worker/deno/tests/pr_bot_lookup_test.ts`, and one
-  added to `worker/deno/tests/issue_query_test.ts` (`fetchAllOpenPRs` carries
-  `isDraft` only when `gh` reported a boolean; red when the `typeof` condition
-  at `issue_query.ts:1289` is negated).
+  head), `worker/deno/tests/draft_ci_by_design_4951_test.ts` (7 tests at head, the
+  last being the check-run pagination regression; after the #5030 review they
+  assert which checks are kept and dropped, not how often the skipped list is
+  read), one added to `worker/deno/tests/pr_bot_lookup_test.ts`, and one added to
+  `worker/deno/tests/issue_query_test.ts` (`fetchAllOpenPRs` carries `isDraft`
+  only when `gh` reported a boolean; red when the `typeof` condition at
+  `issue_query.ts:1289` is negated).
 - Red checks (each flip run on the head tests, then restored):
   - `pr.isDraft === true` forced false in `findFailedCiChecks`: 3 tests red.
   - skipped read changed to `["failure"]`: 1 test red.
@@ -160,8 +160,8 @@ flowchart LR
 - Branch outcomes: `gate` dropped by name (`draft_ci_by_design_4951_test.ts`);
   needs all skipped dropped; a need that ran kept (operand `every` flipped to
   `some`); no `needs:` entry kept; no topology kept; a real failure kept beside
-  a dropped `gate` and dropped aggregators; draft with a real job failure
-  returned (`fleet_pr_prefetch_draft_ci_scan_4951_test.ts`); ready PR unaffected
+  a dropped `gate` and dropped aggregators; draft with a real job failure returned
+  (`fleet_pr_prefetch_draft_ci_scan_4951_test.ts`); ready PR unaffected
   (positive controls). The bot door's `isDraft` is covered by
   `pr_bot_lookup_test.ts`; an unreadable skipped-check read keeps the check for
   the fixer (`pr_maintenance_draft_ci_4951_test.ts`, no red flip run: it pins
@@ -188,8 +188,8 @@ deep, not transitively.
   `check-runs?per_page=100` with `--paginate` and combines the pages with the
   existing `parseJsonArrayPages` helper. A regression in
   `draft_ci_by_design_4951_test.ts` puts the second skipped dependency on page
-  two: the draft-only aggregator is dropped and the real failing job remains. It
-  fails before the fix.
+  two: the draft-only aggregator is dropped and the real failing job remains.
+  It fails before the fix.
 - The `gh` fake in `pr_maintenance_bot_prs_test.ts` matched only the bare
   `/check-runs` path; its regex now also accepts the `?per_page=100` query the
   paged read sends, as GitHub's endpoint does. Without it the fake answered

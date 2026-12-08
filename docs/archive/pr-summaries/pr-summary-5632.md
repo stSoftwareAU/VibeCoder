@@ -9,8 +9,8 @@ attempts at the same stage. Manual and fleet pickups use the same claim path.
 ### Intent and Rationale
 
 A recovery notice proves the assignment was released. It cannot identify the
-last operation or establish whether the model ran. The wrapper now records each
-stage before it starts and each completed review batch afterwards.
+last operation or establish whether the model ran. The wrapper now records
+each stage before it starts and each completed review batch afterwards.
 
 ### Essential Design Decisions
 
@@ -23,14 +23,14 @@ stage before it starts and each completed review batch afterwards.
 
 ### Undiscoverable Facts
 
-The operator observed repeated recovery notices without a timeout report. The
-cause of those individual interruptions is unknown.
+The operator observed repeated recovery notices without a timeout report.
+The cause of those individual interruptions is unknown.
 
 ## Evidence
 
 The two-checkout fixture finds one duplicate from the parent and zero from the
-target checkout. The interrupted six-candidate fixture completes the first five,
-interrupts the final batch and makes one model call on resume.
+target checkout. The interrupted six-candidate fixture completes the first
+five, interrupts the final batch and makes one model call on resume.
 
 Read and updated the operator manual in `docs/DUPLICATED-KNOWLEDGE-SCAN.md`.
 

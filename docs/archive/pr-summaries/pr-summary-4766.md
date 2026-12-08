@@ -65,8 +65,8 @@ flowchart TD
   `claude`. The new regression failed before the fix and passes now, asserting
   Codex, preserved environment and zero status probes/credential exports.
 - The unchanged `provider_auto_runtime` and `review_round` suites passed
-  together: 32 tests. An earlier combined targeted run passed 137 tests across
-  11 files, including the classifier and completeness regression suites.
+  together: 32 tests. An earlier combined targeted run passed 137 tests across 11
+  files, including the classifier and completeness regression suites.
 - `deno task check:manifests < /dev/null`: 848 passed, 0 failed, 1 ignored,
   across 55 completeness files. Literal classifier examples live in a focused
   suite so the manifest test retains its completeness-family membership.
@@ -83,8 +83,7 @@ flowchart TD
   integration was skipped because no local config was available; Checkov was
   skipped because neither a pinned binary nor image was available.
 - The earlier `pr-summary-check` validated closure and review provenance.
-  Freshness for this uncommitted revision is checked after the babysitter
-  commits.
+  Freshness for this uncommitted revision is checked after the babysitter commits.
 
 ```text
 Deno tests [parallel]: PASSED in 3m53s
@@ -95,8 +94,8 @@ Result: PASSED (with skipped checks)
 
 ## Test Plan
 
-- The earlier targeted test commands used stdin from `/dev/null` and passed 137
-  tests; the manifest suite passed 848 tests with one ignored case.
+- The earlier targeted test commands used stdin from `/dev/null` and passed
+  137 tests; the manifest suite passed 848 tests with one ignored case.
 
 ```bash
 cd worker/deno
@@ -118,11 +117,9 @@ deno task test:unit \
   provider selection, environment pins, returned env and resolver context.
 - The former list-first pinned expectation was obsolete: the enabled list does
   not select the active provider. File pin, environment pin and default remain
-  covered by
-  `worker/deno/tests/babysitter_provider_choice_4738_test.ts::configured single-provider pin takes precedence over an environment pin`,
+  covered by `worker/deno/tests/babysitter_provider_choice_4738_test.ts::configured single-provider pin takes precedence over an environment pin`,
   `worker/deno/tests/babysitter_provider_choice_4738_test.ts::provider list leaves pinned selection to the environment`,
-  and
-  `worker/deno/tests/babysitter_provider_choice_4738_test.ts::provider list order does not override the default pin`.
+  and `worker/deno/tests/babysitter_provider_choice_4738_test.ts::provider list order does not override the default pin`.
   The new list and disabled auto-pin cases failed before the fix. The chooser,
   automatic runtime and review-round suites then passed together: 52 tests.
 - Default credential-export coverage uses a private temporary directory and a
@@ -154,18 +151,18 @@ These are original locations in `worker/deno/lib/babysitter_provider_choice.ts`.
 Each live mutation was separately applied in a disposable copy and caused a
 runtime assertion failure. No untestable exemptions are claimed.
 
-| Original line | Mutation                      | Test or resolution                                                                | Result                    |
-| ------------- | ----------------------------- | --------------------------------------------------------------------------------- | ------------------------- |
-| 55            | Delete parse error `cause`    | Malformed config retains `SyntaxError` cause                                      | Red                       |
-| 58            | Drop null validation          | Invalid config shape names the config path                                        | Red                       |
-| 58            | Drop object-type validation   | Same test rejects string, number and boolean                                      | Red                       |
-| 87            | Delete export `providers`     | Real default export with competing Claude credential                              | Red                       |
-| 88            | Delete explicit `selectToken` | Callee already defaults to that exact selector; redundant property/import removed | Equivalent wiring removed |
-| 89            | Delete export `setEnv`        | Real export asserts returned key and no parent-env write                          | Red                       |
-| 120           | Force `!config.missing` true  | Missing-file flag/branch removed; missing config resolves as empty object         | Redundant guard removed   |
-| 130           | Delete pinned result `env`    | Provider-less/configured pin preserves supplied env                               | Red                       |
-| 135           | Delete runtime `workDir`      | Status resolution receives the repair work directory                              | Red                       |
-| 137           | Delete runtime `env`          | Status resolution receives the repair environment marker                          | Red                       |
+| Original line | Mutation                       | Test or resolution                                                                | Result                    |
+| ------------- | ------------------------------ | --------------------------------------------------------------------------------- | ------------------------- |
+| 55            | Delete parse error `cause`     | Malformed config retains `SyntaxError` cause                                      | Red                       |
+| 58            | Drop null validation           | Invalid config shape names the config path                                        | Red                       |
+| 58            | Drop object-type validation    | Same test rejects string, number and boolean                                      | Red                       |
+| 87            | Delete export `providers`      | Real default export with competing Claude credential                              | Red                       |
+| 88            | Delete explicit `selectToken`  | Callee already defaults to that exact selector; redundant property/import removed | Equivalent wiring removed |
+| 89            | Delete export `setEnv`         | Real export asserts returned key and no parent-env write                          | Red                       |
+| 120           | Force `!config.missing` true   | Missing-file flag/branch removed; missing config resolves as empty object         | Redundant guard removed   |
+| 130           | Delete pinned result `env`     | Provider-less/configured pin preserves supplied env                               | Red                       |
+| 135           | Delete runtime `workDir`       | Status resolution receives the repair work directory                              | Red                       |
+| 137           | Delete runtime `env`           | Status resolution receives the repair environment marker                          | Red                       |
 
 Not checked in the earlier quality run: config integration needs a real config;
 Checkov needs an available pinned tool/image. The latest independent review
@@ -199,8 +196,7 @@ found process-wide console redaction and no secret-logging violation.
   — reviewer: met
 - **met** — Test: pinned mode returns the pinned provider and never calls the
   DeepSeek export. — evidence:
-  `worker/deno/tests/babysitter_provider_choice_4738_test.ts::configured pinned mode returns the configured provider without probing or overflow`
-  and
+  `worker/deno/tests/babysitter_provider_choice_4738_test.ts::configured pinned mode returns the configured provider without probing or overflow` and
   `worker/deno/tests/babysitter_provider_choice_4738_test.ts::provider list leaves pinned selection to the environment`
   — reviewer: met
 - **met** — The existing provider auto runtime and review round tests pass

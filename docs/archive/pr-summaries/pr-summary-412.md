@@ -8,7 +8,6 @@ exactly the wrong one: the binary reads Anthropic's variables, but the host on
 the other end belongs to a third party. This adds
 `worker/deno/lib/deepseek_env.ts` — DeepSeek's own three lists on the shared
 `agent_env.ts` filter — and closes the isolation in both directions.
-
 Closes #412.
 
 - **Anthropic's credentials never reach DeepSeek's endpoint.**
