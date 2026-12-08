@@ -207,6 +207,11 @@ routed as well.
 - **violation** — New block inserted between an existing comment and its
   statement — evidence: `worker/deno/commands/fleet_pr_babysitter.ts:2103` —
   reason: fixed in this diff
+- **violation** — `hasReviewMarkerLine` was inserted between the
+  legacy-version-1 doc comment and `holdPolicyFromBody`, detaching that comment
+  — evidence: `worker/deno/lib/fleet_review_hold.ts:19` — reason: fixed in this
+  diff (the new function now sits above that comment, which documents
+  `holdPolicyFromBody` again)
 - **clean** — The reviewer checked and found compliant: Australian English, one
   owner for the rule, Deno-only tooling, temporary directories, tests that build
   their own git history, a failure-reason test asserting git's cause

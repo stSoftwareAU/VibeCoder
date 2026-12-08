@@ -16,12 +16,12 @@ export function holdPolicyMarker(version = HOLD_POLICY_VERSION): string {
   return `${HOLD_POLICY_MARKER_PREFIX}${version} -->`;
 }
 
-/** Last whole-line policy marker; an absent marker is a legacy version 1 hold. */
 /** True when the body carries the reviewer's own `_<marker>._` line. */
 export function hasReviewMarkerLine(body: string): boolean {
   return body.split(/\r?\n/).includes(`_${REVIEW_MARKER}._`);
 }
 
+/** Last whole-line policy marker; an absent marker is a legacy version 1 hold. */
 export function holdPolicyFromBody(body: string | undefined): number {
   let version = 1;
   for (const line of (body ?? "").split("\n")) {
