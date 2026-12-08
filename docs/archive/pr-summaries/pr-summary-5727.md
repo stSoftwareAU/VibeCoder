@@ -194,6 +194,12 @@ flowchart TD
   `onlyKinds` against a 404 on the rulesets list, a ruleset detail and the
   branch rules, asserting no failed ruleset read and no ruleset write (it
   failed before the fix with a failed `GET repos/…/rulesets`).
+  `repo_fast_failure_recovery_test.ts::a genuine hold does not lapse with the
+  window; fewer old events release it` seeds an `admin_only_repair` comment and
+  a threshold's worth of setup failures dated before the window, asserting the
+  repository stays held, with one fewer old event as the control that releases
+  it. It fails if the release rule reads the in-window `tally.count` instead of
+  the all-time `repositoryCount`.
 - `admin_only_finding_test.ts` changes `rulesets-unsupported` to `write-refused`
   where only an ambiguous 403/404 was observed: the issue requires a 403/404
   alone not to be read as an unsupported endpoint; explicit plan-limit messages
