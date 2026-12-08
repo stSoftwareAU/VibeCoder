@@ -4,8 +4,11 @@
  * the real `finishBabysitterRepair` against a real temp git clone, with fake
  * GitHub and command runners.
  */
-import { assert, assertEquals } from "@std/assert";
-import { finishBabysitterRepair } from "../commands/fleet_pr_babysitter.ts";
+import { assert, assertEquals, assertRejects } from "@std/assert";
+import {
+  finishBabysitterRepair,
+  type PendingPublicationStore,
+} from "../commands/fleet_pr_babysitter.ts";
 import { createExchangeDir } from "../lib/fleet_babysitter_exchange.ts";
 import { REVIEW_MARKER } from "../lib/fleet_review_hold.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
@@ -84,6 +87,7 @@ interface Run {
   puts: string[][];
   reviewReads: number;
   verifierCalls: number;
+  pushes: number;
 }
 
 async function run(options: {
@@ -93,11 +97,16 @@ async function run(options: {
   reviews?: Reviews;
   /** Resume the publication of an earlier repair that already pushed. */
   resume?: boolean;
+  /** Keep the clone for a later run of the same repair. */
+  keepClone?: boolean;
+  publication?: PendingPublicationStore;
+  /** Dismissal PUTs to fail while `left` lasts; `attempts` counts every PUT. */
+  putFailures?: { left: number; attempts: number };
 }): Promise<Run> {
   const { clone } = options;
   const pr = makePr(clone, options.kind);
   if (options.resume) pr.headRefOid = clone.newHead;
-  const record: Run = { puts: [], reviewReads: 0, verifierCalls: 0 };
+  const record: Run = { puts: [], reviewReads: 0, verifierCalls: 0, pushes: 0 };
   const requested = options.reviews ?? [];
   const exchange = await createExchangeDir("babysitter-5843-");
   try {
@@ -119,6 +128,7 @@ async function run(options: {
           if (command === "gh" && args[0] === "api") {
             return Promise.resolve("12345");
           }
+          if (command === "git" && args[0] === "push") record.pushes++;
           if (command === "git" && (args[0] === "diff" || args[0] === "push")) {
             return Promise.resolve("");
           }
@@ -136,6 +146,21 @@ async function run(options: {
           }
           if (args.includes("-X")) {
             record.puts.push(args);
+            const failures = options.putFailures;
+            if (failures) failures.attempts++;
+            if (failures && failures.left > 0) {
+              failures.left--;
+              return Promise.reject(new Error("gh: HTTP 502 Bad Gateway"));
+            }
+            // The fake answers from its current state: a dismissed approval
+            // then reads back as DISMISSED on the next review read.
+            for (const arg of args) {
+              const match = /\/reviews\/(\d+)\/dismissals$/.exec(arg);
+              if (!match) continue;
+              for (const a of options.approvals) {
+                if (a.id === Number(match[1])) a.state = "DISMISSED";
+              }
+            }
             return Promise.resolve("{}");
           }
           if (args[1] === `repos/${REPO}/pulls/77`) {
@@ -175,6 +200,7 @@ async function run(options: {
             })),
           );
         },
+        ...(options.publication ? { publication: options.publication } : {}),
       },
       {
         exchange,
@@ -183,7 +209,7 @@ async function run(options: {
     );
   } finally {
     await Deno.remove(exchange, { recursive: true });
-    await Deno.remove(clone.dir, { recursive: true });
+    if (!options.keepClone) await Deno.remove(clone.dir, { recursive: true });
   }
   return record;
 }
@@ -280,4 +306,90 @@ Deno.test("a resumed publication fails closed and dismisses the stale approval",
   assert(
     result.puts[0]!.includes(`repos/${REPO}/pulls/77/reviews/9/dismissals`),
   );
+});
+
+/** An in-memory pending-publication record, as the host keeps one per head. */
+function memoryPublication(): PendingPublicationStore {
+  const records = new Map<string, { proposal?: string; pushed: boolean }>();
+  return {
+    load: (head) => Promise.resolve(records.get(head)),
+    save: (head, pending) => {
+      records.set(head, pending);
+      return Promise.resolve();
+    },
+    clear: (head) => {
+      records.delete(head);
+      return Promise.resolve();
+    },
+  };
+}
+
+Deno.test("a legitimate approved contract change still proceeds and re-enters review", async () => {
+  const clone = await makeClone(
+    "export const LIMIT = 10;\n",
+    "export const LIMIT = 20;\n",
+  );
+  const result = await run({
+    clone,
+    kind: "ci",
+    approvals: [{ id: 9, commit: clone.oldHead }],
+  });
+  assertEquals(result.pushes, 1);
+  assertEquals(result.puts.length, 1);
+  assert(
+    result.puts[0]!.includes(`repos/${REPO}/pulls/77/reviews/9/dismissals`),
+  );
+  assert(result.puts.every((args) => !args.includes("POST")));
+});
+
+Deno.test("a second scan after a successful dismissal dismisses nothing more", async () => {
+  const clone = await makeClone(GOOD, SWALLOWED);
+  const approvals: Approval[] = [{ id: 9, commit: clone.oldHead }];
+  const first = await run({ clone, kind: "ci", approvals, keepClone: true });
+  assertEquals(first.puts.length, 1);
+  assertEquals(approvals[0]!.state, "DISMISSED");
+  // The re-scan is the resumed publication of the same head, which a surviving
+  // record would drive. The fake now reads the review back as DISMISSED.
+  const second = await run({ clone, kind: "ci", approvals, resume: true });
+  assertEquals(second.reviewReads, 1);
+  assertEquals(second.puts.length, 0);
+});
+
+Deno.test("a failed dismissal throws once and the next scan retries it", async () => {
+  const clone = await makeClone(GOOD, SWALLOWED);
+  const publication = memoryPublication();
+  const approvals: Approval[] = [{ id: 9, commit: clone.oldHead }];
+  const putFailures = { left: 1, attempts: 0 };
+  await assertRejects(
+    () =>
+      run({
+        clone,
+        kind: "ci",
+        approvals,
+        publication,
+        putFailures,
+        keepClone: true,
+      }),
+    Error,
+    "502",
+  );
+  assertEquals(putFailures.attempts, 1);
+  assertEquals(approvals[0]!.state, undefined);
+  // The failed finish kept its record, which the next scan loads.
+  assertEquals((await publication.load(clone.newHead))?.pushed, true);
+  const retry = await run({
+    clone,
+    kind: "ci",
+    approvals,
+    publication,
+    putFailures,
+    resume: true,
+  });
+  assertEquals(retry.puts.length, 1);
+  assert(
+    retry.puts[0]!.includes(`repos/${REPO}/pulls/77/reviews/9/dismissals`),
+  );
+  assertEquals(approvals[0]!.state, "DISMISSED");
+  assertEquals(putFailures.attempts, 2);
+  assertEquals(await publication.load(clone.newHead), undefined);
 });

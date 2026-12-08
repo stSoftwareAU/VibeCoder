@@ -294,3 +294,34 @@ Deno.test("dismiss: a human approval quoting the marker in prose is not dismisse
   assertEquals(result, { dismissed: [], kept: [] });
   assertEquals(calls.filter((c) => c.includes("-X")).length, 0);
 });
+
+Deno.test("classify: a review-fix repair is delta-based like a CI repair", () => {
+  const whitespace = [{ path: "src/a.ts", substantive: false }];
+  const code = [{ path: "src/a.ts", substantive: true }];
+  assertEquals(classifyRepairDelta("review", whitespace).risk, "low");
+  assertEquals(classifyRepairDelta("review", code).risk, "behavioural");
+  assertEquals(
+    classifyRepairDelta("review", whitespace),
+    classifyRepairDelta("ci", whitespace),
+  );
+  assertEquals(
+    classifyRepairDelta("review", code),
+    classifyRepairDelta("ci", code),
+  );
+});
+
+Deno.test("dismiss: a review-kind dismissal message says review-fix", async () => {
+  const { gh, calls } = fakeGh([
+    { id: 1, state: "APPROVED", commit_id: OLD, body: `_${REVIEW_MARKER}._` },
+  ]);
+  await dismissStaleApprovalsAfterRepair({
+    repo: "o/r",
+    prNumber: 7,
+    kind: "review",
+    assessment: behavioural,
+    gh,
+  });
+  const put = calls.find((c) => c.includes("-X"))!;
+  const message = put.find((a) => a.startsWith("message="))!;
+  assert(message.includes("A review-fix repair changed"), message);
+});

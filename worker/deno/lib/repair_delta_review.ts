@@ -3,11 +3,13 @@
  * (Issue #5843).
  *
  * The default-branch ruleset does not dismiss stale reviews on push, so when a
- * fleet CI repair or merge-conflict repair pushes a new head onto a PR the
- * fleet reviewer already APPROVED, the old approval still satisfies GitHub and
- * armed auto-merge can merge the repaired head before the reviewer sees it.
+ * fleet CI repair, merge-conflict repair or worker review-fix pushes a new head
+ * onto a PR the fleet reviewer already APPROVED, the old approval still
+ * satisfies GitHub and armed auto-merge can merge the repaired head before the
+ * reviewer sees it.
  *
- * This module is the one owner of the fix. It classifies a repair's own delta
+ * This module is the one owner of the fix, called by the CI, merge-conflict
+ * and review-fix routes. It classifies a repair's own delta
  * as low-risk (whitespace only, or only the PR summary file) or behavioural,
  * and for a behavioural repair dismisses the fleet reviewer's approvals that
  * are not at the current head. The existing `/review-fleet-prs` reviewer then
@@ -18,7 +20,14 @@ import type { runGitCommand } from "./git_timeout.ts";
 import { hasReviewMarkerLine } from "./fleet_review_hold.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 
-export type RepairKind = "ci" | "conflict";
+export type RepairKind = "ci" | "conflict" | "review";
+
+/** How the dismissal message names the repair that changed the code. */
+const KIND_LABEL: Record<RepairKind, string> = {
+  ci: "CI",
+  conflict: "merge-conflict",
+  review: "review-fix",
+};
 
 /** One file a repair changed. */
 export interface RepairDeltaFile {
@@ -255,7 +264,7 @@ export async function dismissStaleApprovalsAfterRepair(options: {
       : review.commitId.slice(0, 12);
     const message = redactSecrets(
       `A ${
-        kind === "ci" ? "CI" : "merge-conflict"
+        KIND_LABEL[kind]
       } repair changed behaviour-bearing code after this approval of ${short}: ${
         assessment.reason.slice(0, 600)
       }. The approval no longer covers the repaired code, so /review-fleet-prs reviews what changed since it before the PR merges (Issue #5843).`,

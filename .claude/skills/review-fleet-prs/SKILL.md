@@ -130,11 +130,11 @@ escalation.
    earlier findings; after an approval it reviews what changed since the
    approved head (the gate entry's `approvedAt`, Issue #5149), and reviews
    the whole diff when that comparison cannot be read.
-   A fleet CI or conflict repair that changes behaviour-bearing code
-   dismisses this skill's approvals at older heads (Issue #5843), because
-   the ruleset keeps stale approvals and the PR could otherwise merge
-   before that delta review; a whitespace-only or summary-only repair
-   keeps the approval. When the fleet pushes a fix
+   A fleet CI, conflict or worker review-fix repair that changes
+   behaviour-bearing code dismisses this skill's approvals at older heads
+   (Issue #5843), because the ruleset keeps stale approvals and the PR could
+   otherwise merge before that delta review; a whitespace-only or
+   summary-only repair keeps the approval. When the fleet pushes a fix
    to a PR that was sent back, the re-review checks the earlier findings were
    fixed, and approves once they are. When a PR was sent back and the only
    commits since leave its own diff unchanged apart from the file drop
