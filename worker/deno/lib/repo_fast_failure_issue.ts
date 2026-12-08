@@ -571,8 +571,6 @@ export interface ActionScopedTallyReleaseResult {
 }
 
 export interface ReleaseActionScopedTallyBackOffOptions {
-  /** Repository the back-off is for. */
-  repo: string;
   /** Repository the diagnostic issue is filed in. */
   diagnosticRepo: string;
   /** The diagnostic issue's number. */
@@ -638,7 +636,6 @@ export async function releaseActionScopedTallyBackOff(
   opts: ReleaseActionScopedTallyBackOffOptions,
 ): Promise<ActionScopedTallyReleaseResult> {
   const {
-    repo,
     diagnosticRepo,
     issueNumber,
     seenBody,

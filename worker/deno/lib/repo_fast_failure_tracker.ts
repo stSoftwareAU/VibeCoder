@@ -1029,7 +1029,6 @@ export async function lookupFleetDiagnosticBackOffs(
                 // it from the body, and keep the repository unheld either way.
                 if (isRepoFastFailureIssue(row.body, row.backedOffRepo)) {
                   const release = await releaseActionScopedTallyBackOff({
-                    repo: row.backedOffRepo,
                     diagnosticRepo: row.diagnosticRepo,
                     issueNumber: row.number,
                     seenBody: row.body,

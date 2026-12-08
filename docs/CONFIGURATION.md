@@ -2738,8 +2738,8 @@ reclassified as described below. This is on top of the host's own sidecar count.
 The lookup searches each monitored owner at most once every 600 seconds,
 cached in process. For a matched, fleet-authored tally it also reads the
 comment pages through the existing bounded reader (up to 20 pages of 100),
-and, when it releases an ordinary back-off (below), makes one body re-read,
-one body edit and one release comment.
+and, when it releases an ordinary back-off (below), makes one body re-read and,
+when the body is unchanged, one body edit.
 It recognises a phase attribute on the marker's first line, or the legacy
 worker prefix `admin_only_repair after <seconds>s:` on line two. Tool text
 that merely quotes that phase is not evidence. Unknown phases still count.
@@ -2748,22 +2748,24 @@ An ordinary threshold back-off is released when the complete, trusted tally
 contains action refusals and fewer repository-or-unknown events than the
 configured threshold, counting those remaining events even outside the
 current window. The release is written to the issue. The lookup re-reads the
-body; if it is unchanged, the body is edited to remove the back-off marker and
-its explanation paragraph, restoring the tally body exactly as filed, and one
-release comment is posted. That comment opens with
-`<!-- vibe-repo-fast-failure-release at="<ISO time>" -->` and records the
-action-refusal and repository-or-unknown counts, the threshold, and the removed
-explanation quoted verbatim. The issue stays open; its marker comments are
-history and are not deleted, and the release comment is added after them. A
-released tally never holds its repository, whatever the outcome of the write:
+body; if it is unchanged, one body edit removes the back-off marker and its
+explanation paragraph, restores the tally body exactly as filed, and appends
+one release record after it. The record is a single paragraph. It opens
+`**Back-off released** at <ISO time>:`, names the action-refusal and
+repository-or-unknown counts and the threshold, and quotes the removed
+explanation verbatim on `> ` lines. No comment is posted. The tally body still
+opens the issue, so a later threshold breach prepends a back-off again as
+usual, and a second release appends a second record and keeps the first. The
+issue stays open; its marker comments are history and are not deleted. A
+released tally does not hold its repository by itself, whatever the outcome of
+the write:
 
 - If the body changed since the lookup read it, the release is skipped and the
   next lookup evaluates the issue again.
-- If the body edit fails, the repository stays unheld, the cause is logged at
-  WARN, and the release is retried at the first lookup after the 600-second
-  recheck window. Until then the summary line names the pending write.
-- If only the release comment fails, the body is already restored; the failure
-  is logged at WARN and named in the summary line.
+- If the re-read or the body edit fails, nothing is written, the repository
+  stays unheld, the cause is logged at WARN, and the release is retried at the
+  first lookup after the 600-second recheck window. Until then the summary line
+  names the pending write.
 
 Repeat clone corruption and other diagnostic bodies retain their holds: a
 repeat clone corruption on an ordinary tally back-off puts its own explanation
@@ -2773,7 +2775,7 @@ hold and log why. The next lookup derives eligibility from the evidence again,
 including after a worker restart. Once the back-off is removed from the body,
 there is nothing left for later lookups to name, so the summary line shows the
 release on the lookup that wrote it and while that cached result stands; the
-release comment on the issue is the durable record.
+release record appended to the issue body is the durable record.
 
 A cycle's several reads share the cached result. A failed or unparsable
 lookup keeps the last good result and logs a WARN; with no good result yet it
@@ -2800,9 +2802,8 @@ When the release write did not complete, the line says so rather than
 claiming a release: `fleet back-off not applied — …; release write pending:
 <cause> (owner/repo#123)` for a failed edit or re-read, and `fleet back-off not
 applied — …; release skipped: tally body changed (owner/repo#123)` for a body
-that changed. A release whose comment failed reads `fleet back-off released —
-…; release comment not posted: <cause> (owner/repo#123)`. A repository with
-local fast failures gets the release appended to its own part instead.
+that changed. A repository with local fast failures gets the release appended
+to its own part instead.
 
 ### 🕰️ The cycle-deadline model
 

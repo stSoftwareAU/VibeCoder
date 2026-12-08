@@ -1,4 +1,4 @@
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import { assert, assertEquals } from "@std/assert";
 import {
   escalateRepeatCloneCorruption,
   formatFastFailureCommentMarker,
@@ -281,7 +281,10 @@ Deno.test("fleet backoff - an unreadable release re-read keeps the repository un
   assertEquals(h.body(), BODY);
   const warning = h.warnings.find((w) => w.includes("HTTP 404"));
   assert(warning?.includes("re-read failed"), h.warnings.join("\n"));
-  assert(warning?.includes("the repository is not held"), h.warnings.join("\n"));
+  assert(
+    warning?.includes("the repository is not held"),
+    h.warnings.join("\n"),
+  );
 });
 
 Deno.test("fleet backoff - a release re-read without a body string is a failed release, never an edit", async () => {
@@ -347,7 +350,9 @@ Deno.test("fleet backoff - a later breach and a second action release keep the f
     "> **Backed off** at 2027-01-15T08:00:00.000Z: 3 fast failures across " +
     "the fleet in the last 24 h (threshold 3). Every host now skips " +
     "acme/widgets until this issue is closed.";
-  const released = `${formatRepoFastFailureTallyBody(REPO, POLICY)}\n\n${record1}`;
+  const released = `${
+    formatRepoFastFailureTallyBody(REPO, POLICY)
+  }\n\n${record1}`;
   assertEquals(first.body(), released);
 
   // A later threshold breach prepends the back-off in front of the tally
