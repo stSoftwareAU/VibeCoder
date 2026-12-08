@@ -129,12 +129,17 @@ export function harness(
         },
       );
     }
+    // Issue #5843: a behavioural CI or conflict repair reads the PR head.
+    if (args[0] === "api" && args[1] === `repos/${REPO}/pulls/1`) {
+      return Promise.resolve(`${PUSHED}\n`);
+    }
     if (joined.includes("pulls/1/reviews")) {
       return Promise.resolve(
         JSON.stringify([[{
           id: state.reviewId,
-          body: state.reviewBody,
+          body: state.reviewBody ?? "",
           state: "CHANGES_REQUESTED",
+          commit_id: state.pr.headRefOid,
           user: { login: "reviewer" },
         }]]),
       );

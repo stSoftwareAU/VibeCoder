@@ -752,6 +752,11 @@ async function runProcessor(
      * nothing to report — so the existing fixtures keep their comments.
      */
     verifier?: VerifierFixture;
+    /**
+     * Answers a `gh` call before the default mock does (Issue #5843); return
+     * `undefined` to fall through.
+     */
+    ghInterceptor?: (args: string[]) => Promise<string> | undefined;
   },
 ): Promise<{
   captured: Captured;
@@ -811,6 +816,12 @@ async function runProcessor(
     ),
     crashHandling: opts?.crashHandling,
   });
+
+  if (opts?.ghInterceptor) {
+    const inner = deps.github.runGhCommand;
+    const intercept = opts.ghInterceptor;
+    deps.github.runGhCommand = (args) => intercept(args) ?? inner(args);
+  }
 
   if (opts?.recordFollowOn) {
     deps.infrastructure.recordPrFollowOn = (input) =>
@@ -4180,4 +4191,87 @@ Deno.test("processMergeConflict preserves resolution and repair replies on succe
     assertStringIncludes(comment, repair);
     assertEquals(captured.commitAndPushCalls, refused ? 0 : 1);
   }
+});
+
+// ---------------------------------------------------------------------------
+// Stale fleet approval after a resolved conflict (Issue #5843)
+// ---------------------------------------------------------------------------
+
+/** A `gh` stand-in holding one fleet approval of an older head. */
+function staleApprovalGh(calls: string[][], failDismissal = false) {
+  return (args: string[]): Promise<string> | undefined => {
+    if (args[0] !== "api") return undefined;
+    calls.push(args);
+    if (args.includes("-X") && args.some((a) => a.endsWith("/dismissals"))) {
+      return failDismissal
+        ? Promise.reject(new Error("HTTP 422"))
+        : Promise.resolve("{}");
+    }
+    if (args[1] === "repos/org/repo/pulls/48") {
+      return Promise.resolve(`${"2".repeat(40)}\n`);
+    }
+    if (args[1] === "repos/org/repo/pulls/48/reviews") {
+      return Promise.resolve(JSON.stringify([[{
+        id: 31,
+        state: "APPROVED",
+        commit_id: "1".repeat(40),
+        body: "_Automated review by /review-fleet-prs._",
+      }]]));
+    }
+    return undefined;
+  };
+}
+
+const dismissalCalls = (calls: string[][]) =>
+  calls.filter((c) => c.some((a) => a.endsWith("/dismissals")));
+
+Deno.test("processMergeConflict - a resolved conflict dismisses the stale fleet approval (Issue #5843)", async () => {
+  const calls: string[][] = [];
+  const { result } = await runProcessor(
+    makeInput(),
+    makeGitScript(),
+    undefined,
+    { ghInterceptor: staleApprovalGh(calls) },
+  );
+  assert(result.ok);
+  assertEquals(result.value.merged, true);
+  const puts = dismissalCalls(calls);
+  assertEquals(puts.length, 1);
+  assert(puts[0]!.includes("repos/org/repo/pulls/48/reviews/31/dismissals"));
+});
+
+Deno.test("processMergeConflict - a clean merge leaves the approval alone (Issue #5843)", async () => {
+  const calls: string[][] = [];
+  const { result } = await runProcessor(
+    makeInput(),
+    makeGitScript({ mergeCode: 0, unmergedAfterMerge: [] }),
+    undefined,
+    { ghInterceptor: staleApprovalGh(calls) },
+  );
+  assert(result.ok);
+  assertEquals(
+    calls.filter((c) => c[1]?.startsWith("repos/org/repo/pulls/")),
+    [],
+  );
+});
+
+Deno.test("processMergeConflict - a failed dismissal is logged and does not fail the resolution (Issue #5843)", async () => {
+  const calls: string[][] = [];
+  const errors: string[] = [];
+  const logger = { ...makeSilentLogger() };
+  logger.error = (message: string) => {
+    errors.push(message);
+  };
+  const { result } = await runProcessor(
+    makeInput(),
+    makeGitScript(),
+    { logger },
+    { ghInterceptor: staleApprovalGh(calls, true) },
+  );
+  assert(result.ok);
+  assertEquals(result.value.merged, true);
+  assert(
+    errors.some((m) => m.startsWith("Could not dismiss stale fleet approvals")),
+    JSON.stringify(errors),
+  );
 });

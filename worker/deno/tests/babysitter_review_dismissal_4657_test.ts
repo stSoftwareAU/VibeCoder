@@ -103,6 +103,10 @@ function fakeGitHub(options: {
         closingIssuesReferences: [],
       });
     }
+    // Issue #5843: a pushed CI or conflict repair reads the PR head.
+    if (args[0] === "api" && args[1] === `repos/${REPO}/pulls/4611`) {
+      return `${headRefOid}\n`;
+    }
     if (args[0] === "pr" && args[1] === "edit") {
       if (options.failEdit) {
         throw new Error("simulated body publication failure");

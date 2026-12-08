@@ -417,7 +417,7 @@ It is recorded as a failed attempt under the durable retry policy below; no
 manual state-file deletion is required. A repeated review ID alone is not new
 repair input.
 
-### Behaviour-changing CI and conflict repairs re-enter review (Issue #5843)
+## Behaviour-changing CI and conflict repairs re-enter review (Issue #5843)
 
 The ruleset keeps stale approvals (`dismiss_stale_reviews_on_push: false`), so a
 CI or conflict repair pushed onto an already-approved PR could merge before the

@@ -155,7 +155,10 @@ async function run(options: {
         syncBodyFn: () =>
           Promise.resolve({
             ok: true as const,
-            value: { status: "skipped" as const, reason: "body already current" },
+            value: {
+              status: "skipped" as const,
+              reason: "body already current",
+            },
           }),
         headWaitDelayMs: 0,
         dismiss: () => Promise.resolve(),
