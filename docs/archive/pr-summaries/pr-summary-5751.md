@@ -267,10 +267,11 @@ flowchart TD
   - `prunes expired entries`, `records, reuses and refuses` and
     `warns before replacing a corrupt ledger` keep the same protection.
 - Existing processor incident tests are unchanged and pass.
-- Focused run, `deno task test:unit` over the three test files above: 119
+- Focused run, `deno task test:unit` over the three test files above: 126
   passed, 0 failed.
-- Full gate, `./quality.sh < /dev/null`, on the final code commit `8b0d2f76ea`:
-  passed (exit 0). Config integration and Checkov were reported as SKIPPED
+- Full gate, `./quality.sh < /dev/null`, on the final code commit `eab3a043db`
+  (as carried at head `2c9030ac67`): passed (exit 0), including the full deno
+  test stage. Config integration and Checkov were reported as SKIPPED
   (`.config.json` absent, Checkov not installed); every other stage passed.
 
 ## Merge verification
