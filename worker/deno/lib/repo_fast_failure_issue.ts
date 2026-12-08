@@ -561,12 +561,18 @@ export type ActionScopedTallyReleaseOutcome =
   | "released"
   /** The body changed since the lookup read it; nothing was written. */
   | "skipped"
+  /**
+   * The tally re-read around the release again calls for the back-off (another
+   * host recorded failures after the lookup read the comments), so the hold
+   * stays or was restored. See `cause` when the restore itself failed.
+   */
+  | "held"
   /** The re-read or the body edit failed; nothing was written. See `cause`. */
   | "failed";
 
 export interface ActionScopedTallyReleaseResult {
   outcome: ActionScopedTallyReleaseOutcome;
-  /** The redacted gh error behind a `failed` outcome. */
+  /** The redacted gh error behind a `failed` outcome, or a failed restore. */
   cause?: string;
   /** The freshly re-read body, set on a `skipped` outcome. */
   currentBody?: string;
@@ -579,9 +585,11 @@ export interface ReleaseActionScopedTallyBackOffOptions {
   issueNumber: number;
   /** The body the lookup's search returned for this issue. */
   seenBody: string;
-  /** The tally read from the issue's comments. */
-  tally: RepoFastFailureTally;
+  /** The repository the tally counts failures for. */
+  repo: string;
   policy: RepoFastFailurePolicy;
+  /** Re-reads the issue's comment evidence; rejects when it is unreadable. */
+  rereadTally: () => Promise<RepoFastFailureTally>;
   /** gh runner: resolves stdout, rejects on failure. */
   ghFn: (args: string[]) => Promise<string>;
   /** Epoch seconds the release record is stamped with. */
@@ -628,7 +636,13 @@ function errorText(err: unknown): string {
  * so the shape is not checked again here.
  *
  * The body is re-read first and nothing is written when it has changed, since
- * another host may just have re-backed-off or released it.
+ * another host may just have re-backed-off or released it. The comment
+ * evidence is re-read too, before the edit and again after it: another host
+ * can record threshold-reaching failures without changing an already
+ * backed-off body, so an unchanged body does not show that the tally still
+ * permits release. A tally that calls for the back-off again keeps the hold
+ * (`held`); when it only shows after the edit, the original body is restored
+ * unless another host has already replaced the released one.
  *
  * Never throws: the lookup that calls it is a degraded-but-continuing path.
  * A released tally never holds its repository, whatever the outcome, so a
@@ -641,8 +655,9 @@ export async function releaseActionScopedTallyBackOff(
     diagnosticRepo,
     issueNumber,
     seenBody,
-    tally,
+    repo,
     policy,
+    rereadTally,
     ghFn,
     now,
   } = opts;
@@ -671,6 +686,19 @@ export async function releaseActionScopedTallyBackOff(
   }
   if (currentBody !== seenBody) return { outcome: "skipped", currentBody };
 
+  let tally: RepoFastFailureTally;
+  try {
+    tally = await rereadTally();
+  } catch (err) {
+    return {
+      outcome: "failed",
+      cause: `tally re-read failed: ${errorText(err)}`,
+    };
+  }
+  if (tallyBackOffApplies(seenBody, repo, tally, policy)) {
+    return { outcome: "held" };
+  }
+
   const paragraphs = seenBody.split("\n\n");
   const explanation = paragraphs[1] ?? "";
   const at = new Date(now * 1000).toISOString();
@@ -686,17 +714,79 @@ export async function releaseActionScopedTallyBackOff(
       threshold: policy.threshold,
     })
   }. The marker comments remain as evidence. The removed explanation was:\n${quoted}`;
+  const releasedBody = [paragraphs.slice(2).join("\n\n"), record].join(
+    "\n\n",
+  );
   try {
     await editRepoFastFailureIssueBody(
       ghFn,
       diagnosticRepo,
       issueNumber,
-      [paragraphs.slice(2).join("\n\n"), record].join("\n\n"),
+      releasedBody,
     );
   } catch (err) {
     return { outcome: "failed", cause: `edit failed: ${errorText(err)}` };
   }
-  return { outcome: "released" };
+
+  // A failure recorded between the check above and the edit left the body
+  // unchanged for its writer, so only the comments show it.
+  let lateCause: string | undefined;
+  try {
+    if (
+      !tallyBackOffApplies(seenBody, repo, await rereadTally(), policy)
+    ) return { outcome: "released" };
+  } catch (err) {
+    // The release cannot be confirmed: put the hold back rather than risk
+    // losing a genuine one.
+    lateCause = `tally re-read after the release failed: ${errorText(err)}`;
+  }
+  const restoreFailure = await restoreSeenBody(
+    ghFn,
+    diagnosticRepo,
+    issueNumber,
+    seenBody,
+    releasedBody,
+  );
+  const cause = [lateCause, restoreFailure].filter(Boolean).join("; ");
+  return cause === "" ? { outcome: "held" } : { outcome: "held", cause };
+}
+
+/**
+ * Put the back-off body back after a release a concurrent failure outdated.
+ * Nothing is written when the body is no longer the released one (another
+ * host has re-backed-off or edited it). Returns the redacted failure text, or
+ * undefined when the body was restored or deliberately left.
+ */
+async function restoreSeenBody(
+  ghFn: (args: string[]) => Promise<string>,
+  diagnosticRepo: string,
+  issueNumber: number,
+  seenBody: string,
+  releasedBody: string,
+): Promise<string | undefined> {
+  try {
+    const parsed = JSON.parse(
+      await ghFn([
+        "issue",
+        "view",
+        String(issueNumber),
+        "--repo",
+        diagnosticRepo,
+        "--json",
+        "body",
+      ]),
+    ) as { body?: unknown } | null;
+    if (parsed?.body !== releasedBody) return undefined;
+    await editRepoFastFailureIssueBody(
+      ghFn,
+      diagnosticRepo,
+      issueNumber,
+      seenBody,
+    );
+    return undefined;
+  } catch (err) {
+    return `restoring the back-off failed: ${errorText(err)}`;
+  }
 }
 
 /**

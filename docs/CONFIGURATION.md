@@ -2738,8 +2738,10 @@ reclassified as described below. This is on top of the host's own sidecar count.
 The lookup searches each monitored owner at most once every 600 seconds,
 cached in process. For a matched, fleet-authored tally it also reads the
 comment pages through the existing bounded reader (up to 20 pages of 100),
-and, when it releases an ordinary back-off (below), makes one body re-read and,
-when the body is unchanged, one body edit.
+and, when it releases an ordinary back-off (below), makes one body re-read, one
+fresh read of the comment pages and, when the body is unchanged and the fresh
+tally still permits the release, one body edit followed by a last read of the
+comment pages.
 It recognises a phase attribute on the marker's first line, or the legacy
 worker prefix `admin_only_repair after <seconds>s:` on line two. Tool text
 that merely quotes that phase is not evidence. Unknown phases still count.
@@ -2748,7 +2750,8 @@ An ordinary threshold back-off is released when the complete, trusted tally
 contains action refusals and fewer repository-or-unknown events than the
 configured threshold, counting those remaining events even outside the
 current window. The release is written to the issue. The lookup re-reads the
-body; if it is unchanged, one body edit removes the back-off marker and its
+body and the comment evidence; if the body is unchanged and the fresh tally
+still permits the release, one body edit removes the back-off marker and its
 explanation paragraph, restores the body as it stood before the back-off was
 added (including any earlier release record), and appends one release record
 after it. The record is a single paragraph. It opens
@@ -2766,6 +2769,16 @@ the write:
   repository stays unheld unless the re-read body itself carries a hold that
   still applies, in which case it is held. The issue is evaluated again at the
   first lookup after the 600-second recheck window.
+- Another host can record threshold-reaching repository failures without
+  changing a body that is already backed off, so an unchanged body does not
+  show that the tally still permits release. The lookup therefore reads the
+  comments again before the edit and once more after it. If either read shows
+  the back-off applies again, the repository stays held: before the edit,
+  nothing is written; after it, the original back-off body is restored (unless
+  another host has already replaced the released body) and no release is
+  named. A failed confirming read after the edit is treated the same way, with
+  a WARN naming the cause. A genuine hold is never lost to a release that
+  raced with new failures.
 - If the re-read or the body edit fails, nothing is written, the repository
   stays unheld, the cause is logged at WARN, and the release is retried at the
   first lookup after the 600-second recheck window. Until then the summary line

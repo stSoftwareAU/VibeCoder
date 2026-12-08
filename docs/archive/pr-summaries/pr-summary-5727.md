@@ -8,7 +8,9 @@ repository, but the tally issue body still read "**Backed off**" and the
 `repo-fast-failures:` health line left the repository out entirely. Now the
 fleet lookup releases such a hold durably and visibly:
 
-- one guarded body edit removes the back-off marker and its explanation;
+- one guarded body edit removes the back-off marker and its explanation, after
+  the tally is re-read and confirmed again, and is undone if failures recorded
+  meanwhile reach the threshold;
 - a release record appended to the body quotes the removed explanation as
   evidence;
 - the cycle health line names the release, a pending write (with its cause) or a
@@ -43,6 +45,17 @@ never released. Closes #5727.
   new body carries a hold that still applies (for example a repeat clone
   corruption), the repository is held; otherwise the release is recorded as
   `skipped`.
+- An unchanged body does not prove the tally still permits release:
+  `recordRepoFastFailureTally` appends its marker comment and deliberately
+  leaves an already-backed-off body alone. So the comment evidence is re-read
+  before the edit (a tally that applies again returns `held`, with no write) and
+  once more after it. If the post-edit read shows the back-off applies again,
+  or cannot be read, the original body is restored (only if the body is still
+  the released one, so another host's re-back-off is not overwritten) and the
+  outcome is `held`. A failed restore is named in a WARN and the repository
+  stays held for that lookup. A writer that records after the post-edit read
+  sees the released body and prepends its own back-off, so no interleaving
+  loses the hold. The release record uses the fresh tally's counts.
 - A released tally never holds the repository, whatever the outcome of the
   write. A refused write is logged at WARN with its redacted cause, named in the
   health line, and retried at most once per recheck window per host.
@@ -77,10 +90,15 @@ flowchart TD
     S["Fleet lookup: open issue carrying the back-off marker"] --> T["Read the trusted tally"]
     T -->|"repository or unknown events reach the threshold, clone corruption, or unreadable evidence"| H["Hold the repository"]
     T -->|"action-only threshold"| R["Re-read the issue body"]
-    R -->|"unchanged"| E["Edit: remove the back-off, append a release record"]
+    R -->|"unchanged"| C["Re-read the comments"]
+    C -->|"back-off applies again"| H
+    C -->|"still releasable"| E["Edit: remove the back-off, append a release record"]
     R -->|"changed, and the new body still holds"| H
     R -->|"changed, no hold"| K["skipped: not held"]
-    E -->|"ok"| OK["released: not held"]
+    E -->|"ok"| V["Re-read the comments again"]
+    V -->|"still releasable"| OK["released: not held"]
+    V -->|"applies again, or unreadable"| U["Restore the original body"]
+    U --> H
     E -->|"refused"| F["failed: not held, WARN, retried after the recheck window"]
     OK --> L["repo-fast-failures line names the outcome"]
     K --> L
@@ -121,12 +139,18 @@ Provenance numbers this diff adds: #5727 only (this issue).
   `::a tally body changed to a repeat clone corruption between the search and the re-read is held, not released`,
   `::describeRepoFastFailureBackOffs - the cycle line names the released hold`,
   `::fleet backoff - the release names the all-time repository count the decision used, not the in-window count`,
+  `::fleet backoff - threshold failures recorded after the lookup read the comments keep the hold, not release it`,
+  `::fleet backoff - threshold failures recorded between the tally check and the release edit restore the hold`,
+  `::fleet backoff - a release whose confirming tally read fails is put back and holds the repository`,
   `worker/deno/tests/run_core_production_deps_fast_failure_test.ts`,
   `worker/deno/tests/repo_fast_failure_tracker_test.ts::formatRepoFastFailureSummary - names a released, unapplied or pending fleet release`
   — reviewer: met — reason: the reviewer's two risks were fixed after review (a
   re-read body that installs a genuine hold now holds the repository; a refused
   release is retried at most once per recheck window, with a WARN, and the docs
-  say so)
+  say so). The later reviewer's concurrent-failure race (threshold-reaching
+  setup failures recorded after the lookup's comment read left the body
+  unchanged, so the release deleted a genuine hold) is fixed: the tally is
+  re-read before and after the edit, and the hold is retained or restored
 - **met** — Add deterministic tests of missing/inherited rulesets, 404/403,
   already corrected state, repair success, backoff/restart and independent work.
   Extend existing paths, not another retry loop. — evidence:
@@ -175,7 +199,7 @@ Provenance numbers this diff adds: #5727 only (this issue).
 ## Test Plan
 
 - `timeout 600 deno test -A` over these files, run on the final head: passed
-  (125 passed, 0 failed):
+  (128 passed, 0 failed):
   - `worker/deno/tests/repo_fast_failure_recovery_test.ts`
   - `worker/deno/tests/repo_fast_failure_tracker_test.ts`
   - `worker/deno/tests/repo_fast_failure_issue_test.ts`
@@ -196,6 +220,14 @@ Provenance numbers this diff adds: #5727 only (this issue).
     keep-last-good replay after a failed search.
   - A later breach then a second release keeps the first record.
   - `describeRepoFastFailureBackOffs` end to end.
+  - Concurrent failures (48 admin refusals plus 3 repository failures another
+    host records): at the body re-read, the hold stays with no edit and a
+    fresh-cache lookup still holds; between the tally check and the edit, the
+    body is released then restored to the original (2 edits, body equals the
+    original) and a fresh-cache lookup still holds; a post-edit comment read
+    that fails restores the body and warns "the repository stays held". The
+    fake models the late comments without changing the body, as the writer
+    does. All three were observed red with the two tally re-reads disabled.
   - The counts a release shows: five admin refusals plus two fleet-authored
     `setup` failures dated outside the window (in-window count 0, all-time
     repository count 2). The release record and the health line both say "2
@@ -226,9 +258,12 @@ Provenance numbers this diff adds: #5727 only (this issue).
     (`setupFailures === 1`) still expects `backed off fleet-wide`.
 - Not done or not checked:
   - No live GitHub issue was released.
-  - Concurrent releases by two hosts were not exercised against GitHub; the
-    re-read guard narrows, but cannot close, the edit race.
+  - Concurrent releases by two hosts were not exercised against GitHub. GitHub
+    offers no compare-and-set on an issue body, so the body re-read and the
+    pre- and post-edit tally reads narrow the race; the restore closes the
+    comment-ordering case the review reproduced, but two hosts editing the body
+    in the same instant could still interleave.
   - The owner's "host health failure" observation was not traced (see
     Undiscoverable Facts).
   - The final head was not re-reviewed after the last fix round, which addressed
-    both reviewers' second-round findings.
+    the concurrent-failure finding.

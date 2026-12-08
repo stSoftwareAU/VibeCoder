@@ -54,6 +54,14 @@ interface LookupOptions {
   viewResponse?: string;
   /** Replaces the body the first time it is re-read, as another host would. */
   changeBeforeView?: string;
+  /**
+   * Comments another host records at the first body re-read (`view`) or at
+   * the first body edit (`edit`): the tally gains them without the issue
+   * body changing, as `recordRepoFastFailureTally` leaves a backed-off body.
+   */
+  lateComments?: { at: "view" | "edit"; comments: unknown[] };
+  /** Refuses the comment read made after the first body edit. */
+  commentsErrorAfterEdit?: string;
 }
 
 /**
@@ -75,6 +83,8 @@ function lookup(
   const calls: string[][] = [];
   let current = body;
   let viewed = false;
+  let late = false;
+  let edited = false;
   const read = async (args: string[]) => {
     calls.push(args);
     if (args[0] === "search") {
@@ -95,6 +105,7 @@ function lookup(
       if (options.changeBeforeView !== undefined && !viewed) {
         current = options.changeBeforeView;
       }
+      if (!viewed && options.lateComments?.at === "view") late = true;
       viewed = true;
       return JSON.stringify({ body: current });
     }
@@ -102,6 +113,8 @@ function lookup(
       if (options.editError !== undefined) throw new Error(options.editError);
       current = args[args.indexOf("--body") + 1]!;
       edits.push(current);
+      if (!edited && options.lateComments?.at === "edit") late = true;
+      edited = true;
       return "";
     }
     if (args[0] === "issue" && args[1] === "comment") {
@@ -114,8 +127,14 @@ function lookup(
     ) {
       if (typeof fail === "string") return fail;
       if (fail) throw new Error("HTTP 403: comments unavailable");
+      if (edited && options.commentsErrorAfterEdit !== undefined) {
+        throw new Error(options.commentsErrorAfterEdit);
+      }
+      const all = late
+        ? [...(comments as unknown[]), ...options.lateComments!.comments]
+        : comments;
       return JSON.stringify(
-        repeatPages || args[1].endsWith("&page=1") ? comments : [],
+        repeatPages || args[1].endsWith("&page=1") ? all : [],
       );
     }
     throw new Error(`unexpected gh call: ${args.join(" ")}`);
@@ -194,6 +213,61 @@ Deno.test("fleet backoff - legacy admin tallies release independent work on rest
     "the release is written once, not on restart",
   );
   assertEquals(h.posted, [], "no release comment is posted");
+});
+
+const REPOSITORY_FAILURES = (count: number) =>
+  Array.from(
+    { length: count },
+    () => event(undefined, "clone failed: repository unavailable"),
+  );
+
+Deno.test("fleet backoff - threshold failures recorded after the lookup read the comments keep the hold, not release it", async () => {
+  const h = lookup(ADMIN_REFUSALS(48), BODY, false, false, {
+    lateComments: { at: "view", comments: REPOSITORY_FAILURES(3) },
+  });
+  const result = await h.scan();
+  assertEquals([...result.backedOff.keys()], [REPO]);
+  assertEquals([...result.released.keys()], []);
+  assertEquals(h.edits, [], "a tally that still holds is not edited");
+  assertEquals(h.body(), BODY);
+  // A fresh-process lookup (new cache) still holds the repository.
+  const restart = await h.scan();
+  assertEquals([...restart.backedOff.keys()], [REPO]);
+  assertEquals(h.edits, []);
+});
+
+Deno.test("fleet backoff - threshold failures recorded between the tally check and the release edit restore the hold", async () => {
+  const h = lookup(ADMIN_REFUSALS(48), BODY, false, false, {
+    lateComments: { at: "edit", comments: REPOSITORY_FAILURES(3) },
+  });
+  const result = await h.scan();
+  assertEquals([...result.backedOff.keys()], [REPO]);
+  assertEquals([...result.released.keys()], []);
+  assertEquals(h.edits.length, 2, "released, then restored");
+  assertEquals(h.body(), BODY, "the durable marker is back");
+  assertEquals(h.posted, []);
+  // A fresh-process lookup (new cache) still holds the repository.
+  const restart = await h.scan();
+  assertEquals([...restart.backedOff.keys()], [REPO]);
+  assertEquals(h.edits.length, 2);
+  assertEquals(h.body(), BODY);
+});
+
+Deno.test("fleet backoff - a release whose confirming tally read fails is put back and holds the repository", async () => {
+  const h = lookup(ADMIN_REFUSALS(48), BODY, false, false, {
+    commentsErrorAfterEdit: "HTTP 502: Bad Gateway",
+  });
+  const result = await h.scan();
+  assertEquals([...result.backedOff.keys()], [REPO]);
+  assertEquals([...result.released.keys()], []);
+  assertEquals(h.edits.length, 2);
+  assertEquals(h.body(), BODY);
+  assert(
+    h.warnings.some((w) =>
+      w.includes("HTTP 502") && w.includes("the repository stays held")
+    ),
+    h.warnings.join("\n"),
+  );
 });
 
 Deno.test("fleet backoff - a refused release edit leaves the repository unheld, names the cause and posts nothing", async () => {

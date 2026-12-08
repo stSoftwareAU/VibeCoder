@@ -790,7 +790,7 @@ export interface FleetReleaseRef extends FleetDiagnosticRef {
   /** Repository-or-unknown failures inside the window and before it. */
   repositoryCount: number;
   threshold: number;
-  outcome: ActionScopedTallyReleaseOutcome;
+  outcome: Exclude<ActionScopedTallyReleaseOutcome, "held">;
   /** The redacted gh error behind a `failed` outcome. */
   cause?: string;
 }
@@ -1030,23 +1030,43 @@ export async function lookupFleetDiagnosticBackOffs(
                   diagnosticRepo: row.diagnosticRepo,
                   issueNumber: row.number,
                   seenBody: row.body,
-                  tally,
+                  repo: row.backedOffRepo,
                   policy,
+                  rereadTally: () =>
+                    readRepoFastFailureTally(
+                      row.backedOffRepo,
+                      row.diagnosticRepo,
+                      row.number,
+                      policy,
+                      now,
+                      options.ghCommandFn,
+                      options,
+                      options.warn,
+                    ),
                   ghFn: options.ghCommandFn,
                   now,
                 });
                 // A body changed by another host since the search is judged
                 // as re-read: a genuine hold it installed still holds the
                 // repository, and is not recorded as a release.
-                const reheld = release.outcome === "skipped" &&
-                  release.currentBody !== undefined &&
-                  tallyBackOffApplies(
-                    release.currentBody,
-                    row.backedOffRepo,
-                    tally,
-                    policy,
+                // A tally another host pushed back over the threshold since
+                // the comments were read keeps its hold the same way.
+                if (release.outcome === "held" && release.cause !== undefined) {
+                  options.warn(
+                    `repo-fast-failure tally ${row.diagnosticRepo}#${row.number}: ` +
+                      `${release.cause} — the repository stays held`,
                   );
-                if (!reheld) {
+                }
+                const reheld = release.outcome === "held" ||
+                  (release.outcome === "skipped" &&
+                    release.currentBody !== undefined &&
+                    tallyBackOffApplies(
+                      release.currentBody,
+                      row.backedOffRepo,
+                      tally,
+                      policy,
+                    ));
+                if (release.outcome !== "held" && !reheld) {
                   ownerReleased.push({
                     repo: row.backedOffRepo,
                     diagnosticRepo: row.diagnosticRepo,
