@@ -80,11 +80,11 @@ Backend and docs only; no UI file is touched.
   - the new `mod_test.ts` lines;
   - prose saying the code was deleted;
   - one plain backticked path in `docs/MODEL-AND-CACHING.md`;
-  - seven Markdown section-anchor links to the retained Batch API doc
-    sections: `#batch-api` at `README.md:176`, `docs/INTERNALS.md:6822` and
+  - seven Markdown section-anchor links to the retained Batch API doc sections:
+    `#batch-api` at `README.md:176`, `docs/INTERNALS.md:6822` and
     `docs/MODEL-AND-CACHING.md` lines 44, 139, 3828 and 3900, and
-    `#6-batch-api-considered-not-wired` at `docs/MODEL-AND-CACHING.md:156`.
-    Both sections still exist (`## Batch API` and
+    `#6-batch-api-considered-not-wired` at `docs/MODEL-AND-CACHING.md:156`. Both
+    sections still exist (`## Batch API` and
     `### 6. Batch API (considered, not wired)`), so these links resolve.
 
   No Markdown link points to a deleted file, and no text names
@@ -103,12 +103,31 @@ flowchart LR
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — `docs/MODEL-AND-CACHING.md#batch-api` states three reasons (turnaround, no tool loop, metered API key) and the reopen condition — evidence: `docs/MODEL-AND-CACHING.md` `## Batch API` and `### When to reopen this decision` — reviewer: met
-- **met** — The four batch files are deleted and `worker/deno/mod.ts` no longer imports or registers `batchApiCommand`; `batch-api` is not a registered command — evidence: `worker/deno/tests/mod_test.ts::mod - createDefaultRegistry has all built-in commands registered` — reviewer: met
-- **met** — The two `MODEL_PRICING` row-order tests run in a file without `batch` in its name, the `token_usage.ts` comment names it, and the two `estimateBatchSavings` tests are deleted — evidence: `worker/deno/tests/model_pricing_row_order_test.ts` — reviewer: met
-- **met** — Both batch entries are removed from `docs/audits/lib-sweep-coverage.json` — evidence: `docs/audits/lib-sweep-coverage.json` — reviewer: met
-- **met** — `docs/MODEL-AND-CACHING.md` and `docs/INTERNALS.md` no longer describe retained helpers or a `batch-api` command; no link to a deleted file and no `estimateBatchSavings` / `getBatchEligiblePhases` text outside `docs/archive/` and `docs/audits/` — evidence: `docs/MODEL-AND-CACHING.md` `### What remains in the code`, `docs/INTERNALS.md` Batch API section — reviewer: met
-- **met** — Out of scope: no batch adoption and no other cost lever changed — evidence: the diff touches no caching, effort or per-phase model setting — reviewer: met
+- **met** — `docs/MODEL-AND-CACHING.md#batch-api` states three reasons
+  (turnaround, no tool loop, metered API key) and the reopen condition —
+  evidence: `docs/MODEL-AND-CACHING.md` `## Batch API` and
+  `### When to reopen this decision` — reviewer: met
+- **met** — The four batch files are deleted and `worker/deno/mod.ts` no longer
+  imports or registers `batchApiCommand`; `batch-api` is not a registered
+  command — evidence:
+  `worker/deno/tests/mod_test.ts::mod - createDefaultRegistry has all built-in commands registered`
+  — reviewer: met
+- **met** — The two `MODEL_PRICING` row-order tests run in a file without
+  `batch` in its name, the `token_usage.ts` comment names it, and the two
+  `estimateBatchSavings` tests are deleted — evidence:
+  `worker/deno/tests/model_pricing_row_order_test.ts` — reviewer: met
+- **met** — Both batch entries are removed from
+  `docs/audits/lib-sweep-coverage.json` — evidence:
+  `docs/audits/lib-sweep-coverage.json` — reviewer: met
+- **met** — `docs/MODEL-AND-CACHING.md` and `docs/INTERNALS.md` no longer
+  describe retained helpers or a `batch-api` command; no link to a deleted file
+  and no `estimateBatchSavings` / `getBatchEligiblePhases` text outside
+  `docs/archive/` and `docs/audits/` — evidence: `docs/MODEL-AND-CACHING.md`
+  `### What remains in the code`, `docs/INTERNALS.md` Batch API section —
+  reviewer: met
+- **met** — Out of scope: no batch adoption and no other cost lever changed —
+  evidence: the diff touches no caching, effort or per-phase model setting —
+  reviewer: met
 
 ## Test Plan
 
