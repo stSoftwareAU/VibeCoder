@@ -149,8 +149,8 @@ const OLD = "b".repeat(40);
 interface FakeReview {
   id: number;
   state: string;
-  commit_id?: string;
-  body: string;
+  commit_id?: string | null;
+  body: string | null;
 }
 
 function fakeGh(reviews: FakeReview[], failDismissal = false) {
@@ -217,6 +217,26 @@ Deno.test("dismiss: a review missing commit_id throws naming the field", async (
     { id: 1, state: "APPROVED", body: REVIEW_MARKER },
   ]);
   await assertRejects(() => run(gh), Error, "commit_id");
+});
+
+Deno.test("dismiss: a null commit_id is stale and dismissed as an earlier commit", async () => {
+  const { gh, calls } = fakeGh([
+    { id: 1, state: "APPROVED", commit_id: null, body: REVIEW_MARKER },
+  ]);
+  const result = await run(gh);
+  assertEquals(result, { dismissed: [1], kept: [] });
+  const put = calls.find((c) => c.includes("-X"))!;
+  const message = put.find((a) => a.startsWith("message="))!;
+  assert(message.includes("an earlier commit"), message);
+});
+
+Deno.test("dismiss: a null body on a non-marker review is ignored", async () => {
+  const { gh, calls } = fakeGh([
+    { id: 1, state: "COMMENTED", commit_id: OLD, body: null },
+  ]);
+  const result = await run(gh);
+  assertEquals(result, { dismissed: [], kept: [] });
+  assertEquals(calls.filter((c) => c.includes("-X")).length, 0);
 });
 
 Deno.test("dismiss: a gh failure on the dismissal propagates", async () => {

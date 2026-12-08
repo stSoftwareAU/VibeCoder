@@ -156,7 +156,8 @@ const SHA_PATTERN = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 interface ReadReview {
   id: number;
   state: string;
-  commitId: string;
+  /** GitHub sends null when the reviewed commit is gone (force-push). */
+  commitId: string | null;
   body: string;
 }
 
@@ -173,8 +174,12 @@ function readReviews(raw: string): ReadReview[] {
     if (!Number.isSafeInteger(row.id)) {
       throw new Error(`Review at index ${index} has no numeric id`);
     }
-    for (const field of ["state", "commit_id", "body"] as const) {
-      if (typeof row[field] !== "string") {
+    if (typeof row.state !== "string") {
+      throw new Error(`Review ${row.id} has a missing or non-string state`);
+    }
+    // GitHub may send null for these; a missing key or another type is invalid.
+    for (const field of ["commit_id", "body"] as const) {
+      if (row[field] !== null && typeof row[field] !== "string") {
         throw new Error(
           `Review ${row.id} has a missing or non-string ${field}`,
         );
@@ -183,8 +188,8 @@ function readReviews(raw: string): ReadReview[] {
     return {
       id: row.id as number,
       state: row.state as string,
-      commitId: row.commit_id as string,
-      body: row.body as string,
+      commitId: row.commit_id as string | null,
+      body: (row.body as string | null) ?? "",
     };
   });
 }
@@ -243,7 +248,9 @@ export async function dismissStaleApprovalsAfterRepair(options: {
       kept.push(review.id);
       continue;
     }
-    const short = review.commitId.slice(0, 12);
+    const short = review.commitId === null
+      ? "an earlier commit"
+      : review.commitId.slice(0, 12);
     const message = `A ${
       kind === "ci" ? "CI" : "merge-conflict"
     } repair changed behaviour-bearing code after this approval of ${short}: ${

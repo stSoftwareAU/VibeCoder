@@ -1966,9 +1966,10 @@ export interface BabysitterRepairFinish {
  * blocking the push. A CI or conflict repair addresses no review, so it has
  * nothing to verify; instead, when it pushed behaviour-bearing code, the fleet
  * reviewer's approvals of an older head are dismissed so the reviewer reviews
- * the repair before the PR merges (Issue #5843). Every other failure throws, so reviews stay open. The
- * next scan retries, except when the proposal is refused over a governing
- * summary: that record is cleared, since a retry would refuse it again.
+ * the repair before the PR merges (Issue #5843). Every other failure throws,
+ * so reviews stay open. The next scan retries, except when the proposal is
+ * refused over a governing summary: that record is cleared, since a retry
+ * would refuse it again.
  */
 export async function finishBabysitterRepair(
   repo: string,
