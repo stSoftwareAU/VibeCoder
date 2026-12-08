@@ -31,6 +31,7 @@ import type { Result } from "../types.ts";
 import {
   commitAndPushPending,
   type CommitAndPushPendingResult,
+  unstageStateAndAssertSafe,
 } from "./git_push.ts";
 import { runGitCommand } from "./git_timeout.ts";
 import { isProtectedBranch } from "./git_branch.ts";
@@ -201,6 +202,8 @@ export function buildDeclaredHandoffWipCommitMessage(options: {
 /** What a single checkpoint attempt did. */
 export type WipCheckpointOutcome =
   | { kind: "pushed"; committed: boolean; commitsPushed: number }
+  /** Committed in the clone only: the branch has an open PR (Issue #5856). */
+  | { kind: "committed-locally" }
   | { kind: "clean" }
   | { kind: "skipped"; reason: string }
   | { kind: "failed"; reason: string };
@@ -215,6 +218,11 @@ export interface WipCheckpointDeps {
     message: string,
     repoPath: string,
   ) => Promise<Result<CommitAndPushPendingResult>>;
+  /** Local-only commit for a branch with an open PR. Defaults to {@link commitWipLocally}. */
+  commitLocal?: (
+    message: string,
+    repoPath: string,
+  ) => Promise<Result<{ committed: boolean }>>;
 }
 
 /** Options for {@link startWipCheckpoints}. */
@@ -225,6 +233,13 @@ export interface WipCheckpointOptions {
   branchName: string;
   /** Milliseconds between attempts. Defaults to ten minutes. */
   intervalMs?: number;
+  /**
+   * The branch already has an open PR under validation (Issue #5856):
+   * checkpoints commit in the clone and never push. Every push restarts CI on
+   * the PR, and a branch pushed every ten minutes never lets a run finish.
+   * The completion phase pushes the finished work.
+   */
+  localOnly?: boolean;
   /** Logger for checkpoint outcomes. */
   logger?: {
     info: (message: string) => void;
@@ -267,6 +282,42 @@ async function defaultCurrentBranch(repoPath: string): Promise<string | null> {
   return branch.length > 0 ? branch : null;
 }
 
+/**
+ * Commit everything pending in the clone without pushing (Issue #5856), behind
+ * the same worker-state unstaging and secret/hidden-file gate as the push path.
+ */
+export async function commitWipLocally(
+  message: string,
+  repoPath: string,
+): Promise<Result<{ committed: boolean }>> {
+  const opts = { cwd: repoPath };
+  const add = await runGitCommand(["add", "-A"], opts);
+  if (!add.ok) return add;
+  if (add.value.code !== 0) {
+    return {
+      ok: false,
+      error: new Error(`git add failed: ${add.value.stderr.trim()}`),
+    };
+  }
+  const staged = await unstageStateAndAssertSafe(opts);
+  if (!staged.ok) {
+    await runGitCommand(["reset", "--"], opts);
+    return staged;
+  }
+  if (staged.value.remainingStaged === 0) {
+    return { ok: true, value: { committed: false } };
+  }
+  const commit = await runGitCommand(["commit", "-m", message], opts);
+  if (!commit.ok) return commit;
+  if (commit.value.code !== 0) {
+    return {
+      ok: false,
+      error: new Error(`git commit failed: ${commit.value.stderr.trim()}`),
+    };
+  }
+  return { ok: true, value: { committed: true } };
+}
+
 /** One guarded checkpoint attempt, shared by the loop and the one-shot. */
 async function attemptWipCheckpoint(opts: {
   repoPath: string;
@@ -278,6 +329,11 @@ async function attemptWipCheckpoint(opts: {
     message: string,
     repoPath: string,
   ) => Promise<Result<CommitAndPushPendingResult>>;
+  /** Set when the branch has an open PR: commit in the clone, never push. */
+  commitLocal?: (
+    message: string,
+    repoPath: string,
+  ) => Promise<Result<{ committed: boolean }>>;
   logger?: {
     info: (message: string) => void;
     warn: (message: string) => void;
@@ -296,6 +352,22 @@ async function attemptWipCheckpoint(opts: {
         kind: "skipped",
         reason: `HEAD is '${head ?? "unknown"}', expected '${opts.branchName}'`,
       };
+    }
+    if (opts.commitLocal) {
+      const local = await opts.commitLocal(opts.message, opts.repoPath);
+      if (!local.ok) {
+        opts.logger?.warn(
+          `WIP checkpoint on ${opts.branchName} failed (non-fatal): ` +
+            local.error.message,
+        );
+        return { kind: "failed", reason: local.error.message };
+      }
+      if (!local.value.committed) return { kind: "clean" };
+      opts.logger?.info(
+        `WIP checkpoint: committed locally on ${opts.branchName}; not ` +
+          `pushed while its PR is open (Issue #5856)`,
+      );
+      return { kind: "committed-locally" };
     }
     const result = await opts.commitAndPush(
       opts.branchName,
@@ -382,6 +454,9 @@ export function startWipCheckpoints(
   const commitAndPush = options.deps?.commitAndPush ??
     ((branch: string, message: string, repoPath: string) =>
       commitAndPushPending(branch, message, { cwd: repoPath }));
+  const commitLocal = options.localOnly
+    ? options.deps?.commitLocal ?? commitWipLocally
+    : undefined;
   const logger = options.logger;
   let running = false;
 
@@ -397,9 +472,10 @@ export function startWipCheckpoints(
         message: WIP_CHECKPOINT_COMMIT_MESSAGE,
         currentBranch,
         commitAndPush,
+        commitLocal,
         logger,
       });
-      if (outcome.kind === "pushed" || outcome.kind === "clean") {
+      if (outcome.kind !== "skipped" && outcome.kind !== "failed") {
         await options.onCheckpoint?.(outcome);
       }
       return outcome;

@@ -5353,7 +5353,10 @@ a merge commit contributes only the paths the merge itself changed (a conflict
 resolution), never the files it brings in from the base. The execute phase's
 WIP checkpoints (periodic, and once more at phase end) push the agent's commits
 through `commitAndPushPending` with no spec, so those pushes are ungated and the
-commits are usually already on origin when the completion phase runs; the
+commits are usually already on origin when the completion phase runs. When
+the branch already has an open PR, the checkpoints commit in the clone and do
+not push, so they do not restart that PR's CI every ten minutes (Issue #5856);
+the completion phase pushes the finished work. The
 whole-branch range is what keeps them from reaching
 `gh pr create` unchecked (PR #3716 review). If the base ref cannot be resolved,
 the completion gate falls back to the unpushed-only check. The completion gate
