@@ -44,7 +44,7 @@ still caught. Closes #5851.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: unverified — reviewed main@8e087310eaef — since
+- Intent revalidation: unverified — reviewed main@2c303a92d46e — since
   2026-12-07T09:40:44Z (issue opened). The worker's check was unverified
   because the issue names the file without its directory. Run here:
   `gh api "repos/stSoftwareAU/VibeCoder/commits?sha=main&since=2026-12-07T09:40:44Z&path=…"`
@@ -118,7 +118,11 @@ existing test was edited.
   (`worker/deno/tests/milestone_resolution_gate_test.ts`,
   `worker/deno/tests/milestone_gate_wedge_test.ts` and six others): 149 passed,
   0 failed.
-- `./quality.sh < /dev/null` on the final head: `Result: PASSED (with skipped
+- `deno task test:unit < /dev/null` (the pre-push gate's command) on the
+  branch merged with `origin/main` at `2c303a92d4`: parallel pass 38407
+  passed, 0 failed; serial pass 975 passed, 0 failed. An earlier pre-push
+  run on a previous merge exited 1 without naming a test; it did not recur.
+- `./quality.sh < /dev/null` on the PR's last own commit: `Result: PASSED (with skipped
   checks)`. Every stage that ran passed, including `deno tests` (2243s), `deno lint`,
   `deno type check`, `deno fmt`, semgrep, gitleaks, markdownlint and mermaid.
   Two stages were skipped by the gate itself, both for tools this host lacks:
