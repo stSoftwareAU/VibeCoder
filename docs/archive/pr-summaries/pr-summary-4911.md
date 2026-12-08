@@ -208,8 +208,8 @@ re-run in a networked environment.
   clearing the two blocking labels. Removed the unrelated issue-number suffix
   from discovery cleanup's target-repository comment, retaining code provenance.
 - A regression drives the real hand-off followed by discovery-label cleanup;
-  both emitted comments name the recovery step and contain no `#<digits>`. It
-  fails without the wording fix. All 17 tests in the hand-off, no-number and
+  both emitted comments name the recovery step and contain no `#<digits>`.
+  It fails without the wording fix. All 17 tests in the hand-off, no-number and
   escalation-cleanup suites pass.
 - Corrected the no-change phase header to name the negative-result exception.
 - Governing requirement: #4911, "Hand a negative-result issue to a human instead

@@ -2,11 +2,11 @@
 
 ## Summary
 
-When a configured repository reaches its shared work limit, free issue slots now
-dispatch existing PR repairs and stop starting unrelated implementation. Live
-claims and PRs share capacity across hosts, with high/low hysteresis and bounded
-recovery. The existing completion report can count delivered issues separately
-from partial PRs. Closes #4942.
+When a configured repository reaches its shared work limit, free issue slots
+now dispatch existing PR repairs and stop starting unrelated implementation.
+Live claims and PRs share capacity across hosts, with high/low hysteresis and
+bounded recovery. The existing completion report can count delivered issues
+separately from partial PRs. Closes #4942.
 
 Version bump: no version change.
 
@@ -15,8 +15,7 @@ Version bump: no version change.
 ### Intent and Rationale
 
 - Improve issue-to-merge throughput by limiting concurrent changes and spending
-  available capacity on finishing PRs. Opt-in policy preserves existing
-  defaults.
+  available capacity on finishing PRs. Opt-in policy preserves existing defaults.
 
 ### Essential Design Decisions
 
@@ -27,19 +26,18 @@ Version bump: no version change.
   Drafts, human PR pressure and final milestone integration count; claim-to-PR
   conversion is deduplicated by fleet branch identity or explicit closing refs.
   Milestone child streams retain a separate one-change limit.
-- One explicitly referenced blocking dependency can exceed an inherited backlog,
-  including base-CI repair. It retains its recovery slot through PR closure.
-  Labels alone grant no exception. Existing PR ownership, same-host clone
-  leases, review, CI and #4613 final refresh authority remain in force.
-- Completion mode calls existing feedback, CI and conflict handlers through the
-  existing watchdog dispatcher. Shared snapshots are reused for 30 seconds;
+- One explicitly referenced blocking dependency can exceed an inherited
+  backlog, including base-CI repair. It retains its recovery slot through PR
+  closure. Labels alone grant no exception. Existing PR ownership, same-host
+  clone leases, review, CI and #4613 final refresh authority remain in force.
+- Completion mode calls existing feedback, CI and conflict handlers through
+  the existing watchdog dispatcher. Shared snapshots are reused for 30 seconds;
   implementation claims always recheck live under the distributed lock.
 
 ### Undiscoverable Facts
 
 - Fleet deployment and seven-day pilot results are not observed in this coding
-  session. Enable the policy after all hosts have the same revision and
-  settings.
+  session. Enable the policy after all hosts have the same revision and settings.
 - JSR is unreachable from this environment. Tests used an external temporary
   import map pointing to the available local standard-library checkout; no
   dependency, lockfile or repository import-map changes were made.
@@ -53,8 +51,8 @@ claims versus tentative admissions, expired owners, all-author pressure,
 milestone streams, one recovery slot, corrupt state recovery, forged comments,
 claim cleanup and actual serial/pool repair dispatch.
 
-Read the issue-processing suppression rules and the completion-report section of
-the operator manual. Updated `docs/workflows/issue-processing.md`,
+Read the issue-processing suppression rules and the completion-report section
+of the operator manual. Updated `docs/workflows/issue-processing.md`,
 `docs/CONFIGURATION.md`, `docs/INTERNALS.md`, `docs/HUMAN-PR-POLICY.md`,
 `docs/OVERVIEW.md` and `DESIGN-PRINCIPLES.md`. The issue prompt now directs
 resumption from remaining acceptance scope. New modules are registered in
@@ -68,8 +66,8 @@ Backend scheduling and reporting only; browser evidence does not apply.
   PRs exist, and refusing new issues alone leaves repair capacity unused.
 - **status** — verified with deterministic competing-host and dispatcher tests.
 - **regression test** — `worker/deno/tests/completion_admission_test.ts`:
-  `completion admission: competing Macs share four reservations` fails when the
-  capacity guard is removed and passes with it restored.
+  `completion admission: competing Macs share four reservations` fails when
+  the capacity guard is removed and passes with it restored.
 
 ## Test Plan
 
@@ -93,11 +91,11 @@ Backend scheduling and reporting only; browser evidence does not apply.
   offline standard-library map. Production entry-point type check passed with
   the same map. The completeness family passed after registering the four new
   modules; one pre-existing test is intentionally ignored.
-- `./quality.sh < /dev/null` ran in the foreground. Formatting, lint, Mermaid
-  and the available structural/security boundary checks passed. Its type-check,
-  unit-test and completeness subprocesses could not fetch `@std/assert` from
-  JSR. Markdownlint, Semgrep, Checkov and credential-dependent checks were
-  unavailable/skipped. This is not a full quality-gate pass.
+- `./quality.sh < /dev/null` ran in the foreground. Formatting, lint,
+  Mermaid and the available structural/security boundary checks passed. Its
+  type-check, unit-test and completeness subprocesses could not fetch
+  `@std/assert` from JSR. Markdownlint, Semgrep, Checkov and credential-dependent
+  checks were unavailable/skipped. This is not a full quality-gate pass.
 
 ## Merge verification
 

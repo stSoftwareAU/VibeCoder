@@ -42,14 +42,14 @@ finished title when marked ready.
 - Added `worker/deno/tests/draft_continuation_4146_test.ts` test "#4679 - the
   draft title carries no issue reference from the issue title": a title with
   `[#999]`, `(Issue #998)` and a bare `#997` produces
-  `Add caching and see 997 (Issue #5)`; `prTitleMatchesIssue` rejects 999, 998
-  and 997 and accepts 5. Red against the unfixed code (title was
+  `Add caching and see 997 (Issue #5)`; `prTitleMatchesIssue` rejects 999,
+  998 and 997 and accepts 5. Red against the unfixed code (title was
   `WIP: Add caching [#999] and (Issue #998) see #997 (#5)`), green after.
 - `draft_continuation_4146_test.ts`, `draft_continuation_mutation_hold_test.ts`,
   `draft_ready_ci_4160_test.ts` and
   `completion_phase_pr_title_injection_test.ts` passed (22). No existing
-  assertion was removed. The old expectation of a `WIP:` prefix is obsolete; the
-  remaining title and injection checks are covered by
+  assertion was removed. The old expectation of a `WIP:` prefix is obsolete;
+  the remaining title and injection checks are covered by
   `worker/deno/tests/draft_continuation_4146_test.ts::#4679 - the draft title carries no issue reference from the issue title`.
   The updated title assertion failed with the prefix before the fix and passed
   after it. No twinned title-creation rule was found.

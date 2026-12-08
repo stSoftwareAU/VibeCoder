@@ -34,9 +34,9 @@ Backend wording and docs only; no UI. Changed:
 `worker/deno/lib/quality_gate_budget.ts` (`formatQualityGateSkipNote`,
 `buildQualityGateBudgetLines`, module comment), `prompts/issue/prompt.md`,
 `prompts/spelling_fix/prompt.md`, `CODING-STANDARDS.md`, `docs/CONFIGURATION.md`
-(including the mermaid node). The configuration link in `CODING-STANDARDS.md`
-remains on one line so the cross-file anchor sweep continues to check its
-target.
+(including the mermaid node).
+The configuration link in `CODING-STANDARDS.md` remains on one line so the
+cross-file anchor sweep continues to check its target.
 
 ## Test Plan
 

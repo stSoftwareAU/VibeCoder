@@ -8,8 +8,8 @@ command (`worker/deno/commands/babysitter_repair.ts`, registered in
 session through `runClaudeWithTimeout` (explicit `agentProvider`, `cwd` =
 `--dir`, 90 minutes, the overflow env as `parentEnv` only for an overflow
 choice) and writes the agent's final message to `--response-file`. Every failure
-exits non-zero and logs its redacted cause to stderr for the host. Cleanup
-failures can leave a response file behind. Closes #4768.
+exits non-zero and logs its redacted cause to stderr for the host. Cleanup failures can leave a
+response file behind. Closes #4768.
 
 ```mermaid
 flowchart LR
@@ -79,9 +79,9 @@ Backend/CLI change only, no UI file touched. Evidence is the tests below.
   `worker/deno/lib/claude_executor.ts`.
 - Issue numbers cited: #4768: Add the worker container's babysitter-repair mode;
   #4766: provider choice (named by the issue as delivered); #4767: host
-  container launcher (named in `fleet_babysitter_container.ts`); #4770: the open
-  production switch-over issue, superseding the closed duplicate #4774 (both
-  checked via GitHub).
+  container launcher (named in `fleet_babysitter_container.ts`); #4770: the
+  open production switch-over issue, superseding the closed duplicate #4774
+  (both checked via GitHub).
 
 ## Acceptance Criteria
 
@@ -113,10 +113,10 @@ Backend/CLI change only, no UI file touched. Evidence is the tests below.
   command registry. — evidence:
   `worker/deno/tests/mod_test.ts::mod - createDefaultRegistry has all built-in commands registered`
   — reviewer: met
-- **met** — `./quality.sh` passes. — evidence: the implementation run of
-  `./quality.sh` reported `PASSED (with skipped checks)`; the current host rerun
-  failed when Deno panicked and the Checkov probe timed out. — reviewer: missing
-  — reason: the reviewer could not run the gate; CI runs the checks.
+- **met** — `./quality.sh` passes. — evidence: the implementation run of `./quality.sh` reported
+  `PASSED (with skipped checks)`; the current host rerun failed when Deno
+  panicked and the Checkov probe timed out. — reviewer: missing — reason: the
+  reviewer could not run the gate; CI runs the checks.
 - **unrequested** — `docs/audits/lib-sweep-coverage/top-up-4768.json` —
   reviewer: unrequested — reason: `lib_sweep_coverage_test.ts` refuses a new
   module under `worker/deno/commands/` that no sweep slice claims
@@ -136,16 +136,15 @@ Backend/CLI change only, no UI file touched. Evidence is the tests below.
 - **violation** — "every failure leaves no response file" was false for a
   missing `--dir`/`--prompt-file`, and for a file the agent wrote — evidence:
   `worker/deno/commands/babysitter_repair.ts:83` — reason: fixed in this diff
-  (stale clear first, every later failure attempts to clear the path and reports
-  cleanup errors)
+  (stale clear first, every later failure attempts to clear the path and
+  reports cleanup errors)
 - **violation** — two new branches had no test (stale removal failing, final
   write failing) — evidence: `worker/deno/commands/babysitter_repair.ts:101` —
   reason: fixed in this diff (tests added)
 - **violation** — classified agent failures and final failure messages did not
-  reach the host reliably — evidence:
-  `worker/deno/commands/babysitter_repair.ts` and
-  `worker/deno/lib/fleet_babysitter_container.ts` — reason: the command logs the
-  redacted classified cause and the launcher retains the stderr tail.
+  reach the host reliably — evidence: `worker/deno/commands/babysitter_repair.ts`
+  and `worker/deno/lib/fleet_babysitter_container.ts` — reason: the command
+  logs the redacted classified cause and the launcher retains the stderr tail.
 - **clean** — Australian English; no hidden paths staged; `Result` convention;
   the registry-count edit in `worker/deno/tests/mod_test.ts` goes red without
   the registration; no named test is absent; docs that said the command was
@@ -160,12 +159,9 @@ Backend/CLI change only, no UI file touched. Evidence is the tests below.
   refusals, command wiring) and a `babysitter-repair` case in
   `worker/deno/tests/container_entrypoint_test.ts`;
   `worker/deno/tests/mod_test.ts` count 161 → 162 with an `includes` check.
-- Review fix:
-  `worker/deno/tests/babysitter_repair_4738_test.ts::classified agent failure reaches stderr and leaves no response`
-  covers classification, redaction, logging and cleanup;
-  `::provider-choice throw fails with its cause and removes a stale response`
-  covers failure logging;
-  `worker/deno/tests/fleet_babysitter_container_4738_test.ts::repair retains the final failure after lengthy routing logs`
+- Review fix: `worker/deno/tests/babysitter_repair_4738_test.ts::classified agent failure reaches stderr and leaves no response`
+  covers classification, redaction, logging and cleanup; `::provider-choice throw fails with its cause and removes a stale response`
+  covers failure logging; `worker/deno/tests/fleet_babysitter_container_4738_test.ts::repair retains the final failure after lengthy routing logs`
   covers host propagation. The obsolete launcher kept the first 500 stderr
   characters; it still redacts secrets and now keeps the last 500. These
   assertions failed before the fix.
@@ -207,7 +203,7 @@ Backend/CLI change only, no UI file touched. Evidence is the tests below.
   Review-fix validation: both changed test files passed 64 tests with Deno
   2.9.7. The full gate passed formatting, lint, type check, completeness,
   Mermaid and Markdown lint, but Deno 2.9.7 panicked during parallel tests
-  before the serial pass. Config integration, Semgrep and Checkov were skipped
-  on this host. The default Deno 2.9.0 rejects `deno eval` permission flags used
-  by three existing launcher tests; CI pins Deno 2.9.8. Summary freshness reads
-  committed history and runs against the committed fix in CI.
+  before the serial pass. Config integration, Semgrep and Checkov were
+  skipped on this host. The default Deno 2.9.0 rejects `deno eval` permission
+  flags used by three existing launcher tests; CI pins Deno 2.9.8. Summary
+  freshness reads committed history and runs against the committed fix in CI.

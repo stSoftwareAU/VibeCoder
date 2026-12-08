@@ -16,8 +16,9 @@ that recovery is `decompose` or `narrow-scope`, it stands. When the stalled run
 recorded a work fingerprint different from the earlier timeouts' newest one,
 that is progress, so the decision is `defer-external`, or `resume` when a
 fleet-stopped release is last. The recovery carries the newest work fingerprint
-recorded, so an open draft PR cannot excuse the next unchanged timeout. No new
-cooldown, backoff or retry is added. Closes #5726.
+recorded, so an open draft PR cannot excuse
+the next unchanged timeout. No new cooldown, backoff or retry is added. Closes
+#5726.
 
 ## Spec
 

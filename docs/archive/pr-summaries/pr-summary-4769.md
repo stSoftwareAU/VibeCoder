@@ -88,8 +88,9 @@ sequenceDiagram
 - **met** — Test: an enforced plan calls `startEgressSidecar` before the run and
   `stopEgressSidecar` after it, including when the run throws. — evidence:
   `worker/deno/tests/fleet_babysitter_container_egress_4738_test.ts::enforced egress: the sidecar starts before the spawn and stops after it, on success, a throw and a non-zero exit`
-  and `::default sidecar stop reports cleanup failures after the repair` —
-  reviewer: met
+  and
+  `::default sidecar stop reports cleanup failures after the repair`
+  — reviewer: met
 - **met** — Test: an egress set-up failure throws with its cause, and no repair
   container is spawned. — evidence:
   `worker/deno/tests/fleet_babysitter_container_egress_4738_test.ts::egress set-up failure: the repair rejects with the cause and spawns nothing`
@@ -175,9 +176,9 @@ sequenceDiagram
   with code -1 and no signal", and the poll `pause` by "pause waits for the time
   given before it resolves". Both are in the egress test file, and
   `readExitStatus` and `pause` are exported for them.
-- `exempt (untestable)`: the 60 s SIGKILL escalation of the Apple helper stop is
-  untested: a real 60 s wait cannot run in a unit test and the grace is not
-  injectable.
+- `exempt (untestable)`: the 60 s SIGKILL escalation of the Apple helper stop
+  is untested: a real 60 s wait cannot run in a unit test
+  and the grace is not injectable.
 - Callers of `runBabysitterRepairContainer` checked: none outside its test files
   (`git grep -n runBabysitterRepairContainer`); not wired into `fix()` (#4774).
 - Results:

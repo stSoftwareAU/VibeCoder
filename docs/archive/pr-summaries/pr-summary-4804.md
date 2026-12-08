@@ -32,15 +32,15 @@ Version bump: not touched by this change.
 - Truncation blocks through its own `content-edit-history-truncated` skip reason
   (PR #4944 review), classed `human` in `SKIP_REASON_CLEARING` so it does not
   hold the repo's lower tiers, and `run-local` in the census coverage map. It is
-  not transient, so when a body edit is visible the gate checks
-  `findTrustedReapproval` (a trusted `work-on` re-add or `needs-human` removal
-  after the newest edit, including one uncached re-read) and re-baselines on a
-  hit. Otherwise it applies `needs-human` and posts one deduplicated comment via
-  `escalateToHuman` and leaves `work-on` in place. An empty body window leaves
-  the newest body edit unknown even if a rename is visible, so no re-approval
-  clears it until a new body edit enters the window. The escalation asks for
-  that edit followed by re-approval. Renames do not place the body window
-  against the snapshot. The distinct log marker is
+  not transient, so when a body edit is visible the gate checks `findTrustedReapproval` (a
+  trusted `work-on` re-add or `needs-human` removal after the newest edit,
+  including one uncached re-read) and re-baselines on a hit. Otherwise it
+  applies `needs-human` and posts one deduplicated comment via `escalateToHuman`
+  and leaves `work-on` in place. An empty body window leaves the newest body edit
+  unknown even if a rename is visible, so no re-approval clears it until a new
+  body edit enters the window. The escalation asks for that edit followed by
+  re-approval. Renames do not place the body window against the snapshot. The
+  distinct log marker is
   `[SECURITY] [CONTENT_EDIT_HISTORY_TRUNCATED]`. If the oldest returned body
   edit predates the snapshot, every post-snapshot edit is in the window and the
   gate proceeds as before.
@@ -90,8 +90,8 @@ advises `last:N` for timelines, which stays true; not edited.
   over an empty window do not; a stale cached timeline gets one live re-read;
   the new reason does not suppress lower tiers (`suppressesLowerTiers`); a stale
   approval is reported once, not again by the uncached re-read; an
-  unattributable edit blocks even when the trusted list holds an empty login; a
-  pre-snapshot rename cannot place a truncated body window; a rename and
+  unattributable edit blocks even when the trusted list holds an empty login;
+  a pre-snapshot rename cannot place a truncated body window; a rename and
   subsequent trusted re-add cannot clear an empty truncated body window.
 - Added to `worker/deno/tests/issue_edit_actor_test.ts`: default query asks for
   `first:100`; 150 edits give the newest 100 with
@@ -105,14 +105,13 @@ advises `last:N` for timelines, which stays true; not edited.
   `issue_finder_test.ts`, `pickup_content_integrity_test.ts` and
   `work_on_content_integrity_{depends_on,editor,escalation_dedup,multi_editor,needs_human_reapproval,reapproval_edit_order,reapproval,self_mismatch}_test.ts`,
   because the lookup now rejects a response without `totalCount`.
-- Earlier red checks (each restored afterwards): `newestEditAt !== null` guard
-  forced true → empty-window re-approval test red; re-approval result ignored →
-  re-add test red; uncached re-read result ignored → stale-cache test red;
-  truncation block disabled → truncated-window test red;
-  `oldestBodyEditAt >= capturedAt` forced true → untrusted-editor and
-  trusted-proceed tests red; `oldestBodyEditAt === null ||` replaced by
-  `false ||` → empty-window test red; `first:100` changed back to `last:100` →
-  untrusted-editor test red.
+- Earlier red checks (each restored afterwards): `newestEditAt !== null` guard forced
+  true → empty-window re-approval test red; re-approval result ignored → re-add
+  test red; uncached re-read result ignored → stale-cache test red; truncation
+  block disabled → truncated-window test red; `oldestBodyEditAt >= capturedAt`
+  forced true → untrusted-editor and trusted-proceed tests red;
+  `oldestBodyEditAt === null ||` replaced by `false ||` → empty-window test red;
+  `first:100` changed back to `last:100` → untrusted-editor test red.
 - Callers of `resolveLastIssueEditor` checked: only
   `work_on_content_integrity.ts` (the gate) in production.
 - Earlier results: `deno task test:unit` on the changed test files
@@ -120,16 +119,16 @@ advises `last:N` for timelines, which stays true; not edited.
   `pickup_content_integrity_test.ts` and `issue_finder_test.ts`, plus
   `content_approval_*`, `idle_decision_census_test.ts` and
   `collect_work_on_candidates*_test.ts`: 391 passed, 0 failed;
-  `work_on_content_integrity_truncated_history_4804_test.ts` (13 tests then): 13
-  passed, 0 failed.
+  `work_on_content_integrity_truncated_history_4804_test.ts` (13 tests then):
+  13 passed, 0 failed.
 - Mutation survivors (PR #4944 review), each killed then restored:
   `warnOnStale: true` → `false` in the truncated block → stale-approval test red
   (2 failed); `warnOnStale: false` → `true` on the uncached re-read → once-only
   stale-marker test red; `!e.login ||` → `false ||` → empty-login test red
   (config trusts `""`).
-- Review fix: before the guard fix, the empty-body-window-with-rename test
-  failed because the gate proceeded. Removing the body-edit source filter made
-  the old-rename test fail; the filter was restored. The obsolete behaviour was
+- Review fix: before the guard fix, the empty-body-window-with-rename test failed
+  because the gate proceeded. Removing the body-edit source filter made the
+  old-rename test fail; the filter was restored. The obsolete behaviour was
   accepting re-approval with no visible body edit when a rename was present;
   re-approval after a visible newest body edit remains supported by
   `work_on_content_integrity_truncated_history_4804_test.ts::a trusted work-on re-add after the newest edit clears a truncated history`.
@@ -140,16 +139,13 @@ advises `last:N` for timelines, which stays true; not edited.
   both steps and failed before the message change. The focused gate and actor
   suites passed together: 41 tests, 0 failures.
 - `./quality.sh < /dev/null`: formatter, linter, type check, completeness,
-  Markdown and other available checks passed. The parallel test pass stopped on
-  a Deno runtime panic,
-  `pledge test permissions called before restoring
-  previous pledge`, before
-  the serial pass could run. The focused suites above passed; all four test
-  shards on PR #4938, which produced main commit `13881efd`, passed in CI.
-  Semgrep and Checkov were skipped because the host lacks the installed or
-  pinned tools; config integration was skipped without `.config.json`. The
-  release-tag ruleset check passed on the second run after a network timeout on
-  the first.
+  Markdown and other available checks passed. The parallel test pass stopped
+  on a Deno runtime panic, `pledge test permissions called before restoring
+  previous pledge`, before the serial pass could run. The focused suites above
+  passed; all four test shards on PR #4938, which produced main commit
+  `13881efd`, passed in CI. Semgrep and Checkov were skipped because the host
+  lacks the installed or pinned tools; config integration was skipped without
+  `.config.json`. The release-tag ruleset check passed on the second run after
+  a network timeout on the first.
 
-Not checked: truncation of the rename history itself
-(`timelineItems(last:100)`).
+Not checked: truncation of the rename history itself (`timelineItems(last:100)`).

@@ -134,8 +134,8 @@ exception.
   `SUBPROCESS_TIMING_TEST_FILES` in
   `worker/deno/lib/parallel_unsafe_test_manifest.ts` — reviewer: unrequested —
   reason: the pre-push gate failed this PR on that file's time budget (both
-  tests over 1s, each spawning a child `deno test`); the entry moves the file to
-  the serial pass and exempts it from the unit-test time budget, as for the
+  tests over 1s, each spawning a child `deno test`); the entry moves the file
+  to the serial pass and exempts it from the unit-test time budget, as for the
   other subprocess-timing files
 - **unrequested** — the memoised mutator scan in
   `worker/deno/tests/parallel_safety_cap_test.ts` — reviewer: unrequested —
@@ -180,9 +180,10 @@ exception.
     it drives `hardenRepo` with `--apply` against a fake ruleset service that
     validates each PUT and persists it to a stored ruleset. For VibeCoder, in
     both letter cases, the outcome has no results (nothing planned, applied or
-    failed) and the stored ruleset is unchanged, code-owner review still on. The
-    positive control on another slug gives one applied `ruleset-reviews` result,
-    and the stored ruleset differs only in code-owner review now being off.
+    failed) and the stored ruleset is unchanged, code-owner review still on.
+    The positive control on another slug gives one applied `ruleset-reviews`
+    result, and the stored ruleset differs only in code-owner review now being
+    off.
   - Red before the fix: the file failed to load
     (`does not provide an export named 'keepsCodeOwnerReview'`). Green after it.
   - Red-checked again at the head: with the `!options.keepCodeOwnerReview` guard
@@ -213,12 +214,12 @@ exception.
     they still detect drift.
 - Comment-only edits: `worker/deno/tests/codeowners_test.ts` and
   `worker/deno/tests/setup_repo_settings_harden_test.ts`. No assertion changed.
-  The header of `worker/deno/lib/codeowners.ts`, the module that test pins, now
-  says code-owner review is required on VibeCoder's main and only routes review
-  requests elsewhere.
+  The header of `worker/deno/lib/codeowners.ts`, the module that test pins,
+  now says code-owner review is required on VibeCoder's main and only routes
+  review requests elsewhere.
 - Existing test edited in `worker/deno/tests/parallel_safety_cap_test.ts`
-  (unrequested, see above): the two tests share one memoised whole-tree scan. No
-  assertion changed.
+  (unrequested, see above): the two tests share one memoised whole-tree scan.
+  No assertion changed.
 - `worker/deno/tests/idle_task_cross_repo_body_refs_test.ts` caught the bare
   `#5676` in the prompt during the first gate run. That was fixed, and it
   passes.

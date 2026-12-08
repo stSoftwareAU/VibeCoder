@@ -62,8 +62,8 @@ merges introduced during substantive repair publication. Necessary classes
 remain selected-owner refreshes, genuine conflict repairs, proven base-fix
 integration, eligible non-strict updates and native merge-queue operation.
 
-Previously recorded reproduction and negative controls for the merge policy (not
-repeated in the final diagnostics repair):
+Previously recorded reproduction and negative controls for the merge policy
+(not repeated in the final diagnostics repair):
 
 - The new spelling-library publication regression failed against `origin/main`
   production code in a disposable checkout: unrelated base ancestry was
@@ -80,8 +80,8 @@ repeated in the final diagnostics repair):
 Diagnostics include bounded source/reason/owner/build information. All fields
 are redacted before truncation, including counter names; complete decision,
 fallback, counter-persistence and refusal-tracking messages are also redacted.
-Cumulative `baseRefresh.*` counters permit follow-up when a counter work
-directory is supplied, including the publication-time decision of the CI,
+Cumulative `baseRefresh.*` counters permit follow-up when a counter
+work directory is supplied, including the publication-time decision of the CI,
 feedback and spelling libraries; in-process lanes without one are counted in the
 per-cycle fault-tolerance summary only, and paths with neither retain no durable
 tally.
@@ -140,11 +140,11 @@ tally.
 
 - **violation** — Redaction previously covered reason text instead of complete
   diagnostic messages — evidence:
-  `worker/deno/lib/repair_base_merge_4943.ts::formatBaseRefreshDecision`,
-  counter warnings and refusal-tracking logs — reason: fixed in this diff. Every
-  field is redacted before truncation and every complete diagnostic is redacted
-  before emission. Regression tests cover identifiers, paths, malformed counter
-  keys, truncation, a throwing sink and failed comment notifications.
+  `worker/deno/lib/repair_base_merge_4943.ts::formatBaseRefreshDecision`, counter
+  warnings and refusal-tracking logs — reason: fixed in this diff. Every field
+  is redacted before truncation and every complete diagnostic is redacted before
+  emission. Regression tests cover identifiers, paths, malformed counter keys,
+  truncation, a throwing sink and failed comment notifications.
 
 The other review findings are addressed:
 
@@ -152,15 +152,15 @@ The other review findings are addressed:
   malformed counters warn with the field name and reuse `atomicWrite`.
 - Refusal persistence is best effort. GitHub comments are posted outside the
   lock; recording notification success uses a second short transaction.
-- Stale-parent refusals continue counting UNKNOWN readings, while skip paths and
-  permanent refusals end their streak.
+- Stale-parent refusals continue counting UNKNOWN readings, while skip paths
+  and permanent refusals end their streak.
 - CI publication and babysitter tests cover proven base fixes; refused
   publication asserts that the remote head remains unchanged.
 - CI, feedback, spelling and branch-update processors accept an optional
-  `baseRefreshCounterDir`. Production callers provide the work directory; tests
-  without it do not write shared counter files. Reviewer branch updates use the
-  separate optional `BranchUpdateAudit.counterDir`, supplied by both `gate.ts`
-  and `post.ts`.
+  `baseRefreshCounterDir`. Production callers provide the work directory;
+  tests without it do not write shared counter files. Reviewer branch updates
+  use the separate optional `BranchUpdateAudit.counterDir`, supplied by both
+  `gate.ts` and `post.ts`.
 
 ## Test Plan
 
@@ -175,22 +175,22 @@ The other review findings are addressed:
 - All four new or strengthened redaction regressions fail with the production
   module restored to `662ad407` and pass with the fix. They reproduce exposed
   identifiers, paths, malformed counter keys and a truncated token fragment.
-- The initial combined run including the entire publication-wiring suite hit its
-  four-minute timeout without a reported assertion failure; it is not counted as
-  a pass. The focused suites above completed successfully.
-- `pr-summary-check`: zero blocked gates; acceptance closure, independent review
-  and reproduction-status checks were not run because issue-body and label
-  inputs were not supplied.
+- The initial combined run including the entire publication-wiring suite hit
+  its four-minute timeout without a reported assertion failure; it is not
+  counted as a pass. The focused suites above completed successfully.
+- `pr-summary-check`: zero blocked gates; acceptance closure, independent
+  review and reproduction-status checks were not run because issue-body and
+  label inputs were not supplied.
 - The derived manifest family: 866 passed, 1 existing ignore across 55 files.
   Formatting, lint and `git diff --check` pass for this repair.
 - Strict local type checking reports two `noImplicitReturns` errors in the
-  externally mapped standard-library dependencies (`@std/internal/format.ts` and
-  `@std/yaml/_loader_state.ts`), with no project-source diagnostics. Normal
+  externally mapped standard-library dependencies (`@std/internal/format.ts`
+  and `@std/yaml/_loader_state.ts`), with no project-source diagnostics. Normal
   locked-package type checking remains CI's verification; the repository's
   compiler settings and dependencies are unchanged.
 - The final diagnostics repair reuses `redactSecrets`; no new redaction rules,
-  dependency, persisted schema, gate exemption or suppression is introduced. The
-  related rule and sink copies were checked in `CODING-STANDARDS.md`,
+  dependency, persisted schema, gate exemption or suppression is introduced.
+  The related rule and sink copies were checked in `CODING-STANDARDS.md`,
   `SECURITY.md` and all diagnostics in `repair_base_merge_4943.ts`.
 - Local test dependencies are the locked package versions, verified against
   their checksums and loaded through an external import map because direct JSR
@@ -199,13 +199,13 @@ The other review findings are addressed:
 - PR #5059 review, fifth round. The babysitter's `fix()` no longer persists
   counters to its defaulted `stateDir` (the host's real babysitter state when a
   test passes none). A new optional `FixDeps.baseRefreshCounterDir` is passed to
-  `requestReadyBranchUpdate` on the behind path and to the `babysitter-repair`
-  counter; only the production entry point sets it (to `babysitterStateDir()`).
-  The shared test harness sets it to its per-test temporary state directory, so
-  the counter assertions in `babysitter_base_merge_policy_4943_test.ts` still
-  read a real file. Running `fleet_pr_babysitter_test.ts`,
-  `fleet_pr_babysitter_single_push_test.ts` and the two babysitter harness
-  suites no longer creates
+  `requestReadyBranchUpdate` on the behind path and to the
+  `babysitter-repair` counter; only the production entry point sets it (to
+  `babysitterStateDir()`). The shared test harness sets it to its per-test
+  temporary state directory, so the counter assertions in
+  `babysitter_base_merge_policy_4943_test.ts` still read a real file. Running
+  `fleet_pr_babysitter_test.ts`, `fleet_pr_babysitter_single_push_test.ts` and
+  the two babysitter harness suites no longer creates
   `~/.local/state/vibe-coder/fleet-pr-babysitter/base_refresh_counters.json`
   (the previous head did).
 - `base_refresh_call_sites_4943_test.ts`: its babysitter behind-path test now
@@ -215,8 +215,7 @@ The other review findings are addressed:
 
 ## Merge verification
 
-The targeted behavioural checks pass; required CI will run on the pushed head.
-Independent review of this repair remains pending. A full local `./quality.sh`
-run has not been made; the remote Quality workflow provides the complete CI
-gate. Private fleet runtime measurements and macOS execution are not available
-in this run.
+The targeted behavioural checks pass; required CI will run on the pushed head. Independent review of
+this repair remains pending. A full local `./quality.sh` run has not been made;
+the remote Quality workflow provides the complete CI gate. Private fleet
+runtime measurements and macOS execution are not available in this run.

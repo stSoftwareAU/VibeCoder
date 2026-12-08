@@ -1,7 +1,7 @@
 ## Summary
 
-Closes #5707. Exclude colon-terminated completion summary headings from one
-interruption-pattern alternative, retaining explicit in-progress cues.
+Closes #5707. Exclude colon-terminated completion summary headings from
+one interruption-pattern alternative, retaining explicit in-progress cues.
 
 ## Spec
 
@@ -23,12 +23,12 @@ interruption-pattern alternative, retaining explicit in-progress cues.
 ## Evidence
 
 - Standalone JavaScript evaluation of the actual old/new regular expression:
-  three false-positive headings matched before and did not match after; five
-  genuine interruption examples continued to match.
+  three false-positive headings matched before and did not match after;
+  five genuine interruption examples continued to match.
 - Read and updated `docs/workflows/issue-processing.md` (no-change outcomes).
 - No UI change. Full Deno tests, local quality gate, summary check and
-  independent review not run: this environment has repository API access but no
-  checked-out fleet toolchain. CI and independent review remain required.
+  independent review not run: this environment has repository API access
+  but no checked-out fleet toolchain. CI and independent review remain required.
 
 ## Test Plan
 

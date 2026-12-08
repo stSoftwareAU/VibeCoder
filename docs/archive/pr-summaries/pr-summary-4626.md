@@ -51,14 +51,15 @@ Advisories can change without a lockfile change, so the whole-branch completion
 check runs CI’s cargo-deny checks regardless of changed cargo paths, but only
 workflows that can be ruled out from readable triggers and filters are skipped
 (for example a `schedule`-only audit). Unreadable filters leave a workflow
-eligible, even when CI would skip it. Intermediate hooks retain the cargo-input
-trigger to limit cost. The workflow is the source for arguments, working
-directories, action defaults and which invocations CI allows to fail. The parser
-does not resolve matrix `exclude` entries (an excluded combination is checked
-too), `continue-on-error` tests other than a literal true or one matrix key, a
-`pull_request` `branches` filter (the base branch is not known to the gate, so
-it matches), or commands hidden in scripts. A plain `check` covers every subset
-an unresolved expression could select.
+eligible, even when CI would skip it.
+Intermediate hooks retain the cargo-input trigger to limit cost. The workflow is
+the source for arguments, working directories, action defaults and which
+invocations CI allows to fail. The parser does not resolve matrix `exclude`
+entries (an excluded combination is checked too), `continue-on-error` tests
+other than a literal true or one matrix key, a `pull_request` `branches` filter
+(the base branch is not known to the gate, so it matches), or commands hidden in
+scripts. A plain `check` covers every subset an unresolved expression could
+select.
 
 ### Essential Design Decisions
 
@@ -96,10 +97,10 @@ not run there.
 
 ## Test Plan
 
-- `worker/deno/tests/cargo_deny_gate_test.ts` (104 tests at head) covers
-  workflow parsing, matrix expansion and fallback, the actual container
-  workflow, triggers, diagnostic classification and runner behaviour. This round
-  adds the job- and workflow-level `defaults.run.working-directory` tests, the
+- `worker/deno/tests/cargo_deny_gate_test.ts` (104 tests at head) covers workflow
+  parsing, matrix expansion and fallback, the actual container workflow,
+  triggers, diagnostic classification and runner behaviour. This round adds the
+  job- and workflow-level `defaults.run.working-directory` tests, the
   matrix-keyed `working-directory` test, the `continue-on-error` tests (step and
   job level, literal, `==`, `!=`, a bare key, a key only some `include` entries
   set, an unread test, no matrix) and the README-pipeline gate tests (advisories
@@ -121,16 +122,14 @@ not run there.
   action inputs, including a preceding unrelated step.
   `cargo_deny_gate_test.ts::workflow: parsed jobs enumerate anchored, aliased and flow steps`
   covers an anchored job and step list, an aliased list with a different job
-  default, and a flow sequence. It failed before the parsed-step enumeration
-  fix.
+  default, and a flow sequence. It failed before the parsed-step enumeration fix.
   `cargo_deny_gate_test.ts::workflow: anchored job retains matrix and allowed failure`
-  covers matrix expansion, job defaults and the allowed advisory failure. The
-  README gate test also exercises the comment while checking advisory warnings
-  and blocking bans. Character-class checks cover ranges, negation and invalid
-  ranges as well as literal members.
+  covers matrix expansion, job defaults and the allowed advisory failure.
+  The README gate test also exercises the comment while checking advisory
+  warnings and blocking bans. Character-class checks cover ranges, negation and
+  invalid ranges as well as literal members.
   `cargo_deny_gate_test.ts::workflow: compact steps report the offending source line`
-  and
-  `cargo_deny_gate_test.ts::workflow: aliased steps identify their job and step`
+  and `cargo_deny_gate_test.ts::workflow: aliased steps identify their job and step`
   cover diagnostic locations for compact and aliased step lists. The compact
   test failed with line 1 before the fix. The aliased-list test replaces its
   single-step fixture, which could not verify the index, with checkout followed
@@ -139,10 +138,9 @@ not run there.
 - The old conservative treatment of multiple repetitions is obsolete: valid
   patterns now select only matching paths, covered by
   `cargo_deny_gate_test.ts::workflow: multi-wildcard path filters select only matching paths`
-  and
-  `cargo_deny_gate_test.ts::workflow: a path pattern the gate cannot read selects the path`.
-  Invalid and over-length patterns still leave workflows eligible, as covered by
-  the latter test and
+  and `cargo_deny_gate_test.ts::workflow: a path pattern the gate cannot read selects the path`.
+  Invalid and over-length patterns still leave workflows eligible, as covered
+  by the latter test and
   `cargo_deny_gate_test.ts::workflow: a hostile path pattern is not read and does not hang`;
   that test now exceeds the length cap instead of relying on repeated wildcards.
   The README gate test now includes a column-zero comment; the original
@@ -187,8 +185,8 @@ not run there.
   pattern then rules the workflow out).
 - Regexes checked for backtracking: the new `jobs:` header and job-key patterns
   are anchored with no overlapping quantifiers; path matching uses dynamic
-  programming and a 200-character pattern cap; unreadable include or ignore
-  filters leave the workflow eligible (hostile case above);
+  programming and a 200-character pattern cap; unreadable include
+  or ignore filters leave the workflow eligible (hostile case above);
   `CONTINUE_MATRIX_KEY` is a single `\w-` run.
 - Callers checked for the changed `runCargoDenyGate` result (it now also carries
   `warnings`): `pre_push_gate.ts` is the only production caller; the other
@@ -218,14 +216,15 @@ focused cargo-deny and pre-push suites pass 117 tests. Repository-wide Deno
 format, lint and type checks and markdownlint pass. The full local gate's
 parallel Deno suite twice hit a permission-pledge panic on this host, so its
 serial pass did not run. Semgrep was unavailable and the installed Checkov did
-not match the CI pin. The latest main push CI passed. The CI Semgrep scan
-flagged dynamic path-filter regexes; the matcher now uses dynamic programming
-and bounded character-class comparisons without compiling workflow input as a
-regex. The two cargo-deny test files, Deno format, lint and type checks, and
-markdownlint pass locally. In the preceding review round, the then-changed
-TypeScript files passed Semgrep; a full-tree local scan reported two
-pre-existing findings in `renovate.json` and `unused_config_detector.ts`. The
-base PR's Semgrep check passed. Checkov was not run in that review round.
+not match the CI pin. The latest main push CI passed.
+The CI Semgrep scan flagged dynamic path-filter regexes; the matcher now uses
+dynamic programming and bounded character-class comparisons without compiling
+workflow input as a regex. The two
+cargo-deny test files, Deno format, lint and type checks, and markdownlint pass
+locally. In the preceding review round, the then-changed TypeScript files passed
+Semgrep; a full-tree local scan reported two pre-existing findings in
+`renovate.json` and `unused_config_detector.ts`. The base PR's Semgrep check
+passed. Checkov was not run in that review round.
 
 ## Mutation survivors (PR #4895 review fix)
 

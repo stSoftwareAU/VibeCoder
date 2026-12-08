@@ -77,8 +77,8 @@ the issue's gate message.
   was refused as unverified every cycle.
 - **status** — `partial` — reason: the probe failure and its cause (home mode
   `0700`) were reproduced on the host and the image grant test was observed
-  failing without the grant, but the full GRQ-AutoTrader milestone sync was not
-  run.
+  failing without the grant, but the full GRQ-AutoTrader milestone sync was
+  not run.
 - **regression test** —
   `worker/deno/tests/work_root_group_grant_test.ts::Containerfile - worker home is searchable by vibework on a read-only root (Issue #4761)`
 
@@ -87,16 +87,15 @@ the issue's gate message.
 - The merge retains the image-mode home fixture alongside main's clone and
   linked-worktree Git metadata fixtures in `work_root_group_grant_test.ts`.
 
-- The obsolete entrypoint grant could not change a read-only image layer, so its
-  writable temporary-home test was replaced. The required group search-only
-  access remains:
-  `worker/deno/tests/work_root_group_grant_test.ts::Containerfile - worker home is searchable by vibework on a read-only root (Issue #4761)`
+- The obsolete entrypoint grant could not change a read-only image layer, so
+  its writable temporary-home test was replaced. The required group search-only
+  access remains: `worker/deno/tests/work_root_group_grant_test.ts::Containerfile - worker home is searchable by vibework on a read-only root (Issue #4761)`
   pins the build commands, their order after `chown`, and mode `0710`. It failed
   before the image grant was added. The existing work-root tests still exercise
   the entrypoint with a home matching the image mode.
-- `deno fmt --check`, `deno lint`, `deno task check`, `bash -n` and `shellcheck`
-  pass. Container manifest and containment tests pass (163 passed, one ignored).
-  The home grant regression passes.
+- `deno fmt --check`, `deno lint`, `deno task check`, `bash -n` and
+  `shellcheck` pass. Container manifest and containment tests pass (163 passed,
+  one ignored). The home grant regression passes.
 - The work-root suite has one host limitation: the existing clone setgid test
   fails because this host does not retain the setgid bit even on a freshly
   chmodded directory. The other four tests pass.

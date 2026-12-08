@@ -58,11 +58,10 @@ private-repo not-applicable purge test asserts the posted comment contains
   `purge_stale_workflow_issues.ts:303` with `true` turns the
   marker-without-phrase test red (59 passed, 1 failed); restored, 60 pass.
 - Mutation check (wording drift): rewording the `buildClosingComment`
-  not-applicable text from `is not applicable to this repository` to
-  `is not
-  applicable to private repositories` turns both the purge
-  phrase-assertion test and the sync fleet-closure test red (94 passed, 2
-  failed); restored, 96 pass.
+  not-applicable text from `is not applicable to this repository` to `is not
+  applicable to private repositories` turns both the purge phrase-assertion
+  test and the sync fleet-closure test red (94 passed, 2 failed); restored, 96
+  pass.
 - Red check: with the base closure check restored (`hasMissingRootClosure` in
   `issueExistsByTag`), the fleet-closure test fails (59 passed, 1 failed) and
   the guard scenarios (human comment, ordinary closure, marker without phrase)

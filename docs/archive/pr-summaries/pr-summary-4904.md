@@ -27,10 +27,10 @@ Closes #4904.
   config. A 404 means absent; any other failure fails the audit (the #1829
   rule), so a transient fault cannot raise a spurious request.
 - The body names both accepted config paths — `.github/dependabot.yml` and the
-  `.github/dependabot.yaml` fallback (via the shared
-  `DEPENDABOT_CONFIG_YAML_PATH` constant the auditor also uses) — in its merge
-  instruction, so an implementer with an existing `.yaml` file merges into it
-  rather than creating a second config.
+  `.github/dependabot.yaml` fallback (via the shared `DEPENDABOT_CONFIG_YAML_PATH`
+  constant the auditor also uses) — in its merge instruction, so an implementer
+  with an existing `.yaml` file merges into it rather than creating a second
+  config.
 - A `dependabotConfig` spec carries `dependabotConfigPatternGroups`, used in
   place of `detectionPatternGroups` when matching `.github/dependabot.yml`
   (workflow files keep the tool-name patterns). The config is matched only on
@@ -55,7 +55,7 @@ Backend only; no UI. Tests: `worker/deno/tests/setup_workflow_sync_test.ts`,
 
 - `setup_workflow_sync_test.ts`: the flagged ids are exactly the three; each
   Dependabot body asserts the code-generated path (the **Suggested filename:**
-  line and the _save the template as_ line both use `DEPENDABOT_CONFIG_PATH`, so
+  line and the *save the template as* line both use `DEPENDABOT_CONFIG_PATH`, so
   the template's own header comment can no longer satisfy the check), names
   `.github/dependabot.yaml` in the merge instruction, has no
   `.github/workflows/`, says to merge into that file's existing `updates` list,
@@ -81,22 +81,21 @@ Backend only; no UI. Tests: `worker/deno/tests/setup_workflow_sync_test.ts`,
   `dependabotConfigPatternGroups` of `java-dependency-updates` and
   `java-gradle-dependency-updates`: a `package-ecosystem: maven`-only
   `.github/dependabot.yml` for a Node+Java repo (`package.json` + `pom.xml`)
-  makes `java-dependency-updates` present with `foundIn`
-  `.github/dependabot.yml` and leaves `npm-dependency-updates` missing; the
-  reverse (npm-only) leaves Maven missing; with `rootFiles: ["build.gradle"]`, a
-  maven-only config leaves `java-gradle-dependency-updates` missing and a
-  `package-ecosystem: gradle` entry makes it present; quoted `"maven"` /
-  `'maven'` and `"gradle"` / `'gradle'` entries are also present. These kill the
-  three surviving `workflow_definitions.ts` mutations (each deleted
-  `package-ecosystem: maven` array element in its quote form). The one remaining
-  survivor is recorded exempt below.
+  makes `java-dependency-updates` present with `foundIn` `.github/dependabot.yml`
+  and leaves `npm-dependency-updates` missing; the reverse (npm-only) leaves
+  Maven missing; with `rootFiles: ["build.gradle"]`, a maven-only config leaves
+  `java-gradle-dependency-updates` missing and a `package-ecosystem: gradle`
+  entry makes it present; quoted `"maven"` / `'maven'` and `"gradle"` /
+  `'gradle'` entries are also present. These kill the three surviving
+  `workflow_definitions.ts` mutations (each deleted `package-ecosystem: maven`
+  array element in its quote form). The one remaining survivor is recorded
+  exempt below.
 - Mutation exempt (untestable): `worker/deno/lib/workflow_auditor.ts:316` —
   deleted object property `ok` — exempt (untestable): `auditRepoWorkflows`
-  re-wraps a failed `fetchDependabotConfig` as
-  `{ ok: false, error:
-  configResult.error }`, so deleting the inner
-  `ok: false` still leaves `!configResult.ok` true and the public `Result`
-  identical; no output-level test can tell it apart.
+  re-wraps a failed `fetchDependabotConfig` as `{ ok: false, error:
+  configResult.error }`, so deleting the inner `ok: false` still leaves
+  `!configResult.ok` true and the public `Result` identical; no output-level
+  test can tell it apart.
 - Red checks: `issueBody` ignoring the flag, 3 failed; auditor skipping the
   config fetch, 4 failed; flag dropped from the Gradle spec, 3 failed; npm
   patterns removed, the hand-written-config test failed. Each was restored.
@@ -106,9 +105,8 @@ Backend only; no UI. Tests: `worker/deno/tests/setup_workflow_sync_test.ts`,
   (`issueBodyPartial` via `partialFilePath`) and
   `purge_stale_workflow_issues.ts` (spec ids only). The three specs have one
   detection group, so a partial match is unreachable for them.
-- Seven workflow test files (the three changed plus
-  `workflow_definitions_test.ts`, `workflow_file_checks_test.ts`,
-  `workflow_auditor_local_path_test.ts` and
+- Seven workflow test files (the three changed plus `workflow_definitions_test.ts`,
+  `workflow_file_checks_test.ts`, `workflow_auditor_local_path_test.ts` and
   `workflow_auditor_local_path_fallback_test.ts`): 245 passed, 0 failed.
 - Docs updated: `docs/EXTENDING.md` (workflow-sync section — the
   Dependabot-config body carries neither the pins rule nor the workflow-file
@@ -117,7 +115,7 @@ Backend only; no UI. Tests: `worker/deno/tests/setup_workflow_sync_test.ts`,
   `docs/SETUP.md` (the Dependabot-config sentence now says these specs carry
   neither the pins rule nor the workflow-file checks). The
   `workflowCheckSection` doc comment in `workflow_sync.ts` now says a check
-  reaches every _workflow_ issue body.
+  reaches every *workflow* issue body.
 - `./quality.sh`: lint, type check, fmt, markdownlint and semgrep passed. The
   deno unit step failed on one test, `merge_fallback_issue_test.ts` ("routes the
   label creation through the caller's gh"), which fails identically on a clean
