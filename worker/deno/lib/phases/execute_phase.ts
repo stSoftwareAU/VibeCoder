@@ -1474,11 +1474,16 @@ async function executeClaudeBody(
       phaseCount: state.sessionResumeState?.phaseCount ?? 0,
       branch: state.branchName,
     }).then(() => undefined);
+  // A branch that already has an open PR is under validation (Issue #5856):
+  // checkpoints stay local so they do not restart its CI every ten minutes.
+  const prUnderValidation = config.enableSessionResume &&
+    (await deps.pr.findExistingPrForBranch(repo, state.branchName)).ok;
   const startCheckpoints = () =>
     config.enableSessionResume
       ? startWipCheckpoints({
         repoPath: state.repoPath,
         branchName: state.branchName,
+        localOnly: prUnderValidation,
         logger: {
           info: (m: string) => logger.info(m),
           warn: (m: string) => logger.warn(m),
