@@ -290,13 +290,13 @@ fleet”.
 - Focused run: `deno task test:unit` over the 12 touched files, 281 passed and 0
   failed.
 - Full unit suite, `deno task test:unit < /dev/null`, on the final code commit
-  `ff339206c`: passed (exit 0), with the git guard shim on `PATH` and again
-  with it removed, as the worker's pre-push gate runs it. The earlier attempt's
+  `ff339206c`: passed (exit 0), with the git guard shim on `PATH` and again with
+  it removed, as the worker's pre-push gate runs it. The earlier attempt's
   pre-push `test:unit` failure did not reproduce, and no touched test file is
   over the unit-time budget without the shim.
-- Full gate, `./quality.sh < /dev/null`, on `ff339206c`: passed (exit 0).
-  Config integration and Checkov reported SKIPPED (tool or `.config.json`
-  unavailable); every other stage passed.
+- Full gate, `./quality.sh < /dev/null`, on `ff339206c`: passed (exit 0). Config
+  integration and Checkov reported SKIPPED (tool or `.config.json` unavailable);
+  every other stage passed.
 
 ## Deno regression avoided
 
