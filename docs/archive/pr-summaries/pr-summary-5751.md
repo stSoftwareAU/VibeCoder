@@ -12,12 +12,13 @@ fingerprint of the failure's normalised age-failure lines. Log timestamps, ISO
 dates and pnpm's clock-relative "released N hours ago" are masked, so the same
 failure on a later run or PR still stands down; a different constraint, version
 or registry message does not match, is diagnosed afresh and may record its own
-incident. The incident also records the base branch and its head commit, read
-before the agent runs. A matching repeat on the same base branch is rechecked
-when the GitHub compare API shows the base has since changed a
-dependency-resolution input, or when the comparison cannot be trusted (fail
-open). Native selection for the other ecosystems, a fleet-wide incident record
-and a live fleet demonstration remain outstanding.
+incident. The incident also records the base branch and, when it can be read,
+its head commit, read before the agent runs. A matching repeat is rechecked only
+when the incident has that base commit and the failing PR targets the same base
+branch: then a base change to a dependency-resolution input, or a comparison
+that cannot be trusted (fail open), triggers a recheck. Otherwise the
+fingerprint match alone stands down. Native selection for the other ecosystems,
+a fleet-wide incident record and a live fleet demonstration remain outstanding.
 
 Part of #5751.
 
