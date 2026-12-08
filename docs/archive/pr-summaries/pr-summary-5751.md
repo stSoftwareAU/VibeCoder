@@ -19,8 +19,8 @@ Part of #5751.
 
 - The issue asks for "one verified incident/recheck state per affected
   dependency/constraint" and a "recheck after earliest eligibility or material
-  registry/base change". The incident's dependency-only match could hold a
-  stale verdict for up to 30 days after the registry or constraint changed.
+  registry/base change". The incident's dependency-only match could hold a stale
+  verdict for up to 30 days after the registry or constraint changed.
 - The resolver's own age-failure lines are the cheapest deterministic evidence
   of a material change. They need no registry call, and pnpm's text names the
   immature version, the range and the registry.
@@ -58,10 +58,13 @@ Part of #5751.
   from the recorded list and the earlier PR summary; a `gh issue view` in this
   run was refused by the API rate limit.
 - pnpm 10's real messages, read from `resolving/npm-resolver/src/index.ts` on
-  pnpm's `release/10` branch through the GitHub API, are `Version <v> (released
+  pnpm's `release/10` branch through the GitHub API, are
+  `Version <v> (released
   <just now | N minute(s)/hour(s)/day(s) ago>) of <pkg> does not meet the
-  minimumReleaseAge constraint` and `No matching version found for <dep> while
-  fetching it from <registry>`. The tests use these shapes.
+  minimumReleaseAge constraint`
+  and `No matching version found for <dep> while
+  fetching it from <registry>`.
+  The tests use these shapes.
 - The defined `spec-reviewer` and `standards-reviewer` agents failed with a
   model rate limit (HTTP 429). Both reviews ran as general-purpose sub-agents
   with the same brief.
@@ -133,11 +136,11 @@ flowchart TD
   advisory qualification and CVE issue lifecycle. — evidence: the diff touches
   no advisory or CVE code (`worker/deno/lib/advisory_qualify.ts` unchanged) —
   reviewer: met
-- **missing** — Implement this before considering the work complete;
-  demonstrate unrelated PRs can merge on successful policy qualification while
-  the separate remediation issue stays open. — reviewer: missing — reason: the
-  tracked-risk pass is on main from #5765, but no fleet merge demonstration was
-  performed in this run.
+- **missing** — Implement this before considering the work complete; demonstrate
+  unrelated PRs can merge on successful policy qualification while the separate
+  remediation issue stays open. — reviewer: missing — reason: the tracked-risk
+  pass is on main from #5765, but no fleet merge demonstration was performed in
+  this run.
 - **unrequested** — Hostile-input tests for the two new masking regexes. —
   reviewer: unrequested — reason: the coding standards require one hostile case
   per regex run on untrusted log text.
@@ -145,32 +148,31 @@ flowchart TD
   not match. — reviewer: unrequested — reason: it records why a paid diagnosis
   ran despite an open incident, for operators.
 - **unrequested** — Fingerprint-less (older) records are ignored. — reviewer:
-  unrequested — reason: the persisted-data rule requires handling the old
-  shape, and ignoring it keeps the fail-open contract without the replaced
-  rule.
-- **unrequested** — `recordDependencyIncident` refuses text with no
-  age-failure line. — reviewer: unrequested — reason: there is no evidence to
-  key the incident on, so recording would create an entry nothing can match.
+  unrequested — reason: the persisted-data rule requires handling the old shape,
+  and ignoring it keeps the fail-open contract without the replaced rule.
+- **unrequested** — `recordDependencyIncident` refuses text with no age-failure
+  line. — reviewer: unrequested — reason: there is no evidence to key the
+  incident on, so recording would create an entry nothing can match.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
 - **violation** — DRY: one owner per rule (the age-signal line test was
-  restated) — evidence: `worker/deno/lib/ci_failure_classifier.ts:351` —
-  reason: fixed in this diff (`normalisedDependencyAgeSignals` now iterates
-  over `dependencyAgeSignalLines`)
+  restated) — evidence: `worker/deno/lib/ci_failure_classifier.ts:351` — reason:
+  fixed in this diff (`normalisedDependencyAgeSignals` now iterates over
+  `dependencyAgeSignalLines`)
 - **violation** — Replacing a rule deletes the old one (old records kept the
   dependency-only match) — evidence:
   `worker/deno/lib/dependency_incident_ledger.ts:298` — reason: fixed in this
-  diff (fingerprint-less records are ignored; test renamed and asserts null
-  plus a positive control)
+  diff (fingerprint-less records are ignored; test renamed and asserts null plus
+  a positive control)
 - **clean** — Regexes on untrusted log text (no overlapping quantifiers, a
   hostile case per pattern asserting output); like-with-like normalisation on
   both sides; persisted-shape old-record test; each new branch outcome tested;
-  docs and prompt match the code; no behaviour assertion removed. Review-enforced
-  rules checked: Australian English, change only what the issue changes,
-  blocking self-review findings on changed lines.
+  docs and prompt match the code; no behaviour assertion removed.
+  Review-enforced rules checked: Australian English, change only what the issue
+  changes, blocking self-review findings on changed lines.
 
 ## Test Plan
 
@@ -224,7 +226,7 @@ Not done in this PR:
 
 Not verified:
 
-- the masks against a real pnpm run (pnpm is not installed here; the shapes
-  come from pnpm's source);
+- the masks against a real pnpm run (pnpm is not installed here; the shapes come
+  from pnpm's source);
 - any wording pnpm may print outside `just now` / `N unit(s) ago`. Unmasked
   wording would fail open, costing a fresh diagnosis per repeat.
