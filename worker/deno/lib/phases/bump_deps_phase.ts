@@ -532,9 +532,12 @@ async function trackScriptRejection(
 
 /**
  * Run the per-repo bump-deps script (if present) and record the outcome
- * on `state.bumpInfo` for downstream phases. Always returns
- * `{ status: "continue" }` — bump failures are surfaced via PR comment
- * by the completion phase rather than aborting the worker run.
+ * on `state.bumpInfo` for downstream phases. Returns
+ * `{ status: "continue" }` for every recorded outcome — rejections are
+ * surfaced via PR comment by the completion phase rather than aborting the
+ * worker run. The one exception is a refresh that cannot be rolled back (the
+ * script committed its own changes, or `git restore`/`git clean` failed): that
+ * returns a `dependency_selection` failure and the orchestrator stops the run.
  *
  * `streakStatePath` overrides where the per-repo rejection streak
  * (Issue #207) is persisted; it defaults to the worker's work directory and
@@ -582,15 +585,27 @@ export async function workOnIssueBumpDeps(
     return { status: "continue" };
   }
 
-  const info = await runBumpDeps(
-    {
-      repoPath: state.repoPath,
-      hasWorkflowScope: readWorkflowScopeFromEnv(env),
-      quarantineHours: readQuarantineHoursFromEnv(env),
-      issueNumber: ctx.issueNumber,
-    },
-    bumpDeps,
-  );
+  let info: BumpInfo;
+  try {
+    info = await runBumpDeps(
+      {
+        repoPath: state.repoPath,
+        hasWorkflowScope: readWorkflowScopeFromEnv(env),
+        quarantineHours: readQuarantineHoursFromEnv(env),
+        issueNumber: ctx.issueNumber,
+      },
+      bumpDeps,
+    );
+  } catch (error) {
+    // Fail closed: a script-authored commit or a failed rollback leaves a tree
+    // the run cannot vouch for, so the orchestrator stops before the quality
+    // gate. The message already opens with the dependency-selection marker.
+    const reason = error instanceof Error ? error.message : String(error);
+    deps.logger.error("bump-deps: refresh could not be rolled back; stopping", {
+      reason,
+    });
+    return { status: "failure", category: "dependency_selection", reason };
+  }
 
   state.bumpInfo = info;
 
