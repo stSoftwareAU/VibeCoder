@@ -81,9 +81,9 @@ Issue numbers the diff cites:
   verdict (closed)
 
 Docs read: the README Documentation table (trial rows) and
-`docs/MODEL-AND-CACHING.md`, Phase-Specific Defaults.
-`docs/CONTAINER.md` and `docs/audits/security-sweep-4664-babysitter-codex.md`
-describe the Codex code-mode host. The new experiment page covers Claude Code.
+`docs/MODEL-AND-CACHING.md`, Phase-Specific Defaults. `docs/CONTAINER.md` and
+`docs/audits/security-sweep-4664-babysitter-codex.md` describe the Codex
+code-mode host. The new experiment page covers Claude Code.
 
 ## Acceptance Criteria
 

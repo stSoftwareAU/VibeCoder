@@ -96,11 +96,11 @@ flowchart LR
 - Added `worker/deno/tests/repo_fast_failure_fleet_backoff_5076_test.ts`, using
   an injected clock and the real latch:
   - The fake `gh` service becomes available before each expiry, so the tests
-    tell a replayed cache from a fresh lookup by the returned result alone,
-    with no mock call counts. The first quota failure warns once, with no
-    ERROR. Scans inside the back-off return the cached failed result and log
-    nothing. The scan just after the reset returns the recovered diagnostic,
-    with the repo backed off and `failedOwners` empty.
+    tell a replayed cache from a fresh lookup by the returned result alone, with
+    no mock call counts. The first quota failure warns once, with no ERROR.
+    Scans inside the back-off return the cached failed result and log nothing.
+    The scan just after the reset returns the recovered diagnostic, with the
+    repo backed off and `failedOwners` empty.
   - A retry refused by a new latch warns exactly once more, with the new
     countdown.
   - A non-quota failure keeps its cached failed result before the 600 s window

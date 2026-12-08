@@ -29,9 +29,9 @@ Version bump: `VERSION` is not changed by this PR.
 - For a fleet App configured as `<slug>[bot]`, the idle census and claimable
   audit now count its listed PRs as fleet-owned; previously `app/<slug>` was
   read as human. This matches `getBlockingPRForIssue` on the main scan.
-  Non-fleet Apps remain non-fleet under either spelling;
-  `selectBranchUpdatePrs` also gains bot admission. Normalising grants no
-  authority: cross-repository, fleet-author and every other rule still apply.
+  Non-fleet Apps remain non-fleet under either spelling; `selectBranchUpdatePrs`
+  also gains bot admission. Normalising grants no authority: cross-repository,
+  fleet-author and every other rule still apply.
 - Import edge `issue_query.ts` → `trust_exclusions.ts` joins an import cycle
   that already existed through `gh_spawn.ts`; the function is pure.
 
@@ -69,7 +69,7 @@ passes).
 - `./quality.sh < /dev/null` on the code head: exit 0, "Result: PASSED (with
   skipped checks)"; config integration and checkov were skipped by the gate
   itself.
-- The admission fallback also rewrites an `is_bot: false` `app/<slug>` row
-  by shape; `fetchAllOpenPRs` itself leaves that row unchanged.
+- The admission fallback also rewrites an `is_bot: false` `app/<slug>` row by
+  shape; `fetchAllOpenPRs` itself leaves that row unchanged.
 - Review correction: the policy and test comment now describe the admission
   fallback, and this summary records the fleet App classification change.

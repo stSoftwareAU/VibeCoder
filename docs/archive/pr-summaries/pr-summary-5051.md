@@ -146,12 +146,12 @@ flowchart TD
 - `worker/deno/tests/run_mode_ci_coverage_test.ts`: one call gains the required
   `lockfile` option, and its assertions are unchanged.
 - No existing assertion was removed.
-- `./quality.sh < /dev/null` on an earlier head: PASSED. The parallel unit pass passed
-  in 8m31s and the serial pass in 3m49s. Lint, type check, fmt, markdownlint,
-  semgrep, gitleaks and the completeness checks all passed. Config integration
-  and checkov were skipped by the host. The first gate run failed only on
-  `lib_sweep_coverage_test.ts`, because the new module was not claimed by a
-  sweep slice. `top-up-5051.json` fixed it.
+- `./quality.sh < /dev/null` on an earlier head: PASSED. The parallel unit pass
+  passed in 8m31s and the serial pass in 3m49s. Lint, type check, fmt,
+  markdownlint, semgrep, gitleaks and the completeness checks all passed. Config
+  integration and checkov were skipped by the host. The first gate run failed
+  only on `lib_sweep_coverage_test.ts`, because the new module was not claimed
+  by a sweep slice. `top-up-5051.json` fixed it.
 
 Not done or not checked:
 
@@ -182,10 +182,10 @@ mixed call-site findings offer SHA-only remediation. The prompt and operator
 documentation describe these boundaries. The documentation test imports
 `ACTIONS_LOCKFILE_PATH` from production.
 
-Tests: `worker/deno/tests/action_pin_scanner_test.ts` gains "canonical
-duplicate lock records must agree before granting coverage", which covers an
-equivalent duplicate (valid, no findings) and three conflicting ones (different
-commit, different `owner_id`, extra `uses`). Each conflicting one yields
+Tests: `worker/deno/tests/action_pin_scanner_test.ts` gains "canonical duplicate
+lock records must agree before granting coverage", which covers an equivalent
+duplicate (valid, no findings) and three conflicting ones (different commit,
+different `owner_id`, extra `uses`). Each conflicting one yields
 `BP-ACTIONS-LOCK-INVALID` plus the `BP-SHA-PIN-actions-checkout` fallback.
 
 Results on the head, from `worker/deno`: `deno test -A` over

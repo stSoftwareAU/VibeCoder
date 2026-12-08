@@ -129,8 +129,8 @@ TokenEconomizer into Claude runs, which owns the shared stop path); #4958
   `…::stopped: state for another repository in the home stops the push before anything moves`,
   `…::refused: a public or unverifiable learnings repository is never transferred`.
   The real pull/push outcomes are aggregated across launches and retries into
-  the run statistics and callback; the real-git wiring regression checks both.
-  — reviewer: met
+  the run statistics and callback; the real-git wiring regression checks both. —
+  reviewer: met
 - **unrequested** — `docs/THREAT-MODEL.md`: new control C42 and edits to AP-20,
   C40, R16 and the Learned-facts row — reviewer: unrequested — reason: those
   rows said persistence was not delivered yet, so this change made them false.
@@ -212,9 +212,8 @@ TokenEconomizer into Claude runs, which owns the shared stop path); #4958
   (`refused: a store that turns public, or a stop that latches, between the first push and its replay uploads nothing`;
   its change takes effect once the other run's commit reaches the clone, not
   after a number of checks, and an unchanged control case proves the replay
-  pushes),
-  the default visibility check reading under a token-scope grant that is
-  released afterwards (it runs against a small fake of GitHub's repository
+  pushes), the default visibility check reading under a token-scope grant that
+  is released afterwards (it runs against a small fake of GitHub's repository
   read that answers 404 unless the named repository is in the current token
   scope, so it does not pin the `gh` argument spelling or order)
   (`default visibility check: the learnings repository is in the token scope while it reads, and is released afterwards`),
@@ -244,8 +243,8 @@ TokenEconomizer into Claude runs, which owns the shared stop path); #4958
   ignored (the real-binary secret test).
 - Gitleaks absent from `PATH` is not repeated for the round-2 tests: they use
   the injected clean scan.
-  `deno task test:unit tests/token_economizer_learnings_test.ts` before this repair ran
-  22 passed, 0 failed (gitleaks present).
+  `deno task test:unit tests/token_economizer_learnings_test.ts` before this
+  repair ran 22 passed, 0 failed (gitleaks present).
 - `./quality.sh < /dev/null` after the round-2 fixes (code commit `f9520caa`)
   exited 0 with `Result: PASSED (with skipped checks)`; config integration and
   checkov were skipped, and these skips are not passes.
@@ -309,21 +308,21 @@ failed with `pushed` instead of `unchanged`, reproducing the overwrite. With the
 fix, the unchanged push creates no commit; a subsequent local edit preserves
 both runs' files and the other run's content. The fixture also checks remote
 deletion and preservation of a local session. A new test covers file and
-directory symlink destinations, asserting outside content remains unchanged
-and the unsafe clone is discarded. No previous assertions were removed.
+directory symlink destinations, asserting outside content remains unchanged and
+the unsafe clone is discarded. No previous assertions were removed.
 
 ## Retry test decoupled from call counts
 
-The retry visibility/latch test turned the store public, or latched the stop,
-on the third callback and asserted exactly three calls. That tied it to the
-internal check sequence. The transition now follows an external event: the
-fake flips once the other run's commit exists in the retrying run's scratch
-clone, which only the replay's fetch causes. The call-count assertion is gone.
-A third, unchanged case acts as the positive control: the replay runs and the
-store gains one commit with both runs' files. The `public` and `latch` cases
-assert the `refused` ("is public") or `skipped` ("latched") outcome and that
-the remote tip, commit count and files are unchanged. The test was added in
-this PR, so no base behaviour changed.
+The retry visibility/latch test turned the store public, or latched the stop, on
+the third callback and asserted exactly three calls. That tied it to the
+internal check sequence. The transition now follows an external event: the fake
+flips once the other run's commit exists in the retrying run's scratch clone,
+which only the replay's fetch causes. The call-count assertion is gone. A third,
+unchanged case acts as the positive control: the replay runs and the store gains
+one commit with both runs' files. The `public` and `latch` cases assert the
+`refused` ("is public") or `skipped` ("latched") outcome and that the remote
+tip, commit count and files are unchanged. The test was added in this PR, so no
+base behaviour changed.
 
 Validation in this repair environment:
 
@@ -338,8 +337,8 @@ Validation in this repair environment:
 - Formatting, lint and `git diff --check` passed.
 - Deno's direct JSR downloads failed here. Tests used a temporary local import
   map to the locked published dependency versions, downloaded with curl and
-  verified against their manifest SHA-256 checksums. Repository dependency
-  files and lockfile are unchanged.
+  verified against their manifest SHA-256 checksums. Repository dependency files
+  and lockfile are unchanged.
 - Full quality was attempted; this environment cannot establish a full pass.
   Required CI and independent review remain authoritative.
 
@@ -353,8 +352,8 @@ validator. Static symlink redirection is refused rather than reading/uploading
 outside state or overwriting an outside destination. The agent is stopped during
 transfers; this change does not claim race-safe handle-based filesystem access.
 
-A real-store regression reproduced the initial-pull escape before repair and
-now verifies refused pull, skipped push, unchanged outside bytes and unchanged
+A real-store regression reproduced the initial-pull escape before repair and now
+verifies refused pull, skipped push, unchanged outside bytes and unchanged
 remote commit/content. Ordinary-directory pull and push controls remain in the
 suite. The latched test no longer counts visibility callbacks. Replay refusal
 uses the existing no-lazy-fetch object probe, proves the competing commit absent
@@ -369,18 +368,18 @@ symlink finding are addressed.
 ## Final review repair
 
 The visibility fake resolves exact repository targets and denies unknown or
-out-of-scope repositories. The notification fake stores delivered comments
-on the intended issue and refuses unknown targets; assertions check the
-redacted report, real stop latch and unchanged store, not request text or
-callback counts.
+out-of-scope repositories. The notification fake stores delivered comments on
+the intended issue and refuses unknown targets; assertions check the redacted
+report, real stop latch and unchanged store, not request text or callback
+counts.
 
 The sync controller retains actual transfer outcomes by launch identity. The
-implementation phase carries all launch identities into run statistics. A run
-is persisted only when every launch pulled successfully and every attempted
-push succeeded; any failure or unfinished launch keeps it unavailable. The
-real-git round-trip regression checks stats, rendered text and callback, plus
-an unfinished second launch and a failed retry after successful persistence.
-The public-store and runner push-failure tests check unavailable statistics.
+implementation phase carries all launch identities into run statistics. A run is
+persisted only when every launch pulled successfully and every attempted push
+succeeded; any failure or unfinished launch keeps it unavailable. The real-git
+round-trip regression checks stats, rendered text and callback, plus an
+unfinished second launch and a failed retry after successful persistence. The
+public-store and runner push-failure tests check unavailable statistics.
 
 Local validation uses Deno 2.9.6 and cached published dependencies through a
 temporary import map; repository dependencies are unchanged. Optional tests

@@ -4,6 +4,7 @@ The egress self-check now waits for the proxy's listener before it probes,
 writes every probe attempt to the launch log, and names the failing probe and
 what it saw on the failure marker, for example
 `[EGRESS-SELFCHECK-FAILED] proxy_unavailable proxyAllowed=failed (refused ×3)`.
+
 Closes #4493.
 
 Version bump: no `VERSION` change in this PR; the merged commit records the
@@ -59,9 +60,9 @@ Backend only; no UI files touched.
   whole self-check passage; line 392 `proxyAllowlist=enforced` is still true).
 - Callers of the changed helpers: `probeProxyConnect` (also used by
   `apple_egress_controls.ts` `appleAllowedPaths`, unchanged behaviour: it is a
-  wrapper), `probeProxyAllowedDetailed` (`runEgressProbes`),
-  `checkEgressPolicy` (`run_worker.ts`, `commands/egress_selfcheck.ts`; both
-  pass `diagnostics` through).
+  wrapper), `probeProxyAllowedDetailed` (`runEgressProbes`), `checkEgressPolicy`
+  (`run_worker.ts`, `commands/egress_selfcheck.ts`; both pass `diagnostics`
+  through).
 - Fakes: the stub proxy in the scenarios file stands in for
   `lib/egress_proxy.ts`; the property relied on is that a connect-then-close
   with no bytes is ignored, read from `serveClient`.

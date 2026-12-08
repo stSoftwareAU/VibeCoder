@@ -5,6 +5,7 @@
 Adds `worker/deno/lib/dependency_conflict_json.ts`, registering the two JSON
 manifest rules against the seam from #462 so a version-only conflict in a
 dependency map resolves deterministically instead of reaching the AI fallback.
+
 Closes #463.
 
 - **`deno.json` / `deno.jsonc`** — conflicts inside the `imports` map, and
@@ -81,7 +82,7 @@ Added `worker/deno/tests/dependency_conflict_json_test.ts` (27 tests), covering
 every acceptance criterion:
 
 - `^1.0.0` vs `^1.2.0` in `imports` resolves to `^1.2.0` with the higher version
-  on *either* side.
+  on _either_ side.
 - Each side bumping a different dependency in one hunk keeps both bumps; a
   dependency added on one side only is kept.
 - A `scopes` conflict resolves; multiple hunks in one file all resolve.

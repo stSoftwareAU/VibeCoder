@@ -47,14 +47,14 @@ counted in `refusedCycles`. Closes #5162.
 ## Evidence
 
 The Cargo fixture returns a registry error for an online test and a startup
-error for an offline test. The regression checks the reported diagnostic,
-gate cause and fallback reason without recording calls or their order.
+error for an offline test. The regression checks the reported diagnostic, gate
+cause and fallback reason without recording calls or their order.
 
 Three command-boundary regression tests failed on the previous head. A manifest
 task, the quality script and a Cargo offline retry each labelled a startup error
 as a failed repository check. Each now records `check-could-not-run`, retains
-the startup diagnostic and reports the same cause in the fallback reason.
-All 13 tests in the resolution-gate cause suite passed locally.
+the startup diagnostic and reports the same cause in the fallback reason. All 13
+tests in the resolution-gate cause suite passed locally.
 
 Backend-only change; there is no UI surface. The cause now flows as follows:
 
@@ -128,6 +128,6 @@ flowchart LR
   environment, which reads the default `~/.cache/deno` rather than the warm
   `DENO_DIR`, and this host has no DNS for the registry. Copying the warm npm
   cache into `~/.cache/deno`, outside the repository, made the test pass (11
-  passed, 0 failed), and the re-run gate passed. The new test file passes at
-  the previous head (10 passed, 0 failed), and `deno task pr-summary-check` on this summary
-  blocked 0 gates.
+  passed, 0 failed), and the re-run gate passed. The new test file passes at the
+  previous head (10 passed, 0 failed), and `deno task pr-summary-check` on this
+  summary blocked 0 gates.

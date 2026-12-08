@@ -6,10 +6,10 @@ checkout. On a runtime that refuses to trim the work volume, that agent's
 directory. The key comes from the random checkout path, so every verifier pass
 cold-built into a new multi-GB directory that nothing removed. The verifier
 deleted only the checkout itself. This change removes that target directory when
-the verifier finishes. Logs bracket the whole cleanup, with the duration covering
-only the target-directory release; they do not distinguish a stall in checkout
-removal from one in target-directory release. It does not claim to have proven
-why the guest froze. Closes #4743.
+the verifier finishes. Logs bracket the whole cleanup, with the duration
+covering only the target-directory release; they do not distinguish a stall in
+checkout removal from one in target-directory release. It does not claim to have
+proven why the guest froze. Closes #4743.
 
 Version bump: `VERSION` is not touched by this change.
 
@@ -63,8 +63,8 @@ flowchart TD
 ```
 
 - `worker/deno/tests/pre_pr_verifier_release_4743_test.ts`,
-  `pre_pr_verifier_3395_test.ts` and `capability_security_review_4366_test.ts`
-  — 88 passed together after the review fix.
+  `pre_pr_verifier_3395_test.ts` and `capability_security_review_4366_test.ts` —
+  88 passed together after the review fix.
 - `worker/deno/tests/pre_pr_verifier_3395_test.ts` and
   `worker/deno/tests/heavy_build_gate_3178_test.ts` — passed with the new test
   file after the review fix (119 passed, 0 failed).
@@ -102,22 +102,21 @@ flowchart TD
     cause text — same break → red.
   - `unmeasuredEphemeralRootDeps` lists names only; missing root rejects with
     NotFound — pins the lister; stayed green under the break above, as expected.
-- `ReleasedTargetDirs` and
-  `releaseCheckoutTargetDirs` keep their shape, so
+- `ReleasedTargetDirs` and `releaseCheckoutTargetDirs` keep their shape, so
   `worker/deno/tests/heavy_build_gate_3178_test.ts` is unchanged.
 - Callers of `releaseCheckoutTargetDirs` checked:
   `worker/deno/lib/run_core_production_deps.ts` is unchanged and still gets
   `{ bytes, errors }`.
 - Callers of `PrePrVerifierDeps` checked: `pr_feedback_verifier.ts` spreads
-  `defaultPrePrVerifierDeps`. The 3395 and 4366 test fixtures use a private
-  root rather than inheriting the host's shared root. The old test wiring that
+  `defaultPrePrVerifierDeps`. The 3395 and 4366 test fixtures use a private root
+  rather than inheriting the host's shared root. The old test wiring that
   duplicated the release call is obsolete; the required cleanup and sibling
   preservation remain covered by
   `worker/deno/tests/pre_pr_verifier_release_4743_test.ts::runPrePrVerifier removes the cargo target dir its checkout built into, and keeps a sibling (Issue #4743)`.
 
-- `./quality.sh` before the review fix: every stage passed except `deno tests` — the
-  parallel pass ran 32132 passed, 4 failed. The four failures are in code this
-  change does not touch, and I did not fix them: two
+- `./quality.sh` before the review fix: every stage passed except `deno tests` —
+  the parallel pass ran 32132 passed, 4 failed. The four failures are in code
+  this change does not touch, and I did not fix them: two
   `formatter should commit the Rust fix` assertions, one test that needs a
   download of `https://jsr.io/@std/crypto/meta.json` (no network in the
   sandbox), and one in `worker/deno/tests/milestone_resolution_gate_test.ts`
@@ -133,13 +132,12 @@ failed, and the failures are not in code this change touches: three in
 `skipped` here; the same three fail on an unmodified `main` checkout) and one in
 `tests/run_ps1_launcher_test.ts` ("short of the cargo build headroom", which
 passes alone on both `main` and this branch, so it is a parallel-load flake).
-Before the review fix, `tests/pre_pr_verifier_release_4743_test.ts` passed
-(6 of 6) in that run and alone. After the review fix, the file passed alone
-(7 of 7) on the merged working tree. The mutations that matter here were
-checked by hand: removing the
-`releaseBuildArtefacts` call turns three of the new tests red (see Branch
-outcomes). `skip_mutation_check` is a repo setting and was not changed by this
-branch.
+Before the review fix, `tests/pre_pr_verifier_release_4743_test.ts` passed (6
+of 6) in that run and alone. After the review fix, the file passed alone (7
+of 7) on the merged working tree. The mutations that matter here were checked by
+hand: removing the `releaseBuildArtefacts` call turns three of the new tests red
+(see Branch outcomes). `skip_mutation_check` is a repo setting and was not
+changed by this branch.
 
 **Branch outcomes:**
 
@@ -174,6 +172,6 @@ merge gate and resolution gate that the same section lists; updated:
   GRQ-3's archive.
 - Agent worktrees and maintenance clones still keep their target dirs until
   relaunch, by design (`docs/CONTAINER.md`).
-- Recursive removal is unbounded in time (`Deno.remove`) and has no timeout.
-  The cleanup has a start and an end log, but only the target-directory release
-  is timed.
+- Recursive removal is unbounded in time (`Deno.remove`) and has no timeout. The
+  cleanup has a start and an end log, but only the target-directory release is
+  timed.
