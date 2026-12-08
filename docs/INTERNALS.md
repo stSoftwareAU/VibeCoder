@@ -3682,7 +3682,8 @@ files and the evidence, and it counts toward the per-branch failure streak. A
 conflicting trial is a conflict: its update details record status `conflict`,
 a warning names the PR once, it is handed to the merge-conflict pass like any
 other update conflict, and it never counts toward the failure streak or
-escalates (Issue #5867). The next cycle retries the PR. Only an independent PR
+escalates; it also clears any failure streak an earlier cycle recorded for the
+branch (Issue #5867). The next cycle retries the PR. Only an independent PR
 goes straight to the refresh. The loop
 selects worker PRs, bot PRs this host pushed to and same-repository PRs from
 this host, a fleet PR author or a service account (`fleetAuthors` in

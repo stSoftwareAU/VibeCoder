@@ -1430,6 +1430,16 @@ export async function executePrBranchUpdates(
                   { repo: action.repo, prNumber: action.prNumber },
                 );
               }
+              // A conflict is not a failure, so a streak recorded for this
+              // branch is cleared (Issue #5867).
+              if (streak) {
+                await clearPrBranchUpdateFailure(
+                  streak.statePath,
+                  action.repo,
+                  action.branchName,
+                  (message: string) => deps.logger.warn(message),
+                );
+              }
             } else {
               failedCount++;
               deps.logger.warn(heldLine, {
