@@ -6811,14 +6811,14 @@ redundant template processing.
 
 ### 📦 Batch API: considered and not wired
 
-[batch_api.ts](../worker/deno/lib/batch_api.ts) was built during as a Batch API
-client, but the live submission lifecycle (`submitBatch`,
-`pollBatchUntilComplete`, `fetchBatchResults`) was **never wired into the run
-loop** and was removed as dead code. The module now exports only **pure offline
-helpers** — phase-eligibility assessment and cost-savings estimation — with no
-network I/O. The worker runs on the Claude CLI exclusively and submits no work
-to the Batch API. The path was rejected because the Batch API's up-to-24h async
-turnaround is incompatible with the worker's bounded interactive run; see
+A Batch API client was built, but its live submission lifecycle was **never
+wired into the run loop** and was removed as dead code; the remaining offline
+helpers and the `batch-api` command were deleted in Issue #5855. The worker runs
+on the Claude CLI exclusively and submits no work to the Batch API. The path was
+rejected because a batch request has no tool loop (every phase is an agentic CLI
+loop), the API needs a metered `ANTHROPIC_API_KEY`, billed per token on top of
+the fixed-price subscriptions the worker routes to, and its up-to-24h turnaround
+is incompatible with the bounded interactive run; see
 [Model, Caching & Batching § Batch API](MODEL-AND-CACHING.md#batch-api) for the
 full negative-result note.
 
@@ -7157,7 +7157,6 @@ All business logic lives here. Shell tooling invokes them directly with
 |                             | [prompt_builder_cache.ts](../worker/deno/lib/prompt_builder_cache.ts)                                             | SHA-based prompt compilation cache                                                                                                                                                                                              |
 |                             | [prompt_cache.ts](../worker/deno/lib/prompt_cache.ts)                                                             | Per-repo prompt caching with content hashing                                                                                                                                                                                    |
 |                             | [prompt_hash.ts](../worker/deno/lib/prompt_hash.ts)                                                               | SHA-256 prompt content hashing                                                                                                                                                                                                  |
-|                             | [batch_api.ts](../worker/deno/lib/batch_api.ts)                                                                   | Offline Batch API estimation helpers only — live submission never wired in, removed as dead code                                                                                                                                |
 |                             | [context_budget.ts](../worker/deno/lib/context_budget.ts)                                                         | Context window budget estimation, monitoring, and hard ceiling                                                                                                                                                                  |
 |                             | [context_budget_guard.ts](../worker/deno/lib/context_budget_guard.ts)                                             | Shared prompt component breakdown and planning hand-off for the context ceiling                                                                                                                                                 |
 |                             | [verbosity.ts](../worker/deno/lib/verbosity.ts)                                                                   | Verbosity level resolution and prompt injection                                                                                                                                                                                 |

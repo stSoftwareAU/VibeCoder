@@ -2860,45 +2860,52 @@ off. Implementation:
 
 The Anthropic Batch API offers a **50% cost discount** for requests that can
 tolerate up to **24 hours** of asynchronous processing (results often arrive
-sooner, but the deadline is the design constraint). During a batch
-client was built and its phase-eligibility was analysed, but the live
-submission lifecycle was **never wired into the run loop** and was later removed
-as dead code. No batch function is called from the worker.
+sooner, but the deadline is the design constraint). A batch client was once
+built, but its live submission lifecycle was **never wired into the run loop**
+and was removed as dead code. The remaining offline helpers and the `batch-api`
+command were then deleted too (Issue #5855), so no batch function exists in the
+worker.
 
 ### Why it was rejected
 
-> **Applies to:** `claude` ➖ · `codex` ➖ · `gemini` ➖ · `deepseek` ➖ — the async/bounded-run mismatch is the worker's, not a vendor's, so the rejection stands whichever provider runs.
+> **Applies to:** `claude` ➖ · `codex` ➖ · `gemini` ➖ · `deepseek` ➖ — the tool-loop, billing and bounded-run mismatches are the worker's, not a vendor's, so the rejection stands whichever provider runs.
 
-The Batch API is asynchronous with an up-to-24h turnaround. VibeCoder processes
-each issue inside a **bounded, interactive ~1h run**: every phase's output feeds
-the next step of the same run (planning drives sub-issues, execution drives the
-PR, health gates the loop). Parking any of that in a queue that may not return
-for hours is incompatible with a run that must finish within the hour — the
-result would arrive long after the run had exited. A 50% token discount cannot
-buy back a broken, unbounded run. This is the durable reason the path was
-abandoned; do not re-add a live batch-submission lifecycle without first solving
-the async/bounded-run mismatch.
+Three independent reasons, any one of which is enough:
 
-The eligibility analysis (retained only as an estimation helper, see below)
-judged four phases — `health`, `summarise`, `spelling_fix`, `clarification` — as
-*theoretically* latency-tolerant, and the rest (`execute`, `planning`, `ci_fix`,
-`pr_feedback`, `quality_fix`, `refinement`, `revision`, `question`) as
-blocking. Even the "eligible" four are not batched in practice: the worker keeps
-them on the CLI and instead drives their cost down with cheaper models and lower
-effort (see [Effort-First Routing by Phase](#8-effort-first-routing-by-phase)).
+1. **No tool loop.** A batch request is one Messages API call with no tool loop
+   inside the batch. Every worker phase runs as an agentic `claude` CLI tool
+   loop (reading files, running commands, editing), so no phase is a single
+   batchable request.
+2. **Metered key.** The Batch API needs a metered `ANTHROPIC_API_KEY`, billed
+   per token. The worker routes automatically only to fixed-price subscription
+   logins: `worker/deno/lib/provider_auto_runtime.ts` classes an API-key login
+   as `metered` (`api-key-account`) and does not route to it. Batch spend would
+   therefore be per-token cost on top of subscriptions already paid for, so the
+   50% discount would not reduce what the fleet pays.
+3. **Turnaround.** The Batch API is asynchronous with an up-to-24h turnaround,
+   but VibeCoder processes each issue inside a **bounded, interactive ~1h run**
+   in which every phase's output feeds the next step. Parking that in a queue
+   that may not return for hours means the result arrives after the run has
+   exited, and a 50% token discount cannot buy back a broken, unbounded run.
+
+Cost is driven down instead with cheaper models and lower effort (see
+[Effort-First Routing by Phase](#8-effort-first-routing-by-phase)).
+
+### When to reopen this decision
+
+Reopen it only when **all three** hold:
+
+- a single-request workload with no tool loop exists;
+- that workload can wait up to 24 hours for its result; and
+- the fleet pays for Claude through a metered API key.
 
 ### What remains in the code
 
-> **Applies to:** `claude` ➖ · `codex` ➖ · `gemini` ➖ · `deepseek` ➖ — the retained helpers are offline, Anthropic-shaped estimators; no provider calls them at run time.
+> **Applies to:** `claude` ➖ · `codex` ➖ · `gemini` ➖ · `deepseek` ➖ — nothing remains, so no provider can call it.
 
-[`worker/deno/lib/batch_api.ts`](../worker/deno/lib/batch_api.ts) now exports
-only **pure, offline helpers** — request/response builders, NDJSON parsers,
-phase-eligibility assessment (`getBatchEligiblePhases`), and cost-savings
-estimation (`estimateBatchSavings`). These do **not** perform any network I/O;
-they exist for analysis and the `batch-api` CLI sub-command
-([`worker/deno/commands/batch_api.ts`](../worker/deno/commands/batch_api.ts)),
-which only *reports* what a hypothetical discount would be. No
-`ANTHROPIC_API_KEY` is required, because no HTTP request is ever made.
+Nothing. The offline helpers (`worker/deno/lib/batch_api.ts`) and the
+`batch-api` command were deleted in Issue #5855 because no worker run called
+them.
 
 ---
 
@@ -3234,8 +3241,7 @@ never dropped from cost tracking.
 to) is cheaper again on every rate — $4 / $20 per MTok, cache $5.00 / $0.20 —
 with cache hits at 0.05× the base input rate rather than the usual 0.1×
 (Issue #2543). Its row precedes the broader `claude-opus-5` key, per
-`MODEL_PRICING`'s more-specific-first rule, and `lookupModelPricing` — which
-`estimateBatchSavings` in `batch_api.ts` also calls (Issue #3436) — prices any
+`MODEL_PRICING`'s more-specific-first rule, and `lookupModelPricing` prices any
 5.5-or-later id at this rate while 5.0–5.4 keep the row above. These rows
 mirror `MODEL_PRICING` in
 [`worker/deno/lib/token_usage.ts`](../worker/deno/lib/token_usage.ts).
@@ -3811,11 +3817,14 @@ Implementation:
 > **Applies to:** `claude` ➖ · `codex` ➖ · `gemini` ➖ · `deepseek` ➖ — no provider submits batch work, so the saving is zero for all four.
 
 The Anthropic Batch API was evaluated as a cost lever but **deliberately not
-wired in** — its up-to-24h async turnaround is incompatible with the worker's
-bounded interactive run, so no work is submitted to it and no 50% discount is
-earned. See [Batch API](#batch-api) for the full negative-result note.
+wired in** — a batch request has no tool loop while every worker phase is an
+agentic CLI tool loop, the API needs a metered `ANTHROPIC_API_KEY`, billed per
+token on top of the fixed-price subscriptions the worker routes to, and its
+up-to-24h turnaround is incompatible with the bounded interactive run. No work
+is submitted to it and no 50% discount is earned. See [Batch API](#batch-api)
+for the full negative-result note.
 
-**Saving:** None — not used. Retained only as offline estimation helpers.
+**Saving:** None — not used.
 
 ### 7. Context Budget Monitoring
 
