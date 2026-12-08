@@ -40,6 +40,10 @@ import { installConsoleRedaction } from "../lib/console_redaction.ts";
 import { runGhCommand } from "../lib/github.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
 import {
+  assessRepairDelta,
+  dismissStaleApprovalsAfterRepair,
+} from "../lib/repair_delta_review.ts";
+import {
   trialMergeAtReviewedHead,
   trialMergeDeliveredFixCheck,
 } from "../lib/git_pull.ts";
@@ -1960,7 +1964,9 @@ export interface BabysitterRepairFinish {
  * published head and description (Issue #4657). An outage, a partial or
  * missing verdict, or a moved head or description keeps them open without
  * blocking the push. A CI or conflict repair addresses no review, so it has
- * nothing to verify. Every other failure throws, so reviews stay open. The
+ * nothing to verify; instead, when it pushed behaviour-bearing code, the fleet
+ * reviewer's approvals of an older head are dismissed so the reviewer reviews
+ * the repair before the PR merges (Issue #5843). Every other failure throws, so reviews stay open. The
  * next scan retries, except when the proposal is refused over a governing
  * summary: that record is cleared, since a retry would refuse it again.
  */
@@ -2094,6 +2100,38 @@ export async function finishBabysitterRepair(
           gh,
         });
         // A CI or conflict repair addresses no review, so nothing is verified.
+        // When it pushed behaviour-bearing code, the fleet reviewer's approval
+        // of the older head no longer covers it: dismiss it so the reviewer
+        // reviews the repaired delta before merge (Issue #5843). A throw keeps
+        // the publication record, so the next scan re-runs this.
+        if (
+          reviews.length === 0 &&
+          (expectedHead !== pr.headRefOid || change.pushedByEarlierRepair)
+        ) {
+          const kind = reason(pr) === "merge conflict" ? "conflict" : "ci";
+          const from = change.pushedByEarlierRepair &&
+              expectedHead === pr.headRefOid
+            ? `${expectedHead}^`
+            : change.checkBaseline !== undefined &&
+                change.checkBaseline !== "HEAD"
+            ? change.checkBaseline
+            : pr.headRefOid;
+          const assessment = await assessRepairDelta(
+            kind,
+            repoPath,
+            from,
+            expectedHead,
+            deps.runGit ?? runHardenedRepairGit,
+          );
+          await dismissStaleApprovalsAfterRepair({
+            repo,
+            prNumber: pr.number,
+            kind,
+            assessment,
+            gh,
+            log: (message) => console.log(message),
+          });
+        }
         const checked = reviews.length === 0
           ? { verified: reviews, outage: undefined }
           : await reviewsVerifiedAtPublishedHead({

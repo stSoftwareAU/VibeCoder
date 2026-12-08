@@ -44,6 +44,10 @@ import {
   graftQueryForPr,
   withGraftContext,
 } from "./graft_context.ts";
+import {
+  assessRepairDelta,
+  dismissStaleApprovalsAfterRepair,
+} from "./repair_delta_review.ts";
 import { prTitleForGraftQuery } from "./pr_title_read.ts";
 import {
   getCiCheckRetryCount,
@@ -2686,6 +2690,46 @@ async function _processCiWithHeartbeat(
       },
       syncFn,
     );
+
+    // Issue #5843: a behaviour-bearing repair leaves the fleet reviewer's
+    // approval of the old head stale, and the ruleset keeps it. Dismiss it so
+    // the reviewer reviews the repair. A failure must not block the re-arm
+    // below, but it is logged loudly.
+    // SIMPLE-ON-PURPOSE: a CI-fix push that includes a base merge counts the
+    // base's changes in the delta and so classifies behavioural — upgrade when
+    // the processor records the merged base separately from the fix.
+    try {
+      const assessment = beforeSha === undefined
+        ? {
+          risk: "behavioural" as const,
+          reason: "the pre-repair head was not captured",
+          files: [],
+        }
+        : await assessRepairDelta(
+          "ci",
+          processorDeps.workDir ?? "",
+          beforeSha,
+          "HEAD",
+          (args, options) => deps.git.runGitCommand(args, options ?? {}),
+        );
+      await dismissStaleApprovalsAfterRepair({
+        repo,
+        prNumber,
+        kind: "ci",
+        assessment,
+        gh: processorDeps.ghCommandFn ?? deps.github.runGhCommand,
+        log: (message) => logger.info(message),
+      });
+    } catch (error) {
+      logger.error(
+        "Could not dismiss stale fleet approvals after a CI repair; the approval may still cover unreviewed code",
+        {
+          repo,
+          prNumber,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      );
+    }
 
     const fleet = [...(processorDeps.fleetLogins ?? [])];
     const login = (processorDeps.githubUser ??

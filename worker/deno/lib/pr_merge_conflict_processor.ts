@@ -87,6 +87,10 @@ import {
 import { buildPushArgs } from "./git_ref_args.ts";
 import { appendRunIdTrailer, getRunId } from "./run_id.ts";
 import { runPrBodySync, syncPrBodyFromSummary } from "./pr_body_sync.ts";
+import {
+  classifyRepairDelta,
+  dismissStaleApprovalsAfterRepair,
+} from "./repair_delta_review.ts";
 import { fetchIssueCommentPages } from "./issue_comment_pages.ts";
 import { partitionConflictComments } from "./conflict_marker_trust.ts";
 import {
@@ -2241,6 +2245,32 @@ async function resolveConflict(
     },
     syncFn,
   );
+
+  // Issue #5843: a resolved conflict decides which side's behaviour survives,
+  // so the fleet reviewer's approval of the old head no longer covers the
+  // pushed merge. A clean merge resolved nothing, so its approval stands. A
+  // failure here is logged loudly but does not fail the resolution.
+  if (merge.code !== 0) {
+    try {
+      await dismissStaleApprovalsAfterRepair({
+        repo,
+        prNumber,
+        kind: "conflict",
+        assessment: classifyRepairDelta("conflict", []),
+        gh: deps.github.runGhCommand,
+        log: (message) => logger.info(message),
+      });
+    } catch (error) {
+      logger.error(
+        "Could not dismiss stale fleet approvals after a conflict repair; the approval may still cover unreviewed code",
+        {
+          repo,
+          prNumber,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      );
+    }
+  }
 
   const detail = replies.join("\n\n");
   try {

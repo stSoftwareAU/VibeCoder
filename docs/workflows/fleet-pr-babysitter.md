@@ -417,6 +417,43 @@ It is recorded as a failed attempt under the durable retry policy below; no
 manual state-file deletion is required. A repeated review ID alone is not new
 repair input.
 
+### Behaviour-changing CI and conflict repairs re-enter review (Issue #5843)
+
+The ruleset keeps stale approvals (`dismiss_stale_reviews_on_push: false`), so a
+CI or conflict repair pushed onto an already-approved PR could merge before the
+fleet reviewer (`/review-fleet-prs`, rule 8) reviewed what the repair changed.
+After a CI or conflict repair, the repair's own delta is classified by
+`worker/deno/lib/repair_delta_review.ts`. The same classification runs after the
+worker's CI-fix processor and, when it resolved conflicts, its merge-conflict
+processor.
+
+- A conflict resolution is always behavioural.
+- A repair whose only changes are whitespace or the PR's own
+  `docs/archive/pr-summaries/pr-summary-<N>.md` is low-risk.
+- Anything else is behavioural, including lockfiles, workflows, and test or
+  config files.
+- A delta that cannot be read is treated as behavioural.
+
+For a behavioural repair the runner dismisses the fleet reviewer's own
+approvals, with a message saying why, so the reviewer's rule-8 delta review runs
+before the PR merges. Only reviews carrying the `/review-fleet-prs` marker are
+dismissed, and human approvals are never touched. An approval at the PR's
+current head is kept. A low-risk repair, or one that pushed nothing, keeps the
+approval and makes no extra GitHub calls. No new check, reviewer, agent call or
+CI run is added. A dismissal failure throws, so the pending-publication record
+retries on the next scan as other publication failures do. A review repair is
+unchanged: the #4657 verifier still checks the earlier findings before it
+dismisses a change request, and nothing is verified twice.
+
+```mermaid
+flowchart TD
+    R["CI or conflict repair pushed"] --> C{"Classify the repair's delta"}
+    C -->|"whitespace or own PR summary only"| K["Keep approval, no extra calls"]
+    C -->|"conflict, other change or unreadable"| D["Dismiss fleet approvals not at the current head"]
+    D --> V["Reviewer's rule-8 delta review runs"]
+    V --> M["PR merges only after that review"]
+```
+
 ## Container repairs
 
 Each repair runs in one container, started by `runBabysitterRepairContainer`
