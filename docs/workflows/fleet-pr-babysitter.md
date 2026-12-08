@@ -440,8 +440,11 @@ before the PR merges. Only reviews carrying the `/review-fleet-prs` marker are
 dismissed, and human approvals are never touched. An approval at the PR's
 current head is kept. A low-risk repair, or one that pushed nothing, keeps the
 approval and makes no extra GitHub calls. No new check, reviewer, agent call or
-CI run is added. A dismissal failure throws, so the pending-publication record
-retries on the next scan as other publication failures do. A review repair is
+CI run is added. In the babysitter a dismissal failure throws, so the
+pending-publication record retries on the next scan as other publication
+failures do. The worker's own CI-fix and merge-conflict processors log a failed
+dismissal as a warning and carry on, so there the approval can still stand
+until the reviewer's rule-8 review of the new head. A review repair is
 unchanged: the #4657 verifier still checks the earlier findings before it
 dismisses a change request, and nothing is verified twice.
 

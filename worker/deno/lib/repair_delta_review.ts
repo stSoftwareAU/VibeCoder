@@ -253,11 +253,13 @@ export async function dismissStaleApprovalsAfterRepair(options: {
     const short = review.commitId === null
       ? "an earlier commit"
       : review.commitId.slice(0, 12);
-    const message = redactSecrets(`A ${
-      kind === "ci" ? "CI" : "merge-conflict"
-    } repair changed behaviour-bearing code after this approval of ${short}: ${
-      assessment.reason.slice(0, 600)
-    }. The approval no longer covers the repaired code, so /review-fleet-prs reviews what changed since it before the PR merges (Issue #5843).`);
+    const message = redactSecrets(
+      `A ${
+        kind === "ci" ? "CI" : "merge-conflict"
+      } repair changed behaviour-bearing code after this approval of ${short}: ${
+        assessment.reason.slice(0, 600)
+      }. The approval no longer covers the repaired code, so /review-fleet-prs reviews what changed since it before the PR merges (Issue #5843).`,
+    );
     await gh([
       "api",
       "-X",

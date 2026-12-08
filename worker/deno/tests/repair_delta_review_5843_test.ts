@@ -250,22 +250,30 @@ Deno.test("dismiss: a gh failure on the dismissal propagates", async () => {
 
 Deno.test("dismiss: refuses an invalid repo or PR number", async () => {
   const { gh } = fakeGh([]);
-  await assertRejects(() =>
-    dismissStaleApprovalsAfterRepair({
-      repo: "o/r; rm",
-      prNumber: 7,
-      kind: "ci",
-      assessment: behavioural,
-      gh,
-    }), Error, "Invalid repository");
-  await assertRejects(() =>
-    dismissStaleApprovalsAfterRepair({
-      repo: "o/r",
-      prNumber: 0,
-      kind: "ci",
-      assessment: behavioural,
-      gh,
-    }), Error, "Invalid PR number");
+  await assertRejects(
+    () =>
+      dismissStaleApprovalsAfterRepair({
+        repo: "o/r; rm",
+        prNumber: 7,
+        kind: "ci",
+        assessment: behavioural,
+        gh,
+      }),
+    Error,
+    "Invalid repository",
+  );
+  await assertRejects(
+    () =>
+      dismissStaleApprovalsAfterRepair({
+        repo: "o/r",
+        prNumber: 0,
+        kind: "ci",
+        assessment: behavioural,
+        gh,
+      }),
+    Error,
+    "Invalid PR number",
+  );
 });
 
 Deno.test("dismiss: a head that is not a commit id throws", async () => {
