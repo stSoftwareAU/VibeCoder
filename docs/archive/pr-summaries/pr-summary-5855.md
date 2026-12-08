@@ -79,7 +79,13 @@ Backend and docs only; no UI file is touched.
   - the `llm_usage_detection` example strings;
   - the new `mod_test.ts` lines;
   - prose saying the code was deleted;
-  - one plain backticked path in `docs/MODEL-AND-CACHING.md`.
+  - one plain backticked path in `docs/MODEL-AND-CACHING.md`;
+  - seven Markdown section-anchor links to the retained Batch API doc
+    sections: `#batch-api` at `README.md:176`, `docs/INTERNALS.md:6822` and
+    `docs/MODEL-AND-CACHING.md` lines 44, 139, 3828 and 3900, and
+    `#6-batch-api-considered-not-wired` at `docs/MODEL-AND-CACHING.md:156`.
+    Both sections still exist (`## Batch API` and
+    `### 6. Batch API (considered, not wired)`), so these links resolve.
 
   No Markdown link points to a deleted file, and no text names
   `estimateBatchSavings` or `getBatchEligiblePhases`.
