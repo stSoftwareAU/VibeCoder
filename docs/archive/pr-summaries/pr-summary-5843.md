@@ -146,7 +146,8 @@ routed as well.
   expected success, error and relevant boundary outcomes and verify focused
   executable evidence against the exact repaired content when practical —
   evidence:
-  `worker/deno/tests/repair_delta_review_eval_5843_test.ts::repair delta routing: per-fixture risk and aggregate table`, `worker/deno/tests/repair_delta_review_eval_5843_test.ts::repair delta evaluation: executable negative control`
+  `worker/deno/tests/repair_delta_review_eval_5843_test.ts::repair delta routing: per-fixture risk and aggregate table`,
+  `worker/deno/tests/repair_delta_review_eval_5843_test.ts::repair delta evaluation: executable negative control`
   — reviewer: partial — reason: the brief asks the reviewer to check existing
   evidence, and the reviewer neither runs code nor adds a test itself
 - **partial** — Keep executable verification within existing isolated execution
@@ -170,7 +171,8 @@ routed as well.
   absence of retry loops are not covered by an entry-point test
 - **partial** — Include a small bounded offline evaluation against
   representative historical repairs or deterministic fixtures — evidence:
-  `worker/deno/tests/repair_delta_review_eval_5843_test.ts::repair delta routing: per-fixture risk and aggregate table`, `worker/deno/tests/repair_delta_review_eval_5843_test.ts::repair delta evaluation: executable negative control`
+  `worker/deno/tests/repair_delta_review_eval_5843_test.ts::repair delta routing: per-fixture risk and aggregate table`,
+  `worker/deno/tests/repair_delta_review_eval_5843_test.ts::repair delta evaluation: executable negative control`
   — reviewer: partial — reason: the baseline is by construction, tokens and
   latency were not measured, and #5695 telemetry is not reused
 - **unrequested** — Dismissing the fleet reviewer's stale approvals as the
