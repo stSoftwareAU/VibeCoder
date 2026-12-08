@@ -121,7 +121,7 @@ flowchart LR
 - `deno task test:unit` over every test that reads `docs/MODEL-AND-CACHING.md`,
   including `worker/deno/tests/docs_provider_matrix_test.ts`: 207 passed, 0
   failed.
-- The first `./quality.sh < /dev/null` run on `a9728217a4` failed in one test,
-  `docs_provider_matrix_test.ts`, because the matrix had no row for the new
-  heading. Commit `45cfb1d07a` adds the row. The final gate result on the head
-  is recorded below.
+- `./quality.sh < /dev/null` on `7b97117d34` (the code is unchanged since):
+  passed, with config integration skipped because `.config.json` is absent and
+  checkov skipped because it is not installed. Every other stage passed, deno
+  tests included.
