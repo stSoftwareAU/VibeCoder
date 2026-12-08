@@ -10,9 +10,10 @@ markers allow a new request when the root marker returns. Comments name the
 command that closed the request, and setup help describes automatic closures.
 Both commands leave a request open when a trusted prior closure shows that it
 was reopened; an unreadable comment list prevents closure and reports failure.
-The purge command's dry run reports the would-close candidates; setup
-workflow-sync has no dry run. Existing workflow files remain untouched. Closes
-#4693.
+The purge command's
+dry run reports the would-close candidates; setup workflow-sync has no dry run.
+Existing workflow files remain untouched.
+Closes #4693.
 
 Version bump: no version file was changed for this update.
 
@@ -58,9 +59,9 @@ Version bump: no version file was changed for this update.
 ## Evidence
 
 Backend and CLI change; no visual surface changed. Read the workflow catalogue
-and purge command sections of `docs/EXTENDING.md` and the workflow-sync operator
-entry in `docs/SETUP.md`. They describe root evidence, reconciliation after
-language disappearance, purge dry-run candidates, reopened requests,
+and purge command sections of `docs/EXTENDING.md` and the workflow-sync
+operator entry in `docs/SETUP.md`. They describe root evidence, reconciliation
+after language disappearance, purge dry-run candidates, reopened requests,
 comment-read failures and filing again after the marker returns.
 
 The reported baseline failure was reproduced: 39 tests passed and three Cargo
@@ -99,17 +100,16 @@ test run.
   with only `README.md`; direct reconciliation result shapes, malformed/unknown
   tags, dry-run writes, and exact close-failure causes.
 - `worker/deno/tests/setup_workflow_sync_test.ts`: reconciliation with no gaps;
-  the reconciliation comment identifies `setup workflow-sync`; reopened requests
-  and comment lookup failures remain open; listing/close failures; logged
-  dry-run candidates; hybrid npm preservation; disappeared-language
-  reconciliation; human-authored matching requests and unresolved fleet
-  identity; fleet wrapper coverage; complete error results for failed and thrown
-  reconciliation, including non-Error throws.
+  the reconciliation comment identifies `setup workflow-sync`;
+  reopened requests and comment lookup failures remain open;
+  listing/close failures; logged dry-run candidates; hybrid npm preservation;
+  disappeared-language reconciliation; human-authored matching requests and
+  unresolved fleet identity; fleet wrapper coverage; complete error results for
+  failed and thrown reconciliation, including non-Error throws.
 - `worker/deno/tests/setup_workflow_sync_test.ts::syncWorkflowsForRepo - files Cargo again after a missing root marker returns`:
   the former permanent suppression after an applicability closure is obsolete;
   ordinary closed requests still deduplicate, covered by the Issue #1829 test
-  below, while this test closes the request then files again after Cargo
-  returns.
+  below, while this test closes the request then files again after Cargo returns.
 - `worker/deno/tests/workflow_sync_actions_test.ts`: API-only versus root Cargo
   actions and hybrid-project npm action references with the universal Markdown
   workflow already present, so it cannot supply a false-positive Node action.
@@ -125,8 +125,8 @@ test run.
 - `worker/deno/tests/purge_stale_workflow_issues_test.ts::purge - fleet closure comment protects only verified reopened requests`:
   a previously closed and reopened request remains open; human-authored marker
   comments do not prevent a first closure and failed reads prevent the write.
-- The former behaviour that reclosed every eligible reopened request is
-  obsolete; first closures remain covered by
+- The former behaviour that reclosed every eligible reopened request is obsolete;
+  first closures remain covered by
   `worker/deno/tests/setup_workflow_sync_test.ts::syncWorkflowsForRepo - reconciles obsolete Cargo issue with no workflow gaps`.
 - Mutation-driven cleanup removes a repeated tag guard already proved by the
   preceding filter and redundant config forwarding to an already-built runner.

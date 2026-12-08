@@ -3,9 +3,9 @@
 The fleet `cargo-audit` and `cargo-upgrade` templates (and this repository's own
 copies) now install their crate with
 `cargo install --locked <crate> --version x.y.z`, and the `ci-install-pins`
-scanner now polices `cargo install`: a registry install must carry an exact
-version and every install must pass `--locked` (or `--frozen`). Version bump:
-`VERSION` is not touched by this change. Closes #4683.
+scanner now polices `cargo install`: a registry install must carry an exact version
+and every install must pass `--locked` (or `--frozen`). Version bump: `VERSION` is not touched by
+this change. Closes #4683.
 
 ```mermaid
 flowchart LR
@@ -34,13 +34,12 @@ flowchart LR
   (0.13.14) in `workflow_definitions.ts`; both crates were published well over
   24h ago (crates.io API `created_at`: cargo-audit 0.22.2 on 2026-06-05,
   cargo-edit 0.13.14 on 2026-10-21).
-- `--version x.y.z`, `--vers x.y.z` and `crate@x.y.z` count as exact because
-  cargo treats a bare full version as `=x.y.z`; `--version 0.22` or `^0.22.2` do
-  not.
+- `--version x.y.z`, `--vers x.y.z` and `crate@x.y.z` count as exact because cargo treats a
+  bare full version as `=x.y.z`; `--version 0.22` or `^0.22.2` do not.
 - `--locked`/`--frozen` count wherever they appear, including before `install`,
   because cargo accepts them as global flags. `--git`/`--path` installs and
-  cargo `$VAR` versions are exempt from version pinning, but still require
-  locking. npm and gem variable versions are flagged.
+  cargo `$VAR` versions are exempt from version pinning, but still require locking.
+  npm and gem variable versions are flagged.
 - No Renovate manager is added for the cargo pins: touching `renovate.json`
   makes the local semgrep gate report its existing `"minimumReleaseAge": "0"`
   line (the stSoftwareAU exemption, Issue #2124), and the issue asks only for
@@ -72,8 +71,8 @@ flowchart LR
 ## Test Plan
 
 - Review follow-up: replacing or dropping text spliced into a nested script is
-  obsolete. Shell variables and expressions remain intact, and a real unpinned
-  install after a splice is still reported. Coverage:
+  obsolete. Shell variables and expressions remain intact, and a real
+  unpinned install after a splice is still reported. Coverage:
   `worker/deno/tests/ci_install_pin_scanner_test.ts::nested script splices retain variables and expressions`.
   The npm variable case failed before the fix. No second command-normalisation
   implementation was found.
@@ -82,18 +81,15 @@ flowchart LR
   obsolete. Adjacent quoted segments still form one shell word, while whitespace
   or an operator ends the capture and a later script is scanned independently.
   Pinned installs remain clean and unpinned installs retain their package names,
-  covered by
-  `worker/deno/tests/ci_install_pin_scanner_test.ts::separate quoted scripts and shell words retain their boundaries`.
+  covered by `worker/deno/tests/ci_install_pin_scanner_test.ts::separate quoted scripts and shell words retain their boundaries`.
   The test failed before the fix. No second command-normalisation implementation
-  was found; the independent test helper noted below serves a different
-  contract.
+  was found; the independent test helper noted below serves a different contract.
 
 - Latest review: the old assumption that a closing quote ends a nested script
   line is obsolete; reopened segments remain part of the script. Unmatched
   arithmetic-like text no longer suppresses quote tracking on later lines.
   Detection of npm, gem and cargo installs and acceptance of pinned forms remain
-  covered by
-  `worker/deno/tests/ci_install_pin_scanner_test.ts::quoted script splices and unmatched arithmetic retain installs`.
+  covered by `worker/deno/tests/ci_install_pin_scanner_test.ts::quoted script splices and unmatched arithmetic retain installs`.
   The test failed before the fix. The existing
   `worker/deno/tests/ci_install_pin_scanner_test.ts::heredoc delimiters and arithmetic preserve subsequent normalisation`
   now uses apostrophes in both quoted delimiter fixtures to exercise quote
@@ -107,10 +103,9 @@ flowchart LR
   continued installs. Full, quote-removed heredoc delimiters and arithmetic
   shifts preserve normalisation after the body. The red-before-fix coverage is
   `worker/deno/tests/ci_install_pin_scanner_test.ts::nested scripts normalise continuations and multiline strings`
-  and
-  `worker/deno/tests/ci_install_pin_scanner_test.ts::heredoc delimiters and arithmetic preserve subsequent normalisation`.
-  The scanner and audit documentation describe the same normalisation; no second
-  implementation was found.
+  and `worker/deno/tests/ci_install_pin_scanner_test.ts::heredoc delimiters and arithmetic preserve subsequent normalisation`.
+  The scanner and audit documentation describe the same normalisation; no
+  second implementation was found.
 
 - Review follow-up: the obsolete assumption that heredoc bodies cannot contain
   installs is replaced by scanning each body line. Multiline quoted script lines
@@ -118,14 +113,13 @@ flowchart LR
   and unfinished heredocs preserve later findings. The remaining quote-state
   isolation and npm, gem and cargo detection are covered by
   `worker/deno/tests/ci_install_pin_scanner_test.ts::heredoc bodies and unfinished quotes do not hide later installs`
-  and
-  `worker/deno/tests/ci_install_pin_scanner_test.ts::script bodies and full heredoc delimiters remain scanned`.
-  Both failed before the fix. The scanner and audit documentation are the copies
-  of the normalisation description; no second implementation was found.
+  and `worker/deno/tests/ci_install_pin_scanner_test.ts::script bodies and full heredoc delimiters remain scanned`.
+  Both failed before the fix. The scanner and audit documentation are the
+  copies of the normalisation description; no second implementation was found.
 
 - Review follow-up: heredoc bodies no longer contribute shell quote state;
-  unfinished quotes and expressions fall back to scanning physical lines. npm,
-  gem and cargo installs after heredocs remain detectable, covered by
+  unfinished quotes and expressions fall back to scanning physical lines.
+  npm, gem and cargo installs after heredocs remain detectable, covered by
   `worker/deno/tests/ci_install_pin_scanner_test.ts::heredoc bodies and unfinished quotes do not hide later installs`.
   The shared normalisation descriptions now match the scanner. The regression
   test failed before the fix; no second command-normalisation implementation was
@@ -133,9 +127,9 @@ flowchart LR
 
 - Review follow-up: shell quotes attached to cargo versions are removed, and
   background operators split commands without splitting redirections. Multiline
-  quoted strings retain their state, and shell condition and timing prefixes are
-  recognised. The formerly missed installs remain findings; valid quoted and
-  parallel installs remain clean, covered by
+  quoted strings retain their state, and shell condition and timing prefixes
+  are recognised. The formerly missed installs remain findings; valid quoted
+  and parallel installs remain clean, covered by
   `worker/deno/tests/ci_install_pin_scanner_test.ts::cargo shell versions and command boundaries`.
   The shared command splitter and prefix stripper are the affected copies;
   `docs/EXTENDING.md` now includes cargo and its lock requirement.
@@ -144,8 +138,8 @@ flowchart LR
   (unpinned, unlocked, pinned-but-unlocked, non-exact `--version 0.22` /
   `@^0.22.2` / `@0.22`), clean forms (`--locked` with `--version`,
   `crate@x.y.z`, `--version=`, `--frozen`, `=` prefix, `--locked` before
-  `install`, `--locked` after the crate), exemptions (locked `--path`, `--git`,
-  no spec, `$V`, `cargo build --locked`, comment), evasions (`sudo`,
+  `install`, `--locked` after the crate), exemptions (locked `--path`, `--git`, no
+  spec, `$V`, `cargo build --locked`, comment), evasions (`sudo`,
   `env VAR=… cargo`, `cargo +stable install`, backslash continuations, chained
   commands, value flags `--features foo` / `--root` before the crate),
   consolidated-finding id/title/evidence/fix text, and a 5000-token hostile
@@ -167,8 +161,7 @@ flowchart LR
   npm/npx/gem findings carry `unlocked: false` (kills the swapped
   `unlocked = false` default in `hit`). Red-checked: renaming `--color` in the
   set and flipping the default to `true` each turned the scanner test red (2
-  failed). `--git` and `--path` now consume their values before checking
-  locking.
+  failed). `--git` and `--path` now consume their values before checking locking.
 - Type-check fix: the "flags cargo versions that are not exact" table is now
   `as const`, so `deno check` passes under `noUncheckedIndexedAccess`.
 - Review follow-up red checks: the scanner test failed on `--vers` and unlocked
@@ -183,8 +176,8 @@ flowchart LR
   `worker/deno/tests/ci_install_pin_scanner_test.ts::cargo external findings identify sources and request locking only`.
   Quoted values and expression versions remain single cargo tokens, covered by
   `worker/deno/tests/ci_install_pin_scanner_test.ts::cargo quoted values and expressions do not become crates`.
-  Both tests failed before the fix. The shared command splitter also serves npm
-  and gem; the later follow-up covers its multiline quote handling.
+  Both tests failed before the fix. The shared command splitter also serves
+  npm and gem; the later follow-up covers its multiline quote handling.
 - Review follow-up validation: repository-wide `deno fmt --check`, `deno lint`,
   and `deno check '**/*.ts'` passed; the scanner, 4683 and template conformance
   tests passed (67 tests). The archived-summary freshness check reads commit
@@ -193,14 +186,12 @@ flowchart LR
   expressions, while cargo ignores unquoted shell comments and redirections.
   Real chained installs still produce findings. The regression tests
   `worker/deno/tests/ci_install_pin_scanner_test.ts::cargo expressions preserve logical operators and command boundaries`
-  and
-  `worker/deno/tests/ci_install_pin_scanner_test.ts::cargo ignores shell comments and redirections`
+  and `worker/deno/tests/ci_install_pin_scanner_test.ts::cargo ignores shell comments and redirections`
   both failed before the fix. No twinned command-splitting rule was found.
 - Review follow-up: quoted scripts on their opening line are scanned, and
   unmatched arithmetic-like syntax no longer hides subsequent quoted lines.
   `worker/deno/tests/ci_install_pin_scanner_test.ts::quoted scripts on their opening line retain installs`
-  and
-  `worker/deno/tests/ci_install_pin_scanner_test.ts::unmatched arithmetic on the opening line retains installs`
+  and `worker/deno/tests/ci_install_pin_scanner_test.ts::unmatched arithmetic on the opening line retains installs`
   failed before the fix and cover the reported npm, gem and cargo cases, as well
   as pinned controls. The independent `joinContinuations` in
   `worker/deno/tests/checkov_workflow_test.ts` serves a different test contract.

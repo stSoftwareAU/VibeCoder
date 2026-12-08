@@ -61,8 +61,9 @@ sequenceDiagram
   place so its credential helper still works. Before host Git runs, nested
   `.git` entries (including case-variant, NFKC-folded and `git~1` names), index
   gitlinks absent from HEAD and the pending merge parent, `refs/replace` refs,
-  `.git/info/grafts` and `.git/shallow` are refused. Checked-out existing
-  submodules are also refused; the staged merge remains intact.
+  `.git/info/grafts` and
+  `.git/shallow` are refused. Checked-out existing submodules are also refused;
+  the staged merge remains intact.
 - Exit status 42 from `babysitter-repair` is a reported task failure and is a
   `code` failure; a missing runtime or image (including
   `ContainerRuntimeUnavailableError`) is `capability`; every other launcher
@@ -107,8 +108,8 @@ Backend and CLI change; no visual surface changed.
 - The local quality gate passed formatting, lint, type checking, completeness
   and Markdown checks, but its parallel Deno test pass panicked on macOS and
   Checkov timed out. Semgrep was unavailable. The Git hardening suite passed all
-  16 tests separately. The pre-merge PR head's CI gate passed; CI must run again
-  after the base merge. No container runtime was available on that host.
+  16 tests separately. The pre-merge PR head's CI gate passed; CI must run
+  again after the base merge. No container runtime was available on that host.
 - PR #4941 review round:
   `deno test -A tests/fleet_pr_babysitter_git_hardening_test.ts` passed all 16
   tests (six of them new in this round) and `tests/fleet_babysitter_app_test.ts`
@@ -124,11 +125,11 @@ Backend and CLI change; no visual surface changed.
 - This review fix passed the 17 Git hardening tests and 149 container manifest
   tests, plus Deno formatting, lint and type checking. The base-merge gitlink
   regression was observed failing before the fix. The full gate passed its
-  static and completeness checks, but Deno's parallel test runner panicked while
-  restoring test permissions; its serial pass did not run. Semgrep was
+  static and completeness checks, but Deno's parallel test runner panicked
+  while restoring test permissions; its serial pass did not run. Semgrep was
   unavailable and the installed Checkov did not match the pinned version. The
-  focused orchestration suite had 49 passes and 17 failures on this host, which
-  has no supported container runtime. The pushed head needs CI.
+  focused orchestration suite had 49 passes and 17 failures on this host,
+  which has no supported container runtime. The pushed head needs CI.
 
 ## Acceptance Criteria
 
@@ -273,8 +274,8 @@ Backend and CLI change; no visual surface changed.
   fixed in this diff
 - **violation** — Evidence lacked the issue-number list — evidence:
   `docs/archive/pr-summaries/pr-summary-4770.md:1` — reason: fixed in this diff
-- **violation** — two host-git safety comments described `.git` as writable and
-  `isValidRepoName` detached the clone documentation — evidence:
+- **violation** — two host-git safety comments described `.git` as writable
+  and `isValidRepoName` detached the clone documentation — evidence:
   `worker/deno/commands/fleet_pr_babysitter.ts` — reason: fixed in this diff
   (the comments describe the read-only mount and defence in depth; the clone
   documentation now immediately precedes `cloneForRepair`)
@@ -449,8 +450,8 @@ Backend and CLI change; no visual surface changed.
   planted index gitlink. The previously HEAD-only restriction is obsolete;
   `worker/deno/tests/fleet_pr_babysitter_git_hardening_test.ts::a base merge adding a gitlink can be published`
   covers the merge and commit, and
-  `::publication refuses planted nested repositories and index gitlinks` retains
-  refusal coverage. The new test failed before the fix.
+  `::publication refuses planted nested repositories and index gitlinks`
+  retains refusal coverage. The new test failed before the fix.
 
 ### Deno regression avoided
 

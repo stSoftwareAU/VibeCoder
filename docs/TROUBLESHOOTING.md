@@ -150,8 +150,8 @@ itself the thing to look at.
 A run **you** stopped is not reported at all. `run.sh` exits with the runtime
 client's own status — 255 on macOS when the container is stopped under it —
 which reads as a crash, so a `kill`, a launchd stop or a host shutdown used to
-count towards the streak and escalate a host that was working (Issues #879,
-#1072). The signal trap declares the stop in
+count towards the streak and escalate a host that was working (Issues #879, #1072).
+The signal trap declares the stop in
 `${VIBE_STATE_DIR:-~/.vibe-coder}/last-launch-termination` and the recorder
 consumes it: `self-heal-summary` shows a `terminated` event, the failure count
 is unchanged, and nothing is filed. If you see a `worker_run` escalation for a
@@ -219,9 +219,8 @@ launch.
 A container VM can wedge: `<runtime> exec` hangs, nothing new appears in
 `${LOG_DIR}/worker.log`, and the host-side `container run` client never exits.
 The launcher no longer waits on it for ever — at the latest past the plan's
-watchdog deadline, plus any suspension credit (see below), or earlier (see
-below), it kills the container, SIGKILLs the host-side client and runtime helper
-if the record survives that, and exits `87`:
+watchdog deadline, plus any suspension credit (see below), or earlier (see below), it kills the container, SIGKILLs the host-side client and runtime helper if the
+record survives that, and exits `87`:
 
 ```text
 [run.sh] watchdog: vibe-coder-66770 is still running after 11400s - reaping it
@@ -235,42 +234,12 @@ probe the guest with `container exec <name> true` twice (30 seconds each). When
 neither probe answers it reaps the container early, with the same evidence
 capture and exit `87`. When that reap finishes, the filed issue's Reason line
 reads "The launcher's watchdog found the guest silent and not answering its exec
-probe." A guest that answers is never reaped early, however long the log is
-silent. If the early reap is cut short after it decided to reap (for example its
-evidence capture crosses the deadline), the watchdog completes the reap with the
-ordinary reaper rather than trusting the decision. That evidence record carries
-the reason "the launcher's early silent-guest reap exited N before it finished",
-which the hard-kill report reads like the others: the filed issue's Reason line
-says the early reap was cut short and the watchdog finished it. When the early
-command had already written its record, the completing reap skips a second
-capture. This is `run.sh` only: `run.ps1` keeps the deadline alone (it also
-captures no hard-kill evidence). Issue #5161.
+probe." A guest that
+answers is never reaped early, however long the log is silent. If the early reap is cut short after it decided to reap (for example its evidence capture crosses the deadline), the watchdog completes the reap with the ordinary reaper rather than trusting the decision. That evidence record carries the reason "the launcher's early silent-guest reap exited N before it finished", which the hard-kill report reads like the others: the filed issue's Reason line says the early reap was cut short and the watchdog finished it. When the early command had already written its record, the completing reap skips a second capture. This is `run.sh`
+only: `run.ps1` keeps the deadline alone (it also captures no hard-kill
+evidence). Issue #5161.
 
-When the deadline passes and the client is still running, `run.sh` first reads
-the guest's uptime with `<runtime> exec <name> cat /proc/uptime` (bounded to 10
-seconds). If that uptime is at least `VIBE_WATCHDOG_SUSPEND_MIN_SECONDS`
-(default 120) below the elapsed time, the host suspended the VM for that long
-while its clock ran on, so the watchdog extends its deadline by the suspended
-time and keeps waiting. It logs
-`[run.sh] watchdog: <name>'s guest was suspended for <n>s (its uptime is below the <m>s elapsed) - extending the deadline to <d>s (Issue #5544)`,
-and the early silent-guest check still runs meanwhile. The total extension is at
-most one more watchdog deadline, so a guest that stays suspended is still
-reaped, and the hard-kill reason then names the extended deadline and the
-seconds credited, and the filed issue's **Reason** line states that credit
-(Issue #5674). No probe runs without a host timeout command, when the setting is
-`0`, or when less than the minimum has elapsed, and an exec failure or
-unparsable output gives no credit. On Docker and Podman `/proc/uptime` is the
-host kernel's uptime, so the credit is zero there. `run.ps1` gives no credit.
-The filed issue's **Silent before capture** line measures from the last log
-line's own timestamp, written by the guest's clock. The evidence also records
-the worker log's modified time as the host sees it, the clock the early
-silent-guest check uses; when the two give silences a minute or more apart, or
-the line's timestamp is later than the capture, the line gives the host-clock
-figure first and names the disagreement. When no usable last-line timestamp was
-read (the worker log was listed but unreadable or empty, or its stamp is not a
-UTC time) and the log's modified time is known, the line gives the host-clock
-figure alone, as `<duration> by the log file's modified time (host clock)`
-(Issue #5674).
+When the deadline passes and the client is still running, `run.sh` first reads the guest's uptime with `<runtime> exec <name> cat /proc/uptime` (bounded to 10 seconds). If that uptime is at least `VIBE_WATCHDOG_SUSPEND_MIN_SECONDS` (default 120) below the elapsed time, the host suspended the VM for that long while its clock ran on, so the watchdog extends its deadline by the suspended time and keeps waiting. It logs `[run.sh] watchdog: <name>'s guest was suspended for <n>s (its uptime is below the <m>s elapsed) - extending the deadline to <d>s (Issue #5544)`, and the early silent-guest check still runs meanwhile. The total extension is at most one more watchdog deadline, so a guest that stays suspended is still reaped, and the hard-kill reason then names the extended deadline and the seconds credited, and the filed issue's **Reason** line states that credit (Issue #5674). No probe runs without a host timeout command, when the setting is `0`, or when less than the minimum has elapsed, and an exec failure or unparsable output gives no credit. On Docker and Podman `/proc/uptime` is the host kernel's uptime, so the credit is zero there. `run.ps1` gives no credit. The filed issue's **Silent before capture** line measures from the last log line's own timestamp, written by the guest's clock. The evidence also records the worker log's modified time as the host sees it, the clock the early silent-guest check uses; when the two give silences a minute or more apart, or the line's timestamp is later than the capture, the line gives the host-clock figure first and names the disagreement. When no usable last-line timestamp was read (the worker log was listed but unreadable or empty, or its stamp is not a UTC time) and the log's modified time is known, the line gives the host-clock figure alone, as `<duration> by the log file's modified time (host clock)` (Issue #5674).
 
 Nothing to do by hand: the next cycle launches a fresh container, and any
 leftover `vibe-coder-*` container is reaped before it. On `run.sh`, the reap
@@ -280,138 +249,137 @@ after the container is gone (see
 [Resilience & Concurrency](workflows/resilience-and-concurrency.md#-wedged-container-watchdog)).
 The next worker start files that record as a `bug` issue carrying only the run's
 facts, the figures derived from the record (silence before capture, the
-guest-probe state, guest memory, guest pressure and the last liveness tick from
-the newest `[liveness] run-pressure` or `[liveness] tick=` line in the worker
-log tail (`not in the log tail` if absent), the memory guards (from the worker
-log tail: a guest memory floor stop, Issue #4815, or the early-OOM guards' kill
-or failure to act, Issue #5529 and the worker-wide guard, Issue #5634;
-`none logged in the log tail` when neither logged, Issue #5638), plus the host's
-free disk and host memory pressure at capture, read on the host so present even
-when the guest does not answer, Issue #5250) and a last step logged, from a
-fixed list (`pre-PR verifier`, `quality gate`, `agent turn`, a setup step
-(`setup: issue claim`, `setup: claim churn check`, `setup: repository setup`,
-`setup: heartbeat start`, `setup: default branch sync`,
-`setup: milestone branch`, `setup: milestone pre-sync`, `setup: session resume`,
-`setup: feature branch` or `setup: pre-setup command`, each logged as the step
-starts, Issue #5128; the three labels after `default branch sync` were added by
-Issue #5529, and the milestone branch and milestone pre-sync steps run only for
-a milestone issue) or `unknown`, plus `mutation check` for logs written before
-Issue #5095 retired that step; it is the last step the log reported, so the
-wedge is in or after it, and it is not part of the dedup signature), then moves
-the file to `${LOG_DIR}/hard-kill-archive/`, where it is kept for up to 30 days
-or 2,000 files. The archive, not the issue, holds the evidence (see
+guest-probe state, guest memory, guest pressure and the last liveness tick
+from the newest `[liveness] run-pressure` or `[liveness] tick=` line in the
+worker log tail (`not in the log tail` if absent), the memory guards (from
+the worker log tail: a guest memory floor stop, Issue #4815, or the early-OOM
+guards' kill or failure to act, Issue #5529 and the worker-wide guard,
+Issue #5634; `none logged in the log tail` when neither logged, Issue #5638),
+plus the host's free disk and host memory pressure at capture, read on the
+host so present even when the guest does not answer, Issue #5250) and a
+last step logged, from a fixed list (`pre-PR verifier`, `quality gate`,
+`agent turn`, a setup step (`setup: issue claim`, `setup: claim churn check`,
+`setup: repository setup`, `setup: heartbeat start`,
+`setup: default branch sync`, `setup: milestone branch`,
+`setup: milestone pre-sync`, `setup: session resume`, `setup: feature branch`
+or `setup: pre-setup command`, each logged as the step starts, Issue #5128; the
+three labels after `default branch sync` were added by Issue #5529, and the
+milestone branch and milestone pre-sync steps run only for a milestone issue) or
+`unknown`, plus `mutation check` for logs written before Issue #5095 retired
+that step; it is the last step the log reported, so the wedge is in or after it,
+and it is not part of the dedup signature), then moves the file to
+`${LOG_DIR}/hard-kill-archive/`, where it is kept for up to 30 days or 2,000
+files. The archive, not the issue, holds the evidence (see
 [a hard-killed run](CALLBACKS.md#a-hard-killed-run--failureclass-hard_kill)).
 
-The report's phase is the last phase named in the worker log, including a phase
-that already completed. A `follow-up-label-strip` signature therefore does not
-establish that the strip stalled. Read its archived start and completion lines
-and the subsequent worker activity before attributing the silence to it.
-Distinguish a watchdog kill from a later interrupted retry by container and run
-id; they can have different causes.
+The report's phase is the last phase named in the worker log, including a
+phase that already completed. A `follow-up-label-strip` signature therefore
+does not establish that the strip stalled. Read its archived start and
+completion lines and the subsequent worker activity before attributing the
+silence to it. Distinguish a watchdog kill from a later interrupted retry by
+container and run id; they can have different causes.
 
 Slot-prefixed messages can continue after the main loop abandons its drain.
 Trace unprefixed post-scan, liveness and shutdown activity separately from those
 slot tails. The main loop skips its end-of-cycle sleep when its target has
 passed or shutdown was requested, while retaining cycle callbacks and
-circuit-breaker accounting. An admitted end-of-cycle sleep is capped at the time
-remaining to the target and wakes on SIGTERM or SIGINT. Other cycle operations
-keep their existing bounds. A slot or serial scan whose next pass will not claim
-(the pool is draining or exiting, shutdown was requested, the cycle target has
-passed, or the claim-runway floor is reached) skips the consecutive-failure auth
-probe and back-off (Issue #5544). A pending tail's backoff is not proof that the
-main loop is waiting on that backoff. When a signal-driven exit reaches normal
-completion reporting, it logs `Shutdown signal received. Exiting for refresh.`
-instead of reporting that the run duration expired.
+circuit-breaker accounting. An admitted end-of-cycle sleep is capped at the
+time remaining to the target and wakes on SIGTERM or SIGINT. Other cycle
+operations keep their existing bounds. A slot or serial scan whose next pass
+will not claim (the pool is draining or exiting, shutdown was requested, the
+cycle target has passed, or the claim-runway floor is reached) skips the
+consecutive-failure auth probe and back-off (Issue #5544). A pending tail's
+backoff is not proof that the main loop is waiting on that backoff.
+When a signal-driven exit reaches normal completion reporting, it logs
+`Shutdown signal received. Exiting for refresh.` instead of reporting that the
+run duration expired.
 
 After the end-of-cycle liveness check, `[phase] cycle_end_<step>:` lines
 identify the main loop's waits (Issue #5544). They use the existing phase
 progress ticker: `started`, a `still running` line about once a minute while
-pending, and `completed` or `threw` with elapsed time when the wait settles. The
-ticker stops on settlement; it does not time out or cancel the work.
+pending, and `completed` or `threw` with elapsed time when the wait settles.
+The ticker stops on settlement; it does not time out or cancel the work.
 
-| Step                 | Wait identified                                                                                          |
-| -------------------- | -------------------------------------------------------------------------------------------------------- |
-| `callback`           | Final cycle callback dispatch, including allocation refresh before the optional hook                     |
+| Step | Wait identified |
+| --- | --- |
+| `callback` | Final cycle callback dispatch, including allocation refresh before the optional hook |
 | `allocation_refresh` | Production cycle callback's subscription-allocation refresh (a no-op when automatic routing is disabled) |
-| `breaker_reset`      | Circuit-breaker reset after a cycle with progress                                                        |
-| `breaker_record`     | Zero-progress circuit-breaker accounting                                                                 |
-| `breaker_interval`   | Reading the zero-progress backoff interval                                                               |
-| `quota_probe`        | GraphQL quota read for pacing a cycle with progress, when that reader is supplied                        |
-| `sleep`              | Admitted end-of-cycle sleep, capped and interruptible as described above                                 |
-| `summary`            | End-of-cycle fleet summary, including its telemetry write                                                |
+| `breaker_reset` | Circuit-breaker reset after a cycle with progress |
+| `breaker_record` | Zero-progress circuit-breaker accounting |
+| `breaker_interval` | Reading the zero-progress backoff interval |
+| `quota_probe` | GraphQL quota read for pacing a cycle with progress, when that reader is supplied |
+| `sleep` | Admitted end-of-cycle sleep, capped and interruptible as described above |
+| `summary` | End-of-cycle fleet summary, including its telemetry write |
 
-Read each start together with its settlement line and any nested allocation or
-`Running cycle callback` lines. A `completed` dispatch can include a handled
+Read each start together with its settlement line and any nested allocation
+or `Running cycle callback` lines. A `completed` dispatch can include a handled
 hook or telemetry fault; the associated failure line remains authoritative.
 These records distinguish a pending main-loop wait from later slot activity;
-they do not change the report's last-phase signature into a stack trace. The
-archived GRQ-23 run `vibe-mwud88ss-874459` predates these records: its 09:24:53
-UTC liveness line on 24 November 2026 is followed by slot tails, with no record
-identifying the main loop's pending await. Both recorded follow-up label strips
-completed. Its last worker-log line is slot s2's
-`2 consecutive
-issue failures — backing off 300s before the next claim.` at
-09:39:57 UTC, logged after s1's `stop reason=drain` at 09:31:12 and after the
-run's 09:20:59 finish deadline; a slot no longer probes or backs off in that
-state. The wedge is now explained: at capture the guest's PID 1 had been up 36
-minutes against the 11400s deadline, so the host suspended the VM while its
-clock ran on and the guest's timers stood still, which is why the 300s back-off
-never finished. The watchdog now credits that suspended time (see above).
+they do not change the report's last-phase signature into a stack trace.
+The archived GRQ-23 run `vibe-mwud88ss-874459` predates these records: its
+09:24:53 UTC liveness line on 24 November 2026 is followed by slot tails, with
+no record identifying the main loop's pending await. Both recorded follow-up
+label strips completed. Its last worker-log line is slot s2's `2 consecutive
+issue failures — backing off 300s before the next claim.` at 09:39:57 UTC,
+logged after s1's `stop reason=drain` at 09:31:12 and after the run's 09:20:59
+finish deadline; a slot no longer probes or backs off in that state. The
+wedge is now explained: at capture the guest's PID 1 had been up 36 minutes against the 11400s deadline, so the host suspended the VM while its clock ran on and the guest's timers stood still, which is why the 300s back-off never finished. The watchdog now credits that suspended time (see above).
 
 A setup phase still running after 30 minutes for the clone, git, stream
-compaction and pre-setup command is abandoned (Issue #5128). A milestone issue
-adds two agent budgets (`claude_timeout`, for the milestone pre-sync agent and
-its repair run), because only a milestone setup runs a full agent turn; a
-non-milestone setup's only agent run is the 180-second stream compaction, inside
-the 30 minutes. The deadline is never later than the run's hard cap allows: it
-is the smaller of that budget and the runway left to the supervisor cap
-(`VIBE_RUN_MAX_SECONDS`, anchored by `VIBE_RUN_STARTED_EPOCH`) less the kill
-grace and the WIP reserve. With the default cap that falls before the launcher's
-watchdog (the default 3-hour cap plus 10 minutes, or
-`VIBE_CONTAINER_WATCHDOG_SECONDS` when set), even when setup starts late or
-`claude_timeout` is large. The watchdog is set independently of
+compaction and pre-setup command is abandoned (Issue #5128). A milestone issue adds two
+agent budgets (`claude_timeout`, for the milestone pre-sync agent and its repair
+run), because only a milestone setup runs a full agent turn; a non-milestone
+setup's only agent run is the 180-second stream compaction, inside the 30
+minutes. The deadline is never later
+than the run's hard cap allows: it is the smaller of that budget and the runway
+left to the supervisor cap (`VIBE_RUN_MAX_SECONDS`, anchored by
+`VIBE_RUN_STARTED_EPOCH`) less the kill grace and the WIP reserve. With the
+default cap that falls before the launcher's watchdog (the default 3-hour cap
+plus 10 minutes, or `VIBE_CONTAINER_WATCHDOG_SECONDS` when set), even when setup
+starts late or `claude_timeout` is large. The watchdog is set independently of
 `VIBE_RUN_MAX_SECONDS`, so a cap raised above the default can still leave the
 deadline after it. With no supervisor cap published (unset or `0`) there is
 nothing to cap the budget by, and for a milestone setup a large `claude_timeout`
 can push the deadline past the watchdog. The run ends as a setup `timeout`
-failure. It releases the claim only when it still holds it: its own claim
-comment must be on the issue, authored by this run's GitHub account, even for a
-claim `claimIssue` returned, because a host that re-claims after the fleet's
-recovery freed the issue deletes that comment. Copied or quoted markers do not
-establish ownership, and a read of the comments that fails counts as not held. A
-claim never taken is left alone, because every host shares one login and an
-unassign would strip another host's live claim. The abandoned setup returns at
-its next checkpoint, and a claim it wins late is released. The checkpoints sit
-before the calls that write to the lane worktree, the shared clone or GitHub
-(the default branch sync, milestone branch push and pre-sync, milestone session
-restore, the resume lookup, branch repair, the stream-session priming and the
-pre-setup command), and the resume checkout and the candidate ordering fetch
-decline once abandoned. A call already running when the deadline fires finishes.
-The resume-state reads (`loadResumeState`, the handover read) are not
-checkpoints, but they only read. Within the watchdog's reach, a step that wedges
-while the worker is still alive therefore stops holding the issue without
-waiting for the launcher to reap the container. Check whether the host is
-wedging repeatedly — a chronic offender needs the runtime itself looked at:
+failure. It releases the
+claim only when it still holds it: its own claim comment must be on the issue,
+authored by this run's GitHub account, even for a claim `claimIssue` returned,
+because a host that re-claims after the fleet's recovery freed the issue deletes
+that comment. Copied or quoted markers do not establish ownership, and a read
+of the comments that fails counts as not held. A claim never taken is left
+alone, because every host shares one login and an unassign would strip another
+host's live claim. The abandoned setup returns at its next checkpoint, and a
+claim it wins late is released. The checkpoints sit before the calls that write
+to the lane worktree, the shared clone or GitHub (the default branch sync,
+milestone branch push and pre-sync, milestone session restore, the resume
+lookup, branch repair, the stream-session priming and the pre-setup command),
+and the resume checkout and the candidate ordering fetch decline once
+abandoned. A call already running when the deadline fires finishes. The
+resume-state reads (`loadResumeState`, the handover read) are not checkpoints,
+but they only read. Within the watchdog's reach, a step that wedges while the
+worker is still alive therefore stops holding the issue without waiting for
+the launcher to reap the container. Check whether the host is wedging
+repeatedly — a chronic offender needs the runtime itself looked at:
 
 ```bash
 deno run worker/deno/mod.ts self-heal-summary | grep container_wedged
 ```
 
 A guest can run out of memory before the kernel's OOM killer acts. While an
-agent run is alive, the worker's memory watch reads the guest's available memory
-on every tick (every 20 seconds, and on agent output). When it is below the
-greater of 3% of total memory and 256 MiB, the worker sends SIGKILL to the
+agent run is alive, the worker's memory watch reads the guest's available
+memory on every tick (every 20 seconds, and on agent output). When it is below
+the greater of 3% of total memory and 256 MiB, the worker sends SIGKILL to the
 largest process in that agent run's own process tree (never the agent CLI
-itself, and only a process of at least 256 MiB resident) and logs a WARNING line
-starting `Guest memory critically low`. On a guest with no swap, exhausting
+itself, and only a process of at least 256 MiB resident) and logs a WARNING
+line starting `Guest memory critically low`. On a guest with no swap, exhausting
 memory wedges the whole VM (every lane, `guest probe: did not answer`) instead
 of triggering an OOM kill, so losing one build step is the cheaper failure. The
 agent sees its command die with signal 9 (exit 137). The signal is sent only
 when the process is provably still the one chosen: its start time is unchanged
 from selection to the kill, and a fresh process table shows a live parent chain
 to the agent. Otherwise the worker logs `Memory guard left pid=… alone` and
-signals nothing, so a process re-parented away from the agent is never killed by
-the guard. Issue #5529.
+signals nothing, so a process re-parented away from the agent is never killed
+by the guard. Issue #5529.
 
 The worker also runs one worker-wide check every 5 seconds for its whole life
 (Issue #5634). Below the same floor it sends SIGKILL to the largest process (at
@@ -419,16 +387,15 @@ least 256 MiB) in the worker's own process tree, never an agent CLI itself and
 never the worker, so a quality gate, merge check or other command run outside
 any agent run is covered too. It logs the same `Guest memory critically low`
 line, ending `(Issue #5634)`, or, once per low spell, a line starting
-`Worker memory guard found no process to kill:` when no process qualified. When
-no single process reaches 256 MiB but the processes it may kill together hold at
-least 256 MiB (parallel test or compiler children of a quality gate), it kills
-the largest of them anyway, again every 5 seconds while memory stays low (Issue
-#5653). The once-per-spell line names the tree's total and the largest process
-outside the tree, so the log tail shows where the memory is. The identity proof
-is the same as above: a process re-parented away from the worker (for example a
-backgrounded job whose shell exited) is still never killed. A process running as
-the separate `agent` account, which the worker cannot signal directly, is
-signalled through `sudo -n -u agent -- kill`.
+`Worker memory guard found no process to kill:` when no process qualified. When no single process reaches 256 MiB but the
+processes it may kill together hold at least 256 MiB (parallel test or compiler
+children of a quality gate), it kills the largest of them anyway, again every 5
+seconds while memory stays low (Issue #5653). The once-per-spell line names the
+tree's total and the largest process outside the tree, so the log tail shows
+where the memory is. The identity proof is the same as above: a process re-parented away
+from the worker (for example a backgrounded job whose shell exited) is still
+never killed. A process running as the separate `agent` account, which the worker
+cannot signal directly, is signalled through `sudo -n -u agent -- kill`.
 
 ### What a runtime-detection failure looks like
 
@@ -794,16 +761,16 @@ somewhere else, set `PATH` in the crontab entry itself:
 A missing tool on the unattended `PATH` is silent by nature — the run still
 succeeds, only the bump is dropped. Symptoms and remedies:
 
-| Symptom                                                                                                                                                                                     | Likely cause                                                                                                                                                                                                                                                                                                                                                                                                                             | Remedy                                                                                                                                                                                                                                                                                              |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bumps land on every host except one; PRs from that host carry no dep bump                                                                                                                   | The repo's `bump-deps.sh` failed its tool pre-flight, so the bump was reverted as `rejected_by_script`                                                                                                                                                                                                                                                                                                                                   | The rejection WARNING is followed by a `bump-deps.sh output tail (last 20 lines)` block in `${LOG_DIR}/worker.log` (secret-redacted) — read it for the cause (e.g. `ERROR: deno is required`), then confirm the tool resolves on that host's unattended `PATH`                                      |
-| A repo gets an auto-filed `bump-deps.sh` fails on every run issue                                                                                                                           | The script was rejected on 3 consecutive runs, so bumps are effectively disabled for that repo                                                                                                                                                                                                                                                                                                                                           | Fix the script in that repo — the issue body carries the redacted output tail. Apply `work-on` to schedule it; the streak clears (and the worker stops reporting) as soon as the script exits `0` again                                                                                             |
-| `ERROR: deno is required` from `bump-deps.sh` on a launchd/cron host                                                                                                                        | Deno was installed by the official installer into `~/.deno/bin`, which the unattended `PATH` omits                                                                                                                                                                                                                                                                                                                                       | Confirm `~/.deno/bin/deno` exists; the bootstrap adds that directory to the driver and to spawned repo scripts, so a stale checkout of the worker is the usual cause                                                                                                                                |
-| PRs into a `milestone/**` branch never carry a dep bump                                                                                                                                     | Expected — the bump phase is skipped on every milestone child run (Issue #1775), recorded as `skipped_milestone_child`                                                                                                                                                                                                                                                                                                                   | Nothing to fix. The default branch's own PRs bump, and the periodic milestone sync carries those bumps down; the child PR body states the skip. Confirm with the `bump-deps: skipped — this run's PR targets a milestone branch` INFO line in `${LOG_DIR}/worker.log`                               |
-| PR body says the bump was "applied by the worker's bump-deps.sh after the summary was written", and the PR has a `chore: bump dependencies via bump-deps.sh` commit the agent did not write | Expected — the worker committed an `applied` bump after the agent's turn (Issue #4570)                                                                                                                                                                                                                                                                                                                                                   | Nothing to fix. Review the bump commit like any other change. An audit-reverted bump (`rejected_by_audit`) carries no such note                                                                                                                                                                     |
-| A bump is reverted or refused as `rejected_by_quarantine`                                                                                                                                   | `bump-deps.sh` picked an unverified version or one published inside the window, the longer of `VIBE_BUMP_QUARANTINE_HOURS` (default 24h) and the longest configured age (`minimumDependencyAge` in root `deno.json`/`deno.jsonc`, Renovate `minimumReleaseAge`, or `pnpm-workspace.yaml` `minimumReleaseAge`); also raised if one of those files cannot be read or parsed, or its age is unrecognised (no files touched, script not run) | Expected — the embargo held. For a too-young version the reason names its `earliest eligibility <ISO time>`; select an eligible predecessor or retain the saved graph. Unknown registry dates refuse the optional refresh too. For the unreadable case, fix the file or setting named in the reason |
-| `[bump-deps] Ignoring VIBE_BUMP_QUARANTINE_HOURS=…` in the log                                                                                                                              | The window was set to `0`, a negative, fractional, or non-numeric value; it fell back to 24h                                                                                                                                                                                                                                                                                                                                             | Set the variable to a positive whole number of hours, or unset it. `0` does **not** disable the embargo — there is deliberately no silent off switch                                                                                                                                                |
-| `Refusing screenshot setup: pinned npm package(s) did not clear the dependency-update quarantine window`                                                                                    | Either the pinned Playwright version was published inside the window, or its publish time could not be resolved (registry unreachable, 5xx, unknown version) — the message quotes which                                                                                                                                                                                                                                                  | The gate is fail-closed by design; re-run `setup.sh` once the npm registry is reachable, or wait for / re-pin a version that has aged past the window. There is no opt-out — an unverified version would otherwise be installed under `--allow-all`                                                 |
+| Symptom                                                                                                                                                                                     | Likely cause                                                                                                                                                                            | Remedy                                                                                                                                                                                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bumps land on every host except one; PRs from that host carry no dep bump                                                                                                                   | The repo's `bump-deps.sh` failed its tool pre-flight, so the bump was reverted as `rejected_by_script`                                                                                  | The rejection WARNING is followed by a `bump-deps.sh output tail (last 20 lines)` block in `${LOG_DIR}/worker.log` (secret-redacted) — read it for the cause (e.g. `ERROR: deno is required`), then confirm the tool resolves on that host's unattended `PATH`        |
+| A repo gets an auto-filed `bump-deps.sh` fails on every run issue                                                                                                                           | The script was rejected on 3 consecutive runs, so bumps are effectively disabled for that repo                                                                                          | Fix the script in that repo — the issue body carries the redacted output tail. Apply `work-on` to schedule it; the streak clears (and the worker stops reporting) as soon as the script exits `0` again                                                               |
+| `ERROR: deno is required` from `bump-deps.sh` on a launchd/cron host                                                                                                                        | Deno was installed by the official installer into `~/.deno/bin`, which the unattended `PATH` omits                                                                                      | Confirm `~/.deno/bin/deno` exists; the bootstrap adds that directory to the driver and to spawned repo scripts, so a stale checkout of the worker is the usual cause                                                                                                  |
+| PRs into a `milestone/**` branch never carry a dep bump                                                                                                                                     | Expected — the bump phase is skipped on every milestone child run (Issue #1775), recorded as `skipped_milestone_child`                                                                  | Nothing to fix. The default branch's own PRs bump, and the periodic milestone sync carries those bumps down; the child PR body states the skip. Confirm with the `bump-deps: skipped — this run's PR targets a milestone branch` INFO line in `${LOG_DIR}/worker.log` |
+| PR body says the bump was "applied by the worker's bump-deps.sh after the summary was written", and the PR has a `chore: bump dependencies via bump-deps.sh` commit the agent did not write | Expected — the worker committed an `applied` bump after the agent's turn (Issue #4570)                                                                                                  | Nothing to fix. Review the bump commit like any other change. An audit-reverted bump (`rejected_by_audit`) carries no such note                                                                                                                                       |
+| A bump is reverted or refused as `rejected_by_quarantine`                                                                                                                                              | `bump-deps.sh` picked an unverified version or one published inside the window, the longer of `VIBE_BUMP_QUARANTINE_HOURS` (default 24h) and the longest configured age (`minimumDependencyAge` in root `deno.json`/`deno.jsonc`, Renovate `minimumReleaseAge`, or `pnpm-workspace.yaml` `minimumReleaseAge`); also raised if one of those files cannot be read or parsed, or its age is unrecognised (no files touched, script not run)  | Expected — the embargo held. For a too-young version the reason names its `earliest eligibility <ISO time>`; select an eligible predecessor or retain the saved graph. Unknown registry dates refuse the optional refresh too. For the unreadable case, fix the file or setting named in the reason                                                                                                                 |
+| `[bump-deps] Ignoring VIBE_BUMP_QUARANTINE_HOURS=…` in the log                                                                                                                              | The window was set to `0`, a negative, fractional, or non-numeric value; it fell back to 24h                                                                                            | Set the variable to a positive whole number of hours, or unset it. `0` does **not** disable the embargo — there is deliberately no silent off switch                                                                                                                  |
+| `Refusing screenshot setup: pinned npm package(s) did not clear the dependency-update quarantine window`                                                                                    | Either the pinned Playwright version was published inside the window, or its publish time could not be resolved (registry unreachable, 5xx, unknown version) — the message quotes which | The gate is fail-closed by design; re-run `setup.sh` once the npm registry is reachable, or wait for / re-pin a version that has aged past the window. There is no opt-out — an unverified version would otherwise be installed under `--allow-all`                   |
 
 See
 [Deployment — note on cron `PATH`](DEPLOYMENT.md#-recommended-using-cron-5-minute-intervals)
@@ -1095,8 +1062,8 @@ Three different things, handled three different ways:
   `out of extra usage`): **terminal for the call**. The worker does not retry
   and does not fall back to a cheaper model — the window is account-wide, so
   every model bills the same exhausted budget (the one exception is the
-  model-scoped limit below, which names a tier). It parses the reset time from
-  the message when there is one (`resets 3am`, `|<epoch>`), writes the durable
+  model-scoped limit below, which names a tier). It parses the reset time from the
+  message when there is one (`resets 3am`, `|<epoch>`), writes the durable
   `.rate_limit_signal` in `WORK_DIR` for that long (an hour when no time is
   given), and the main loop pauses agent work until the window resets. Every
   other worker on the same volume sees the signal and waits too. The issue is
@@ -1104,21 +1071,20 @@ Three different things, handled three different ways:
   `failed-once` retry rather than being labelled failed.
 - **Model-scoped usage limit** (the refusal names one Claude tier, e.g.
   `You've reached your Fable limit. Switch to another model to continue.`,
-  `You've hit your Fable weekly limit · resets …`,
-  `Opus weekly limit
-  reached`): only that tier is exhausted, so the worker
-  does **not** pause. `detectModelScopedUsageLimit` matches it before the
-  account-wide check, and the phase is retried straight away, with no wait, on
-  the next model down on the same provider (`fable → opus → sonnet → haiku`). A
-  cooldown is recorded in `WORK_DIR/.model_usage_cooldown.json` until the parsed
-  reset, capped at an hour (an hour when the message has no time). No
-  `.rate_limit_signal` is written, so Claude-routed work keeps running and no
-  provider switch happens. While the cooldown is active a later invocation that
-  would run that tier starts on the next rung down and logs an
-  `[model-cooldown]` INFO line; the entry clears by expiry. With no cheaper rung
-  (already on haiku, or `enable_model_fallback: false`) the call fails as an
-  ordinary failure, still with no provider pause. A `weekly limit` that names no
-  tier is account-wide and takes the terminal pause above (Issue #5086).
+  `You've hit your Fable weekly limit · resets …`, `Opus weekly limit
+  reached`): only that tier is exhausted, so the worker does **not** pause.
+  `detectModelScopedUsageLimit` matches it before the account-wide check, and
+  the phase is retried straight away, with no wait, on the next model down on
+  the same provider (`fable → opus → sonnet → haiku`). A cooldown is recorded in
+  `WORK_DIR/.model_usage_cooldown.json` until the parsed reset, capped at an
+  hour (an hour when the message has no time). No `.rate_limit_signal` is
+  written, so Claude-routed work keeps running and no provider switch happens.
+  While the cooldown is active a later invocation that would run that tier
+  starts on the next rung down and logs an `[model-cooldown]` INFO line; the
+  entry clears by expiry. With no cheaper rung (already on haiku, or
+  `enable_model_fallback: false`) the call fails as an ordinary failure, still
+  with no provider pause. A `weekly limit` that names no tier is account-wide
+  and takes the terminal pause above (Issue #5086).
 
 Both stderr and stdout are scanned — the CLI writes refusals to stderr, and a
 refused run has no stream-json result on stdout at all.
@@ -1222,8 +1188,7 @@ and are retried as before, and the host-state ones are filed against the worker
 rather than the issue. A coding run that dies in the `setup` phase, or on a
 recognised host fault (`clone-corrupt`, `clone-failed`, `disk-full`,
 `container-build-failed`), is also exempt: it is released unlabelled, with no
-`failed-once`/`failed`, no escalating cooldown, and no attempt consumed (Issue
-#2954).
+`failed-once`/`failed`, no escalating cooldown, and no attempt consumed (Issue #2954).
 
 **An issue labelled `failed-once` or `failed` for a host fault releases itself**
 once the host recovers — no action needed. Since Issue #2954 a coding run is no
@@ -1253,31 +1218,29 @@ phase, it is logged at WARNING and the run is released as `host_disk` (outcome
 `no_pr:host_disk:execute`), not `internal_error`. The work stays on the issue
 branch in a `wip:` commit with a handover note, so the next claim resumes it
 (Issue #5077). A park at the quality gate below the floor, including a
-quality-fix agent stopped by the guard, is released the same way, as `host_disk`
-with the work kept (Issue #5739). Above the floor, a quality gate short only of
-the cargo headroom is not parked: it records a skipped `cargo builds` stage
-(`cargo builds wait for CI`) and the PR is raised. An externally orchestrated
-role call parked this way is not retried and is released the same way (Issue
-#5618).
+quality-fix agent stopped by the guard, is released the same way, as
+`host_disk` with the work kept (Issue #5739). Above the floor, a quality gate
+short only of the cargo headroom is not parked: it records a skipped
+`cargo builds` stage (`cargo builds wait for CI`) and the PR is raised. An
+externally orchestrated role call parked this way is not retried and is
+released the same way (Issue #5618).
 
 A reason that opens with `[GUEST_MEMORY_FLOOR]` means the worker stopped the
 agent because the guest's available memory stayed below its floor for two
-readings in a row, before the guest stopped answering (Issue #4815). The reading
-is guest-wide, so every agent run active in the worker at the time stops with
-the same reason, including another slot's verifier pass. Nothing is required:
-the work is kept on the issue branch in a `wip:` commit and the next claim
-resumes it. If the tree kill cannot stop the agent on a full guest, the worker
-logs
-`Guest-memory floor sent SIGKILL through the agent's process
-handle, PID <pid>`
-at WARNING and kills the agent through its own handle (Issue #5638). The worker
-starts the tag sweep as the floor fires, beside the tree kill, and logs
-`Guest-memory floor SIGKILLed the agent's tagged processes
-without spawning: <n> signalled for PID <pid>`
-once the sweep finishes (Issues #5638 and #5647), naming how many of the run's
-tagged processes it killed. If the stops recur on one repository, its builds or
-tests need more memory than the guest has; give the guest more with
-`VIBE_CONTAINER_MEMORY`.
+readings in a row, before the guest stopped answering (Issue #4815). The
+reading is guest-wide, so every agent run active in the worker at the time
+stops with the same reason, including another slot's verifier pass. Nothing is
+required: the work is kept on the issue branch in a `wip:` commit and the next
+claim resumes it. If the tree kill cannot stop the agent on a full guest, the
+worker logs `Guest-memory floor sent SIGKILL through the agent's process
+handle, PID <pid>` at WARNING and kills the agent through its own handle
+(Issue #5638). The worker starts the tag sweep as the floor fires, beside the
+tree kill, and logs `Guest-memory floor SIGKILLed the agent's tagged processes
+without spawning: <n> signalled for PID <pid>` once the sweep finishes
+(Issues #5638 and #5647), naming how many of the run's tagged processes it
+killed.
+If the stops recur on one repository, its builds or tests need more memory than
+the guest has; give the guest more with `VIBE_CONTAINER_MEMORY`.
 
 A `clone-corrupt` fault is usually self-healing: `setupRepo` moves the broken
 clone aside to `<repoPath>.corrupt-<UTC timestamp>` (kept for inspection, not
@@ -1354,8 +1317,8 @@ you can tell whether an operation hung or genuinely failed.
 ## ⏳ Why did this run take three hours?
 
 Nothing is wrong. The cycle deadline stops _new_ claims; it does not kill work
-already in flight, and `progress_extension_enabled` is **on by default** (Issue
-#422), so a claim that keeps progressing keeps running. The whole model — soft
+already in flight, and `progress_extension_enabled` is **on by default** (Issue #422),
+so a claim that keeps progressing keeps running. The whole model — soft
 claim gate, untruncated budget, extensions, hard-cap kill with the work in
 progress preserved — is on one page:
 [The cycle-deadline model](CONFIGURATION.md#%EF%B8%8F-the-cycle-deadline-model).
@@ -1481,8 +1444,8 @@ The notice itself is `.vibe-run-budget.md` in the agent's checkout, refreshed on
 every later check and cleared at the start of the next run. It is hidden, so the
 enforced `.gitignore` keeps it out of every commit.
 
-It is written over a **wider** band than the ten-minute wind-down window (Issue
-#1138): the full quality gate needs closer to twenty minutes, so the notice
+It is written over a **wider** band than the ten-minute wind-down window (Issue #1138):
+the full quality gate needs closer to twenty minutes, so the notice
 starts refusing the gate while there is still more than ten minutes of runway.
 Above the window it says only that — the run continues, and the log line is
 `run-budget notice written` rather than `wind-down notice written`:
@@ -1523,13 +1486,11 @@ claim resumes the branch. If you see "Claude ran out of time" instead, the run
 really did exhaust its own `claude_timeout` — that is the case worth re-scoping.
 
 The `worker-*.log` agrees (Issue #5118). The kill line is at INFO, not ERROR,
-and the closing line reads
-`Issue <repo>#<n> released on schedule at phase
-'<phase>': <reason>` — at INFO
-when the work reached a pushed branch, at WARNING when nothing was kept on a
-branch. No `failed at phase` ERROR line appears for such a run. A kill that is
-not a scheduled release (the run's own budget, a silence watchdog, a call storm)
-is still logged at ERROR.
+and the closing line reads `Issue <repo>#<n> released on schedule at phase
+'<phase>': <reason>` — at INFO when the work reached a pushed branch, at
+WARNING when nothing was kept on a branch. No `failed at phase` ERROR line
+appears for such a run. A kill that is not a scheduled release (the run's own
+budget, a silence watchdog, a call storm) is still logged at ERROR.
 
 Such a comment then states what the progress extension did (Issue #768) —
 `Progress extension: base timeout 3600s, deadline armed at kill 5640s, agent
@@ -1552,8 +1513,8 @@ work in progress; the next claim resumes from it. Handover:
 The branch named is always the branch the push targeted — the resumed branch
 when a re-claim adopted one, never a name derived from the current title, so
 retitling an issue mid-flight cannot send you to a ref that does not exist. The
-handover link appears only when that file is committed on the branch (Issue
-#769); without it the line still names the branch. A run that preserved nothing
+handover link appears only when that file is committed on the branch (Issue #769);
+without it the line still names the branch. A run that preserved nothing
 names no branch at all.
 
 The **next** claim reads that same file out of the resumed working tree and

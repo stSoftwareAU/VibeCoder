@@ -19,14 +19,12 @@ that PR's review findings.
     field.
   - A closed dependency held in another open milestone blocks. This is the
     cross-milestone hold, now owned by `crossMilestoneHeldDependencies`.
-  - A trusted author's cross-repo dependency on a monitored repository is read
-    once with `gh api repos/<owner>/<repo>/issues/<n> --jq .state`, at most 20
-    distinct references per pass (`MAX_CROSS_REPO_STATE_READS`). A closed one is
-    dropped; an open or unreadable one blocks, with a warn line naming the
-    cause. A reference to an unmonitored repository, or one past the cap, is
-    never read and keeps blocking. The monitored list (the scanned `repos`)
-    reaches the scan through the new required
-    `DeadlockRollupOptions.monitoredRepos`.
+  - A trusted author's cross-repo dependency on a monitored repository is read once with
+    `gh api repos/<owner>/<repo>/issues/<n> --jq .state`, at most 20 distinct
+    references per pass (`MAX_CROSS_REPO_STATE_READS`). A closed one is dropped; an open or unreadable one blocks, with a warn line naming the cause. A
+    reference to an unmonitored repository, or one past the cap, is never read
+    and keeps blocking. The monitored list (the scanned `repos`) reaches the
+    scan through the new required `DeadlockRollupOptions.monitoredRepos`.
   - Issues carrying a label work selection refuses are left out of the ordering
     graph, as `filterAndSort` leaves them out. The label names are the
     configured ones, from a new `refusedLabelNames(config)` in
@@ -80,10 +78,10 @@ Closes #5725.
   `Depends on owner/repo#N`, so the body alone never decides what the worker
   reads with its credentials. The slug must match a monitored repository
   (case-insensitive), and the issue author must be in the source repository's
-  trusted author set. Unlike main, the scan now retains cross-repo references as
-  blockers. An untrusted or unmatched reference blocks without a read. When
-  pending external dependencies or off-loop deployment evidence alone prevent a
-  cycle from progressing, the scan waits rather than asking the owner.
+  trusted author set. Unlike main, the scan now retains cross-repo references
+  as blockers. An untrusted or unmatched reference blocks without a read.
+  When pending external dependencies or off-loop deployment evidence alone
+  prevent a cycle from progressing, the scan waits rather than asking the owner.
 - **Cost.** Each scan pass makes one `gh api` call per distinct cross-repo
   dependency on a monitored repository, capped at 20. It makes none when there
   are none. References past the cap are named in one warn line.

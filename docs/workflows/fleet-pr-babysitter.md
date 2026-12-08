@@ -8,59 +8,61 @@ temporary clone, inside a worker container. One repair container runs at a time
 (`BABYSITTER_REPAIR_CONTAINER_LIMIT`), with a 90-minute container limit and its
 own branch lock: each repair container starts its own egress proxy, and two at
 once cost about 31 GB of host disk and crossed the worker's floor (Issue #5105).
-While a repair runs, it rescans every five minutes and queues newly actionable
-PRs, which start when the running one ends, without starting two repairs for the
-same PR. Before the repair session starts, the babysitter merges the PR's latest
-base into the temporary clone without committing, for every kind of repair, so
-the agent works and runs its checks against up-to-date code and the fix and the
-branch update reach GitHub in **one push**. A second push just to update the
-branch would run the whole CI again and roughly double the Actions cost of the
-repair. So a conflicting PR with a change request gets the review repair, not a
-conflict-only one: the base merge and the review fix share that push (Issue
-#5671). A conflicting PR with no change request gets a conflict-only repair. In
-the container, a pre-push gate runs over the agent's uncommitted changes before
-its completion line counts, and a blocked gate means nothing is committed or
-pushed (see [Container repairs](#container-repairs)). After the repair session
-reports a completed fix, the babysitter commits the fix and the merge together
-as one merge commit, checks the fix (not the base's own changes) for whitespace
-errors and conflict markers, and rechecks the PR. It pushes only if the PR still
+While a repair runs, it rescans every five minutes and queues newly
+actionable PRs, which start when the running one ends, without starting two
+repairs for the same PR. Before the repair session starts,
+the babysitter merges the PR's latest base into the temporary clone without
+committing, for every kind of repair, so the agent works and runs its checks
+against up-to-date code and the fix and the branch update reach GitHub in **one
+push**. A second push just to update the branch would run the whole CI again and
+roughly double the Actions cost of the repair. So a conflicting PR with a change
+request gets the review repair, not a conflict-only one: the base merge and the
+review fix share that push (Issue #5671). A conflicting PR with no change
+request gets a conflict-only repair. In the container, a pre-push gate
+runs over the agent's uncommitted changes before its completion line counts, and
+a blocked gate means nothing is committed or pushed (see
+[Container repairs](#container-repairs)). After the repair session reports a
+completed fix, the babysitter commits the fix and the merge together as one
+merge commit, checks the fix (not the base's own changes) for whitespace errors
+and conflict markers, and rechecks the PR. It pushes only if the PR still
 matches the original head; a review repair also pushes only if the PR's
 requested reviews still carry the same findings. A newer change request on the
 same head refuses the push as a race, spends no substantive attempt, and the
 next scan repairs from the newest review (Issue #4968). A base merge on its own
 is also pushed when the agent made no change, so the branch is never left
-behind. After a push, the babysitter synchronises the PR description from the
-summary committed at the pushed head, then publishes any description the agent
-proposed (see below), and dismisses a review only after an independent verifier
-judges every finding in it fixed at the published PR head and description (Issue
-#4657). The review must also still be the current review, and the PR head must
-not have changed. A retry with no working-tree changes also synchronises the
-body before dismissal, so a prior failed publication can be repaired. A failed
-body publication or a stale repair checkout leaves the review open. A partial or
-missing verdict, or a head or description that moves while the fixes are
-verified also leaves the review open, without blocking the push. A verifier
-outage (the verifier failed, was not checked, could not get its credential, or
-the head or description moved while the fixes were verified) additionally keeps
-the pending-publication record. When the pass pushed nothing, it also ends as an
-infrastructure failure with infrastructure backoff, so the next scan re-runs
-only the publication and the verification, never the agent, and no substantive
-attempt is spent. After a push the outage ends no pass as a failure and sets no
-backoff: the kept record is retried on the next scan. A verifier whose provider
-refused to run for a spent usage quota is parked, not an outage: it is logged as
-one quiet line, it keeps the record and the same backoff, and it never fails the
-pass (Issue #5072). A pass that pushed nothing and left its reviews open is
-journalled as a failed repair; a pass that pushed is not. Harmless skips, such
-as an unrelated marker-less PR or an already-current description, do not block
-dismissal. GitHub CI then runs the repository's quality and regression checks on
-the updated branch.
+behind. After a push, the babysitter
+synchronises the PR description from the summary committed at the pushed head,
+then publishes any description the agent proposed (see below), and dismisses a
+review only after an independent verifier judges every finding in it fixed at
+the published PR head and description (Issue #4657). The review must also still
+be the current review, and the PR head must not have changed. A retry with no
+working-tree changes also synchronises the body before dismissal, so a prior
+failed publication can be repaired. A failed body publication or a stale repair
+checkout leaves the review open. A partial or missing verdict, or a head or
+description that moves while the fixes are verified also leaves the review open,
+without blocking the push. A verifier outage (the verifier failed, was not
+checked, could not get its credential, or the head or description moved while
+the fixes were verified) additionally keeps the pending-publication record. When
+the pass pushed nothing, it also ends as an infrastructure failure with
+infrastructure backoff, so the next scan re-runs only the publication and the
+verification, never the agent, and no substantive attempt is spent. After a push
+the outage ends no pass as a failure and sets no backoff: the kept record is
+retried on the next scan. A verifier whose provider refused to run for a spent
+usage quota is parked, not an outage: it is logged as one quiet line, it keeps
+the record and the same backoff, and it never fails the pass (Issue #5072). A pass that pushed nothing and left its reviews open
+is journalled as a failed repair; a pass that pushed is not. Harmless skips,
+such as an unrelated marker-less PR or an already-current description, do not
+block dismissal. GitHub CI then runs the repository's quality and regression
+checks on the updated branch.
 
-When a repository keeps a per-PR summary that CI checks, the repair prompt names
-the PR's own `docs/archive/pr-summaries/pr-summary-<N>.md` from its `issue-<N>`
-head branch and tells the agent to rewrite it so every claim, count and result
-matches the pushed head. Summaries brought in by the base merge belong to the
-PRs that wrote them. When the head branch has no issue number, the prompt gives
-the same ownership guidance without an example filename. It must replace stale
-summary text rather than add a follow-up note beside it (Issue #4755).
+When a repository keeps a per-PR summary that CI checks, the repair
+prompt names the PR's own `docs/archive/pr-summaries/pr-summary-<N>.md`
+from its `issue-<N>` head branch and tells the agent to rewrite it so every
+claim, count and result matches the pushed head. Summaries brought in by the
+base merge belong to the PRs that wrote them. When the head branch has no issue
+number, the prompt gives the same ownership guidance without an example
+filename. It must replace stale summary text rather than add a follow-up note
+beside it (Issue #4755).
 
 ```mermaid
 sequenceDiagram
@@ -123,27 +125,28 @@ browser check passes only when the container command exits zero and stdout
 contains `<html`. Setup stops with the cause if the runtime, image or browser
 check fails. After those checks, setup prompts for the GitHub App ID and
 private-key path, discovers the App installation, verifies its permissions,
-repository access and GraphQL quota without printing credentials, then saves the
-App settings for run.sh and adds its bot to this host's fleet-lock identities.
+repository access and GraphQL quota without printing credentials, then saves
+the App settings for run.sh and adds its bot to this host's fleet-lock
+identities.
 For a non-interactive preflight, use `--check` and `--app-id=<id>`; the key
 defaults to `~/.vibe-coder/fleet-pr-babysitter.private-key.pem`, or pass
 `--key=<path>`.
 
-Each automatic babysitter pass repeats the Chromium check before PR discovery or
-GitHub App authentication. A failure is reported as a failed pass and the
-existing supervisor or watch loop retries it. A host-disk admission refusal is a
-wait, not a failure (Issue #5242): the check is skipped with one warning, the
+Each automatic babysitter pass repeats the Chromium check before PR discovery
+or GitHub App authentication. A failure is reported as a failed pass and the
+existing supervisor or watch loop retries it. A host-disk admission refusal is
+a wait, not a failure (Issue #5242): the check is skipped with one warning, the
 pass continues and exits zero, and the next pass retries the check.
-`--check-container` runs the same bounded check on demand before reading App
-configuration or authenticating; it prints the specific runtime, image, timeout,
-exit, output or host-disk admission cause
-(`babysitter Chromium check not started: ...`) and exits non-zero on failure.
-The check overrides the image entrypoint with `bash`, runs
+`--check-container` runs the
+same bounded check on demand before reading App configuration or authenticating;
+it prints the specific runtime, image, timeout, exit, output or host-disk
+admission cause (`babysitter Chromium check not started: ...`) and exits
+non-zero on failure. The check overrides the image entrypoint with `bash`, runs
 `"$CHROMIUM_PATH" --headless --no-sandbox --dump-dom about:blank`, and accepts
 only exit zero with HTML on stdout. It keeps the launch plan's network and
 egress settings and removes host mounts from the short-lived probe container.
-Diagnostic checks do not invoke the service-health hook, whether they succeed or
-fail, because they do not run an authenticated babysitter pass.
+Diagnostic checks do not invoke the service-health hook, whether they succeed
+or fail, because they do not run an authenticated babysitter pass.
 
 On the always-on Mac, rerun setup after manual testing and answer yes to the
 launch-agent question. You must also type `INSTALL` to confirm. Setup checks
@@ -152,8 +155,8 @@ starts it; it refuses to overwrite an existing job. Every fleet host must trust
 the App's branch locks. To stop the agent, use the `launchctl bootout` command
 printed by setup. Launchd starts one pass every five minutes and starts another
 after a process failure. A host without the launch agent relies on `--watch`
-alone, so a pass that throws (a full disk refusing the pass log, for example) is
-recorded as a failed pass and the loop carries on; it never ends the watch
+alone, so a pass that throws (a full disk refusing the pass log, for example)
+is recorded as a failed pass and the loop carries on; it never ends the watch
 process.
 
 Manual and launchd runs keep their output under
@@ -205,9 +208,9 @@ the pass exit code as its sole argument. It is bounded to ten minutes; hook
 failure is logged and the next pass retries. Organisation-specific extensions
 can use this to publish a separate babysitter heartbeat and failure record. Dry
 runs and runs limited to a repository or PR do not report service health. A
-repair whose agent ran and judged the PR not ready (it needs a label or approval
-only the owner can give, such as a `contract-change` PR, or its checks still
-fail) does not fail the pass: it is logged as
+repair whose agent ran and judged the PR not ready (it needs a label or
+approval only the owner can give, such as a `contract-change` PR, or its checks
+still fail) does not fail the pass: it is logged as
 `Babysitter repair needs a human:`, keeps its code blocker class, retry budget
 and escalation, and the pass exits 0. The failure record is kept for faults in
 the babysitter itself.
@@ -220,53 +223,54 @@ configured agent provider or fallback; it refuses a fallback that cannot enforce
 its isolation. It runs on the Claude subscription in the worker's credential
 pool (`~/.vibe-coder/credentials/claude`) with the most quota left, ranked as
 the worker ranks it, and never on the host's interactive `claude` login. When
-every subscription in the pool is spent, the verification is parked, not failed
-(Issue #5072). A host with no pool uses the Claude login it has. Without them
-the verifier reports an outage and every review stays open. A pass that pushed
-nothing is retried under infrastructure backoff; after a push the kept
-publication record is retried on the next scan, with no backoff. Setup runs the
-runtime/image preflight and Chromium launch check; it does not install Codex.
-Before execution, put the App's `<slug>[bot]` login in `service_accounts` or
-`fleet_pr_authors` **on every fleet host**. Run setup on each host (or deploy
-your organisation's fleet configuration) before starting repairs. Those workers
-only trust locks written by known fleet accounts. The MVP checks the local
-configuration; it cannot verify other hosts. Use a dedicated account with only
-the access it needs. Each repair activates the worker-side GitHub write
-allowlist for its target repository, including lock comments, branch updates and
-review dismissals. Each repair uses its own scope. The repair session runs in a
-container, described under "Container repairs" below. Its agent is told that it
-runs unattended and must not ask questions; when a fix needs a human decision,
-it reports the blocker and stops without a commit. Its repository token is
-minted per repair for the target repository only, with read-only permissions
-(contents, pull requests, issues, checks, actions). Every GitHub write (lock,
-push, branch update, review dismissal, PR description) is made by the runner
-with its own token. The review verifier is a Claude model that reads untrusted
-review text and repository code as the same OS user, so it is confined
-separately: its own read-only token for the target repository as `GH_TOKEN`,
-minted per verification, never the runner's write token; no Bash, Edit, Write or
-NotebookEdit, so it can run nothing and write no file; no Read of the protected
-paths (the babysitter App private key, the worker credential directory, the host
-`gh` stores, the configured reviewer and worker App keys, the configured
-service-account SSH key, the `~/.vibe-coder/fleet-pr-babysitter*` entries and
-their resolved symlink targets) or of `/proc`; and the Claude CLI starts without
-project or user settings (`--setting-sources ""`) or ambient MCP servers
-(`--strict-mcp-config`), so a hook or MCP entry committed in the PR's checkout
-cannot run a command outside the tool rules. Because it has no shell, the worker
-hands it the evidence as files outside the checkout: the `git diff base...head`
-and a read-only tree at the base ref, and its prompt says the tools are
-unavailable. A check that needs a command run (a test that must go red without
-the fix) is reported as not run, so it is not judged fixed on a claim alone. If
-its token cannot be minted, the pass is an outage. The protected paths are read
-from the same `CONFIG_PATH` file and host environment as the worker, including
-the documented defaults `~/.vibe-coder/credentials` and `~/.config/gh`. The
-configured spelling is resolved with filesystem traversal semantics, so `..`
-after a directory symlink follows the target's parent; normalised locations and
-their canonical targets are denied, and missing tails are resolved through the
-longest existing parent. When a review asks for a description change, the agent
-writes the complete new description (Markdown) to `.babysitter-pr-body` in the
-clone. The proposal is data, not authority. The runner takes the file out of the
-clone before the change check, so it is never committed. After the push, or on a
-no-change retry at the unchanged head, the description steps run in order:
+every subscription in the pool is spent, the verification is parked, not
+failed (Issue #5072). A host with no pool uses the Claude login it has.
+Without them the verifier reports an outage and every review
+stays open. A pass that pushed nothing is retried under infrastructure backoff;
+after a push the kept publication record is retried on the next scan, with no
+backoff. Setup runs the runtime/image preflight and Chromium launch check; it
+does not install Codex. Before execution, put the App's `<slug>[bot]` login in
+`service_accounts` or `fleet_pr_authors` **on every fleet host**. Run setup on
+each host (or deploy your organisation's fleet configuration) before starting
+repairs. Those workers only trust locks written by known fleet accounts. The MVP
+checks the local configuration; it cannot verify other hosts. Use a dedicated
+account with only the access it needs. Each repair activates the worker-side
+GitHub write allowlist for its target repository, including lock comments,
+branch updates and review dismissals. Each repair uses its own scope.
+The repair session runs in a container, described under "Container repairs"
+below. Its agent is told that it runs unattended and must not ask questions;
+when a fix needs a human decision, it reports the blocker and stops without a
+commit. Its repository token is minted per repair for the target repository
+only, with read-only permissions (contents, pull requests, issues, checks,
+actions). Every GitHub write (lock, push, branch update, review dismissal, PR
+description) is made by the runner with its own token. The review verifier is a
+Claude model that reads untrusted review text and repository code as the same OS
+user, so it is confined separately: its own read-only token for the target
+repository as `GH_TOKEN`, minted per verification, never the runner's write
+token; no Bash, Edit, Write or NotebookEdit, so it can run nothing and write no
+file; no Read of the protected paths (the babysitter App private key, the worker
+credential directory, the host `gh` stores, the configured reviewer and worker
+App keys, the configured service-account SSH key, the
+`~/.vibe-coder/fleet-pr-babysitter*` entries and their resolved symlink targets)
+or of `/proc`; and the Claude CLI starts without project or user settings
+(`--setting-sources ""`) or ambient MCP servers (`--strict-mcp-config`), so a
+hook or MCP entry committed in the PR's checkout cannot run a command outside
+the tool rules. Because it has no shell, the worker hands it the evidence as
+files outside the checkout: the `git diff base...head` and a read-only tree at
+the base ref, and its prompt says the tools are unavailable. A check that needs
+a command run (a test that must go red without the fix) is reported as not run,
+so it is not judged fixed on a claim alone. If its token cannot be minted, the
+pass is an outage. The protected paths are read from the same `CONFIG_PATH` file
+and host environment as the worker, including the documented defaults
+`~/.vibe-coder/credentials` and `~/.config/gh`. The configured spelling is
+resolved with filesystem traversal semantics, so `..` after a directory symlink
+follows the target's parent; normalised locations and their canonical targets
+are denied, and missing tails are resolved through the longest existing parent.
+When a review asks for a description change, the agent writes the complete new
+description (Markdown) to `.babysitter-pr-body` in the clone. The proposal is
+data, not authority. The runner takes the file out of the clone before the
+change check, so it is never committed. After the push, or on a no-change retry
+at the unchanged head, the description steps run in order:
 
 1. It synchronises the description from the summary committed at the pushed
    head. The sync is pinned to that commit: just before the edit, the checkout
@@ -291,12 +295,11 @@ no-change retry at the unchanged head, the description steps run in order:
 3. It strips every complete hidden `<!-- vibe-… -->` marker from the proposal in
    one linear scan. A marker quoted in a Markdown code span in the live body is
    not copied. A stray unclosed `<!--` in the proposal is neutralised, so it
-   cannot hide the appended reference or markers. A proposal containing a fence
-   delimiter receives restored references and markers before its text, where
-   list boundaries and unclosed fences cannot swallow them. Other proposals
-   retain a trailing block. It preserves the live body's markers (worker issue,
-   summary digest, sub-agent tier and assignment id), so the digest reconcile
-   keeps working.
+   cannot hide the appended reference or markers. A proposal containing a fence delimiter receives restored references and
+   markers before its text, where list boundaries and unclosed fences cannot
+   swallow them. Other proposals retain a trailing block. It preserves the live
+   body's markers (worker issue, summary digest, sub-agent tier and assignment
+   id), so the digest reconcile keeps working.
 4. It decides closing or non-closing for the governing issue: the worker marker
    in the live body, else the issue the worker branch (`issue-N-...`) names, so
    a body that lost its marker is still governed. A PR with neither is unrelated
@@ -307,26 +310,27 @@ no-change retry at the unchanged head, the description steps run in order:
    for a fully met summary the guard appends `Closes #N` unless the proposal
    already has a closing keyword for the issue that GitHub would honour. The
    keyword counts only when it and `#N` (or this repository's `owner/repo#N`)
-   are on one line, separated by spaces or tabs only, and outside Markdown code,
-   and the colon form (`Closes: #N`) and full-URL form
+   are on one line, separated by spaces or tabs only, and outside Markdown
+   code, and the colon form (`Closes: #N`) and full-URL form
    (`Closes https://github.com/o/r/issues/N`) count on the same terms. A keyword
    whose `#N` or URL is on the next line (hard-wrapped, including
    `Closes:\n#N`), split from it by a code span (``Closes `x` #N``), or quoted
    in code does not stop the append. An explicit non-closing reference still
-   settles it as before. It differs from the canonical assembler on purpose: the
-   assembler appends `Closes #N` whenever the summary has no closing keyword,
-   even beside `Part of #N` or `Refs #N`, but the guard honours an explicit
-   non-closing reference the agent chose, namely `Part of #N`, `Ref #N`,
-   `Refs #N`, `Refs: #N`, `References #N`, `Related to #N` or `Relates to #N`
-   (in this repository, or with no repository given). That can only leave the
-   issue open, never close it, and a proposal is data and not authority to
-   close, so that reference is not overridden with `Closes #N`. The merged-PR
-   closers leave the issue open on merge when the body names it only as
-   `Part of #N` (Issue #5135); the other non-closing forms do not hold it open
-   against an `(Issue #N)` title, so a repair that means to keep the issue open
-   writes `Part of #N`. A bare mention such as "addresses the review on #N", or
-   another repository's `owner/repo#N`, is not a closing claim and does not stop
-   the append. The summary is read with the shared committed loader
+   settles it as before. It differs from the canonical
+   assembler on purpose: the assembler appends `Closes #N` whenever the summary
+   has no closing keyword, even beside `Part of #N` or `Refs #N`, but the guard
+   honours an explicit non-closing reference the agent chose, namely
+   `Part of #N`, `Ref #N`, `Refs #N`, `Refs: #N`, `References #N`,
+   `Related to #N` or `Relates to #N` (in this repository, or with no repository
+   given). That can only leave the issue open, never close it, and a proposal is
+   data and not authority to close, so that reference is not overridden with
+   `Closes #N`. The merged-PR closers leave the issue open on merge
+   when the body names it only as `Part of #N` (Issue #5135); the other
+   non-closing forms do not hold it open against an `(Issue #N)` title, so a
+   repair that means to keep the issue open writes `Part of #N`. A bare mention
+   such as "addresses the review on #N", or another
+   repository's `owner/repo#N`, is not a closing claim and does not stop the
+   append. The summary is read with the shared committed loader
    (`loadCommittedPrSummary`) at the verified pushed head sha, using
    `git ls-tree` and `git show`. The working tree is never read. The loader
    tries the same candidate paths as the sync, in order: the canonical
@@ -422,27 +426,29 @@ Each repair runs in one container, started by `runBabysitterRepairContainer`
 command with `--dir /babysitter/clone`, `--prompt-file` pointing at the prompt,
 and `--response-file /babysitter/clone/.babysitter-response`, with
 `--base-branch refs/heads/<base>` carrying the PR's base branch for the gate's
-baseline (the prefix keeps the argument parser from turning a branch named `7.0`
-into the number 7). The agent's read-only repository token is passed as
-`GH_TOKEN` by name only, so its value never appears on a command line. The
-clone's `.git` is mounted read-only over the read-write clone (`<clone>/.git` at
-`/babysitter/clone/.git:ro`, listed after the clone mount), so the agent cannot
-write objects, refs or config that the host's git later trusts, and the host
-stages the resolved files itself. The working tree stays read-write. As defence
-in depth, before host publication, `resetRepairCloneGitConfig` rewrites the
-clone's `.git/config` as a minimal canonical GitHub remote config, dropping any
-local hooks, filters, fsmonitor, external diff and SSH commands. The reset keeps
-`core.ignorecase` and `core.precomposeunicode` by probing the clone's filesystem
-on the host (the agent's config is not read), so a case-only rename is still
-seen as a rename on a case-insensitive filesystem. Publication git runs with
-hooks and fsmonitor disabled, submodule recursion off, submodule diffs ignored
-and replacement objects ignored (`core.useReplaceRefs=false`); the host's
-`run()` git calls and the review verifier's git calls in the clone use the same
-flags (`HOST_GIT_HARDENING_ARGS`). Before those calls, the host refuses any
-nested `.git` entry (matched case-insensitively, with git's `git~1` alias), any
-index gitlink absent from both HEAD and the pending merge parent, any
-`refs/replace` ref, and a `.git/info/grafts` or `.git/shallow` file. Checked-out
-existing submodules are also refused; the staged merge is preserved.
+baseline (the prefix keeps the argument parser from turning a branch named
+`7.0` into the number 7). The agent's
+read-only repository token is passed as `GH_TOKEN` by name only, so its value
+never appears on a command line. The clone's `.git` is mounted read-only over
+the read-write clone (`<clone>/.git` at `/babysitter/clone/.git:ro`, listed
+after the clone mount), so the agent cannot write objects, refs or config that
+the host's git later trusts, and the host stages the resolved files itself. The
+working tree stays read-write. As defence in depth, before host publication,
+`resetRepairCloneGitConfig` rewrites the clone's `.git/config` as a minimal
+canonical GitHub remote config, dropping any local hooks, filters,
+fsmonitor, external diff and SSH commands. The reset keeps `core.ignorecase` and
+`core.precomposeunicode` by probing the clone's filesystem on the host (the
+agent's config is not read), so a case-only rename is still seen as a rename on
+a case-insensitive filesystem. Publication git runs with hooks and fsmonitor
+disabled, submodule recursion off, submodule diffs ignored and replacement
+objects ignored (`core.useReplaceRefs=false`); the host's `run()` git calls and
+the review verifier's git calls in the clone use the same flags
+(`HOST_GIT_HARDENING_ARGS`). Before those calls, the host refuses any nested
+`.git` entry (matched case-insensitively, with git's `git~1` alias), any index
+gitlink absent from both HEAD and the pending merge parent, any `refs/replace`
+ref, and a `.git/info/grafts` or
+`.git/shallow` file. Checked-out existing submodules are also refused; the
+staged merge is preserved.
 
 **Pre-push gate.** Once the agent's final message ends with the
 `BABYSITTER_READY` line, the container runs the repository's pre-push gate over
@@ -454,25 +460,24 @@ selection as the worker's other repair pushes; a change to a prompt, `deno.json`
 or `deno.lock` runs the whole suite), markdownlint when configured, the
 ShellCheck policy and the cargo-deny gate (when a cargo input changed, was
 deleted or was renamed away). When a Rust-relevant file changed, was deleted or
-was renamed away it also runs the repo CI's cargo clippy and test-target compile
-(the `cargo clippy` and `cargo test --no-run`-style commands the gate derives
-from the repo's pull-request workflows, Issue #5169). A failing one blocks and
-spends a repair attempt. The clone's `.git` is read-only, so there is no PR-base
+was renamed away it also runs the repo CI's cargo clippy and test-target compile (the
+`cargo clippy` and `cargo test --no-run`-style commands the gate derives from
+the repo's pull-request workflows, Issue #5169). A failing one blocks and spends
+a repair attempt. The clone's `.git` is read-only, so there is no PR-base
 comparison and a failure the base already has blocks too, because CI runs on the
 PR's tree. A CI cargo command the gate cannot reproduce, a missing toolchain, a
-full disk or an unreachable registry is an infrastructure fault. When those pass
-it runs the gitleaks secret scan (Issue #5121, `runGitleaksTreeCheck` in
-`gitleaks_check.ts`): the branch's commit range,
-`<merge-base with origin/<base branch>>..HEAD`, which is the range the blocking
-`gitleaks / gitleaks` CI check scans, and each changed file as it now is on
-disk, because the host commits and pushes those edits next. The repair does not
-go through `./quality.sh`, whose gitleaks stage scans commits only. A finding
-blocks and spends a repair attempt, with the rule, path and line and the secret
-redacted. A missing `gitleaks`, a diff base that cannot be resolved, a scanner
-error or a scan past its 300s deadline is an infrastructure fault and spends
-none. The gate runs `deno fmt --check` on the changed files it covers (Issue
-#5169), but no other formatter check, and runs no linter other than CI's cargo
-clippy. When the repair has merged the PR's base without committing, the gate
+full disk or an unreachable registry is an infrastructure fault. When those pass it runs the gitleaks
+secret scan (Issue #5121, `runGitleaksTreeCheck` in `gitleaks_check.ts`): the
+branch's commit range, `<merge-base with origin/<base branch>>..HEAD`, which is
+the range the blocking `gitleaks / gitleaks` CI check scans, and each changed
+file as it now is on disk, because the host commits and pushes those edits
+next. The repair does not go through `./quality.sh`, whose gitleaks stage scans
+commits only. A finding blocks and spends a repair attempt, with the rule, path
+and line and the secret redacted. A missing `gitleaks`, a diff base that cannot
+be resolved, a scanner error or a scan past its 300s deadline is an
+infrastructure fault and spends none. The gate runs `deno fmt --check` on the
+changed files it covers (Issue #5169), but no other formatter check, and runs
+no linter other than CI's cargo clippy. When the repair has merged the PR's base without committing, the gate
 checks only the paths whose working-tree content differs from the merged base
 commit, or that are untracked, so a file the merge merely brings in is the
 base's and is neither checked nor compared. The baseline is then the merged base
@@ -483,34 +488,36 @@ Without `--base-branch`, which the host passes from the PR's base branch, the
 gate has no baseline and a failing test blocks. Unit-test discovery also blocks
 when it cannot read or parse a Deno config or its task definitions, naming that
 config and reporting that unit tests were not checked. It does not drop the
-root's tests or fall through from an unreadable `deno.json` to `deno.jsonc`. A
-missing primary config may still use `deno.jsonc`; valid configs without
+root's tests or fall through from an unreadable `deno.json` to `deno.jsonc`.
+A missing primary config may still use `deno.jsonc`; valid configs without
 `test:unit` remain ineligible. A config refusal is a code failure that withholds
-READY and spends a repair attempt, rather than an infrastructure retry. A check
-that cannot run is never a pass, and the kind of failure decides what it costs.
-A module-fetch outage, a missing ShellCheck, a missing or unusable cargo
-toolchain and a missing gitleaks are infrastructure faults: no repair attempt is
-spent and the repair is retried after a backoff. A markdownlint binary that is
-not found blocks like a failed check, so it spends an attempt. A dirty file the
-gate cannot compare also blocks: one over the 64 MiB limit, one whose parent
-directory leads out of the clone, or one it cannot read at all (no permission, a
-looping symlink). A status path that is a directory (a submodule pointer or a
-nested repository), is missing, or sits under a file where a directory was is
-recorded by its kind, not refused. The container's `.git` is mounted read-only,
-so the baseline is not a git worktree of the clone: it is a fresh repository in
-a temporary directory under the container's temp dir that borrows the clone's
-objects (`objects/info/alternates` and the clone's `shallow` file), with the
-base commit checked out detached and hooks off. It is a real git checkout, so a
-test that inspects its checkout (for example with `git ls-files`) behaves as it
-does on the base, and a failure that only a checkout without `.git` would cause
-is never taken for the base's. If a check blocks or cannot run, the container
-removes the `BABYSITTER_READY` line and puts a `[BABYSITTER_GATE_BLOCKED]` line
-with the cause first in the response. The host's completion check then refuses
-to push and quotes the cause; nothing is pushed. A failed check
+READY and spends a repair attempt, rather than an infrastructure retry.
+A check that cannot run is never a pass, and
+the kind of failure decides what it costs. A module-fetch outage, a missing
+ShellCheck, a missing or unusable cargo toolchain and a missing gitleaks are
+infrastructure faults:
+no repair attempt is spent and the repair is retried after a backoff. A
+markdownlint binary that is not found blocks like a failed check, so it spends
+an attempt. A dirty file the gate cannot compare also blocks: one over the
+64 MiB limit, one whose parent directory leads out of the clone, or one it
+cannot read at all (no permission, a looping symlink). A status
+path that is a directory (a submodule pointer or a nested repository), is
+missing, or sits under a file where a directory was is recorded by its kind, not
+refused. The
+container's `.git` is mounted read-only, so the baseline is not a git worktree
+of the clone: it is a fresh repository in a temporary directory under the
+container's temp dir that borrows the clone's objects (`objects/info/alternates`
+and the clone's `shallow` file), with the base commit checked out detached and
+hooks off. It is a real git checkout, so a test that inspects its checkout (for
+example with `git ls-files`) behaves as it does on the base, and a failure that
+only a checkout without `.git` would cause is never taken for the base's. If a check blocks or cannot run, the container removes the
+`BABYSITTER_READY` line and puts a `[BABYSITTER_GATE_BLOCKED]` line with the
+cause first in the response. The host's completion check then refuses to push
+and quotes the cause; nothing is pushed. A failed check
 (`pre-push checks failed`) is a code failure that spends a repair attempt
 ("agent did not report that its fix was ready"). A gate that could not run
-(`pre-push checks could not run`, for example a module-fetch outage) is raised
-as an infrastructure failure: it backs off and retries, and spends no repair
+(`pre-push checks could not run`, for example a module-fetch outage) is raised as
+an infrastructure failure: it backs off and retries, and spends no repair
 attempt. Only the gate writes the `[BABYSITTER_GATE_BLOCKED]` text: the
 in-container command replaces it in the agent's own reply on every path, so an
 agent that fails without `BABYSITTER_READY` cannot pass its failure off as an
@@ -520,21 +527,21 @@ The Container Build containment suite also exercises this gate with disposable
 repositories and the image's real Deno and markdownlint. It uses the repair
 launcher's clone and read-only `.git` mounts and sanitised worker snapshot,
 replacing the launched process with a probe that injects the agent services
-while retaining the production repair command and check runners. The probe runs
-as the fixture owner's UID/GID, matching the workflow's other in-image checks.
-Deno assertion failures, Markdown errors and malformed Deno config must withhold
-READY and stop the host publication harness; corrected controls and an identical
-base-only test failure must reach publication. The harness fakes GitHub and git
-publication, so it publishes no live PR. With `VIBE_CONTAINMENT_REQUIRED=1`, the
-existing suite fails if a supported runtime or image is unavailable; an ordinary
-local run reports that integration test as skipped. See
-`worker/deno/tests/container_containment_test.ts` and its
+while retaining the production repair command and check runners. The probe
+runs as the fixture owner's UID/GID, matching the workflow's other in-image
+checks. Deno assertion failures, Markdown errors and malformed Deno config must
+withhold READY and stop the host publication harness; corrected controls and
+an identical base-only test failure must reach publication. The harness fakes
+GitHub and git publication, so it publishes no live PR. With
+`VIBE_CONTAINMENT_REQUIRED=1`, the existing suite fails if a supported runtime
+or image is unavailable; an ordinary local run reports that integration test
+as skipped. See `worker/deno/tests/container_containment_test.ts` and its
 `support/babysitter_gate_container_probe.ts` fixture. A pull request that
 changes the repair gate (`babysitter_tree_gate.ts`, `pre_push_gate.ts`,
 `commands/babysitter_repair.ts`, `fleet_babysitter_container.ts`) or this probe
 counts as image-affecting in `.github/scripts/detect-image-changes.sh`, so the
-required `container` check runs this step on it rather than skipping it (Issue
-#5255).
+required `container` check runs this step on it rather than skipping it
+(Issue #5255).
 
 A repair session's container timeout is the lesser of the remaining 90-minute
 budget and the read token's expiry minus two minutes. On timeout the container
@@ -551,20 +558,21 @@ The worker image provides Chromium at `$CHROMIUM_PATH` for browser checks.
 **Host-disk admission (Issue #5105).** Before any egress proxy or container
 starts, the repair is admitted against the host's free disk, with the same floor
 and the same reservation ledger (`host-disk-reservations/` in the host log
-directory) the worker uses. The request is 16 GB (the worker container's rootfs
-plus its egress proxy's), plus the worker's 25 GB ephemeral cargo headroom when
-the clone holds a cargo project. A repair that would leave the host below its
-floor, counting what live reservations have yet to consume, is refused. A
-refusal is a park (`BabysitterParked`, Issue #5242): it backs off and retries,
-spends an infrastructure attempt, not a substantive repair attempt, and logs one
-`Babysitter repair parked:` line instead of failing the pass. The reservation is
-removed after the container and its proxy are torn down. A host whose disk
-cannot be measured admits the repair without a reservation. The Chromium launch
-check starts the same image and, on the Apple runtime, its own egress proxy, so
-it is admitted the same way before any egress starts, for the 16 GB footprint
-alone (it builds nothing). A refusal skips the check for that pass without
-failing it (Issue #5242), and the reservation is removed after its container and
-proxy are torn down.
+directory) the worker uses. The request is 16 GB (the worker container's
+rootfs plus its egress proxy's), plus the worker's 25 GB ephemeral cargo
+headroom when the clone holds a cargo project. A repair that would leave the
+host below its floor, counting what live reservations have yet to consume, is
+refused. A refusal is a park (`BabysitterParked`, Issue #5242): it backs off
+and retries, spends an infrastructure attempt, not a substantive repair
+attempt, and logs one `Babysitter repair parked:` line instead of failing the
+pass. The
+reservation is removed after the container and its proxy are torn down. A host
+whose disk cannot be measured admits the repair without a reservation. The
+Chromium launch check starts the same image and, on the Apple runtime, its own
+egress proxy, so it is admitted the same way before any egress starts, for the
+16 GB footprint alone (it builds nothing). A refusal skips the check for that
+pass without failing it (Issue #5242), and the reservation is removed
+after its container and proxy are torn down.
 
 **Token restarts.** When a session ends at its read token's expiry, the host
 deletes the response file, mints a fresh repository-scoped read token and starts
@@ -597,10 +605,9 @@ instruction and the babysitter logs that the repair runs without RTK.
   finds a winner, that subscription runs the repair.
 - DeepSeek is the last resort. If every subscription reads `billing-unknown`,
   meaning its login was never loaded, nothing is known about its quota. The
-  chooser then refuses overflow with
-  `refusing paid DeepSeek overflow: no
-  subscription credential is loaded`, and
-  the repair fails as a host capability fault instead of spending money.
+  chooser then refuses overflow with `refusing paid DeepSeek overflow: no
+  subscription credential is loaded`, and the repair fails as a host capability
+  fault instead of spending money.
 - Only when routing pauses because no subscription has budget does the repair
   use DeepSeek as paid overflow. The chooser logs
   `[quota] babysitter paid overflow
@@ -649,9 +656,9 @@ snapshot, and the final run arguments are checked against the App key path
 keeps the App key, branch locks, attempt record, trusted commit/push, PR-body
 publication and review dismissal. As defence in depth (the clone's `.git` is
 read-only to the agent), before host publication the local clone config is
-replaced with a minimal GitHub remote config using the configured protocol; this
-would drop any hooks, filters, fsmonitor, `diff.external` or `core.sshCommand`
-settings found in it.
+replaced with a minimal GitHub remote config using the configured protocol;
+this would drop any hooks, filters, fsmonitor, `diff.external` or
+`core.sshCommand` settings found in it.
 
 ## Failure behaviour
 
@@ -725,8 +732,9 @@ fleet review footer do not renew the budget; changed findings do. Reviews
 without a readable body retain the per-review fallback because their inline
 feedback cannot be fingerprinted. The `findings-v1` identity starts a new
 incident once on upgrade; old retry records remain readable. A legacy
-create-only attempt file is migrated to a five-minute cooldown and then becomes
-eligible again. No manual state-file deletion is part of normal recovery.
+create-only attempt file is
+migrated to a five-minute cooldown and then becomes eligible again. No manual
+state-file deletion is part of normal recovery.
 
 Completed repair attempts carry a separate `vibe-babysitter-attempt` marker in a
 fleet-authored PR comment. Hosts count only markers written by configured fleet
@@ -743,33 +751,35 @@ capability (missing tool, full disk) and head, review or lock races receive
 bounded cooldowns without spending the substantive repair budget and post no
 attempt marker. A diagnostic that names a timeout, network, DNS or rate-limit
 failure is classified as infrastructure. Container failures follow "Failure
-behaviour": exit status 42 is a code failure that spends that budget; exit
-status 43 means a provider's quota, credit or balance is spent. That is a normal
-park (`BabysitterParked`): infrastructure cooldown, one
-`Babysitter repair parked:` log line, and it never joins the pass's
-`AggregateError` (Issue #5072). A timeout is infrastructure unless the 90-minute
-session budget has run out, which makes it `agent session budget exhausted`
-(code); other launcher failures are infrastructure and do not spend it. Code
-failures, runner session-budget exhaustion and no-progress outcomes spend that
-budget. A changed head bypasses the old cooldown while keeping the attempt
-history. The retry record is saved before any best-effort marker write, and a
-failed marker write never replaces the repair's real error.
+behaviour":
+exit status 42 is a code failure that spends that budget; exit status 43 means a
+provider's quota, credit or balance is spent. That is a normal park
+(`BabysitterParked`): infrastructure cooldown, one `Babysitter repair parked:`
+log line, and it never joins the pass's `AggregateError` (Issue #5072). A
+timeout is
+infrastructure unless the 90-minute session budget has run out, which makes it
+`agent session budget exhausted` (code); other launcher failures are
+infrastructure and do not spend it. Code failures, runner session-budget
+exhaustion and no-progress outcomes spend that budget. A changed head bypasses
+the old cooldown while keeping the attempt history. The retry record is saved
+before any best-effort marker write, and a failed marker write never replaces
+the repair's real error.
 
 When substantive attempts reach the configured `maxAutoFixAttempts` limit, the
 record keeps the newest five redacted evidence lines, and the babysitter posts
-an auto-fix cap marker for failed CI or a separate babysitter handoff marker for
-other incidents. Further sessions for that incident stop until the head or
-requested findings change, including green review-feedback and merge-conflict
-incidents. A conflicting PR whose review incident is paused this way still gets
-the conflict-only repair, so it is not left conflicting; a review incident that
-is only cooling down between attempts does not fall back (Issue #5671). A failed
-handoff is retried without another agent session. The shared tally also bounds
-sessions on a different host. A moved head retains the attempt history and
-receives a changed-diagnosis prompt with fenced, redacted prior evidence. Each
-evidence line keeps 300 characters, except a reply the in-container pre-push
-gate withheld, whose line keeps the gate's own bounded message (up to 1,500
-characters) without the host and gate preambles, so the failed-test summary
-reaches the next attempt and the handoff (Issue #5700).
+an auto-fix cap marker for failed CI or a separate babysitter handoff marker
+for other incidents. Further sessions for that incident stop until
+the head or requested findings change, including green review-feedback and
+merge-conflict incidents. A conflicting PR whose review incident is paused this
+way still gets the conflict-only repair, so it is not left conflicting; a review
+incident that is only cooling down between attempts does not fall back
+(Issue #5671). A failed handoff is retried without another agent
+session. The shared tally also bounds sessions on a different host. A moved
+head retains the attempt history and receives a changed-diagnosis prompt with
+fenced, redacted prior evidence. Each evidence line keeps 300 characters, except
+a reply the in-container pre-push gate withheld, whose line keeps the gate's own
+bounded message (up to 1,500 characters) without the host and gate preambles, so
+the failed-test summary reaches the next attempt and the handoff (Issue #5700).
 
 A fleet-authored marker deduplicates the handoff across hosts and restarts. The
 stall self-repair ladder consumes the CI cap for eligible blocking red-CI stalls
@@ -780,16 +790,16 @@ issue is created. The comment identifies the babysitter handoff, so it does not
 claim ownership of a human `needs-human` label. The worker's PR feedback scan
 does not act on a handoff from a fleet account or a GitHub App, so the handoff
 spends no `pr_feedback` run and does not take the place of an outstanding
-`CHANGES_REQUESTED` review (Issue #5662). Explicit human holds stay paused until
-cleared. Waiting paths release the branch lock; the next scan logs the cause,
-next action, and eligible time.
+`CHANGES_REQUESTED` review (Issue #5662). Explicit human holds stay paused
+until cleared. Waiting paths release the branch lock; the next scan logs the
+cause, next action, and eligible time.
 
 A missing ready marker retains up to 2,000 characters of the redacted agent
 reply in the failure, labelled as untrusted evidence. A gate block is a missing
 ready marker too, and its `[BABYSITTER_GATE_BLOCKED]` line with the cause is the
-first line of that reply. It cannot classify its own failure, authorise a push
-or dismiss a review. The existing bounded evidence ledger carries the cause into
-the next diagnosis.
+first line of that reply. It cannot classify its
+own failure, authorise a push or dismiss a review. The existing bounded
+evidence ledger carries the cause into the next diagnosis.
 
 Local git validation, staging, commit and merge failures are code failures even
 when the diagnostic contains transport words in file paths or source text.
@@ -854,10 +864,10 @@ check earlier.
 - When the same check and step fail on 3 or more distinct fleet PRs within 7
   days, it files one issue in the repository that owns the fix. Only failing
   heads a fleet account pushed count: the run's `actor` must be a fleet author
-  or the babysitter. The `actor` stays the pushing account when a run is re-run,
-  unlike `triggering_actor`, which names whoever re-ran it. A commit the owner
-  pushed, or a GitHub "Update branch" merge the owner triggered, is not counted,
-  because the fleet's local gate never saw it (Issue #5320):
+  or the babysitter. The `actor` stays the pushing account when a run is
+  re-run, unlike `triggering_actor`, which names whoever re-ran it. A commit the
+  owner pushed, or a GitHub "Update branch" merge the owner triggered, is not
+  counted, because the fleet's local gate never saw it (Issue #5320):
 
   | Situation                                                                                                       | Filed in                           |
   | --------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
@@ -883,14 +893,13 @@ check earlier.
 Each repair also re-runs its checks locally before it reports ready: a CI repair
 reproduces the failing step with the command the workflow runs and confirms it
 passes, and review and conflict repairs run the formatter, linter and type or
-compile check for the code they touched. The container also withholds the READY
-line unless the pre-push gate over the uncommitted changes passes (see
+compile check for the code they touched. The container also withholds the
+READY line unless the pre-push gate over the uncommitted changes passes (see
 [Container repairs](#container-repairs)); that gate runs the unit tests,
 markdownlint, ShellCheck, cargo-deny and gitleaks checks and, when a
-Rust-relevant file changed, was deleted or was renamed away, the repo CI's cargo
-clippy and test-target compile, plus `deno fmt --check` on the changed files it
-covers, but no other formatter check and no linters other than CI's cargo
-clippy.
+Rust-relevant file changed, was deleted or was renamed away, the repo CI's cargo clippy and
+test-target compile, plus `deno fmt --check` on the changed files it covers,
+but no other formatter check and no linters other than CI's cargo clippy.
 
 This MVP uses the configured GitHub App and the worker's agent providers; it
 does not handle Dependabot, use per-repository quality commands, or review PRs.

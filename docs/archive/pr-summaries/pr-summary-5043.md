@@ -91,10 +91,7 @@ reproduced, so it may have been intermittent.
 
 ## Babysitting review repair
 
-Reset named counters outside the outer rate-limit resume loop. The new
-pause/resume regression failed with one retry instead of two before the fix; all
-97 run-core and counter tests pass after it. Stale counters from an earlier run
-remain excluded.
+Reset named counters outside the outer rate-limit resume loop. The new pause/resume regression failed with one retry instead of two before the fix; all 97 run-core and counter tests pass after it. Stale counters from an earlier run remain excluded.
 
 Local validation used Deno 2.9.6 and a temporary import map to cached published
 standard-library dependencies because direct JSR downloads fail here. Repository

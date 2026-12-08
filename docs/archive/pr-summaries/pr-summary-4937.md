@@ -47,5 +47,5 @@ the path at the head, which is now the replaced summary.
 - `./quality.sh --sequential`: formatter, lint, type check and markdownlint
   passed. The full Deno test stage failed on this host in the parallel pass:
   Deno panicked while restoring test permissions, including on a rerun with
-  proxy variables unset. The base PR #4940's four CI test shards passed. Config
-  integration and Checkov were skipped on this host.
+  proxy variables unset. The base PR #4940's four CI test shards passed.
+  Config integration and Checkov were skipped on this host.

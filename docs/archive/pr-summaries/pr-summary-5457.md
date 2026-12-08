@@ -30,9 +30,9 @@ double-quoted shapes from the issue comment. Closes #5457.
   reads that flag's value with the flag rule's own value alternatives
   (`CLI_FLAG_VALUE_AT`). Only credential flags extend the mask; a non-credential
   flag such as `--name` keeps the base behaviour
-- A double-quoted JSON member retains its closing quote before whitespace or
-  structural punctuation. Outside that member context a quoted flag value may
-  start with any of those characters.
+- A double-quoted JSON member retains its closing quote before whitespace
+  or structural punctuation. Outside that member context a quoted flag value
+  may start with any of those characters.
 - The walk records the extended mask and resumes at the value start with the
   mask end as its floor. A nested assignment that crosses that boundary can
   extend the mask again.

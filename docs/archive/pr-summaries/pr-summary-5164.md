@@ -5,7 +5,8 @@ image contained no Codex executable. They never reached Opus despite remaining
 Claude quota. Build and select a reviewer image containing Claude and Codex,
 permit both providers through egress, and skip an absent Codex executable so
 Opus can run. Try the Claude pool afresh for Opus before paid DeepSeek overflow.
-Closes #5164. Part of #5081.
+Closes #5164.
+Part of #5081.
 
 #5081 is the owner-authored subscription-first policy.
 
@@ -29,13 +30,13 @@ quota. Actual review/task failures still stop the round.
   plans, bounded to 30 minutes per build, and check it exists afterwards.
   Existing images are reused. The shell requests this mode before any round.
 - Classify a real Codex spawn `NotFound` as unavailable, separately from quota
-  exhaustion. This permits Opus and DeepSeek fallback. Other spawn failures and
-  ordinary non-quota CLI failures remain terminal.
+  exhaustion. This permits Opus and DeepSeek fallback. Other spawn failures
+  and ordinary non-quota CLI failures remain terminal.
 - Scope refused Claude labels to the model being tried. Reuse the same pool
   runner for Fable and Opus, so Fable refusals cannot exclude Opus candidates.
-- The real Apple container build reproduced an empty directory copy for the Deno
-  seed. Use the glob COPY form already used for provider/toolchain fragments,
-  preserving all three seed files and the frozen lock check.
+- The real Apple container build reproduced an empty directory copy for the
+  Deno seed. Use the glob COPY form already used for provider/toolchain
+  fragments, preserving all three seed files and the frozen lock check.
 
 ### Undiscoverable Facts
 
@@ -50,41 +51,40 @@ invent a key or reuse another vendor's credential.
 
 Backend/container changes only, with no UI changes.
 
-- Before the fix, three focused regressions failed: missing Codex did not reach
-  Opus; the real missing executable had no unavailable classification; the
-  review plan selected the Claude-only image. An additional failing test
+- Before the fix, three focused regressions failed: missing Codex did not
+  reach Opus; the real missing executable had no unavailable classification;
+  the review plan selected the Claude-only image. An additional failing test
   reproduced the failure to try another Claude subscription on Opus.
-- Targeted review, wiring, launch-plan, container-launch and runner suites pass.
-  Their commands/results are recorded in the PR description.
-- The full local gate passed type checking, lint, formatting, Markdown, Mermaid,
-  completeness and source checks. Its test stage hit a Deno 2.9.5 runtime panic:
-  `pledge test permissions called before restoring previous
-  pledge`.
-  Full-suite success is not claimed. Semgrep, Checkov and gitleaks are
-  unavailable locally; CI remains authoritative for those scans.
+- Targeted review, wiring, launch-plan, container-launch and runner suites
+  pass. Their commands/results are recorded in the PR description.
+- The full local gate passed type checking, lint, formatting, Markdown,
+  Mermaid, completeness and source checks. Its test stage hit a Deno 2.9.5
+  runtime panic: `pledge test permissions called before restoring previous
+  pledge`. Full-suite success is not claimed. Semgrep, Checkov and gitleaks
+  are unavailable locally; CI remains authoritative for those scans.
 - Runtime image build and service verification are recorded in the PR body.
 
 ## Test Plan
 
-- `container_launch_plan_command_test.ts`: drive the real plan builder with a
-  Claude-only configuration; require a different image containing both CLIs,
-  Astra egress (`chatgpt.com` must be an exact entry in the parsed
+- `container_launch_plan_command_test.ts`: drive the real plan builder with
+  a Claude-only configuration; require a different image containing both
+  CLIs, Astra egress (`chatgpt.com` must be an exact entry in the parsed
   `VIBE_EGRESS_ALLOW_HOSTS` list, matched as a whole entry, never as a
-  substring), and unchanged credential mounts. Image preparation runs against a
-  stateful runtime fake that models image presence and the base-before-
+  substring), and unchanged credential mounts. Image preparation runs against
+  a stateful runtime fake that models image presence and the base-before-
   extension build prerequisite. It asserts the resulting image state: a missing
   image is built and present, a cached image triggers no build, a failed build
-  surfaces its stderr, and a build that leaves the image absent fails as "still
-  missing". No assertion inspects the order of runner calls.
+  surfaces its stderr, and a build that leaves the image absent fails as
+  "still missing". No assertion inspects the order of runner calls.
 - `review_round_test.ts`: a provider fake decides each attempt from the model
   and credential requested (per-model, per-subscription Claude quota; Codex
   missing, out of quota or usable) and the tests assert the exit status and the
-  persisted review-run record. Cases: missing Codex followed by successful Opus;
-  missing Codex with no Opus quota reaching DeepSeek; an ordinary Fable failure
-  ending the round before any fallback; Opus finding the one subscription with
-  quota after earlier subscriptions refuse it; and a real missing executable
-  classified unavailable by `runCodexCli`. Existing tests keep Codex environment
-  isolation and the usage-limit-only fallback rules.
+  persisted review-run record. Cases: missing Codex followed by successful
+  Opus; missing Codex with no Opus quota reaching DeepSeek; an ordinary Fable
+  failure ending the round before any fallback; Opus finding the one
+  subscription with quota after earlier subscriptions refuse it; and a real
+  missing executable classified unavailable by `runCodexCli`. Existing tests
+  keep Codex environment isolation and the usage-limit-only fallback rules.
 - `review_round_wiring_test.ts`: extend the real three-subscription credential
   fixture through quota refusal on all three Opus candidates before DeepSeek.
 - `review_fleet_prs_runner_test.ts`: the launch-plan stub names a distinct
@@ -95,8 +95,8 @@ Backend/container changes only, with no UI changes.
   runner selects the review image, without inspecting any recorded plan
   argument. The suite also reports a missing prepared image; claim release,
   escalation, token isolation and scheduling coverage is retained.
-- The Apple COPY change is verified through the observed failed image build and
-  its corrected rebuild, rather than a test that greps Containerfile text.
+- The Apple COPY change is verified through the observed failed image build
+  and its corrected rebuild, rather than a test that greps Containerfile text.
 - Updated all copies of the fallback contract: design principles, model guide,
   configuration, skill and unattended guide. The command and shared launch
   builder still derive build arguments from the same provider-value helper.
@@ -126,18 +126,17 @@ Validation:
 ## Test changes against the base
 
 - `review_round_wiring_test.ts` (production-wiring fixture): the base expected
-  Opus to be attempted once on one subscription before DeepSeek, and the fixture
-  refused Opus only on the third subscription. That behaviour is obsolete under
-  the governing requirement in the body of owner-authored #5081: "DeepSeek is
-  used only when every subscription is out of quota." A Fable-specific cap
-  therefore cannot exclude an otherwise eligible Opus subscription before paid
-  DeepSeek. The fixture now refuses Opus on every provisioned subscription and
-  the persisted attempt record expects three Opus attempts before DeepSeek.
-  Remaining behaviour: Fable rotation, Astra isolation and DeepSeek completion
-  assertions are unchanged. Covering path:
-  `worker/deno/tests/review_round_wiring_test.ts` (the edited production- wiring
-  test), plus
-  `worker/deno/tests/review_round_test.ts::Opus tries other
+  Opus to be attempted once on one subscription before DeepSeek, and the
+  fixture refused Opus only on the third subscription. That behaviour is
+  obsolete under the governing requirement in the body of owner-authored
+  #5081: "DeepSeek is used only when every subscription is out of quota."
+  A Fable-specific cap therefore cannot exclude an otherwise eligible Opus
+  subscription before paid DeepSeek. The fixture now refuses Opus on every
+  provisioned subscription and the persisted attempt record expects three Opus
+  attempts before DeepSeek. Remaining behaviour: Fable rotation, Astra
+  isolation and DeepSeek completion assertions are unchanged. Covering path:
+  `worker/deno/tests/review_round_wiring_test.ts` (the edited production-
+  wiring test), plus `worker/deno/tests/review_round_test.ts::Opus tries other
   Claude subscriptions before paid DeepSeek (Issue #5164)`.
 - `review_fleet_prs_runner_test.ts`: a diagnostic string rename; failure and
   escalation behaviour are unchanged. The stub plan's image now depends on the
@@ -168,8 +167,8 @@ Validation:
 ## Runner mock-interaction review
 
 - The runner test no longer asserts a recorded `--review-round` plan argument.
-  The image is modelled instead (see the runner test plan above), so the round's
-  outcome depends on the selected image.
+  The image is modelled instead (see the runner test plan above), so the
+  round's outcome depends on the selected image.
 - Verified against the production script: with `--review-round` removed from
   `run.sh`, 38 of the 77 runner tests fail (round exit 127); restored, all 77
   pass.

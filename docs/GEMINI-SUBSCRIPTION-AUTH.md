@@ -60,8 +60,8 @@ support encrypted storage.
 
 `settings.json` must select no other auth type: `security.auth.selectedType`
 absent or `"oauth-personal"`. A value of `"gemini-api-key"` classifies as
-metered; any other value is `unknown` and ineligible. The `unknown` label holds
-only when no `GEMINI_API_KEY` / `GOOGLE_API_KEY` is present; with one, the
+metered; any other value is `unknown` and ineligible. The `unknown` label
+holds only when no `GEMINI_API_KEY` / `GOOGLE_API_KEY` is present; with one, the
 classification is `metered` (named by that variable), so still never an auto
 candidate.
 

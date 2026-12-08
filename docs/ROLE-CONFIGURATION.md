@@ -15,22 +15,18 @@ from that file's `repo_config`, never from a checked-out repository. An example:
   "agent_providers": ["claude", "codex"],
   "external_orchestration": true,
   "external_orchestration_settings": {
-    "manager": { "provider": "claude", "model": "sonnet", "effort": "high" },
-    "executor": {
-      "provider": "codex",
-      "model": "gpt-6.1-sol",
-      "cli_adapter": "codex"
-    },
-    "reviewer": { "provider": "claude", "model": "opus", "effort": "high" },
+    "manager": {"provider": "claude", "model": "sonnet", "effort": "high"},
+    "executor": {"provider": "codex", "model": "gpt-6.1-sol", "cli_adapter": "codex"},
+    "reviewer": {"provider": "claude", "model": "opus", "effort": "high"},
     "max_retries": 1,
     "max_concurrency": 1,
     "max_invocations": 6
   },
   "repo_config": {
-    "org/legacy": { "external_orchestration": false },
+    "org/legacy": {"external_orchestration": false},
     "org/other": {
       "external_orchestration_settings": {
-        "executor": { "provider": "claude", "model": "haiku", "effort": "high" }
+        "executor": {"provider": "claude", "model": "haiku", "effort": "high"}
       }
     }
   }
@@ -50,11 +46,11 @@ decision 2026-10-22), so the reviewer is never the manager reviewing its own
 work. This reviewer checks the issue implementation; post-PR review and required
 CI retain their existing gates.
 
-| Role     | Claude default    | Codex default (role moved to `codex`) |
-| -------- | ----------------- | ------------------------------------- |
-| manager  | `sonnet` / `high` | `gpt-6.1-sol` / `high`                |
-| executor | `haiku` / `high`  | `gpt-6-luna` / `high`                 |
-| reviewer | `opus` / `high`   | `gpt-6-astra` / `high`                |
+| Role | Claude default | Codex default (role moved to `codex`) |
+| --- | --- | --- |
+| manager | `sonnet` / `high` | `gpt-6.1-sol` / `high` |
+| executor | `haiku` / `high` | `gpt-6-luna` / `high` |
+| reviewer | `opus` / `high` | `gpt-6-astra` / `high` |
 
 A model or effort named beside the provider still wins. A provider with no row
 (Gemini, DeepSeek) leaves the role's model to that provider's phase routing.
@@ -94,30 +90,30 @@ and `explorer`, with its tool denials enforced through a per-run settings file
 (Issue #5341). A Gemini `manager` is refused because Gemini cannot compact its
 stream. DeepSeek has no proved fixed-price subscription. The Gemini `manager`
 and DeepSeek combinations fail closed. A role call never moves to
-`agent_provider_fallback` after a model refusal: the gate pins the role's
-provider through the retry ladder (Issue #4986). Explicit provider selection
-still does not provide filesystem/network isolation. A host without the
-requested CLI or subscription fails before paid work. Observed exhausted or
-unavailable quota also refuses; unknown quota remains unknown and the runner
-handles a provider's actual quota response.
+`agent_provider_fallback` after a
+model refusal: the gate pins the role's provider through the retry ladder
+(Issue #4986). Explicit provider selection still does not provide
+filesystem/network isolation. A host without the requested
+CLI or subscription fails before paid work. Observed exhausted or unavailable
+quota also refuses; unknown quota remains unknown and the runner handles a
+provider's actual quota response.
 
 Each role invokes the existing provider adapter and its credential-isolation
 path. No session transcript is resumed across roles, model and provider fallback
 are disabled, and role invocations are labelled for lifecycle cost attribution.
-Effective selections are logged. Checkpoints are stored beside the work volume,
-scoped by repository and issue; the lease identity includes branch and role
-configuration so changed settings cannot replay another configuration's
-completed calls. Retries, call count and optional estimated-cost limits bound
-orchestration; the cost limit is checked between calls, not a guarantee of the
-cost of the next call. No code purchases subscriptions or changes billing.
+Effective selections are logged. Checkpoints are stored beside the work volume, scoped by
+repository and issue; the lease identity includes branch and role configuration
+so changed settings cannot replay another configuration's completed calls.
+Retries, call count and optional estimated-cost limits bound orchestration; the
+cost limit is checked between calls, not a guarantee of the cost of the next
+call. No code purchases subscriptions or changes billing.
 
 ## Rollback and verification
 
-Set `external_orchestration` to `false` on the host or repository and restart
-the worker. The native path resumes with the existing configuration keys.
-Different hosts can choose different providers without changing repository or
-issue selection. This configuration does not select or rebalance experiment
-cohorts.
+Set `external_orchestration` to `false` on the host or repository and restart the
+worker. The native path resumes with the existing configuration keys. Different
+hosts can choose different providers without changing repository or issue
+selection. This configuration does not select or rebalance experiment cohorts.
 
 Behavioural tests cover configuration layering, malformed overrides, adapter
 validation, same-provider and cross-provider handoffs, independent review,

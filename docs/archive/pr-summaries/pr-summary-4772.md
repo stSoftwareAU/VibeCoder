@@ -15,8 +15,7 @@ The trusted parent issue requires the design principle and a passing quality
 gate. The PID fixture repair addresses an integration failure found while
 validating that work; it does not change the launcher contract.
 
-Version bump: `VERSION` is not touched by this documentation and test-fixture
-change.
+Version bump: `VERSION` is not touched by this documentation and test-fixture change.
 
 ## Spec
 
@@ -90,28 +89,27 @@ The design change has no UI. Cited code was read at the head:
 - **violation** — intro sentence and rationale answered "is metered overflow
   allowed in automatic routing" inconsistently with the worker bullet —
   evidence: `DESIGN-PRINCIPLES.md:139` — reason: fixed in this diff (intro,
-  bullets and rationale distinguish default worker routing from explicit
-  fallback)
+  bullets and rationale distinguish default worker routing from explicit fallback)
 - **violation** — an explicit `agent_provider_fallback` can use a metered
   provider after exhaustion or model refusal. The principle now names this
   exception and scopes the wait policy to the empty default. Evidence:
   `worker/deno/lib/run_core.ts`, `worker/deno/lib/claude_runner.ts`, and
   `docs/CONFIGURATION.md` (`agent_provider_fallback`).
 - **clean** — link anchors resolve; cited files and symbols exist; babysitter
-  overflow marked planned; Australian English; insertion point checked; no stubs
-  or workflows touched by the design change
+  overflow marked planned; Australian English; insertion point checked; no
+  stubs or workflows touched by the design change
 
 ## Test Plan
 
 Review follow-up: the same three focused documentation test files passed (11
 tests). `quality.sh` passed formatting, lint, type checking and Markdown checks;
 the full Deno test pass hit a Deno 2.9.0 permission-pledge panic on this host.
-Checkov was skipped because the installed version differs from the CI pin. The
-base commit was merged via PR #4747, whose CI checks passed.
+Checkov was skipped because the installed version differs from the CI pin.
+The base commit was merged via PR #4747, whose CI checks passed.
 
-The design change added no test. Applying the rule on claims about other
-components to this PR's own diff: the two Standards findings above were the
-result and are fixed.
+The design change added no test. Applying the rule on claims about other components to
+this PR's own diff: the two Standards findings above were the result and are
+fixed.
 
 - `deno task test:unit tests/markdown_anchors_test.ts tests/design_principles_template_count_test.ts tests/agents_md_pointer_anchors_test.ts`:
   passed (11 tests).
@@ -128,18 +126,17 @@ result and are fixed.
 ### Review provenance follow-up
 
 - Linked trusted parent #4738, which requires this design principle and quality
-  validation. The PID fixture repair resolves a failure found during that
-  validation.
-- Deno formatting, lint, type check and all 18 focused documentation and
-  launcher tests passed. The full `quality.sh --sequential` test stage hit the
-  host Deno 2.9.0 permission-pledge panic; Semgrep and Checkov were skipped on
-  this host. The base PR #4747 checks passed in CI.
+  validation. The PID fixture repair resolves a failure found during that validation.
+- Deno formatting, lint, type check and all 18 focused documentation and launcher
+  tests passed. The full `quality.sh --sequential` test stage hit the host Deno
+  2.9.0 permission-pledge panic; Semgrep and Checkov were skipped on this host.
+  The base PR #4747 checks passed in CI.
 
 ### CI repair
 
 The obsolete fixture assumption was that low fabricated PIDs could not match
-real host processes. The required behaviour remains: only the verified client is
-signalled, and an unrelated VM is left alone. Coverage remains in
+real host processes. The required behaviour remains: only the verified client
+is signalled, and an unrelated VM is left alone. Coverage remains in
 `worker/deno/tests/loop_force_stop_container_test.ts::loop.sh verifies client identity before TERM and KILL`
 across all seven identity scenarios.
 
@@ -147,10 +144,10 @@ across all seven identity scenarios.
   real subprocess probes from being mistaken for signals to the fake processes.
   The existing identity and unrelated-VM assertions remain in
   `worker/deno/tests/loop_force_stop_container_test.ts::loop.sh verifies client identity before TERM and KILL`.
-- All seven identity scenarios passed locally and in the integration rerun. The
-  full integration run could not finish on this host: macOS `mktemp -t` and
-  process launches were refused by the sandbox. The base PR #4747 integration
-  check passed in CI.
+- All seven identity scenarios passed locally and in the integration rerun.
+  The full integration run could not finish on this host: macOS `mktemp -t`
+  and process launches were refused by the sandbox. The base PR #4747
+  integration check passed in CI.
 - `quality.sh` passed formatting, lint, type checking, Markdown and completeness
   checks; its Deno tests failed on this host, Checkov timed out and Semgrep was
   unavailable. The affected base PR checks passed in CI.

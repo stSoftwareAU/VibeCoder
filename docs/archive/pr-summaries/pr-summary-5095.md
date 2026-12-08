@@ -176,12 +176,12 @@ flowchart LR
   - **Post-merge correction: partial at merge.** The review after merge found
     that this PR left code whose only production callers it had removed:
     `convertToDraftContinuation` and `buildUnmetDraftBody` (still tested),
-    `readRequiredCheckNames` (untested), and `PendingPr.draft`. It also dropped
-    the only assertion on the retained `mdSafe`. A follow-up PR deletes the dead
-    members and adds direct `mdSafe` tests. The self-heal tests for older hold
-    drafts now build their fixture from a literal historical body. The
-    `importsModule` alias branch is the one item left; it needs a decision and
-    is tracked in #5107.
+    `readRequiredCheckNames` (untested), and `PendingPr.draft`. It also
+    dropped the only assertion on the retained `mdSafe`. A follow-up PR
+    deletes the dead members and adds direct `mdSafe` tests. The self-heal
+    tests for older hold drafts now build their fixture from a literal
+    historical body. The `importsModule` alias branch is the one item left;
+    it needs a decision and is tracked in #5107.
 - **unrequested** — `worker/deno/lib/heavy_build_gate.ts` header claimed extra
   `parkInFlightBuild` callers — reviewer: unrequested — reason: reverted in
   `c4650290` to the base wording minus the mutation mention, so the diff now
@@ -301,9 +301,10 @@ flowchart LR
 - Modified `worker/deno/tests/pr_maintenance_command_test.ts`: six empty-scan
   fixtures use the existing `gh_spawn` seam through `executeWithoutOpenPrs`,
   inside the base's offline `ghTest` wrapper (clean quota latch, offline `gh`
-  default); no assertion was removed. Injecting quota exhaustion before the fix
-  produced the five reported failures; after the fix the same harness passed the
-  file. No production quota or cache behaviour changed.
+  default); no assertion was removed. Injecting
+  quota exhaustion before the fix produced the five reported failures; after the
+  fix the same harness passed the file. No production quota or cache behaviour
+  changed.
 - Modified `worker/deno/tests/auto_merge_ensure_draft_heal_wiring_4952_test.ts`:
   after readiness the sweep reaches merge helpers beyond its local
   `autoMergeGhCommandFn` seam. The first full gate passed both unit passes but

@@ -45,9 +45,9 @@ Backend templates, scanner and docs only; no UI. Changed:
 `worker/deno/lib/workflow_definitions.ts`,
 `worker/deno/lib/checkout_persist_credentials_scanner.ts`, `docs/EXTENDING.md`,
 `docs/GITHUB-ACTIONS-AUDIT-SCAN.md`, `worker/deno/lib/workflow_file_checks.ts`,
-`prompts/issue/prompt.md` and `prompts/workflow_setup/prompt.md`. Doc section
-read in full: EXTENDING "Every emitted template now carries" list and the
-audit-scan "checkout-persist-credentials" signal table.
+`prompts/issue/prompt.md` and `prompts/workflow_setup/prompt.md`. Doc section read in full: EXTENDING "Every
+emitted template now carries" list and the audit-scan
+"checkout-persist-credentials" signal table.
 
 ## Test Plan
 
@@ -62,13 +62,11 @@ audit-scan "checkout-persist-credentials" signal table.
   templates do not persist the checkout credential (Issue #4692)" — parses the
   `cargo-upgrade` and `deno-outdated` templates, asserts the checkout's
   `persist-credentials` is `false` and the create-pull-request step still has a
-  `token:`, and neither rendered template says nothing pushes. Red with the
-  `${CHECKOUT_NO_CREDENTIALS}` line removed from `cargo-upgrade`; the existing
-  conformance test
+  `token:`, and neither rendered template says nothing pushes. Red with the `${CHECKOUT_NO_CREDENTIALS}` line removed from
+  `cargo-upgrade`; the existing conformance test
   `worker/deno/tests/workflow_template_audit_conformance_test.ts` ("every
-  `actions/checkout` sets `persist-credentials: false` unless the job needs the
-  checkout credential") also goes red there, reporting
-  `BP-PERSIST-CREDS-cargo-upgrade-upgrade-0`.
+  `actions/checkout` sets `persist-credentials: false` unless the job needs the checkout credential")
+  also goes red there, reporting `BP-PERSIST-CREDS-cargo-upgrade-upgrade-0`.
 - No existing assertion was removed or edited.
 - Review fix: the new comment assertion failed before the shared comment was
   reworded. The workflow definitions, scanner and template conformance suites
@@ -76,8 +74,7 @@ audit-scan "checkout-persist-credentials" signal table.
 - The review replaced the obsolete claim that all pushing jobs need checkout
   credentials; jobs that use that credential remain exempt. Coverage:
   `worker/deno/tests/checkout_persist_credentials_scanner_test.ts::scan - a job using create-pull-request with a persisting checkout is flagged`
-  and
-  `worker/deno/tests/workflow_definitions_test.ts::workflow_definitions - dependency-update templates do not persist the checkout credential (Issue #4692)`.
+  and `worker/deno/tests/workflow_definitions_test.ts::workflow_definitions - dependency-update templates do not persist the checkout credential (Issue #4692)`.
 - Run: `deno task test:unit` over the 34 test files that reference the scanner,
   `workflow_definitions`, `workflow_file_checks` or the audit template — 794
   passed, 0 failed. `deno fmt --check` and `deno lint` clean on the four changed
