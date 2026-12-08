@@ -125,9 +125,14 @@ Deno.test("throwaway volumes - every override names all three volumes", async ()
   const incomplete: string[] = [];
   for (const [fileName, blocks] of await libOverrideBlocks()) {
     for (const block of blocks) {
-      const missing = ["work", "approvalState", "agentState"].filter((field) =>
-        !new RegExp(`\\b${field}\\s*:`).test(block)
-      );
+      const fieldPatterns: ReadonlyArray<readonly [string, RegExp]> = [
+        ["work", /\bwork\s*:/],
+        ["approvalState", /\bapprovalState\s*:/],
+        ["agentState", /\bagentState\s*:/],
+      ];
+      const missing = fieldPatterns
+        .filter(([, pattern]) => !pattern.test(block))
+        .map(([field]) => field);
       if (missing.length > 0) {
         incomplete.push(`${fileName}: missing ${missing.join(", ")}`);
       }
