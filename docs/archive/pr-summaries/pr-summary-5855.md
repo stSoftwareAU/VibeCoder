@@ -99,6 +99,17 @@ flowchart LR
     D -.reopen only if all three are reversed.-> Q
 ```
 
+## Acceptance Criteria
+
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **met** — `docs/MODEL-AND-CACHING.md#batch-api` states three reasons (turnaround, no tool loop, metered API key) and the reopen condition — evidence: `docs/MODEL-AND-CACHING.md` `## Batch API` and `### When to reopen this decision` — reviewer: met
+- **met** — The four batch files are deleted and `worker/deno/mod.ts` no longer imports or registers `batchApiCommand`; `batch-api` is not a registered command — evidence: `worker/deno/tests/mod_test.ts::mod - createDefaultRegistry has all built-in commands registered` — reviewer: met
+- **met** — The two `MODEL_PRICING` row-order tests run in a file without `batch` in its name, the `token_usage.ts` comment names it, and the two `estimateBatchSavings` tests are deleted — evidence: `worker/deno/tests/model_pricing_row_order_test.ts` — reviewer: met
+- **met** — Both batch entries are removed from `docs/audits/lib-sweep-coverage.json` — evidence: `docs/audits/lib-sweep-coverage.json` — reviewer: met
+- **met** — `docs/MODEL-AND-CACHING.md` and `docs/INTERNALS.md` no longer describe retained helpers or a `batch-api` command; no link to a deleted file and no `estimateBatchSavings` / `getBatchEligiblePhases` text outside `docs/archive/` and `docs/audits/` — evidence: `docs/MODEL-AND-CACHING.md` `### What remains in the code`, `docs/INTERNALS.md` Batch API section — reviewer: met
+- **met** — Out of scope: no batch adoption and no other cost lever changed — evidence: the diff touches no caching, effort or per-phase model setting — reviewer: met
+
 ## Test Plan
 
 - `worker/deno/tests/mod_test.ts`, test "mod - createDefaultRegistry has all
