@@ -384,7 +384,7 @@ export function exposureNotIncreased(
 }
 
 /** True when a base finding covers the same dependency and advisory, versions and inventories. */
-function isUnchangedExposure(
+export function isUnchangedExposure(
   group: AdvisoryGroup,
   exposure: readonly string[] | undefined,
   baseFindings: readonly ExposureFinding[],
