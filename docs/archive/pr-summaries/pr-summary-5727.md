@@ -31,7 +31,9 @@ as backed off, so this is Part of #5727.
   owns fleet hold reclassification. An ordinary tally hold is released only with
   complete trusted action evidence and fewer remaining repository/unknown events
   than the threshold. Clone-corruption holds and unknown/incomplete evidence
-  stay blocked.
+  stay blocked. A repeat clone corruption on an ordinary tally back-off puts its
+  own explanation first, so its hold no longer depends on the tally evidence
+  (Issue #2958).
 - Legacy markers and local record shapes stay readable; action history is kept
   within its existing expiry, separately from repository events.
 - The `file_lock_test.ts` observer correction is kept because an earlier full
@@ -116,9 +118,12 @@ flowchart TD
 - **unrequested** — Rewrite of the file-lock publication test observer —
   reviewer: unrequested — reason: an earlier full gate exposed its
   scheduling-dependent fixture; ownerless/sighting assertions are retained
-- **unrequested** — Setup-wide pass now keeps a ruleset/branch-rule 404 as a
-  failed read — reviewer: unrequested — reason: needed so the planner never
-  treats an unread ruleset as absent ("no weaker rules")
+- **unrequested** — The finding-repair path keeps a ruleset/branch-rule 404 as
+  a failed read — reviewer: unrequested — reason: needed so the planner never
+  treats an unread ruleset as absent ("no weaker rules"); the setup-wide pass
+  (no `onlyKinds`) keeps the Issue #2626 rule that a 404 is an absent surface,
+  pinned by `admin_ruleset_recovery_test.ts::the setup-wide pass treats a
+  ruleset 404 as an absent surface`
 - **unrequested** — `approvalOnly` plan option for the approval finding —
   reviewer: unrequested — reason: the approval repair preserves other rules and
   merge methods instead of also forcing squash-only
@@ -180,6 +185,15 @@ flowchart TD
   `worker/deno/tests/support/repo_fast_failure_github.ts` and replaced a mocked
   edit-call assertion with stored-state assertions. `file_lock_test.ts` retains
   its forty contenders and ownerless/sighting assertions.
+- Review fixes: `repo_fast_failure_recovery_test.ts::a repeat clone corruption
+  on an action-released tally holds the repository` seeds an ordinary back-off
+  with action-only comments, runs `escalateRepeatCloneCorruption` and asserts
+  the lookup still holds the repository (it failed before the fix: the body
+  was left unchanged). `admin_ruleset_recovery_test.ts::the setup-wide pass
+  treats a ruleset 404 as an absent surface` runs `hardenRepo` with no
+  `onlyKinds` against a 404 on the rulesets list, a ruleset detail and the
+  branch rules, asserting no failed ruleset read and no ruleset write (it
+  failed before the fix with a failed `GET repos/…/rulesets`).
 - `admin_only_finding_test.ts` changes `rulesets-unsupported` to `write-refused`
   where only an ambiguous 403/404 was observed: the issue requires a 403/404
   alone not to be read as an unsupported endpoint; explicit plan-limit messages

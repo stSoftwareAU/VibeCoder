@@ -377,7 +377,9 @@ alone leaves access or availability unknown; a fresh complete list can
 confirm a vanished id, and GitHub's explicit plan-limit message can identify
 unsupported rulesets on a read or write, even when a later diagnostic read
 succeeds or an earlier read has an ambiguous refusal. Inaccessible settings
-remain blocked. The finding's
+remain blocked. The setup-wide pass reads the same ruleset list, details and
+branch rules but keeps the Issue #2626 rule: a 404 on any of them is an absent
+surface, not a failed read. The finding's
 worker-authored blocker comment is reused while its fingerprint is unchanged
 and younger than seven days; changed read evidence, planned writes or token
 role allow a fresh decision. Historical comments remain after recovery.

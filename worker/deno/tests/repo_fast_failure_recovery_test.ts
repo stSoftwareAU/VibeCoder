@@ -1,5 +1,6 @@
 import { assert, assertEquals } from "@std/assert";
 import {
+  escalateRepeatCloneCorruption,
   formatFastFailureCommentMarker,
   formatRepoFastFailureMarker,
   formatRepoFastFailureTallyBody,
@@ -10,6 +11,7 @@ import {
   lookupFleetDiagnosticBackOffs,
   resolveRepoFastFailurePolicy,
 } from "../lib/repo_fast_failure_tracker.ts";
+import { createRepoFastFailureGhStub } from "./support/repo_fast_failure_github.ts";
 
 const REPO = "acme/widgets";
 const NOW = 1_800_000_000;
@@ -178,6 +180,46 @@ Deno.test("fleet backoff - an unreadable tally and immediate clone corruption ar
   }`;
   assertEquals(
     [...(await lookup(comments, cloneBody).scan()).backedOff.keys()],
+    [REPO],
+  );
+});
+
+Deno.test("fleet backoff - a repeat clone corruption on an action-released tally holds the repository", async () => {
+  const comments = Array.from(
+    { length: 3 },
+    () => event("admin_only_repair", "HTTP 404"),
+  );
+  // Control: the ordinary action-only back-off is released.
+  assertEquals([...(await lookup(comments).scan()).backedOff.keys()], []);
+
+  const stub = createRepoFastFailureGhStub(500, REPO);
+  stub.seedIssue(99, BODY, "vibe-bot");
+  const decision = await escalateRepeatCloneCorruption({
+    repo: REPO,
+    failedIssueNumber: 42,
+    repeat: {
+      repo: REPO,
+      host: "host-b",
+      previousAt: "2026-10-01T00:00:00.000Z",
+      previousGitMessage: "first corruption",
+      aside: "/work/acme.corrupt",
+      currentAt: "2026-10-01T01:00:00.000Z",
+      currentGitMessage: "second corruption",
+    },
+    policy: POLICY,
+    fleetAuthors: ["vibe-bot"],
+    ghFn: stub.ghFn,
+    nowSeconds: () => NOW,
+    recordFiling: () => Promise.resolve(true),
+    recordFault: () => {},
+    error: () => {},
+  });
+  assertEquals(decision.action, "escalated");
+  const body = stub.issues.get(99)!.body;
+  assert(body.includes("(repeat clone corruption)"), body);
+  assert(body.includes(" fast failures across the fleet in the last "), body);
+  assertEquals(
+    [...(await lookup(comments, body).scan()).backedOff.keys()],
     [REPO],
   );
 });

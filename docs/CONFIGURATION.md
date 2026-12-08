@@ -2746,7 +2746,9 @@ An ordinary threshold back-off loses its blocking effect when the complete,
 trusted tally contains action refusals and fewer repository-or-unknown
 events than the configured threshold, counting those remaining events even
 outside the current window. Repeat clone corruption and other diagnostic
-bodies retain their holds. Unreadable, malformed or over-limit comment
+bodies retain their holds: a repeat clone corruption on an ordinary tally
+back-off puts its own explanation in front of the tally's, so its hold no
+longer depends on the tally evidence (Issue #2958). Unreadable, malformed or over-limit comment
 threads retain the hold and log why. The issue, its marker and its comments
 are preserved; the next lookup derives eligibility from the evidence again,
 including after a worker restart.

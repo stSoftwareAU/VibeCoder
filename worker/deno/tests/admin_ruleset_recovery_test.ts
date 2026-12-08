@@ -59,6 +59,7 @@ function service(cache: string) {
     branchEmpty: false,
     detailError: undefined as Error | undefined,
     listError: undefined as Error | undefined,
+    branchRulesError: undefined as Error | undefined,
     refuseWrite: undefined as Error | undefined,
     staleOnce: false,
     admin: true,
@@ -155,6 +156,7 @@ function service(cache: string) {
       ]));
     }
     if (path === `repos/${REPO}/rules/branches/main`) {
+      if (state.branchRulesError) throw state.branchRulesError;
       return JSON.stringify(
         paginate([
           ...state.leadingRulesets.flatMap((ruleset) =>
@@ -625,6 +627,41 @@ Deno.test("hardenRepo - an unrelated setting does not hide ruleset server faults
       const healthy = await hardenRepo(REPO, { ...options, ghCommandFn: gh });
       assertEquals(healthy.results, []);
       assert(healthy.verifiedFindings?.includes("BP-REPO-DEFAULT-TOKEN-WRITE"));
+      assertEquals(state.ruleset, original);
+      assertEquals(state.overlay, null);
+    });
+  }
+});
+
+Deno.test("hardenRepo - the setup-wide pass treats a ruleset 404 as an absent surface (Issue #2626)", async () => {
+  for (const surface of ["list", "detail", "branch"] as const) {
+    await withService(async ({ state, gh, cache }) => {
+      // Code-owner review off, so no step that reads only the branch rules
+      // is planned: any ruleset write here would come from the absent surface.
+      state.ruleset.rules![0]!.parameters!.require_code_owner_review = false;
+      const original = structuredClone(state.ruleset);
+      if (surface === "list") state.listError = notFound();
+      if (surface === "detail") state.detailError = notFound();
+      if (surface === "branch") state.branchRulesError = notFound();
+      const writes: string[] = [];
+      const record = (args: string[]) => {
+        const method = args.indexOf("--method");
+        if (method >= 0) writes.push(args[method + 2]!);
+        return gh(args);
+      };
+      const result = await hardenRepo(REPO, {
+        apply: true,
+        ghCommandFn: record,
+        defaultBranchCachePath: cache,
+      });
+      const rules = (endpoint = "") =>
+        endpoint.startsWith(`repos/${REPO}/rulesets`) ||
+        endpoint.startsWith(`repos/${REPO}/rules/`);
+      const rulesetFailures = result.results.filter((r) =>
+        r.status === "failed" && rules(r.request?.endpoint)
+      );
+      assertEquals(rulesetFailures, [], surface);
+      assertEquals(writes.filter((w) => rules(w)), [], surface);
       assertEquals(state.ruleset, original);
       assertEquals(state.overlay, null);
     });

@@ -68,9 +68,9 @@
  * Every step is planned from the CURRENT settings (nothing is written that
  * already holds), shown in dry-run, and applied only under `--apply`.
  * `hardenRepo` runs the whole read-plan-apply pass for one repository and
- * never throws. Ruleset and branch-rule reads keep a 403/404 as failed evidence
- * for the full pass and for the ruleset-dependent steps; other optional
- * surfaces treat a 404 as absent (Issue #2626).
+ * never throws. A finding repair scoped to a ruleset-dependent step keeps a
+ * ruleset or branch-rule 403/404 as failed evidence; the setup-wide pass and
+ * other optional surfaces treat a 404 as absent (Issue #2626).
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
@@ -2087,7 +2087,9 @@ async function hardenRepoInto(
     return;
   }
   const branch = defaultBranch.value;
-  const strictRulesets = options.onlyKinds === undefined ||
+  // Only the finding-repair path reads rulesets strictly: the setup-wide pass
+  // (no onlyKinds) keeps a 404 as an absent surface (Issue #2626).
+  const strictRulesets = options.onlyKinds !== undefined &&
     options.onlyKinds.some((kind) =>
       kind === "default-branch-approval" || kind === "ruleset-reviews" ||
       kind === "default-branch-squash-only" ||

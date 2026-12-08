@@ -297,6 +297,21 @@ export async function readRepoFastFailureTally(
   return tally;
 }
 
+/**
+ * True when the body is exactly an ordinary threshold back-off: the marker,
+ * then the tally's own explanation, then the tally marker. Only this shape
+ * can be released by action-scoped evidence; any other explanation (a
+ * repeat clone corruption above all) keeps the hold.
+ */
+function isOrdinaryTallyBackOff(body: string, repo: string): boolean {
+  const paragraphs = body.split("\n\n");
+  const explanation = paragraphs[1] ?? "";
+  return body.startsWith(`${formatRepoFastFailureMarker(repo)}\n\n`) &&
+    explanation.startsWith("**Backed off** at ") &&
+    explanation.includes(" fast failures across the fleet in the last ") &&
+    paragraphs[2] === formatRepoFastFailureTallyMarker(repo);
+}
+
 /** Release only an ordinary tally whose threshold depended on action refusals. */
 export function tallyBackOffApplies(
   body: string,
@@ -305,13 +320,7 @@ export function tallyBackOffApplies(
   policy: RepoFastFailurePolicy,
 ): boolean {
   if (!isRepoFastFailureIssue(body, repo)) return false;
-  const explanation = body.split("\n\n")[1] ?? "";
-  const ordinaryTally =
-    body.startsWith(`${formatRepoFastFailureMarker(repo)}\n\n`) &&
-    explanation.startsWith("**Backed off** at ") &&
-    explanation.includes(" fast failures across the fleet in the last ") &&
-    body.split("\n\n")[2] === formatRepoFastFailureTallyMarker(repo);
-  return !(ordinaryTally && tally.actionScoped > 0 &&
+  return !(isOrdinaryTallyBackOff(body, repo) && tally.actionScoped > 0 &&
     tally.repositoryCount < policy.threshold);
 }
 
@@ -857,7 +866,10 @@ export async function escalateRepeatCloneCorruption(
     const issueNumber = found.issueNumber;
     const created = found.created;
 
-    // 2. Back off immediately — no threshold — unless already backed off.
+    // 2. Back off immediately — no threshold — unless already held. An
+    // ordinary threshold back-off can be released by action-scoped evidence,
+    // so the clone-corruption explanation is put in front of it to make the
+    // hold unconditional.
     let backedOff = false;
     try {
       const raw = await opts.ghFn([
@@ -871,13 +883,15 @@ export async function escalateRepeatCloneCorruption(
       ]);
       const parsed = JSON.parse(raw) as { body?: string };
       const body = parsed.body ?? "";
-      if (!isRepoFastFailureIssue(body, repo)) {
+      const marker = formatRepoFastFailureMarker(repo);
+      const ordinary = isOrdinaryTallyBackOff(body, repo);
+      if (!isRepoFastFailureIssue(body, repo) || ordinary) {
         const nowIso = new Date(now * 1000).toISOString();
-        const newBody = formatRepoFastFailureMarker(repo) + "\n\n" +
+        const newBody = marker + "\n\n" +
           `**Backed off** at ${nowIso}: the clone of ${repo} corrupted ` +
           `twice within 24 h on ${repeat.host} (repeat clone corruption). ` +
           `Every host now skips ${repo} until this issue is closed.` +
-          "\n\n" + body;
+          "\n\n" + (ordinary ? body.slice(marker.length + 2) : body);
         await editRepoFastFailureIssueBody(
           opts.ghFn,
           targetRepo,
