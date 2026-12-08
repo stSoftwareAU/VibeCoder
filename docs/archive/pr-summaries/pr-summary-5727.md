@@ -11,8 +11,8 @@ fleet lookup releases such a hold durably and visibly:
 - one guarded body edit removes the back-off marker and its explanation;
 - a release record appended to the body quotes the removed explanation as
   evidence;
-- the cycle health line names the release, a pending write (with its cause) or
-  a skipped release.
+- the cycle health line names the release, a pending write (with its cause) or a
+  skipped release.
 
 Genuine repository holds, clone-corruption holds and unreadable evidence are
 never released. Closes #5727.
@@ -39,13 +39,13 @@ never released. Closes #5727.
   lose the evidence. The body still opens with the tally marker, so a later
   threshold breach prepends a new back-off that `isOrdinaryTallyBackOff` still
   recognises, and a second release keeps the first record.
-- The body is re-read before the edit. If it changed, nothing is written. If
-  the new body carries a hold that still applies (for example a repeat clone
+- The body is re-read before the edit. If it changed, nothing is written. If the
+  new body carries a hold that still applies (for example a repeat clone
   corruption), the repository is held; otherwise the release is recorded as
   `skipped`.
 - A released tally never holds the repository, whatever the outcome of the
-  write. A refused write is logged at WARN with its redacted cause, named in
-  the health line, and retried at most once per recheck window per host.
+  write. A refused write is logged at WARN with its redacted cause, named in the
+  health line, and retried at most once per recheck window per host.
 - "Automatically clear stale backoff after verified recovery" is read as: clear
   the repository hold once complete, trusted tally evidence shows the threshold
   came from action-scoped refusals. The action's own recovery (a verified
@@ -55,9 +55,9 @@ never released. Closes #5727.
 
 - Intent revalidation: clear — reviewed main@58b95b23e360 — since
   2026-12-02T05:50:50Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
-  delivered by this issue. Classification: **partially superseded** — PRs
-  #5800 and #5857 delivered criteria 1, 2 and 4 and most of 3; this diff
-  delivers the remainder of criterion 3.
+  delivered by this issue. Classification: **partially superseded** — PRs #5800
+  and #5857 delivered criteria 1, 2 and 4 and most of 3; this diff delivers the
+  remainder of criterion 3.
 - The owner's 5 December comment reports 48 tally comments, all from the same
   admin finding, and a stale repository back-off that was closed by hand. The
   tests use that shape (48 legacy `admin_only_repair` markers). No live GitHub
@@ -87,7 +87,8 @@ flowchart TD
     F --> L
 ```
 
-Example health line (from `describeRepoFastFailureBackOffs - the cycle line names the released hold`):
+Example health line (from
+`describeRepoFastFailureBackOffs - the cycle line names the released hold`):
 
 ```text
 repo-fast-failures: acme/widgets: fleet back-off released — 48 admin-only repair refusals scoped to their action, 0 repository or unknown failures (threshold 3) (acme/widgets#99)
@@ -99,59 +100,128 @@ Provenance numbers this diff adds: #5727 only (this issue).
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — Inspect existing admin repair and repository backoff paths; determine whether the ruleset is missing, inherited, stale ID, endpoint unsupported or token lacks authorised admin access. Use read-only capability checks and supported repo/org ruleset paths; no privilege escalation or weaker rules. — evidence: delivered by merged PRs #5800 and #5857; `worker/deno/tests/admin_ruleset_recovery_test.ts`, `worker/deno/tests/admin_only_finding_test.ts` — reviewer: met
-- **met** — Reconcile already-correct settings as completed only with evidence; if a supported authorised repair exists, apply and verify it. If external authority is missing, record precise blocker, deduplicate and recheck when state changes, avoiding identical failed writes or agent turns. — evidence: delivered by merged PRs #5800 and #5857; `worker/deno/tests/admin_ruleset_recovery_test.ts` — reviewer: met
-- **met** — Scope backoff to the affected action/repository as appropriate; automatically clear stale backoff after verified recovery, keep unrelated eligible work progressing without bypassing required review policy. Retain failure evidence and truthful health reporting. — evidence: `worker/deno/tests/repo_fast_failure_recovery_test.ts::fleet backoff - legacy admin tallies release independent work on restart without deleting history`, `::a tally body changed to a repeat clone corruption between the search and the re-read is held, not released`, `::describeRepoFastFailureBackOffs - the cycle line names the released hold`, `worker/deno/tests/run_core_production_deps_fast_failure_test.ts`, `worker/deno/tests/repo_fast_failure_tracker_test.ts::formatRepoFastFailureSummary - names a released, unapplied or pending fleet release` — reviewer: met — reason: the reviewer's two risks were fixed after review (a re-read body that installs a genuine hold now holds the repository; a refused release is retried at most once per recheck window, with a WARN, and the docs say so)
-- **met** — Add deterministic tests of missing/inherited rulesets, 404/403, already corrected state, repair success, backoff/restart and independent work. Extend existing paths, not another retry loop. — evidence: `worker/deno/tests/admin_ruleset_recovery_test.ts` (merged), plus this diff's 403 edit and 404 re-read release tests, restart, cache-replay and independent-work tests in `worker/deno/tests/repo_fast_failure_recovery_test.ts` and `worker/deno/tests/run_core_production_deps_fast_failure_test.ts` — reviewer: met
+- **met** — Inspect existing admin repair and repository backoff paths;
+  determine whether the ruleset is missing, inherited, stale ID, endpoint
+  unsupported or token lacks authorised admin access. Use read-only capability
+  checks and supported repo/org ruleset paths; no privilege escalation or weaker
+  rules. — evidence: delivered by merged PRs #5800 and #5857;
+  `worker/deno/tests/admin_ruleset_recovery_test.ts`,
+  `worker/deno/tests/admin_only_finding_test.ts` — reviewer: met
+- **met** — Reconcile already-correct settings as completed only with evidence;
+  if a supported authorised repair exists, apply and verify it. If external
+  authority is missing, record precise blocker, deduplicate and recheck when
+  state changes, avoiding identical failed writes or agent turns. — evidence:
+  delivered by merged PRs #5800 and #5857;
+  `worker/deno/tests/admin_ruleset_recovery_test.ts` — reviewer: met
+- **met** — Scope backoff to the affected action/repository as appropriate;
+  automatically clear stale backoff after verified recovery, keep unrelated
+  eligible work progressing without bypassing required review policy. Retain
+  failure evidence and truthful health reporting. — evidence:
+  `worker/deno/tests/repo_fast_failure_recovery_test.ts::fleet backoff - legacy admin tallies release independent work on restart without deleting history`,
+  `::a tally body changed to a repeat clone corruption between the search and the re-read is held, not released`,
+  `::describeRepoFastFailureBackOffs - the cycle line names the released hold`,
+  `worker/deno/tests/run_core_production_deps_fast_failure_test.ts`,
+  `worker/deno/tests/repo_fast_failure_tracker_test.ts::formatRepoFastFailureSummary - names a released, unapplied or pending fleet release`
+  — reviewer: met — reason: the reviewer's two risks were fixed after review (a
+  re-read body that installs a genuine hold now holds the repository; a refused
+  release is retried at most once per recheck window, with a WARN, and the docs
+  say so)
+- **met** — Add deterministic tests of missing/inherited rulesets, 404/403,
+  already corrected state, repair success, backoff/restart and independent work.
+  Extend existing paths, not another retry loop. — evidence:
+  `worker/deno/tests/admin_ruleset_recovery_test.ts` (merged), plus this diff's
+  403 edit and 404 re-read release tests, restart, cache-replay and
+  independent-work tests in
+  `worker/deno/tests/repo_fast_failure_recovery_test.ts` and
+  `worker/deno/tests/run_core_production_deps_fast_failure_test.ts` — reviewer:
+  met
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — Vacuous negative assertion: `assert(!body.includes("release comment"))` could not fail on any input — evidence: `worker/deno/tests/repo_fast_failure_issue_test.ts` — reason: fixed in this diff
-- **violation** — Always-true `isRepoFastFailureIssue` guard: search rows are already filtered to back-off bodies, so the guard was unreachable dead code — evidence: `worker/deno/lib/repo_fast_failure_tracker.ts` — reason: fixed in this diff
+- **violation** — Vacuous negative assertion:
+  `assert(!body.includes("release comment"))` could not fail on any input —
+  evidence: `worker/deno/tests/repo_fast_failure_issue_test.ts` — reason: fixed
+  in this diff
+- **violation** — Always-true `isRepoFastFailureIssue` guard: search rows are
+  already filtered to back-off bodies, so the guard was unreachable dead code —
+  evidence: `worker/deno/lib/repo_fast_failure_tracker.ts` — reason: fixed in
+  this diff
 - **violation** — First-round findings, fixed in this diff:
-  - Lost evidence and a false "retried" WARN when the release comment failed after the edit; the separate comment was removed.
-  - Untested re-read failure, cache replay and comment-failure arms; tests added, and the comment arm removed.
+  - Lost evidence and a false "retried" WARN when the release comment failed
+    after the edit; the separate comment was removed.
+  - Untested re-read failure, cache replay and comment-failure arms; tests
+    added, and the comment arm removed.
   - Unreachable `not-applicable` outcome; removed.
   - Doc claim that a released repository is never in `backedOff`; reworded.
-  - evidence: `worker/deno/lib/repo_fast_failure_issue.ts`, `worker/deno/lib/repo_fast_failure_tracker.ts`
+  - evidence: `worker/deno/lib/repo_fast_failure_issue.ts`,
+    `worker/deno/lib/repo_fast_failure_tracker.ts`
   - reason: fixed in this diff
 - **clean** — The reviewer checked the following and found them compliant:
-  - The review-enforced rules: dummy and "how" tests; documentation-drift tests (none touched); check where you insert; prose about the PR's own change.
-  - Fail loud: a failed re-read or edit is a named `failed` outcome, and causes go through `redactSecrets`.
-  - Failure-reason tests assert the cause (`HTTP 403`, `HTTP 404`, missing body).
-  - Only fleet-authored ordinary back-offs are released; the body is re-read before the edit.
+  - The review-enforced rules: dummy and "how" tests; documentation-drift tests
+    (none touched); check where you insert; prose about the PR's own change.
+  - Fail loud: a failed re-read or edit is a named `failed` outcome, and causes
+    go through `redactSecrets`.
+  - Failure-reason tests assert the cause (`HTTP 403`, `HTTP 404`, missing
+    body).
+  - Only fleet-authored ordinary back-offs are released; the body is re-read
+    before the edit.
   - In-process cache only, so no persisted shape changes.
   - No test-only members, temp-dir hygiene, Australian English.
   - Every edited existing test still goes red without its code.
 
 ## Test Plan
 
-- `timeout 600 deno test -A` over these files, run on the final head: passed (124 passed, 0 failed):
+- `timeout 600 deno test -A` over these files, run on the final head: passed
+  (124 passed, 0 failed):
   - `worker/deno/tests/repo_fast_failure_recovery_test.ts`
   - `worker/deno/tests/repo_fast_failure_tracker_test.ts`
   - `worker/deno/tests/repo_fast_failure_issue_test.ts`
   - `worker/deno/tests/repo_fast_failure_fleet_backoff_5076_test.ts`
   - `worker/deno/tests/run_core_production_deps_fast_failure_test.ts`
   - `worker/deno/tests/idle_census_backed_off_wiring_2085_test.ts`
-- `./quality.sh < /dev/null` on the final code: `Result: PASSED (with skipped checks)`. The gate itself skipped `config integration` and `checkov`; deno tests, lint, type check, fmt, semgrep, gitleaks and markdownlint all passed.
+- `./quality.sh < /dev/null` on the final code:
+  `Result: PASSED (with skipped checks)`. The gate itself skipped
+  `config integration` and `checkov`; deno tests, lint, type check, fmt,
+  semgrep, gitleaks and markdownlint all passed.
 - New tests in `worker/deno/tests/repo_fast_failure_recovery_test.ts`:
-  - Outcomes of a release write: refused edit (403), unreadable re-read (404), re-read with no body string, body changed (unheld and `skipped`), body changed to a repeat clone corruption (held).
-  - Holds that are never released: repository failures at the threshold, a clone-corruption body, unreadable evidence (no edit).
-  - Cache: replay inside the recheck window with no `gh` call, and the keep-last-good replay after a failed search.
+  - Outcomes of a release write: refused edit (403), unreadable re-read (404),
+    re-read with no body string, body changed (unheld and `skipped`), body
+    changed to a repeat clone corruption (held).
+  - Holds that are never released: repository failures at the threshold, a
+    clone-corruption body, unreadable evidence (no edit).
+  - Cache: replay inside the recheck window with no `gh` call, and the
+    keep-last-good replay after a failed search.
   - A later breach then a second release keeps the first record.
   - `describeRepoFastFailureBackOffs` end to end.
-  - TDD: the first batch was observed red before implementing (8 failed on missing `released` / unequal summary lines); the clone-corruption re-read test was observed red (`backedOff` empty) before its fix.
+  - TDD: the first batch was observed red before implementing (8 failed on
+    missing `released` / unequal summary lines); the clone-corruption re-read
+    test was observed red (`backedOff` empty) before its fix.
 - `worker/deno/tests/repo_fast_failure_issue_test.ts`:
-  - New test: a breach on a released tally prepends the back-off and keeps the tally marker third.
-  - Two pinned strings updated to the new emitted wording. The old wording was made false by this change; the positive pins still go red if the wording is dropped.
-- `worker/deno/tests/repo_fast_failure_tracker_test.ts`: new literal summary-line cases for released, failed (cause shown) and skipped, plus a repository with both local state and a release.
+  - New test: a breach on a released tally prepends the back-off and keeps the
+    tally marker third.
+  - Two pinned strings updated to the new emitted wording. The old wording was
+    made false by this change; the positive pins still go red if the wording is
+    dropped.
+- `worker/deno/tests/repo_fast_failure_tracker_test.ts`: new literal
+  summary-line cases for released, failed (cause shown) and skipped, plus a
+  repository with both local state and a release.
 - Existing tests edited:
-  - `fleet backoff - legacy admin tallies release independent work on restart without deleting history`: kept its assertions (`backedOff` empty, `failedOwners` empty, marker comments unchanged). It now also asserts the exact released body and that only one edit happens across restarts.
-  - `run_core_production_deps_fast_failure_test.ts`: the GitHub fake now models `issue view`/`issue edit` statefully. The health-line expectation becomes the release line on the first restart and `null` afterwards, because the issue requires truthful reporting of the released hold. The hold case (`setupFailures === 1`) still expects `backed off fleet-wide`.
+  - `fleet backoff - legacy admin tallies release independent work on restart without deleting history`:
+    kept its assertions (`backedOff` empty, `failedOwners` empty, marker
+    comments unchanged). It now also asserts the exact released body and that
+    only one edit happens across restarts.
+  - `run_core_production_deps_fast_failure_test.ts`: the GitHub fake now models
+    `issue view`/`issue edit` statefully. The health-line expectation becomes
+    the release line on the first restart and `null` afterwards, because the
+    issue requires truthful reporting of the released hold. The hold case
+    (`setupFailures === 1`) still expects `backed off fleet-wide`.
 - Not done or not checked:
   - No live GitHub issue was released.
-  - Concurrent releases by two hosts were not exercised against GitHub; the re-read guard narrows, but cannot close, the edit race.
-  - The owner's "host health failure" observation was not traced (see Undiscoverable Facts).
-  - The final head was not re-reviewed after the last fix round, which addressed both reviewers' second-round findings.
+  - Concurrent releases by two hosts were not exercised against GitHub; the
+    re-read guard narrows, but cannot close, the edit race.
+  - The owner's "host health failure" observation was not traced (see
+    Undiscoverable Facts).
+  - The final head was not re-reviewed after the last fix round, which addressed
+    both reviewers' second-round findings.
