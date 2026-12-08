@@ -79,9 +79,11 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    only by the means your review context above allows: where it lets you run
    a test in a disposable checkout, run the focused test against this head;
    where it leaves you read-only, read the result of the CI run at this head
-   and never run the change's code. When the evidence does not exist or
-   cannot be obtained either way, say so in the finding or summary and never
-   claim that a test ran. A formatting-only repair, or one that only
+   and never run the change's code. When no such test exists for a concrete
+   risk, that is a finding asking for a minimal durable test that fails for
+   the wrong behaviour and passes for the fix. When a test exists but its
+   result cannot be obtained either way, say so in the finding or summary
+   and never claim that a test ran. A formatting-only repair, or one that only
    rewrites the PR summary, needs nothing beyond the ordinary review; do not
    demand that an obsolete implementation-detail test or approved superseded
    behaviour be restored, and raise nothing on code the repair did not

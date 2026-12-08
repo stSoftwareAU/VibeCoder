@@ -158,20 +158,20 @@ test:
   — reviewer: partial — reason: in the worker processors a failed dismissal is
   only a warning, so the old approval can still stand there; the babysitter
   review-repair route the reviewer flagged is now routed and tested
-- **partial** — Make the existing independent review explicitly assess high-risk
+- **met** — Make the existing independent review explicitly assess high-risk
   repair deltas, even if no test or earlier review finding was changed —
   evidence: `prompts/pr_review_brief/prompt.md` step 3,
-  `.claude/skills/review-fleet-prs/SKILL.md` rule 8 — reviewer: partial —
-  reason: the brief is prompt text, and no test exercises the reviewer model on
-  it
-- **partial** — For a concrete behavioural risk, independently establish
-  expected success, error and relevant boundary outcomes and verify focused
-  executable evidence against the exact repaired content when practical —
-  evidence:
+  `.claude/skills/review-fleet-prs/SKILL.md` rule 8,
+  `worker/deno/tests/pr_review_brief_repair_evidence_5843_test.ts` — reviewer:
+  met
+- **met** — For a concrete behavioural risk, independently establish expected
+  success, error and relevant boundary outcomes and verify focused executable
+  evidence against the exact repaired content when practical — evidence:
+  `prompts/pr_review_brief/prompt.md` step 3,
+  `worker/deno/tests/pr_review_brief_repair_evidence_5843_test.ts::the repair check defers its access rule to the caller's review context`,
   `worker/deno/tests/repair_delta_review_eval_5843_test.ts::repair delta evaluation: executable negative control`
-  — reviewer: partial — reason: the brief has the reviewer check executable
-  evidence in CI at the repaired head and record when it is missing; the
-  reviewer never runs code itself, by the credential boundary
+  — reviewer: met (the brief is prompt text; no test runs the reviewer model on
+  it)
 - **partial** — Keep executable verification within existing isolated execution
   and credential boundaries — evidence:
   `worker/deno/tests/babysitter_stale_approval_5843_test.ts::a failed dismissal throws once and the next scan retries it`,
@@ -332,5 +332,7 @@ test:
 - The reviewer model was not run against the new brief.
 - Tokens and latency were not measured, and #5695 telemetry is not reused.
 - arXiv 2612.02421 was not verified.
-- The spec and standards reviewers judged the diff before the last fix commit.
-  Their findings are answered above but were not re-reviewed.
+- The spec reviewer re-judged only the brief-evidence criteria (the second and
+  third) after the brief fix, and rated both met. The other criteria and the
+  standards review were judged before the last fix commits; their findings are
+  answered above but were not re-reviewed.

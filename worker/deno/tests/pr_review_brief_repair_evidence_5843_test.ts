@@ -47,6 +47,11 @@ Deno.test("the repair check defers its access rule to the caller's review contex
   assertStringIncludes(check, "run the focused test against this head");
   assertStringIncludes(check, "read the result of the CI run at this head");
   assertStringIncludes(check, "never claim that a test ran");
+  // A missing test is a finding, not just a note in the summary.
+  assertStringIncludes(
+    check,
+    "When no such test exists for a concrete risk, that is a finding asking for a minimal durable test",
+  );
 });
 
 Deno.test("the verifier with a shell is not told never to run the change's code", () => {
