@@ -16,6 +16,7 @@ import {
   parseFastFailureCommentMarker,
   recordRepoFastFailureTally,
   resolveRepoFastFailureTarget,
+  tallyBackOffApplies,
 } from "../lib/repo_fast_failure_issue.ts";
 import {
   createFleetDiagnosticCache,
@@ -48,6 +49,11 @@ Deno.test("formatRepoFastFailureTallyBody - names the policy and marker", () => 
     body,
     "Proven action refusals can release the back-off by removing it from this issue's body without closing the issue",
   );
+  assertStringIncludes(
+    body,
+    "the marker comments and a release record appended to the body remain as evidence",
+  );
+  assert(!body.includes("release comment"));
   assert(isRepoFastFailureTallyIssue(body, REPO));
 });
 
@@ -182,7 +188,67 @@ Deno.test("recordRepoFastFailureTally - three fast failures from three hosts wit
   assert(isRepoFastFailureIssue(issue.body, REPO));
   assertStringIncludes(
     issue.body,
-    "proven action refusals can release this hold, which removes this back-off from the body; the marker and comments remain as evidence",
+    "proven action refusals can release this hold, which removes this back-off from the body and appends a release record quoting it; the marker comments and any such release record remain as evidence",
+  );
+});
+
+Deno.test("recordRepoFastFailureTally - a breach on a released tally prepends the back-off and keeps the tally marker third (Issue #5727)", async () => {
+  const stub = createGhStub();
+  const base = 1_700_000_000;
+  let now = base;
+
+  const r1 = await recordRepoFastFailureTally({
+    ...baseOpts(stub.ghFn),
+    machineId: "host-a",
+    nowSeconds: () => now,
+  });
+  const issueNumber = (r1 as { issueNumber: number }).issueNumber;
+  const released = `${formatRepoFastFailureTallyBody(REPO, POLICY)}\n\n` +
+    "**Back-off released** at 2027-01-15T08:00:00.000Z: 48 admin-only repair " +
+    "refusals scoped to their action, 0 repository or unknown failures " +
+    "(threshold 3). The marker comments remain as evidence. The removed " +
+    "explanation was:\n" +
+    "> **Backed off** at 2027-01-15T08:00:00.000Z: 3 fast failures across " +
+    "the fleet in the last 24 h (threshold 3). Every host now skips acme/widgets " +
+    "until this issue is closed.";
+  stub.issues.get(issueNumber)!.body = released;
+
+  now = base + 60;
+  await recordRepoFastFailureTally({
+    ...baseOpts(stub.ghFn),
+    machineId: "host-b",
+    nowSeconds: () => now,
+  });
+  now = base + 120;
+  const r3 = await recordRepoFastFailureTally({
+    ...baseOpts(stub.ghFn),
+    machineId: "host-c",
+    nowSeconds: () => now,
+  });
+  assertEquals((r3 as { backedOff: boolean }).backedOff, true);
+
+  const body = stub.issues.get(issueNumber)!.body;
+  assert(
+    body.startsWith(
+      `${formatRepoFastFailureMarker(REPO)}\n\n**Backed off** at `,
+    ),
+    body,
+  );
+  assertEquals(
+    body.split("\n\n")[2],
+    formatRepoFastFailureTallyMarker(REPO),
+    "the tally marker is third, so the ordinary back-off is still recognised",
+  );
+  assert(body.endsWith(`\n\n${released}`), body);
+  assertEquals(
+    tallyBackOffApplies(
+      body,
+      REPO,
+      { count: 0, repositoryCount: 0, actionScoped: 48 },
+      POLICY,
+    ),
+    false,
+    "action-only evidence still releases the re-backed-off tally",
   );
 });
 

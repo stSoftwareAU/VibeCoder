@@ -5,11 +5,11 @@ import {
   formatRepoFastFailureMarker,
   formatRepoFastFailureTallyBody,
   parseFastFailureCommentMarker,
-  readRepoFastFailureTally,
 } from "../lib/repo_fast_failure_issue.ts";
 import {
   createFleetDiagnosticCache,
   describeRepoFastFailureBackOffs,
+  type FleetDiagnosticCache,
   lookupFleetDiagnosticBackOffs,
   resolveRepoFastFailurePolicy,
 } from "../lib/repo_fast_failure_tracker.ts";
@@ -44,18 +44,23 @@ function event(
 }
 
 interface LookupOptions {
+  /** Refuses `gh search issues` with this message, as a later lookup might. */
+  searchError?: string;
   /** Refuses `issue edit` with this message. */
   editError?: string;
-  /** Refuses `issue comment` with this message. */
-  commentError?: string;
+  /** Refuses `issue view` (the release's body re-read) with this message. */
+  viewError?: string;
+  /** Answers `issue view` with this raw stdout instead of the body. */
+  viewResponse?: string;
   /** Replaces the body the first time it is re-read, as another host would. */
   changeBeforeView?: string;
 }
 
 /**
  * A lookup over one diagnostic issue whose body is stateful: `issue search`
- * returns the current body, `issue view` re-reads it, `issue edit` replaces
- * it and `issue comment` appends to `posted`, so a release is observable.
+ * returns the current body, `issue view` re-reads it and `issue edit`
+ * replaces it. Every gh call is recorded in `calls`, and `issue comment`
+ * is recorded in `posted`, so a test can assert that no comment is made.
  */
 function lookup(
   comments: unknown,
@@ -67,10 +72,15 @@ function lookup(
   const warnings: string[] = [];
   const edits: string[] = [];
   const posted: string[] = [];
+  const calls: string[][] = [];
   let current = body;
   let viewed = false;
   const read = async (args: string[]) => {
+    calls.push(args);
     if (args[0] === "search") {
+      if (options.searchError !== undefined) {
+        throw new Error(options.searchError);
+      }
       return JSON.stringify([{
         number: 99,
         body: current,
@@ -80,6 +90,8 @@ function lookup(
       }]);
     }
     if (args[0] === "issue" && args[1] === "view") {
+      if (options.viewError !== undefined) throw new Error(options.viewError);
+      if (options.viewResponse !== undefined) return options.viewResponse;
       if (options.changeBeforeView !== undefined && !viewed) {
         current = options.changeBeforeView;
       }
@@ -93,9 +105,6 @@ function lookup(
       return "";
     }
     if (args[0] === "issue" && args[1] === "comment") {
-      if (options.commentError !== undefined) {
-        throw new Error(options.commentError);
-      }
       posted.push(args[args.indexOf("--body") + 1]!);
       return "";
     }
@@ -111,21 +120,34 @@ function lookup(
     }
     throw new Error(`unexpected gh call: ${args.join(" ")}`);
   };
-  const fleet = () => ({
+  const fleet = (
+    cache: FleetDiagnosticCache = createFleetDiagnosticCache(),
+  ) => ({
     owners: () => ["acme"],
     ghCommandFn: read,
-    cache: createFleetDiagnosticCache(),
+    cache,
     fleetAuthors: ["vibe-bot"],
     warn: (m: string) => warnings.push(m),
   });
-  const scan = () =>
-    lookupFleetDiagnosticBackOffs({ ...fleet(), nowSeconds: () => NOW });
+  const scanAt = (
+    now: number,
+    cache?: FleetDiagnosticCache,
+    recheckSeconds?: number,
+  ) =>
+    lookupFleetDiagnosticBackOffs({
+      ...fleet(cache),
+      nowSeconds: () => now,
+      recheckSeconds,
+    });
+  const scan = () => scanAt(NOW);
   return {
     scan,
+    scanAt,
     fleet,
     warnings,
     edits,
     posted,
+    calls,
     body: () => current,
   };
 }
@@ -154,19 +176,24 @@ Deno.test("fleet backoff - legacy admin tallies release independent work on rest
     before,
     "the marker comments are history, not deleted",
   );
-  assertEquals(h.body(), formatRepoFastFailureTallyBody(REPO, POLICY));
+  assertEquals(
+    h.body(),
+    `${formatRepoFastFailureTallyBody(REPO, POLICY)}\n\n` +
+      "**Back-off released** at 2027-01-15T08:00:00.000Z: 48 admin-only " +
+      "repair refusals scoped to their action, 0 repository or unknown " +
+      "failures (threshold 3). The marker comments remain as evidence. The " +
+      "removed explanation was:\n" +
+      "> **Backed off** at 2027-01-15T08:00:00.000Z: 3 fast failures across " +
+      "the fleet in the last 24 h (threshold 3). Every host now skips " +
+      "acme/widgets until this issue is closed.",
+  );
+  assert(!h.body().includes(formatRepoFastFailureMarker(REPO)));
   assertEquals(
     h.edits.length,
     1,
     "the release is written once, not on restart",
   );
-  assertEquals(h.posted.length, 1, "one release comment is posted");
-  assert(h.posted[0]!.startsWith('<!-- vibe-repo-fast-failure-release at="'));
-  assertStringIncludes(
-    h.posted[0]!,
-    "48 admin-only repair refusals scoped to their action, 0 repository or unknown failures (threshold 3)",
-  );
-  assertStringIncludes(h.posted[0]!, "**Backed off** at ");
+  assertEquals(h.posted, [], "no release comment is posted");
 });
 
 Deno.test("fleet backoff - a refused release edit leaves the repository unheld, names the cause and posts nothing", async () => {
@@ -181,6 +208,10 @@ Deno.test("fleet backoff - a refused release edit leaves the repository unheld, 
   assert(release?.cause?.includes("HTTP 403"), String(release?.cause));
   assert(
     h.warnings.some((w) => w.includes("HTTP 403")),
+    h.warnings.join("\n"),
+  );
+  assert(
+    h.warnings.some((w) => w.includes("the repository is not held")),
     h.warnings.join("\n"),
   );
   assertEquals(h.body(), BODY);
@@ -198,24 +229,6 @@ Deno.test("fleet backoff - a tally body changed between the search and the re-re
   assertEquals(h.edits, []);
   assertEquals(h.posted, []);
   assertEquals(h.body(), changed);
-});
-
-Deno.test("fleet backoff - a release comment refused after the edit is reported, not silent", async () => {
-  const h = lookup(ADMIN_REFUSALS(48), BODY, false, false, {
-    commentError: "HTTP 502: Bad Gateway",
-  });
-  const result = await h.scan();
-  assertEquals([...result.backedOff.keys()], []);
-  assertEquals(
-    result.released.get(REPO)?.outcome,
-    "released-without-comment",
-  );
-  assert(
-    h.warnings.some((w) => w.includes("HTTP 502")),
-    h.warnings.join("\n"),
-  );
-  assertEquals(h.body(), formatRepoFastFailureTallyBody(REPO, POLICY));
-  assertEquals(h.posted, []);
 });
 
 Deno.test("fleet backoff - repository failures, a clone-corruption body or unreadable evidence are never released", async () => {
@@ -253,36 +266,120 @@ Deno.test("fleet backoff - repository failures, a clone-corruption body or unrea
   }
 });
 
-Deno.test("fleet backoff - the release comment leaves a later tally read unchanged", async () => {
-  const comments = ADMIN_REFUSALS(48);
-  const h = lookup(comments);
-  assertEquals((await h.scan()).released.get(REPO)?.outcome, "released");
-  assertEquals(h.posted.length, 1);
-  const after = [
-    ...comments,
-    {
-      body: h.posted[0]!,
-      user: { login: "vibe-bot" },
-      created_at: new Date(NOW * 1000).toISOString(),
-    },
-  ];
-  const ghFn = (args: string[]) =>
-    Promise.resolve(
-      args[0] === "api" && args[1]!.endsWith("&page=1")
-        ? JSON.stringify(after)
-        : "[]",
-    );
-  const tally = await readRepoFastFailureTally(
-    REPO,
-    REPO,
-    99,
-    POLICY,
-    NOW,
-    ghFn,
-    { fleetAuthors: ["vibe-bot"] },
-    () => {},
+Deno.test("fleet backoff - an unreadable release re-read keeps the repository unheld and names the cause", async () => {
+  const h = lookup(ADMIN_REFUSALS(48), BODY, false, false, {
+    viewError: "HTTP 404: Not Found",
+  });
+  const result = await h.scan();
+  assertEquals([...result.backedOff.keys()], []);
+  const release = result.released.get(REPO);
+  assertEquals(release?.outcome, "failed");
+  assert(release?.cause?.includes("re-read failed"), String(release?.cause));
+  assert(release?.cause?.includes("HTTP 404"), String(release?.cause));
+  assertEquals(h.edits, []);
+  assertEquals(h.posted, []);
+  assertEquals(h.body(), BODY);
+  const warning = h.warnings.find((w) => w.includes("HTTP 404"));
+  assert(warning?.includes("re-read failed"), h.warnings.join("\n"));
+  assert(warning?.includes("the repository is not held"), h.warnings.join("\n"));
+});
+
+Deno.test("fleet backoff - a release re-read without a body string is a failed release, never an edit", async () => {
+  const h = lookup(ADMIN_REFUSALS(48), BODY, false, false, {
+    viewResponse: "{}",
+  });
+  const result = await h.scan();
+  assertEquals([...result.backedOff.keys()], []);
+  const release = result.released.get(REPO);
+  assertEquals(release?.outcome, "failed");
+  assert(
+    release?.cause?.includes("expected a string body"),
+    String(release?.cause),
   );
-  assertEquals(tally, { count: 0, repositoryCount: 0, actionScoped: 48 });
+  assertEquals(h.edits, []);
+  assertEquals(h.body(), BODY);
+  assert(
+    h.warnings.some((w) => w.includes("expected a string body")),
+    h.warnings.join("\n"),
+  );
+});
+
+Deno.test("fleet backoff - a released tally is replayed from the cache inside the recheck window with no gh call", async () => {
+  const h = lookup(ADMIN_REFUSALS(48));
+  const cache = createFleetDiagnosticCache();
+  const first = await h.scanAt(NOW, cache);
+  assertEquals(first.released.get(REPO)?.outcome, "released");
+  const callsAfterFirst = h.calls.length;
+  const replay = await h.scanAt(NOW + 599, cache);
+  assertEquals(replay.released.get(REPO), first.released.get(REPO));
+  assertEquals(h.calls.length, callsAfterFirst, "no gh call inside the window");
+  assertEquals(h.edits.length, 1);
+  assertEquals(h.warnings, []);
+});
+
+Deno.test("fleet backoff - after the window a failed search replays the last good release and says so", async () => {
+  const options: LookupOptions = {};
+  const h = lookup(ADMIN_REFUSALS(48), BODY, false, false, options);
+  const cache = createFleetDiagnosticCache();
+  const first = await h.scanAt(NOW, cache, 600);
+  assertEquals(first.released.get(REPO)?.outcome, "released");
+  options.searchError = "HTTP 500: Server Error";
+  const later = await h.scanAt(NOW + 601, cache, 600);
+  assertEquals([...later.backedOff.keys()], []);
+  assertEquals(later.released.get(REPO), first.released.get(REPO));
+  assertEquals(h.edits.length, 1);
+  assert(
+    h.warnings.some((w) =>
+      w.includes("HTTP 500") && w.includes("keeping the last good result")
+    ),
+    h.warnings.join("\n"),
+  );
+});
+
+Deno.test("fleet backoff - a later breach and a second action release keep the first release record", async () => {
+  const first = lookup(ADMIN_REFUSALS(48));
+  assertEquals((await first.scan()).released.get(REPO)?.outcome, "released");
+  const record1 =
+    "**Back-off released** at 2027-01-15T08:00:00.000Z: 48 admin-only repair " +
+    "refusals scoped to their action, 0 repository or unknown failures " +
+    "(threshold 3). The marker comments remain as evidence. The removed " +
+    "explanation was:\n" +
+    "> **Backed off** at 2027-01-15T08:00:00.000Z: 3 fast failures across " +
+    "the fleet in the last 24 h (threshold 3). Every host now skips " +
+    "acme/widgets until this issue is closed.";
+  const released = `${formatRepoFastFailureTallyBody(REPO, POLICY)}\n\n${record1}`;
+  assertEquals(first.body(), released);
+
+  // A later threshold breach prepends the back-off in front of the tally
+  // body, as recordRepoFastFailureTally's step 5 does. The tally marker stays
+  // third, so the lookup still recognises the ordinary back-off.
+  const reBackedOff = `${formatRepoFastFailureMarker(REPO)}\n\n` +
+    "**Backed off** at 2027-01-15T09:00:00.000Z: 48 fast failures across " +
+    "the fleet in the last 24 h (threshold 3). Hosts recheck the tally " +
+    "before skipping acme/widgets: proven action refusals can release this " +
+    "hold, which removes this back-off from the body and appends a release " +
+    "record quoting it; the marker comments and any such release record " +
+    "remain as evidence." +
+    `\n\n${released}`;
+  const second = lookup(ADMIN_REFUSALS(48), reBackedOff);
+  const result = await second.scanAt(NOW + 3600);
+  assertEquals(result.released.get(REPO)?.outcome, "released");
+  assertEquals(second.edits.length, 1);
+  assertEquals(
+    second.body(),
+    `${formatRepoFastFailureTallyBody(REPO, POLICY)}\n\n${record1}\n\n` +
+      "**Back-off released** at 2027-01-15T09:00:00.000Z: 48 admin-only " +
+      "repair refusals scoped to their action, 0 repository or unknown " +
+      "failures (threshold 3). The marker comments remain as evidence. The " +
+      "removed explanation was:\n" +
+      "> **Backed off** at 2027-01-15T09:00:00.000Z: 48 fast failures across " +
+      "the fleet in the last 24 h (threshold 3). Hosts recheck the tally " +
+      "before skipping acme/widgets: proven action refusals can release this " +
+      "hold, which removes this back-off from the body and appends a release " +
+      "record quoting it; the marker comments and any such release record " +
+      "remain as evidence.",
+  );
+  assertEquals(second.posted, []);
 });
 
 Deno.test("describeRepoFastFailureBackOffs - the cycle line names the released hold", async () => {

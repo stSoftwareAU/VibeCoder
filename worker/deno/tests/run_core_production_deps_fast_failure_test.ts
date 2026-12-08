@@ -316,7 +316,6 @@ Deno.test("fast-failure deps - findNextIssue releases an action-only legacy back
         diagnostic.body = args[args.indexOf("--body") + 1]!;
         return "";
       }
-      if (args[0] === "issue" && args[1] === "comment") return "";
       throw new Error(`unexpected scan request: ${args.join(" ")}`);
     };
     _setGhSpawnRunner(async (args) => ({

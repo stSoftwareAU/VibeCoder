@@ -792,7 +792,7 @@ export interface FleetReleaseRef extends FleetDiagnosticRef {
   repositoryCount: number;
   threshold: number;
   outcome: ActionScopedTallyReleaseOutcome;
-  /** The gh error behind a `failed` or `released-without-comment` outcome. */
+  /** The redacted gh error behind a `failed` outcome. */
   cause?: string;
 }
 
@@ -863,7 +863,9 @@ export interface FleetDiagnosticLookupResult {
   failedOwners: string[];
   /**
    * Repositories whose ordinary back-off proven action refusals lifted, keyed
-   * by `owner/repo`. Never in `backedOff`; the summary line names them.
+   * by `owner/repo`. Such a tally does not hold its repository, but another
+   * open diagnostic for the same repository can still hold it, in which case
+   * the repository also appears in `backedOff`. The summary line names them.
    */
   released: Map<string, FleetReleaseRef>;
 }
@@ -927,10 +929,12 @@ function parseFleetSearchRows(raw: string): FleetSearchRow[] | null {
  * One `gh search` per owner per `recheckSeconds`, plus bounded comment reads
  * for matched fleet tallies, cached across calls within a process. For each
  * tally whose ordinary back-off proven action refusals have lifted, a fresh
- * lookup also makes one body re-read, one body edit and one release comment
- * ({@link releaseActionScopedTallyBackOff}); the repository is not held by
- * such a tally in any outcome, and the outcome is kept in `released`. A
- * failed lookup never throws: it falls back to the last good
+ * lookup also makes one body re-read and, when the body is unchanged, one
+ * body edit that appends a release record ({@link releaseActionScopedTallyBackOff});
+ * such a tally does not hold its repository in any outcome, and the outcome
+ * is kept in `released`. A failed release is retried at the first lookup
+ * after the recheck window, because a successful search is cached as good
+ * for that long. A failed lookup never throws: it falls back to the last good
  * result when one exists, or reports the owner's fleet state as unknown.
  *
  * A failure is a degraded-but-continuing case (only this host's own back-offs
@@ -1034,34 +1038,26 @@ export async function lookupFleetDiagnosticBackOffs(
                     ghFn: options.ghCommandFn,
                     now,
                   });
-                  if (release.outcome !== "not-applicable") {
-                    ownerReleased.push({
-                      repo: row.backedOffRepo,
-                      diagnosticRepo: row.diagnosticRepo,
-                      diagnosticIssue: row.number,
-                      actionScoped: tally.actionScoped,
-                      repositoryCount: tally.repositoryCount,
-                      threshold: policy.threshold,
-                      outcome: release.outcome,
-                      ...(release.cause === undefined
-                        ? {}
-                        : { cause: release.cause }),
-                    });
-                    if (
-                      release.outcome === "failed" ||
-                      release.outcome === "released-without-comment"
-                    ) {
-                      options.warn(
-                        `repo-fast-failure tally ${row.diagnosticRepo}#${row.number}: ` +
-                          `fleet back-off release ${
-                            release.outcome === "failed"
-                              ? "not applied"
-                              : "comment not posted"
-                          } (${row.backedOffRepo}): ${release.cause} — the ` +
-                          `repository is not held, and the release is retried ` +
-                          `on the next fleet lookup`,
-                      );
-                    }
+                  ownerReleased.push({
+                    repo: row.backedOffRepo,
+                    diagnosticRepo: row.diagnosticRepo,
+                    diagnosticIssue: row.number,
+                    actionScoped: tally.actionScoped,
+                    repositoryCount: tally.repositoryCount,
+                    threshold: policy.threshold,
+                    outcome: release.outcome,
+                    ...(release.cause === undefined
+                      ? {}
+                      : { cause: release.cause }),
+                  });
+                  if (release.outcome === "failed") {
+                    options.warn(
+                      `repo-fast-failure tally ${row.diagnosticRepo}#${row.number}: ` +
+                        `fleet back-off release not applied (${row.backedOffRepo}): ` +
+                        `${release.cause} — the repository is not held, and the ` +
+                        `release is retried at the first fleet lookup after the ` +
+                        `${recheck}-second recheck window`,
+                    );
                   }
                 }
                 continue;
@@ -1268,14 +1264,10 @@ function describeFleetRelease(ref: FleetReleaseRef): string {
   switch (ref.outcome) {
     case "released":
       return `fleet back-off released — ${counts}${pointer}`;
-    case "released-without-comment":
-      return `fleet back-off released — ${counts}; release comment not posted: ${ref.cause}${pointer}`;
     case "skipped":
       return `fleet back-off not applied — ${counts}; release skipped: tally body changed${pointer}`;
     case "failed":
       return `fleet back-off not applied — ${counts}; release write pending: ${ref.cause}${pointer}`;
-    case "not-applicable":
-      return `fleet back-off not applied — ${counts}${pointer}`;
   }
 }
 
