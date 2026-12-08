@@ -22,16 +22,22 @@ const BODY = `${formatRepoFastFailureMarker(REPO)}\n\n**Backed off** at ${
   formatRepoFastFailureTallyBody(REPO, POLICY)
 }`;
 
-function event(phase: string | undefined, reason: string, author = "vibe-bot") {
+function event(
+  phase: string | undefined,
+  reason: string,
+  author = "vibe-bot",
+  ageSeconds = 10,
+) {
+  const at = new Date((NOW - ageSeconds) * 1000).toISOString();
   const marker = formatFastFailureCommentMarker({
     host: "host-a",
-    at: new Date((NOW - 10) * 1000).toISOString(),
+    at,
     issue: `${REPO}#7`,
   });
   return {
     body: `${marker}\n${phase ? `${phase} after 12s: ` : ""}${reason}`,
     user: { login: author },
-    created_at: new Date((NOW - 10) * 1000).toISOString(),
+    created_at: at,
   };
 }
 
@@ -134,6 +140,20 @@ Deno.test("fleet backoff - malformed or incomplete evidence cannot clear a hold"
   // Complete, valid evidence is the allowed control for the same hold.
   assertEquals([
     ...(await lookup([admin, admin, admin]).scan()).backedOff.keys(),
+  ], []);
+});
+
+Deno.test("fleet backoff - a genuine hold does not lapse with the window; fewer old events release it", async () => {
+  const old = POLICY.windowSeconds + 3600;
+  const admin = event("admin_only_repair", "HTTP 404: Not Found");
+  const setup = () => event("setup", "clone failed", "vibe-bot", old);
+  const held = Array.from({ length: POLICY.threshold }, setup);
+  assertEquals([
+    ...(await lookup([admin, ...held]).scan()).backedOff.keys(),
+  ], [REPO]);
+  const fewer = held.slice(0, POLICY.threshold - 1);
+  assertEquals([
+    ...(await lookup([admin, ...fewer]).scan()).backedOff.keys(),
   ], []);
 });
 
