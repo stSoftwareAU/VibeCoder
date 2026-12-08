@@ -43,6 +43,7 @@ See also: [Manager-worker contract](MANAGER-WORKER-CONTRACT.md) for how the mana
   - [Codebase Map](#codebase-map)
 - [Batch API: considered and not wired](#batch-api)
   - [Why it was rejected](#why-it-was-rejected)
+  - [When to reopen this decision](#when-to-reopen-this-decision)
   - [What remains in the code](#what-remains-in-the-code)
 - [Token Usage & Cost Tracking](#token-usage--cost-tracking)
   - [Estimated API-equivalent cost and lifecycle ledger](#estimated-api-equivalent-cost-and-lifecycle-ledger)
@@ -136,8 +137,9 @@ a section without a marker, fails `deno test`.
 | [SHA-256 Invalidation](#sha-256-invalidation) | ✅ | ✅ | ✅ | ✅ | — |
 | [Codebase Map](#codebase-map) | ✅ | ✅ | ✅ | ✅ | — |
 | **[Batch API](#batch-api)** | ➖ | ➖ | ➖ | ➖ | Not wired for any provider |
-| [Why it was rejected](#why-it-was-rejected) | ➖ | ➖ | ➖ | ➖ | The async/bounded-run mismatch is the worker's, not a vendor's |
-| [What remains in the code](#what-remains-in-the-code) | ➖ | ➖ | ➖ | ➖ | Offline estimation helpers only; nothing calls them at run time |
+| [Why it was rejected](#why-it-was-rejected) | ➖ | ➖ | ➖ | ➖ | No tool loop, metered key and bounded-run mismatches are the worker's, not a vendor's |
+| [When to reopen this decision](#when-to-reopen-this-decision) | ➖ | ➖ | ➖ | ➖ | Reopen only for a no-tool, 24h-tolerant workload on a metered key |
+| [What remains in the code](#what-remains-in-the-code) | ➖ | ➖ | ➖ | ➖ | Nothing — the helpers and `batch-api` command were deleted (#5855) |
 | **[Token Usage & Cost Tracking](#token-usage--cost-tracking)** | ✅ | ✅ | ✅ | ✅ | Logged with a `provider` id. Codex and DeepSeek usage parses and is priced from the id's own row at the vendor's API-equivalent list price. Gemini's usage now decodes too ([#1938](https://github.com/stSoftwareAU/VibeCoder/issues/1938)), and its ids carry the same API-equivalent rows |
 | [Estimated API-equivalent cost and lifecycle ledger](#estimated-api-equivalent-cost-and-lifecycle-ledger) | ✅ | ✅ | ✅ | ✅ | Shared schema and token-pricing estimate; missing usage or pricing remains explicitly unknown for every provider |
 | [Lifecycle outcomes and gated success](#lifecycle-outcomes-and-gated-success) | ✅ | ✅ | ✅ | ✅ | Shared PR observations and classifier; success requires the same pre-merge quality and review evidence regardless of provider |
@@ -2892,6 +2894,8 @@ Cost is driven down instead with cheaper models and lower effort (see
 [Effort-First Routing by Phase](#8-effort-first-routing-by-phase)).
 
 ### When to reopen this decision
+
+> **Applies to:** `claude` ➖ · `codex` ➖ · `gemini` ➖ · `deepseek` ➖ — the conditions are about the worker's workload and billing, not a vendor, so they hold whichever provider runs.
 
 Reopen it only when **all three** hold:
 
