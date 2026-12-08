@@ -264,21 +264,26 @@ Deno.test("withFileLock - the lock file is never seen without its record", async
     // record naming its holder.
     let ownerless = 0;
     let sightings = 0;
-    let watching = true;
+    const observed = Promise.withResolvers<void>();
+    const changes = Deno.watchFs(dir);
+    let observerFailure: unknown;
+    const deadline = setTimeout(() => {
+      observerFailure = new Error(
+        "lock observer did not see the published record",
+      );
+      observed.resolve();
+    }, 5_000);
     // Reads the file the way the lock breaker does, because that is the
     // observation the safety of a break rests on: a present lock file whose
     // record will not parse is what "ownerless" actually means.
     const watcher = (async () => {
-      while (watching) {
-        // A missing-file read can reject without yielding to pending I/O.
-        // Let the holders publish their records instead of starving them in
-        // an endless promise-rejection loop on runtimes with that fast path.
-        await new Promise((resolve) => setTimeout(resolve, 0));
+      for await (const _event of changes) {
         let raw: string;
         try {
           raw = await Deno.readTextFile(lock);
-        } catch {
-          continue; // Between holders; nothing to see.
+        } catch (error) {
+          if (error instanceof Deno.errors.NotFound) continue;
+          throw error;
         }
         sightings++;
         try {
@@ -287,20 +292,36 @@ Deno.test("withFileLock - the lock file is never seen without its record", async
         } catch {
           ownerless++;
         }
+        observed.resolve();
       }
-    })();
+    })().catch((error) => {
+      observerFailure = error;
+      observed.resolve();
+    });
 
     try {
-      await Promise.all(
+      const results = await Promise.allSettled(
         Array.from(
           { length: 40 },
-          () => withFileLock(lock, () => Promise.resolve(true), { pollMs: 1 }),
+          () =>
+            withFileLock(lock, async () => {
+              // Keep the first holder visible until the observer has read it.
+              await observed.promise;
+              return true;
+            }, { pollMs: 1 }),
         ),
       );
+      if (observerFailure) throw observerFailure;
+      for (const result of results) {
+        if (result.status === "rejected") throw result.reason;
+        assertEquals(result.value, true);
+      }
     } finally {
-      watching = false;
+      clearTimeout(deadline);
+      changes.close();
       await watcher;
     }
+    if (observerFailure) throw observerFailure;
 
     assertEquals(ownerless, 0, "a lock file was visible without its record");
     assert(sightings > 0, "the watcher never saw the lock file at all");

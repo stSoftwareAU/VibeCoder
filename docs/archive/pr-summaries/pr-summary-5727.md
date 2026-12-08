@@ -1,251 +1,220 @@
 ## Summary
 
-A repository-admin finding's repair (`admin_only_repair`) now checks read-only
-before it writes. A refusal is scoped to that finding and no longer backs off
-the whole repository. Old fleet-wide tally markers are not filtered and the
-claim scan has no test, so part of the issue is still open.
-
-Part of #5727.
-
-- `repairAdminOnlyFinding` (`worker/deno/lib/admin_only_finding.ts`) runs five
-  steps:
-  1. A read-only plan. If nothing needs changing, the finding closes as already
-     holding, with the plan as evidence. If the plan is refused (a surface read
-     fails 403/404, or the finding's own step is held), the refusal becomes a
-     blocker: `token-lacks-admin` when the token's role is below what is needed,
-     otherwise `read-refused`. Its fingerprint covers the finding, the role (or
-     `unreadable`) and the refused reads. No write is sent.
-  2. A read-only check of the token's role (`repos/{repo}` permissions, mapped
-     by `roleFromPermissions`). A ruleset finding needs `RULESET_CAPABLE` (now
-     exported from `worker_token_privilege_scanner.ts`); any other finding needs
-     `admin`.
-  3. A dedup check against the blockers the worker already recorded.
-  4. The write.
-  5. A fresh read-only plan to verify the write.
-- A refused write is diagnosed with read-only GETs into one blocker kind:
-  `token-lacks-admin`, `ruleset-inherited`, `stale-ruleset-id`,
-  `rulesets-unsupported`, `ruleset-missing` or `write-refused`. For an
-  organisation ruleset, the diagnosis also reads `orgs/{owner}/rulesets/{id}`
-  and notes whether the token can see it.
-- `issue_worker.ts` records a new blocker once, as a marker comment on the
-  finding, and fails as `repo-config` on the `failed-once` ladder. On later
-  claims it reads back only its own markers from the last seven days. If the
-  fingerprint (finding, token role, and the planned writes or refused reads) is
-  unchanged, it sends no write and ends as an expected skip.
-- `isFastFailure` (`repo_fast_failure_tracker.ts`) never counts an
-  `admin_only_repair` phase. The release path now passes `phase`. `pruneEvents`
-  drops `admin_only_repair` events that are already on disk, so a local back-off
-  they caused clears on read.
+Complete ruleset diagnosis for admin-only repairs and release stale admin-action
+repository holds through the existing repair, tally and production selection
+paths. An inherited ruleset whose organisation read is refused is now read
+through the repository endpoint, so a supported repository-level supplement can
+still be applied and verified. Protection, failure evidence and genuine
+repository holds are preserved. A released legacy tally issue's body still reads
+as backed off, so this is Part of #5727.
 
 ## Spec
 
 ### Intent and Rationale
 
-- The 404 is GitHub's answer to a non-admin ruleset write. The fleet also files
-  a finding when the worker token can edit rulesets
-  (`BP-WORKER-TOKEN-CAN-EDIT-RULESETS`). So the fix detects a token without
-  admin rights and records it; it never escalates privilege or weakens a rule.
-- The refusal belongs to the one finding issue, which already has its own
-  `failed-once` ladder. Counting it as a repository fast failure froze unrelated
-  work, so the phase is now excluded rather than given another retry loop.
+- PR #5800 (`c10d98c0f517f9125f881a4191d77dcfa086e946`) already delivered
+  read-first repair, verified completion, durable blockers and local action
+  scoping. This diff completes ruleset diagnosis and fleet tally recovery.
+- HTTP 403/404 alone cannot establish missing settings, plan support or token
+  visibility. Ambiguous refusals stay blocked and name the observed evidence.
+- Reuse the hardener and comment-page reader. A separate retry loop would
+  duplicate their capability, trust and eligibility checks.
 
 ### Essential Design Decisions
 
-- **Dedup key:** a SHA-256 over the finding id, the token's role and each
-  planned write's method, endpoint and body. The planned body echoes the current
-  ruleset, so a change to the rulesets or the token's access produces a new
-  fingerprint and a new attempt.
-- **Seven-day expiry:** a change the plan cannot see (rulesets becoming
-  available on the plan, an organisation ruleset removed) is rechecked with at
-  most one write a week (`ADMIN_REPAIR_BLOCKER_RECHECK_DAYS`).
-- **Marker trust:** a blocker marker counts only as the exact first line of a
-  comment written by the worker's own login. A forged or quoted marker cannot
-  suppress a write.
-- **Truthful reporting:** a newly diagnosed blocker is still a failure on the
-  ladder. Only an unchanged blocker is an expected skip, and its reason names
-  the blocker kind. A refused read during planning is recorded and deduplicated
-  the same way.
+- The repair planner requires complete ruleset and effective branch-rule pages
+  (20 pages of 30 each) and refreshes stale references once. An organisation
+  ruleset is read at `orgs/{org}/rulesets/{id}`, then once at
+  `repos/{repo}/rulesets/{id}` if that is refused; both causes are kept when
+  both fail. Organisation endpoints are never written.
+- `isActionScopedFailurePhase` owns phase classification; `tallyBackOffApplies`
+  owns fleet hold reclassification. An ordinary tally hold is released only with
+  complete trusted action evidence and fewer remaining repository/unknown events
+  than the threshold. Clone-corruption holds and unknown/incomplete evidence
+  stay blocked. A repeat clone corruption on an ordinary tally back-off puts its
+  own explanation first, so its hold no longer depends on the tally evidence
+  (Issue #2958).
+- Legacy markers and local record shapes stay readable; action history is kept
+  within its existing expiry, separately from repository events.
+- The `file_lock_test.ts` observer correction is kept because an earlier full
+  gate exposed its scheduling-dependent failure.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@88e3a904696e — since
+- Intent revalidation: clear — reviewed main@8e087310eaef — since
   2026-12-02T05:50:50Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
-  delivered by this issue. Classification: **actionable**.
-- The owner's 5 December comment: all 48 tally markers in the affected
-  repository came from the same admin finding. The owner marked that finding
-  `needs-human` and closed the stale fleet back-off by hand.
-- The fleet-wide tally markers record only host, time and issue number, not the
-  phase. Already-filed markers are therefore not filtered; this change only
-  stops new ones being filed.
+  delivered by this issue. Classification: **partially superseded** by PR #5800.
+- The owner's recurrence report describes 48 admin-finding tally comments. Tests
+  use synthetic REST fixtures; no live settings write or fleet measurement was
+  performed, and the historical production 404's cause remains unestablished.
+- The repository-endpoint fallback relies on GitHub's documented
+  `includes_parents` default for `GET /repos/{owner}/{repo}/rulesets/{id}`; it
+  was not observed against a live inherited ruleset.
 
 ## Evidence
 
-Backend only, with no UI files. The behaviour is covered by the tests below and
-the full gate.
+Backend/CLI change. Fixtures follow GitHub's
+[repository rules API](https://docs.github.com/en/rest/repos/rules) and
+[organisation rulesets API](https://docs.github.com/en/rest/orgs/rules). Issue
+provenance checked: #5727 — Self-heal inaccessible repository-admin repairs
+without repeatedly failing or freezing unrelated work; #2958 — A second clone
+corruption within 24 h backs the repo off and escalates on its diagnostic issue.
 
 ```mermaid
 flowchart TD
-    A[Admin finding claimed] --> P{Read-only plan}
-    P -->|read refused| R{Fingerprint over refused reads recorded?}
-    R -->|yes| S
-    R -->|no| RB[Blocker read-refused or token-lacks-admin: marker comment, no write]
-    P -->|nothing to change| H[Close: already holds, with plan as evidence]
-    P -->|step planned| C{Token role read-only}
-    C --> F{Fingerprint recorded by worker in last 7 days?}
-    F -->|yes| S[Expected skip: no write, no comment]
-    F -->|no| K{Role capable?}
-    K -->|no| B[Blocker token-lacks-admin: marker comment, repo-config failure]
-    K -->|yes| W[Write]
-    W -->|refused| D[Diagnose with read-only GETs: marker comment, repo-config failure]
-    W -->|applied| V{Fresh read-only plan}
-    V -->|clean| OK[Close finding, verified]
-    V -->|still planned| E[Plain Error: worker fault]
-    B & D & RB --> X[Never a repository fast failure]
+    F[Admin finding] --> R[Complete read-only plan and capability check]
+    R -->|Org read refused| P[Repository ruleset read]
+    P --> R
+    R -->|Required value observed| C[Verified completion]
+    R -->|Unavailable or insufficient authority| B[Deduplicated finding blocker]
+    R -->|Authorised scoped change| W[Write and read again]
+    W -->|Required value observed| C
+    W -->|Refused or unverified| B
+    T[Complete trusted fleet tally] --> S{Evidence explains hold}
+    S -->|Action events caused threshold| E[Independent work eligible]
+    S -->|Repository, unknown or incomplete| H[Keep repository hold]
 ```
 
 ## Acceptance Criteria
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — Inspect existing admin repair and repository backoff paths;
+- **met** — Inspect existing admin repair and repository backoff paths;
   determine whether the ruleset is missing, inherited, stale ID, endpoint
   unsupported or token lacks authorised admin access. Use read-only capability
   checks and supported repo/org ruleset paths; no privilege escalation or weaker
-  rules. — evidence:
-  `worker/deno/tests/admin_only_finding_test.ts::repairAdminOnlyFinding #5727 - a token below the needed role is blocked before any write`,
-  `::a refused PUT of a ruleset that is gone is a stale-ruleset-id`,
-  `::a refused PUT of an organisation ruleset is ruleset-inherited`,
-  `::a refused POST of a ruleset names an unsupported endpoint or a missing ruleset`,
-  `::an inherited ruleset is checked read-only on the organisation ruleset path`
-  — reviewer: partial — reason: the per-cause diagnosis runs only after a
-  refused write; a refusal during the read-only plan is recorded as the generic
-  `read-refused` (or `token-lacks-admin`), naming the refused reads but not run
-  through the missing/stale/unsupported diagnosis
+  rules. — evidence: `worker/deno/tests/admin_ruleset_recovery_test.ts` and
+  `worker/deno/tests/admin_only_finding_test.ts` — reviewer: partial — reason:
+  the reviewer's gap (an inherited ruleset readable only at the repository path
+  blocked the plan) was fixed after review by the repository-endpoint fallback;
+  `admin_ruleset_recovery_test.ts::a repository read of an inherited ruleset supplements it when the organisation read is refused`
+  failed before the fix and passes now
 - **met** — Reconcile already-correct settings as completed only with evidence;
   if a supported authorised repair exists, apply and verify it. If external
   authority is missing, record precise blocker, deduplicate and recheck when
   state changes, avoiding identical failed writes or agent turns. — evidence:
-  `worker/deno/tests/admin_only_finding_test.ts::repairAdminOnlyFinding #5727 - a setting that already holds is verified by a read-only plan and never written`,
-  `::a repair is verified by a fresh read-only plan`,
-  `::a recorded fingerprint sends no write; a changed plan does`,
-  `::a refused read-only plan is a recorded blocker, skipped while unchanged`,
-  `::a refused surface read in the plan names it; an unreadable role is still a blocker`,
-  `worker/deno/tests/issue_worker_test.ts::workOnIssue #5727 - a blocker the worker recorded is passed to the repair; unchanged is an expected skip with no comment`
-  — reviewer: met
+  `worker/deno/tests/admin_ruleset_recovery_test.ts` (observed correct settings,
+  authorised repair, blocked verification, deduplication, restored authority,
+  repository-read supplement) — reviewer: partial — reason: the reviewer's only
+  gap was the same organisation-read block, fixed after review as above
 - **partial** — Scope backoff to the affected action/repository as appropriate;
   automatically clear stale backoff after verified recovery, keep unrelated
   eligible work progressing without bypassing required review policy. Retain
   failure evidence and truthful health reporting. — evidence:
-  `worker/deno/tests/run_core_production_deps_fast_failure_test.ts::fast-failure deps - a released admin_only_repair unknown outcome is never counted or tallied (Issue #5727)`,
-  `worker/deno/tests/repo_fast_failure_tracker_test.ts::loadRepoFastFailureStates - admin-repair events recorded before Issue #5727 no longer back off`
-  — reviewer: partial — reason: fleet-wide tally markers that are already filed
-  carry no phase and are not filtered, so a fleet back-off they raised clears
-  only when its tally issue is closed; local stale events are dropped on read
-  rather than on a verified recovery
-- **partial** — Add deterministic tests of missing/inherited rulesets, 404/403,
+  `worker/deno/tests/repo_fast_failure_recovery_test.ts`,
+  `worker/deno/tests/repo_fast_failure_tracker_test.ts`,
+  `worker/deno/tests/run_core_production_deps_fast_failure_test.ts` — reviewer:
+  partial — reason: remaining: a released action-only tally issue keeps its
+  "backed off" body and the cycle health line drops it, so health reporting for
+  the released hold is not yet truthful; release follows reclassified evidence,
+  not a recorded verified repair
+- **met** — Add deterministic tests of missing/inherited rulesets, 404/403,
   already corrected state, repair success, backoff/restart and independent work.
-  Extend existing paths, not another retry loop. — evidence: the tests named
-  above, plus
-  `worker/deno/tests/repo_fast_failure_tracker_test.ts::recordRepoFastFailure - admin-repair events do not touch other repositories or setup counts (Issue #5727)`
-  and
-  `worker/deno/tests/issue_worker_wiring_test.ts::adminRepairDeps #5727 - harden(apply=false) sends no write and harden(apply=true) sends one`
-  — reviewer: partial — reason: independent work is tested at the tracker and
-  release path, not through the claim scan (`findNextIssue`); the phase
-  pass-through and 403 diagnosis tests the reviewer asked for were added after
-  its review
-- **unrequested** — the `docs/USAGE.md` sentence on repository-admin findings
-  was reworded — reviewer: unrequested — reason: a code change owes a docs
-  change; after review it was reworded again to keep the `failed-once` ladder
-  for a newly diagnosed blocker
+  Extend existing paths, not another retry loop. — evidence:
+  `worker/deno/tests/admin_ruleset_recovery_test.ts`,
+  `worker/deno/tests/repo_fast_failure_recovery_test.ts`,
+  `worker/deno/tests/run_core_production_deps_fast_failure_test.ts` — reviewer:
+  met
+- **unrequested** — Rewrite of the file-lock publication test observer —
+  reviewer: unrequested — reason: an earlier full gate exposed its
+  scheduling-dependent fixture; ownerless/sighting assertions are retained
+- **unrequested** — The finding-repair path keeps a ruleset/branch-rule 404 as
+  a failed read — reviewer: unrequested — reason: needed so the planner never
+  treats an unread ruleset as absent ("no weaker rules"); the setup-wide pass
+  (no `onlyKinds`) keeps the Issue #2626 rule that a 404 is an absent surface,
+  pinned by `admin_ruleset_recovery_test.ts::the setup-wide pass treats a
+  ruleset 404 as an absent surface`
+- **unrequested** — `approvalOnly` plan option for the approval finding —
+  reviewer: unrequested — reason: the approval repair preserves other rules and
+  merge methods instead of also forcing squash-only
+- **unrequested** — `readSurface` `missingIsAbsent` parameter — reviewer:
+  unrequested — reason: dead parameter; removed after review
+- **unrequested** — Fleet marker parser anchored to line one with sanitised
+  fields — reviewer: unrequested — reason: the added `phase=` field must not be
+  forged by quoted markers
+- **unrequested** — Local sidecar keeps action events beside repository events —
+  reviewer: unrequested — reason: retains failure evidence without counting it
+  towards repository back-off
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — Every changed call site needs a test: the production `apply`
-  and `readGitHub` wiring was untested — evidence:
-  `worker/deno/lib/issue_worker_wiring.ts` — reason: fixed in this diff
-  (`adminRepairDeps` is extracted and tested in
-  `worker/deno/tests/issue_worker_wiring_test.ts`)
-- **violation** — Every changed call site needs a test: the
-  `phase: outcome.phase` pass-through was untested — evidence:
-  `worker/deno/lib/run_core_production_deps.ts:6055` — reason: fixed in this
-  diff (release-path tests in
-  `worker/deno/tests/run_core_production_deps_fast_failure_test.ts` fail without
-  the line, observed red)
-- **violation** — Prose about the PR's own change: "until the repository's state
-  or the token's access changes" over-claimed what the fingerprint covers —
-  evidence: `docs/USAGE.md:475` — reason: fixed in this diff (reworded to the
-  planned write or the token's role, plus the seven-day expiry the code now
-  applies)
-- **violation** — Every outcome of a branch you add needs a test: non-NotFound
-  ruleset read, Permission on the list, non-ruleset refusal, apply-stage
-  non-refusal and `maintain` were untested — evidence:
-  `worker/deno/lib/admin_only_finding.ts:376` — reason: fixed in this diff (five
-  tests added to `worker/deno/tests/admin_only_finding_test.ts`)
-- **violation** — Nothing exists only for a test to read: `ACTION_SCOPED_PHASES`
-  was exported for one assertion — evidence:
-  `worker/deno/tests/repo_fast_failure_tracker_test.ts:1326` — reason: fixed in
-  this diff (the constant is now module-private and the assertion is gone)
-- **violation** — DRY: the unchanged-blocker lookup was copied into the new
-  planning-stage path — evidence: `worker/deno/lib/admin_only_finding.ts` —
-  reason: fixed in this diff (`unchangedBlocker` helper; found by a re-review of
-  commit 49e580637)
-- **violation** — Every outcome needs a test: the new `read-refused` kind had no
-  parse round-trip — evidence: `worker/deno/tests/admin_only_finding_test.ts` —
-  reason: fixed in this diff (added to the `parseAdminRepairBlocker` test)
-- **violation** — A code change owes a docs change: this summary did not name
-  `read-refused` or the organisation read — evidence:
-  `docs/archive/pr-summaries/pr-summary-5727.md` — reason: fixed in this diff
-- **clean** — the reviewer checked these and found them compliant: the
-  persisted-data shape (old-shape events seeded), the marker read as a gate over
-  text (anchored first line, own login only, quoted and hostile-length cases),
-  regex vetting, fail-loud error handling, log levels, DRY (`RULESET_CAPABLE`
-  and `roleFromPermissions` reused), Australian English, insertion points, docs
-  updates, commit safety. The fixes above were not re-reviewed.
+- **violation** — Dead `missingIsAbsent` parameter and a `readSurface` doc
+  comment the code did not deliver — evidence:
+  `worker/deno/lib/repo_settings_harden.ts:1824` — reason: fixed in this diff
+- **violation** — Module header claimed every ruleset 404 is kept as failed
+  evidence — evidence: `worker/deno/lib/repo_settings_harden.ts:71` — reason:
+  fixed in this diff
+- **clean** — No named-but-absent tests, no workflow change, no insertion
+  splitting a doc comment from its item, fail-loud handling of missing/malformed
+  tally evidence, anchored marker parsing with quoted look-alike and hostile-run
+  tests, legacy persisted shapes read and tested, temp-dir hygiene, Australian
+  English, `isActionScopedFailurePhase` as the single phase owner, no test-only
+  production members; edited expectations in `admin_only_finding_test.ts` and
+  `run_core_production_deps_fast_failure_test.ts` still go red without their
+  code
 
 ## Test Plan
 
-- Added the `#5727` tests in `worker/deno/tests/admin_only_finding_test.ts`
-  (19), `worker/deno/tests/issue_worker_test.ts` (4),
-  `worker/deno/tests/issue_worker_wiring_test.ts` (2),
-  `worker/deno/tests/repo_fast_failure_tracker_test.ts` (3) and
-  `worker/deno/tests/run_core_production_deps_fast_failure_test.ts` (4:
-  `admin_only_repair` with `unknown` and `zero_output`, plus `setup` controls).
-- Edited existing tests:
-  - The `admin_only_finding_test.ts` tests now use the new deps shape (`harden`
-    with `apply`, `readGitHub`, `knownBlockers`).
-  - "applies only the finding's own setting (Issue #4298)" now asserts that
-    every `harden` call names only the finding's kind, not a single call,
-    because the repair now plans, applies and verifies. The behaviour it guards
-    is unchanged.
-  - The #4442 refusal and worker-fault tests still decide
-    `RepoAdminRefusalError` against plain `Error`. The refusal now surfaces at
-    the read-only plan, and the new "an apply failure that is not a refusal is a
-    plain Error" test covers the write stage.
-  - The `repairReporting` helper in `issue_worker_test.ts` uses the new
-    signature and keeps every assertion.
-- **Red run:** with main's `repo_fast_failure_tracker.ts` and
-  `run_core_production_deps.ts` restored and the new tests kept, 5 failed and 64
-  passed. The 5 failures are every `admin_only_repair` case; the `setup`
-  controls passed. The admin-repair tests do not type-check against main,
-  because the repair's signature changed.
-- **Targeted:** `deno task test:unit` on the touched test files passed with 0
-  failed.
-- **Full gate:** `./quality.sh < /dev/null` passed with skipped checks
-  (`config integration` skipped for lack of `.config.json`, `checkov` not
-  installed) on head 647f03acc. The planning-stage blocker commits after it were
-  not run through the full gate here; the worker re-runs it.
-- **Guards on the new path:** the unchanged-blocker skip keeps the existing
-  expected-skip handling (`merged_pr_precheck` shape) and skips the write, the
-  close and the comment. A newly diagnosed blocker keeps the
-  `REPO_ADMIN_REFUSED` classification and the ladder.
-- **Planning-stage blocker:** three tests cover the refused read-only plan
-  (recorded, unchanged skip, changed role, refused surface read, unreadable
-  role) plus the organisation-path read. Targeted run of the five touched test
-  files: 285 passed, 0 failed. Not red-checked against the previous head.
-- **Not done:** a claim-scan (`findNextIssue`) test; filtering fleet tally
-  markers already filed; running the per-cause diagnosis on a planning-stage
-  refusal. The spec and standards reviewers re-reviewed commit 49e580637 (the
-  planning-stage blocker and organisation read); the fixes they asked for were
-  not re-reviewed.
+- Full `deno task test:unit` on `c82a756b7` (before the final fallback edit):
+  parallel pass **38,343 passed, 0 failed**; serial pass **975 passed, 0
+  failed**.
+- After the final edit, `deno task test:unit` over
+  `worker/deno/tests/admin_ruleset_recovery_test.ts`,
+  `worker/deno/tests/admin_only_finding_test.ts`,
+  `worker/deno/tests/repo_settings_harden_test.ts`,
+  `worker/deno/tests/setup_repo_settings_harden_test.ts` and
+  `worker/deno/tests/setup_repo_settings_audit_close_test.ts`: **261 passed, 0
+  failed**. `deno fmt --check`, `deno lint` and `deno check` on the changed
+  files passed.
+- New test
+  `admin_ruleset_recovery_test.ts::a repository read of an inherited
+  ruleset supplements it when the organisation read is refused`
+  failed before the fallback (`ruleset-inherited … HTTP 403`) and passes after.
+  The unchanged "unavailable organisation settings stay blocked…" test is the
+  negative control: with both reads refused it still blocks and names
+  `GET orgs/repair-tests/rulesets/7` and the HTTP 403.
+- Earlier changes keep their coverage: stale/missing IDs, inherited protection,
+  ambiguous 403/404 and plan limits (`admin_ruleset_recovery_test.ts`,
+  `admin_only_finding_test.ts`); restart recovery, clone holds and incomplete
+  evidence (`repo_fast_failure_recovery_test.ts`); temporary-store history
+  (`repo_fast_failure_tracker_test.ts`); persisted tally state and independent
+  issue selection (`run_core_production_deps_fast_failure_test.ts`).
+  `repo_fast_failure_issue_test.ts` moved its fake to
+  `worker/deno/tests/support/repo_fast_failure_github.ts` and replaced a mocked
+  edit-call assertion with stored-state assertions. `file_lock_test.ts` retains
+  its forty contenders and ownerless/sighting assertions.
+- Review fixes: `repo_fast_failure_recovery_test.ts::a repeat clone corruption
+  on an action-released tally holds the repository` seeds an ordinary back-off
+  with action-only comments, runs `escalateRepeatCloneCorruption` and asserts
+  the lookup still holds the repository (it failed before the fix: the body
+  was left unchanged). `admin_ruleset_recovery_test.ts::the setup-wide pass
+  treats a ruleset 404 as an absent surface` runs `hardenRepo` with no
+  `onlyKinds` against a 404 on the rulesets list, a ruleset detail and the
+  branch rules, asserting no failed ruleset read and no ruleset write (it
+  failed before the fix with a failed `GET repos/…/rulesets`).
+  `repo_fast_failure_recovery_test.ts::a genuine hold does not lapse with the
+  window; fewer old events release it` seeds an `admin_only_repair` comment and
+  a threshold's worth of setup failures dated before the window, asserting the
+  repository stays held, with one fewer old event as the control that releases
+  it. It fails if the release rule reads the in-window `tally.count` instead of
+  the all-time `repositoryCount`.
+- `admin_only_finding_test.ts` changes `rulesets-unsupported` to `write-refused`
+  where only an ambiguous 403/404 was observed: the issue requires a 403/404
+  alone not to be read as an unsupported endpoint; explicit plan-limit messages
+  are still classified as unsupported.
+- `timeout 900 ./quality.sh < /dev/null` on the final head: completeness, source
+  targets, Mermaid, markdownlint, Semgrep, gitleaks and release-tag ruleset
+  passed; config integration and Checkov skipped; the run then hit the 900 s
+  bound in its Deno test stage before the remaining checks reported.
+
+<!-- vibe-quality-gate-skipped reason="./quality.sh exceeded the 900 s bound in its Deno test stage on the final head; the full unit suite passed separately on the prior commit and the touched suites pass on the head" -->
+
+## Merge verification
+
+Pending: required CI, the full quality gate on the final head and the worker's
+independent verifier.
+
+Not checked: live settings writes, the historical production 404's exact cause,
+production fleet measurement, config integration and Checkov.

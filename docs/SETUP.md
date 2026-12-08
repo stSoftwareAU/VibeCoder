@@ -355,6 +355,35 @@ audit-issue comment or close. Each line then counts `planned` instead of
 `applied` and lists the steps it `would apply`. A subcommand without a dry
 run refuses `--dry-run` rather than ignoring it and writing for real.
 
+**Finding repairs at run time.** A repository-admin finding uses the same
+hardener with the fleet token, scoped to its step. A review-count repair
+preserves merge methods, code-owner review, status checks, signatures and
+bypass actors. It completes only after reading the required value, including
+after a write. The setup-wide pass below still reconciles its broader policy.
+
+The repair planner reads complete ruleset lists and effective branch-rule
+pages (up to 20 pages of 30 for each), and blocks on incomplete or malformed
+responses. Failed reads keep the method, endpoint and id. A detail 404 triggers
+one refresh of the ruleset references and effective branch rules before a
+repair is planned. Organisation sources are read through
+`orgs/{org}/rulesets/{id}`, falling back to the repository's
+`repos/{owner}/{repo}/rulesets/{id}` read (which also serves inherited
+rulesets) when the organisation read is refused, and are never edited by a
+finding repair. When an
+inherited rule lacks the required approval, the planner can supplement it
+with repository-level protection; the existing token must authorise that
+write and a fresh observation must verify it. A 403/404
+alone leaves access or availability unknown; a fresh complete list can
+confirm a vanished id, and GitHub's explicit plan-limit message can identify
+unsupported rulesets on a read or write, even when a later diagnostic read
+succeeds or an earlier read has an ambiguous refusal. Inaccessible settings
+remain blocked. The setup-wide pass reads the same ruleset list, details and
+branch rules but keeps the Issue #2626 rule: a 404 on any of them is an absent
+surface, not a failed read. The finding's
+worker-authored blocker comment is reused while its fingerprint is unchanged
+and younger than seven days; changed read evidence, planned writes or token
+role allow a fresh decision. Historical comments remain after recovery.
+
 For each monitored repository, in order:
 
 1. **CODEOWNERS** — the default `.github/CODEOWNERS` writer runs against the

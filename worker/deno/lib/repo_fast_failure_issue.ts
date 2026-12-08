@@ -12,20 +12,21 @@
  * #2592 — never the worker repository), carrying a machine-readable marker
  * `<!-- VIBE_REPO_FAST_FAILURE_TALLY:<owner/repo> -->`. Every host that
  * records a fast failure for that repository posts one marker comment to
- * it: `<!-- vibe-fast-failure host="…" at="…" issue="…" -->`. The tally is
- * simply how many of those comments, from fleet-authored hosts, fall inside
- * the policy window.
+ * it with host, timestamp, issue and phase. The tally counts repository
+ * failures in the policy window; action refusals retain their own evidence.
  *
- * The module has exactly two states, never more:
+ * The issue body records two stages:
  *
  * - **Tallying** — the issue exists and is collecting marker comments, but
  *   the count has not yet reached the threshold.
- * - **Backed off** — the count reached the threshold, so
+ * - **Back-off recorded** — the count reached the threshold, so
  *   `formatRepoFastFailureMarker` (the same back-off marker
  *   `repo_fast_failure_tracker.ts` already reads via
  *   `lookupFleetDiagnosticBackOffs`, Issue #2955) is added to the body.
- *   Every host then honours the back-off fleet-wide, and closing the issue
- *   releases it.
+ *   Every host honours the back-off fleet-wide. A complete trusted tally
+ *   releases its blocking effect when proven action refusals caused the
+ *   threshold; unknown events and repeat clone corruption retain the hold.
+ *   The issue and its comments remain as evidence; closing it also releases it.
  *
  * A tally-only body (no back-off marker yet) therefore does **not** put the
  * repository in the fleet-wide back-off set — only the second state does.
@@ -49,7 +50,6 @@ import {
   ALERT_DEDUP_JSON_FIELDS,
   type AlertDedupAuthorOptions,
   type AlertDedupRow,
-  parseIssueViewCommentRows,
   selectFleetAuthoredComments,
   selectFleetAuthoredMatches,
 } from "./alert_dedup_authors.ts";
@@ -67,6 +67,7 @@ import { escalateToHuman } from "./needs_human_escalation.ts";
 import { createGhEscalationClient } from "./gh_escalation_client.ts";
 import type { RepoFastFailurePolicy } from "./repo_fast_failure_tracker.ts";
 import type { Logger } from "../types.ts";
+import { fetchIssueCommentPages } from "./issue_comment_pages.ts";
 
 /** Marker prefix; the back-off body carries `<!-- VIBE_REPO_FAST_FAILURE:<repo> -->`. */
 export const REPO_FAST_FAILURE_MARKER_PREFIX = "VIBE_REPO_FAST_FAILURE";
@@ -136,7 +137,7 @@ export function resolveRepoFastFailureTarget(repo: string): string {
 
 /** Characters outside this allowlist cannot appear in a marker attribute. */
 function sanitiseMarkerValue(value: string): string {
-  return (value ?? "").replace(/[^A-Za-z0-9_.:#/-]/g, "-");
+  return (value ?? "").replace(/[^A-Za-z0-9_.:+#/-]/g, "-");
 }
 
 /** One recorded fast-failure comment event. */
@@ -147,32 +148,180 @@ export interface FastFailureCommentEvent {
   at: string;
   /** `<repo>#<issueNumber>` the failed run was claiming. */
   issue: string;
+  /** Absent on legacy comments; unknown phases retain their blocking effect. */
+  phase?: string;
+}
+
+/** An admin repair's refusal belongs to the finding, not the repository. */
+export function isActionScopedFailurePhase(phase: string | undefined): boolean {
+  return phase === "admin_only_repair";
 }
 
 /**
  * The marker a fast-failure tally comment carries.
  *
- * `host` and `issue` are sanitised against an allowlist so neither can break
- * out of the attribute or the comment itself.
+ * Every attribute is sanitised against an allowlist so none can break out
+ * of the attribute or the comment itself.
  */
 export function formatFastFailureCommentMarker(
   e: FastFailureCommentEvent,
 ): string {
   return `<!-- vibe-fast-failure host="${sanitiseMarkerValue(e.host)}" ` +
-    `at="${e.at}" issue="${sanitiseMarkerValue(e.issue)}" -->`;
+    `at="${sanitiseMarkerValue(e.at)}" issue="${
+      sanitiseMarkerValue(e.issue)
+    }"` +
+    (e.phase === undefined ? "" : ` phase="${sanitiseMarkerValue(e.phase)}"`) +
+    " -->";
 }
 
-/** The marker regex, anchored to the opener and closer of our own marker. */
+/** The complete first line written by the worker; quoted markers do not count. */
 const FAST_FAILURE_COMMENT_MARKER_RE =
-  /<!-- vibe-fast-failure host="([^"]*)" at="([^"]*)" issue="([^"]*)" -->/;
+  /^<!-- vibe-fast-failure host="([^"]*)" at="([^"]*)" issue="([^"]*)"(?: phase="([^"]*)")? -->$/;
 
-/** Parse a fast-failure comment marker out of a comment body, if present. */
+/** Parse the worker marker on line one, accepting legacy markers without a phase. */
 export function parseFastFailureCommentMarker(
   body: string,
 ): FastFailureCommentEvent | undefined {
-  const match = FAST_FAILURE_COMMENT_MARKER_RE.exec(body ?? "");
+  const match = FAST_FAILURE_COMMENT_MARKER_RE.exec(
+    (body ?? "").split(/\r?\n/, 1)[0] ?? "",
+  );
   if (!match) return undefined;
-  return { host: match[1]!, at: match[2]!, issue: match[3]! };
+  return {
+    host: match[1]!,
+    at: match[2]!,
+    issue: match[3]!,
+    ...(match[4] === undefined ? {} : { phase: match[4] }),
+  };
+}
+
+/** The old writer put the phase before its quoted tool output on line two. */
+function legacyActionPhase(body: string): string | undefined {
+  const line = body.split(/\r?\n/, 2)[1] ?? "";
+  const prefix = "admin_only_repair after ";
+  if (!line.startsWith(prefix)) return undefined;
+  const end = line.indexOf("s: ", prefix.length);
+  if (end < 0) return undefined;
+  const seconds = line.slice(prefix.length, end);
+  return seconds.length > 0 && seconds.length < 20 &&
+      Number.isFinite(Number(seconds)) && Number(seconds) >= 0
+    ? "admin_only_repair"
+    : undefined;
+}
+
+/** Counts retain unknown events and separate proven action refusals. */
+export interface RepoFastFailureTally {
+  count: number;
+  repositoryCount: number;
+  actionScoped: number;
+}
+
+/** Read the full, author-verified tally; an unreadable page never clears a back-off. */
+export async function readRepoFastFailureTally(
+  repo: string,
+  diagnosticRepo: string,
+  issueNumber: number,
+  policy: RepoFastFailurePolicy,
+  now: number,
+  gh: (args: string[]) => Promise<string>,
+  authors: AlertDedupAuthorOptions,
+  log: (message: string) => void,
+): Promise<RepoFastFailureTally> {
+  const raw = await fetchIssueCommentPages(
+    diagnosticRepo,
+    issueNumber,
+    async (args) => {
+      const response = await gh(args);
+      if (!response.trim()) {
+        throw new Error(
+          `empty comments response for ${diagnosticRepo}#${issueNumber}`,
+        );
+      }
+      return response;
+    },
+  );
+  const rows = raw.map((entry) => {
+    if (typeof entry !== "object" || entry === null) {
+      throw new Error("malformed fast-failure tally comment");
+    }
+    const row = entry as { body?: unknown; user?: { login?: unknown } };
+    if (typeof row.body !== "string") {
+      throw new Error("fast-failure tally comment missing body");
+    }
+    return {
+      body: row.body,
+      author: typeof row.user?.login === "string" ? row.user.login : null,
+    };
+  });
+  const candidates = rows.filter((row) =>
+    parseFastFailureCommentMarker(row.body) !== undefined ||
+    row.body.startsWith("<!-- vibe-fast-failure ")
+  );
+  if (candidates.some((row) => row.author === null)) {
+    throw new Error("fast-failure tally marker has no readable author");
+  }
+  const verified = await selectFleetAuthoredComments(
+    candidates,
+    `repo-fast-failure tally ${repo}`,
+    authors,
+    log,
+  );
+  const tally = { count: 0, repositoryCount: 0, actionScoped: 0 };
+  for (const row of verified) {
+    const event = parseFastFailureCommentMarker(row.body);
+    if (!event) {
+      if (row.body.startsWith("<!-- vibe-fast-failure ")) {
+        throw new Error("malformed fast-failure tally marker");
+      }
+      continue;
+    }
+    if (!event.issue.startsWith(`${repo}#`)) {
+      throw new Error("fast-failure tally names a different repository");
+    }
+    const at = Date.parse(event.at) / 1000;
+    if (!Number.isFinite(at)) {
+      throw new Error("fast-failure tally timestamp is unreadable");
+    }
+    if (
+      at <= now + CLOCK_SKEW_ALLOWANCE_SECONDS &&
+      isActionScopedFailurePhase(event.phase ?? legacyActionPhase(row.body))
+    ) {
+      tally.actionScoped++;
+      continue;
+    }
+    tally.repositoryCount++;
+    if (
+      at >= now - policy.windowSeconds &&
+      at <= now + CLOCK_SKEW_ALLOWANCE_SECONDS
+    ) tally.count++;
+  }
+  return tally;
+}
+
+/**
+ * True when the body is exactly an ordinary threshold back-off: the marker,
+ * then the tally's own explanation, then the tally marker. Only this shape
+ * can be released by action-scoped evidence; any other explanation (a
+ * repeat clone corruption above all) keeps the hold.
+ */
+function isOrdinaryTallyBackOff(body: string, repo: string): boolean {
+  const paragraphs = body.split("\n\n");
+  const explanation = paragraphs[1] ?? "";
+  return body.startsWith(`${formatRepoFastFailureMarker(repo)}\n\n`) &&
+    explanation.startsWith("**Backed off** at ") &&
+    explanation.includes(" fast failures across the fleet in the last ") &&
+    paragraphs[2] === formatRepoFastFailureTallyMarker(repo);
+}
+
+/** Release only an ordinary tally whose threshold depended on action refusals. */
+export function tallyBackOffApplies(
+  body: string,
+  repo: string,
+  tally: RepoFastFailureTally,
+  policy: RepoFastFailurePolicy,
+): boolean {
+  if (!isRepoFastFailureIssue(body, repo)) return false;
+  return !(isOrdinaryTallyBackOff(body, repo) && tally.actionScoped > 0 &&
+    tally.repositoryCount < policy.threshold);
 }
 
 /** Tally issue body: marker first, then a short explanation of the design. */
@@ -192,8 +341,9 @@ export function formatRepoFastFailureTallyBody(
     "",
     `When ${policy.threshold} fast failures fall inside a rolling ` +
     `${windowHours} h window the back-off marker is added to this issue, ` +
-    `and every host then skips ${repo} until this issue is closed (Issue ` +
-    `#2955).`,
+    `and hosts check the tally before honouring the hold (Issue #2955). ` +
+    `Proven action refusals can release its blocking effect without closing ` +
+    `this issue; repository or unknown failures retain the hold.`,
     "",
     "Closing this issue releases the back-off; a fresh tally starts from " +
     "the next fast failure.",
@@ -220,6 +370,8 @@ export interface RecordRepoFastFailureTallyOptions
   failedIssueNumber: number;
   /** One-line reason; sanitised before it is posted. */
   reason: string;
+  /** Phase of the failed run; older callers and comments remain unknown. */
+  phase?: string;
   /** Host that recorded the fast failure. */
   machineId: string;
   policy: RepoFastFailurePolicy;
@@ -455,6 +607,7 @@ export async function recordRepoFastFailureTally(
       host: opts.machineId,
       at,
       issue: `${repo}#${opts.failedIssueNumber}`,
+      phase: opts.phase,
     });
     const commentBody = `${marker}\n${sanitiseReason(opts.reason)}`;
     try {
@@ -481,6 +634,7 @@ export async function recordRepoFastFailureTally(
     // 4. Count fleet-authored marker comments inside the window.
     let body: string;
     let count: number;
+    let tally: RepoFastFailureTally;
     try {
       const raw = await opts.ghFn([
         "issue",
@@ -489,34 +643,28 @@ export async function recordRepoFastFailureTally(
         "--repo",
         targetRepo,
         "--json",
-        "body,comments",
+        "body",
       ]);
       const parsed = JSON.parse(raw) as {
-        body?: string;
-        comments?: unknown;
-      };
-      body = parsed.body ?? "";
-      // The marker predicate runs before the author check, so the discard
-      // log names a forged tally marker and not an ordinary comment
-      // (Issue #4357).
-      const rows = parseIssueViewCommentRows(parsed.comments).filter((row) =>
-        parseFastFailureCommentMarker(row.body) !== undefined
-      );
-      const verifiedRows = await selectFleetAuthoredComments(
-        rows,
-        `repo-fast-failure tally ${repo}`,
+        body?: unknown;
+      } | null;
+      if (typeof parsed?.body !== "string") {
+        throw new Error(
+          `expected a string body for fast-failure tally ${targetRepo}#${issueNumber}`,
+        );
+      }
+      body = parsed.body;
+      tally = await readRepoFastFailureTally(
+        repo,
+        targetRepo,
+        issueNumber,
+        opts.policy,
+        now,
+        opts.ghFn,
         opts,
         log,
       );
-      count = verifiedRows.filter((row) => {
-        const event = parseFastFailureCommentMarker(row.body);
-        if (!event) return false;
-        const at = Date.parse(event.at);
-        if (!Number.isFinite(at)) return false;
-        const atSeconds = at / 1000;
-        return atSeconds >= now - opts.policy.windowSeconds &&
-          atSeconds <= now + CLOCK_SKEW_ALLOWANCE_SECONDS;
-      }).length;
+      count = tally.count;
     } catch (err) {
       warn(
         `repo fast-failure tally count failed (${repo}, #${issueNumber}): ${err}`,
@@ -536,8 +684,10 @@ export async function recordRepoFastFailureTally(
         `**Backed off** at ${
           new Date(now * 1000).toISOString()
         }: ${count} fast failures across the fleet in the last ` +
-        `${windowHours} h (threshold ${opts.policy.threshold}). Every host ` +
-        `now skips ${repo} until this issue is closed.` + "\n\n" + body;
+        `${windowHours} h (threshold ${opts.policy.threshold}). Hosts ` +
+        `recheck the tally before skipping ${repo}: proven action refusals can ` +
+        `release this hold while its marker and comments remain as evidence.` +
+        "\n\n" + body;
       try {
         await editRepoFastFailureIssueBody(
           opts.ghFn,
@@ -578,7 +728,7 @@ export async function recordRepoFastFailureTally(
       issueNumber,
       created,
       count,
-      backedOff: alreadyBackedOff,
+      backedOff: tallyBackOffApplies(body, repo, tally, opts.policy),
     });
   } catch (err) {
     // Belt and braces: the release path must never see an exception here.
@@ -716,7 +866,10 @@ export async function escalateRepeatCloneCorruption(
     const issueNumber = found.issueNumber;
     const created = found.created;
 
-    // 2. Back off immediately — no threshold — unless already backed off.
+    // 2. Back off immediately — no threshold — unless already held. An
+    // ordinary threshold back-off can be released by action-scoped evidence,
+    // so the clone-corruption explanation is put in front of it to make the
+    // hold unconditional.
     let backedOff = false;
     try {
       const raw = await opts.ghFn([
@@ -730,13 +883,15 @@ export async function escalateRepeatCloneCorruption(
       ]);
       const parsed = JSON.parse(raw) as { body?: string };
       const body = parsed.body ?? "";
-      if (!isRepoFastFailureIssue(body, repo)) {
+      const marker = formatRepoFastFailureMarker(repo);
+      const ordinary = isOrdinaryTallyBackOff(body, repo);
+      if (!isRepoFastFailureIssue(body, repo) || ordinary) {
         const nowIso = new Date(now * 1000).toISOString();
-        const newBody = formatRepoFastFailureMarker(repo) + "\n\n" +
+        const newBody = marker + "\n\n" +
           `**Backed off** at ${nowIso}: the clone of ${repo} corrupted ` +
           `twice within 24 h on ${repeat.host} (repeat clone corruption). ` +
           `Every host now skips ${repo} until this issue is closed.` +
-          "\n\n" + body;
+          "\n\n" + (ordinary ? body.slice(marker.length + 2) : body);
         await editRepoFastFailureIssueBody(
           opts.ghFn,
           targetRepo,
