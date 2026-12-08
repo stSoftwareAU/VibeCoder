@@ -70,15 +70,37 @@ Part of #5751.
   whole optional refresh (fail closed). The changed expectations are in
   `worker/deno/tests/bump_age_audit_test.ts`: the pre-PR verifier found four of
   its tests fail with the base module restored and pass at the head.
-- **The bump fallback now runs before the paid repair as well as after it.**
-  `runQualityGateBody` tries `attemptBumpAudit` once when the first gate fails
-  with an applied optional bump, before any agent call. The Issue #1613/#1714
-  post-repair audit in `workOnIssueQualityGate` is kept unchanged: when the gate
-  still fails after the repair and the bump is still `applied` (same turn-limit,
-  guest-memory and host-disk exclusions), the bump is reverted forward once more
-  and the run ships as `rejected_by_audit` if the gate then passes. So a PR with
-  its own failure _and_ a bump-caused failure still ships its repaired change
-  without the optional bump.
+- **The bump fallback now runs before the paid repair as well as after it, and
+  `attemptBumpAudit` itself changed.** `runQualityGateBody` tries
+  `attemptBumpAudit` once when the first gate fails with an applied optional
+  bump, before any agent call. The Issue #1613/#1714 post-repair call in
+  `workOnIssueQualityGate` is kept, but it calls the same changed function, so
+  its behaviour differs from the base for inputs the base already handled:
+  - **Clean-tree refusal.** `git status --porcelain` must be clean before the
+    revert; otherwise the audit returns `null` ("working tree is not verified
+    clean; rollback refused") and the bump stays `applied`. On the base a dirty
+    tree was reverted over and could ship as `rejected_by_audit`. The guard
+    keeps the audit's `git reset --hard` from discarding uncommitted work, which
+    the new pre-repair call would otherwise reach on every first gate failure.
+  - **Dirty tree after the recheck.** A tree dirtied by the recheck returns a
+    `dependency_selection` failure (it was not a base outcome), with the
+    audit's revert commit left local on HEAD. The quality-failure report
+    (`handleIssueFailure`) is skipped.
+  - **Failed restore.** A failed `git reset --hard` after a non-exonerating
+    recheck returns a `dependency_selection` failure; the base logged a warning
+    and fell through to the normal quality-failure report, which is now skipped.
+  - **Category.** Both failures use `dependency_selection`, not `internal_error`:
+    `internal_error` is retried in-process as infrastructure, which re-entered
+    the audit on a tree it had just refused.
+  - **`qualityGateStages`.** The recheck's stages are kept only when the revert
+    is kept (bump exonerated); when the bump is not exonerated the
+    pre-recheck stages are restored, as on the base.
+- **A refresh that cannot be rolled back stops the run.** When `bump-deps.sh`
+  commits its own changes, or `git restore`/`git clean` fails after a refusal,
+  `runBumpDeps` throws. `workOnIssueBumpDeps` now returns a
+  `dependency_selection` failure for it and `workOnIssue` ends the run in phase
+  `bump_deps` before the quality gate. Other bump-phase failures keep the base
+  behaviour of continuing.
 - **CI-fix stand-down keeps the base's breadth.** The stand-down reads only the
   date through the new `parseDependencyAgeEligibility`, so `name@version`,
   range-led and prose-led dated verdicts still stand down; the name-and-version
@@ -178,7 +200,7 @@ fleet”.
   tracked-risk pass mechanism is already on main (#5765). No fleet merge
   demonstration was performed.
 - **unrequested** — A pre-repair bump fallback runs before the paid repair, in
-  addition to the unchanged post-repair audit (Issue #1613/#1714). — reviewer:
+  addition to the retained post-repair audit (Issue #1613/#1714). — reviewer:
   not re-reviewed in this pass — reason: the owner's transactional-fallback
   comment asks for the optional bump to be rolled back before a paid repair; the
   earlier version of this entry described removing the post-repair audit, which
@@ -286,13 +308,23 @@ fleet”.
   verdicts gain one failing entry for the pre-repair fallback (for example
   `[false, false, false, true]`: initial, pre-repair fallback, after repair,
   post-repair audit passes), so they again prove a repair made in this run ships
-  without the bump. The remaining `gateRuns` counts were raised by one for the
-  extra pre-repair check; one "how" count in the live scenario stays deleted.
-  The new pre-repair test sits beside them and now expects four gate runs for an
-  unrelated failure. Red-check: with the post-repair `attemptBumpAudit` call
-  stubbed out, all five tests in the file fail; with it restored they pass.
-- Quality-gate tests after restoring the post-repair audit:
-  `deno test -A tests/quality_gate*_test.ts < /dev/null` — 262 passed, 0 failed.
+  without the bump. The `gateRuns` counts were raised by one for the extra
+  pre-repair check, and the live scenario asserts 4 again. The new pre-repair
+  test sits beside them and expects four gate runs for an unrelated failure.
+  Three new tests drive `workOnIssueQualityGate` with real git:
+  - an untracked file and a modified tracked file each refuse the rollback: the
+    bump stays `applied`, HEAD and the file are untouched, the agent repair
+    still runs and the normal failure report is made (red without the guard);
+  - a recheck that dirties the tree fails as `dependency_selection`, with no
+    paid repair and no quality-failure report, the bump `applied` and the
+    revert commit local;
+  - a failing `git reset --hard` fails as `dependency_selection` with the same
+    effects.
+- `worker/deno/tests/bump_refusal_stops_run_test.ts` (new) drives `workOnIssue`
+  with a real `bump-deps.sh` in a temporary repository: a script that changes
+  HEAD, and a failing `git restore` rollback, each end the run in phase
+  `bump_deps` with category `dependency_selection` and no `quality_gate` or
+  `completion` timing. Both fail with the `issue_worker.ts` stop removed.
 - `worker/deno/tests/bump_refresh_transaction_test.ts`: the refused-checkpoint
   expectation now asserts both "Pre-refresh checkpoint failed" and "refused to
   commit unsafe paths", matching the reworded error.
@@ -300,14 +332,18 @@ fleet”.
   checkpoint never runs the script and leaves the streak file empty.
 - `worker/deno/tests/failure_comment_no_vibecoder_numbers_4585_test.ts`: adds
   the `dependency_selection` category to its exhaustive map (type check).
-- Focused run: `deno task test:unit` over the 12 touched files, 281 passed and 0
-  failed.
-- Full unit suite, `deno task test:unit < /dev/null`, on the final code commit
-  `ff339206c`: passed (exit 0), with the git guard shim on `PATH` and again with
+- Focused run after the review fixes, `deno test -A` over
+  `tests/quality_gate*_test.ts`, `bump_refusal_stops_run_test.ts`,
+  `bump_deps_phase_test.ts`, `bump_refresh_transaction_test.ts` and
+  `worker_gate_markers_3735_test.ts`: 335 passed, 0 failed; `issue_worker_test.ts`
+  with `issue_worker_wiring_test.ts`: 164 passed, 0 failed.
+- Full unit suite, `deno task test:unit < /dev/null`, on the earlier code commit
+  `ff339206c` (before the PR #5858 review fixes; not re-run since): passed (exit 0), with the git guard shim on `PATH` and again with
   it removed, as the worker's pre-push gate runs it. The earlier attempt's
   pre-push `test:unit` failure did not reproduce, and no touched test file is
   over the unit-time budget without the shim.
-- Full gate, `./quality.sh < /dev/null`, on `ff339206c`: passed (exit 0). Config
+- Full gate, `./quality.sh < /dev/null`, on `ff339206c` (before the review
+  fixes; not re-run): passed (exit 0). Config
   integration and Checkov reported SKIPPED (tool or `.config.json` unavailable);
   every other stage passed.
 
