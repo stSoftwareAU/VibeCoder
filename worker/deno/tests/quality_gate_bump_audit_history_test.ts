@@ -217,8 +217,6 @@ async function runAudit(
   state: PhaseState,
   opts: RunOptions,
 ): Promise<RunOutcome> {
-  // A previous repair may already be published when this run resumes.
-  await opts.fixRun(s.clone);
   let gateRuns = 0;
   let handleIssueFailureCalled = false;
   const warnings: Array<{ message: string; error: string }> = [];
@@ -242,6 +240,8 @@ async function runAudit(
     git: { runGitCommand },
     claude: {
       runClaudeWithRetry: (async () => {
+        // The repair commits and pushes DURING this run's agent call.
+        await opts.fixRun(s.clone);
         return {
           ok: true,
           value: { exitCode: 0, output: "fixed", timedOut: false },
@@ -306,9 +306,11 @@ Deno.test(
     try {
       let fixSha = "";
       const state = makeState(s.clone, appliedBump(s));
-      // The pushed repair is preserved; the saved graph passes the fallback.
+      // Gate: fail (initial), fail (pre-repair fallback, no repair yet),
+      // fail (after the pushed repair, with the bump), pass (post-repair
+      // audit — the repair only passes without the bump).
       const outcome = await runAudit(s, state, {
-        verdicts: [false, true],
+        verdicts: [false, false, false, true],
         fixRun: async (clone) => {
           fixSha = await fixRunCommitsAndPushes(clone);
         },
@@ -402,8 +404,8 @@ Deno.test(
       assertEquals(outcome.handleIssueFailureCalled, true);
       assertEquals(
         outcome.gateRuns,
-        3,
-        "initial, fallback and one repair check run",
+        4,
+        "initial, pre-repair fallback, repair and post-repair audit checks run",
       );
 
       // HEAD is exactly the pushed remediation commit: the audit's revert is
@@ -437,7 +439,7 @@ Deno.test(
       let fixSha = "";
       const state = makeState(s.clone, appliedBump(s, false));
       const outcome = await runAudit(s, state, {
-        verdicts: [false, true],
+        verdicts: [false, false, false, true],
         fixRun: async (clone) => {
           fixSha = await fixRunCommitsAndPushes(clone);
         },
@@ -474,9 +476,10 @@ Deno.test(
       let fixSha = "";
       const state = makeState(s.clone, appliedBump(s));
       const outcome = await runAudit(s, state, {
-        // Both verdicts fail: the audit never gets to rerun the gate, so a
-        // third (passing) verdict is deliberately not supplied.
-        verdicts: [false, false],
+        // Initial, pre-repair fallback and post-repair gate fail; the
+        // post-repair audit's revert conflicts, so the passing fourth
+        // verdict must never be reached.
+        verdicts: [false, false, false, true],
         fixRun: async (clone) => {
           fixSha = await commitFile(
             clone,
@@ -489,7 +492,11 @@ Deno.test(
       });
 
       assertEquals(outcome.status, "failure");
-      assertEquals(outcome.gateRuns, 2, "audit rerun must be skipped");
+      assertEquals(
+        outcome.gateRuns,
+        3,
+        "post-repair audit rerun must be skipped",
+      );
       assertEquals(state.bumpInfo?.status, "applied");
       assertEquals(outcome.handleIssueFailureCalled, true);
       // The audit must have been skipped because the revert CONFLICTED —
@@ -560,7 +567,9 @@ Deno.test("bump audit - restore optional graph before paid repair and keep unrel
       const result = await workOnIssueQualityGate(makeContext(), state, deps);
       assertEquals(result.status, unrelated ? "failure" : "continue");
       assertEquals(agents, unrelated ? 1 : 0);
-      assertEquals(gates, unrelated ? 3 : 2);
+      // Unrelated failure: initial, pre-repair fallback, repair and the
+      // post-repair audit all run; the bump stays because none passes.
+      assertEquals(gates, unrelated ? 4 : 2);
       assertEquals(
         await Deno.readTextFile(`${s.clone}/package.json`),
         unrelated ? '{"dep":"2.0.0"}\n' : '{"dep":"1.0.0"}\n',

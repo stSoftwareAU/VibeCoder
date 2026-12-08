@@ -269,6 +269,26 @@ export async function workOnIssueQualityGate(
     }
   }
 
+  // Issue #1613: Dependency-bump audit gate. If the gate has ultimately
+  // failed and a `bump-deps.sh` bump is still applied (the pre-repair
+  // fallback in `runQualityGateBody` did not pass, or did not run), revert
+  // the bump and re-run the gate once more. A repair commit made during
+  // this run may only pass without the bump; the substantive change still
+  // ships and the bump is recorded as `rejected_by_audit`.
+  if (
+    phaseResult.status === "failure" &&
+    !agentTurnLimit &&
+    !guestMemoryStop &&
+    hostDiskInfrastructureFailure(phaseResult.reason) === null &&
+    state.bumpInfo?.status === "applied"
+  ) {
+    const auditResult = await attemptBumpAudit(state, deps);
+    if (auditResult !== null) {
+      phaseResult = auditResult;
+      qualityFailureMessage = undefined;
+    }
+  }
+
   if (phaseResult.status === "failure" && qualityFailureMessage !== undefined) {
     const landed = await alreadyLandedPhaseResult(
       ctx,

@@ -70,13 +70,15 @@ Part of #5751.
   whole optional refresh (fail closed). The changed expectations are in
   `worker/deno/tests/bump_age_audit_test.ts`: the pre-PR verifier found four of
   its tests fail with the base module restored and pass at the head.
-- **The post-repair bump audit (Issue #1613/#1714) is replaced by a pre-repair
-  fallback.** `attemptBumpAudit` now runs once, before the paid repair. When a
-  PR has its own failure _and_ a bump-caused failure, the pre-repair fallback
-  fails, the bump is restored, and if the gate still fails after the repair the
-  run fails rather than shipping without the bump. Restoring the post-repair
-  call was tried in this pass and breaks two pinned tests in
-  `quality_gate_bump_audit_history_test.ts`; it is left for the reviewer.
+- **The bump fallback now runs before the paid repair as well as after it.**
+  `runQualityGateBody` tries `attemptBumpAudit` once when the first gate fails
+  with an applied optional bump, before any agent call. The Issue #1613/#1714
+  post-repair audit in `workOnIssueQualityGate` is kept unchanged: when the gate
+  still fails after the repair and the bump is still `applied` (same turn-limit,
+  guest-memory and host-disk exclusions), the bump is reverted forward once more
+  and the run ships as `rejected_by_audit` if the gate then passes. So a PR with
+  its own failure _and_ a bump-caused failure still ships its repaired change
+  without the optional bump.
 - **CI-fix stand-down keeps the base's breadth.** The stand-down reads only the
   date through the new `parseDependencyAgeEligibility`, so `name@version`,
   range-led and prose-led dated verdicts still stand down; the name-and-version
@@ -175,10 +177,12 @@ fleet”.
   `worker/deno/tests/advisory_qualify_test.ts` — reviewer: partial — reason: the
   tracked-risk pass mechanism is already on main (#5765). No fleet merge
   demonstration was performed.
-- **unrequested** — The post-remediation bump audit fallback was removed from
-  `quality_gate_remediation_phase.ts`. — reviewer: unrequested — reason: the
-  rollback now runs before paid repair (owner's transactional-fallback comment),
-  so a second fallback after repair would revert repaired work.
+- **unrequested** — A pre-repair bump fallback runs before the paid repair, in
+  addition to the unchanged post-repair audit (Issue #1613/#1714). — reviewer:
+  not re-reviewed in this pass — reason: the owner's transactional-fallback
+  comment asks for the optional bump to be rolled back before a paid repair; the
+  earlier version of this entry described removing the post-repair audit, which
+  this pass reverted.
 - **unrequested** — A `rejected_by_quarantine` result with changed files clears
   the bump-script failure streak. — reviewer: unrequested — reason: changed
   files prove the script ran successfully. Leaving the streak would mean a
@@ -277,9 +281,18 @@ fleet”.
 - `worker/deno/tests/advisory_qualify_test.ts`: the base test is restored to its
   `origin/main` assertions. A new test asserts `retryPackages` is withheld on
   registry failure even with a retryable hit present.
-- `worker/deno/tests/quality_gate_bump_audit_history_test.ts`: one `gateRuns`
-  call-count ("how") assertion was deleted. The ancestry, HEAD and tree outcome
-  assertions still prove the rollback.
+- `worker/deno/tests/quality_gate_bump_audit_history_test.ts`: the Issue #1714
+  fixtures again commit and push the repair _during_ the agent call. Their
+  verdicts gain one failing entry for the pre-repair fallback (for example
+  `[false, false, false, true]`: initial, pre-repair fallback, after repair,
+  post-repair audit passes), so they again prove a repair made in this run ships
+  without the bump. The remaining `gateRuns` counts were raised by one for the
+  extra pre-repair check; one "how" count in the live scenario stays deleted.
+  The new pre-repair test sits beside them and now expects four gate runs for an
+  unrelated failure. Red-check: with the post-repair `attemptBumpAudit` call
+  stubbed out, all five tests in the file fail; with it restored they pass.
+- Quality-gate tests after restoring the post-repair audit:
+  `deno test -A tests/quality_gate*_test.ts < /dev/null` — 262 passed, 0 failed.
 - `worker/deno/tests/bump_refresh_transaction_test.ts`: the refused-checkpoint
   expectation now asserts both "Pre-refresh checkpoint failed" and "refused to
   commit unsafe paths", matching the reworded error.
