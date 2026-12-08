@@ -288,10 +288,44 @@ export function readRepoTextFile(
 ): (relativePath: string) => Promise<string | null> {
   return async (relativePath) => {
     try {
-      return await Deno.readTextFile(`${repoPath}/${relativePath}`);
+      return await readConfinedTextFile(
+        repoPath,
+        relativePath,
+        MAX_DEPENDENCY_CONFIG_BYTES,
+      );
     } catch (error) {
       if (error instanceof Deno.errors.NotFound) return null;
       throw error;
     }
   };
+}
+
+/** Largest repository config file the age readers will load (1 MiB). */
+export const MAX_DEPENDENCY_CONFIG_BYTES = 1024 * 1024;
+
+/**
+ * Read a repository-controlled text file, refusing one that resolves (through
+ * symlinks) outside `root` or is larger than `maxBytes` (Issue #5751). A
+ * refused file throws, so the caller treats it as unreadable and the optional
+ * refresh is refused rather than read without bounds. A missing file throws
+ * `Deno.errors.NotFound`.
+ */
+export async function readConfinedTextFile(
+  root: string,
+  relativePath: string,
+  maxBytes: number,
+): Promise<string> {
+  const realRoot = await Deno.realPath(root);
+  const path = await Deno.realPath(`${realRoot}/${relativePath}`);
+  if (!path.startsWith(`${realRoot}/`)) {
+    throw new Error(`${relativePath} resolves outside the repository`);
+  }
+  const info = await Deno.stat(path);
+  if (!info.isFile) throw new Error(`${relativePath} is not a regular file`);
+  if (info.size > maxBytes) {
+    throw new Error(
+      `${relativePath} is ${info.size} bytes, over the ${maxBytes}-byte limit`,
+    );
+  }
+  return await Deno.readTextFile(path);
 }

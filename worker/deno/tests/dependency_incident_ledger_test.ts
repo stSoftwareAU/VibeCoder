@@ -6,6 +6,7 @@ import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   findOpenDependencyIncident,
   MAX_INCIDENT_HORIZON_MS,
+  parseDependencyAgeEligibility,
   parseDependencyAgeVerdict,
   recordDependencyIncident,
 } from "../lib/dependency_incident_ledger.ts";
@@ -284,4 +285,23 @@ Deno.test("findOpenDependencyIncident returns null and warns on a corrupt ledger
     assertStringIncludes(warnings[0]!, "ledger unreadable");
     assertStringIncludes(String(fields[0]?.reason), "JSON");
   });
+});
+
+Deno.test("parseDependencyAgeEligibility needs only a dated, exhausted verdict", () => {
+  const tail = "; eligible alternatives exhausted; " +
+    "earliest eligibility 2099-01-01T00:00:00Z";
+  for (const lead of ["left-pad@2.0.0", "serde ^1.0", "the newest is young"]) {
+    assertEquals(
+      parseDependencyAgeEligibility(lead + tail),
+      "2099-01-01T00:00:00Z",
+    );
+    assertEquals(parseDependencyAgeVerdict(lead + tail), null);
+  }
+  assertEquals(
+    parseDependencyAgeEligibility(
+      "left-pad 2.0.0; earliest eligibility 2099-01-01T00:00:00Z",
+    ),
+    null,
+  );
+  assertEquals(parseDependencyAgeEligibility(undefined), null);
 });

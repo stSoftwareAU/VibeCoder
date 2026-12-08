@@ -101,6 +101,7 @@ import {
 } from "./ci_failure_classifier.ts";
 import {
   findOpenDependencyIncident,
+  parseDependencyAgeEligibility,
   parseDependencyAgeVerdict,
   recordDependencyIncident,
 } from "./dependency_incident_ledger.ts";
@@ -1801,11 +1802,13 @@ async function _processCiWithHeartbeat(
   // A dated resolver error alone does not prove that retaining an eligible
   // graph or rolling back an optional bump is impossible, so without either
   // the failure is diagnosed.
-  const logVerdict = classified.category === "dependency-age"
-    ? parseDependencyAgeVerdict(classified.ageDetail)
+  // The stand-down needs only a dated, alternatives-exhausted verdict; a
+  // package name and version are required only to record an incident.
+  const logEligibility = classified.category === "dependency-age"
+    ? parseDependencyAgeEligibility(classified.ageDetail)
     : null;
   const openIncident =
-    classified.category === "dependency-age" && logVerdict === null
+    classified.category === "dependency-age" && logEligibility === null
       ? await findOpenDependencyIncident(
         stateDir,
         repo,
@@ -1814,7 +1817,7 @@ async function _processCiWithHeartbeat(
         logger,
       )
       : null;
-  const eligibility = logVerdict?.eligibleAt ?? openIncident?.eligibleAt;
+  const eligibility = logEligibility ?? openIncident?.eligibleAt;
   const eligibilityMs = eligibility === undefined
     ? NaN
     : Date.parse(eligibility);

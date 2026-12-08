@@ -50,6 +50,24 @@ const VERSION = /^v?\d[0-9A-Za-z.+-]*$/;
 const MAX_DETAIL_LENGTH = 4096;
 
 /**
+ * The earliest-eligibility date of a dated, alternatives-exhausted verdict, or
+ * `null`. Unlike {@link parseDependencyAgeVerdict} it does not require the
+ * detail to lead with a package name and version: the CI-fix stand-down needs
+ * only the date, as it did before Issue #5751 (`left-pad@2.0.0; …`,
+ * `serde ^1.0; …` and prose-led verdicts all stand down). Recording an
+ * incident still needs the stricter parse.
+ */
+export function parseDependencyAgeEligibility(
+  detail: string | undefined,
+): string | null {
+  if (detail === undefined) return null;
+  if (!EXHAUSTED.test(detail)) return null;
+  const iso = ELIGIBILITY.exec(detail)?.[1];
+  if (iso === undefined || !Number.isFinite(Date.parse(iso))) return null;
+  return iso;
+}
+
+/**
  * Parse the text after a `vibe-dependency-age:` token. Non-null only for a
  * verdict that names a dependency and version, records that eligible
  * alternatives are exhausted, and carries a valid earliest-eligibility date.
@@ -57,10 +75,8 @@ const MAX_DETAIL_LENGTH = 4096;
 export function parseDependencyAgeVerdict(
   detail: string | undefined,
 ): DependencyAgeVerdict | null {
-  if (detail === undefined) return null;
-  if (!EXHAUSTED.test(detail)) return null;
-  const iso = ELIGIBILITY.exec(detail)?.[1];
-  if (iso === undefined || !Number.isFinite(Date.parse(iso))) return null;
+  const iso = parseDependencyAgeEligibility(detail);
+  if (iso === null || detail === undefined) return null;
   const tokens = detail.slice(0, MAX_DETAIL_LENGTH).trim().split(/\s+/, 3);
   const dependency = tokens[0] ?? "";
   const version = (tokens[1] ?? "").replace(/[;,]$/, "");

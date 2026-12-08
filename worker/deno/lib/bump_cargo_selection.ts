@@ -10,6 +10,10 @@ import { commandOutputWithTimeout } from "./subprocess_timeout.ts";
 import { buildUntrustedCommandEnv } from "./untrusted_command_env.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 import { DEPENDENCY_SELECTION_GATE_MARKER } from "./failure_diagnosis.ts";
+import { readConfinedTextFile } from "./configured_dependency_age.ts";
+
+/** Largest Cargo manifest or lockfile the refresh will load (16 MiB). */
+export const MAX_CARGO_FILE_BYTES = 16 * 1024 * 1024;
 
 export interface BumpCargoSelectionDeps {
   git: typeof runGitCommand;
@@ -98,9 +102,10 @@ export async function qualifyCargoRefresh(
       }
       const manifestText = new Map<string, string>();
       for (const manifest of manifests) {
+        await checkedFile(cwd, manifest);
         manifestText.set(
           manifest,
-          await Deno.readTextFile(await checkedFile(cwd, manifest)),
+          await readConfinedTextFile(cwd, manifest, MAX_CARGO_FILE_BYTES),
         );
       }
       const result = await selectCargoGraph({
@@ -110,7 +115,7 @@ export async function qualifyCargoRefresh(
         now: deps.registry.now,
         maxAttempts: 16,
       }, {
-        readLock: () => Deno.readTextFile(lockPath),
+        readLock: () => readConfinedTextFile(cwd, file, MAX_CARGO_FILE_BYTES),
         writeLock: (text) => Deno.writeTextFile(lockPath, text),
         resolve: (name, version, precise) =>
           deps.runCargo(`${cwd}/${prefix}`, [

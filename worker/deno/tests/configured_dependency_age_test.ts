@@ -6,8 +6,10 @@
  * Australian English used throughout (behaviour, organisation, etc.).
  */
 
-import { assertEquals } from "@std/assert";
+import { assertEquals, assertRejects } from "@std/assert";
 import {
+  MAX_DEPENDENCY_CONFIG_BYTES,
+  readConfinedTextFile,
   readPnpmMinimumReleaseAge,
   readRenovateMinimumReleaseAge,
   readRepoConfiguredDependencyAge,
@@ -442,4 +444,53 @@ Deno.test("readRenovateMinimumReleaseAge - scoped package ages raise the scalar 
     invalidReason(unknown, "renovate.json").includes('"unknown"'),
     true,
   );
+});
+
+// =============================================================================
+// readConfinedTextFile — size and root bounds (capsec-file-bounds)
+// =============================================================================
+
+Deno.test("readRepoTextFile - an oversized config file is refused, not read", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    await Deno.writeTextFile(
+      `${dir}/renovate.json`,
+      " ".repeat(1024 * 1024 + 1),
+    );
+    assertEquals(MAX_DEPENDENCY_CONFIG_BYTES, 1048576);
+    await assertRejects(
+      () => readRepoTextFile(dir)("renovate.json"),
+      Error,
+      "over the 1048576-byte limit",
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("readConfinedTextFile - a symlink that leaves the root is refused", async () => {
+  const outside = await Deno.makeTempDir();
+  const dir = await Deno.makeTempDir();
+  try {
+    await Deno.writeTextFile(`${outside}/secret.json`, "{}");
+    await Deno.symlink(`${outside}/secret.json`, `${dir}/renovate.json`);
+    await assertRejects(
+      () => readConfinedTextFile(dir, "renovate.json", 100),
+      Error,
+      "resolves outside the repository",
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+    await Deno.remove(outside, { recursive: true });
+  }
+});
+
+Deno.test("readConfinedTextFile - a file at the limit is read", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    await Deno.writeTextFile(`${dir}/Cargo.toml`, "12345");
+    assertEquals(await readConfinedTextFile(dir, "Cargo.toml", 5), "12345");
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
 });

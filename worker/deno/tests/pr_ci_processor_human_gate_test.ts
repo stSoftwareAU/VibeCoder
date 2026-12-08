@@ -539,6 +539,34 @@ Deno.test("Issue #5751 - an age-only CI failure spends no agent run, attempt, co
   assertEquals(state.errors, []);
 });
 
+Deno.test("Issue #5751 - a dated verdict in name@version, range or prose form still stands down", async () => {
+  const now = () => Date.parse("2026-12-04T00:00:00Z");
+  for (
+    const detail of [
+      "left-pad@2.0.0; eligible alternatives exhausted; " +
+      "earliest eligibility 2099-01-01T00:00:00Z",
+      "serde ^1.0; eligible alternatives exhausted; " +
+      "earliest eligibility 2099-01-01T00:00:00Z",
+      "the newest release is too young; eligible alternatives exhausted; " +
+      "earliest eligibility 2099-01-01T00:00:00Z",
+    ]
+  ) {
+    const state = newPrState();
+    const result = await runPass(
+      state,
+      makeInput("test", `vibe-dependency-age: ${detail}`),
+      "a".repeat(40),
+      [FLEET_LOGIN],
+      undefined,
+      now,
+    );
+    assertEquals(result.processed, false, detail);
+    assertStringIncludes(result.summary, "minimum release age");
+    assertEquals(state.agentRuns, 0, detail);
+    assertEquals(state.labelCalls, [], detail);
+  }
+});
+
 Deno.test("Issue #5751 - a dated age-only failure rechecks when eligibility arrives", async () => {
   let nowMs = Date.parse("2026-12-04T00:00:00Z");
   const now = () => nowMs;

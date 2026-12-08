@@ -61,6 +61,37 @@ Part of #5751.
   against the live registry, and no CI script yet prints the
   `vibe-dependency-age:` line.
 
+### Behaviour changes called out (verifier findings)
+
+- **Unverifiable publish time now refuses the optional refresh.** On the base,
+  an npm/JSR/Actions publish time the registry would not serve failed open; only
+  crates.io lookups deferred the bump. `worker/deno/lib/bump_age_audit.ts` now
+  sets `deferred = indeterminate`, so any unresolvable publish time refuses the
+  whole optional refresh (fail closed). The changed expectations are in
+  `worker/deno/tests/bump_age_audit_test.ts`: the pre-PR verifier found four of
+  its tests fail with the base module restored and pass at the head.
+- **The post-repair bump audit (Issue #1613/#1714) is replaced by a pre-repair
+  fallback.** `attemptBumpAudit` now runs once, before the paid repair. When a
+  PR has its own failure _and_ a bump-caused failure, the pre-repair fallback
+  fails, the bump is restored, and if the gate still fails after the repair the
+  run fails rather than shipping without the bump. Restoring the post-repair
+  call was tried in this pass and breaks two pinned tests in
+  `quality_gate_bump_audit_history_test.ts`; it is left for the reviewer.
+- **CI-fix stand-down keeps the base's breadth.** The stand-down reads only the
+  date through the new `parseDependencyAgeEligibility`, so `name@version`,
+  range-led and prose-led dated verdicts still stand down; the name-and-version
+  parse is required only to record an incident. Pinned by
+  `pr_ci_processor_human_gate_test.ts::Issue #5751 - a dated verdict in name@version, range or prose form still stands down`
+  and
+  `dependency_incident_ledger_test.ts::parseDependencyAgeEligibility needs only a dated, exhausted verdict`.
+- **Bounded, confined reads of repository files.** The new
+  `readConfinedTextFile` resolves symlinks, refuses a path outside the
+  repository root, and refuses a file over a byte limit (1 MiB for
+  Renovate/pnpm/Deno config, 16 MiB for Cargo manifests and lockfiles); a
+  refused file refuses the refresh. Pinned by
+  `configured_dependency_age_test.ts` (oversized file, symlink escape, file at
+  the limit).
+
 ## Evidence
 
 This is a backend and CLI change. Verification uses deterministic local
