@@ -83,18 +83,18 @@ Part of #5751.
     keeps the audit's `git reset --hard` from discarding uncommitted work, which
     the new pre-repair call would otherwise reach on every first gate failure.
   - **Dirty tree after the recheck.** A tree dirtied by the recheck returns a
-    `dependency_selection` failure (it was not a base outcome), with the
-    audit's revert commit left local on HEAD. The quality-failure report
+    `dependency_selection` failure (it was not a base outcome), with the audit's
+    revert commit left local on HEAD. The quality-failure report
     (`handleIssueFailure`) is skipped.
   - **Failed restore.** A failed `git reset --hard` after a non-exonerating
     recheck returns a `dependency_selection` failure; the base logged a warning
     and fell through to the normal quality-failure report, which is now skipped.
-  - **Category.** Both failures use `dependency_selection`, not `internal_error`:
-    `internal_error` is retried in-process as infrastructure, which re-entered
-    the audit on a tree it had just refused.
+  - **Category.** Both failures use `dependency_selection`, not
+    `internal_error`: `internal_error` is retried in-process as infrastructure,
+    which re-entered the audit on a tree it had just refused.
   - **`qualityGateStages`.** The recheck's stages are kept only when the revert
-    is kept (bump exonerated); when the bump is not exonerated the
-    pre-recheck stages are restored, as on the base.
+    is kept (bump exonerated); when the bump is not exonerated the pre-recheck
+    stages are restored, as on the base.
 - **A refresh that cannot be rolled back stops the run.** When `bump-deps.sh`
   commits its own changes, or `git restore`/`git clean` fails after a refusal,
   `runBumpDeps` throws. `workOnIssueBumpDeps` now returns a
@@ -316,8 +316,8 @@ fleet”.
     bump stays `applied`, HEAD and the file are untouched, the agent repair
     still runs and the normal failure report is made (red without the guard);
   - a recheck that dirties the tree fails as `dependency_selection`, with no
-    paid repair and no quality-failure report, the bump `applied` and the
-    revert commit local;
+    paid repair and no quality-failure report, the bump `applied` and the revert
+    commit local;
   - a failing `git reset --hard` fails as `dependency_selection` with the same
     effects.
 - `worker/deno/tests/bump_refusal_stops_run_test.ts` (new) drives `workOnIssue`
@@ -335,17 +335,18 @@ fleet”.
 - Focused run after the review fixes, `deno test -A` over
   `tests/quality_gate*_test.ts`, `bump_refusal_stops_run_test.ts`,
   `bump_deps_phase_test.ts`, `bump_refresh_transaction_test.ts` and
-  `worker_gate_markers_3735_test.ts`: 335 passed, 0 failed; `issue_worker_test.ts`
-  with `issue_worker_wiring_test.ts`: 164 passed, 0 failed.
+  `worker_gate_markers_3735_test.ts`: 335 passed, 0 failed;
+  `issue_worker_test.ts` with `issue_worker_wiring_test.ts`: 164 passed, 0
+  failed.
 - Full unit suite, `deno task test:unit < /dev/null`, on the earlier code commit
-  `ff339206c` (before the PR #5858 review fixes; not re-run since): passed (exit 0), with the git guard shim on `PATH` and again with
-  it removed, as the worker's pre-push gate runs it. The earlier attempt's
-  pre-push `test:unit` failure did not reproduce, and no touched test file is
-  over the unit-time budget without the shim.
+  `ff339206c` (before the PR #5858 review fixes; not re-run since): passed (exit
+  0), with the git guard shim on `PATH` and again with it removed, as the
+  worker's pre-push gate runs it. The earlier attempt's pre-push `test:unit`
+  failure did not reproduce, and no touched test file is over the unit-time
+  budget without the shim.
 - Full gate, `./quality.sh < /dev/null`, on `ff339206c` (before the review
-  fixes; not re-run): passed (exit 0). Config
-  integration and Checkov reported SKIPPED (tool or `.config.json` unavailable);
-  every other stage passed.
+  fixes; not re-run): passed (exit 0). Config integration and Checkov reported
+  SKIPPED (tool or `.config.json` unavailable); every other stage passed.
 
 ## Deno regression avoided
 
