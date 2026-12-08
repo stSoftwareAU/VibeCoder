@@ -346,12 +346,8 @@ const ISO_DATE_TIME =
  */
 export function normalisedDependencyAgeSignals(text: string): string[] {
   const normalised = new Set<string>();
-  for (const line of text.split("\n")) {
+  for (const line of dependencyAgeSignalLines(text)) {
     const { content } = peelLogLine(line);
-    if (
-      !(content.startsWith(DEPENDENCY_AGE_TOKEN) ||
-        DEPENDENCY_AGE_TEXT_PATTERNS.some((p) => content.includes(p)))
-    ) continue;
     const masked = content
       .replace(RELATIVE_RELEASE_AGE, "(released <age>)")
       .replace(ISO_DATE_TIME, "<date>");

@@ -638,8 +638,10 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   (one fresh diagnosis). An unreadable record never suppresses a repair.
   Independent security and test failures retain their normal routing. No CI
   script emits the log declaration yet; the incident record is host-local, not
-  fleet-wide (Issue #5751). Records written before the fingerprint existed match
-  by dependency alone until they expire.
+  fleet-wide (Issue #5751). Records written before the fingerprint existed are
+  ignored, so the first such failure is diagnosed afresh. A base-branch change
+  that leaves the age-failure lines unchanged does not trigger a recheck; only a
+  changed age-failure line or expiry does.
 - **Human gate (`human-gate`):** A repository's check declares that only a
   person can clear it by printing a line whose content starts `vibe-human-gate:`
   — for example

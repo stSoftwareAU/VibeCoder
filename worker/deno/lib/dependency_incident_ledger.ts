@@ -41,7 +41,8 @@ export interface DependencyIncident extends DependencyAgeVerdict {
   /**
    * SHA-256 of the normalised age-failure lines the verdict answered. Optional
    * only because records written before the fingerprint existed lack it; such
-   * records keep matching by dependency until they expire (at most 30 days).
+   * records are ignored (never match, so never suppress) and are pruned when
+   * they expire (at most 30 days).
    */
   signalFingerprint?: string;
 }
@@ -260,7 +261,8 @@ function mentionsToken(text: string, dependency: string): boolean {
  * fingerprint equals the text's, or null. A record that names the dependency
  * but has a different fingerprint is a material change and is not matched, so
  * the failure is rechecked. Records without a fingerprint (written before it
- * existed) match by dependency alone. Expired records are pruned. Unreadable
+ * existed) are ignored, never matched, so the failure is diagnosed afresh.
+ * Expired records are pruned. Unreadable
  * state returns null (never suppress a repair on unknown state).
  */
 export async function findOpenDependencyIncident(
@@ -294,15 +296,13 @@ export async function findOpenDependencyIncident(
   const byDependency = open.filter((e) =>
     e.repo === repo && mentionsToken(ageSignalText, e.dependency)
   );
-  const matched = byDependency.find((e) =>
-    e.signalFingerprint === undefined || e.signalFingerprint === fingerprint
-  );
+  const matched = byDependency.find((e) => e.signalFingerprint === fingerprint);
   if (matched !== undefined) return matched;
   const changed = byDependency[0];
   if (changed !== undefined) {
     logger?.info(
-      "Dependency age resolver evidence changed; rechecking the failure " +
-        "(Issue #5751)",
+      "Dependency age resolver evidence changed (or the record has no " +
+        "fingerprint); diagnosing the failure afresh (Issue #5751)",
       { repo, dependency: changed.dependency, version: changed.version },
     );
   }

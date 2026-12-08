@@ -457,7 +457,7 @@ Deno.test("a changed constraint is rechecked and may record its own incident", a
   });
 });
 
-Deno.test("a record written before fingerprints existed still matches by dependency", async () => {
+Deno.test("a record written before fingerprints existed is ignored, so the failure is diagnosed afresh", async () => {
   await withDir(async (dir) => {
     await Deno.writeTextFile(
       `${dir}/dependency-incidents.json`,
@@ -477,7 +477,25 @@ Deno.test("a record written before fingerprints existed still matches by depende
       signal("left-pad", "1 day ago"),
       NOW,
     );
-    assertEquals(found?.firstPr, 3);
+    assertEquals(found, null);
+    assertEquals(
+      await recordDependencyIncident(
+        dir,
+        "org/repo",
+        verdict(),
+        4,
+        signal("left-pad", "1 day ago"),
+        NOW,
+      ),
+      "recorded",
+    );
+    const fresh = await findOpenDependencyIncident(
+      dir,
+      "org/repo",
+      signal("left-pad", "1 day ago"),
+      NOW,
+    );
+    assertEquals(fresh?.signalFingerprint?.length, 64);
   });
 });
 
