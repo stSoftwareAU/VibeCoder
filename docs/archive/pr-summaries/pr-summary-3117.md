@@ -7,6 +7,7 @@ removed or renamed in the push changes the Test Plan: recount the list of tests,
 every per-file test count and every quoted total from the head, re-run the cited
 commands on the final head, and never carry a number over. The rule is mirrored
 in `docs/workflows/pr-feedback.md` and pinned by a section-scoped drift test.
+
 Closes #3117.
 
 ## Spec

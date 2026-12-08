@@ -9,6 +9,7 @@ outcomes"), so the next CI-only failure can be matched to a stage that was
 skipped locally. It also settles the question the issue raised: inside the fleet
 container image a missing semgrep binary now fails the stage, while an
 unreachable registry or an over-deadline scan stays SKIPPED and is recorded.
+
 Closes #3726.
 
 ## Spec

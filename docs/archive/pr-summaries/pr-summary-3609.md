@@ -15,6 +15,7 @@ page with fewer than 100 milestones. It reads at most 10 pages. If the 10th page
 is also full, it logs a `WARNING` naming the repository and returns the 1,000
 milestones it read. A listing that fails used to return silently; it now logs
 `WARNING: could not list open milestones for <repo> — skipping milestone check: <cause>`.
+
 Closes #3609.
 
 ## Spec

@@ -7,6 +7,7 @@ whoever spent it; and a new rebuild rung follows a spent roll-back. The merge
 gate also stops failing on the worker host's image stamp. Both successful
 rebuild routes now clear the refusal streak and conflict ledger, record recovery
 and increment the rebuild count, so the next cycle resumes normal syncing.
+
 Closes #4328.
 
 Version bump: `VERSION` is not edited by this change; the merged commit records

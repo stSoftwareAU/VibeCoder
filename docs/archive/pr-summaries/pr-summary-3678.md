@@ -9,6 +9,7 @@ content-integrity check. It then files or reuses the `idle-task` follow-up
 through `fileDegradedFollowUp` and prepends `buildReportedGapPrSection`. If the
 parent is itself a partial-delivery follow-up, it hands the gaps to a human and
 adds the chain-stop section instead. The sync fails loudly when any step fails.
+
 Closes #3678.
 
 ## Spec

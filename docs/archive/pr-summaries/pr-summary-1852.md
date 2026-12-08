@@ -11,6 +11,7 @@ failure predated the run (`GRQ-actual-validation#82`).
 The baseline-aware bypass (Issues #2604/#1641) could not help: it reasons over
 _findings_, which only the diffable checks (mermaid, markdownlint, workflow
 hygiene) produce. This change adds the check-agnostic half of the same question.
+
 Closes #1852.
 
 - **`decidePreExistingGateFailure`** (`worker/deno/lib/baseline_gate.ts`)

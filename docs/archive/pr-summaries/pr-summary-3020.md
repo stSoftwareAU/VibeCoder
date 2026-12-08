@@ -4,6 +4,7 @@ The worker's Playwright MCP server no longer writes its own npm entries into the
 product's `deno.lock`. `generateMcpConfig` now launches it as
 `deno run --no-config --no-lock … npm:@playwright/mcp@<pin>`. The coding
 guidelines also gain a rule: a `deno.lock` change must trace to a source change.
+
 Closes #3020.
 
 ## Spec

@@ -9,6 +9,7 @@ This adds an **optional** agent identity to `buildCodingGuidelines()` and
 appends a per-model working-style overlay behind the agnostic baseline, inside
 the one `<coding_guidelines>` wrapper. With no identity — or no overlay authored
 for it — the output is byte-identical to today, which stays the common path.
+
 Closes #374.
 
 - `worker/deno/lib/coding_guidelines_overlay.ts` (new) resolves the overlay:

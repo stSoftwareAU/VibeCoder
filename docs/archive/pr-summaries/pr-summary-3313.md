@@ -19,6 +19,7 @@ splitter's behaviour for that case (PR #3351 review, rounds 2–4).
 `issue_dependencies.ts`, and `fencedLines` in `blocked_outcome.ts` now call it.
 No per-line ``/`[^`\n]*`/g`` regex is left in `worker/deno/lib` code.
 CODING-STANDARDS.md **Writing a gate over text** now names the shared helper.
+
 Closes #3313.
 
 `branch_outcomes_gate.ts` is only partly covered. The per-line

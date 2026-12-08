@@ -4,6 +4,7 @@ Every run's post-run callback context now carries an additive `graft` block —
 `enabled`, `status`, and the four figures (`buildSeconds`, `bundleChars`,
 `nodeCount`, `callEdgeCount`) — so a GRQ-23 run with Graft repo-context
 injection switched on can be compared against every other host in the logs repo.
+
 Closes #2104.
 
 `GraftContextResult` travels the same path `telemetry` already travels:
