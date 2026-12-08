@@ -16,11 +16,13 @@ still caught. Closes #5851.
 
 ### Intent and Rationale
 
-- The host log of the refusal (this host, 2026-12-08 04:53Z and 05:01Z) names
-  the failing command
+- The host log names the failing command for every refusal of this merge,
+  including the one the issue records (2026-12-07 09:40:41Z) and later ones
+  (2026-12-08 00:13:21Z, 02:03:12Z):
   `delivered-fix guard (Issue #5691): 1 finding(s) against fixes the base branch delivered`.
-  The repair prompt quotes the single finding: `restores-obsolete-value` on a
-  recorded-volumes JSON fixture, where the value is a `"6. volume"` entry. The
+  Each refusal carries the same single finding: `restores-obsolete-value` on a
+  recorded-volumes JSON fixture, where the value is a quoted `"6. volume"`
+  entry. The
   build and tests are not what refused the tree.
 - The issue says to fix the gate, not the conflict. The guard's coincidence
   rule (`isContractMatch` in `worker/deno/lib/delivered_fix_guard.ts`) is the
@@ -49,8 +51,8 @@ still caught. Closes #5851.
   for `worker/deno/lib/milestone_resolution_gate.ts`,
   `worker/deno/lib/delivered_fix_guard.ts` and `INTENT.md` returned no
   commits. Classification: **actionable**.
-- The repository, branch and finding came from this host's worker log and the
-  repair agent's prompt file, not from the public issue; they are kept out of
+- The repository, branch and finding came from this host's worker log, not
+  from the public issue; they are kept out of
   this summary under Issue #4780 beyond the generic shape above.
 - The held milestone is retried once either branch tip moves; the default branch
   has moved since the refusal, so the fixed guard applies on its next sync after
