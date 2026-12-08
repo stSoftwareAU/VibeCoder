@@ -46,7 +46,13 @@ import {
 } from "./primary_quota_latch.ts";
 import { isHostDiskFaultText } from "./host_fault.ts";
 import { atomicWrite } from "./file_utils.ts";
-import { REPO_FAST_FAILURE_MARKER_PREFIX } from "./repo_fast_failure_issue.ts";
+import {
+  isActionScopedFailurePhase,
+  isRepoFastFailureTallyIssue,
+  readRepoFastFailureTally,
+  REPO_FAST_FAILURE_MARKER_PREFIX,
+  tallyBackOffApplies,
+} from "./repo_fast_failure_issue.ts";
 import { redactedLineTail, redactedTail } from "./redacted_text.ts";
 import { withStateLock } from "./state_mutex.ts";
 import { getHostname } from "./worker_identity.ts";
@@ -69,7 +75,7 @@ export const REPO_FAST_FAILURE_DIAGNOSTIC_RECHECK_SECONDS = 600;
 /** Characters of the last error line kept per recorded event. */
 export const REPO_FAST_FAILURE_DETAIL_CHARS = 400;
 
-/** Events retained per repository — the newest, for the diagnostic body. */
+/** Newest events retained per repository and scope, for diagnostic evidence. */
 export const REPO_FAST_FAILURE_MAX_EVENTS = 20;
 
 /**
@@ -86,18 +92,6 @@ const NOT_REPO_FAULT: ReadonlySet<FailureCategory> = new Set<FailureCategory>([
   "rate_limit",
   "scheduled_release",
   "host_disk",
-]);
-
-/**
- * Phases whose failure is one issue's own action, not the repository's
- * environment (Issue #5727). The run never cloned or set up the repository: a
- * repository-admin finding's repair (`admin_only_repair`) is a single GitHub
- * settings API write, and its refusal belongs to that finding's issue (which
- * has its own failed-once ladder). It never counts as a repository fast
- * failure, so it cannot back the whole repository off.
- */
-const ACTION_SCOPED_PHASES: ReadonlySet<string> = new Set([
-  "admin_only_repair",
 ]);
 
 /** One fast failure, as recorded on disk. */
@@ -240,7 +234,7 @@ export interface FastFailureCandidate {
    */
   message?: string;
   /**
-   * The phase that died. An {@link ACTION_SCOPED_PHASES} phase is one issue's
+   * The phase that died. An {@link isActionScopedFailurePhase} phase is one issue's
    * action, never the repository's fault (Issue #5727).
    */
   phase?: string;
@@ -257,7 +251,7 @@ export interface FastFailureCandidate {
  * host-disk stop is the same kind of host-wide cause: it is still a setup
  * fault for the issue ladder, and it does not back this repository off
  * (Issue #4388); the `host_disk` category is in {@link NOT_REPO_FAULT} for
- * the same reason (Issue #5237). A phase in {@link ACTION_SCOPED_PHASES}
+ * the same reason (Issue #5237). An {@link isActionScopedFailurePhase} phase
  * (a repository-admin repair) never counts either, whatever the category,
  * setup-fault flag or clock: the refusal is that one issue's (Issue #5727).
  */
@@ -266,7 +260,7 @@ export function isFastFailure(
   policy: RepoFastFailurePolicy,
 ): boolean {
   if (
-    candidate.phase !== undefined && ACTION_SCOPED_PHASES.has(candidate.phase)
+    isActionScopedFailurePhase(candidate.phase)
   ) return false;
   if (hostDiskIsNotThisRepository(candidate)) return false;
   if (NOT_REPO_FAULT.has(candidate.category)) return false;
@@ -506,22 +500,27 @@ export function isRepoFastFailureFile(
 /**
  * Drop events that have decayed out of the window, newest first.
  *
- * Events for an {@link ACTION_SCOPED_PHASES} phase are dropped too: those
- * recorded before Issue #5727 no longer back off the repository. A record this
- * empties goes with its diagnostic pointer, as `decayRecords` already does.
+ * Keep action evidence separately within the same bound, so action refusals
+ * cannot evict genuine repository failures. Only repository events count.
  */
 function pruneEvents(
   events: readonly RepoFastFailureEvent[],
   nowSeconds: number,
   policy: RepoFastFailurePolicy,
 ): RepoFastFailureEvent[] {
-  return [...events]
-    .filter((event) =>
-      event.at + policy.windowSeconds > nowSeconds &&
-      !ACTION_SCOPED_PHASES.has(event.phase)
-    )
-    .sort((a, b) => b.at - a.at)
-    .slice(0, REPO_FAST_FAILURE_MAX_EVENTS);
+  const live = [...events]
+    .filter((event) => event.at + policy.windowSeconds > nowSeconds)
+    .sort((a, b) => b.at - a.at);
+  return [
+    ...live.filter((event) => !isActionScopedFailurePhase(event.phase)).slice(
+      0,
+      REPO_FAST_FAILURE_MAX_EVENTS,
+    ),
+    ...live.filter((event) => isActionScopedFailurePhase(event.phase)).slice(
+      0,
+      REPO_FAST_FAILURE_MAX_EVENTS,
+    ),
+  ].sort((a, b) => b.at - a.at);
 }
 
 /**
@@ -543,7 +542,11 @@ function decayRecords(
   for (const [repo, record] of Object.entries(repos)) {
     const failures = pruneEvents(record.failures, nowSeconds, policy);
     if (failures.length === 0) continue;
-    live[repo] = { ...record, failures };
+    live[repo] = failures.some((event) =>
+        !isActionScopedFailurePhase(event.phase)
+      )
+      ? { ...record, failures }
+      : { failures };
   }
   return live;
 }
@@ -562,7 +565,8 @@ export function repoFastFailureState(
   nowSeconds: number,
   policy: RepoFastFailurePolicy,
 ): RepoFastFailureState {
-  const events = pruneEvents(record?.failures ?? [], nowSeconds, policy);
+  const events = pruneEvents(record?.failures ?? [], nowSeconds, policy)
+    .filter((event) => !isActionScopedFailurePhase(event.phase));
   const newest = events[0];
   const backedOff = events.length >= policy.threshold;
   // The count drops below the threshold when the threshold-th newest event
@@ -824,6 +828,8 @@ export interface FleetDiagnosticLookupOptions extends AlertDedupAuthorOptions {
   cache: FleetDiagnosticCache;
   /** Minimum seconds between searches of one owner; default REPO_FAST_FAILURE_DIAGNOSTIC_RECHECK_SECONDS. */
   recheckSeconds?: number;
+  /** Same policy as the local tracker and tally writer. */
+  policy?: RepoFastFailurePolicy;
   /** Every lookup failure is logged here: the worker carries on without fleet back-offs. */
   warn: (message: string) => void;
 }
@@ -891,8 +897,9 @@ function parseFleetSearchRows(raw: string): FleetSearchRow[] | null {
  * the fleet honours a diagnostic any host has filed — not only the host
  * whose own sidecar recorded the failures.
  *
- * One `gh` call per owner per `recheckSeconds`, cached across calls within a
- * process. A failed lookup never throws: it falls back to the last good
+ * One `gh search` per owner per `recheckSeconds`, plus bounded comment reads
+ * for matched fleet tallies, cached across calls within a process. A failed
+ * lookup never throws: it falls back to the last good
  * result when one exists, or reports the owner's fleet state as unknown.
  *
  * A failure is a degraded-but-continuing case (only this host's own back-offs
@@ -962,6 +969,30 @@ export async function lookupFleetDiagnosticBackOffs(
         );
         const byRepo = new Map<string, FleetDiagnosticRef>();
         for (const row of verified) {
+          if (isRepoFastFailureTallyIssue(row.body, row.backedOffRepo)) {
+            try {
+              const policy = options.policy ?? resolveRepoFastFailurePolicy();
+              const tally = await readRepoFastFailureTally(
+                row.backedOffRepo,
+                row.diagnosticRepo,
+                row.number,
+                policy,
+                now,
+                options.ghCommandFn,
+                options,
+                options.warn,
+              );
+              if (
+                !tallyBackOffApplies(row.body, row.backedOffRepo, tally, policy)
+              ) continue;
+            } catch (error) {
+              options.warn(
+                `repo-fast-failure tally ${row.diagnosticRepo}#${row.number}: ${
+                  error instanceof Error ? error.message : String(error)
+                } — retaining the back-off; scope is unknown`,
+              );
+            }
+          }
           const existing = byRepo.get(row.backedOffRepo);
           if (existing && existing.diagnosticIssue <= row.number) continue;
           byRepo.set(row.backedOffRepo, {

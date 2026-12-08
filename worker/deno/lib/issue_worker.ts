@@ -560,7 +560,7 @@ async function workOnIssueCore(
     // checks the token's role, and only then writes. A blocker it diagnoses is
     // recorded once as a marker comment on the finding; on later claims the
     // worker reads its own recorded blockers back and, while nothing has
-    // changed (the planned write or the token's role) and the record is under
+    // changed (planned writes, diagnosed reads or the token's role) and the record is under
     // seven days old, sends no write and exits as an expected skip. A setting the
     // repository or its token refused is category `unknown` with class
     // `repo-config` (Issue #4461): it steps the failed-once ladder and its
@@ -590,8 +590,8 @@ async function workOnIssueCore(
               ) {
                 continue;
               }
-              // The fingerprint covers only the finding, the token's role and
-              // the planned writes, so a change the plan cannot see (rulesets
+              // The fingerprint covers the finding, token role, planned writes
+              // or diagnosed reads. A change the plan cannot see (rulesets
               // becoming available on the plan, an org ruleset removed) is
               // rechecked with one write at most weekly: an old or undated
               // record is not passed.

@@ -68,8 +68,9 @@
  * Every step is planned from the CURRENT settings (nothing is written that
  * already holds), shown in dry-run, and applied only under `--apply`.
  * `hardenRepo` runs the whole read-plan-apply pass for one repository and
- * never throws; a read that fails with anything but a 404 is a `failed`
- * result and plans nothing (Issue #2626).
+ * never throws. A finding repair scoped to a ruleset-dependent step keeps a
+ * ruleset or branch-rule 403/404 as failed evidence; the setup-wide pass and
+ * other optional surfaces treat a 404 as absent (Issue #2626).
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
@@ -94,7 +95,7 @@ import { getRepoDefaultBranch } from "./shell_helpers.ts";
 import { extractUsesValue } from "./action_pin_scanner.ts";
 import { classifyGitHubError, GitHubErrorCategory } from "./github_errors.ts";
 import { workflowSyncActionReferences } from "./workflow_sync_actions.ts";
-import type { CopilotCodeReviewMode } from "../types.ts";
+import type { CopilotCodeReviewMode, Result } from "../types.ts";
 
 export type GhCommandFn = (args: string[]) => Promise<string>;
 
@@ -203,6 +204,8 @@ export interface RulesetSnapshot {
   enforcement?: string;
   /** `Repository` or `Organization`; only a repository ruleset is edited. */
   source_type?: string;
+  /** Owning repository slug or organisation login from the ruleset list. */
+  source?: string;
   // deno-lint-ignore no-explicit-any
   conditions?: any;
   // deno-lint-ignore no-explicit-any
@@ -242,7 +245,10 @@ export interface HardenStep {
    * reported with this status and detail, dry run or not, and nothing is
    * sent.
    */
-  held?: { status: "skipped" | "failed"; detail: string };
+  held?: {
+    status: "skipped" | "failed";
+    detail: string;
+  };
   /**
    * Steps this one needs (Issue #2690): when any step of these kinds failed
    * or was held earlier in the run, this one is skipped, never written.
@@ -277,6 +283,8 @@ export interface PlanOptions {
    * turning it off (Issue #5676).
    */
   keepCodeOwnerReview?: boolean;
+  /** A finding repair raises approvals alone, preserving merge policy. */
+  approvalOnly?: boolean;
 }
 
 /**
@@ -770,6 +778,7 @@ export function planRepoSettingsHardening(
   const pullRequestSteps = planDefaultBranchPullRequest(
     snapshot,
     options.defaultBranch,
+    options.approvalOnly,
   );
   steps.push(...pullRequestSteps);
   const mergeCommit = planMergeCommitAllowed(snapshot, pullRequestSteps);
@@ -960,6 +969,7 @@ const APPROVAL_WARNING =
 export function planDefaultBranchPullRequest(
   snapshot: RepoSettingsSnapshot,
   defaultBranch: string,
+  approvalOnly = false,
 ): HardenStep[] {
   const { rules, rulesets } = snapshot;
   if (!rules || !rulesets) return [];
@@ -967,7 +977,7 @@ export function planDefaultBranchPullRequest(
   const needApproval = !pullRequests.some((r) =>
     approvalCount(r.parameters) >= 1
   );
-  const needSquash = snapshot.allowMergeCommit !== undefined &&
+  const needSquash = !approvalOnly && snapshot.allowMergeCommit !== undefined &&
     !pullRequests.some((r) => isSquashOnly(r.parameters));
   if (!needApproval && !needSquash) return [];
 
@@ -1384,6 +1394,8 @@ export interface HardenResult {
   /** `skipped`: deliberately not attempted; `detail` says why (Issue #2626). */
   status: "planned" | "applied" | "failed" | "skipped";
   detail?: string;
+  /** The actual failed request, including a nested ruleset read or write. */
+  request?: { method: "GET" | HardenStep["method"]; endpoint: string };
   /**
    * Set on a `failed` result that is a refusal from outside this repository's
    * own settings (Issue #4442): an organisation ruleset the repository cannot
@@ -1408,7 +1420,11 @@ export async function applyRepoSettingsPlan(
   const out: HardenResult[] = [];
   for (const step of plan) {
     if (step.held) {
-      out.push({ step, status: step.held.status, detail: step.held.detail });
+      out.push({
+        step,
+        status: step.held.status,
+        detail: step.held.detail,
+      });
       continue;
     }
     const unmet = out.find((r) =>
@@ -1440,8 +1456,16 @@ export async function applyRepoSettingsPlan(
     const endpoint = step.endpoint
       ? `repos/${repo}/${step.endpoint}`
       : `repos/${repo}`;
+    let request: NonNullable<HardenResult["request"]> = {
+      method: step.method,
+      endpoint,
+    };
     try {
       if (step.preWrite) {
+        request = {
+          method: step.preWrite.method,
+          endpoint: `repos/${repo}/${step.preWrite.endpoint}`,
+        };
         await ghWrite(
           options.ghCommandFn,
           step.preWrite.method,
@@ -1449,6 +1473,7 @@ export async function applyRepoSettingsPlan(
           step.preWrite.body,
         );
       }
+      request = { method: step.method, endpoint };
       await ghWrite(options.ghCommandFn, step.method, endpoint, step.body);
       out.push({ step, status: "applied" });
     } catch (err) {
@@ -1468,6 +1493,7 @@ export async function applyRepoSettingsPlan(
       out.push({
         step,
         status: "failed",
+        request,
         detail: err instanceof Error ? err.message : String(err),
       });
     }
@@ -1547,8 +1573,12 @@ async function applyRulesetReviews(
   step: HardenStep,
   gh: GhCommandFn,
 ): Promise<HardenResult> {
+  const branch = step.endpoint.replace(/^rulesets\//, "");
+  let request: NonNullable<HardenResult["request"]> = {
+    method: "GET",
+    endpoint: `repos/${repo}/rules/branches/${encodeURIComponent(branch)}`,
+  };
   try {
-    const branch = step.endpoint.replace(/^rulesets\//, "");
     // Every ruleset that puts a pull_request rule on the branch, read live:
     // a name never decides it (Issue #2685), and more than one may carry it.
     const rules = JSON.parse(
@@ -1567,6 +1597,7 @@ async function applyRulesetReviews(
     const desired = JSON.parse(step.body ?? "{}") as Record<string, unknown>;
     const needing: RulesetSnapshot[] = [];
     for (const id of carriers) {
+      request = { method: "GET", endpoint: `repos/${repo}/rulesets/${id}` };
       const ruleset = JSON.parse(
         await gh(["api", `repos/${repo}/rulesets/${id}`]),
       ) as RulesetSnapshot;
@@ -1599,6 +1630,10 @@ async function applyRulesetReviews(
           ? { ...r, parameters: { ...(r.parameters ?? {}), ...desired } }
           : r
       );
+      request = {
+        method: "PUT",
+        endpoint: `repos/${repo}/rulesets/${ruleset.id}`,
+      };
       await ghWrite(
         gh,
         "PUT",
@@ -1621,6 +1656,7 @@ async function applyRulesetReviews(
     return {
       step,
       status: "failed",
+      request,
       detail: err instanceof Error ? err.message : String(err),
     };
   }
@@ -1780,8 +1816,8 @@ type SurfaceRead<T> =
   | { ok: false; detail: string };
 
 /**
- * One settings read (Issue #2626): a 404 is an absent surface, any other
- * error is a failure — never a silent `undefined` a plan could be built on.
+ * One settings read: a 404 on an optional surface reads as absent; any other
+ * failure is a failed read.
  */
 async function readSurface<T>(
   gh: GhCommandFn,
@@ -1790,12 +1826,92 @@ async function readSurface<T>(
   try {
     return { ok: true, value: JSON.parse(await gh(["api", endpoint])) as T };
   } catch (err) {
-    if (isNotFoundError(err)) return { ok: true, value: undefined };
+    if (isNotFoundError(err)) {
+      return { ok: true, value: undefined };
+    }
     return {
       ok: false,
       detail: `could not read ${endpoint}: ${errorMessage(err)}`,
     };
   }
+}
+
+/** Supported detail endpoint; an organisation source never becomes a repository write. */
+export function rulesetReadEndpoint(
+  repo: string,
+  ruleset: RulesetSnapshot,
+): string {
+  return ruleset.source_type === "Organization" &&
+      typeof ruleset.source === "string" && isGitHubLogin(ruleset.source)
+    ? `orgs/${ruleset.source}/rulesets/${ruleset.id}`
+    : `repos/${repo}/rulesets/${ruleset.id}`;
+}
+
+type RulesRead<T> =
+  | { ok: true; value: T[] }
+  | { ok: false; error: Error; endpoint: string };
+
+/** Bounded complete reads: a partial rules response cannot justify a repair. */
+async function readRulePages<T>(
+  path: string,
+  read: (endpoint: string) => Promise<Result<unknown>>,
+  valid: (entry: T) => boolean,
+  expected: string,
+): Promise<RulesRead<T>> {
+  const entries: T[] = [];
+  for (let page = 1; page <= 20; page++) {
+    const endpoint = path + (page === 1 ? "" : `?per_page=30&page=${page}`);
+    const response = await read(endpoint);
+    if (!response.ok) {
+      return {
+        ok: false,
+        error: new Error(`GET ${endpoint}: ${response.error.message}`),
+        endpoint,
+      };
+    }
+    if (!Array.isArray(response.value) || !response.value.every(valid)) {
+      return {
+        ok: false,
+        endpoint,
+        error: new Error(`GET ${endpoint}: expected ${expected}`),
+      };
+    }
+    entries.push(...response.value);
+    if (response.value.length < 30) return { ok: true, value: entries };
+  }
+  return {
+    ok: false,
+    endpoint: `${path}?per_page=30&page=20`,
+    error: new Error(`GET ${path}: exceeded 20 pages; list is incomplete`),
+  };
+}
+
+/** Read the complete list before concluding that an id is absent. */
+export function readRulesetSummaries(
+  repo: string,
+  read: (endpoint: string) => Promise<Result<unknown>>,
+): Promise<RulesRead<RulesetSnapshot>> {
+  return readRulePages<RulesetSnapshot>(
+    `repos/${repo}/rulesets`,
+    read,
+    (r) =>
+      r !== null && typeof r === "object" && Number.isSafeInteger(r.id) &&
+      r.id > 0,
+    "a rulesets array with positive ids",
+  );
+}
+
+function readBranchRules(
+  repo: string,
+  branch: string,
+  read: (endpoint: string) => Promise<Result<unknown>>,
+): Promise<RulesRead<NonNullable<RepoSettingsSnapshot["rules"]>[number]>> {
+  return readRulePages(
+    `repos/${repo}/rules/branches/${encodeURIComponent(branch)}`,
+    read,
+    (r) => r !== null && typeof r === "object" && typeof r.type === "string",
+    "a branch rules array with rule types",
+  );
 }
 
 /** A failed result standing in for a surface that could not be read. */
@@ -1807,6 +1923,7 @@ function readFailure(
   return {
     step: { kind, title: `Read ${endpoint}`, method: "PUT", endpoint },
     status: "failed",
+    request: { method: "GET", endpoint },
     detail,
   };
 }
@@ -1970,6 +2087,14 @@ async function hardenRepoInto(
     return;
   }
   const branch = defaultBranch.value;
+  // Only the finding-repair path reads rulesets strictly: the setup-wide pass
+  // (no onlyKinds) keeps a 404 as an absent surface (Issue #2626).
+  const strictRulesets = options.onlyKinds !== undefined &&
+    options.onlyKinds.some((kind) =>
+      kind === "default-branch-approval" || kind === "ruleset-reviews" ||
+      kind === "default-branch-squash-only" ||
+      kind === "milestone-branch-create" || kind === "copilot-code-review"
+    );
 
   // Reads each surface; a failure is recorded and the surface left undefined.
   const read = async <T>(
@@ -1979,6 +2104,31 @@ async function hardenRepoInto(
     const r = await readSurface<T>(gh, endpoint);
     if (r.ok) return r.value;
     results.push(readFailure(kind, endpoint, r.detail));
+    return undefined;
+  };
+
+  const readApi = async (endpoint: string): Promise<Result<unknown>> => {
+    try {
+      return { ok: true, value: JSON.parse(await gh(["api", endpoint])) };
+    } catch (error) {
+      return {
+        ok: false,
+        error: new Error(errorMessage(error)),
+      };
+    }
+  };
+  const branchRules = async (): Promise<RepoSettingsSnapshot["rules"]> => {
+    const response = await readBranchRules(repo, branch, readApi);
+    if (response.ok) return response.value;
+    if (strictRulesets || !isNotFoundError(response.error)) {
+      results.push(
+        readFailure(
+          "ruleset-reviews",
+          response.endpoint,
+          response.error.message,
+        ),
+      );
+    }
     return undefined;
   };
 
@@ -2006,31 +2156,84 @@ async function hardenRepoInto(
     ...(typeof repoInfo?.allow_merge_commit === "boolean"
       ? { allowMergeCommit: repoInfo.allow_merge_commit }
       : {}),
-    rules: await read(
-      "ruleset-reviews",
-      `repos/${repo}/rules/branches/${encodeURIComponent(branch)}`,
-    ),
+    rules: await branchRules(),
   };
-  // The repo's branch rulesets, each expanded (Issue #3912 follow-up): the
-  // rulesets API takes a complete ruleset on write.
-  const rulesetList = await read<Array<{ id?: number; target?: string }>>(
-    "milestone-branch-create",
-    `repos/${repo}/rulesets`,
-  );
-  if (Array.isArray(rulesetList)) {
+  // Expand branch rulesets: writes must preserve the complete protection.
+  // A vanished id can be a stale list. Refresh the references and effective
+  // branch rules once, before deciding which protection may be changed.
+  const expand = async (entries: RulesetSnapshot[]) => {
     const expanded: RulesetSnapshot[] = [];
-    for (const entry of rulesetList) {
-      if (typeof entry.id !== "number") continue;
+    const failures: HardenResult[] = [];
+    for (const entry of entries) {
       if (entry.target !== undefined && entry.target !== "branch") continue;
-      const full = await read<RulesetSnapshot>(
-        "milestone-branch-create",
-        `repos/${repo}/rulesets/${entry.id}`,
-      );
-      if (full) expanded.push(full);
+      const endpoint = rulesetReadEndpoint(repo, entry);
+      const repoEndpoint = `repos/${repo}/rulesets/${entry.id}`;
+      let full = await readApi(endpoint);
+      if (!full.ok && endpoint !== repoEndpoint) {
+        // The repository endpoint also serves rulesets inherited from the
+        // organisation, so a refused organisation read may fall back to it.
+        // Reads only: nothing is ever written to an organisation endpoint.
+        const fallback = await readApi(repoEndpoint);
+        full = fallback.ok ? fallback : {
+          ok: false,
+          error: new Error(
+            `${full.error.message}; GET ${repoEndpoint}: ${fallback.error.message}`,
+          ),
+        };
+      }
+      if (!full.ok) {
+        failures.push(
+          readFailure("milestone-branch-create", endpoint, full.error.message),
+        );
+        continue;
+      }
+      const detail = full.value as RulesetSnapshot | null;
+      if (!detail || detail.id !== entry.id || !Array.isArray(detail.rules)) {
+        failures.push(
+          readFailure(
+            "milestone-branch-create",
+            endpoint,
+            `GET ${endpoint}: malformed ruleset detail`,
+          ),
+        );
+        continue;
+      }
+      expanded.push({
+        ...detail,
+        source_type: entry.source_type ?? detail.source_type,
+        source: entry.source ?? detail.source,
+      });
     }
-    // Set even when empty: "no rulesets" is what lets the approval step
-    // create one (Issue #2680), and is different from "could not read".
-    snapshot.rulesets = expanded;
+    return { expanded, failures };
+  };
+  let listed = await readRulesetSummaries(repo, readApi);
+  if (listed.ok) {
+    let details = await expand(listed.value);
+    if (details.failures.some((r) => isNotFoundError(r.detail))) {
+      listed = await readRulesetSummaries(repo, readApi);
+      if (listed.ok) {
+        snapshot.rules = await branchRules();
+        details = await expand(listed.value);
+      }
+    }
+    if (listed.ok && details.failures.length === 0) {
+      snapshot.rulesets = details.expanded;
+    } else {
+      results.push(
+        ...details.failures.filter((r) =>
+          strictRulesets || !isNotFoundError(r.detail)
+        ),
+      );
+    }
+  }
+  if (!listed.ok && (strictRulesets || !isNotFoundError(listed.error))) {
+    results.push(
+      readFailure(
+        "milestone-branch-create",
+        listed.endpoint,
+        listed.error.message,
+      ),
+    );
   }
   // Only a branch with no pull_request rule would gain one, so only then is
   // its push history read (Issue #2680).
@@ -2203,6 +2406,8 @@ async function hardenRepoInto(
     thirdPartyPatterns: buildAllowedActionPatterns(outcome.coordinates),
     defaultBranch: branch,
     keepCodeOwnerReview: keepsCodeOwnerReview(repo),
+    approvalOnly: options.onlyKinds?.length === 1 &&
+      options.onlyKinds[0] === "default-branch-approval",
     ...(options.orgOwners ? { orgOwners: options.orgOwners } : {}),
     ...(options.setupLogin ? { setupLogin: options.setupLogin } : {}),
     ...(options.copilotCodeReview
