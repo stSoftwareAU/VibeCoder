@@ -308,6 +308,8 @@ class Unverified extends Error {}
 interface PatchHunk {
   /** One-based old-side start; an empty range is an insertion after it. */
   oldStart: number;
+  /** One-based new-side start: the first added line of a hunk that adds any. */
+  newStart: number;
   added: string[];
   removed: string[];
 }
@@ -422,9 +424,14 @@ function parsePatch(patch: string): PatchSection[] {
       hunk = undefined;
       sections.push(current);
     } else if (current !== undefined && line.startsWith("@@")) {
-      const header = /^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@/.exec(line);
+      const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
       if (header === null) throw new Unverified("could not read a diff hunk");
-      hunk = { oldStart: Number(header[1]), added: [], removed: [] };
+      hunk = {
+        oldStart: Number(header[1]),
+        newStart: Number(header[2]),
+        added: [],
+        removed: [],
+      };
       current.hunks.push(hunk);
     } else if (
       current !== undefined && hunk !== undefined && line.startsWith("+")
@@ -439,6 +446,54 @@ function parsePatch(patch: string): PatchSection[] {
     }
   }
   return sections;
+}
+
+/**
+ * The result's new-side text around each change of one file, with the lines
+ * the change leaves untouched, so a value updated in place is read with the
+ * key it sits under. Each window is whitespace-collapsed.
+ */
+interface ContextWindow {
+  /** One-based first and last new-side lines the window covers. */
+  start: number;
+  end: number;
+  text: string;
+}
+
+const CONTEXT_LINES = 3;
+
+function parseContextWindows(patch: string): ContextWindow[] {
+  const windows: ContextWindow[] = [];
+  let lines: string[] = [];
+  let start = 0;
+  const flush = () => {
+    if (start > 0) {
+      windows.push({
+        start,
+        end: start + lines.length - 1,
+        text: collapseSpace(lines.join(" ")),
+      });
+    }
+    lines = [];
+    start = 0;
+  };
+  let inHunk = false;
+  for (const line of patch.split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      flush();
+      inHunk = false;
+    } else if (line.startsWith("@@")) {
+      flush();
+      const header = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+      if (header === null) throw new Unverified("could not read a diff hunk");
+      start = Number(header[1]);
+      inHunk = true;
+    } else if (inHunk && (line.startsWith("+") || line.startsWith(" "))) {
+      lines.push(line.slice(1));
+    }
+  }
+  flush();
+  return windows;
 }
 
 /** The normalised numeric literals in a text, each with at least three digits. */
@@ -791,6 +846,45 @@ function bindingWentOutOfUse(
 }
 
 /**
+ * The context windows of the files whose added lines carry an obsolete value,
+ * read from the result so a key left unchanged still names its value.
+ */
+async function contextWindowsFor(
+  git: DeliveredFixGit,
+  baseRef: string,
+  delivered: readonly DeliveredFile[],
+  sections: readonly PatchSection[],
+): Promise<Map<string, ContextWindow[]>> {
+  const windows = new Map<string, ContextWindow[]>();
+  for (const section of sections) {
+    const carriesObsolete = section.hunks.some((hunk) =>
+      hunk.added.some((line) =>
+        [...numericValues(line)].some((value) =>
+          delivered.some((file) => file.obsoleteValues.has(value))
+        )
+      )
+    );
+    if (!carriesObsolete) continue;
+    windows.set(
+      section.path,
+      parseContextWindows(
+        await gitOut(git, [
+          "-c",
+          "core.quotePath=false",
+          "diff",
+          ...DIFF_FLAGS,
+          `--unified=${CONTEXT_LINES}`,
+          baseRef,
+          "--",
+          section.path,
+        ]),
+      ),
+    );
+  }
+  return windows;
+}
+
+/**
  * The value and drop findings of the result's own changes against the base.
  *
  * A delivered line counts as dropped only when the result carries fewer copies
@@ -817,6 +911,12 @@ async function regressionFindings(
     return true;
   };
   const findings: DeliveredFixFinding[] = [];
+  const windowsByPath = await contextWindowsFor(
+    git,
+    baseRef,
+    delivered,
+    sections,
+  );
 
   for (const section of sections) {
     const kind = TEST_PATH.test(section.path)
@@ -825,11 +925,17 @@ async function regressionFindings(
     for (const hunk of section.hunks) {
       // The hunk's added text with line breaks collapsed, read once per value.
       const joined = collapseSpace(hunk.added.join(" "));
+      // The result's lines around the hunk, which carry the key of a value
+      // that was updated in place (Issue #5851).
+      const windowEnd = hunk.newStart + hunk.added.length - 1;
+      const around = (windowsByPath.get(section.path) ?? []).filter((w) =>
+        w.start <= hunk.newStart && w.end >= windowEnd
+      ).map((w) => w.text).join(" ");
       const namesByValue = new Map<string, ReadonlySet<string>>();
       const hunkNames = (value: string): ReadonlySet<string> => {
         let names = namesByValue.get(value);
         if (names === undefined) {
-          names = identifiersOf(joined, value);
+          names = identifiersOf(`${joined} ${around}`, value);
           namesByValue.set(value, names);
         }
         return names;

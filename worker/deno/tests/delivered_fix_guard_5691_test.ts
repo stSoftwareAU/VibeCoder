@@ -1596,6 +1596,90 @@ Deno.test("the resolution gate fails a tree whose JSON golden wraps the fix's na
   });
 });
 
+const UNSET_CAP_GOLDEN = '{\n  "SAFETY_CAP":\n    0\n}\n';
+const UNSET_CAP_SEED = {
+  ...CAP_SEED_FILES,
+  "fixtures/golden/caps.json": UNSET_CAP_GOLDEN,
+};
+const SET_CAP_STEP = {
+  onMain: false,
+  subject: "Record the cap in the golden",
+  files: { "fixtures/golden/caps.json": WRAPPED_CAP_GOLDEN },
+};
+
+Deno.test("a wrapped JSON golden whose unchanged key gets only the obsolete value is still regressed (Issue #5851)", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(
+      dir,
+      [SET_CAP_STEP, CAP_FIX_STEP],
+      UNSET_CAP_SEED,
+    );
+
+    const outcome = expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "regressed",
+    );
+    assertEquals(
+      findingOf(
+        outcome.findings,
+        "restores-obsolete-value",
+        "fixtures/golden/caps.json",
+      ).value,
+      "30840",
+    );
+  });
+});
+
+Deno.test("the resolution gate fails a tree whose unchanged JSON key gets only the obsolete value (Issue #5851)", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(
+      dir,
+      [SET_CAP_STEP, CAP_FIX_STEP],
+      UNSET_CAP_SEED,
+    );
+
+    const verdict = await withDeliveredFixGuard(stubGate(PASSED).gate, {
+      git: realGit(dir),
+      sinceRef,
+      baseRef: "main",
+    })(dir);
+    assertEquals(verdict.status, "failed");
+  });
+});
+
+Deno.test("a value changed under an unrelated unchanged JSON key is not regressed (Issue #5851)", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(
+      dir,
+      [
+        {
+          onMain: false,
+          subject: "Record the volume",
+          files: {
+            "fixtures/recorded/v.json": '{\n  "volume":\n    30840\n}\n',
+          },
+        },
+        CAP_FIX_STEP,
+      ],
+      {
+        ...CAP_SEED_FILES,
+        "fixtures/recorded/v.json": '{\n  "volume":\n    0\n}\n',
+      },
+    );
+
+    const verdict = await withDeliveredFixGuard(stubGate(PASSED).gate, {
+      git: realGit(dir),
+      sinceRef,
+      baseRef: "main",
+    })(dir);
+    assertEquals(verdict.status, "passed");
+  });
+});
+
 Deno.test("the resolution gate passes a tree whose only match is a coincidental data value (Issue #5851)", async () => {
   await withTempDir(async (dir) => {
     const sinceRef = await buildMilestone(dir, [

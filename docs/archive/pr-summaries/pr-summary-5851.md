@@ -37,7 +37,9 @@ still caught. Closes #5851.
 - A data file is not exempt: a finding still stands when the data file is the
   fix's own file, restates a line the fix removed, or binds the value to a name
   the fix's removed line bound it to (now including a quoted JSON key, even when
-  the key and its value are wrapped onto separate lines of one hunk).
+  the key and its value are wrapped onto separate lines, whether both changed or
+  only the value did, in which case the unchanged key is read from the lines
+  around the hunk in the result).
 - Assumption: a stale CSV golden with no names and no restated line is no longer
   reported. CSV rows carry no binding the guard can tie to the fix, and
   reporting every coincidental CSV number is the fault this issue records.
@@ -70,7 +72,7 @@ flowchart TD
     F -->|yes| R[restores-obsolete-value]
     F -->|no| D{Distinctive value and not a recorded-data file?}
     D -->|yes| R
-    D -->|no| C{Restates a removed line, or binds the value to the fix's name on one line or across its hunk?}
+    D -->|no| C{Restates a removed line, or binds the value to the fix's name on one line, across its hunk or with the unchanged lines around it?}
     C -->|yes| R
     C -->|no| OK[Coincidence: not reported]
 ```
@@ -113,32 +115,29 @@ existing test was edited.
 - `the resolution gate fails a tree whose JSON golden wraps the fix's name and the obsolete value (Issue #5851)`
   — the same history through `withDeliveredFixGuard`: `failed`. Red before the
   fix (`passed`). The recorded-data tests above stay `clear`/`passed`.
+- `a wrapped JSON golden whose unchanged key gets only the obsolete value is still regressed (Issue #5851)`
+  — review fix: the golden is already in the common ancestor as
+  `"SAFETY_CAP":\n    0`, and the milestone changes only the value to `30840`,
+  so the diff hunk (`--unified=0`) holds no key. The guard reads a second diff
+  with three lines of context for the files whose added lines carry an obsolete
+  value, and finds the key there: `restores-obsolete-value`, value `30840`. Red
+  with the context read removed (`passed` from the gate).
+- `the resolution gate fails a tree whose unchanged JSON key gets only the obsolete value (Issue #5851)`
+  — the same history through `withDeliveredFixGuard`: `failed`. Red without the
+  context read.
+- `a value changed under an unrelated unchanged JSON key is not regressed (Issue #5851)`
+  — control: `"volume":\n    30840` replacing `0` is not the fix's name, so the
+  gate `passed`. The recorded JSON/CSV controls above stay `clear`/`passed`.
 - The unchanged test
   `a clean merge restoring the obsolete value through another file is regressed`
   keeps a distinctive value in a source file reported.
-- `deno task test:unit` over the ten delivered-fix suites
-  (`worker/deno/tests/*delivered_fix*_5691_test.ts`): 151 passed, 0 failed.
+- `deno test -A` over the ten delivered-fix suites
+  (`worker/deno/tests/*delivered_fix*_5691_test.ts`) and the resolution-gate
+  and milestone-gate suites (`milestone_resolution_gate_test.ts`,
+  `milestone_gate_wedge_test.ts`): 236 passed, 0 failed on this head.
   `deno fmt`, `deno lint` and `deno check` on the changed files passed.
 - `QUOTED_KEY_VALUE` has no overlapping quantifiers (`\s*:\s*"?` is split by a
   literal colon), like its sibling patterns; no hostile-input case was added.
-- The resolution-gate and milestone-gate suites that call the guard
-  (`worker/deno/tests/milestone_resolution_gate_test.ts`,
-  `worker/deno/tests/milestone_gate_wedge_test.ts` and six others): 149 passed,
-  0 failed, on the head before the review fix (not re-run since).
-- Before the review fix, `deno task test:unit < /dev/null` (the pre-push gate's
-  command) on the branch merged with `origin/main` at `2c303a92d4`: parallel
-  pass 38407 passed, 0 failed; serial pass 975 passed, 0 failed. An earlier
-  pre-push run on a previous merge exited 1 without naming a test; it did not
-  recur.
-- Before the review fix, `./quality.sh < /dev/null` on the PR's own commit and
-  again on the head merged with `origin/main`, both:
-  `Result: PASSED (with skipped
-  checks)`. Every stage that ran passed,
-  including `deno tests` (2243s), `deno lint`, `deno type check`, `deno fmt`,
-  semgrep, gitleaks, markdownlint and mermaid. Two stages were skipped by the
-  gate itself, both for tools this host lacks: `config integration` (no
-  `.config.json`) and `checkov` (not installed; the CI checkov job is the
-  authoritative run).
-- Not run on the head with the review fix: the full `./quality.sh` and the full
-  `deno task test:unit`; only the ten delivered-fix suites, `deno fmt`,
-  `deno lint` and `deno check` on the changed files ran.
+- Not run on this head: the full `./quality.sh` and the full
+  `deno task test:unit` (earlier passes on the pre-review heads do not describe
+  this one); CI runs them on the pushed head.
