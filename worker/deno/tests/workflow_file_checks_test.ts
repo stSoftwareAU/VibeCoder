@@ -180,6 +180,10 @@ jobs:
       - run: echo "\${{ github.event.pull_request.title }}"
 `,
   )],
+  "dependency-age-selection": [workflowFile(
+    "age.yml",
+    CLEAN.replace("npm test", "deno update --minimum-dependency-age=0"),
+  )],
   "artifact-uploads": [workflowFile(
     "artifact.yml",
     `name: Test

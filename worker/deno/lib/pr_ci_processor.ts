@@ -99,7 +99,17 @@ import {
   preparePrBranch,
   readPrResponseMessage,
 } from "./pr_branch_preparation.ts";
-import { classifyCiFailure } from "./ci_failure_classifier.ts";
+import {
+  classifyCiFailure,
+  dependencyAgeSignalLines,
+  readDeclaredDependencyAge,
+} from "./ci_failure_classifier.ts";
+import {
+  findOpenDependencyIncident,
+  parseDependencyAgeEligibility,
+  parseDependencyAgeVerdict,
+  recordDependencyIncident,
+} from "./dependency_incident_ledger.ts";
 import {
   buildRewriteCommitMessage,
   rebuildBranchHistory,
@@ -1792,21 +1802,32 @@ async function _processCiWithHeartbeat(
     classifierAnnotations,
     failureText,
   );
-  const eligibility = classified.category === "dependency-age"
-    ? /\bearliest eligibility\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z)\b/i
-      .exec(classified.ageDetail ?? "")?.[1]
-    : undefined;
+  // One owner of the verdict format (Issue #5751): the log's own verdict, or
+  // else an open incident an earlier agent run recorded for this dependency.
+  // A dated resolver error alone does not prove that retaining an eligible
+  // graph or rolling back an optional bump is impossible, so without either
+  // the failure is diagnosed.
+  // The stand-down needs only a dated, alternatives-exhausted verdict; a
+  // package name and version are required only to record an incident.
+  const logEligibility = classified.category === "dependency-age"
+    ? parseDependencyAgeEligibility(classified.ageDetail)
+    : null;
+  const openIncident =
+    classified.category === "dependency-age" && logEligibility === null
+      ? await findOpenDependencyIncident(
+        stateDir,
+        repo,
+        dependencyAgeSignalLines(failureText).join("\n"),
+        (processorDeps.now ?? Date.now)(),
+        logger,
+      )
+      : null;
+  const eligibility = logEligibility ?? openIncident?.eligibleAt;
   const eligibilityMs = eligibility === undefined
     ? NaN
     : Date.parse(eligibility);
-  // A dated resolver error alone does not prove that retaining an eligible
-  // graph or rolling back an optional bump is impossible. Diagnose unless
-  // the age verdict explicitly records that those alternatives were exhausted.
-  const alternativesExhausted = /; eligible alternatives exhausted;/i.test(
-    classified.ageDetail ?? "",
-  );
   const failureClassification = classified.category === "dependency-age" &&
-      (!Number.isFinite(eligibilityMs) || !alternativesExhausted)
+      !Number.isFinite(eligibilityMs)
     ? { ...classified, category: "code-fix-required" as const }
     : classified;
   const signature = computeFailureSignature({
@@ -1931,7 +1952,20 @@ async function _processCiWithHeartbeat(
     logger.info(
       "CI fix stood down: every candidate release is inside the configured " +
         "minimum release age (Issue #5751)",
-      { repo, prNumber, checkName, signature, eligibility },
+      {
+        repo,
+        prNumber,
+        checkName,
+        signature,
+        eligibility,
+        ...(openIncident !== null
+          ? {
+            incidentDependency: openIncident.dependency,
+            incidentVersion: openIncident.version,
+            incidentFirstPr: openIncident.firstPr,
+          }
+          : {}),
+      },
     );
     return {
       ok: true,
@@ -2974,6 +3008,47 @@ async function _processCiWithHeartbeat(
       claudeResult.value.output,
     );
     const response = buildCiNoChangesResponse(safeCheckName, classification);
+    // Issue #5751: the agent's own dated, alternatives-exhausted verdict on
+    // a dependency-age failure is stored so later pull requests stand down.
+    // Only the agent's message is read, never the raw transcript.
+    if (
+      classified.category === "dependency-age" && customMessage !== undefined
+    ) {
+      const verdict = parseDependencyAgeVerdict(
+        readDeclaredDependencyAge(customMessage),
+      );
+      if (verdict !== null) {
+        try {
+          const outcome = await recordDependencyIncident(
+            stateDir,
+            repo,
+            verdict,
+            prNumber,
+            (processorDeps.now ?? Date.now)(),
+            logger,
+          );
+          logger.info(
+            `Dependency age incident ${outcome} (Issue #5751)`,
+            {
+              repo,
+              prNumber,
+              dependency: verdict.dependency,
+              version: verdict.version,
+              eligibleAt: verdict.eligibleAt,
+            },
+          );
+        } catch (error) {
+          logger.warn(
+            "Dependency age incident could not be recorded (Issue #5751)",
+            {
+              repo,
+              prNumber,
+              error: error instanceof Error ? error.message : String(error),
+            },
+          );
+        }
+      }
+    }
     // Issue #1876: the CI-fix prompt promises the agent's `.pr_response_message`
     // is posted verbatim, and on this path it was being discarded for the stock
     // text — a reviewer read "could not determine a fix" where the agent had

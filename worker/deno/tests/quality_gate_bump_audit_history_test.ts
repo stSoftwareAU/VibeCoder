@@ -26,6 +26,7 @@ import { createMockDeps } from "../lib/issue_worker_wiring.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
 import type { BumpInfo } from "../lib/bump_deps.ts";
+import { DEPENDENCY_SELECTION_GATE_MARKER } from "../lib/failure_diagnosis.ts";
 import {
   NO_HOST_GIT_CONFIG,
   NO_HOST_HOOKS_ARGS,
@@ -201,6 +202,10 @@ interface RunOptions {
   verdicts: boolean[];
   /** What the fix run does to the clone (the #1684 commit-and-push). */
   fixRun: (clone: string) => Promise<void>;
+  /** Wraps the real git runner, to make one command misbehave. */
+  git?: typeof runGitCommand;
+  /** Runs inside the gate, before its verdict (e.g. to dirty the tree). */
+  onGate?: (gateRun: number) => Promise<void>;
 }
 
 interface RunOutcome {
@@ -208,6 +213,9 @@ interface RunOutcome {
   reason?: string;
   handleIssueFailureCalled: boolean;
   gateRuns: number;
+  /** Times the paid repair agent ran. */
+  agentRuns: number;
+  category?: string;
   /** Warning messages, each with the stringified `error` it carried. */
   warnings: Array<{ message: string; error: string }>;
 }
@@ -218,15 +226,17 @@ async function runAudit(
   opts: RunOptions,
 ): Promise<RunOutcome> {
   let gateRuns = 0;
+  let agentRuns = 0;
   let handleIssueFailureCalled = false;
   const warnings: Array<{ message: string; error: string }> = [];
   const deps = createMockDeps({
     quality: {
-      runQualityGate: () => {
+      runQualityGate: async () => {
         const verdict = opts.verdicts[gateRuns] ??
           opts.verdicts[opts.verdicts.length - 1] ?? false;
+        await opts.onGate?.(gateRuns);
         gateRuns++;
-        return Promise.resolve({
+        return await Promise.resolve({
           ok: true,
           value: {
             checks: [],
@@ -237,9 +247,11 @@ async function runAudit(
         });
       },
     },
-    git: { runGitCommand },
+    git: { runGitCommand: opts.git ?? runGitCommand },
     claude: {
       runClaudeWithRetry: (async () => {
+        agentRuns++;
+        // The repair commits and pushes DURING this run's agent call.
         await opts.fixRun(s.clone);
         return {
           ok: true,
@@ -277,6 +289,8 @@ async function runAudit(
     reason: result.status === "failure" ? result.reason : undefined,
     handleIssueFailureCalled,
     gateRuns,
+    agentRuns,
+    category: result.status === "failure" ? result.category : undefined,
     warnings,
   };
 }
@@ -305,9 +319,11 @@ Deno.test(
     try {
       let fixSha = "";
       const state = makeState(s.clone, appliedBump(s));
-      // Gate: fail (initial), fail (after fix run), pass (audit, no bump).
+      // Gate: fail (initial), fail (pre-repair fallback, no repair yet),
+      // fail (after the pushed repair, with the bump), pass (post-repair
+      // audit — the repair only passes without the bump).
       const outcome = await runAudit(s, state, {
-        verdicts: [false, false, true],
+        verdicts: [false, false, false, true],
         fixRun: async (clone) => {
           fixSha = await fixRunCommitsAndPushes(clone);
         },
@@ -319,8 +335,11 @@ Deno.test(
         state.bumpInfo?.rejectionReason,
         "audit must still record why the bump was dropped",
       );
-      assertEquals(outcome.gateRuns, 3);
-
+      assertEquals(
+        outcome.gateRuns,
+        4,
+        "initial, pre-repair fallback, repair and post-repair audit checks run",
+      );
       // The bump is gone from the tree the PR will carry ...
       assertEquals(
         await Deno.readTextFile(`${s.clone}/package.json`),
@@ -401,7 +420,11 @@ Deno.test(
       assertEquals(outcome.status, "failure");
       assertEquals(state.bumpInfo?.status, "applied");
       assertEquals(outcome.handleIssueFailureCalled, true);
-      assertEquals(outcome.gateRuns, 3, "the audit rerun still happens");
+      assertEquals(
+        outcome.gateRuns,
+        4,
+        "initial, pre-repair fallback, repair and post-repair audit checks run",
+      );
 
       // HEAD is exactly the pushed remediation commit: the audit's revert is
       // gone, and nothing published was rewound.
@@ -434,7 +457,7 @@ Deno.test(
       let fixSha = "";
       const state = makeState(s.clone, appliedBump(s, false));
       const outcome = await runAudit(s, state, {
-        verdicts: [false, false, true],
+        verdicts: [false, false, false, true],
         fixRun: async (clone) => {
           fixSha = await fixRunCommitsAndPushes(clone);
         },
@@ -471,9 +494,10 @@ Deno.test(
       let fixSha = "";
       const state = makeState(s.clone, appliedBump(s));
       const outcome = await runAudit(s, state, {
-        // Even a passing audit verdict must not be reachable: the gate must
-        // run only twice because the audit never gets to rerun it.
-        verdicts: [false, false, true],
+        // Initial, pre-repair fallback and post-repair gate fail; the
+        // post-repair audit's revert conflicts, so the passing fourth
+        // verdict must never be reached.
+        verdicts: [false, false, false, true],
         fixRun: async (clone) => {
           fixSha = await commitFile(
             clone,
@@ -486,7 +510,11 @@ Deno.test(
       });
 
       assertEquals(outcome.status, "failure");
-      assertEquals(outcome.gateRuns, 2, "audit rerun must be skipped");
+      assertEquals(
+        outcome.gateRuns,
+        3,
+        "post-repair audit rerun must be skipped",
+      );
       assertEquals(state.bumpInfo?.status, "applied");
       assertEquals(outcome.handleIssueFailureCalled, true);
       // The audit must have been skipped because the revert CONFLICTED —
@@ -510,6 +538,196 @@ Deno.test(
       assertEquals(
         await Deno.readTextFile(`${s.clone}/package.json`),
         '{"dep":"2.0.1"}\n',
+      );
+    } finally {
+      await Deno.remove(s.root, { recursive: true });
+    }
+  },
+);
+
+Deno.test("bump audit - restore optional graph before paid repair and keep unrelated failures blocking", async () => {
+  for (const unrelated of [false, true]) {
+    const s = await buildScenario();
+    try {
+      const state = makeState(s.clone, appliedBump(s));
+      let agents = 0;
+      let gates = 0;
+      const deps = createMockDeps({
+        git: { runGitCommand },
+        quality: {
+          runQualityGate: async () => {
+            gates++;
+            const graph = await Deno.readTextFile(`${s.clone}/package.json`);
+            const passed = !unrelated && graph === '{"dep":"1.0.0"}\n';
+            return {
+              ok: true,
+              value: {
+                checks: [],
+                summary: { text: passed ? "passed" : "failed", passed },
+                passed,
+                output: passed
+                  ? "passed"
+                  : "assertion failed in supported behaviour",
+              },
+            };
+          },
+        },
+        claude: {
+          runClaudeWithRetry: (() => {
+            agents++;
+            return Promise.resolve({
+              ok: false,
+              error: new Error("repair did not fix the unrelated failure"),
+            });
+          }) as never,
+        },
+      });
+      const result = await workOnIssueQualityGate(makeContext(), state, deps);
+      assertEquals(result.status, unrelated ? "failure" : "continue");
+      assertEquals(agents, unrelated ? 1 : 0);
+      // Unrelated failure: initial, pre-repair fallback, repair and the
+      // post-repair audit all run; the bump stays because none passes.
+      assertEquals(gates, unrelated ? 4 : 2);
+      assertEquals(
+        await Deno.readTextFile(`${s.clone}/package.json`),
+        unrelated ? '{"dep":"2.0.0"}\n' : '{"dep":"1.0.0"}\n',
+      );
+      assertEquals(
+        await Deno.readTextFile(`${s.clone}/feature.txt`),
+        "the substantive change\n",
+      );
+    } finally {
+      await Deno.remove(s.root, { recursive: true });
+    }
+  }
+});
+
+// =============================================================================
+// Refusals of `attemptBumpAudit` (PR #5858 review): each runs the real
+// `workOnIssueQualityGate` against a real repository.
+// =============================================================================
+
+Deno.test(
+  "bump audit - an unclean working tree refuses the rollback: bump, HEAD and the file stay, and the agent repair still runs",
+  async () => {
+    for (
+      const dirty of [
+        { name: "untracked", path: "scratch.txt", content: "mine\n" },
+        { name: "modified", path: "feature.txt", content: "edited by hand\n" },
+      ]
+    ) {
+      const s = await buildScenario();
+      try {
+        await Deno.writeTextFile(`${s.clone}/${dirty.path}`, dirty.content);
+        const headBefore = await git(s.clone, "rev-parse", "HEAD");
+        const state = makeState(s.clone, appliedBump(s));
+        const outcome = await runAudit(s, state, {
+          verdicts: [false],
+          fixRun: () => Promise.resolve(),
+        });
+
+        // Refused at the pre-repair fallback and again after the repair, so
+        // the gate runs only for the initial check and the repaired check.
+        assertEquals(outcome.status, "failure", dirty.name);
+        assertEquals(outcome.gateRuns, 2, dirty.name);
+        assertEquals(outcome.agentRuns, 1, `${dirty.name}: repair still runs`);
+        assertEquals(outcome.handleIssueFailureCalled, true, dirty.name);
+        assertEquals(state.bumpInfo?.status, "applied", dirty.name);
+        assertEquals(await git(s.clone, "rev-parse", "HEAD"), headBefore);
+        assertEquals(
+          await Deno.readTextFile(`${s.clone}/${dirty.path}`),
+          dirty.content,
+          `${dirty.name}: uncommitted work must survive`,
+        );
+        assert(
+          outcome.warnings.some((w) =>
+            w.message.includes("working tree is not verified clean")
+          ),
+          `${dirty.name}: the refusal is logged`,
+        );
+      } finally {
+        await Deno.remove(s.root, { recursive: true });
+      }
+    }
+  },
+);
+
+Deno.test(
+  "bump audit - a recheck that dirties the tree fails the run as dependency_selection before any paid repair",
+  async () => {
+    const s = await buildScenario();
+    try {
+      const state = makeState(s.clone, appliedBump(s));
+      const outcome = await runAudit(s, state, {
+        verdicts: [false, true],
+        fixRun: () => Promise.resolve(),
+        // Gate run 1 is the pre-repair fallback recheck.
+        onGate: async (n) => {
+          if (n === 1) {
+            await Deno.writeTextFile(`${s.clone}/gate-output.tmp`, "x\n");
+          }
+        },
+      });
+
+      assertEquals(outcome.status, "failure");
+      assertEquals(outcome.category, "dependency_selection");
+      assert(
+        outcome.reason?.startsWith(DEPENDENCY_SELECTION_GATE_MARKER) &&
+          outcome.reason.includes("unverified or dirty working tree"),
+        outcome.reason,
+      );
+      assertEquals(outcome.agentRuns, 0, "no paid repair on a dirty tree");
+      // The quality-failure report is skipped, and the bump is not recorded
+      // as rejected: the run stops with the audit's revert commit local on HEAD.
+      assertEquals(outcome.handleIssueFailureCalled, false);
+      assertEquals(state.bumpInfo?.status, "applied");
+      assertEquals(
+        (await git(s.clone, "log", "-1", "--format=%s")).startsWith("Revert"),
+        true,
+      );
+      assertEquals(
+        await git(s.clone, "rev-parse", `origin/${BRANCH}`),
+        s.bumpSha,
+        "nothing was pushed",
+      );
+    } finally {
+      await Deno.remove(s.root, { recursive: true });
+    }
+  },
+);
+
+Deno.test(
+  "bump audit - a failed restore of the pre-audit HEAD fails the run as dependency_selection and skips the quality-failure report",
+  async () => {
+    const s = await buildScenario();
+    try {
+      const state = makeState(s.clone, appliedBump(s));
+      const outcome = await runAudit(s, state, {
+        verdicts: [false],
+        fixRun: () => Promise.resolve(),
+        git: ((args: string[], options?: never) =>
+          args[0] === "reset"
+            ? Promise.resolve({
+              ok: true,
+              value: { code: 1, stdout: "", stderr: "fatal: reset refused" },
+            })
+            : runGitCommand(args, options)) as typeof runGitCommand,
+      });
+
+      assertEquals(outcome.status, "failure");
+      assertEquals(outcome.category, "dependency_selection");
+      assert(
+        outcome.reason?.startsWith(DEPENDENCY_SELECTION_GATE_MARKER) &&
+          outcome.reason.includes("could not restore the pre-audit HEAD"),
+        outcome.reason,
+      );
+      assertEquals(outcome.agentRuns, 0, "automatic repair stopped");
+      assertEquals(outcome.handleIssueFailureCalled, false);
+      assertEquals(state.bumpInfo?.status, "applied");
+      assertEquals(
+        (await git(s.clone, "log", "-1", "--format=%s")).startsWith("Revert"),
+        true,
+        "the failed reset leaves the audit's revert on HEAD",
       );
     } finally {
       await Deno.remove(s.root, { recursive: true });
