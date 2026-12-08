@@ -72,6 +72,7 @@ Deno.test("trialMergeDeliveredFixCheck refuses a branch that copies the obsolete
     assertStringIncludes(result.detail, "Delivered-fix guard");
     assertStringIncludes(result.detail, "30840");
     assertStringIncludes(result.detail, "src/replay.ts");
+    assertEquals(result.ok ? undefined : result.conflicted, undefined);
     assertEquals(await head(work), sinceRef);
     assertEquals(await refSha(work, LOCAL_BRANCH_REF), sinceRef);
     assertEquals(
@@ -159,6 +160,7 @@ Deno.test("trialMergeDeliveredFixCheck reports a conflicting merge as conflicted
 
     assert(!result.ok, "a conflicting trial merge must be refused");
     assertStringIncludes(result.detail, "conflicted");
+    assertEquals(result.ok ? undefined : result.conflicted, true);
     assertEquals(await head(work), featureTip);
     const mergeHead = await new Deno.Command("git", {
       args: ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"],
