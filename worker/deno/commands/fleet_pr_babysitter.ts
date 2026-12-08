@@ -1969,9 +1969,9 @@ export interface BabysitterRepairFinish {
  * approvals of an older head: when the classifier judges the repair's delta
  * behavioural, they are dismissed so the reviewer reviews the repair before the
  * PR merges (Issue #5843). A review repair takes that route without a second
- * verification. Every other failure throws, so reviews stay open. The next scan retries, except when the proposal is
- * refused over a governing summary: that record is cleared, since a retry
- * would refuse it again.
+ * verification. Every other failure throws, so reviews stay open. The next
+ * scan retries, except when the proposal is refused over a governing summary:
+ * that record is cleared, since a retry would refuse it again.
  */
 export async function finishBabysitterRepair(
   repo: string,
@@ -2102,14 +2102,14 @@ export async function finishBabysitterRepair(
           runGit: deps.runGit ?? runHardenedRepairGit,
           gh,
         });
-        // When it pushed, the fleet reviewer's approval of the older head may no
-        // longer cover the repaired delta: the classifier decides, and a
+        // When it pushed, the fleet reviewer's approval of the older head may
+        // no longer cover the repaired delta: the classifier decides, and a
         // behavioural delta dismisses the approval so the reviewer reviews the
-        // repair before merge (Issue #5843). Every repair kind takes this route,
-        // including a review repair that also resolves a merge conflict. A throw
-        // keeps the publication record, so the next scan re-runs this.
+        // repair before merge (Issue #5843). Every repair kind takes this
+        // route, including a review repair that also resolves a merge conflict.
+        // A throw keeps the publication record, so the next scan re-runs this.
         if (expectedHead !== pr.headRefOid || change.pushedByEarlierRepair) {
-          // A conflicting PR's repair resolves the conflict, whatever else it fixes.
+          // A conflicting PR's repair resolves the conflict, whatever else.
           const kind = pr.mergeable === "CONFLICTING"
             ? "conflict"
             : reviews.length > 0
