@@ -36,22 +36,22 @@ Closes #5673.
   `trailingVersion` in `worker/deno/lib/workflow_hygiene_check.ts`, now exported
   so the gate and the hygiene check read comments the same way. The gate also
   uses `leadingVersion` from the same file.
-- The trailing comment must be exactly a version token (`/^v?\d[\w.+-]*$/`,
-  such as `v7.0.1`, `v1` or `8.1.3`), bare or as `owner/action@<version>`,
-  with nothing after it. A prose comment, one naming a different action, or a
-  version followed by other text (`# v0.36.0 pinned for the release job`) does
-  not count. Dependabot's `VersionCommenter` recognises a comment only when it
-  ends with the version and leaves any other comment as it is on a bump, so
-  accepting trailing text would let the SHA move under a stale version. The
-  finding says that text after the version is the reason.
+- The trailing comment must be exactly a version token (`/^v?\d[\w.+-]*$/`, such
+  as `v7.0.1`, `v1` or `8.1.3`), bare or as `owner/action@<version>`, with
+  nothing after it. A prose comment, one naming a different action, or a version
+  followed by other text (`# v0.36.0 pinned for the release job`) does not
+  count. Dependabot's `VersionCommenter` recognises a comment only when it ends
+  with the version and leaves any other comment as it is on a bump, so accepting
+  trailing text would let the SHA move under a stale version. The finding says
+  that text after the version is the reason.
 - The trailing-comment reader accepts quoted `uses:` values (`'owner/a@<sha>'`
-  or `"owner/a@<sha>"`) followed by a comment, which `extractUsesValue`
-  already supported.
+  or `"owner/a@<sha>"`) followed by a comment, which `extractUsesValue` already
+  supported.
 - Behaviour change outside the gate: the shared qualified-comment reader
   (`PIN_COMMENT_RE` in `workflow_hygiene_check.ts`) now keeps `+` build
   metadata, so `# owner/a@v8.1.3+build.1` reads as `v8.1.3+build.1` where main
-  read `v8.1.3`. This changes the version that `collectActionPins` hands to
-  the workflow hygiene check's `version-comment-drift` rule and to
+  read `v8.1.3`. This changes the version that `collectActionPins` hands to the
+  workflow hygiene check's `version-comment-drift` rule and to
   `action_advisory_scanner.ts` (the tag it passes to `resolveTag`). A leading
   `# owner/a@v8.1.3+build.1` above a trailing `# v8.1.3+build.1` is no longer
   reported as drift, and `+build.1` against `+build.2` now is. No workflow in
@@ -115,9 +115,9 @@ flowchart LR
     findings and record no inventory version, while the plain forms pass and
     record `v0.36.0`;
   - `quoted pin (<quote>) with <version> passes and …` and
-    `quoted pin (<quote>) rejects a different action's …`, generated for
-    single and double quotes: quoted pins with bare and qualified trailing
-    versions pass and keep their inventory version;
+    `quoted pin (<quote>) rejects a different action's …`, generated for single
+    and double quotes: quoted pins with bare and qualified trailing versions
+    pass and keep their inventory version;
   - `qualified and bare comments retain build metadata` and
     `different build metadata is drift`;
   - `re-wrapped uses lines read the trailing comment and the three-line leading reach`.
@@ -146,16 +146,16 @@ flowchart LR
 - On the current head,
   `deno test -A tests/supply_chain_gate_test.ts tests/workflow_hygiene_check_test.ts`
   gave "ok | 85 passed | 0 failed". Adding `ci_fix_prompt_v4_test.ts`,
-  `workflow_hardening_test.ts` and `action_advisory_scanner_test.ts` gave
-  "ok | 117 passed | 0 failed", and the real-tree gate reported "no findings".
-- Merging `main` brings in a leading-only `actions/attest-build-provenance`
-  pin in `release-tag.yml` (Issue #5677), which this gate refuses. The merge
-  must move that comment onto the `uses:` line as `# v4.2.2`; with that edit
-  the merged tree's real-tree gate reported "no findings" over 68 `uses:`
-  references and an unchanged inventory.
+  `workflow_hardening_test.ts` and `action_advisory_scanner_test.ts` gave "ok |
+  117 passed | 0 failed", and the real-tree gate reported "no findings".
+- Merging `main` brings in a leading-only `actions/attest-build-provenance` pin
+  in `release-tag.yml` (Issue #5677), which this gate refuses. The merge must
+  move that comment onto the `uses:` line as `# v4.2.2`; with that edit the
+  merged tree's real-tree gate reported "no findings" over 68 `uses:` references
+  and an unchanged inventory.
 - The full `./quality.sh` was last run on `c455a1613` ("Result: PASSED (with
-  skipped checks)"); later commits were checked with the targeted runs above
-  and CI.
+  skipped checks)"); later commits were checked with the targeted runs above and
+  CI.
 - Related rules checked: `CONTRIBUTING.md` "One pinned SHA carries one version
   comment" (updated). The issue prompt's `action-pins` rule already requires a
   trailing version comment, so it agrees. The `workflow_hygiene_check.ts` header

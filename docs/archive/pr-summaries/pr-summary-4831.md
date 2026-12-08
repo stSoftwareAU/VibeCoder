@@ -67,8 +67,8 @@ flowchart TD
   `docs/workflows/pr-feedback.md` to describe same-pass retries and the
   diagnostic exception to conflict-only no-comment wording.
 - Registered the new refusal-streak module in the lib-sweep coverage ledger at
-  `docs/audits/lib-sweep-coverage/top-up-4831.json`, with `sweptAt`
-  pointing to the merge base on `main` so it remains reachable after squash merge.
+  `docs/audits/lib-sweep-coverage/top-up-4831.json`, with `sweptAt` pointing to
+  the merge base on `main` so it remains reachable after squash merge.
 - No `deno.lock` dependency changes; Deno-native tooling was used.
 
 ## Reproduction
@@ -100,12 +100,14 @@ flowchart TD
   — persists through a new sweep read, posts once at streak two, and clears on
   recovery. Unreadable live state and a thrown base check preserve the escalated
   entry and notification, and the next refusal advances the same streak. The
-  same holds for an armed unknown-mergeability reading, a rate-limited read,
-  and a thrown update error. Previously these inconclusive outcomes cleared the
+  same holds for an armed unknown-mergeability reading, a rate-limited read, and
+  a thrown update error. Previously these inconclusive outcomes cleared the
   diagnostic; decisive recovery and eligibility loss still clear it, covered by
-  this test and `worker/deno/tests/auto_merge_sweep_test.ts::a different or permanent refusal does not advance a transient streak (Issue #4831)`.
-  The new preservation assertions failed before the review fix. Removing the streak
-  threshold, persisted read or recovery clear also made its assertion fail.
+  this test and
+  `worker/deno/tests/auto_merge_sweep_test.ts::a different or permanent refusal does not advance a transient streak (Issue #4831)`.
+  The new preservation assertions failed before the review fix. Removing the
+  streak threshold, persisted read or recovery clear also made its assertion
+  fail.
 - `worker/deno/tests/auto_merge_sweep_test.ts::a different or permanent refusal does not advance a transient streak (Issue #4831)`
   — checks reason changes, permanent refusals and eligibility loss.
 - `worker/deno/tests/auto_merge_sweep_test.ts::a requested review clears an escalated refusal even while mergeability is unknown`

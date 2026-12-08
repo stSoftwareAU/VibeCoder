@@ -89,13 +89,12 @@ Per-provider behaviour, from the same file:
 - **Gemini:** `promptTransport` is `"stdin"` (`:1135`; `stdinBody` at `:1187`
   returns the composed system prompt, tool restriction and prompt, and
   `buildGeminiArgs` then emits no `--prompt`, so the prompt stays under Linux's
-  128 KiB single-argument cap). `buildInvocation`
-  (`:1155`) calls `buildGeminiArgs` (`:1164`, defined at
+  128 KiB single-argument cap). `buildInvocation` (`:1155`) calls
+  `buildGeminiArgs` (`:1164`, defined at
   `worker/deno/lib/gemini_executor.ts:286`) and carries no `agents` or
-  `settingsJson`. `buildChildEnv` (`:1195`) uses
-  `buildIsolatedGeminiChildEnv` (`worker/deno/lib/gemini_env.ts:128`), which
-  applies the billing guard on top of `buildGeminiChildEnv`
-  (`worker/deno/lib/gemini_env.ts:100`).
+  `settingsJson`. `buildChildEnv` (`:1195`) uses `buildIsolatedGeminiChildEnv`
+  (`worker/deno/lib/gemini_env.ts:128`), which applies the billing guard on top
+  of `buildGeminiChildEnv` (`worker/deno/lib/gemini_env.ts:100`).
 - **DeepSeek:** `promptTransport` is `"stdin"` (`:1111`). `buildInvocation`
   (`:1147`) destructures out `agents` and `settingsJson` (`:1166`). `agents`
   triggers `warnDeepSeekAgentsUnsupported` (`:1167`,
@@ -109,30 +108,29 @@ the template carries only a placeholder.
 - The block is `ISSUE_EXECUTOR_SPLIT_INSTRUCTIONS`
   (`worker/deno/lib/issue_executor_split_prompt.ts:31`).
 - The block pins every executor and reviewer dispatch to the foreground
-  (`run_in_background: false`, Issue #4599). Its re-task sentence offers a
-  fresh foreground dispatch, or a `SendMessage` resume followed by waiting for
-  that executor's report before the turn ends. The Claude CLI's `Agent` tool
-  can run a sub-agent in the background, which lets the advisor end its turn
-  with an executor still running and reach the PR with no summary. The
-  split-run `PreToolUse` guard also matches `Agent|Task` and denies advisor
-  dispatches unless they explicitly set `run_in_background: false`. After the
-  CLI exits, the runner requires a completed synchronous result for each
-  executor call; an outstanding dispatch, launch acknowledgement or error marks
-  the invocation unfinished and prevents completion and PR creation. A
-  `SendMessage` continuation to an executor, addressed by name or by the agent
-  id its dispatch returned, runs in the background, so it counts as unfinished
-  until the CLI's `task_notification` for that call reports
-  `status: "completed"`. A resume the CLI refused started nothing and is not
-  counted (Issue #5660). The runner returns a typed
-  `UnfinishedIssueExecutorError` carrying the invocation result. The execute
-  phase preserves the working tree on the issue branch with a handover note
-  (`wip: execute stopped with executor work unfinished …`), releases the run as
-  `interrupted` (not a worker crash, never auto-filed), and the bounded
-  in-process infrastructure retry resumes from the branch (Issue #5048). The
-  `execute-claude-phase` path (`lib/execute_claude_phase.ts`) reports the same
-  refusal as `failureType: "executor_unfinished"`, not `execution_error`.
-  `issue_executor_enforcement_test.ts` covers the guard and drives the real
-  runner with unfinished and completed fake-CLI streams;
+  (`run_in_background: false`, Issue #4599). Its re-task sentence offers a fresh
+  foreground dispatch, or a `SendMessage` resume followed by waiting for that
+  executor's report before the turn ends. The Claude CLI's `Agent` tool can run
+  a sub-agent in the background, which lets the advisor end its turn with an
+  executor still running and reach the PR with no summary. The split-run
+  `PreToolUse` guard also matches `Agent|Task` and denies advisor dispatches
+  unless they explicitly set `run_in_background: false`. After the CLI exits,
+  the runner requires a completed synchronous result for each executor call; an
+  outstanding dispatch, launch acknowledgement or error marks the invocation
+  unfinished and prevents completion and PR creation. A `SendMessage`
+  continuation to an executor, addressed by name or by the agent id its dispatch
+  returned, runs in the background, so it counts as unfinished until the CLI's
+  `task_notification` for that call reports `status: "completed"`. A resume the
+  CLI refused started nothing and is not counted (Issue #5660). The runner
+  returns a typed `UnfinishedIssueExecutorError` carrying the invocation result.
+  The execute phase preserves the working tree on the issue branch with a
+  handover note (`wip: execute stopped with executor work unfinished …`),
+  releases the run as `interrupted` (not a worker crash, never auto-filed), and
+  the bounded in-process infrastructure retry resumes from the branch (Issue
+  #5048). The `execute-claude-phase` path (`lib/execute_claude_phase.ts`)
+  reports the same refusal as `failureType: "executor_unfinished"`, not
+  `execution_error`. `issue_executor_enforcement_test.ts` covers the guard and
+  drives the real runner with unfinished and completed fake-CLI streams;
   `execute_phase_unfinished_executor_5048_test.ts` covers the phase.
 - `buildPrompt` splices it into `{{EXECUTOR_SPLIT_INSTRUCTIONS}}` when the split
   is on, and renders the empty string otherwise
@@ -154,12 +152,12 @@ The audit list's "review gates" area covers more than the two reviewer
 sub-agents. Each row below was opened to verify it, and the citations are
 current.
 
-| Gate                   | Where                                                                                                      | What it does today                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Reviewer sub-agents    | `worker/deno/lib/issue_executor_agents.ts:296`                                                             | `buildIssueReviewerAgents` builds the spec and standards reviewers as read-only — `ISSUE_REVIEWER_TOOLS` is `Read`, `Grep`, `Glob` (`:208`) and `ISSUE_REVIEWER_DISALLOWED_TOOLS` is `Agent` (`:214`) — delivered through `--agents` on Claude only.                                                                                                                                                                                                                                                                                                                                                                                                   |
-| Issue-reviewer switch  | `worker/deno/lib/config.ts:1013-1014`                                                                      | `issue_reviewer_agents` (host only, default `true`) toggles the two reviewer definitions.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| PR review claim lease  | `worker/deno/lib/pr_review_claim_lease.ts:29`, `:33`, `:70`, `:102`                                        | A `pr_review` claim comment is a lease, not a dismissal. `createClaimLeaseRenewer` (`:102`) renews it every `PR_REVIEW_CLAIM_RENEW_MS` (five minutes, `:33`) by editing the comment body, and `isLeaseLive` (`:70`) deems it live while its last beat is inside `PR_REVIEW_CLAIM_LEASE_MS` (`:29`, the fleet heartbeat live window). A host that stops renewing lets the lease lapse, and the review becomes reclaimable by another host.                                                                                                                                                                                                              |
-| Post-PR reviewer model | `worker/deno/lib/config_defaults.ts:1136`, `:1247`, `worker/deno/lib/pr_feedback_processor.ts:803`         | PR feedback and review runs resolve their model from the phase default: `PHASE_MODEL_DEFAULTS.pr_feedback` is `DEFAULT_CLAUDE_MODEL_PR_FEEDBACK = "sonnet"`, not the host `claude_model`. `processorDeps.claudeModel ?? DEFAULT_CLAUDE_MODEL` is only the fallback model passed to `estimatePhaseRunUsd` for cost estimation.                                                                                                                                                                                                                                                                                                                          |
+| Gate                   | Where                                                                                                      | What it does today                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reviewer sub-agents    | `worker/deno/lib/issue_executor_agents.ts:296`                                                             | `buildIssueReviewerAgents` builds the spec and standards reviewers as read-only — `ISSUE_REVIEWER_TOOLS` is `Read`, `Grep`, `Glob` (`:208`) and `ISSUE_REVIEWER_DISALLOWED_TOOLS` is `Agent` (`:214`) — delivered through `--agents` on Claude only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Issue-reviewer switch  | `worker/deno/lib/config.ts:1013-1014`                                                                      | `issue_reviewer_agents` (host only, default `true`) toggles the two reviewer definitions.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| PR review claim lease  | `worker/deno/lib/pr_review_claim_lease.ts:29`, `:33`, `:70`, `:102`                                        | A `pr_review` claim comment is a lease, not a dismissal. `createClaimLeaseRenewer` (`:102`) renews it every `PR_REVIEW_CLAIM_RENEW_MS` (five minutes, `:33`) by editing the comment body, and `isLeaseLive` (`:70`) deems it live while its last beat is inside `PR_REVIEW_CLAIM_LEASE_MS` (`:29`, the fleet heartbeat live window). A host that stops renewing lets the lease lapse, and the review becomes reclaimable by another host.                                                                                                                                                                                                                                                                               |
+| Post-PR reviewer model | `worker/deno/lib/config_defaults.ts:1136`, `:1247`, `worker/deno/lib/pr_feedback_processor.ts:803`         | PR feedback and review runs resolve their model from the phase default: `PHASE_MODEL_DEFAULTS.pr_feedback` is `DEFAULT_CLAUDE_MODEL_PR_FEEDBACK = "sonnet"`, not the host `claude_model`. `processorDeps.claudeModel ?? DEFAULT_CLAUDE_MODEL` is only the fallback model passed to `estimatePhaseRunUsd` for cost estimation.                                                                                                                                                                                                                                                                                                                                                                                           |
 | External review gate   | `worker/deno/lib/orchestration/issue_run_gate.ts:178`, `worker/deno/lib/orchestration/capabilities.ts:154` | With external orchestration on, the reviewer is a separate read-only call that fails closed before any paid work: `assertRoleSupported` (`:154`) refuses an unsupported provider, a Gemini `manager` (Gemini cannot compact its stream), or a tool denial the provider cannot enforce (Gemini enforces its denials through a per-run settings file, Issue #5341); Codex is the stated exception, admitted with `Bash` still not denied because delegation is off and the read-only checkout restoration applies. The subscription/CLI preflight (`worker/deno/lib/orchestration/preflight.ts:11`) refuses a missing CLI, unproved entitlement or exhausted quota. An unsupported reviewer provider is refused, not run. |
 
 The code has no `pr_review` key: `PHASE_MODEL_DEFAULTS`
@@ -463,11 +461,10 @@ restoration does not deny Bash or prevent commands and builds outside the
 checkout; Codex receives tool-denial lists as prompt text, not as enforced CLI
 restrictions. Gemini roles other than `manager` enforce their denials through a
 per-run settings file (Issue #5341); a Gemini `manager` and DeepSeek fail
-closed. A role call never moves to
-`agent_provider_fallback` after a model refusal, because the gate pins its
-provider through the retry ladder (Issue #4986), but provider selection alone
-does not provide filesystem/network isolation. See
-[Role configuration](ROLE-CONFIGURATION.md).
+closed. A role call never moves to `agent_provider_fallback` after a model
+refusal, because the gate pins its provider through the retry ladder (Issue
+#4986), but provider selection alone does not provide filesystem/network
+isolation. See [Role configuration](ROLE-CONFIGURATION.md).
 
 ## 8. Rollout and safeguards
 

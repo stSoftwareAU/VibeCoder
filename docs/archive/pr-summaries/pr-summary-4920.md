@@ -58,8 +58,8 @@ Backend-only change; no UI. Tests:
 
 ### Test change evidence
 
-The review's path-confinement finding changed `readRepoFile`'s path handling,
-so per CODING-STANDARDS.md TDD rule 3:
+The review's path-confinement finding changed `readRepoFile`'s path handling, so
+per CODING-STANDARDS.md TDD rule 3:
 
 - Obsolete behaviour: splitting the relative path on both `/` and `\` for the
   lstat checks while opening the raw string, which let a decoy regular directory
@@ -69,10 +69,13 @@ so per CODING-STANDARDS.md TDD rule 3:
   refusal the earlier PR added (symlink in any `/`-separated component,
   non-regular file, size cap, unsafe path) still holds, and a regular
   backslash-named file is now read correctly rather than reported unreadable.
-- Covering tests: `tests/repo_file_read_test.ts::readRepoFile: a backslash-named
+- Covering tests:
+  `tests/repo_file_read_test.ts::readRepoFile: a backslash-named
   symlink beside a decoy directory is refused`,
   `tests/repo_file_read_test.ts::readRepoFile: a regular backslash-named file is
-  readable`, and `tests/pre_push_gate_test.ts::repoCiRunsCspell: a
+  readable`,
+  and
+  `tests/pre_push_gate_test.ts::repoCiRunsCspell: a
   backslash-named symlink beside a decoy directory does not count`.
 
 ## Test Plan
@@ -80,9 +83,9 @@ so per CODING-STANDARDS.md TDD rule 3:
 - `cd worker/deno && deno task test:unit tests/repo_file_read_test.ts tests/pre_push_gate_test.ts tests/ci_mutation_contract_test.ts`:
   passed (109 parallel, 78 serial).
 - Red check: with the split reverted to `/[\\/]/` and the open reverted to the
-  raw string, the three new decoy/backslash tests (the two `repo_file_read_test.ts`
-  cases and the `repoCiRunsCspell` case) fail — the decoy directory passes the
-  lstats and the outside file's text is returned.
+  raw string, the three new decoy/backslash tests (the two
+  `repo_file_read_test.ts` cases and the `repoCiRunsCspell` case) fail — the
+  decoy directory passes the lstats and the outside file's text is returned.
 - Existing `ci_mutation_contract_test.ts` still passes; no assertions were
   removed from any existing test.
 - `deno fmt --check`, `deno lint` and `deno check` on the touched files: clean.

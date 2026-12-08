@@ -118,11 +118,12 @@ flowchart TD
 - **unrequested** — Rewrite of the file-lock publication test observer —
   reviewer: unrequested — reason: an earlier full gate exposed its
   scheduling-dependent fixture; ownerless/sighting assertions are retained
-- **unrequested** — The finding-repair path keeps a ruleset/branch-rule 404 as
-  a failed read — reviewer: unrequested — reason: needed so the planner never
+- **unrequested** — The finding-repair path keeps a ruleset/branch-rule 404 as a
+  failed read — reviewer: unrequested — reason: needed so the planner never
   treats an unread ruleset as absent ("no weaker rules"); the setup-wide pass
   (no `onlyKinds`) keeps the Issue #2626 rule that a 404 is an absent surface,
-  pinned by `admin_ruleset_recovery_test.ts::the setup-wide pass treats a
+  pinned by
+  `admin_ruleset_recovery_test.ts::the setup-wide pass treats a
   ruleset 404 as an absent surface`
 - **unrequested** — `approvalOnly` plan option for the approval finding —
   reviewer: unrequested — reason: the approval repair preserves other rules and
@@ -185,21 +186,23 @@ flowchart TD
   `worker/deno/tests/support/repo_fast_failure_github.ts` and replaced a mocked
   edit-call assertion with stored-state assertions. `file_lock_test.ts` retains
   its forty contenders and ownerless/sighting assertions.
-- Review fixes: `repo_fast_failure_recovery_test.ts::a repeat clone corruption
-  on an action-released tally holds the repository` seeds an ordinary back-off
-  with action-only comments, runs `escalateRepeatCloneCorruption` and asserts
-  the lookup still holds the repository (it failed before the fix: the body
-  was left unchanged). `admin_ruleset_recovery_test.ts::the setup-wide pass
-  treats a ruleset 404 as an absent surface` runs `hardenRepo` with no
-  `onlyKinds` against a 404 on the rulesets list, a ruleset detail and the
-  branch rules, asserting no failed ruleset read and no ruleset write (it
-  failed before the fix with a failed `GET repos/…/rulesets`).
+- Review fixes:
+  `repo_fast_failure_recovery_test.ts::a repeat clone corruption
+  on an action-released tally holds the repository`
+  seeds an ordinary back-off with action-only comments, runs
+  `escalateRepeatCloneCorruption` and asserts the lookup still holds the
+  repository (it failed before the fix: the body was left unchanged).
+  `admin_ruleset_recovery_test.ts::the setup-wide pass
+  treats a ruleset 404 as an absent surface`
+  runs `hardenRepo` with no `onlyKinds` against a 404 on the rulesets list, a
+  ruleset detail and the branch rules, asserting no failed ruleset read and no
+  ruleset write (it failed before the fix with a failed `GET repos/…/rulesets`).
   `repo_fast_failure_recovery_test.ts::a genuine hold does not lapse with the
-  window; fewer old events release it` seeds an `admin_only_repair` comment and
-  a threshold's worth of setup failures dated before the window, asserting the
-  repository stays held, with one fewer old event as the control that releases
-  it. It fails if the release rule reads the in-window `tally.count` instead of
-  the all-time `repositoryCount`.
+  window; fewer old events release it`
+  seeds an `admin_only_repair` comment and a threshold's worth of setup failures
+  dated before the window, asserting the repository stays held, with one fewer
+  old event as the control that releases it. It fails if the release rule reads
+  the in-window `tally.count` instead of the all-time `repositoryCount`.
 - `admin_only_finding_test.ts` changes `rulesets-unsupported` to `write-refused`
   where only an ambiguous 403/404 was observed: the issue requires a 403/404
   alone not to be read as an unsupported endpoint; explicit plan-limit messages

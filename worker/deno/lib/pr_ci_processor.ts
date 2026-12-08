@@ -1809,6 +1809,15 @@ async function _processCiWithHeartbeat(
   const logEligibility = classified.category === "dependency-age"
     ? parseDependencyAgeEligibility(classified.ageDetail)
     : null;
+  // Issue #5751: the base the failing run is judged against is read before
+  // any agent run, so a recorded verdict never claims a later base.
+  const ageBaseSha = classified.category === "dependency-age"
+    ? await readBaseHeadSha(
+      processorDeps.ghCommandFn ?? deps.github.runGhCommand,
+      repo,
+      input.baseRef,
+    )
+    : undefined;
   const openIncident =
     classified.category === "dependency-age" && logEligibility === null
       ? await findOpenDependencyIncident(
@@ -2995,11 +3004,8 @@ async function _processCiWithHeartbeat(
             dependencyAgeSignalLines(failureText).join("\n"),
             (processorDeps.now ?? Date.now)(),
             logger,
-            await readBaseHeadSha(
-              processorDeps.ghCommandFn ?? deps.github.runGhCommand,
-              repo,
-              input.baseRef,
-            ),
+            ageBaseSha,
+            input.baseRef,
           );
           logger.info(
             `Dependency age incident ${outcome} (Issue #5751)`,

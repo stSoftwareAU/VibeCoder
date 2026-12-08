@@ -20,20 +20,20 @@ A PR therefore cannot weaken its own checklist. A PR that edits
 `review-checklists.json` is judged against the base version, and the edit takes
 effect once it merges, except when either copy is broken (see the table below).
 
-When the changed files include `review-checklists.json` (or the list is unknown),
-both consumers also read the change's own copy (`git show <headSha>:…` in the
-verifier, the contents API at the PR's head SHA in the fleet gate), so a broken
-file can neither merge nor strand the repo. One shared function,
+When the changed files include `review-checklists.json` (or the list is
+unknown), both consumers also read the change's own copy (`git show <headSha>:…`
+in the verifier, the contents API at the PR's head SHA in the fleet gate), so a
+broken file can neither merge nor strand the repo. One shared function,
 `effectiveChecklistLoad`, decides which copy applies:
 
-| Base copy               | Change's copy                | Judged on                                              |
-| ----------------------- | ---------------------------- | ------------------------------------------------------ |
-| any                     | not touched by the change    | the base copy                                          |
-| absent or valid         | valid, absent or weakened    | the base copy (a change cannot weaken its checklist)   |
-| any                     | malformed or unreadable      | the change's copy: a blocking finding naming the error |
-| malformed or unreadable | valid                        | the change's copy: the change is the repair            |
-| malformed or unreadable | removes the file             | no checklist: the change is the repair                 |
-| fetch failed (either)   | any                          | retried / "not checked", as for any failed fetch       |
+| Base copy               | Change's copy             | Judged on                                              |
+| ----------------------- | ------------------------- | ------------------------------------------------------ |
+| any                     | not touched by the change | the base copy                                          |
+| absent or valid         | valid, absent or weakened | the base copy (a change cannot weaken its checklist)   |
+| any                     | malformed or unreadable   | the change's copy: a blocking finding naming the error |
+| malformed or unreadable | valid                     | the change's copy: the change is the repair            |
+| malformed or unreadable | removes the file          | no checklist: the change is the repair                 |
+| fetch failed (either)   | any                       | retried / "not checked", as for any failed fetch       |
 
 ## Format
 
@@ -179,37 +179,37 @@ appears; then open one touching no listed path and confirm it does not.
 
 The same brief also carries the capability checks from
 [`prompts/coding_guidelines/capability-security.json`](../prompts/coding_guidelines/capability-security.json)
-when the change's task, entry points, imports, callers or sinks match one.
-They are rendered into `{{REVIEW_CHECKLISTS}}` and use the same `checklist`
-verdict contract. The fleet reviewer and the pre-PR verifier render the same
-items. The trusted base copy governs, so a pull request cannot weaken the
-checks used to review it. A bundle that cannot be read is retried
-(`capability-unreadable` on the gate, not-checked on the verifier), not a
-clean review and not a finding charged to an unrelated change. A change that
-breaks the bundle is a blocking finding on that file. See
+when the change's task, entry points, imports, callers or sinks match one. They
+are rendered into `{{REVIEW_CHECKLISTS}}` and use the same `checklist` verdict
+contract. The fleet reviewer and the pre-PR verifier render the same items. The
+trusted base copy governs, so a pull request cannot weaken the checks used to
+review it. A bundle that cannot be read is retried (`capability-unreadable` on
+the gate, not-checked on the verifier), not a clean review and not a finding
+charged to an unrelated change. A change that breaks the bundle is a blocking
+finding on that file. See
 [Capability-scoped security guidance](CAPABILITY-SECURITY-GUIDANCE.md).
 
 The same brief also carries the owner's design intent when the repo has an
-`INTENT.md`. The gate and the pre-PR verifier read it at the base ref only, so
-a pull request's own edits to it do not apply, and render it into
+`INTENT.md`. The gate and the pre-PR verifier read it at the base ref only, so a
+pull request's own edits to it do not apply, and render it into
 `{{REVIEW_CHECKLISTS}}` as "Owner's design intent (INTENT.md)" with the
 checklist `Repo intent (INTENT.md)`. Its two items are owed a verdict like any
 other: the change does not contradict the intent, and every changed test
 expectation that alters existing production behaviour shows the owner's
-acceptance and the evidence `INTENT.md` requires. A file that exists but
-cannot be read is retried (`intent-unreadable` on the gate, not-checked on the
-verifier), never reviewed and never approved. A repo without `INTENT.md`
-is unchanged.
+acceptance and the evidence `INTENT.md` requires. A file that exists but cannot
+be read is retried (`intent-unreadable` on the gate, not-checked on the
+verifier), never reviewed and never approved. A repo without `INTENT.md` is
+unchanged.
 
 ## Dummy-test scan checks
 
-The deterministic dummy-test scan (`worker/deno/lib/dummy_test_scan.ts`,
-Issue #5016) adds a `dummy-test-scan` checklist through the same
+The deterministic dummy-test scan (`worker/deno/lib/dummy_test_scan.ts`, Issue
+#5016) adds a `dummy-test-scan` checklist through the same
 `{{REVIEW_CHECKLISTS}}` contract, in both consumers, for what it cannot judge
 alone: a mock-interaction assertion in a new or edited test, or a test in an
-edited file that asserts nothing in view but calls a function out of view, or
-a test whose registered callback is not defined in view. An item left without
-a verdict, or reported `missing`, blocks. The scan's
-hard findings (no assertion, success-only assertions, an ignore with no
-reason) are added by the code directly. The rules are in
+edited file that asserts nothing in view but calls a function out of view, or a
+test whose registered callback is not defined in view. An item left without a
+verdict, or reported `missing`, blocks. The scan's hard findings (no assertion,
+success-only assertions, an ignore with no reason) are added by the code
+directly. The rules are in
 [CODING-STANDARDS.md](../CODING-STANDARDS.md#dummy-tests-and-how-tests-are-refused).

@@ -76,14 +76,13 @@ seeded home has unknown quota until its first Codex session records rate limits;
 unknown subscription quota remains eligible after providers with fresh known
 capacity. An exhausted Claude subscription cannot outrank it.
 
-
 ## Billing fail-closed rule
 
 When an invocation selects a non-blank `CODEX_HOME`, VibeCoder deliberately
-removes `OPENAI_API_KEY` and `CODEX_API_KEY` from that Codex child's environment,
-even if either variable exists in the parent process. A revoked or exhausted
-subscription therefore fails as a subscription; it cannot silently turn into
-metered API spend.
+removes `OPENAI_API_KEY` and `CODEX_API_KEY` from that Codex child's
+environment, even if either variable exists in the parent process. A revoked or
+exhausted subscription therefore fails as a subscription; it cannot silently
+turn into metered API spend.
 
 The older explicit API-key path is retained for compatibility when **no**
 `CODEX_HOME` is selected. It is not eligible for the subscription-only automatic
@@ -91,8 +90,8 @@ routing introduced by #1923/#1925/#1926.
 
 ## Restart behaviour
 
-The worker container is disposable; the Codex authentication directory is not.
-A restart must therefore have this shape:
+The worker container is disposable; the Codex authentication directory is not. A
+restart must therefore have this shape:
 
 ```text
 container N                persistent agent-state volume          container N+1
@@ -126,8 +125,8 @@ persistent authentication and billing boundary that qualification exercises.
 ## Fleet PR review rounds
 
 A fleet PR review round runs in a container that does not mount the
-`vibe-agent-state` volume, so the worker's login on that volume is not
-reachable there. The round instead tries its own Codex home first:
+`vibe-agent-state` volume, so the worker's login on that volume is not reachable
+there. The round instead tries its own Codex home first:
 `<log_dir>/review-fleet-prs/codex` (`~/logs/review-fleet-prs/codex` with the
 fleet's config). `run.sh` creates it owner-only (0700) on the log directory's
 mount, which every round's container shares and which outlives the round, and
@@ -142,10 +141,9 @@ CODEX_HOME=~/logs/review-fleet-prs/codex codex login --device-auth
 ```
 
 with a `config.toml` in that directory holding
-`cli_auth_credentials_store = "file"` and `forced_login_method = "chatgpt"`
-(as above). When its `auth.json` is a login, the round runs Codex with
-`CODEX_HOME` set to it, and Codex refreshes the login there so it persists
-across rounds.
+`cli_auth_credentials_store = "file"` and `forced_login_method = "chatgpt"` (as
+above). When its `auth.json` is a login, the round runs Codex with `CODEX_HOME`
+set to it, and Codex refreshes the login there so it persists across rounds.
 
 It must be its own login. Do not copy the worker's seed or the worker's
 agent-state `auth.json` there. ChatGPT login refresh tokens rotate, so a copy

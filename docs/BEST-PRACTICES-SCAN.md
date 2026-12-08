@@ -76,7 +76,8 @@ non-existent `.github/workflows`, load zero workflows, and file a false
 `BP-LINTER-<bucket>` finding even when the repo's workflows ran both gates. The
 call site now derives the checkout path via `repoCheckoutPath()`, and
 `loadWorkflows()` logs a `[linter-in-ci] loaded 0 workflows …` diagnostic
-distinguishing a missing directory from an existing one with no workflows loaded.
+distinguishing a missing directory from an existing one with no workflows
+loaded.
 
 `loadWorkflows()` checks each regular `.yml` / `.yaml` file's stat size before
 reading it. Files over 1 MiB (1,048,576 bytes) are skipped, as are YAML parse
@@ -475,14 +476,14 @@ blank, but no `;`, `|`, `&` or line break, as in
 the arm's start (`test) aws-emulator-run …`, `a|b) …` or `(test) …`; not after a
 `;&` or `;;&` fall-through, whose next pattern stays the command word and earns
 no credit) and the `time`/`nice`/`timeout`/`command` wrappers are skipped and
-quotes are stripped,
-must be `aws-emulator-run` or a path ending `/aws-emulator-run`. The invocation
-must also be able to run: a job or step whose `if:` is statically false
-(`false`, `${{ false }}`, `0`) earns no credit, nor does a command after an
-unconditional `exit`, behind `false &&` or `true ||`, in an `if`/`elif`/`else`
-branch or `while`/`until` body whose condition is statically false (`false`,
-`! true`, `:`, `true`), in a function body, or in a here-document. This applies
-in the workflow and in the repository script alike (the helpers are in
+quotes are stripped, must be `aws-emulator-run` or a path ending
+`/aws-emulator-run`. The invocation must also be able to run: a job or step
+whose `if:` is statically false (`false`, `${{ false }}`, `0`) earns no credit,
+nor does a command after an unconditional `exit`, behind `false &&` or
+`true ||`, in an `if`/`elif`/`else` branch or `while`/`until` body whose
+condition is statically false (`false`, `! true`, `:`, `true`), in a function
+body, or in a here-document. This applies in the workflow and in the repository
+script alike (the helpers are in
 [`worker/deno/lib/shell_command_words.ts`](../worker/deno/lib/shell_command_words.ts)).
 A condition decided at run time (`[ -n "$X" ]`,
 `github.actor != 'dependabot[bot]'`) keeps its credit. Merely installing the
@@ -599,8 +600,7 @@ pass and has not judged whether they cover the behaviour that matters.
   `BP-LINTER-<bucket>`);
 - any workflow exceeded 1 MiB at stat time or failed to parse (status unknown,
   not a missing-gate claim; the next scheduled scan retries it, the same
-  fail-safe spirit as Issue #5009's
-  incomplete-read handling);
+  fail-safe spirit as Issue #5009's incomplete-read handling);
 - official server or embedded wiring is found, or a Floci documented gap is
   found (logged as static wiring evidence, with no CI result observed);
 - a valid waiver exists;

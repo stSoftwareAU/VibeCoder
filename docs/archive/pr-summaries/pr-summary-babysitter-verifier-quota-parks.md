@@ -2,25 +2,25 @@
 
 ## Summary
 
-On 29 November 2026 the GRQ-health board showed the babysitter failed on
-GRQ-23 and Mac-Ultra-M2 (`Babysitter pass failed (exit 1)`). The Claude
-subscription window was spent until 2026-12-01 01:00 UTC. The babysitter's
-review verifier runs Claude, and the runner logged `Claude usage limit reached`
-and returned an empty reply. `runPrePrVerifier` parsed that reply and reported
-`verifier reply was not usable: no JSON object in review`. The babysitter
-turned that into an infrastructure `BabysitterFailure`, and every pass with a
-pending review verification exited 1.
+On 29 November 2026 the GRQ-health board showed the babysitter failed on GRQ-23
+and Mac-Ultra-M2 (`Babysitter pass failed (exit 1)`). The Claude subscription
+window was spent until 2026-12-01 01:00 UTC. The babysitter's review verifier
+runs Claude, and the runner logged `Claude usage limit reached` and returned an
+empty reply. `runPrePrVerifier` parsed that reply and reported
+`verifier reply was not usable: no JSON object in review`. The babysitter turned
+that into an infrastructure `BabysitterFailure`, and every pass with a pending
+review verification exited 1.
 
 A spent quota is normal (Issue #5072). Repairs already park on it as
 `BabysitterParked`, but the verifier path did not.
 
-- `runPrePrVerifier` now checks the run's `usageLimit` before parsing. A
-  refused run is `not_checked` with `VERIFIER_QUOTA_REASON` and the time the
-  window reopens.
-- `verifierOutageFailure` returns a `BabysitterParked` for that reason. The
-  pass logs one `Babysitter repair parked:` line and exits 0. The pending
-  publication and the infrastructure backoff are unchanged, so the next scan
-  re-verifies once the quota is back.
+- `runPrePrVerifier` now checks the run's `usageLimit` before parsing. A refused
+  run is `not_checked` with `VERIFIER_QUOTA_REASON` and the time the window
+  reopens.
+- `verifierOutageFailure` returns a `BabysitterParked` for that reason. The pass
+  logs one `Babysitter repair parked:` line and exits 0. The pending publication
+  and the infrastructure backoff are unchanged, so the next scan re-verifies
+  once the quota is back.
 - The review verifier logs the quota case at INFO, not WARNING.
 
 ## Spec
@@ -39,15 +39,17 @@ A spent quota is normal (Issue #5072). Repairs already park on it as
 
 ### Undiscoverable Facts
 
-- GRQ-23 pass log, 2026-11-29 22:59:57Z: `Claude usage limit reached
-  (subscription window) ... the window reopens in 1d 2h`, then
+- GRQ-23 pass log, 2026-11-29 22:59:57Z:
+  `Claude usage limit reached
+  (subscription window) ... the window reopens in 1d 2h`,
+  then
   `stSoftwareAU/NEAT-AI-core#821: review 6105226226 stays open: verifier
   unavailable: verifier reply was not usable: no JSON object in review`.
 
 ## Evidence
 
-- Read and updated `docs/workflows/fleet-pr-babysitter.md` (the verifier
-  outage paragraph).
+- Read and updated `docs/workflows/fleet-pr-babysitter.md` (the verifier outage
+  paragraph).
 - The new tests failed before the change (`VERIFIER_QUOTA_REASON` and the
   exported `verifierOutageFailure` did not exist) and pass after it.
 - Passing: `fleet_pr_babysitter_test.ts` (125),

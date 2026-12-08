@@ -25,11 +25,11 @@ the path (as `docs/CONFIGURATION.md` already states). Closes #4875.
   in the note, the checks it ran — matching `docs/CONFIGURATION.md` ("The skip
   record names that path's checks and tells the agent to name the checks it
   ran") and `buildQualityGateBudgetLines`. It does not claim a worker-run full
-  gate for every repair: only issue completion is named as running one, a CI
-  fix is described as attempting it only when Claude leaves uncommitted changes
-  (then configured pre-flight, possibly nothing), PR feedback and spelling
-  fixes as running no full gate, and a custom PR prompt as relying on the
-  agent's pre-push hook.
+  gate for every repair: only issue completion is named as running one, a CI fix
+  is described as attempting it only when Claude leaves uncommitted changes
+  (then configured pre-flight, possibly nothing), PR feedback and spelling fixes
+  as running no full gate, and a custom PR prompt as relying on the agent's
+  pre-push hook.
 
 ### Undiscoverable Facts
 
@@ -55,14 +55,15 @@ The only other files mentioning the skip note (`docs/CONFIGURATION.md`,
   asks for no new gate.
 - `deno task test:unit tests/cross_file_anchors_test.ts tests/deno_path_docs_test.ts tests/deadline_model_docs_check_test.ts`
   passed — 41 tests, 0 failed (the new relative link and its anchor resolve).
-- `./quality.sh` passes end-to-end: `deno fmt --check`, `deno lint`, `deno type
-  check`, the full `deno tests` unit suite, `markdownlint` (0 issues across 244
-  files), `mermaid` and `semgrep`. `config integration` is SKIPPED (no
-  `.config.json`) and `checkov` is SKIPPED (no checkov binary or container
-  runtime); result PASSED (with skipped checks). The five
-  `pr_maintenance_command_test.ts` failures the earlier
-  revision recorded (merge-queue and #4613 base-owner cases) no longer
-  reproduce on the merged tree — that file passes 28 tests.
+- `./quality.sh` passes end-to-end: `deno fmt --check`, `deno lint`,
+  `deno type
+  check`, the full `deno tests` unit suite, `markdownlint` (0
+  issues across 244 files), `mermaid` and `semgrep`. `config integration` is
+  SKIPPED (no `.config.json`) and `checkov` is SKIPPED (no checkov binary or
+  container runtime); result PASSED (with skipped checks). The five
+  `pr_maintenance_command_test.ts` failures the earlier revision recorded
+  (merge-queue and #4613 base-owner cases) no longer reproduce on the merged
+  tree — that file passes 28 tests.
 - Docs sweep — grep: `CI's copy`, `covered it`, `vibe-quality-gate-skipped`;
   section: TROUBLESHOOTING.md run-budget notice passage and CONFIGURATION.md
   "The full gate is conditional on the budget left" read; siblings: none — no

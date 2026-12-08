@@ -6,10 +6,12 @@ an open incident stood down every later age failure that named the dependency
 until the eligibility date. It did so even when the resolver reported something
 new, such as a new immature release, a changed constraint or a different
 registry message. Now the same failure repeated on later PRs still stands down,
-while a material registry or constraint change is diagnosed afresh. Native
-selection outside Cargo, base-change rechecks with unchanged resolver output,
-fleet-wide incident identity, broader audits and a fleet merge demonstration
-remain outstanding.
+while a material registry or constraint change is diagnosed afresh. An incident
+also records the base branch's head commit, and a repeat is rechecked when the
+base has since changed a dependency manifest, lockfile, age configuration or
+workflow, even when the resolver prints the same lines. Native selection outside
+Cargo, fleet-wide incident identity, withdrawal of pure bump PRs, broader audits
+and a fleet merge demonstration remain outstanding.
 
 Part of #5751.
 
@@ -44,6 +46,22 @@ Part of #5751.
   replaced dependency-only rule.
 - `recordDependencyIncident` takes the age-signal text as a required argument
   and refuses to record when that text has no age-failure line.
+- Material base change: `readBaseHeadSha` stores the base head (`baseSha`) on
+  the incident. On a fingerprint match, `baseDependencyChangeCheck` asks the
+  GitHub compare API (`repos/<repo>/compare/<baseSha>...<baseRef>`) for the
+  changed files. `isDependencyResolutionPath` treats as material any file
+  `classifyBumpFile` (`bump_diff_scan.ts`) classifies, the age configuration
+  files `configured_dependency_age.ts` already names (now exported), `.npmrc`,
+  Cargo config and `.github/workflows/`. A base change that touches only other
+  files still stands down, so an unrelated base commit buys no diagnosis. A
+  failed, diverged, behind, unparseable or 300-file comparison fails open
+  (recheck). The base head is read before the agent runs, so a recorded verdict
+  never claims a later base, and the record's `baseRef` means a PR on another
+  base branch is not compared (no `diverged` churn between branches). An unsafe
+  base ref (leading `-`, `..`, whitespace) skips the check. When the recheck
+  re-proves the same verdict, the existing entry moves to the new base
+  (`"rebased"`), so the next repeat stands down against that base. Records
+  without `baseSha` keep the fingerprint-only match.
 
 ### Undiscoverable Facts
 
@@ -81,6 +99,8 @@ flowchart TD
     L -->|yes| S[Stand down: no agent run, no attempt]
     L -->|names dependency, fingerprint differs or absent| I[Log: evidence changed] --> P[Paid diagnosis]
     L -->|no| P
+    S -.recorded base commit.-> B{Compare API: base changed a dependency input, or comparison failed?}
+    B -->|yes| P
     P -->|no change + vibe-dependency-age verdict| R[recordDependencyIncident with the same fingerprint]
 ```
 
@@ -103,10 +123,11 @@ flowchart TD
   into a prohibited advisory or use an unverified/yanked release as a supposed
   fix. Use age-aware repo scripts and deterministic checks; avoid duplicated
   resolver logic. — evidence: `worker/deno/tests/cargo_age_selection_test.ts`,
-  `worker/deno/tests/bump_refresh_transaction_test.ts` — reviewer: missing —
-  reason: this diff does not touch selection. Cargo selection and rollback are
-  on main from #5858. Deno/npm still has audit-and-rollback only, with no
-  predecessor or parent search.
+  `worker/deno/tests/bump_refresh_transaction_test.ts` — reviewer: partial —
+  reason: Rust selection, parent downgrade, yanked exhaustion and rollback are
+  on main from #5858; this branch does not touch selection. Deno/npm still has
+  audit-and-rollback only (no predecessor or parent search), and Actions and
+  other ecosystems have no eligible-version selection.
 - **partial** — Deterministically classify known age-only failures separately
   from unknown registry failure, scanner failures, and real test failures;
   downstream skipped-setup noise must not drive repairs. Reuse one verified
@@ -116,11 +137,13 @@ flowchart TD
   material registry/base change. Pure optional bump PRs can be
   withdrawn/recreated later; preserve substantive work. — evidence:
   `worker/deno/tests/dependency_incident_ledger_test.ts::a changed constraint is rechecked and may record its own incident`,
-  `worker/deno/tests/pr_ci_processor_human_gate_test.ts::Issue #5751 - a repeat with a different relative age stands down but a new immature release is rechecked`
-  — reviewer: partial — reason: a material registry or constraint change is now
-  rechecked. Still outstanding: a base-branch change that leaves the resolver
-  output unchanged, fleet-wide (not host-local) incidents, and withdrawal of
-  pure bump PRs.
+  `worker/deno/tests/pr_ci_processor_human_gate_test.ts::Issue #5751 - a repeat with a different relative age stands down but a new immature release is rechecked`,
+  `worker/deno/tests/pr_ci_processor_human_gate_test.ts::Issue #5751 - the same age failure is rechecked once after a material base change, then stands down`,
+  `worker/deno/tests/dependency_incident_ledger_test.ts::baseDependencyChangeCheck reads the compare API and fails open`
+  — reviewer: partial — reason: material registry, constraint and base-branch
+  changes are now rechecked. Still outstanding: fleet-wide (not host-local)
+  incidents, a CI script that emits the `vibe-dependency-age` declaration, and
+  withdrawal/recreation of pure optional bump PRs.
 - **partial** — Best-practices/workflow audit finds violations fleet-wide and
   files deduplicated issues; normal reviewed rollout, no direct protected-branch
   edits. Test too-young latest with aged predecessor, transitive/parent
@@ -129,18 +152,21 @@ flowchart TD
   Preserve all quality and security gates. — evidence:
   `worker/deno/tests/pr_ci_processor_human_gate_test.ts`,
   `worker/deno/tests/dependency_age_workflow_scanner_test.ts` — reviewer:
-  partial — reason: this diff adds a no-repeated-paid-repair test across a
-  material change. The audit still detects only native Deno zero-age workflow
-  bypasses, and the selection test matrix is Cargo-only.
+  partial — reason: this branch adds no-repeated-paid-repair tests across
+  material registry, constraint and base changes. The audit still detects only
+  Deno zero-age workflow overrides, the selection test matrix is Cargo-only
+  (`cargo_age_selection_test.ts`), and "older eligible fix" has no explicit
+  test.
 - **met** — This issue owns age-selection and retry mechanics; #5717 owns
   advisory qualification and CVE issue lifecycle. — evidence: the diff touches
   no advisory or CVE code (`worker/deno/lib/advisory_qualify.ts` unchanged) —
   reviewer: met
 - **missing** — Implement this before considering the work complete; demonstrate
   unrelated PRs can merge on successful policy qualification while the separate
-  remediation issue stays open. — reviewer: missing — reason: the tracked-risk
-  pass is on main from #5765, but no fleet merge demonstration was performed in
-  this run.
+  remediation issue stays open. — reviewer: missing — reason:
+  `advisory_qualify_test.ts::unchanged unfixable exposure passes and is reported as a tracked risk`
+  (#5765) shows the check can pass, but no live fleet merge demonstration was
+  performed in this run.
 - **unrequested** — Hostile-input tests for the two new masking regexes. —
   reviewer: unrequested — reason: the coding standards require one hostile case
   per regex run on untrusted log text.
@@ -153,6 +179,13 @@ flowchart TD
 - **unrequested** — `recordDependencyIncident` refuses text with no age-failure
   line. — reviewer: unrequested — reason: there is no evidence to key the
   incident on, so recording would create an entry nothing can match.
+- **unrequested** — Base-change recheck design choices beyond the issue text:
+  workflows, `.npmrc` and Cargo config count as material base inputs; a failed,
+  diverged, behind or 300-file comparison rechecks; a re-proved verdict moves
+  the incident to the new base with its new date and detail; two constants in
+  `configured_dependency_age.ts` are exported for reuse. — reviewer: unrequested
+  — reason: they implement the issue's "material base change" recheck and need
+  reviewer sign-off on the chosen scope.
 
 ## Standards Review
 
@@ -167,6 +200,21 @@ flowchart TD
   `worker/deno/lib/dependency_incident_ledger.ts:298` — reason: fixed in this
   diff (fingerprint-less records are ignored; test renamed and asserts null plus
   a positive control)
+- **violation** — Correctness: an incident recorded on one base branch was
+  compared against another, so `diverged` failed open every cycle — evidence:
+  `worker/deno/lib/dependency_incident_ledger.ts` (`baseDependencyChangeCheck`)
+  — reason: fixed in this diff (`baseRef` is recorded and another branch's
+  record is not compared; tested in
+  `baseDependencyChangeCheck reads the compare API and fails open`)
+- **violation** — Correctness: the base head was read after the agent run —
+  evidence: `worker/deno/lib/pr_ci_processor.ts` (`ageBaseSha`) — reason: fixed
+  in this diff (read before the run)
+- **violation** — DRY: `SAFE_REF` restated `isSafeRef` — evidence:
+  `worker/deno/lib/dependency_incident_ledger.ts` — reason: fixed in this diff
+  (reuses `isSafeRef` from `conflict_fallback_context.ts`)
+- **violation** — Docs matching code (workflows, `behind` and unparseable counts
+  were omitted from the doc comment, log and `docs/workflows/ci-fix.md`) —
+  evidence: `docs/workflows/ci-fix.md` — reason: fixed in this diff
 - **clean** — Regexes on untrusted log text (no overlapping quantifiers, a
   hostile case per pattern asserting output); like-with-like normalisation on
   both sides; persisted-shape old-record test; each new branch outcome tested;
@@ -192,6 +240,23 @@ flowchart TD
   PR 1 runs the agent and records the incident, PR 2 stands down, and PR 3
   (version 3.0.0) runs the agent again. On the base code PR 3 would have stood
   down.
+- Base-change recheck, new tests in `dependency_incident_ledger_test.ts`:
+  `isDependencyResolutionPath tells dependency inputs from unrelated files`,
+  `a matched incident recorded on a base is rechecked only when the base changed a dependency input`
+  (unchanged, changed, rejected-comparison and no-check cases),
+  `a record without a base commit is never rechecked for a base change`,
+  `re-proving the same failure on a new base moves the incident to that base`,
+  `baseDependencyChangeCheck reads the compare API and fails open` and
+  `readBaseHeadSha accepts only a commit SHA`. In
+  `pr_ci_processor_human_gate_test.ts`,
+  `Issue #5751 - the same age failure is rechecked once after a material base change, then stands down`
+  drives four PRs through `runPass`. The first is diagnosed, a source-only base
+  change stands down, a lockfile base change runs the agent again, and the
+  repeat on the new base stands down. With the processor's base check replaced
+  by `undefined`, that test failed (0 passed, 1 failed); it passes after
+  restoring. Ledger and processor files together: 44 passed, 0 failed. Known
+  edge not handled: a lockfile renamed to a non-dependency name on the base is
+  not seen (the compare query reads `filename`, not `previous_filename`).
 - Existing ledger tests were edited only to pass the new required signal-text
   argument, using real pnpm lines. All assertions are kept:
   - In `findOpenDependencyIncident matches whole tokens within one repo`,
@@ -218,7 +283,6 @@ Not done in this PR:
 
 - native predecessor and parent selection for Deno/npm and other non-Cargo
   ecosystems;
-- a recheck on base-branch change when the resolver output is unchanged;
 - fleet-wide (not host-local) incident identity;
 - withdrawal of pure bump PRs;
 - broader workflow-audit detection;

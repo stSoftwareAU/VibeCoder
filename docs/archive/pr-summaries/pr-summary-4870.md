@@ -69,9 +69,8 @@ tests unedited, only the header comment gained a mention of this issue):
 - Must report: two-line wrap, three-line wrap, wrap inside a list-item
   continuation (reported on the item's line), wrap with angle-bracket
   destination and title, a wrapped link as the second link of a paragraph, a
-  link at column 0 of a continuation line (reported on that line), and a
-  wrapped link whose opening `[` ends a non-first line (reported on that
-  line).
+  link at column 0 of a continuation line (reported on that line), and a wrapped
+  link whose opening `[` ends a non-first line (reported on that line).
 - Must not report or join, each with a positive control (the same input with
   only the separation removed is reported): blank line between the halves, a
   fenced block between them, two list items, a heading, table rows, a code span

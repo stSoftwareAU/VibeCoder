@@ -27,25 +27,24 @@ Closes #4869.
 - The list's premise is "actions that push using the checkout credential". The
   fully removed actions authenticate with their own token or key and never read
   the persisted one, so treating them as a credential signal hid a real
-  hardening gap (same premise #4692 fixed for `create-pull-request`). Two of
-  the removed actions keep an SSH mode that does use the key checkout
-  persisted, so that mode stays a signal; semantic-release instead relies on
-  the checkout's `ssh-key` origin, which the checkout-level `ssh-key` signal
-  covers.
+  hardening gap (same premise #4692 fixed for `create-pull-request`). Two of the
+  removed actions keep an SSH mode that does use the key checkout persisted, so
+  that mode stays a signal; semantic-release instead relies on the checkout's
+  `ssh-key` origin, which the checkout-level `ssh-key` signal covers.
 
 ### Essential Design Decisions
 
 - Audit result, from each action's source on its default branch:
-  - release-please-action: GitHub API with its own `token` input; never runs
-    git → flagged.
+  - release-please-action: GitHub API with its own `token` input; never runs git
+    → flagged.
   - `ad-m/github-push-action`: HTTPS mode (default) requires its
     `token`/`github_token` input and pushes to
     `…//oauth2:<token>@host/repo.git`, so it ignores the persisted credential.
     With `ssh: true` it pushes to `git@<host>:<repo>.git` and has no SSH key
     input, so it relies on the key `actions/checkout` persisted (its README's
     deploy-key example uses checkout `ssh-key` + `persist-credentials: true`).
-    `SSH_PUSH_ACTION_INPUTS` maps the action → `ssh`, so `ssh: true` is a
-    signal and HTTPS mode is flagged.
+    `SSH_PUSH_ACTION_INPUTS` maps the action → `ssh`, so `ssh: true` is a signal
+    and HTTPS mode is flagged.
   - `jamesives/github-pages-deploy-action`: `configureSSH` skips SSH setup when
     `sshKey` is not a string; `generateRepositoryPath` returns
     `git@<host>:<repo>.git` whenever `sshKey` is truthy; `init` does not unset
@@ -114,7 +113,8 @@ this run, not taken from the issue's description.
   with `false` assertions for both release-please coordinates.
 - Red checks (each guard removed on its own, tests seen to fail, then restored):
   - Removing the checkout-level `ssh-key` signal (`checkoutSetsSshKey`) → 2
-    tests fail (`scan - cycjimmy/semantic-release-action with a checkout that sets ssh-key is skipped`,
+    tests fail
+    (`scan - cycjimmy/semantic-release-action with a checkout that sets ssh-key is skipped`,
     `scan - a checkout that sets ssh-key is skipped`; 46 passed); restored, all
     48 pass.
   - Removing the JamesIves `ssh-key` map entry → 1 test fails
@@ -127,5 +127,5 @@ this run, not taken from the issue's description.
   SSH-mode signals and the checkout-level `ssh-key` signal, and names the fully
   removed actions as not signals.
 - `deno fmt --check`, `deno lint` and `deno check` on the scanner and its test
-  passed, the scanner unit test file passed (48 tests), and
-  `markdownlint-cli2` reported 0 issues across the published Markdown.
+  passed, the scanner unit test file passed (48 tests), and `markdownlint-cli2`
+  reported 0 issues across the published Markdown.

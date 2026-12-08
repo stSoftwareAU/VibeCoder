@@ -18,9 +18,8 @@ agreement:
   that cannot be read is logged and listed as unreadable; its contract is
   unknown. As with an unreadable local file, if no blocking job is found,
   survivors are reviewer notes subject to summary exemptions, and the PR is
-  raised ready.
-  Remote files are inspected only through a caller, never as this repository's
-  top-level PR workflows.
+  raised ready. Remote files are inspected only through a caller, never as this
+  repository's top-level PR workflows.
 - **The real required-check contract.** The worker reads the base branch's
   required checks (rulesets and classic protection) and counts a mutation job
   only when its check, or the check of a job that needs it directly or through
@@ -29,10 +28,9 @@ agreement:
 - **CI flags.** `--timeout`, `--cargo-arg` and `--test-tool` of the CI
   `cargo mutants` line are carried to the worker's run, with a value check each.
   If cargo-nextest is missing, the worker uses cargo's test runner and reports
-  the substitution and installation action. Reusable child checks are matched
-  by their full caller path, including
-  a required child that depends on the mutation job, including matrix callers,
-  rather than by a sibling.
+  the substitution and installation action. Reusable child checks are matched by
+  their full caller path, including a required child that depends on the
+  mutation job, including matrix callers, rather than by a sibling.
 - **Bounded process spawn.** The mutation runner passes an abort signal to its
   child process and aborts it alongside the existing SIGKILL fallback after a
   timeout or low-disk stop, satisfying the spawn-timeout gate.
@@ -114,8 +112,8 @@ the reason text (`completion_phase.ts`, `pr_deferral.ts`) only display it.
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — For a repository whose CI runs a blocking mutants job, a PR is not
-  reported ready or successfully validated while the worker's mutation check
+- **partial** — For a repository whose CI runs a blocking mutants job, a PR is
+  not reported ready or successfully validated while the worker's mutation check
   reports genuine unresolved survivors, for a mutants job in a remote reusable
   workflow (`owner/repo/.github/workflows/...@ref`) — evidence:
   `worker/deno/tests/ci_mutation_contract_remote_test.ts::a remote reusable workflow with a blocking mutants job is followed when fetched`
@@ -174,11 +172,13 @@ the reason text (`completion_phase.ts`, `pr_deferral.ts`) only display it.
   No twinned implementation was changed.
 
 - Review follow-up: the nextest probe's exit 127 and timeout, both
-  budget-exhaustion paths, and the fallback's error and no-mutants messages
-  are covered by `worker/deno/tests/mutation_runner_test.ts::runMutationCheck rust - missing cargo on probe falls through to missing mutants`,
+  budget-exhaustion paths, and the fallback's error and no-mutants messages are
+  covered by
+  `worker/deno/tests/mutation_runner_test.ts::runMutationCheck rust - missing cargo on probe falls through to missing mutants`,
   `worker/deno/tests/mutation_runner_test.ts::runMutationCheck rust - timed-out nextest probe stops before mutants`,
   `worker/deno/tests/mutation_runner_test.ts::runMutationCheck rust - nextest fallback survives both budget exhaustion paths`,
-  and `worker/deno/tests/mutation_runner_test.ts::runMutationCheck rust - nextest fallback is reported for errors and no mutants`.
+  and
+  `worker/deno/tests/mutation_runner_test.ts::runMutationCheck rust - nextest fallback is reported for errors and no mutants`.
   The recovery comment retains the install action for a completed survivor in
   `worker/deno/tests/mutation_gate_test.ts::buildMutationGateComment - includes nextest substitution for a completed survivor`.
   No twinned implementation was changed.
@@ -192,9 +192,9 @@ the reason text (`completion_phase.ts`, `pr_deferral.ts`) only display it.
   No twinned copy of the removed action was found.
 
 - Review follow-up: the obsolete missing-nextest error no longer prevents a
-  mutation run; cargo's test runner still judges survivors and the verdict
-  names the substitution and install action. Both flag forms and the blocking
-  survivor path are covered by
+  mutation run; cargo's test runner still judges survivors and the verdict names
+  the substitution and install action. Both flag forms and the blocking survivor
+  path are covered by
   `worker/deno/tests/mutation_runner_test.ts::runMutationCheck rust - missing nextest falls back to cargo and judges survivors`.
   `worker/deno/tests/pr_feedback_processor_mutation_check_3750_test.ts::processPrFeedback uses the PR base required checks for both mutation paths`
   exercises the real processor against covered and uncovered checks on a
@@ -214,10 +214,10 @@ the reason text (`completion_phase.ts`, `pr_deferral.ts`) only display it.
   `worker/deno/tests/completion_phase_mutation_gate_test.ts::completion - a survivor a remote reusable mutants workflow blocks on holds the PR as a draft (Issue #4617)`
   covers the unreadable remote control. No twinned detector was changed.
 
-- Review follow-up: an uncovered caller no longer consumes shared callee
-  steps before a later required caller is checked, directly or via an
-  aggregator. Expression-named reusable callers conservatively cover their
-  children. Both local and remote cases are covered by
+- Review follow-up: an uncovered caller no longer consumes shared callee steps
+  before a later required caller is checked, directly or via an aggregator.
+  Expression-named reusable callers conservatively cover their children. Both
+  local and remote cases are covered by
   `worker/deno/tests/ci_mutation_contract_remote_test.ts::later reusable callers retain their required mutation jobs`
   and
   `worker/deno/tests/ci_mutation_contract_remote_test.ts::templated reusable caller names conservatively cover mutation children`.
@@ -248,8 +248,8 @@ the reason text (`completion_phase.ts`, `pr_deferral.ts`) only display it.
   count, as verified by
   `worker/deno/tests/ci_mutation_contract_remote_test.ts::reusable mutation jobs match their own required checks and feeders`.
   The runner probes nextest before passing the CI flag; the fallback and its
-  install action are covered by the missing-nextest test named above.
-  No twinned copy of these rules was found.
+  install action are covered by the missing-nextest test named above. No twinned
+  copy of these rules was found.
 
 - `worker/deno/tests/lib_sweep_coverage_test.ts` verifies that every module is
   claimed by exactly one security-sweep slice.

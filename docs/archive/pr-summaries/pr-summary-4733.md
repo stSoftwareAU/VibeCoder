@@ -2,12 +2,12 @@
 
 The milestone resolution gate kept refusing GRQ-AutoTrader's resolution because
 the dropped `agent` account could not reach the checkout: the fleet image
-previously created `/home/vibe` mode `0700`, blocking the `vibework` group.
-PR #4778 (Issue #4761, commit 91ef183d4), already on the base, gives HOME
-group traverse in the image. This PR adds an entrypoint fallback for older
-writable images, closes logs and the two state roots, names blocked directories
-in probe refusals, refuses rescue of untrusted clones, and makes gate fixtures
-reachable by the dropped account. Closes #4733.
+previously created `/home/vibe` mode `0700`, blocking the `vibework` group. PR
+#4778 (Issue #4761, commit 91ef183d4), already on the base, gives HOME group
+traverse in the image. This PR adds an entrypoint fallback for older writable
+images, closes logs and the two state roots, names blocked directories in probe
+refusals, refuses rescue of untrusted clones, and makes gate fixtures reachable
+by the dropped account. Closes #4733.
 
 ```mermaid
 flowchart LR
@@ -121,16 +121,16 @@ describing it.
 
 ## Test Plan
 
-- The merge with main combines the HOME fixture with the existing quarantine
-  and linked-worktree fixtures in `worker/deno/tests/work_root_group_grant_test.ts`;
+- The merge with main combines the HOME fixture with the existing quarantine and
+  linked-worktree fixtures in `worker/deno/tests/work_root_group_grant_test.ts`;
   both sets of assertions remain in place. The later merge also retains main's
   read-only-root Containerfile check alongside the PR's HOME grant coverage,
   using main's `0710` spelling for the same permission bits. The entrypoint
-  fixture starts HOME at `0700` to keep exercising the older-image fallback;
-  the Containerfile checks cover the image's `0710` grant.
+  fixture starts HOME at `0700` to keep exercising the older-image fallback; the
+  Containerfile checks cover the image's `0710` grant.
 - `worker/deno/tests/container_entrypoint_test.ts::entrypoint - a launch completes with the image layer read-only (Issue #515)`:
-  the read-only-image fixture now stubs `getent` and `chgrp` to succeed, so
-  the HOME fallback does not depend on the host user's group membership. The
+  the read-only-image fixture now stubs `getent` and `chgrp` to succeed, so the
+  HOME fallback does not depend on the host user's group membership. The
   existing launch and warning assertions remain in place; the work-root grant
   tests separately cover the grant. The previous CI-fix run reported all 43
   tests in this file passing.
@@ -139,14 +139,15 @@ describing it.
   children carry no group or other access; HOME stays shut, with a warning
   naming the path, when `chmod` cannot close the log mount root (sibling roots
   closed as the positive control); a clone root is sticky and its `.git` takes
-  no group or other write (#4737); the base's Containerfile runs `chgrp vibework` and
-  `chmod 0710` on HOME after the recursive `chown` (#4778). Red checks, each run on the
-  final entrypoint: closing `chmod` removed → the closing, withheld-grant and
-  traverse tests red; grant no longer conditional on closure → withheld-grant
-  test red; `+t` removed alone → clone test red; `.git` strip removed alone →
-  clone test red. The base's Containerfile check goes red when its
-  `chgrp` line is removed. Not covered: a real read-only root or a real `agent` uid; the tests
-  run the script against a writable temp HOME with a stub `chgrp`.
+  no group or other write (#4737); the base's Containerfile runs
+  `chgrp vibework` and `chmod 0710` on HOME after the recursive `chown` (#4778).
+  Red checks, each run on the final entrypoint: closing `chmod` removed → the
+  closing, withheld-grant and traverse tests red; grant no longer conditional on
+  closure → withheld-grant test red; `+t` removed alone → clone test red; `.git`
+  strip removed alone → clone test red. The base's Containerfile check goes red
+  when its `chgrp` line is removed. Not covered: a real read-only root or a real
+  `agent` uid; the tests run the script against a writable temp HOME with a stub
+  `chgrp`.
 - `worker/deno/tests/untrusted_gate_spawn_test.ts`: two new tests (a real probe
   run names `outer`, not `outer/inner`, when `outer` is `0000`; the message
   names the directory only for a code-1 verdict and one plausible path). Red
@@ -193,25 +194,55 @@ Standards reviewers (the issue states no acceptance-criteria heading) and
 
 ## Review follow-up
 
-Part of #4697
-Part of #4659
-Part of #4756
+Part of #4697 Part of #4659 Part of #4756
 
-Issue #4659 requires: "Add tests that a credential variable set in the parent does not reach either gate's child." The old assertion treated sudo-added environment names as inherited leaks; that behaviour is obsolete when the child proves the real sudo drop. Parent credentials must still be rejected, covered by `worker/deno/tests/milestone_resolution_gate_test.ts::verifyResolvedTree - the repository's own task sees only the allowlisted environment (Issue #4659)` and `worker/deno/tests/milestone_merge_gate_test.ts::checkMergedTree - the repository's own check sees only the allowlisted environment (Issue #4659)`. Issue #4697 also requires: "Regression coverage must exercise a real readable versus inaccessible checkout under the dropped account, a genuinely missing manifest, writable per-account cache, and the outcome/budget transitions."
+Issue #4659 requires: "Add tests that a credential variable set in the parent
+does not reach either gate's child." The old assertion treated sudo-added
+environment names as inherited leaks; that behaviour is obsolete when the child
+proves the real sudo drop. Parent credentials must still be rejected, covered by
+`worker/deno/tests/milestone_resolution_gate_test.ts::verifyResolvedTree - the repository's own task sees only the allowlisted environment (Issue #4659)`
+and
+`worker/deno/tests/milestone_merge_gate_test.ts::checkMergedTree - the repository's own check sees only the allowlisted environment (Issue #4659)`.
+Issue #4697 also requires: "Regression coverage must exercise a real readable
+versus inaccessible checkout under the dropped account, a genuinely missing
+manifest, writable per-account cache, and the outcome/budget transitions."
 
-The merged #4754 checks ownership before clone reuse. Stale and tiered cleanup now also refuse rescue of untrusted clone roots or metadata before any Git command, preserving them for inspection. Coverage: `worker/deno/tests/stale_workdir_test.ts::stale_workdir - refuses foreign metadata before rescue runs git (Issue #4756)` and `worker/deno/tests/clone_ownership_test.ts::clone reuse refuses foreign git metadata before invoking git`.
+The merged #4754 checks ownership before clone reuse. Stale and tiered cleanup
+now also refuse rescue of untrusted clone roots or metadata before any Git
+command, preserving them for inspection. Coverage:
+`worker/deno/tests/stale_workdir_test.ts::stale_workdir - refuses foreign metadata before rescue runs git (Issue #4756)`
+and
+`worker/deno/tests/clone_ownership_test.ts::clone reuse refuses foreign git metadata before invoking git`.
 
-Validation of this follow-up: repository-wide `deno fmt --check`, `deno lint` and `deno task check` passed. The gate’s targeted `deno task test:unit` passed all 54 tests in `stale_workdir_test.ts`, `clone_ownership_test.ts` and `work_volume_tiers_test.ts`.
+Validation of this follow-up: repository-wide `deno fmt --check`, `deno lint`
+and `deno task check` passed. The gate’s targeted `deno task test:unit` passed
+all 54 tests in `stale_workdir_test.ts`, `clone_ownership_test.ts` and
+`work_volume_tiers_test.ts`.
 
 ## CI repair
 
-Break the milestone tracker import cycle by moving its canonical marker to a leaf module. Use the built-in synchronous SHA-256 implementation for stream keys so entry points invoked with `--no-config` resolve without an import map; existing key values remain unchanged. Coverage: `worker/deno/tests/collect_idle_task_candidates_test.ts`, `worker/deno/tests/claude_runner_pre_push_3394_test.ts` and `worker/deno/tests/stream_identity_test.ts`.
+Break the milestone tracker import cycle by moving its canonical marker to a
+leaf module. Use the built-in synchronous SHA-256 implementation for stream keys
+so entry points invoked with `--no-config` resolve without an import map;
+existing key values remain unchanged. Coverage:
+`worker/deno/tests/collect_idle_task_candidates_test.ts`,
+`worker/deno/tests/claude_runner_pre_push_3394_test.ts` and
+`worker/deno/tests/stream_identity_test.ts`.
 
 ## Latest review follow-up
 
 Ownership refusals now retain untrusted clones for inspection without claiming
-unpushed commits or recommending a manual push. The old failed-push message
-was misleading for ownership refusals; genuine push failures retain their
-existing handling. Coverage: `worker/deno/tests/stale_workdir_test.ts::stale cleanup keeps untrusted metadata without push advice` and `worker/deno/tests/work_volume_tiers_test.ts::tier reclaim keeps untrusted metadata without push advice`. The image HOME grant is from #4778 (Issue #4761), already on the base; the entrypoint test covers this PR's fallback, not that image change.
+unpushed commits or recommending a manual push. The old failed-push message was
+misleading for ownership refusals; genuine push failures retain their existing
+handling. Coverage:
+`worker/deno/tests/stale_workdir_test.ts::stale cleanup keeps untrusted metadata without push advice`
+and
+`worker/deno/tests/work_volume_tiers_test.ts::tier reclaim keeps untrusted metadata without push advice`.
+The image HOME grant is from #4778 (Issue #4761), already on the base; the
+entrypoint test covers this PR's fallback, not that image change.
 
-Latest review validation: `deno fmt --check`, `deno lint`, and `deno task check --quiet` passed; `deno task test:unit tests/stale_workdir_test.ts tests/work_volume_tiers_test.ts` passed 48 tests. The archived-summary freshness check reads commit history and will see this update after the babysitter commits.
+Latest review validation: `deno fmt --check`, `deno lint`, and
+`deno task check --quiet` passed;
+`deno task test:unit tests/stale_workdir_test.ts tests/work_volume_tiers_test.ts`
+passed 48 tests. The archived-summary freshness check reads commit history and
+will see this update after the babysitter commits.

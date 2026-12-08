@@ -9,10 +9,10 @@ covered by the one required check `gate`. `advisory-track` runs from
 `.github/workflows/dependency-audit.yml`, which stays path-filtered on
 `pull_request` and contributes no required check.
 
-| Command            | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Command            | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `advisory-qualify` | Read-only PR gate. Takes `--base-lock`, `--candidate-lock` and `--inventory` (and optionally `--summary-file`; for a `Cargo.lock`, `--manifest` takes comma-separated `Cargo.toml` paths of the candidate checkout), scans both lockfiles (`deno.lock` or `Cargo.lock`, the same kind on both sides) through OSV and applies `qualifyMergeCandidate`, the introduced-package check and the retained-yanked check. A `deno.lock` needs `--config` (its deno.json) and refuses `--minimum-age-hours`; a `Cargo.lock` needs `--minimum-age-hours` and refuses `--config`. Exits non-zero when qualification fails. |
-| `advisory-track`   | Scheduled tracker. Takes `--repo` and `--locks` (`deno.lock` or `Cargo.lock` paths, plus `--cargo-minimum-age-hours` when any is a `Cargo.lock`), scans each lockfile and files, updates, promotes or closes one tracking issue per advisory and dependency (marker `vibe-advisory-track`). Fails closed: no writes when a scan fails.                                                                                                                                          |
+| `advisory-track`   | Scheduled tracker. Takes `--repo` and `--locks` (`deno.lock` or `Cargo.lock` paths, plus `--cargo-minimum-age-hours` when any is a `Cargo.lock`), scans each lockfile and files, updates, promotes or closes one tracking issue per advisory and dependency (marker `vibe-advisory-track`). Fails closed: no writes when a scan fails.                                                                                                                                                                                                                                                                          |
 
 ```mermaid
 flowchart TD
@@ -52,21 +52,20 @@ Behaviour of each job:
   issue (marker `vibe-advisory-track`) covers it: one of the alert's advisory
   ids (its GHSA id, CVE id or any listed identifier, so a tracker whose aliases
   hold the CVE but no GHSA id still matches; GitHub lists no RUSTSEC id, so a
-  RUSTSEC-only tracker does not) shares an id with the issue's
-  aliases (case-insensitive), and the alert's package maps
-  to the issue's dependency key through `dependabotDependencyKey` (Dependabot
-  `npm` to `npm:<package>`, `rust` to `crates.io:<crate>`; other ecosystems are
-  never matched). Only issues by the tracker's trusted logins
-  (`app/github-actions`, `github-actions[bot]`) count, read through
-  `listTrackedAdvisories`, the function `advisory-track` uses. The scan summary
-  names the tracking issue's number. The listing is read only when a Dependabot
-  alert is npm or rust with a recognised advisory id; if it fails or reaches its
-  1000-issue limit, the scan fails and files no issue.
+  RUSTSEC-only tracker does not) shares an id with the issue's aliases
+  (case-insensitive), and the alert's package maps to the issue's dependency key
+  through `dependabotDependencyKey` (Dependabot `npm` to `npm:<package>`, `rust`
+  to `crates.io:<crate>`; other ecosystems are never matched). Only issues by
+  the tracker's trusted logins (`app/github-actions`, `github-actions[bot]`)
+  count, read through `listTrackedAdvisories`, the function `advisory-track`
+  uses. The scan summary names the tracking issue's number. The listing is read
+  only when a Dependabot alert is npm or rust with a recognised advisory id; if
+  it fails or reaches its 1000-issue limit, the scan fails and files no issue.
 - Qualification compares the resolved npm instance keys (including peer
   contexts), integrity and reverse-reachable dependency edges for each affected
   version, including direct specifier and workspace roots. A newly reachable
-  path or changed instance is increased exposure even if the OSV query set
-  is unchanged. Unresolvable graph references fail closed rather than silently
+  path or changed instance is increased exposure even if the OSV query set is
+  unchanged. Unresolvable graph references fail closed rather than silently
   treating the inventory as unchanged.
 - JSR packages, and git and non-crates.io registry crates in a `Cargo.lock`,
   have no advisory feed. Both commands report how many there are as not covered
@@ -84,8 +83,8 @@ Behaviour of each job:
   crate that depends on an affected one is still increased exposure. Registry
   and git crates keep `name@version (source)`.
 - The CLI JSON-parses flag values, so a numeric flag such as
-  `--minimum-age-hours 24` arrives as a number. Both commands accept a number
-  or a string for `--minimum-age-hours`, `--cargo-minimum-age-hours` and
+  `--minimum-age-hours 24` arrives as a number. Both commands accept a number or
+  a string for `--minimum-age-hours`, `--cargo-minimum-age-hours` and
   `--review-interval-hours`, and refuse any other type naming the flag.
 
 ### Least privilege
@@ -130,17 +129,17 @@ Behaviour of each job:
   locked dependency (its own `features = [...]`, or `dep/feature` through its
   enabled features) must be offered by a locked version that meets the
   requirement, read from that version's index entry, and so on through that
-  version's enabled dependencies; the defaults a release's edge keeps count
-  too, since another dependent may have turned a locked package's defaults off,
-  so a package those defaults switch on that the lockfile lacks makes the
-  release unknown. Where the lockfile's version lacks the feature, the release
-  is unknown, since Cargo would have to move that package. The features a
-  crates.io parent's `[features]` table asks of the pin (`dep/feature`,
-  `dep?/feature`) count when that parent's own features are active: they are
-  resolved from the parent's dependents in the lockfile (its requested
-  features, its defaults, and its table's chains). A parent whose dependents are
-  not recorded or whose requests are unreadable leaves the release unknown. A
-  parent's table that never names the pin needs no such record.
+  version's enabled dependencies; the defaults a release's edge keeps count too,
+  since another dependent may have turned a locked package's defaults off, so a
+  package those defaults switch on that the lockfile lacks makes the release
+  unknown. Where the lockfile's version lacks the feature, the release is
+  unknown, since Cargo would have to move that package. The features a crates.io
+  parent's `[features]` table asks of the pin (`dep/feature`, `dep?/feature`)
+  count when that parent's own features are active: they are resolved from the
+  parent's dependents in the lockfile (its requested features, its defaults, and
+  its table's chains). A parent whose dependents are not recorded or whose
+  requests are unreadable leaves the release unknown. A parent's table that
+  never names the pin needs no such record.
 - `Cargo.lock` records no features, so feature changes are not compared.
 - There is no numerical remediation deadline, because the policy defines none.
 - `assessFixSuitability` accepts an authorised emergency exception, but no
@@ -148,9 +147,9 @@ Behaviour of each job:
 
 The modules live in `worker/deno/lib/`. All I/O is injected: the OSV scanner
 receives its network access as dependencies, `crates_sparse_index.ts` receives
-its network access as a `fetchImpl` parameter, `advisory_qualify.ts` receives its
-file readers and writers, and `advisory_track.ts` receives a `gh` runner. The
-other modules do no I/O and read no environment.
+its network access as a `fetchImpl` parameter, `advisory_qualify.ts` receives
+its file readers and writers, and `advisory_track.ts` receives a `gh` runner.
+The other modules do no I/O and read no environment.
 
 | Module                            | Responsibility                                                                      |
 | --------------------------------- | ----------------------------------------------------------------------------------- |
@@ -359,8 +358,7 @@ are never re-checked by this check. An unchanged `deno.lock` therefore makes no
 registry lookups, while an unchanged `Cargo.lock` still makes index lookups for
 its retained crates, described under
 [Retained yanked crates](#retained-yanked-crates). Registry data is looked up
-once per distinct package name.
-An introduced version fails when:
+once per distinct package name. An introduced version fails when:
 
 - It is younger than the minimum dependency age (`deno.lock`:
   `minimumDependencyAge` from the base `deno.json`, where its exclude globs give
@@ -391,8 +389,10 @@ Each retained crate is looked up in the crates.io sparse index
 once per distinct name, for the checksum and yanked flag of each version. The
 check fails when:
 
-- The lookup fails: `crates.io index lookup failed for crates.io:<name>@<version>: <cause>`.
-- The index has no record of the version: `crates.io index has no record of crates.io:<name>@<version>`.
+- The lookup fails:
+  `crates.io index lookup failed for crates.io:<name>@<version>: <cause>`.
+- The index has no record of the version:
+  `crates.io index has no record of crates.io:<name>@<version>`.
 
 A version that is not yanked in the index needs nothing more. A yanked retained
 crate qualifies for retention only with a verified identity: a `Cargo.lock`
@@ -422,18 +422,19 @@ a candidate only where the actual Cargo graph allows it
 nothing. The lockfile gives each direct dependent of the crate. A repository
 crate's request is read from its `Cargo.toml` (the files passed with
 `--manifest`, including `[workspace.dependencies]` inheritance, renamed
-dependencies, `features` and the package's own `[features]` table), and a crates.io dependent's from its sparse-index
-`deps` (dev-dependencies of a published crate do not count). The release must:
+dependencies, `features` and the package's own `[features]` table), and a
+crates.io dependent's from its sparse-index `deps` (dev-dependencies of a
+published crate do not count). The release must:
 
-- satisfy every requirement the lockfile's pinned version satisfies, so an
-  exact `=1.6.0` excludes 1.6.1 and `>=1, <3` allows 2.0.0;
+- satisfy every requirement the lockfile's pinned version satisfies, so an exact
+  `=1.6.0` excludes 1.6.1 and `>=1, <3` allows 2.0.0;
 - offer every feature those requests name (the index's `features` and
   `features2` tables, an optional dependency counting as its own feature); a
   release without one is excluded whatever its version;
-- need only dependencies that the candidate lockfile already meets: its
-  non-dev, non-optional dependencies, plus the optional ones the requested and
-  default features switch on, and each feature it asks of such a locked
-  dependency must exist in a locked version meeting its requirement.
+- need only dependencies that the candidate lockfile already meets: its non-dev,
+  non-optional dependencies, plus the optional ones the requested and default
+  features switch on, and each feature it asks of such a locked dependency must
+  exist in a locked version meeting its requirement.
 
 A dependent with no manifest, no readable requirement or feature list, a git or
 other-registry source, or a failed index lookup, or a release whose index entry
@@ -441,8 +442,8 @@ lacks the dependency list or feature table it needs, or whose dependency the
 lockfile does not meet, leaves the release unknown, which fails with
 `Cargo requirements not resolved for candidate <v>: <reason>`. A release that
 the graph excludes does not stop retention from qualifying, and one that it
-allows fails the gate naming it.
-The minimum age is the gate's configured age. Then:
+allows fails the gate naming it. The minimum age is the gate's configured age.
+Then:
 
 - A suitable replacement fails the gate:
   `retained yanked <label> has an eligible replacement <v> published <p>: update to it`.
@@ -451,10 +452,12 @@ The minimum age is the gate's configured age. Then:
   `<r>` comes from `recheckFor`, the rule a deferred tracking issue uses: the
   too-young candidate's eligible time, otherwise one
   `DEFAULT_REVIEW_INTERVAL_HOURS` (168 hours) after the scan. This finding is
-  printed only. No tracking issue is filed for it, because
-  `advisory-track` does not read it.
-- An unknown result fails: `cannot confirm whether retained yanked <label> has an eligible replacement: <reason>`.
-- A failed versions lookup fails: `replacement lookup failed for retained yanked <label>: <cause>`.
+  printed only. No tracking issue is filed for it, because `advisory-track` does
+  not read it.
+- An unknown result fails:
+  `cannot confirm whether retained yanked <label> has an eligible replacement: <reason>`.
+- A failed versions lookup fails:
+  `replacement lookup failed for retained yanked <label>: <cause>`.
 
 Cost: every Rust PR now makes one sparse-index request per distinct retained
 crate name, and one crates.io API request per yanked retained crate.
@@ -474,8 +477,8 @@ returns `{ packages, uncoveredJsr }`.
 
 ## OSV scanner
 
-`scanPackagesWithOsv(packages, { inventory, minimumAgeHoursFor }, deps)`
-returns a `QualificationScan`. `deps` holds the `fetch` for `api.osv.dev`, a
+`scanPackagesWithOsv(packages, { inventory, minimumAgeHoursFor }, deps)` returns
+a `QualificationScan`. `deps` holds the `fetch` for `api.osv.dev`, a
 `fetchTimeData` for the npm registry `time` map, a `fetchCrateVersions` for the
 crates.io versions API, and `now`. `fetchCrateVersions` returns the publication
 time and yanked flag of each version, follows pagination, and fails loudly on a
@@ -496,12 +499,11 @@ ones. Tests inject all four.
 - One observation is made per package version and advisory, with source `osv`,
   the advisory id and its aliases, and the lockfile as inventory.
 - Fix candidates are the distinct `fixed` versions for that npm or crates.io
-  package that are semver-greater than the resolved version. A version that
-  does not parse is kept as a candidate with unknown compatibility, so it
-  surfaces as `unknown`.
-  Patch status is `patched` with any candidate, `no-patch` when an affected
-  entry has ranges but no candidate, and `unknown` when no affected entry has
-  ranges or none names the package.
+  package that are semver-greater than the resolved version. A version that does
+  not parse is kept as a candidate with unknown compatibility, so it surfaces as
+  `unknown`. Patch status is `patched` with any candidate, `no-patch` when an
+  affected entry has ranges but no candidate, and `unknown` when no affected
+  entry has ranges or none names the package.
 - A candidate is compatible when it is greater, not a prerelease, and in the
   same major (or the same major and minor for `0.x`). A yanked crates.io version
   is never compatible (`compatible: false`). Publication dates come from the npm

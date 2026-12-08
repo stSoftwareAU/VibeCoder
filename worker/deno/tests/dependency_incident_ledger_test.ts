@@ -748,6 +748,17 @@ Deno.test("baseDependencyChangeCheck reads the compare API and fails open", asyn
   await fn(BASE_A);
   assertEquals(calls[0]?.[1], `repos/o/r/compare/${BASE_A}...release/1.x`);
 
+  // A record proven against another base branch is never compared.
+  const other: string[][] = [];
+  const onMain = baseDependencyChangeCheck(
+    fakeGh("diverged\n1\npnpm-lock.yaml", other),
+    "o/r",
+    "main",
+  );
+  assertEquals(await onMain?.(BASE_A, "release/1.x"), false);
+  assertEquals(other.length, 0);
+  assertEquals(await onMain?.(BASE_A, "main"), true);
+
   for (const ref of [undefined, "", "-x", "a..b", "main branch"]) {
     assertEquals(baseDependencyChangeCheck(fakeGh(""), "o/r", ref), undefined);
   }

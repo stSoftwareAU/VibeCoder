@@ -9,9 +9,8 @@ went unrepaired and recurred on every re-claim. Closes #4789.
 
 `attemptCreateFeatureBranch` now also asks `primaryCloneHoldingBranch` whether
 the holder is this clone's primary worktree, and releases it through the same
-`detachLaneWorktreeHead` plus retry.
-Resume also releases a primary-held branch before checking out its remote
-checkpoint, preserving pushed work on re-claim.
+`detachLaneWorktreeHead` plus retry. Resume also releases a primary-held branch
+before checking out its remote checkpoint, preserving pushed work on re-claim.
 
 Version bump: `VERSION` is not touched by this change; the merged commit records
 the final version.
@@ -93,14 +92,14 @@ branch the failed run needed. `primaryCloneHoldingBranch` relies on the first
   cannot run, a listing that exits non-zero, and the first listed worktree being
   the primary), and a repair of a broken ref named only by a refused `checkout`
   (a `git` shim on `PATH` fails `checkout` until the ref is removed). The
-  real-git test verifies the resumed commit remains at the pushed checkpoint;
-  it failed before the resume repair and passes after it:
+  real-git test verifies the resumed commit remains at the pushed checkpoint; it
+  failed before the resume repair and passes after it:
   `worker/deno/tests/git_branch_primary_clone_held_test.ts::resumeFeatureBranchFromRemote - preserves a pushed checkpoint held by the primary (Issue #4789)`.
 - Red checks: disabling the `primaryCloneHoldingBranch` call in
-  `attemptCreateFeatureBranch` turned the release test red (1 failed, 11 passed).
-  Making `primaryCloneHoldingBranch` return the held path unconditionally turned
-  the developer-worktree test and the two negative direct cases red (3 failed, 9
-  passed). Both restored.
+  `attemptCreateFeatureBranch` turned the release test red (1 failed, 11
+  passed). Making `primaryCloneHoldingBranch` return the held path
+  unconditionally turned the developer-worktree test and the two negative direct
+  cases red (3 failed, 9 passed). Both restored.
 - Mutation check (all three survivors now kill a test): deleting the
   `stderrTexts.push(checkout.value.stderr)` call at `git_branch.ts:190` turns
   the broken-ref-from-checkout test red; dropping `!listing.ok` at
@@ -116,7 +115,8 @@ branch the failed run needed. `primaryCloneHoldingBranch` relies on the first
   `pr_branch_checkout.ts`, `pr_branch_preparation.ts` and `pr_ci_processor.ts`
   are untouched.
 - Twinned rules: searched docs and `worker/deno/lib` for "lane worktrees only"
-  statements and corrected the comment in `worker/deno/tests/git_branch_test.ts`.
+  statements and corrected the comment in
+  `worker/deno/tests/git_branch_test.ts`.
 
 ## Not done
 

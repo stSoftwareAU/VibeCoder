@@ -14,8 +14,7 @@ internal MythOS-style security audits (idle trigger, finding-issue format), see
 
 Use this process whenever someone posts an upstream advisory link (GHSA, CVE,
 vendor bulletin) and asks whether the Vibe Coder needs to react. Example
-precedent: →
- →.
+precedent: → →.
 
 ## Process
 
@@ -41,11 +40,11 @@ promptly so the worker or a human triager can pick it up.
 
 ### Automatic intake for Deno dependencies
 
-Renovate's `deno` manager is deliberately disabled, so it never
-raises a security-remediation PR for a JSR / `deno.land/x` dependency. To close
-that detect→react gap, the scheduled `deno audit` job in
+Renovate's `deno` manager is deliberately disabled, so it never raises a
+security-remediation PR for a JSR / `deno.land/x` dependency. To close that
+detect→react gap, the scheduled `deno audit` job in
 [`.github/workflows/dependency-audit.yml`](../.github/workflows/dependency-audit.yml)
-files a single tracking issue (label `dependency-audit-failure`) when a *weekly*
+files a single tracking issue (label `dependency-audit-failure`) when a _weekly_
 run fails — i.e. a known advisory has landed against a package already pinned in
 `deno.lock`. The notifier (`notify-audit-failure` command, backed by
 `worker/deno/lib/audit_failure_notifier.ts`) is idempotent: one open tracking
@@ -54,15 +53,15 @@ exactly like a human-filed intake and run the triage checklist below; the
 [emergency dependency override](#emergency-dependency-override) covers the bump
 itself.
 
-The audit is **fail-closed**: it runs without
-`--ignore-registry-errors`, so an advisory service that does not answer fails
-the job instead of exiting 0 having checked nothing. Two tracking issues are
-therefore possible, and they need different responses:
+The audit is **fail-closed**: it runs without `--ignore-registry-errors`, so an
+advisory service that does not answer fails the job instead of exiting 0 having
+checked nothing. Two tracking issues are therefore possible, and they need
+different responses:
 
-| Tracking issue title | What happened | What to do |
-| --- | --- | --- |
-| `🔴 Scheduled dependency audit failed for the deno ecosystem` | The audit ran and a package pinned in `deno.lock` has a known advisory. | Triage the advisory and bump the dependency (checklist below). |
-| `🔴 Scheduled dependency audit could not run for the deno ecosystem` | The advisory service did not answer — **nothing was audited**. | Confirm the service is back, re-run `dependency-audit.yml` via `workflow_dispatch`, and investigate runner egress if it persists. Do **not** restore `--ignore-registry-errors`. |
+| Tracking issue title                                                 | What happened                                                           | What to do                                                                                                                                                                       |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `🔴 Scheduled dependency audit failed for the deno ecosystem`        | The audit ran and a package pinned in `deno.lock` has a known advisory. | Triage the advisory and bump the dependency (checklist below).                                                                                                                   |
+| `🔴 Scheduled dependency audit could not run for the deno ecosystem` | The advisory service did not answer — **nothing was audited**.          | Confirm the service is back, re-run `dependency-audit.yml` via `workflow_dispatch`, and investigate runner egress if it persists. Do **not** restore `--ignore-registry-errors`. |
 
 ## 2. Triage checklist
 
@@ -103,17 +102,18 @@ For each advisory, answer all of:
 ## Emergency dependency override
 
 The repo quarantines new dependency releases for its configured window (**24
-hours** by default) before they may be
-adopted — `renovate.json` `minimumReleaseAge: "24 hours"` for the ecosystems
-Renovate owns (npm, GitHub Actions), `deno.json` `minimumDependencyAge`
-(`age: "P1D"`) for Deno deps, and `VIBE_BUMP_QUARANTINE_HOURS` (default `24`) for
-`bump-deps.sh`. This window blunts the "publish a malicious version, get
-auto-merged within minutes" attack, and it is the correct default.
+hours** by default) before they may be adopted — `renovate.json`
+`minimumReleaseAge: "24 hours"` for the ecosystems Renovate owns (npm, GitHub
+Actions), `deno.json` `minimumDependencyAge` (`age: "P1D"`) for Deno deps, and
+`VIBE_BUMP_QUARANTINE_HOURS` (default `24`) for `bump-deps.sh`. This window
+blunts the "publish a malicious version, get auto-merged within minutes" attack,
+and it is the correct default.
 
 The same window is **wrong** in one specific case: a CVE in a current dependency
 is being **actively exploited** and upstream has shipped a fixed release inside
-the quarantine window. Waiting out the window to adopt that fix prolongs the exposure.
-For that case — and only that case — a maintainer may bypass the quarantine.
+the quarantine window. Waiting out the window to adopt that fix prolongs the
+exposure. For that case — and only that case — a maintainer may bypass the
+quarantine.
 
 **Who may bypass.** A repo maintainer (an `allowed_authors` member). The bypass
 is a deliberate, recorded exception, not a routine merge.
@@ -129,8 +129,8 @@ is a deliberate, recorded exception, not a routine merge.
 - No compatible patched release outside the window exists, and the risk cannot
   otherwise be mitigated.
 - A maintainer has approved the **exact package and version**, with the evidence
-  above recorded. An immature patch alone is not an emergency authorisation,
-  and no agent run grants it.
+  above recorded. An immature patch alone is not an emergency authorisation, and
+  no agent run grants it.
 
 **How to bypass** (pick one, lowest-friction first):
 
@@ -159,12 +159,12 @@ is a deliberate, recorded exception, not a routine merge.
 
 **After the upgrade.** Record the bypass in the [SECURITY.md](../SECURITY.md)
 "Known upstream advisories" entry (CVE id, active-exploitation evidence,
-approving maintainer, date) and **revert** any temporary `minimumReleaseAge: "0"`
-rule or `exclude` glob so the full window is restored for the next
-release. The override is a fast-lane for one package on one occasion, never a
-standing change.
+approving maintainer, date) and **revert** any temporary
+`minimumReleaseAge: "0"` rule or `exclude` glob so the full window is restored
+for the next release. The override is a fast-lane for one package on one
+occasion, never a standing change.
 
-This emergency path is purely about *expediting a legitimate fix* — it does not
+This emergency path is purely about _expediting a legitimate fix_ — it does not
 weaken the quarantine for any other dependency.
 
 **The CI-fix agent never applies this bypass** (Issue #5751). When a dependency
@@ -173,14 +173,14 @@ audit (`deno audit`, `cargo audit`, or any check whose log reports a `GHSA-` or
 prompt (`prompts/ci_fix/prompt.md`, "Dependency audit failures") tells the agent
 to apply the advisory-clearing change — a direct bump, a `deno.json` /
 `package.json` override for a transitive npm entry, or a `Cargo.toml` `[patch]`
-or parent-crate bump — at the newest release outside the repository's
-configured window that clears the advisory, never a yanked one. Every other
-version the change moves in the lockfile, including the crates a parent bump
-pulls in, must be outside the window too: the agent reads the diff of every
-lockfile at any depth (`git diff -- '*Cargo.lock' '*deno.lock'` from the
-repository root, since a bare `Cargo.lock deno.lock` pathspec misses a nested
-lockfile such as `worker/deno/deno.lock`) and holds each one at its newest
-release outside the window (`cargo update -p <crate> --precise <version>`)
+or parent-crate bump — at the newest release outside the repository's configured
+window that clears the advisory, never a yanked one. Every other version the
+change moves in the lockfile, including the crates a parent bump pulls in, must
+be outside the window too: the agent reads the diff of every lockfile at any
+depth (`git diff -- '*Cargo.lock' '*deno.lock'` from the repository root, since
+a bare `Cargo.lock deno.lock` pathspec misses a nested lockfile such as
+`worker/deno/deno.lock`) and holds each one at its newest release outside the
+window (`cargo update -p <crate> --precise <version>`)
 (stSoftwareAU/VibeCoder#4437). It never passes an age below the configured one
 and never edits `minimumDependencyAge`, its `exclude` globs or a
 `minimumReleaseAge` rule.
@@ -193,18 +193,17 @@ pass a zero age for that one version (stSoftwareAU/VibeCoder#1847, #4471); the
 owner removed that, because an immature patch alone is not an emergency
 authorisation.
 
-The CI-fix prompt tells the agent that a red audit is fixed in the PR even
-when the base is red, unless every release that clears the advisory is still
-inside the window — the same advisory red on the base branch is never
-deferred on a `Depends on` line
+The CI-fix prompt tells the agent that a red audit is fixed in the PR even when
+the base is red, unless every release that clears the advisory is still inside
+the window — the same advisory red on the base branch is never deferred on a
+`Depends on` line
 ([Dependency audit failures](../prompts/ci_fix/prompt.md#dependency-audit-failures)).
-Removing or replacing the dependency edge that pulls the vulnerable package
-in also counts as a fix; an `--ignore` or allow-list entry, or an edit to the
-audit workflow or audit command, never does. The agent removes the
-dependency itself — replacing it with a maintained alternative, or vendoring
-the part the code uses with the fix applied — only when no edge can be
-upgraded, removed or replaced, and it never adds `needs-human`
-(stSoftwareAU/VibeCoder#4304).
+Removing or replacing the dependency edge that pulls the vulnerable package in
+also counts as a fix; an `--ignore` or allow-list entry, or an edit to the audit
+workflow or audit command, never does. The agent removes the dependency itself —
+replacing it with a maintained alternative, or vendoring the part the code uses
+with the fix applied — only when no edge can be upgraded, removed or replaced,
+and it never adds `needs-human` (stSoftwareAU/VibeCoder#4304).
 
 That is the prompt's instruction, not a worker guarantee. Until
 stSoftwareAU/VibeCoder#3141 lands, the worker does not enforce this exception:
@@ -228,6 +227,6 @@ advisory has a precedent format to follow.
 
 ## Examples
 
-| Advisory                                          | Intake                                                          | Audit                                                           | Documentation                                                   |
-| ------------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------------------------- |
-| CVE-2026-3854 (GitHub git push command injection) | |  | |
+| Advisory                                          | Intake | Audit | Documentation |
+| ------------------------------------------------- | ------ | ----- | ------------- |
+| CVE-2026-3854 (GitHub git push command injection) |        |       |               |

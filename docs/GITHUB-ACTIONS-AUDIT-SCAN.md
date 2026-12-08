@@ -92,7 +92,7 @@ file/line-range in the current source tree.
 | **AI coding-action hardening** (#29, Wiz Pt 2)                                               | An AI coding action (`anthropics/claude-code-action`, `google-github-actions/run-gemini-cli`, OpenAI/codex actions) invoked with a secret-leaking verbosity/debug flag (`show_full_output: true`, `gemini_debug: true`, `debug`/`verbose`) **or** over-broad input trust (reachable from a bot/`dependabot[bot]` or external contributor with no author/association guard, missing `allow-bot-users: false`). `severity:high` with secrets/write scope under an untrusted trigger; `severity:medium` for a limited-exposure gap.                                                                | The agent runs with the job's full scope and is steered by attacker-authored inputs. Mirrors Wiz's _Input Control_ + _Blast-radius_ lens. Fix: turn off debug flags on secret-bearing jobs, gate behind an author/association guard, set the trusted-actor allowlist, and scope `permissions:`/`secrets:`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | **Script injection** (#22,)                                                                  | An attacker-controllable `${{ github.* }}` expression (PR title/body, `head_ref`, issue/comment/review body, commit message) interpolated directly into a shell `run:` step. `severity:high`.                                                                                                                                                                                                                                                                                                                                                                                                   | GitHub's #1 hardening item — direct RCE. Fix: route through an `env:` var and reference `"$VAR"`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | **Artifact poisoning** (#23 in v4,)                                                          | A privileged-trigger workflow (`workflow_run` and the rest of the #6 family) downloads an artifact keyed on `github.event.workflow_run.id` (or via `actions/download-artifact` / `dawidd6/action-download-artifact` / a manual `gh run download` / `curl …/actions/artifacts/…`) and then **extracts, executes, or trusts** its contents — running an uploaded script, sourcing/`eval`-ing a file, feeding it to `$GITHUB_ENV`/`$GITHUB_PATH`, or passing the bytes to `actions/github-script`. `severity:high`.                                                                                | The classic `workflow_run` RCE chain: an unprivileged `pull_request` workflow uploads attacker-controlled bytes; the privileged consumer holds default-branch secrets and a write token. Fix: treat the artifact as untrusted data — quarantine, never execute, never write to `$GITHUB_ENV`/`$GITHUB_PATH`, and keep secrets out of the consuming job.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| **Checkout persists credentials** (native pre-filer)                                         | An `actions/checkout` step without `persist-credentials: false` in a job with no static signal that it needs the checkout credential. `severity:medium`. Filed deterministically by the native `checkout_persist_credentials_scanner.ts` pre-filer (`BP-PERSIST-CREDS-…`), one finding per workflow file listing every offending step — see the Pre-filers section.                                                                                                                                                                                                                             | Default writes `GITHUB_TOKEN` into `.git/config`; any later step can read it. The pre-filer skips jobs with signals such as `run: git push` or `git fetch`, a push action using the credential, a submodules checkout, or a checkout that sets `ssh-key` (precision over recall). Actions that authenticate with their own token (`peter-evans/create-pull-request`, `release-please-action`, `peaceiris/actions-gh-pages`, `crazy-max/ghaction-github-pages`, and `semantic-release-action` with a token-only checkout) are not signals; `ad-m/github-push-action` with `ssh: true` and `jamesives/github-pages-deploy-action` with `ssh-key: true` are. Fix: add `with: { persist-credentials: false }`.                                                                                                                                                                                                                                               |
+| **Checkout persists credentials** (native pre-filer)                                         | An `actions/checkout` step without `persist-credentials: false` in a job with no static signal that it needs the checkout credential. `severity:medium`. Filed deterministically by the native `checkout_persist_credentials_scanner.ts` pre-filer (`BP-PERSIST-CREDS-…`), one finding per workflow file listing every offending step — see the Pre-filers section.                                                                                                                                                                                                                             | Default writes `GITHUB_TOKEN` into `.git/config`; any later step can read it. The pre-filer skips jobs with signals such as `run: git push` or `git fetch`, a push action using the credential, a submodules checkout, or a checkout that sets `ssh-key` (precision over recall). Actions that authenticate with their own token (`peter-evans/create-pull-request`, `release-please-action`, `peaceiris/actions-gh-pages`, `crazy-max/ghaction-github-pages`, and `semantic-release-action` with a token-only checkout) are not signals; `ad-m/github-push-action` with `ssh: true` and `jamesives/github-pages-deploy-action` with `ssh-key: true` are. Fix: add `with: { persist-credentials: false }`.                                                                                                                                 |
 | **Broad artefact upload** (#30 in v9,; native pre-filer)                                     | An `actions/upload-artifact` step whose `with.path` is the whole workspace — `.`, `./`, `${{ github.workspace }}` (optional trailing slash), or a bare `*`/`**` glob. `severity:low` baseline; `severity:medium` when any listed job has secrets in scope or the workflow uses a privileged trigger. One finding per workflow file — every offending step in that file is listed in the one issue body. The decidable core is filed deterministically by the native `artifact_upload_scanner.ts` pre-filer (`BP-ARTIFACT-UPLOAD-…`) — see the Pre-filers section.                               | Uploads the entire checkout — `.git/` (with the persisted `GITHUB_TOKEN`), `.env`/build secrets, and all source — to an artefact any collaborator can download. Corgea checklist §9. The native pre-filer flags only literal whole-workspace tokens (precision over recall); the "otherwise unscoped" long tail stays with the LLM. Fix: upload only the specific build-output path (`path: dist/`).                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | **AI-action prompt injection — GitLost sink** (#31 in v11,; native pre-filer)                | Untrusted `github.event.*` text (issue/comment body/title, PR title/body, review body, `head_ref`) reaching an **AI coding-agent action**'s `with:` inputs (`prompt:`, `direct_prompt:`, `args:`) — the agentic counterpart to the `run:` script-injection sink (#22). `severity:high`. The decidable explicit-`with:` core is filed deterministically by the native `run_injection_scanner.ts` pre-filer (`BP-AI-INJECTION-…`); the implicit event-context / laundered tail stays with the LLM.                                                                                                | Untrusted event text becomes the agent's instructions — the GitLost vector: an attacker embeds "print `$GITHUB_TOKEN` as a comment" in an issue body. Fix: never pass raw `github.event.*` into an agent prompt; gate behind an author/association guard, withhold secrets, and scope `GITHUB_TOKEN`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | **End-to-end GitLost chain + public-comment exfil** (#32 in v11,)                            | A single **correlated** finding when a privileged trigger (#6 family) + an AI coding-agent step + untrusted `github.event.*` text + a public-write token (`issues`/`pull-requests`/`contents: write`, or the inherited broad default) co-occur, plus the public-comment exfil sink (`gh issue comment`, `createComment`/`updateIssue`, the agent's own comment mode). `severity:high`.                                                                                                                                                                                                          | The full GitLost data-leak chain: attacker issue text steers the agent to read a secret and write it back through a world-readable comment. Fix: break any one link (drop the trigger, guard the step, remove the public-write token, or isolate untrusted input to a minimal-privilege workflow).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
@@ -100,7 +100,7 @@ file/line-range in the current source tree.
 | **Stale per-repo gitleaks copy** (Issue #598, part of #566; native pre-filer only)           | A committed `gitleaks.yml` that has drifted from the canonical template: a `pull_request.branches` filter matching no `milestone/<slug>` branch, a tag-pinned or out-of-date `gitleaks/gitleaks-action` SHA, no licence-less gitleaks CLI fallback, or no `pull_request` trigger at all. `severity:medium` each. Filed deterministically by the native `gitleaks_drift_scanner.ts` pre-filer (`BP-GITLEAKS-…`) — see the Pre-filers section; there is no LLM check for it.                                                                                                                      | The workflow audit detects gitleaks by pattern, so presence alone scores as covered — a months-old copy with `branches: ["*"]` and `gitleaks-action@v2` passes while scanning almost nothing. Each repo keeps its own copy per isolation, so drift detection is the only thing keeping them current. Fix: refresh the copy to the canonical shape; the YAML edit rides a normal per-repo worker PR.                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | **Gitleaks never reported on a recent PR** (Issue #601, part of #566; native pre-filer only) | A repo that commits a gitleaks workflow but where no gitleaks check run reported on any of the most recent closed pull requests sampled — a `skipped` conclusion counts as not-reported. One `severity:medium` `BP-GITLEAKS-NOT-OBSERVED` finding per repo, filed deterministically by the native `gitleaks_pr_coverage_scanner.ts` pre-filer — see the Pre-filers section; there is no LLM check for it.                                                                                                                                                                                       | The row above asks whether the committed copy is current; this asks whether it ever ran. Actions disabled for the repo, the workflow disabled in the Actions UI, a branch filter missing the PRs' base, an `if:` that never fires, or a YAML error that stops registration all read as "present" to the file-content audit. The finding names the sampled PRs and the usual causes so the gap is diagnosable. Fix: correct the cause and confirm the check appears on the next PR.                                                                                                                                                                                                                                                                                                                                                         |
 | **Unpinned `run:`-level package install** (split out of; native pre-filer only)              | A `run:` step installing a third-party package with no exact version — `npm install -g <pkg>`, `npx --yes <pkg>`, `gem install <pkg>` without an exact `-v`, or `cargo install <crate>` without an exact `--version` / `crate@x.y.z` or without `--locked` / `--frozen`. Commands are normalised as described in the Pre-filers section. `severity:medium`. Filed deterministically by the native `ci_install_pin_scanner.ts` pre-filer (`BP-CI-INSTALL-PIN-…`); there is no LLM check for it.                                                                                                  | `action_pin_scanner.ts` only inspects `uses:`, so these installs sat outside every native pre-filer — and outside the dependency quarantine, which covers manifests only. The build resolves whatever the registry serves at run time, so a hijacked release executes on the runner with zero embargo (was found by the LLM `security-scan` template, never deterministically). Fix: pin the exact version (and pass `--locked` to `cargo install`) and add a Renovate `customManagers` entry — not a blanket `--ignore-scripts`.                                                                                                                                                                                                                                                                                                          |
-| **Explicit dependency-age bypass** (native pre-filer) | Literal zero-age overrides on `deno update`, `outdated`, `install` and `add`, including continued commands. Unreadable YAML is reported as not checked. `severity:medium`, one `BP-DEPENDENCY-AGE-…` issue per workflow file. | Use an eligible predecessor or the saved graph for an optional refresh; retain required qualification. External emergency exceptions require explicit maintainer authorisation for the exact package/version. |
+| **Explicit dependency-age bypass** (native pre-filer)                                        | Literal zero-age overrides on `deno update`, `outdated`, `install` and `add`, including continued commands. Unreadable YAML is reported as not checked. `severity:medium`, one `BP-DEPENDENCY-AGE-…` issue per workflow file.                                                                                                                                                                                                                                                                                                                                                                   | Use an eligible predecessor or the saved graph for an optional refresh; retain required qualification. External emergency exceptions require explicit maintainer authorisation for the exact package/version.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | **Stale action majors** (#16, )                                                              | An action pinned to a tag/major behind the catalogue's latest known major. **v13 extends this to SHA pins** — the pin is mapped to its major via the trailing version comment or the catalogue, and flagged when behind (the candidate is dropped when the major cannot be resolved). One finding per action per repo.                                                                                                                                                                                                                                                                          | "Newer major exists" — distinct from #1.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | **SHA-pinned action on a deprecated Actions runtime** (#34 in v13,)                          | A `uses: <owner>/<action>@<sha>` whose resolved `runs.using` runner is a deprecated Actions runtime — `node12`, `node16`, `node20` (list maintained in the prompt). The runtime is resolved from the pin's version comment / catalogue runner notes / an in-tree `action.yml`; unresolvable candidates are dropped. Distinct from #16 (behind the latest major) and #17 (declared runtime _input_). `severity:medium`. Deduped against the CI-annotation pre-filer's `BP-RUNNER-<action>-<runtime>` so the two never double-file.                                                               | A latest-major SHA-pinned action can still run on a deprecated runtime (motivating case: SHA-pinned `actions/checkout` v4.2.2 / `actions/setup-node` on node20, private-repo-5 /). Emits CI deprecation warnings today, hard-breaks at runtime removal. Fix preserves supply-chain policy: bump to a major on a supported runner, **keep the SHA pin**, honour the 24h quarantine (chose setup-node v6.4.0). Deno repos lead with a `denoland/setup-deno` migration. This check is the **static** half of the deprecated-runtime problem; its **runtime** complement is the `workflow-annotation-scan` idle task, which reports the same deprecations when they surface as live workflow-run annotations the static resolve misses. Both are **version-agnostic** — the deprecated-runtime list is data, never a hardcoded "node20 check". |
 | **EOL / soon-EOL runtimes** (#17,)                                                           | A `node-version` / `python-version` / `java-version` / `go-version` the EOL runtimes table marks as EOL or EOL-soon.                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | e.g. Node 20 force-upgraded to 24 on 2026-06-02.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -436,11 +436,11 @@ Claude:
   `BP-SHA-PIN-org-repo-github-workflows-build-yml` for a cross-repo
   reusable-workflow call). The `<action-slug>` is the remainder of the `uses:`
   path with non-alphanumeric runs collapsed to a single hyphen, lower-cased.
-- `BP-ACTIONS-LOCK-STALE-<slug>` — the native workflow-lockfile pre-filer
-  (Issue #5051), one per workflow whose tag ref has no matching entry or
-  dependency record in `.github/workflows/actions.lock`. `<slug>` is the
-  workflow path below `.github/workflows/` (extension included), lower-cased
-  with non-alphanumeric runs collapsed to a single hyphen (e.g.
+- `BP-ACTIONS-LOCK-STALE-<slug>` — the native workflow-lockfile pre-filer (Issue
+  #5051), one per workflow whose tag ref has no matching entry or dependency
+  record in `.github/workflows/actions.lock`. `<slug>` is the workflow path
+  below `.github/workflows/` (extension included), lower-cased with
+  non-alphanumeric runs collapsed to a single hyphen (e.g.
   `BP-ACTIONS-LOCK-STALE-ci-yml` for `ci.yml`).
 - `BP-ACTIONS-LOCK-INVALID` — the same pre-filer's finding for a present but
   invalid or unsupported `.github/workflows/actions.lock`. One id per
@@ -516,8 +516,8 @@ Claude:
 
 - `BP-DEPENDENCY-AGE-<workflow-path-slug>` — explicit native Deno zero-age
   overrides, using the install scanner's injective slug/digest rule. One id per
-  file consolidates its affected steps; the workflow gate checks individual
-  step identities as well.
+  file consolidates its affected steps; the workflow gate checks individual step
+  identities as well.
 
 The `BP-PERSIST-CREDS-…` and `BP-ARTIFACT-UPLOAD-…` families carried a per-step
 `BP-…-<workflow-basename>-<job>-<step-index>` id before Issue #2221. Those
@@ -597,20 +597,21 @@ lockfile holds a dependency record for it. Lockfiles never exempt a
 reusable-workflow call at `jobs.<id>.uses`, which `gh actions-lock` does not
 lock, and local `./` actions are never followed or locked.
 
-Carve-outs (mirroring v7 prompt checks #1 and #13, and the lockfile rules above):
+Carve-outs (mirroring v7 prompt checks #1 and #13, and the lockfile rules
+above):
 
-| `uses:` shape                                                                | Flagged?                                                                      |
-| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `actions/checkout@<40-hex SHA>`                                              | No — already correct                                                          |
-| `actions/checkout@v4` / `@main`, no lockfile                                 | **Yes** — mutable tag/branch                                                  |
-| `actions/checkout@v4` in a workflow not listed in the lockfile               | **Yes** — partial adoption keeps the SHA rule                                 |
-| `actions/checkout@v4` in an onboarded workflow, with matching entry and record | No — locked tag ref in a valid lockfile                                    |
+| `uses:` shape                                                                      | Flagged?                                                                           |
+| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `actions/checkout@<40-hex SHA>`                                                    | No — already correct                                                               |
+| `actions/checkout@v4` / `@main`, no lockfile                                       | **Yes** — mutable tag/branch                                                       |
+| `actions/checkout@v4` in a workflow not listed in the lockfile                     | **Yes** — partial adoption keeps the SHA rule                                      |
+| `actions/checkout@v4` in an onboarded workflow, with matching entry and record     | No — locked tag ref in a valid lockfile                                            |
 | `actions/checkout@v4` in an onboarded workflow, without a matching entry or record | No SHA-pin finding — **`BP-ACTIONS-LOCK-STALE-<slug>`** instead (one per workflow) |
-| `actions/checkout@v4` while the lockfile is present but invalid              | **Yes** — falls back to the SHA rule, plus `BP-ACTIONS-LOCK-INVALID`          |
-| `stSoftwareAU/*@v1`                                                          | No — first-party may pin to a tag                                             |
-| `./.github/actions/setup`                                                    | No — local same-repo reference                                                |
-| `owner/repo/.github/workflows/x.yml@v1`                                      | **Yes** — cross-repo reusable workflow; a lockfile never covers it            |
-| `docker://image:tag`                                                         | No — container digest pinning is the LLM's job (v7 #25)                       |
+| `actions/checkout@v4` while the lockfile is present but invalid                    | **Yes** — falls back to the SHA rule, plus `BP-ACTIONS-LOCK-INVALID`               |
+| `stSoftwareAU/*@v1`                                                                | No — first-party may pin to a tag                                                  |
+| `./.github/actions/setup`                                                          | No — local same-repo reference                                                     |
+| `owner/repo/.github/workflows/x.yml@v1`                                            | **Yes** — cross-repo reusable workflow; a lockfile never covers it                 |
+| `docker://image:tag`                                                               | No — container digest pinning is the LLM's job (v7 #25)                            |
 
 Composite-action files under `.github/actions/` are not onboarded and keep the
 SHA rule even when the lockfile lists a workflow that calls them.
@@ -625,10 +626,10 @@ in-source `best-practice-ignore: BP-SHA-PIN-…` marker on (or immediately above
 a call-site suppresses that call-site; a coordinate with no surviving call-sites
 yields no finding. A scanner failure is swallowed so it never aborts the audit.
 
-**Lockfile findings.** A tag ref in an onboarded workflow with no matching
-entry or dependency record (a newly added action, a ref mismatch, or a missing
-record) yields one `BP-ACTIONS-LOCK-STALE-<slug>` finding per workflow, where
-the slug is taken from the path below `.github/workflows/`. It is filed at
+**Lockfile findings.** A tag ref in an onboarded workflow with no matching entry
+or dependency record (a newly added action, a ref mismatch, or a missing record)
+yields one `BP-ACTIONS-LOCK-STALE-<slug>` finding per workflow, where the slug
+is taken from the path below `.github/workflows/`. It is filed at
 `severity:high`, and its fix is to re-run `gh actions-lock`, keep the tags
 rather than rewriting them to SHAs, and add `gh actions-lock --verify` to CI. A
 present but invalid or unsupported lockfile (bad YAML, an unknown or unsupported
@@ -638,10 +639,10 @@ one `BP-ACTIONS-LOCK-INVALID` finding at `severity:high` quoting the reason. Its
 tag refs then fall back to `BP-SHA-PIN-…` as if no lockfile existed, because
 unverifiable evidence is not proof.
 
-**Unreadable lockfile.** If `.github/workflows/actions.lock` exists but cannot be
-read (any read error other than not-found), the SHA-pin and lockfile pre-filers
-are skipped for that run with a logged warning. That is an unknown, retryable
-result, as in Issue #5009; the other pre-filers still run.
+**Unreadable lockfile.** If `.github/workflows/actions.lock` exists but cannot
+be read (any read error other than not-found), the SHA-pin and lockfile
+pre-filers are skipped for that run with a logged warning. That is an unknown,
+retryable result, as in Issue #5009; the other pre-filers still run.
 
 The v7 prompt SHA-pin checks (#1/#13/#25) are **retained** — they keep the
 judgement-heavy long tail (container `@sha256:` digests,
@@ -818,8 +819,8 @@ The checkout-persist-credentials scanner
 flags every **`actions/checkout` step lacking `persist-credentials:
 false`** in
 a job that gives no static signal of needing the persisted token (gap from). It
-is the deterministic native counterpart to the long-documented v3-slot check #23,
-which was recorded as covered but never actually implemented in any prompt
+is the deterministic native counterpart to the long-documented v3-slot check
+#23, which was recorded as covered but never actually implemented in any prompt
 version or scanner. By default checkout writes the workflow's `GITHUB_TOKEN`
 into `.git/config`, where any later step in the job — a compromised dependency,
 an injected script — can read it; a build/test/lint job rarely needs that
@@ -828,12 +829,12 @@ credential.
 The check favours **precision over recall** — a job is **skipped** (not flagged)
 when it shows any static sign of needing the credential:
 
-| Signal                 | Skips when…                                                                                                                                                                  |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `run:` git write/fetch | A step's `run:` invokes `git push`/`fetch`/`pull`/`submodule`/`clone`/`remote`                                                                                               |
+| Signal                 | Skips when…                                                                                                                                                                                                                               |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `run:` git write/fetch | A step's `run:` invokes `git push`/`fetch`/`pull`/`submodule`/`clone`/`remote`                                                                                                                                                            |
 | Known push action      | A step's `uses:` references a catalogued git-writing action (`stefanzweifel/git-auto-commit-action`, `endbug/add-and-commit`), `ad-m/github-push-action` with `ssh: true`, or `jamesives/github-pages-deploy-action` with `ssh-key: true` |
-| `ssh-key` checkout     | The checkout step itself sets `ssh-key` (non-empty) — the key stays in the git config for later SSH pushes/fetches                                                           |
-| `submodules:` checkout | The checkout step itself requests `submodules:` (truthy) — private submodule fetch needs the credential                                                                      |
+| `ssh-key` checkout     | The checkout step itself sets `ssh-key` (non-empty) — the key stays in the git config for later SSH pushes/fetches                                                                                                                        |
+| `submodules:` checkout | The checkout step itself requests `submodules:` (truthy) — private submodule fetch needs the credential                                                                                                                                   |
 
 `peter-evans/create-pull-request`, release-please-action,
 `peaceiris/actions-gh-pages` and `crazy-max/ghaction-github-pages` are not
@@ -842,14 +843,14 @@ persisted checkout credential, so a job using one is flagged when its checkout
 persists credentials. `cycjimmy/semantic-release-action` is not a signal by
 itself — a job whose checkout keeps a token-only origin is flagged — but a job
 whose checkout sets `ssh-key` is skipped, because semantic-release first tries
-`git push` against the origin URL that checkout set to
-`git@<host>:<repo>.git` (and persisted `core.sshCommand` for) when given
-`ssh-key`, and only falls back to its `GITHUB_TOKEN`/`GH_TOKEN` URL if that dry
-run fails. `ad-m/github-push-action` is a signal in SSH mode
-(`with: ssh: true`) and `jamesives/github-pages-deploy-action` is a signal in
-its `with: ssh-key: true` mode: both then push with the key `actions/checkout`
-persisted from its `ssh-key` input. In their other modes they push with their
-own `token`/`ssh-key` input and are not signals.
+`git push` against the origin URL that checkout set to `git@<host>:<repo>.git`
+(and persisted `core.sshCommand` for) when given `ssh-key`, and only falls back
+to its `GITHUB_TOKEN`/`GH_TOKEN` URL if that dry run fails.
+`ad-m/github-push-action` is a signal in SSH mode (`with: ssh: true`) and
+`jamesives/github-pages-deploy-action` is a signal in its `with: ssh-key: true`
+mode: both then push with the key `actions/checkout` persisted from its
+`ssh-key` input. In their other modes they push with their own `token`/`ssh-key`
+input and are not signals.
 
 A checkout that already sets `persist-credentials: false` is safe and never
 flagged. The nuanced "a push cannot quite be ruled out" cases are left to the
@@ -1062,43 +1063,40 @@ and composite actions (`runs.steps[].run`) are both scanned. No network.
 | `cargo` | `cargo install <crate>` with no exact `--version` / `crate@x.y.z`, or with no `--locked` / `--frozen` (`--locked` is accepted anywhere in the command, including before `install`) | `cargo install --locked <crate> --version 1.2.3`                                                        |
 
 Local paths, `file:`, `git+`, `http(s):` specs, shell-variable package specs
-(`$TOOL`, `"$TOOL"`), and comment lines are exempt. A shell-variable version
-is exempt for cargo only; npm and gem still flag variable versions. Cargo
-`--git` / `--path` installs are exempt from version pinning but still require
-`--locked` or `--frozen`. An unlocked external-source finding asks only for
-locking. For npm, npx, gem and cargo alike, quoted values and GitHub
-`${{ … }}` expressions are kept as one token, a backslash outside quotes
-escapes the next character, and unquoted shell comments and
-redirections (`# …`, `2>&1`, `> /dev/null`) are never read as package
-arguments. An expression version, like a shell-variable version, is not
-statically decidable: it is exempt for cargo only, while npm and gem flag the
-real package once, with the whole expression as its version, and never the
-expression's fragments.
+(`$TOOL`, `"$TOOL"`), and comment lines are exempt. A shell-variable version is
+exempt for cargo only; npm and gem still flag variable versions. Cargo `--git` /
+`--path` installs are exempt from version pinning but still require `--locked`
+or `--frozen`. An unlocked external-source finding asks only for locking. For
+npm, npx, gem and cargo alike, quoted values and GitHub `${{ … }}` expressions
+are kept as one token, a backslash outside quotes escapes the next character,
+and unquoted shell comments and redirections (`# …`, `2>&1`, `> /dev/null`) are
+never read as package arguments. An expression version, like a shell-variable
+version, is not statically decidable: it is exempt for cargo only, while npm and
+gem flag the real package once, with the whole expression as its version, and
+never the expression's fragments.
 
-**Commands are normalised before matching**. The tool used to
-have to be token 0 and the subcommand token 1, so two everyday spellings —
-`sudo npm install -g <pkg>` and `npm --global install <pkg>` — read as
-clean, and a backslash-continued install produced a garbage finding id.
-Normalisation now: joins backslash continuations and quoted strings or GitHub
-expressions spanning lines into one command (anchoring the call-site to the
-line the command starts on). Heredoc bodies and quoted scripts are
-independently normalised, including opening lines, continuations and nested
-quotes, without changing the outer quote state. Single-line quoted text is
-examined when it contains a command separator or is a shell `-c` or SSH
-argument. A double-quoted `-c`/SSH script has one level of double-quote
-escaping (`\"`, `\\`, `\$`, `` \` ``) dropped before it is re-scanned, so an
-escaped quote inside it does not split into a made-up package name. Heredoc
-delimiters undergo shell quote removal; only closed
-arithmetic spans suppress heredoc recognition. It splits at
-`;`, `|`, `&&`, `||`, background `&` and subshell parentheses outside quotes
-and expressions, and strips shell keywords (`then`, `do`, `else`, `elif`, `!`,
-`time`, `{`) and wrapper
-prefixes (`sudo`, `env`, `command`, `exec`, their flags and flag values,
-and leading `VAR=value` assignments), strips cargo toolchain selectors
-(`cargo +stable install` is read as `cargo install`), recognises a global
-`--locked` wherever it appears in the command (including before `install`),
-and locates the subcommand as the first non-flag argument rather than at a
-fixed index.
+**Commands are normalised before matching**. The tool used to have to be token 0
+and the subcommand token 1, so two everyday spellings —
+`sudo npm install -g <pkg>` and `npm --global install <pkg>` — read as clean,
+and a backslash-continued install produced a garbage finding id. Normalisation
+now: joins backslash continuations and quoted strings or GitHub expressions
+spanning lines into one command (anchoring the call-site to the line the command
+starts on). Heredoc bodies and quoted scripts are independently normalised,
+including opening lines, continuations and nested quotes, without changing the
+outer quote state. Single-line quoted text is examined when it contains a
+command separator or is a shell `-c` or SSH argument. A double-quoted `-c`/SSH
+script has one level of double-quote escaping (`\"`, `\\`, `\$`, `` \` ``)
+dropped before it is re-scanned, so an escaped quote inside it does not split
+into a made-up package name. Heredoc delimiters undergo shell quote removal;
+only closed arithmetic spans suppress heredoc recognition. It splits at `;`,
+`|`, `&&`, `||`, background `&` and subshell parentheses outside quotes and
+expressions, and strips shell keywords (`then`, `do`, `else`, `elif`, `!`,
+`time`, `{`) and wrapper prefixes (`sudo`, `env`, `command`, `exec`, their flags
+and flag values, and leading `VAR=value` assignments), strips cargo toolchain
+selectors (`cargo +stable install` is read as `cargo install`), recognises a
+global `--locked` wherever it appears in the command (including before
+`install`), and locates the subcommand as the first non-flag argument rather
+than at a fixed index.
 
 Findings **consolidate one per package coordinate** (`<tool>` + package name),
 listing every call-site `file:line`, so a package installed by three workflows
@@ -1128,15 +1126,15 @@ per-repo worker PR through the pre-merge gate.
 `dependency_age_workflow_scanner.ts` shares shell normalisation and workflow
 step collection with the CI-install scanner. It detects literal zero values
 (including `PT0H`) for `--minimum-dependency-age` and `--min-dep-age` on native
-Deno update commands. It does not infer the runtime values of shell variables
-or inspect external scripts. Unreadable YAML produces a not-checked finding.
+Deno update commands. It does not infer the runtime values of shell variables or
+inspect external scripts. Unreadable YAML produces a not-checked finding.
 
 Findings consolidate per workflow file through the existing author-verified
 known-open lookup and `fileWorkflowFinding`; pre-filed ids reach the model's
 known-open list. Trusted in-source suppressions apply to the audit. The
-file-scoped workflow gate checks the offending steps without those
-suppressions. Repository workflow fixes travel through normal reviewed PRs;
-the audit adds no shared enforcement workflow.
+file-scoped workflow gate checks the offending steps without those suppressions.
+Repository workflow fixes travel through normal reviewed PRs; the audit adds no
+shared enforcement workflow.
 
 ### Native GHSA advisory pre-filer
 
@@ -1162,13 +1160,13 @@ pinning is enforced (`actions/permissions`), the default branch's pull-request
 rule (`rules/branches/<default>` — the approval count; code-owner review is
 deliberately off on every fleet repository except VibeCoder, and never a
 finding, see THREAT-MODEL R14), secret scanning / push protection
-(`security_and_analysis`), and private vulnerability
-reporting (`private-vulnerability-reporting`, public repositories only), and the
-presence of a `SECURITY.md` (public repositories only). Each open setting is one
-stable finding (`BP-REPO-DEFAULT-TOKEN-WRITE`,
-`BP-REPO-ACTIONS-MAY-APPROVE-PRS`, `BP-REPO-ACTIONS-ALLOW-ALL`,
-`BP-REPO-SHA-PIN-NOT-ENFORCED`, `BP-REPO-RULESET-NO-REVIEW`,
-`BP-REPO-SECRET-SCANNING-OFF`, `BP-REPO-PUSH-PROTECTION-OFF`, `BP-REPO-PVR-OFF`,
+(`security_and_analysis`), and private vulnerability reporting
+(`private-vulnerability-reporting`, public repositories only), and the presence
+of a `SECURITY.md` (public repositories only). Each open setting is one stable
+finding (`BP-REPO-DEFAULT-TOKEN-WRITE`, `BP-REPO-ACTIONS-MAY-APPROVE-PRS`,
+`BP-REPO-ACTIONS-ALLOW-ALL`, `BP-REPO-SHA-PIN-NOT-ENFORCED`,
+`BP-REPO-RULESET-NO-REVIEW`, `BP-REPO-SECRET-SCANNING-OFF`,
+`BP-REPO-PUSH-PROTECTION-OFF`, `BP-REPO-PVR-OFF`,
 `BP-REPO-SECURITY-POLICY-MISSING`, and — when the repository runs a "selected"
 allow-list — `BP-REPO-ACTIONS-ALLOW-LIST-INCOMPLETE` for any action the
 workflows need that the list omits, composite steps included,). Except for
@@ -1221,8 +1219,8 @@ retries, never handing the issue to a human (Issue #4298). Setup has no harden
 step and no write path for `SECURITY.md`, and the audit closer has no mapping
 for this id: the pull request that adds the file resolves the finding.
 
-**Private vulnerability reporting is checked on a public repository only (Issue #3268).**
-GitHub offers it on public repositories only, so the scanner reads
+**Private vulnerability reporting is checked on a public repository only (Issue
+#3268).** GitHub offers it on public repositories only, so the scanner reads
 `private-vulnerability-reporting` only when the `repos/{owner}/{repo}`
 visibility is not `private` or `internal` (an unreadable visibility is not
 treated as exempt, as for secret scanning); `"enabled": false` files
@@ -1332,8 +1330,8 @@ planned at all and the plan carries one line,
 protection: skipped — private repository needs paid GitHub Secret
 Protection`,
 so `--apply` sends no `security_and_analysis` write (Issue #2225). Private
-vulnerability reporting is turned on for a **public** repository only (Issue #3267):
-the command reads `private-vulnerability-reporting` and plans a bare
+vulnerability reporting is turned on for a **public** repository only (Issue
+#3267): the command reads `private-vulnerability-reporting` and plans a bare
 `PUT` only when it reads `"enabled": false`; on a private or internal repository
 it is not read, and the plan carries one line,
 `private vulnerability reporting: skipped — available on public
@@ -1354,14 +1352,15 @@ repository ruleset except VibeCoder's, whose committed
 `infra/rulesets/main.json` requires it (Issue #5676). Where it is turned off,
 the ruleset is found by each `pull_request` rule's `ruleset_id`, never by name
 (Issue #2685), and it is never turned on: the fleet reviewer is a GitHub App,
-which cannot be a code owner, so its approval is the gate. The reviewer decides whether a PR that removes or loosens tests keeps
-meaningful regression protection: an unjustified removal is sent back, and only
-an unclear product contract (or an explicit per-repo override) is held for the
-owner (THREAT-MODEL R14). An organisation ruleset that requires it is a failed
-step naming the ruleset, for an owner to change there. The old
-`--require-code-owner-review` and `--require-reviews` flags are refused with
-that explanation. Needs an admin token — an operator command, not a fleet task.
-Applied to VibeCoder on 2026-08-18 (everything except the review rule).
+which cannot be a code owner, so its approval is the gate. The reviewer decides
+whether a PR that removes or loosens tests keeps meaningful regression
+protection: an unjustified removal is sent back, and only an unclear product
+contract (or an explicit per-repo override) is held for the owner (THREAT-MODEL
+R14). An organisation ruleset that requires it is a failed step naming the
+ruleset, for an owner to change there. The old `--require-code-owner-review` and
+`--require-reviews` flags are refused with that explanation. Needs an admin
+token — an operator command, not a fleet task. Applied to VibeCoder on
+2026-08-18 (everything except the review rule).
 
 The command is a thin wrapper over `hardenRepo(repo, options)` in
 [`worker/deno/lib/repo_settings_harden.ts`](../worker/deno/lib/repo_settings_harden.ts),

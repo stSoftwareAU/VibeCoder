@@ -6,9 +6,10 @@ GitHub records no edit since the snapshot: it logs
 `[SECURITY] [SNAPSHOT_SELF_MISMATCH]`, re-baselines from the current content and
 proceeds without touching labels or comments (Issue #3964). The old sentence
 claimed the whole recorded history was judged. The conditions the behaviour
-relies on are stated: both body and rename history windows cover the snapshot, and edit times are
-compared with a worker-clock capture time. Clock skew and cached content are
-explicit residual risks. Docs-only; no code change. Closes #4948.
+relies on are stated: both body and rename history windows cover the snapshot,
+and edit times are compared with a worker-clock capture time. Clock skew and
+cached content are explicit residual risks. Docs-only; no code change. Closes
+#4948.
 
 Version bump: `VERSION` is not touched by this change.
 
@@ -24,8 +25,8 @@ Version bump: `VERSION` is not touched by this change.
 ### Essential Design Decisions
 
 - The timestamp comparison is described as implemented, without claiming proof
-  that the bytes were unchanged. The history-window condition and cross-reference
-  match the current "Truncated body or rename history" bullet.
+  that the bytes were unchanged. The history-window condition and
+  cross-reference match the current "Truncated body or rename history" bullet.
 
 ### Undiscoverable Facts
 
@@ -45,7 +46,10 @@ Grep for `judged instead|whole recorded history|newest actor wins` over
 
 ## Acceptance Criteria
 
-The issue states no acceptance-criteria heading. Everything it asks of this documentation change is done; the runtime correction for the read-to-capture gap and clock skew, and the final documentation of that limitation, belong to #5018 and are not done here.
+The issue states no acceptance-criteria heading. Everything it asks of this
+documentation change is done; the runtime correction for the read-to-capture gap
+and clock skew, and the final documentation of that limitation, belong to #5018
+and are not done here.
 
 ## Test Plan
 

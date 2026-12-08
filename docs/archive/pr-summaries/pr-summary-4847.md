@@ -45,10 +45,11 @@ flowchart TD
 - A repeated unverified refusal goes to the hand-off rather than the roll-back
   rung (the escalated text is `refused N cycles in a row (…)`), the same path a
   repeated resolution refusal takes today.
-- The unverified-tree log line is chosen after `escalateRepeatedRefusal`, so
-  the ceiling cycle reports the charged hand-off (`…could not verify the merged
-  tree for N cycles in a row…`) rather than the below-ceiling "not charged,
-  re-checked next cycle" wording.
+- The unverified-tree log line is chosen after `escalateRepeatedRefusal`, so the
+  ceiling cycle reports the charged hand-off
+  (`…could not verify the merged
+  tree for N cycles in a row…`) rather than the
+  below-ceiling "not charged, re-checked next cycle" wording.
 - A non-cargo timeout is classed unverified. Cargo timeouts, registry gaps and
   remote-module gaps stay left to CI as before.
 

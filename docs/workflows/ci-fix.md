@@ -639,15 +639,17 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   failures retain their normal routing. No CI script emits the log declaration
   yet; the incident record is host-local, not fleet-wide (Issue #5751). Records
   written before the fingerprint existed are ignored, so the first such failure
-  is diagnosed afresh. The incident also records the base branch's head commit
-  when it can be read. A matching repeat is then rechecked when the GitHub
-  compare API shows the base has since changed a dependency-resolution input — a
-  manifest or lockfile the bump scanner classifies, a Deno, pnpm, npm, Renovate
-  or Cargo age configuration, or a workflow — or when the comparison fails, has
-  diverged or lists 300 or more files (fail open). A base change touching only
-  other files still stands down. When the recheck again proves no eligible
-  graph, the incident moves to the new base commit with the new date, so later
-  repeats stand down against that base instead of buying another diagnosis.
+  is diagnosed afresh. The incident also records the base branch and its head
+  commit, read before the agent runs. A matching repeat on the same base branch
+  is rechecked when the GitHub compare API shows the base has since changed a
+  dependency-resolution input (a manifest or lockfile the bump scanner
+  classifies, a Deno, pnpm, npm, Renovate or Cargo age configuration, or a
+  workflow), or when the comparison fails, is not `ahead` or `identical`, has an
+  unreadable file count or lists 300 or more files (fail open). A base change
+  touching only other files still stands down, and a record from another base
+  branch is not compared. When the recheck again proves no eligible graph, the
+  incident moves to the new base commit with the new date, so later repeats
+  stand down against that base.
 - **Human gate (`human-gate`):** A repository's check declares that only a
   person can clear it by printing a line whose content starts `vibe-human-gate:`
   — for example
