@@ -68,8 +68,9 @@
  * Every step is planned from the CURRENT settings (nothing is written that
  * already holds), shown in dry-run, and applied only under `--apply`.
  * `hardenRepo` runs the whole read-plan-apply pass for one repository and
- * never throws. Ruleset reads retain 403/404 as failed evidence; other optional
- * surfaces can treat a 404 as absent (Issue #2626).
+ * never throws. Ruleset and branch-rule reads keep a 403/404 as failed evidence
+ * for the full pass and for the ruleset-dependent steps; other optional
+ * surfaces treat a 404 as absent (Issue #2626).
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
@@ -1815,18 +1816,17 @@ type SurfaceRead<T> =
   | { ok: false; detail: string };
 
 /**
- * One settings read: optional surfaces may treat 404 as absent. Rules APIs
- * require an affirmative response, so their 404 remains a failed read.
+ * One settings read: a 404 on an optional surface reads as absent; any other
+ * failure is a failed read.
  */
 async function readSurface<T>(
   gh: GhCommandFn,
   endpoint: string,
-  missingIsAbsent = true,
 ): Promise<SurfaceRead<T>> {
   try {
     return { ok: true, value: JSON.parse(await gh(["api", endpoint])) as T };
   } catch (err) {
-    if (missingIsAbsent && isNotFoundError(err)) {
+    if (isNotFoundError(err)) {
       return { ok: true, value: undefined };
     }
     return {
@@ -2098,9 +2098,8 @@ async function hardenRepoInto(
   const read = async <T>(
     kind: HardenStep["kind"],
     endpoint: string,
-    missingIsAbsent = true,
   ): Promise<T | undefined> => {
-    const r = await readSurface<T>(gh, endpoint, missingIsAbsent);
+    const r = await readSurface<T>(gh, endpoint);
     if (r.ok) return r.value;
     results.push(readFailure(kind, endpoint, r.detail));
     return undefined;
@@ -2166,7 +2165,20 @@ async function hardenRepoInto(
     for (const entry of entries) {
       if (entry.target !== undefined && entry.target !== "branch") continue;
       const endpoint = rulesetReadEndpoint(repo, entry);
-      const full = await readApi(endpoint);
+      const repoEndpoint = `repos/${repo}/rulesets/${entry.id}`;
+      let full = await readApi(endpoint);
+      if (!full.ok && endpoint !== repoEndpoint) {
+        // The repository endpoint also serves rulesets inherited from the
+        // organisation, so a refused organisation read may fall back to it.
+        // Reads only: nothing is ever written to an organisation endpoint.
+        const fallback = await readApi(repoEndpoint);
+        full = fallback.ok ? fallback : {
+          ok: false,
+          error: new Error(
+            `${full.error.message}; GET ${repoEndpoint}: ${fallback.error.message}`,
+          ),
+        };
+      }
       if (!full.ok) {
         failures.push(
           readFailure("milestone-branch-create", endpoint, full.error.message),

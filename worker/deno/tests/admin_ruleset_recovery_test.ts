@@ -53,6 +53,7 @@ function service(cache: string) {
     leadingRulesets: [] as RulesetSnapshot[],
     listed: true,
     inherited: false,
+    repoServesInherited: false,
     orgError: undefined as Error | undefined,
     roleError: undefined as Error | undefined,
     branchEmpty: false,
@@ -192,7 +193,9 @@ function service(cache: string) {
         state.ruleset = { ...state.ruleset, id: 8 };
         throw notFound();
       }
-      if (state.detailError || state.inherited) {
+      if (
+        state.detailError || (state.inherited && !state.repoServesInherited)
+      ) {
         throw state.detailError ?? notFound();
       }
       return JSON.stringify({ ...state.ruleset, ...summary() });
@@ -287,6 +290,23 @@ Deno.test("admin ruleset repair - an ambiguous detail 404 is a durable read bloc
 Deno.test("admin ruleset repair - an authorised repository rule supplements inherited protection without editing it", async () => {
   await withService(async ({ state, repair }) => {
     state.inherited = true;
+    const original = structuredClone(state.ruleset);
+    const result = await repair();
+    assert(result.ok, result.ok ? "" : result.error.message);
+    assertStringIncludes(result.value, "Verified");
+    assertEquals(state.ruleset, original);
+    assertEquals(
+      state.overlay?.rules?.[0]?.parameters?.required_approving_review_count,
+      1,
+    );
+  });
+});
+
+Deno.test("admin ruleset repair - a repository read of an inherited ruleset supplements it when the organisation read is refused", async () => {
+  await withService(async ({ state, repair }) => {
+    state.inherited = true;
+    state.repoServesInherited = true;
+    state.orgError = new Error("gh: Forbidden (HTTP 403)");
     const original = structuredClone(state.ruleset);
     const result = await repair();
     assert(result.ok, result.ok ? "" : result.error.message);
