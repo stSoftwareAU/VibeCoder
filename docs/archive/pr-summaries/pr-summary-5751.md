@@ -155,11 +155,14 @@ stand-down or recheck decision, not the requests the fake saw.
 
 ## Acceptance Criteria
 
-- **met** — Reuse one verified incident/recheck state per affected
+- **partial** — Reuse one verified incident/recheck state per affected
   dependency/constraint, and recheck on a material registry or base change —
   evidence: `worker/deno/tests/dependency_incident_ledger_test.ts` and
   `worker/deno/tests/pr_ci_processor_human_gate_test.ts` (fingerprint match,
-  material-change recheck, base-change recheck)
+  material-change recheck, base-change recheck). The ledger remains host-local;
+  without a recorded base commit, or on a different base branch, only the
+  fingerprint match controls stand-down. Fleet-wide identity and these base
+  recheck gaps remain outstanding under #5751.
 - **missing** — Native resolution selects eligible direct and transitive
   versions across Deno/npm, Actions and other managed ecosystems — reason: this
   change covers the incident recheck only; native predecessor and parent
