@@ -64,6 +64,12 @@ interface PrState {
   failEdit?: boolean;
   /** Workflow runs requested through the Actions fake. */
   reruns: string[];
+  /** The base branch head the commits API reports (Issue #5751). */
+  baseSha?: string;
+  /** The compare API's answer lines: status, file count, then files. */
+  baseCompare?: string[];
+  /** Compare API calls seen. */
+  compares?: string[];
 }
 
 function newPrState(overrides: Partial<PrState> = {}): PrState {
@@ -115,6 +121,13 @@ function makeGhRunner(state: PrState): (args: string[]) => Promise<string> {
       return Promise.resolve("");
     }
     if (args[0] === "label" && args[1] === "list") return Promise.resolve("[]");
+    if (args[0] === "api" && args[1] === "repos/org/repo/commits/main") {
+      return Promise.resolve(state.baseSha ?? "");
+    }
+    if (args[0] === "api" && args[1]?.startsWith("repos/org/repo/compare/")) {
+      (state.compares ??= []).push(args[1]);
+      return Promise.resolve((state.baseCompare ?? []).join("\n"));
+    }
     // A label mutation: `gh label …`, an `--add-label`/`--remove-label` flag,
     // or a REST call on a `/labels` endpoint — never a body's wording.
     const labelCall = args[0] === "label" ||
@@ -910,6 +923,52 @@ Deno.test("Issue #5751 - a repeat with a different relative age stands down but 
       now,
     );
     assertEquals(state.agentRuns, 2, "a new immature release is rechecked");
+  } finally {
+    await Deno.remove(stateDir, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5751 - the same age failure is rechecked once after a material base change, then stands down", async () => {
+  const now = () => Date.parse("2026-12-04T00:00:00Z");
+  const baseA = "1".repeat(40);
+  const baseB = "2".repeat(40);
+  const state = newPrState({ baseSha: baseA });
+  const stateDir = await Deno.makeTempDir();
+  const pass = (run: string, pr: number, message?: string) =>
+    runPass(
+      state,
+      makeInputFor("install", NATIVE_AGE_LEFT_PAD, run, pr),
+      "a".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+      message,
+    );
+  try {
+    await pass("761", 61, agentVerdict("2026-12-06T00:00:00Z"));
+    assertEquals(state.agentRuns, 1, "the first failure is diagnosed");
+
+    // The base moved, but only source files changed: not material.
+    state.baseCompare = ["ahead", "1", "src/app.ts"];
+    await pass("762", 62);
+    assertEquals(state.agentRuns, 1, "an unrelated base change stands down");
+    assertEquals(state.compares, [`repos/org/repo/compare/${baseA}...main`]);
+
+    // The base changed the lockfile: the stored verdict is stale.
+    state.baseCompare = ["ahead", "2", "src/app.ts", "pnpm-lock.yaml"];
+    state.baseSha = baseB;
+    await pass("763", 63, agentVerdict("2026-12-06T00:00:00Z"));
+    assertEquals(state.agentRuns, 2, "a material base change is rechecked");
+
+    // The re-proved verdict now belongs to the new base, so the next repeat
+    // compares from there and stands down without another paid run.
+    state.baseCompare = ["identical", "0"];
+    await pass("764", 64);
+    assertEquals(state.agentRuns, 2, "no repeated paid repair after recheck");
+    assertEquals(
+      state.compares?.at(-1),
+      `repos/org/repo/compare/${baseB}...main`,
+    );
   } finally {
     await Deno.remove(stateDir, { recursive: true });
   }

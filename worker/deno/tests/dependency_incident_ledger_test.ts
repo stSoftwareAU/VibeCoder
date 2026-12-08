@@ -4,11 +4,14 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
+  baseDependencyChangeCheck,
   dependencyAgeSignalFingerprint,
   findOpenDependencyIncident,
+  isDependencyResolutionPath,
   MAX_INCIDENT_HORIZON_MS,
   parseDependencyAgeEligibility,
   parseDependencyAgeVerdict,
+  readBaseHeadSha,
   recordDependencyIncident,
 } from "../lib/dependency_incident_ledger.ts";
 import type { Logger } from "../types.ts";
@@ -521,4 +524,256 @@ Deno.test("recordDependencyIncident refuses signal text without an age-failure l
     }
     assertEquals(exists, false, "a refusal writes nothing");
   });
+});
+
+// ---------------------------------------------------------------------------
+// Material base-branch change (Issue #5751): the same resolver output on a
+// base that has since changed a dependency input is rechecked.
+// ---------------------------------------------------------------------------
+
+const BASE_A = "a".repeat(40);
+const BASE_B = "b".repeat(40);
+
+Deno.test("isDependencyResolutionPath tells dependency inputs from unrelated files", () => {
+  for (
+    const path of [
+      "package.json",
+      "web/pnpm-lock.yaml",
+      "Cargo.lock",
+      "crates/x/Cargo.toml",
+      "deno.lock",
+      "deno.json",
+      "pnpm-workspace.yaml",
+      ".npmrc",
+      "renovate.json",
+      ".cargo/config.toml",
+      ".github/workflows/ci.yml",
+      ".github/workflows/actions.lock",
+      "go.sum",
+    ]
+  ) {
+    assertEquals(isDependencyResolutionPath(path), true, path);
+  }
+  for (
+    const path of ["src/main.ts", "README.md", "docs/deno.md", "Cargo.rs"]
+  ) {
+    assertEquals(isDependencyResolutionPath(path), false, path);
+  }
+});
+
+Deno.test("a matched incident recorded on a base is rechecked only when the base changed a dependency input", async () => {
+  await withDir(async (dir) => {
+    assertEquals(
+      await recordDependencyIncident(
+        dir,
+        "o/r",
+        verdict(),
+        1,
+        signal(),
+        NOW,
+        undefined,
+        BASE_A,
+      ),
+      "recorded",
+    );
+    const asked: string[] = [];
+    const unchanged = (sha: string) => {
+      asked.push(sha);
+      return Promise.resolve(false);
+    };
+    const found = await findOpenDependencyIncident(
+      dir,
+      "o/r",
+      signal("left-pad", "2 days ago"),
+      NOW,
+      undefined,
+      unchanged,
+    );
+    assertEquals(found?.baseSha, BASE_A);
+    assertEquals(asked, [BASE_A]);
+
+    const logs: string[] = [];
+    const logger = {
+      info: (m: string) => logs.push(m),
+      warn: (m: string) => logs.push(m),
+    } as unknown as Logger;
+    assertEquals(
+      await findOpenDependencyIncident(
+        dir,
+        "o/r",
+        signal(),
+        NOW,
+        logger,
+        () => Promise.resolve(true),
+      ),
+      null,
+    );
+    assertStringIncludes(logs.join("\n"), "base branch changed");
+
+    // A comparison that fails is unknown state: fail open, recheck.
+    assertEquals(
+      await findOpenDependencyIncident(
+        dir,
+        "o/r",
+        signal(),
+        NOW,
+        logger,
+        () => Promise.reject(new Error("HTTP 502")),
+      ),
+      null,
+    );
+    assertStringIncludes(logs.join("\n"), "Could not compare");
+
+    // Without a check (no base branch) the fingerprint match still holds.
+    assertEquals(
+      (await findOpenDependencyIncident(dir, "o/r", signal(), NOW))?.firstPr,
+      1,
+    );
+  });
+});
+
+Deno.test("a record without a base commit is never rechecked for a base change", async () => {
+  await withDir(async (dir) => {
+    await recordDependencyIncident(dir, "o/r", verdict(), 1, signal(), NOW);
+    let asked = 0;
+    const found = await findOpenDependencyIncident(
+      dir,
+      "o/r",
+      signal(),
+      NOW,
+      undefined,
+      () => {
+        asked++;
+        return Promise.resolve(true);
+      },
+    );
+    assertEquals(found?.firstPr, 1);
+    assertEquals(asked, 0);
+  });
+});
+
+Deno.test("re-proving the same failure on a new base moves the incident to that base", async () => {
+  await withDir(async (dir) => {
+    await recordDependencyIncident(
+      dir,
+      "o/r",
+      verdict(),
+      1,
+      signal(),
+      NOW,
+      undefined,
+      BASE_A,
+    );
+    assertEquals(
+      await recordDependencyIncident(
+        dir,
+        "o/r",
+        verdict("left-pad", "2026-12-07T00:00:00Z"),
+        2,
+        signal(),
+        NOW,
+        undefined,
+        BASE_B,
+      ),
+      "rebased",
+    );
+    assertEquals(
+      await recordDependencyIncident(
+        dir,
+        "o/r",
+        verdict("left-pad", "2026-12-07T00:00:00Z"),
+        3,
+        signal(),
+        NOW,
+        undefined,
+        BASE_B,
+      ),
+      "already-open",
+    );
+    const stored = JSON.parse(
+      await Deno.readTextFile(`${dir}/dependency-incidents.json`),
+    );
+    assertEquals(stored.length, 1);
+    assertEquals(stored[0].baseSha, BASE_B);
+    assertEquals(stored[0].eligibleAt, "2026-12-07T00:00:00Z");
+    assertEquals(stored[0].firstPr, 1);
+    const asked: string[] = [];
+    await findOpenDependencyIncident(dir, "o/r", signal(), NOW, undefined, (
+      sha,
+    ) => {
+      asked.push(sha);
+      return Promise.resolve(false);
+    });
+    assertEquals(asked, [BASE_B]);
+  });
+});
+
+function fakeGh(answer: string | Error, calls: string[][] = []) {
+  return (args: string[]) => {
+    calls.push(args);
+    return answer instanceof Error
+      ? Promise.reject(answer)
+      : Promise.resolve(answer);
+  };
+}
+
+Deno.test("baseDependencyChangeCheck reads the compare API and fails open", async () => {
+  const check = async (answer: string | Error) => {
+    const fn = baseDependencyChangeCheck(fakeGh(answer), "o/r", "main");
+    assert(fn !== undefined);
+    return await fn(BASE_A);
+  };
+  assertEquals(await check("identical\n0\n"), false);
+  assertEquals(await check("ahead\n2\nsrc/a.ts\nREADME.md\n"), false);
+  assertEquals(await check("ahead\n2\nsrc/a.ts\nweb/pnpm-lock.yaml\n"), true);
+  assertEquals(await check("diverged\n1\nsrc/a.ts\n"), true);
+  assertEquals(await check("behind\n0\n"), true);
+  assertEquals(await check("ahead\n300\nsrc/a.ts\n"), true);
+  assertEquals(await check(""), true);
+  let rejected = false;
+  try {
+    await check(new Error("HTTP 404"));
+  } catch {
+    rejected = true;
+  }
+  assertEquals(rejected, true);
+
+  const calls: string[][] = [];
+  const fn = baseDependencyChangeCheck(
+    fakeGh("identical\n0", calls),
+    "o/r",
+    "release/1.x",
+  );
+  assert(fn !== undefined);
+  await fn(BASE_A);
+  assertEquals(calls[0]?.[1], `repos/o/r/compare/${BASE_A}...release/1.x`);
+
+  for (const ref of [undefined, "", "-x", "a..b", "main branch"]) {
+    assertEquals(baseDependencyChangeCheck(fakeGh(""), "o/r", ref), undefined);
+  }
+  const bad = baseDependencyChangeCheck(fakeGh(""), "o/r", "main");
+  let refused = false;
+  try {
+    await bad?.("not-a-sha");
+  } catch {
+    refused = true;
+  }
+  assertEquals(refused, true);
+});
+
+Deno.test("readBaseHeadSha accepts only a commit SHA", async () => {
+  assertEquals(
+    await readBaseHeadSha(fakeGh(`${BASE_A}\n`), "o/r", "main"),
+    BASE_A,
+  );
+  assertEquals(await readBaseHeadSha(fakeGh("oops"), "o/r", "main"), undefined);
+  assertEquals(
+    await readBaseHeadSha(fakeGh(new Error("HTTP 500")), "o/r", "main"),
+    undefined,
+  );
+  assertEquals(
+    await readBaseHeadSha(fakeGh(BASE_A), "o/r", undefined),
+    undefined,
+  );
+  assertEquals(await readBaseHeadSha(fakeGh(BASE_A), "o/r", "-x"), undefined);
 });
