@@ -646,6 +646,14 @@ function findDeclaredLine(
 }
 
 /**
+ * The text after a `vibe-dependency-age:` line in `text`, if one is declared
+ * (Issue #5751). Used to read the agent's own verdict from its message.
+ */
+export function readDeclaredDependencyAge(text: string): string | undefined {
+  return findDeclaredLine([text], DEPENDENCY_AGE_TOKEN);
+}
+
+/**
  * First exit code in the haystack that evidences a fixable failure — non-zero,
  * and not one of the "how it died" codes. Returns undefined when there is no
  * such code, which leaves the caller on the unknown fallback.
