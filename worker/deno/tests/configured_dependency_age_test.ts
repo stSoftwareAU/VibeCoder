@@ -140,12 +140,19 @@ Deno.test("readRenovateMinimumReleaseAge - a renovate.json5 with unquoted keys a
   );
 });
 
-Deno.test("readRenovateMinimumReleaseAge - JSON5 syntax in a plain renovate.json is invalid", () => {
-  const reason = invalidReason(
+Deno.test("readRenovateMinimumReleaseAge - JSON5 syntax in a plain renovate.json falls back to JSON5, as Renovate does", () => {
+  assertEquals(
     readRenovateMinimumReleaseAge(
       "{\n  // keep three days back\n  minimumReleaseAge: '3 days',\n}\n",
       "renovate.json",
     ),
+    { kind: "hours", hours: 72, source: "renovate.json" },
+  );
+});
+
+Deno.test("readRenovateMinimumReleaseAge - text invalid as both JSONC and JSON5 is invalid", () => {
+  const reason = invalidReason(
+    readRenovateMinimumReleaseAge("{minimumReleaseAge: }", "renovate.json"),
     "renovate.json",
   );
   assertEquals(reason.includes("cannot be parsed"), true);
