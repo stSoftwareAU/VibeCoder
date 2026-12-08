@@ -1068,7 +1068,25 @@ async function workOnIssueCore(
     // Runs the per-repo `bump-deps.sh` (when present) before the
     // quality gate. No-op when the script is absent, preserving
     // backwards-compatible behaviour for repos that haven't opted in.
-    await runPhase("bump_deps", () => workOnIssueBumpDeps(ctx, state, deps));
+    const bumpResult = await runPhase(
+      "bump_deps",
+      () => workOnIssueBumpDeps(ctx, state, deps),
+    );
+    // A refresh that cannot be rolled back leaves a tree nothing audited:
+    // stop before the quality gate and completion carry it into a PR. Other
+    // phase failures keep the old behaviour of continuing.
+    if (
+      bumpResult.status === "failure" &&
+      bumpResult.category === "dependency_selection"
+    ) {
+      return {
+        category: bumpResult.category,
+        success: false,
+        phase: "bump_deps",
+        reason: bumpResult.reason,
+        timings,
+      };
+    }
 
     // Phase 4 — Quality Gate
     const qualityResult = await runPhase(

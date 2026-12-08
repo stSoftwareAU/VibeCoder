@@ -207,7 +207,8 @@ dependency manifests. It applies in **two** places, and both must hold:
    **verified, not advised**: `worker/deno/lib/bump_age_audit.ts`
    reads the versions the script actually wrote, resolves each publish time
    from its registry, and reverts the bump as `rejected_by_quarantine` when one
-   is inside the window — a managed repo's own script no longer decides whether
+   is inside the window or its publication date is unknown — a managed repo's
+   own script no longer decides whether
    the worker's supply-chain policy applies. That audit is **fail-closed on
    what it cannot read**: it recognises range specifiers
    (`jsr:@std/yaml@^1.9.9`), `deno.lock` / `package-lock.json` / `yarn.lock` /
@@ -223,14 +224,42 @@ dependency manifests. It applies in **two** places, and both must hold:
    `@stsoftware/*` packages
    bypass the window (0h, per). For the `bump-deps.sh` path the window is the
    fleet floor (`VIBE_BUMP_QUARANTINE_HOURS`, default 24h) raised to the
-   repository's own `minimumDependencyAge` from its root `deno.json` (else
-   `deno.jsonc`) when that is longer, rounded up to whole hours; a shorter
-   configured age never lowers the floor (Issue #5751). When
-   the root `deno.json` (else `deno.jsonc`) cannot be read or parsed, or is
-   not a JSON object, or its `minimumDependencyAge` has no recognisable age,
-   the window is unknown, so the bump is **fail-closed**: the script is not
-   run and the bump is `rejected_by_quarantine`, naming the file and the
-   problem. The
+   longest age the repository itself configures, rounded up to whole hours; a
+   shorter configured age never lowers the floor (Issue #5751). The configured
+   ages are read from the root `deno.json` (else `deno.jsonc`)
+   `minimumDependencyAge`, the `minimumReleaseAge` settings in the first
+   Renovate config that exists (including JSONC locations and the deprecated
+   `package.json` `renovate` fallback, in Renovate's documented precedence),
+   and `pnpm-workspace.yaml` `minimumReleaseAge` (minutes). Scoped Renovate
+   settings conservatively raise the scalar bump window to their longest
+   age; native Renovate still owns package matching, and internal packages
+   retain their worker-audit exemption. A Renovate
+   `minimumReleaseAge: null` or a missing key is simply absent. When any of those
+   files cannot be read or parsed, is not an object, or carries an age that is
+   not recognised, the window is unknown, so the bump is **fail-closed**: the
+   script is not run and the bump is `rejected_by_quarantine`, naming the file
+   and the problem.
+   Cargo lockfiles also pass `qualifyCargoRefresh`: publication dates and
+   sparse-index yank flags constrain candidates, Cargo resolves each trial
+   through `cargo update --precise`, and the shared advisory qualification
+   checks fresh scans of the saved and resulting graphs. A bounded search
+   (sixteen native trials per lockfile) tries eligible stable predecessors of the
+   offending crate and its registry ancestors. A complete shared qualification
+   that finds new or increased advisory exposure supplies the affected packages
+   for the same bounded search; each alternative must pass fresh qualification.
+   Registry or scanner uncertainty supplies no retry candidates. Unrelated eligible upgrades
+   can survive that search. Reaching the bound or an unknown registry,
+   resolver or scanner result is unknown, never a verified no-eligible-graph
+   finding. Unsearched eligible prereleases also prevent a verified exhaustion
+   finding. Bump rejection reasons and thrown failures, and direct Cargo
+   qualification refusal reasons, open with a registered worker marker
+   (`dependency_selection`), so quoted tool output cannot change their category.
+   The pre-refresh working graph is checkpointed in a separate commit
+   before the script runs, including deliberate PR dependency edits. Unsafe pending paths
+   refuse the checkpoint before staging. Rollback restores only the optional
+   refresh's paths, and a failed rollback or script-authored commit stops the
+   run rather than claiming restoration succeeded. The saved graph still
+   faces the required quality gate. The
    fleet floor itself must be a
    positive whole number of hours: `VIBE_BUMP_QUARANTINE_HOURS=0` (or any other
    non-positive or malformed value) is rejected with a logged warning and falls
@@ -260,11 +289,9 @@ dependency manifests. It applies in **two** places, and both must hold:
    a minutes-old commit.
 
 The toolchain gate **fails closed**: a release whose age cannot be verified is
-not installed, and the skip is logged as a warning. This is stricter than the
-dependency-manifest checks, which stay best-effort so an offline operator setup
-still works — deferring an optional toolchain upgrade costs nothing, whereas
-adopting an unverifiable binary that replaces `claude` or `deno` costs
-everything.
+not installed, and the skip is logged as a warning. Optional toolchain upgrades
+and optional dependency refreshes can be omitted while the existing versions
+remain subject to their required checks.
 
 The step honours `SKIP_SOFTWARE_UPDATE` (whole step) and
 `SKIP_CLAUDE_UPDATE` / `SKIP_GH_UPDATE` / `SKIP_DENO_UPDATE` (per tool) on every

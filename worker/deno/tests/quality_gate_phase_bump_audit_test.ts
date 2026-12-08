@@ -82,9 +82,8 @@ Deno.test(
       quality: {
         runQualityGate: () => {
           qualityCallCount++;
-          // First two calls: original gate (initial + Claude-fix retry) — both fail.
-          // Third call: audit re-run after revert — passes.
-          if (qualityCallCount <= 2) {
+          // Initial graph fails; the saved graph passes before paid repair.
+          if (qualityCallCount === 1) {
             return Promise.resolve({
               ok: true,
               value: {
@@ -110,7 +109,7 @@ Deno.test(
         runGitCommand: ((args: string[]) => {
           gitCalls.push(args);
           // git rev-parse HEAD — return a deterministic sha
-          if (args[0] === "rev-parse" && args[1] === "HEAD") {
+          if (args[0] === "rev-parse" && args.includes("HEAD")) {
             return Promise.resolve({
               ok: true,
               value: { code: 0, stdout: "currenthead\n", stderr: "" },
@@ -189,7 +188,7 @@ Deno.test(
       git: {
         runGitCommand: ((args: string[]) => {
           gitCalls.push(args);
-          if (args[0] === "rev-parse" && args[1] === "HEAD") {
+          if (args[0] === "rev-parse" && args.includes("HEAD")) {
             return Promise.resolve({
               ok: true,
               value: { code: 0, stdout: "currenthead\n", stderr: "" },

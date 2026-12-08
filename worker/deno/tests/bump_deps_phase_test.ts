@@ -74,12 +74,15 @@ function makeBumpDeps(overrides: Partial<BumpDepsDeps> = {}): BumpDepsDeps {
   return {
     fileExists: () => Promise.resolve(true),
     runScript: () => Promise.resolve({ exitCode: 0, output: "" }),
+    checkpointWorkingTree: () =>
+      Promise.resolve({ ok: true, value: undefined }),
     getModifiedFiles: () => Promise.resolve([]),
     revertWorkingTree: () => Promise.resolve(),
     getHeadSha: (): Promise<Result<string>> =>
       Promise.resolve({ ok: true, value: "111aaa" }),
     commitFiles: (): Promise<Result<string>> =>
       Promise.resolve({ ok: true, value: "222bbb" }),
+    qualifyGraph: () => Promise.resolve({ ok: true, value: undefined }),
     auditBumpedVersions: () => Promise.resolve(emptyBumpAgeAudit()),
     readConfiguredAge: () => Promise.resolve({ kind: "absent" }),
     ...overrides,
@@ -804,6 +807,17 @@ Deno.test(
         makeContext(),
         makeState(),
         createMockDeps(),
+        rejectingBumpDeps("previous script failure"),
+        statePath,
+      );
+      assertEquals(
+        (await loadBumpScriptStreaks(statePath))["org/repo"]?.count,
+        1,
+      );
+      await workOnIssueBumpDeps(
+        makeContext(),
+        makeState(),
+        createMockDeps(),
         makeBumpDeps({
           getModifiedFiles: () => Promise.resolve(["deno.json"]),
           auditBumpedVersions: () =>
@@ -824,6 +838,81 @@ Deno.test(
     }
   },
 );
+
+Deno.test(
+  "workOnIssueBumpDeps - a refused checkpoint is not counted in the script-failure streak",
+  async () => {
+    const dir = await Deno.makeTempDir({ prefix: "bump-phase-streak-" });
+    try {
+      const statePath = `${dir}/bump_script_failures.json`;
+      let scriptRuns = 0;
+      for (let run = 0; run < 3; run++) {
+        await workOnIssueBumpDeps(
+          makeContext(),
+          makeState(),
+          createMockDeps(),
+          makeBumpDeps({
+            runScript: () => {
+              scriptRuns++;
+              return Promise.resolve({ exitCode: 0, output: "" });
+            },
+            checkpointWorkingTree: () =>
+              Promise.resolve({
+                ok: false,
+                error: new Error("refused to commit unsafe paths"),
+              }),
+          }),
+          statePath,
+        );
+      }
+      assertEquals(scriptRuns, 0, "the script must not run");
+      assertEquals(await loadBumpScriptStreaks(statePath), {});
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  },
+);
+
+Deno.test("workOnIssueBumpDeps - an unreadable policy leaves an unmeasured script fault recorded", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "bump-phase-streak-" });
+  try {
+    const statePath = `${dir}/bump_script_failures.json`;
+    await workOnIssueBumpDeps(
+      makeContext(),
+      makeState(),
+      createMockDeps(),
+      rejectingBumpDeps("previous script failure"),
+      statePath,
+    );
+    assertEquals(
+      (await loadBumpScriptStreaks(statePath))["org/repo"]?.count,
+      1,
+    );
+    await workOnIssueBumpDeps(
+      makeContext(),
+      makeState(),
+      createMockDeps(),
+      makeBumpDeps({
+        readConfiguredAge: () =>
+          Promise.resolve({
+            kind: "invalid",
+            source: "deno.json",
+            reason: "cannot parse policy",
+          }),
+        runScript: () => {
+          throw new Error("An unreadable policy must stop before the script");
+        },
+      }),
+      statePath,
+    );
+    assertEquals(
+      (await loadBumpScriptStreaks(statePath))["org/repo"]?.count,
+      1,
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
 
 // =============================================================================
 // Milestone child run skips the bump (Issue #1775)
@@ -1034,6 +1123,23 @@ Deno.test(
 );
 
 Deno.test(
+  "createBumpDepsRuntimeDeps.readConfiguredAge - a longer Renovate minimumReleaseAge wins over deno.json",
+  async () => {
+    await withTempRepo({
+      "deno.json": '{"minimumDependencyAge":"P1D"}',
+      "renovate.json": '{"minimumReleaseAge":"3 days"}',
+    }, async (dir) => {
+      const bumpDeps = createBumpDepsRuntimeDeps(createMockDeps());
+      assertEquals(await bumpDeps.readConfiguredAge(dir), {
+        kind: "hours",
+        hours: 72,
+        source: "renovate.json",
+      });
+    });
+  },
+);
+
+Deno.test(
   "workOnIssueBumpDeps - an unreadable configured age refuses the bump and says so",
   async () => {
     const warnings: string[] = [];
@@ -1062,7 +1168,7 @@ Deno.test(
     const joined = warnings.join("\n");
     assertStringIncludes(
       joined,
-      "bump-deps: bump refused by the release-age quarantine",
+      "bump-deps: optional refresh refused by release-age or graph qualification",
     );
     assertStringIncludes(joined, "it cannot be parsed");
   },
