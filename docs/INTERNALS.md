@@ -3611,7 +3611,9 @@ base tip changed since the branch's merge base with it (the
   least four significant digits (excluding trailing zeroes) are distinctive;
   other values require the same file, a restored line, or a shared identifier
   directly bound to or compared with the value (`name = 502`,
-  `name: Type = 502`, `name === 502`, or a quoted JSON key `"name": 502`).
+  `name: Type = 502`, `name === 502`, or a quoted JSON key `"name": 502`),
+  including a binding wrapped across lines of one hunk (`"name":` on one line
+  and `502` on the next).
   In a recorded-data file (`.json`, `.jsonl`, `.ndjson`, `.csv`, `.tsv`) a
   distinctive value also needs one of those contract matches, because recorded
   market or API data holds many numbers and a distinctive value recurs in it by
