@@ -8,51 +8,52 @@ settings are read alongside Deno's. Native Deno workflow age bypasses are
 detected. A CI-fix dependency-age incident record stops repeated paid repairs
 until the earliest eligibility. Native selection for the other ecosystems,
 material-change rechecks, and a fleet-wide demonstration remain outstanding.
+
 Part of #5751.
 
 ## Spec
 
 ### Intent and Rationale
 
-- Minimum age chooses the version; it is not a reason to hold an unrelated
-  PR. A failed optional refresh restores the saved graph, and that graph
-  still runs the same required gate.
-- Cargo owns compatibility and feature resolution. Registry dates and yank
-  flags limit the candidates, and the shared #5717 qualifier
-  (`runAdvisoryQualify`) owns exposure decisions.
+- Minimum age chooses the version; it is not a reason to hold an unrelated PR. A
+  failed optional refresh restores the saved graph, and that graph still runs
+  the same required gate.
+- Cargo owns compatibility and feature resolution. Registry dates and yank flags
+  limit the candidates, and the shared #5717 qualifier (`runAdvisoryQualify`)
+  owns exposure decisions.
 - The CI-fix lane used to pay for a new diagnosis of an undated native age
-  failure every cycle, on every PR, until the attempt cap closed the PR.
-  The agent's verdict that no eligible graph exists is now recorded once and
-  reused.
+  failure every cycle, on every PR, until the attempt cap closed the PR. The
+  agent's verdict that no eligible graph exists is now recorded once and reused.
 
 ### Essential Design Decisions
 
 - `parseDependencyAgeVerdict` (`worker/deno/lib/dependency_incident_ledger.ts`)
   is the single owner of the `vibe-dependency-age:` verdict format. The CI
   processor's inline regexes were replaced by calls to it.
-- Each incident is keyed by repository, dependency and version. It is
-  recorded only when all of these hold: the CI run made no change, the CI
-  log itself classified as `dependency-age`, and the eligibility is in the
-  future and at most 30 days away. A later failure stands down only when one
-  of its age-signal lines (`dependencyAgeSignalLines`) names the dependency.
-  Unreadable state never suppresses a repair.
-- Expiry is the only clear. The CI-fix lane only ever sees failing checks,
-  so it cannot observe recovery, and the 30-day cap bounds how long an
-  agent-declared date can hold. The record is local to the host that ran
-  the fix, not fleet-wide.
-- Only the optional bump is reverted. Deliberate PR edits and published
-  repair commits survive, and required remediation stays blocking. Internal
-  exemptions remain; an external emergency exception needs explicit
-  maintainer authorisation for the exact package and version.
+- Each incident is keyed by repository, dependency and version. It is recorded
+  only when all of these hold: the CI run made no change, the CI log itself
+  classified as `dependency-age`, and the eligibility is in the future and at
+  most 30 days away. A later failure stands down only when one of its age-signal
+  lines (`dependencyAgeSignalLines`) names the dependency. Unreadable state
+  never suppresses a repair.
+- Expiry is the only clear. The CI-fix lane only ever sees failing checks, so it
+  cannot observe recovery, and the 30-day cap bounds how long an agent-declared
+  date can hold. The record is local to the host that ran the fix, not
+  fleet-wide.
+- Only the optional bump is reverted. Deliberate PR edits and published repair
+  commits survive, and required remediation stays blocking. Internal exemptions
+  remain; an external emergency exception needs explicit maintainer
+  authorisation for the exact package and version.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@8e087310eaef — since 2026-12-02T23:51:20Z (issue opened) — 6 overlapping, 0 cited by an owner, 2 delivered by this issue.
-  Classification: **partially superseded**. #5752 (`3d6165ced692`), #5755
-  (`f3bbfe5c4a11`) and #5778 (`d7c07313f8d5`) delivered the age policy and
-  dated age-only routing. #5765 (`54ba28fbc3f5`) delivered advisory
-  qualification. The newer regression contracts in #5790, #5696, #5760 and
-  #5769 are preserved. No `INTENT.md` exists in this repository.
+- Intent revalidation: review — reviewed main@8e087310eaef — since
+  2026-12-02T23:51:20Z (issue opened) — 6 overlapping, 0 cited by an owner, 2
+  delivered by this issue. Classification: **partially superseded**. #5752
+  (`3d6165ced692`), #5755 (`f3bbfe5c4a11`) and #5778 (`d7c07313f8d5`) delivered
+  the age policy and dated age-only routing. #5765 (`54ba28fbc3f5`) delivered
+  advisory qualification. The newer regression contracts in #5790, #5696, #5760
+  and #5769 are preserved. No `INTENT.md` exists in this repository.
 - Renovate's `lib/util/common.ts` `parseJsonWithFallback` (read through the
   GitHub API during this run) parses a `.json` config as JSON5 when it is not
   valid JSONC. `readRenovateMinimumReleaseAge` now matches that behaviour.
@@ -79,13 +80,13 @@ flowchart TD
     S -->|eligibility reached| E[Log verdict: fresh CI rerun / incident: pruned, next failure diagnosed]
 ```
 
-| Requirement | Delivery and limits |
-| --- | --- |
-| Configured age | `configured_dependency_age.ts` reads Deno, Renovate (with Renovate's JSON5 fallback) and pnpm ages. The longest raises the fleet floor. |
+| Requirement                   | Delivery and limits                                                                                                                                  |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Configured age                | `configured_dependency_age.ts` reads Deno, Renovate (with Renovate's JSON5 fallback) and pnpm ages. The longest raises the fleet floor.              |
 | Native selection and rollback | Cargo has bounded native trials and transactional rollback. Deno/npm and Actions have audit-and-rollback only, with no predecessor or parent search. |
-| Advisory qualification | `runAdvisoryQualify` stays the owner. Its known-exposure feedback drives Cargo retries. |
-| Repair suppression | The CI-fix incident record (host-local, expiry-cleared). Material registry and base-change rechecks are outstanding. |
-| Fleet detection | Explicit native Deno zero-age workflow findings, deduplicated per workflow file. Other ecosystems are outstanding. |
+| Advisory qualification        | `runAdvisoryQualify` stays the owner. Its known-exposure feedback drives Cargo retries.                                                              |
+| Repair suppression            | The CI-fix incident record (host-local, expiry-cleared). Material registry and base-change rechecks are outstanding.                                 |
+| Fleet detection               | Explicit native Deno zero-age workflow findings, deduplicated per workflow file. Other ecosystems are outstanding.                                   |
 
 Issue provenance, verified with `gh issue view`: #5751 “Enforce dependency
 minimum age at selection, not by stalling unrelated PRs”; #5717 “Implement
@@ -96,37 +97,122 @@ fleet”.
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — Canonical security rule, coding standards, injected guidelines, CI-fix and reviewer prompts agree; no automatic quarantine bypass or routine waiting for newest release. Use configured age, not hard-coded universal 24h. — evidence: `worker/deno/tests/configured_dependency_age_test.ts`, `worker/deno/tests/bump_deps_phase_test.ts` — reviewer: met
-- **partial** — Native resolution selects eligible direct and transitive versions across Rust, Deno/npm, Actions and other managed ecosystems; retain eligible lock graph or roll back optional bumps if necessary. Never downgrade into a prohibited advisory or use an unverified/yanked release as a supposed fix. Use age-aware repo scripts and deterministic checks; avoid duplicated resolver logic. — evidence: `worker/deno/tests/cargo_age_selection_test.ts`, `worker/deno/tests/bump_refresh_transaction_test.ts` — reviewer: partial — reason: Rust only; Deno/npm and Actions still lack native predecessor and parent selection.
-- **partial** — Deterministically classify known age-only failures separately from unknown registry failure, scanner failures, and real test failures; downstream skipped-setup noise must not drive repairs. Reuse one verified incident/recheck state per affected dependency/constraint; no repeated model calls, PR churn, generic needs-human escalation, or CI reruns while no eligible version can change the outcome. Recheck after earliest eligibility or material registry/base change. Pure optional bump PRs can be withdrawn/recreated later; preserve substantive work. — evidence: `worker/deno/tests/pr_ci_processor_human_gate_test.ts`, `worker/deno/tests/dependency_incident_ledger_test.ts` — reviewer: partial — reason: incidents are host-local, rest on the agent's declared verdict, and clear only at eligibility. Material registry/base-change rechecks, withdrawal of pure bump PRs, and separate Cargo unknown/exhausted statuses are outstanding.
-- **partial** — Best-practices/workflow audit finds violations fleet-wide and files deduplicated issues; normal reviewed rollout, no direct protected-branch edits. Test too-young latest with aged predecessor, transitive/parent downgrade, no suitable version/yanked graph, older eligible fix, unknown age, different configured ages, threshold crossing, and no repeated paid repair. Preserve all quality and security gates. — evidence: `worker/deno/tests/dependency_age_workflow_scanner_test.ts`, `worker/deno/tests/cargo_age_selection_test.ts` — reviewer: partial — reason: only explicit native Deno zero-age workflow bypasses are detected; the test matrix is Cargo-only.
-- **met** — This issue owns age-selection and retry mechanics; #5717 owns advisory qualification and CVE issue lifecycle. — evidence: `worker/deno/tests/advisory_qualify_test.ts` — reviewer: met
-- **partial** — Implement this before considering the work complete; demonstrate unrelated PRs can merge on successful policy qualification while the separate remediation issue stays open. — evidence: `worker/deno/tests/advisory_qualify_test.ts` — reviewer: partial — reason: the tracked-risk pass mechanism is already on main (#5765). No fleet merge demonstration was performed.
-- **unrequested** — The post-remediation bump audit fallback was removed from `quality_gate_remediation_phase.ts`. — reviewer: unrequested — reason: the rollback now runs before paid repair (owner's transactional-fallback comment), so a second fallback after repair would revert repaired work.
-- **unrequested** — A `rejected_by_quarantine` result with changed files clears the bump-script failure streak. — reviewer: unrequested — reason: changed files prove the script ran successfully. Leaving the streak would mean a record of a bad condition survives a healthy run.
-- **unrequested** — `fileExists` in the bump phase now throws on errors other than not-found. — reviewer: unrequested — reason: fail loud; an unreadable script path must not be reported as "no script".
-- **unrequested** — The bump commit refuses unsafe paths before staging, and uses `--literal-pathspecs`. — reviewer: unrequested — reason: the checkpoint now stages deliberate edits, so the commit safety rule applies to it.
-- **unrequested** — The `dependency_selection` failure category is stamped on `runBumpDeps` rejection reasons. — reviewer: unrequested — reason: a worker-written marker so quoted tool text cannot choose the failure category (`WORKER_GATE_MARKERS` rule).
-- **unrequested** — `docs/audits/lib-sweep-coverage/top-up-5751.json` was updated. — reviewer: unrequested — reason: the completeness gate requires every new `lib/` module to be registered.
+- **met** — Canonical security rule, coding standards, injected guidelines,
+  CI-fix and reviewer prompts agree; no automatic quarantine bypass or routine
+  waiting for newest release. Use configured age, not hard-coded universal 24h.
+  — evidence: `worker/deno/tests/configured_dependency_age_test.ts`,
+  `worker/deno/tests/bump_deps_phase_test.ts` — reviewer: met
+- **partial** — Native resolution selects eligible direct and transitive
+  versions across Rust, Deno/npm, Actions and other managed ecosystems; retain
+  eligible lock graph or roll back optional bumps if necessary. Never downgrade
+  into a prohibited advisory or use an unverified/yanked release as a supposed
+  fix. Use age-aware repo scripts and deterministic checks; avoid duplicated
+  resolver logic. — evidence: `worker/deno/tests/cargo_age_selection_test.ts`,
+  `worker/deno/tests/bump_refresh_transaction_test.ts` — reviewer: partial —
+  reason: Rust only; Deno/npm and Actions still lack native predecessor and
+  parent selection.
+- **partial** — Deterministically classify known age-only failures separately
+  from unknown registry failure, scanner failures, and real test failures;
+  downstream skipped-setup noise must not drive repairs. Reuse one verified
+  incident/recheck state per affected dependency/constraint; no repeated model
+  calls, PR churn, generic needs-human escalation, or CI reruns while no
+  eligible version can change the outcome. Recheck after earliest eligibility or
+  material registry/base change. Pure optional bump PRs can be
+  withdrawn/recreated later; preserve substantive work. — evidence:
+  `worker/deno/tests/pr_ci_processor_human_gate_test.ts`,
+  `worker/deno/tests/dependency_incident_ledger_test.ts` — reviewer: partial —
+  reason: incidents are host-local, rest on the agent's declared verdict, and
+  clear only at eligibility. Material registry/base-change rechecks, withdrawal
+  of pure bump PRs, and separate Cargo unknown/exhausted statuses are
+  outstanding.
+- **partial** — Best-practices/workflow audit finds violations fleet-wide and
+  files deduplicated issues; normal reviewed rollout, no direct protected-branch
+  edits. Test too-young latest with aged predecessor, transitive/parent
+  downgrade, no suitable version/yanked graph, older eligible fix, unknown age,
+  different configured ages, threshold crossing, and no repeated paid repair.
+  Preserve all quality and security gates. — evidence:
+  `worker/deno/tests/dependency_age_workflow_scanner_test.ts`,
+  `worker/deno/tests/cargo_age_selection_test.ts` — reviewer: partial — reason:
+  only explicit native Deno zero-age workflow bypasses are detected; the test
+  matrix is Cargo-only.
+- **met** — This issue owns age-selection and retry mechanics; #5717 owns
+  advisory qualification and CVE issue lifecycle. — evidence:
+  `worker/deno/tests/advisory_qualify_test.ts` — reviewer: met
+- **partial** — Implement this before considering the work complete; demonstrate
+  unrelated PRs can merge on successful policy qualification while the separate
+  remediation issue stays open. — evidence:
+  `worker/deno/tests/advisory_qualify_test.ts` — reviewer: partial — reason: the
+  tracked-risk pass mechanism is already on main (#5765). No fleet merge
+  demonstration was performed.
+- **unrequested** — The post-remediation bump audit fallback was removed from
+  `quality_gate_remediation_phase.ts`. — reviewer: unrequested — reason: the
+  rollback now runs before paid repair (owner's transactional-fallback comment),
+  so a second fallback after repair would revert repaired work.
+- **unrequested** — A `rejected_by_quarantine` result with changed files clears
+  the bump-script failure streak. — reviewer: unrequested — reason: changed
+  files prove the script ran successfully. Leaving the streak would mean a
+  record of a bad condition survives a healthy run.
+- **unrequested** — `fileExists` in the bump phase now throws on errors other
+  than not-found. — reviewer: unrequested — reason: fail loud; an unreadable
+  script path must not be reported as "no script".
+- **unrequested** — The bump commit refuses unsafe paths before staging, and
+  uses `--literal-pathspecs`. — reviewer: unrequested — reason: the checkpoint
+  now stages deliberate edits, so the commit safety rule applies to it.
+- **unrequested** — The `dependency_selection` failure category is stamped on
+  `runBumpDeps` rejection reasons. — reviewer: unrequested — reason: a
+  worker-written marker so quoted tool text cannot choose the failure category
+  (`WORKER_GATE_MARKERS` rule).
+- **unrequested** — `docs/audits/lib-sweep-coverage/top-up-5751.json` was
+  updated. — reviewer: unrequested — reason: the completeness gate requires
+  every new `lib/` module to be registered.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — Absolute wall-clock threshold in a regex hostile-input test — evidence: `worker/deno/tests/dependency_incident_ledger_test.ts` — reason: fixed in this diff
-- **violation** — The PR summary contradicted the head — evidence: `docs/archive/pr-summaries/pr-summary-5751.md` — reason: fixed in this diff
-- **violation** — The incident matcher fired on look-alike mentions — evidence: `worker/deno/lib/dependency_incident_ledger.ts` — reason: fixed in this diff (matches only `dependencyAgeSignalLines`, with a mention-elsewhere negative test)
-- **violation** — A failure record had no clear on a healthy path — evidence: `worker/deno/lib/dependency_incident_ledger.ts` — reason: fixed in this diff (expiry clear tested; the docs and this summary state why no other healthy path is observable)
-- **violation** — A vacuous negative `retryPackages` assertion — evidence: `worker/deno/tests/advisory_qualify_test.ts` — reason: fixed in this diff (a discriminating fixture with a retryable hit plus a registry failure)
-- **violation** — A checkpoint refusal counted in the bump-script streak — evidence: `worker/deno/lib/bump_deps.ts` — reason: fixed in this diff (`scriptRan: false`, phase test)
-- **violation** — Cargo tests had no toolchain guard — evidence: `worker/deno/tests/cargo_age_selection_test.ts` — reason: fixed in this diff
-- **violation** — The incident prose dropped conditions — evidence: `prompts/ci_fix/prompt.md` — reason: fixed in this diff
-- **violation** — Pre-filer counts and the best-effort sentence were left false — evidence: `docs/EXTENDING.md` — reason: fixed in this diff (also `docs/SECURITY-SCAN.md`)
-- **violation** — A "how" call-count assertion was re-counted — evidence: `worker/deno/tests/quality_gate_bump_audit_history_test.ts` — reason: fixed in this diff (deleted)
-- **violation** — The corrupt-ledger test did not assert its cause — evidence: `worker/deno/tests/dependency_incident_ledger_test.ts` — reason: fixed in this diff
-- **violation** — The checkpoint commit lacked an issue reference — evidence: `worker/deno/lib/phases/bump_deps_phase.ts` — reason: fixed in this diff
-- **violation** — The Renovate `.json` parse was stricter than Renovate — evidence: `worker/deno/lib/configured_dependency_age.ts` — reason: fixed in this diff (`parseJsonWithFallback` semantics)
-- **clean** — Australian English; `WORKER_GATE_MARKERS` registration; path confinement order with `..` and symlink tests; destructive rollback inventory; temp-directory and clock hygiene; secret redaction on bump reasons; issue-number provenance; pinned `json5` dependency. Review-enforced rules checked: check where you insert, documentation-drift tests, dummy tests, "how" tests.
+- **violation** — Absolute wall-clock threshold in a regex hostile-input test —
+  evidence: `worker/deno/tests/dependency_incident_ledger_test.ts` — reason:
+  fixed in this diff
+- **violation** — The PR summary contradicted the head — evidence:
+  `docs/archive/pr-summaries/pr-summary-5751.md` — reason: fixed in this diff
+- **violation** — The incident matcher fired on look-alike mentions — evidence:
+  `worker/deno/lib/dependency_incident_ledger.ts` — reason: fixed in this diff
+  (matches only `dependencyAgeSignalLines`, with a mention-elsewhere negative
+  test)
+- **violation** — A failure record had no clear on a healthy path — evidence:
+  `worker/deno/lib/dependency_incident_ledger.ts` — reason: fixed in this diff
+  (expiry clear tested; the docs and this summary state why no other healthy
+  path is observable)
+- **violation** — A vacuous negative `retryPackages` assertion — evidence:
+  `worker/deno/tests/advisory_qualify_test.ts` — reason: fixed in this diff (a
+  discriminating fixture with a retryable hit plus a registry failure)
+- **violation** — A checkpoint refusal counted in the bump-script streak —
+  evidence: `worker/deno/lib/bump_deps.ts` — reason: fixed in this diff
+  (`scriptRan: false`, phase test)
+- **violation** — Cargo tests had no toolchain guard — evidence:
+  `worker/deno/tests/cargo_age_selection_test.ts` — reason: fixed in this diff
+- **violation** — The incident prose dropped conditions — evidence:
+  `prompts/ci_fix/prompt.md` — reason: fixed in this diff
+- **violation** — Pre-filer counts and the best-effort sentence were left false
+  — evidence: `docs/EXTENDING.md` — reason: fixed in this diff (also
+  `docs/SECURITY-SCAN.md`)
+- **violation** — A "how" call-count assertion was re-counted — evidence:
+  `worker/deno/tests/quality_gate_bump_audit_history_test.ts` — reason: fixed in
+  this diff (deleted)
+- **violation** — The corrupt-ledger test did not assert its cause — evidence:
+  `worker/deno/tests/dependency_incident_ledger_test.ts` — reason: fixed in this
+  diff
+- **violation** — The checkpoint commit lacked an issue reference — evidence:
+  `worker/deno/lib/phases/bump_deps_phase.ts` — reason: fixed in this diff
+- **violation** — The Renovate `.json` parse was stricter than Renovate —
+  evidence: `worker/deno/lib/configured_dependency_age.ts` — reason: fixed in
+  this diff (`parseJsonWithFallback` semantics)
+- **clean** — Australian English; `WORKER_GATE_MARKERS` registration; path
+  confinement order with `..` and symlink tests; destructive rollback inventory;
+  temp-directory and clock hygiene; secret redaction on bump reasons;
+  issue-number provenance; pinned `json5` dependency. Review-enforced rules
+  checked: check where you insert, documentation-drift tests, dummy tests, "how"
+  tests.
 
 ## Test Plan
 
@@ -139,50 +225,49 @@ fleet”.
   - expiry pruning, asserting the file no longer holds the entry;
   - a corrupt ledger, with a warning that names the cause;
   - hostile regex inputs, each asserting its parse result.
-- `worker/deno/tests/pr_ci_processor_human_gate_test.ts` adds four
-  processor tests:
-  - An agent-proven native age failure records an incident. A second PR
-    then stands down with zero agent runs, and the agent runs again after
+- `worker/deno/tests/pr_ci_processor_human_gate_test.ts` adds four processor
+  tests:
+  - An agent-proven native age failure records an incident. A second PR then
+    stands down with zero agent runs, and the agent runs again after
     eligibility. This test was observed failing with only the record call
     disabled (19 passed, 1 failed) and passing after it was restored.
   - A non-age failure records nothing.
   - A different package's age failure is not suppressed.
-  - A mention of the incident's package on a non-age line does not
-    suppress the failure.
+  - A mention of the incident's package on a non-age line does not suppress the
+    failure.
 
   Existing assertions are unchanged.
 - `worker/deno/tests/ci_failure_classifier_test.ts` adds a unit test for
   `dependencyAgeSignalLines`.
 - `worker/deno/tests/configured_dependency_age_test.ts`: the old expectation
-  that a JSON5-syntax `renovate.json` is rejected was untrue under
-  Renovate's `parseJsonWithFallback`. It now asserts 72h is read, and a
-  new negative case asserts that text invalid under both parsers is
-  `invalid`.
-- `worker/deno/tests/advisory_qualify_test.ts`: the base test is restored to
-  its `origin/main` assertions. A new test asserts `retryPackages` is
-  withheld on registry failure even with a retryable hit present.
+  that a JSON5-syntax `renovate.json` is rejected was untrue under Renovate's
+  `parseJsonWithFallback`. It now asserts 72h is read, and a new negative case
+  asserts that text invalid under both parsers is `invalid`.
+- `worker/deno/tests/advisory_qualify_test.ts`: the base test is restored to its
+  `origin/main` assertions. A new test asserts `retryPackages` is withheld on
+  registry failure even with a retryable hit present.
 - `worker/deno/tests/quality_gate_bump_audit_history_test.ts`: one `gateRuns`
-  call-count ("how") assertion was deleted. The ancestry, HEAD and tree
-  outcome assertions still prove the rollback.
+  call-count ("how") assertion was deleted. The ancestry, HEAD and tree outcome
+  assertions still prove the rollback.
 - `worker/deno/tests/bump_refresh_transaction_test.ts`: the refused-checkpoint
-  expectation now asserts both "Pre-refresh checkpoint failed" and "refused
-  to commit unsafe paths", matching the reworded error.
-- `worker/deno/tests/bump_deps_phase_test.ts`: a new test checks that a
-  refused checkpoint never runs the script and leaves the streak file empty.
+  expectation now asserts both "Pre-refresh checkpoint failed" and "refused to
+  commit unsafe paths", matching the reworded error.
+- `worker/deno/tests/bump_deps_phase_test.ts`: a new test checks that a refused
+  checkpoint never runs the script and leaves the streak file empty.
 - `worker/deno/tests/failure_comment_no_vibecoder_numbers_4585_test.ts`: adds
   the `dependency_selection` category to its exhaustive map (type check).
-- Focused run: `deno task test:unit` over the 12 touched files, 281 passed
-  and 0 failed.
+- Focused run: `deno task test:unit` over the 12 touched files, 281 passed and 0
+  failed.
 - Full gate, `./quality.sh < /dev/null`, on the final code commit `b33205ff9`:
-  passed (exit 0). Both Deno test passes passed (parallel 12m24s, serial
-  4m53s). Config integration and Checkov reported SKIPPED (tool or
-  `.config.json` unavailable); every other stage passed.
+  passed (exit 0). Both Deno test passes passed (parallel 12m24s, serial 4m53s).
+  Config integration and Checkov reported SKIPPED (tool or `.config.json`
+  unavailable); every other stage passed.
 
 ## Deno regression avoided
 
-JSON5 uses pinned Deno imports and lockfiles; no Node tooling was
-introduced. The two `json5@2.2.3` lockfile entries trace to the worker
-import and the container seed import.
+JSON5 uses pinned Deno imports and lockfiles; no Node tooling was introduced.
+The two `json5@2.2.3` lockfile entries trace to the worker import and the
+container seed import.
 
 ## Merge verification
 
@@ -200,6 +285,6 @@ These parts of the issue are not done:
 - broader workflow-audit detection;
 - a live fleet merge demonstration.
 
-These were not run or verified: the GRQ-AutoTrader#7859 live-registry
-replay and any macOS host run of the Cargo tests (they are skipped when
-`cargo` or `tar` is absent).
+These were not run or verified: the GRQ-AutoTrader#7859 live-registry replay and
+any macOS host run of the Cargo tests (they are skipped when `cargo` or `tar` is
+absent).
