@@ -301,7 +301,7 @@ by the creation call rather than a umask.
 The supervisor gate is the newest (Issue #1403) and the reason the other two
 exist: `loop` had no parity test, and the two supervisors drifted to 501 and 148
 lines before anyone noticed that `loop.ps1` never pulled its checkout (Issue
-#1401) or resolved its log directory (Issue #1402). It compares the never-exit
+\#1401) or resolved its log directory (Issue #1402). It compares the never-exit
 loop, the delegated backoff, the resolved log directory, the per-cycle launch
 log and its pruning, the checkout refresh, the frozen lockfile, and the launcher
 exit statuses each supervisor tells apart — and it reports faults in one
@@ -380,7 +380,7 @@ Deno. Both launchers follow the same steps:
    itself before it so work in progress is committed and pushed.
 
 `run.sh upgrade` is the one invocation that runs none of those steps (Issue
-#691): it delegates straight to
+\#691): it delegates straight to
 `deno run … mod.ts upgrade --base-dir
 <checkout>`, which rewrites `pinned_ref`
 and all three `pinned_tool_versions` in `.config.json` to what the newest
@@ -617,7 +617,7 @@ bounded by gzip-at-start plus age-based retention, not by size rotation —
 other logs (`run_core.log`, `pull.log`, `worker.log`, `cron.log`,
 `security.log`, `launch*.log`, `self-heal.jsonl`, `agent-*.jsonl`) and
 deliberately leaves `worker-<timestamp>.log` to the two modules below (Issue
-#1267).
+\#1267).
 
 Worker-log lifecycle: the running process's `worker-<PID>.log` stays plain text;
 every prior run's log is gzipped at the next worker start
@@ -2451,7 +2451,7 @@ a label the worker needs. With no mappings configured the set is the same six
 labels as before.
 
 **A PR-producing label route also gets the `work-on` eligibility gates** (Issue
-#937). The operational dispatch labels above _answer_ an issue and remove their
+\#937). The operational dispatch labels above _answer_ an issue and remove their
 own label when they finish, so re-dispatch stops itself. A custom label does
 not: it stays on the issue, and `unassign_on_pr_created` hands the issue back
 unassigned, so the next cycle re-ran the whole implementation pipeline against
@@ -2830,7 +2830,7 @@ a bot's formatting or version bump, and any fleet or CI-fix commit all leave it
 outstanding. Only two things retire it: its dismissal (the processed marker,
 which is what stops a handled review being processed twice), and the same
 reviewer's later `APPROVED`, `DISMISSED` or `CHANGES_REQUESTED` review (Issue
-#2697). A live, fleet-authored claim lease holds a review rather than retiring
+\#2697). A live, fleet-authored claim lease holds a review rather than retiring
 it (Issue #3383): the scan skips a review a live lease covers, and only a lapsed
 lease — the run timed out, crashed or went silent — makes it actionable again.
 The history explains the rule. Under the old `commit_id !== head` rule, a base
@@ -2893,7 +2893,7 @@ When a comment is found:
 
 For an authorised `CHANGES_REQUESTED` review (`pr_review`), the worker also runs
 the disposable verifier after committing and formatting, before pushing (Issue
-#3784). The agent of that pass does not push: its spawn denies `git push`,
+\#3784). The agent of that pass does not push: its spawn denies `git push`,
 `gh pr merge` and `gh api` both as typed and in the `rtk`-prefixed form RTK's
 hook rewrites them to (`rtk git push`), and the feedback prompt tells it to
 commit and cite each fix instead (Issue #5571). The verifier supplies the
@@ -3940,7 +3940,7 @@ build or test defers that branch until the host recovers (Issue #3178, see
 [HOST_DISK_LOW defers maintenance builds](CONTAINER.md#host_disk_low-defers-maintenance-builds-issue-3178)).
 An agent, quality or discrimination build already in flight is held to the same
 floor (and to the cargo headroom where its checkout holds a cargo project, Issue
-#4413), and a trim-refused host that is below the floor ends the launch so the
+\#4413), and a trim-refused host that is below the floor ends the launch so the
 ephemeral layer is discarded, unless live babysitter reservations explain the
 dip, which is waited out instead (Issues #4360, #5105, see
 [In-flight builds stop at the same floor](CONTAINER.md#in-flight-builds-stop-at-the-same-floor-issue-4360)).
@@ -5041,11 +5041,11 @@ Divergence cost grows superlinearly: one day of drift is a fast-forward, three
 days is a merge, a week is an archaeology exercise because by then the two sides
 have solved the same problem twice. Two behaviours keep the window narrow — the
 cadence below (Issue #1776, which replaced the closure-driven trigger of Issue
-#1558) and the conflict triage after it.
+\#1558) and the conflict triage after it.
 
 **Cadence.** The sync runs on every scan cycle at priority 1.72, and syncs every
 open milestone branch on every cycle in which the **default tip moved** (Issue
-#1776). The hourly per-branch cooldown is gone: `main` takes ~27 commits a day,
+\#1776). The hourly per-branch cooldown is gone: `main` takes ~27 commits a day,
 so a cooldown left a branch up to an hour behind for no reason other than the
 clock. The signal is one `git rev-parse origin/<default>` per repo — read by
 [milestone_default_tip.ts](../worker/deno/lib/milestone_default_tip.ts) after
@@ -5170,7 +5170,7 @@ folded back into one overlapping-item union
 ([rust_use_union.ts](../worker/deno/lib/rust_use_union.ts)) before that check
 runs, because rustc rejects the same name imported twice (`error[E0252]`) and
 the gate would otherwise refuse the identical union every sync cycle (Issue
-#3007).
+\#3007).
 
 **Every automatic resolution is verified before it is pushed**
 ([milestone_resolution_gate.ts](../worker/deno/lib/milestone_resolution_gate.ts)):
@@ -5190,22 +5190,24 @@ that script (Issue #2388): it is the fleet's own quality-gate convention and
 runs a superset of a unit suite. A tree with no Deno or Cargo project at all (a
 Node repository, say) has nothing for the Issue #974 type check to check, so
 when it carries `quality.sh` that script is the whole verification (Issue
-#5731): it runs inside the same 15-minute budget, and a pass lets the resolution
-be pushed. The gate's `passed` detail notes that no Issue #974 type check ran,
-but `gateThenPushMilestoneBranch` builds a sync note only for `skipped`,
-`checkLeftToCi`, `suiteLeftToCi` and `cargoSkipped`, and the conflict record has
-no field for this case, so the sync note, the resolution commit message and the
-conflict comment do not say it. A failure refuses it with the script's output. A
-script left to CI because the gate account was unavailable leaves the tree
-`skipped`; a script that could not be run, or was not reached or did not finish
-within the budget, is `failed` (`check-could-not-run` or `check-timed-out`). All
-of them are refused. A tree that has a Deno or Cargo project whose type check
-was skipped is unchanged, and a tree with no Deno or Cargo project and no
-`quality.sh` is still refused as unverifiable, as the next paragraph says.
+\#5731): it runs inside the same 15-minute budget, and a pass lets the
+resolution be pushed. The gate's `passed` detail notes that no Issue #974 type
+check ran, but `gateThenPushMilestoneBranch` builds a sync note only for
+`skipped`, `checkLeftToCi`, `suiteLeftToCi` and `cargoSkipped`, and the conflict
+record has no field for this case, so the sync note, the resolution commit
+message and the conflict comment do not say it. A failure refuses it with the
+script's output. A script left to CI because the gate account was unavailable
+leaves the tree `skipped`; a script that could not be run, or was not reached or
+did not finish within the budget, is `failed` (`check-could-not-run` or
+`check-timed-out`). All of them are refused. A tree that has a Deno or Cargo
+project whose type check was skipped is unchanged, and a tree with no Deno or
+Cargo project and no `quality.sh` is still refused as unverifiable, as the next
+paragraph says.
 
 **A red tree goes back to the agent rung before it goes to a human** (Issue
-#1965, [milestone_gate_repair.ts](../worker/deno/lib/milestone_gate_repair.ts)).
-A verification failure after a resolution is rarely a bad resolution: it is a
+\#1965,
+[milestone_gate_repair.ts](../worker/deno/lib/milestone_gate_repair.ts)). A
+verification failure after a resolution is rarely a bad resolution: it is a
 _semantic_ conflict git never reported, where the default branch changed an
 interface the milestone branch implements somewhere no hunk overlapped. On
 `GRQ-AutoTrader#292` git reported one conflicted paragraph of
@@ -5285,7 +5287,7 @@ only check is cargo. Only a second timeout, or an offline run that still cannot
 reach the registry, is left to CI. A tree whose only checks are cargo and are
 all left to CI this way is `skipped` and refused outside a merge-only cycle: an
 automatic resolution requires a completed check (Issue #1559). The third (Issue
-#4422) covers a Deno task whose remote module host, or npm registry, this host
+\#4422) covers a Deno task whose remote module host, or npm registry, this host
 cannot reach, in the resolution gate's tasks and, under the condition below, in
 the type check in `checkMergedTree` (Issue #4451). When a Deno task fails
 because this host cannot fetch a remote module or npm package, deno prints a
@@ -5478,7 +5480,7 @@ takes its configuration from the directory it runs in, not from each file. So an
 outer manifest with no `check` task above a nested Deno project gets no
 whole-tree `deno check` of its own, which would apply the outer configuration to
 the nested project's files; the nested project is checked with its own (Issue
-#5749). The conflict-resolution gate and the merge fast checks share that
+\#5749). The conflict-resolution gate and the merge fast checks share that
 project list, so they now also run a nested project's own tasks (its `test`,
 `check:manifests` and so on) in its own directory. The fast checks still run
 `fmt --check` and `lint` for the omitted outer project, but no type check.
@@ -5874,7 +5876,7 @@ reads the shared budget from that PR's own trusted markers, and the sync records
 each attempt there (`pass="sync"` plus its conclusion) exactly as the ladder
 does, so the PR-marker budget takes precedence over the local ledger whenever
 one exists — including the hand-off decision on a spent budget. There is no
-#2311-style re-arm for the PR budget; only a `resolved` marker resets the PR's
+\#2311-style re-arm for the PR budget; only a `resolved` marker resets the PR's
 tally. A milestone branch with **no** open PR still has nowhere to write one, so
 for it the ledger is persisted per branch in `milestone_sync_failures.json`
 beside the failure streak and survives worker restarts; a PR or its comments the
@@ -6018,7 +6020,7 @@ spent budget on the branch a rebuild first. Without a clone git runner the
 default still logs `budget exhausted: roll-back not yet available`.
 
 **Every behind branch is offered the agent rung; the budget decides** (Issue
-#2309). `grantAgentRun` decides it, and it is the merge-conflict drain's rule
+\#2309). `grantAgentRun` decides it, and it is the merge-conflict drain's rule
 with **both** halves:
 
 - **A floor.** A rung is not started at all unless the handler's remaining
@@ -6449,7 +6451,7 @@ flowchart TD
 #### `clone_corrupt` is its own failure category
 
 A broken ref or a corrupt object store in the host's **shared** clone (Issues
-#2880, #1093, #2884) is a fault of the host, not of the issue: an in-process
+\#2880, #1093, #2884) is a fault of the host, not of the issue: an in-process
 retry against the same damaged clone fails identically, and the same fault meets
 every other issue claimed against that repository. Charging the issue's
 `failed-once` / `failed` budget for it would park a healthy issue over
@@ -6671,7 +6673,7 @@ infrastructure, so `shouldRetryInfrastructureFailure` declines it.
 `detectHostFault` returns `null`, so a block always gets one normal attempt and
 a failure comment carrying the gate output. Before that classification applies,
 a verdict block on the first block of a run gets one in-run recovery turn (Issue
-#4128): the agent session resumes once with the gate output in the prompt
+\#4128): the agent session resumes once with the gate output in the prompt
 (`worker/deno/lib/pre_push_gate_retry.ts`, timeout
 `pre_push_retry_timeout_seconds`), the formatters and the same gate re-run, and
 the push happens only if the gate passes. A second block in the same run,
@@ -6702,7 +6704,7 @@ file argument plus a file count (`deno task test:unit (412 files)`), not quoted
 whole. The `deno test` check lists its failed tests (name and
 `./<file>:<line>:<col>`, plus `(uncaught error)` module lines, at most 20)
 between that line and Deno's output, so the head names each failing test (Issue
-#5113). Second, only a verdict on the branch's content carries the marker, a
+\#5113). Second, only a verdict on the branch's content carries the marker, a
 `PrePushGateBlockedError` from `gateUnpushedCommits`: a check, a plan, an unsafe
 base ref, or any other non-infrastructure error from `runPrePushGate` (such as
 malformed hook input), which `gateUnpushedCommits` wraps in one. A git or remote
