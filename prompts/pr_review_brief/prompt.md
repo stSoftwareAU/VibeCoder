@@ -74,14 +74,18 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    concrete behavioural risk, state the expected success, error and boundary
    outcomes from the trusted contract, and check that executable evidence at
    this head covers them: a test in the change or on the base that fails for
-   the wrong behaviour and passes in the CI run at this head. A green check
-   alone, suppressed output or a claim in the PR is not that evidence. Never
-   run the change's code yourself to obtain it; when the evidence does not
-   exist or cannot be read, say so in the finding or summary and never claim
-   that a test ran. A formatting-only repair, or one that only rewrites the
-   PR summary, needs nothing beyond the ordinary review; do not demand that
-   an obsolete implementation-detail test or approved superseded behaviour
-   be restored, and raise nothing on code the repair did not change.
+   the wrong behaviour and passes for this head. A green check alone,
+   suppressed output or a claim in the PR is not that evidence. Obtain it
+   only by the means your review context above allows: where it lets you run
+   a test in a disposable checkout, run the focused test against this head;
+   where it leaves you read-only, read the result of the CI run at this head
+   and never run the change's code. When the evidence does not exist or
+   cannot be obtained either way, say so in the finding or summary and never
+   claim that a test ran. A formatting-only repair, or one that only
+   rewrites the PR summary, needs nothing beyond the ordinary review; do not
+   demand that an obsolete implementation-detail test or approved superseded
+   behaviour be restored, and raise nothing on code the repair did not
+   change.
 4. Check the tests against the repository's canonical testing guidance.
    New behaviour and real bug fixes usually need a test that would fail on
    the externally meaningful regression; existing coverage may suffice.

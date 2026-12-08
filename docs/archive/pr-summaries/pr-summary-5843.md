@@ -28,7 +28,11 @@ before they merge, instead of merging on an approval of an older head.
 - **Review brief.** The shared review brief
   (`prompts/pr_review_brief/prompt.md`, step 3) now tells the reviewer to assess
   high-risk repair deltas explicitly, even when no test or earlier finding
-  changed.
+  changed. The brief is shared by the read-only fleet reviewer and the pre-PR
+  verifier, so its evidence rule defers to each caller's review context: a
+  caller that may run tests runs the focused test against the head, a read-only
+  one reads the CI run at the head and never runs the change's code, and neither
+  may claim a test ran when it did not.
 
 Part of #5843.
 
@@ -236,6 +240,12 @@ test:
   fixed in this diff (the CI, PR-feedback and merge-conflict fakes validate
   `PUT`, `event=DISMISS` and a non-empty `message`, flip the review to
   `DISMISSED`, and the tests assert final states)
+- **violation** — The shared brief's repair check hard-coded the read-only fleet
+  reviewer's rule ("Never run the change's code yourself"), contradicting the
+  pre-PR verifier's shell-mode context that renders the same brief — evidence:
+  `prompts/pr_review_brief/prompt.md:78` — reason: fixed in this diff (the rule
+  defers to `{{REVIEW_CONTEXT}}`; pinned by
+  `worker/deno/tests/pr_review_brief_repair_evidence_5843_test.ts`)
 - **violation** — The PR summary described an earlier iteration (three call
   sites, no feedback-route test) — evidence:
   `docs/archive/pr-summaries/pr-summary-5843.md:22` — reason: fixed in this diff
@@ -288,6 +298,11 @@ test:
   after it was restored.
 - `worker/deno/tests/repair_delta_review_eval_5843_test.ts`: the offline
   evaluation and the executable negative control.
+- `worker/deno/tests/pr_review_brief_repair_evidence_5843_test.ts` (3 tests):
+  renders the brief through `buildPrePrVerifierPrompt` in its shell and
+  read-only modes, and asserts the repair check defers its access rule to the
+  review context instead of forbidding a run outright. All 3 were observed red
+  against the previous brief text and green after the fix.
 
 **Edited existing tests (fixture-only)**
 
@@ -301,14 +316,16 @@ test:
 
 **Results on the final head**
 
-- `./quality.sh < /dev/null` passed (`Result: PASSED (with skipped checks)`;
-  `config integration` and `checkov` skipped by the gate itself). That includes
-  `deno tests`, lint, type check, fmt, semgrep, gitleaks, markdownlint and the
-  completeness checks.
+- `./quality.sh < /dev/null` passed on the head before the brief fix
+  (`Result: PASSED (with skipped checks)`; `config integration` and `checkov`
+  skipped by the gate itself). That includes `deno tests`, lint, type check,
+  fmt, semgrep, gitleaks, markdownlint and the completeness checks.
 - The executors' targeted runs on these suites passed: 24 (repair delta and
   evaluation), 46 (babysitter stale-approval and #4657), 126 (the three
   processor suites) and 125 (`fleet_pr_babysitter_test.ts`), all with 0
   failures.
+- After the brief fix, every suite that reads
+  `prompts/pr_review_brief/prompt.md` passed: 202 tests, 0 failures.
 
 **Not done or not checked**
 
