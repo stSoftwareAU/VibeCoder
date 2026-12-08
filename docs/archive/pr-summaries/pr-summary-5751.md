@@ -99,8 +99,8 @@ Part of #5751.
   commits its own changes, or `git restore`/`git clean` fails after a refusal,
   `runBumpDeps` throws. `workOnIssueBumpDeps` now returns a
   `dependency_selection` failure for it and `workOnIssue` ends the run in phase
-  `bump_deps` before the quality gate. Other bump-phase failures keep the base
-  behaviour of continuing.
+  `bump_deps` before the quality gate. Any other throw out of `runBumpDeps` is
+  caught by the same handler and stops the run the same way.
 - **CI-fix stand-down keeps the base's breadth.** The stand-down reads only the
   date through the new `parseDependencyAgeEligibility`, so `name@version`,
   range-led and prose-led dated verdicts still stand down; the name-and-version

@@ -7025,7 +7025,10 @@ links to its issue for the full rationale.
   an optional refresh, pending deliberate edits are checkpointed in their own
   commit. A rejected refresh restores that graph; unknown registry ages refuse
   optional changes. A quality failure first tries reverting the optional bump
-  and running the same gate, before paying for a repair. Unrelated failures
+  and running the same gate, before paying for a repair, when the tree is
+  verified clean; otherwise no revert is attempted, and a recheck that dirties
+  the tree or a failed restore stops the run as a `dependency_selection`
+  failure with no repair. Unrelated failures
   still follow the normal repair path; if the gate still fails after that
   repair, the bump is reverted once more and the repaired change ships without
   it (Issue #1613). The coding-guidelines prompt (`prompts/coding_guidelines/`)
