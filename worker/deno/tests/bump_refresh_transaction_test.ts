@@ -166,7 +166,11 @@ Deno.test("runBumpDeps production - an unsafe pending path prevents refresh with
     assertEquals(result.status, "rejected_by_script");
     assertStringIncludes(
       result.rejectionReason ?? "",
-      "checkpoint refused unsafe paths",
+      "Pre-refresh checkpoint failed",
+    );
+    assertStringIncludes(
+      result.rejectionReason ?? "",
+      "refused to commit unsafe paths",
     );
     assertEquals(await Deno.readTextFile(`${dir}/deno.json`), DELIBERATE);
     assertEquals(await git("diff", "--cached", "--name-only"), "");
