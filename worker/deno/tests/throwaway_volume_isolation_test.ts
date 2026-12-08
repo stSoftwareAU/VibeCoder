@@ -77,17 +77,37 @@ function volumeOverrides(source: string): string[] {
   return blocks;
 }
 
+let overrideBlocks: Promise<[string, string[]][]> | undefined;
+
+/**
+ * Every lib file's `volumes:` override blocks, read once and concurrently so
+ * both tests stay inside the unit budget under load (Issue #2642). The module
+ * that DEFINES the production names is where they belong, so it is skipped.
+ */
+function libOverrideBlocks(): Promise<[string, string[]][]> {
+  overrideBlocks ??= (async () => {
+    const names: string[] = [];
+    for await (const entry of Deno.readDir(LIB_DIR)) {
+      if (!entry.isFile || !entry.name.endsWith(".ts")) continue;
+      if (entry.name === "container_launch.ts") continue;
+      names.push(entry.name);
+    }
+    return await Promise.all(names.map(async (name) => {
+      const source = await Deno.readTextFile(new URL(name, LIB_DIR));
+      const blocks = source.includes("volumes:") ? volumeOverrides(source) : [];
+      return [name, blocks] as [string, string[]];
+    }));
+  })();
+  return overrideBlocks;
+}
+
 Deno.test("throwaway volumes - no override names a production volume", async () => {
   const offenders: string[] = [];
-  for await (const entry of Deno.readDir(LIB_DIR)) {
-    if (!entry.isFile || !entry.name.endsWith(".ts")) continue;
-    // The module that DEFINES the production names is where they belong.
-    if (entry.name === "container_launch.ts") continue;
-    const source = await Deno.readTextFile(new URL(entry.name, LIB_DIR));
-    for (const block of volumeOverrides(source)) {
+  for (const [fileName, blocks] of await libOverrideBlocks()) {
+    for (const block of blocks) {
       for (const name of [...PRODUCTION_NAMES, ...PRODUCTION_CONSTANTS]) {
         if (block.includes(name)) {
-          offenders.push(`${entry.name}: volumes override names ${name}`);
+          offenders.push(`${fileName}: volumes override names ${name}`);
         }
       }
     }
@@ -103,16 +123,13 @@ Deno.test("throwaway volumes - no override names a production volume", async () 
 
 Deno.test("throwaway volumes - every override names all three volumes", async () => {
   const incomplete: string[] = [];
-  for await (const entry of Deno.readDir(LIB_DIR)) {
-    if (!entry.isFile || !entry.name.endsWith(".ts")) continue;
-    if (entry.name === "container_launch.ts") continue;
-    const source = await Deno.readTextFile(new URL(entry.name, LIB_DIR));
-    for (const block of volumeOverrides(source)) {
+  for (const [fileName, blocks] of await libOverrideBlocks()) {
+    for (const block of blocks) {
       const missing = ["work", "approvalState", "agentState"].filter((field) =>
         !new RegExp(`\\b${field}\\s*:`).test(block)
       );
       if (missing.length > 0) {
-        incomplete.push(`${entry.name}: missing ${missing.join(", ")}`);
+        incomplete.push(`${fileName}: missing ${missing.join(", ")}`);
       }
     }
   }

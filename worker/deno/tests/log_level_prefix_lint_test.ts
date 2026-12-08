@@ -39,8 +39,12 @@ async function sourceFiles(dir: string): Promise<string[]> {
 
 Deno.test("worker lib does not put WARNING or ERROR inside a log string (Issue #4176)", async () => {
   const hits: string[] = [];
-  for (const path of await sourceFiles(LIB)) {
-    const text = await Deno.readTextFile(path);
+  const paths = await sourceFiles(LIB);
+  // Read concurrently and split only files holding a literal, to stay inside the unit budget under load (#2642).
+  const texts = await Promise.all(paths.map((p) => Deno.readTextFile(p)));
+  for (const [index, path] of paths.entries()) {
+    const text = texts[index] ?? "";
+    if (!FORBIDDEN.some((literal) => text.includes(literal))) continue;
     const lines = text.split("\n");
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i] ?? "";
