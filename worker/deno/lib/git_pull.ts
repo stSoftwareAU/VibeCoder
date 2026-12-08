@@ -1774,7 +1774,14 @@ export async function trialMergeDeliveredFixCheck(
   branchName: string,
   baseBranch: string,
   options: GitCommandOptions,
-): Promise<{ ok: true } | { ok: false; detail: string; retryable?: true }> {
+): Promise<
+  { ok: true } | {
+    ok: false;
+    detail: string;
+    retryable?: true;
+    conflicted?: true;
+  }
+> {
   // Refuse an option-injecting ref before any git runs (Issue #12).
   let fetchBranch: string[];
   let fetchBase: string;
@@ -1848,8 +1855,17 @@ export async function trialMergeDeliveredFixCheck(
   // `retryable` marks a trial that could not run (git failed, a merge that
   // failed without conflicting, a guard that could not run): the same head
   // may pass on a later attempt. A conflict or a delivered-fix finding is a
-  // refusal of this head and carries no flag.
-  let verdict: { ok: true } | { ok: false; detail: string; retryable?: true };
+  // refusal of this head and carries no `retryable` flag. A conflict is
+  // flagged `conflicted` so the branch-update loop can hand it to the
+  // merge-conflict pass instead of counting it as a failure (Issue #5867).
+  let verdict: {
+    ok: true;
+  } | {
+    ok: false;
+    detail: string;
+    retryable?: true;
+    conflicted?: true;
+  };
   const merged = await runGitCommand(
     ["merge", "--no-edit", "--end-of-options", fetchBase],
     options,
@@ -1878,6 +1894,7 @@ export async function trialMergeDeliveredFixCheck(
         describeGitFailure(merged, { lines: 6, from: "head" })
       }${abortNote}`,
       ...(outcome === "failed" ? { retryable: true as const } : {}),
+      ...(outcome === "conflicted" ? { conflicted: true as const } : {}),
     };
   } else {
     const guard = await checkDeliveredFixes({

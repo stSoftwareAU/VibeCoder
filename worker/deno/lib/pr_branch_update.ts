@@ -412,6 +412,10 @@ export interface PrBranchExecutionDeps {
    * an incomplete check). `ok` lets the GitHub refresh run with all its
    * gates; otherwise the PR is held this cycle with `detail` as the
    * evidence. Omit it and such a PR is refreshed unchecked, with a warning.
+   *
+   * A verdict flagged `conflicted` is a conflict, not a finding: it is
+   * reported as one and handed to the merge-conflict pass rather than counted
+   * as a failure (Issue #5867).
    */
   trialMergeDeliveredFixCheck?: (params: {
     repoPath: string;
@@ -419,7 +423,9 @@ export interface PrBranchExecutionDeps {
     baseBranch: string;
     /** Branch to check back out once the trial is done. */
     defaultBranch: string;
-  }) => Promise<{ ok: true } | { ok: false; detail: string }>;
+  }) => Promise<
+    { ok: true } | { ok: false; detail: string; conflicted?: true }
+  >;
 }
 
 /**
@@ -1077,12 +1083,16 @@ async function resolvePrLiveState(
  *
  * A repository setup that lost a race with another lane (Issue #394) is
  * reported as contention; any other setup failure, a conflicting trial merge
- * or a delivered-fix finding holds the PR. Never throws.
+ * or a delivered-fix finding holds the PR. A conflicting trial is flagged
+ * `conflicted` (Issue #5867) so the caller hands it to the merge-conflict pass
+ * rather than counting it as a failure. Never throws.
  */
 async function trialMergeHold(
   deps: PrBranchExecutionDeps,
   action: PrBranchUpdateAction,
-): Promise<{ contended: boolean; detail: string } | undefined> {
+): Promise<
+  { contended: boolean; detail: string; conflicted?: boolean } | undefined
+> {
   const trial = deps.trialMergeDeliveredFixCheck;
   if (!trial) return undefined;
   const setup = await deps.setupRepo(action.repo, deps.workDir);
@@ -1114,9 +1124,11 @@ async function trialMergeHold(
       baseBranch: action.baseBranch,
       defaultBranch,
     });
-    return verdict.ok
-      ? undefined
-      : { contended: false, detail: verdict.detail };
+    return verdict.ok ? undefined : {
+      contended: false,
+      detail: verdict.detail,
+      ...(verdict.conflicted ? { conflicted: true } : {}),
+    };
   } catch (err) {
     return {
       contended: false,
@@ -1408,6 +1420,16 @@ export async function executePrBranchUpdates(
                 repo: action.repo,
                 prNumber: action.prNumber,
               });
+            } else if (held.conflicted) {
+              // Issue #5867: a conflicting trial is an ordinary update
+              // conflict — counted and warned like one, never a failure.
+              conflictCount++;
+              if (shouldWarnPrConflictOnce(action.repo, action.prNumber)) {
+                deps.logger.warn(
+                  `PR #${action.prNumber} (${action.branchName}) trial merge conflicts with ${action.baseBranch} — left untouched, needs a real merge; handed to the merge-conflict pass (Issue #4373, Issue #84, Issue #5867): ${held.detail}`,
+                  { repo: action.repo, prNumber: action.prNumber },
+                );
+              }
             } else {
               failedCount++;
               deps.logger.warn(heldLine, {
@@ -1429,7 +1451,11 @@ export async function executePrBranchUpdates(
               repo: action.repo,
               prNumber: action.prNumber,
               branchName: action.branchName,
-              status: held.contended ? "contended" : "failed",
+              status: held.contended
+                ? "contended"
+                : held.conflicted
+                ? "conflict"
+                : "failed",
               message: `Held: ${held.detail}`,
             });
             if (lockCommentId !== undefined) {
