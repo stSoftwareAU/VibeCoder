@@ -174,7 +174,6 @@ import { qualityGatePhaseCommand } from "./commands/quality_gate_phase.ts";
 import { executeClaudePhaseCommand } from "./commands/execute_claude_phase.ts";
 import { workOnIssueCommand } from "./commands/work_on_issue.ts";
 import { staleWorkflowDetectorCommand } from "./commands/stale_workflow_detector.ts";
-import { batchApiCommand } from "./commands/batch_api.ts";
 import { selfHealSummaryCommand } from "./commands/self_heal_summary.ts";
 import { analyseFailedOnceCommand } from "./commands/analyse_failed_once.ts";
 import { clearWorkerGateLabelsCommand } from "./commands/clear_worker_gate_labels.ts";
@@ -385,7 +384,6 @@ export function createDefaultRegistry(): CommandRegistry {
   registry.register(executeClaudePhaseCommand);
   registry.register(workOnIssueCommand);
   registry.register(staleWorkflowDetectorCommand);
-  registry.register(batchApiCommand);
   registry.register(selfHealSummaryCommand);
   registry.register(analyseFailedOnceCommand);
   registry.register(clearWorkerGateLabelsCommand);

@@ -698,6 +698,18 @@ reviewer.
 
 ## Change Scope
 
+Deliver the smallest complete change that does what the issue asks
+(Issue #5856). Build on the existing code, policy, contracts and tests; when the
+change makes a path obsolete, remove the obsolete path rather than add a
+parallel one. Do not add speculative abstractions, research prerequisites or
+unrelated clean-up, and do not restate or reinterpret a clear owner instruction:
+implement it. Existing safety and compatibility requirements still apply.
+
+One writer per PR at a time. If the branch's remote head moved while you
+worked, another writer is active: review and build on their commits rather
+than compete with them. Run the local formatter, compiler and targeted tests
+before you push, and push finished, coherent batches, not work in progress.
+
 Only modify files directly related to the issue requirements:
 
 - Do not refactor adjacent code that is not broken or specified in the issue.
@@ -760,6 +772,8 @@ The committed file must yield no finding from the file-scoped Actions checks in
   `milestone/<slug>` branches, so a milestone PR is not silently unchecked.
 - `ci-install-pins` — every `run:` package install pins an exact version (and
   every `cargo install` passes `--locked`).
+- `dependency-age-selection` — native Deno commands avoid explicit zero-age
+  overrides; unreadable workflow YAML is reported as not checked.
 - `run-injection` — no `run:` step interpolates an attacker-controllable
   `${{ github.* }}` field; pass it through `env:` and quote the variable.
 - `artifact-uploads` — no `actions/upload-artifact` step uploads the whole

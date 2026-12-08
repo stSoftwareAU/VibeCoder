@@ -319,6 +319,19 @@ function peelLogLine(line: string): { content: string; errored: boolean } {
 }
 
 /**
+ * The lines of `text` that carry the dependency-age signal (Issue #5751): after
+ * peeling any timestamp and `##[error]` prefix, they start with the age token
+ * or contain a known native age error code.
+ */
+export function dependencyAgeSignalLines(text: string): string[] {
+  return text.split("\n").filter((line) => {
+    const { content } = peelLogLine(line);
+    return content.startsWith(DEPENDENCY_AGE_TOKEN) ||
+      DEPENDENCY_AGE_TEXT_PATTERNS.some((p) => content.includes(p));
+  });
+}
+
+/**
  * Terminal download-outage signals for a 502/503/504 from a download host
  * (Issue #4965), read per line so a recovered retry cannot masquerade as the
  * failure:
@@ -643,6 +656,14 @@ function findDeclaredLine(
     }
   }
   return undefined;
+}
+
+/**
+ * The text after a `vibe-dependency-age:` line in `text`, if one is declared
+ * (Issue #5751). Used to read the agent's own verdict from its message.
+ */
+export function readDeclaredDependencyAge(text: string): string | undefined {
+  return findDeclaredLine([text], DEPENDENCY_AGE_TOKEN);
 }
 
 /**

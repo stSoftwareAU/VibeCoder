@@ -166,6 +166,15 @@ function makeInput(
   };
 }
 
+function makeInputFor(
+  checkName: string,
+  message: string,
+  checkRunId: string,
+  prNumber: number,
+): CiFixInput {
+  return { ...makeInput(checkName, message, checkRunId), prNumber };
+}
+
 function gateInput(checkName = GATE_CHECK, step = STEP, runId = "111") {
   return makeInput(checkName, `vibe-human-gate: ${step}`, runId);
 }
@@ -178,14 +187,21 @@ async function runPass(
   fleetLogins: string[] = [FLEET_LOGIN],
   sharedStateDir?: string,
   now?: () => number,
+  agentMessage?: string,
 ): Promise<CiFixResult> {
   const tmpDir = await Deno.makeTempDir();
   try {
     const runGh = makeGhRunner(state);
     const mockClaude: Partial<ClaudeDeps> = {
-      runClaudeWithRetry: (() => {
+      runClaudeWithRetry: (async () => {
         state.agentRuns++;
-        return Promise.resolve({
+        if (agentMessage !== undefined) {
+          await Deno.writeTextFile(
+            `${tmpDir}/.pr_response_message`,
+            agentMessage,
+          );
+        }
+        return await Promise.resolve({
           ok: true,
           value: { output: "", exitCode: 0, timedOut: false },
         });
@@ -523,6 +539,34 @@ Deno.test("Issue #5751 - an age-only CI failure spends no agent run, attempt, co
   assertEquals(state.errors, []);
 });
 
+Deno.test("Issue #5751 - a dated verdict in name@version, range or prose form still stands down", async () => {
+  const now = () => Date.parse("2026-12-04T00:00:00Z");
+  for (
+    const detail of [
+      "left-pad@2.0.0; eligible alternatives exhausted; " +
+      "earliest eligibility 2099-01-01T00:00:00Z",
+      "serde ^1.0; eligible alternatives exhausted; " +
+      "earliest eligibility 2099-01-01T00:00:00Z",
+      "the newest release is too young; eligible alternatives exhausted; " +
+      "earliest eligibility 2099-01-01T00:00:00Z",
+    ]
+  ) {
+    const state = newPrState();
+    const result = await runPass(
+      state,
+      makeInput("test", `vibe-dependency-age: ${detail}`),
+      "a".repeat(40),
+      [FLEET_LOGIN],
+      undefined,
+      now,
+    );
+    assertEquals(result.processed, false, detail);
+    assertStringIncludes(result.summary, "minimum release age");
+    assertEquals(state.agentRuns, 0, detail);
+    assertEquals(state.labelCalls, [], detail);
+  }
+});
+
 Deno.test("Issue #5751 - a dated age-only failure rechecks when eligibility arrives", async () => {
   let nowMs = Date.parse("2026-12-04T00:00:00Z");
   const now = () => nowMs;
@@ -645,4 +689,169 @@ Deno.test("Issue #5751 - age stand-down does not hide a Deno lint failure", asyn
     () => Date.parse("2026-12-04T00:00:00Z"),
   );
   assertEquals(state.agentRuns, 1);
+});
+
+// ---------------------------------------------------------------------------
+// Issue #5751 — an agent-proven native age failure is remembered per repo
+// ---------------------------------------------------------------------------
+
+const NATIVE_AGE_LEFT_PAD =
+  "ERR_PNPM_NO_MATURE_MATCHING_VERSION No matching version found for " +
+  "left-pad@2.0.0 that satisfies the minimumReleaseAge";
+
+function agentVerdict(eligibleAt: string): string {
+  return "No eligible dependency graph exists.\n" +
+    "vibe-dependency-age: left-pad 2.0.0; eligible alternatives exhausted; " +
+    `earliest eligibility ${eligibleAt}`;
+}
+
+Deno.test("Issue #5751 - an agent-proven native age failure stands later PRs down until eligibility", async () => {
+  let nowMs = Date.parse("2026-12-04T00:00:00Z");
+  const now = () => nowMs;
+  const state = newPrState();
+  const stateDir = await Deno.makeTempDir();
+  try {
+    const message = agentVerdict("2026-12-06T00:00:00Z");
+    await runPass(
+      state,
+      makeInputFor("install", NATIVE_AGE_LEFT_PAD, "701", 11),
+      "a".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+      message,
+    );
+    assertEquals(state.agentRuns, 1, "the first failure is diagnosed once");
+
+    const second = await runPass(
+      state,
+      makeInputFor("install", NATIVE_AGE_LEFT_PAD, "702", 12),
+      "b".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+      message,
+    );
+    assertEquals(second.processed, false);
+    assertStringIncludes(second.summary, "minimum release age");
+    assertEquals(state.agentRuns, 1, "no further agent run while recorded");
+
+    nowMs = Date.parse("2026-12-06T00:00:01Z");
+    await runPass(
+      state,
+      makeInputFor("install", NATIVE_AGE_LEFT_PAD, "703", 13),
+      "c".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+    );
+    assertEquals(state.agentRuns, 2, "the recheck runs the agent again");
+  } finally {
+    await Deno.remove(stateDir, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5751 - the agent's age verdict on a non-age failure records nothing", async () => {
+  const now = () => Date.parse("2026-12-04T00:00:00Z");
+  const state = newPrState();
+  const stateDir = await Deno.makeTempDir();
+  try {
+    await runPass(
+      state,
+      makeInputFor(
+        "test",
+        "error: assertion failed: expected 1 got 2",
+        "711",
+        21,
+      ),
+      "a".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+      agentVerdict("2026-12-06T00:00:00Z"),
+    );
+    assertEquals(state.agentRuns, 1);
+    await runPass(
+      state,
+      makeInputFor("install", NATIVE_AGE_LEFT_PAD, "712", 22),
+      "b".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+    );
+    assertEquals(state.agentRuns, 2, "nothing was recorded to stand down on");
+  } finally {
+    await Deno.remove(stateDir, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5751 - an incident for one package does not suppress another package's age failure", async () => {
+  const now = () => Date.parse("2026-12-04T00:00:00Z");
+  const state = newPrState();
+  const stateDir = await Deno.makeTempDir();
+  try {
+    await runPass(
+      state,
+      makeInputFor("install", NATIVE_AGE_LEFT_PAD, "721", 31),
+      "a".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+      agentVerdict("2026-12-06T00:00:00Z"),
+    );
+    assertEquals(state.agentRuns, 1);
+    await runPass(
+      state,
+      makeInputFor(
+        "install",
+        "ERR_PNPM_NO_MATURE_MATCHING_VERSION No matching version found for " +
+          "is-odd@3.0.0 that satisfies the minimumReleaseAge",
+        "722",
+        32,
+      ),
+      "b".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+    );
+    assertEquals(state.agentRuns, 2);
+  } finally {
+    await Deno.remove(stateDir, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5751 - a package named only elsewhere in the log does not suppress another package's age failure", async () => {
+  const now = () => Date.parse("2026-12-04T00:00:00Z");
+  const state = newPrState();
+  const stateDir = await Deno.makeTempDir();
+  try {
+    await runPass(
+      state,
+      makeInputFor("install", NATIVE_AGE_LEFT_PAD, "731", 41),
+      "a".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+      agentVerdict("2026-12-06T00:00:00Z"),
+    );
+    assertEquals(state.agentRuns, 1);
+    await runPass(
+      state,
+      makeInputFor(
+        "install",
+        "Progress: resolved left-pad@2.0.0\n" +
+          "ERR_PNPM_NO_MATURE_MATCHING_VERSION  No matching version found " +
+          "for is-odd@3.0.0 that satisfies the minimumReleaseAge",
+        "732",
+        42,
+      ),
+      "b".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+    );
+    assertEquals(state.agentRuns, 2, "the other package is still diagnosed");
+  } finally {
+    await Deno.remove(stateDir, { recursive: true });
+  }
 });

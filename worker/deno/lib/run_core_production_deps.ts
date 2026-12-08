@@ -1471,6 +1471,12 @@ export async function createProductionRunCoreDeps(
     // Issue #2955: an open, fleet-authored diagnostic issue backs the
     // repository off on every host, not only the one that filed it.
     fleetDiagnostics: {
+      policy: fastFailurePolicy,
+      fleetAuthors: resolveFleetMaintenanceAuthorSet({
+        githubUser,
+        fleetPrAuthors: config.fleetPrAuthors,
+        serviceAccounts: config.serviceAccounts,
+      }),
       owners: () => ownersOfRepos(config.repos ?? []),
       // A wiring test's `idleDetectGhCommandFn` stub answers the fleet-wide
       // diagnostic read too, so no unit test spawns a real `gh search`.
@@ -1521,7 +1527,9 @@ export async function createProductionRunCoreDeps(
     // diagnostic issue (Issue #2956).
     const decision = await recordRepoFastFailureTally({
       repo,
+      phase: outcome.phase,
       failedIssueNumber: issueNumber,
+      fleetAuthors: fastFailureOptions.fleetDiagnostics?.fleetAuthors,
       reason: `${outcome.phase} after ${outcome.elapsedSeconds}s: ${
         state.lastDetail ?? outcome.message
       }`,

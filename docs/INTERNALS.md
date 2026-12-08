@@ -6497,31 +6497,42 @@ for the sweep-then-re-clone repair ladder that produces this category.
 
 #### Worker gate markers are one registry (Issue #3735)
 
-Each failure reason that opens with a worker-written marker (the
-`summary_incomplete`, `security_fix_gate` and `pre_push_gate` markers below) is
-one entry in `WORKER_GATE_MARKERS` in `failure_diagnosis.ts`: the marker mapped
-to its `FailureCategory`. `detectFailureCategory` and `detectHostFault`
+Each failure reason that opens with a registered worker-written marker is one
+entry in `WORKER_GATE_MARKERS` in `failure_diagnosis.ts`: the marker mapped to
+its `FailureCategory`. `detectFailureCategory` and `detectHostFault`
 (`host_fault.ts`) read the registry with `startsWith` on the message
 (`workerGateCategoryOf`) before their free-text rules. `classifyRunFailure`
 (`run_outcome_classifier.ts`) and `classifyCodingFailure`
-(`coding_failure_ladder.ts`) instead first test the category they are given
-with `isWorkerGateCategory`, which compares it with the registry's categories;
+(`coding_failure_ladder.ts`) instead first test the category they are given with
+`isWorkerGateCategory`, which compares it with the registry's categories;
 `classifyCodingFailure` and `shouldRetryInfrastructureFailure` retain a supplied
 source category and call `detectFailureCategory` only for raw reasons.
 `detectHostFault` also honours a declared source cause before reading the
 message. The host-fault and milestone-refusal label-release sweeps skip any
 posted failure comment that `isWorkerGateFailureRecord` recognises: one whose
-head `**Category:**` line names a registered gate category's display
-(`summary-incomplete`, `security-fix-gate`, `pre-push-gate`). They separately
-preserve substantive `quality-failure` records through
-`isSummaryOrQualityFailureRecord`, including verifier records without a
-repository-quality Source line.
-`PRE_PUSH_LOOKUP_FAILED_MARKER` is deliberately not registered: a failed git or
-remote lookup stays `push_failure`, an infrastructure category. A new gate is one
-registry entry with its own category, plus its hostile quotes in
+head `**Category:**` line names a registered gate category's display as derived
+from the registry. They separately preserve substantive `quality-failure`
+records through `isSummaryOrQualityFailureRecord`, including verifier records
+without a repository-quality Source line. `PRE_PUSH_LOOKUP_FAILED_MARKER` is
+deliberately not registered: a failed git or remote lookup stays `push_failure`,
+an infrastructure category. A new gate is one registry entry with its own
+category, plus its hostile quotes in
 `worker/deno/tests/worker_gate_markers_3735_test.ts`, which runs every entry
 through every classifier for the raw reason, and checks the posted comment is a
 worker gate record that neither label-release sweep releases.
+
+`runBumpDeps` rejection reasons and thrown failures, and direct Cargo refresh
+qualification reasons, use the registered `dependency_selection` category
+(display `dependency-selection`). Cargo's reason retains the selection's
+`exhausted` or `unknown` outcome and registry, resolver or scanner cause; quoted
+tool text cannot turn it into a timeout or rate-limit category. This refusal
+restores the optional graph through the bump phase; the saved graph still faces
+the required quality gate. A refresh that cannot be rolled back (the script
+committed its own changes, or `git restore` or `git clean` failed) makes
+`workOnIssueBumpDeps` return a `dependency_selection` failure, and `workOnIssue`
+stops before the quality gate. The quality-gate fallback's refusals to restore
+the pre-audit HEAD, or to continue on a dirty tree, carry the same category, so
+they are not retried in-process as infrastructure failures.
 
 #### `summary_incomplete` is its own failure category (Issue #3431)
 
@@ -6815,14 +6826,14 @@ redundant template processing.
 
 ### 📦 Batch API: considered and not wired
 
-[batch_api.ts](../worker/deno/lib/batch_api.ts) was built during as a Batch API
-client, but the live submission lifecycle (`submitBatch`,
-`pollBatchUntilComplete`, `fetchBatchResults`) was **never wired into the run
-loop** and was removed as dead code. The module now exports only **pure offline
-helpers** — phase-eligibility assessment and cost-savings estimation — with no
-network I/O. The worker runs on the Claude CLI exclusively and submits no work
-to the Batch API. The path was rejected because the Batch API's up-to-24h async
-turnaround is incompatible with the worker's bounded interactive run; see
+A Batch API client was built, but its live submission lifecycle was **never
+wired into the run loop** and was removed as dead code; the remaining offline
+helpers and the `batch-api` command were deleted in Issue #5855. The worker runs
+on the Claude CLI exclusively and submits no work to the Batch API. The path was
+rejected because a batch request has no tool loop (every phase is an agentic CLI
+loop), the API needs a metered `ANTHROPIC_API_KEY`, billed per token on top of
+the fixed-price subscriptions the worker routes to, and its up-to-24h turnaround
+is incompatible with the bounded interactive run; see
 [Model, Caching & Batching § Batch API](MODEL-AND-CACHING.md#batch-api) for the
 full negative-result note.
 
@@ -7010,11 +7021,23 @@ links to its issue for the full rationale.
   **0h**; `renovate.json` disables Renovate's `deno` manager so it never
   double-gates them. **npm / cargo / GitHub Actions** keep the existing 24h
   quarantine via Renovate's `minimumReleaseAge` and `VIBE_BUMP_QUARANTINE_HOURS`
-  (numbers unchanged; for `bump-deps.sh` a repo's longer
-  `minimumDependencyAge` raises that window and never lowers it, Issue
-  #5751), and GitHub Actions are pinned to commit SHAs. The
-  coding-guidelines prompt (`prompts/coding_guidelines/`) documents the bump
-  pattern. The phase does **not** run on a milestone child run (Issue #1775):
+  (numbers unchanged; for `bump-deps.sh` the longest age a repo configures —
+  `minimumDependencyAge` in root `deno.json` (else `deno.jsonc`), the first
+  Renovate config's longest `minimumReleaseAge` (including scoped rules), or
+  `pnpm-workspace.yaml` `minimumReleaseAge` — raises that window and never
+  lowers it, Issue #5751), and GitHub Actions are pinned to commit SHAs. Before
+  an optional refresh, pending deliberate edits are checkpointed in their own
+  commit. A rejected refresh restores that graph; unknown registry ages refuse
+  optional changes. A quality failure first tries reverting the optional bump
+  and running the same gate, before paying for a repair, when the tree is
+  verified clean; otherwise no revert is attempted, and a recheck that dirties
+  the tree or a failed restore stops the run as a `dependency_selection`
+  failure with no repair. Unrelated failures
+  still follow the normal repair path; if the gate still fails after that
+  repair, the bump is reverted once more and the repaired change ships without
+  it (Issue #1613). The coding-guidelines prompt (`prompts/coding_guidelines/`)
+  documents the bump pattern.
+  The phase does **not** run on a milestone child run (Issue #1775):
   when `state.milestoneBranch` is set the script is never invoked,
   `state.bumpInfo.status` is `skipped_milestone_child`, and the PR body carries
   the reason — the default branch's own PRs bump and the every-cycle sync
@@ -7161,7 +7184,6 @@ All business logic lives here. Shell tooling invokes them directly with
 |                             | [prompt_builder_cache.ts](../worker/deno/lib/prompt_builder_cache.ts)                                             | SHA-based prompt compilation cache                                                                                                                                                                                              |
 |                             | [prompt_cache.ts](../worker/deno/lib/prompt_cache.ts)                                                             | Per-repo prompt caching with content hashing                                                                                                                                                                                    |
 |                             | [prompt_hash.ts](../worker/deno/lib/prompt_hash.ts)                                                               | SHA-256 prompt content hashing                                                                                                                                                                                                  |
-|                             | [batch_api.ts](../worker/deno/lib/batch_api.ts)                                                                   | Offline Batch API estimation helpers only — live submission never wired in, removed as dead code                                                                                                                                |
 |                             | [context_budget.ts](../worker/deno/lib/context_budget.ts)                                                         | Context window budget estimation, monitoring, and hard ceiling                                                                                                                                                                  |
 |                             | [context_budget_guard.ts](../worker/deno/lib/context_budget_guard.ts)                                             | Shared prompt component breakdown and planning hand-off for the context ceiling                                                                                                                                                 |
 |                             | [verbosity.ts](../worker/deno/lib/verbosity.ts)                                                                   | Verbosity level resolution and prompt injection                                                                                                                                                                                 |

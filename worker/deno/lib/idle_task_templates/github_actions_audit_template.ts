@@ -209,6 +209,7 @@ import {
   type GitleaksPrCoverageFinding,
   scanGitleaksPrCoverage,
 } from "../gitleaks_pr_coverage_scanner.ts";
+import { scanDependencyAgeBypasses } from "../dependency_age_workflow_scanner.ts";
 import {
   type CiInstallPinFinding,
   scanCiInstallPins,
@@ -1489,6 +1490,32 @@ export function createGitHubActionsAuditTemplate(
         );
         for (const finding of installFindings) {
           if (seenIds.has(finding.findingId)) continue;
+          const filed = await fileWorkflowFinding({
+            repo: opts.repo,
+            findingId: finding.findingId,
+            severity: finding.severity,
+            title: finding.title,
+            file: finding.file,
+            lines: finding.lines,
+            whyItMatters: finding.whyItMatters,
+            suggestedFix: finding.suggestedFix,
+            evidence: finding.evidence,
+            template: NAME,
+            runId,
+            ghCommandFn,
+          });
+          if (filed !== null) {
+            preFiled.push(filed.findingId);
+            seenIds.add(filed.findingId);
+          }
+        }
+
+        // Explicit minimum-age bypasses share the native finding dedup/filer.
+        for (
+          const finding of scanDependencyAgeBypasses(files, {
+            knownOpenFindingIds: seenIds,
+          })
+        ) {
           const filed = await fileWorkflowFinding({
             repo: opts.repo,
             findingId: finding.findingId,
