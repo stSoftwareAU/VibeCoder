@@ -45,6 +45,10 @@ import {
   scanCheckoutPersistCredentials,
 } from "./checkout_persist_credentials_scanner.ts";
 import { scanMilestoneBranchFilters } from "./milestone_branch_filter_scanner.ts";
+import {
+  dependencyAgeStepId,
+  scanDependencyAgeBypasses,
+} from "./dependency_age_workflow_scanner.ts";
 import { scanCiInstallPins } from "./ci_install_pin_scanner.ts";
 import { scanRunInjection } from "./run_injection_scanner.ts";
 import {
@@ -211,6 +215,17 @@ export const WORKFLOW_FILE_CHECKS: readonly WorkflowFileCheck[] = [
     label:
       "every `run:` package install pins an exact version (and every `cargo install` passes `--locked`)",
     run: (files) => scanCiInstallPins(files).map(fromScanner),
+  },
+  {
+    id: "dependency-age-selection",
+    label: "native Deno commands avoid explicit zero-age overrides",
+    run: (files) =>
+      fromPerFileScanner(
+        scanDependencyAgeBypasses(files, { honourSuppressions: false }),
+        dependencyAgeStepId,
+        (_job, _step, file) =>
+          `Explicit zero-age override or unreadable workflow in ${file}`,
+      ),
   },
   {
     id: "run-injection",

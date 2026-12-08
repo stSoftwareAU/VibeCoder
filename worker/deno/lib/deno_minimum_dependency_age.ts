@@ -12,8 +12,9 @@
  * rule (renovate.json `minimumReleaseAge`, `VIBE_BUMP_QUARANTINE_HOURS`).
  * `VIBE_BUMP_QUARANTINE_HOURS` is the fleet floor for npm/cargo/Actions bumps
  * via `bump-deps.sh`; it is not replaced or repurposed by this module. The
- * bump phase also reads the repository's own configured `minimumDependencyAge`
- * (`readConfiguredMinimumDependencyAge`) and applies the longer of the two, so
+ * bump phase also reads the repository's configured ages via
+ * `readRepoConfiguredDependencyAge` in configured_dependency_age.ts (deno.json,
+ * Renovate and pnpm) and applies the longest of them with the fleet floor, so
  * a repo that asks for a longer age is never bumped inside it (Issue #5751).
  *
  * Canonical config shape (object form, per deno's config-file schema):
@@ -125,7 +126,11 @@ export function isValidDependencyAgeHours(hours: number): boolean {
     hours <= MAX_DEPENDENCY_AGE_HOURS;
 }
 
-/** What a repository's own `minimumDependencyAge` setting asks for. */
+/**
+ * What a repository's configured release age asks for (Deno
+ * `minimumDependencyAge`, or a Renovate/pnpm `minimumReleaseAge` read by
+ * configured_dependency_age.ts).
+ */
 export type ConfiguredDependencyAge =
   | { kind: "absent" }
   | { kind: "hours"; hours: number; source: string; cutoffMs?: number }

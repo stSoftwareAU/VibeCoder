@@ -53,6 +53,7 @@ const ALL_CATEGORIES: Record<FailureCategory, true> = {
   security_fix_gate: true,
   pre_push_gate: true,
   criteria_unmet: true,
+  dependency_selection: true,
   unknown: true,
 };
 

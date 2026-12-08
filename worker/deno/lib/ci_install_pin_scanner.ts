@@ -290,7 +290,7 @@ function nameDigest(value: string): string {
  * name carries a digest of the raw name, and an empty slug is marked `pkg`
  * rather than emitting a shared, dangling-hyphen id.
  */
-function packageSlug(packageName: string): string {
+export function packageSlug(packageName: string): string {
   const slug = slugify(packageName);
   if (slug === packageName) return slug;
   const digest = nameDigest(packageName);
@@ -703,6 +703,30 @@ function shellTokens(command: string): string[] {
   );
 }
 
+/** Shared normalised shell commands for CI package and release-age scanners. */
+export function parsedShellCommands(
+  run: string,
+): { tokens: readonly string[]; command: string; anchor: string }[] {
+  const found: {
+    tokens: readonly string[];
+    command: string;
+    anchor: string;
+  }[] = [];
+  for (const logical of joinContinuations(run)) {
+    if (logical.command.length === 0 || logical.command.startsWith("#")) {
+      continue;
+    }
+    for (const segment of splitCommands(logical.command)) {
+      const command = segment.trim();
+      const tokens = stripCommandPrefix(shellTokens(command));
+      if (tokens.length > 0) {
+        found.push({ tokens, command, anchor: logical.anchor });
+      }
+    }
+  }
+  return found;
+}
+
 /**
  * Find every unpinned third-party package install in a shell snippet taken
  * from a workflow `run:` block.
@@ -729,31 +753,17 @@ function shellTokens(command: string): string[] {
 export function findUnpinnedInstalls(run: string): UnpinnedInstall[] {
   const found: UnpinnedInstall[] = [];
 
-  for (const logical of joinContinuations(run)) {
-    if (logical.command.length === 0 || logical.command.startsWith("#")) {
-      continue;
-    }
-
-    // A line may chain commands; inspect each segment separately.
-    for (const segment of splitCommands(logical.command)) {
-      const command = segment.trim();
-      // Quotes are shell syntax, not part of the spec — `"$TOOL"` must
-      // read as the variable `$TOOL` so it stays exempt.
-      const tokens = stripCommandPrefix(shellTokens(command));
-      if (tokens.length === 0) continue;
-      // Evidence keeps the command as written; only matching is normalised.
-      const line: LogicalLine = { command, anchor: logical.anchor };
-
-      const tool = tokens[0] as string;
-      if (tool === "npm") {
-        collectNpmInstalls(tokens, line, found);
-      } else if (tool === "npx") {
-        collectNpxFetches(tokens, line, found);
-      } else if (tool === "gem") {
-        collectGemInstalls(tokens, line, found);
-      } else if (tool === "cargo") {
-        collectCargoInstalls(tokens, line, found);
-      }
+  for (const { tokens, command, anchor } of parsedShellCommands(run)) {
+    const line: LogicalLine = { command, anchor };
+    const tool = tokens[0] as string;
+    if (tool === "npm") {
+      collectNpmInstalls(tokens, line, found);
+    } else if (tool === "npx") {
+      collectNpxFetches(tokens, line, found);
+    } else if (tool === "gem") {
+      collectGemInstalls(tokens, line, found);
+    } else if (tool === "cargo") {
+      collectCargoInstalls(tokens, line, found);
     }
   }
 
@@ -914,9 +924,10 @@ function collectCargoInstalls(
 }
 
 /** One `run:` step paired with the job it belongs to. */
-interface RunStep {
+export interface RunStep {
   job: string;
   run: string;
+  stepIndex: number;
 }
 
 /**
@@ -926,16 +937,18 @@ interface RunStep {
  *
  * Pure — no I/O. Malformed structures yield no steps.
  */
-function collectRunSteps(parsed: unknown, kind: string): RunStep[] {
+export function collectRunSteps(parsed: unknown, kind: string): RunStep[] {
   const out: RunStep[] = [];
   if (!isRecord(parsed)) return out;
 
   const pushSteps = (job: string, steps: unknown): void => {
     if (!Array.isArray(steps)) return;
-    for (const step of steps) {
+    for (const [stepIndex, step] of steps.entries()) {
       if (!isRecord(step)) continue;
       const run = step.run;
-      if (typeof run === "string" && run.length > 0) out.push({ job, run });
+      if (typeof run === "string" && run.length > 0) {
+        out.push({ job, run, stepIndex });
+      }
     }
   };
 
@@ -962,7 +975,7 @@ function collectRunSteps(parsed: unknown, kind: string): RunStep[] {
  * The anchor is the command's first physical line, so a backslash-continued
  * install still cites the line it starts on (Issue #3953).
  */
-function lineOfCommand(
+export function lineOfCommand(
   lines: readonly string[],
   anchor: string,
   claimed: Set<number>,
