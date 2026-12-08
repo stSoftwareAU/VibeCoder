@@ -114,3 +114,12 @@ existing test was edited.
   `deno fmt`, `deno lint` and `deno check` on the changed files passed.
 - `QUOTED_KEY_VALUE` has no overlapping quantifiers (`\s*:\s*"?` is split by a
   literal colon), like its sibling patterns; no hostile-input case was added.
+- The resolution-gate and milestone-gate suites that call the guard
+  (`worker/deno/tests/milestone_resolution_gate_test.ts`,
+  `worker/deno/tests/milestone_gate_wedge_test.ts` and six others): 149 passed,
+  0 failed.
+- `./quality.sh` ran for 1700s on this host and was stopped by that bound
+  before the Deno test stage reported. The 20 stages that finished all passed
+  (including completeness checks, semgrep, gitleaks, markdownlint and mermaid).
+
+<!-- vibe-quality-gate-skipped reason="./quality.sh did not finish within the 1700s bound on this host; every stage that reported passed, and the targeted fmt, lint, check and unit suites above passed. The worker re-runs the gate before the PR is raised." -->
