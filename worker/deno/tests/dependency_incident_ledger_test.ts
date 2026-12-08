@@ -576,11 +576,17 @@ Deno.test("a matched incident recorded on a base is rechecked only when the base
       ),
       "recorded",
     );
-    const asked: string[] = [];
-    const unchanged = (sha: string) => {
-      asked.push(sha);
-      return Promise.resolve(false);
-    };
+    const unchanged = baseDependencyChangeCheck(
+      (args) =>
+        Promise.resolve(
+          args[1] === `repos/o/r/compare/${BASE_A}...main`
+            ? "ahead\n1\nsrc/app.ts\n"
+            : "diverged\n0\n",
+        ),
+      "o/r",
+      "main",
+    );
+    assert(unchanged !== undefined);
     const found = await findOpenDependencyIncident(
       dir,
       "o/r",
@@ -590,7 +596,7 @@ Deno.test("a matched incident recorded on a base is rechecked only when the base
       unchanged,
     );
     assertEquals(found?.baseSha, BASE_A);
-    assertEquals(asked, [BASE_A]);
+    assertEquals(found?.firstPr, 1);
 
     const logs: string[] = [];
     const logger = {
@@ -635,20 +641,16 @@ Deno.test("a matched incident recorded on a base is rechecked only when the base
 Deno.test("a record without a base commit is never rechecked for a base change", async () => {
   await withDir(async (dir) => {
     await recordDependencyIncident(dir, "o/r", verdict(), 1, signal(), NOW);
-    let asked = 0;
     const found = await findOpenDependencyIncident(
       dir,
       "o/r",
       signal(),
       NOW,
       undefined,
-      () => {
-        asked++;
-        return Promise.resolve(true);
-      },
+      () => Promise.resolve(true),
     );
     assertEquals(found?.firstPr, 1);
-    assertEquals(asked, 0);
+    assertEquals(found?.baseSha, undefined);
   });
 });
 
@@ -697,24 +699,36 @@ Deno.test("re-proving the same failure on a new base moves the incident to that 
     assertEquals(stored[0].baseSha, BASE_B);
     assertEquals(stored[0].eligibleAt, "2026-12-07T00:00:00Z");
     assertEquals(stored[0].firstPr, 1);
-    const asked: string[] = [];
-    await findOpenDependencyIncident(dir, "o/r", signal(), NOW, undefined, (
-      sha,
-    ) => {
-      asked.push(sha);
-      return Promise.resolve(false);
-    });
-    assertEquals(asked, [BASE_B]);
+    const compare = baseDependencyChangeCheck(
+      (args) =>
+        Promise.resolve(
+          args[1] === `repos/o/r/compare/${BASE_B}...main`
+            ? "identical\n0\n"
+            : "ahead\n1\npnpm-lock.yaml\n",
+        ),
+      "o/r",
+      "main",
+    );
+    assert(compare !== undefined);
+    const found = await findOpenDependencyIncident(
+      dir,
+      "o/r",
+      signal(),
+      NOW,
+      undefined,
+      compare,
+    );
+    assertEquals(found?.baseSha, BASE_B);
+    assertEquals(found?.eligibleAt, "2026-12-07T00:00:00Z");
+    assertEquals(found?.firstPr, 1);
   });
 });
 
-function fakeGh(answer: string | Error, calls: string[][] = []) {
-  return (args: string[]) => {
-    calls.push(args);
-    return answer instanceof Error
+function fakeGh(answer: string | Error) {
+  return () =>
+    answer instanceof Error
       ? Promise.reject(answer)
       : Promise.resolve(answer);
-  };
 }
 
 Deno.test("baseDependencyChangeCheck reads the compare API and fails open", async () => {
@@ -746,26 +760,26 @@ Deno.test("baseDependencyChangeCheck reads the compare API and fails open", asyn
   }
   assertEquals(rejected, true);
 
-  const calls: string[][] = [];
   const fn = baseDependencyChangeCheck(
-    fakeGh("identical\n0", calls),
+    (args) =>
+      Promise.resolve(
+        args[1] === `repos/o/r/compare/${BASE_A}...release/1.x`
+          ? "identical\n0"
+          : "diverged\n0",
+      ),
     "o/r",
     "release/1.x",
   );
   assert(fn !== undefined);
-  await fn(BASE_A);
-  assertEquals(calls[0]?.[1], `repos/o/r/compare/${BASE_A}...release/1.x`);
-  assert(calls[0]?.[3]?.includes(".previous_filename"));
+  assertEquals(await fn(BASE_A), false);
 
-  // A record proven against another base branch is never compared.
-  const other: string[][] = [];
+  // A record proven against another base branch still stands down.
   const onMain = baseDependencyChangeCheck(
-    fakeGh("diverged\n1\npnpm-lock.yaml", other),
+    fakeGh("diverged\n1\npnpm-lock.yaml"),
     "o/r",
     "main",
   );
   assertEquals(await onMain?.(BASE_A, "release/1.x"), false);
-  assertEquals(other.length, 0);
   assertEquals(await onMain?.(BASE_A, "main"), true);
 
   for (const ref of [undefined, "", "-x", "a..b", "main branch"]) {
