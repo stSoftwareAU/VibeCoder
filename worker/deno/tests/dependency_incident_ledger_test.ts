@@ -726,6 +726,11 @@ Deno.test("baseDependencyChangeCheck reads the compare API and fails open", asyn
   assertEquals(await check("identical\n0\n"), false);
   assertEquals(await check("ahead\n2\nsrc/a.ts\nREADME.md\n"), false);
   assertEquals(await check("ahead\n2\nsrc/a.ts\nweb/pnpm-lock.yaml\n"), true);
+  // GitHub reports the old path separately for a rename.
+  assertEquals(await check("ahead\n1\narchive/old-lock.txt\nweb/pnpm-lock.yaml\n"), true);
+  assertEquals(await check("ahead\n1\nsrc/new.ts\nsrc/old.ts\n"), false);
+  assertEquals(await check("ahead\n2\nsrc/a.ts\n"), true);
+  assertEquals(await check("ahead\n0\n"), true);
   assertEquals(await check("diverged\n1\nsrc/a.ts\n"), true);
   assertEquals(await check("behind\n0\n"), true);
   assertEquals(await check("ahead\n300\nsrc/a.ts\n"), true);
@@ -747,6 +752,7 @@ Deno.test("baseDependencyChangeCheck reads the compare API and fails open", asyn
   assert(fn !== undefined);
   await fn(BASE_A);
   assertEquals(calls[0]?.[1], `repos/o/r/compare/${BASE_A}...release/1.x`);
+  assert(calls[0]?.[3]?.includes(".previous_filename"));
 
   // A record proven against another base branch is never compared.
   const other: string[][] = [];

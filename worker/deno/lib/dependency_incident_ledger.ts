@@ -167,7 +167,7 @@ export function baseDependencyChangeCheck(
       "api",
       `repos/${repo}/compare/${baseSha}...${baseRef}`,
       "--jq",
-      ".status, (.files // [] | length), (.files // [] | .[].filename)",
+      ".status, (.files // [] | length), (.files // [] | .[] | .filename, (.previous_filename // empty))",
     ]);
     const [status = "", countText = "", ...files] = out.split("\n")
       .map((line) => line.trim()).filter((line) => line.length > 0);
@@ -175,7 +175,10 @@ export function baseDependencyChangeCheck(
     // GitHub lists at most 300 files, so a full page may hide more.
     if (status === "identical") return false;
     const count = Number(countText);
-    if (status !== "ahead" || !Number.isInteger(count) || count >= 300) {
+    if (
+      status !== "ahead" || !Number.isInteger(count) || count <= 0 ||
+      count >= 300 || files.length < count || files.length > 2 * count
+    ) {
       return true;
     }
     return files.some(isDependencyResolutionPath);
