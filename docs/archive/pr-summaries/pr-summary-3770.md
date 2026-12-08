@@ -9,6 +9,7 @@ completion phase logs one INFO line per gate run:
 `Pre-push gate passed checks=[deno fmt, markdownlint, …]` on a pass, or
 `Pre-push gate: nothing ahead of <base>` (and `Pre-push gate: nothing unpushed`
 when the base is unresolvable) on a no-op. A no-op is never logged as a pass.
+
 Closes #3770.
 
 - `worker/deno/lib/git_push.ts`: new exported `PrePushGateOutcome` discriminated

@@ -8,6 +8,7 @@ already places that message in the milestone tip warning, so the warning gains
 the reason without a second wrapper.
 
 The recurring fetch failure on the host was not reproduced. No retry was added.
+
 Closes #4358.
 
 ## Spec

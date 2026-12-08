@@ -7,6 +7,7 @@ ambiguous, and effort. The candidate must name the diagnosed cause and its
 matching fix. A new rule beside an ignored one is the last option. The five
 category headings are unchanged. `CODING-STANDARDS.md` gains a short pointer
 bullet, and the Coding standards row in `docs/RETRO-SCAN.md` names the same fix.
+
 Closes #3425.
 
 ## Spec

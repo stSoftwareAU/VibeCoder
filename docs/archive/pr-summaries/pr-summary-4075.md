@@ -5,6 +5,7 @@
 `disarmAutoMerge`) in its `holdAutoMerge` branch, straight after labelling the
 PR `standing-violation`. An auto-merge armed by an earlier pass no longer stays
 live until the next Priority 1.65 sweep. Same pairing as `holdUnverifiedReview`.
+
 Closes #4075.
 
 Version bump: `VERSION` is not touched by this change; the merged commit records

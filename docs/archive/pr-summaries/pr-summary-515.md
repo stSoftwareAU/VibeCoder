@@ -5,6 +5,7 @@
 Every in-container write that landed on the **image layer** — `${HOME}`, which
 is `/home/vibe` and is not a volume — has been inventoried and relocated, so the
 container root filesystem can be mounted `--read-only` without breaking a run.
+
 Closes #515.
 
 `container/entrypoint.sh` now resolves two container-managed writable roots

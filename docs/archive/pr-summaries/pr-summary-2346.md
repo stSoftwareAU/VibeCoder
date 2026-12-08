@@ -7,6 +7,7 @@ implementation run, so a run-stats comment that charged the executors' Sonnet
 tokens at the advisor's Opus rate — or left Sonnet off the comment entirely —
 would make the 15% test meaningless. This change puts the split's own figures on
 the comment and makes the executors' spend a first-class part of the run's cost.
+
 Closes #2346.
 
 Two parts:

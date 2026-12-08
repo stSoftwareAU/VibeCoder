@@ -8,6 +8,7 @@ casings/suffixes, the issue-body slots were `## Suggested action` /
 `## Suggested replacement` / `## Why this is a candidate`, and every template
 described its suppression grammar as shared without naming its own keyword. This
 sweep applies the house vocabulary to all seven, one version bump per directory.
+
 Closes #835.
 
 The issue's table named the latest version _at filing_; six of the seven had

@@ -24,6 +24,7 @@ importer is unchanged and the setup CLI gets the same guard without pulling in
 the worker's configuration graph. `loadExistingConfig` and the `VIBE_REPOS` /
 `VIBE_ADD_REPOS` parse sites reject bad entries by throwing — reported, never
 dropped silently — and both sinks keep their own guard as defence in depth.
+
 Closes #1291.
 
 ## Evidence

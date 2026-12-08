@@ -5,6 +5,7 @@ sub-issue told the coder to make a newly served response field required. The
 client read responses through a service-worker cache that outlives a deploy, so
 a body cached by the previous release failed to parse. This PR makes the client
 case explicit and closes the two gaps that let the plan win over the standard.
+
 Closes #3564.
 
 - `CODING-STANDARDS.md` and `prompts/coding_guidelines/prompt.md`, "Changing the

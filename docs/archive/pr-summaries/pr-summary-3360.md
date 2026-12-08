@@ -6,6 +6,7 @@ repository settings."), not the bare fragment "the worker cannot change
 repository settings". The matcher is built from the scanner's own constant,
 which is now exported as `REPO_ADMIN_ACTION`. A spec that quotes the fragment in
 prose or plain double quotes, as #3269 did, is no longer handed to a human.
+
 Closes #3360.
 
 ## Spec

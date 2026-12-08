@@ -6,6 +6,7 @@ Issue #47 landed WIP preservation itself (a deadline timeout with a dirty tree
 commits and pushes its work to the issue branch) and the claim-runway floor.
 This PR delivers the three design-care halves that issue left open, so the
 preserved work is actually resumable and never masquerades as a finished change.
+
 Closes #148.
 
 **1. The resume pointer survives a WIP-preserving release.** Preservation wrote

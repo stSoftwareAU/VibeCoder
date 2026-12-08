@@ -4,6 +4,7 @@ Reports a hard-kill evidence file (#4253) on the next worker start: one
 deduplicated `stSoftwareAU/VibeCoder` issue per signature (label `bug`) or a
 comment on the open one, the `failure` run callback fires once with `hard_kill`,
 and the kill is counted in the next cycle callback's `fleetSummary.failures`.
+
 Closes #4254.
 
 Version bump: not applicable — no `VERSION` file change in this PR.

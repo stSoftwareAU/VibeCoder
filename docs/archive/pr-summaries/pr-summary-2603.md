@@ -5,6 +5,7 @@
 This PR adds the per-host `brief_toolchain` switch to `.config.json`. It is off
 by default and parsed fail-loud. The PR also records brief's outcome as a
 `Brief:` run-stats line and an additive `brief` block in the run callback.
+
 Closes #2603.
 
 - **Config.** The new `worker/deno/lib/brief_toolchain_config.ts` adds

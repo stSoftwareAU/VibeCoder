@@ -6,6 +6,7 @@ timeout is the smaller of the requested `timeoutSeconds` and finish − now −
 (`finishSessionReserveSeconds` in `worker/deno/lib/run_timeline.ts`). A budget
 under `MIN_AGENT_SESSION_SECONDS` (120) is not spawned. The user prompt, never
 the system prompt, ends with the finish instant and the seconds remaining.
+
 Closes #4244.
 
 Version bump: not applicable — no `deno.json` version change.
