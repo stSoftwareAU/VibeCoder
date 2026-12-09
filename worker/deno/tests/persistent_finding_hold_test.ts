@@ -36,99 +36,150 @@ function gapFor(original: string, verdict: "partly" | "not fixed"): string {
   return `**\`${gap!.file}\`**: ${gap!.problem}\n\n**Fix:** ${gap!.fix}`;
 }
 
+/** A change-request review carrying `findings`. */
+function rv(findings: string[], state = "CHANGES_REQUESTED") {
+  return { state, body: review(findings) };
+}
+
 Deno.test("an original finding alone never counts as persistent", () => {
-  assertEquals(persistentEarlierFindings([review([ORIGINAL])]), []);
+  assertEquals(persistentEarlierFindings([rv([ORIGINAL])]), []);
 });
 
 Deno.test("one carried review is not yet persistent", () => {
   assertEquals(
     persistentEarlierFindings([
-      review([ORIGINAL]),
-      review([gapFor(ORIGINAL, "partly")]),
+      rv([ORIGINAL]),
+      rv([gapFor(ORIGINAL, "partly")]),
     ]),
     [],
   );
 });
 
-Deno.test("a finding carried in two reviews is persistent", () => {
+Deno.test("a finding the latest two reviews carry is persistent", () => {
   const stuck = persistentEarlierFindings([
-    review([ORIGINAL, OTHER]),
-    review([gapFor(ORIGINAL, "partly"), gapFor(OTHER, "not fixed")]),
-    review([gapFor(ORIGINAL, "not fixed")]),
-    null,
+    rv([ORIGINAL, OTHER]),
+    rv([gapFor(ORIGINAL, "partly"), gapFor(OTHER, "not fixed")]),
+    rv([gapFor(ORIGINAL, "not fixed")]),
+    { state: "COMMENTED", body: "owner note, not a decision" },
   ]);
   assertEquals(PERSISTENT_FINDING_REVIEWS, 2);
   assertEquals(stuck.length, 1);
   assertEquals(stuck[0]!.includes("OrdersMarginRecovery.tsx:58"), true);
 });
 
-Deno.test("a gap repeated inside one review counts once", () => {
-  const gap = gapFor(ORIGINAL, "partly");
-  assertEquals(persistentEarlierFindings([review([gap, gap])]), []);
+Deno.test("a finding fixed after two carries no longer holds a new round", () => {
+  assertEquals(
+    persistentEarlierFindings([
+      rv([ORIGINAL]),
+      rv([gapFor(ORIGINAL, "partly")]),
+      rv([gapFor(ORIGINAL, "partly")]),
+      rv([OTHER]),
+    ]),
+    [],
+  );
 });
 
-/** A fake `gh` that records writes and serves reviews and comments. */
-function fakeGh(reviews: unknown[], comments: unknown[] = []) {
-  const writes: string[][] = [];
+Deno.test("an interrupted streak starts again", () => {
+  assertEquals(
+    persistentEarlierFindings([
+      rv([ORIGINAL]),
+      rv([gapFor(ORIGINAL, "partly")]),
+      rv([], "APPROVED"),
+      rv([gapFor(ORIGINAL, "partly")]),
+    ]),
+    [],
+  );
+});
+
+Deno.test("a gap repeated inside one review counts once", () => {
+  const gap = gapFor(ORIGINAL, "partly");
+  assertEquals(persistentEarlierFindings([rv([gap, gap])]), []);
+});
+
+/**
+ * A stateful GitHub boundary for one PR: it serves reviews and comments,
+ * rejects any route but this PR's, and applies label and comment writes.
+ */
+function fakePr(repo: string, number: number, reviews: unknown[]) {
+  const state = { labels: [] as string[], comments: [] as string[] };
+  const base = `repos/${repo}`;
   const gh = (args: string[]) => {
-    if (args.includes("POST")) {
-      writes.push(args);
-      return Promise.resolve("{}");
-    }
-    if (args[1]!.endsWith("/reviews")) {
+    const route = args[1]!;
+    const field = (name: string) =>
+      args[args.indexOf("--field") + 1]!.slice(name.length + 1);
+    if (route === `${base}/pulls/${number}/reviews`) {
       return Promise.resolve(JSON.stringify([reviews]));
     }
-    return Promise.resolve(JSON.stringify([comments]));
+    if (route === `${base}/issues/${number}/comments`) {
+      if (args.includes("POST")) {
+        state.comments.push(field("body"));
+        return Promise.resolve("{}");
+      }
+      return Promise.resolve(
+        JSON.stringify([state.comments.map((body) => ({ body }))]),
+      );
+    }
+    if (route === `${base}/issues/${number}/labels` && args.includes("POST")) {
+      state.labels.push(field("labels[]"));
+      return Promise.resolve("{}");
+    }
+    return Promise.reject(new Error(`unexpected route ${route}`));
   };
-  return { gh, writes };
+  return { gh, state };
 }
 
 const STUCK_REVIEWS = [
-  {
-    id: 1,
-    state: "CHANGES_REQUESTED",
-    user: { login: "bot" },
-    body: review([ORIGINAL]),
-  },
-  {
-    id: 2,
-    state: "CHANGES_REQUESTED",
-    user: { login: "bot" },
-    body: review([gapFor(ORIGINAL, "partly")]),
-  },
-  {
-    id: 3,
-    state: "CHANGES_REQUESTED",
-    user: { login: "bot" },
-    body: review([gapFor(ORIGINAL, "partly")]),
-  },
+  rv([ORIGINAL]),
+  rv([gapFor(ORIGINAL, "partly")]),
+  rv([gapFor(ORIGINAL, "partly")]),
 ];
 
-Deno.test("a stuck PR is labelled needs-human and told why once", async () => {
-  const { gh, writes } = fakeGh(STUCK_REVIEWS);
+Deno.test("a stuck PR ends up labelled needs-human with one explanation", async () => {
+  const { gh, state } = fakePr("o/r", 8394, STUCK_REVIEWS);
   assertEquals(await holdPersistentFindings("o/r", 8394, "abc123", gh), true);
-  assertEquals(writes.length, 2);
-  assertEquals(writes[0]!.includes("labels[]=needs-human"), true);
-  const body = writes[1]!.find((a) => a.startsWith("body="))!;
+  assertEquals(state.labels, ["needs-human"]);
+  assertEquals(state.comments.length, 1);
   assertEquals(
-    body.includes(`${PERSISTENT_FINDING_HOLD_MARKER} head=abc123`),
+    state.comments[0]!.includes(
+      `${PERSISTENT_FINDING_HOLD_MARKER} head=abc123`,
+    ),
     true,
   );
-  assertEquals(body.includes("OrdersMarginRecovery.tsx:58"), true);
+  assertEquals(
+    state.comments[0]!.includes("OrdersMarginRecovery.tsx:58"),
+    true,
+  );
+});
+
+Deno.test("a second pass on the same head after release posts nothing more", async () => {
+  const { gh, state } = fakePr("o/r", 8394, STUCK_REVIEWS);
+  await holdPersistentFindings("o/r", 8394, "abc123", gh);
+  // A person removes the label; the next pass must allow one repair round.
+  state.labels = [];
+  assertEquals(await holdPersistentFindings("o/r", 8394, "abc123", gh), false);
+  assertEquals(state.labels, []);
+  assertEquals(state.comments.length, 1);
 });
 
 Deno.test("a PR still making progress is not held", async () => {
-  const { gh, writes } = fakeGh(STUCK_REVIEWS.slice(0, 2));
+  const { gh, state } = fakePr("o/r", 1, STUCK_REVIEWS.slice(0, 2));
   assertEquals(await holdPersistentFindings("o/r", 1, "abc123", gh), false);
-  assertEquals(writes.length, 0);
+  assertEquals(state, { labels: [], comments: [] });
 });
 
-Deno.test("a hold a person released on this head allows one more round", async () => {
-  const { gh, writes } = fakeGh(STUCK_REVIEWS, [{
-    body: `${PERSISTENT_FINDING_HOLD_MARKER} head=abc123 -->`,
-  }]);
-  assertEquals(await holdPersistentFindings("o/r", 1, "abc123", gh), false);
-  assertEquals(writes.length, 0);
+Deno.test("a failed label write surfaces as an error", async () => {
+  const { gh } = fakePr("o/r", 1, STUCK_REVIEWS);
+  const failing = (args: string[]) =>
+    args[1]!.endsWith("/labels")
+      ? Promise.reject(new Error("HTTP 502"))
+      : gh(args);
+  let error: unknown;
+  try {
+    await holdPersistentFindings("o/r", 1, "abc123", failing);
+  } catch (e) {
+    error = e;
+  }
+  assertEquals((error as Error).message, "HTTP 502");
 });
 
 Deno.test("a blocked verdict is recorded and never becomes a gap", () => {

@@ -832,9 +832,7 @@ export async function holdPersistentFindings(
   if (!Array.isArray(reviews) || !reviews.every(Array.isArray)) {
     throw new Error("Invalid review response");
   }
-  const stuck = persistentEarlierFindings(
-    (reviews.flat() as Review[]).map((review) => review.body),
-  );
+  const stuck = persistentEarlierFindings(reviews.flat() as Review[]);
   if (stuck.length === 0) return false;
   const marker = `${PERSISTENT_FINDING_HOLD_MARKER} head=${head} -->`;
   const comments = JSON.parse(

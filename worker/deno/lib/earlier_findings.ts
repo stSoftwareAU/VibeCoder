@@ -132,29 +132,41 @@ export function reviewRepairFindings(body: string): string[] {
  */
 export const PERSISTENT_FINDING_REVIEWS = 2;
 
+/** A review as the persistence count needs it: its decision and its text. */
+export interface ReviewForPersistence {
+  state?: string | null;
+  body?: string | null;
+}
+
 /**
- * Original findings carried forward as gaps in at least `threshold` reviews.
+ * Original findings the latest review still carries, after being carried
+ * forward as gaps in at least `threshold` consecutive reviews.
  *
  * A finding that survives push after push is one the worker cannot resolve on
  * this branch: it needs work owned by another issue, an owner decision, or
  * scope the worker cannot reach. Repairing it again only burns time and
- * tokens, so the babysitter hands the PR to a person instead. The count reads
- * the PR's own review history, so every fleet host reaches the same answer.
+ * tokens, so the babysitter stops instead. A review that no longer carries a
+ * finding (fixed, or superseded by an approval) ends its streak, so a finding
+ * resolved earlier never holds a later round. Plain comments are not review
+ * decisions and neither extend nor end a streak. The count reads the PR's own
+ * review history, oldest first, so every fleet host reaches the same answer.
  */
 export function persistentEarlierFindings(
-  bodies: readonly (string | null | undefined)[],
+  reviews: readonly ReviewForPersistence[],
   threshold = PERSISTENT_FINDING_REVIEWS,
 ): string[] {
-  const counts = new Map<string, number>();
-  for (const body of bodies) {
-    if (!body) continue;
+  let streaks = new Map<string, number>();
+  for (const review of reviews) {
+    if (review.state === "COMMENTED" || review.state === "PENDING") continue;
     const carried = new Set<string>();
-    for (const finding of extractEarlierFindings(body)) {
+    for (const finding of extractEarlierFindings(review.body ?? "")) {
       if (GAP_TEXT_HEAD.test(finding)) carried.add(repairFindingText(finding));
     }
-    for (const text of carried) counts.set(text, (counts.get(text) ?? 0) + 1);
+    const next = new Map<string, number>();
+    for (const text of carried) next.set(text, (streaks.get(text) ?? 0) + 1);
+    streaks = next;
   }
-  return [...counts].filter(([, n]) => n >= threshold).map(([text]) => text)
+  return [...streaks].filter(([, n]) => n >= threshold).map(([text]) => text)
     .sort();
 }
 
