@@ -130,8 +130,8 @@ Behaviour of each job:
   stays read-only. A repository with no committed `Cargo.lock`, and a scheduled
   run, still run plain `cargo audit` in the `audit` job, which reports every
   advisory. The template's scheduled `track` job (the only one with
-  `issues: write`) tracks every advisory in the lockfile, so exposure a pull
-  request passes is always tracked: it files one issue per advisory and crate
+  `issues: write`) tracks every advisory in the lockfile when a scheduled run's scan succeeds, so
+  exposure a pull request passes is tracked at that run: it files one issue per advisory and crate
   under the same `vibe-advisory-track` marker, updates it, promotes it to
   `actionable` when `cargo audit` lists a patched version, closes a duplicate
   into the oldest issue and closes an issue whose advisory is gone. It trusts

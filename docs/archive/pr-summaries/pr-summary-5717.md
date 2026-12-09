@@ -170,8 +170,9 @@ flowchart TD
 - **partial** — A published patched version is not necessarily a suitable fix —
   evidence: `worker/deno/tests/advisory_fix_suitability_test.ts` (earlier PRs) —
   reviewer: partial — reason: VibeCoder's commands judge age, compatibility and
-  the security-fix exemption; the fleet `cargo-audit` template judges neither
-  fix suitability nor minimum age.
+  the security-fix exemption; the fleet `cargo-audit` template's pull request
+  job judges neither fix suitability nor minimum age; its scheduled `track` job
+  records whether `cargo audit` lists a patched version, not its minimum age.
 - **partial** — First reconcile the standards and agree any numerical
   remediation deadlines with the owner — evidence: `CODING-STANDARDS.md`,
   `docs/ADVISORY-LIFECYCLE.md` — reviewer: partial — reason: the standards are
@@ -219,8 +220,8 @@ flowchart TD
   - a test for every branch outcome, no "how" or dummy tests;
   - Australian English in new prose; comments and `docs/ADVISORY-LIFECYCLE.md`
     match the code;
-  - the `SIMPLE-ON-PURPOSE:` marker is one line with an "upgrade when"
-    condition.
+  - any `SIMPLE-ON-PURPOSE:` marker is one line with an "upgrade when"
+    condition (the head's cargo-audit template carries none).
 
 ## Test Plan
 
@@ -282,7 +283,9 @@ flowchart TD
   advisory-qualify's cargoExposure" fails against `cd64f3460a`'s template.
 - Red on the previous head: with `cd64f3460a`'s template, the new test "a new
   path from a package that already reaches the crate fails" fails (the run exits
-  0), as do the edited key assertions: 6 failed, 15 passed.
+  0), as do the edited key assertions. The head test file has 34 tests: 34 passed,
+  0 failed on the head's template, and 15 passed, 19 failed against
+  `cd64f3460a`'s template (many of those failures cover the later `track` job).
 - `./quality.sh < /dev/null` on head `fffe5922a1`: passed (deno tests 1244.2s);
   config integration and checkov were skipped on this host. The worker re-runs
   the quality gate on the edge-keyed head.
