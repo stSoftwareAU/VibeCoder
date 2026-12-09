@@ -175,6 +175,43 @@ Deno.test("unchanged exposure with a suitable fix passes as a not-yet-due tracke
   );
 });
 
+Deno.test("the emergency override in the base deno.json makes a too-young fix suitable; without it the fix is too young", async () => {
+  const files = (config: string) => ({
+    "base/deno.lock": lock(["lodash@4.17.20"]),
+    "cand/deno.lock": lock(["lodash@4.17.20"]),
+    "deno.json": config,
+  });
+  const times = { "4.17.21": "2026-12-02T12:00:00.000Z" };
+  const run = (config: string) =>
+    runAdvisoryQualify(
+      OPTIONS,
+      makeDeps(files(config), fakeOsv(HITS, 200, FIXABLE_VULN), {}, times),
+    );
+  const youngMessage = [
+    "advisory-qualify verdict: pass",
+    `tracked risk (passes, not a clean scan): npm:lodash ${GHSA} 4.17.20 — no suitable fix: too-young, candidate 4.17.21 published 2026-12-02T12:00:00.000Z, eligible 2026-12-03T12:00:00.000Z`,
+  ].join("\n");
+  const without = await run(JSON.stringify({ minimumDependencyAge: "P1D" }));
+  assertEquals(without.success, true);
+  assertEquals(without.message, youngMessage);
+  const override = await run(JSON.stringify({
+    minimumDependencyAge: { age: "P1D", exclude: ["npm:lodash"] },
+  }));
+  assertEquals(override.success, true);
+  assertEquals(
+    override.message,
+    [
+      "advisory-qualify verdict: pass",
+      `tracked risk (passes, not a clean scan): npm:lodash ${GHSA} 4.17.20 — suitable fix 4.17.21 available, not yet due — no remediation deadline is defined by policy; the tracking issue is promoted to actionable`,
+    ].join("\n"),
+  );
+  const otherPackage = await run(JSON.stringify({
+    minimumDependencyAge: { age: "P1D", exclude: ["npm:other-pkg"] },
+  }));
+  assertEquals(otherPackage.success, true);
+  assertEquals(otherPackage.message, youngMessage);
+});
+
 Deno.test("a registry outage fails the gate naming the cause", async () => {
   const files = {
     "base/deno.lock": lock(["lodash@4.17.20"]),

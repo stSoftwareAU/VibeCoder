@@ -157,6 +157,13 @@ is a deliberate, recorded exception, not a routine merge.
   For a Deno dep, add the package glob to the `deno.json` `minimumDependencyAge`
   `exclude` list with the same emergency comment instead.
 
+  Once that change merges, the advisory gate and tracker (see
+  [advisory lifecycle](ADVISORY-LIFECYCLE.md)) see the package's minimum age as
+  0. Its fixed release then counts as a suitable fix, and the advisory's
+  tracking issue is promoted to actionable rather than deferred. The PR's own
+  edit to the glob does not qualify that PR, because the gate reads the base
+  branch's `deno.json`. Cargo has no per-crate override in these checks.
+
 **After the upgrade.** Record the bypass in the [SECURITY.md](../SECURITY.md)
 "Known upstream advisories" entry (CVE id, active-exploitation evidence,
 approving maintainer, date) and **revert** any temporary `minimumReleaseAge: "0"`
