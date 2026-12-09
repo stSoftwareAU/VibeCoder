@@ -7,8 +7,8 @@
  * request, even after an agent had already proved that no eligible dependency
  * graph exists. The agent is asked to declare that proof as one
  * `vibe-dependency-age:` line in its `.pr_response_message`; this ledger
- * stores the verdict, per repo + dependency + version + a fingerprint of the
- * failure's normalised age-failure lines, until its earliest eligibility
+ * stores the verdict, per repo + base branch + dependency + version + a
+ * fingerprint of the failure's normalised age-failure lines, until its earliest eligibility
  * passes. The fingerprint masks log timestamps, dates and pnpm's relative
  * "released N hours ago", so the same failure repeated on later pull requests
  * or runs stands down without an agent run. A material change (a different
@@ -57,8 +57,7 @@ export interface DependencyIncident extends DependencyAgeVerdict {
    * could be read. A later lookup asks whether the base has since changed a
    * dependency manifest, lockfile, age configuration or workflow; if so it is
    * stale and the failure is rechecked even when the resolver prints the same
-   * lines. Absent when the head could not be read: the fingerprint still
-   * applies, only the base recheck is unavailable.
+   * lines. A record without a base commit cannot suppress a scoped repair.
    */
   baseSha?: string;
   /** The base branch `baseSha` was read from. */
@@ -155,10 +154,9 @@ export function baseDependencyChangeCheck(
 ): BaseDependencyChangeCheck | undefined {
   if (baseRef === undefined || !safeBaseRef(baseRef)) return undefined;
   return async (baseSha, recordedBaseRef) => {
-    // A record proven against another base branch is not compared: the two
-    // branches always differ, so comparing would recheck every cycle.
+    // A verdict for a different branch does not qualify this base.
     if (recordedBaseRef !== undefined && recordedBaseRef !== baseRef) {
-      return false;
+      return true;
     }
     if (!COMMIT_SHA.test(baseSha)) {
       throw new Error("recorded base commit is not a commit SHA");
@@ -297,9 +295,9 @@ function unexpired(
 /**
  * Record a verdict. Refused (nothing written) when the date is already past
  * or beyond {@link MAX_INCIDENT_HORIZON_MS}, or when `ageSignalText` carries
- * no age-failure line. An open record for the same repo + dependency + version
- * + signal fingerprint is kept, but when a new `baseSha` is given it is
- * moved to that base with the new date and detail (the verdict was re-proved
+ * no age-failure line. An open record for the same repo + base branch +
+ * dependency + version + signal fingerprint is kept, but when a new
+ * `baseSha` is given it is moved to that base with the new date and detail (the verdict was re-proved
  * after a base change, so the next lookup compares against the new base). A
  * different fingerprint is a separate entry.
  */
@@ -334,7 +332,9 @@ export async function recordDependencyIncident(
   const open = read.kind === "ok" ? unexpired(read.entries, nowMs) : [];
   const existing = open.find((e) =>
     e.repo === repo && e.dependency === verdict.dependency &&
-    e.version === verdict.version && e.signalFingerprint === signalFingerprint
+    e.version === verdict.version &&
+    e.signalFingerprint === signalFingerprint &&
+    e.baseRef === (baseSha === undefined ? undefined : baseRef)
   );
   if (existing !== undefined) {
     if (baseSha !== undefined && existing.baseSha !== baseSha) {
@@ -399,6 +399,7 @@ function mentionsToken(text: string, dependency: string): boolean {
  * but has a different fingerprint is a material change and is not matched, so
  * the failure is rechecked. Records without a fingerprint (written before it
  * existed) are ignored, never matched, so the failure is diagnosed afresh.
+ * Scoped lookups require a recorded base commit and the same base branch.
  * A matched record that carries a `baseSha` is also not returned when
  * `baseChanged` reports (or rejects, failing open) that the base branch has
  * changed a dependency-resolution input since then: a material base change is
@@ -412,6 +413,7 @@ export async function findOpenDependencyIncident(
   nowMs: number,
   logger?: Logger,
   baseChanged?: BaseDependencyChangeCheck,
+  baseRef?: string,
 ): Promise<DependencyIncident | null> {
   const read = await readLedger(stateDir);
   if (read.kind === "corrupt") {
@@ -435,12 +437,15 @@ export async function findOpenDependencyIncident(
   }
   const fingerprint = await dependencyAgeSignalFingerprint(ageSignalText);
   const byDependency = open.filter((e) =>
-    e.repo === repo && mentionsToken(ageSignalText, e.dependency)
+    e.repo === repo && e.baseRef === baseRef &&
+    mentionsToken(ageSignalText, e.dependency)
   );
   const matched = byDependency.find((e) => e.signalFingerprint === fingerprint);
   if (matched !== undefined) {
     if (matched.baseSha === undefined || baseChanged === undefined) {
-      return matched;
+      return baseRef === undefined && baseChanged === undefined
+        ? matched
+        : null;
     }
     let changed: boolean;
     try {
