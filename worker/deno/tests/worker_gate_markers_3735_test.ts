@@ -7,13 +7,16 @@
  * Uses Australian English spelling (behaviour, recognised, etc.).
  */
 
-import { assert, assertEquals } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { classifyCodingFailure } from "../lib/coding_failure_ladder.ts";
 import {
+  AGENT_GH_TOKEN_MINT_FAILED_MARKER,
   DEADLINE_BOUND_TIMEOUT_MARKER,
   detectFailureCategory,
   type FailureCategory,
   getFailureCategoryDisplay,
+  getFailureDiagnosis,
+  getFailureDiagnosisOneliner,
   isWorkerGateCategory,
   isWorkerGateFailureRecord,
   PRE_PUSH_LOOKUP_FAILED_MARKER,
@@ -339,6 +342,34 @@ Deno.test("WORKER_GATE_MARKERS - the lookup-failed marker is deliberately not re
   assertEquals(
     detectFailureCategory(`${PRE_PUSH_LOOKUP_FAILED_MARKER}: x`),
     "push_failure",
+  );
+});
+
+const MINT_CAUSE =
+  "could not mint a GitHub token scoped to o/r. Cause: GitHub returned 403: " +
+  "You have exceeded a secondary rate limit; request timed out. TypeError: x";
+
+Deno.test("AGENT_GH_TOKEN_MINT_FAILED_MARKER - a refused mint is token_scope, not the rate limit or timeout its quoted cause names (Issue #5879)", () => {
+  assertEquals(workerGateCategoryOf(AGENT_GH_TOKEN_MINT_FAILED_MARKER), null);
+  assertEquals(
+    detectFailureCategory(
+      `${AGENT_GH_TOKEN_MINT_FAILED_MARKER} ${MINT_CAUSE}`,
+    ),
+    "token_scope",
+  );
+  // Control: the same quoted cause without the worker-written marker is
+  // classified by the free-text rules.
+  assertEquals(detectFailureCategory(MINT_CAUSE), "timeout");
+});
+
+Deno.test("AGENT_GH_TOKEN_MINT_FAILED_MARKER - the token_scope diagnosis text covers a token that could not be minted (Issue #5879)", () => {
+  assertStringIncludes(
+    getFailureDiagnosis("token_scope"),
+    "could not mint the agent's GitHub App token",
+  );
+  assertStringIncludes(
+    getFailureDiagnosisOneliner("token_scope"),
+    "could not mint the agent's GitHub token",
   );
 });
 

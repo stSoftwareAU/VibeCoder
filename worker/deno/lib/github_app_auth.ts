@@ -29,7 +29,27 @@ import { defaultLogger } from "./logger.ts";
 import { fetchWithTimeout } from "./subprocess_timeout.ts";
 
 /** Timeout for GitHub API fetch calls: 30 seconds. */
-export const GITHUB_API_TIMEOUT_MS = 30_000;
+const GITHUB_API_TIMEOUT_MS = 30_000;
+
+/** Headers GitHub's REST API expects on every call (Accept and API version). */
+export const GITHUB_API_HEADERS: Readonly<Record<string, string>> = {
+  Accept: "application/vnd.github+json",
+  "X-GitHub-Api-Version": "2022-11-28",
+};
+
+/**
+ * Send one request to GitHub. The timeout applies only to the real `fetch`; an
+ * injected function is called as given.
+ */
+export function githubApiRequest(
+  fetchFn: FetchFn,
+  url: string,
+  init: RequestInit,
+): Promise<Response> {
+  return fetchFn === globalThis.fetch
+    ? fetchWithTimeout(url, init, GITHUB_API_TIMEOUT_MS)
+    : fetchFn(url, init);
+}
 
 /** Max characters of a token-exchange error body kept in the thrown message. */
 const TOKEN_EXCHANGE_ERROR_BODY_LIMIT = 400;
@@ -252,8 +272,7 @@ export async function getInstallationToken(
 
   const headers: Record<string, string> = {
     Authorization: `Bearer ${jwt}`,
-    Accept: "application/vnd.github+json",
-    "X-GitHub-Api-Version": "2022-11-28",
+    ...GITHUB_API_HEADERS,
   };
 
   // A caller that asked for a scope but named no repository wants a token that
@@ -292,9 +311,7 @@ export async function getInstallationToken(
     ...(body === undefined ? {} : { body }),
   };
 
-  const response = fetchFn === globalThis.fetch
-    ? await fetchWithTimeout(url, fetchInit, GITHUB_API_TIMEOUT_MS)
-    : await fetchFn(url, fetchInit);
+  const response = await githubApiRequest(fetchFn, url, fetchInit);
 
   if (response.status !== 201) {
     const body = await response.text();

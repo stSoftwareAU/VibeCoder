@@ -35,11 +35,11 @@ import {
   type FetchFn,
   generateAppJWT,
   getInstallationToken,
-  GITHUB_API_TIMEOUT_MS,
+  GITHUB_API_HEADERS,
+  githubApiRequest,
   isGitHubAppConfigured,
 } from "./github_app_auth.ts";
 import { redactSecrets } from "./secret_redaction.ts";
-import { fetchWithTimeout } from "./subprocess_timeout.ts";
 
 /** Environment variable that names the agent's token file (Issue #5879). */
 export const AGENT_GH_TOKEN_FILE_ENV = "VIBE_AGENT_GH_TOKEN_FILE";
@@ -91,12 +91,6 @@ const DEFAULT_RETRY_DELAYS_MS: readonly number[] = [30_000, 60_000, 120_000];
 /** Default wait between read-only checks of the held token (Issue #5879). */
 const DEFAULT_PROBE_INTERVAL_MS = 5 * 60_000;
 
-/** Headers sent on every GitHub call made by this module. */
-const GITHUB_HEADERS: Readonly<Record<string, string>> = {
-  Accept: "application/vnd.github+json",
-  "X-GitHub-Api-Version": "2022-11-28",
-};
-
 /** Injectable clock, so tests can fire refresh timers by hand. */
 export interface RunCredentialClock {
   now(): number;
@@ -140,18 +134,6 @@ export interface RunCredentialOptions {
   retryDelaysMs?: readonly number[];
   /** Wait between read-only checks of the held token; default 5 minutes. */
   probeIntervalMs?: number;
-}
-
-/** A live run credential. */
-export interface RunCredential {
-  /** Absolute path of the token file the agent reads. */
-  readonly tokenFile: string;
-  /** The token currently in the file, or undefined once none is held. */
-  currentToken(): string | undefined;
-  /** Run one refresh attempt-series now; true when a fresh token is in place. */
-  refresh(): Promise<boolean>;
-  /** Stop refreshing, remove the file and revoke every token issued. */
-  stop(): Promise<void>;
 }
 
 /** The default clock: wall time and real timers that never hold the process. */
@@ -285,10 +267,11 @@ async function writeTokenFileAtomic(
 type AttemptResult = { ok: true } | { ok: false; cause: string };
 
 /**
- * One run's credential: the rotation state machine behind
+ * A live run credential: the rotation state machine behind
  * {@link startRunCredential}.
  */
-class RunCredentialImpl implements RunCredential {
+export class RunCredential {
+  /** Absolute path of the token file the agent reads. */
   readonly tokenFile: string;
   readonly #repository: string;
   readonly #ceiling: Readonly<Record<string, string>>;
@@ -301,6 +284,8 @@ class RunCredentialImpl implements RunCredential {
   readonly #minted = new Set<string>();
   /** Accepted tokens, revoked when the credential stops. */
   readonly #issued: string[] = [];
+  /** Permissions of the first accepted token: the ceiling for every later one. */
+  #firstGranted: Readonly<Record<string, string>> | undefined;
   #current: { token: string; expiresAt: Date; revoked?: boolean } | undefined;
   #refreshTimer: number | undefined;
   #removalTimer: number | undefined;
@@ -326,16 +311,18 @@ class RunCredentialImpl implements RunCredential {
     this.#clock = deps.clock ?? defaultClock();
   }
 
-  /** The first mint: throws on failure, leaving no file behind. */
+  /** Mint the first token: throws on failure, leaving no file behind. */
   async start(): Promise<void> {
     const result = await this.#attemptOnce();
     if (!result.ok) throw new Error(result.cause);
   }
 
+  /** The token currently in the file, or undefined once none is held. */
   currentToken(): string | undefined {
     return this.#current?.token;
   }
 
+  /** Run one refresh attempt-series now; true when a fresh token is in place. */
   refresh(): Promise<boolean> {
     if (this.#stopped) return Promise.resolve(false);
     this.#inFlight ??= this.#runSeries().finally(() => {
@@ -344,6 +331,7 @@ class RunCredentialImpl implements RunCredential {
     return this.#inFlight;
   }
 
+  /** Stop refreshing, remove the file and revoke every token issued. */
   stop(): Promise<void> {
     this.#stopping ??= this.#stopNow();
     return this.#stopping;
@@ -389,7 +377,9 @@ class RunCredentialImpl implements RunCredential {
     try {
       verifyRunToken(minted, {
         repository: this.#repository,
-        ceiling: this.#ceiling,
+        // Once a token is accepted, no later one may be wider than it, even
+        // if the installation has since gained permissions the role allows.
+        ceiling: this.#firstGranted ?? this.#ceiling,
         nowMs: this.#clock.now(),
       });
     } catch (err) {
@@ -416,6 +406,7 @@ class RunCredentialImpl implements RunCredential {
     }
 
     this.#current = { token: minted.token, expiresAt: minted.expiresAt };
+    this.#firstGranted ??= { ...minted.permissions };
     this.#issued.push(minted.token);
     this.#clearRemoval();
     this.#scheduleRefresh(minted.expiresAt);
@@ -644,7 +635,7 @@ export async function startRunCredential(
   opts: RunCredentialOptions,
   deps: RunCredentialDeps,
 ): Promise<RunCredential> {
-  const credential = new RunCredentialImpl(opts, deps);
+  const credential = new RunCredential(opts, deps);
   await credential.start();
   return credential;
 }
@@ -662,11 +653,11 @@ export async function revokeInstallationToken(
   const init: RequestInit = {
     method: "DELETE",
     headers: {
-      ...GITHUB_HEADERS,
+      ...GITHUB_API_HEADERS,
       Authorization: `Bearer ${token}`,
     },
   };
-  const response = await githubRequest(
+  const response = await githubApiRequest(
     fetchFn,
     "https://api.github.com/installation/token",
     init,
@@ -692,12 +683,12 @@ export async function probeInstallationToken(
 ): Promise<TokenProbeResult> {
   let response: Response;
   try {
-    response = await githubRequest(
+    response = await githubApiRequest(
       fetchFn,
       "https://api.github.com/installation/repositories?per_page=1",
       {
         method: "GET",
-        headers: { ...GITHUB_HEADERS, Authorization: `Bearer ${token}` },
+        headers: { ...GITHUB_API_HEADERS, Authorization: `Bearer ${token}` },
       },
     );
   } catch (err) {
@@ -748,12 +739,12 @@ export function productionRunTokenMinter(cfg: {
     }
     const jwt = await generateAppJWT(cfg.appId, pem);
 
-    const installation = await githubRequest(
+    const installation = await githubApiRequest(
       fetchFn,
       `https://api.github.com/app/installations/${cfg.installationId}`,
       {
         method: "GET",
-        headers: { ...GITHUB_HEADERS, Authorization: `Bearer ${jwt}` },
+        headers: { ...GITHUB_API_HEADERS, Authorization: `Bearer ${jwt}` },
       },
     );
     if (installation.status !== 200) {
@@ -929,18 +920,4 @@ export async function provisionAgentGhCredential(input: {
       return stopping;
     },
   };
-}
-
-/**
- * Send one request to GitHub. The timeout applies only to the real `fetch`, as
- * in `github_app_auth.ts`; an injected function is called as given.
- */
-function githubRequest(
-  fetchFn: FetchFn,
-  url: string,
-  init: RequestInit,
-): Promise<Response> {
-  return fetchFn === globalThis.fetch
-    ? fetchWithTimeout(url, init, GITHUB_API_TIMEOUT_MS)
-    : fetchFn(url, init);
 }

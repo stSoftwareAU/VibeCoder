@@ -18,6 +18,7 @@ import {
   seedClaimedIssueGuard,
   withClaimedIssueGuardContext,
 } from "../lib/claimed_issue_guard.ts";
+import { detectFailureCategory } from "../lib/failure_diagnosis.ts";
 import { runClaudeWithTimeout } from "../lib/claude_runner.ts";
 import type { EnvLookup } from "../lib/env_lookup.ts";
 import {
@@ -192,6 +193,12 @@ Deno.test({
                 assertStringIncludes(
                   result.error.message,
                   "[AGENT_GH_TOKEN_MINT_FAILED]",
+                );
+                // The real message opens with the worker-written marker, so the
+                // quoted GitHub text cannot steer the category.
+                assertEquals(
+                  detectFailureCategory(result.error.message),
+                  "token_scope",
                 );
                 // The refusal happens before the spawn, so the stub never ran.
                 assertEquals(await exists(`${stub.dir}/${RAN_MARKER}`), false);

@@ -299,6 +299,52 @@ Deno.test("a wider token at refresh is never written, the old token stays, and t
   });
 });
 
+Deno.test("a refreshed token wider than the first, though inside the role ceiling, is never written and is revoked", async () => {
+  await withTempDir(async (dir) => {
+    const clock = new FakeClock(START);
+    const revoked: string[] = [];
+    const warnings: string[] = [];
+    const grants = [
+      { contents: "read", metadata: "read" },
+      { contents: "write", metadata: "read" },
+    ];
+    let minted = 0;
+
+    const cred = await startRunCredential({
+      dir,
+      repository: REPO,
+      retryDelaysMs: [],
+    }, {
+      mint: () => {
+        const n = minted++;
+        return Promise.resolve({
+          token: `ghs_test_${n + 1}`,
+          expiresAt: new Date(clock.now() + HOUR),
+          permissions: grants[n],
+          repositories: [REPO],
+        });
+      },
+      revoke: (token) => {
+        revoked.push(token);
+        return Promise.resolve();
+      },
+      clock,
+      warn: (message) => warnings.push(message),
+    });
+
+    const refreshed = await cred.refresh();
+    assertEquals(refreshed, false);
+    assertEquals(await Deno.readTextFile(cred.tokenFile), "ghs_test_1\n");
+    assertEquals(cred.currentToken(), "ghs_test_1");
+    assertEquals(revoked, ["ghs_test_2"]);
+    assertEquals(warnings.length, 1);
+    assertStringIncludes(warnings[0]!, "contents: write");
+    assert(!warnings[0]!.includes("ghs_test_"));
+
+    await cred.stop();
+  });
+});
+
 Deno.test("concurrent credentials: stopping one revokes only its tokens and leaves the other's file intact", async () => {
   await withTempDir(async (dir) => {
     const keyPath = await keyFile(dir);
