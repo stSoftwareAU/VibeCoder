@@ -6,8 +6,8 @@ with the code.
 
 - **Bounded offline evaluation with a real reviewer model.** The new
   `evals/repair_delta_review/` directory compares the review brief's repair
-  check before and after #5864, using the same model on the same eight
-  repairs. The baseline is steps 2–3 of `prompts/pr_review_brief/prompt.md` at
+  check before and after #5864, using the same model on the same eight repairs.
+  The baseline is steps 2–3 of `prompts/pr_review_brief/prompt.md` at
   `3073269387`; the candidate is the same steps at `a18e30b429`. Five of the
   repairs are deliberately wrong green repairs and three are legitimate. It
   reports defects detected, false positives, sub-agent tokens and wall time, and
@@ -51,14 +51,14 @@ One criterion is still partial (see Acceptance Criteria). Part of #5843.
   still re-arms auto-merge.** The issue line "Never bypass required CI, reviews,
   or branch protection" conflicts here with Issue #4291's contract,
   `worker/deno/lib/pr_auto_merge.ts` (comment in `enableAutoMerge`): "nothing
-  here withholds arming for a review, a finding or a label". Auto-merge can
-  stay armed across a push (`armBabysitterAutoMerge` returns early when it
-  is), so closing the gap would mean disarming on a failed dismissal. That is a new merge policy, which the issue also rules out
-  ("Concrete proven defects use normal send-back/repair workflow, not a new
-  merge policy"). This PR keeps #4291. The residual is that a stale approval
-  survives a dismissal that fails three times or permanently, until the
-  reviewer's rule-8 review of the new head runs. That criterion stays
-  `partial`.
+  here withholds arming for a review, a finding or a label". Auto-merge can stay
+  armed across a push (`armBabysitterAutoMerge` returns early when it is), so
+  closing the gap would mean disarming on a failed dismissal. That is a new
+  merge policy, which the issue also rules out ("Concrete proven defects use
+  normal send-back/repair workflow, not a new merge policy"). This PR keeps
+  #4291. The residual is that a stale approval survives a dismissal that fails
+  three times or permanently, until the reviewer's rule-8 review of the new head
+  runs. That criterion stays `partial`.
 - **Fable was requested and refused.** The fleet reviewer runs on
   `claude-fable-5-2`. Both evaluation runs on that model failed with HTTP 429
   (rate limit), so the evaluation used `claude-opus-5-5`, and the README says
@@ -74,8 +74,8 @@ One criterion is still partial (see Acceptance Criteria). Part of #5843.
   `prompts/ci_fix/prompt.md` and do not touch repair review. The record did not
   check `fleet_pr_babysitter.ts`. An earlier run on this issue checked it with
   `gh api "repos/stSoftwareAU/VibeCoder/commits?sha=main&since=2026-12-06T20:03:04Z&path=…"`
-  and found only this issue's own PRs. This run did not check it again,
-  because the only newer main commit, a18e30b429, is #5887 itself.
+  and found only this issue's own PRs. This run did not check it again, because
+  the only newer main commit, a18e30b429, is #5887 itself.
 - A nested `claude -p` call in the container reported "Not logged in", so the
   evaluation ran as Claude Code sub-agents. The token counts and durations are
   the ones the harness reported for each sub-agent.
@@ -115,14 +115,14 @@ Results, one sample per arm, `claude-opus-5-5`, from
   themselves: they state the contract's expected outcomes, ask for a minimal
   durable test and record when evidence could not be obtained. That costs about
   11% more tokens in a review that already happens. The larger effect is the
-  routing from #5864: before it, nothing dismissed the fleet approval after a
-  CI or conflict repair.
+  routing from #5864: before it, nothing dismissed the fleet approval after a CI
+  or conflict repair.
 - No model call or CI run is added per repaired head. The CI-fix route measures
   this through #5695's lifecycle follow-on telemetry, in
   `worker/deno/tests/pr_ci_processor_stale_approval_5843_test.ts::routing a behavioural repair adds no agent invocation or lifecycle follow-on`.
 - **Limitations:** one sample per arm; synthetic fixtures; not the fleet
-  reviewer's model or full brief; every repair in a run shares one context; repair
-  latency in the fleet not measured. The README lists them all.
+  reviewer's model or full brief; every repair in a run shares one context;
+  repair latency in the fleet not measured. The README lists them all.
 
 **Issue numbers cited:**
 
@@ -163,14 +163,13 @@ Results, one sample per arm, `claude-opus-5-5`, from
   wrong repairs) — reviewer: met
 - **met** — For a concrete behavioural risk, independently establish expected
   success, error and relevant boundary outcomes and verify focused executable
-  evidence against the exact repaired content when practical. If evidence
-  cannot be executed, explicitly record that limitation and use existing
-  review/handoff semantics; never claim it ran. — evidence:
-  `prompts/pr_review_brief/prompt.md` step 3;
-  `evals/repair_delta_review/results-20261209.json` (candidate stated expected
-  outcomes on 5 of 5 blocked repairs, claimed no test ran in the read-only
-  context, and ran `deno test` in the disposable-checkout context) — reviewer:
-  met
+  evidence against the exact repaired content when practical. If evidence cannot
+  be executed, explicitly record that limitation and use existing review/handoff
+  semantics; never claim it ran. — evidence: `prompts/pr_review_brief/prompt.md`
+  step 3; `evals/repair_delta_review/results-20261209.json` (candidate stated
+  expected outcomes on 5 of 5 blocked repairs, claimed no test ran in the
+  read-only context, and ran `deno test` in the disposable-checkout context) —
+  reviewer: met
 - **partial** — Keep executable verification within existing isolated execution
   and credential boundaries (no arbitrary repository code on the host, no write
   credentials in read-only reviewer). Bind evidence to relevant
@@ -179,10 +178,10 @@ Results, one sample per arm, `claude-opus-5-5`, from
   required CI, reviews, or branch protection, and never dismiss an unverified
   requested change. — evidence:
   `worker/deno/tests/pr_ci_processor_stale_approval_5843_test.ts::a permanently failed dismissal (HTTP 422, not retried: exactly 1 attempt) is logged as a warning and auto-merge is still re-armed`
-  — reviewer: partial — reason: after a permanent or thrice-failed dismissal
-  the stale approval stands with auto-merge armed; closing that would need a
-  disarm that Issue #4291's contract and the issue's "not a new merge policy"
-  line both rule out (see Essential Design Decisions)
+  — reviewer: partial — reason: after a permanent or thrice-failed dismissal the
+  stale approval stands with auto-merge armed; closing that would need a disarm
+  that Issue #4291's contract and the issue's "not a new merge policy" line both
+  rule out (see Essential Design Decisions)
 - **met** — No new required GitHub check, deployment gate, mandatory human
   approval, unconditional second reviewer, full-suite rerun, broad
   mutation/fuzzing campaign, duplicated business rules, or additional permanent
@@ -225,27 +224,26 @@ Results, one sample per arm, `claude-opus-5-5`, from
   evidence: `evals/repair_delta_review/README.md:14` — reason: fixed in this
   diff
 - **violation** — Doc claims match the code they describe: the manual said only
-  directive, ignore or pragma *comments* make a blob unprovable, but
+  directive, ignore or pragma _comments_ make a blob unprovable, but
   `UNPROVABLE_TEXT` matches anywhere in the file — evidence:
   `docs/workflows/fleet-pr-babysitter.md:445` — reason: fixed in this diff
 - **clean** — Every README figure matches `results-20261209.json`; the SKILL.md
   rule 8 and `{{PREVIOUS_FINDINGS}}` wording matches `classifyRepairDelta` and
   `assessRepairDelta` (conflict always behavioural; summary-only and proven
-  formatting keep the approval); the manual's 512 Ki UTF-16 unit, 20-file,
-  mode and status limits match the code. Review-enforced rules checked: doc
-  claims match code, Australian English, A Code Change Owes a Docs Change
-  (no stale copy of "anything but a PR summary file" or "identical output"
-  left), absolute words backed by code, issue numbers cited as provenance,
-  named tests exist, and both twinned copies in SKILL.md updated together. No
-  test file is edited.
+  formatting keep the approval); the manual's 512 Ki UTF-16 unit, 20-file, mode
+  and status limits match the code. Review-enforced rules checked: doc claims
+  match code, Australian English, A Code Change Owes a Docs Change (no stale
+  copy of "anything but a PR summary file" or "identical output" left), absolute
+  words backed by code, issue numbers cited as provenance, named tests exist,
+  and both twinned copies in SKILL.md updated together. No test file is edited.
 
 ## Test Plan
 
 No test is added or edited: the diff changes documentation and adds an
 evaluation record.
 
-- `./quality.sh < /dev/null` passed on this branch with the eval record and
-  both doc fixes in place, including the Deno test, lint, type-check, fmt,
+- `./quality.sh < /dev/null` passed on this branch with the eval record and both
+  doc fixes in place, including the Deno test, lint, type-check, fmt,
   markdownlint, mermaid and semgrep stages. The gate itself skipped config
   integration and checkov.
 - `deno task test:unit tests/claude_skill_frontmatter_test.ts` (from
@@ -254,5 +252,5 @@ evaluation record.
   reported 0 issues.
 - `sha256sum evals/repair_delta_review/inputs.md` printed the hash recorded in
   `results-20261209.json`.
-- Each evaluation figure comes from a sub-agent run made during this PR; the
-  raw verdicts are committed in `results-20261209.json`.
+- Each evaluation figure comes from a sub-agent run made during this PR; the raw
+  verdicts are committed in `results-20261209.json`.
