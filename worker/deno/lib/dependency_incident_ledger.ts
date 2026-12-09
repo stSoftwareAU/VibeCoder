@@ -7,8 +7,8 @@
  * request, even after an agent had already proved that no eligible dependency
  * graph exists. The agent is asked to declare that proof as one
  * `vibe-dependency-age:` line in its `.pr_response_message`; this ledger
- * stores the verdict, per repo + base branch + dependency + version + a fingerprint of the
- * failure's normalised age-failure lines, until its earliest eligibility
+ * stores the verdict, per repo + base branch + dependency + version + a
+ * fingerprint of the failure's normalised age-failure lines, until its earliest eligibility
  * passes. The fingerprint masks log timestamps, dates and pnpm's relative
  * "released N hours ago", so the same failure repeated on later pull requests
  * or runs stands down without an agent run. A material change (a different
@@ -296,8 +296,8 @@ function unexpired(
  * Record a verdict. Refused (nothing written) when the date is already past
  * or beyond {@link MAX_INCIDENT_HORIZON_MS}, or when `ageSignalText` carries
  * no age-failure line. An open record for the same repo + base branch +
- * dependency + version + signal fingerprint is kept, but when a new `baseSha` is given it is
- * moved to that base with the new date and detail (the verdict was re-proved
+ * dependency + version + signal fingerprint is kept, but when a new
+ * `baseSha` is given it is moved to that base with the new date and detail (the verdict was re-proved
  * after a base change, so the next lookup compares against the new base). A
  * different fingerprint is a separate entry.
  */

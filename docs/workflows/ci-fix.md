@@ -613,7 +613,7 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   finds no eligible graph, the agent ends `.pr_response_message` with
   `vibe-dependency-age: <dependency> <version>; eligible alternatives
   exhausted; earliest eligibility <ISO-8601 UTC>`.
-  The worker records one incident per repository, dependency, version and
+  The worker records one incident per repository, base branch, dependency, version and
   fingerprint of the failure's normalised age-failure lines (log timestamps,
   ISO dates, JavaScript `Date.toString()` dates and pnpm's relative
   "released N hours ago" are masked) in
