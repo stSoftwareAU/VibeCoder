@@ -73,7 +73,7 @@ flowchart LR
   in step). No binary and no runtime is an error.
 - **codeql** — GitHub default-setup CodeQL, read as the repository's **open
   code-scanning alerts** at every severity (the `alert-feed` idle task reads
-  only high/critical). A 403/404 (Code Security not enabled, or a token that
+  only high/critical code-scanning alerts). A 403/404 (Code Security not enabled, or a token that
   cannot read it) is an error with a hint; narrow `--sources` explicitly if
   the repository genuinely has no code scanning, and the report will say so.
 

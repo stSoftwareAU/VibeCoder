@@ -104,8 +104,9 @@ Behaviour of each job:
 
 ### Not done yet
 
-- The Dependabot alert feed does not feed this lifecycle: it reads high and
-  critical alerts only, and files its own `alert-feed` issue for any alert the
+- The Dependabot alert feed does not feed this lifecycle: it reads every open
+  alert at any of the four severities (low, medium, high, critical), and still
+  files its own `alert-feed` issue for any alert the
   lifecycle does not track. Only OSV (and `deno audit` on the schedule) feed the
   lifecycle.
 - VibeCoder itself has no `Cargo.lock`, so its own workflows list only the two
