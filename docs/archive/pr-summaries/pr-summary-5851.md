@@ -9,8 +9,10 @@ daily share volume. Distinctive values were reported wherever they reappeared,
 so every rebuilt resolution was refused. In a recorded-data file (`.json`,
 `.jsonl`, `.ndjson`, `.csv`, `.tsv`) a distinctive value now needs a contract
 match, as shorter values already did. A quoted JSON key bound to the fix's own
-name (`"SAFETY_CAP": 30840`) is now such a match, so a stale golden file is
-still caught. Closes #5851.
+name (`"SAFETY_CAP": 30840`) is now such a match when the fix's removed line
+comes from a file that is not recorded data, so a stale golden file is still
+caught then; a key on a removed line of a recorded-data file names no fix.
+Closes #5851.
 
 ## Spec
 
@@ -52,7 +54,8 @@ still caught. Closes #5851.
   name the fix does not own, so `"volume"`, `"quantity"` or `"open"` in a
   recording the base re-recorded names nothing. Trees the base passes that are
   now refused: a quoted key matching a binding in the fix's source line (the
-  `TIMEOUT_MS` case); no recorded-data tree is newly refused.
+  `TIMEOUT_MS` case, which refuses a `.json` recorded-data tree); no other
+  recorded-data tree is newly refused.
 - Assumption: a stale CSV golden with no names and no restated line is no longer
   reported. CSV rows carry no binding the guard can tie to the fix, and
   reporting every coincidental CSV number is the fault this issue records.
@@ -158,7 +161,7 @@ existing test was edited.
 - `deno test -A` over the ten delivered-fix suites
   (`worker/deno/tests/*delivered_fix*_5691_test.ts`) and the resolution-gate and
   milestone-gate suites (`milestone_resolution_gate_test.ts`,
-  `milestone_gate_wedge_test.ts`): 236 passed, 0 failed on this head.
+  `milestone_gate_wedge_test.ts`): 245 passed, 0 failed on this head.
   `deno fmt`, `deno lint` and `deno check` on the changed files passed.
 - `QUOTED_KEY_VALUE` has no overlapping quantifiers (`\s*:\s*"?` is split by a
   literal colon), like its sibling patterns; no hostile-input case was added.
