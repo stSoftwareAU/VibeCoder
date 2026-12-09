@@ -862,6 +862,79 @@ Deno.test("fleet backoff - a released body whose clone escalation comment came l
   assertEquals([...again.backedOff.keys()], [REPO]);
 });
 
+const RESTORED_AT = new Date(NOW * 1000).toISOString();
+const OLD_SECONDS = 25 * 3600;
+
+Deno.test("fleet backoff - a released tally put on hold again names the all-time count, not an in-window one", async () => {
+  // Two setup failures older than the 24 h window, then one inside it.
+  const h = statefulFleet([
+    ...ADMIN_REFUSALS(48),
+    event(
+      undefined,
+      "clone failed: repository unavailable",
+      "vibe-bot",
+      OLD_SECONDS,
+    ),
+    event(
+      undefined,
+      "clone failed: repository unavailable",
+      "vibe-bot",
+      OLD_SECONDS,
+    ),
+  ]);
+  assertEquals((await h.freshLookup()).released.get(REPO)?.outcome, "released");
+  const [late] = REPOSITORY_FAILURES(1);
+  h.stub.issues.get(99)!.comments.push({
+    author: late!.user.login,
+    body: late!.body,
+    createdAt: late!.created_at,
+  });
+  const held = await h.freshLookup();
+  assertEquals([...held.backedOff.keys()], [REPO]);
+  assertEquals(
+    h.body().split("\n\n")[1],
+    `**Backed off** at ${RESTORED_AT}: the released back-off holds again ` +
+      `because 3 repository or unknown fast failures are recorded on this ` +
+      `tally in all (threshold 3). Every host skips ${REPO} until this ` +
+      `issue is closed; the marker comments and the release record remain ` +
+      `as evidence.`,
+  );
+  assert(
+    !h.body().split("\n\n")[1]!.includes("across the fleet in the last"),
+    h.body(),
+  );
+  // The restored hold is not an ordinary back-off: a later lookup keeps it.
+  const again = await h.freshLookup();
+  assertEquals([...again.backedOff.keys()], [REPO]);
+  assertEquals([...again.released.keys()], []);
+});
+
+Deno.test("fleet backoff - a released tally held again by a clone escalation names that reason, not a failure count", async () => {
+  const h = statefulFleet(ADMIN_REFUSALS(48));
+  assertEquals((await h.freshLookup()).released.get(REPO)?.outcome, "released");
+  h.stub.issues.get(99)!.comments.push({
+    author: "vibe-bot",
+    body:
+      `<!-- needs-human-escalation: clone-corrupt-repeat:${REPO}:host-b -->\nrepeat corruption`,
+    createdAt: new Date((NOW - 10) * 1000).toISOString(),
+  });
+  const held = await h.freshLookup();
+  assertEquals([...held.backedOff.keys()], [REPO]);
+  assertEquals(
+    h.body().split("\n\n")[1],
+    `**Backed off** at ${RESTORED_AT}: the released back-off holds again ` +
+      `because a repeat clone corruption of ${REPO} is escalated on this ` +
+      `tally. Every host skips ${REPO} until this issue is closed; the ` +
+      `marker comments and the release record remain as evidence.`,
+  );
+  const explanation = h.body().split("\n\n")[1]!;
+  assert(!explanation.includes("0 fast failures"), explanation);
+  assert(!explanation.includes("action refusals can release"), explanation);
+  const again = await h.freshLookup();
+  assertEquals([...again.backedOff.keys()], [REPO]);
+  assertEquals([...again.released.keys()], []);
+});
+
 Deno.test("fleet backoff - a failed restore after a late threshold breach is recovered by the next lookup", async () => {
   const h = statefulFleet(ADMIN_REFUSALS(48), {
     beforeReleaseEdit: (stub) => {

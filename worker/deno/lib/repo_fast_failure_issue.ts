@@ -384,8 +384,7 @@ export function releasedTallyHolds(
 
 /**
  * The ordinary threshold back-off: the marker and its explanation put in
- * front of `body`. The tally writer and the lookup's restore of a released
- * tally both write it.
+ * front of `body`. The tally writer writes it with the in-window count.
  */
 export function formatTallyBackOffBody(
   repo: string,
@@ -404,6 +403,34 @@ export function formatTallyBackOffBody(
     `release this hold, which removes this back-off from the body and ` +
     `appends a release record quoting it; the marker comments and any ` +
     `such release record remain as evidence.` +
+    "\n\n" + body;
+}
+
+/**
+ * The back-off the fleet lookup writes back onto a released tally
+ * ({@link releasedTallyHolds}). Its explanation states what that decision
+ * used, in the order the decision and its warning use: a repeat clone
+ * corruption, else the all-time repository-or-unknown count against the
+ * threshold. It is never the ordinary threshold explanation, which counts
+ * failures inside the window, and carries no part of that shape, so
+ * {@link isOrdinaryTallyBackOff} is false and action refusals cannot lift it.
+ */
+export function formatRestoredTallyBackOffBody(
+  repo: string,
+  tally: RepoFastFailureTally,
+  policy: RepoFastFailurePolicy,
+  now: number,
+  body: string,
+): string {
+  const at = new Date(now * 1000).toISOString();
+  const reason = (tally.cloneEscalations ?? 0) > 0
+    ? `a repeat clone corruption of ${repo} is escalated on this tally`
+    : `${tally.repositoryCount} repository or unknown fast failures are ` +
+      `recorded on this tally in all (threshold ${policy.threshold})`;
+  return formatRepoFastFailureMarker(repo) + "\n\n" +
+    `**Backed off** at ${at}: the released back-off holds again because ` +
+    `${reason}. Every host skips ${repo} until this issue is closed; the ` +
+    `marker comments and the release record remain as evidence.` +
     "\n\n" + body;
 }
 
@@ -882,9 +909,9 @@ export async function restoreReleasedTallyHold(opts: {
       opts.ghFn,
       opts.diagnosticRepo,
       opts.issueNumber,
-      formatTallyBackOffBody(
+      formatRestoredTallyBackOffBody(
         opts.repo,
-        opts.tally.repositoryCount,
+        opts.tally,
         opts.policy,
         opts.now,
         opts.seenBody,

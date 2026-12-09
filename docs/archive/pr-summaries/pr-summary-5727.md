@@ -49,20 +49,19 @@ never released. Closes #5727.
   `recordRepoFastFailureTally` appends its marker comment and deliberately
   leaves an already-backed-off body alone. So the comment evidence is re-read
   before the edit (a tally that applies again returns `held`, with no write) and
-  once more after it. If the post-edit read shows the back-off applies again,
-  or cannot be read, the original body is restored (only if the body is still
-  the released one, so another host's re-back-off is not overwritten) and the
+  once more after it. If the post-edit read shows the back-off applies again, or
+  cannot be read, the original body is restored (only if the body is still the
+  released one, so another host's re-back-off is not overwritten) and the
   outcome is `held`. A failed restore is named in a WARN and the repository
   stays held for that lookup. A writer that records after the post-edit read
-  sees the released body and prepends its own back-off. The release record,
-  and the cached release the health line shows, use the fresh tally's counts.
+  sees the released body and prepends its own back-off. The release record, and
+  the cached release the health line shows, use the fresh tally's counts.
 - The release record carries a release marker
-  (`<!-- VIBE_REPO_FAST_FAILURE:<repo>:released -->`), so the fleet search
-  still finds a released tally. Its comments are read at every lookup;
-  failures at the threshold, or a repeat-clone-corruption escalation comment,
-  hold the repository again and write the back-off back. A failed restore is
-  therefore recovered by the next lookup on any host, including after a
-  restart.
+  (`<!-- VIBE_REPO_FAST_FAILURE:<repo>:released -->`), so the fleet search still
+  finds a released tally. Its comments are read at every lookup; failures at the
+  threshold, or a repeat-clone-corruption escalation comment, hold the
+  repository again and write the back-off back. A failed restore is therefore
+  recovered by the next lookup on any host, including after a restart.
 - A fleet-authored repeat-clone-corruption escalation comment on the tally is
   evidence no action refusal lifts, so an escalation that lands between the
   release re-read and edit keeps its hold even when the release overwrote its
@@ -153,6 +152,8 @@ Provenance numbers this diff adds: #5727 only (this issue).
   `::fleet backoff - threshold failures recorded after the lookup read the comments keep the hold, not release it`,
   `::fleet backoff - threshold failures recorded between the tally check and the release edit restore the hold`,
   `::fleet backoff - a release whose confirming tally read fails is put back and holds the repository`,
+  `::fleet backoff - a released tally put on hold again names the all-time count, not an in-window one`,
+  `::fleet backoff - a released tally held again by a clone escalation names that reason, not a failure count`,
   `worker/deno/tests/run_core_production_deps_fast_failure_test.ts`,
   `worker/deno/tests/repo_fast_failure_tracker_test.ts::formatRepoFastFailureSummary - names a released, unapplied or pending fleet release`
   — reviewer: met — reason: the reviewer's two risks were fixed after review (a
@@ -210,7 +211,7 @@ Provenance numbers this diff adds: #5727 only (this issue).
 ## Test Plan
 
 - `timeout 600 deno test -A` over these files, run on the final head: passed
-  (128 passed, 0 failed):
+  (135 passed, 0 failed):
   - `worker/deno/tests/repo_fast_failure_recovery_test.ts`
   - `worker/deno/tests/repo_fast_failure_tracker_test.ts`
   - `worker/deno/tests/repo_fast_failure_issue_test.ts`
@@ -236,9 +237,9 @@ Provenance numbers this diff adds: #5727 only (this issue).
     fresh-cache lookup still holds; between the tally check and the edit, the
     body is released then restored to the original (2 edits, body equals the
     original) and a fresh-cache lookup still holds; a post-edit comment read
-    that fails restores the body and warns "the repository stays held". The
-    fake models the late comments without changing the body, as the writer
-    does. All three were observed red with the two tally re-reads disabled.
+    that fails restores the body and warns "the repository stays held". The fake
+    models the late comments without changing the body, as the writer does. All
+    three were observed red with the two tally re-reads disabled.
   - The counts a release shows: five admin refusals plus two fleet-authored
     `setup` failures dated outside the window (in-window count 0, all-time
     repository count 2). The release record and the health line both say "2
@@ -246,15 +247,23 @@ Provenance numbers this diff adds: #5727 only (this issue).
     decision compares with the threshold. Observed red with the in-window count
     displayed instead.
   - Review round (stateful GitHub fake plus the real writers): a repeat clone
-    corruption escalated between the release re-read and edit stays held,
-    also on a fresh-cache lookup; a released body whose clone escalation
-    comment came later holds and gets its marker back; a restore that fails
-    with HTTP 502 after a late threshold breach leaves the released body, and
-    the next fresh-cache lookup holds and writes the marker back; a
-    sub-threshold failure recorded at the release re-read is named ("1
-    repository or unknown failure") in both the release record and the health
-    line; a released tally under the threshold is not rewritten. The first
-    four were observed red against the previous head.
+    corruption escalated between the release re-read and edit stays held, also
+    on a fresh-cache lookup; a released body whose clone escalation comment came
+    later holds and gets its marker back; a restore that fails with HTTP 502
+    after a late threshold breach leaves the released body, and the next
+    fresh-cache lookup holds and writes the marker back; a sub-threshold failure
+    recorded at the release re-read is named ("1 repository or unknown failure")
+    in both the release record and the health line; a released tally under the
+    threshold is not rewritten. The first four were observed red against the
+    previous head.
+  - The hold the lookup writes back onto a released tally states what the
+    decision used (`formatRestoredTallyBackOffBody`): with 48 admin refusals,
+    two setup failures older than the window and one inside it, the body says "3
+    repository or unknown fast failures are recorded on this tally in all
+    (threshold 3)" rather than "3 ... in the last 24 h"; with only a clone
+    escalation comment it says a repeat clone corruption is escalated, not "0
+    fast failures". Both assert the exact explanation and that a later fresh
+    lookup still holds. Both were observed red against the previous head.
   - TDD: the first batch was observed red before implementing (8 failed on
     missing `released` / unequal summary lines); the clone-corruption re-read
     test was observed red (`backedOff` empty) before its fix.
@@ -280,8 +289,8 @@ Provenance numbers this diff adds: #5727 only (this issue).
 - Not done or not checked:
   - No live GitHub issue was released.
   - Concurrent releases by two hosts were not exercised against GitHub. GitHub
-    offers no compare-and-set on an issue body, so the body re-read and the
-    pre- and post-edit tally reads narrow the race; the restore closes the
+    offers no compare-and-set on an issue body, so the body re-read and the pre-
+    and post-edit tally reads narrow the race; the restore closes the
     comment-ordering case the review reproduced, but two hosts editing the body
     in the same instant could still interleave.
   - The owner's "host health failure" observation was not traced (see
