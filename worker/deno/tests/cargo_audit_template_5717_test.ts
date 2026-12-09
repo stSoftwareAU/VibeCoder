@@ -1030,7 +1030,9 @@ Deno.test({
         "- Fix suitability: suitable: 1.13.2 is published, not yanked and semver-compatible with every affected resolved version; an advisory-named fix is not held back by the minimum dependency age",
       );
       assertEquals(issue.comments.length, 1);
-      assertStringIncludes(issue.comments[0]!, "Confirm it is compatible");
+      assertEquals(issue.comments, [
+        "A patched version is now published for this advisory. Confirm resolver compatibility and integrity, then adopt the verified non-yanked advisory fix without waiting for the minimum-age window.",
+      ]);
       // A settled issue is neither edited nor commented on again.
       await env.run({ json: VULNERABLE, exit: 1 });
       assertEquals(await env.issues(), issues);
@@ -1135,6 +1137,34 @@ Deno.test({
       await env.publish(SMALLVEC_INDEX);
       await unknown(VULNERABLE, "could not be determined");
       assertEquals(await env.issues(), issues);
+    }),
+});
+
+Deno.test({
+  name:
+    "Issue #5717: unsupported raw patched ranges cannot promote a deferred issue",
+  fn: () =>
+    withTrack(async (env) => {
+      const initial = await env.run({ json: NO_FIX, exit: 1 });
+      assertEquals(initial.code, 0, initial.stderr);
+      const deferred = await env.issues();
+      assertStringIncludes(deferred[0]!.body, 'state="deferred"');
+      await env.publish(SMALLVEC_INDEX, PUBLISHED);
+      for (const range of ["!=1.6.1", "=1.6. 1", "> =1.6.1"]) {
+        const r = await env.run({ json: withPatched([range]), exit: 1 });
+        assertEquals(r.code, 1, r.stderr);
+        assertStringIncludes(r.stderr, "could not be determined");
+        assertEquals(await env.issues(), deferred);
+      }
+      const valid = await env.run({
+        json: withPatched([" >= 1.6.1 "]),
+        exit: 1,
+      });
+      assertEquals(valid.code, 0, valid.stderr);
+      const promoted = await env.issues();
+      assertEquals(promoted.length, 1);
+      assertEquals(promoted[0]!.number, deferred[0]!.number);
+      assertStringIncludes(promoted[0]!.body, 'state="actionable"');
     }),
 });
 

@@ -759,10 +759,10 @@ ${CHECKOUT_NO_CREDENTIALS}
                     | unique | .[0:6]),
                   versions: (map(.package.version) | unique),
                   patched: (.[0].versions.patched
-                    | if type == "array" and all(.[]; type == "string")
-                      then map(gsub("[^A-Za-z0-9.<>=, +*^~_-]"; ""))
-                        | if all(.[]; length > 0) then . else null end
-                      else null end)
+                    | if type == "array" and all(.[];
+                      type == "string" and length > 0
+                      and (test("[^0-9.<>=, ^]") | not))
+                      then . else null end)
                 })
               | if all(.[]; (.id | alias) and (.crate | ident)
                   and all(.versions[]; ident))
@@ -790,10 +790,9 @@ ${CHECKOUT_NO_CREDENTIALS}
           done
           groups="$(printf '%s' "$groups" | jq -c --argjson registry "$registry" '
             def ver: if type == "string" and test("^[0-9]{1,9}\\\\.[0-9]{1,9}\\\\.[0-9]{1,9}$") then split(".") | map(tonumber) else null end;
-            def comp: gsub("\\\\s"; "");
-            def cre: "^(?<op>>=|<=|>|<|=|\\\\^)?(?<n>[0-9]{1,9}\\\\.[0-9]{1,9}\\\\.[0-9]{1,9})$";
-            def readable: all(split(",")[]; comp | test(cre));
-            def sat($v; $c): ($c | comp | capture(cre)) as $m | ($m.n | ver) as $b
+            def cre: "^ *(?<op>>=|<=|>|<|=|\\\\^)? *(?<n>[0-9]{1,9}\\\\.[0-9]{1,9}\\\\.[0-9]{1,9}) *$";
+            def readable: all(split(",")[]; test(cre));
+            def sat($v; $c): ($c | capture(cre)) as $m | ($m.n | ver) as $b
               | if $m.op == ">=" then $v >= $b elif $m.op == ">" then $v > $b
                 elif $m.op == "<=" then $v <= $b elif $m.op == "<" then $v < $b
                 elif $m.op == "=" then $v == $b
@@ -879,7 +878,7 @@ ${CHECKOUT_NO_CREDENTIALS}
                 printf '%s' "$action" | jq -j '.body' |
                   issue edit "$number" --body-file -
                 if [ "$op" = "promote" ]; then
-                  issue comment "$number" --body "A patched version is now published for this advisory. Confirm it is compatible, not yanked and outside the minimum-age window, then adopt it."
+                  issue comment "$number" --body "A patched version is now published for this advisory. Confirm resolver compatibility and integrity, then adopt the verified non-yanked advisory fix without waiting for the minimum-age window."
                 fi ;;
               close-duplicate)
                 issue close "$number" --comment "Duplicate of #$(printf '%s' "$action" | jq -r '.of')." ;;
