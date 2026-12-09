@@ -3611,7 +3611,32 @@ base tip changed since the branch's merge base with it (the
   least four significant digits (excluding trailing zeroes) are distinctive;
   other values require the same file, a restored line, or a shared identifier
   directly bound to or compared with the value (`name = 502`,
-  `name: Type = 502`, `name === 502`). Member names unrelated code shares
+  `name: Type = 502`, `name === 502`, or a quoted JSON key `"name": 502`; a
+  quoted key counts only under the condition stated below), including a
+  binding wrapped across lines (`"name":` on one line and `502` on the next),
+  whether both lines changed or only the value did. A wrapped
+  binding counts only when it ends on the added value itself, with its key and
+  separator on the value's own line or on the result's immediately preceding
+  non-blank line (read from the unchanged lines around the hunk when that line
+  did not change); a comment line carries no key, and an equal value bound to
+  the name elsewhere in the hunk or its context never names the added one.
+  A quoted JSON key names a fix only when it comes from a removed line of a
+  file that is not recorded data: a key on a removed line of a recorded-data
+  file is a field name (`"volume"`, `"quantity"`), not the fix's binding, so it
+  never makes another recording's value a finding. Such a key still matches an
+  added line when the fix's source line bound the same name
+  (`TIMEOUT_MS = 5000` changed, `"TIMEOUT_MS": 5000` re-added in a `.json`
+  file): a recorded-data tree the base passes is refused there, and no other
+  recorded-data tree the base passes is. The wrapped-binding read applies to
+  every file type, not only JSON, so it also refuses non-data trees the base
+  passes: the base changes `export const TIMEOUT_MS = 5000;` to `8000`, and the
+  branch adds `export const TIMEOUT_MS =` above `5000;` in another TypeScript
+  file (or `timeout:` above `5000` in YAML) is now refused for that
+  non-distinctive value.
+  In a recorded-data file (`.json`, `.jsonl`, `.ndjson`, `.csv`, `.tsv`) a
+  distinctive value also needs one of those contract matches, because recorded
+  market or API data holds many numbers and a distinctive value recurs in it by
+  coincidence (Issue #5851). Member names unrelated code shares
   (`status`, `code`, `value`, `length` and similar) do not tie a value to a fix.
 - **`stale-test-expectation`**: the same, where the re-adding file is a test
   path.
@@ -3674,11 +3699,17 @@ the #4943 counters), but first a local, no-push trial merge
 (`trialMergeDeliveredFixCheck`, `git_pull.ts`) must clear the delivered-fix
 guard. The trial merges `origin/<base>` into a detached `origin/<branch>` in
 the lane worktree, runs `checkDeliveredFixes`, and always checks the pre-merge
-commit out again; it moves no branch ref and pushes nothing. A refused trial (a
-finding, a conflict, an unverified guard or a failed repository setup) holds
-the PR: no refresh is requested, a warning names the PR, the overlapping files
-and the evidence, and the update details record `Held: <evidence>`. The next
-cycle retries it. Only an independent PR goes straight to the refresh. The loop
+commit out again; it moves no branch ref and pushes nothing. Every refused
+trial holds the PR this cycle: no refresh is requested and the update details
+record `Held: <evidence>`. A finding, an unverified guard or a failed
+repository setup is a failed update: a warning names the PR, the overlapping
+files and the evidence, and it counts toward the per-branch failure streak. A
+conflicting trial is a conflict: its update details record status `conflict`,
+a warning names the PR once, it is handed to the merge-conflict pass like any
+other update conflict, and it never counts toward the failure streak or
+escalates; it also clears any failure streak an earlier cycle recorded for the
+branch (Issue #5867). The next cycle retries the PR. Only an independent PR
+goes straight to the refresh. The loop
 selects worker PRs, bot PRs this host pushed to and same-repository PRs from
 this host, a fleet PR author or a service account (`fleetAuthors` in
 `selectBranchUpdatePrs`), so fleet PRs held by the lanes below have this trial
@@ -6822,14 +6853,14 @@ redundant template processing.
 
 ### 📦 Batch API: considered and not wired
 
-[batch_api.ts](../worker/deno/lib/batch_api.ts) was built during as a Batch API
-client, but the live submission lifecycle (`submitBatch`,
-`pollBatchUntilComplete`, `fetchBatchResults`) was **never wired into the run
-loop** and was removed as dead code. The module now exports only **pure offline
-helpers** — phase-eligibility assessment and cost-savings estimation — with no
-network I/O. The worker runs on the Claude CLI exclusively and submits no work
-to the Batch API. The path was rejected because the Batch API's up-to-24h async
-turnaround is incompatible with the worker's bounded interactive run; see
+A Batch API client was built, but its live submission lifecycle was **never
+wired into the run loop** and was removed as dead code; the remaining offline
+helpers and the `batch-api` command were deleted in Issue #5855. The worker runs
+on the Claude CLI exclusively and submits no work to the Batch API. The path was
+rejected because a batch request has no tool loop (every phase is an agentic CLI
+loop), the API needs a metered `ANTHROPIC_API_KEY`, billed per token on top of
+the fixed-price subscriptions the worker routes to, and its up-to-24h turnaround
+is incompatible with the bounded interactive run; see
 [Model, Caching & Batching § Batch API](MODEL-AND-CACHING.md#batch-api) for the
 full negative-result note.
 
@@ -7180,7 +7211,6 @@ All business logic lives here. Shell tooling invokes them directly with
 |                             | [prompt_builder_cache.ts](../worker/deno/lib/prompt_builder_cache.ts)                                             | SHA-based prompt compilation cache                                                                                                                                                                                              |
 |                             | [prompt_cache.ts](../worker/deno/lib/prompt_cache.ts)                                                             | Per-repo prompt caching with content hashing                                                                                                                                                                                    |
 |                             | [prompt_hash.ts](../worker/deno/lib/prompt_hash.ts)                                                               | SHA-256 prompt content hashing                                                                                                                                                                                                  |
-|                             | [batch_api.ts](../worker/deno/lib/batch_api.ts)                                                                   | Offline Batch API estimation helpers only — live submission never wired in, removed as dead code                                                                                                                                |
 |                             | [context_budget.ts](../worker/deno/lib/context_budget.ts)                                                         | Context window budget estimation, monitoring, and hard ceiling                                                                                                                                                                  |
 |                             | [context_budget_guard.ts](../worker/deno/lib/context_budget_guard.ts)                                             | Shared prompt component breakdown and planning hand-off for the context ceiling                                                                                                                                                 |
 |                             | [verbosity.ts](../worker/deno/lib/verbosity.ts)                                                                   | Verbosity level resolution and prompt injection                                                                                                                                                                                 |

@@ -5,8 +5,7 @@
  * Covers: too-young patches with eligibleAt, the age threshold crossing,
  * older eligible patches beating too-young newer ones, newest-of-eligible,
  * incompatible, no-patch and unknown outcomes, missing publication dates,
- * the no-minimum case, authorised exceptions and their negatives, and the
- * negative-minimum guard.
+ * the no-minimum case, and the negative-minimum guard.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
@@ -138,6 +137,28 @@ Deno.test("an incompatible patch is no-suitable-fix/incompatible", () => {
   );
 });
 
+Deno.test("a 0-hour minimum, as an emergency exclude gives, never makes an incompatible patch suitable", () => {
+  assertEquals(
+    assessFixSuitability(
+      input({
+        minimumAgeHours: 0,
+        candidates: [{
+          version: "2.0.0",
+          publishedAt: "2026-12-02T00:00:00Z",
+          compatible: false,
+        }],
+      }),
+    ),
+    {
+      kind: "no-suitable-fix",
+      reason: "incompatible",
+      candidate: "2.0.0",
+      candidatePublishedAt: "2026-12-02T00:00:00Z",
+      eligibleAt: null,
+    },
+  );
+});
+
 Deno.test("no patch is no-suitable-fix/no-patch with nulls", () => {
   assertEquals(
     assessFixSuitability(input({ patchStatus: "no-patch" })),
@@ -186,74 +207,54 @@ Deno.test("no minimum makes a fresh patch suitable", () => {
   );
 });
 
-Deno.test("an authorised exception makes a too-young patch suitable", () => {
-  const exception = {
-    scope: "npm:left-pad",
-    authorisedBy: "security-lead",
-    evidenceUrl: "https://example.test/advisory/1",
-  };
-  assertEquals(
-    assessFixSuitability(input({ candidates: [youngPatch], exception })),
-    {
-      kind: "suitable",
-      version: "1.2.4",
-      publishedAt: "2026-12-02T00:00:00Z",
-      via: "authorised-exception",
-    },
-  );
-});
-
-Deno.test("an exception for another scope or non-https evidence is ignored", () => {
-  const otherScope = {
-    scope: "npm:other-pkg",
-    authorisedBy: "security-lead",
-    evidenceUrl: "https://example.test/advisory/1",
-  };
-  const httpEvidence = {
-    scope: "npm:left-pad",
-    authorisedBy: "security-lead",
-    evidenceUrl: "http://example.test/advisory/1",
-  };
-  assertEquals(
-    assessFixSuitability(
-      input({ candidates: [youngPatch], exception: otherScope }),
-    ),
-    youngSuitabilityResult,
-  );
-  assertEquals(
-    assessFixSuitability(
-      input({ candidates: [youngPatch], exception: httpEvidence }),
-    ),
-    youngSuitabilityResult,
-  );
-});
-
-Deno.test("an exception never makes an incompatible patch suitable", () => {
-  const exception = {
-    scope: "npm:left-pad",
-    authorisedBy: "security-lead",
-    evidenceUrl: "https://example.test/advisory/1",
-  };
-  const major = {
-    version: "2.0.0",
-    publishedAt: "2026-12-02T00:00:00Z",
-    compatible: false,
-  };
-  assertEquals(
-    assessFixSuitability(input({ candidates: [major], exception })),
-    {
-      kind: "no-suitable-fix",
-      reason: "incompatible",
-      candidate: "2.0.0",
-      candidatePublishedAt: "2026-12-02T00:00:00Z",
-      eligibleAt: null,
-    },
-  );
-});
-
 Deno.test("a negative minimum age throws", () => {
   assertThrows(
     () => assessFixSuitability(input({ minimumAgeHours: -1 })),
     Error,
+  );
+});
+
+Deno.test("a too-young advisory-named fix is suitable as a security fix; the quarantine does not hold back a CVE fix", () => {
+  assertEquals(
+    assessFixSuitability(
+      input({ candidates: [youngPatch], advisoryFixes: true }),
+    ),
+    {
+      kind: "suitable",
+      version: "1.2.4",
+      publishedAt: "2026-12-02T00:00:00Z",
+      via: "security-fix",
+    },
+  );
+});
+
+Deno.test("an aged advisory-named fix is still preferred over a younger one", () => {
+  const older = {
+    version: "1.2.3",
+    publishedAt: "2026-11-01T00:00:00Z",
+    compatible: true,
+  };
+  assertEquals(
+    assessFixSuitability(
+      input({ candidates: [youngPatch, older], advisoryFixes: true }),
+    ),
+    {
+      kind: "suitable",
+      version: "1.2.3",
+      publishedAt: "2026-11-01T00:00:00Z",
+      via: "age-eligible",
+    },
+  );
+});
+
+Deno.test("a too-young incompatible advisory fix is never adopted as a security fix", () => {
+  assertEquals(
+    assessFixSuitability(
+      input({
+        candidates: [{ ...youngPatch, version: "2.0.0", compatible: false }],
+        advisoryFixes: true,
+      }),
+    ).kind,
+    "no-suitable-fix",
   );
 });
