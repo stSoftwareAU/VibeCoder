@@ -87,6 +87,11 @@ import {
 import { buildPushArgs } from "./git_ref_args.ts";
 import { appendRunIdTrailer, getRunId } from "./run_id.ts";
 import { runPrBodySync, syncPrBodyFromSummary } from "./pr_body_sync.ts";
+import {
+  classifyRepairDelta,
+  dismissStaleApprovalsAfterRepair,
+  readPushedHead,
+} from "./repair_delta_review.ts";
 import { fetchIssueCommentPages } from "./issue_comment_pages.ts";
 import { partitionConflictComments } from "./conflict_marker_trust.ts";
 import {
@@ -2241,6 +2246,41 @@ async function resolveConflict(
     },
     syncFn,
   );
+
+  // Issue #5843: a resolved conflict decides which side's behaviour survives,
+  // and so does an agent repair of a failing check on the merged tree, so the
+  // fleet reviewer's approval of the old head no longer covers the pushed
+  // merge. Only a clean merge nobody edited keeps its approval. The repair of
+  // a clean merge fails closed as behavioural. A failure here is logged loudly
+  // but does not fail the resolution.
+  const repairedCleanMerge = merge.code === 0 &&
+    verification.repairRounds > 0;
+  if (merge.code !== 0 || repairedCleanMerge) {
+    try {
+      await dismissStaleApprovalsAfterRepair({
+        repo,
+        prNumber,
+        kind: "conflict",
+        assessment: merge.code !== 0 ? classifyRepairDelta("conflict", []) : {
+          risk: "behavioural",
+          reason:
+            "the agent edited the merged tree to repair failing local checks",
+        },
+        pushedHead: await readPushedHead(workDir, run),
+        gh: deps.github.runGhCommand,
+        log: (message) => logger.info(message),
+      });
+    } catch (error) {
+      logger.warn(
+        "Could not dismiss stale fleet approvals after a conflict repair; the approval stands, so the PR can merge before /review-fleet-prs reviews the resolution (Issue #5843)",
+        {
+          repo,
+          prNumber,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      );
+    }
+  }
 
   const detail = replies.join("\n\n");
   try {

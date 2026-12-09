@@ -1,7 +1,8 @@
-# Alert Feed — New High/Critical Security Alerts
-Raise one GitHub issue per **new, untracked high/critical security alert** in this
-repository, so a dependency vulnerability or a code-scanning finding becomes a
-tracked, label-driven unit of work rather than sitting unnoticed in the
+# Alert Feed — New Security Alerts
+Raise one GitHub issue per **new, untracked Dependabot alert (any severity)** and
+per **new high/critical code-scanning alert** in this repository, so a dependency
+vulnerability or a code-scanning finding becomes a tracked, label-driven unit of
+work rather than sitting unnoticed in the
 Security tab. Use Australian English (behaviour, colour, organisation, analyse)
 in all human-readable output.
 
@@ -14,9 +15,10 @@ isolated**: each alert is filed as an issue in the affected repository itself.
 
 ## What the fetchers read
 
-- **Dependabot alerts.** Open Dependabot alerts filtered to **high/critical**
-  severity, normalised to package, ecosystem, advisory ids (GHSA, CVE and any
-  listed identifier), and summary.
+- **Dependabot alerts.** Every open Dependabot alert at the four documented
+  severities (**low, medium, high, critical**), normalised to package, ecosystem,
+  advisory ids (GHSA, CVE and any listed identifier), and summary. An
+  unrecognised severity is a **hard error**, never a dropped alert.
 - **Code-scanning alerts.** Open code-scanning alerts filtered to
   **high/critical** severity (the GHAS security-severity level), normalised to
   rule id and description.
@@ -28,11 +30,13 @@ disabled or inaccessible, which is *not* the same as zero alerts), and a hard
 
 ## Findings — one issue per new alert
 
-Every new high/critical alert not covered by the advisory lifecycle is filed as its own issue labelled `alert-feed` plus
+Every new alert not covered by the advisory lifecycle is filed as its own issue labelled `alert-feed` plus
 one `severity:*`:
 
 - **Critical alert → `severity:critical`.**
 - **High alert → `severity:high`.**
+- **Medium alert → `severity:medium`.**
+- **Low alert → `severity:low`.**
 
 Each issue leads with the alert's stable per-alert fingerprint, embedded as a
 hidden `<!-- alert-fingerprint: … -->` marker, then the alert's source,

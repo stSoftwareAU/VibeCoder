@@ -38,6 +38,12 @@ import {
 } from "./git_push.ts";
 import { repairBaseForPublication } from "./repair_base_merge_4943.ts";
 import { classifyHeadExtension } from "./git_push_recovery.ts";
+import {
+  assessRepairDelta,
+  dismissStaleApprovalsAfterRepair,
+  failedClosedAssessment,
+  readPushedHead,
+} from "./repair_delta_review.ts";
 import { PrePushGateInfrastructureError } from "./pre_push_gate.ts";
 import {
   countGateInfraReleases,
@@ -2258,6 +2264,44 @@ async function _processFeedbackWithHeartbeat(
     await syncBody();
   } else if (fixBranch === undefined && hasChanges && !pushSucceeded) {
     await syncBodyFromVerifiedHead();
+  }
+
+  // Issue #5843: a behaviour-changing review fix leaves the fleet reviewer's
+  // approval of the old head stale. Dismiss it so /review-fleet-prs reviews
+  // the fix. A failure must not block the run, but it is logged loudly.
+  if (fixBranch === undefined && hasChanges && pushSucceeded) {
+    try {
+      const assessment = beforeSha === undefined
+        ? failedClosedAssessment("the pre-repair head was not captured")
+        : await assessRepairDelta(
+          "review",
+          processorDeps.workDir,
+          beforeSha,
+          "HEAD",
+          (args, options) => deps.git.runGitCommand(args, options ?? {}),
+        );
+      await dismissStaleApprovalsAfterRepair({
+        repo,
+        prNumber,
+        kind: "review",
+        assessment,
+        pushedHead: await readPushedHead(
+          processorDeps.workDir,
+          (args, options) => deps.git.runGitCommand(args, options ?? {}),
+        ),
+        gh: (args: string[]) => deps.github.runGhCommand(args),
+        log: (message) => logger.info(message),
+      });
+    } catch (error) {
+      logger.warn(
+        "Could not dismiss stale fleet approvals after a review-fix repair; the approval stands, so the PR can merge before /review-fleet-prs reviews the fix (Issue #5843)",
+        {
+          repo,
+          prNumber,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      );
+    }
   }
 
   // Read .pr_response_message if Claude created one (Issue #1458).
