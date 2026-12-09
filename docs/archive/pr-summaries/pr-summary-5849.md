@@ -42,9 +42,11 @@ it is not verified here. Part of #5849.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@c6c89d8b82ea — since
+- Intent revalidation: clear — reviewed main@307326938780 — since
   2026-12-07T04:35:52Z (issue opened) — 0 overlapping, 0 cited by an owner,
-  0 delivered by this issue. Classification: **actionable**. The owner
+  0 delivered by this issue. Classification: **actionable**. On the resumed
+  run #5879 was still open with no pull request, and
+  `worker/deno/lib/agent_run_credential.ts` was not on `main`. The owner
   direction (9 December 2026) adds #5879 verification "when available"; it is
   not available yet.
 - Runtime this run executed on: apple-container 1.2.2, image build
