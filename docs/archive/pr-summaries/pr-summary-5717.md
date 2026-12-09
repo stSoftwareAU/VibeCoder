@@ -43,6 +43,9 @@ a copy in the Cargo template. It now has one owner, `nonRegressionVerdict`,
 which both templates call. The Cargo template's rendered YAML is byte-for-byte
 unchanged.
 
+It also changes the secret-scanning config: `.github/gitleaks.toml` now
+path-allowlists the new test file, for the reason given under Test Plan.
+
 Several criteria remain partial (see below). Part of #5717.
 
 ## Spec
@@ -244,6 +247,20 @@ flowchart TD
   added. It exited 0 with `Result: PASSED (with skipped checks)`: gitleaks, deno
   tests, lint, type check and fmt all passed; config integration and checkov
   were skipped because neither tool is available in this container.
-- `gitleaks git` over the branch range: no leaks found. The first attempt
-  flagged two `generic-api-key` false positives on test constants named `*_KEY`;
-  they were renamed `*_EXPOSURE`.
+- **Secret-scanning config change.** This PR changes `.github/gitleaks.toml`. It
+  adds a whole-file path allowlist for
+  `worker/deno/tests/npm_audit_template_5717_test.ts` and appends #5717 to the
+  top-level allowlist description.
+  - Why: commit 25080d4adc, which is in the PR range, still carries the test
+    constants `MINIMIST_KEY` and `LODASH_KEY`. Each holds a public GHSA id,
+    `package@version` and an install path, not a credential. gitleaks flags both
+    lines as `generic-api-key` on name and entropy alone.
+  - At head the constants are named `*_EXPOSURE`, but that rename alone does not
+    clear the range scan, because the range scan still reads 25080d4adc.
+  - The path allowlist also stops gitleaks scanning that test file for real
+    secrets. The file holds only advisory identities and fixture paths.
+- `gitleaks git --config .github/gitleaks.toml --log-opts=main..HEAD` (gitleaks
+  8.30.1) at the code head: `3 commits scanned`, `no leaks found`. That clean
+  result depends on the path allowlist. The same range scanned with main's
+  `.github/gitleaks.toml` reports 2 leaks, both `generic-api-key` in 25080d4adc
+  at `worker/deno/tests/npm_audit_template_5717_test.ts:167` and `:169`.
