@@ -20,8 +20,16 @@ Now, on a run with a claimed issue and a configured GitHub App (`GITHUB_APP_ID`,
   permission outside or above the ceiling, an expiry in the future. If minting
   or verification fails, the agent is not launched. The refusal opens with
   `AGENT_GH_TOKEN_MINT_FAILED_MARKER` (`worker/deno/lib/failure_diagnosis.ts`),
-  matched before the free-text rules and classified `token_scope`, so a quoted
-  "rate limit" or "timed out" in GitHub's error text cannot pick the category.
+  matched before the free-text rules and classified `internal_error`, so a
+  quoted "rate limit" or "timed out" in GitHub's error text cannot pick the
+  category. `classifyRunFailure` (`worker/deno/lib/run_outcome_classifier.ts`)
+  checks the same marker before its message rules, so the run is a
+  `worker-crash` class (transient: no `failed-once`, no escalating cooldown),
+  not GitHub's secondary-limit class. The refusal gets the bounded in-process
+  retry (`shouldRetryInfrastructureFailure`, once per phase), and is never
+  `token_scope`: no 30-day per-host workflow-scope refusal and no workflow-scope
+  fleet park. A cause that persists (the App not installed on the repository)
+  fails again after the retry and is released transient for the next claim.
 - **Per-run token file.** The token sits in a 0600 file in a 0700 per-run
   directory. The `gh` guard shim (`worker/deno/lib/gh_guard_shim.ts`) reads the
   file on every call and exports it as `GH_TOKEN` and `GITHUB_TOKEN`, so the
@@ -85,9 +93,12 @@ Part of #5879.
   permission mid-run cannot widen the agent's token.
 - **Mint-failure classification** follows the `PRE_PUSH_LOOKUP_FAILED_MARKER`
   precedent: an anchored `startsWith` rule, deliberately not in
-  `WORKER_GATE_MARKERS`, because a failed mint is a host credential fault
-  (`token_scope`, infrastructure, retried), not an agent outcome. The
-  `token_scope` diagnosis texts now cover both causes.
+  `WORKER_GATE_MARKERS`, because a failed mint is a worker-side fault
+  (`internal_error`, infrastructure, retried once in-process), not an agent
+  outcome. It is deliberately not `token_scope`: that category's consumers
+  (no in-process retry, the 30-day per-host refusal memory, the fleet park
+  comment) are built for a missing `workflow` scope. The `token_scope`
+  diagnosis texts are unchanged from the base.
 - **No 401 retry inside the agent's call:** retrying a failed `gh` write could
   repeat its side effect, so revocation is found by the read-only check and the
   agent's own next call uses the replacement.
@@ -169,7 +180,7 @@ sequenceDiagram
 - Also new and red on the unfixed code:
   `worker/deno/tests/agent_run_credential_5879_test.ts::a refreshed token wider than the first, though inside the role ceiling, is never written and is revoked`
   (observed failing with the first-token ceiling removed, passing with it), and
-  `worker/deno/tests/worker_gate_markers_3735_test.ts::AGENT_GH_TOKEN_MINT_FAILED_MARKER - a refused mint is token_scope, not the rate limit or timeout its quoted cause names (Issue #5879)`
+  `worker/deno/tests/worker_gate_markers_3735_test.ts::AGENT_GH_TOKEN_MINT_FAILED_MARKER - a refused mint is internal_error, not the rate limit or timeout its quoted cause names (Issue #5879)`
   (observed failing against the unmodified `failure_diagnosis.ts`).
 - **The original trigger is closed, with no trivial bypass through the agent's
   `gh` and git.** On a claimed-issue run with a configured App, the credential
@@ -288,18 +299,24 @@ first-token ceiling (no 401 retry on the agent's own call); fail closed — met;
   `runClaudeWithTimeout` with `support/agent_stub.ts` — the agent sees the
   single-repository token, which is revoked with the file gone after exit; a 422
   mint refuses the launch, the agent never ran, and `detectFailureCategory` of
-  the real refusal is `token_scope`.
+  the real refusal is `internal_error`.
 - `worker/deno/tests/worker_gate_markers_3735_test.ts`: two new tests — the
-  marker-prefixed refusal is `token_scope` (not a registered gate) while the
-  same quoted cause without the marker is `timeout`; and the `token_scope`
-  diagnosis and one-liner name the mint failure.
+  marker-prefixed refusal (a quoted secondary rate limit and timeout, a 503, a
+  422 "not accessible to the installation") is `internal_error` (not a
+  registered gate) while the same quoted cause without the marker is
+  `timeout`; and each refusal driven through `classifyCodingFailure`,
+  `planCodingFailure` and `shouldRetryInfrastructureFailure` is the
+  `worker-crash` class, transient, never `token-scope` (so the release path
+  records no workflow-scope refusal), and gets the one in-process retry, with a
+  control that a real `token_scope` is still not retried.
 - `worker/deno/tests/gh_guard_shim_test.ts`: new tests for rotation, the
   missing/empty file refusal, a no-file control, `gh auth git-credential`
   through the real guard, and one long-running process across two rotations.
   `worker/deno/tests/github_app_installation_permissions_4572_test.ts`: three
   new `repositories` parsing tests. No existing expectation was edited in either
   file.
-- The `token_scope` diagnosis text changed; its existing tests
+- The `token_scope` category and diagnosis text are unchanged from the base;
+  its existing tests
   (`worker/deno/tests/token_scope_refusal_bound_2689_test.ts`,
   `worker/deno/tests/token_scope_release_2689_test.ts`,
   `worker/deno/tests/workflow_scope_1475_test.ts`,

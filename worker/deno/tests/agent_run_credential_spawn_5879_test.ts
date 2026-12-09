@@ -198,7 +198,7 @@ Deno.test({
                 // quoted GitHub text cannot steer the category.
                 assertEquals(
                   detectFailureCategory(result.error.message),
-                  "token_scope",
+                  "internal_error",
                 );
                 // The refusal happens before the spawn, so the stub never ran.
                 assertEquals(await exists(`${stub.dir}/${RAN_MARKER}`), false);

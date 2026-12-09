@@ -35,6 +35,7 @@ import { CODEX_SAFETY_REFUSAL_HEADLINE } from "./codex_output_adapter.ts";
 import { isHostDiskProtectiveStopText } from "./host_disk_protective_stop.ts";
 import { escapeRegExp } from "./regexp_escape.ts";
 import {
+  AGENT_GH_TOKEN_MINT_FAILED_MARKER,
   type FailureCategory,
   isOutOfCreditMessage,
   isWorkerGateCategory,
@@ -504,6 +505,25 @@ export function classifyRunFailure(
   //    marker prefix (or, for `summary_incomplete`, an existing-PR finalise),
   //    so it answers first (Issues #3431, #3454; PR #3716).
   if (isWorkerGateCategory(category)) return AGENT_OUTCOME;
+
+  // The worker refused to launch the agent because its per-run GitHub token
+  // could not be minted (Issue #5879). The refusal quotes GitHub's text (a
+  // secondary rate limit, a 5xx, a timeout), so no message rule below may
+  // read it: it is a worker-side fault the in-process retry and the next
+  // claim may clear, never the issue's and never the workflow-scope refusal.
+  if (
+    category === "internal_error" &&
+    (failureMessage ?? "").startsWith(AGENT_GH_TOKEN_MINT_FAILED_MARKER)
+  ) {
+    return {
+      fixability: "code_fixable",
+      failureClass: "worker-crash",
+      rationale:
+        "The worker could not mint the agent's per-run GitHub App token, so " +
+        "the agent never started (Issue #5879) — a host credential or GitHub " +
+        "fault, not the issue's.",
+    };
+  }
 
   // 1. Account limits: usage / rate limit and out-of-credit are never a
   //    worker fault. Checked before anything else so a stack trace or a

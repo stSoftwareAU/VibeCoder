@@ -43,10 +43,7 @@ export type FailureCategory =
   /**
    * The worker's token lacks the `workflow` OAuth scope and the run's diff
    * touches `.github/workflows/`, so the push would be rejected (Issue
-   * #1475). A property of the host's credential, not of the issue. Also the
-   * worker could not mint the agent's per-run GitHub App token (Issue #5879,
-   * `AGENT_GH_TOKEN_MINT_FAILED_MARKER`): the App is not installed on the
-   * repository, lacks a permission, or GitHub refused or was unreachable.
+   * #1475). A property of the host's credential, not of the issue.
    */
   | "token_scope"
   | "no_changes"
@@ -338,7 +335,8 @@ export interface WorkerGateMarker {
  * `PRE_PUSH_LOOKUP_FAILED_MARKER` is deliberately NOT registered: it maps to
  * `push_failure` (infrastructure, retried in-run), not an agent outcome.
  * `AGENT_GH_TOKEN_MINT_FAILED_MARKER` is likewise NOT registered: it maps to
- * `token_scope` (a host credential fault, retried), not an agent outcome.
+ * `internal_error` (a worker-side fault, retried in-process), not an agent
+ * outcome.
  */
 export const WORKER_GATE_MARKERS: readonly WorkerGateMarker[] = [
   { marker: SUMMARY_RULE_GATE_MARKER, category: "summary_incomplete" },
@@ -407,7 +405,10 @@ export const PRE_PUSH_LOOKUP_FAILED_MARKER =
  * (GitHub's response or the fetch error: `secondary rate limit`, `timed out`,
  * `TypeError:`), so it is matched with `startsWith` ahead of the free-text
  * rules, which would otherwise make it a `rate_limit` or `timeout`. The agent
- * never ran: it is a `token_scope` (host credential) fault, not the issue's.
+ * never ran: it is an `internal_error` — a worker-side fault the in-process
+ * retry may clear (a GitHub 5xx or timeout) — not the issue's. It is NOT
+ * `token_scope`: that category means a missing `workflow` OAuth scope, which
+ * is never retried and records a 30-day per-host refusal and the fleet park.
  */
 export const AGENT_GH_TOKEN_MINT_FAILED_MARKER =
   "Refused to start the agent: [SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]";
@@ -524,11 +525,11 @@ export function detectFailureCategory(failureMessage: string): FailureCategory {
     return "push_failure";
   }
 
-  // The worker could not mint the agent's GitHub token: a host credential
-  // fault, never a rate limit or timeout the quoted cause happens to mention
-  // (Issue #5879).
+  // The worker could not mint the agent's GitHub token: a worker-side fault
+  // retried in-process, never a rate limit or timeout the quoted cause
+  // happens to mention, nor the workflow-scope refusal (Issue #5879).
   if (failureMessage.startsWith(AGENT_GH_TOKEN_MINT_FAILED_MARKER)) {
-    return "token_scope";
+    return "internal_error";
   }
 
   // A scheduled release outranks every other pattern (Issue #424, parent
@@ -1203,10 +1204,10 @@ export function getFailureDiagnosis(
 - Check repository access permissions and network connectivity`;
 
     case "token_scope":
-      return `- Either the worker's GitHub token lacks the \`workflow\` OAuth scope and this change creates or updates a file under \`.github/workflows/\`, or the worker could not mint the agent's GitHub App token (the App is not installed on the repository, lacks a permission, or GitHub refused or was unreachable) and the agent never started
-- GitHub rejects such a push from any OAuth token without that scope, so the run stopped **before** pushing; a token that could not be minted stops the run before it begins
+      return `- The worker's GitHub token lacks the \`workflow\` OAuth scope, and this change creates or updates a file under \`.github/workflows/\`
+- GitHub rejects such a push from any OAuth token without that scope, so the run stopped **before** pushing
 - This is a **host credential issue**, not related to the issue content — no attempt was made to push
-- An operator must fix the credential — grant the scope to the worker account (\`gh auth refresh -s workflow\`) and re-provision \`gh/hosts.yml\`, or install the App on the repository with the permissions it needs — and restart the worker; a host whose credential works can pick the issue up as it is`;
+- An operator must grant the scope to the worker account (\`gh auth refresh -s workflow\`), re-provision \`gh/hosts.yml\` and restart the worker; a host whose token has the scope can pick the issue up as it is`;
 
     case "no_changes":
       if (clarityWasAssessed(clarityStatus)) {
@@ -1354,7 +1355,7 @@ export function getFailureDiagnosisOneliner(
     case "push_failure":
       return "Likely cause: git push failed (permissions or network issue).";
     case "token_scope":
-      return "Likely cause: the worker's token lacks the 'workflow' scope and the change touches .github/workflows/, or the worker could not mint the agent's GitHub token.";
+      return "Likely cause: the worker's token lacks the 'workflow' scope and the change touches .github/workflows/.";
     case "no_changes":
       if (clarityWasAssessed(clarityStatus)) {
         return "Likely cause: Claude could not determine what changes to make (issue was assessed as clear).";
