@@ -5,10 +5,10 @@ It did not deliver credential isolation. This PR adds deterministic tests with
 synthetic credentials that measure what the coding agent can reach on current
 code, and records the result in THREAT-MODEL R9/R11 and the containment gap
 analysis. It also removes wording in `SECURITY.md`, `docs/CONTAINMENT.md` and
-doc comments that still named the closed #3699 as the pending fix, and speeds
-up one unrelated lint test that broke the unit-test time budget in the pre-push
-gate. Both gaps stay **Open**. The remaining gap and the smallest
-remediation are recorded on #3699
+doc comments that still named the closed #3699 as the pending fix, and speeds up
+one unrelated lint test that broke the unit-test time budget in the pre-push
+gate. Both gaps stay **Open**. The remaining gap and the smallest remediation
+are recorded on #3699
 ([comment](https://github.com/stSoftwareAU/VibeCoder/issues/3699#issuecomment-7545202410)).
 #5879's scoped-token launch and refresh path is not on the default branch, so it
 is not verified here. Part of #5849.
@@ -114,10 +114,9 @@ flowchart LR
   harmless fixtures. Record actual runtime/image identity and pass/fail/not
   checked. — evidence:
   `worker/deno/tests/credential_isolation_5849_test.ts::"Issue #5849: the agent child process environment holds only the selected provider token and the GH_TOKEN of the run"`
-  — reviewer: partial — reason: filesystem reach is inferred from the
-  production mount set, not read inside a started container; the App
-  signing-key file is not checked; runtime identity is recorded in this summary,
-  not by a test.
+  — reviewer: partial — reason: filesystem reach is inferred from the production
+  mount set, not read inside a started container; the App signing-key file is
+  not checked; runtime identity is recorded in this summary, not by a test.
 - **partial** — Distinguish documented accepted platform/provider limitations,
   genuinely enforced isolation, and unverified claims; update the existing
   threat model only with supported evidence. — evidence: `docs/THREAT-MODEL.md`
@@ -180,14 +179,14 @@ flowchart LR
   documentation-drift conditions 1–4, avoiding over-engineering. Also compliant:
   named tests exist at head, private temp dirs with cleanup, synthetic values
   only, parallel-safe, Australian English, the R9 claim matches
-  `buildContainerLaunchPlan`, and the moved fixture and the lint test keep
-  every assertion.
+  `buildContainerLaunchPlan`, and the moved fixture and the lint test keep every
+  assertion.
 
 ## Test Plan
 
 - Added `worker/deno/tests/credential_isolation_5849_test.ts`, with three tests:
-  - **Environment:** a real `env` spawn of the production child environment.
-    It pins existing C20 behaviour, so it is green on base too.
+  - **Environment:** a real `env` spawn of the production child environment. It
+    pins existing C20 behaviour, so it is green on base too.
   - **Tripwire:** launch-plan mounts measured against the R9/R11 record. It
     failed on the base `docs/THREAT-MODEL.md` (R9 marker missing) and passes at
     head.
@@ -195,24 +194,24 @@ flowchart LR
     `restageGhConfigDir` produces, with a positive control on a harmless
     fixture. Skipped where sudo or the `agent` account is absent.
 - Added `worker/deno/tests/support/container_launch_fixture.ts`.
-  `worker/deno/tests/claude_token_isolation_test.ts` imports `launchInputs`
-  from it; no assertion changed, and only its header comment was reworded.
-- `worker/deno/tests/log_level_prefix_lint_test.ts`: synchronous walk and
-  reads; same filter, forbidden list and assertion, so it still fails on a
-  level word in a `lib/` log string. 423ms to 89ms alone.
+  `worker/deno/tests/claude_token_isolation_test.ts` imports `launchInputs` from
+  it; no assertion changed, and only its header comment was reworded.
+- `worker/deno/tests/log_level_prefix_lint_test.ts`: synchronous walk and reads;
+  same filter, forbidden list and assertion, so it still fails on a level word
+  in a `lib/` log string. 423ms to 89ms alone.
 - `worker/deno/tests/containment_docs_test.ts`: two tests renamed and one pin
   list updated, because #3699 is closed. Obsolete: the doc saying #3699 "will
-  extend" the proxy. Still protected: the section must name the seam, say
-  #3699 was closed without delivering it, keep "no second outbound proxy", and
-  must not say "#3699 extends this proxy" (negative assertion kept).
+  extend" the proxy. Still protected: the section must name the seam, say #3699
+  was closed without delivering it, keep "no second outbound proxy", and must
+  not say "#3699 extends this proxy" (negative assertion kept).
 - `deno task test:unit` on the five touched suites
   (`credential_isolation_5849_test.ts`, `claude_token_isolation_test.ts`,
   `threat_model_docs_test.ts`, `containment_docs_test.ts`,
   `egress_proxy_test.ts`): 64 passed, 0 failed.
-- Full `deno task test:unit` (without the guard shim, as the pre-push gate
-  runs it), after the lint-test fix: parallel pass 38495 passed, serial pass
-  975 passed, 0 failed, exit 0. Before the fix the same run exited 1 on the
-  lint test's budget.
+- Full `deno task test:unit` (without the guard shim, as the pre-push gate runs
+  it), after the lint-test fix: parallel pass 38495 passed, serial pass 975
+  passed, 0 failed, exit 0. Before the fix the same run exited 1 on the lint
+  test's budget.
 - `deno fmt --check` and `deno lint` clean on the changed `.ts` files;
   `markdownlint-cli2` clean on the changed `.md` files.
 - `./quality.sh < /dev/null` on the head: **PASSED (with skipped checks)**.
