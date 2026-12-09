@@ -78,7 +78,7 @@ flowchart LR
 | #5879 launch and refresh: two rotations, no scope widening, no stale `GH_TOKEN`, no PAT fallback                       | n/a                                        | not checked: not on main                             |
 | App signing-key file                                                                                                   | n/a                                        | not checked: no fixture of its in-container location |
 
-- `worker/deno/tests/credential_isolation_5849_test.ts::"Issue #5849: the threat model records what the coding agent's identity can read"`.
+- `worker/deno/tests/credential_isolation_5849_test.ts::"Issue #5849: the threat model records what the coding agent identity can read"`.
   - On the base copy of `docs/THREAT-MODEL.md` it failed: "the production launch
     plan mounts the unselected synthetic provider token but R9 does not record
     `measured readable (#5849)`".
@@ -110,7 +110,7 @@ flowchart LR
   including unselected credentials; verify permitted operations still work with
   harmless fixtures. Record actual runtime/image identity and pass/fail/not
   checked. — evidence:
-  `worker/deno/tests/credential_isolation_5849_test.ts::"Issue #5849: the agent child process environment holds only the selected provider token and the run's GH_TOKEN"`
+  `worker/deno/tests/credential_isolation_5849_test.ts::"Issue #5849: the agent child process environment holds only the selected provider token and the GH_TOKEN of the run"`
   — reviewer: partial — reason: filesystem reach is measured from the production
   mount set, not inside a started container. The App signing-key file is not
   checked. Runtime identity is recorded in this summary, not by a test.

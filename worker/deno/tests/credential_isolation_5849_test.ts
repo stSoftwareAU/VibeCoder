@@ -186,7 +186,7 @@ async function run(
   };
 }
 
-Deno.test("Issue #5849: the agent child process environment holds only the selected provider token and the run's GH_TOKEN", async () => {
+Deno.test("Issue #5849: the agent child process environment holds only the selected provider token and the GH_TOKEN of the run", async () => {
   const fixture = await buildFixture();
   try {
     const { code, stdout } = await run(["env"], fixture.childEnv);
@@ -222,7 +222,7 @@ Deno.test("Issue #5849: the agent child process environment holds only the selec
   }
 });
 
-Deno.test("Issue #5849: the threat model records what the coding agent's identity can read", async () => {
+Deno.test("Issue #5849: the threat model records what the coding agent identity can read", async () => {
   const fixture = await buildFixture();
   try {
     const credentialsDir = `${fixture.home}/${DEFAULT_CREDENTIAL_DIR_SUFFIX}`;
