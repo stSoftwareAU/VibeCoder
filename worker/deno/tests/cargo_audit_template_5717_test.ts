@@ -1,6 +1,6 @@
 // Issue #5717: the fleet cargo-audit template passes unchanged advisory
 // exposure as a tracked risk and fails new exposure or an unreadable scan.
-// These tests run the real rendered "Audit dependencies" step under bash
+// The tests need bash and jq on PATH, as CI provides. They run the real rendered "Audit dependencies" step under bash
 // with a fake `cargo` that mirrors the observed cargo-audit 0.22.2 contract.
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
@@ -12,26 +12,6 @@ const VULNERABLE = Deno.readTextFileSync(
   new URL("vulnerable_smallvec.json", FIXTURES),
 );
 const CLEAN = Deno.readTextFileSync(new URL("clean.json", FIXTURES));
-
-function toolsAvailable(): boolean {
-  for (const [cmd, args] of [["jq", ["--version"]], ["bash", ["--version"]]]) {
-    try {
-      const out = new Deno.Command(cmd as string, {
-        args: args as string[],
-        stdout: "null",
-        stderr: "null",
-        stdin: "null",
-      }).outputSync();
-      if (!out.success) return false;
-    } catch {
-      return false;
-    }
-  }
-  return true;
-}
-
-// The step shells out to jq and bash, so skip when the host lacks them.
-const ignore = !toolsAvailable();
 
 // deno-lint-ignore no-explicit-any
 type Step = Record<string, any>;
@@ -51,7 +31,6 @@ function auditScript(): string {
 
 const FAKE_CARGO = `#!/usr/bin/env bash
 dir="$(dirname "$(dirname "$0")")"
-echo "$*" >> "$dir/calls.log"
 if [ "\${2:-}" = "--json" ] && [ "\${3:-}" = "--file" ]; then
   lock="$4"
   if [ ! -e "$lock" ]; then
@@ -79,7 +58,6 @@ interface Result {
   stdout: string;
   stderr: string;
   summary: string;
-  calls: string;
 }
 
 async function writeLock(dir: string, lock: Lock | null | undefined) {
@@ -131,7 +109,6 @@ async function run(s: Scenario): Promise<Result> {
       stdout: new TextDecoder().decode(out.stdout),
       stderr: new TextDecoder().decode(out.stderr),
       summary: await read(`${tmp}/summary.md`),
-      calls: await read(`${tmp}/calls.log`),
     };
   } finally {
     await Deno.remove(tmp, { recursive: true });
@@ -152,13 +129,13 @@ function withExtraAdvisory(): Lock {
   return { json: JSON.stringify(obj), exit: 1 };
 }
 
-const UNCHANGED = "Unchanged exposure already on the base branch";
+const UNCHANGED =
+  "Advisory already on the base branch at the same crate version";
 const NEW = "New or changed exposure";
 const SMALLVEC = "RUSTSEC-2021-0003 smallvec@1.6.0";
 
 Deno.test({
   name: "Issue #5717: unchanged exposure on the base passes as tracked risk",
-  ignore,
   fn: async () => {
     const r = await run({ candidate: vulnerable, base: vulnerable });
     assertEquals(r.code, 0, r.stderr);
@@ -170,7 +147,6 @@ Deno.test({
 
 Deno.test({
   name: "Issue #5717: exposure the clean base lacks fails the pull request",
-  ignore,
   fn: async () => {
     const r = await run({ candidate: vulnerable, base: clean });
     assertEquals(r.code, 1);
@@ -186,7 +162,6 @@ Deno.test({
 
 Deno.test({
   name: "Issue #5717: increased exposure fails and names only the new advisory",
-  ignore,
   fn: async () => {
     const r = await run({ candidate: withExtraAdvisory(), base: vulnerable });
     assertEquals(r.code, 1);
@@ -201,7 +176,6 @@ Deno.test({
 
 Deno.test({
   name: "Issue #5717: a pull request adding the lockfile is judged in full",
-  ignore,
   fn: async () => {
     const r = await run({ candidate: vulnerable, base: null });
     assertEquals(r.code, 1);
@@ -212,9 +186,8 @@ Deno.test({
 
 Deno.test({
   name: "Issue #5717: a candidate scan error fails closed",
-  ignore,
   fn: async () => {
-    const r = await run({ candidate: null, base: vulnerable });
+    const r = await run({ candidate: { exit: 2 }, base: vulnerable });
     assertEquals(r.code, 1);
     assertStringIncludes(r.stderr, "could not scan Cargo.lock (exit 2)");
   },
@@ -222,7 +195,6 @@ Deno.test({
 
 Deno.test({
   name: "Issue #5717: a base scan error fails closed",
-  ignore,
   fn: async () => {
     const r = await run({ candidate: clean, base: { exit: 2 } });
     assertEquals(r.code, 1);
@@ -232,7 +204,6 @@ Deno.test({
 
 Deno.test({
   name: "Issue #5717: an unreadable or inconsistent result fails closed",
-  ignore,
   fn: async () => {
     const empty = await run({
       candidate: { json: "{}", exit: 1 },
@@ -252,6 +223,17 @@ Deno.test({
       inconsistent.stderr,
       "gave no readable result for Cargo.lock (exit 1)",
     );
+    const noVersion = JSON.parse(VULNERABLE);
+    delete noVersion.vulnerabilities.list[0].package.version;
+    const partial = await run({
+      candidate: { json: JSON.stringify(noVersion), exit: 1 },
+      base: clean,
+    });
+    assertEquals(partial.code, 1);
+    assertStringIncludes(
+      partial.stderr,
+      "gave no readable result for Cargo.lock (exit 1)",
+    );
     const control = await run({ candidate: clean, base: clean });
     assertEquals(control.code, 0, control.stderr);
   },
@@ -259,7 +241,6 @@ Deno.test({
 
 Deno.test({
   name: "Issue #5717: remediating the base exposure passes",
-  ignore,
   fn: async () => {
     const r = await run({ candidate: clean, base: vulnerable });
     assertEquals(r.code, 0, r.stderr);
@@ -270,7 +251,6 @@ Deno.test({
 
 Deno.test({
   name: "Issue #5717: a clean base and candidate pass with a clean summary",
-  ignore,
   fn: async () => {
     const r = await run({ candidate: clean, base: clean });
     assertEquals(r.code, 0, r.stderr);
@@ -281,8 +261,9 @@ Deno.test({
 
 Deno.test({
   name: "Issue #5717: a scheduled run reports every advisory via plain audit",
-  ignore,
   fn: async () => {
+    // The pull-request path would pass this case, so exit 1 proves the
+    // scheduled run took the plain path.
     const failing = await run({
       event: "schedule",
       candidate: vulnerable,
@@ -290,16 +271,30 @@ Deno.test({
       scheduleExit: 1,
     });
     assertEquals(failing.code, 1);
-    assertEquals(failing.calls, "audit\n");
     const passing = await run({
       event: "schedule",
       candidate: clean,
       scheduleExit: 0,
     });
     assertEquals(passing.code, 0, passing.stderr);
-    assertEquals(passing.calls, "audit\n");
-    assert(!passing.calls.includes("--json"));
-    assert(!passing.calls.includes("base"));
+  },
+});
+
+Deno.test({
+  name: "Issue #5717: a repository with no Cargo.lock keeps plain audit",
+  fn: async () => {
+    const failing = await run({
+      candidate: null,
+      base: vulnerable,
+      scheduleExit: 1,
+    });
+    assertEquals(failing.code, 1);
+    const passing = await run({
+      candidate: null,
+      base: vulnerable,
+      scheduleExit: 0,
+    });
+    assertEquals(passing.code, 0, passing.stderr);
   },
 });
 

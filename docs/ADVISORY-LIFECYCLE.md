@@ -111,10 +111,14 @@ Behaviour of each job:
 - VibeCoder itself has no `Cargo.lock`, so its own workflows list only the two
   Deno inventories. The fleet `cargo-audit` template does not run
   `advisory-qualify` or `advisory-track`, which are VibeCoder's own commands. On
-  a pull request it scans the candidate and base `Cargo.lock` with
-  `cargo audit --json`. It fails on any advisory, crate or version the base does
-  not have, and on a failed or unreadable scan. It passes unchanged exposure as
-  a tracked risk. A scheduled run still reports every advisory. The template
+  a pull request with a committed `Cargo.lock`, it scans the candidate
+  lockfile and, when the base has one, the base lockfile with
+  `cargo audit --json`. It fails on any advisory, crate and version the base
+  lacks, and on a failed or unreadable scan. It passes an advisory already on
+  the base at the same crate version as a tracked risk. It compares no
+  dependency paths, so a new dependent of an already-affected crate passes,
+  unlike `advisory-qualify`. A repository with no committed `Cargo.lock`, and a
+  scheduled run, still run plain `cargo audit`, which reports every advisory. It
   does not judge fix suitability or minimum age, and files no tracking issue.
 - A retained yanked crate is qualified as described under
   [Retained yanked crates](#retained-yanked-crates), but its tracked registry

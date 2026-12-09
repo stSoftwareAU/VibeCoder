@@ -483,6 +483,7 @@ ${CHECKOUT_NO_CREDENTIALS}
       # not already have; exposure unchanged from the base passes as a
       # tracked risk, and a failed or unreadable scan fails (Issue #5717).
       # A scheduled run reports every advisory in the lockfile.
+      # SIMPLE-ON-PURPOSE: compares advisory, crate and version, not dependency paths — upgrade when a fleet Rust repo needs path-level exposure (VibeCoder's advisory-qualify compares paths).
       - name: Audit dependencies
         env:
           EVENT_NAME: \${{ github.event_name }}
@@ -511,7 +512,10 @@ ${CHECKOUT_NO_CREDENTIALS}
             printf '%s' "$out" | jq -r '.vulnerabilities.list[]
               | .advisory.id + " " + .package.name + "@" + .package.version' | sort -u
           }
-          if [ "$EVENT_NAME" != "pull_request" ]; then
+          # A scheduled run reports everything, and with no committed lockfile
+          # there is no base to compare, so the step keeps plain cargo audit,
+          # which generates one.
+          if [ "$EVENT_NAME" != "pull_request" ] || [ ! -f Cargo.lock ]; then
             cargo audit
             exit 0
           fi
@@ -526,7 +530,7 @@ ${CHECKOUT_NO_CREDENTIALS}
             echo "## Cargo advisory qualification"
             echo
             if [ -n "$tracked" ]; then
-              echo "Unchanged exposure already on the base branch (a tracked risk, not a clean scan):"
+              echo "Advisory already on the base branch at the same crate version (a tracked risk, not a clean scan):"
               printf '%s\\n' "$tracked" | sed 's/^/- /'
             fi
             if [ -n "$new" ]; then
