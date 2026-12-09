@@ -62,6 +62,8 @@ export interface DependencyIncident extends DependencyAgeVerdict {
   baseSha?: string;
   /** The base branch `baseSha` was read from. */
   baseRef?: string;
+  /** Fingerprint of dependency inputs changed by the checked-out PR head. */
+  prInputsFingerprint?: string;
 }
 
 /**
@@ -99,10 +101,21 @@ export async function dependencyAgeSignalFingerprint(
  */
 export function isDependencyResolutionPath(path: string): boolean {
   if (classifyBumpFile(path).kind !== "other") return true;
-  if (path.startsWith(".github/workflows/")) return true;
+  if (
+    path.startsWith(".github/workflows/") ||
+    path.startsWith(".github/actions/")
+  ) return true;
   if (RENOVATE_CONFIG_FILES.includes(path)) return true;
   const base = path.slice(path.lastIndexOf("/") + 1);
+  // Workspace hooks, import maps and package patches can change the resolved
+  // graph without a manifest or lockfile edit. Recheck rather than reusing
+  // an exhausted-alternatives verdict against those changed inputs.
   return base === PNPM_WORKSPACE_FILE || base === ".npmrc" ||
+    base === ".pnpmfile.cjs" || base === "pnpmfile.cjs" ||
+    base === ".yarnrc" || base === ".yarnrc.yml" || base === ".yarnrc.yaml" ||
+    base === "import_map.json" || base === "import-map.json" ||
+    base === "bump-deps.sh" || base === "action.yml" ||
+    base === "action.yaml" || /(?:^|\/)patches\//.test(path) ||
     DENO_CONFIG_FILES.includes(base) ||
     path.endsWith(".cargo/config.toml") || path.endsWith(".cargo/config");
 }
@@ -181,6 +194,72 @@ export function baseDependencyChangeCheck(
     }
     return files.some(isDependencyResolutionPath);
   };
+}
+
+/**
+ * Identify dependency-input changes introduced by the exact PR head.
+ * Source-only changes share a fingerprint; incomplete comparisons never
+ * qualify as an empty dependency diff.
+ */
+export async function prDependencyInputsFingerprint(
+  gh: GhRunner,
+  repo: string,
+  baseSha: string,
+  headSha: string | undefined,
+): Promise<string | undefined> {
+  if (!COMMIT_SHA.test(baseSha) || !COMMIT_SHA.test(headSha ?? "")) {
+    return undefined;
+  }
+  try {
+    const out = await gh([
+      "api",
+      `repos/${repo}/compare/${baseSha}...${headSha}`,
+      "--jq",
+      '{status, files: (.files | if type == "array" then map({filename, previous_filename, status, sha}) else null end)}',
+    ]);
+    const result = JSON.parse(out);
+    if (
+      result === null || !Array.isArray(result.files) ||
+      !["ahead", "diverged", "identical"].includes(result.status) ||
+      result.files.length >= 300 ||
+      (result.status === "identical" && result.files.length !== 0) ||
+      (result.status !== "identical" && result.files.length === 0)
+    ) return undefined;
+    const inputs: string[] = [];
+    for (const file of result.files) {
+      if (
+        file === null || typeof file.filename !== "string" ||
+        file.filename.length === 0 ||
+        !["added", "removed", "modified", "renamed", "copied", "changed"]
+          .includes(file.status) ||
+        typeof file.sha !== "string" || !COMMIT_SHA.test(file.sha) ||
+        (file.previous_filename != null &&
+          typeof file.previous_filename !== "string") ||
+        (["renamed", "copied"].includes(file.status) &&
+          !file.previous_filename)
+      ) return undefined;
+      if (
+        isDependencyResolutionPath(file.filename) ||
+        (file.previous_filename != null &&
+          isDependencyResolutionPath(file.previous_filename))
+      ) {
+        inputs.push(JSON.stringify([
+          file.filename,
+          file.previous_filename ?? null,
+          file.status,
+          file.sha,
+        ]));
+      }
+    }
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(JSON.stringify(inputs.sort())),
+    );
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -311,6 +390,7 @@ export async function recordDependencyIncident(
   logger?: Logger,
   baseSha?: string,
   baseRef?: string,
+  prInputsFingerprint?: string,
 ): Promise<"recorded" | "already-open" | "rebased" | "refused"> {
   const eligibleMs = Date.parse(verdict.eligibleAt);
   if (
@@ -334,6 +414,7 @@ export async function recordDependencyIncident(
     e.repo === repo && e.dependency === verdict.dependency &&
     e.version === verdict.version &&
     e.signalFingerprint === signalFingerprint &&
+    e.prInputsFingerprint === prInputsFingerprint &&
     e.baseRef === (baseSha === undefined ? undefined : baseRef)
   );
   if (existing !== undefined) {
@@ -361,6 +442,7 @@ export async function recordDependencyIncident(
     firstPr: prNumber,
     recordedAt: new Date(nowMs).toISOString(),
     signalFingerprint,
+    ...(prInputsFingerprint === undefined ? {} : { prInputsFingerprint }),
     ...(baseSha === undefined ? {} : { baseSha }),
     ...(baseSha === undefined || baseRef === undefined ? {} : { baseRef }),
   });
@@ -414,6 +496,7 @@ export async function findOpenDependencyIncident(
   logger?: Logger,
   baseChanged?: BaseDependencyChangeCheck,
   baseRef?: string,
+  prInputsFingerprint?: string,
 ): Promise<DependencyIncident | null> {
   const read = await readLedger(stateDir);
   if (read.kind === "corrupt") {
@@ -438,6 +521,7 @@ export async function findOpenDependencyIncident(
   const fingerprint = await dependencyAgeSignalFingerprint(ageSignalText);
   const byDependency = open.filter((e) =>
     e.repo === repo && e.baseRef === baseRef &&
+    e.prInputsFingerprint === prInputsFingerprint &&
     mentionsToken(ageSignalText, e.dependency)
   );
   const matched = byDependency.find((e) => e.signalFingerprint === fingerprint);

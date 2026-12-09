@@ -591,13 +591,33 @@ Deno.test("isDependencyResolutionPath tells dependency inputs from unrelated fil
       ".cargo/config.toml",
       ".github/workflows/ci.yml",
       ".github/workflows/actions.lock",
+      ".github/actions/setup/action.yml",
+      ".github/actions/setup/install.sh",
+      "custom/action.yaml",
+      "web/.pnpmfile.cjs",
+      "web/pnpmfile.cjs",
+      ".yarnrc",
+      "web/.yarnrc.yml",
+      "web/.yarnrc.yaml",
+      "worker/import_map.json",
+      "worker/import-map.json",
+      "web/patches/left-pad.patch",
+      ".yarn/patches/left-pad.patch",
+      "bump-deps.sh",
       "go.sum",
     ]
   ) {
     assertEquals(isDependencyResolutionPath(path), true, path);
   }
   for (
-    const path of ["src/main.ts", "README.md", "docs/deno.md", "Cargo.rs"]
+    const path of [
+      "src/main.ts",
+      "README.md",
+      "docs/deno.md",
+      "Cargo.rs",
+      "docs/patches.md",
+      "src/patches.ts",
+    ]
   ) {
     assertEquals(isDependencyResolutionPath(path), false, path);
   }
@@ -884,4 +904,24 @@ Deno.test("readBaseHeadSha accepts only a commit SHA", async () => {
     undefined,
   );
   assertEquals(await readBaseHeadSha(fakeGh(BASE_A), "o/r", "-x"), undefined);
+});
+
+Deno.test("base dependency comparison invalidates incidents after resolver hook changes", async () => {
+  for (
+    const path of [
+      "web/.pnpmfile.cjs",
+      "web/patches/left-pad.patch",
+      ".github/actions/setup/install.sh",
+      "worker/import_map.json",
+      "bump-deps.sh",
+    ]
+  ) {
+    const changed = baseDependencyChangeCheck(
+      () => Promise.resolve(`ahead\n1\n${path}\n`),
+      "o/r",
+      "main",
+    );
+    assert(changed !== undefined);
+    assertEquals(await changed(BASE_A, "main"), true, path);
+  }
 });
