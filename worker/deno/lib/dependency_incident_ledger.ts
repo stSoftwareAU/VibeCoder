@@ -99,10 +99,21 @@ export async function dependencyAgeSignalFingerprint(
  */
 export function isDependencyResolutionPath(path: string): boolean {
   if (classifyBumpFile(path).kind !== "other") return true;
-  if (path.startsWith(".github/workflows/")) return true;
+  if (
+    path.startsWith(".github/workflows/") ||
+    path.startsWith(".github/actions/")
+  ) return true;
   if (RENOVATE_CONFIG_FILES.includes(path)) return true;
   const base = path.slice(path.lastIndexOf("/") + 1);
+  // Workspace hooks, import maps and package patches can change the resolved
+  // graph without a manifest or lockfile edit. Recheck rather than reusing
+  // an exhausted-alternatives verdict against those changed inputs.
   return base === PNPM_WORKSPACE_FILE || base === ".npmrc" ||
+    base === ".pnpmfile.cjs" || base === "pnpmfile.cjs" ||
+    base === ".yarnrc" || base === ".yarnrc.yml" || base === ".yarnrc.yaml" ||
+    base === "import_map.json" || base === "import-map.json" ||
+    base === "bump-deps.sh" || base === "action.yml" ||
+    base === "action.yaml" || /(?:^|\/)patches\//.test(path) ||
     DENO_CONFIG_FILES.includes(base) ||
     path.endsWith(".cargo/config.toml") || path.endsWith(".cargo/config");
 }
