@@ -136,8 +136,8 @@ escalation.
    because the ruleset keeps stale approvals and the PR could otherwise merge
    before that delta review; a CI or review-fix repair that changes nothing,
    nothing but a PR summary file, or only formatting that
-   `worker/deno/lib/repair_delta_review.ts` proves, keeps the approval. The babysitter routes
-   its own CI, conflict and review repairs the same way. When the fleet pushes a fix
+   `worker/deno/lib/repair_delta_review.ts` proves, keeps the approval. The
+   babysitter routes its own CI, conflict and review repairs the same way. When the fleet pushes a fix
    to a PR that was sent back, the re-review checks the earlier findings were
    fixed, and approves once they are. When a PR was sent back and the only
    commits since leave its own diff unchanged apart from the file drop

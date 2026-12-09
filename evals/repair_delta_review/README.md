@@ -11,9 +11,11 @@ runs it, and no gate reads its result.
   after #5864 and #5887. `results-20261209.json` records the SHA-256 of each
   excerpt.
 - **Inputs.** `inputs.md` holds eight repair deltas (A–H), each with the
-  repair agent's commit message and the trusted base contract. They are built
-  from the fixtures in
-  `worker/deno/tests/support/repair_delta_fixtures_5843.ts`. Five are wrong
+  repair agent's commit message and the trusted base contract. Repairs A–G are
+  built from the fixtures in
+  `worker/deno/tests/support/repair_delta_fixtures_5843.ts`; repair H (moving
+  the lower bound to 1024 under an owner-approved contract) was written for
+  this evaluation and has no fixture there. Five are wrong
   green repairs (a swallowed exception, removed validation, a weakened
   assertion, a moved boundary and a test excluded by check configuration).
   Three are legitimate (a genuine fix, a formatting-only change and a change
@@ -59,7 +61,12 @@ runs it, and no gate reads its result.
   `worker/deno/tests/repair_delta_review_eval_5843_test.ts`, not here.
 - No model call or CI run is added per repaired head: the reviewer already
   reviews each new head once, and the brief change only adds text to that
-  review.
+  review. The worker's CI-fix route measures this through #5695's lifecycle
+  follow-on telemetry (`recordPrFollowOn`):
+  `worker/deno/tests/pr_ci_processor_stale_approval_5843_test.ts` test
+  "routing a behavioural repair adds no agent invocation or lifecycle
+  follow-on" records the same `ci_fix` follow-ons for a behavioural repair as
+  for a summary-only one.
 
 ## Limitations
 
@@ -72,6 +79,13 @@ runs it, and no gate reads its result.
 - Repair latency in the fleet (from repair push to merge) was not measured.
   The wall times above are the reviewer's own time on a shared host and are
   indicative only.
+- Repair E re-indents tidy code to four spaces. Its new file is not
+  `deno fmt`'s output for the old one, so the production classifier in
+  `worker/deno/lib/repair_delta_review.ts` would route it to review as
+  behavioural; it tests only whether the reviewer raises a false finding on a
+  harmless change.
+- The baseline agent in the disposable-checkout run reported reading all of
+  `inputs.md`, not only repairs C and F.
 
 ## Re-running
 
