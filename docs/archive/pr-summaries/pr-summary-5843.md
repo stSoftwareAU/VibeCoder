@@ -71,6 +71,11 @@ Some criteria are still partial (see Acceptance Criteria). Part of #5843.
     `worker/deno/lib/babysitter_review_verifier.ts` and `INTENT.md`. The only
     hit is e840745b154c, this issue's own PR #5864.
   - Classification: **actionable** for the remainder #5864 left partial.
+  - This run's record, first line: "Intent revalidation: review — reviewed
+    main@25a47e0cbeb3 — since 2026-12-06T20:03:04Z (issue opened) — 4
+    overlapping, 0 cited by an owner, 0 delivered by this issue —
+    INCOMPLETE". It lists the same four dependency-age commits, so the
+    classification stands.
 - arXiv 2612.02421 was not fetched or verified. No claim here relies on it.
 
 ## Evidence
@@ -249,9 +254,8 @@ telemetry measurements:
   `pr_review_brief*`), 1139 tests, 0 failed.
 - `deno fmt`, `deno lint` and `deno check` are clean on the changed files.
 - `deno task pr-summary-check` reported 0 gates blocked and 0 not checked.
-- `./quality.sh < /dev/null` ran once and hit its 1750 s bound in the Deno test
-  stage. Every earlier stage passed: completeness, mermaid, markdownlint,
-  semgrep, gitleaks and the release-tag ruleset. Config integration and checkov
-  were skipped by the gate itself.
-
-<!-- vibe-quality-gate-skipped reason="./quality.sh hit its 1750s timeout in the Deno test stage after every earlier stage passed; the 71 suites covering the changed modules pass (1139 tests). The run budget did not cover a second attempt." -->
+- After the merge of main at 25a47e0cbe, `deno task test:unit < /dev/null`
+  passed in full. The parallel pass ran 38,604 tests with 0 failed and 4
+  ignored. The serial pass ran 975 tests with 0 failed and 2 ignored.
+- `./quality.sh < /dev/null` passed on this head, including the Deno test
+  stage. The gate itself skipped config integration and checkov.
