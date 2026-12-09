@@ -1,6 +1,6 @@
 // Issue #5717: the fleet npm-audit template passes advisory exposure the base
 // branch already has and fails exposure it lacks (a new advisory, package
-// version, install location, or package npm reports as exposed through a
+// version, install location, scope, dependency path, or package npm reports as exposed through a
 // vulnerable dependency), or an unreadable scan. The tests need bash and jq on
 // PATH, as CI provides. They run the real rendered "Audit dependencies" step
 // under bash with a fake `npm` that mirrors the contract of npm's documented
@@ -168,7 +168,7 @@ async function run(s: Scenario): Promise<Result> {
 }
 
 const UNCHANGED =
-  "Advisory already on the base branch at the same package version and install location (existing exposure, not a clean scan):";
+  "Advisory already on the base branch at the same package version, install location, scope and dependency path (existing exposure, not a clean scan):";
 const NEW_HEADING = "New or changed exposure in this pull request:";
 const BLOCKED =
   "::error::this pull request adds advisory exposure the base branch does not have:";
@@ -421,6 +421,131 @@ Deno.test("a finding with no node fails closed", async () => {
     "::error::npm audit gave no readable result for ./package-lock.json (exit 1)",
   );
   assert(!r.stdout.includes(BLOCKED), r.stdout);
+});
+
+/** The minimist fixture lockfile, edited by `edit` and rendered as a side. */
+function minimistSide(edit: (lock: Lock) => void): Side {
+  const lock = JSON.parse(fx("minimist.package-lock.json")) as Lock;
+  edit(lock);
+  return side(fx("minimist.audit.json"), JSON.stringify(lock), 1);
+}
+
+// Index-signature reads are `T | undefined` under noUncheckedIndexedAccess, so
+// the edits see each package as a plain record.
+type Pkg = Record<string, unknown>;
+interface Lock {
+  packages: Record<string, Pkg> & { "": Pkg; "node_modules/minimist": Pkg };
+}
+
+/** minimist moved from `dependencies` to `devDependencies`, as npm records it. */
+const MINIMIST_DEV = minimistSide((lock) => {
+  const root = lock.packages[""];
+  root.devDependencies = root.dependencies;
+  delete root.dependencies;
+  lock.packages["node_modules/minimist"].dev = true;
+});
+
+Deno.test("promoting a vulnerable package from development to production fails", async () => {
+  const r = await run({ candidate: MINIMIST, base: MINIMIST_DEV });
+  assertEquals(r.code, 1, r.stdout + r.stderr);
+  const blocked = afterError(r.stdout);
+  assertStringIncludes(blocked, `${MINIMIST_EXPOSURE} (prod) from (root)`);
+  assert(!blocked.includes("(dev)"), blocked);
+  assertStringIncludes(
+    under(r.summary, UNCHANGED),
+    `${MINIMIST_EXPOSURE} (dev) from (root)`,
+  );
+
+  // Controls: demoting to development is reduced exposure, and development on
+  // both sides is unchanged.
+  const demoted = await run({ candidate: MINIMIST_DEV, base: MINIMIST });
+  assertEquals(demoted.code, 0, demoted.stdout + demoted.stderr);
+  assert(!demoted.summary.includes(NEW_HEADING), demoted.summary);
+  const same = await run({ candidate: MINIMIST_DEV, base: MINIMIST_DEV });
+  assertEquals(same.code, 0, same.stdout + same.stderr);
+  assert(!same.summary.includes(NEW_HEADING), same.summary);
+});
+
+Deno.test("a new dependent of an already-installed vulnerable package fails", async () => {
+  const withDependent = minimistSide((lock) => {
+    lock.packages["node_modules/consumer"] = {
+      version: "1.0.0",
+      dependencies: { minimist: "^1.2.5" },
+    };
+    lock.packages[""].dependencies = {
+      ...(lock.packages[""].dependencies as object),
+      consumer: "1.0.0",
+    };
+  });
+  const added = await run({ candidate: withDependent, base: MINIMIST });
+  assertEquals(added.code, 1, added.stdout + added.stderr);
+  const blocked = afterError(added.stdout);
+  assertStringIncludes(
+    blocked,
+    `${MINIMIST_EXPOSURE} (prod) from node_modules/consumer`,
+  );
+  assert(!blocked.includes("from (root)"), blocked);
+
+  // Controls: the same graph on both sides is unchanged, and dropping the
+  // dependent is reduced exposure.
+  const same = await run({ candidate: withDependent, base: withDependent });
+  assertEquals(same.code, 0, same.stdout + same.stderr);
+  const dropped = await run({ candidate: MINIMIST, base: withDependent });
+  assertEquals(dropped.code, 0, dropped.stdout + dropped.stderr);
+  assert(!dropped.summary.includes(NEW_HEADING), dropped.summary);
+});
+
+Deno.test("a dependent that resolves to another copy of the package is not a path", async () => {
+  // consumer nests its own minimist, so it does not reach the top-level copy.
+  const nested = minimistSide((lock) => {
+    lock.packages["node_modules/consumer"] = {
+      version: "1.0.0",
+      dependencies: { minimist: "^1.2.5" },
+    };
+    lock.packages["node_modules/consumer/node_modules/minimist"] = {
+      version: "1.2.8",
+    };
+    lock.packages[""].dependencies = {
+      ...(lock.packages[""].dependencies as object),
+      consumer: "1.0.0",
+    };
+  });
+  const r = await run({ candidate: nested, base: MINIMIST });
+  assertEquals(r.code, 0, r.stdout + r.stderr);
+});
+
+Deno.test("a finding at a node no dependent reaches fails closed", async () => {
+  const orphan = minimistSide((lock) => {
+    delete lock.packages[""].dependencies;
+  });
+  const r = await run({ candidate: orphan, base: MINIMIST });
+  assertEquals(r.code, 1, r.stdout + r.stderr);
+  assertStringIncludes(
+    r.stderr,
+    "::error::could not read the package versions for the npm audit findings from ./package-lock.json",
+  );
+  assert(!r.stdout.includes(BLOCKED), r.stdout);
+});
+
+Deno.test("a finding with an empty via fails closed, a clean report passes", async () => {
+  // Derived from the minimist fixture: its only finding now lists no advisory,
+  // so the filter would key nothing and the report would read as clean.
+  const doc = JSON.parse(fx("minimist.audit.json"));
+  doc.vulnerabilities.minimist.via = [];
+  const r = await run({
+    candidate: side(JSON.stringify(doc), fx("minimist.package-lock.json"), 1),
+    base: CLEAN,
+  });
+  assertEquals(r.code, 1, r.stdout + r.stderr);
+  assertStringIncludes(
+    r.stderr,
+    "::error::npm audit gave no readable result for ./package-lock.json (exit 1)",
+  );
+  assert(!r.summary.includes("No advisories in package-lock.json."), r.summary);
+
+  const clean = await run({ candidate: CLEAN, base: CLEAN });
+  assertEquals(clean.code, 0, clean.stdout + clean.stderr);
+  assertStringIncludes(clean.summary, "No advisories in package-lock.json.");
 });
 
 Deno.test("a base with a package-lock.json but no package.json fails closed", async () => {

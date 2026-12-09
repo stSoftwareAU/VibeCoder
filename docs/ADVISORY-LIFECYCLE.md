@@ -159,22 +159,29 @@ Behaviour of each job:
   `package-lock.json` and, when the base has one, the base lockfile with
   `npm audit --json --package-lock-only --audit-level=low`. Each finding is
   keyed on its GHSA id, package, the version the lockfile records for it (its
-  `packages` entry) and its install location, plus each package npm reports as
-  exposed through a vulnerable dependency. It fails on any key the base lacks,
-  at any severity, so a new advisory, package version, install location, or
-  dependent that npm reports through a vulnerable dependency fails as increased
-  exposure. It also fails on a failed or unreadable scan, including npm's error
-  JSON on a registry failure, on a finding whose version the lockfile does not
-  record, so a `lockfileVersion` 1 lockfile fails closed, on a finding that lists
-  no affected node, and on a `package-lock.json` whose directory has no
-  `package.json`, since npm would then audit the enclosing project. It passes an
-  advisory already on the base at the same package version and install location
-  as existing exposure. It does not judge fix suitability or minimum age, and it
-  has no `track` job, so the template does not file npm exposure as a tracking
-  issue. A scheduled run is unchanged: plain `npm audit --audit-level=high`.
-  Unlike Cargo, npm's node locations are not dependency edges, so a new
-  dependent that dedupes onto an existing install location is new exposure only
-  when npm itself reports that dependent as vulnerable.
+  `packages` entry), its install location, its scope and each dependent that
+  reaches it, plus each package npm reports as exposed through a vulnerable
+  dependency. The scope is `dev` when the lockfile marks the package `dev` or
+  `devOptional`, and otherwise `prod`; a production package is keyed in both
+  scopes, because production exposure includes development exposure. A
+  dependent is the lockfile package (`(root)` for the project) whose
+  dependencies, optional dependencies, peer dependencies or development
+  dependencies name the package and resolve, by Node's lookup up the
+  `node_modules` tree, to that install location. The step fails on any key the
+  base lacks, at any severity, so a new advisory, package version, install
+  location, promotion from development to production, new dependent of an
+  already-installed vulnerable package, or dependent that npm reports through a
+  vulnerable dependency fails as increased exposure. Exposure that is unchanged
+  or reduced (a dropped dependent, or a demotion to development) passes. It
+  also fails on a failed or unreadable scan, including npm's error JSON on a
+  registry failure, on a finding whose version the lockfile does not record, so
+  a `lockfileVersion` 1 lockfile fails closed, on a finding no dependent
+  resolves to, on a finding that lists no affected node or no advisory, and on a
+  `package-lock.json` whose directory has no `package.json`, since npm would
+  then audit the enclosing project. It does not judge fix suitability or
+  minimum age, and it has no `track` job, so the template does not file npm
+  exposure as a tracking issue. A scheduled run is unchanged: plain
+  `npm audit --audit-level=high`.
 - A retained yanked crate is qualified as described under
   [Retained yanked crates](#retained-yanked-crates), but its tracked registry
   finding is printed only and no tracking issue is filed for it, because

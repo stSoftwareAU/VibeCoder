@@ -141,6 +141,13 @@ regexes = [
   # SECURITY.md and the PR summary quote the same synthetic `LABEL=abcdefgh1234`
   # example values in prose; match only a backtick-quoted mention of that value.
   '''`?(API_KEY|ADMIN_TOKEN)=abcdefgh1234`''',
+  # Issue #5717: the npm-audit template test first committed two public
+  # advisory identities (a GHSA id, package@version and install path) as
+  # `MINIMIST_KEY` / `LODASH_KEY`; the `*_KEY` names trip generic-api-key on
+  # the hyphenated ids. Range scans still see that commit. Match only those
+  # exact declarations (one spans two lines); other values in the file remain scanned.
+  '''^\s*const (MINIMIST|LODASH)_KEY =( "GHSA-(xvch-5gv4-984h minimist@1\.2\.5 at node_modules/minimist|35jh-r3h4-6jhm lodash@4\.17\.20 at node_modules/lodash)";)?\s*$''',
+  '''const MINIMIST_KEY =\s+"GHSA-xvch-5gv4-984h minimist@1\.2\.5 at node_modules/minimist";''',
 ]
 paths = [
   '''worker/deno/tests/secret_redaction_test\.ts''',
@@ -226,11 +233,4 @@ paths = [
   # commit carries the literal in one piece and range scans cover it, so only
   # a path allowlist clears it.
   '''worker/deno/tests/gh_body_redaction_input_escaping_5416_test\.ts''',
-  # Advisory-identity strings (`MINIMIST_KEY` / `LODASH_KEY`: a public GHSA id,
-  # package@version and install path) in the npm-audit template test
-  # (Issue #5717). They are not credentials; the `*_KEY` names and the
-  # hyphenated GHSA ids trip generic-api-key on entropy alone. The commit that
-  # introduced the literals is in the PR range, so only a path allowlist
-  # clears the range scan.
-  '''worker/deno/tests/npm_audit_template_5717_test\.ts''',
 ]

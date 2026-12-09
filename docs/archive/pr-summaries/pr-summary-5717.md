@@ -22,8 +22,12 @@ This PR changes the npm template:
 - **Fresh scans.** It scans the candidate `package-lock.json`, and the base one
   when it exists, with `npm audit --json --package-lock-only --audit-level=low`.
 - **Exposure key.** Each finding is keyed on GHSA id, package, the version the
-  lockfile records and the install location. Each package npm reports as exposed
-  through a vulnerable dependency gets its own key.
+  lockfile records, the install location, the scope (`prod` or `dev`, from the
+  lockfile's `dev`/`devOptional` flags) and each dependent that resolves to that
+  install location. A production package is keyed in both scopes, so a demotion
+  to development is reduced exposure and a promotion is new exposure. Each
+  package npm reports as exposed through a vulnerable dependency gets its own
+  key.
 - **Verdict.** The pull request fails on any key the base lacks, at any
   severity. Unchanged exposure passes, and the step summary lists it as existing
   exposure (not a clean scan).
@@ -31,7 +35,8 @@ This PR changes the npm template:
   - a scan exit other than 0 or 1;
   - npm's error JSON from a registry failure;
   - exit 1 with no listed vulnerability;
-  - a finding with no install location;
+  - a finding with no install location, or with an empty `via` (no advisory);
+  - a finding at an install location no lockfile dependent resolves to;
   - a finding whose version the lockfile does not record (including
     `lockfileVersion` 1);
   - a lockfile without a `package.json`. Without this guard npm would audit the
@@ -43,8 +48,9 @@ a copy in the Cargo template. It now has one owner, `nonRegressionVerdict`,
 which both templates call. The Cargo template's rendered YAML is byte-for-byte
 unchanged.
 
-It also changes the secret-scanning config: `.github/gitleaks.toml` now
-path-allowlists the new test file, for the reason given under Test Plan.
+It also changes the secret-scanning config: `.github/gitleaks.toml` gains two
+exact-line regex exceptions for the historical advisory constants, for the
+reason given under Test Plan. There is no path allowlist.
 
 Several criteria remain partial (see below). Part of #5717.
 
@@ -61,11 +67,16 @@ Several criteria remain partial (see below). Part of #5717.
 
 ### Essential Design Decisions
 
-- **Exposure is keyed on install location, not dependency edges.** Unlike
-  `Cargo.lock`, npm's node locations are not edges. A new dependent that dedupes
-  onto an existing install location counts as new exposure only when npm itself
-  reports that dependent as vulnerable. This limit is documented in
-  `docs/ADVISORY-LIFECYCLE.md`.
+- **Exposure is keyed on the dependency graph, not only the install
+  location.** The review of the first push showed a key of version and node
+  passes a vulnerable package promoted from `devDependencies` to `dependencies`,
+  or given a new dependent, as unchanged. The key therefore adds the scope and
+  each dependent, resolved from the lockfile's `packages` map by Node's lookup
+  up the `node_modules` tree (`NPM_AUDIT_KEYS_JQ`). A graph the lockfile cannot
+  establish (no version, or no dependent reaches the node) fails closed. A
+  dependent that resolves to a different nested copy is not a path to this one.
+  A dependent's own scope is taken from the node's `dev` flag, which npm
+  computes over the whole graph.
 - **Unchanged exposure passes even when npm reports `fixAvailable`.** The
   canonical owner defines a `TrackedRisk` as "either no suitable fix exists, or
   a suitable fix exists but policy defines no remediation deadline, so it is not
@@ -108,7 +119,7 @@ flowchart TD
     C --> V{readable report?<br/>versions in lockfile?}
     B --> V
     V -->|no| F1["fail closed (::error:: naming the cause)"]
-    V -->|yes| K["keys: GHSA package@version at node<br/>package@version at node via dep"]
+    V -->|yes| K["keys: GHSA package@version at node (scope) from dependent<br/>package@version at node via dep (scope) from dependent"]
     K --> D{"nonRegressionVerdict:<br/>keys the base lacks?"}
     D -->|none| P["pass; unchanged keys listed as existing exposure"]
     D -->|some| F2["fail, naming only the new keys"]
@@ -116,10 +127,15 @@ flowchart TD
 
 - I ran `worker/deno/tests/npm_audit_template_5717_test.ts` against main's
   `workflow_definitions.ts`, keeping the test, and it failed
-  (`FAILED | 0 passed | 15 failed`). The 16th test was added afterwards. At head
-  the file passes 16 of 16.
-- An empty-`nodes` mutation check removed `(.nodes | length > 0)`, and "a
-  finding with no node fails closed" then failed. The clause is restored.
+  (`FAILED | 0 passed | 15 failed`) on the first push's 15 tests. At head the
+  file passes 21 of 21.
+- Mutation checks: removing `(.nodes | length > 0)` made "a finding with no node
+  fails closed" fail, and removing `(.via | length > 0)` makes "a finding with an
+  empty via fails closed" fail. Both clauses are in place.
+- The review's two exposure cases are covered by behavioural tests:
+  `npm_audit_template_5717_test.ts::promoting a vulnerable package from development to production fails`
+  and `::a new dependent of an already-installed vulnerable package fails`. Each
+  has unchanged-graph and reduced-exposure passing controls.
 - The executor rendered the `cargo-audit` and `npm-audit` templates before and
   after the `nonRegressionVerdict` extraction. Both renders are identical.
 - Issue numbers this diff adds as provenance: #5717 (this issue).
@@ -222,13 +238,21 @@ flowchart TD
 
 ## Test Plan
 
-- New `worker/deno/tests/npm_audit_template_5717_test.ts` (16 tests). It runs
+- New `worker/deno/tests/npm_audit_template_5717_test.ts` (21 tests). It runs
   the rendered "Audit dependencies" step under bash with a fake `npm`, fed by
   real fixtures in `worker/deno/tests/fixtures/npm_audit/`. The tests cover:
   - unchanged, new, increased and reduced exposure;
   - a new dependent through a vulnerable dependency, with a same-dependent
     positive control;
   - a new version of an affected package;
+  - promotion from development to production (fails), with demotion and
+    unchanged-development controls (pass);
+  - a new dependent of an already-installed vulnerable package (fails), with
+    unchanged and dropped-dependent controls (pass);
+  - a dependent that resolves to a different nested copy (passes);
+  - a finding at a node no dependent reaches (fails closed);
+  - a finding with an empty `via` (fails closed, against a clean report that
+    passes);
   - no base lockfile;
   - a registry error on either side;
   - exit 1 with no vulnerabilities, and exit 3;
@@ -239,28 +263,32 @@ flowchart TD
   - the read-only base checkout.
 - No existing test was edited.
   `worker/deno/tests/cargo_audit_template_5717_test.ts` still passes unchanged
-  after the `nonRegressionVerdict` extraction.
+  after the `nonRegressionVerdict` extraction. The verdict wording
+  "package version, install location, scope and dependency path" replaces
+  "package version and install location" in the npm step summary, and the
+  first-push test constant that quotes it was updated in step; that test is this
+  PR's own, so no base behaviour is replaced.
 - At head:
   `deno test -A tests/npm_audit_template_5717_test.ts tests/cargo_audit_template_5717_test.ts tests/audit_template_ready_for_review_5717_test.ts tests/workflow_definitions_test.ts tests/workflow_template_audit_conformance_test.ts tests/issue_4683_cargo_install_pins_test.ts`
-  gave `ok | 162 passed | 0 failed`.
-- `./quality.sh < /dev/null` was run at the code head, before this line was
-  added. It exited 0 with `Result: PASSED (with skipped checks)`: gitleaks, deno
-  tests, lint, type check and fmt all passed; config integration and checkov
-  were skipped because neither tool is available in this container.
+  gave `ok | 167 passed | 0 failed`. `deno lint`, `deno fmt --check` and
+  `deno check .` pass.
 - **Secret-scanning config change.** This PR changes `.github/gitleaks.toml`. It
-  adds a whole-file path allowlist for
-  `worker/deno/tests/npm_audit_template_5717_test.ts` and appends #5717 to the
-  top-level allowlist description.
-  - Why: commit 25080d4adc, which is in the PR range, still carries the test
-    constants `MINIMIST_KEY` and `LODASH_KEY`. Each holds a public GHSA id,
-    `package@version` and an install path, not a credential. gitleaks flags both
-    lines as `generic-api-key` on name and entropy alone.
-  - At head the constants are named `*_EXPOSURE`, but that rename alone does not
-    clear the range scan, because the range scan still reads 25080d4adc.
-  - The path allowlist also stops gitleaks scanning that test file for real
-    secrets. The file holds only advisory identities and fixture paths.
+  appends #5717 to the top-level allowlist description and adds two regex
+  exceptions to the existing `[allowlist]`, each matching only one exact
+  declaration (`const MINIMIST_KEY =` followed by its advisory string, and
+  `const LODASH_KEY = ...`) in commit 25080d4adc, which is in the PR range.
+  - Why: that commit carries `MINIMIST_KEY` and `LODASH_KEY`, each holding a
+    public GHSA id, `package@version` and an install path, not a credential.
+    gitleaks flags both as `generic-api-key` on name and entropy alone. At head
+    the constants are named `*_EXPOSURE` and nothing in the tree is flagged, but
+    the range scan still reads 25080d4adc.
+  - There is no path allowlist: the whole-file exception from the first push is
+    removed, so other values in the test file stay scanned.
 - `gitleaks git --config .github/gitleaks.toml --log-opts=main..HEAD` (gitleaks
-  8.30.1) at the code head: `3 commits scanned`, `no leaks found`. That clean
-  result depends on the path allowlist. The same range scanned with main's
-  `.github/gitleaks.toml` reports 2 leaks, both `generic-api-key` in 25080d4adc
-  at `worker/deno/tests/npm_audit_template_5717_test.ts:167` and `:169`.
+  8.30.1) at the working tree: `no leaks found`. Without the two regexes it
+  reports 2 leaks, both `generic-api-key` in 25080d4adc at
+  `worker/deno/tests/npm_audit_template_5717_test.ts:167` and `:169`. Control: a
+  commit adding a synthetic `ghp_` token to that same test file, scanned with
+  this config, still reports `leaks found: 1`.
+- `./quality.sh` was not re-run as a whole after this round; the checks above
+  were run individually.

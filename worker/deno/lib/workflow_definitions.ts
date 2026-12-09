@@ -545,15 +545,17 @@ ${CHECKOUT_NO_CREDENTIALS}
           toolchain: stable
       - run: cargo install --locked cargo-audit --version ${CARGO_AUDIT_VERSION}
       # A pull request fails only on advisory exposure the base branch does
-      # not already have (a new advisory, crate version, dependent or path);
-      # exposure unchanged from the base passes as existing exposure, and a
-      # failed or unreadable scan fails (Issue #5717).
-      # A scheduled run reports every advisory in the lockfile.
-      # Exposure is keyed per dependency edge: each affected package (name,
-      # version and source) is paired with every edge in Cargo.lock on a path
-      # to it, and each package on those edges is identified by name, version
-      # and source too, so a new dependent, a new path from an existing one,
-      # or a changed source or git revision fails as increased exposure.
+      # not already have, at every severity: a new advisory, package version,
+      # install location, production or development scope, dependency path, or
+      # package npm reports as exposed through a vulnerable dependency.
+      # Exposure unchanged from the base, or reduced, passes as existing
+      # exposure, and a failed or unreadable scan fails (Issue #5717).
+      # A scheduled run runs plain npm audit at high severity, as before.
+      # Exposure is keyed per finding by GHSA id, package, the version the
+      # lockfile records, the install location npm reports, the scope (prod or
+      # dev, from the lockfile) and each dependent that resolves to that
+      # location, so promoting a vulnerable package from development to
+      # production, or adding a dependent of an installed one, is new exposure.
       - name: Audit dependencies
         env:
           EVENT_NAME: \${{ github.event_name }}
@@ -1196,25 +1198,36 @@ ${CHECKOUT_NO_CREDENTIALS}
  * prints `{"message", "error"}` with no `auditReportVersion`, so it is not a
  * readable result. At `--audit-level=low` an info-only finding can exit 0 while
  * still being listed, hence the test on `$status == 0 or` (Issue #5717). Every
- * vulnerability must list at least one node, since NPM_AUDIT_KEYS_JQ keys each
- * finding by its nodes and a finding with none would otherwise pass silently
- * (Issue #5717).
+ * vulnerability must list at least one node and at least one `via` entry,
+ * since NPM_AUDIT_KEYS_JQ keys each finding by its nodes and `via` entries and
+ * a finding with none would otherwise pass silently (Issue #5717).
  */
 const NPM_AUDIT_RESULT_JQ =
-  `(.error == null) and (.auditReportVersion == 2) and (.vulnerabilities | type == "object") and ($status == 0 or (.vulnerabilities | length > 0)) and all(.vulnerabilities[]; (.name | type == "string") and (.nodes | type == "array") and (.nodes | length > 0) and all(.nodes[]; type == "string") and (.via | type == "array") and all(.via[]; type == "string" or ((.url | type == "string") and (.url | test("/(GHSA-[0-9a-z-]+)$")))))`;
+  `(.error == null) and (.auditReportVersion == 2) and (.vulnerabilities | type == "object") and ($status == 0 or (.vulnerabilities | length > 0)) and all(.vulnerabilities[]; (.name | type == "string") and (.nodes | type == "array") and (.nodes | length > 0) and all(.nodes[]; type == "string") and (.via | type == "array") and (.via | length > 0) and all(.via[]; type == "string" or ((.url | type == "string") and (.url | test("/(GHSA-[0-9a-z-]+)$")))))`;
 
 /**
  * jq filter that turns a readable npm-audit-result (see NPM_AUDIT_RESULT_JQ)
- * into one key per exposure, run with the lockfile slurped as `$lock`. Each
- * advisory is keyed by its GHSA id, package, the version the lockfile records
- * at the node, and the node (install location). Each package npm reports as
- * exposed through a vulnerable dependency (a string in `via`) is keyed the
- * same way with " via <dependency>" appended. A node the lockfile does not
- * record a version for (including a lockfileVersion 1 lockfile, which has no
- * `packages` map) fails the filter, so the step fails closed (Issue #5717).
+ * into one key per exposure, run with the lockfile slurped as `$lock`. An
+ * exposure is an advisory (its GHSA id) or a package npm reports as exposed
+ * through a vulnerable dependency (a string in `via`, keyed "<package>@<version>
+ * at <node> via <dependency>"), at a node (install location) with the version
+ * the lockfile records there, in a scope, through one dependent. The scope is
+ * "prod" or "dev": a node the lockfile marks `dev`/`devOptional` is reachable
+ * only from development dependencies and has the key "dev"; any other node is
+ * installed in production and has both keys, because production exposure
+ * includes development exposure (moving a vulnerable package from production
+ * to development is reduced exposure, the reverse is new exposure). A
+ * dependent is the lockfile package ("" is the project root) whose
+ * dependencies, optionalDependencies, peerDependencies or devDependencies name
+ * the package and resolve, by Node's lookup up the `node_modules` tree, to the
+ * node. A dependent that adds a path to an already-installed vulnerable
+ * package is therefore a new key. A node the lockfile does not record a
+ * version for (including a lockfileVersion 1 lockfile, which has no `packages`
+ * map), and a node no dependent resolves to, fail the filter, so the step fails
+ * closed (Issue #5717).
  */
 const NPM_AUDIT_KEYS_JQ =
-  `.vulnerabilities[] as $v | $v.nodes[] as $n | ($lock[0].packages[$n].version | if type == "string" then . else error("no version recorded") end) as $ver | $v.via[] | if type == "object" then (.url | capture("/(?<id>GHSA-[0-9a-z-]+)$").id) + " " + $v.name + "@" + $ver + " at " + $n else $v.name + "@" + $ver + " at " + $n + " via " + . end`;
+  `def parent: sub("(^|/)node_modules/(@[^/]+/)?[^/]+$"; ""); def resolve($pk; $from; $name): ((if $from == "" then "" else $from + "/" end) + "node_modules/" + $name) as $loc | if $pk[$loc] != null then $loc elif $from == "" then null else resolve($pk; ($from | parent) as $up | if $up == $from then "" else $up end; $name) end; def dependents($pk; $n): [$pk | to_entries[] | . as $e | ((($e.value.dependencies // {}) + ($e.value.optionalDependencies // {}) + ($e.value.peerDependencies // {}) + ($e.value.devDependencies // {})) | keys[]) as $d | select(resolve($pk; $e.key; $d) == $n) | if $e.key == "" then "(root)" else $e.key end] | unique | if length > 0 then .[] else error("no dependency path") end; $lock[0].packages as $pk | .vulnerabilities[] as $v | $v.nodes[] as $n | ($pk[$n].version | if type == "string" then . else error("no version recorded") end) as $ver | (if $pk[$n].dev == true or $pk[$n].devOptional == true then ["dev"] else ["prod", "dev"] end)[] as $scope | dependents($pk; $n) as $dep | $v.via[] | (if type == "object" then (.url | capture("/(?<id>GHSA-[0-9a-z-]+)$").id) + " " + $v.name + "@" + $ver + " at " + $n else $v.name + "@" + $ver + " at " + $n + " via " + . end) + " (" + $scope + ") from " + $dep`;
 
 const npmAudit: WorkflowSpec = {
   id: "npm-audit",
@@ -1277,14 +1290,16 @@ ${CHECKOUT_NO_CREDENTIALS}
           set -euo pipefail
           export LC_ALL=C
           # Prints one key per exposure in the lockfile of directory $1:
-          # "<GHSA> <package>@<version> at <node>" for each advisory, and
-          # "<package>@<version> at <node> via <dependency>" for each package
-          # npm reports as exposed through a vulnerable dependency. A failed
-          # scan, an error JSON or an unreadable result, and a node whose
-          # version the lockfile does not record, all fail. So does a directory
-          # with a package-lock.json but no package.json, where npm would audit
-          # the enclosing project instead, and a finding with no node, which
-          # would otherwise produce no key.
+          # "<GHSA> <package>@<version> at <node> (<scope>) from <dependent>"
+          # for each advisory, and "<package>@<version> at <node> via
+          # <dependency> (<scope>) from <dependent>" for each package npm
+          # reports as exposed through a vulnerable dependency. A failed scan,
+          # an error JSON or an unreadable result, a node whose version the
+          # lockfile does not record, and a node no dependent resolves to, all
+          # fail. So does a directory with a package-lock.json but no
+          # package.json, where npm would audit the enclosing project instead,
+          # and a finding with no node or no advisory, which would otherwise
+          # produce no key.
           audit_keys() {
             local dir="$1" out status=0 keys
             if [ ! -f "$dir/package.json" ]; then
@@ -1323,7 +1338,7 @@ ${CHECKOUT_NO_CREDENTIALS}
 ${
     nonRegressionVerdict(
       "npm advisory qualification",
-      "package version and install location",
+      "package version, install location, scope and dependency path",
       "No advisories in package-lock.json.",
     )
   }
