@@ -16,8 +16,8 @@ the agent works and runs its checks against up-to-date code and the fix and the
 branch update reach GitHub in **one push**. A second push just to update the
 branch would run the whole CI again and roughly double the Actions cost of the
 repair. So a conflicting PR with a change request gets the review repair, not a
-conflict-only one: the base merge and the review fix share that push (Issue
-#5671). A conflicting PR with no change request gets a conflict-only repair. In
+conflict-only one: the base merge and the review fix share that push
+(Issue #5671). A conflicting PR with no change request gets a conflict-only repair. In
 the container, a pre-push gate runs over the agent's uncommitted changes before
 its completion line counts, and a blocked gate means nothing is committed or
 pushed (see [Container repairs](#container-repairs)). After the repair session
@@ -32,8 +32,8 @@ is also pushed when the agent made no change, so the branch is never left
 behind. After a push, the babysitter synchronises the PR description from the
 summary committed at the pushed head, then publishes any description the agent
 proposed (see below), and dismisses a review only after an independent verifier
-judges every finding in it fixed at the published PR head and description (Issue
-#4657). The review must also still be the current review, and the PR head must
+judges every finding in it fixed at the published PR head and description
+(Issue #4657). The review must also still be the current review, and the PR head must
 not have changed. A retry with no working-tree changes also synchronises the
 body before dismissal, so a prior failed publication can be repaired. A failed
 body publication or a stale repair checkout leaves the review open. A partial or
@@ -523,8 +523,8 @@ go through `./quality.sh`, whose gitleaks stage scans commits only. A finding
 blocks and spends a repair attempt, with the rule, path and line and the secret
 redacted. A missing `gitleaks`, a diff base that cannot be resolved, a scanner
 error or a scan past its 300s deadline is an infrastructure fault and spends
-none. The gate runs `deno fmt --check` on the changed files it covers (Issue
-#5169), but no other formatter check, and runs no linter other than CI's cargo
+none. The gate runs `deno fmt --check` on the changed files it covers
+(Issue #5169), but no other formatter check, and runs no linter other than CI's cargo
 clippy. When the repair has merged the PR's base without committing, the gate
 checks only the paths whose working-tree content differs from the merged base
 commit, or that are untracked, so a file the merge merely brings in is the
@@ -586,8 +586,8 @@ local run reports that integration test as skipped. See
 changes the repair gate (`babysitter_tree_gate.ts`, `pre_push_gate.ts`,
 `commands/babysitter_repair.ts`, `fleet_babysitter_container.ts`) or this probe
 counts as image-affecting in `.github/scripts/detect-image-changes.sh`, so the
-required `container` check runs this step on it rather than skipping it (Issue
-#5255).
+required `container` check runs this step on it rather than skipping it
+(Issue #5255).
 
 A repair session's container timeout is the lesser of the remaining 90-minute
 budget and the read token's expiry minus two minutes. On timeout the container
