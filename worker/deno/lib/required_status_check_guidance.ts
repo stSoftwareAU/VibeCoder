@@ -37,10 +37,13 @@ export const MILESTONE_RULESET_TARGET = "milestone/**";
  * base name derived here is still the string a human searches for in the
  * ruleset's check picker.
  *
+ * A job whose `if:` limits it to `schedule` is left out: it never reports on a
+ * pull request, so it cannot be a required status check.
+ *
  * @param text Raw workflow YAML.
  * @param fallbackName Name to use when the workflow declares no `name:`.
- * @returns One name per job, or `[workflowName]` when no job is parseable.
- *   Never empty.
+ * @returns One name per pull-request job, or `[workflowName]` when none is
+ *   parseable. Never empty.
  */
 export function checkNamesFromWorkflow(
   text: string,
@@ -50,7 +53,7 @@ export function checkNamesFromWorkflow(
   let workflowName = "";
   let inJobs = false;
   let jobIndent = -1;
-  const jobs: { id: string; name?: string }[] = [];
+  const jobs: { id: string; name?: string; scheduleOnly?: boolean }[] = [];
 
   for (const line of lines) {
     if (line.trim() === "" || /^\s*#/.test(line)) continue;
@@ -77,13 +80,23 @@ export function checkNamesFromWorkflow(
     } else if (indent === jobIndent + 2 && key === "name" && value !== "") {
       const job = jobs[jobs.length - 1];
       if (job && job.name === undefined) job.name = value;
+    } else if (indent === jobIndent + 2 && key === "if") {
+      // A schedule-only job never reports on a pull request, so requiring it
+      // would block every merge on a check that cannot run.
+      const job = jobs[jobs.length - 1];
+      if (job && SCHEDULE_ONLY_IF.test(value)) job.scheduleOnly = true;
     }
   }
 
   const name = workflowName === "" ? fallbackName : workflowName;
-  if (jobs.length === 0) return [name];
-  return jobs.map((job) => `${name} / ${job.name ?? job.id}`);
+  const gating = jobs.filter((job) => !job.scheduleOnly);
+  if (gating.length === 0) return [name];
+  return gating.map((job) => `${name} / ${job.name ?? job.id}`);
 }
+
+/** A job-level `if:` that runs the job only on the schedule trigger. */
+const SCHEDULE_ONLY_IF =
+  /^(?:\$\{\{\s*)?github\.event_name\s*==\s*['"]schedule['"]\s*(?:\}\})?$/;
 
 /** Strip one layer of matching quotes from a scalar value. */
 function unquote(value: string): string {
