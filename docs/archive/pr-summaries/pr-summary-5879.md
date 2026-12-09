@@ -276,7 +276,12 @@ Implementation bullets (Spec reviewer verdicts, for the record):
   - `tests/gh_guard_shim_test.ts`: 39 passed, 0 failed.
   - `tests/lib_sweep_coverage_test.ts` and `tests/vibe_env_registry_test.ts`:
     48 passed.
-- `./quality.sh`: see the gate note below.
+- `./quality.sh < /dev/null` on the head after the review fixes: passed, exit 0.
+  - Parallel unit tests passed in 12m01s and serial tests in 4m05s.
+  - Completeness, semgrep, gitleaks, markdownlint and mermaid passed.
+  - Two stages were skipped for missing local tooling: config integration (no
+    `.config.json`) and checkov (no checkov binary). The CI checkov job stays
+    authoritative.
 
 Not done or not checked:
 
