@@ -186,18 +186,17 @@ function fixedVersionText(s: FixSuitability): string {
   const candidate = s.candidate === null ? "n/a" : inline(s.candidate);
   return `none suitable yet (${s.reason}; candidate ${candidate} published ${
     s.candidatePublishedAt ?? "n/a"
-  }, eligible ${s.eligibleAt ?? "n/a"})`;
+  })`;
 }
 
-/** When a deferred advisory is next reviewed: the too-young eligibility date, else one interval on. */
+/** When a deferred advisory is next reviewed: one interval on. */
 export function recheckFor(
   s: FixSuitability,
   now: Date,
   hours: number,
 ): string | null {
   if (s.kind !== "no-suitable-fix") return null;
-  const fallback = new Date(now.getTime() + hours * HOUR_MS).toISOString();
-  return s.reason === "too-young" ? (s.eligibleAt ?? fallback) : fallback;
+  return new Date(now.getTime() + hours * HOUR_MS).toISOString();
 }
 
 /** Owner review is required for a known-exploited advisory, or a critical one not yet actionable. */

@@ -41,7 +41,7 @@ Deno.test("Issue #4304 - ci_fix Dependency audit failures section replaces or ve
   const text = flat(section(doc, "Dependency audit failures"));
   for (
     const phrase of [
-      "If no suitable fix exists (including a patch that is too young)",
+      "If no suitable fix exists (no patched release, or only an incompatible one)",
       "Consider a maintained alternative or tested removal",
       "Never add `needs-human` merely for an advisory with no eligible fix",
       "track the advisory ID and its eligibility evidence",

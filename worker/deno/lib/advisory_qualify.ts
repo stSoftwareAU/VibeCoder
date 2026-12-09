@@ -47,6 +47,12 @@ import {
   parseMinimumDependencyAgeHours,
 } from "./deno_minimum_dependency_age.ts";
 import { type OsvScanDeps, scanPackagesWithOsv } from "./osv_advisory_scan.ts";
+import {
+  findQuarantineExemption,
+  type QuarantineExemption,
+  type QuarantineExemptionDeps,
+  quarantineExemptionDepsFrom,
+} from "./quarantine_exemption.ts";
 import { errorText } from "./default_branch_ancestry.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 
@@ -88,6 +94,11 @@ export interface AdvisoryQualifyDeps {
    * Consulted for each crate both lockfiles retain (Cargo.lock only).
    */
   fetchCrateIndex: (name: string) => Promise<Record<string, CrateIndexEntry>>;
+  /**
+   * Advisory and yank lookups that let an introduced security fix skip the
+   * minimum age. Defaults to the OSV and crates.io access in `osv`.
+   */
+  exemption?: QuarantineExemptionDeps;
 }
 
 export interface AdvisoryQualifyResult {
@@ -371,6 +382,39 @@ async function readScan(
   return result;
 }
 
+/**
+ * Whether a package version the candidate introduces is a security fix: the
+ * versions of the same package the base had and the candidate dropped are
+ * what it replaces.
+ */
+export function securityFixExemption(
+  basePackages: readonly LockPackage[],
+  candidatePackages: readonly LockPackage[],
+  deps: QuarantineExemptionDeps,
+): (pkg: LockPackage) => Promise<QuarantineExemption | null> {
+  const kept = new Set(
+    candidatePackages.map((p) => `${p.ecosystem}:${p.name}@${p.version}`),
+  );
+  return (pkg) => {
+    if (pkg.ecosystem !== "npm" && pkg.ecosystem !== "crates.io") {
+      return Promise.resolve(null);
+    }
+    const replaced = basePackages.filter((p) =>
+      p.ecosystem === pkg.ecosystem && p.name === pkg.name &&
+      !kept.has(`${p.ecosystem}:${p.name}@${p.version}`)
+    ).map((p) => p.version);
+    return findQuarantineExemption(
+      {
+        ecosystem: pkg.ecosystem,
+        name: pkg.name,
+        version: pkg.version,
+        replaced,
+      },
+      deps,
+    );
+  };
+}
+
 function describeRisk(risk: TrackedRisk): string {
   const s = risk.suitability;
   const subject = `${risk.dependencyKey} ${risk.aliases.join(",")} ${
@@ -380,9 +424,7 @@ function describeRisk(risk: TrackedRisk): string {
     ? `suitable fix ${s.version} available, not yet due — no remediation deadline is defined by policy; the tracking issue is promoted to actionable`
     : `no suitable fix: ${s.reason}, candidate ${
       s.candidate ?? "none"
-    } published ${s.candidatePublishedAt ?? "n/a"}, eligible ${
-      s.eligibleAt ?? "n/a"
-    }`;
+    } published ${s.candidatePublishedAt ?? "n/a"}`;
   return `tracked risk (passes, not a clean scan): ${subject} — ${detail}`;
 }
 
@@ -488,6 +530,7 @@ export async function runAdvisoryQualify(
   });
 
   // Only when both scans completed: a failed scan already fails the verdict.
+  const admitted: string[] = [];
   let introducedReasons: string[] = [];
   let retention: { failures: string[]; tracked: string[] } = {
     failures: [],
@@ -499,6 +542,14 @@ export async function runAdvisoryQualify(
         introducedPackages(base.packages, candidate.packages),
         resolver,
         deps.osv,
+        {
+          exemption: securityFixExemption(
+            base.packages,
+            candidate.packages,
+            deps.exemption ?? quarantineExemptionDepsFrom(deps.osv),
+          ),
+          admitted,
+        },
       ),
       kind === "Cargo.lock"
         ? checkRetainedYankedCrates(
@@ -536,6 +587,7 @@ export async function runAdvisoryQualify(
   }
   lines.push(...introducedReasons.map((r) => `failure: ${r}`));
   lines.push(...retention.failures.map((r) => `failure: ${r}`));
+  lines.push(...admitted.sort());
   lines.push(...verdict.trackedRisks.map(describeRisk));
   lines.push(...retention.tracked);
   if (candidate.uncovered.length > 0) {

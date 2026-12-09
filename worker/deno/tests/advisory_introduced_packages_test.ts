@@ -2,7 +2,7 @@
  * Tests for advisory_introduced_packages.ts — the registry check of package
  * versions a pull request introduces (Issue #5717).
  */
-import { assertEquals } from "@std/assert";
+import { assertEquals, assertStringIncludes } from "@std/assert";
 import {
   checkIntroducedPackages,
   type IntroducedPackageDeps,
@@ -180,4 +180,47 @@ Deno.test("free text in the cause is scrubbed onto one line", async () => {
     deps,
   );
   assertEquals(reason!.includes("\n"), false);
+});
+
+Deno.test("a young introduced version that is a security fix is admitted and reported; others still fail", async () => {
+  const deps = fakeDeps({
+    a: { "1.0.1": { publishedAt: hoursBefore(1), yanked: false } },
+    b: { "2.0.1": { publishedAt: hoursBefore(1), yanked: false } },
+  });
+  const admitted: string[] = [];
+  const reasons = await checkIntroducedPackages(
+    [crate("a", "1.0.1"), crate("b", "2.0.1")],
+    () => 24,
+    deps,
+    {
+      exemption: (pkg) =>
+        Promise.resolve(
+          pkg.name === "a"
+            ? { kind: "yanked-replacement", replaced: ["1.0.0"] }
+            : null,
+        ),
+      admitted,
+    },
+  );
+  assertEquals(reasons.length, 1);
+  assertStringIncludes(reasons[0]!, "newly introduced crates.io:b@2.0.1");
+  assertEquals(admitted, [
+    "admitted inside the 24h minimum dependency age: crates.io:a@1.0.1 replaces yanked 1.0.0, so it skips the release-age quarantine as a yanked-release replacement",
+  ]);
+});
+
+Deno.test("a security fix that is itself yanked still fails", async () => {
+  const deps = fakeDeps({
+    a: { "1.0.1": { publishedAt: hoursBefore(1), yanked: true } },
+  });
+  const reasons = await checkIntroducedPackages(
+    [crate("a", "1.0.1")],
+    () => 24,
+    deps,
+    {
+      exemption: () =>
+        Promise.resolve({ kind: "advisory-fix", advisories: ["RUSTSEC-1"] }),
+    },
+  );
+  assertEquals(reasons, ["crates.io:a@1.0.1 is yanked on crates.io"]);
 });

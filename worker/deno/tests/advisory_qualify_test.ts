@@ -145,7 +145,7 @@ Deno.test("unchanged unfixable exposure passes and is reported as a tracked risk
     r.message,
     [
       "advisory-qualify verdict: pass",
-      `tracked risk (passes, not a clean scan): npm:lodash ${GHSA} 4.17.20 — no suitable fix: no-patch, candidate none published n/a, eligible n/a`,
+      `tracked risk (passes, not a clean scan): npm:lodash ${GHSA} 4.17.20 — no suitable fix: no-patch, candidate none published n/a`,
     ].join("\n"),
   );
 });
@@ -175,7 +175,7 @@ Deno.test("unchanged exposure with a suitable fix passes as a not-yet-due tracke
   );
 });
 
-Deno.test("the emergency override in the base deno.json makes a too-young fix suitable; without it the fix is too young", async () => {
+Deno.test("a too-young advisory fix is suitable with or without an exclude in the base deno.json", async () => {
   const files = (config: string) => ({
     "base/deno.lock": lock(["lodash@4.17.20"]),
     "cand/deno.lock": lock(["lodash@4.17.20"]),
@@ -187,9 +187,11 @@ Deno.test("the emergency override in the base deno.json makes a too-young fix su
       OPTIONS,
       makeDeps(files(config), fakeOsv(HITS, 200, FIXABLE_VULN), {}, times),
     );
+  // The quarantine guards routine bumps, not a CVE fix, so the fix is
+  // actionable at once and no manual override is needed.
   const youngMessage = [
     "advisory-qualify verdict: pass",
-    `tracked risk (passes, not a clean scan): npm:lodash ${GHSA} 4.17.20 — no suitable fix: too-young, candidate 4.17.21 published 2026-12-02T12:00:00.000Z, eligible 2026-12-03T12:00:00.000Z`,
+    `tracked risk (passes, not a clean scan): npm:lodash ${GHSA} 4.17.20 — suitable fix 4.17.21 available, not yet due — no remediation deadline is defined by policy; the tracking issue is promoted to actionable`,
   ].join("\n");
   const without = await run(JSON.stringify({ minimumDependencyAge: "P1D" }));
   assertEquals(without.success, true);
@@ -803,7 +805,7 @@ Deno.test("through parseArgs, the command scans a Cargo.lock for --minimum-age-h
   }
 });
 
-Deno.test("Cargo qualification respects the configured minimum age for a published fix", async () => {
+Deno.test("Cargo qualification offers a published fix inside the configured minimum age as a security fix", async () => {
   const text = cargoLock([SMALLVEC]);
   const files = { "base/Cargo.lock": text, "cand/Cargo.lock": text };
   const fixed = {
@@ -821,12 +823,9 @@ Deno.test("Cargo qualification respects the configured minimum age for a publish
     Promise.resolve({
       "1.6.1": { publishedAt: "2026-12-02T12:00:00.000Z", yanked: false },
     });
-  const deferred = await runAdvisoryQualify(CARGO_OPTIONS, deps);
-  assertEquals(deferred.success, true);
-  assertStringIncludes(
-    deferred.message,
-    "no suitable fix: too-young, candidate 1.6.1 published 2026-12-02T12:00:00.000Z, eligible 2026-12-03T12:00:00.000Z",
-  );
+  const young = await runAdvisoryQualify(CARGO_OPTIONS, deps);
+  assertEquals(young.success, true);
+  assertStringIncludes(young.message, "suitable fix 1.6.1 available");
   const eligible = await runAdvisoryQualify(
     { ...CARGO_OPTIONS, minimumAgeHours: "0" },
     deps,
@@ -1076,7 +1075,7 @@ Deno.test("a yanked crate retained unchanged with no newer version passes as a t
     r.message,
     [
       "advisory-qualify verdict: pass",
-      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: no-patch, candidate none published n/a, eligible n/a, recheck 2026-12-10T00:00:00.000Z",
+      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: no-patch, candidate none published n/a, recheck 2026-12-10T00:00:00.000Z",
     ].join("\n"),
   );
 });
@@ -1140,7 +1139,6 @@ Deno.test("a retained yanked crate whose checksum differs from the index fails a
 
 const ONE_HOUR_AGO = "2026-12-02T23:00:00.000Z";
 const TWENTY_FIVE_HOURS_AGO = "2026-12-01T23:00:00.000Z";
-const YANKED_PASS_HEADER = "advisory-qualify verdict: pass";
 
 Deno.test("a yanked crate retained at different Cargo.lock checksums on the base and the candidate fails identity", async () => {
   const OTHER_CKSUM = "f".repeat(64);
@@ -1168,7 +1166,7 @@ Deno.test("a yanked crate retained at different Cargo.lock checksums on the base
   });
 });
 
-Deno.test("a yanked crate's replacement is judged by the configured minimum age: too young is tracked, old enough fails", async () => {
+Deno.test("a yanked crate's replacement need not wait out the minimum age: young or old, it fails naming the replacement", async () => {
   const text = cargoLock([SMALLVEC]);
   const files = {
     "base/Cargo.lock": text,
@@ -1184,14 +1182,12 @@ Deno.test("a yanked crate's replacement is judged by the configured minimum age:
     retentionDeps(files, YANKED_SMALLVEC, listing(ONE_HOUR_AGO)),
   );
   assertEquals(young, {
-    success: true,
+    success: false,
     message: [
-      YANKED_PASS_HEADER,
-      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: too-young, candidate 1.6.1 published 2026-12-02T23:00:00.000Z, eligible 2026-12-03T23:00:00.000Z, recheck 2026-12-03T23:00:00.000Z",
+      "advisory-qualify verdict: fail",
+      "failure: retained yanked crates.io:smallvec@1.6.0 has an eligible replacement 1.6.1 published 2026-12-02T23:00:00.000Z: update to it",
     ].join("\n"),
   });
-  // 25 hours old clears a 24-hour minimum, so it fails naming 1.6.1; the same
-  // replacement is still too young under 48 hours, so it is tracked instead.
   const eligible = await runAdvisoryQualify(
     { ...CARGO_OPTIONS, minimumAgeHours: "24", manifests: "cand/Cargo.toml" },
     retentionDeps(files, YANKED_SMALLVEC, listing(TWENTY_FIVE_HOURS_AGO)),
@@ -1207,13 +1203,7 @@ Deno.test("a yanked crate's replacement is judged by the configured minimum age:
     { ...CARGO_OPTIONS, minimumAgeHours: "48", manifests: "cand/Cargo.toml" },
     retentionDeps(files, YANKED_SMALLVEC, listing(TWENTY_FIVE_HOURS_AGO)),
   );
-  assertEquals(longer, {
-    success: true,
-    message: [
-      YANKED_PASS_HEADER,
-      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: too-young, candidate 1.6.1 published 2026-12-01T23:00:00.000Z, eligible 2026-12-03T23:00:00.000Z, recheck 2026-12-03T23:00:00.000Z",
-    ].join("\n"),
-  });
+  assertEquals(longer, eligible);
 });
 
 Deno.test("a candidate that adds a new dependency path to a retained yanked crate fails as new exposure", async () => {
@@ -1606,4 +1596,56 @@ Deno.test("a dep: reference hides the optional dependency's implicit Cargo featu
         : "no eligible replacement: incompatible",
     );
   }
+});
+
+Deno.test("an introduced version an advisory names as its fix passes inside the minimum age; a routine young bump still fails", async () => {
+  const files = (version: string) => ({
+    "base/deno.lock": lock(["lodash@4.17.20"]),
+    "cand/deno.lock": lock([`lodash@${version}`]),
+    "deno.json": CONFIG,
+  });
+  const times = {
+    "4.17.20": "2026-01-01T00:00:00.000Z",
+    "4.17.21": "2026-12-02T12:00:00.000Z",
+    "4.17.22": "2026-12-02T12:00:00.000Z",
+  };
+  const withQuery = (answer: boolean): typeof fetch => {
+    const base = fakeOsv(HITS, 200, FIXABLE_VULN);
+    return ((input: string | URL | Request, init?: RequestInit) =>
+      String(input).endsWith("/v1/query")
+        ? answer
+          ? Promise.resolve(Response.json({ vulns: [FIXABLE_VULN] }))
+          : Promise.resolve(new Response("down", { status: 503 }))
+        : base(input, init)) as typeof fetch;
+  };
+  const fix = await runAdvisoryQualify(
+    OPTIONS,
+    makeDeps(files("4.17.21"), withQuery(true), {}, times),
+  );
+  assertEquals(fix.success, true, fix.message);
+  assertStringIncludes(
+    fix.message,
+    `admitted inside the 24h minimum dependency age: npm:lodash@4.17.21 is the fix named by ${GHSA}, so it skips the release-age quarantine as a security fix`,
+  );
+
+  const routine = await runAdvisoryQualify(
+    OPTIONS,
+    makeDeps(files("4.17.22"), withQuery(true), {}, times),
+  );
+  assertEquals(routine.success, false);
+  assertStringIncludes(
+    routine.message,
+    "newly introduced npm:lodash@4.17.22 is younger than the 24h minimum dependency age",
+  );
+
+  // No answer from the advisory feed is no exemption: the quarantine holds.
+  const unknown = await runAdvisoryQualify(
+    OPTIONS,
+    makeDeps(files("4.17.21"), withQuery(false), {}, times),
+  );
+  assertEquals(unknown.success, false);
+  assertStringIncludes(
+    unknown.message,
+    "newly introduced npm:lodash@4.17.21 is younger than the 24h minimum dependency age",
+  );
 });

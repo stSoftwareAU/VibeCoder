@@ -52,8 +52,11 @@ Canonical guides — link, do not restate:
    window on its own judgement — a CI-fix prompt, bump script or
    workflow that passes a zero or lowered minimum age, or a
    `minimumReleaseAge: "0"` rule left standing — because minimum
-   release age is a selection rule whose only exception is a
-   maintainer-authorised emergency override.
+   release age is a selection rule for routine bumps. Its exceptions
+   are a security fix (the release an advisory names as the fix, or
+   a replacement for a yanked release), which is adopted at once,
+   and a maintainer-authorised override. Flag a quarantine that
+   holds back security fixes too.
 6. **Error handling / logging / observability posture.** A library
    surfaces structured errors (no string-typed errors crossing
    public APIs); a service emits structured logs with a

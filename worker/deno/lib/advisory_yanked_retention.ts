@@ -18,11 +18,12 @@
  *  - no eligible replacement: the registry listing must agree with the sparse
  *    index. Every stable unyanked version, newer or older, is judged from the
  *    actual Cargo requirements, requested features and dependencies
- *    ({@link judgeCandidate}) and the shared age rules. Without that evidence,
- *    retention fails closed. An eligible replacement is a
- *    failure naming it; when none exists the crate passes as a tracked finding
- *    carrying a recheck date: the too-young candidate's eligible time, else one
- *    default review interval on (the same rule as a deferred tracking issue).
+ *    ({@link judgeCandidate}). A replacement for a yanked release need not
+ *    wait out the minimum age: the quarantine guards routine bumps, not the
+ *    move off a yanked release. Without that evidence, retention fails
+ *    closed. An eligible replacement is a failure naming it; when none exists
+ *    the crate passes as a tracked finding carrying a recheck date one default
+ *    review interval on (the same rule as a deferred tracking issue).
  * A failed lookup, a version the index has no record of, or an answer that
  * cannot confirm the replacement state is a failure, never a pass.
  *
@@ -303,7 +304,7 @@ export async function checkRetainedYankedCrates(
           inline(suitability.candidate ?? "none")
         } published ${
           inline(suitability.candidatePublishedAt ?? "n/a")
-        }, eligible ${inline(suitability.eligibleAt ?? "n/a")}, recheck ${
+        }, recheck ${
           // Non-null: recheckFor returns null only when the kind is not no-suitable-fix.
           inline(
             recheckFor(suitability, deps.now, DEFAULT_REVIEW_INTERVAL_HOURS)!,

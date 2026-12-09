@@ -176,7 +176,7 @@ function malformed(what: string, field: string): ScanFailure {
 }
 
 async function osvRequest(
-  deps: OsvScanDeps,
+  deps: Pick<OsvScanDeps, "fetch">,
   url: string,
   init: RequestInit,
   what: string,
@@ -326,6 +326,63 @@ function fixCandidates(
     else if (compareSemver(parsed, current) > 0) out.add(fixed);
   }
   return [...out].sort();
+}
+
+/** Most OSV `query` pages {@link fetchAdvisoryFixedVersions} follows before failing. */
+const QUERY_MAX_PAGES = 10;
+
+/**
+ * Every version an OSV advisory names as the fix for a package (a range's
+ * `fixed` event), mapped to the advisory ids that name it. Used to let a
+ * security fix skip the release-age quarantine: the quarantine guards against
+ * supply-chain attacks on routine bumps, not against adopting the version an
+ * advisory says closes a vulnerability. Any network, status, body or
+ * pagination problem rejects, so the caller keeps the quarantine.
+ */
+export async function fetchAdvisoryFixedVersions(
+  ecosystem: "npm" | "crates.io",
+  name: string,
+  deps: Pick<OsvScanDeps, "fetch">,
+): Promise<Map<string, string[]>> {
+  const fixes = new Map<string, string[]>();
+  const key = `${ecosystem}:${name}`;
+  let pageToken: string | undefined;
+  for (let page = 0; page < QUERY_MAX_PAGES; page++) {
+    const body = await osvRequest(
+      deps,
+      `${OSV_API}/query`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          package: { ecosystem, name },
+          ...(pageToken === undefined ? {} : { page_token: pageToken }),
+        }),
+      },
+      "query",
+    );
+    if (!isRecord(body)) throw malformed("query", "body");
+    if (body.vulns !== undefined && !Array.isArray(body.vulns)) {
+      throw malformed("query", "vulns");
+    }
+    for (const [i, raw] of ((body.vulns ?? []) as unknown[]).entries()) {
+      const record = parseVuln(`query vulns[${i}]`, raw);
+      for (const entry of record.affected.get(key) ?? []) {
+        for (const version of entry.fixed) {
+          const ids = fixes.get(version) ?? [];
+          if (!ids.includes(record.id)) ids.push(record.id);
+          fixes.set(version, ids);
+        }
+      }
+    }
+    const next = body.next_page_token;
+    if (next === undefined || next === null || next === "") return fixes;
+    if (typeof next !== "string") throw malformed("query", "next_page_token");
+    pageToken = next;
+  }
+  throw new ScanFailure(
+    `OSV query for ${key} has more than ${QUERY_MAX_PAGES} pages`,
+  );
 }
 
 /** Fetch every distinct vulnerability record once; failures reject. */

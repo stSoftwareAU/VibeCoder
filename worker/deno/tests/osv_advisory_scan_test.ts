@@ -202,7 +202,7 @@ Deno.test("an old eligible fix is suitable, with severity and source details", a
   });
 });
 
-Deno.test("a fix younger than the minimum age is no-suitable-fix too-young", async () => {
+Deno.test("a fix younger than the minimum age is suitable as a security fix", async () => {
   const osv = fakeOsv({
     hits: { "lodash@4.17.20": [GHSA] },
     vulns: {
@@ -215,11 +215,10 @@ Deno.test("a fix younger than the minimum age is no-suitable-fix too-young", asy
     deps(osv.fetch, { lodash: { "4.17.21": "2026-12-02T12:00:00.000Z" } }),
   );
   assertEquals(scan.kind === "complete" && scan.findings[0]?.suitability, {
-    kind: "no-suitable-fix",
-    reason: "too-young",
-    candidate: "4.17.21",
-    candidatePublishedAt: "2026-12-02T12:00:00.000Z",
-    eligibleAt: "2026-12-03T12:00:00.000Z",
+    kind: "suitable",
+    version: "4.17.21",
+    publishedAt: "2026-12-02T12:00:00.000Z",
+    via: "security-fix",
   });
 });
 
@@ -238,7 +237,6 @@ Deno.test("an advisory with no fixed event is no-suitable-fix no-patch and needs
     reason: "no-patch",
     candidate: null,
     candidatePublishedAt: null,
-    eligibleAt: null,
   });
 });
 
@@ -259,7 +257,6 @@ Deno.test("a fix only in a newer major is no-suitable-fix incompatible", async (
     reason: "incompatible",
     candidate: "5.0.0",
     candidatePublishedAt: "2026-10-01T00:00:00.000Z",
-    eligibleAt: null,
   });
 });
 
@@ -635,7 +632,7 @@ Deno.test("a crates.io patched advisory with an age-eligible fix is suitable", a
   });
 });
 
-Deno.test("a crates.io fix younger than the minimum age is no-suitable-fix too-young", async () => {
+Deno.test("a crates.io fix younger than the minimum age is suitable as a security fix", async () => {
   const osv = fakeOsv({
     hits: { "crates.io:time@0.3.40": [RUSTSEC] },
     vulns: { [RUSTSEC]: crateVuln("time", FIX_EVENTS) },
@@ -650,11 +647,10 @@ Deno.test("a crates.io fix younger than the minimum age is no-suitable-fix too-y
     }),
   );
   assertEquals(scan.kind === "complete" && scan.findings[0]?.suitability, {
-    kind: "no-suitable-fix",
-    reason: "too-young",
-    candidate: "0.3.55",
-    candidatePublishedAt: "2026-12-02T12:00:00.000Z",
-    eligibleAt: "2026-12-03T12:00:00.000Z",
+    kind: "suitable",
+    version: "0.3.55",
+    publishedAt: "2026-12-02T12:00:00.000Z",
+    via: "security-fix",
   });
 });
 

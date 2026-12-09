@@ -26,6 +26,12 @@ export interface CargoAgeSelectionDeps {
   qualify: (
     candidate: string,
   ) => Promise<AdvisoryQualifyResult>;
+  /**
+   * Whether a release still inside the window may be adopted as a security
+   * fix (an advisory names it, or it replaces a yanked release). Absent means
+   * never. Must not reject.
+   */
+  exempt?: (name: string, version: string) => Promise<boolean>;
 }
 
 export interface CargoAgeSelectionOptions {
@@ -82,6 +88,23 @@ export async function selectCargoGraph(
       clearsMinimumAge(time, options.now.getTime(), options.hours) &&
       (options.cutoffMs === undefined || time <= options.cutoffMs);
   };
+  // A security fix skips the rolling window, never a yank or absolute cutoff.
+  const securityFix = async (
+    name: string,
+    version: string,
+    info: RegistryVersionInfo,
+  ) => {
+    const time = Date.parse(info.publishedAt);
+    return deps.exempt !== undefined && !info.yanked &&
+      Number.isFinite(time) &&
+      (options.cutoffMs === undefined || time <= options.cutoffMs) &&
+      await deps.exempt(name, version).catch(() => false);
+  };
+  const admissible = async (
+    name: string,
+    version: string,
+    info: RegistryVersionInfo,
+  ) => eligible(info) || await securityFix(name, version, info);
   const visit = async (text: string): Promise<boolean> => {
     if (seen.has(text)) return false;
     seen.add(text);
@@ -94,7 +117,7 @@ export async function selectCargoGraph(
         unknown = `Registry publication data is unknown for ${key(pkg)}`;
         return false;
       }
-      if (!eligible(info)) {
+      if (!(await admissible(pkg.name, pkg.version, info))) {
         bad = pkg;
         break;
       }
@@ -161,13 +184,22 @@ export async function selectCargoGraph(
           }
         }
         return version !== target.version && parsed &&
-          parsed.pre.length === 0 && eligible(info);
-      }).sort(([a], [b]) => compareSemver(parseSemver(b)!, parseSemver(a)!));
+          parsed.pre.length === 0 && !info.yanked;
+      });
+      const admitted: [string, RegistryVersionInfo][] = [];
+      for (const [version, info] of candidates) {
+        if (await admissible(target.name, version, info)) {
+          admitted.push([version, info]);
+        }
+      }
+      admitted.sort(([a], [b]) =>
+        compareSemver(parseSemver(b)!, parseSemver(a)!)
+      );
       if (unknownDate) {
         unsearchedCandidates =
           "Registry publication data is unknown for candidate releases";
       }
-      for (const [version] of candidates) {
+      for (const [version] of admitted) {
         if (attempts >= options.maxAttempts) {
           unknown =
             `Native resolution reached its ${options.maxAttempts}-attempt bound`;

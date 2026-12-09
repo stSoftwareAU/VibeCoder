@@ -18,6 +18,7 @@
 
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import {
+  addReplacedCrateVersions,
   auditBumpDiff,
   auditBumpedSpecifiers,
   type BumpAgeDeps,
@@ -832,4 +833,130 @@ Deno.test("auditBumpDiff - unknown npm and JSR ages refuse optional changes with
     assertEquals(accepted.ok, true);
     assertEquals(accepted.reason, "");
   }
+});
+
+// =============================================================================
+// Security fixes skip the quarantine
+// =============================================================================
+
+const CARGO_SOURCE =
+  'source = "registry+https://github.com/rust-lang/crates.io-index"';
+
+/** A Cargo.lock holding one crates.io package per `name@version`. */
+function cargoLock(...packages: string[]): string {
+  return `version = 4\n\n${
+    packages.map((p) => {
+      const [name, version] = p.split("@");
+      return `[[package]]\nname = "${name}"\nversion = "${version}"\n${CARGO_SOURCE}\nchecksum = "${
+        "0".repeat(64)
+      }"\n`;
+    }).join("\n")
+  }`;
+}
+
+Deno.test("auditBumpDiff - a young Cargo.lock bump that replaces a yanked release is admitted", async () => {
+  const asked: string[] = [];
+  const deps: BumpAgeDeps = {
+    ...makeDeps({ "crates:serde@1.0.210": hoursAgo(0.1) }),
+    exemption: (spec, replaced) => {
+      asked.push(
+        `${spec.name}@${spec.version} replacing ${replaced.join(",")}`,
+      );
+      return Promise.resolve(
+        replaced.includes("1.0.200")
+          ? { kind: "yanked-replacement", replaced: ["1.0.200"] }
+          : null,
+      );
+    },
+  };
+  const result = await auditBumpDiff(
+    cargoLockBump("1.0.210"),
+    24,
+    deps,
+    undefined,
+    new Map([["crates:serde", ["1.0.200"]]]),
+  );
+  assertEquals(asked, ["serde@1.0.210 replacing 1.0.200"]);
+  assertEquals(result.ok, true, result.reason);
+  assertEquals(result.blocked, []);
+  assertEquals(result.verdicts[0]!.exemption, {
+    kind: "yanked-replacement",
+    replaced: ["1.0.200"],
+  });
+  assertStringIncludes(
+    result.verdicts[0]!.reason,
+    "serde@1.0.210 replaces yanked 1.0.200, so it skips the release-age quarantine",
+  );
+});
+
+Deno.test("auditBumpedSpecifiers - a young advisory fix is admitted; a routine young bump is still blocked", async () => {
+  const deps: BumpAgeDeps = {
+    ...makeDeps({
+      "npm:chalk@5.6.2": hoursAgo(1),
+      "npm:lodash@4.17.21": hoursAgo(1),
+    }),
+    exemption: (spec) =>
+      Promise.resolve(
+        spec.name === "lodash"
+          ? { kind: "advisory-fix", advisories: ["GHSA-x"] }
+          : null,
+      ),
+  };
+  const result = await auditBumpedSpecifiers(
+    [CHALK, { registry: "npm", name: "lodash", version: "4.17.21" }],
+    24,
+    deps,
+  );
+  assertEquals(result.ok, false);
+  assertEquals(result.blocked.map((v) => v.specifier.name), ["chalk"]);
+  assertEquals(result.verdicts[1]!.eligible, true);
+  assertStringIncludes(result.verdicts[1]!.reason, "fix named by GHSA-x");
+});
+
+Deno.test("auditBumpedSpecifiers - a rejecting exemption check, an unknown age or a past-cutoff release keeps the quarantine", async () => {
+  const rejecting: BumpAgeDeps = {
+    ...makeDeps({ "npm:chalk@5.6.2": hoursAgo(1) }),
+    exemption: () => Promise.reject(new Error("OSV down")),
+  };
+  assertEquals((await auditBumpedSpecifiers([CHALK], 24, rejecting)).ok, false);
+
+  let asked = 0;
+  const always: BumpAgeDeps = {
+    ...makeDeps({ "npm:chalk@5.6.2": hoursAgo(1) }),
+    exemption: () => {
+      asked++;
+      return Promise.resolve({ kind: "advisory-fix", advisories: ["GHSA-x"] });
+    },
+  };
+  const unknown = await auditBumpedSpecifiers([CHALK], 24, {
+    ...always,
+    fetchPublishTime: () => Promise.resolve(undefined),
+  });
+  assertEquals(unknown.ok, false);
+  assertEquals(unknown.indeterminate.length, 1);
+  const cutoff = NOW.getTime() - 2 * 3_600_000;
+  const afterCutoff = await auditBumpedSpecifiers([CHALK], 24, always, cutoff);
+  assertEquals(afterCutoff.ok, false);
+  assertEquals(asked, 0);
+  const beforeCutoff = await auditBumpedSpecifiers(
+    [CHALK],
+    24,
+    always,
+    NOW.getTime(),
+  );
+  assertEquals(beforeCutoff.ok, true);
+  assertEquals(asked, 1);
+});
+
+Deno.test("addReplacedCrateVersions - lists the crates.io versions the bump dropped", () => {
+  const replaced = new Map<string, string[]>();
+  addReplacedCrateVersions(
+    cargoLock("serde@1.0.229", "itoa@1.0.0", "time@0.3.40"),
+    cargoLock("serde@1.0.230", "itoa@1.0.0", "time@0.3.55"),
+    replaced,
+  );
+  assertEquals([...replaced.entries()], [
+    ["crates:serde", ["1.0.229"]],
+    ["crates:time", ["0.3.40"]],
+  ]);
 });

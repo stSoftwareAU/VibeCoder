@@ -62,15 +62,20 @@ const NO_PATCH: FixSuitability = {
   reason: "no-patch",
   candidate: null,
   candidatePublishedAt: null,
-  eligibleAt: null,
 };
 
-const TOO_YOUNG: FixSuitability = {
+const INCOMPATIBLE: FixSuitability = {
   kind: "no-suitable-fix",
-  reason: "too-young",
-  candidate: "4.17.21",
+  reason: "incompatible",
+  candidate: "5.0.0",
   candidatePublishedAt: "2026-12-02T00:00:00.000Z",
-  eligibleAt: "2026-12-09T00:00:00.000Z",
+};
+
+const SECURITY_FIX: FixSuitability = {
+  kind: "suitable",
+  version: "4.17.21",
+  publishedAt: "2026-12-02T00:00:00.000Z",
+  via: "security-fix",
 };
 
 const SUITABLE: FixSuitability = {
@@ -286,16 +291,14 @@ Deno.test("reconcileAdvisories creates a deferred record for an unfixable adviso
   ]);
 });
 
-Deno.test("reconcileAdvisories sets recheckAt to the eligibility date for a too-young fix", () => {
-  const actions = run(complete([LODASH]), [], () => TOO_YOUNG);
-  assertEquals(actions, [
-    {
-      kind: "create",
-      group: LODASH,
-      state: "deferred",
-      recheckAt: "2026-12-09T00:00:00.000Z",
-    },
-  ]);
+Deno.test("reconcileAdvisories makes a fix still inside the quarantine actionable at once, not deferred", () => {
+  const actions = run(complete([LODASH]), [], () => SECURITY_FIX);
+  assertEquals(actions.length, 1);
+  assertEquals(actions[0]!.kind, "create");
+  assertEquals(
+    (actions[0] as { state: string }).state,
+    "actionable",
+  );
 });
 
 Deno.test("reconcileAdvisories promotes the same issue when a fix becomes available", () => {
@@ -426,17 +429,17 @@ Deno.test("renderTrackingIssueBody renders none for no-patch and unknown for unk
   );
 });
 
-Deno.test("renderTrackingIssueBody describes a too-young candidate and includes the deadline sentence", () => {
+Deno.test("renderTrackingIssueBody describes an incompatible candidate and includes the deadline sentence", () => {
   const body = renderTrackingIssueBody({
     group: LODASH,
-    suitability: TOO_YOUNG,
+    suitability: INCOMPATIBLE,
     state: "deferred",
     firstSeen: FIRST_SEEN,
-    recheckAt: "2026-12-09T00:00:00.000Z",
+    recheckAt: WEEK_LATER,
     publicRepository: false,
   });
   assert(body.includes(
-    "- Verified fixed version: none suitable yet (too-young; candidate 4.17.21 published 2026-12-02T00:00:00.000Z, eligible 2026-12-09T00:00:00.000Z)",
+    "- Verified fixed version: none suitable yet (incompatible; candidate 5.0.0 published 2026-12-02T00:00:00.000Z)",
   ));
   assert(
     body.includes(
@@ -762,8 +765,8 @@ Deno.test("mergeExposureFindings lets unknown win over suitable and keeps the fi
     UNKNOWN,
   );
   assertEquals(
-    mergeExposureFindings([f(TOO_YOUNG), f(NO_PATCH)])[0]!.suitability,
-    TOO_YOUNG,
+    mergeExposureFindings([f(INCOMPATIBLE), f(NO_PATCH)])[0]!.suitability,
+    INCOMPATIBLE,
   );
   assertEquals(mergeExposureFindings([]), []);
 });
