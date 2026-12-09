@@ -642,17 +642,57 @@ Deno.test("capRolePermissions refuses an empty result rather than minting a full
   );
 });
 
-Deno.test("verifyRunToken accepts a token scoped to exactly the requested repository, ignoring case", () => {
+Deno.test("verifyRunToken accepts a token scoped to exactly the requested repository, ignoring case, and refuses another", () => {
   const minted: MintedRunToken = {
     token: "ghs_test_ok",
     expiresAt: new Date(START + HOUR),
     permissions: { contents: "read" },
     repositories: ["ACME/Widgets"],
   };
-  verifyRunToken(minted, {
-    repository: REPO,
-    ceiling: AGENT_ISSUE_ROLE_PERMISSIONS,
-    nowMs: START,
+  const verify = (repository: string) =>
+    verifyRunToken(minted, {
+      repository,
+      ceiling: AGENT_ISSUE_ROLE_PERMISSIONS,
+      nowMs: START,
+    });
+
+  // Accepted: the same repository in another letter case is not refused. A
+  // refusal here would fail the test, so this line is the acceptance check.
+  verify("ACME/WIDGETS");
+
+  // Refused: the same token against a different repository, with the reason.
+  assertThrows(
+    () => verify("acme/other"),
+    Error,
+    "The agent token reaches ACME/Widgets, not exactly acme/other; refusing it",
+  );
+});
+
+Deno.test("a case-variant repository request is written through to the token file", async () => {
+  await withTempDir(async (dir) => {
+    const keyPath = await keyFile(dir);
+    const clock = new FakeClock(START);
+    const gh = new FakeGitHub(() => clock.now());
+    await Deno.mkdir(`${dir}/run`);
+    const cred = await startRunCredential(
+      { dir: `${dir}/run`, repository: "ACME/WIDGETS" },
+      {
+        mint: productionRunTokenMinter({
+          appId: APP_ID,
+          installationId: INSTALLATION_ID,
+          privateKeyPath: keyPath,
+          repository: "ACME/WIDGETS",
+          fetchFn: gh.fetch,
+        }),
+        revoke: (token: string) => revokeInstallationToken(token, gh.fetch),
+        clock,
+        warn: () => undefined,
+      },
+    );
+
+    assertEquals(await Deno.readTextFile(cred.tokenFile), "ghs_test_1\n");
+    assertEquals(cred.currentToken(), "ghs_test_1");
+    await cred.stop();
   });
 });
 

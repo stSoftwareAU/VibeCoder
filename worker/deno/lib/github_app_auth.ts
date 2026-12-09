@@ -318,13 +318,29 @@ export async function getInstallationToken(
 
   // Issue #5879: the repositories the token reaches, by `full_name`. Included
   // only when GitHub sent the array, so existing callers see the same shape.
-  const reachedRepositories: string[] | undefined = Array.isArray(
-      data.repositories,
-    )
-    ? data.repositories
-      .map((repo: { full_name?: unknown } | null) => repo?.full_name)
-      .filter((name: unknown): name is string => typeof name === "string")
-    : undefined;
+  // A malformed entry is refused rather than dropped: a shorter list could pass
+  // a single-repository check that the full response would fail.
+  let reachedRepositories: string[] | undefined;
+  if (data.repositories !== undefined) {
+    if (!Array.isArray(data.repositories)) {
+      throw new Error(
+        "GitHub API response has a non-array repositories field in installation token exchange",
+      );
+    }
+    reachedRepositories = data.repositories.map(
+      (repo: unknown, index: number): string => {
+        const fullName = repo !== null && typeof repo === "object"
+          ? (repo as { full_name?: unknown }).full_name
+          : undefined;
+        if (typeof fullName !== "string") {
+          throw new Error(
+            `GitHub API response has no string repositories[${index}].full_name in installation token exchange`,
+          );
+        }
+        return fullName;
+      },
+    );
+  }
 
   return {
     token: data.token,

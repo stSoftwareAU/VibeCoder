@@ -594,8 +594,11 @@ export function productionRunTokenMinter(cfg: {
     let pem: string;
     try {
       pem = await Deno.readTextFile(cfg.privateKeyPath);
-    } catch {
-      throw new Error("could not read the GitHub App private key file");
+    } catch (err) {
+      const cause = err instanceof Error ? err.name : "unknown error";
+      throw new Error(
+        `could not read the GitHub App private key file (${cause})`,
+      );
     }
     const jwt = await generateAppJWT(cfg.appId, pem);
 

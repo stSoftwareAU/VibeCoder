@@ -409,7 +409,6 @@ if [ -z "$RUN_GH_TOKEN" ]; then
 fi
 export GH_TOKEN="$RUN_GH_TOKEN" GITHUB_TOKEN="$RUN_GH_TOKEN"
 unset RUN_GH_TOKEN
-
 `;
 
   const ALLOW_MARKER = GH_GUARD_ALLOW_MARKER;
@@ -430,10 +429,10 @@ set -uo pipefail
 # config file whose aliases it expands. The guard judges argv alone, so the
 # run's own values are re-asserted here rather than inherited from the caller.
 ${targetEnvLines}
-${tokenBlock}# Issue #1448 — and the cache the guard child reads its own compiled modules
+# Issue #1448 — and the cache the guard child reads its own compiled modules
 # back from is the run's choice too: a read-only directory where one exists.
 ${denoDirLine}
-
+${tokenBlock}
 GUARD_ARGS=(${guardArgs})
 
 # Issue #3938 — the guard returns the argv to run, with the published bodies
