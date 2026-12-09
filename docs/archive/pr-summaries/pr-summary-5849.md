@@ -132,8 +132,9 @@ flowchart LR
   - **Live and optional:** the `agent` account cannot read the staged copy that `restageGhConfigDir` produces. A positive control shows the account can read a harmless fixture.
 - Added `worker/deno/tests/support/container_launch_fixture.ts`. `worker/deno/tests/claude_token_isolation_test.ts` now imports `launchInputs` from it. No assertion changed, and all 9 of its tests still pass.
 - Red-to-green: the tripwire failed on the base `docs/THREAT-MODEL.md` (R9 marker missing) and passes at head.
-- `deno test -A` on `tests/credential_isolation_5849_test.ts`, `tests/claude_token_isolation_test.ts`, `tests/threat_model_docs_test.ts` and `tests/containment_docs_test.ts`: 34 passed, 0 failed.
+- `deno test -A` from `worker/deno` on `worker/deno/tests/credential_isolation_5849_test.ts`, `worker/deno/tests/claude_token_isolation_test.ts`, `worker/deno/tests/threat_model_docs_test.ts` and `worker/deno/tests/containment_docs_test.ts`: 34 passed, 0 failed (rerun on the head this run).
 - `deno fmt --check` and `deno lint` are clean on the three test files, and `markdownlint-cli2` is clean.
-- `./quality.sh` ran once and timed out at its 1750 s bound in the Deno test stage. Every earlier stage passed: completeness, mermaid, markdownlint, semgrep, gitleaks and the release-tag ruleset (config integration and checkov were skipped on this host).
-
-<!-- vibe-quality-gate-skipped reason="./quality.sh hit its 1750s timeout in the Deno test stage after all earlier stages passed; the run budget did not cover a second attempt. Targeted tests pass." -->
+- `./quality.sh < /dev/null` on the head: **PASSED (with skipped checks)**.
+  Every stage passed, including Deno tests, lint, type check, fmt, semgrep,
+  gitleaks, mermaid and markdownlint. Config integration and checkov were
+  skipped on this host.
