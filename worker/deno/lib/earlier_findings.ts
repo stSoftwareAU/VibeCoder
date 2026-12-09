@@ -100,22 +100,58 @@ function originalOf(finding: string | EarlierFinding): string | EarlierFinding {
     : finding;
 }
 
+/** One posted finding as stable problem/Fix text; a gap yields its original. */
+function repairFindingText(finding: string): string {
+  const original = originalOf(finding) as string;
+  // Posted findings end their Fix paragraph before the review summary and
+  // checklist. Unknown formats stay whole so we never discard an unknown ask.
+  const recognised = /^\*\*`[^`]+`\*\*:/.test(finding) ||
+    GAP_TEXT_HEAD.test(finding);
+  const fixAt = recognised ? original.indexOf("\n\n**Fix:** ") : -1;
+  const end = fixAt < 0 ? -1 : original.indexOf("\n\n", fixAt + 2);
+  const text = end < 0 ? original : original.slice(0, end);
+  // The initial post uses a Markdown location; a repeated gap quotes the
+  // same location as plain text with an em dash (earlierFindingGaps above).
+  return text.replace(/^\*\*`([^`]+)`\*\*: /, "$1 — ")
+    .replace(/\s+/g, " ").trim();
+}
+
 /** Stable problem/Fix text for retry identity; review verdicts are not new work. */
 export function reviewRepairFindings(body: string): string[] {
-  return extractEarlierFindings(body).map((finding) => {
-    const original = originalOf(finding) as string;
-    // Posted findings end their Fix paragraph before the review summary and
-    // checklist. Unknown formats stay whole so we never discard an unknown ask.
-    const recognised = /^\*\*`[^`]+`\*\*:/.test(finding) ||
-      GAP_TEXT_HEAD.test(finding);
-    const fixAt = recognised ? original.indexOf("\n\n**Fix:** ") : -1;
-    const end = fixAt < 0 ? -1 : original.indexOf("\n\n", fixAt + 2);
-    const text = end < 0 ? original : original.slice(0, end);
-    // The initial post uses a Markdown location; a repeated gap quotes the
-    // same location as plain text with an em dash (earlierFindingGaps above).
-    return text.replace(/^\*\*`([^`]+)`\*\*: /, "$1 — ")
-      .replace(/\s+/g, " ").trim();
-  }).sort();
+  return extractEarlierFindings(body).map(repairFindingText).sort();
+}
+
+/**
+ * Reviews needed before the babysitter stops repairing a finding that keeps
+ * coming back. Each review that carries a finding forward as an
+ * earlier-finding gap records one push that did not resolve it.
+ */
+export const PERSISTENT_FINDING_REVIEWS = 2;
+
+/**
+ * Original findings carried forward as gaps in at least `threshold` reviews.
+ *
+ * A finding that survives push after push is one the worker cannot resolve on
+ * this branch: it needs work owned by another issue, an owner decision, or
+ * scope the worker cannot reach. Repairing it again only burns time and
+ * tokens, so the babysitter hands the PR to a person instead. The count reads
+ * the PR's own review history, so every fleet host reaches the same answer.
+ */
+export function persistentEarlierFindings(
+  bodies: readonly (string | null | undefined)[],
+  threshold = PERSISTENT_FINDING_REVIEWS,
+): string[] {
+  const counts = new Map<string, number>();
+  for (const body of bodies) {
+    if (!body) continue;
+    const carried = new Set<string>();
+    for (const finding of extractEarlierFindings(body)) {
+      if (GAP_TEXT_HEAD.test(finding)) carried.add(repairFindingText(finding));
+    }
+    for (const text of carried) counts.set(text, (counts.get(text) ?? 0) + 1);
+  }
+  return [...counts].filter(([, n]) => n >= threshold).map(([text]) => text)
+    .sort();
 }
 
 /**
