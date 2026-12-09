@@ -15,6 +15,12 @@ orchestration-entry tests that #5864 left partial.
   `finishBabysitterRepair`: removed validation, a weakened assertion, a moved
   boundary and a check-config exclusion. So does a genuine fix. Before, only the
   swallowed exception and the approved contract change ran there.
+- **Formatting-only repairs stay on the cheap path.** `assessRepairDelta` now
+  keeps an approval when every changed TS/JS/JSON file is an in-place edit
+  whose old and new blobs format identically under `deno fmt --no-config`
+  (stdin, an empty temporary directory, no repository code run). Anything the
+  formatter cannot prove stays behavioural. Before, a re-indent dropped the
+  approval and waited for a re-review.
 - **Cost measured through #5695's lifecycle telemetry.** A CI-processor test
   compares a routed behavioural repair with a summary-only one. Both record
   exactly one `ci_fix` lifecycle follow-on with the same telemetry entries and
@@ -44,14 +50,17 @@ Some criteria are still partial (see Acceptance Criteria). Part of #5843.
   outlasts three attempts, or a permanent one, leaves the approval standing
   until the reviewer's rule-8 review of the new head. The criterion stays
   `partial`.
-- **Classification stays fail-closed by path.** "Invalidate only materially
-  stale evidence" and "formatting-only repairs stay on the cheap path" conflict
-  with **Writing a gate over text** in `CODING-STANDARDS.md`. #5864's
+- **Formatting-only is proven by a formatter, not by a text matcher.** #5864's
   whitespace-insensitive diff failed open on string literals and Python/YAML
-  indentation. The standard wins, so a formatting-only repair still loses the
-  approval. The added cost is merge latency only: the reviewer already reviews
-  every new head (SKILL.md rule 8), and the lifecycle test shows no extra agent
-  call.
+  indentation (**Writing a gate over text** in `CODING-STANDARDS.md`). Here
+  `deno fmt` parses each blob and prints it canonically. It keeps string and
+  template-literal contents, and two blobs count as formatting-only only when
+  the outputs are identical. Python, YAML, a parse error, a timeout, a blob over
+  512 KiB, a mode change, an added or deleted file, and any file mixed with a
+  behavioural edit stay behavioural. A conflict resolution is still always
+  behavioural. `deno fmt` keeps a JSON object's line layout as written, so
+  re-wrapping a JSON object is still routed (fail-closed). Build-only changes
+  (lockfiles, workflows) are still routed, because they change what runs.
 - **No sleep seam on the processors.** `defaultSleep` in
   `worker/deno/lib/retry.ts` already skips the back-off under `deno test` (Issue
   #4347), so the processor tests stay fast without a test-only field.
@@ -101,13 +110,16 @@ measurements:
 | Genuine fix through `finishBabysitterRepair`          | not run at the entry             | proceeds (pushed) and re-enters review    |
 | Worker processors' dismissal after one transient 502  | approval stands (1 attempt)      | approval DISMISSED (2 attempts)           |
 | Agent calls / `ci_fix` follow-ons, behavioural vs low | not measured                     | equal (1 follow-on each, same call count) |
+| Harmless repairs routed (false positives), eval set   | 1 of 2 (the re-indent)           | 0 of 2                                    |
+| Formatting-only babysitter repair: gh / verifier calls | dismissal PUT, re-review needed  | 0 gh calls, 0 verifier calls, approval kept |
 
 - The baseline for the worker processors comes from the base code: a single
   `dismissStaleApprovalsAfterRepair` call inside a try/catch that only warns.
 - **Limitations.** "Routed" still means "re-enters the existing review", not
   "defect detected", because the reviewer model was not run. Tokens are compared
   only as equal lifecycle telemetry entries, since the harness reports no real
-  usage. Repair latency was not measured. The samples are synthetic fixtures,
+  usage. The formatting check adds two local `deno fmt` runs per eligible file
+  and no model call or CI run; its time was not measured. Repair latency was not measured. The samples are synthetic fixtures,
   not historical repairs.
 
 **Issue numbers cited:**
@@ -228,6 +240,15 @@ measurements:
   `worker/deno/tests/pr_merge_conflict_processor_test.ts`.
 - `worker/deno/tests/support/repair_delta_fixtures_5843.ts`: the evaluation's
   fixtures, moved unchanged.
+- `worker/deno/tests/repair_delta_review_5843_test.ts`: the formatting-only
+  evasion table, nine variants that each stay behavioural: an operator change
+  hidden in a reformat, a commented-out statement, template-literal
+  whitespace, a dropped statement-separating semicolon, a reformat beside a
+  behavioural edit, a YAML re-indent, a file that no longer parses, a deleted
+  file, and a JSON value change hidden in a reformat. Also: a JSON spacing
+  change and a quote-style change are low-risk; an unavailable formatter fails
+  closed (2 formatter calls, behavioural); a formatting-only conflict repair
+  stays behavioural with no formatter call; a mode-only change is behavioural.
 
 **Edited existing tests**
 
@@ -240,7 +261,21 @@ measurements:
   compare against a literal `3` instead of the deleted babysitter constant, so
   the expected value stays the same.
 - `worker/deno/tests/repair_delta_review_eval_5843_test.ts`: imports its
-  fixtures from the support module. No assertion changed.
+  fixtures from the support module. The `formatting-only` fixture now expects
+  `low`, and the aggregates expect 0 false positives and both harmless repairs
+  kept (was 1 and 1). It also asserts the fixture makes 0 dismissals and 0 gh
+  calls. This is the intended behaviour change. The wrong-repair, genuine-fix
+  and conflict assertions are unchanged, and the new expectations go red on the
+  base code.
+- `worker/deno/tests/repair_delta_review_5843_test.ts`: "a pure re-indent of a
+  TypeScript file is behavioural" is now "… is formatting-only, so low-risk",
+  for the same reason. The string-literal and Python re-indent tests are
+  unchanged and still assert behavioural.
+- `worker/deno/tests/babysitter_stale_approval_5843_test.ts`: "a whitespace-only
+  re-indent is routed and dismisses the stale approval" is now "a
+  formatting-only CI repair stays on the cheap path". It asserts 1 push, 0
+  PUTs, 0 review reads, 0 verifier calls and the approval kept. The conflict
+  test that uses the same re-indent still asserts the dismissal.
 
 **Results on the final head**
 

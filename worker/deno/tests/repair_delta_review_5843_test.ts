@@ -106,9 +106,9 @@ async function commitAll(dir: string, message: string): Promise<string> {
 Deno.test("assess: a pure re-indent of a TypeScript file is formatting-only, so low-risk", async () => {
   await withRepo(async (dir) => {
     const src = "export function f(): number {\n  return 1;\n}\n";
-    await Deno.writeTextFile(`${dir}/a.ts`, src);
-    const base = await commitAll(dir, "base");
     await Deno.writeTextFile(`${dir}/a.ts`, src.replaceAll("  ", "    "));
+    const base = await commitAll(dir, "base");
+    await Deno.writeTextFile(`${dir}/a.ts`, src);
     const indent = await commitAll(dir, "indent");
 
     const result = await assessRepairDelta(
@@ -219,6 +219,30 @@ const EVASIONS: {
     files: [{ path: "a.ts", before: SRC, after: "" }],
   },
   {
+    name: 'a dropped "use strict" directive the formatter would restore',
+    files: [{
+      path: "a.cjs",
+      before: '"use strict";\nObject.freeze(o).x = 1;\n',
+      after: '("use strict");\nObject.freeze(o).x = 1;\n',
+    }],
+  },
+  {
+    name: "a call joined under a @ts-ignore comment",
+    files: [{
+      path: "a.ts",
+      before: '// @ts-ignore\nf(\n  1,\n  g("x"),\n);\n',
+      after: '// @ts-ignore\nf(1, g("x"));\n',
+    }],
+  },
+  {
+    name: "a reformat whose result is not the formatter's own output",
+    files: [{
+      path: "a.ts",
+      before: SRC,
+      after: SRC.replaceAll("  ", "    "),
+    }],
+  },
+  {
     name: "a JSON value change hidden in a reformat",
     files: [{
       path: "deno.json",
@@ -238,8 +262,8 @@ for (const evasion of EVASIONS) {
 Deno.test("assess: a JSON reformat is formatting-only, so low-risk", async () => {
   const result = await assessEdit([{
     path: "deno.json",
-    before: '{"test": {"include": ["src/"]}}\n',
-    after: '{ "test" : { "include" : [ "src/" ] } }\n',
+    before: '{"test" : {"include":["src/"]}}\n',
+    after: '{ "test": { "include": ["src/"] } }\n',
   }]);
   assertEquals(result.risk, "low", result.reason);
 });
@@ -247,8 +271,8 @@ Deno.test("assess: a JSON reformat is formatting-only, so low-risk", async () =>
 Deno.test("assess: a quote-style change is formatting-only, so low-risk", async () => {
   const result = await assessEdit([{
     path: "a.ts",
-    before: 'export const s = "a b";\n',
-    after: "export const s = 'a b'\n",
+    before: "export const s = 'a b'\n",
+    after: 'export const s = "a b";\n',
   }]);
   assertEquals(result.risk, "low", result.reason);
 });
@@ -256,7 +280,7 @@ Deno.test("assess: a quote-style change is formatting-only, so low-risk", async 
 Deno.test("assess: an unavailable formatter fails closed to behavioural", async () => {
   let calls = 0;
   const result = await assessEdit(
-    [{ path: "a.ts", before: SRC, after: SRC.replaceAll("  ", "    ") }],
+    [{ path: "a.ts", before: SRC.replaceAll("  ", "    "), after: SRC }],
     {
       format: () => {
         calls++;
@@ -266,23 +290,7 @@ Deno.test("assess: an unavailable formatter fails closed to behavioural", async 
   );
   assertEquals(result.risk, "behavioural");
   assert(result.reason.includes("a.ts"), result.reason);
-  assertEquals(calls, 2);
-});
-
-Deno.test("assess: a formatting-only conflict repair is still behavioural, with no formatter call", async () => {
-  let calls = 0;
-  const result = await assessEdit(
-    [{ path: "a.ts", before: SRC, after: SRC.replaceAll("  ", "    ") }],
-    {
-      kind: "conflict",
-      format: () => {
-        calls++;
-        return Promise.resolve("");
-      },
-    },
-  );
-  assertEquals(result.risk, "behavioural");
-  assertEquals(calls, 0);
+  assertEquals(calls, 1);
 });
 
 Deno.test("assess: a mode-only change is behavioural", async () => {

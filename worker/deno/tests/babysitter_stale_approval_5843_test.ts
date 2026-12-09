@@ -339,7 +339,7 @@ Deno.test("a summary-only CI repair keeps the approval and makes no review reads
 });
 
 Deno.test("a formatting-only CI repair stays on the cheap path: pushed, approval kept, no gh or verifier call", async () => {
-  const clone = await makeClone(GOOD, REFORMATTED);
+  const clone = await makeClone(REFORMATTED, GOOD);
   const approvals: Approval[] = [{ id: 9, commit: clone.oldHead }];
   const result = await run({ clone, kind: "ci", approvals });
   assertEquals(result.pushes, 1);

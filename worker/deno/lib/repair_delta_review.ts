@@ -12,12 +12,12 @@
  * and review-fix routes. It classifies a repair's own delta as low-risk (no
  * change at all, or only the PR summary file) or behavioural. Every other
  * changed path is behavioural unless it is a formatting-only edit of a
- * TypeScript, JavaScript or JSON file: `deno fmt` formats the old and new
- * blob read from stdin with `--no-config` and gives the same output. That
+ * TypeScript, JavaScript or JSON file: the new blob is exactly what
+ * `deno fmt --no-config`, reading the old blob from stdin, prints. That
  * formatter parses and never executes repository code, keeps string
  * contents, and fails on a parse error, so anything it cannot prove (Python,
  * YAML, a string-literal or mode change, an added or deleted file, a binary,
- * a timeout) stays behavioural. For a behavioural repair it dismisses the fleet reviewer's
+ * a directive or ignore comment, a timeout) stays behavioural. For a behavioural repair it dismisses the fleet reviewer's
  * approvals that are not at the current head. The existing `/review-fleet-prs`
  * reviewer then reviews the delta since the dismissed approval, so no extra
  * agent call is needed. Human approvals (no fleet marker) are never touched.
@@ -136,9 +136,10 @@ export async function assessRepairDelta(
     if (rest.risk === "low") {
       return {
         risk: "low",
-        reason: `only formatting changed (deno fmt output identical) in ${
-          [...formatted].slice(0, MAX_NAMED_FILES).join(", ")
-        }`,
+        reason:
+          `only formatting changed (the new file is deno fmt of the old) in ${
+            [...formatted].slice(0, MAX_NAMED_FILES).join(", ")
+          }`,
       };
     }
     return byPath;
@@ -183,13 +184,25 @@ export type FormatSource = (
 /** The extensions whose formatting-only edits keep the approval. */
 const FORMATTABLE_EXT = /\.(ts|mts|cts|js|mjs|cjs|json|jsonc)$/;
 
-/** Larger blobs are not formatted, so stay behavioural. */
-const MAX_FORMAT_BYTES = 512 * 1024;
+/** Larger blobs (in UTF-16 code units) are not formatted, so stay behavioural. */
+const MAX_FORMAT_CHARS = 512 * 1024;
 const FORMAT_TIMEOUT_MS = 20_000;
+/** More eligible files than this are not formatted, so stay behavioural. */
+const MAX_FORMAT_FILES = 20;
 
 /**
- * `deno fmt` over stdin with no config, so no repository file is read or
- * run. Any failure, a parse error included, resolves to undefined.
+ * Text that can change what a tool checks or how code runs while formatting
+ * moves it: directive and ignore comments, pragmas and annotations. A blob
+ * carrying any of these, or bytes that are not valid UTF-8, is never proven
+ * formatting-only.
+ */
+const UNPROVABLE_TEXT =
+  /use strict|use asm|@ts-|@jsx|ignore|disable|expect-error|nocheck|__PURE__|__NO_SIDE_EFFECTS__|sourceMappingURL|\uFFFD/i;
+
+/**
+ * `deno fmt` over stdin with no config, run in an empty temporary directory,
+ * so no repository file is read or run. Any failure, a parse error included,
+ * resolves to undefined.
  */
 export async function formatWithDenoFmt(
   source: string,
@@ -206,12 +219,16 @@ export async function formatWithDenoFmt(
       cwd,
       signal: AbortSignal.timeout(FORMAT_TIMEOUT_MS),
     }).spawn();
+    // Start reading before writing, so the child is always reaped even when
+    // the write fails.
+    const output = child.output();
     const writer = child.stdin.getWriter();
-    await writer.write(new TextEncoder().encode(source));
-    await writer.close();
-    const output = await child.output();
-    if (!output.success) return undefined;
-    return new TextDecoder().decode(output.stdout);
+    const written = await writer.write(new TextEncoder().encode(source))
+      .then(() => writer.close())
+      .then(() => true, () => false);
+    const result = await output;
+    if (!written || !result.success) return undefined;
+    return new TextDecoder().decode(result.stdout);
   } catch {
     return undefined;
   } finally {
@@ -220,8 +237,10 @@ export async function formatWithDenoFmt(
 }
 
 /**
- * The changed paths whose old and new blobs format identically. Only an
- * in-place modification of a regular file with an unchanged mode qualifies.
+ * The changed paths that are proven formatting-only: an in-place edit of a
+ * regular non-executable file whose new blob is exactly `deno fmt`'s output
+ * for its old blob. Stops at the first path it cannot prove, since the
+ * repair is then behavioural whatever the rest are.
  */
 async function formattingOnlyPaths(
   raw: string,
@@ -231,9 +250,11 @@ async function formattingOnlyPaths(
 ): Promise<Set<string>> {
   const formatted = new Set<string>();
   const parts = splitNul(raw);
+  if (parts.length / 2 > MAX_FORMAT_FILES) return formatted;
   for (let i = 0; i + 1 < parts.length; i += 2) {
     const header = parts[i]!;
     const path = parts[i + 1]!;
+    if (PR_SUMMARY_PATH.test(path)) continue;
     const [oldMode, newMode, oldSha, newSha, status] = header
       .replace(/^:/, "")
       .split(" ");
@@ -241,23 +262,23 @@ async function formattingOnlyPaths(
     if (
       status !== "M" || oldMode !== "100644" || newMode !== "100644" ||
       ext === undefined || !oldSha || !newSha
-    ) continue;
+    ) return formatted;
     const blobs: string[] = [];
     for (const sha of [oldSha, newSha]) {
       const result = await runGit(["cat-file", "blob", sha], {
         cwd: repoPath,
       });
-      if (!result.ok || result.value.code !== 0) break;
+      if (!result.ok || result.value.code !== 0) return formatted;
       blobs.push(result.value.stdout);
     }
+    const [before, after] = blobs as [string, string];
     if (
-      blobs.length !== 2 ||
-      blobs.some((blob) => blob.length > MAX_FORMAT_BYTES)
-    ) continue;
-    const [before, after] = await Promise.all(
-      blobs.map((blob) => format(blob, ext)),
-    );
-    if (before !== undefined && before === after) formatted.add(path);
+      [before, after].some((blob) =>
+        blob.length > MAX_FORMAT_CHARS || UNPROVABLE_TEXT.test(blob)
+      )
+    ) return formatted;
+    if ((await format(before, ext)) !== after) return formatted;
+    formatted.add(path);
   }
   return formatted;
 }

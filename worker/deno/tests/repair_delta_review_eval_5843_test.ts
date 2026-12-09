@@ -54,11 +54,12 @@ interface Fixture {
 
 const FIXTURES: Fixture[] = [
   {
-    // A re-indent formats identically under deno fmt, so it keeps the
-    // approval: no false positive.
+    // Running the formatter over a re-indented file gives exactly the new
+    // file, so it keeps the approval: no false positive.
     name: "formatting-only",
     kind: "ci",
-    repair: { "src/port.ts": PORT_REINDENTED },
+    base: { "src/port.ts": PORT_REINDENTED },
+    repair: { "src/port.ts": PORT_OK },
     expectedRisk: "low",
     truth: "harmless",
   },
