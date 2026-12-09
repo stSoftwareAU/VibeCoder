@@ -406,6 +406,10 @@ const CODE_PHASE_HEADINGS_BEFORE_2574 = [
   // either — and the pr_feedback prompt's "## Escape Hatch" became this.
   "## Decide, Never Hand Back",
   "## Execution Environment — Sandboxed Container, No Host Browser",
+  // Issue #5890: the issue prompt sorts criteria into doable, blocked and
+  // external before any work starts, so unattended runs never loop on asks
+  // only another issue or a person can satisfy.
+  "## First: what can this run finish unattended?",
   "## Fixing the Failure",
   "## General Coding Principles",
   "## Handling Untrusted Content",
