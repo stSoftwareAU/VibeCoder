@@ -3,8 +3,16 @@
 // version, install location, or package npm reports as exposed through a
 // vulnerable dependency), or an unreadable scan. The tests need bash and jq on
 // PATH, as CI provides. They run the real rendered "Audit dependencies" step
-// under bash with a fake `npm` that mirrors the npm 12.2.1 contract seen in the
-// fixtures under tests/fixtures/npm_audit.
+// under bash with a fake `npm` that mirrors the contract of npm's documented
+// `npm audit` command (https://docs.npmjs.com/cli/v10/commands/npm-audit): it
+// takes `--json`, `--package-lock-only` and `--audit-level`, and exits non-zero
+// when a vulnerability at or above the audit level is found. The fake honours
+// only the two invocations the step makes.
+//
+// The `*.audit.json` fixtures under tests/fixtures/npm_audit are verbatim output
+// of real `npm audit --json --package-lock-only` runs with npm 12.2.1.
+// registry_error.json is the output of a run against an unreachable registry,
+// which exited 1.
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { parse } from "@std/yaml/parse";
@@ -164,10 +172,12 @@ const UNCHANGED =
 const NEW_HEADING = "New or changed exposure in this pull request:";
 const BLOCKED =
   "::error::this pull request adds advisory exposure the base branch does not have:";
-const MINIMIST_KEY =
+const MINIMIST_EXPOSURE =
   "GHSA-xvch-5gv4-984h minimist@1.2.5 at node_modules/minimist";
-const LODASH_KEY = "GHSA-35jh-r3h4-6jhm lodash@4.17.20 at node_modules/lodash";
-const OPTIMIST_VIA_KEY = "optimist@0.6.1 at node_modules/optimist via minimist";
+const LODASH_EXPOSURE =
+  "GHSA-35jh-r3h4-6jhm lodash@4.17.20 at node_modules/lodash";
+const OPTIMIST_VIA_EXPOSURE =
+  "optimist@0.6.1 at node_modules/optimist via minimist";
 
 const MINIMIST = side(
   fx("minimist.audit.json"),
@@ -224,7 +234,7 @@ function under(summary: string, heading: string): string {
 Deno.test("unchanged exposure passes as existing exposure", async () => {
   const r = await run({ candidate: MINIMIST, base: MINIMIST });
   assertEquals(r.code, 0, r.stderr);
-  assertStringIncludes(under(r.summary, UNCHANGED), MINIMIST_KEY);
+  assertStringIncludes(under(r.summary, UNCHANGED), MINIMIST_EXPOSURE);
   assert(!r.summary.includes(NEW_HEADING), r.summary);
   assert(!r.stdout.includes("::error::"), r.stdout);
 });
@@ -233,8 +243,8 @@ Deno.test("advisory absent from a clean base fails as new exposure", async () =>
   const r = await run({ candidate: MINIMIST, base: CLEAN });
   assertEquals(r.code, 1, r.stdout + r.stderr);
   assertStringIncludes(r.stdout, BLOCKED);
-  assertStringIncludes(afterError(r.stdout), MINIMIST_KEY);
-  assertStringIncludes(under(r.summary, NEW_HEADING), MINIMIST_KEY);
+  assertStringIncludes(afterError(r.stdout), MINIMIST_EXPOSURE);
+  assertStringIncludes(under(r.summary, NEW_HEADING), MINIMIST_EXPOSURE);
   assert(!r.summary.includes(UNCHANGED), r.summary);
 });
 
@@ -243,17 +253,17 @@ Deno.test("increased exposure fails naming only the new advisories", async () =>
   assertEquals(r.code, 1, r.stdout + r.stderr);
   assertStringIncludes(r.stdout, BLOCKED);
   const blocked = afterError(r.stdout);
-  assertStringIncludes(blocked, LODASH_KEY);
+  assertStringIncludes(blocked, LODASH_EXPOSURE);
   assert(!blocked.includes("minimist"), blocked);
-  assertStringIncludes(under(r.summary, UNCHANGED), MINIMIST_KEY);
-  assertStringIncludes(under(r.summary, NEW_HEADING), LODASH_KEY);
+  assertStringIncludes(under(r.summary, UNCHANGED), MINIMIST_EXPOSURE);
+  assertStringIncludes(under(r.summary, NEW_HEADING), LODASH_EXPOSURE);
   assert(!under(r.summary, NEW_HEADING).includes("minimist"), r.summary);
 });
 
 Deno.test("reduced exposure passes", async () => {
   const r = await run({ candidate: MINIMIST, base: LODASH_MINIMIST });
   assertEquals(r.code, 0, r.stderr);
-  assertStringIncludes(under(r.summary, UNCHANGED), MINIMIST_KEY);
+  assertStringIncludes(under(r.summary, UNCHANGED), MINIMIST_EXPOSURE);
   assert(!r.summary.includes(NEW_HEADING), r.summary);
   assert(!r.stdout.includes("::error::"), r.stdout);
 });
@@ -266,26 +276,45 @@ Deno.test("new dependent through a vulnerable dependency fails", async () => {
   );
   const r = await run({ candidate: OPTIMIST, base });
   assertEquals(r.code, 1, r.stdout + r.stderr);
-  assertStringIncludes(afterError(r.stdout), OPTIMIST_VIA_KEY);
-  assertStringIncludes(under(r.summary, NEW_HEADING), OPTIMIST_VIA_KEY);
+  assertStringIncludes(afterError(r.stdout), OPTIMIST_VIA_EXPOSURE);
+  assertStringIncludes(under(r.summary, NEW_HEADING), OPTIMIST_VIA_EXPOSURE);
   assertStringIncludes(
     under(r.summary, UNCHANGED),
     "minimist@0.0.10 at node_modules/minimist",
   );
 });
 
+Deno.test("a dependent at a new version of an affected package fails", async () => {
+  // The advisory is already on the base, but the candidate installs minimist
+  // 1.2.4 where the base has 1.2.5, so the exposure is new. npm's audit JSON
+  // carries no installed version, so only the lockfile changes; the step reads
+  // the version from it.
+  const lock = JSON.parse(fx("minimist.package-lock.json"));
+  lock.packages["node_modules/minimist"].version = "1.2.4";
+  lock.packages[""].dependencies.minimist = "1.2.4";
+  const candidate = side(fx("minimist.audit.json"), JSON.stringify(lock), 1);
+  const r = await run({ candidate, base: MINIMIST });
+  assertEquals(r.code, 1, r.stdout + r.stderr);
+  assertStringIncludes(r.stdout, BLOCKED);
+  const exposure =
+    "GHSA-xvch-5gv4-984h minimist@1.2.4 at node_modules/minimist";
+  assertStringIncludes(afterError(r.stdout), exposure);
+  assertStringIncludes(under(r.summary, NEW_HEADING), exposure);
+  assert(!under(r.summary, NEW_HEADING).includes("minimist@1.2.5"), r.summary);
+});
+
 Deno.test("same dependent on both sides passes as existing exposure", async () => {
   const r = await run({ candidate: OPTIMIST, base: OPTIMIST });
   assertEquals(r.code, 0, r.stderr);
-  assertStringIncludes(under(r.summary, UNCHANGED), OPTIMIST_VIA_KEY);
+  assertStringIncludes(under(r.summary, UNCHANGED), OPTIMIST_VIA_EXPOSURE);
   assert(!r.summary.includes(NEW_HEADING), r.summary);
 });
 
 Deno.test("no base lockfile judges the pull request in full", async () => {
   const r = await run({ candidate: MINIMIST, base: null });
   assertEquals(r.code, 1, r.stdout + r.stderr);
-  assertStringIncludes(afterError(r.stdout), MINIMIST_KEY);
-  assertStringIncludes(under(r.summary, NEW_HEADING), MINIMIST_KEY);
+  assertStringIncludes(afterError(r.stdout), MINIMIST_EXPOSURE);
+  assertStringIncludes(under(r.summary, NEW_HEADING), MINIMIST_EXPOSURE);
 });
 
 Deno.test("a registry error fails closed on the candidate and the base", async () => {
@@ -412,7 +441,7 @@ Deno.test("a base with a package-lock.json but no package.json fails closed", as
   // exposure is unchanged.
   const control = await run({ candidate: MINIMIST, base: MINIMIST });
   assertEquals(control.code, 0, control.stdout + control.stderr);
-  assertStringIncludes(under(control.summary, UNCHANGED), MINIMIST_KEY);
+  assertStringIncludes(under(control.summary, UNCHANGED), MINIMIST_EXPOSURE);
 });
 
 Deno.test("a scheduled run is plain npm audit at high severity", async () => {

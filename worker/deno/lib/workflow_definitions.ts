@@ -447,6 +447,47 @@ ${CHECKOUT_NO_CREDENTIALS}
 // ---------------------------------------------------------------------------
 
 /**
+ * Renders the base-vs-candidate non-regression verdict of the fleet audit
+ * templates (Issue #5717). This function is the single owner of that verdict:
+ * it compares the advisory keys of the candidate lockfile with those of the
+ * base branch's lockfile (`$base` and `$candidate`), writes the step summary
+ * under `## ${heading}` (advisories the base already has are listed as tracked
+ * at the same `${existingLabel}`; new ones as new exposure), and fails the step
+ * only when the pull request adds exposure the base does not have.
+ * `emptyMessage` is the summary line used when neither set has an advisory.
+ * The text is indented for a `run: |` block and has no trailing newline, so
+ * the caller supplies the line break after it.
+ */
+function nonRegressionVerdict(
+  heading: string,
+  existingLabel: string,
+  emptyMessage: string,
+): string {
+  return `          new="$(comm -13 <(printf '%s\\n' "$base" | sed '/^$/d') <(printf '%s\\n' "$candidate" | sed '/^$/d'))"
+          tracked="$(comm -12 <(printf '%s\\n' "$base" | sed '/^$/d') <(printf '%s\\n' "$candidate" | sed '/^$/d'))"
+          {
+            echo "## ${heading}"
+            echo
+            if [ -n "$tracked" ]; then
+              echo "Advisory already on the base branch at the same ${existingLabel} (existing exposure, not a clean scan):"
+              printf '%s\\n' "$tracked" | sed 's/^/- /'
+            fi
+            if [ -n "$new" ]; then
+              echo "New or changed exposure in this pull request:"
+              printf '%s\\n' "$new" | sed 's/^/- /'
+            fi
+            if [ -z "$tracked" ] && [ -z "$new" ]; then
+              echo "${emptyMessage}"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$new" ]; then
+            echo "::error::this pull request adds advisory exposure the base branch does not have:"
+            printf '%s\\n' "$new"
+            exit 1
+          fi`;
+}
+
+/**
  * jq filter shared by the cargo-audit template's two jobs: a
  * `cargo audit --json` result is complete and agrees with the exit status
  * `$status` (1 exactly when it lists a vulnerability) (Issue #5717).
@@ -685,28 +726,13 @@ ${CHECKOUT_NO_CREDENTIALS}
           if [ -f base/Cargo.lock ]; then
             base="$(audit_keys base/Cargo.lock | sort -u)"
           fi
-          new="$(comm -13 <(printf '%s\\n' "$base" | sed '/^$/d') <(printf '%s\\n' "$candidate" | sed '/^$/d'))"
-          tracked="$(comm -12 <(printf '%s\\n' "$base" | sed '/^$/d') <(printf '%s\\n' "$candidate" | sed '/^$/d'))"
-          {
-            echo "## Cargo advisory qualification"
-            echo
-            if [ -n "$tracked" ]; then
-              echo "Advisory already on the base branch at the same crate version and dependency path (existing exposure, not a clean scan):"
-              printf '%s\\n' "$tracked" | sed 's/^/- /'
-            fi
-            if [ -n "$new" ]; then
-              echo "New or changed exposure in this pull request:"
-              printf '%s\\n' "$new" | sed 's/^/- /'
-            fi
-            if [ -z "$tracked" ] && [ -z "$new" ]; then
-              echo "No advisories in Cargo.lock."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ -n "$new" ]; then
-            echo "::error::this pull request adds advisory exposure the base branch does not have:"
-            printf '%s\\n' "$new"
-            exit 1
-          fi
+${
+    nonRegressionVerdict(
+      "Cargo advisory qualification",
+      "crate version and dependency path",
+      "No advisories in Cargo.lock.",
+    )
+  }
 
   # Files, updates, promotes and closes one tracking issue per advisory and
   # dependency, so exposure the pull request job above passes as unchanged is
@@ -1294,28 +1320,13 @@ ${CHECKOUT_NO_CREDENTIALS}
           if [ -f base/package-lock.json ]; then
             base="$(audit_keys base | sort -u)"
           fi
-          new="$(comm -13 <(printf '%s\\n' "$base" | sed '/^$/d') <(printf '%s\\n' "$candidate" | sed '/^$/d'))"
-          tracked="$(comm -12 <(printf '%s\\n' "$base" | sed '/^$/d') <(printf '%s\\n' "$candidate" | sed '/^$/d'))"
-          {
-            echo "## npm advisory qualification"
-            echo
-            if [ -n "$tracked" ]; then
-              echo "Advisory already on the base branch at the same package version and install location (existing exposure, not a clean scan):"
-              printf '%s\\n' "$tracked" | sed 's/^/- /'
-            fi
-            if [ -n "$new" ]; then
-              echo "New or changed exposure in this pull request:"
-              printf '%s\\n' "$new" | sed 's/^/- /'
-            fi
-            if [ -z "$tracked" ] && [ -z "$new" ]; then
-              echo "No advisories in package-lock.json."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ -n "$new" ]; then
-            echo "::error::this pull request adds advisory exposure the base branch does not have:"
-            printf '%s\\n' "$new"
-            exit 1
-          fi
+${
+    nonRegressionVerdict(
+      "npm advisory qualification",
+      "package version and install location",
+      "No advisories in package-lock.json.",
+    )
+  }
 `,
 };
 
