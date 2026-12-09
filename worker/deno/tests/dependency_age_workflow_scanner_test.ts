@@ -60,3 +60,32 @@ Deno.test("scanDependencyAgeBypasses - known open findings deduplicate filing an
   assertEquals(invalid.length, 1);
   assertStringIncludes(invalid[0]!.whyItMatters, "could not be checked");
 });
+
+Deno.test("scanDependencyAgeBypasses - catches native pnpm zero-age flags", () => {
+  for (
+    const run of [
+      "pnpm install --minimum-release-age=0",
+      'pnpm update --minimum-release-age "0"',
+      "pnpm add chalk --minimum-release-age=0.0",
+      "env CI=1 pnpm dlx --minimum-release-age=0 tool",
+      "pnpm up --minimum-release-age 000",
+    ]
+  ) {
+    const findings = scanDependencyAgeBypasses([workflow(run)]);
+    assertEquals(findings.length, 1, run);
+    assertStringIncludes(findings[0]!.evidence, "pnpm");
+  }
+});
+
+Deno.test("scanDependencyAgeBypasses - does not treat a nonzero pnpm age or unrelated command as a bypass", () => {
+  for (
+    const run of [
+      "pnpm install --minimum-release-age=1440",
+      "pnpm update",
+      "pnpm run example --minimum-release-age=0",
+      "# pnpm add --minimum-release-age=0",
+      'echo "pnpm install --minimum-release-age=0"',
+      "pnpm install --minimum-dependency-age=0",
+    ]
+  ) assertEquals(scanDependencyAgeBypasses([workflow(run)]), [], run);
+});
