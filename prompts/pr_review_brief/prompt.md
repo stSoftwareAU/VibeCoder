@@ -297,7 +297,22 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    all is `missing`. Report every listed entry in the reply `closure` array
    as `met`, `partial` or `missing`, copying the criterion text as listed,
    with a note naming what is left out. Every `partial` or `missing` entry
-   is also a blocking **finding** on the PR description.
+   is also a blocking **finding** on the PR description, with two exceptions
+   that are recorded in `closure` but never raised as findings:
+   - **Blocked on another open issue.** The remaining work needs something
+     another open issue owns (its plan, API, data or fix), and the PR says so
+     with `blocked: owner/repo#N` or `Depends on owner/repo#N` in the
+     criterion's reason. Check that the issue is open and really owns it.
+     Asking this PR to build that work here duplicates the other issue and
+     can never converge.
+   - **Needs an action no agent can take.** The remaining step is outside the
+     repository and outside any fleet agent's reach: an operator run against
+     production or a live account, a credential only a person holds, a
+     physical-device check, or a choice between requirements that genuinely
+     conflict. The PR marks it `external:` and names the exact action. Judge
+     the agent-doable part (scripts, runbooks, checks, tests) on its merits.
+
+   Merging a correct increment is the goal; the issue stays open for the rest.
 9. For Dependabot: check the changelog or release notes for breaking
    changes that affect how this repo uses the dependency, and that a major
    bump is reflected in the code where needed.
@@ -325,6 +340,20 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    query is written into the page unescaped"), never with a working
    exploit or payload: some repos are public.
 
+The author is an unattended agent. It can change code, run tests and push; CI
+runs on its head. It cannot get a person to run something, sign something off
+or check something by hand. So:
+
+- Judge the code, the tests and the CI results at the head. Your own source
+  inspection plus green CI is sufficient evidence; never ask the author to have
+  a change "independently verified", reviewed by someone else, or re-run with a
+  person watching.
+- Never make a finding whose only fix is an action by a person or another
+  issue's owner; that is the `blocked`/`external` case in step 8.
+- Ask only for what the author can deliver in this PR. If a correct fix needs
+  a decision between conflicting requirements, say so in the summary and do
+  not block on it.
+
 Only report **blocking** findings: things that are wrong, unsafe or
 untested. Style preferences and optional polish are not blocking. A
 meaningful test change that step 5 judges justified is not a finding; report
@@ -349,7 +378,7 @@ omission in the PR's own required evidence. Earlier findings need current
 support too; their presence in a previous review does not prove they are valid.
 
 Reply with only this JSON:
-`{"summary": "<one or two sentences>", "earlierFindings": [{"index": 1, "verdict": "fixed" | "partly" | "not fixed", "note": "<evidence covering every ask in this earlier finding>"}], "findings": [{"file": "...", "line": 0, "problem": "...", "fix": "...", "category": "quality_check" | "summary_incomplete"}], "testChanges": "none" | "trivial" | "tightened" | "meaningful", "testChangeNotes": [{"file": "...", "line": 0, "change": "<what changed and why it matters>", "kind": "expected-value" | "replaced" | "removed-case" | "removed-file" | "weakened-assertion" | "added-skip" | "threshold-reduced" | "other", "verdict": "justified" | "unjustified" | "owner", "ownerQuestion": "<only for owner: the unclear product contract>", "obsolete": "<old behaviour that is obsolete or intentionally changed>", "remaining": "<required behaviour that remains, or omit when every coverage role is gone>", "coverage": [{"role": "replacement" | "existing" | "gone", "path": "<repo-relative path at the head>", "name": "<test name, optional>"}], "requirementQuote": "<verbatim from the governing issue's title or body, or omit>", "failsWithoutChange": true, "verification": "<regression command or coverage inspection and the observed result>"}], "unrelatedIssues": [{"title": "...", "file": "...", "line": 0, "body": "<markdown>", "existingIssue": 0}], "checklist": [{"checklist": "<name>", "item": "<text>", "verdict": "met" | "missing" | "not applicable", "note": "<why>"}], "closure": [{"criterion": "<text as listed>", "verdict": "met" | "partial" | "missing", "note": "<what is left out, or why every case is delivered>"}]}` (omit `existingIssue` unless an open issue covers the same defect class)
+`{"summary": "<one or two sentences>", "earlierFindings": [{"index": 1, "verdict": "fixed" | "partly" | "not fixed" | "blocked", "note": "<evidence covering every ask in this earlier finding; for blocked, the open issue or external action it waits on>"}], "findings": [{"file": "...", "line": 0, "problem": "...", "fix": "...", "category": "quality_check" | "summary_incomplete"}], "testChanges": "none" | "trivial" | "tightened" | "meaningful", "testChangeNotes": [{"file": "...", "line": 0, "change": "<what changed and why it matters>", "kind": "expected-value" | "replaced" | "removed-case" | "removed-file" | "weakened-assertion" | "added-skip" | "threshold-reduced" | "other", "verdict": "justified" | "unjustified" | "owner", "ownerQuestion": "<only for owner: the unclear product contract>", "obsolete": "<old behaviour that is obsolete or intentionally changed>", "remaining": "<required behaviour that remains, or omit when every coverage role is gone>", "coverage": [{"role": "replacement" | "existing" | "gone", "path": "<repo-relative path at the head>", "name": "<test name, optional>"}], "requirementQuote": "<verbatim from the governing issue's title or body, or omit>", "failsWithoutChange": true, "verification": "<regression command or coverage inspection and the observed result>"}], "unrelatedIssues": [{"title": "...", "file": "...", "line": 0, "body": "<markdown>", "existingIssue": 0}], "checklist": [{"checklist": "<name>", "item": "<text>", "verdict": "met" | "missing" | "not applicable", "note": "<why>"}], "closure": [{"criterion": "<text as listed>", "verdict": "met" | "partial" | "missing", "note": "<what is left out, or why every case is delivered>"}]}` (omit `existingIssue` unless an open issue covers the same defect class)
 Use `[]` for `checklist` when there is no checklist section, and for `closure` when no closure entry is listed.
 
 For each finding, use `quality_check` for an implementation or test defect and
@@ -358,4 +387,4 @@ Every finding remains blocking, including evidence-only findings. Never classify
 a review finding as a git, network or host failure; availability failures belong
 to the tool boundary. Omitted or unsupported categories are substantive.
 
-For each numbered earlier finding, return exactly one `earlierFindings` verdict. Check every problem and Fix ask against the current code and tests. Partial fixes, narrower wording and documented limitations are not fixed. A false-positive rebuttal counts as fixed only when you independently verify its evidence. Use `[]` when there are no earlier findings.
+For each numbered earlier finding, return exactly one `earlierFindings` verdict. Check every problem and Fix ask against the current code and tests. Partial fixes, narrower wording and documented limitations are not fixed. A false-positive rebuttal counts as fixed only when you check its evidence yourself against the head. Use `blocked` when what is left of the finding is the step 8 blocked or external case: work another open issue owns, or an action no agent can take; name it in the note. A blocked finding is recorded and does not block the PR, so do not use it for anything the author can still do here. Use `[]` when there are no earlier findings.

@@ -188,6 +188,7 @@ Every comment ends in this run with a pushed fix or a reasoned reply in `.pr_res
 
 - **A comment that turns on a product or design choice** gets your decision. Pick the option the issue, the PR summary and the project's standards best support, apply it, and state the assumption in `.pr_response_message` in one sentence, so the reviewer can overturn it with one more comment.
 - **A comment you judge wrong for this PR** — a multi-day refactor the issue does not ask for, a change outside **Change Scope**, or infrastructure this run cannot reach — gets a rebuttal: rebut it with the reasons, citing the issue text, the file and line, or the command and its output.
+- **A comment whose only fix is work another open issue owns, or an action no agent can take** (an operator run against production or a live account, a credential only a person holds, a choice between conflicting requirements): do not try to build it here. Mark that acceptance criterion `missing` with a reason starting `blocked: owner/repo#N —` or `external:` in the PR summary's `## Acceptance Criteria` block, and say so in `.pr_response_message`. Reviewers record these and do not block on them. Re-attempting it every round is the loop this rule exists to stop.
 - **Never ask for `needs-human`**, never ask the reviewer to clarify, and never file a follow-up issue for work this PR leaves undone.
 
 ## Project Guidelines
