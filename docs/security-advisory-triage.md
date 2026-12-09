@@ -155,14 +155,22 @@ is a deliberate, recorded exception, not a routine merge.
   recorded exception.
 
   For a Deno dep, add the package glob to the `deno.json` `minimumDependencyAge`
-  `exclude` list with the same emergency comment instead.
+  `exclude` list beside each affected lock (this repository has
+  `worker/deno/deno.json` and `container/deno-seed/deno.json`). Do not put a
+  comment in `deno.json`: the advisory gate parses it as strict JSON and fails
+  closed on a comment. Record the emergency rationale (CVE id, exploitation
+  evidence, approving maintainer, "remove after upgrade") in the PR description
+  and the SECURITY.md entry instead.
 
   Once that change merges, the advisory gate and tracker (see
   [advisory lifecycle](ADVISORY-LIFECYCLE.md)) see the package's minimum age as
-  0. Its fixed release then counts as a suitable fix, and the advisory's
-  tracking issue is promoted to actionable rather than deferred. The PR's own
-  edit to the glob does not qualify that PR, because the gate reads the base
-  branch's `deno.json`. Cargo has no per-crate override in these checks.
+  0, reading the `deno.json` beside each lock (the base branch's for the gate).
+  The fixed release then counts as a suitable fix only when it is compatible
+  with the resolved version: an incompatible fix stays `incompatible`, and one
+  whose compatibility is unknown stays `unknown`. Only then is the advisory's
+  tracking issue promoted to actionable rather than deferred. The PR's own edit
+  to the glob does not qualify that PR, because the gate reads the base branch's
+  `deno.json`. Cargo has no per-crate override in these checks.
 
 **After the upgrade.** Record the bypass in the [SECURITY.md](../SECURITY.md)
 "Known upstream advisories" entry (CVE id, active-exploitation evidence,

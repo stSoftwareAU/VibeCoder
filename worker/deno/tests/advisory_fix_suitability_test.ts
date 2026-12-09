@@ -137,6 +137,28 @@ Deno.test("an incompatible patch is no-suitable-fix/incompatible", () => {
   );
 });
 
+Deno.test("a 0-hour minimum, as an emergency exclude gives, never makes an incompatible patch suitable", () => {
+  assertEquals(
+    assessFixSuitability(
+      input({
+        minimumAgeHours: 0,
+        candidates: [{
+          version: "2.0.0",
+          publishedAt: "2026-12-02T00:00:00Z",
+          compatible: false,
+        }],
+      }),
+    ),
+    {
+      kind: "no-suitable-fix",
+      reason: "incompatible",
+      candidate: "2.0.0",
+      candidatePublishedAt: "2026-12-02T00:00:00Z",
+      eligibleAt: null,
+    },
+  );
+});
+
 Deno.test("no patch is no-suitable-fix/no-patch with nulls", () => {
   assertEquals(
     assessFixSuitability(input({ patchStatus: "no-patch" })),
