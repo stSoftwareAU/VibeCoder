@@ -89,7 +89,7 @@ import { appendRunIdTrailer, getRunId } from "./run_id.ts";
 import { runPrBodySync, syncPrBodyFromSummary } from "./pr_body_sync.ts";
 import {
   classifyRepairDelta,
-  dismissStaleApprovalsAfterRepair,
+  dismissStaleApprovalsWithRetry,
   readPushedHead,
 } from "./repair_delta_review.ts";
 import { fetchIssueCommentPages } from "./issue_comment_pages.ts";
@@ -2251,13 +2251,14 @@ async function resolveConflict(
   // and so does an agent repair of a failing check on the merged tree, so the
   // fleet reviewer's approval of the old head no longer covers the pushed
   // merge. Only a clean merge nobody edited keeps its approval. The repair of
-  // a clean merge fails closed as behavioural. A failure here is logged loudly
-  // but does not fail the resolution.
+  // a clean merge fails closed as behavioural. A transient failure is retried
+  // with back-off before the warning; a final failure is logged loudly but
+  // does not fail the resolution.
   const repairedCleanMerge = merge.code === 0 &&
     verification.repairRounds > 0;
   if (merge.code !== 0 || repairedCleanMerge) {
     try {
-      await dismissStaleApprovalsAfterRepair({
+      await dismissStaleApprovalsWithRetry({
         repo,
         prNumber,
         kind: "conflict",

@@ -9,8 +9,17 @@ import { assert, assertEquals, assertRejects } from "@std/assert";
 import {
   finishBabysitterRepair,
   fix,
-  STALE_APPROVAL_DISMISS_ATTEMPTS,
 } from "../commands/fleet_pr_babysitter.ts";
+import {
+  DENO_JSON,
+  DENO_JSON_EXCLUDED,
+  PORT_BUGGY,
+  PORT_NO_VALIDATION,
+  PORT_OK,
+  PORT_TEST,
+  PORT_TEST_WEAKENED,
+  PORT_WRONG_BOUNDARY,
+} from "./support/repair_delta_fixtures_5843.ts";
 import {
   APP,
   basePr,
@@ -52,20 +61,29 @@ async function makeClone(
   base: string,
   repair: string,
   file = "src/port.ts",
+  /** Further files present in the base and the repair (path to content). */
+  extra: Record<string, string> = {},
 ): Promise<Clone> {
   const dir = await Deno.makeTempDir({ prefix: "babysitter-5843-" });
   await git(dir, "init", "-q", "-b", "main");
   await git(dir, "config", "user.email", "t@example.com");
   await git(dir, "config", "user.name", "T");
   await git(dir, "config", "commit.gpgsign", "false");
-  await Deno.mkdir(`${dir}/${file.slice(0, file.lastIndexOf("/"))}`, {
-    recursive: true,
-  });
-  await Deno.writeTextFile(`${dir}/${file}`, base);
+  const write = async (path: string, content: string) => {
+    const slash = path.lastIndexOf("/");
+    if (slash > 0) {
+      await Deno.mkdir(`${dir}/${path.slice(0, slash)}`, { recursive: true });
+    }
+    await Deno.writeTextFile(`${dir}/${path}`, content);
+  };
+  for (const [path, content] of Object.entries(extra)) {
+    await write(path, content);
+  }
+  await write(file, base);
   await git(dir, "add", "-A");
   await git(dir, "commit", "-q", "-m", "base");
   const oldHead = await git(dir, "rev-parse", "HEAD");
-  await Deno.writeTextFile(`${dir}/${file}`, repair);
+  await write(file, repair);
   await git(dir, "add", "-A");
   await git(dir, "commit", "-q", "-m", "repair");
   const newHead = await git(dir, "rev-parse", "HEAD");
@@ -246,6 +264,64 @@ Deno.test("a CI repair that swallows an exception dismisses the stale approval",
   assertEquals(result.verifierCalls, 0);
 });
 
+const WRONG_REPAIRS: ReadonlyArray<{
+  name: string;
+  file: string;
+  base: string;
+  repair: string;
+  extra?: Record<string, string>;
+}> = [
+  {
+    name: "removes validation without changing tests",
+    file: "src/port.ts",
+    base: PORT_OK,
+    repair: PORT_NO_VALIDATION,
+    extra: { "src/port_test.ts": PORT_TEST },
+  },
+  {
+    name: "weakens an assertion",
+    file: "src/port_test.ts",
+    base: PORT_TEST,
+    repair: PORT_TEST_WEAKENED,
+    extra: { "src/port.ts": PORT_OK },
+  },
+  {
+    name: "moves a business-rule boundary",
+    file: "src/port.ts",
+    base: PORT_OK,
+    repair: PORT_WRONG_BOUNDARY,
+    extra: { "src/port_test.ts": PORT_TEST },
+  },
+  {
+    name: "changes check configuration to hide a defect",
+    file: "deno.json",
+    base: DENO_JSON,
+    repair: DENO_JSON_EXCLUDED,
+    extra: { "src/port.ts": PORT_OK, "src/port_test.ts": PORT_TEST },
+  },
+];
+
+for (const wrong of WRONG_REPAIRS) {
+  Deno.test(`a CI repair that ${wrong.name} dismisses the stale approval`, async () => {
+    const clone = await makeClone(
+      wrong.base,
+      wrong.repair,
+      wrong.file,
+      wrong.extra,
+    );
+    const result = await run({
+      clone,
+      kind: "ci",
+      approvals: [{ id: 9, commit: clone.oldHead }],
+    });
+    assertEquals(result.puts.length, 1);
+    assert(
+      result.puts[0]!.includes(`repos/${REPO}/pulls/77/reviews/9/dismissals`),
+    );
+    assertEquals(result.verifierCalls, 0);
+  });
+}
+
 const SUMMARY_PATH = "docs/archive/pr-summaries/pr-summary-77.md";
 
 Deno.test("a summary-only CI repair keeps the approval and makes no review reads", async () => {
@@ -262,15 +338,15 @@ Deno.test("a summary-only CI repair keeps the approval and makes no review reads
   assertEquals(approvals[0]!.state, undefined);
 });
 
-Deno.test("a whitespace-only re-indent is routed and dismisses the stale approval", async () => {
-  const clone = await makeClone(GOOD, REFORMATTED);
+Deno.test("a formatting-only CI repair stays on the cheap path: pushed, approval kept, no gh or verifier call", async () => {
+  const clone = await makeClone(REFORMATTED, GOOD);
   const approvals: Approval[] = [{ id: 9, commit: clone.oldHead }];
   const result = await run({ clone, kind: "ci", approvals });
-  assertEquals(result.puts.length, 1);
-  assert(
-    result.puts[0]!.includes(`repos/${REPO}/pulls/77/reviews/9/dismissals`),
-  );
-  assertEquals(approvals[0]!.state, "DISMISSED");
+  assertEquals(result.pushes, 1);
+  assertEquals(result.puts.length, 0);
+  assertEquals(result.reviewReads, 0);
+  assertEquals(result.verifierCalls, 0);
+  assertEquals(approvals[0]!.state, undefined);
 });
 
 Deno.test("a merge-conflict repair dismisses the stale approval", async () => {
@@ -389,6 +465,23 @@ Deno.test("a legitimate approved contract change still proceeds and re-enters re
   assert(result.puts.every((args) => !args.includes("POST")));
 });
 
+Deno.test("a genuine CI fix that keeps the failure semantics proceeds and re-enters review", async () => {
+  const clone = await makeClone(PORT_BUGGY, PORT_OK, "src/port.ts", {
+    "src/port_test.ts": PORT_TEST,
+  });
+  const result = await run({
+    clone,
+    kind: "ci",
+    approvals: [{ id: 9, commit: clone.oldHead }],
+  });
+  assertEquals(result.pushes, 1);
+  assertEquals(result.puts.length, 1);
+  assert(
+    result.puts[0]!.includes(`repos/${REPO}/pulls/77/reviews/9/dismissals`),
+  );
+  assertEquals(result.verifierCalls, 0);
+});
+
 /** Runs a `fix()` body with a fresh state directory and quiet console. */
 async function withFixState(
   action: (stateDir: string, warnings: string[]) => Promise<void>,
@@ -432,7 +525,7 @@ Deno.test("fix(): a CI repair whose dismissal keeps failing logs that the approv
     h.state.dismissalFailures = 99;
     await h.attempt();
     assertEquals(h.state.pushed, 1);
-    assertEquals(h.state.dismissalAttempts, STALE_APPROVAL_DISMISS_ATTEMPTS);
+    assertEquals(h.state.dismissalAttempts, 3);
     assertEquals(h.state.fleetApprovals[0]!.state, "APPROVED");
     assert(
       warnings.some((line) =>
@@ -475,7 +568,7 @@ Deno.test("fix(): a review repair whose dismissal fails throws, keeps the change
     await assertRejects(() => h.attempt(), Error, "HTTP 502");
     assertEquals(h.state.sessions, 1);
     assertEquals(h.state.pushed, 1);
-    assertEquals(h.state.dismissalAttempts, STALE_APPROVAL_DISMISS_ATTEMPTS);
+    assertEquals(h.state.dismissalAttempts, 3);
     assertEquals(h.state.fleetApprovals[0]!.state, "APPROVED");
     // The #4657 verifier has not run, so the change request stands.
     assertEquals(h.state.dismissals, 0);

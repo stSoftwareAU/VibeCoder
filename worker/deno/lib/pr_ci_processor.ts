@@ -46,7 +46,7 @@ import {
 } from "./graft_context.ts";
 import {
   assessRepairDelta,
-  dismissStaleApprovalsAfterRepair,
+  dismissStaleApprovalsWithRetry,
   failedClosedAssessment,
   readPushedHead,
 } from "./repair_delta_review.ts";
@@ -2747,7 +2747,8 @@ async function _processCiWithHeartbeat(
 
     // Issue #5843: a behaviour-bearing repair leaves the fleet reviewer's
     // approval of the old head stale, and the ruleset keeps it. Dismiss it so
-    // the reviewer reviews the repair. A failure must not block the re-arm
+    // the reviewer reviews the repair. A transient failure is retried with
+    // back-off before the warning; a final failure must not block the re-arm
     // below, but it is logged loudly.
     // SIMPLE-ON-PURPOSE: a CI fix that merged the base counts the base's changes, so classifies behavioural — upgrade when the processor records the merged base apart from the fix
     try {
@@ -2760,7 +2761,7 @@ async function _processCiWithHeartbeat(
           "HEAD",
           (args, options) => deps.git.runGitCommand(args, options ?? {}),
         );
-      await dismissStaleApprovalsAfterRepair({
+      await dismissStaleApprovalsWithRetry({
         repo,
         prNumber,
         kind: "ci",

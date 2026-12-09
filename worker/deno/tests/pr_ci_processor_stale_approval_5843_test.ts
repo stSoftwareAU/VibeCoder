@@ -1,7 +1,11 @@
 /**
  * After a pushed CI fix the processor dismisses the fleet reviewer's stale
- * approval when the fix changed anything but the PR summary file, and still
- * re-arms auto-merge when that dismissal fails (Issue #5843).
+ * approval when the fix changed anything but the PR summary file. A transient
+ * dismissal failure (for example "HTTP 502") is retried with back-off, so the
+ * approval still ends DISMISSED. Only a failure that outlasts the retries, or a
+ * permanent one, is logged as a warning, and auto-merge is re-armed either way
+ * (Issue #5843, Issue #4291). Routing a behavioural repair adds no agent
+ * invocation and no lifecycle follow-on over a summary-only repair.
  */
 import { assert, assertEquals } from "@std/assert";
 import { type CiFixInput, processCiFailure } from "../lib/pr_ci_processor.ts";
@@ -10,6 +14,7 @@ import { createMockDeps } from "../lib/issue_worker_wiring.ts";
 import type {
   ClaudeDeps,
   GitDeps,
+  InfrastructureDeps,
   PrDeps,
 } from "../lib/issue_worker_wiring.ts";
 import { REVIEW_MARKER } from "../lib/fleet_review_hold.ts";
@@ -99,12 +104,19 @@ interface Harness {
   dismissals: Dismissal[];
   /** Malformed writes the fake refused, each naming what was wrong. */
   faults: string[];
+  /** Agent (claude) invocations the processor made. */
+  claudeCalls: () => number;
+  /** The `recordPrFollowOn` inputs the processor recorded. */
+  followOns: Array<Record<string, unknown>>;
 }
 
 function harness(tmpDir: string, options: {
   /** The paths `git diff` reports as changed. */
   changed: string[];
+  /** Every dismissal PUT fails with a permanent "HTTP 422" (never retried). */
   failDismissal?: boolean;
+  /** The first `times` dismissal PUTs fail with `message`, then the fake accepts. */
+  failFirstPuts?: { message: string; times: number };
   beforeSha?: string | undefined;
   /**
    * What successive PR reads report as the head before they report the pushed
@@ -126,6 +138,9 @@ function harness(tmpDir: string, options: {
   ];
   const dismissals: Dismissal[] = [];
   const faults: string[] = [];
+  const followOns: Array<Record<string, unknown>> = [];
+  let claudeCalls = 0;
+  let putsSeen = 0;
   let autoMerge = 0;
   const logger: Logger = {
     info: () => {},
@@ -155,8 +170,15 @@ function harness(tmpDir: string, options: {
       if (review === undefined) {
         return Promise.reject(new Error(`no review ${dismissal.id}`));
       }
+      putsSeen++;
       if (options.failDismissal) {
         return Promise.reject(new Error("HTTP 422"));
+      }
+      if (
+        options.failFirstPuts !== undefined &&
+        putsSeen <= options.failFirstPuts.times
+      ) {
+        return Promise.reject(new Error(options.failFirstPuts.message));
       }
       review.state = "DISMISSED";
       dismissals.push(dismissal);
@@ -172,11 +194,19 @@ function harness(tmpDir: string, options: {
   });
   const deps = createMockDeps({
     claude: {
-      runClaudeWithRetry: (() =>
-        Promise.resolve({
+      runClaudeWithRetry: (() => {
+        claudeCalls++;
+        return Promise.resolve({
           ok: true,
           value: { output: "Fixed CI", exitCode: 0, timedOut: false },
-        })) as unknown as ClaudeDeps["runClaudeWithRetry"],
+        });
+      }) as unknown as ClaudeDeps["runClaudeWithRetry"],
+    },
+    infrastructure: {
+      recordPrFollowOn: ((followOn: Record<string, unknown>) => {
+        followOns.push(followOn);
+        return Promise.resolve();
+      }) as unknown as InfrastructureDeps["recordPrFollowOn"],
     },
     github: { runGhCommand: gh },
     pr: {
@@ -260,6 +290,8 @@ function harness(tmpDir: string, options: {
     reviews,
     dismissals,
     faults,
+    claudeCalls: () => claudeCalls,
+    followOns,
   };
 }
 
@@ -323,7 +355,85 @@ Deno.test("an uncaptured pre-repair head fails closed to a dismissal", () =>
     );
   }));
 
-Deno.test("a failed dismissal is logged as a warning and auto-merge is still re-armed", () =>
+Deno.test("a transient dismissal failure is retried and the stale approval ends DISMISSED", () =>
+  withWorkDir(async (dir) => {
+    const h = harness(dir, {
+      changed: ["src/a.ts"],
+      failFirstPuts: { message: "HTTP 502", times: 1 },
+    });
+    const result = await processCiFailure(input(), h.deps);
+    assertEquals(result.ok, true);
+    assertEquals(h.faults, []);
+    assertEquals(puts(h.ghCalls).length, 2);
+    assertEquals(
+      states(h.reviews),
+      [`${FLEET_REVIEW_ID}:DISMISSED`, `${HUMAN_REVIEW_ID}:APPROVED`],
+    );
+    assertEquals(
+      h.errors.filter((m) => m.startsWith("Could not dismiss stale")),
+      [],
+    );
+    assertEquals(h.autoMergeCalls(), 1);
+  }));
+
+Deno.test("a persistent transient dismissal failure makes exactly 3 attempts, is logged as a warning and auto-merge is still re-armed", () =>
+  withWorkDir(async (dir) => {
+    const h = harness(dir, {
+      changed: ["src/a.ts"],
+      failFirstPuts: { message: "HTTP 502", times: 99 },
+    });
+    const result = await processCiFailure(input(), h.deps);
+    assertEquals(result.ok, true);
+    assertEquals(h.faults, []);
+    assertEquals(puts(h.ghCalls).length, 3);
+    assertEquals(
+      states(h.reviews),
+      [`${FLEET_REVIEW_ID}:APPROVED`, `${HUMAN_REVIEW_ID}:APPROVED`],
+    );
+    assert(
+      h.errors.some((m) =>
+        m.startsWith("Could not dismiss stale fleet approvals") &&
+        m.includes("the approval stands")
+      ),
+      JSON.stringify(h.errors),
+    );
+    assertEquals(h.autoMergeCalls(), 1);
+  }));
+
+Deno.test("routing a behavioural repair adds no agent invocation or lifecycle follow-on", () =>
+  withWorkDir(async (dir) => {
+    const behavioural = harness(dir, { changed: ["src/a.ts"] });
+    // Its own work directory: the second run must not see the first's state.
+    await withWorkDir(async (dir2) => {
+      const summaryOnly = harness(dir2, { changed: [SUMMARY_PATH] });
+      assertEquals(
+        (await processCiFailure(input(), behavioural.deps)).ok,
+        true,
+      );
+      assertEquals(
+        (await processCiFailure(input(), summaryOnly.deps)).ok,
+        true,
+      );
+
+      const ciFix = (h: Harness) =>
+        h.followOns.filter((f) => f.followOn === "ci_fix");
+      assertEquals(ciFix(behavioural).length, 1);
+      assertEquals(ciFix(summaryOnly).length, 1);
+      assertEquals(
+        (ciFix(behavioural)[0]!.runStats as unknown[]).length,
+        (ciFix(summaryOnly)[0]!.runStats as unknown[]).length,
+      );
+      assertEquals(behavioural.followOns.length, summaryOnly.followOns.length);
+      assert(behavioural.claudeCalls() >= 1, "the agent must have run");
+      assertEquals(behavioural.claudeCalls(), summaryOnly.claudeCalls());
+      // Only the behavioural run dismisses the approval.
+      assertEquals(behavioural.dismissals.map((d) => d.id), [FLEET_REVIEW_ID]);
+      assertEquals(summaryOnly.dismissals, []);
+      assertEquals(puts(summaryOnly.ghCalls).length, 0);
+    });
+  }));
+
+Deno.test("a permanently failed dismissal (HTTP 422, not retried: exactly 1 attempt) is logged as a warning and auto-merge is still re-armed", () =>
   withWorkDir(async (dir) => {
     const h = harness(dir, {
       changed: ["src/a.ts"],
@@ -332,6 +442,7 @@ Deno.test("a failed dismissal is logged as a warning and auto-merge is still re-
     const result = await processCiFailure(input(), h.deps);
     assertEquals(result.ok, true);
     assertEquals(h.faults, []);
+    assertEquals(puts(h.ghCalls).length, 1);
     assertEquals(
       states(h.reviews),
       [`${FLEET_REVIEW_ID}:APPROVED`, `${HUMAN_REVIEW_ID}:APPROVED`],

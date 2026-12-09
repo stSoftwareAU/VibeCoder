@@ -434,8 +434,18 @@ PR's own head).
 - A conflict resolution is always behavioural.
 - A repair that changes nothing, or changes nothing but a PR summary file
   (`docs/archive/pr-summaries/pr-summary-<N>.md`), is low-risk.
-- Any other content change is behavioural, including whitespace-only and
-  formatting-only changes, lockfiles, workflows, and test or config files.
+- An in-place edit of a TypeScript, JavaScript or JSON file (`.ts`, `.mts`,
+  `.cts`, `.js`, `.mjs`, `.cjs`, `.json`, `.jsonc`) is formatting-only, so
+  low-risk, when `deno fmt --no-config` formats the old and the new blob, read
+  from stdin, to identical output. The formatter parses and never executes the
+  repository's code, keeps string and template-literal contents, and runs in an
+  empty temporary directory, so no repository config is read. A parse error, a
+  timeout, a blob over 512 KiB, a mode change or an added or deleted file stays
+  behavioural.
+- Any other content change is behavioural, including whitespace-only changes in
+  other languages (Python and YAML indentation carry meaning), lockfiles,
+  workflows, and a formatting change mixed with a behavioural edit in the same
+  repair.
 - A delta that cannot be read is treated as behavioural.
 
 For a behavioural repair the runner dismisses the fleet reviewer's own
@@ -450,17 +460,17 @@ approval of the pre-push head as current. A low-risk repair, or one that pushed
 nothing, keeps the approval and makes no extra GitHub calls. No new check,
 reviewer, agent call or CI run is added. In the babysitter the dismissal runs
 before the PR body sync, so a failed sync or description publish cannot skip
-it. A review repair's dismissal failure throws, so its pending-publication
-record retries on the next scan as other publication failures do. A CI or
-conflict repair has no such record, and once its CI is pending or green the
-next scan finds nothing to repair, so its dismissal is retried in the same pass
-with a bounded back-off and a final failure is logged as a warning that the
-approval stands. The worker's own CI-fix, merge-conflict and review-fix
-processors also log a failed dismissal as a warning and carry on, so there the
-approval can still stand until the reviewer's rule-8 review of the new head; the
-CI-fix processor still re-arms auto-merge. The #4657 verifier still verifies
-review findings once, before it dismisses a change request; nothing is verified
-twice.
+it. Every route dismisses through `dismissStaleApprovalsWithRetry`, which
+makes up to three attempts, retrying a transient `gh` failure with back-off.
+In the babysitter a review repair's final failure throws, so its
+pending-publication record retries on the next scan as other publication
+failures do; a CI or conflict repair has no such record, and its final failure
+is logged as a warning that the approval stands. The worker's CI-fix,
+merge-conflict and review-fix processors also retry through the same helper
+before they log a final failure as a warning and carry on; the CI-fix processor
+still re-arms auto-merge, because #4291's contract is that no label, review or
+finding withholds the re-arm. The #4657 verifier still verifies review findings
+once, before it dismisses a change request; nothing is verified twice.
 
 ```mermaid
 flowchart TD

@@ -1,7 +1,9 @@
 /**
  * After a pushed review fix the worker dismisses the fleet reviewer's stale
  * approval when the fix changed anything but the PR summary file, and carries
- * on when that dismissal fails (Issue #5843).
+ * on when that dismissal fails. A transient failure (for example "HTTP 502") is
+ * retried with back-off first, so the approval still ends DISMISSED (Issue
+ * #5843).
  */
 import { assert, assertEquals } from "@std/assert";
 import {
@@ -102,7 +104,10 @@ interface Harness {
 function harness(tmpDir: string, options: {
   /** The paths `git diff` reports as changed. */
   changed: string[];
+  /** Every dismissal PUT fails with a permanent "HTTP 422" (never retried). */
   failDismissal?: boolean;
+  /** The first `times` dismissal PUTs fail with `message`, then the fake accepts. */
+  failFirstPuts?: { message: string; times: number };
 }): Harness {
   const ghCalls: string[][] = [];
   const warnings: string[] = [];
@@ -122,6 +127,7 @@ function harness(tmpDir: string, options: {
   ];
   const dismissals: Dismissal[] = [];
   const faults: string[] = [];
+  let putsSeen = 0;
   const logger: Logger = {
     info: () => {},
     warn: (message) => {
@@ -150,8 +156,15 @@ function harness(tmpDir: string, options: {
       if (review === undefined) {
         return Promise.reject(new Error(`no review ${dismissal.id}`));
       }
+      putsSeen++;
       if (options.failDismissal) {
         return Promise.reject(new Error("HTTP 422"));
+      }
+      if (
+        options.failFirstPuts !== undefined &&
+        putsSeen <= options.failFirstPuts.times
+      ) {
+        return Promise.reject(new Error(options.failFirstPuts.message));
       }
       review.state = "DISMISSED";
       dismissals.push(dismissal);
@@ -294,7 +307,27 @@ Deno.test("a pushed review fix that changes only the PR summary file keeps the a
     );
   }));
 
-Deno.test("a failed dismissal is logged as a warning and the run carries on", () =>
+Deno.test("a transient dismissal failure is retried and the stale approval ends DISMISSED", () =>
+  withWorkDir(async (dir) => {
+    const h = harness(dir, {
+      changed: ["src/a.ts"],
+      failFirstPuts: { message: "HTTP 502", times: 1 },
+    });
+    const result = await processPrFeedback(input(), h.deps);
+    assertEquals(result.ok, true);
+    assertEquals(h.faults, []);
+    assertEquals(h.ghCalls.filter((c) => c.includes("-X")).length, 2);
+    assertEquals(
+      states(h.reviews),
+      [`${FLEET_REVIEW_ID}:DISMISSED`, `${HUMAN_REVIEW_ID}:APPROVED`],
+    );
+    assertEquals(
+      h.warnings.filter((m) => m.startsWith("Could not dismiss stale")),
+      [],
+    );
+  }));
+
+Deno.test("a permanently failed dismissal (HTTP 422, not retried) is logged as a warning and the run carries on", () =>
   withWorkDir(async (dir) => {
     const h = harness(dir, {
       changed: ["src/a.ts"],
@@ -306,6 +339,12 @@ Deno.test("a failed dismissal is logged as a warning and the run carries on", ()
     assertEquals(result.value.changesPushed, true);
     assertEquals(result.value.processed, true);
     assertEquals(h.faults, []);
+    // A permanent failure is not retried: exactly one dismissal PUT.
+    assertEquals(
+      h.ghCalls.filter((c) => c.some((a) => a.endsWith("/dismissals")))
+        .length,
+      1,
+    );
     assertEquals(
       states(h.reviews),
       [`${FLEET_REVIEW_ID}:APPROVED`, `${HUMAN_REVIEW_ID}:APPROVED`],

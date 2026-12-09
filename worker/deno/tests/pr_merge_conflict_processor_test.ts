@@ -4282,10 +4282,11 @@ function readDismissal(args: string[]): { id: number; message: string } {
  */
 function staleApprovalGh(
   state: StaleApprovalState,
-  failDismissal = false,
+  failDismissal: boolean | { message: string; times: number } = false,
   laggingHeads: string[] = [],
 ) {
   const lagging = [...laggingHeads];
+  let putsSeen = 0;
   return (args: string[]): Promise<string> | undefined => {
     if (args[0] !== "api") return undefined;
     state.calls.push(args);
@@ -4302,7 +4303,11 @@ function staleApprovalGh(
       if (review === undefined) {
         return Promise.reject(new Error(`no review ${dismissal.id}`));
       }
-      if (failDismissal) return Promise.reject(new Error("HTTP 422"));
+      putsSeen++;
+      if (failDismissal === true) return Promise.reject(new Error("HTTP 422"));
+      if (failDismissal !== false && putsSeen <= failDismissal.times) {
+        return Promise.reject(new Error(failDismissal.message));
+      }
       review.state = "DISMISSED";
       state.dismissals.push(dismissal);
       return Promise.resolve("{}");
@@ -4413,7 +4418,31 @@ Deno.test("processMergeConflict - a clean merge the agent repaired dismisses the
   );
 });
 
-Deno.test("processMergeConflict - a failed dismissal is logged and does not fail the resolution (Issue #5843)", async () => {
+Deno.test("processMergeConflict - a transient dismissal failure is retried and the stale approval ends DISMISSED (Issue #5843)", async () => {
+  const state = staleApprovalState();
+  const { result } = await runProcessor(
+    makeInput(),
+    makeGitScript(),
+    {},
+    {
+      ghInterceptor: staleApprovalGh(state, {
+        message: "HTTP 502",
+        times: 1,
+      }),
+    },
+  );
+  assert(result.ok);
+  assertEquals(result.value.merged, true);
+  assertEquals(state.faults, []);
+  assertEquals(
+    state.calls.filter((c) => c.some((x) => x.endsWith("/dismissals"))).length,
+    2,
+  );
+  assertEquals(reviewStates(state.reviews), ["31:DISMISSED", "32:APPROVED"]);
+  assertEquals(state.dismissals.map((d) => d.id), [31]);
+});
+
+Deno.test("processMergeConflict - a permanently failed dismissal (HTTP 422, not retried) is logged and does not fail the resolution (Issue #5843)", async () => {
   const state = staleApprovalState();
   const errors: string[] = [];
   const logger = { ...makeSilentLogger() };
@@ -4429,6 +4458,11 @@ Deno.test("processMergeConflict - a failed dismissal is logged and does not fail
   assert(result.ok);
   assertEquals(result.value.merged, true);
   assertEquals(state.faults, []);
+  // A permanent failure is not retried: exactly one dismissal PUT.
+  assertEquals(
+    state.calls.filter((c) => c.some((x) => x.endsWith("/dismissals"))).length,
+    1,
+  );
   assertEquals(reviewStates(state.reviews), ["31:APPROVED", "32:APPROVED"]);
   assert(
     errors.some((m) => m.startsWith("Could not dismiss stale fleet approvals")),
