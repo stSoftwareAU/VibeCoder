@@ -1,7 +1,11 @@
 /** Per-finding review-fix evidence shared by the worker and fleet reviewer (#3784). */
 export interface EarlierVerdict {
   index: number;
-  verdict: "fixed" | "partly" | "not fixed";
+  /**
+   * `blocked`: what is left waits on another open issue or an action no agent
+   * can take. Recorded, never a gap, so it cannot hold the PR in a loop.
+   */
+  verdict: "fixed" | "partly" | "not fixed" | "blocked";
   note: string;
 }
 
@@ -29,7 +33,7 @@ export function parseEarlierVerdicts(raw: unknown): EarlierVerdict[] {
   return raw.map((v) => {
     if (
       !v || !Number.isInteger(v.index) || v.index < 1 ||
-      !["fixed", "partly", "not fixed"].includes(v.verdict) ||
+      !["fixed", "partly", "not fixed", "blocked"].includes(v.verdict) ||
       typeof v.note !== "string" || v.note.trim() === ""
     ) throw new Error("invalid earlierFindings verdict");
     return { index: v.index, verdict: v.verdict, note: v.note };
@@ -176,7 +180,10 @@ export function earlierFindingGaps(
   return expected.flatMap((wrapped, offset) => {
     const index = offset + 1;
     const matches = verdicts.filter((v) => v.index === index);
-    if (matches.length === 1 && matches[0]!.verdict === "fixed") return [];
+    if (
+      matches.length === 1 &&
+      (matches[0]!.verdict === "fixed" || matches[0]!.verdict === "blocked")
+    ) return [];
     const original = originalOf(wrapped);
     const head =
       `Earlier finding ${index} is not independently verified as fixed (${

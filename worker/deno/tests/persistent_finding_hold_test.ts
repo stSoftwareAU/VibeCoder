@@ -5,6 +5,7 @@
 import { assertEquals } from "@std/assert";
 import {
   earlierFindingGaps,
+  parseEarlierVerdicts,
   PERSISTENT_FINDING_REVIEWS,
   persistentEarlierFindings,
 } from "../lib/earlier_findings.ts";
@@ -128,4 +129,27 @@ Deno.test("a hold a person released on this head allows one more round", async (
   }]);
   assertEquals(await holdPersistentFindings("o/r", 1, "abc123", gh), false);
   assertEquals(writes.length, 0);
+});
+
+Deno.test("a blocked verdict is recorded and never becomes a gap", () => {
+  assertEquals(
+    earlierFindingGaps([ORIGINAL], [{
+      index: 1,
+      verdict: "blocked",
+      note: "waits on stSoftwareAU/GRQ-AutoTrader#8311's recovery plan",
+    }]),
+    [],
+  );
+  assertEquals(
+    earlierFindingGaps([ORIGINAL], [{ index: 1, verdict: "partly", note: "x" }])
+      .length,
+    1,
+  );
+});
+
+Deno.test("the blocked verdict parses", () => {
+  assertEquals(
+    parseEarlierVerdicts([{ index: 1, verdict: "blocked", note: "#8311" }]),
+    [{ index: 1, verdict: "blocked", note: "#8311" }],
+  );
 });
