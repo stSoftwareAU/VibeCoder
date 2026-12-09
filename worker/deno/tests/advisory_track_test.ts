@@ -252,14 +252,15 @@ Deno.test("a newly fixable advisory promotes the same issue", async () => {
   assertStringIncludes(r.message, "promoted #7");
 });
 
-Deno.test("the emergency override in deno.json tracks a too-young fix as actionable; without it the issue is deferred", async () => {
+Deno.test("a too-young fix is tracked as actionable at once, with or without an exclude in deno.json", async () => {
   const fixedAt = { "4.17.21": "2026-12-02T12:00:00.000Z" };
-  const deferred = harness({ times: fixedAt });
-  const r1 = await runAdvisoryTrack(OPTIONS, deferred.deps);
+  // The quarantine guards routine bumps, not a CVE fix: no override needed.
+  const plain = harness({ times: fixedAt });
+  const r1 = await runAdvisoryTrack(OPTIONS, plain.deps);
   assertEquals(r1.success, true);
-  const deferredMarker = parseTrackingMarker(deferred.store.get(1)!.body)!;
-  assertEquals(deferredMarker.state, "deferred");
-  assertEquals(deferredMarker.recheckAt, "2026-12-03T12:00:00.000Z");
+  const plainMarker = parseTrackingMarker(plain.store.get(1)!.body)!;
+  assertEquals(plainMarker.state, "actionable");
+  assertEquals(plainMarker.recheckAt, null);
 
   const overridden = harness({
     times: fixedAt,
@@ -666,7 +667,7 @@ Deno.test("through parseArgs, the command accepts --cargo-minimum-age-hours 24 a
   }
 });
 
-Deno.test("Cargo tracking defers a young fix until its configured eligibility time", async () => {
+Deno.test("Cargo tracking makes a young fix actionable at once, whatever the configured age", async () => {
   const fixed = {
     ...crateVuln,
     affected: [{
@@ -688,14 +689,14 @@ Deno.test("Cargo tracking defers a young fix until its configured eligibility ti
     Promise.resolve({
       "1.6.1": { publishedAt: "2026-12-02T12:00:00.000Z", yanked: false },
     });
-  const deferred = await runAdvisoryTrack(
+  const young = await runAdvisoryTrack(
     { repo: REPO, locks: CARGO_LOCK, cargoMinimumAgeHours: 24 },
     h.deps,
   );
-  assertEquals(deferred.success, true);
+  assertEquals(young.success, true);
   const marker = parseTrackingMarker(h.store.get(1)!.body)!;
-  assertEquals(marker.state, "deferred");
-  assertEquals(marker.recheckAt, "2026-12-03T12:00:00.000Z");
+  assertEquals(marker.state, "actionable");
+  assertEquals(marker.recheckAt, null);
   const eligible = await runAdvisoryTrack(
     { repo: REPO, locks: CARGO_LOCK, cargoMinimumAgeHours: 0 },
     h.deps,
