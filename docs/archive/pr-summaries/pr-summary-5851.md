@@ -12,6 +12,7 @@ match, as shorter values already did. A quoted JSON key bound to the fix's own
 name (`"SAFETY_CAP": 30840`) is now such a match when the fix's removed line
 comes from a file that is not recorded data, so a stale golden file is still
 caught then; a key on a removed line of a recorded-data file names no fix.
+
 Closes #5851.
 
 ## Spec
