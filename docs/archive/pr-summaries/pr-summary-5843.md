@@ -315,10 +315,9 @@ test:
   `worker/deno/tests/pr_merge_conflict_processor_test.ts`, including a clean
   merge the agent repaired through a pre-push repair round (the approval ends
   DISMISSED, the human approval stays APPROVED; observed red without the
-  `repairRounds` route). These cover each
-  worker processor's entry point, with stateful fakes. The feedback suite was
-  observed red (1 passed, 2 failed) with the new call commented out, and green
-  after it was restored.
+  `repairRounds` route). These cover each worker processor's entry point, with
+  stateful fakes. The feedback suite was observed red (1 passed, 2 failed) with
+  the new call commented out, and green after it was restored.
 - `worker/deno/tests/repair_delta_review_eval_5843_test.ts`: the offline
   evaluation and the executable negative control.
 - `worker/deno/tests/pr_review_brief_repair_evidence_5843_test.ts` (3 tests):
