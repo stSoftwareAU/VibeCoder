@@ -95,16 +95,21 @@ Part of #5879.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: unverified — reviewed main@cd44a7f2a3c5 — since
+- Intent revalidation: unverified — reviewed main@307326938780 — since
   2026-12-09T07:07:21Z (issue opened) — NOT verified: `hosts.yml` is named
   without a directory and is not a file at the root of main, so it was not
   checked. **Classification: actionable.** The worker's check was unverified,
   so I ran `gh api "repos/stSoftwareAU/VibeCoder/commits?sha=main&since=2026-12-09T07:07:21Z&path=<file>"`
   for `worker/deno/lib/github_app_auth.ts`, `INTENT.md`,
   `docs/THREAT-MODEL.md`, `docs/CONTAINMENT.md`, `SECURITY.md`,
-  `worker/deno/lib/claude_runner.ts` and
+  `worker/deno/lib/claude_runner.ts`, `worker/deno/lib/gh_guard_shim.ts` and
   `worker/deno/lib/gh_credential_stage.ts` (which stages `hosts.yml`): 0
   commits each.
+- The previous attempt stopped at the worker's pre-push gate
+  (`deno task test:unit` exit 1, output truncated in the release comment).
+  On this head the full `deno task test:unit` passed (parallel pass 12m20s,
+  serial pass 4m00s), and the four new or extended credential/shim test files
+  passed on three consecutive reruns, so the failure did not reproduce.
 - The `spec-reviewer` and `standards-reviewer` agents failed with
   `You've reached your Fable limit` (HTTP 429). The same briefs ran as
   general-purpose sub-agents on Opus, given only the diff and the issue body or
@@ -296,8 +301,10 @@ first-token ceiling (no 401 retry on the agent's own call); fail closed — met;
   fixes; after them, the files above plus every `github_app_auth` importer —
   235 passed, 0 failed; the `token_scope` and marker files — 107 passed, 0
   failed.
-- `./quality.sh < /dev/null` on the head after the review fixes: `Result:
-  PASSED (with skipped checks)`, exit 0; deno tests passed. Skipped for missing
+- `./quality.sh < /dev/null` on the final head (re-run this attempt): `Result:
+  PASSED (with skipped checks)`, exit 0; deno tests, lint, type check, fmt,
+  semgrep and gitleaks passed. `deno task test:unit` (the pre-push gate's
+  command) also passed in full on this head. Skipped for missing
   local tooling: config integration (no `.config.json`) and checkov (no
   checkov binary; the CI checkov job stays authoritative).
 
