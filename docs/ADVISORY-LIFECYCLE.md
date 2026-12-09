@@ -115,7 +115,9 @@ Behaviour of each job:
   lockfile and, when the base has one, the base lockfile with
   `cargo audit --json`. Each finding is keyed on advisory, crate and version
   and on each package that reaches the crate, directly or transitively, read
-  from the `Cargo.lock` dependency entries. It fails on any key the base lacks,
+  from the `Cargo.lock` dependency entries: a registry or git package by name
+  and version, the repository's own crates (no `source`) by name alone, as in
+  `advisory-qualify`. It fails on any key the base lacks,
   so a new dependent of an already-affected crate fails as increased exposure.
   It also fails on a failed or unreadable scan, and on a lockfile whose
   dependency graph cannot be read. It passes an advisory already on the base at

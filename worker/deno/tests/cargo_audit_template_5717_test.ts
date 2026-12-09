@@ -51,8 +51,17 @@ interface Lock {
   lock?: string;
 }
 
-const pkg = (name: string, version: string, deps: string[] = []) =>
+/** A `[[package]]` entry; `registry` adds a crates.io `source` line. */
+const pkg = (
+  name: string,
+  version: string,
+  deps: string[] = [],
+  registry = false,
+) =>
   `[[package]]\nname = "${name}"\nversion = "${version}"\n` +
+  (registry
+    ? `source = "registry+https://github.com/rust-lang/crates.io-index"\n`
+    : "") +
   (deps.length
     ? `dependencies = [\n${deps.map((d) => ` "${d}",\n`).join("")}]\n`
     : "") +
@@ -61,16 +70,16 @@ const pkg = (name: string, version: string, deps: string[] = []) =>
 /** `app` depends on both affected crates directly. */
 const APP_LOCK = "version = 4\n\n" +
   pkg("app", "0.1.0", ["demo-crate", "smallvec"]) +
-  pkg("demo-crate", "0.1.0") + pkg("smallvec", "1.6.0");
+  pkg("demo-crate", "0.1.0", [], true) + pkg("smallvec", "1.6.0", [], true);
 
 /** As {@link APP_LOCK}, plus a new crate that also reaches smallvec 1.6.0. */
 const NEW_DEPENDENT_LOCK = "version = 4\n\n" +
   pkg("app", "0.1.0", ["demo-crate", "newdep", "smallvec"]) +
-  pkg("demo-crate", "0.1.0") +
+  pkg("demo-crate", "0.1.0", [], true) +
   pkg("newdep", "0.2.0", [
     "smallvec 1.6.0 (registry+https://github.com/rust-lang/crates.io-index)",
-  ]) +
-  pkg("smallvec", "1.6.0");
+  ], true) +
+  pkg("smallvec", "1.6.0", [], true);
 interface Scenario {
   event?: string;
   candidate?: Lock | null;
@@ -333,8 +342,21 @@ Deno.test({
     assertEquals(r.code, 1);
     const afterError = r.stdout.slice(r.stdout.indexOf("::error::"));
     assertStringIncludes(afterError, `${SMALLVEC} via newdep@0.2.0`);
-    assert(!afterError.includes("via app@0.1.0"), afterError);
-    assertStringIncludes(r.summary, `- ${SMALLVEC} via app@0.1.0`);
+    assert(!afterError.includes("via app"), afterError);
+    assertStringIncludes(r.summary, `- ${SMALLVEC} via app`);
+  },
+});
+
+Deno.test({
+  name: "Issue #5717: bumping the repository's own crate version passes",
+  fn: async () => {
+    const r = await run({
+      candidate: { ...vulnerable, lock: APP_LOCK.replace("0.1.0", "0.2.0") },
+      base: vulnerable,
+    });
+    assertEquals(r.code, 0, r.stderr);
+    assert(!r.summary.includes(NEW));
+    assertStringIncludes(r.summary, `- ${SMALLVEC} via app\n`);
   },
 });
 

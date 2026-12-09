@@ -494,7 +494,9 @@ ${CHECKOUT_NO_CREDENTIALS}
           set -euo pipefail
           export LC_ALL=C
           # Prints every package in lockfile $1 that depends, directly or
-          # transitively, on crate $2 at version $3, as "<crate>@<version>".
+          # transitively, on crate $2 at version $3, as "<crate>@<version>",
+          # or by name alone for the repository's own crates (no source), so
+          # bumping their version is not new exposure.
           # Fails when the lockfile does not hold that crate or names a
           # dependency it cannot resolve.
           lock_dependents() {
@@ -503,8 +505,9 @@ ${CHECKOUT_NO_CREDENTIALS}
                 if (name != "") {
                   n++; id[n] = name " " ver; dl[n] = deps
                   cnt[name]++; one[name] = name " " ver; known[name " " ver] = 1
+                  loc[name " " ver] = (src == "")
                 }
-                name = ""; ver = ""; deps = ""; inlist = 0
+                name = ""; ver = ""; src = ""; deps = ""; inlist = 0
               }
               function item(s) {
                 gsub(/["]/, "", s); gsub(/]/, "", s); gsub(/^ +| +$/, "", s)
@@ -517,6 +520,7 @@ ${CHECKOUT_NO_CREDENTIALS}
               }
               $1 == "name" && $2 == "=" { v = $3; gsub(/["]/, "", v); name = v; next }
               $1 == "version" && $2 == "=" { v = $3; gsub(/["]/, "", v); ver = v; next }
+              $1 == "source" && $2 == "=" { src = $3; next }
               $1 == "dependencies" && $2 == "=" {
                 rest = substr($0, index($0, "[") + 1)
                 if (index(rest, "]") == 0) inlist = 1
@@ -544,7 +548,9 @@ ${CHECKOUT_NO_CREDENTIALS}
                   for (j = 1; j <= m; j++) {
                     if (ps[j] == "" || (ps[j] in seen)) continue
                     seen[ps[j]] = 1; q[++t] = ps[j]
-                    x = ps[j]; sub(/ /, "@", x); print x
+                    x = ps[j]
+                    if (loc[x]) sub(/ .*/, "", x); else sub(/ /, "@", x)
+                    print x
                   }
                 }
               }' "$1"

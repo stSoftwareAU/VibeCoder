@@ -13,11 +13,16 @@ On a pull request with a committed `Cargo.lock`, the template now:
 
 - checks out the base commit beside the candidate;
 - scans both lockfiles with `cargo audit --json`;
-- fails on any advisory, crate and version the base lacks, and on a failed or
-  unreadable scan (exit other than 0 or 1, JSON without the expected fields, or
-  an exit status that disagrees with the finding list);
-- passes an advisory already on the base at the same crate version, listing it
-  in the step summary as a tracked risk, not a clean scan.
+- keys each finding on advisory, crate, version and each package that reaches
+  the crate (transitive reverse dependents read from `Cargo.lock`; the
+  repository's own crates by name alone);
+- fails on any key the base lacks, so a new dependent of an already-affected
+  crate fails as increased exposure;
+- fails closed on a failed or unreadable scan (exit other than 0 or 1, JSON
+  without the expected fields, or an exit status that disagrees with the
+  finding list) and on a lockfile whose dependency graph cannot be read;
+- passes an advisory already on the base with the same crate version and
+  dependents, listing it in the step summary as a tracked risk.
 
 A scheduled run, and a repository with no committed `Cargo.lock`, still run
 plain `cargo audit`, which reports every advisory. `docs/ADVISORY-LIFECYCLE.md`
@@ -25,7 +30,7 @@ now describes this in place of the old "still runs plain `cargo audit`" line.
 
 Earlier merged PRs (#5765, #5782, #5794, #5795, #5805, #5874) delivered
 VibeCoder's own qualification gate, the tracker, fix suitability and yanked-pin
-retention. Every criterion remains partial (see below).
+retention. Six criteria remain partial and one missing (see below).
 
 Part of #5717.
 
@@ -43,11 +48,13 @@ Part of #5717.
 
 ### Essential Design Decisions
 
-- **The comparison is narrower than `advisory-qualify`, and says so.** It keys
-  exposure on advisory, crate and version, not on dependency paths, so a new
-  dependent of an already-affected crate passes. The template marks this with a
-  `SIMPLE-ON-PURPOSE:` line, and the step summary and the doc name the narrower
-  key rather than VibeCoder's "unchanged exposure" term.
+- **The comparison is dependent-aware.** A POSIX `awk` reads the
+  `[[package]]` / `dependencies` entries of each `Cargo.lock` and walks back
+  from every affected crate@version to each package that reaches it. A package
+  with no `source` (the repository's own crate) is keyed by name alone, so a
+  release version bump is not new exposure, as in `advisory-qualify`. A missing
+  affected crate, or an ambiguous or dangling dependency entry, fails closed.
+  Removing a dependent passes.
 - **Fix suitability and minimum age are not judged here,** and the template
   files no tracking issue. A tracked-risk pass is unconditional on fix
   availability. This matches VibeCoder's own gate today, because no remediation
@@ -89,7 +96,7 @@ flowchart TD
     E -->|pull_request| L{Cargo.lock committed?}
     L -->|no| P
     L -->|yes| S["cargo audit --json on candidate,<br/>and on base/Cargo.lock if present"]
-    S -->|exit not 0/1, unreadable JSON| F[fail closed]
+    S -->|exit not 0/1, unreadable JSON or lock graph| F[fail closed]
     S --> C{advisory + crate@version<br/>not on base?}
     C -->|yes| N[fail: new or changed exposure]
     C -->|no| T[pass: listed as tracked risk]
@@ -104,9 +111,9 @@ flowchart TD
   own audit workflow and reusable fleet patterns — evidence:
   `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: a candidate scan error fails closed`,
   `.github/workflows/advisory-qualification.yml` — reviewer: partial — reason:
-  the Rust fleet template now qualifies against the base and fails closed, but
-  there is no Deno fleet audit template, and the Rust comparison does not apply
-  the full contract (paths, suitability, age).
+  the Rust fleet template now qualifies against the base, compares dependents
+  and fails closed, but there is no Deno fleet audit template, and it does not
+  apply fix suitability or minimum age.
 - **partial** — File/reconcile one deduplicated issue per canonical upstream
   advisory and affected dependency in each affected repo, including low/medium
   severity and confirmed no-fix cases — evidence:
@@ -129,17 +136,19 @@ flowchart TD
   evidence: `worker/deno/tests/advisory_fix_suitability_test.ts` (earlier PRs) —
   reviewer: partial — reason: VibeCoder's side covers all six cases; the fleet
   Rust template does not judge suitability or minimum age.
-- **partial** — First reconcile the standards and agree any numerical
-  remediation deadlines with the owner — evidence: `docs/ADVISORY-LIFECYCLE.md`
-  — reviewer: partial — reason: no owner comment agrees numerical deadlines, and
-  the contract defines none.
+- **missing** — First reconcile the standards and agree any numerical
+  remediation deadlines with the owner — reviewer: missing — reason: no owner
+  comment agrees numerical deadlines, and the contract defines none; agreeing
+  them needs the owner.
 - **partial** — Non-regression qualification is mandatory, not merely a
   recommendation — evidence:
   `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: unchanged exposure on the base passes as tracked risk`,
-  `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: increased exposure fails and names only the new advisory`
+  `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: increased exposure fails and names only the new advisory`,
+  `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: a new dependent of an affected crate fails as increased exposure`
   — reviewer: partial — reason: the fleet Rust template now passes base exposure
-  and fails new exposure, but compares no dependency paths. There is no Deno
-  fleet form, and no unrelated fleet PR has yet been shown merging under it.
+  and fails new exposure, including a new dependent of an affected crate. There
+  is no Deno fleet form, and no unrelated fleet PR has yet been shown merging
+  under it.
 
 ## Standards Review
 
@@ -167,7 +176,15 @@ flowchart TD
 - **violation** — tests skipped silently when `jq` or `bash` was missing —
   evidence: `worker/deno/tests/cargo_audit_template_5717_test.ts` — reason:
   fixed in this diff. The skip is removed, so a missing tool fails the tests.
-- **clean** — reviewer-checked: named tests exist; the base checkout step's
+- **violation** — doc accuracy and one owner per rule: the first dependent key
+  used name and version for every package, so bumping the repository's own
+  crate version failed, unlike `advisory-qualify`, and the doc omitted this —
+  evidence: `worker/deno/lib/workflow_definitions.ts`,
+  `docs/ADVISORY-LIFECYCLE.md` — reason: fixed in this diff. A package with no
+  `source` is keyed by name alone, with a test, and the doc says so.
+- **clean** — reviewer-checked: the awk parser's three dependency entry forms,
+  multiple versions of one crate, inline and multi-line lists, transitive walk
+  and fail-closed exits (run under mawk); named tests exist; the base checkout step's
   `if`, `ref` and `persist-credentials` are asserted; "Check where you insert"
   (review-enforced) holds; dummy-test rule 1 (review-enforced) holds; fail-loud
   paths exit non-zero; bash 3.2 and BSD portability; temp-dir isolation;
@@ -181,6 +198,9 @@ flowchart TD
   0.22.2 contract: JSON plus exit 0 or 1, or exit 2 with empty stdout for a
   missing lockfile. It covers:
   - unchanged base exposure passing as a tracked risk;
+  - a new dependent of an affected crate failing, a dropped dependent passing,
+    a version bump of the repository's own crate passing, and a missing crate
+    or dangling dependency entry failing closed;
   - new exposure against a clean base;
   - increased exposure, naming only the new advisory;
   - a PR that adds the lockfile;
@@ -200,13 +220,12 @@ flowchart TD
   `deno task test:unit tests/cargo_audit_template_5717_test.ts
   tests/workflow_template_audit_conformance_test.ts
   tests/workflow_definitions_test.ts`
-  on the final head: 107 passed, 0 failed. On the first commit, the wider set
-  (adding `tests/issue_4683_cargo_install_pins_test.ts`,
-  `tests/workflow_hardening_test.ts` and `tests/setup_workflow_sync_test.ts`)
-  gave 182 passed, 0 failed.
+  with `tests/issue_4683_cargo_install_pins_test.ts`,
+  `tests/workflow_hardening_test.ts` and `tests/setup_workflow_sync_test.ts`
+  on the final head: 187 passed, 0 failed (mawk as `awk`).
 - `./quality.sh < /dev/null` on head `b7f29ef52e`: passed (deno tests 1444.7s);
   config integration and checkov skipped, as no `.config.json` or checkov is on
-  this host.
+  this host. Not re-run after the dependent-aware commits; the worker re-runs it.
 - No existing test was edited or removed.
 
 Not done or not checked:
@@ -215,4 +234,3 @@ Not done or not checked:
   remediation deadlines.
 - No live demonstration on a fleet repository: this run can write only to
   VibeCoder.
-- Dependency-path comparison in the fleet Rust template.
