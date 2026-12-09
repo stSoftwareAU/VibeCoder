@@ -680,7 +680,7 @@ Deno.test("a matched incident recorded on a base is rechecked only when the base
   });
 });
 
-Deno.test("a record without a base commit is never rechecked for a base change", async () => {
+Deno.test("a record without a base commit cannot suppress a base recheck", async () => {
   await withDir(async (dir) => {
     await recordDependencyIncident(dir, "o/r", verdict(), 1, signal(), NOW);
     const found = await findOpenDependencyIncident(
@@ -691,8 +691,7 @@ Deno.test("a record without a base commit is never rechecked for a base change",
       undefined,
       () => Promise.resolve(true),
     );
-    assertEquals(found?.firstPr, 1);
-    assertEquals(found?.baseSha, undefined);
+    assertEquals(found, null);
   });
 });
 
@@ -766,6 +765,41 @@ Deno.test("re-proving the same failure on a new base moves the incident to that 
   });
 });
 
+Deno.test("identical age failures on different base branches keep independent incidents", async () => {
+  await withDir(async (dir) => {
+    const compare = () => Promise.resolve(false);
+    const find = (baseRef: string) =>
+      findOpenDependencyIncident(
+        dir,
+        "o/r",
+        signal(),
+        NOW,
+        undefined,
+        compare,
+        baseRef,
+      );
+    const record = (baseRef: string, pr: number) =>
+      recordDependencyIncident(
+        dir,
+        "o/r",
+        verdict(),
+        pr,
+        signal(),
+        NOW,
+        undefined,
+        BASE_A,
+        baseRef,
+      );
+    assertEquals(await record("main", 1), "recorded");
+    assertEquals(await find("release/1.x"), null);
+    assertEquals(await record("release/1.x", 2), "recorded");
+    assertEquals((await find("main"))?.firstPr, 1);
+    assertEquals((await find("release/1.x"))?.firstPr, 2);
+    assertEquals(await record("main", 3), "already-open");
+    assertEquals(await find("release/2.x"), null);
+  });
+});
+
 function fakeGh(answer: string | Error) {
   return () =>
     answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
@@ -813,13 +847,13 @@ Deno.test("baseDependencyChangeCheck reads the compare API and fails open", asyn
   assert(fn !== undefined);
   assertEquals(await fn(BASE_A), false);
 
-  // A record proven against another base branch still stands down.
+  // A record proven against another base branch cannot qualify this base.
   const onMain = baseDependencyChangeCheck(
     fakeGh("diverged\n1\npnpm-lock.yaml"),
     "o/r",
     "main",
   );
-  assertEquals(await onMain?.(BASE_A, "release/1.x"), false);
+  assertEquals(await onMain?.(BASE_A, "release/1.x"), true);
   assertEquals(await onMain?.(BASE_A, "main"), true);
 
   for (const ref of [undefined, "", "-x", "a..b", "main branch"]) {

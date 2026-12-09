@@ -79,6 +79,7 @@ function newPrState(overrides: Partial<PrState> = {}): PrState {
     errors: [],
     edited: [],
     reruns: [],
+    baseSha: "1".repeat(40),
     ...overrides,
   };
 }
@@ -119,12 +120,14 @@ function makeGhRunner(state: PrState): (args: string[]) => Promise<string> {
       return Promise.resolve("");
     }
     if (args[0] === "label" && args[1] === "list") return Promise.resolve("[]");
-    if (args[0] === "api" && args[1] === "repos/org/repo/commits/main") {
+    if (args[0] === "api" && args[1]?.startsWith("repos/org/repo/commits/")) {
       return Promise.resolve(state.baseSha ?? "");
     }
     if (args[0] === "api" && args[1]?.startsWith("repos/org/repo/compare/")) {
       const base = args[1].split("/compare/")[1]?.split("...")[0] ?? "";
-      return Promise.resolve((state.baseCompare?.[base] ?? []).join("\n"));
+      const answer = state.baseCompare?.[base] ??
+        (base === state.baseSha ? ["identical", "0"] : []);
+      return Promise.resolve(answer.join("\n"));
     }
     // A label mutation: `gh label …`, an `--add-label`/`--remove-label` flag,
     // or a REST call on a `/labels` endpoint — never a body's wording.
@@ -1009,6 +1012,45 @@ Deno.test("Issue #5751 - the same age failure is rechecked once after a material
     );
     assertEquals(ledger.length, 1);
     assertEquals(ledger[0].baseSha, baseB);
+  } finally {
+    await Deno.remove(stateDir, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5751 - an unreadable base and another branch cannot reuse an incident", async () => {
+  const now = () => Date.parse("2026-12-04T00:00:00Z");
+  const state = newPrState({ baseSha: undefined });
+  const stateDir = await Deno.makeTempDir();
+  const pass = (pr: number, baseRef: string) =>
+    runPass(
+      state,
+      {
+        ...makeInputFor("install", NATIVE_AGE_LEFT_PAD, String(pr), pr),
+        baseRef,
+      },
+      "a".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+      agentVerdict("2026-12-06T00:00:00Z"),
+    );
+  try {
+    await pass(771, "main");
+    assertEquals(state.agentRuns, 1);
+    state.baseSha = "1".repeat(40);
+    await pass(772, "main");
+    assertEquals(state.agentRuns, 2, "unknown base evidence cannot suppress");
+    await pass(773, "main");
+    assertEquals(state.agentRuns, 2, "verified main incident stands down");
+    await pass(774, "release/1.x");
+    assertEquals(state.agentRuns, 3, "another branch needs its own verdict");
+    await pass(775, "release/1.x");
+    await pass(776, "main");
+    assertEquals(state.agentRuns, 3, "both verified incidents stand down");
+    const ledger = JSON.parse(
+      await Deno.readTextFile(`${stateDir}/dependency-incidents.json`),
+    );
+    assertEquals(ledger.length, 2);
   } finally {
     await Deno.remove(stateDir, { recursive: true });
   }
