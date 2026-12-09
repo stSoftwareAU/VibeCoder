@@ -87,6 +87,12 @@ Behaviour of each job:
   `--minimum-age-hours 24` arrives as a number. Both commands accept a number
   or a string for `--minimum-age-hours`, `--cargo-minimum-age-hours` and
   `--review-interval-hours`, and refuse any other type naming the flag.
+- The fleet `cargo-audit`, `npm-audit` and `java-dependency-check` templates,
+  and VibeCoder's own `cargo-audit.yml`, run on `ready_for_review` as well as
+  GitHub's default pull request types. A draft marked ready is then audited
+  afresh, unchanged lockfile included, instead of keeping its draft-time
+  result. A draft is still audited, not skipped, because a skipped job reports
+  success to a required check.
 
 ### Least privilege
 
