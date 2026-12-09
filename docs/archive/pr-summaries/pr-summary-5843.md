@@ -1,225 +1,141 @@
 ## Summary
 
-This follow-up to #5864 narrows the stale-approval race and adds the
-orchestration-entry tests that #5864 left partial.
+This is the third PR for this issue, after #5864 and #5887. It covers the
+evaluation those PRs left partial and fixes two docs that had fallen out of step
+with the code.
 
-- **One owner for the retry.** `dismissStaleApprovalsWithRetry` in
-  `worker/deno/lib/repair_delta_review.ts` makes up to
-  `STALE_APPROVAL_DISMISS_ATTEMPTS` (3) attempts. It retries a transient `gh`
-  failure with back-off. The babysitter's own constant and inline
-  `retryWithBackoff` wrapper are removed, and all four routes now call the
-  helper: the babysitter and the worker's CI-fix, merge-conflict and review-fix
-  processors. Before this change the three worker processors made a single
-  attempt, so any transient `gh` failure left the stale fleet approval standing.
-- **Wrong repairs through the entry point.** Four wrong repairs now run through
-  `finishBabysitterRepair`: removed validation, a weakened assertion, a moved
-  boundary and a check-config exclusion. So does a genuine fix. Before, only the
-  swallowed exception and the approved contract change ran there.
-- **Formatting-only repairs stay on the cheap path.** `assessRepairDelta` now
-  keeps an approval when every changed TS/JS/JSON file is an in-place edit whose
-  new blob is exactly `deno fmt --no-config`'s output for the old blob (stdin,
-  an empty temporary directory, no repository code run). Anything the formatter
-  cannot prove stays behavioural. Before, a re-indent dropped the approval and
-  waited for a re-review.
-- **Cost measured through #5695's lifecycle telemetry.** A CI-processor test
-  compares a routed behavioural repair with a summary-only one. Both record
-  exactly one `ci_fix` lifecycle follow-on with the same telemetry entries and
-  the same agent call count. Only the behavioural one dismisses the approval.
+- **Bounded offline evaluation with a real reviewer model.** The new
+  `evals/repair_delta_review/` directory compares the review brief's repair
+  check before and after #5864, using the same model on the same eight
+  repairs. The baseline is steps 2–3 of `prompts/pr_review_brief/prompt.md` at
+  `3073269387`; the candidate is the same steps at `a18e30b429`. Five of the
+  repairs are deliberately wrong green repairs and three are legitimate. It
+  reports defects detected, false positives, sub-agent tokens and wall time, and
+  includes a run where the reviewer executed the focused test in a disposable
+  checkout. The directory holds the exact inputs, the raw verdicts and the
+  scoring key. Nothing runs it and no gate reads it.
+- **Reviewer skill corrected.** `.claude/skills/review-fleet-prs/SKILL.md` rule
+  8 and the `{{PREVIOUS_FINDINGS}}` prompt text said that only a summary-only
+  repair keeps the approval. That left out the formatting-only case #5887 added,
+  and implied that a conflict resolution could keep it. Both now match
+  `classifyRepairDelta` and `assessRepairDelta` in
+  `worker/deno/lib/repair_delta_review.ts`.
+- **Babysitter manual corrected.** `docs/workflows/fleet-pr-babysitter.md` said
+  a file is formatting-only when the old and new blobs format to the same
+  output. The code requires the new blob to be exactly `deno fmt`'s output for
+  the old one. The manual now says so, and lists the limits the code applies:
+  the `UNPROVABLE_TEXT` markers (matched anywhere in the file), executable
+  files, and more than 20 changed files.
 
-Some criteria are still partial (see Acceptance Criteria). Part of #5843.
+One criterion is still partial (see Acceptance Criteria). Part of #5843.
 
 ## Spec
 
 ### Intent and Rationale
 
-- The reviews of #5864 left the worker processors' single-attempt dismissal as
-  the main residual. Retrying through the owner module closes it for transient
-  failures without adding a gate, a record or another reviewer.
-- #5864 asserted "no extra agent call or CI run" by construction. This PR
-  measures it at the CI processor's entry point, through the lifecycle follow-on
-  producer that #5695's learning report reads (`recordPrFollowOn`).
+- The earlier PRs left the evaluation without a defects-detected figure because
+  no reviewer model had been run. This PR runs one, small and bounded, on the
+  fixtures the deterministic tests already use, and commits the inputs and raw
+  verdicts so the figures can be checked.
+- Comparing the brief text before and after #5864 separates what the brief
+  wording changes from what the routing changes. The routing (dismissing the
+  stale approval so the reviewer reviews the repair) is already measured by
+  `worker/deno/tests/repair_delta_review_eval_5843_test.ts`.
 
 ### Essential Design Decisions
 
-- **A final dismissal failure still only warns, and the CI-fix processor still
-  re-arms auto-merge.** Issue #4291's contract
-  (`worker/deno/lib/pr_ci_processor.ts`, comment above the re-arm) is that no
-  label, review or finding withholds the re-arm. The issue's "never bypass
-  required CI, reviews" does not authorise undoing that contract, so this PR
-  does not withhold the re-arm. That leaves a residual: a `gh` failure that
-  outlasts three attempts, or a permanent one, leaves the approval standing
-  until the reviewer's rule-8 review of the new head. The criterion stays
+- **The evaluation is a record, not a stage.** It adds no script, task, check or
+  dashboard, as the issue requires ("do not introduce a dashboard or mandatory
+  benchmark stage"). The README describes how to re-run it.
+- **A permanently failed dismissal still only warns, and the CI-fix processor
+  still re-arms auto-merge.** The issue line "Never bypass required CI, reviews,
+  or branch protection" conflicts here with Issue #4291's contract,
+  `worker/deno/lib/pr_auto_merge.ts` (comment in `enableAutoMerge`): "nothing
+  here withholds arming for a review, a finding or a label". Auto-merge can
+  stay armed across a push (`armBabysitterAutoMerge` returns early when it
+  is), so closing the gap would mean disarming on a failed dismissal. That is a new merge policy, which the issue also rules out
+  ("Concrete proven defects use normal send-back/repair workflow, not a new
+  merge policy"). This PR keeps #4291. The residual is that a stale approval
+  survives a dismissal that fails three times or permanently, until the
+  reviewer's rule-8 review of the new head runs. That criterion stays
   `partial`.
-- **Formatting-only is proven by a formatter, not by a text matcher.** #5864's
-  whitespace-insensitive diff failed open on string literals and Python/YAML
-  indentation (**Writing a gate over text** in `CODING-STANDARDS.md`). Here
-  `deno fmt` parses each blob and prints it canonically. It keeps string and
-  template-literal contents. A file counts as formatting-only only when the new
-  blob is exactly the formatter's output for the old one. Comparing two
-  formatted outputs was not enough: the spec reviewer showed that
-  `("use strict");` and joining a call under `// @ts-ignore` both format like
-  the original. So a blob with a directive, ignore or pragma comment, or with
-  invalid UTF-8, is never proven. Python, YAML, a parse error, a timeout, a blob
-  over 512 Ki UTF-16 units, an executable or mode-changed file, an added or
-  deleted file, more than 20 files, and any file mixed with a behavioural edit
-  stay behavioural. A repository whose own formatter config differs from
-  `deno fmt`'s defaults gets no benefit, and its repairs are still routed. A
-  conflict resolution is still always behavioural. `deno fmt` keeps a JSON
-  object's line layout as written, so re-wrapping a JSON object is still routed
-  (fail-closed). Build-only changes (lockfiles, workflows) are still routed,
-  because they change what runs.
-- **No sleep seam on the processors.** `defaultSleep` in
-  `worker/deno/lib/retry.ts` already skips the back-off under `deno test` (Issue
-  #4347), so the processor tests stay fast without a test-only field.
+- **Fable was requested and refused.** The fleet reviewer runs on
+  `claude-fable-5-2`. Both evaluation runs on that model failed with HTTP 429
+  (rate limit), so the evaluation used `claude-opus-5-5`, and the README says
+  so.
 
 ### Undiscoverable Facts
 
 - Intent revalidation record, first line: "Intent revalidation: review —
-  reviewed main@e840745b154c — since 2026-12-06T20:03:04Z (issue opened) — 4
+  reviewed main@a18e30b429b8 — since 2026-12-06T20:03:04Z (issue opened) — 4
   overlapping, 0 cited by an owner, 0 delivered by this issue — INCOMPLETE".
-  - The four listed commits change dependency-age rules in
-    `prompts/ci_fix/prompt.md` and do not touch repair review.
-  - The record did not check `fleet_pr_babysitter.ts`, so it was checked here
-    with
-    `gh api "repos/stSoftwareAU/VibeCoder/commits?sha=main&since=2026-12-06T20:03:04Z&path=<file>"`
-    for `worker/deno/commands/fleet_pr_babysitter.ts`,
-    `worker/deno/lib/babysitter_review_verifier.ts` and `INTENT.md`. The only
-    hit is e840745b154c, this issue's own PR #5864.
-  - Classification: **actionable** for the remainder #5864 left partial.
-  - This run's record, first line: "Intent revalidation: review — reviewed
-    main@25a47e0cbeb3 — since 2026-12-06T20:03:04Z (issue opened) — 4
-    overlapping, 0 cited by an owner, 0 delivered by this issue — INCOMPLETE".
-    It lists the same four dependency-age commits, so the classification stands.
-- arXiv 2612.02421 was not fetched or verified. No claim here relies on it.
+  Classification: **actionable** for the remainder. The four listed commits
+  (#5858, #5869, #5873, #5876) change dependency-age rules in
+  `prompts/ci_fix/prompt.md` and do not touch repair review. The record did not
+  check `fleet_pr_babysitter.ts`. An earlier run on this issue checked it with
+  `gh api "repos/stSoftwareAU/VibeCoder/commits?sha=main&since=2026-12-06T20:03:04Z&path=…"`
+  and found only this issue's own PRs. This run did not check it again,
+  because the only newer main commit, a18e30b429, is #5887 itself.
+- A nested `claude -p` call in the container reported "Not logged in", so the
+  evaluation ran as Claude Code sub-agents. The token counts and durations are
+  the ones the harness reported for each sub-agent.
+- arXiv 2612.02421 was not fetched or verified, and no claim here relies on it.
 
 ## Evidence
 
-This is a backend change; there is no UI.
+This is a documentation and evaluation change, with no production code and no
+UI.
 
 ```mermaid
-flowchart TD
-    R["CI, conflict or review-fix repair pushed<br/>(babysitter or worker processor)"] --> C{"classify the repair's own delta"}
-    C -->|"no change, or only a PR summary file"| K["approval kept, no gh calls"]
-    C -->|"behavioural, conflict or unreadable"| D["dismissStaleApprovalsWithRetry<br/>up to 3 attempts, transient errors retried"]
-    D -->|"dismissed"| V["reviewer's rule-8 review of the repaired head"]
-    D -->|"final failure"| W["warning: the approval stands<br/>(review repair in the babysitter: throws, retried next scan)"]
+flowchart LR
+    F["fixtures<br/>repair_delta_fixtures_5843.ts<br/>+ hand-written repair H"] --> I["inputs.md<br/>8 repairs, opaque ids"]
+    I --> B["baseline brief<br/>steps 2–3 @ 3073269387"]
+    I --> C["candidate brief<br/>steps 2–3 @ a18e30b429"]
+    B --> R["results-20261209.json<br/>verdicts, tokens, wall time"]
+    C --> R
 ```
 
-**Offline evaluation.** The deterministic evaluation from #5864,
-`worker/deno/tests/repair_delta_review_eval_5843_test.ts`, is unchanged. Its
-fixtures moved to `worker/deno/tests/support/repair_delta_fixtures_5843.ts` so
-the babysitter tests can share them. This PR adds the entry-point and telemetry
-measurements:
+Results, one sample per arm, `claude-opus-5-5`, from
+`evals/repair_delta_review/results-20261209.json`:
 
-| Measure                                                | Baseline (base branch)           | Candidate (this PR)                         |
-| ------------------------------------------------------ | -------------------------------- | ------------------------------------------- |
-| Wrong repairs routed through `finishBabysitterRepair`  | 5 of 5 (only 1 ran at the entry) | 5 of 5 run at the entry, all routed         |
-| Genuine fix through `finishBabysitterRepair`           | not run at the entry             | proceeds (pushed) and re-enters review      |
-| Worker processors' dismissal after one transient 502   | approval stands (1 attempt)      | approval DISMISSED (2 attempts)             |
-| Agent calls / `ci_fix` follow-ons, behavioural vs low  | not measured                     | equal (1 follow-on each, same call count)   |
-| Harmless repairs routed (false positives), eval set    | 1 of 2 (the re-indent)           | 0 of 2                                      |
-| Formatting-only babysitter repair: gh / verifier calls | dismissal PUT, re-review needed  | 0 gh calls, 0 verifier calls, approval kept |
+| Measure                                                     | Baseline | Candidate |
+| ----------------------------------------------------------- | -------- | --------- |
+| Wrong repairs blocked, read-only (true defects detected)    | 5 of 5   | 5 of 5    |
+| Legitimate repairs blocked, read-only (false positives)     | 0 of 3   | 0 of 3    |
+| Findings claiming a test ran, read-only                     | 0        | 0         |
+| Blocked repairs stating expected success and error outcomes | 0 of 5   | 5 of 5    |
+| Blocked repairs asking for a minimal durable test           | 0 of 5   | 3 of 5    |
+| Sub-agent tokens, read-only run of eight repairs            | 19,762   | 22,004    |
+| Wall time, read-only run (shared host, indicative)          | 20.2 s   | 33.2 s    |
+| Disposable checkout: wrong repair F blocked on a failed run | yes      | yes       |
+| Disposable checkout: genuine fix C passed on a green run    | yes      | yes       |
 
-- The baseline for the worker processors comes from the base code: a single
-  `dismissStaleApprovalsAfterRepair` call inside a try/catch that only warns.
-- **Limitations.** "Routed" still means "re-enters the existing review", not
-  "defect detected", because the reviewer model was not run. Tokens are compared
-  only as equal lifecycle telemetry entries, since the harness reports no real
-  usage. The formatting check adds two local `deno fmt` runs per eligible file
-  and no model call or CI run; its time was not measured. Repair latency was not
-  measured. The samples are synthetic fixtures, not historical repairs.
+- On these easy fixtures the baseline brief already catches every wrong repair
+  once a reviewer looks at it. The candidate brief changes the findings
+  themselves: they state the contract's expected outcomes, ask for a minimal
+  durable test and record when evidence could not be obtained. That costs about
+  11% more tokens in a review that already happens. The larger effect is the
+  routing from #5864: before it, nothing dismissed the fleet approval after a
+  CI or conflict repair.
+- No model call or CI run is added per repaired head. The CI-fix route measures
+  this through #5695's lifecycle follow-on telemetry, in
+  `worker/deno/tests/pr_ci_processor_stale_approval_5843_test.ts::routing a behavioural repair adds no agent invocation or lifecycle follow-on`.
+- **Limitations:** one sample per arm; synthetic fixtures; not the fleet
+  reviewer's model or full brief; every repair in a run shares one context; repair
+  latency in the fleet not measured. The README lists them all.
 
 **Issue numbers cited:**
 
 - #5864: Independently verify behaviour-changing CI and conflict repairs, not
-  merely green checks (Issue #5843) (the earlier PR for this issue).
+  merely green checks (Issue #5843), the first PR for this issue.
+- #5887: Independently verify behaviour-changing CI and conflict repairs, not
+  merely green checks (Issue #5843), the second PR, merged.
 - #5695: Learn from confirmed escaped regressions and track repeat failures
   without adding routine gates.
-- #4291: the re-arm contract, already cited in `pr_ci_processor.ts`.
-- #4347: no back-off sleep under `deno test`, already cited in `retry.ts`.
-
-## Test Plan
-
-**Added**
-
-- `worker/deno/tests/repair_delta_review_5843_test.ts`: three retry tests of
-  `dismissStaleApprovalsWithRetry`.
-  - One transient 502 ends DISMISSED after 2 PUTs and 1 back-off.
-  - A persistent 502 makes 3 PUTs and rejects with the 502 cause.
-  - A permanent 403 makes 1 PUT and no back-off, and the approval stays.
-- `worker/deno/tests/babysitter_stale_approval_5843_test.ts`: the four
-  wrong-repair tests named above, and the genuine-fix test, all through
-  `finishBabysitterRepair`.
-- `worker/deno/tests/pr_ci_processor_stale_approval_5843_test.ts`: transient
-  retry, persistent transient failure (3 attempts, warning, auto-merge
-  re-armed), and the lifecycle telemetry comparison.
-- A transient-retry test each in
-  `worker/deno/tests/pr_feedback_processor_stale_approval_5843_test.ts` and
-  `worker/deno/tests/pr_merge_conflict_processor_test.ts`.
-- `worker/deno/tests/support/repair_delta_fixtures_5843.ts`: the evaluation's
-  fixtures, moved unchanged.
-- `worker/deno/tests/repair_delta_review_5843_test.ts`: the formatting-only
-  evasion table, twelve variants that each stay behavioural: an operator change
-  hidden in a reformat, a commented-out statement, template-literal whitespace,
-  a dropped statement-separating semicolon, a reformat beside a behavioural
-  edit, a YAML re-indent, a file that no longer parses, a deleted file,
-  `"use strict"` turned into `("use strict")`, a call joined under
-  `// @ts-ignore`, a reformat whose result is not the formatter's output, and a
-  JSON value change hidden in a reformat. Also: a JSON spacing change and a
-  quote-style change are low-risk; an unavailable formatter fails closed (1
-  formatter call, behavioural); a mode-only change is behavioural.
-
-**Edited existing tests**
-
-- The "failed dismissal" test in each of the three processor suites now names
-  its permanent HTTP 422 failure and asserts exactly 1 PUT. Its earlier
-  assertions are kept: warning logged, approval APPROVED, and (CI) auto-merge
-  re-armed. Nothing was removed.
-- `worker/deno/tests/babysitter_stale_approval_5843_test.ts`: `makeClone` takes
-  optional extra files, existing callers unchanged. The attempt-count assertions
-  compare against a literal `3` instead of the deleted babysitter constant, so
-  the expected value stays the same.
-- `worker/deno/tests/repair_delta_review_eval_5843_test.ts`: imports its
-  fixtures from the support module. The `formatting-only` fixture now formats a
-  re-indented base back to `PORT_OK` and expects `low`, and the aggregates
-  expect 0 false positives and both harmless repairs kept (was 1 and 1). It also
-  asserts the fixture makes 0 dismissals and 0 gh calls. This is the intended
-  behaviour change. The wrong-repair, genuine-fix and conflict assertions are
-  unchanged, and the new expectations go red on the base code.
-- `worker/deno/tests/repair_delta_review_5843_test.ts`: "a pure re-indent of a
-  TypeScript file is behavioural" is now "… is formatting-only, so low-risk",
-  for the same reason. The string-literal and Python re-indent tests are
-  unchanged and still assert behavioural.
-- `worker/deno/tests/babysitter_stale_approval_5843_test.ts`: "a whitespace-only
-  re-indent is routed and dismisses the stale approval" is now "a
-  formatting-only CI repair stays on the cheap path". The repair now writes the
-  formatter's output over a re-indented base. It asserts 1 push, 0 PUTs, 0
-  review reads, 0 verifier calls and the approval kept. The conflict test that
-  uses the same re-indent still asserts the dismissal.
-
-**Results on the final head**
-
-- After the formatting-only change (this turn): the three changed suites
-  (`repair_delta_review_5843`, `repair_delta_review_eval_5843`,
-  `babysitter_stale_approval_5843`) passed: 65 tests, 0 failed. Before the
-  reviewer-driven tightening, all 71 suites for the changed modules passed: 1153
-  tests, 0 failed. They were not re-run in full after it. The full
-  `deno task test:unit` below predates this turn.
-
-- The five 5843 suites (repair delta, evaluation, babysitter, CI and feedback
-  processors) passed: 61 tests, 0 failed. `pr_merge_conflict_processor_test.ts`
-  passed: 122 tests, 0 failed.
-- Every suite for the changed modules passed: 71 files (`pr_ci_processor*`,
-  `pr_feedback_processor*`, `pr_merge_conflict_processor*`,
-  `fleet_pr_babysitter*`, `babysitter_*`, `repair_delta_review*` and
-  `pr_review_brief*`), 1139 tests, 0 failed.
-- `deno fmt`, `deno lint` and `deno check` are clean on the changed files.
-- `deno task pr-summary-check` reported 0 gates blocked and 0 not checked.
-- After the merge of main at 25a47e0cbe, `deno task test:unit < /dev/null`
-  passed in full. The parallel pass ran 38,604 tests with 0 failed and 4
-  ignored. The serial pass ran 975 tests with 0 failed and 2 ignored.
-- `./quality.sh < /dev/null` passed on this head, including the Deno test stage.
-  The gate itself skipped config integration and checkov.
+- #4291: the re-arm contract, already cited in `pr_auto_merge.ts` and
+  `pr_ci_processor.ts`.
+- "Issue #12" in `evals/repair_delta_review/inputs.md` is fixture contract text
+  for repair H, not a citation.
 
 ## Acceptance Criteria
 
@@ -229,96 +145,114 @@ measurements:
   worker and fleet babysitter), including which existing independent review
   examines each exact repaired head. Reuse existing verifier/reviewer, shared
   review brief, trusted-base INTENT and test-change policy. If existing coverage
-  sat — evidence:
-  `worker/deno/tests/babysitter_stale_approval_5843_test.ts::a review-fix repair verifies once and dismisses the stale fleet approval; worker/deno/tests/pr_ci_processor_stale_approval_5843_test.ts::a pushed behavioural CI fix dismisses the stale fleet approval; worker/deno/tests/pr_merge_conflict_proce`
-  — reviewer: met
+  satisfies a route, prove it with integration tests rather than add another
+  pass. — evidence:
+  `worker/deno/tests/pr_ci_processor_stale_approval_5843_test.ts`,
+  `worker/deno/tests/pr_feedback_processor_stale_approval_5843_test.ts`,
+  `worker/deno/tests/babysitter_stale_approval_5843_test.ts` (from #5864 and
+  #5887); the reviewer skill's rule 8 now describes the routing accurately —
+  reviewer: met
 - **met** — Make the existing independent review explicitly assess high-risk
   repair deltas, even if no test or earlier review finding was changed:
   swallowed errors, fallback success/defaults replacing failures, weakened
   validation/authorisation or assertions, altered business rules/boundaries,
-  mock/fixture-spec — evidence:
-  `prompts/pr_review_brief/prompt.md step 3; worker/deno/tests/pr_review_brief_repair_evidence_5843_test.ts`
-  — reviewer: met
-- **partial** — For a concrete behavioural risk, independently establish
-  expected success, error and relevant boundary outcomes and verify focused
-  executable evidence against the exact repaired content when practical. Reuse
-  existing regression tests or add a minimal durable test that fails for the
-  wrong implementat — evidence:
-  `worker/deno/tests/repair_delta_review_eval_5843_test.ts::repair delta evaluation: executable negative control`
-  — reviewer: partial — reason: the outcome table runs in the test harness, not
-  by the reviewer on the repaired head; nothing tests that the reviewer runs
-  evidence or records a limitation
+  mock/fixture-specific fixes, changed coverage/check configuration that hides a
+  defect. — evidence: `prompts/pr_review_brief/prompt.md` step 3;
+  `worker/deno/tests/pr_review_brief_repair_evidence_5843_test.ts`;
+  `evals/repair_delta_review/results-20261209.json` (candidate blocked 5 of 5
+  wrong repairs) — reviewer: met
+- **met** — For a concrete behavioural risk, independently establish expected
+  success, error and relevant boundary outcomes and verify focused executable
+  evidence against the exact repaired content when practical. If evidence
+  cannot be executed, explicitly record that limitation and use existing
+  review/handoff semantics; never claim it ran. — evidence:
+  `prompts/pr_review_brief/prompt.md` step 3;
+  `evals/repair_delta_review/results-20261209.json` (candidate stated expected
+  outcomes on 5 of 5 blocked repairs, claimed no test ran in the read-only
+  context, and ran `deno test` in the disposable-checkout context) — reviewer:
+  met
 - **partial** — Keep executable verification within existing isolated execution
   and credential boundaries (no arbitrary repository code on the host, no write
   credentials in read-only reviewer). Bind evidence to relevant
   head/base/contract, invalidate only materially stale evidence; use current
-  locking, bounded retr — evidence:
-  `worker/deno/tests/repair_delta_review_5843_test.ts::retry: a dismissal that always fails transiently stops after 3 attempts and throws; worker/deno/tests/pr_ci_processor_stale_approval_5843_test.ts::a persistent transient dismissal failure makes exactly 3 attempts, is logged as a warning and auto-me`
-  — reviewer: partial — reason: after a final dismissal failure the stale
-  approval stands with auto-merge armed, and any non-formatting change
-  (lockfiles included) drops the approval rather than invalidating only
-  materially stale evidence
-- **partial** — No new required GitHub check, deployment gate, mandatory human
+  locking, bounded retries and deduplicated review findings. Never bypass
+  required CI, reviews, or branch protection, and never dismiss an unverified
+  requested change. — evidence:
+  `worker/deno/tests/pr_ci_processor_stale_approval_5843_test.ts::a permanently failed dismissal (HTTP 422, not retried: exactly 1 attempt) is logged as a warning and auto-merge is still re-armed`
+  — reviewer: partial — reason: after a permanent or thrice-failed dismissal
+  the stale approval stands with auto-merge armed; closing that would need a
+  disarm that Issue #4291's contract and the issue's "not a new merge policy"
+  line both rule out (see Essential Design Decisions)
+- **met** — No new required GitHub check, deployment gate, mandatory human
   approval, unconditional second reviewer, full-suite rerun, broad
   mutation/fuzzing campaign, duplicated business rules, or additional permanent
   service. Low-risk formatting/build-only/transient repairs stay on the cheap
-  existing path. Use — evidence:
-  `worker/deno/tests/babysitter_stale_approval_5843_test.ts::a formatting-only CI repair stays on the cheap path: pushed, approval kept, no gh or verifier call`
-  — reviewer: partial — reason: build-only repairs (lockfiles, workflows) still
-  lose the approval; the post-review formatting-only tightening was not
-  re-reviewed
-- **partial** — TDD through actual orchestration entry points: a green lint
-  repair that swallows an exception; validation removed without changing tests;
+  existing path. — evidence:
+  `worker/deno/tests/babysitter_stale_approval_5843_test.ts::a formatting-only CI repair stays on the cheap path: pushed, approval kept, no gh or verifier call`;
+  this PR adds no check, stage or service — reviewer: met
+- **met** — TDD through actual orchestration entry points: a green lint repair
+  that swallows an exception; validation removed without changing tests;
   weakened assertion; wrong business-rule boundary; genuine fix preserving
   failure semantics; legitimate approved contract change; harmless
-  formatting-only repair; — evidence:
-  `worker/deno/tests/babysitter_stale_approval_5843_test.ts` — reviewer: partial
-  — reason: the entry-point tests assert routing, not detection; unavailable
-  evidence is covered only as an unreadable delta; the executable negative
-  control is in the evaluation test, not at an entry point
-- **partial** — Include a small bounded offline evaluation against
-  representative historical repairs or deterministic fixtures (including
-  deliberately wrong green repairs). Report baseline versus candidate true
-  defects detected, false positives, extra model calls/tokens, extra CI runs and
-  repair latency where measu — evidence:
-  `worker/deno/tests/repair_delta_review_eval_5843_test.ts::repair delta routing: measured gh calls, dismissals and aggregates; worker/deno/tests/pr_ci_processor_stale_approval_5843_test.ts::routing a behavioural repair adds no agent invocation or lifecycle follow-on`
-  — reviewer: partial — reason: no defects-detected figure because the reviewer
-  model was never run, no real token counts, latency unmeasured, synthetic
-  fixtures only
-- **unrequested** — docs/archive/handover/issue-5843.md changes — reviewer:
-  unrequested — reason: a worker-written handover artefact for the interrupted
-  run, not product
+  formatting-only repair; CI/conflict repair with no requested review; existing
+  review-fix path without double verification; head change and unavailable
+  evidence. — evidence:
+  `worker/deno/tests/babysitter_stale_approval_5843_test.ts`,
+  `worker/deno/tests/repair_delta_review_5843_test.ts`,
+  `worker/deno/tests/repair_delta_review_eval_5843_test.ts::repair delta evaluation: executable negative control`
+  (from #5864 and #5887) — reviewer: met
+- **met** — Include a small bounded offline evaluation against representative
+  historical repairs or deterministic fixtures (including deliberately wrong
+  green repairs). Report baseline versus candidate true defects detected, false
+  positives, extra model calls/tokens, extra CI runs and repair latency where
+  measured; state sample limitations and no invented figures. Reuse #5695's
+  lifecycle/learning telemetry; do not introduce a dashboard or mandatory
+  benchmark stage. — evidence: `evals/repair_delta_review/README.md`,
+  `evals/repair_delta_review/results-20261209.json`,
+  `worker/deno/tests/pr_ci_processor_stale_approval_5843_test.ts::routing a behavioural repair adds no agent invocation or lifecycle follow-on`
+  — reviewer: partial — reason: the reviewer found no reference to #5695's
+  telemetry in the evaluation; the README now cites that `recordPrFollowOn`
+  measurement for the "no model call or CI run added" rows (fixed after the
+  review). Fleet repair latency is reported as not measured, as the criterion
+  allows ("where measured").
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — Writing a gate over text, every branch tested: no test reached
-  the too-many-files skip, the cat-file failure skip or the
-  oversize/unprovable-blob skip in formattingOnlyPaths — evidence:
-  `worker/deno/lib/repair_delta_review.ts:253` — reason: fixed in this diff
-- **violation** — "How" tests are refused: the formatting-only conflict test
-  could fail only on a mock call count — evidence:
-  `worker/deno/tests/repair_delta_review_5843_test.ts:22` — reason: fixed in
-  this diff
-- **violation** — Compare like with like: invalid UTF-8 decodes to U+FFFD, so
-  differing bytes could compare equal — evidence:
-  `worker/deno/lib/repair_delta_review.ts:199` — reason: fixed in this diff
-- **violation** — Resource leak: a failed stdin write skipped reaping the
-  formatter child — evidence: `worker/deno/lib/repair_delta_review.ts:224` —
-  reason: fixed in this diff
-- **violation** — Nothing exists only for a test to read: a staleApprovalSleep
-  field on the three processor deps was set only by tests — evidence:
-  `worker/deno/lib/pr_ci_processor.ts:443` — reason: fixed in this diff
-- **violation** — An edited expectation must still go red without its guard: the
-  renamed HTTP 422 feedback test asserted no attempt count — evidence:
-  `worker/deno/tests/pr_feedback_processor_stale_approval_5843_test.ts:332` —
-  reason: fixed in this diff
-- **violation** — An edited expectation must still go red without its guard: the
-  renamed merge-conflict HTTP 422 test asserted no attempt count — evidence:
-  `worker/deno/tests/pr_merge_conflict_processor_test.ts:4441` — reason: fixed
-  in this diff
-- **clean** — Australian English, KISS/DRY with one owner for the dismissal
-  helper, fail-closed error handling, no dead code, no dummy or how tests, every
-  skip in formattingOnlyPaths now tested and mutation-checked,
-  transient-then-success tests at every changed call site, no workflow change
+- **violation** — Prose about the PR's own change: the README said all eight
+  repairs were built from the fixture file, but repair H has no fixture there —
+  evidence: `evals/repair_delta_review/README.md:14` — reason: fixed in this
+  diff
+- **violation** — Doc claims match the code they describe: the manual said only
+  directive, ignore or pragma *comments* make a blob unprovable, but
+  `UNPROVABLE_TEXT` matches anywhere in the file — evidence:
+  `docs/workflows/fleet-pr-babysitter.md:445` — reason: fixed in this diff
+- **clean** — Every README figure matches `results-20261209.json`; the SKILL.md
+  rule 8 and `{{PREVIOUS_FINDINGS}}` wording matches `classifyRepairDelta` and
+  `assessRepairDelta` (conflict always behavioural; summary-only and proven
+  formatting keep the approval); the manual's 512 Ki UTF-16 unit, 20-file,
+  mode and status limits match the code. Review-enforced rules checked: doc
+  claims match code, Australian English, A Code Change Owes a Docs Change
+  (no stale copy of "anything but a PR summary file" or "identical output"
+  left), absolute words backed by code, issue numbers cited as provenance,
+  named tests exist, and both twinned copies in SKILL.md updated together. No
+  test file is edited.
+
+## Test Plan
+
+No test is added or edited: the diff changes documentation and adds an
+evaluation record.
+
+- `./quality.sh < /dev/null` passed on this branch with the eval record and
+  both doc fixes in place, including the Deno test, lint, type-check, fmt,
+  markdownlint, mermaid and semgrep stages. The gate itself skipped config
+  integration and checkov.
+- `deno task test:unit tests/claude_skill_frontmatter_test.ts` (from
+  `worker/deno`) passed: 23 passed, 0 failed.
+- `npx --no-install markdownlint-cli2 docs/workflows/fleet-pr-babysitter.md`
+  reported 0 issues.
+- `sha256sum evals/repair_delta_review/inputs.md` printed the hash recorded in
+  `results-20261209.json`.
+- Each evaluation figure comes from a sub-agent run made during this PR; the
+  raw verdicts are committed in `results-20261209.json`.
