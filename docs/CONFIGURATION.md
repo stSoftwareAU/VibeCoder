@@ -2804,9 +2804,11 @@ after a worker restart.
 A released tally is found again by every fleet lookup through its release
 marker, and its comments are read. It holds nothing by itself, but when they
 show repository-or-unknown failures at the threshold, or a repeat clone
-corruption escalation, the repository is held again, a WARN names why, and the
-ordinary back-off is written back in front of the body (a failed write is
-retried by the next lookup). The summary line shows a release on the lookup
+corruption escalation, the repository is held again, a WARN names why, and a restored back-off
+explanation is written back in front of the body. It names the repeat clone
+corruption or the all-time repository-or-unknown count against the threshold,
+so it is not the ordinary threshold back-off and action refusals cannot lift it
+(a failed write is retried by the next lookup). The summary line shows a release on the lookup
 that wrote it and while that cached result stands; the release record
 appended to the issue body is the durable record.
 

@@ -295,5 +295,6 @@ Provenance numbers this diff adds: #5727 only (this issue).
     in the same instant could still interleave.
   - The owner's "host health failure" observation was not traced (see
     Undiscoverable Facts).
-  - The final head was not re-reviewed after the last fix round, which addressed
-    the concurrent-failure finding.
+  - The final head was not re-reviewed after the last fix round, which corrected
+    the explanation written when a lookup puts the hold back on a released
+    tally.
