@@ -59,10 +59,10 @@ export const RENOVATE_CONFIG_FILES: readonly string[] = [
 ];
 
 /** Deno config files, in the order the root is read: `deno.json` first. */
-const DENO_CONFIG_FILES: readonly string[] = ["deno.json", "deno.jsonc"];
+export const DENO_CONFIG_FILES: readonly string[] = ["deno.json", "deno.jsonc"];
 
 /** The pnpm workspace file that carries `minimumReleaseAge`. */
-const PNPM_WORKSPACE_FILE = "pnpm-workspace.yaml";
+export const PNPM_WORKSPACE_FILE = "pnpm-workspace.yaml";
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

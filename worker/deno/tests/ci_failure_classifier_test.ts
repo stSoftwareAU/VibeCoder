@@ -12,6 +12,7 @@ import {
   classifyCiFailure,
   dependencyAgeSignalLines,
   HUMAN_STEP_MAX_LENGTH,
+  normalisedDependencyAgeSignals,
 } from "../lib/ci_failure_classifier.ts";
 
 // =============================================================================
@@ -1079,4 +1080,72 @@ Deno.test("ci_failure_classifier - dependencyAgeSignalLines keeps only age-signa
     "vibe-dependency-age: is-odd 3.0.0",
   ]);
   assertEquals(dependencyAgeSignalLines("nothing here"), []);
+});
+
+Deno.test("ci_failure_classifier - normalisedDependencyAgeSignals masks clock-relative text", () => {
+  const text = [
+    "2026-12-04T00:00:00.0000000Z Installing left-pad",
+    "2026-12-04T00:00:01.0000000Z ##[error]ERR_PNPM_NO_MATURE_MATCHING_VERSION  Version 2.0.0 (released 5 hours ago) of left-pad does not meet the minimumReleaseAge constraint",
+    "2026-12-05T10:11:12.1234567Z ERR_PNPM_NO_MATURE_MATCHING_VERSION   Version 2.0.0 (released just now) of left-pad does not meet the minimumReleaseAge constraint",
+    "ERR_PNPM_NO_MATURE_MATCHING_VERSION Version 2.0.0 (released 1 day ago) of left-pad does not meet the minimumReleaseAge constraint",
+    "vibe-dependency-age: left-pad 2.0.0; earliest eligibility 2026-12-06T00:00:00Z and 2026-12-07 and 2026-12-08T01:02:03+10:00",
+    "time elapsed 3s",
+  ].join("\n");
+  assertEquals(normalisedDependencyAgeSignals(text), [
+    "err_pnpm_no_mature_matching_version version 2.0.0 (released <age>) of left-pad does not meet the minimumreleaseage constraint",
+    "vibe-dependency-age: left-pad 2.0.0; earliest eligibility <date> and <date> and <date>",
+  ]);
+  assertEquals(normalisedDependencyAgeSignals("nothing here"), []);
+});
+
+Deno.test("ci_failure_classifier - normalisedDependencyAgeSignals masks pnpm publication cutoffs", () => {
+  const line = (cutoff: string) =>
+    "ERR_PNPM_NO_MATURE_MATCHING_VERSION No matching version found for " +
+    `left-pad@^2.0.0 published by ${cutoff} while fetching it from ` +
+    "https://registry.npmjs.org/. Version 2.0.0 satisfies the specs but " +
+    "was released at Thu Dec 03 2026 08:00:00 GMT+0000 (Coordinated Universal Time)";
+  const first = line(
+    "Thu Dec 03 2026 00:00:01 GMT+0000 (Coordinated Universal Time)",
+  );
+  const later = line(
+    "Thu Dec 03 2026 07:45:09 GMT+0000 (Coordinated Universal Time)",
+  );
+  const expected = [
+    "err_pnpm_no_mature_matching_version no matching version found for left-pad@^2.0.0 published by <date> while fetching it from https://registry.npmjs.org/. version 2.0.0 satisfies the specs but was released at <date>",
+  ];
+  assertEquals(normalisedDependencyAgeSignals(first), expected);
+  assertEquals(normalisedDependencyAgeSignals(later), expected);
+});
+
+Deno.test("ci_failure_classifier - normalisedDependencyAgeSignals handles hostile input", () => {
+  const digits = "9".repeat(50_000);
+  // Relative-age regex: a long digit run that never reaches a unit.
+  assertEquals(
+    normalisedDependencyAgeSignals(
+      `err_pnpm_no_mature_matching_version (released ${digits}!`,
+    ),
+    [`err_pnpm_no_mature_matching_version (released ${digits}!`],
+  );
+  // A malformed Date.toString() zone name cannot consume arbitrary log text.
+  const zone = "x".repeat(50_000);
+  assertEquals(
+    normalisedDependencyAgeSignals(
+      `err_pnpm_no_mature_matching_version thu dec 03 2026 00:00:01 gmt+0000 (${zone}!`,
+    ),
+    [`err_pnpm_no_mature_matching_version <date> (${zone}!`],
+  );
+  // Date regex: a long digit run that is not a date.
+  assertEquals(
+    normalisedDependencyAgeSignals(
+      `err_pnpm_no_mature_matching_version ${digits}-`,
+    ),
+    [`err_pnpm_no_mature_matching_version ${digits}-`],
+  );
+  // Fraction digits that never end in a zone are still masked as a date.
+  assertEquals(
+    normalisedDependencyAgeSignals(
+      `err_pnpm_no_mature_matching_version 2026-12-04t00:00:01.${digits}x`,
+    ),
+    ["err_pnpm_no_mature_matching_version <date>x"],
+  );
 });

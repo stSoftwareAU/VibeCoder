@@ -7,10 +7,14 @@
  * request, even after an agent had already proved that no eligible dependency
  * graph exists. The agent is asked to declare that proof as one
  * `vibe-dependency-age:` line in its `.pr_response_message`; this ledger
- * stores the verdict, per repo + dependency + version, until its earliest
- * eligibility passes. While a record is open, a native age failure naming the
- * same dependency stands down without an agent run. When the date passes the
- * record is pruned and the next failure is diagnosed afresh (the recheck).
+ * stores the verdict, per repo + dependency + version + a fingerprint of the
+ * failure's normalised age-failure lines, until its earliest eligibility
+ * passes. The fingerprint masks log timestamps, dates and pnpm's relative
+ * "released N hours ago", so the same failure repeated on later pull requests
+ * or runs stands down without an agent run. A material change (a different
+ * constraint, version or registry message) does not match, so it is diagnosed
+ * afresh and may record its own incident. When the date passes the record is
+ * pruned and the next failure is diagnosed afresh (the recheck).
  *
  * The ledger is advisory and fails open: unknown or unreadable state never
  * suppresses a repair.
@@ -18,6 +22,14 @@
 
 import { atomicWrite } from "./file_utils.ts";
 import type { Logger } from "../types.ts";
+import { normalisedDependencyAgeSignals } from "./ci_failure_classifier.ts";
+import { classifyBumpFile } from "./bump_diff_scan.ts";
+import { isSafeRef } from "./conflict_fallback_context.ts";
+import {
+  DENO_CONFIG_FILES,
+  PNPM_WORKSPACE_FILE,
+  RENOVATE_CONFIG_FILES,
+} from "./configured_dependency_age.ts";
 
 /** A parsed, dated, alternatives-exhausted age verdict. */
 export interface DependencyAgeVerdict {
@@ -33,6 +45,144 @@ export interface DependencyIncident extends DependencyAgeVerdict {
   repo: string;
   firstPr: number;
   recordedAt: string;
+  /**
+   * SHA-256 of the normalised age-failure lines the verdict answered. Optional
+   * only because records written before the fingerprint existed lack it; such
+   * records are ignored (never match, so never suppress) and are pruned when
+   * they expire (at most 30 days).
+   */
+  signalFingerprint?: string;
+  /**
+   * The base branch's head commit, read before the agent ran, when it
+   * could be read. A later lookup asks whether the base has since changed a
+   * dependency manifest, lockfile, age configuration or workflow; if so it is
+   * stale and the failure is rechecked even when the resolver prints the same
+   * lines. Absent when the head could not be read: the fingerprint still
+   * applies, only the base recheck is unavailable.
+   */
+  baseSha?: string;
+  /** The base branch `baseSha` was read from. */
+  baseRef?: string;
+}
+
+/**
+ * Whether the base branch changed a dependency-resolution input since the
+ * given commit. Rejecting counts as changed (fail open: recheck).
+ */
+export type BaseDependencyChangeCheck = (
+  baseSha: string,
+  recordedBaseRef?: string,
+) => Promise<boolean>;
+
+/**
+ * Fingerprint of the normalised age-failure lines in `ageSignalText`, or null
+ * when there are none (no evidence to key on).
+ */
+export async function dependencyAgeSignalFingerprint(
+  ageSignalText: string,
+): Promise<string | null> {
+  const lines = normalisedDependencyAgeSignals(ageSignalText);
+  if (lines.length === 0) return null;
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(lines.join("\n")),
+  );
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Whether a change to this repo-relative path can change how dependencies
+ * resolve or how old they must be: a manifest or lockfile the bump scanner
+ * classifies, an age configuration file, or a workflow (Actions pins and
+ * install steps). Used to tell a material base-branch change from an
+ * unrelated one, so an unrelated base commit never buys a fresh diagnosis.
+ */
+export function isDependencyResolutionPath(path: string): boolean {
+  if (classifyBumpFile(path).kind !== "other") return true;
+  if (path.startsWith(".github/workflows/")) return true;
+  if (RENOVATE_CONFIG_FILES.includes(path)) return true;
+  const base = path.slice(path.lastIndexOf("/") + 1);
+  return base === PNPM_WORKSPACE_FILE || base === ".npmrc" ||
+    DENO_CONFIG_FILES.includes(base) ||
+    path.endsWith(".cargo/config.toml") || path.endsWith(".cargo/config");
+}
+
+const COMMIT_SHA = /^[0-9a-f]{40}$/;
+
+/** A base branch safe to place in a REST path and never read as an option. */
+function safeBaseRef(ref: string): boolean {
+  return !ref.startsWith("-") && isSafeRef(ref);
+}
+
+/** Runs `gh` with the given arguments and resolves with its stdout. */
+export type GhRunner = (args: string[]) => Promise<string>;
+
+/**
+ * The base branch's head commit, or undefined when it cannot be read (no
+ * base branch, an unsafe name, an API failure or an unexpected answer).
+ */
+export async function readBaseHeadSha(
+  gh: GhRunner,
+  repo: string,
+  baseRef: string | undefined,
+): Promise<string | undefined> {
+  if (baseRef === undefined || !safeBaseRef(baseRef)) return undefined;
+  try {
+    const sha = (await gh([
+      "api",
+      `repos/${repo}/commits/${baseRef}`,
+      "--jq",
+      ".sha",
+    ])).trim();
+    return COMMIT_SHA.test(sha) ? sha : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A {@link BaseDependencyChangeCheck} that compares the recorded base commit
+ * with the base branch's head through the GitHub compare API and reports
+ * whether any changed file is a dependency-resolution input. Undefined when
+ * there is no safe base branch to compare with. A failed or malformed
+ * comparison rejects, so the lookup fails open.
+ */
+export function baseDependencyChangeCheck(
+  gh: GhRunner,
+  repo: string,
+  baseRef: string | undefined,
+): BaseDependencyChangeCheck | undefined {
+  if (baseRef === undefined || !safeBaseRef(baseRef)) return undefined;
+  return async (baseSha, recordedBaseRef) => {
+    // A record proven against another base branch is not compared: the two
+    // branches always differ, so comparing would recheck every cycle.
+    if (recordedBaseRef !== undefined && recordedBaseRef !== baseRef) {
+      return false;
+    }
+    if (!COMMIT_SHA.test(baseSha)) {
+      throw new Error("recorded base commit is not a commit SHA");
+    }
+    const out = await gh([
+      "api",
+      `repos/${repo}/compare/${baseSha}...${baseRef}`,
+      "--jq",
+      ".status, (.files // [] | length), (.files // [] | .[] | .filename, (.previous_filename // empty))",
+    ]);
+    const [status = "", countText = "", ...files] = out.split("\n")
+      .map((line) => line.trim()).filter((line) => line.length > 0);
+    // Only a base that moved forward has a complete, meaningful file list;
+    // GitHub lists at most 300 files, so a full page may hide more.
+    if (status === "identical") return false;
+    const count = Number(countText);
+    if (
+      status !== "ahead" || !Number.isInteger(count) || count <= 0 ||
+      count >= 300 || files.length < count || files.length > 2 * count
+    ) {
+      return true;
+    }
+    return files.some(isDependencyResolutionPath);
+  };
 }
 
 /**
@@ -146,17 +296,24 @@ function unexpired(
 
 /**
  * Record a verdict. Refused (nothing written) when the date is already past
- * or beyond {@link MAX_INCIDENT_HORIZON_MS}. An open record for the same
- * repo + dependency + version is kept unchanged.
+ * or beyond {@link MAX_INCIDENT_HORIZON_MS}, or when `ageSignalText` carries
+ * no age-failure line. An open record for the same repo + dependency + version
+ * + signal fingerprint is kept, but when a new `baseSha` is given it is
+ * moved to that base with the new date and detail (the verdict was re-proved
+ * after a base change, so the next lookup compares against the new base). A
+ * different fingerprint is a separate entry.
  */
 export async function recordDependencyIncident(
   stateDir: string,
   repo: string,
   verdict: DependencyAgeVerdict,
   prNumber: number,
+  ageSignalText: string,
   nowMs: number,
   logger?: Logger,
-): Promise<"recorded" | "already-open" | "refused"> {
+  baseSha?: string,
+  baseRef?: string,
+): Promise<"recorded" | "already-open" | "rebased" | "refused"> {
   const eligibleMs = Date.parse(verdict.eligibleAt);
   if (
     !Number.isFinite(eligibleMs) || eligibleMs <= nowMs ||
@@ -164,6 +321,8 @@ export async function recordDependencyIncident(
   ) {
     return "refused";
   }
+  const signalFingerprint = await dependencyAgeSignalFingerprint(ageSignalText);
+  if (signalFingerprint === null) return "refused";
   const read = await readLedger(stateDir);
   // A corrupt ledger is replaced: it could never have suppressed a repair.
   if (read.kind === "corrupt") {
@@ -175,9 +334,19 @@ export async function recordDependencyIncident(
   const open = read.kind === "ok" ? unexpired(read.entries, nowMs) : [];
   const existing = open.find((e) =>
     e.repo === repo && e.dependency === verdict.dependency &&
-    e.version === verdict.version
+    e.version === verdict.version && e.signalFingerprint === signalFingerprint
   );
   if (existing !== undefined) {
+    if (baseSha !== undefined && existing.baseSha !== baseSha) {
+      existing.baseSha = baseSha;
+      if (baseRef === undefined) delete existing.baseRef;
+      else existing.baseRef = baseRef;
+      existing.eligibleAt = verdict.eligibleAt;
+      existing.detail = verdict.detail;
+      existing.recordedAt = new Date(nowMs).toISOString();
+      await writeLedger(stateDir, open);
+      return "rebased";
+    }
     if (open.length !== (read.kind === "ok" ? read.entries.length : 0)) {
       await writeLedger(stateDir, open);
     }
@@ -191,6 +360,9 @@ export async function recordDependencyIncident(
     detail: verdict.detail,
     firstPr: prNumber,
     recordedAt: new Date(nowMs).toISOString(),
+    signalFingerprint,
+    ...(baseSha === undefined ? {} : { baseSha }),
+    ...(baseSha === undefined || baseRef === undefined ? {} : { baseRef }),
   });
   await writeLedger(stateDir, open);
   return "recorded";
@@ -222,7 +394,15 @@ function mentionsToken(text: string, dependency: string): boolean {
 /**
  * The unexpired incident for `repo` whose dependency appears as a whole token
  * in the given age-signal text (the lines that carry the age signal, see
- * `dependencyAgeSignalLines`, not the whole log), or null. Expired records are pruned. Unreadable
+ * `dependencyAgeSignalLines`, not the whole log) and whose recorded signal
+ * fingerprint equals the text's, or null. A record that names the dependency
+ * but has a different fingerprint is a material change and is not matched, so
+ * the failure is rechecked. Records without a fingerprint (written before it
+ * existed) are ignored, never matched, so the failure is diagnosed afresh.
+ * A matched record that carries a `baseSha` is also not returned when
+ * `baseChanged` reports (or rejects, failing open) that the base branch has
+ * changed a dependency-resolution input since then: a material base change is
+ * rechecked. Expired records are pruned. Unreadable
  * state returns null (never suppress a repair on unknown state).
  */
 export async function findOpenDependencyIncident(
@@ -231,6 +411,7 @@ export async function findOpenDependencyIncident(
   ageSignalText: string,
   nowMs: number,
   logger?: Logger,
+  baseChanged?: BaseDependencyChangeCheck,
 ): Promise<DependencyIncident | null> {
   const read = await readLedger(stateDir);
   if (read.kind === "corrupt") {
@@ -252,7 +433,46 @@ export async function findOpenDependencyIncident(
       });
     }
   }
-  return open.find((e) =>
+  const fingerprint = await dependencyAgeSignalFingerprint(ageSignalText);
+  const byDependency = open.filter((e) =>
     e.repo === repo && mentionsToken(ageSignalText, e.dependency)
-  ) ?? null;
+  );
+  const matched = byDependency.find((e) => e.signalFingerprint === fingerprint);
+  if (matched !== undefined) {
+    if (matched.baseSha === undefined || baseChanged === undefined) {
+      return matched;
+    }
+    let changed: boolean;
+    try {
+      changed = await baseChanged(matched.baseSha, matched.baseRef);
+    } catch (error) {
+      logger?.warn(
+        "Could not compare the base branch with the incident's base; " +
+          "diagnosing the failure afresh (Issue #5751)",
+        {
+          repo,
+          dependency: matched.dependency,
+          reason: error instanceof Error ? error.message : String(error),
+        },
+      );
+      return null;
+    }
+    if (!changed) return matched;
+    logger?.info(
+      "The base branch changed a dependency manifest, lockfile, age " +
+        "configuration or workflow since the incident was recorded; diagnosing the " +
+        "failure afresh (Issue #5751)",
+      { repo, dependency: matched.dependency, baseSha: matched.baseSha },
+    );
+    return null;
+  }
+  const changed = byDependency[0];
+  if (changed !== undefined) {
+    logger?.info(
+      "Dependency age resolver evidence changed (or the record has no " +
+        "fingerprint); diagnosing the failure afresh (Issue #5751)",
+      { repo, dependency: changed.dependency, version: changed.version },
+    );
+  }
+  return null;
 }
