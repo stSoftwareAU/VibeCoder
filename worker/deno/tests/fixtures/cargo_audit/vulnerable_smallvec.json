@@ -1,0 +1,65 @@
+{
+  "database": {
+    "advisory-count": 1629,
+    "last-commit": "35cac1c5054654c38bccc4e77818412dd03f1f3d",
+    "last-updated": "2026-12-08T12:47:55+01:00"
+  },
+  "lockfile": { "dependency-count": 2 },
+  "settings": {
+    "target_arch": [],
+    "target_os": [],
+    "severity": null,
+    "ignore": [],
+    "informational_warnings": ["unmaintained", "unsound", "notice"]
+  },
+  "vulnerabilities": {
+    "found": true,
+    "count": 1,
+    "list": [
+      {
+        "advisory": {
+          "id": "RUSTSEC-2021-0003",
+          "package": "smallvec",
+          "title": "Buffer overflow in SmallVec::insert_many",
+          "description": "A bug in the `SmallVec::insert_many` method caused it to allocate a buffer that was smaller than needed.  It then wrote past the end of the buffer, causing a buffer overflow and memory corruption on the heap.\n\nThis bug was only triggered if the iterator passed to `insert_many` yielded more items than the lower bound returned from its `size_hint` method.\n \nThe flaw was corrected in smallvec 0.6.14 and 1.6.1, by ensuring that additional space is always reserved for each item inserted.  The fix also simplified the implementation of `insert_many` to use less unsafe code, so it is easier to verify its correctness.\n\nThank you to Yechan Bae ([@Qwaz](https://github.com/Qwaz)) and the Rust group at Georgia Tech’s SSLab for finding and reporting this bug.",
+          "date": "2021-01-08",
+          "aliases": ["CVE-2021-25900", "GHSA-43w2-9j62-hq99"],
+          "related": [],
+          "collection": "crates",
+          "categories": ["memory-corruption"],
+          "keywords": ["buffer-overflow", "heap-overflow", "unsound"],
+          "cvss": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+          "informational": null,
+          "references": [],
+          "source": null,
+          "url": "https://github.com/servo/rust-smallvec/issues/252",
+          "withdrawn": null,
+          "license": "CC0-1.0",
+          "expect-deleted": false
+        },
+        "versions": {
+          "patched": [">=0.6.14, <1.0.0", ">=1.6.1"],
+          "unaffected": ["<0.6.3"]
+        },
+        "affected": {
+          "arch": [],
+          "os": [],
+          "functions": {
+            "smallvec::SmallVec::insert_many": [
+              ">=0.6.3, <0.6.14",
+              ">=1.0.0, <1.6.1"
+            ]
+          }
+        },
+        "package": {
+          "name": "smallvec",
+          "version": "1.6.0",
+          "source": "registry+https://github.com/rust-lang/crates.io-index",
+          "checksum": "fe0f37c9e8f3c5a4a66ad655a93c74daac4ad00c441533bf5c6e7990bb42604e",
+          "replace": null
+        }
+      }
+    ]
+  },
+  "warnings": {}
+}

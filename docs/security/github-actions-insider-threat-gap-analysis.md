@@ -101,7 +101,8 @@ flowchart LR
     skipped while the repository has no root `Cargo.toml`, which it has not
     today. It is live fleet-wide, though: the worker supplies the
     cargo-upgrade and deno-outdated workflow templates to fleet repositories
-    (`worker/deno/lib/workflow_definitions.ts:523` and `:638`, with no
+    (the `ACTIONS_PUSH` token lines of those two templates in
+    `worker/deno/lib/workflow_definitions.ts`, with no
     `Cargo.toml` skip in the templates), and the high-severity
     `pr-creator-token` best-practice check tells fleet repositories to
     authenticate with this PAT (`worker/deno/lib/workflow_best_practices.ts:131-142`,
@@ -285,7 +286,8 @@ One line per OWNER STEP item. Apply these after this document merges.
 - [ ] **Ch. 11 — `ACTIONS_PUSH`:** Organisation settings → Secrets and
       variables → Actions → replace this PAT with a short-lived GitHub App
       token. Do not delete it first: the fleet cargo-upgrade and deno-outdated
-      workflows (`workflow_definitions.ts:523`, `:638`) and the
+      workflows (the `ACTIONS_PUSH` lines of their templates in
+      `workflow_definitions.ts`) and the
       `pr-creator-token` check (`workflow_best_practices.ts:131`) depend on
       it, and without it their PRs fall back to `GITHUB_TOKEN` and get no CI.
       Once the App credential exists, the worker templates and check are
