@@ -431,6 +431,14 @@ ${CHECKOUT_NO_CREDENTIALS}
 // Rust workflows
 // ---------------------------------------------------------------------------
 
+/**
+ * jq filter shared by the cargo-audit template's two jobs: a
+ * `cargo audit --json` result is complete and agrees with the exit status
+ * `$status` (1 exactly when it lists a vulnerability) (Issue #5717).
+ */
+const CARGO_AUDIT_RESULT_JQ =
+  `(.vulnerabilities.list | type == "array") and ((.vulnerabilities.list | length > 0) == ($status == 1)) and all(.vulnerabilities.list[]; (.advisory.id | type == "string") and (.package.name | type == "string") and (.package.version | type == "string") and (.package.source == null or (.package.source | type == "string")))`;
+
 const cargoAudit: WorkflowSpec = {
   id: "cargo-audit",
   name: "Cargo Security Audit",
@@ -484,11 +492,11 @@ ${CHECKOUT_NO_CREDENTIALS}
       # exposure unchanged from the base passes as existing exposure, and a
       # failed or unreadable scan fails (Issue #5717).
       # A scheduled run reports every advisory in the lockfile.
-      # Exposure is keyed per dependency edge: each affected crate@version is
-      # paired with every edge in Cargo.lock on a path to it, so a new
-      # dependent, or a new path from an existing one, fails as increased
-      # exposure.
-      # SIMPLE-ON-PURPOSE: keys dependents by crate@version, not by source as advisory-qualify does — upgrade when a fleet repo pins one crate version from two sources.
+      # Exposure is keyed per dependency edge: each affected package (name,
+      # version and source) is paired with every edge in Cargo.lock on a path
+      # to it, and each package on those edges is identified by name, version
+      # and source too, so a new dependent, a new path from an existing one,
+      # or a changed source or git revision fails as increased exposure.
       - name: Audit dependencies
         env:
           EVENT_NAME: \${{ github.event_name }}
@@ -496,27 +504,73 @@ ${CHECKOUT_NO_CREDENTIALS}
           set -euo pipefail
           export LC_ALL=C
           # Prints every dependency edge "<parent> -> <child>" in lockfile $1
-          # on a path that reaches crate $2 at version $3, directly or
-          # transitively. Packages are "<crate>@<version>", or the name alone
-          # for the repository's own crates (no source), so bumping their
-          # version is not new exposure. Keying edges, not just dependents,
-          # makes a new path from a package that already reached the crate
-          # fail as increased exposure, as advisory-qualify does.
-          # Fails when the lockfile does not hold that crate or names a
-          # dependency it cannot resolve.
+          # on a path that reaches crate $2 at version $3 from source $4,
+          # directly or transitively. A package is identified by name, version
+          # and source, as advisory-qualify's cargoExposure does, so a git
+          # revision or registry change is a different package. It is printed
+          # as "<crate>@<version>", with " (<source>)" unless the source is
+          # crates.io's default index, or as the name alone for the
+          # repository's own crates (no source), so bumping their version is
+          # not new exposure. Keying edges, not just dependents, makes a new
+          # path from a package that already reached the crate fail as
+          # increased exposure.
+          # Fails (2) when the lockfile does not hold that package, and (3)
+          # when it repeats a package or names a dependency it cannot resolve
+          # to exactly one package.
           lock_dependents() {
-            awk -v want="$2 $3" '
+            awk -v wname="$2" -v wver="$3" -v wsrc="$4" -v dflt="$default_source" '
+              BEGIN { D = "\\034" }
               function add() {
                 if (name != "") {
-                  n++; id[n] = name " " ver; dl[n] = deps
-                  cnt[name]++; one[name] = name " " ver; known[name " " ver] = 1
-                  loc[name " " ver] = (src == "")
+                  n++; nm[n] = name; vr[n] = ver; sr[n] = src; dl[n] = deps
+                  if ((name D ver D src) in byid) dup = 1
+                  byid[name D ver D src] = n
+                  at[name, ++cnt[name]] = n
                 }
                 name = ""; ver = ""; src = ""; deps = ""; inlist = 0
               }
               function item(s) {
                 gsub(/["]/, "", s); gsub(/]/, "", s); gsub(/^ +| +$/, "", s)
-                if (s != "") deps = deps "|" s
+                if (s != "") deps = deps D s
+              }
+              # The one package a dependency reference names, or 0. A source
+              # in the reference matches without its "#<commit>" suffix.
+              function resolve(s,   p, rs, qual, f, nf, k, i, h, ss, found, hit) {
+                rs = ""; qual = 0
+                p = index(s, " (")
+                if (p) {
+                  rs = substr(s, p + 2); sub(/\\)$/, "", rs); qual = 1
+                  s = substr(s, 1, p - 1)
+                }
+                nf = split(s, f, " ")
+                if (nf < 1 || nf > 2) return 0
+                found = 0; hit = 0
+                for (k = 1; k <= cnt[f[1]]; k++) {
+                  i = at[f[1], k]
+                  if (nf == 2 && vr[i] != f[2]) continue
+                  if (qual) {
+                    ss = sr[i]; h = index(ss, "#")
+                    if (h && substr(ss, 1, 4) == "git+") ss = substr(ss, 1, h - 1)
+                    if (ss != rs) continue
+                  }
+                  found++; hit = i
+                }
+                # Cargo omits a path package source even when a registry
+                # package shares its name and version.
+                if (found > 1 && nf == 2 && !qual) {
+                  found = 0
+                  for (k = 1; k <= cnt[f[1]]; k++) {
+                    i = at[f[1], k]
+                    if (vr[i] == f[2] && sr[i] == "") { found++; hit = i }
+                  }
+                }
+                return found == 1 ? hit : 0
+              }
+              function label(i,   s) {
+                if (sr[i] == "") return nm[i]
+                s = nm[i] "@" vr[i]
+                if (sr[i] != dflt) s = s " (" sr[i] ")"
+                return s
               }
               substr($0, 1, 1) == "[" { add(); next }
               inlist {
@@ -525,7 +579,7 @@ ${CHECKOUT_NO_CREDENTIALS}
               }
               $1 == "name" && $2 == "=" { v = $3; gsub(/["]/, "", v); name = v; next }
               $1 == "version" && $2 == "=" { v = $3; gsub(/["]/, "", v); ver = v; next }
-              $1 == "source" && $2 == "=" { src = $3; next }
+              $1 == "source" && $2 == "=" { v = $3; gsub(/["]/, "", v); src = v; next }
               $1 == "dependencies" && $2 == "=" {
                 rest = substr($0, index($0, "[") + 1)
                 if (index(rest, "]") == 0) inlist = 1
@@ -533,24 +587,22 @@ ${CHECKOUT_NO_CREDENTIALS}
               }
               END {
                 add()
-                if (!(want in known)) exit 2
+                if (dup) exit 3
+                if (!((wname D wver D wsrc) in byid)) exit 2
+                w = byid[wname D wver D wsrc]
                 for (i = 1; i <= n; i++) {
-                  m = split(dl[i], parts, "|")
+                  m = split(dl[i], parts, D)
                   for (j = 1; j <= m; j++) {
-                    p = parts[j]; if (p == "") continue
-                    k = index(p, " ("); if (k) p = substr(p, 1, k - 1)
-                    if (split(p, f, " ") == 1) {
-                      if (cnt[f[1]] != 1) exit 3
-                      d = one[f[1]]
-                    } else d = f[1] " " f[2]
-                    if (!(d in known)) exit 3
-                    rev[d] = rev[d] "|" id[i]
+                    if (parts[j] == "") continue
+                    t = resolve(parts[j])
+                    if (!t) exit 3
+                    rev[t] = rev[t] D i
                   }
                 }
-                q[1] = want; seen[want] = 1; h = 1; t = 1
+                q[1] = w; seen[w] = 1; h = 1; t = 1
                 while (h <= t) {
                   c = q[h++]
-                  m = split(rev[c], ps, "|")
+                  m = split(rev[c], ps, D)
                   for (j = 1; j <= m; j++) {
                     if (ps[j] == "") continue
                     print label(ps[j]) " -> " label(c)
@@ -558,12 +610,11 @@ ${CHECKOUT_NO_CREDENTIALS}
                     seen[ps[j]] = 1; q[++t] = ps[j]
                   }
                 }
-              }
-              function label(x) {
-                if (loc[x]) sub(/ .*/, "", x); else sub(/ /, "@", x)
-                return x
               }' "$1"
           }
+          # Source of a crates.io package in the default index, left out of a
+          # printed package name (see lock_dependents).
+          default_source="registry+https://github.com/rust-lang/crates.io-index"
           # Prints "<advisory> <crate>@<version> via <parent> -> <child>" for
           # each dependency edge on a path to a finding ("via none" for a
           # crate nothing depends on), or
@@ -576,31 +627,33 @@ ${CHECKOUT_NO_CREDENTIALS}
               echo "::error::cargo audit could not scan $lock (exit $status)" >&2
               return 1
             fi
-            if ! printf '%s' "$out" | jq -e --argjson status "$status" '
-                (.vulnerabilities.list | type == "array")
-                and ((.vulnerabilities.list | length > 0) == ($status == 1))
-                and all(.vulnerabilities.list[];
-                  (.advisory.id | type == "string")
-                  and (.package.name | type == "string")
-                  and (.package.version | type == "string"))' >/dev/null 2>&1; then
+            if ! printf '%s' "$out" | jq -e --argjson status "$status" '${CARGO_AUDIT_RESULT_JQ}' >/dev/null 2>&1; then
               echo "::error::cargo audit gave no readable result for $lock (exit $status)" >&2
               return 1
             fi
-            local findings adv crate ver via
+            local findings adv crate ver src via suffix
             # audit_keys runs in a command substitution, where set -e is off,
             # so each step's status is checked explicitly.
             findings="$(printf '%s' "$out" | jq -r '.vulnerabilities.list[]
-              | .advisory.id + " " + .package.name + " " + .package.version' | sort -u)" || return 1
-            while read -r adv crate ver; do
+              | .advisory.id + " " + .package.name + " " + .package.version
+              + " " + (.package.source // "")' | sort -u)" || return 1
+            while read -r adv crate ver src; do
               [ -n "$adv" ] || continue
-              if ! via="$(lock_dependents "$lock" "$crate" "$ver" | sort -u)"; then
-                echo "::error::could not read the dependents of $crate@$ver from $lock" >&2
+              suffix=""
+              if [ -n "$src" ] && [ "$src" != "$default_source" ]; then
+                suffix=" ($src)"
+              fi
+              if ! via="$(lock_dependents "$lock" "$crate" "$ver" "$src" | sort -u)"; then
+                echo "::error::could not read the dependents of $crate@$ver$suffix from $lock" >&2
                 return 1
               fi
               if [ -z "$via" ]; then
-                echo "$adv $crate@$ver via none" || return 1
+                echo "$adv $crate@$ver$suffix via none" || return 1
               else
-                printf '%s\\n' "$via" | sed "s/^/$adv $crate@$ver via /" || return 1
+                # A loop, not sed: the source can hold characters sed treats as syntax.
+                printf '%s\\n' "$via" | while IFS= read -r edge; do
+                  printf '%s\\n' "$adv $crate@$ver$suffix via $edge"
+                done || return 1
               fi
             done <<< "$findings"
           }
@@ -638,6 +691,151 @@ ${CHECKOUT_NO_CREDENTIALS}
             printf '%s\\n' "$new"
             exit 1
           fi
+
+  # Files, updates, promotes and closes one tracking issue per advisory and
+  # dependency, so exposure the pull request job above passes as unchanged is
+  # always tracked (Issue #5717). It runs only on the schedule, from the
+  # default branch, and is the only job that can write; the pull request job
+  # stays read-only.
+  track:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${SCAN_TIMEOUT_MINUTES}
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: ${pinnedAction("actions/checkout")}
+${CHECKOUT_NO_CREDENTIALS}
+      - uses: ${pinnedAction("dtolnay/rust-toolchain")}
+        with:
+          toolchain: stable
+      - run: cargo install --locked cargo-audit --version ${CARGO_AUDIT_VERSION}
+      # An advisory is tracked by marker "vibe-advisory-track" on the first
+      # line of one open issue per advisory and crate. A repeated run updates
+      # that issue (never a second one), a patched version appearing promotes
+      # it to actionable, a duplicate is closed, and an advisory no longer
+      # found closes its issue. A failed or unreadable scan changes nothing.
+      # Fix suitability is the cargo-audit list of patched versions; whether
+      # one is yanked or too young is checked when it is adopted.
+      - name: Track advisories
+        env:
+          GH_TOKEN: \${{ github.token }}
+          REPO: \${{ github.repository }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          # Every issue call goes to this repository.
+          issue() { local verb="$1"; shift; gh issue "$verb" "$@" --repo "$REPO"; }
+          today="$(date -u +%Y-%m-%d)"
+          status=0
+          out="$(cargo audit --json)" || status=$?
+          if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
+            echo "::error::cargo audit could not scan the lockfile (exit $status); no tracking issue was changed" >&2
+            exit 1
+          fi
+          if ! printf '%s' "$out" | jq -e --argjson status "$status" '${CARGO_AUDIT_RESULT_JQ}' >/dev/null 2>&1; then
+            echo "::error::cargo audit gave no readable result (exit $status); no tracking issue was changed" >&2
+            exit 1
+          fi
+          # One group per advisory and crate. Every value that reaches an
+          # issue is checked against an allow-list first, and a value outside
+          # it fails the run instead of being written.
+          if ! groups="$(printf '%s' "$out" | jq -ce '
+              def ident: type == "string" and test("^[A-Za-z0-9._-]{1,64}$");
+              def alias: type == "string" and test("^[A-Za-z0-9-]{1,40}$");
+              [.vulnerabilities.list[]]
+              | group_by([.advisory.id, .package.name])
+              | map({
+                  id: .[0].advisory.id,
+                  crate: .[0].package.name,
+                  aliases: ([.[0].advisory.id]
+                    + ((.[0].advisory.aliases // []) | map(select(alias)))
+                    | unique | .[0:6]),
+                  versions: (map(.package.version) | unique),
+                  patched: ((.[0].versions.patched // [])
+                    | map(select(type == "string")
+                      | gsub("[^A-Za-z0-9.<>=, +*^~_-]"; ""))
+                    | map(select(length > 0)))
+                })
+              | if all(.[]; (.id | alias) and (.crate | ident)
+                  and all(.versions[]; ident))
+                then . else error("unsafe advisory value") end')"; then
+            echo "::error::a cargo audit value is not safe to write into an issue; no tracking issue was changed" >&2
+            exit 1
+          fi
+          issues="$(issue list --state open --limit 1000 --json number,body,author)"
+          if [ "$(printf '%s' "$issues" | jq 'length')" -ge 1000 ]; then
+            echo "::error::too many open issues to find the tracking issues; no tracking issue was changed" >&2
+            exit 1
+          fi
+          # Tracking issues of this ecosystem, by the first-line marker, from
+          # the workflow's own author only.
+          tracked="$(printf '%s' "$issues" | jq -c '
+            [.[]
+              | select(.author.login == "app/github-actions"
+                or .author.login == "github-actions[bot]"
+                or .author.login == "github-actions")
+              | . as $i
+              | ($i.body | split("\\n")[0] | rtrimstr("\\r")
+                | capture("^<!-- vibe-advisory-track key=\\"(?<key>crates\\\\.io:[^\\"]{0,200})\\" aliases=\\"(?<aliases>[^\\"]{0,200})\\" state=\\"(?<state>[^\\"]{0,200})\\" first-seen=\\"(?<first>[^\\"]{0,200})\\" recheck=\\"[^\\"]{0,200}\\" -->$")) as $m
+              | {number: $i.number, body: $i.body, key: $m.key,
+                  aliases: ($m.aliases | split(",")), state: $m.state,
+                  first: $m.first}]')"
+          actions="$(jq -nc --argjson groups "$groups" --argjson tracked "$tracked" --arg today "$today" '
+            def key: "crates.io:" + .crate;
+            def state: if (.patched | length) > 0 then "actionable" else "deferred" end;
+            def matches($g; $t):
+              $t.key == ($g | key) and ($g.aliases | any(. as $x | $t.aliases | any(. == $x)));
+            def body($first): [
+              "<!-- vibe-advisory-track key=\\"" + key + "\\" aliases=\\"" + (.aliases | join(",")) + "\\" state=\\"" + state + "\\" first-seen=\\"" + $first + "\\" recheck=\\"\\" -->",
+              "- Advisory aliases: " + (.aliases | join(", ")),
+              "- Dependency: " + key,
+              "- Affected resolved versions: " + (.versions | join(", ")),
+              "- Patched versions published (cargo audit): " + (if (.patched | length) > 0 then (.patched | join("; ")) else "none" end),
+              "- Fix suitability: " + (if state == "actionable" then "a patched version is published; confirm it is compatible, not yanked and outside the minimum-age window before adopting it" else "deferred: no patched version is published, so there is no fix to adopt yet (a tracked risk; pull requests keep passing while exposure is unchanged)" end),
+              "- First seen: " + $first,
+              "- Next review: every scheduled run of this workflow",
+              "- Remediation deadline: none defined by this workflow"
+            ] | join("\\n");
+            ($groups[] as $g
+              | [$tracked[] | select(matches($g; .))] | sort_by(.number) as $m
+              | if ($m | length) == 0 then
+                  {op: "create", title: ("Dependency advisory " + $g.id + " in " + ($g | key)), body: ($g | body($today))}
+                else
+                  $m[0] as $k | ($g | body($k.first)) as $new
+                  | (if $k.state != ($g | state) and ($g | state) == "actionable"
+                      then {op: "promote", number: $k.number, body: $new}
+                    elif ($k.body | gsub("\\r"; "") | rtrimstr("\\n")) != $new
+                      then {op: "update", number: $k.number, body: $new}
+                    else empty end),
+                    ($m[1:][] | {op: "close-duplicate", number: .number, of: $k.number})
+                end),
+            ($tracked[] | select(. as $t | $groups | any(matches(.; $t)) | not)
+              | {op: "close-resolved", number: .number})')"
+          while IFS= read -r action; do
+            [ -n "$action" ] || continue
+            op="$(printf '%s' "$action" | jq -r '.op')"
+            number="$(printf '%s' "$action" | jq -r '.number // empty')"
+            case "$op" in
+              create)
+                printf '%s' "$action" | jq -j '.body' |
+                  issue create --title "$(printf '%s' "$action" | jq -r '.title')" --body-file - ;;
+              update|promote)
+                printf '%s' "$action" | jq -j '.body' |
+                  issue edit "$number" --body-file -
+                if [ "$op" = "promote" ]; then
+                  issue comment "$number" --body "A patched version is now published for this advisory. Confirm it is compatible, not yanked and outside the minimum-age window, then adopt it."
+                fi ;;
+              close-duplicate)
+                issue close "$number" --comment "Duplicate of #$(printf '%s' "$action" | jq -r '.of')." ;;
+              close-resolved)
+                issue close "$number" --comment "The advisory is no longer reported for this lockfile." ;;
+              *)
+                echo "::error::unknown tracking action: $op" >&2
+                exit 1 ;;
+            esac
+          done <<< "$actions"
 `,
 };
 

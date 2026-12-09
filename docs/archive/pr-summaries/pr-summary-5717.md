@@ -15,23 +15,35 @@ On a pull request with a committed `Cargo.lock`, the template now:
 - scans both lockfiles with `cargo audit --json`;
 - keys each finding as `<advisory> <crate>@<version> via <parent> -> <child>`,
   once per dependency edge on a path that reaches the affected crate, directly
-  or transitively. The edges are read from `Cargo.lock` by a POSIX `awk`. The
-  repository's own crates (no `source`) are keyed by name alone, and an affected
-  crate no package reaches is keyed `via none`;
+  or transitively. The edges are read from `Cargo.lock` by a POSIX `awk`. A
+  package is identified by name, version and source (a git revision included),
+  as `cargoExposure` does: crates.io's default index is printed as nothing and
+  any other source in parentheses. The repository's own crates (no `source`) are
+  keyed by name alone, and an affected crate no package reaches is keyed
+  `via none`;
 - fails on any key the base lacks, so a new advisory, crate version, dependent,
-  or new path from a package that already reached the crate, fails as new or
-  increased exposure;
+  new path from a package that already reached the crate, or a dependent whose
+  source or git revision changed, fails as new or increased exposure;
 - fails closed on a failed or unreadable scan: an exit other than 0 or 1, JSON
   without the expected fields, or an exit status that disagrees with the
   findings. It also fails closed on a lockfile with findings whose dependency
-  graph it cannot read (a missing crate, a dangling or ambiguous dependency);
+  graph it cannot read (a missing package, a repeated package, a dangling or
+  ambiguous dependency);
 - passes an advisory already on the base with the same crate version and
   dependency edges, listing it in the step summary as existing exposure, not a
   clean scan.
 
-A scheduled run, and a repository with no committed `Cargo.lock`, still run
-plain `cargo audit`, which reports every advisory. `docs/ADVISORY-LIFECYCLE.md`
-describes this in place of the old "still runs plain `cargo audit`" line.
+A scheduled run of the `audit` job, and a repository with no committed
+`Cargo.lock`, still run plain `cargo audit`, which reports every advisory.
+
+A new scheduled `track` job, the only job with `issues: write` (the pull request
+job stays read-only), reconciles one tracking issue per advisory and crate under
+VibeCoder's `vibe-advisory-track` marker: it files, updates (once, not on every
+run), promotes to `actionable` when `cargo audit` lists a patched version,
+closes a duplicate into the oldest issue, and closes an issue whose advisory is
+gone. It trusts only issues by the workflow's own author, and changes nothing
+when the scan fails or is unreadable. `docs/ADVISORY-LIFECYCLE.md` describes
+both in place of the old "still runs plain `cargo audit`" line.
 
 Earlier merged PRs (#5765, #5782, #5794, #5795, #5805, #5874) delivered
 VibeCoder's own qualification gate, the tracker, fix suitability and yanked-pin
@@ -53,16 +65,21 @@ Part of #5717.
 
 ### Essential Design Decisions
 
-- **Edge-aware, but source-blind.** Exposure includes every dependency edge on a
+- **Edge-aware and source-aware.** Exposure includes every dependency edge on a
   path to the affected crate, so a new dependent or a new path fails, as
   `advisory-qualify`'s reverse-reachable edge set requires. Packages are keyed
-  `crate@version` without their source, unlike `advisory-qualify`. A
-  `SIMPLE-ON-PURPOSE:` line in the template marks this.
-- **Fix suitability and minimum age are not judged here,** and the template
-  files no tracking issue. The step summary therefore says "existing exposure",
-  not "tracked risk". The base-exposure pass does not depend on whether a fix
-  exists. This matches VibeCoder's own gate today, because no remediation
-  deadline is defined, so no fix is "due".
+  by name, version and source, so a changed git revision or registry is new
+  exposure, and a dependency that names no single package fails closed. The
+  `cargoExposure` instance checksum is not compared: Cargo itself refuses a
+  registry package whose checksum differs, and git packages carry none.
+- **The pull request job does not judge fix suitability or minimum age.** The
+  base-exposure pass does not depend on whether a fix exists. This matches
+  VibeCoder's own gate today, because no remediation deadline is defined, so no
+  fix is "due". Tracking is the `track` job's: it records the patched versions
+  `cargo audit` lists (state `actionable` when there are some, `deferred` when
+  there are none) but not their minimum age or yanked status, which are checked
+  when a fix is adopted. It runs weekly with the schedule, so a newly disclosed
+  advisory is tracked at the next scheduled run, not at the pull request.
 - **No committed `Cargo.lock`, so no comparison.** Plain `cargo audit` generates
   a lockfile in that case (observed: exit 0 in a `Cargo.toml`-only crate). The
   step keeps that behaviour rather than generating base and candidate lockfiles
@@ -129,16 +146,21 @@ flowchart TD
 - **partial** — File/reconcile one deduplicated issue per canonical upstream
   advisory and affected dependency in each affected repo, including low/medium
   severity and confirmed no-fix cases — evidence:
-  `worker/deno/tests/advisory_track_test.ts` (earlier PRs) — reviewer: partial —
-  reason: VibeCoder files and dedupes issues, but the fleet template files no
-  tracking issue, the Dependabot feed is not widened to low/medium, and a
-  retained yanked crate is printed, not filed.
+  `worker/deno/tests/advisory_track_test.ts` (earlier PRs),
+  `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: unchanged exposure with no published fix is tracked by one new issue`,
+  `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: a repeated observation updates nothing and files no second issue`
+  — reviewer: partial — reason: VibeCoder and the fleet Rust template file and
+  dedupe issues, but the Dependabot feed is not widened to low/medium, the
+  fleet template tracks every severity cargo-audit reports without judging
+  severity, and a retained yanked crate is printed, not filed.
 - **partial** — No available fix: report and create/update tracked issue, keep
   it open, defer repair execution with a recheck date — evidence:
   `worker/deno/tests/advisory_track_test.ts` (earlier PRs) — reviewer: partial —
   reason: defer, recheck, promote and close-on-fresh-evidence are tested on
-  VibeCoder, but active-exploitation escalation and safe removal/replacement
-  proposals are not implemented, and fleet repositories have no lifecycle.
+  VibeCoder, and the fleet Rust template defers, promotes and closes (no dated
+  recheck: it reassesses every scheduled run), but active-exploitation
+  escalation and safe removal/replacement proposals are not implemented, and no
+  fleet repository has a Deno or npm lifecycle.
 - **partial** — Tests: repeated observations dedup, cross-feed aliases,
   unfixable finding passes advisory qualification but files issue — evidence:
   `worker/deno/tests/cargo_audit_template_5717_test.ts` — reviewer: partial —
@@ -160,10 +182,10 @@ flowchart TD
   `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: a new path from a package that already reaches the crate fails`,
   `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: unchanged exposure on the base passes as existing exposure`
   — reviewer: partial — reason: the fleet Rust template now compares
-  reverse-reachable dependency edges, but it passes unchanged exposure without a
-  tracking issue, does not fail a new too-young or yanked version with no
-  advisory, ignores crate sources, never checks for a due suitable fix, and has
-  no Deno or npm fleet equivalent.
+  reverse-reachable dependency edges by name, version and source, and its
+  scheduled `track` job tracks the unchanged exposure it passes, but it does not
+  fail a new too-young or yanked version with no advisory, never checks for a
+  due suitable fix, and has no Deno or npm fleet equivalent.
 
 ## Standards Review
 
@@ -178,10 +200,11 @@ flowchart TD
   `cargoExposure`'s reverse-reachable edge set with no test that fails when they
   disagree — evidence: `worker/deno/lib/workflow_definitions.ts`,
   `worker/deno/lib/cargo_lock_inventory.ts` — reason: fixed in this diff by "the
-  template's dependency edges match advisory-qualify's cargoExposure", which
-  feeds six lockfiles to both and compares the edges with the source dropped
-  (the `SIMPLE-ON-PURPOSE:` cut). It fails on the previous, node-printing
-  template.
+  template's dependency edges match advisory-qualify's cargoExposure" and "the
+  template's edges match cargoExposure for non-default sources", which feed
+  registry and git-sourced lockfiles to both and compare the edges. Only the
+  default crates.io index is abbreviated to nothing; no other source is
+  dropped.
 - **violation** — every outcome of an added branch needs a test: transitive
   reach, the ambiguous bare-name refusal and `via none` were unreached —
   evidence: `worker/deno/tests/cargo_audit_template_5717_test.ts` — reason:
@@ -202,25 +225,42 @@ flowchart TD
 ## Test Plan
 
 - New: `worker/deno/tests/cargo_audit_template_5717_test.ts`. It parses the real
-  rendered `cargo-audit` template and runs its "Audit dependencies" step under
-  bash, with a fake `cargo` on `PATH` built from observed cargo-audit 0.22.2
-  output. It covers:
+  rendered `cargo-audit` template and runs its "Audit dependencies" step, and
+  its "Track advisories" step, under bash, with a fake `cargo` (and, for
+  tracking, a fake `gh` that serves `issue list` and logs each write) on `PATH`
+  built from observed cargo-audit 0.22.2 output. It covers:
   - existing base exposure passing;
   - new exposure against a clean base;
   - increased exposure naming only the new advisory;
   - a new direct and a new transitive dependent failing;
   - a new edge `app -> smallvec` from a package that already reached `smallvec`
     through `mid` failing, naming only the new edge;
+  - a dependent with the same name and version whose git revision changed
+    failing, with a same-revision control passing, and the same change of source
+    between git and crates.io failing; `cargoExposure`'s tokens differ for the
+    git case too;
+  - the template's edges equalling `cargoExposure`'s for registry and
+    git-sourced lockfiles (only the default crates.io index is abbreviated);
+  - a repeated package, an ambiguous bare-name dependency and a finding from a
+    source the lockfile lacks failing closed;
   - bumping the repository's own crate passing, and dropping a dependent
     passing;
   - an affected crate keyed `via none`;
   - a PR adding the lockfile;
   - candidate and base scan errors;
   - unreadable, inconsistent and field-less JSON, with a passing control;
-  - unreadable and ambiguous dependency graphs failing closed;
+  - unreadable and dangling dependency graphs failing closed;
   - remediation, and both lockfiles clean;
   - scheduled and lockless runs taking plain `cargo audit`;
-  - the base checkout step's settings, and the rendered `EVENT_NAME`.
+  - the base checkout step's settings, and the rendered `EVENT_NAME`;
+  - tracking: unchanged no-fix exposure creating one `deferred` issue; the same
+    scan repeated (fed the issue the first run wrote) making no write; a
+    published fix promoting the same issue to `actionable` once with a comment,
+    then settling; duplicates closing into the oldest issue; a fixed advisory
+    closing its issue while another ecosystem's tracker and a foreign author's
+    issue stay open; a foreign author's marker not standing in for the tracker;
+    a failed scan, unreadable result and unsafe crate name writing nothing;
+  - only the scheduled `track` job holding `issues: write`.
 - Fixtures: `worker/deno/tests/fixtures/cargo_audit/vulnerable_smallvec.json`
   and `worker/deno/tests/fixtures/cargo_audit/clean.json`, captured from real
   cargo-audit 0.22.2 runs.
@@ -230,9 +270,14 @@ flowchart TD
 - Ran
   `deno task test:unit tests/cargo_audit_template_5717_test.ts
   tests/workflow_template_audit_conformance_test.ts
-  tests/workflow_definitions_test.ts tests/issue_4683_cargo_install_pins_test.ts`
-  on the edge-keyed head with the twin test (working tree after `e6cb7d544c`):
-  121 passed, 0 failed.
+  tests/workflow_definitions_test.ts tests/issue_4683_cargo_install_pins_test.ts
+  tests/setup_workflow_sync_test.ts` on the head of the PR #5881 review-fix
+  commit that follows `7eed69592`: 199 passed, 0 failed. `deno lint` and
+  `deno fmt --check` on the two changed TypeScript files, and
+  `markdownlint-cli2` on `docs/ADVISORY-LIFECYCLE.md`, are clean.
+- Red on the previous head: with `7eed69592`'s template, "a dependent whose git
+  revision changes is new exposure, as in cargoExposure" fails (the run exits 0,
+  passing the changed revision as existing exposure).
 - Red on the previous head: the twin test "the template's dependency edges match
   advisory-qualify's cargoExposure" fails against `cd64f3460a`'s template.
 - Red on the previous head: with `cd64f3460a`'s template, the new test "a new
@@ -248,8 +293,13 @@ flowchart TD
 
 Not done or not checked:
 
-- No Deno fleet audit template, no Dependabot low/medium widening, no
-  remediation deadlines, and no tracking issue filed by the fleet template.
-- No live demonstration on a fleet repository: this run can write only to
-  VibeCoder.
+- No Deno fleet audit template, no Dependabot low/medium widening, and no
+  remediation deadlines.
+- The `track` job was run only against a fake `gh`, not a live repository: this
+  run can write only to VibeCoder. It tracks at the next weekly scheduled run,
+  not at the pull request, and does not check a patched version's minimum age or
+  yanked status.
 - The awk was run under mawk only, not gawk or BSD awk.
+- This push edited two existing tests' helpers: the edge-parity test no longer
+  drops sources (it abbreviates only the default crates.io index), and its
+  `lock_dependents` call passes the source. Their assertions are kept.

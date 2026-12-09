@@ -111,24 +111,35 @@ Behaviour of each job:
 - VibeCoder itself has no `Cargo.lock`, so its own workflows list only the two
   Deno inventories. The fleet `cargo-audit` template does not run
   `advisory-qualify` or `advisory-track`, which are VibeCoder's own commands. On
-  a pull request with a committed `Cargo.lock`, it scans the candidate
-  lockfile and, when the base has one, the base lockfile with
-  `cargo audit --json`. Each finding is keyed on advisory, crate and version
-  and on each dependency edge (`<parent> -> <child>`) on a path that reaches
-  the crate, directly or transitively, read from the `Cargo.lock` dependency
-  entries: a registry or git package by name and version, the repository's own
-  crates (no `source`) by name alone. It does not compare sources, unlike
-  `advisory-qualify`, so a dependent moved between sources at the same version
-  is not new exposure. It fails on any key the base lacks, so a new dependent of
-  an already-affected crate, or a new path from a package that already reached
-  it, fails as increased exposure. It also fails on a failed or unreadable scan.
-  The dependency graph is read for each finding, and the step fails when a
-  lockfile with findings has a graph it cannot read. It passes an advisory
-  already on the base at the same crate version and dependency edges as existing
-  exposure. A repository with no
-  committed `Cargo.lock`, and a scheduled run, still run plain `cargo audit`,
-  which reports every advisory. It does not judge fix suitability or minimum
-  age, and files no tracking issue.
+  a pull request with a committed `Cargo.lock`, it scans the candidate lockfile
+  and, when the base has one, the base lockfile with `cargo audit --json`. Each
+  finding is keyed on advisory, crate, version and source and on each dependency
+  edge (`<parent> -> <child>`) on a path that reaches the crate, directly or
+  transitively, read from the `Cargo.lock` dependency entries. A package is
+  identified by name, version and source (a git revision included), as
+  `cargoExposure` does: crates.io's default index is printed as nothing and any
+  other source in parentheses, and the repository's own crates (no `source`) are
+  keyed by name alone. It fails on any key the base lacks, so a new dependent of
+  an already-affected crate, a new path from a package that already reached it,
+  or a dependent whose source or git revision changed, fails as increased
+  exposure. It also fails on a failed or unreadable scan, and on a lockfile with
+  findings whose graph it cannot read (a missing package, a repeated package, or
+  a dependency naming no single package). It passes an advisory already on the
+  base at the same package and dependency edges as existing exposure. It does
+  not judge fix suitability or minimum age on the pull request, and that job
+  stays read-only. A repository with no committed `Cargo.lock`, and a scheduled
+  run, still run plain `cargo audit` in the `audit` job, which reports every
+  advisory. The template's scheduled `track` job (the only one with
+  `issues: write`) tracks every advisory in the lockfile, so exposure a pull
+  request passes is always tracked: it files one issue per advisory and crate
+  under the same `vibe-advisory-track` marker, updates it, promotes it to
+  `actionable` when `cargo audit` lists a patched version, closes a duplicate
+  into the oldest issue and closes an issue whose advisory is gone. It trusts
+  only issues by `app/github-actions`, `github-actions[bot]` or
+  `github-actions`, and changes nothing when the scan fails or is unreadable. It
+  records the patched versions `cargo audit` lists, not their minimum age or
+  yanked status, and names no remediation deadline. A newly disclosed advisory
+  is tracked at the next scheduled run (weekly), not at the pull request.
 - A retained yanked crate is qualified as described under
   [Retained yanked crates](#retained-yanked-crates), but its tracked registry
   finding is printed only and no tracking issue is filed for it, because

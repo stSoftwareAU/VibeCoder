@@ -52,17 +52,22 @@ interface Lock {
   lock?: string;
 }
 
-/** A `[[package]]` entry; `registry` adds a crates.io `source` line. */
+const REG = "registry+https://github.com/rust-lang/crates.io-index";
+
+/**
+ * A `[[package]]` entry; `registry` true adds the default crates.io `source`
+ * line, and a string adds that source.
+ */
 const pkg = (
   name: string,
   version: string,
   deps: string[] = [],
-  registry = false,
+  registry: boolean | string = false,
 ) =>
   `[[package]]\nname = "${name}"\nversion = "${version}"\n` +
-  (registry
-    ? `source = "registry+https://github.com/rust-lang/crates.io-index"\n`
-    : "") +
+  (registry === false
+    ? ""
+    : `source = "${registry === true ? REG : registry}"\n`) +
   (deps.length
     ? `dependencies = [\n${deps.map((d) => ` "${d}",\n`).join("")}]\n`
     : "") +
@@ -430,7 +435,6 @@ Deno.test("Issue #5717: the base lockfile comes from the base commit", () => {
   assertEquals(step.with["persist-credentials"], false);
 });
 
-const REG = "registry+https://github.com/rust-lang/crates.io-index";
 const MID_LOCK = (extra = "", appDeps = ["mid"]) =>
   "version = 4\n\n" + pkg("app", "0.1.0", appDeps) +
   pkg("mid", "2.0.0", ["smallvec 1.6.0 (" + REG + ")"], true) +
@@ -540,7 +544,12 @@ async function templateEdges(lock: string): Promise<string[]> {
   try {
     await Deno.writeTextFile(tmp, lock);
     const out = await new Deno.Command("bash", {
-      args: ["-c", `${fn}\nlock_dependents "$1" smallvec 1.6.0`, "_", tmp],
+      args: [
+        "-c",
+        `${fn}\nlock_dependents "$1" smallvec 1.6.0 "${REG}"`,
+        "_",
+        tmp,
+      ],
       stdin: "null",
       stdout: "piped",
       stderr: "piped",
@@ -554,19 +563,19 @@ async function templateEdges(lock: string): Promise<string[]> {
 }
 
 /**
- * `cargoExposure`'s dependency edges for smallvec 1.6.0, with the source the
- * template leaves out (SIMPLE-ON-PURPOSE) dropped from each token.
+ * `cargoExposure`'s dependency edges for smallvec 1.6.0. The template prints
+ * the default crates.io index source as nothing; every other source stays.
  */
 function ownerEdges(lock: string): string[] {
   const tokens = parseCargoLockInventory(lock).exposureByPackage.get(
     "smallvec@1.6.0",
   )!;
-  const bare = (t: string) => t.replace(/ \(.*\)$/, "");
+  const abbreviated = (t: string) => t.replace(` (${REG})`, "");
   return [
     ...new Set(
       tokens.map((t) => JSON.parse(t) as [string, string, string])
         .filter((t) => t[0] === "dependencies")
-        .map((t) => `${bare(t[1])} -> ${bare(t[2])}`),
+        .map((t) => `${abbreviated(t[1])} -> ${abbreviated(t[2])}`),
     ),
   ].sort();
 }
@@ -587,4 +596,405 @@ Deno.test({
       assertEquals(await templateEdges(lock), ownerEdges(lock), lock);
     }
   },
+});
+
+const GIT = "git+https://github.com/example/mid?rev=aaaa";
+/** `app -> mid -> smallvec`, with `mid` from a git source at the given commit. */
+const GIT_MID_LOCK = (commit: string, source = `${GIT}#${commit}`) =>
+  "version = 4\n\n" + pkg("app", "0.1.0", ["mid"]) +
+  pkg("mid", "2.0.0", [`smallvec 1.6.0 (${REG})`], source) +
+  pkg("smallvec", "1.6.0", [], true);
+
+Deno.test({
+  name:
+    "Issue #5717: a dependent whose git revision changes is new exposure, as in cargoExposure",
+  fn: async () => {
+    const base = { ...vulnerable, lock: GIT_MID_LOCK("1111111") };
+    const same = await run({ candidate: base, base });
+    assertEquals(same.code, 0, same.stderr);
+    assertStringIncludes(same.summary, UNCHANGED);
+    assertStringIncludes(
+      same.summary,
+      `- ${SMALLVEC} via mid@2.0.0 (${GIT}#1111111) -> smallvec@1.6.0\n`,
+    );
+    const candidate = { ...vulnerable, lock: GIT_MID_LOCK("2222222") };
+    const r = await run({ candidate, base });
+    assertEquals(r.code, 1);
+    const afterError = r.stdout.slice(r.stdout.indexOf("::error::"));
+    assertStringIncludes(
+      afterError,
+      `${SMALLVEC} via mid@2.0.0 (${GIT}#2222222) -> smallvec@1.6.0`,
+    );
+    assertStringIncludes(
+      afterError,
+      `${SMALLVEC} via app -> mid@2.0.0 (${GIT}#2222222)`,
+    );
+    // The owner sees the same change: its exposure tokens differ too.
+    const tokens = (lock: string) =>
+      parseCargoLockInventory(lock).exposureByPackage.get("smallvec@1.6.0")!;
+    assert(
+      tokens(GIT_MID_LOCK("1111111")).join() !==
+        tokens(GIT_MID_LOCK("2222222")).join(),
+    );
+  },
+});
+
+Deno.test({
+  name:
+    "Issue #5717: a dependent moved between sources at one version is new exposure",
+  fn: async () => {
+    const base = { ...vulnerable, lock: GIT_MID_LOCK("1111111") };
+    const candidate = {
+      ...vulnerable,
+      lock: GIT_MID_LOCK("1111111", REG),
+    };
+    const r = await run({ candidate, base });
+    assertEquals(r.code, 1);
+    assertStringIncludes(
+      r.stdout.slice(r.stdout.indexOf("::error::")),
+      `${SMALLVEC} via mid@2.0.0 -> smallvec@1.6.0`,
+    );
+    const control = await run({ candidate: base, base });
+    assertEquals(control.code, 0, control.stderr);
+  },
+});
+
+Deno.test({
+  name:
+    "Issue #5717: the template's edges match cargoExposure for non-default sources",
+  fn: async () => {
+    for (const lock of [GIT_MID_LOCK("1111111"), GIT_MID_LOCK("2222222")]) {
+      assertEquals(await templateEdges(lock), ownerEdges(lock), lock);
+    }
+    assert(
+      (await templateEdges(GIT_MID_LOCK("1111111"))).join() !==
+        (await templateEdges(GIT_MID_LOCK("2222222"))).join(),
+    );
+  },
+});
+
+Deno.test({
+  name: "Issue #5717: an ambiguous or repeated package identity fails closed",
+  fn: async () => {
+    const SPARSE = "sparse+https://index.crates.io/";
+    const control = "version = 4\n\n" +
+      pkg("app", "0.1.0", [`smallvec 1.6.0 (${REG})`]) +
+      pkg("smallvec", "1.6.0", [], true) + pkg("smallvec", "1.6.0", [], SPARSE);
+    const ok = await run({
+      candidate: { ...vulnerable, lock: control },
+      base: clean,
+    });
+    // A qualified reference picks the crates.io package: it is only the
+    // finding that is new.
+    assertEquals(ok.code, 1);
+    assertStringIncludes(ok.stdout, `${SMALLVEC} via app -> smallvec@1.6.0`);
+    const ambiguous = control.replace(` (${REG})`, "");
+    const r = await run({
+      candidate: { ...vulnerable, lock: ambiguous },
+      base: vulnerable,
+    });
+    assertEquals(r.code, 1);
+    assertStringIncludes(
+      r.stderr,
+      "could not read the dependents of smallvec@1.6.0 from Cargo.lock",
+    );
+    const repeated = "version = 4\n\n" + pkg("smallvec", "1.6.0", [], true) +
+      pkg("smallvec", "1.6.0", [], true);
+    const dup = await run({
+      candidate: { ...vulnerable, lock: repeated },
+      base: clean,
+    });
+    assertEquals(dup.code, 1);
+    assertStringIncludes(
+      dup.stderr,
+      "could not read the dependents of smallvec@1.6.0 from Cargo.lock",
+    );
+  },
+});
+
+Deno.test({
+  name:
+    "Issue #5717: a finding from a source the lockfile lacks fails closed and names the source",
+  fn: async () => {
+    const obj = JSON.parse(VULNERABLE);
+    obj.vulnerabilities.list[0].package.source =
+      "sparse+https://index.crates.io/";
+    const r = await run({
+      candidate: { json: JSON.stringify(obj), exit: 1 },
+      base: clean,
+    });
+    assertEquals(r.code, 1);
+    assertStringIncludes(
+      r.stderr,
+      "could not read the dependents of smallvec@1.6.0 (sparse+https://index.crates.io/) from Cargo.lock",
+    );
+  },
+});
+
+// ---------------------------------------------------------------------------
+// The tracking job (Issue #5717)
+// ---------------------------------------------------------------------------
+
+function trackScript(): string {
+  const spec = WORKFLOW_SPECS.find((s) => s.id === "cargo-audit")!;
+  // deno-lint-ignore no-explicit-any
+  const doc = parse(spec.template) as any;
+  const step = (doc.jobs.track.steps as Step[]).find((s) =>
+    s.name === "Track advisories"
+  );
+  assert(step, "Track advisories step must exist");
+  return step.run as string;
+}
+
+/** A `gh` that serves `issue list` from issues.json and logs every write. */
+const FAKE_GH = `#!/usr/bin/env bash
+dir="$(dirname "$(dirname "$0")")"
+if [ "$1 $2" = "issue list" ]; then cat "$dir/issues.json"; exit 0; fi
+{
+  printf '%s %s' "$1" "$2"
+  shift 2
+  for a in "$@"; do printf ' [%s]' "$a"; done
+  echo
+  case " $* " in *" --body-file - "*) echo "BODY<<"; cat; echo; echo ">>BODY";; esac
+} >> "$dir/gh.log"
+`;
+
+interface Tracked {
+  number: number;
+  body: string;
+  login?: string;
+}
+interface TrackResult {
+  code: number;
+  stderr: string;
+  log: string;
+}
+
+async function runTrack(
+  audit: { json?: string; exit: number },
+  tracked: Tracked[] = [],
+): Promise<TrackResult> {
+  const tmp = await Deno.makeTempDir({ prefix: "cargo-track-5717-" });
+  try {
+    await Deno.mkdir(`${tmp}/bin`);
+    const fakeCargo = `#!/usr/bin/env bash\n` +
+      (audit.json === undefined
+        ? ""
+        : `cat "$(dirname "$(dirname "$0")")/audit.json"\n`) +
+      `exit ${audit.exit}\n`;
+    await Deno.writeTextFile(`${tmp}/bin/cargo`, fakeCargo);
+    await Deno.writeTextFile(`${tmp}/bin/gh`, FAKE_GH);
+    await Deno.chmod(`${tmp}/bin/cargo`, 0o755);
+    await Deno.chmod(`${tmp}/bin/gh`, 0o755);
+    if (audit.json !== undefined) {
+      await Deno.writeTextFile(`${tmp}/audit.json`, audit.json);
+    }
+    await Deno.writeTextFile(
+      `${tmp}/issues.json`,
+      JSON.stringify(
+        tracked.map((t) => ({
+          number: t.number,
+          body: t.body,
+          author: { login: t.login ?? "app/github-actions" },
+        })),
+      ),
+    );
+    const work = `${tmp}/work`;
+    await Deno.mkdir(work);
+    const out = await new Deno.Command("bash", {
+      args: ["-c", trackScript()],
+      cwd: work,
+      stdin: "null",
+      stdout: "piped",
+      stderr: "piped",
+      env: {
+        REPO: "example/repo",
+        GH_TOKEN: "unused",
+        PATH: `${tmp}/bin:${Deno.env.get("PATH") ?? ""}`,
+      },
+    }).output();
+    let log = "";
+    try {
+      log = await Deno.readTextFile(`${tmp}/gh.log`);
+    } catch (error) {
+      if (!(error instanceof Deno.errors.NotFound)) throw error;
+    }
+    return {
+      code: out.code,
+      stderr: new TextDecoder().decode(out.stderr),
+      log,
+    };
+  } finally {
+    await Deno.remove(tmp, { recursive: true });
+  }
+}
+
+/** The vulnerable fixture with its published patched versions replaced. */
+function withPatched(patched: string[]): string {
+  const obj = JSON.parse(VULNERABLE);
+  obj.vulnerabilities.list[0].versions.patched = patched;
+  return JSON.stringify(obj);
+}
+
+const TITLE = "[Dependency advisory RUSTSEC-2021-0003 in crates.io:smallvec]";
+const MARKER_START =
+  '<!-- vibe-advisory-track key="crates.io:smallvec" aliases="CVE-2021-25900,GHSA-43w2-9j62-hq99,RUSTSEC-2021-0003"';
+
+/** The body `gh issue create` or `edit` was given, from the fake's log. */
+function loggedBody(log: string): string {
+  const m = /BODY<<\n([\s\S]*?)\n>>BODY/.exec(log);
+  assert(m, `no body in log: ${log}`);
+  return m[1]!;
+}
+
+Deno.test({
+  name:
+    "Issue #5717: unchanged exposure with no published fix is tracked by one new issue",
+  fn: async () => {
+    const r = await runTrack({ json: withPatched([]), exit: 1 });
+    assertEquals(r.code, 0, r.stderr);
+    assertEquals(r.log.match(/^issue create /gm)?.length, 1, r.log);
+    assertStringIncludes(r.log, TITLE);
+    assertStringIncludes(r.log, "[--repo] [example/repo]");
+    const body = loggedBody(r.log);
+    assertStringIncludes(body, `${MARKER_START} state="deferred"`);
+    assertStringIncludes(
+      body,
+      "- Patched versions published (cargo audit): none",
+    );
+    assertStringIncludes(body, "- Affected resolved versions: 1.6.0");
+    assertStringIncludes(body, "- Fix suitability: deferred");
+  },
+});
+
+Deno.test({
+  name:
+    "Issue #5717: a repeated observation updates nothing and files no second issue",
+  fn: async () => {
+    const first = await runTrack({ json: withPatched([]), exit: 1 });
+    const body = loggedBody(first.log);
+    const again = await runTrack({ json: withPatched([]), exit: 1 }, [
+      { number: 7, body },
+    ]);
+    assertEquals(again.code, 0, again.stderr);
+    assertEquals(again.log, "");
+  },
+});
+
+Deno.test({
+  name:
+    "Issue #5717: a published fix promotes the same issue to actionable once",
+  fn: async () => {
+    const deferred = loggedBody(
+      (await runTrack({ json: withPatched([]), exit: 1 })).log,
+    );
+    const r = await runTrack({ json: VULNERABLE, exit: 1 }, [
+      { number: 7, body: deferred },
+    ]);
+    assertEquals(r.code, 0, r.stderr);
+    assert(!r.log.includes("issue create"), r.log);
+    assertStringIncludes(r.log, "issue edit [7]");
+    assertStringIncludes(r.log, "issue comment [7]");
+    const body = loggedBody(r.log);
+    assertStringIncludes(body, `${MARKER_START} state="actionable"`);
+    assertStringIncludes(
+      body,
+      "- Patched versions published (cargo audit): >=0.6.14, <1.0.0; >=1.6.1",
+    );
+    const settled = await runTrack({ json: VULNERABLE, exit: 1 }, [
+      { number: 7, body },
+    ]);
+    assertEquals(settled.log, "");
+  },
+});
+
+Deno.test({
+  name:
+    "Issue #5717: duplicates close into the oldest issue and a fixed advisory closes",
+  fn: async () => {
+    const body = loggedBody(
+      (await runTrack({ json: withPatched([]), exit: 1 })).log,
+    );
+    const dup = await runTrack({ json: withPatched([]), exit: 1 }, [
+      { number: 9, body },
+      { number: 4, body },
+    ]);
+    assertEquals(dup.code, 0, dup.stderr);
+    assertStringIncludes(
+      dup.log,
+      "issue close [9] [--comment] [Duplicate of #4.] [--repo] [example/repo]",
+    );
+    assert(!dup.log.includes("issue close [4]"), dup.log);
+    assert(!dup.log.includes("issue create"), dup.log);
+
+    const other = body.replace(
+      'key="crates.io:smallvec"',
+      'key="npm:left-pad"',
+    );
+    const resolved = await runTrack({ json: CLEAN, exit: 0 }, [
+      { number: 4, body },
+      { number: 5, body: other },
+      { number: 6, body, login: "someone-else" },
+    ]);
+    assertEquals(resolved.code, 0, resolved.stderr);
+    assertStringIncludes(resolved.log, "issue close [4] ");
+    // Another ecosystem's tracker and a foreign author's issue stay open.
+    assert(!resolved.log.includes("issue close [5]"), resolved.log);
+    assert(!resolved.log.includes("issue close [6]"), resolved.log);
+  },
+});
+
+Deno.test({
+  name:
+    "Issue #5717: a marker from another author does not stand in for the tracker",
+  fn: async () => {
+    const body = loggedBody(
+      (await runTrack({ json: withPatched([]), exit: 1 })).log,
+    );
+    const r = await runTrack({ json: withPatched([]), exit: 1 }, [
+      { number: 6, body, login: "someone-else" },
+    ]);
+    assertEquals(r.code, 0, r.stderr);
+    assertEquals(r.log.match(/^issue create /gm)?.length, 1, r.log);
+  },
+});
+
+Deno.test({
+  name: "Issue #5717: a failed or unreadable scan changes no tracking issue",
+  fn: async () => {
+    const body = loggedBody(
+      (await runTrack({ json: withPatched([]), exit: 1 })).log,
+    );
+    const tracked = [{ number: 4, body }];
+    const failed = await runTrack({ exit: 2 }, tracked);
+    assertEquals(failed.code, 1);
+    assertStringIncludes(failed.stderr, "could not scan the lockfile (exit 2)");
+    assertEquals(failed.log, "");
+    const unreadable = await runTrack({ json: "{}", exit: 1 }, tracked);
+    assertEquals(unreadable.code, 1);
+    assertStringIncludes(unreadable.stderr, "no readable result");
+    assertEquals(unreadable.log, "");
+    const obj = JSON.parse(VULNERABLE);
+    obj.vulnerabilities.list[0].package.name = "bad crate!";
+    const unsafe = await runTrack(
+      { json: JSON.stringify(obj), exit: 1 },
+      tracked,
+    );
+    assertEquals(unsafe.code, 1);
+    assertStringIncludes(unsafe.stderr, "not safe to write into an issue");
+    assertEquals(unsafe.log, "");
+  },
+});
+
+Deno.test("Issue #5717: only the scheduled track job can write issues", () => {
+  const spec = WORKFLOW_SPECS.find((s) => s.id === "cargo-audit")!;
+  // deno-lint-ignore no-explicit-any
+  const doc = parse(spec.template) as any;
+  assertEquals(doc.permissions, { contents: "read" });
+  assertEquals(doc.jobs.audit.permissions, undefined);
+  assertEquals(doc.jobs.track.if, "github.event_name == 'schedule'");
+  assertEquals(doc.jobs.track.permissions, {
+    contents: "read",
+    issues: "write",
+  });
 });
