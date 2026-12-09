@@ -10,7 +10,6 @@
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { classifyCodingFailure } from "../lib/coding_failure_ladder.ts";
 import {
-  AGENT_GH_TOKEN_MINT_FAILED_MARKER,
   DEADLINE_BOUND_TIMEOUT_MARKER,
   detectFailureCategory,
   type FailureCategory,
@@ -24,6 +23,10 @@ import {
   WORKER_GATE_MARKERS,
   workerGateCategoryOf,
 } from "../lib/failure_diagnosis.ts";
+// Read through the namespace so this file still loads against a
+// `failure_diagnosis.ts` without the marker, and the #5879 tests fail by name
+// there rather than the whole file failing to link.
+import * as failureDiagnosis from "../lib/failure_diagnosis.ts";
 import { detectHostFault } from "../lib/host_fault.ts";
 import {
   releaseHostFaultFailureLabels,
@@ -348,6 +351,8 @@ Deno.test("WORKER_GATE_MARKERS - the lookup-failed marker is deliberately not re
 const MINT_CAUSE =
   "could not mint a GitHub token scoped to o/r. Cause: GitHub returned 403: " +
   "You have exceeded a secondary rate limit; request timed out. TypeError: x";
+
+const { AGENT_GH_TOKEN_MINT_FAILED_MARKER } = failureDiagnosis;
 
 Deno.test("AGENT_GH_TOKEN_MINT_FAILED_MARKER - a refused mint is token_scope, not the rate limit or timeout its quoted cause names (Issue #5879)", () => {
   assertEquals(workerGateCategoryOf(AGENT_GH_TOKEN_MINT_FAILED_MARKER), null);

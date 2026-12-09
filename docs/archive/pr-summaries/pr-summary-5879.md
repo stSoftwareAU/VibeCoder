@@ -105,6 +105,17 @@ Part of #5879.
   `worker/deno/lib/gh_guard_shim.ts` and
   `worker/deno/lib/gh_credential_stage.ts` (which stages `hosts.yml`): 0 commits
   each.
+- The security-fix gate could not run the cited tests at the base: with the base
+  `github_app_auth.ts` and `failure_diagnosis.ts` restored, the new
+  `agent_run_credential.ts` and `worker_gate_markers_3735_test.ts` named exports
+  those files lack, so each test file failed to link before any test reported.
+  Both now read those exports through a namespace import. Re-run the gate's way
+  (`deno test --no-check -A --filter <name>` in a clone with the base versions
+  of the changed non-test files), five of the six cited tests are `FAILED` at
+  the base and `ok` at the head. `a refreshed token wider than
+  the first …`
+  passes at both, because the first-token ceiling is only in the new file, which
+  has no base version.
 - The previous attempt stopped at the worker's pre-push gate
   (`deno task test:unit` exit 1, output truncated in the release comment). On
   this head the full `deno task test:unit` passed (parallel pass 12m20s, serial

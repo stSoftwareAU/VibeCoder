@@ -35,10 +35,14 @@ import {
   type FetchFn,
   generateAppJWT,
   getInstallationToken,
-  GITHUB_API_HEADERS,
-  githubApiRequest,
   isGitHubAppConfigured,
 } from "./github_app_auth.ts";
+// The request helpers this change added to `github_app_auth.ts` are read
+// through the namespace, not named imports, so this module still links against
+// a `github_app_auth.ts` without them: the security-fix gate runs this module's
+// tests with the base versions of the changed files, and a missing named export
+// would fail every test file before any test reported (Issue #5879).
+import * as githubAppAuth from "./github_app_auth.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 
 /** Environment variable that names the agent's token file (Issue #5879). */
@@ -653,11 +657,11 @@ export async function revokeInstallationToken(
   const init: RequestInit = {
     method: "DELETE",
     headers: {
-      ...GITHUB_API_HEADERS,
+      ...githubAppAuth.GITHUB_API_HEADERS,
       Authorization: `Bearer ${token}`,
     },
   };
-  const response = await githubApiRequest(
+  const response = await githubAppAuth.githubApiRequest(
     fetchFn,
     "https://api.github.com/installation/token",
     init,
@@ -683,12 +687,15 @@ export async function probeInstallationToken(
 ): Promise<TokenProbeResult> {
   let response: Response;
   try {
-    response = await githubApiRequest(
+    response = await githubAppAuth.githubApiRequest(
       fetchFn,
       "https://api.github.com/installation/repositories?per_page=1",
       {
         method: "GET",
-        headers: { ...GITHUB_API_HEADERS, Authorization: `Bearer ${token}` },
+        headers: {
+          ...githubAppAuth.GITHUB_API_HEADERS,
+          Authorization: `Bearer ${token}`,
+        },
       },
     );
   } catch (err) {
@@ -739,12 +746,15 @@ export function productionRunTokenMinter(cfg: {
     }
     const jwt = await generateAppJWT(cfg.appId, pem);
 
-    const installation = await githubApiRequest(
+    const installation = await githubAppAuth.githubApiRequest(
       fetchFn,
       `https://api.github.com/app/installations/${cfg.installationId}`,
       {
         method: "GET",
-        headers: { ...GITHUB_API_HEADERS, Authorization: `Bearer ${jwt}` },
+        headers: {
+          ...githubAppAuth.GITHUB_API_HEADERS,
+          Authorization: `Bearer ${jwt}`,
+        },
       },
     );
     if (installation.status !== 200) {
