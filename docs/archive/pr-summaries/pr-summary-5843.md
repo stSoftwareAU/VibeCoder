@@ -8,14 +8,13 @@ orchestration-entry tests that #5864 left partial.
   `STALE_APPROVAL_DISMISS_ATTEMPTS` (3) attempts. It retries a transient `gh`
   failure with back-off. The babysitter's own constant and inline
   `retryWithBackoff` wrapper are removed, and all four routes now call the
-  helper: the babysitter and the worker's CI-fix, merge-conflict and
-  review-fix processors. Before this change the three worker processors made a
-  single attempt, so any transient `gh` failure left the stale fleet approval
-  standing.
+  helper: the babysitter and the worker's CI-fix, merge-conflict and review-fix
+  processors. Before this change the three worker processors made a single
+  attempt, so any transient `gh` failure left the stale fleet approval standing.
 - **Wrong repairs through the entry point.** Four wrong repairs now run through
   `finishBabysitterRepair`: removed validation, a weakened assertion, a moved
-  boundary and a check-config exclusion. So does a genuine fix. Before, only
-  the swallowed exception and the approved contract change ran there.
+  boundary and a check-config exclusion. So does a genuine fix. Before, only the
+  swallowed exception and the approved contract change ran there.
 - **Cost measured through #5695's lifecycle telemetry.** A CI-processor test
   compares a routed behavioural repair with a summary-only one. Both record
   exactly one `ci_fix` lifecycle follow-on with the same telemetry entries and
@@ -31,8 +30,8 @@ Some criteria are still partial (see Acceptance Criteria). Part of #5843.
   the main residual. Retrying through the owner module closes it for transient
   failures without adding a gate, a record or another reviewer.
 - #5864 asserted "no extra agent call or CI run" by construction. This PR
-  measures it at the CI processor's entry point, through the lifecycle
-  follow-on producer that #5695's learning report reads (`recordPrFollowOn`).
+  measures it at the CI processor's entry point, through the lifecycle follow-on
+  producer that #5695's learning report reads (`recordPrFollowOn`).
 
 ### Essential Design Decisions
 
@@ -54,8 +53,8 @@ Some criteria are still partial (see Acceptance Criteria). Part of #5843.
   every new head (SKILL.md rule 8), and the lifecycle test shows no extra agent
   call.
 - **No sleep seam on the processors.** `defaultSleep` in
-  `worker/deno/lib/retry.ts` already skips the back-off under `deno test`
-  (Issue #4347), so the processor tests stay fast without a test-only field.
+  `worker/deno/lib/retry.ts` already skips the back-off under `deno test` (Issue
+  #4347), so the processor tests stay fast without a test-only field.
 
 ### Undiscoverable Facts
 
@@ -73,9 +72,8 @@ Some criteria are still partial (see Acceptance Criteria). Part of #5843.
   - Classification: **actionable** for the remainder #5864 left partial.
   - This run's record, first line: "Intent revalidation: review — reviewed
     main@25a47e0cbeb3 — since 2026-12-06T20:03:04Z (issue opened) — 4
-    overlapping, 0 cited by an owner, 0 delivered by this issue —
-    INCOMPLETE". It lists the same four dependency-age commits, so the
-    classification stands.
+    overlapping, 0 cited by an owner, 0 delivered by this issue — INCOMPLETE".
+    It lists the same four dependency-age commits, so the classification stands.
 - arXiv 2612.02421 was not fetched or verified. No claim here relies on it.
 
 ## Evidence
@@ -93,24 +91,24 @@ flowchart TD
 
 **Offline evaluation.** The deterministic evaluation from #5864,
 `worker/deno/tests/repair_delta_review_eval_5843_test.ts`, is unchanged. Its
-fixtures moved to `worker/deno/tests/support/repair_delta_fixtures_5843.ts`
-so the babysitter tests can share them. This PR adds the entry-point and
-telemetry measurements:
+fixtures moved to `worker/deno/tests/support/repair_delta_fixtures_5843.ts` so
+the babysitter tests can share them. This PR adds the entry-point and telemetry
+measurements:
 
-| Measure                                                | Baseline (base branch)               | Candidate (this PR)                         |
-| ------------------------------------------------------ | ------------------------------------ | ------------------------------------------- |
-| Wrong repairs routed through `finishBabysitterRepair`  | 5 of 5 (only 1 ran at the entry)     | 5 of 5 run at the entry, all routed         |
-| Genuine fix through `finishBabysitterRepair`           | not run at the entry                 | proceeds (pushed) and re-enters review      |
-| Worker processors' dismissal after one transient 502   | approval stands (1 attempt)          | approval DISMISSED (2 attempts)             |
-| Agent calls / `ci_fix` follow-ons, behavioural vs low  | not measured                         | equal (1 follow-on each, same call count)   |
+| Measure                                               | Baseline (base branch)           | Candidate (this PR)                       |
+| ----------------------------------------------------- | -------------------------------- | ----------------------------------------- |
+| Wrong repairs routed through `finishBabysitterRepair` | 5 of 5 (only 1 ran at the entry) | 5 of 5 run at the entry, all routed       |
+| Genuine fix through `finishBabysitterRepair`          | not run at the entry             | proceeds (pushed) and re-enters review    |
+| Worker processors' dismissal after one transient 502  | approval stands (1 attempt)      | approval DISMISSED (2 attempts)           |
+| Agent calls / `ci_fix` follow-ons, behavioural vs low | not measured                     | equal (1 follow-on each, same call count) |
 
 - The baseline for the worker processors comes from the base code: a single
   `dismissStaleApprovalsAfterRepair` call inside a try/catch that only warns.
 - **Limitations.** "Routed" still means "re-enters the existing review", not
-  "defect detected", because the reviewer model was not run. Tokens are
-  compared only as equal lifecycle telemetry entries, since the harness reports
-  no real usage. Repair latency was not measured. The samples are synthetic
-  fixtures, not historical repairs.
+  "defect detected", because the reviewer model was not run. Tokens are compared
+  only as equal lifecycle telemetry entries, since the harness reports no real
+  usage. Repair latency was not measured. The samples are synthetic fixtures,
+  not historical repairs.
 
 **Issue numbers cited:**
 
@@ -146,11 +144,11 @@ telemetry measurements:
   `worker/deno/tests/repair_delta_review_eval_5843_test.ts::repair delta evaluation: executable negative control`
   — reviewer: met — reason: the reviewer notes the brief is reviewer
   instructions that no test runs the model against
-- **partial** — Keep executable verification within existing isolated
-  execution and credential boundaries — evidence:
+- **partial** — Keep executable verification within existing isolated execution
+  and credential boundaries — evidence:
   `worker/deno/tests/repair_delta_review_5843_test.ts` (three retry tests:
-  transient then success, persistent transient, permanent) — reviewer: partial
-  — reason: "invalidate only materially stale evidence" is not met, because any
+  transient then success, persistent transient, permanent) — reviewer: partial —
+  reason: "invalidate only materially stale evidence" is not met, because any
   non-summary change drops the approval (fail-closed by **Writing a gate over
   text**). The final-failure residual above also remains.
 - **partial** — No new required GitHub check, deployment gate, mandatory human
@@ -158,17 +156,17 @@ telemetry measurements:
   mutation/fuzzing campaign, duplicated business rules, or additional permanent
   service — evidence:
   `worker/deno/tests/pr_ci_processor_stale_approval_5843_test.ts::routing a behavioural repair adds no agent invocation or lifecycle follow-on`
-  — reviewer: partial — reason: no agent call or CI run is added (measured),
-  but formatting-only and build-only repairs lose the approval and wait for
-  the re-review
+  — reviewer: partial — reason: no agent call or CI run is added (measured), but
+  formatting-only and build-only repairs lose the approval and wait for the
+  re-review
 - **partial** — TDD through actual orchestration entry points — evidence:
   `worker/deno/tests/babysitter_stale_approval_5843_test.ts::a CI repair that removes validation without changing tests dismisses the stale approval`,
   `worker/deno/tests/babysitter_stale_approval_5843_test.ts::a CI repair that weakens an assertion dismisses the stale approval`,
   `worker/deno/tests/babysitter_stale_approval_5843_test.ts::a CI repair that moves a business-rule boundary dismisses the stale approval`,
   `worker/deno/tests/babysitter_stale_approval_5843_test.ts::a genuine CI fix that keeps the failure semantics proceeds and re-enters review`
-  — reviewer: partial — reason: the outcome asserted is routing into review,
-  not the reviewer's verdict (a model). A formatting-only repair is routed
-  rather than kept cheap. Unavailable executable evidence is covered only as an
+  — reviewer: partial — reason: the outcome asserted is routing into review, not
+  the reviewer's verdict (a model). A formatting-only repair is routed rather
+  than kept cheap. Unavailable executable evidence is covered only as an
   unreadable delta.
 - **partial** — Include a small bounded offline evaluation against
   representative historical repairs or deterministic fixtures — evidence:
@@ -186,15 +184,16 @@ telemetry measurements:
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — Nothing exists only for a test to read: a
-  `staleApprovalSleep` field on the three processor deps was set only by tests
-  — evidence: `worker/deno/lib/pr_ci_processor.ts:443` — reason: fixed in this
-  diff (removed from all three processors; `retry.ts` already skips the
-  back-off under `deno test`)
-- **violation** — An edited expectation must still go red without its guard:
-  the renamed "HTTP 422, not retried" feedback test asserted no attempt count —
-  evidence: `worker/deno/tests/pr_feedback_processor_stale_approval_5843_test.ts:332`
-  — reason: fixed in this diff (asserts exactly 1 PUT)
+- **violation** — Nothing exists only for a test to read: a `staleApprovalSleep`
+  field on the three processor deps was set only by tests — evidence:
+  `worker/deno/lib/pr_ci_processor.ts:443` — reason: fixed in this diff (removed
+  from all three processors; `retry.ts` already skips the back-off under
+  `deno test`)
+- **violation** — An edited expectation must still go red without its guard: the
+  renamed "HTTP 422, not retried" feedback test asserted no attempt count —
+  evidence:
+  `worker/deno/tests/pr_feedback_processor_stale_approval_5843_test.ts:332` —
+  reason: fixed in this diff (asserts exactly 1 PUT)
 - **violation** — The same, for the renamed merge-conflict test — evidence:
   `worker/deno/tests/pr_merge_conflict_processor_test.ts:4441` — reason: fixed
   in this diff (asserts exactly 1 PUT)
@@ -206,8 +205,8 @@ telemetry measurements:
   - Every changed call site has a transient-then-success test.
   - The helper's three outcomes are each reached.
   - No named-but-absent test, no workflow change, and Australian English.
-  - Optional notes, also fixed: separate temp directories in the telemetry
-    test, an exact sleep count, and literal `3` in the babysitter assertions.
+  - Optional notes, also fixed: separate temp directories in the telemetry test,
+    an exact sleep count, and literal `3` in the babysitter assertions.
 
 ## Test Plan
 
@@ -237,9 +236,9 @@ telemetry measurements:
   assertions are kept: warning logged, approval APPROVED, and (CI) auto-merge
   re-armed. Nothing was removed.
 - `worker/deno/tests/babysitter_stale_approval_5843_test.ts`: `makeClone` takes
-  optional extra files, existing callers unchanged. The attempt-count
-  assertions compare against a literal `3` instead of the deleted babysitter
-  constant, so the expected value stays the same.
+  optional extra files, existing callers unchanged. The attempt-count assertions
+  compare against a literal `3` instead of the deleted babysitter constant, so
+  the expected value stays the same.
 - `worker/deno/tests/repair_delta_review_eval_5843_test.ts`: imports its
   fixtures from the support module. No assertion changed.
 
@@ -257,5 +256,5 @@ telemetry measurements:
 - After the merge of main at 25a47e0cbe, `deno task test:unit < /dev/null`
   passed in full. The parallel pass ran 38,604 tests with 0 failed and 4
   ignored. The serial pass ran 975 tests with 0 failed and 2 ignored.
-- `./quality.sh < /dev/null` passed on this head, including the Deno test
-  stage. The gate itself skipped config integration and checkov.
+- `./quality.sh < /dev/null` passed on this head, including the Deno test stage.
+  The gate itself skipped config integration and checkov.
