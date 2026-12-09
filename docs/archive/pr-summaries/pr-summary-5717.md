@@ -39,10 +39,18 @@ A scheduled run of the `audit` job, and a repository with no committed
 A new scheduled `track` job, the only job with `issues: write` (the pull request
 job stays read-only), reconciles one tracking issue per advisory and crate under
 VibeCoder's `vibe-advisory-track` marker: it files, updates (once, not on every
-run), promotes to `actionable` when `cargo audit` lists a patched version,
-closes a duplicate into the oldest issue, and closes an issue whose advisory is
-gone. It trusts only issues by the workflow's own author, and changes nothing
-when the scan fails or is unreadable. `docs/ADVISORY-LIFECYCLE.md` describes
+run), closes a duplicate into the oldest issue, and closes an issue whose
+advisory is gone. It assesses each fix before it promotes anything: an issue is
+`actionable` (with one promotion comment) only when a patched version that
+`cargo audit` lists is published and not yanked in the crates.io sparse index
+and is semver-compatible with every affected resolved version. No listed patched
+version, or none that is compatible and not yanked, is `deferred`. A missing or
+unreadable patched list, a range the template cannot read, or an index that does
+not answer is `unknown`, kept apart from `deferred`: the issue is created if
+absent, an existing one is left as it is, and the run fails. An advisory-named
+fix is not held back by the minimum dependency age (Issue #5878). It trusts only
+issues by the workflow's own author, and changes nothing when the scan fails or
+is unreadable. `docs/ADVISORY-LIFECYCLE.md` describes
 both in place of the old "still runs plain `cargo audit`" line.
 
 Earlier merged PRs (#5765, #5782, #5794, #5795, #5805, #5874) delivered
@@ -76,10 +84,12 @@ Part of #5717.
   base-exposure pass does not depend on whether a fix exists. This matches
   VibeCoder's own gate today, because no remediation deadline is defined, so no
   fix is "due". Tracking is the `track` job's: it records the patched versions
-  `cargo audit` lists (state `actionable` when there are some, `deferred` when
-  there are none) but not their minimum age or yanked status, which are checked
-  when a fix is adopted. It runs weekly with the schedule, so a newly disclosed
-  advisory is tracked at the next scheduled run, not at the pull request.
+  `cargo audit` lists and verifies a fix before promoting (published, not
+  yanked, compatible with every affected resolved version; state `actionable`),
+  with `deferred` for no such fix and `unknown` for an unreadable patched list or
+  an index that does not answer. It applies no minimum age to an advisory-named
+  fix. It runs weekly with the schedule, so a newly disclosed advisory is
+  tracked at the next scheduled run, not at the pull request.
 - **No committed `Cargo.lock`, so no comparison.** Plain `cargo audit` generates
   a lockfile in that case (observed: exit 0 in a `Cargo.toml`-only crate). The
   step keeps that behaviour rather than generating base and candidate lockfiles
@@ -147,8 +157,8 @@ flowchart TD
   advisory and affected dependency in each affected repo, including low/medium
   severity and confirmed no-fix cases — evidence:
   `worker/deno/tests/advisory_track_test.ts` (earlier PRs),
-  `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: unchanged exposure with no published fix is tracked by one new issue`,
-  `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: a repeated observation updates nothing and files no second issue`
+  `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: unchanged exposure with no published fix is tracked by one new deferred issue`,
+  `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: a repeated observation keeps the one issue unchanged and files no second`
   — reviewer: partial — reason: VibeCoder and the fleet Rust template file and
   dedupe issues, but the Dependabot feed is not widened to low/medium, the fleet
   template tracks every severity cargo-audit reports without judging severity,
@@ -172,7 +182,12 @@ flowchart TD
   reviewer: partial — reason: VibeCoder's commands judge age, compatibility and
   the security-fix exemption; the fleet `cargo-audit` template's pull request
   job judges neither fix suitability nor minimum age; its scheduled `track` job
-  records whether `cargo audit` lists a patched version, not its minimum age.
+  promotes only a published, non-yanked, semver-compatible patched version
+  (`worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: a fix that is yanked, incompatible or unpublished is not suitable`,
+  `::Issue #5717: an unknown fix is tracked separately, fails the run and never promotes or edits an issue`)
+  and applies no age to an advisory-named fix. Compatibility is the semver
+  rule, not Cargo's resolver, and the parent constraints of the resolved graph
+  are not read.
 - **partial** — First reconcile the standards and agree any numerical
   remediation deadlines with the owner — evidence: `CODING-STANDARDS.md`,
   `docs/ADVISORY-LIFECYCLE.md` — reviewer: partial — reason: the standards are
@@ -227,7 +242,8 @@ flowchart TD
 - New: `worker/deno/tests/cargo_audit_template_5717_test.ts`. It parses the real
   rendered `cargo-audit` template and runs its "Audit dependencies" step, and
   its "Track advisories" step, under bash, with a fake `cargo` (and, for
-  tracking, a fake `gh` that serves `issue list` and logs each write) on `PATH`
+  tracking, a stateful fake `gh` and a fake `curl` serving the crates.io sparse
+  index) on `PATH`
   built from observed cargo-audit 0.22.2 output. It covers:
   - existing base exposure passing;
   - new exposure against a clean base;
@@ -253,13 +269,23 @@ flowchart TD
   - remediation, and both lockfiles clean;
   - scheduled and lockless runs taking plain `cargo audit`;
   - the base checkout step's settings, and the rendered `EVENT_NAME`;
-  - tracking: unchanged no-fix exposure creating one `deferred` issue; the same
-    scan repeated (fed the issue the first run wrote) making no write; a
-    published fix promoting the same issue to `actionable` once with a comment,
-    then settling; duplicates closing into the oldest issue; a fixed advisory
+  - tracking, asserted on the resulting issues (number, state, body marker,
+    comments) held by the stateful fake GitHub boundary, which validates the
+    repository flag, verbs, flags, bodies and an open issue to edit, comment on
+    or close, applies creates, edits, comments and closes, and rejects the
+    rest: unchanged no-fix exposure creating one `deferred` issue; the same scan
+    repeated leaving the issue as it was; a verified compatible fix promoting
+    the same issue to `actionable` once with one comment, then settling; a
+    yanked-only or incompatible-major-only fix staying `deferred`, a
+    re-published fix promoting and a later yank returning to `deferred`; a
+    missing patched list, an unreadable range and an index that does not answer
+    each being `unknown` (created if absent, never edited, never promoted, run
+    failing); duplicates closing into the oldest issue; a fixed advisory
     closing its issue while another ecosystem's tracker and a foreign author's
     issue stay open; a foreign author's marker not standing in for the tracker;
-    a failed scan, unreadable result and unsafe crate name writing nothing;
+    a write GitHub rejects failing the step and changing no issue; the fake
+    rejecting malformed invocations; a failed scan, unreadable result and unsafe
+    crate name changing no issue;
   - only the scheduled `track` job holding `issues: write`.
 - Required-check guidance:
   `worker/deno/tests/required_status_check_guidance_test.ts` asserts
@@ -277,8 +303,8 @@ flowchart TD
   tests/workflow_template_audit_conformance_test.ts
   tests/workflow_definitions_test.ts tests/issue_4683_cargo_install_pins_test.ts
   tests/setup_workflow_sync_test.ts`
-  on the head of the PR #5881 review-fix commit that follows `7eed69592`: 199
-  passed, 0 failed. `deno lint` and `deno fmt --check` on the two changed
+  `tests/required_status_check_guidance_test.ts` on the working tree of the PR
+  #5881 review-fix that follows `8e76c162b`: 220 passed, 0 failed. `deno lint` and `deno fmt --check` on the two changed
   TypeScript files, and `markdownlint-cli2` on `docs/ADVISORY-LIFECYCLE.md`, are
   clean.
 - Red on the previous head: with `7eed69592`'s template, "a dependent whose git
@@ -288,12 +314,18 @@ flowchart TD
   advisory-qualify's cargoExposure" fails against `cd64f3460a`'s template.
 - Red on the previous head: with `cd64f3460a`'s template, the new test "a new
   path from a package that already reaches the crate fails" fails (the run exits
-  0), as do the edited key assertions. The head test file has 34 tests: 34
+  0), as do the edited key assertions. The earlier head test file had 34 tests: 34
   passed, 0 failed on the head's template, and 15 passed, 19 failed against
   `cd64f3460a`'s template (many of those failures cover the later `track` job).
-- `./quality.sh < /dev/null` on head `fffe5922a1`: passed (deno tests 1244.2s);
-  config integration and checkov were skipped on this host. The worker re-runs
-  the quality gate on the edge-keyed head.
+- `./quality.sh < /dev/null` last ran in full on the earlier head `fffe5922a1`:
+  passed (deno tests 1244.2s); config integration and checkov were skipped on
+  this host. It was not re-run for the review fix that rewrote the tracking
+  tests and verified fixes: that fix ran `deno fmt --check`, `deno lint`,
+  `deno check` and the unit tests named above, and CI runs the full gate on the
+  pushed head.
+- The lifecycle tests this PR added in an earlier push were rewritten against a
+  stateful fake GitHub boundary (they asserted logged request text and call
+  counts); they are branch-only tests, not tests on `main`.
 - No test on `main` was edited or removed. This branch's own tests were updated
   to the `via <parent> -> <child>` key: the new-dependent test now also expects
   the new `app -> newdep@0.2.0` edge, and the transitive test expects both
@@ -303,10 +335,15 @@ Not done or not checked:
 
 - No Deno fleet audit template, no Dependabot low/medium widening, and no
   remediation deadlines.
-- The `track` job was run only against a fake `gh`, not a live repository: this
-  run can write only to VibeCoder. It tracks at the next weekly scheduled run,
-  not at the pull request, and does not check a patched version's minimum age or
-  yanked status.
+- The `track` job was run only against a stateful fake `gh` and a fake
+  crates.io index, not a live repository or the real index: this run can write
+  only to VibeCoder. It tracks at the next weekly scheduled run, not at the pull
+  request. Its compatibility check is semver (same major, or same minor below
+  1.0, or the exact version below 0.1) over the patched ranges `cargo audit`
+  prints (`>=`, `>`, `<=`, `<`, `=`, `^` and bare versions, comma-separated);
+  any other range is `unknown`. The parent requirements in `Cargo.toml` are not
+  read, so a fix a parent's requirement forbids is still promoted to `actionable`
+  for a human to adopt.
 - The awk was run under mawk only, not gawk or BSD awk.
 - This push edited two existing tests' helpers: the edge-parity test no longer
   drops sources (it abbreviates only the default crates.io index), and its

@@ -746,244 +746,541 @@ function trackScript(): string {
   return step.run as string;
 }
 
-/** A `gh` that serves `issue list` from issues.json and logs every write. */
+/**
+ * A stateful fake of the GitHub issue API the track step uses. It keeps the
+ * repository's issues in state.json, validates every invocation against the
+ * rules of `gh issue` (the repository flag, known verbs and flags, a body for
+ * a write, an existing open issue to edit, comment on or close) and applies
+ * creates, edits, comments and closes. A write it rejects exits non-zero and
+ * changes nothing; so does any write while `reject-writes` exists.
+ */
 const FAKE_GH = `#!/usr/bin/env bash
 dir="$(dirname "$(dirname "$0")")"
-if [ "$1 $2" = "issue list" ]; then cat "$dir/issues.json"; exit 0; fi
-{
-  printf '%s %s' "$1" "$2"
-  shift 2
-  for a in "$@"; do printf ' [%s]' "$a"; done
-  echo
-  case " $* " in *" --body-file - "*) echo "BODY<<"; cat; echo; echo ">>BODY";; esac
-} >> "$dir/gh.log"
+state="$dir/state.json"
+fail() { echo "gh: $*" >&2; exit 1; }
+[ "$1" = "issue" ] || fail "unsupported command: $1"
+verb="\${2:-}"; shift 2
+number=""; title=""; body=""; have_body=0; comment=""; have_comment=0
+repo=""; list_state=""; list_limit=""; list_json=""
+if [ "$verb" != "list" ] && [ "$verb" != "create" ]; then
+  number="\${1:-}"; shift || true
+  case "$number" in ''|*[!0-9]*) fail "issue number required for $verb";; esac
+fi
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --repo) repo="$2"; shift 2;;
+    --title) title="$2"; shift 2;;
+    --body) body="$2"; have_body=1; shift 2;;
+    --body-file) [ "$2" = "-" ] || fail "only --body-file - is supported"; body="$(cat)"; have_body=1; shift 2;;
+    --comment) comment="$2"; have_comment=1; shift 2;;
+    --state) list_state="$2"; shift 2;;
+    --limit) list_limit="$2"; shift 2;;
+    --json) list_json="$2"; shift 2;;
+    *) fail "unknown flag: $1";;
+  esac
+done
+[ "$repo" = "example/repo" ] || fail "--repo example/repo is required"
+issue_open() {
+  jq -e --argjson n "$number" 'any(.issues[]; .number == $n and .state == "open")' "$state" >/dev/null ||
+    fail "issue #$number is not an open issue"
+}
+write() { [ ! -e "$dir/reject-writes" ] || fail "HTTP 403: writes are rejected"; }
+update() { jq "$@" "$state" > "$state.new" && mv "$state.new" "$state"; }
+case "$verb" in
+  list)
+    [ "$list_state" = "open" ] && [ "$list_limit" = "1000" ] && [ "$list_json" = "number,body,author" ] ||
+      fail "list needs --state open --limit 1000 --json number,body,author"
+    jq -c '[.issues[] | select(.state == "open") | {number, body, author}]' "$state";;
+  create)
+    write
+    [ -n "$title" ] && [ "$have_body" = 1 ] && [ -n "$body" ] || fail "create needs a title and a body"
+    update --arg t "$title" --arg b "$body" \\
+      '.issues += [{number: .next, title: $t, body: $b, state: "open", author: {login: "app/github-actions"}, comments: []}] | .next += 1';;
+  edit)
+    write; issue_open
+    [ "$have_body" = 1 ] && [ -n "$body" ] || fail "edit needs a body"
+    update --argjson n "$number" --arg b "$body" '(.issues[] | select(.number == $n) | .body) = $b';;
+  comment)
+    write; issue_open
+    [ "$have_body" = 1 ] && [ -n "$body" ] || fail "comment needs --body"
+    update --argjson n "$number" --arg b "$body" '(.issues[] | select(.number == $n) | .comments) += [$b]';;
+  close)
+    write; issue_open
+    [ "$have_comment" = 1 ] || fail "close needs --comment here"
+    update --argjson n "$number" --arg c "$comment" '(.issues[] | select(.number == $n)) |= (.state = "closed" | .comments += [$c])';;
+  *) fail "unsupported issue command: $verb";;
+esac
 `;
 
-interface Tracked {
+/** A `curl` that serves the crates.io sparse index from the index directory. */
+const FAKE_CURL = `#!/usr/bin/env bash
+dir="$(dirname "$(dirname "$0")")"
+url="\${@: -1}"
+case "$url" in https://index.crates.io/*) ;; *) echo "curl: unexpected url" >&2; exit 1;; esac
+file="$dir/index/\${url#https://index.crates.io/}"
+[ -f "$file" ] || exit 22
+cat "$file"
+`;
+
+interface Issue {
   number: number;
+  title: string;
   body: string;
-  login?: string;
+  state: "open" | "closed";
+  author: { login: string };
+  comments: string[];
 }
 interface TrackResult {
   code: number;
   stderr: string;
-  log: string;
 }
 
-async function runTrack(
-  audit: { json?: string; exit: number },
-  tracked: Tracked[] = [],
-): Promise<TrackResult> {
-  const tmp = await Deno.makeTempDir({ prefix: "cargo-track-5717-" });
-  try {
+/** One repository, its issues and its crates.io index, across runs. */
+class TrackEnv {
+  private constructor(readonly tmp: string) {}
+
+  static async create(): Promise<TrackEnv> {
+    const tmp = await Deno.makeTempDir({ prefix: "cargo-track-5717-" });
     await Deno.mkdir(`${tmp}/bin`);
-    const fakeCargo = `#!/usr/bin/env bash\n` +
-      (audit.json === undefined
-        ? ""
-        : `cat "$(dirname "$(dirname "$0")")/audit.json"\n`) +
-      `exit ${audit.exit}\n`;
-    await Deno.writeTextFile(`${tmp}/bin/cargo`, fakeCargo);
-    await Deno.writeTextFile(`${tmp}/bin/gh`, FAKE_GH);
-    await Deno.chmod(`${tmp}/bin/cargo`, 0o755);
-    await Deno.chmod(`${tmp}/bin/gh`, 0o755);
-    if (audit.json !== undefined) {
-      await Deno.writeTextFile(`${tmp}/audit.json`, audit.json);
+    await Deno.mkdir(`${tmp}/work`);
+    await Deno.mkdir(`${tmp}/index`);
+    for (
+      const [name, text] of [["gh", FAKE_GH], ["curl", FAKE_CURL], [
+        "cargo",
+        `#!/usr/bin/env bash\ncat "$(dirname "$(dirname "$0")")/audit.json"\nexit "$(cat "$(dirname "$(dirname "$0")")/audit.exit")"\n`,
+      ]]
+    ) {
+      await Deno.writeTextFile(`${tmp}/bin/${name}`, text!);
+      await Deno.chmod(`${tmp}/bin/${name}`, 0o755);
     }
+    const env = new TrackEnv(tmp);
+    await env.write({ next: 1, issues: [] });
+    return env;
+  }
+
+  private async write(state: { next: number; issues: Issue[] }) {
+    await Deno.writeTextFile(`${this.tmp}/state.json`, JSON.stringify(state));
+  }
+
+  async issues(): Promise<Issue[]> {
+    return JSON.parse(await Deno.readTextFile(`${this.tmp}/state.json`)).issues;
+  }
+
+  /** Adds an issue the way another actor would file it. */
+  async seed(body: string, login = "app/github-actions"): Promise<number> {
+    const s = JSON.parse(await Deno.readTextFile(`${this.tmp}/state.json`));
+    const number = s.next++;
+    s.issues.push({
+      number,
+      title: "seeded",
+      body,
+      state: "open",
+      author: { login },
+      comments: [],
+    });
+    await this.write(s);
+    return number;
+  }
+
+  /** Publishes a crate's versions in the sparse index; none removes the crate. */
+  async publish(
+    path: string,
+    versions?: [string, boolean][],
+  ): Promise<void> {
+    const file = `${this.tmp}/index/${path}`;
+    if (!versions) {
+      await Deno.remove(file).catch(() => {});
+      return;
+    }
+    await Deno.mkdir(file.slice(0, file.lastIndexOf("/")), { recursive: true });
     await Deno.writeTextFile(
-      `${tmp}/issues.json`,
-      JSON.stringify(
-        tracked.map((t) => ({
-          number: t.number,
-          body: t.body,
-          author: { login: t.login ?? "app/github-actions" },
-        })),
-      ),
+      file,
+      versions.map(([vers, yanked]) =>
+        JSON.stringify({ name: "smallvec", vers, yanked })
+      ).join("\n") + "\n",
     );
-    const work = `${tmp}/work`;
-    await Deno.mkdir(work);
+  }
+
+  async rejectWrites(on: boolean): Promise<void> {
+    const f = `${this.tmp}/reject-writes`;
+    if (on) await Deno.writeTextFile(f, "");
+    else await Deno.remove(f).catch(() => {});
+  }
+
+  /** Runs the real rendered track step against the current state. */
+  async run(audit: { json?: string; exit: number }): Promise<TrackResult> {
+    await Deno.writeTextFile(`${this.tmp}/audit.json`, audit.json ?? "");
+    await Deno.writeTextFile(`${this.tmp}/audit.exit`, String(audit.exit));
     const out = await new Deno.Command("bash", {
       args: ["-c", trackScript()],
-      cwd: work,
+      cwd: `${this.tmp}/work`,
       stdin: "null",
       stdout: "piped",
       stderr: "piped",
       env: {
         REPO: "example/repo",
         GH_TOKEN: "unused",
-        PATH: `${tmp}/bin:${Deno.env.get("PATH") ?? ""}`,
+        PATH: `${this.tmp}/bin:${Deno.env.get("PATH") ?? ""}`,
       },
     }).output();
-    let log = "";
-    try {
-      log = await Deno.readTextFile(`${tmp}/gh.log`);
-    } catch (error) {
-      if (!(error instanceof Deno.errors.NotFound)) throw error;
-    }
     return {
       code: out.code,
       stderr: new TextDecoder().decode(out.stderr),
-      log,
     };
-  } finally {
-    await Deno.remove(tmp, { recursive: true });
+  }
+
+  dispose(): Promise<void> {
+    return Deno.remove(this.tmp, { recursive: true });
   }
 }
 
+async function withTrack(fn: (env: TrackEnv) => Promise<void>): Promise<void> {
+  const env = await TrackEnv.create();
+  try {
+    await fn(env);
+  } finally {
+    await env.dispose();
+  }
+}
+
+const SMALLVEC_INDEX = "sm/al/smallvec";
+/** smallvec 1.6.1 fixes the 1.6.0 in the fixture; 0.6.14 and 2.0.0 are not compatible. */
+const PUBLISHED: [string, boolean][] = [
+  ["0.6.14", false],
+  ["1.6.0", false],
+  ["1.6.1", false],
+  ["1.13.2", false],
+  ["2.0.0", false],
+];
+
 /** The vulnerable fixture with its published patched versions replaced. */
-function withPatched(patched: string[]): string {
+function withPatched(patched: string[] | undefined): string {
   const obj = JSON.parse(VULNERABLE);
-  obj.vulnerabilities.list[0].versions.patched = patched;
+  if (patched === undefined) {
+    delete obj.vulnerabilities.list[0].versions.patched;
+  } else obj.vulnerabilities.list[0].versions.patched = patched;
   return JSON.stringify(obj);
 }
 
-const TITLE = "[Dependency advisory RUSTSEC-2021-0003 in crates.io:smallvec]";
+const TITLE = "Dependency advisory RUSTSEC-2021-0003 in crates.io:smallvec";
 const MARKER_START =
   '<!-- vibe-advisory-track key="crates.io:smallvec" aliases="CVE-2021-25900,GHSA-43w2-9j62-hq99,RUSTSEC-2021-0003"';
-
-/** The body `gh issue create` or `edit` was given, from the fake's log. */
-function loggedBody(log: string): string {
-  const m = /BODY<<\n([\s\S]*?)\n>>BODY/.exec(log);
-  assert(m, `no body in log: ${log}`);
-  return m[1]!;
-}
+const NO_FIX = withPatched([]);
 
 Deno.test({
   name:
-    "Issue #5717: unchanged exposure with no published fix is tracked by one new issue",
-  fn: async () => {
-    const r = await runTrack({ json: withPatched([]), exit: 1 });
-    assertEquals(r.code, 0, r.stderr);
-    assertEquals(r.log.match(/^issue create /gm)?.length, 1, r.log);
-    assertStringIncludes(r.log, TITLE);
-    assertStringIncludes(r.log, "[--repo] [example/repo]");
-    const body = loggedBody(r.log);
-    assertStringIncludes(body, `${MARKER_START} state="deferred"`);
-    assertStringIncludes(
-      body,
-      "- Patched versions published (cargo audit): none",
-    );
-    assertStringIncludes(body, "- Affected resolved versions: 1.6.0");
-    assertStringIncludes(body, "- Fix suitability: deferred");
-  },
+    "Issue #5717: unchanged exposure with no published fix is tracked by one new deferred issue",
+  fn: () =>
+    withTrack(async (env) => {
+      const r = await env.run({ json: NO_FIX, exit: 1 });
+      assertEquals(r.code, 0, r.stderr);
+      const issues = await env.issues();
+      assertEquals(issues.length, 1);
+      const [issue] = issues as [Issue];
+      assertEquals(issue.number, 1);
+      assertEquals(issue.title, TITLE);
+      assertEquals(issue.state, "open");
+      assertStringIncludes(issue.body, `${MARKER_START} state="deferred"`);
+      assertStringIncludes(
+        issue.body,
+        "- Patched versions published (cargo audit): none",
+      );
+      assertStringIncludes(issue.body, "- Affected resolved versions: 1.6.0");
+      assertStringIncludes(issue.body, "- Fix suitability: deferred");
+      assertEquals(issue.comments, []);
+    }),
 });
 
 Deno.test({
   name:
-    "Issue #5717: a repeated observation updates nothing and files no second issue",
-  fn: async () => {
-    const first = await runTrack({ json: withPatched([]), exit: 1 });
-    const body = loggedBody(first.log);
-    const again = await runTrack({ json: withPatched([]), exit: 1 }, [
-      { number: 7, body },
-    ]);
-    assertEquals(again.code, 0, again.stderr);
-    assertEquals(again.log, "");
-  },
+    "Issue #5717: a repeated observation keeps the one issue unchanged and files no second",
+  fn: () =>
+    withTrack(async (env) => {
+      await env.run({ json: NO_FIX, exit: 1 });
+      const first = await env.issues();
+      for (let i = 0; i < 3; i++) {
+        const r = await env.run({ json: NO_FIX, exit: 1 });
+        assertEquals(r.code, 0, r.stderr);
+      }
+      assertEquals(await env.issues(), first);
+    }),
 });
 
 Deno.test({
   name:
-    "Issue #5717: a published fix promotes the same issue to actionable once",
-  fn: async () => {
-    const deferred = loggedBody(
-      (await runTrack({ json: withPatched([]), exit: 1 })).log,
-    );
-    const r = await runTrack({ json: VULNERABLE, exit: 1 }, [
-      { number: 7, body: deferred },
-    ]);
-    assertEquals(r.code, 0, r.stderr);
-    assert(!r.log.includes("issue create"), r.log);
-    assertStringIncludes(r.log, "issue edit [7]");
-    assertStringIncludes(r.log, "issue comment [7]");
-    const body = loggedBody(r.log);
-    assertStringIncludes(body, `${MARKER_START} state="actionable"`);
-    assertStringIncludes(
-      body,
-      "- Patched versions published (cargo audit): >=0.6.14, <1.0.0; >=1.6.1",
-    );
-    const settled = await runTrack({ json: VULNERABLE, exit: 1 }, [
-      { number: 7, body },
-    ]);
-    assertEquals(settled.log, "");
-  },
+    "Issue #5717: a verified compatible fix promotes the same issue to actionable once",
+  fn: () =>
+    withTrack(async (env) => {
+      await env.run({ json: NO_FIX, exit: 1 });
+      await env.publish(SMALLVEC_INDEX, PUBLISHED);
+      const r = await env.run({ json: VULNERABLE, exit: 1 });
+      assertEquals(r.code, 0, r.stderr);
+      const issues = await env.issues();
+      assertEquals(issues.length, 1);
+      const [issue] = issues as [Issue];
+      assertEquals(issue.number, 1);
+      assertEquals(issue.state, "open");
+      assertStringIncludes(issue.body, `${MARKER_START} state="actionable"`);
+      assertStringIncludes(
+        issue.body,
+        "- Patched versions published (cargo audit): >=0.6.14, <1.0.0; >=1.6.1",
+      );
+      assertStringIncludes(
+        issue.body,
+        "- Fix suitability: suitable: 1.13.2 is published, not yanked and semver-compatible with every affected resolved version; an advisory-named fix is not held back by the minimum dependency age",
+      );
+      assertEquals(issue.comments.length, 1);
+      assertStringIncludes(issue.comments[0]!, "Confirm it is compatible");
+      // A settled issue is neither edited nor commented on again.
+      await env.run({ json: VULNERABLE, exit: 1 });
+      assertEquals(await env.issues(), issues);
+    }),
+});
+
+Deno.test({
+  name:
+    "Issue #5717: a fix that is yanked, incompatible or unpublished is not suitable",
+  fn: () =>
+    withTrack(async (env) => {
+      const state = async () => {
+        const [issue] = await env.issues();
+        return /state="([a-z]+)"/.exec(issue!.body)![1];
+      };
+      // Only 1.6.1 is a compatible fix, and it is yanked: deferred.
+      await env.publish(SMALLVEC_INDEX, [
+        ["1.6.0", false],
+        ["1.6.1", true],
+        ["2.0.0", false],
+      ]);
+      let r = await env.run({ json: VULNERABLE, exit: 1 });
+      assertEquals(r.code, 0, r.stderr);
+      assertEquals(await state(), "deferred");
+      assertStringIncludes(
+        (await env.issues())[0]!.body,
+        "no published, non-yanked patched version is semver-compatible",
+      );
+      assertEquals((await env.issues())[0]!.comments, []);
+      // 1.6.1 is released again: the same issue is promoted.
+      await env.publish(SMALLVEC_INDEX, PUBLISHED);
+      r = await env.run({ json: VULNERABLE, exit: 1 });
+      assertEquals(r.code, 0, r.stderr);
+      assertEquals(await state(), "actionable");
+      assertEquals((await env.issues())[0]!.comments.length, 1);
+      // Yanked afterwards, the 1.x fix is gone and the issue is deferred again.
+      await env.publish(SMALLVEC_INDEX, [
+        ["1.6.0", false],
+        ["1.6.1", true],
+        ["1.13.2", true],
+        ["2.0.0", false],
+      ]);
+      r = await env.run({ json: VULNERABLE, exit: 1 });
+      assertEquals(r.code, 0, r.stderr);
+      assertEquals(await state(), "deferred");
+      assertEquals((await env.issues()).length, 1);
+    }),
+});
+
+Deno.test({
+  name: "Issue #5717: a fix only in an incompatible major version is deferred",
+  fn: () =>
+    withTrack(async (env) => {
+      await env.publish(SMALLVEC_INDEX, PUBLISHED);
+      // The advisory's only fix is the incompatible 2.x line.
+      const r = await env.run({ json: withPatched([">=2.0.0"]), exit: 1 });
+      assertEquals(r.code, 0, r.stderr);
+      const [issue] = await env.issues();
+      assertStringIncludes(issue!.body, 'state="deferred"');
+      assertEquals(issue!.comments, []);
+    }),
+});
+
+Deno.test({
+  name:
+    "Issue #5717: an unknown fix is tracked separately, fails the run and never promotes or edits an issue",
+  fn: () =>
+    withTrack(async (env) => {
+      const unknown = async (
+        json: string,
+        message: string,
+      ) => {
+        const r = await env.run({ json, exit: 1 });
+        assertEquals(r.code, 1, r.stderr);
+        assertStringIncludes(r.stderr, message);
+      };
+      // No patched field at all is not a confirmed no-fix result.
+      await unknown(withPatched(undefined), "could not be determined");
+      let issues = await env.issues();
+      assertEquals(issues.length, 1);
+      assertStringIncludes(issues[0]!.body, 'state="unknown"');
+      assertStringIncludes(
+        issues[0]!.body,
+        "- Patched versions published (cargo audit): unknown",
+      );
+      assertStringIncludes(issues[0]!.body, "- Fix suitability: unknown:");
+      assert(!issues[0]!.body.includes('state="deferred"'));
+      // A range this workflow cannot read, and an index that does not answer,
+      // leave the existing issue alone and still fail.
+      await unknown(withPatched(["~1.6.1"]), "could not be determined");
+      await unknown(VULNERABLE, "could not be determined");
+      assertEquals(await env.issues(), issues);
+      // Once the fix can be verified the same issue is promoted.
+      await env.publish(SMALLVEC_INDEX, PUBLISHED);
+      const r = await env.run({ json: VULNERABLE, exit: 1 });
+      assertEquals(r.code, 0, r.stderr);
+      issues = await env.issues();
+      assertEquals(issues.length, 1);
+      assertStringIncludes(issues[0]!.body, 'state="actionable"');
+      assertEquals(issues[0]!.comments.length, 1);
+      // An unreadable index does not downgrade or edit it afterwards.
+      await env.publish(SMALLVEC_INDEX);
+      await unknown(VULNERABLE, "could not be determined");
+      assertEquals(await env.issues(), issues);
+    }),
 });
 
 Deno.test({
   name:
     "Issue #5717: duplicates close into the oldest issue and a fixed advisory closes",
-  fn: async () => {
-    const body = loggedBody(
-      (await runTrack({ json: withPatched([]), exit: 1 })).log,
-    );
-    const dup = await runTrack({ json: withPatched([]), exit: 1 }, [
-      { number: 9, body },
-      { number: 4, body },
-    ]);
-    assertEquals(dup.code, 0, dup.stderr);
-    assertStringIncludes(
-      dup.log,
-      "issue close [9] [--comment] [Duplicate of #4.] [--repo] [example/repo]",
-    );
-    assert(!dup.log.includes("issue close [4]"), dup.log);
-    assert(!dup.log.includes("issue create"), dup.log);
+  fn: () =>
+    withTrack(async (env) => {
+      await env.run({ json: NO_FIX, exit: 1 });
+      const body = (await env.issues())[0]!.body;
+      const dup = await env.seed(body);
+      const r = await env.run({ json: NO_FIX, exit: 1 });
+      assertEquals(r.code, 0, r.stderr);
+      let issues = await env.issues();
+      assertEquals(issues.length, 2);
+      assertEquals(issues[0]!.state, "open");
+      assertEquals(issues[0]!.comments, []);
+      assertEquals(issues[1]!.number, dup);
+      assertEquals(issues[1]!.state, "closed");
+      assertEquals(issues[1]!.comments, ["Duplicate of #1."]);
 
-    const other = body.replace(
-      'key="crates.io:smallvec"',
-      'key="npm:left-pad"',
-    );
-    const resolved = await runTrack({ json: CLEAN, exit: 0 }, [
-      { number: 4, body },
-      { number: 5, body: other },
-      { number: 6, body, login: "someone-else" },
-    ]);
-    assertEquals(resolved.code, 0, resolved.stderr);
-    assertStringIncludes(resolved.log, "issue close [4] ");
-    // Another ecosystem's tracker and a foreign author's issue stay open.
-    assert(!resolved.log.includes("issue close [5]"), resolved.log);
-    assert(!resolved.log.includes("issue close [6]"), resolved.log);
-  },
+      const other = await env.seed(
+        body.replace('key="crates.io:smallvec"', 'key="npm:left-pad"'),
+      );
+      const foreign = await env.seed(body, "someone-else");
+      const resolved = await env.run({ json: CLEAN, exit: 0 });
+      assertEquals(resolved.code, 0, resolved.stderr);
+      issues = await env.issues();
+      const byNumber = (n: number) => issues.find((i) => i.number === n)!;
+      assertEquals(byNumber(1).state, "closed");
+      assertEquals(byNumber(1).comments, [
+        "The advisory is no longer reported for this lockfile.",
+      ]);
+      // Another ecosystem's tracker and a foreign author's issue stay open.
+      assertEquals(byNumber(other).state, "open");
+      assertEquals(byNumber(foreign).state, "open");
+    }),
 });
 
 Deno.test({
   name:
     "Issue #5717: a marker from another author does not stand in for the tracker",
-  fn: async () => {
-    const body = loggedBody(
-      (await runTrack({ json: withPatched([]), exit: 1 })).log,
-    );
-    const r = await runTrack({ json: withPatched([]), exit: 1 }, [
-      { number: 6, body, login: "someone-else" },
-    ]);
-    assertEquals(r.code, 0, r.stderr);
-    assertEquals(r.log.match(/^issue create /gm)?.length, 1, r.log);
-  },
+  fn: () =>
+    withTrack(async (env) => {
+      await env.run({ json: NO_FIX, exit: 1 });
+      const body = (await env.issues())[0]!.body;
+      const fresh = await TrackEnv.create();
+      try {
+        await fresh.seed(body, "someone-else");
+        const r = await fresh.run({ json: NO_FIX, exit: 1 });
+        assertEquals(r.code, 0, r.stderr);
+        const issues = await fresh.issues();
+        assertEquals(issues.length, 2);
+        assertEquals(issues[0]!.author.login, "someone-else");
+        assertEquals(issues[1]!.author.login, "app/github-actions");
+        assertEquals(issues[1]!.state, "open");
+      } finally {
+        await fresh.dispose();
+      }
+    }),
+});
+
+Deno.test({
+  name:
+    "Issue #5717: a write GitHub rejects fails the tracking step and changes no issue",
+  fn: () =>
+    withTrack(async (env) => {
+      await env.rejectWrites(true);
+      let r = await env.run({ json: NO_FIX, exit: 1 });
+      assertEquals(r.code, 1);
+      assertStringIncludes(r.stderr, "writes are rejected");
+      assertEquals(await env.issues(), []);
+      await env.rejectWrites(false);
+      await env.run({ json: NO_FIX, exit: 1 });
+      const filed = await env.issues();
+      await env.rejectWrites(true);
+      await env.publish(SMALLVEC_INDEX, PUBLISHED);
+      r = await env.run({ json: VULNERABLE, exit: 1 });
+      assertEquals(r.code, 1);
+      r = await env.run({ json: CLEAN, exit: 0 });
+      assertEquals(r.code, 1);
+      assertEquals(await env.issues(), filed);
+    }),
+});
+
+Deno.test({
+  name:
+    "Issue #5717: the fake GitHub boundary rejects invocations the real CLI rejects",
+  fn: () =>
+    withTrack(async (env) => {
+      const gh = async (...args: string[]) => {
+        const out = await new Deno.Command(`${env.tmp}/bin/gh`, {
+          args,
+          stdin: "null",
+          stdout: "null",
+          stderr: "null",
+        }).output();
+        return out.code;
+      };
+      assertEquals(await gh("issue", "edit", "9", "--repo", "example/repo"), 1);
+      assertEquals(
+        await gh(
+          "issue",
+          "close",
+          "9",
+          "--comment",
+          "x",
+          "--repo",
+          "example/repo",
+        ),
+        1,
+      );
+      assertEquals(
+        await gh("issue", "create", "--title", "t", "--body", "b"),
+        1,
+      );
+      assertEquals(
+        await gh("issue", "frobnicate", "--repo", "example/repo"),
+        1,
+      );
+      assertEquals(await env.issues(), []);
+    }),
 });
 
 Deno.test({
   name: "Issue #5717: a failed or unreadable scan changes no tracking issue",
-  fn: async () => {
-    const body = loggedBody(
-      (await runTrack({ json: withPatched([]), exit: 1 })).log,
-    );
-    const tracked = [{ number: 4, body }];
-    const failed = await runTrack({ exit: 2 }, tracked);
-    assertEquals(failed.code, 1);
-    assertStringIncludes(failed.stderr, "could not scan the lockfile (exit 2)");
-    assertEquals(failed.log, "");
-    const unreadable = await runTrack({ json: "{}", exit: 1 }, tracked);
-    assertEquals(unreadable.code, 1);
-    assertStringIncludes(unreadable.stderr, "no readable result");
-    assertEquals(unreadable.log, "");
-    const obj = JSON.parse(VULNERABLE);
-    obj.vulnerabilities.list[0].package.name = "bad crate!";
-    const unsafe = await runTrack(
-      { json: JSON.stringify(obj), exit: 1 },
-      tracked,
-    );
-    assertEquals(unsafe.code, 1);
-    assertStringIncludes(unsafe.stderr, "not safe to write into an issue");
-    assertEquals(unsafe.log, "");
-  },
+  fn: () =>
+    withTrack(async (env) => {
+      await env.run({ json: NO_FIX, exit: 1 });
+      const filed = await env.issues();
+      const failed = await env.run({ exit: 2 });
+      assertEquals(failed.code, 1);
+      assertStringIncludes(
+        failed.stderr,
+        "could not scan the lockfile (exit 2)",
+      );
+      const unreadable = await env.run({ json: "{}", exit: 1 });
+      assertEquals(unreadable.code, 1);
+      assertStringIncludes(unreadable.stderr, "no readable result");
+      const obj = JSON.parse(VULNERABLE);
+      obj.vulnerabilities.list[0].package.name = "bad crate!";
+      const unsafe = await env.run({ json: JSON.stringify(obj), exit: 1 });
+      assertEquals(unsafe.code, 1);
+      assertStringIncludes(unsafe.stderr, "not safe to write into an issue");
+      assertEquals(await env.issues(), filed);
+    }),
 });
 
 Deno.test("Issue #5717: only the scheduled track job can write issues", () => {

@@ -132,13 +132,20 @@ Behaviour of each job:
   advisory. The template's scheduled `track` job (the only one with
   `issues: write`) tracks every advisory in the lockfile when a scheduled run's scan succeeds, so
   exposure a pull request passes is tracked at that run: it files one issue per advisory and crate
-  under the same `vibe-advisory-track` marker, updates it, promotes it to
-  `actionable` when `cargo audit` lists a patched version, closes a duplicate
-  into the oldest issue and closes an issue whose advisory is gone. It trusts
+  under the same `vibe-advisory-track` marker, updates it, closes a duplicate
+  into the oldest issue and closes an issue whose advisory is gone. It assesses
+  each fix: a patched version `cargo audit` lists must be published and not
+  yanked in the crates.io sparse index and semver-compatible with every
+  affected resolved version, and then the issue is `actionable` and a
+  promotion comment is added once; no listed patched version, or none that is
+  compatible and not yanked, is `deferred`. An advisory-named fix is not held
+  back by the minimum dependency age (Issue #5878). A missing or unreadable
+  patched list, a range the template cannot read, or an index that does not
+  answer is `unknown`, kept apart from `deferred`: the issue is created if
+  absent, an existing one is left as it is, and the run fails. It trusts
   only issues by `app/github-actions`, `github-actions[bot]` or
   `github-actions`, and changes nothing when the scan fails or is unreadable. It
-  records the patched versions `cargo audit` lists, not their minimum age or
-  yanked status, and names no remediation deadline. A newly disclosed advisory
+  names no remediation deadline. A newly disclosed advisory
   is tracked at the next scheduled run (weekly), not at the pull request.
 - A retained yanked crate is qualified as described under
   [Retained yanked crates](#retained-yanked-crates), but its tracked registry

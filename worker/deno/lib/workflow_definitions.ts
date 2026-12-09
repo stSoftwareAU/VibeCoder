@@ -716,8 +716,13 @@ ${CHECKOUT_NO_CREDENTIALS}
       # that issue (never a second one), a patched version appearing promotes
       # it to actionable, a duplicate is closed, and an advisory no longer
       # found closes its issue. A failed or unreadable scan changes nothing.
-      # Fix suitability is the cargo-audit list of patched versions; whether
-      # one is yanked or too young is checked when it is adopted.
+      # An issue is actionable only when a patched version cargo audit lists is
+      # published and not yanked (crates.io sparse index) and is semver-
+      # compatible with every affected resolved version. An advisory-named fix
+      # is not held back by the minimum dependency age (Issue #5878). No listed
+      # patched version is deferred; a missing or unreadable patched list, or
+      # an index that does not answer, is unknown: the issue is created, an
+      # existing one is left as it is, and the run fails.
       - name: Track advisories
         env:
           GH_TOKEN: \${{ github.token }}
@@ -753,10 +758,11 @@ ${CHECKOUT_NO_CREDENTIALS}
                     + ((.[0].advisory.aliases // []) | map(select(alias)))
                     | unique | .[0:6]),
                   versions: (map(.package.version) | unique),
-                  patched: ((.[0].versions.patched // [])
-                    | map(select(type == "string")
-                      | gsub("[^A-Za-z0-9.<>=, +*^~_-]"; ""))
-                    | map(select(length > 0)))
+                  patched: (.[0].versions.patched
+                    | if type == "array" and all(.[]; type == "string")
+                      then map(gsub("[^A-Za-z0-9.<>=, +*^~_-]"; ""))
+                        | if all(.[]; length > 0) then . else null end
+                      else null end)
                 })
               | if all(.[]; (.id | alias) and (.crate | ident)
                   and all(.versions[]; ident))
@@ -764,6 +770,53 @@ ${CHECKOUT_NO_CREDENTIALS}
             echo "::error::a cargo audit value is not safe to write into an issue; no tracking issue was changed" >&2
             exit 1
           fi
+          # Published, non-yanked versions of each crate that lists a patched
+          # version, from the crates.io sparse index. A crate whose index does
+          # not answer or is unreadable has no entry, so its fix is unknown.
+          registry='{}'
+          for crate in $(printf '%s' "$groups" | jq -r '[.[] | select((.patched // []) | length > 0) | .crate | ascii_downcase] | unique[]'); do
+            case \${#crate} in
+              1) path="1/$crate" ;;
+              2) path="2/$crate" ;;
+              3) path="3/\${crate:0:1}/$crate" ;;
+              *) path="\${crate:0:2}/\${crate:2:2}/$crate" ;;
+            esac
+            if list="$(curl --fail --silent --show-error --location --max-time 30 "https://index.crates.io/$path" |
+                jq -sce 'if length > 0 and all(.[]; (.vers | type == "string") and (.yanked | type == "boolean")) then [.[] | select(.yanked == false) | .vers] else error("unreadable index") end')"; then
+              registry="$(printf '%s' "$registry" | jq -c --arg c "$crate" --argjson l "$list" '.[$c] = $l')"
+            else
+              echo "::warning::the crates.io index gave no readable versions of $crate; its fix is unknown" >&2
+            fi
+          done
+          groups="$(printf '%s' "$groups" | jq -c --argjson registry "$registry" '
+            def ver: if type == "string" and test("^[0-9]{1,9}\\\\.[0-9]{1,9}\\\\.[0-9]{1,9}$") then split(".") | map(tonumber) else null end;
+            def comp: gsub("\\\\s"; "");
+            def cre: "^(?<op>>=|<=|>|<|=|\\\\^)?(?<n>[0-9]{1,9}\\\\.[0-9]{1,9}\\\\.[0-9]{1,9})$";
+            def readable: all(split(",")[]; comp | test(cre));
+            def sat($v; $c): ($c | comp | capture(cre)) as $m | ($m.n | ver) as $b
+              | if $m.op == ">=" then $v >= $b elif $m.op == ">" then $v > $b
+                elif $m.op == "<=" then $v <= $b elif $m.op == "<" then $v < $b
+                elif $m.op == "=" then $v == $b
+                else $v >= $b and $v < (if $b[0] > 0 then [$b[0] + 1, 0, 0]
+                  elif $b[1] > 0 then [0, $b[1] + 1, 0] else [0, 0, $b[2] + 1] end) end;
+            def inrange($v; $r): all($r | split(",")[]; sat($v; .));
+            def compat($a; $c): if $a[0] > 0 then $c[0] == $a[0]
+              elif $a[1] > 0 then $c[0] == 0 and $c[1] == $a[1] else $c == $a end;
+            def assess:
+              if .patched == null then {state: "unknown", note: "cargo audit gave no readable list of patched versions"}
+              elif (.patched | length) == 0 then {state: "deferred", note: "cargo audit lists no patched version, so there is no fix to adopt yet"}
+              elif ((all(.patched[]; readable) and all(.versions[]; ver != null)) | not) then {state: "unknown", note: "a patched range or an affected version is not one this workflow can read"}
+              elif $registry[.crate | ascii_downcase] == null then {state: "unknown", note: "the crates.io index did not answer, so no fix can be verified"}
+              else . as $g
+                | [$g.versions[] | (ver) as $av
+                  | [$registry[$g.crate | ascii_downcase][] | (ver) as $cv
+                    | select($cv != null and $cv > $av and compat($av; $cv)
+                      and any($g.patched[]; inrange($cv; .)))]] as $per
+                | if all($per[]; length > 0)
+                  then {state: "actionable", fixes: ([$per[] | max_by(ver)] | unique)}
+                  else {state: "deferred", note: "no published, non-yanked patched version is semver-compatible with every affected resolved version"} end
+              end;
+            map(. + {fix: assess})')"
           issues="$(issue list --state open --limit 1000 --json number,body,author)"
           if [ "$(printf '%s' "$issues" | jq 'length')" -ge 1000 ]; then
             echo "::error::too many open issues to find the tracking issues; no tracking issue was changed" >&2
@@ -784,7 +837,7 @@ ${CHECKOUT_NO_CREDENTIALS}
                   first: $m.first}]')"
           actions="$(jq -nc --argjson groups "$groups" --argjson tracked "$tracked" --arg today "$today" '
             def key: "crates.io:" + .crate;
-            def state: if (.patched | length) > 0 then "actionable" else "deferred" end;
+            def state: .fix.state;
             def matches($g; $t):
               $t.key == ($g | key) and ($g.aliases | any(. as $x | $t.aliases | any(. == $x)));
             def body($first): [
@@ -792,8 +845,8 @@ ${CHECKOUT_NO_CREDENTIALS}
               "- Advisory aliases: " + (.aliases | join(", ")),
               "- Dependency: " + key,
               "- Affected resolved versions: " + (.versions | join(", ")),
-              "- Patched versions published (cargo audit): " + (if (.patched | length) > 0 then (.patched | join("; ")) else "none" end),
-              "- Fix suitability: " + (if state == "actionable" then "a patched version is published; confirm it is compatible, not yanked and outside the minimum-age window before adopting it" else "deferred: no patched version is published, so there is no fix to adopt yet (a tracked risk; pull requests keep passing while exposure is unchanged)" end),
+              "- Patched versions published (cargo audit): " + (if .patched == null then "unknown" elif (.patched | length) > 0 then (.patched | join("; ")) else "none" end),
+              "- Fix suitability: " + (if state == "actionable" then "suitable: " + (.fix.fixes | join(", ")) + " is published, not yanked and semver-compatible with every affected resolved version; an advisory-named fix is not held back by the minimum dependency age" elif state == "deferred" then "deferred: " + .fix.note + " (a tracked risk; pull requests keep passing while exposure is unchanged)" else "unknown: " + .fix.note + "; the scheduled run fails until this is determined" end),
               "- First seen: " + $first,
               "- Next review: every scheduled run of this workflow",
               "- Remediation deadline: none defined by this workflow"
@@ -804,7 +857,8 @@ ${CHECKOUT_NO_CREDENTIALS}
                   {op: "create", title: ("Dependency advisory " + $g.id + " in " + ($g | key)), body: ($g | body($today))}
                 else
                   $m[0] as $k | ($g | body($k.first)) as $new
-                  | (if $k.state != ($g | state) and ($g | state) == "actionable"
+                  | (if ($g | state) == "unknown" then empty
+                    elif $k.state != ($g | state) and ($g | state) == "actionable"
                       then {op: "promote", number: $k.number, body: $new}
                     elif ($k.body | gsub("\\r"; "") | rtrimstr("\\n")) != $new
                       then {op: "update", number: $k.number, body: $new}
@@ -836,6 +890,10 @@ ${CHECKOUT_NO_CREDENTIALS}
                 exit 1 ;;
             esac
           done <<< "$actions"
+          if printf '%s' "$groups" | jq -e 'any(.[]; .fix.state == "unknown")' >/dev/null; then
+            echo "::error::the fix for an advisory could not be determined; its tracking issue was not promoted or closed" >&2
+            exit 1
+          fi
 `,
 };
 
