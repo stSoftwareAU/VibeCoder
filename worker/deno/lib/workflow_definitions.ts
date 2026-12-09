@@ -41,6 +41,21 @@ import { pinnedAction, SEMGREP_IMAGE } from "./pinned_actions.ts";
 const PULL_REQUEST_BRANCHES = "[Develop, main, milestone/*]";
 
 /**
+ * `pull_request` activity types for the dependency-audit templates
+ * (`cargo-audit`, `npm-audit`, `java-dependency-check`).
+ *
+ * GitHub's default types (opened, synchronize, reopened) leave out
+ * `ready_for_review`, so a pull request opened as a draft and later marked
+ * ready kept only the advisory result of its draft-time run, however old.
+ * Listing it gives every non-draft pull request a fresh audit when it becomes
+ * release-bound, unchanged lockfile included (Issue #5717). Drafts are still
+ * audited rather than skipped: a skipped job reports success and could
+ * satisfy a required check before the ready-time run starts.
+ */
+const PULL_REQUEST_AUDIT_TYPES =
+  "[opened, synchronize, reopened, ready_for_review]";
+
+/**
  * Cancelling concurrency group (audit check #4). Only the latest run for a
  * given ref matters, so cancellation stops rapid pushes — or overlapping
  * scheduled runs — spawning parallel, redundant work.
@@ -457,6 +472,7 @@ const cargoAudit: WorkflowSpec = {
 
 on:
   pull_request:
+    types: ${PULL_REQUEST_AUDIT_TYPES}
     branches: ${PULL_REQUEST_BRANCHES}
   schedule:
     - cron: "0 6 * * 1"
@@ -1161,6 +1177,7 @@ const npmAudit: WorkflowSpec = {
 
 on:
   pull_request:
+    types: ${PULL_REQUEST_AUDIT_TYPES}
     branches: ${PULL_REQUEST_BRANCHES}
   schedule:
     - cron: "0 6 * * 1"
@@ -1280,6 +1297,7 @@ const javaDependencyCheck: WorkflowSpec = {
 
 on:
   pull_request:
+    types: ${PULL_REQUEST_AUDIT_TYPES}
     branches: ${PULL_REQUEST_BRANCHES}
   schedule:
     - cron: "0 6 * * 1"

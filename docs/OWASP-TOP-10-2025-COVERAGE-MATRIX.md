@@ -42,7 +42,7 @@ work (see [Maintenance](#maintenance)).
 
 | Template | Prompt directory | Security relevance |
 | --- | --- | --- |
-| `alert_feed` | `prompts/alert_feed/` | Files one issue per new high/critical Dependabot / code-scanning alert — A03 supply chain, A02 misconfiguration |
+| `alert_feed` | `prompts/alert_feed/` | Files one issue per new Dependabot alert (any severity) and per new high/critical code-scanning alert — A03 supply chain, A02 misconfiguration |
 | `bash_script_refs` | `prompts/bash_script_refs/` | Native scan for referenced-but-missing shell scripts — hygiene, not a security class |
 | `bash_syntax_audit` | `prompts/bash_syntax_audit/` | Verifies per-repo `bash -n` + ShellCheck CI gates (weakly A05: ShellCheck flags injection-prone quoting) |
 | `documentation_audit` | `prompts/documentation_audit/` | Prose-documentation hygiene — not a security audit |

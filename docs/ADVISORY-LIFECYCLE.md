@@ -87,6 +87,12 @@ Behaviour of each job:
   `--minimum-age-hours 24` arrives as a number. Both commands accept a number
   or a string for `--minimum-age-hours`, `--cargo-minimum-age-hours` and
   `--review-interval-hours`, and refuse any other type naming the flag.
+- The fleet `cargo-audit`, `npm-audit` and `java-dependency-check` templates,
+  and VibeCoder's own `cargo-audit.yml`, run on `ready_for_review` as well as
+  GitHub's default pull request types. A draft marked ready is then audited
+  afresh, unchanged lockfile included, instead of keeping its draft-time
+  result. A draft is still audited, not skipped, because a skipped job reports
+  success to a required check.
 
 ### Least privilege
 
@@ -104,8 +110,9 @@ Behaviour of each job:
 
 ### Not done yet
 
-- The Dependabot alert feed does not feed this lifecycle: it reads high and
-  critical alerts only, and files its own `alert-feed` issue for any alert the
+- The Dependabot alert feed does not feed this lifecycle: it reads every open
+  alert at any of the four severities (low, medium, high, critical), and still
+  files its own `alert-feed` issue for any alert the
   lifecycle does not track. Only OSV (and `deno audit` on the schedule) feed the
   lifecycle.
 - VibeCoder itself has no `Cargo.lock`, so its own workflows list only the two
