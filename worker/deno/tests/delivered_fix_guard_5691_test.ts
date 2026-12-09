@@ -1952,3 +1952,59 @@ Deno.test("a comment naming the old binding above a line binding another name is
     { "src/timeouts.ts": "export const TIMEOUT_MS = 5000;\n" },
   );
 });
+
+/** A milestone history the guard refuses, run through the guard and the gate wrapper. */
+async function assertWrappedRegressed(
+  steps: Parameters<typeof buildMilestone>[1],
+  seed: Record<string, string>,
+  path: string,
+): Promise<void> {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(dir, steps, seed);
+    const outcome = expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "regressed",
+    );
+    assertEquals(
+      findingOf(outcome.findings, "restores-obsolete-value", path).value,
+      "5000",
+    );
+    const verdict = await withDeliveredFixGuard(stubGate(PASSED).gate, {
+      git: realGit(dir),
+      sinceRef,
+      baseRef: "main",
+    })(dir);
+    assertEquals(verdict.status, "failed");
+  });
+}
+
+Deno.test("a TypeScript binding of the fix's name wrapped above the obsolete value is regressed (Issue #5851 review)", async () => {
+  await assertWrappedRegressed(
+    [
+      BRANCH_ADDS(
+        "src/poll.ts",
+        "export const TIMEOUT_MS =\n  5000;\n",
+      ),
+      {
+        onMain: true,
+        subject: "Raise the shared timeout (Issue #2)",
+        date: "2026-01-10T09:00:00Z",
+        files: { "src/timeouts.ts": "export const TIMEOUT_MS = 8000;\n" },
+      },
+    ],
+    { "src/timeouts.ts": "export const TIMEOUT_MS = 5000;\n" },
+    "src/poll.ts",
+  );
+});
+
+Deno.test("a YAML binding of the fix's name wrapped above the obsolete value is regressed (Issue #5851 review)", async () => {
+  await assertWrappedRegressed(
+    [BRANCH_ADDS("config/b.yaml", "timeout:\n  5000\n"), TIMEOUT_FIX_STEP],
+    { "config/a.yaml": "timeout: 5000\n" },
+    "config/b.yaml",
+  );
+});

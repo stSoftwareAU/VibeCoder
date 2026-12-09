@@ -3626,8 +3626,13 @@ base tip changed since the branch's merge base with it (the
   never makes another recording's value a finding. Such a key still matches an
   added line when the fix's source line bound the same name
   (`TIMEOUT_MS = 5000` changed, `"TIMEOUT_MS": 5000` re-added in a `.json`
-  file), which is the one new refusal: a recorded-data file the base passes is
-  refused there, and no other recorded-data tree the base passes is.
+  file): a recorded-data tree the base passes is refused there, and no other
+  recorded-data tree the base passes is. The wrapped-binding read applies to
+  every file type, not only JSON, so it also refuses non-data trees the base
+  passes: the base changes `export const TIMEOUT_MS = 5000;` to `8000`, and the
+  branch adds `export const TIMEOUT_MS =` above `5000;` in another TypeScript
+  file (or `timeout:` above `5000` in YAML) is now refused for that
+  non-distinctive value.
   In a recorded-data file (`.json`, `.jsonl`, `.ndjson`, `.csv`, `.tsv`) a
   distinctive value also needs one of those contract matches, because recorded
   market or API data holds many numbers and a distinctive value recurs in it by

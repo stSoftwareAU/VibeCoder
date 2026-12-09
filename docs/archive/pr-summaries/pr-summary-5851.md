@@ -54,9 +54,13 @@ Closes #5851.
   `src/timeouts.ts`). A key on a removed line of a recorded-data file is a field
   name the fix does not own, so `"volume"`, `"quantity"` or `"open"` in a
   recording the base re-recorded names nothing. Trees the base passes that are
-  now refused: a quoted key matching a binding in the fix's source line (the
-  `TIMEOUT_MS` case, which refuses a `.json` recorded-data tree); no other
-  recorded-data tree is newly refused.
+  now refused: (1) a quoted key matching a binding in the fix's source line
+  (the `TIMEOUT_MS` case, which refuses a `.json` recorded-data tree); no other
+  recorded-data tree is newly refused. (2) A wrapped binding in any file type:
+  the wrapped read (`wrappedIdentifiersOf`) is not limited to JSON, so
+  `export const TIMEOUT_MS =` above `5000;` in a TypeScript file, or `timeout:`
+  above `5000` in YAML, is refused for a non-distinctive value when the base
+  changed that name's binding in another file. The base passed both.
 - Assumption: a stale CSV golden with no names and no restated line is no longer
   reported. CSV rows carry no binding the guard can tie to the fix, and
   reporting every coincidental CSV number is the fault this issue records.
@@ -156,13 +160,18 @@ existing test was edited.
   above `export const POLL_MS = 5000;`. All five were red on the previous head
   (`regressed`/`failed`); the wrapped-key regressions above stay
   `regressed`/`failed`.
+- `a TypeScript binding of the fix's name wrapped above the obsolete value is regressed (Issue #5851 review)`
+  and `a YAML binding of the fix's name wrapped above the obsolete value is regressed (Issue #5851 review)`
+  (PR #5868 verifier finding): each run through `checkDeliveredFixes`
+  (`regressed`, value `5000`) and `withDeliveredFixGuard` (`failed`), pinning
+  the wrapped-binding refusal outside JSON that the docs now name.
 - The unchanged test
   `a clean merge restoring the obsolete value through another file is regressed`
   keeps a distinctive value in a source file reported.
 - `deno test -A` over the ten delivered-fix suites
   (`worker/deno/tests/*delivered_fix*_5691_test.ts`) and the resolution-gate and
   milestone-gate suites (`milestone_resolution_gate_test.ts`,
-  `milestone_gate_wedge_test.ts`): 245 passed, 0 failed on this head.
+  `milestone_gate_wedge_test.ts`): 247 passed, 0 failed on this head.
   `deno fmt`, `deno lint` and `deno check` on the changed files passed.
 - `QUOTED_KEY_VALUE` has no overlapping quantifiers (`\s*:\s*"?` is split by a
   literal colon), like its sibling patterns; no hostile-input case was added.
