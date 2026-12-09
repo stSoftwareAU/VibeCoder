@@ -53,9 +53,8 @@ Canonical guides — link, do not restate:
    workflow that passes a zero or lowered minimum age, or a
    `minimumReleaseAge: "0"` rule left standing — because minimum
    release age is a selection rule for routine bumps. Its exceptions
-   are a security fix (the release an advisory names as the fix, or
-   a replacement for a yanked release), which is adopted at once,
-   and a maintainer-authorised override. Flag a quarantine that
+   are a security fix (the release an advisory names as the fix),
+   which is adopted at once, and a maintainer-authorised override. Flag a quarantine that
    holds back security fixes too.
 6. **Error handling / logging / observability posture.** A library
    surfaces structured errors (no string-typed errors crossing

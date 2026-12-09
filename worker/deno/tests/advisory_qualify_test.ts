@@ -145,7 +145,7 @@ Deno.test("unchanged unfixable exposure passes and is reported as a tracked risk
     r.message,
     [
       "advisory-qualify verdict: pass",
-      `tracked risk (passes, not a clean scan): npm:lodash ${GHSA} 4.17.20 — no suitable fix: no-patch, candidate none published n/a`,
+      `tracked risk (passes, not a clean scan): npm:lodash ${GHSA} 4.17.20 — no suitable fix: no-patch, candidate none published n/a, eligible n/a`,
     ].join("\n"),
   );
 });
@@ -187,8 +187,8 @@ Deno.test("a too-young advisory fix is suitable with or without an exclude in th
       OPTIONS,
       makeDeps(files(config), fakeOsv(HITS, 200, FIXABLE_VULN), {}, times),
     );
-  // The quarantine guards routine bumps, not a CVE fix, so the fix is
-  // actionable at once and no manual override is needed.
+  // The quarantine guards routine bumps, not a CVE fix, so the fix the
+  // advisory names is actionable at once and no manual override is needed.
   const youngMessage = [
     "advisory-qualify verdict: pass",
     `tracked risk (passes, not a clean scan): npm:lodash ${GHSA} 4.17.20 — suitable fix 4.17.21 available, not yet due — no remediation deadline is defined by policy; the tracking issue is promoted to actionable`,
@@ -1075,7 +1075,7 @@ Deno.test("a yanked crate retained unchanged with no newer version passes as a t
     r.message,
     [
       "advisory-qualify verdict: pass",
-      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: no-patch, candidate none published n/a, recheck 2026-12-10T00:00:00.000Z",
+      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: no-patch, candidate none published n/a, eligible n/a, recheck 2026-12-10T00:00:00.000Z",
     ].join("\n"),
   );
 });
@@ -1139,6 +1139,7 @@ Deno.test("a retained yanked crate whose checksum differs from the index fails a
 
 const ONE_HOUR_AGO = "2026-12-02T23:00:00.000Z";
 const TWENTY_FIVE_HOURS_AGO = "2026-12-01T23:00:00.000Z";
+const YANKED_PASS_HEADER = "advisory-qualify verdict: pass";
 
 Deno.test("a yanked crate retained at different Cargo.lock checksums on the base and the candidate fails identity", async () => {
   const OTHER_CKSUM = "f".repeat(64);
@@ -1166,7 +1167,7 @@ Deno.test("a yanked crate retained at different Cargo.lock checksums on the base
   });
 });
 
-Deno.test("a yanked crate's replacement need not wait out the minimum age: young or old, it fails naming the replacement", async () => {
+Deno.test("a yanked crate's replacement is judged by the configured minimum age: too young is tracked, old enough fails", async () => {
   const text = cargoLock([SMALLVEC]);
   const files = {
     "base/Cargo.lock": text,
@@ -1182,12 +1183,14 @@ Deno.test("a yanked crate's replacement need not wait out the minimum age: young
     retentionDeps(files, YANKED_SMALLVEC, listing(ONE_HOUR_AGO)),
   );
   assertEquals(young, {
-    success: false,
+    success: true,
     message: [
-      "advisory-qualify verdict: fail",
-      "failure: retained yanked crates.io:smallvec@1.6.0 has an eligible replacement 1.6.1 published 2026-12-02T23:00:00.000Z: update to it",
+      YANKED_PASS_HEADER,
+      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: too-young, candidate 1.6.1 published 2026-12-02T23:00:00.000Z, eligible 2026-12-03T23:00:00.000Z, recheck 2026-12-03T23:00:00.000Z",
     ].join("\n"),
   });
+  // 25 hours old clears a 24-hour minimum, so it fails naming 1.6.1; the same
+  // replacement is still too young under 48 hours, so it is tracked instead.
   const eligible = await runAdvisoryQualify(
     { ...CARGO_OPTIONS, minimumAgeHours: "24", manifests: "cand/Cargo.toml" },
     retentionDeps(files, YANKED_SMALLVEC, listing(TWENTY_FIVE_HOURS_AGO)),
@@ -1203,7 +1206,13 @@ Deno.test("a yanked crate's replacement need not wait out the minimum age: young
     { ...CARGO_OPTIONS, minimumAgeHours: "48", manifests: "cand/Cargo.toml" },
     retentionDeps(files, YANKED_SMALLVEC, listing(TWENTY_FIVE_HOURS_AGO)),
   );
-  assertEquals(longer, eligible);
+  assertEquals(longer, {
+    success: true,
+    message: [
+      YANKED_PASS_HEADER,
+      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: too-young, candidate 1.6.1 published 2026-12-01T23:00:00.000Z, eligible 2026-12-03T23:00:00.000Z, recheck 2026-12-03T23:00:00.000Z",
+    ].join("\n"),
+  });
 });
 
 Deno.test("a candidate that adds a new dependency path to a retained yanked crate fails as new exposure", async () => {

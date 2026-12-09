@@ -1,17 +1,20 @@
 /**
- * Suitable-fix selection (Issue #5717).
+ * Suitable-fix selection under the repository's minimum dependency age (Issue #5717).
  *
- * Every candidate is a version an advisory names as its fix, or a replacement
- * for a yanked release. Those are security fixes, so the repository's minimum
- * dependency age does not hold them back: the quarantine guards against
- * supply-chain attacks on routine bumps, not against closing a known
- * vulnerability. An aged candidate is still preferred, and `via` records
- * whether the chosen one cleared the age or was adopted inside it.
+ * When the candidates are the versions an advisory names as its fix
+ * (`advisoryFixes`), a compatible one still inside the minimum age is suitable
+ * as a security fix: the quarantine guards routine bumps against supply-chain
+ * attacks, not the fix for a known vulnerability. An aged fix is still
+ * preferred. Other candidates (for example replacements for a yanked release,
+ * where the publisher controls the yank) still wait out the minimum age.
  *
  * Pure: no I/O and no env reads.
  */
 
-import { clearsMinimumAge } from "./tool_release_age.ts";
+import {
+  clearsMinimumAge,
+  minimumAgeEligibleAtMs,
+} from "./tool_release_age.ts";
 
 export interface PatchCandidate {
   version: string;
@@ -26,6 +29,8 @@ export interface SuitabilityInput {
   /** The repository's own configured minimum; null or 0 means none. */
   minimumAgeHours: number | null;
   now: Date;
+  /** True when every candidate is a fixed version an advisory names. */
+  advisoryFixes?: boolean;
 }
 
 export type FixSuitability =
@@ -37,9 +42,10 @@ export type FixSuitability =
   }
   | {
     kind: "no-suitable-fix";
-    reason: "no-patch" | "incompatible";
+    reason: "no-patch" | "too-young" | "incompatible";
     candidate: string | null;
     candidatePublishedAt: string | null;
+    eligibleAt: string | null;
   }
   | { kind: "unknown"; reason: string };
 
@@ -81,7 +87,7 @@ function verdictFor(
   return clearsMinimumAge(ms, nowMs, minHours) ? "eligible" : "young";
 }
 
-/** Picks the fix to adopt, preferring one past the minimum age, or explains why none is suitable. */
+/** Picks the fix the repository's minimum dependency age allows, or explains why none is suitable. */
 export function assessFixSuitability(input: SuitabilityInput): FixSuitability {
   const { patchStatus, candidates, minimumAgeHours, now } = input;
   if (
@@ -103,6 +109,7 @@ export function assessFixSuitability(input: SuitabilityInput): FixSuitability {
         reason: "no-patch",
         candidate: null,
         candidatePublishedAt: null,
+        eligibleAt: null,
       };
   }
   if (candidates.length === 0) {
@@ -136,19 +143,29 @@ export function assessFixSuitability(input: SuitabilityInput): FixSuitability {
     };
   }
 
-  // A security fix need not wait out the quarantine: adopt the soonest
-  // published young one rather than report the advisory as unfixable.
   const young = pick("young");
   if (young.length > 0) {
     const soonest = young.reduce((
       a,
       b,
     ) => (publishedMs(b) < publishedMs(a) ? b : a));
+    if (input.advisoryFixes === true) {
+      return {
+        kind: "suitable",
+        version: soonest.version,
+        publishedAt: soonest.publishedAt,
+        via: "security-fix",
+      };
+    }
     return {
-      kind: "suitable",
-      version: soonest.version,
-      publishedAt: soonest.publishedAt,
-      via: "security-fix",
+      kind: "no-suitable-fix",
+      reason: "too-young",
+      candidate: soonest.version,
+      candidatePublishedAt: soonest.publishedAt,
+      eligibleAt: new Date(
+        minimumAgeEligibleAtMs(publishedMs(soonest), minHours),
+      )
+        .toISOString(),
     };
   }
 
@@ -158,5 +175,6 @@ export function assessFixSuitability(input: SuitabilityInput): FixSuitability {
     reason: "incompatible",
     candidate: c.version,
     candidatePublishedAt: c.publishedAt,
+    eligibleAt: null,
   };
 }

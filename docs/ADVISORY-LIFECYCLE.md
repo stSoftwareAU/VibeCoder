@@ -143,11 +143,12 @@ Behaviour of each job:
   parent's table that never names the pin needs no such record.
 - `Cargo.lock` records no features, so feature changes are not compared.
 - There is no numerical remediation deadline, because the policy defines none.
-- A fix still inside the minimum age is not held back: every candidate is a
-  version an advisory names as its fix (or, for a retained yanked crate, a
-  replacement for the yanked release), and the quarantine guards routine bumps
-  only. Such a candidate is `suitable` with `via: "security-fix"`, so its
-  tracking issue is actionable at once.
+- An advisory fix still inside the minimum age is not held back: every OSV
+  candidate is a version the advisory names as its fix, and the quarantine
+  guards routine bumps only. Such a candidate is `suitable` with
+  `via: "security-fix"`, so its tracking issue is actionable at once. A
+  replacement for a retained yanked crate is not an advisory fix and still
+  waits out the minimum age, because the publisher controls the yank.
 
 The modules live in `worker/deno/lib/`. All I/O is injected: the OSV scanner
 receives its network access as dependencies, `crates_sparse_index.ts` receives
@@ -158,7 +159,7 @@ other modules do no I/O and read no environment.
 | Module                            | Responsibility                                                                      |
 | --------------------------------- | ----------------------------------------------------------------------------------- |
 | `advisory_identity.ts`            | Advisory id normalisation, the `ecosystem:package` key, cross-feed grouping         |
-| `advisory_fix_suitability.ts`     | Chooses the fix to adopt, preferring one past the minimum age                       |
+| `advisory_fix_suitability.ts`     | Chooses the fix that the repository's minimum dependency age allows                 |
 | `advisory_lifecycle.ts`           | Tracking-issue marker, body, reconciliation and merge qualification                 |
 | `advisory_qualify.ts`             | `advisory-qualify` command: scans base and candidate locks, reports verdict         |
 | `advisory_track.ts`               | `advisory-track` command: reconciles scans with tracking issues via `gh`            |
@@ -169,7 +170,7 @@ other modules do no I/O and read no environment.
 | `advisory_introduced_packages.ts` | Fails new versions too young (unless a security fix), yanked or unconfirmable       |
 | `advisory_yanked_retention.ts`    | Retained yanked crates.io pins: identity, replacement search, tracked risk          |
 | `crates_sparse_index.ts`          | Reads each crate's checksum and yanked flag from the crates.io sparse index         |
-| `quarantine_exemption.ts`         | Lets an advisory-named fix or a yanked-release replacement skip the minimum age     |
+| `quarantine_exemption.ts`         | Lets a version an advisory names as its fix skip the minimum age                    |
 
 ## Identity and cross-feed aliasing
 
@@ -219,26 +220,32 @@ The rules run in this order, and the first that applies decides:
 5. A candidate whose compatibility is unknown, or whose publication date is
    unknown while a minimum applies, gives `unknown`. This check precedes rule 6,
    so an indeterminate candidate is never reported as a no-fix result.
-6. Compatible candidates that are too young are security fixes, which the
-   quarantine does not hold back. The soonest published one is `suitable` with
-   `via: "security-fix"`.
+6. Compatible candidates that are too young give `no-suitable-fix` with
+   `reason: "too-young"`. The result names the soonest such candidate and sets
+   `eligibleAt` to its publication time plus the minimum age. When the
+   candidates are an advisory's own fixed versions (`advisoryFixes`, which the
+   OSV scan sets), the soonest is instead `suitable` with
+   `via: "security-fix"`: the quarantine does not hold back a CVE fix.
 7. Otherwise every remaining candidate is incompatible. The result is
-   `no-suitable-fix` with `reason: "incompatible"` and the newest such
-   candidate.
+   `no-suitable-fix` with `reason: "incompatible"`, the newest such candidate,
+   and `eligibleAt: null`.
 
-A `deno.json` exclude glob still reaches this module as a 0-hour minimum
-through `minimumAgeResolverFromConfig`, so an excluded package's young patch
-counts as `via: "age-eligible"` under rule 4. `advisory-qualify` reads the
+The emergency override is not an input of `assessFixSuitability`. It is the
+documented `deno.json` exclude glob (see
+[the emergency dependency override](security-advisory-triage.md#emergency-dependency-override)).
+That glob reaches this module as a 0-hour minimum through
+`minimumAgeResolverFromConfig`, so an excluded package's too-young patch counts
+as eligible under rule 4 (`via: "age-eligible"`). `advisory-qualify` reads the
 config from the base checkout, and `advisory-track` reads the `deno.json`
 beside each lock from the default branch.
 
 The same rule covers a package version a pull request introduces:
 `advisory_introduced_packages.ts` fails one younger than the minimum age unless
 `quarantine_exemption.ts` finds that an OSV advisory names it as the fix (one
-`api.osv.dev/v1/query` lookup per young package) or that it replaces a crates.io
-release that is yanked. The gate prints an `admitted inside the <N>h minimum
-dependency age` line for each one. A failed lookup grants nothing, so the
-quarantine holds when the advisory feed or the registry cannot answer.
+`api.osv.dev/v1/query` lookup per young package). The gate prints an
+`admitted inside the <N>h minimum dependency age` line for each one. A failed
+lookup grants nothing, so the quarantine holds when the advisory feed or the
+registry cannot answer.
 
 ## Tracking state and marker
 
@@ -258,10 +265,11 @@ malformed marker.
 `stateFor` maps the suitability to a state:
 
 - `actionable`: a suitable fix exists.
-- `deferred`: no suitable fix yet (incompatible or no patch).
+- `deferred`: no suitable fix yet (too young, incompatible or no patch).
 - `unknown`: the fix status cannot be determined.
 
-`recheckFor` sets the review date for a deferred advisory: one
+`recheckFor` sets the review date for a deferred advisory. Too-young advisories
+are reviewed on their `eligibleAt` date. Others are reviewed one
 `reviewIntervalHours` after the scan, which must be finite and above zero.
 Actionable and unknown advisories carry no review date.
 
@@ -459,11 +467,10 @@ The minimum age is the gate's configured age. Then:
 - A suitable replacement fails the gate:
   `retained yanked <label> has an eligible replacement <v> published <p>: update to it`.
 - No suitable replacement passes, with the line
-  `tracked registry finding (passes, not a clean scan): <label> is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: <reason>, candidate <c> published <p>, recheck <r>`.
-  `<r>` comes from `recheckFor`, the rule a deferred tracking issue uses: one
-  `DEFAULT_REVIEW_INTERVAL_HOURS` (168 hours) after the scan. A replacement
-  still inside the minimum age counts as suitable: moving off a yanked release
-  does not wait out the quarantine. This finding is
+  `tracked registry finding (passes, not a clean scan): <label> is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: <reason>, candidate <c> published <p>, eligible <e>, recheck <r>`.
+  `<r>` comes from `recheckFor`, the rule a deferred tracking issue uses: the
+  too-young candidate's eligible time, otherwise one
+  `DEFAULT_REVIEW_INTERVAL_HOURS` (168 hours) after the scan. This finding is
   printed only. No tracking issue is filed for it, because
   `advisory-track` does not read it.
 - An unknown result fails: `cannot confirm whether retained yanked <label> has an eligible replacement: <reason>`.

@@ -41,13 +41,11 @@ import {
   recordBumpScriptRejection,
 } from "../bump_script_failure_streak.ts";
 import {
-  addReplacedCrateVersions,
   auditBumpDiff,
   type BumpAgeDeps,
   defaultBumpAgeDeps,
   unreadableBumpAgeAudit,
 } from "../bump_age_audit.ts";
-import { readConfinedTextFile } from "../configured_dependency_age.ts";
 import {
   readRepoConfiguredDependencyAge,
   readRepoTextFile,
@@ -55,7 +53,6 @@ import {
 import {
   type BumpCargoSelectionDeps,
   defaultBumpCargoSelectionDeps,
-  MAX_CARGO_FILE_BYTES,
   qualifyCargoRefresh,
 } from "../bump_cargo_selection.ts";
 import { assertNever } from "../assert_never.ts";
@@ -365,41 +362,11 @@ export function createBumpDepsRuntimeDeps(
         );
         return unreadableBumpAgeAudit(diff.error.message);
       }
-      // The crates a bump dropped decide whether a new version replaces a
-      // yanked release. Unreadable lockfiles only forgo that exemption.
-      const replaced = new Map<string, string[]>();
-      for (
-        const file of files.filter((f) =>
-          f === "Cargo.lock" || f.endsWith("/Cargo.lock")
-        )
-      ) {
-        try {
-          const base = await deps.git.runGitCommand(
-            ["show", `HEAD:${file}`],
-            { cwd },
-          );
-          if (!base.ok || base.value.code !== 0) continue;
-          addReplacedCrateVersions(
-            base.value.stdout,
-            await readConfinedTextFile(cwd, file, MAX_CARGO_FILE_BYTES),
-            replaced,
-          );
-        } catch (error) {
-          deps.logger.warn(
-            "bump-deps: replaced crates unknown; no yanked-release exemption",
-            {
-              file,
-              error: error instanceof Error ? error.message : String(error),
-            },
-          );
-        }
-      }
       const result = await auditBumpDiff(
         diff.value.stdout,
         quarantineHours,
         ageDeps,
         cutoffMs,
-        replaced,
       );
       for (const verdict of result.verdicts) {
         if (verdict.exemption) {

@@ -11,7 +11,6 @@ import { buildUntrustedCommandEnv } from "./untrusted_command_env.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 import { DEPENDENCY_SELECTION_GATE_MARKER } from "./failure_diagnosis.ts";
 import { readConfinedTextFile } from "./configured_dependency_age.ts";
-import { parseCargoLockInventory } from "./cargo_lock_inventory.ts";
 import {
   findQuarantineExemption,
   type QuarantineExemptionDeps,
@@ -73,14 +72,12 @@ async function checkedFile(cwd: string, relative: string): Promise<string> {
 
 /**
  * Whether a crate release is a security fix that may skip the window: an
- * advisory names it as the fix, or it replaces a yanked version the saved
- * graph holds. Advisory and registry answers are cached per crate.
+ * advisory names it as the fix. Advisory and registry answers are cached per
+ * crate.
  */
 function securityFixCheck(
-  savedLock: string,
   exemptionDeps: QuarantineExemptionDeps,
 ): (name: string, version: string) => Promise<boolean> {
-  const saved = parseCargoLockInventory(savedLock).packages;
   const fixes = new Map<string, Promise<Map<string, string[]>>>();
   const listings = new Map<
     string,
@@ -102,14 +99,10 @@ function securityFixCheck(
     },
   };
   return async (name, version) =>
-    (await findQuarantineExemption({
-      ecosystem: "crates.io",
-      name,
-      version,
-      replaced: saved.filter((p) =>
-        p.ecosystem === "crates.io" && p.name === name && p.version !== version
-      ).map((p) => p.version),
-    }, cached)) !== null;
+    (await findQuarantineExemption(
+      { ecosystem: "crates.io", name, version },
+      cached,
+    )) !== null;
 }
 
 /**
@@ -148,7 +141,6 @@ export async function qualifyCargoRefresh(
         throw new Error(`Cargo.toml is missing for ${file}`);
       }
       const exempt = securityFixCheck(
-        base.value.stdout,
         quarantineExemptionDepsFrom(deps.registry),
       );
       const manifestText = new Map<string, string>();

@@ -22,10 +22,9 @@
  *  - **An unrecognised dependency change fails closed.** An open-ended range,
  *    tag or unreadable diff is refused rather than passed unchecked.
  *  - **Security fixes skip the window.** A version an OSV advisory names as
- *    its fix, or one that replaces a yanked crates.io release, is adopted
- *    straight away; the window guards against supply-chain attacks on
- *    routine bumps, not against fixing a vulnerability
- *    (see `quarantine_exemption.ts`).
+ *    its fix is adopted straight away; the window guards against
+ *    supply-chain attacks on routine bumps, not against fixing a
+ *    vulnerability (see `quarantine_exemption.ts`).
  *
  * Pure and fully injectable so it unit-tests with no network access.
  *
@@ -41,7 +40,6 @@ import {
 import { fetchNpmTimeData } from "./npm_package_age.ts";
 import { isValidDependencyAgeHours } from "./deno_minimum_dependency_age.ts";
 import { scanBumpDiff } from "./bump_diff_scan.ts";
-import { parseCargoLockInventory } from "./cargo_lock_inventory.ts";
 import {
   defaultQuarantineExemptionDeps,
   describeQuarantineExemption,
@@ -148,51 +146,9 @@ export interface BumpAgeDeps {
   now: () => Date;
   /**
    * Whether a version published inside the window may skip it as a security
-   * fix; `replaced` lists the versions of the package the bump drops. Absent
-   * means no exemption is ever granted. Must not reject.
+   * fix. Absent means no exemption is ever granted. Must not reject.
    */
-  exemption?: (
-    spec: BumpedSpecifier,
-    replaced: readonly string[],
-  ) => Promise<QuarantineExemption | null>;
-}
-
-/**
- * Versions a bump replaced, keyed by {@link replacedKey}. Only crates.io
- * yanks are tracked, so only Cargo entries need it.
- */
-export type ReplacedVersions = ReadonlyMap<string, readonly string[]>;
-
-/** Key of a package in {@link ReplacedVersions}. */
-export function replacedKey(
-  registry: BumpedSpecifier["registry"],
-  name: string,
-) {
-  return `${registry}:${name}`;
-}
-
-/**
- * Crates.io versions the base Cargo.lock had that the bumped one dropped,
- * merged into `into`. Pure; a lockfile that does not parse throws.
- */
-export function addReplacedCrateVersions(
-  baseLock: string,
-  bumpedLock: string,
-  into: Map<string, string[]>,
-): void {
-  const kept = new Set(
-    parseCargoLockInventory(bumpedLock).packages.map((p) =>
-      `${p.name}@${p.version}`
-    ),
-  );
-  for (const pkg of parseCargoLockInventory(baseLock).packages) {
-    if (pkg.ecosystem !== "crates.io") continue;
-    if (kept.has(`${pkg.name}@${pkg.version}`)) continue;
-    const key = replacedKey("crates", pkg.name);
-    const list = into.get(key) ?? [];
-    if (!list.includes(pkg.version)) list.push(pkg.version);
-    into.set(key, list);
-  }
+  exemption?: (spec: BumpedSpecifier) => Promise<QuarantineExemption | null>;
 }
 
 /** The advisory ecosystem of a specifier, or null when none is covered. */
@@ -308,7 +264,6 @@ export async function auditBumpedSpecifiers(
   quarantineHours: number,
   deps: BumpAgeDeps,
   cutoffMs?: number,
-  replaced: ReplacedVersions = new Map(),
 ): Promise<BumpAgeAuditResult> {
   const verdicts: BumpAgeVerdict[] = [];
   for (const spec of specifiers) {
@@ -327,7 +282,7 @@ export async function auditBumpedSpecifiers(
       cutoffMs,
     );
     verdicts.push(
-      await admitSecurityFix(verdict, deps, replaced, cutoffMs),
+      await admitSecurityFix(verdict, deps, cutoffMs),
     );
   }
 
@@ -353,7 +308,6 @@ export async function auditBumpedSpecifiers(
 async function admitSecurityFix(
   verdict: BumpAgeVerdict,
   deps: BumpAgeDeps,
-  replaced: ReplacedVersions,
   cutoffMs: number | undefined,
 ): Promise<BumpAgeVerdict> {
   const publishedMs = verdict.publishedAt === null
@@ -369,10 +323,7 @@ async function admitSecurityFix(
   const spec = verdict.specifier;
   let exemption: QuarantineExemption | null = null;
   try {
-    exemption = await deps.exemption(
-      spec,
-      replaced.get(replacedKey(spec.registry, spec.name)) ?? [],
-    );
+    exemption = await deps.exemption(spec);
   } catch {
     exemption = null;
   }
@@ -438,7 +389,6 @@ export async function auditBumpDiff(
   quarantineHours: number,
   deps: BumpAgeDeps,
   cutoffMs?: number,
-  replaced: ReplacedVersions = new Map(),
 ): Promise<BumpAgeAuditResult> {
   const scan = scanBumpDiff(diff);
   const aged = await auditBumpedSpecifiers(
@@ -446,7 +396,6 @@ export async function auditBumpDiff(
     quarantineHours,
     deps,
     cutoffMs,
-    replaced,
   );
   const deferred = aged.indeterminate;
   return {
@@ -540,10 +489,10 @@ async function fetchJsrPublishTime(
 export function defaultBumpAgeDeps(): BumpAgeDeps {
   const exemptionDeps = defaultQuarantineExemptionDeps();
   return {
-    exemption: async (spec, replaced) => {
+    exemption: async (spec) => {
       const ecosystem = exemptEcosystem(spec);
       return ecosystem === null ? null : await findQuarantineExemption(
-        { ecosystem, name: spec.name, version: spec.version, replaced },
+        { ecosystem, name: spec.name, version: spec.version },
         exemptionDeps,
       );
     },

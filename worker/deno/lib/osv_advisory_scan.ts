@@ -558,6 +558,7 @@ async function scan(
       candidates,
       minimumAgeHours: options.minimumAgeHoursFor(pkg.name),
       now: deps.now,
+      advisoryFixes: true,
     });
     // An unknown caused by an unreachable registry must name that cause.
     suitabilities.push({

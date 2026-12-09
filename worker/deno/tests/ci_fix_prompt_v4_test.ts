@@ -250,7 +250,8 @@ Deno.test("ci_fix - a security fix is adopted at once, not held by the quarantin
     const phrase of [
       "it never holds back a security fix",
       "A security fix is adopted at once.",
-      "names as its fixed version, or a release that replaces a yanked release, is not held by the minimum age",
+      "names as its fixed version is not held by the minimum age",
+      "A yank alone is not an advisory",
       "for a Deno dependency only, add the one affected package to the `exclude` list",
       "never a yanked release",
       "A security fix needs no exception.",

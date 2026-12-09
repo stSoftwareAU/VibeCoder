@@ -33,7 +33,7 @@ const EXPOSURE = ['["dependencies","app","smallvec"]'];
 const NEW_TOKEN = '["dependencies","tool","smallvec"]';
 
 const NO_PATCH =
-  "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: no-patch, candidate none published n/a, recheck 2026-12-10T00:00:00.000Z";
+  "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: no-patch, candidate none published n/a, eligible n/a, recheck 2026-12-10T00:00:00.000Z";
 
 function crate(name: string, version: string): LockPackage {
   return { ecosystem: "crates.io", name, version };
@@ -226,7 +226,7 @@ Deno.test("a 48h-old compatible replacement past the minimum age fails naming it
   });
 });
 
-Deno.test("a 1h-old compatible replacement for a yanked release is adopted at once, not tracked", async () => {
+Deno.test("a 1h-old compatible replacement is too young and tracked with its eligible time", async () => {
   const r = await checkRetainedYankedCrates(
     RETAINED,
     sides("1.6.0"),
@@ -243,10 +243,10 @@ Deno.test("a 1h-old compatible replacement for a yanked release is adopted at on
     EVIDENCE_1,
   );
   assertEquals(r, {
-    failures: [
-      "retained yanked crates.io:smallvec@1.6.0 has an eligible replacement 1.6.1 published 2026-12-02T23:00:00.000Z: update to it",
+    failures: [],
+    tracked: [
+      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: too-young, candidate 1.6.1 published 2026-12-02T23:00:00.000Z, eligible 2026-12-03T23:00:00.000Z, recheck 2026-12-03T23:00:00.000Z",
     ],
-    tracked: [],
   });
 });
 
@@ -269,7 +269,7 @@ Deno.test("a next-major-only replacement is tracked as incompatible", async () =
   assertEquals({
     failures: [],
     tracked: [
-      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: incompatible, candidate 2.0.0 published 2026-12-01T00:00:00.000Z, recheck 2026-12-10T00:00:00.000Z",
+      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: incompatible, candidate 2.0.0 published 2026-12-01T00:00:00.000Z, eligible n/a, recheck 2026-12-10T00:00:00.000Z",
     ],
   }, r);
 });
@@ -292,7 +292,7 @@ Deno.test("a yanked newer version is ignored, so it is tracked rather than offer
   assertEquals(ignored, {
     failures: [],
     tracked: [
-      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: incompatible, candidate 1.6.1 published 2026-12-01T00:00:00.000Z, recheck 2026-12-10T00:00:00.000Z",
+      "tracked registry finding (passes, not a clean scan): crates.io:smallvec@1.6.0 is yanked on crates.io and retained unchanged from the base with a verified checksum and unchanged exposure — no eligible replacement: incompatible, candidate 1.6.1 published 2026-12-01T00:00:00.000Z, eligible n/a, recheck 2026-12-10T00:00:00.000Z",
     ],
   });
   const control = await checkRetainedYankedCrates(
@@ -679,13 +679,13 @@ Deno.test("an older release the manifest allows is an eligible replacement; one 
   assertEquals(await withManifest('">=1.6.0, <2"'), {
     failures: [],
     tracked: [NO_PATCH.replace(
-      "no-patch, candidate none published n/a",
-      "incompatible, candidate 1.5.1 published 2026-12-01T00:00:00.000Z",
+      "no-patch, candidate none published n/a, eligible n/a",
+      "incompatible, candidate 1.5.1 published 2026-12-01T00:00:00.000Z, eligible n/a",
     )],
   });
 });
 
-Deno.test("an allowed older release that is too young is still an eligible replacement for a yanked release", async () => {
+Deno.test("an allowed older release that is too young is tracked with its eligible time", async () => {
   const r = await checkRetainedYankedCrates(
     RETAINED,
     sides("1.6.0"),
@@ -693,11 +693,11 @@ Deno.test("an allowed older release that is too young is still an eligible repla
     deps(YANKED, olderListing(RECENT)),
     EVIDENCE_1,
   );
-  assertEquals(r.tracked, []);
-  assertEquals(r.failures.length, 1);
+  assertEquals(r.failures, []);
+  assertEquals(r.tracked.length, 1);
   assertStringIncludes(
-    r.failures[0]!,
-    "has an eligible replacement 1.5.1 published 2026-12-02T23:00:00.000Z",
+    r.tracked[0]!,
+    "too-young, candidate 1.5.1 published 2026-12-02T23:00:00.000Z, eligible 2026-12-03T23:00:00.000Z, recheck 2026-12-03T23:00:00.000Z",
   );
 });
 
@@ -878,8 +878,8 @@ const smallvecIndex = (
 const ELIGIBLE_1_5_1 =
   "retained yanked crates.io:smallvec@1.6.0 has an eligible replacement 1.5.1 published 2026-12-01T00:00:00.000Z: update to it";
 const INCOMPATIBLE = NO_PATCH.replace(
-  "no-patch, candidate none published n/a",
-  "incompatible, candidate 1.5.1 published 2026-12-01T00:00:00.000Z",
+  "no-patch, candidate none published n/a, eligible n/a",
+  "incompatible, candidate 1.5.1 published 2026-12-01T00:00:00.000Z, eligible n/a",
 );
 
 Deno.test("a feature the repository crate's own [features] table requests of the pin can exclude an older release", async () => {

@@ -237,6 +237,7 @@ Deno.test("an advisory with no fixed event is no-suitable-fix no-patch and needs
     reason: "no-patch",
     candidate: null,
     candidatePublishedAt: null,
+    eligibleAt: null,
   });
 });
 
@@ -257,6 +258,7 @@ Deno.test("a fix only in a newer major is no-suitable-fix incompatible", async (
     reason: "incompatible",
     candidate: "5.0.0",
     candidatePublishedAt: "2026-10-01T00:00:00.000Z",
+    eligibleAt: null,
   });
 });
 

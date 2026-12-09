@@ -113,9 +113,8 @@ auto-merged within minutes" attack, and it is the correct default.
 **Security fixes are not quarantined.** The window protects routine bumps
 against supply-chain attacks; it is the wrong tool for a vulnerability fix,
 where waiting only prolongs the exposure. A release that an OSV / GHSA /
-RustSec advisory names as its fixed version, or that replaces a yanked
-release, is adopted straight away, with no maintainer override and no
-evidence of active exploitation required:
+RustSec advisory names as its fixed version is adopted straight away, with no
+maintainer override and no evidence of active exploitation required:
 
 - Renovate opens vulnerability-fix PRs with no wait
   (`vulnerabilityAlerts.minimumReleaseAge: null`), and Dependabot's cooldown
@@ -133,10 +132,13 @@ evidence of active exploitation required:
   PR, and remove it once the release is older than the window.
 
 A yanked release is never a fix, and every other version the change moves must
-still clear the window.
+still clear the window. A yank alone does not lift the window: yanking needs
+the same registry credential as publishing, so a stolen token could yank the
+current release and publish a new one. A young replacement for a yanked
+release therefore still waits unless an advisory names it.
 
 The override below is now only for adopting a **routine** release (one no
-advisory names and that replaces no yanked release) inside the window, which
+advisory names as its fix) inside the window, which
 should be rare.
 
 **Who may bypass.** A repo maintainer (an `allowed_authors` member). The bypass
@@ -228,8 +230,8 @@ and never edits `minimumDependencyAge` or a `minimumReleaseAge` rule, and it
 adds an `exclude` glob only for the one Deno package of a security fix.
 
 Issue 5751 had the agent make no dependency change while every fixing release
-was still inside the window, waiting until one aged out. The owner reversed
-that on 9 December 2026: the quarantine is there to protect against
+was still inside the window, waiting until one aged out. The maintainer
+reversed that on 9 December 2026 (Issue #5878): the quarantine is there to protect against
 supply-chain attacks, not to block CVE fixes, so the named fix is adopted at
 once.
 

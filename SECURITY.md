@@ -195,7 +195,7 @@ supplied by anything outside the worker gets `fetchPublicUrl`, not `fetch`.
 
 ### ⏳ Release-Age Quarantine — Dependencies *and* Host Toolchains
 
-**Security fixes skip the quarantine.** The release-age quarantine exists to protect against supply-chain attacks: a compromised release is usually detected and yanked within a day, so a *routine* bump waits that long. It must never block the fix for a known vulnerability, because waiting only prolongs the exposure. A release that an OSV / GHSA / RustSec advisory names as its fixed version, or a release that replaces a yanked one, is therefore adopted straight away, however recently it was published. Every other control still applies: a yanked release is never a fix, the rest of the resolved graph must clear the window, and integrity, advisory and quality gates are unchanged. The exemption needs positive evidence from the advisory feed or the registry (`worker/deno/lib/quarantine_exemption.ts`): when either cannot answer, no exemption is granted and the ordinary window applies. `renovate.json` sets `vulnerabilityAlerts.minimumReleaseAge` to `null` for the same reason, and Dependabot's cooldown applies only to version updates, never to its security updates.
+**Security fixes skip the quarantine (Issue #5878).** The release-age quarantine exists to protect against supply-chain attacks: a compromised release is usually detected and yanked within a day, so a *routine* bump waits that long. It must never block the fix for a known vulnerability, because waiting only prolongs the exposure. A release that an OSV / GHSA / RustSec advisory names as its fixed version is therefore adopted straight away, however recently it was published. A yank alone does not lift the window: yanking needs the same registry credential as publishing, so a stolen token could yank the current release and publish a new one, which is the case the window exists for; a young replacement for a yanked release still waits unless an advisory names it. Every other control still applies: a yanked release is never a fix, the rest of the resolved graph must clear the window, and integrity, advisory and quality gates are unchanged. The exemption needs positive evidence from the advisory feed or the registry (`worker/deno/lib/quarantine_exemption.ts`): when either cannot answer, no exemption is granted and the ordinary window applies. `renovate.json` sets `vulnerabilityAlerts.minimumReleaseAge` to `null` for the same reason, and Dependabot's cooldown applies only to version updates, never to its security updates.
 
 **Organisation-wide dependency selection rule (Issue #5751).** Minimum release age is a constraint on selecting versions for routine bumps, not a reason to hold a substantive PR open for the newest release. Choose the newest compatible, verified, non-yanked release whose age satisfies the repository's configured minimum (24 hours by default in this repository), unless it is a security fix as above. If none improves on the existing eligible version, keep that version and omit or revert the optional bump. Resolve the complete dependency graph with native tooling, including transitive versions and parent constraints; never adopt a too-young routine release, lower the minimum age, disable an audit or falsify a quality result to get CI green. Existing documented internal exemptions remain; adopting a routine release inside the window needs the narrowly scoped emergency override below, which requires explicit maintainer authorisation, not an automatic agent decision. **Existing exposure is not a PR regression.** For a confirmed advisory with no suitable compatible, verified fix, compare fresh successful scans and the complete resolved dependency graphs of the current base and exact PR merge candidate. If the affected version and exposure are unchanged, the required dependency qualification check must pass with an explicit tracked-risk finding (Issue #5717), not hold unrelated PRs open or claim the scan found no vulnerability. File or update one tracking issue, record fix feasibility, mitigation and reassessment, and enforce due eligible fixes. Newly introduced or increased exposure, newly introduced immature releases that are not security fixes, verified compromised artefacts, or unknown or failed scan/registry results still fail. An unchanged yanked pin is a separate registry finding: retention is eligible for tracked-risk qualification only with verified exact base identity, no suitable replacement and no evidence of compromise; suspected compromise or unknown integrity must be escalated, not treated as harmless. If no compliant dependency graph can genuinely be resolved (for example, every compatible older release is yanked), record the evidence, try a safe tested replacement or removal, and avoid repeated repair attempts until an input changes; never merge a failing required gate. Separate optional dependency refreshes from substantive delivery when needed.
 
@@ -212,9 +212,8 @@ dependency manifests. It applies in **two** places, and both must hold:
    is inside the window or its publication date is unknown — a managed repo's
    own script no longer decides whether
    the worker's supply-chain policy applies. A version inside the window that an
-   OSV advisory names as its fix, or that replaces a crates.io release the bump
-   dropped and that is yanked, is admitted as a security fix and logged as such
-   rather than reverted. That audit is **fail-closed on
+   OSV advisory names as its fix is admitted as a security fix and logged as
+   such rather than reverted. That audit is **fail-closed on
    what it cannot read**: it recognises range specifiers
    (`jsr:@std/yaml@^1.9.9`), `deno.lock` / `package-lock.json` / `yarn.lock` /
    `pnpm-lock.yaml` entries and `package.json` ranges, and it **refuses** every
@@ -335,12 +334,11 @@ so none is due yet, and the scheduled tracker promotes the issue to actionable
 when a suitable fix exists — while failing new or increased exposure. It also
 fails a newly introduced package version that is too young for the minimum
 dependency age (unless it is a security fix: an OSV advisory names it as the
-fix, or it replaces a yanked crates.io release), yanked on crates.io, or whose registry record cannot be
+fix), yanked on crates.io, or whose registry record cannot be
 confirmed. For a `Cargo.lock` it also checks a crate retained unchanged from the
 base that is yanked on crates.io: the PR fails unless the crate's checksum is
 present, equal on base and candidate and equal to the crates.io sparse index,
-its exposure is unchanged, and no eligible replacement exists (a replacement
-does not have to clear the minimum age, since it moves off a yanked release); the versions
+its exposure is unchanged, and no eligible replacement exists; the versions
 listing must agree with the sparse index. Every stable unyanked release, newer or older,
 is a replacement only where the actual Cargo graph allows it: every dependent's
 requirement allows it (a repository crate's is read from the `Cargo.toml` files
@@ -2632,8 +2630,7 @@ Precedent:
 New dependency releases are quarantined for **24 hours** before adoption
 (`renovate.json` `minimumReleaseAge`, `deno.json` `minimumDependencyAge`,
 `VIBE_BUMP_QUARANTINE_HOURS`) when the bump is routine. A security fix (the
-release an advisory names as the fix, or a replacement for a yanked release)
-needs no override: it skips the window automatically, as
+release an advisory names as the fix) needs no override: it skips the window automatically, as
 [Release-Age Quarantine](#-release-age-quarantine--dependencies-and-host-toolchains)
 describes. The one manual step left is Deno's native resolver, which knows
 nothing of advisories: add only the affected package to the `deno.json`

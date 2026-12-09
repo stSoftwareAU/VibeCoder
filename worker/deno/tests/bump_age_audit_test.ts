@@ -18,7 +18,6 @@
 
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import {
-  addReplacedCrateVersions,
   auditBumpDiff,
   auditBumpedSpecifiers,
   type BumpAgeDeps,
@@ -776,6 +775,76 @@ Deno.test("defaultBumpAgeDeps - a crates.io lookup uses created_at and does not 
   }
 });
 
+Deno.test("defaultBumpAgeDeps - the production exemption asks OSV and crates.io, and fails closed", async () => {
+  const original = globalThis.fetch;
+  const spec: BumpedSpecifier = {
+    registry: "crates",
+    name: "serde",
+    version: "1.0.230",
+  };
+  const urls: string[] = [];
+  const respond = (osvUp: boolean) =>
+    ((input: string | URL | Request) => {
+      const url = String(input instanceof Request ? input.url : input);
+      urls.push(url);
+      if (url === "https://api.osv.dev/v1/query") {
+        return Promise.resolve(
+          osvUp
+            ? Response.json({
+              vulns: [{
+                id: "RUSTSEC-2026-0001",
+                affected: [{
+                  package: { ecosystem: "crates.io", name: "serde" },
+                  ranges: [{
+                    type: "SEMVER",
+                    events: [{ introduced: "0" }, { fixed: "1.0.230" }],
+                  }],
+                }],
+              }],
+            })
+            : new Response("down", { status: 503 }),
+        );
+      }
+      if (url.startsWith("https://crates.io/api/v1/crates/serde/versions")) {
+        return Promise.resolve(Response.json({
+          versions: [{
+            num: "1.0.230",
+            created_at: "2026-08-02T11:00:00Z",
+            yanked: false,
+          }],
+          meta: { total: 1, next_page: null },
+        }));
+      }
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }) as typeof fetch;
+  try {
+    globalThis.fetch = respond(true);
+    assertEquals(await defaultBumpAgeDeps().exemption!(spec), {
+      kind: "advisory-fix",
+      advisories: ["RUSTSEC-2026-0001"],
+    });
+    assertEquals(
+      urls.some((u) => u === "https://api.osv.dev/v1/query"),
+      true,
+    );
+    globalThis.fetch = respond(false);
+    assertEquals(await defaultBumpAgeDeps().exemption!(spec), null);
+    // JSR has no advisory feed, so no lookup and no exemption.
+    urls.length = 0;
+    assertEquals(
+      await defaultBumpAgeDeps().exemption!({
+        registry: "jsr",
+        name: "@std/yaml",
+        version: "1.0.0",
+      }),
+      null,
+    );
+    assertEquals(urls, []);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 // =============================================================================
 // unreadableBumpAgeAudit
 // =============================================================================
@@ -839,53 +908,29 @@ Deno.test("auditBumpDiff - unknown npm and JSR ages refuse optional changes with
 // Security fixes skip the quarantine
 // =============================================================================
 
-const CARGO_SOURCE =
-  'source = "registry+https://github.com/rust-lang/crates.io-index"';
-
-/** A Cargo.lock holding one crates.io package per `name@version`. */
-function cargoLock(...packages: string[]): string {
-  return `version = 4\n\n${
-    packages.map((p) => {
-      const [name, version] = p.split("@");
-      return `[[package]]\nname = "${name}"\nversion = "${version}"\n${CARGO_SOURCE}\nchecksum = "${
-        "0".repeat(64)
-      }"\n`;
-    }).join("\n")
-  }`;
-}
-
-Deno.test("auditBumpDiff - a young Cargo.lock bump that replaces a yanked release is admitted", async () => {
+Deno.test("auditBumpDiff - a young Cargo.lock bump an advisory names as its fix is admitted", async () => {
   const asked: string[] = [];
   const deps: BumpAgeDeps = {
     ...makeDeps({ "crates:serde@1.0.210": hoursAgo(0.1) }),
-    exemption: (spec, replaced) => {
-      asked.push(
-        `${spec.name}@${spec.version} replacing ${replaced.join(",")}`,
-      );
-      return Promise.resolve(
-        replaced.includes("1.0.200")
-          ? { kind: "yanked-replacement", replaced: ["1.0.200"] }
-          : null,
-      );
+    exemption: (spec) => {
+      asked.push(`${spec.registry}:${spec.name}@${spec.version}`);
+      return Promise.resolve({
+        kind: "advisory-fix",
+        advisories: ["RUSTSEC-2026-0001"],
+      });
     },
   };
-  const result = await auditBumpDiff(
-    cargoLockBump("1.0.210"),
-    24,
-    deps,
-    undefined,
-    new Map([["crates:serde", ["1.0.200"]]]),
-  );
-  assertEquals(asked, ["serde@1.0.210 replacing 1.0.200"]);
+  const result = await auditBumpDiff(cargoLockBump("1.0.210"), 24, deps);
+  assertEquals(asked, ["crates:serde@1.0.210"]);
   assertEquals(result.ok, true, result.reason);
   assertEquals(result.blocked, []);
   assertEquals(result.verdicts[0]!.exemption, {
-    kind: "yanked-replacement",
-    replaced: ["1.0.200"],
+    kind: "advisory-fix",
+    advisories: ["RUSTSEC-2026-0001"],
   });
   assertStringIncludes(
     result.verdicts[0]!.reason,
-    "serde@1.0.210 replaces yanked 1.0.200, so it skips the release-age quarantine",
+    "serde@1.0.210 is the fix named by RUSTSEC-2026-0001, so it skips the release-age quarantine",
   );
 });
 
@@ -946,17 +991,4 @@ Deno.test("auditBumpedSpecifiers - a rejecting exemption check, an unknown age o
   );
   assertEquals(beforeCutoff.ok, true);
   assertEquals(asked, 1);
-});
-
-Deno.test("addReplacedCrateVersions - lists the crates.io versions the bump dropped", () => {
-  const replaced = new Map<string, string[]>();
-  addReplacedCrateVersions(
-    cargoLock("serde@1.0.229", "itoa@1.0.0", "time@0.3.40"),
-    cargoLock("serde@1.0.230", "itoa@1.0.0", "time@0.3.55"),
-    replaced,
-  );
-  assertEquals([...replaced.entries()], [
-    ["crates:serde", ["1.0.229"]],
-    ["crates:time", ["0.3.40"]],
-  ]);
 });

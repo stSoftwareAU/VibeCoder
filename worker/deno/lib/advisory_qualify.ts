@@ -382,37 +382,17 @@ async function readScan(
   return result;
 }
 
-/**
- * Whether a package version the candidate introduces is a security fix: the
- * versions of the same package the base had and the candidate dropped are
- * what it replaces.
- */
+/** Whether a package version the candidate introduces is a security fix. */
 export function securityFixExemption(
-  basePackages: readonly LockPackage[],
-  candidatePackages: readonly LockPackage[],
   deps: QuarantineExemptionDeps,
 ): (pkg: LockPackage) => Promise<QuarantineExemption | null> {
-  const kept = new Set(
-    candidatePackages.map((p) => `${p.ecosystem}:${p.name}@${p.version}`),
-  );
-  return (pkg) => {
-    if (pkg.ecosystem !== "npm" && pkg.ecosystem !== "crates.io") {
-      return Promise.resolve(null);
-    }
-    const replaced = basePackages.filter((p) =>
-      p.ecosystem === pkg.ecosystem && p.name === pkg.name &&
-      !kept.has(`${p.ecosystem}:${p.name}@${p.version}`)
-    ).map((p) => p.version);
-    return findQuarantineExemption(
-      {
-        ecosystem: pkg.ecosystem,
-        name: pkg.name,
-        version: pkg.version,
-        replaced,
-      },
-      deps,
-    );
-  };
+  return (pkg) =>
+    pkg.ecosystem === "npm" || pkg.ecosystem === "crates.io"
+      ? findQuarantineExemption(
+        { ecosystem: pkg.ecosystem, name: pkg.name, version: pkg.version },
+        deps,
+      )
+      : Promise.resolve(null);
 }
 
 function describeRisk(risk: TrackedRisk): string {
@@ -424,7 +404,9 @@ function describeRisk(risk: TrackedRisk): string {
     ? `suitable fix ${s.version} available, not yet due — no remediation deadline is defined by policy; the tracking issue is promoted to actionable`
     : `no suitable fix: ${s.reason}, candidate ${
       s.candidate ?? "none"
-    } published ${s.candidatePublishedAt ?? "n/a"}`;
+    } published ${s.candidatePublishedAt ?? "n/a"}, eligible ${
+      s.eligibleAt ?? "n/a"
+    }`;
   return `tracked risk (passes, not a clean scan): ${subject} — ${detail}`;
 }
 
@@ -544,8 +526,6 @@ export async function runAdvisoryQualify(
         deps.osv,
         {
           exemption: securityFixExemption(
-            base.packages,
-            candidate.packages,
             deps.exemption ?? quarantineExemptionDepsFrom(deps.osv),
           ),
           admitted,

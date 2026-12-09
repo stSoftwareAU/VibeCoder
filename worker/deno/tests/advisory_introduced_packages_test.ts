@@ -196,7 +196,7 @@ Deno.test("a young introduced version that is a security fix is admitted and rep
       exemption: (pkg) =>
         Promise.resolve(
           pkg.name === "a"
-            ? { kind: "yanked-replacement", replaced: ["1.0.0"] }
+            ? { kind: "advisory-fix", advisories: ["RUSTSEC-1"] }
             : null,
         ),
       admitted,
@@ -205,7 +205,7 @@ Deno.test("a young introduced version that is a security fix is admitted and rep
   assertEquals(reasons.length, 1);
   assertStringIncludes(reasons[0]!, "newly introduced crates.io:b@2.0.1");
   assertEquals(admitted, [
-    "admitted inside the 24h minimum dependency age: crates.io:a@1.0.1 replaces yanked 1.0.0, so it skips the release-age quarantine as a yanked-release replacement",
+    "admitted inside the 24h minimum dependency age: crates.io:a@1.0.1 is the fix named by RUSTSEC-1, so it skips the release-age quarantine as a security fix",
   ]);
 });
 

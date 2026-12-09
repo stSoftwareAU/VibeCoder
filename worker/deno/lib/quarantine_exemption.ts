@@ -4,14 +4,13 @@
  * The 24-hour quarantine guards against supply-chain attacks: a compromised
  * release is usually detected and yanked within a day, so a routine bump
  * waits that long before adopting a new version. It is not meant to hold back
- * a fix for a known vulnerability, which only prolongs the exposure. A
- * version therefore skips the window when either:
+ * the fix for a known vulnerability, which only prolongs the exposure. A
+ * version therefore skips the window when an OSV advisory (GHSA, RustSec,
+ * CVE) affecting the package names this exact version as its fix.
  *
- *  - **advisory-fix** — an OSV advisory (GHSA, RustSec, CVE) affecting the
- *    package names this exact version as its fix; or
- *  - **yanked-replacement** — it replaces a crates.io release that has been
- *    yanked.
- *
+ * Only advisory evidence counts. A yank is not enough: yanking needs the same
+ * registry credential as publishing, so a stolen token could yank the current
+ * release and publish a new one, and the window exists for exactly that case.
  * Every other check still applies: a version that is itself yanked never
  * qualifies, and integrity, advisory and quality gates are unchanged.
  *
@@ -28,21 +27,20 @@ import {
   type RegistryVersionInfo,
 } from "./osv_advisory_scan.ts";
 
-/** Ecosystems whose advisories and yanks the exemption can verify. */
+/** Ecosystems whose advisories the exemption can verify. */
 export type ExemptEcosystem = "npm" | "crates.io";
 
 /** Why a version may skip the release-age quarantine. */
-export type QuarantineExemption =
-  | { kind: "advisory-fix"; advisories: string[] }
-  | { kind: "yanked-replacement"; replaced: string[] };
+export interface QuarantineExemption {
+  kind: "advisory-fix";
+  advisories: string[];
+}
 
-/** The version being adopted, and the versions of it the change replaces. */
+/** The version being adopted. */
 export interface ExemptionSubject {
   ecosystem: ExemptEcosystem;
   name: string;
   version: string;
-  /** Versions of the same package the base had and the change drops. */
-  replaced: readonly string[];
 }
 
 /** Registry and advisory lookups; either may reject. */
@@ -94,13 +92,6 @@ export async function findQuarantineExemption(
       : undefined;
     // A yanked or unlisted release is never a fix.
     if (own === undefined || own.yanked) return null;
-    const yanked = subject.replaced.filter((v) =>
-      v !== subject.version && Object.hasOwn(listed, v) &&
-      listed[v]!.yanked === true
-    );
-    if (yanked.length > 0) {
-      return { kind: "yanked-replacement", replaced: [...yanked].sort() };
-    }
   }
   try {
     const fixes = await deps.advisoryFixes(subject.ecosystem, subject.name);
@@ -118,11 +109,7 @@ export function describeQuarantineExemption(
   label: string,
   exemption: QuarantineExemption,
 ): string {
-  return exemption.kind === "advisory-fix"
-    ? `${label} is the fix named by ${
-      exemption.advisories.join(", ")
-    }, so it skips the release-age quarantine as a security fix`
-    : `${label} replaces yanked ${
-      exemption.replaced.join(", ")
-    }, so it skips the release-age quarantine as a yanked-release replacement`;
+  return `${label} is the fix named by ${
+    exemption.advisories.join(", ")
+  }, so it skips the release-age quarantine as a security fix`;
 }

@@ -1,8 +1,7 @@
 /**
  * Tests for quarantine_exemption.ts and the OSV fix lookup behind it: a
- * version an advisory names as its fix, or one that replaces a yanked
- * crates.io release, skips the release-age quarantine; a routine bump, a
- * yanked fix and any failed lookup do not.
+ * version an advisory names as its fix skips the release-age quarantine; a
+ * routine bump, a bare yank, a yanked fix and any failed lookup do not.
  *
  * Australian English used throughout (behaviour, organisation, etc.).
  */
@@ -37,7 +36,7 @@ function deps(
 Deno.test("a version an advisory names as its fix is exempt", async () => {
   assertEquals(
     await findQuarantineExemption(
-      { ecosystem: "npm", name: "lodash", version: "4.17.21", replaced: [] },
+      { ecosystem: "npm", name: "lodash", version: "4.17.21" },
       deps({ "4.17.21": ["GHSA-b", "GHSA-a"] }),
     ),
     { kind: "advisory-fix", advisories: ["GHSA-a", "GHSA-b"] },
@@ -47,44 +46,8 @@ Deno.test("a version an advisory names as its fix is exempt", async () => {
 Deno.test("a routine bump that no advisory names is not exempt", async () => {
   assertEquals(
     await findQuarantineExemption(
-      { ecosystem: "npm", name: "lodash", version: "4.17.22", replaced: [] },
+      { ecosystem: "npm", name: "lodash", version: "4.17.22" },
       deps({ "4.17.21": ["GHSA-a"] }),
-    ),
-    null,
-  );
-});
-
-Deno.test("a release replacing a yanked crate is exempt without an advisory", async () => {
-  assertEquals(
-    await findQuarantineExemption(
-      {
-        ecosystem: "crates.io",
-        name: "serde",
-        version: "1.0.230",
-        replaced: ["1.0.229"],
-      },
-      deps({}, {
-        "1.0.229": { publishedAt: OLD, yanked: true },
-        "1.0.230": { publishedAt: NEW, yanked: false },
-      }),
-    ),
-    { kind: "yanked-replacement", replaced: ["1.0.229"] },
-  );
-});
-
-Deno.test("replacing an unyanked crate is a routine bump", async () => {
-  assertEquals(
-    await findQuarantineExemption(
-      {
-        ecosystem: "crates.io",
-        name: "serde",
-        version: "1.0.230",
-        replaced: ["1.0.228"],
-      },
-      deps({}, {
-        "1.0.228": { publishedAt: OLD, yanked: false },
-        "1.0.230": { publishedAt: NEW, yanked: false },
-      }),
     ),
     null,
   );
@@ -102,7 +65,6 @@ Deno.test("a yanked or unlisted crate release is never exempt, even when an advi
           ecosystem: "crates.io",
           name: "serde",
           version: "1.0.230",
-          replaced: [],
         },
         deps({ "1.0.230": ["RUSTSEC-2026-0001"] }, listing),
       ),
@@ -114,7 +76,7 @@ Deno.test("a yanked or unlisted crate release is never exempt, even when an advi
 Deno.test("a crate advisory fix is exempt once the release is confirmed unyanked", async () => {
   assertEquals(
     await findQuarantineExemption(
-      { ecosystem: "crates.io", name: "time", version: "0.3.55", replaced: [] },
+      { ecosystem: "crates.io", name: "time", version: "0.3.55" },
       deps({ "0.3.55": ["RUSTSEC-2026-0001"] }, {
         "0.3.55": { publishedAt: NEW, yanked: false },
       }),
@@ -126,7 +88,7 @@ Deno.test("a crate advisory fix is exempt once the release is confirmed unyanked
 Deno.test("failed lookups grant no exemption", async () => {
   assertEquals(
     await findQuarantineExemption(
-      { ecosystem: "npm", name: "lodash", version: "4.17.21", replaced: [] },
+      { ecosystem: "npm", name: "lodash", version: "4.17.21" },
       deps(new Error("OSV down")),
     ),
     null,
@@ -137,7 +99,6 @@ Deno.test("failed lookups grant no exemption", async () => {
         ecosystem: "crates.io",
         name: "serde",
         version: "1.0.230",
-        replaced: ["1.0.229"],
       },
       deps({ "1.0.230": ["RUSTSEC-2026-0001"] }, new Error("crates.io down")),
     ),
@@ -145,20 +106,13 @@ Deno.test("failed lookups grant no exemption", async () => {
   );
 });
 
-Deno.test("describeQuarantineExemption names the advisory or the yanked release", () => {
+Deno.test("describeQuarantineExemption names the advisory", () => {
   assertEquals(
     describeQuarantineExemption("npm:lodash@4.17.21", {
       kind: "advisory-fix",
       advisories: ["GHSA-a"],
     }),
     "npm:lodash@4.17.21 is the fix named by GHSA-a, so it skips the release-age quarantine as a security fix",
-  );
-  assertEquals(
-    describeQuarantineExemption("serde@1.0.230", {
-      kind: "yanked-replacement",
-      replaced: ["1.0.229"],
-    }),
-    "serde@1.0.230 replaces yanked 1.0.229, so it skips the release-age quarantine as a yanked-release replacement",
   );
 });
 
@@ -230,5 +184,18 @@ Deno.test("fetchAdvisoryFixedVersions rejects on an HTTP error, a malformed body
         Array.from({ length: 20 }, () => ({ vulns: [], next_page_token: "x" })),
       ),
     })
+  );
+});
+
+Deno.test("replacing a yanked crate is not enough on its own: a yank is publisher-controlled", async () => {
+  assertEquals(
+    await findQuarantineExemption(
+      { ecosystem: "crates.io", name: "serde", version: "1.0.230" },
+      deps({}, {
+        "1.0.229": { publishedAt: OLD, yanked: true },
+        "1.0.230": { publishedAt: NEW, yanked: false },
+      }),
+    ),
+    null,
   );
 });
