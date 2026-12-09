@@ -215,3 +215,7 @@ flowchart LR
   lint test's budget.
 - `deno fmt --check` and `deno lint` clean on the changed `.ts` files;
   `markdownlint-cli2` clean on the changed `.md` files.
+- `./quality.sh < /dev/null` on the head: **PASSED (with skipped checks)**.
+  Every stage passed, including Deno tests, lint, type check, fmt, semgrep,
+  gitleaks, mermaid and markdownlint. Config integration and checkov were
+  skipped on this host.
