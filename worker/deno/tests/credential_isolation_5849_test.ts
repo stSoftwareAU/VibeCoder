@@ -13,12 +13,13 @@
  *   - Filesystem reach: the mount set of the production launch plan
  *     (`buildContainerLaunchPlan`) decides whether the unselected provider
  *     token file is inside what the container, and so the coding agent, is
- *     given. For `gh`, the mounted hosts file is checked the same way, plus
- *     the copy staged by production `restageGhConfigDir`, read as this
- *     process's uid (the worker's, which is the coding agent's).
- *   - Optionally, where the `agent` account and sudo exist, that the account
- *     which runs untrusted repository commands cannot read the staged `gh`
- *     credential.
+ *     given. For `gh`, the mounted hosts file is checked the same way.
+ *
+ * OPTIONAL LIVE TEST (not enforced in CI)
+ *   - That the `agent` account, which runs untrusted repository commands,
+ *     cannot read the staged `gh` credential is covered only by the optional
+ *     live test. It is skipped (not checked) where sudo or the `agent`
+ *     account is absent.
  *
  * NOT CLAIMED
  *   - No container is started by the deterministic tests, and no real secret
@@ -28,10 +29,11 @@
  *   - The GitHub App signing-key file is not checked on disk, because no
  *     fixture of its in-container location exists.
  *
- * The second test is a tripwire: it ties the measurement to the THREAT-MODEL
- * record, so the document cannot drift from what is actually readable. When
- * the measurement and the R9/R11 rows disagree, one of them is wrong and the
- * row must be updated.
+ * The second test is a tripwire: it ties the production launch plan's mount
+ * set (the provider pool for R9, the gh credential directory for R11) to the
+ * THREAT-MODEL record. It does not catch every drift of what is readable.
+ * When the mount set and the R9/R11 rows disagree, one of them is wrong and
+ * the row must be updated.
  *
  * Uses Australian English spelling (behaviour, colour, organisation, etc.)
  */
@@ -246,12 +248,9 @@ Deno.test("Issue #5849: the threat model records what the coding agent's identit
     const ghMountedReadable = hostMounts.some((mount) =>
       covers(mount.source, fixture.mountedHosts)
     );
-    // The staged copy is created by production code for the worker's uid,
-    // which is the coding agent's uid.
-    const staged = await run(["cat", fixture.stagedHosts], fixture.childEnv);
-    const ghStagedReadable = staged.code === 0 &&
-      staged.stdout.includes(BROAD_GH);
-    const ghReadable = ghMountedReadable || ghStagedReadable;
+    // The production launch plan mounts a source covering the gh credential
+    // directory. That mount is what #5879 or a broker would remove.
+    const ghReadable = ghMountedReadable;
 
     const threatModel = await readRepoDoc("docs/THREAT-MODEL.md");
     const lines = section(threatModel, "Residual risks").split("\n");
@@ -275,10 +274,10 @@ Deno.test("Issue #5849: the threat model records what the coding agent's identit
       r11.includes(MEASURED_MARKER),
       ghReadable,
       ghReadable
-        ? "the coding agent's identity could read the broad synthetic gh " +
+        ? "the production launch plan mounts the broad synthetic gh " +
           `credential but R11 does not record \`${MEASURED_MARKER}\`; ` +
           "update the R11 row to match the measurement"
-        : "the coding agent's identity could not read the broad synthetic " +
+        : "the production launch plan no longer mounts the broad synthetic " +
           "gh credential, so R11 must stop recording it as readable and " +
           "record the new evidence",
     );

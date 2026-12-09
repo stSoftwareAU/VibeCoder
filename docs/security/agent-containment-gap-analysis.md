@@ -128,9 +128,10 @@ the same proxy with measured partial containment and a host/LAN gap (#4051).
   the coding agent's identity, and the agent environment filtered to the
   selected token (THREAT-MODEL R9, R11). #3699 was closed without delivering
   credential isolation; the GitHub credential is now tracked by #5879.
-- **Verdict:** ADOPT; the credential is still readable. → **follow-up filed:
-  #3699.** #3699 is closed on GitHub; the readable mounts are still in the
-  tree, so this gap stays open until that removal is present.
+- **Verdict:** ADOPT; the credential is still readable. #3699 was closed
+  without removing agent access, so the gap stays open. The GitHub credential
+  is tracked by #5879; the provider pool gap and its smallest remediation are
+  recorded on #3699 (#5849).
 
 ### G4 — Permissions — **SKIP**
 
@@ -185,7 +186,8 @@ the same proxy with measured partial containment and a host/LAN gap (#4051).
 
 **Related claims.** R6 and R13 name C12 and C13 as GitHub-write controls. They
 do not control general egress. General egress on Docker and Podman is C35.
-Both risks stay related to G2, and R9 and R11 stay open until #3699.
+Both risks stay related to G2. R9 and R11 stay open: #3699 closed without
+removing agent access, and the GitHub part is tracked by #5879.
 
 ## Summary
 
@@ -196,7 +198,8 @@ Both risks stay related to G2, and R9 and R11 stay open until #3699.
    unproven until actual evidence is recorded.
 3. G2 Network — DELIVERED for Docker and Podman: default-deny egress through
    the allowlist proxy. Apple container has measured partial containment and a host/LAN gap (#4051).
-4. G3 Credentials — ADOPT: keep credentials out of the agent's reach (#3699).
+4. G3 Credentials — ADOPT: keep credentials out of the agent's reach (#3699
+   closed without it; GitHub part: #5879).
 5. G4 Permissions — SKIP: the container is the permission boundary.
 6. G5 Run limits — ADOPT: per-run turn cap (#3701).
 7. G6 Monitoring — ADOPT: longer transcript retention and a scheduled scan
