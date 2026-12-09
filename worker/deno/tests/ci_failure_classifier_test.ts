@@ -1082,6 +1082,26 @@ Deno.test("ci_failure_classifier - dependencyAgeSignalLines keeps only age-signa
   assertEquals(dependencyAgeSignalLines("nothing here"), []);
 });
 
+Deno.test("ci_failure_classifier - pnpm multiline age signals retain complete violation lists", () => {
+  const header =
+    "ERR_PNPM_NO_MATURE_MATCHING_VERSION  2 versions do not meet the minimumReleaseAge constraint:";
+  const rows = [
+    "2026-12-04T00:00:01.0000000Z   left-pad@2.0.0 released too recently",
+    "2026-12-04T00:00:01.0000000Z   @scope/pkg@3.0.0 released too recently",
+  ];
+  const text = [header, ...rows, "unrelated@4.0.0 installed"].join("\n");
+  assertEquals(dependencyAgeSignalLines(text), [header, ...rows]);
+  assertEquals(normalisedDependencyAgeSignals(text), [
+    "@scope/pkg@3.0.0 released too recently",
+    "err_pnpm_no_mature_matching_version 2 versions do not meet the minimumreleaseage constraint:",
+    "left-pad@2.0.0 released too recently",
+  ]);
+  assertEquals(
+    dependencyAgeSignalLines([header, rows[0], "unrelated output"].join("\n")),
+    [header],
+  );
+});
+
 Deno.test("ci_failure_classifier - normalisedDependencyAgeSignals masks clock-relative text", () => {
   const text = [
     "2026-12-04T00:00:00.0000000Z Installing left-pad",

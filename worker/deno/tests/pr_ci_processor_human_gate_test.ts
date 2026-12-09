@@ -969,6 +969,38 @@ Deno.test("Issue #5751 - pnpm publication cutoff changes do not repeat paid repa
   }
 });
 
+Deno.test("Issue #5751 - pnpm multiline age failures reuse the verified incident", async () => {
+  const now = () => Date.parse("2026-12-04T00:00:00Z");
+  const state = newPrState();
+  const stateDir = await Deno.makeTempDir();
+  const pass = (pr: number, version: string) =>
+    runPass(
+      state,
+      makeInputFor(
+        "install",
+        "ERR_PNPM_NO_MATURE_MATCHING_VERSION  1 version does not meet the minimumReleaseAge constraint:\n" +
+          `  left-pad@${version} released too recently`,
+        String(pr),
+        pr,
+      ),
+      "a".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+      agentVerdict("2026-12-06T00:00:00Z"),
+    );
+  try {
+    await pass(781, "2.0.0");
+    assertEquals(state.agentRuns, 1);
+    await pass(782, "2.0.0");
+    assertEquals(state.agentRuns, 1, "the same violation stands down");
+    await pass(783, "3.0.0");
+    assertEquals(state.agentRuns, 2, "a changed violation is rechecked");
+  } finally {
+    await Deno.remove(stateDir, { recursive: true });
+  }
+});
+
 Deno.test("Issue #5751 - the same age failure is rechecked once after a material base change, then stands down", async () => {
   const now = () => Date.parse("2026-12-04T00:00:00Z");
   const baseA = "1".repeat(40);
