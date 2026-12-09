@@ -46,8 +46,8 @@ is not verified here. Part of #5849.
 
 - Intent revalidation: clear — reviewed main@c20b2d9070fa — since
   2026-12-07T04:35:52Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
-  delivered by this issue. Classification: **actionable**. On this run #5879
-  was still open, its PR #5885 was open and unmerged, and
+  delivered by this issue. Classification: **actionable**. On this run #5879 was
+  still open, its PR #5885 was open and unmerged, and
   `worker/deno/lib/agent_run_credential.ts` was not on `main`. The owner
   direction (9 December 2026) adds #5879 verification "when available"; it is
   not available on the default branch yet.
@@ -203,17 +203,25 @@ flowchart LR
   list updated, because #3699 is closed. Obsolete: the doc saying #3699 "will
   extend" the proxy. Still protected: the section must name the seam, say #3699
   was closed without delivering it, keep "no second outbound proxy", and must
-  not say "#3699 extends this proxy" (negative assertion kept).
-- `deno task test:unit` on the five touched suites
+  not say "#3699 extends this proxy" (negative assertion kept). All results
+  below are from the head after merging `main` at `c20b2d9070`.
+
+- `deno task test:unit` on the six touched suites
   (`credential_isolation_5849_test.ts`, `claude_token_isolation_test.ts`,
   `threat_model_docs_test.ts`, `containment_docs_test.ts`,
-  `egress_proxy_test.ts`): 64 passed, 0 failed.
-- Full `deno task test:unit` (without the guard shim, as the pre-push gate runs
-  it), after the lint-test fix: parallel pass 38495 passed, serial pass 975
-  passed, 0 failed, exit 0. Before the fix the same run exited 1 on the lint
-  test's budget.
-- `deno fmt --check` and `deno lint` clean on the changed `.ts` files;
-  `markdownlint-cli2` clean on the changed `.md` files.
+  `egress_proxy_test.ts`, `log_level_prefix_lint_test.ts`): 65 passed, 0 failed.
+- Full `deno task test:unit`, without the guard shim, as the pre-push gate runs
+  it: parallel pass 38642 passed, serial pass 975 passed, 0 failed, exit 0. No
+  file failed the per-file time budget.
+- The worker's own `runPrePushGate` with `baseRef: origin/main`, as the
+  completion phase runs it: passed. It ran `deno fmt --check`, `deno lint`, the
+  2183-file `deno task test:unit`, markdownlint and gitleaks over
+  `c20b2d9070..HEAD`. The previous run's block on host GRQ-23 printed no failing
+  test name and did not reproduce here.
+- Security-fix discrimination, re-run in a disposable worktree: with the base
+  versions of the changed non-test files restored, the tripwire test failed with
+  "the production launch plan mounts the unselected synthetic provider token but
+  R9 does not record `measured readable (#5849)`". It passes at head.
 - `./quality.sh < /dev/null` on the head: **PASSED (with skipped checks)**.
   Every stage passed, including Deno tests, lint, type check, fmt, semgrep,
   gitleaks, mermaid and markdownlint. Config integration and checkov were
