@@ -299,7 +299,9 @@ function run(gh: (a: string[]) => Promise<string>, assessment = behavioural) {
     prNumber: 7,
     kind: "ci",
     assessment,
+    pushedHead: HEAD,
     gh,
+    sleep: () => Promise.resolve(),
   });
 }
 
@@ -383,6 +385,7 @@ Deno.test("dismiss: refuses an invalid repo or PR number", async () => {
         prNumber: 7,
         kind: "ci",
         assessment: behavioural,
+        pushedHead: HEAD,
         gh,
       }),
     Error,
@@ -395,6 +398,7 @@ Deno.test("dismiss: refuses an invalid repo or PR number", async () => {
         prNumber: 0,
         kind: "ci",
         assessment: behavioural,
+        pushedHead: HEAD,
         gh,
       }),
     Error,
@@ -432,10 +436,77 @@ Deno.test("dismiss: a review-kind dismissal is dismissed and says review-fix", a
     prNumber: 7,
     kind: "review",
     assessment: behavioural,
+    pushedHead: HEAD,
     gh,
   });
   assertEquals(states(reviews), ["1:DISMISSED"]);
   const put = calls.find((c) => c.includes("-X"))!;
   const message = put.find((a) => a.startsWith("message="))!;
   assert(message.includes("A review-fix repair changed"), message);
+});
+
+Deno.test("dismiss: a PR read lagging at the pre-push head waits for the pushed head", async () => {
+  // GitHub reports the pre-push head OLD twice, then the pushed head HEAD. The
+  // approval of OLD must not look current while the read lags.
+  const reviews: FakeReview[] = [
+    { id: 1, state: "APPROVED", commit_id: OLD, body: MARKER },
+  ];
+  const { gh: inner } = fakeGh(reviews);
+  let headReads = 0;
+  const gh = (args: string[]): Promise<string> => {
+    if (args[1] === "repos/o/r/pulls/7") {
+      headReads++;
+      return Promise.resolve(`${headReads <= 2 ? OLD : HEAD}\n`);
+    }
+    return inner(args);
+  };
+  await run(gh);
+  assertEquals(headReads, 3);
+  assertEquals(states(reviews), ["1:DISMISSED"]);
+});
+
+Deno.test("dismiss: a PR read that never reaches the pushed head throws, never a clean dismissed 0", async () => {
+  const reviews: FakeReview[] = [
+    { id: 1, state: "APPROVED", commit_id: OLD, body: MARKER },
+  ];
+  const { gh: inner, calls } = fakeGh(reviews);
+  const gh = (args: string[]): Promise<string> =>
+    args[1] === "repos/o/r/pulls/7" ? Promise.resolve(`${OLD}\n`) : inner(args);
+  const logs: string[] = [];
+  await assertRejects(
+    () =>
+      dismissStaleApprovalsAfterRepair({
+        repo: "o/r",
+        prNumber: 7,
+        kind: "ci",
+        assessment: behavioural,
+        pushedHead: HEAD,
+        gh,
+        log: (message) => logs.push(message),
+        sleep: () => Promise.resolve(),
+      }),
+    Error,
+    "not the pushed head",
+  );
+  assertEquals(states(reviews), ["1:APPROVED"]);
+  assertEquals(calls.length, 0);
+  assert(!logs.some((line) => line.includes("dismissed 0")), logs.join("\n"));
+});
+
+Deno.test("dismiss: refuses a pushed head that is not a commit id", async () => {
+  const { gh, calls } = fakeGh([]);
+  await assertRejects(
+    () =>
+      dismissStaleApprovalsAfterRepair({
+        repo: "o/r",
+        prNumber: 7,
+        kind: "ci",
+        assessment: behavioural,
+        pushedHead: "HEAD",
+        gh,
+      }),
+    Error,
+    "pushed head is not a commit id",
+  );
+  assertEquals(calls.length, 0);
 });

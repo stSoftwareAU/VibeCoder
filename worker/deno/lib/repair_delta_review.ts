@@ -121,6 +121,29 @@ export async function assessRepairDelta(
   }
 }
 
+/**
+ * The commit a repair checkout's HEAD names: the head the repair pushed, once
+ * the push is verified. Throws on a git failure, so the dismissal is not run
+ * against a guessed head.
+ */
+export async function readPushedHead(
+  repoPath: string,
+  runGit: typeof runGitCommand,
+): Promise<string> {
+  const result = await runGit(["rev-parse", "HEAD"], {
+    cwd: repoPath,
+  });
+  if (!result.ok) throw result.error;
+  if (result.value.code !== 0) {
+    throw new Error(
+      `could not read the pushed head: ${
+        result.value.stderr.trim().split("\n")[0] ?? ""
+      }`,
+    );
+  }
+  return result.value.stdout.trim();
+}
+
 function splitNul(text: string): string[] {
   return text.split("\0").filter((part) => part !== "");
 }
@@ -169,20 +192,35 @@ function readReviews(raw: string): ReadReview[] {
   });
 }
 
+/** How often the dismissal re-reads a lagging PR head before it gives up. */
+export const PUSHED_HEAD_READ_ATTEMPTS = 10;
+const PUSHED_HEAD_READ_DELAY_MS = 1_000;
+
 /**
  * Dismiss the fleet reviewer's approvals that a behavioural repair left stale.
  * A low-risk assessment makes no gh call. gh failures throw, so the caller's
  * retry semantics apply.
+ *
+ * `pushedHead` is the commit the repair pushed. GitHub updates a PR's head
+ * asynchronously after a push (see pr_body_sync.ts), so the PR read can still
+ * report the pre-push head for a short window; an approval of that head would
+ * then look current. The read is retried until GitHub reports the pushed head,
+ * and when it never does this throws rather than reporting a clean "dismissed
+ * 0", so the caller's failure handling applies.
  */
 export async function dismissStaleApprovalsAfterRepair(options: {
   repo: string;
   prNumber: number;
   kind: RepairKind;
   assessment: RepairDeltaAssessment;
+  /** The commit the repair pushed (the verified local HEAD). */
+  pushedHead: string;
   gh: (args: string[]) => Promise<string>;
   log?: (message: string) => void;
+  /** Test seam: the wait between head reads. */
+  sleep?: (ms: number) => Promise<void>;
 }): Promise<void> {
-  const { repo, prNumber, kind, assessment, gh } = options;
+  const { repo, prNumber, kind, assessment, gh, pushedHead } = options;
   const log = options.log ?? (() => {});
   if (assessment.risk === "low") {
     log(
@@ -196,14 +234,35 @@ export async function dismissStaleApprovalsAfterRepair(options: {
   if (!Number.isSafeInteger(prNumber) || prNumber < 1) {
     throw new Error(`Invalid PR number ${prNumber}`);
   }
-  const head = (await gh([
-    "api",
-    `repos/${repo}/pulls/${prNumber}`,
-    "--jq",
-    ".head.sha",
-  ])).trim();
-  if (!SHA_PATTERN.test(head)) {
-    throw new Error(`PR #${prNumber} head is not a commit id: "${head}"`);
+  if (!SHA_PATTERN.test(pushedHead)) {
+    throw new Error(`The pushed head is not a commit id: "${pushedHead}"`);
+  }
+  const sleep = options.sleep ??
+    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  let head = "";
+  for (let attempt = 1; attempt <= PUSHED_HEAD_READ_ATTEMPTS; attempt++) {
+    head = (await gh([
+      "api",
+      `repos/${repo}/pulls/${prNumber}`,
+      "--jq",
+      ".head.sha",
+    ])).trim();
+    if (!SHA_PATTERN.test(head)) {
+      throw new Error(`PR #${prNumber} head is not a commit id: "${head}"`);
+    }
+    if (head === pushedHead) break;
+    if (attempt < PUSHED_HEAD_READ_ATTEMPTS) {
+      await sleep(PUSHED_HEAD_READ_DELAY_MS);
+    }
+  }
+  if (head !== pushedHead) {
+    // A lagging read would keep the approval of the pre-push head as current;
+    // a newer head is another push's to judge. Either way, never "dismissed 0".
+    throw new Error(
+      `PR #${prNumber} reports head ${head.slice(0, 12)}, not the pushed head ${
+        pushedHead.slice(0, 12)
+      }; stale fleet approvals were not dismissed`,
+    );
   }
   const reviews = readReviews(
     await gh([

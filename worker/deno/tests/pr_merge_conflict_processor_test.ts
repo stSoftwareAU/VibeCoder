@@ -4280,7 +4280,12 @@ function readDismissal(args: string[]): { id: number; message: string } {
  * falls through to the default mock, including the PATCH and DELETE writes the
  * processor makes on the comment thread.
  */
-function staleApprovalGh(state: StaleApprovalState, failDismissal = false) {
+function staleApprovalGh(
+  state: StaleApprovalState,
+  failDismissal = false,
+  laggingHeads: string[] = [],
+) {
+  const lagging = [...laggingHeads];
   return (args: string[]): Promise<string> | undefined => {
     if (args[0] !== "api") return undefined;
     state.calls.push(args);
@@ -4303,7 +4308,7 @@ function staleApprovalGh(state: StaleApprovalState, failDismissal = false) {
       return Promise.resolve("{}");
     }
     if (args[1] === "repos/org/repo/pulls/48") {
-      return Promise.resolve(`${"2".repeat(40)}\n`);
+      return Promise.resolve(`${lagging.shift() ?? "2".repeat(40)}\n`);
     }
     if (args[1] === "repos/org/repo/pulls/48/reviews") {
       return Promise.resolve(
@@ -4335,6 +4340,22 @@ Deno.test("processMergeConflict - a resolved conflict dismisses the stale fleet 
     state.dismissals[0]!.message.includes("merge-conflict repair"),
     state.dismissals[0]!.message,
   );
+});
+
+Deno.test("processMergeConflict - a PR read still at the pre-push head does not keep the stale approval (Issue #5843)", async () => {
+  // The approval is of 1111…, and GitHub's PR read still reports 1111… right
+  // after the verified push of the merge 2222….
+  const state = staleApprovalState();
+  const { result } = await runProcessor(
+    makeInput(),
+    makeGitScript(),
+    undefined,
+    { ghInterceptor: staleApprovalGh(state, false, ["1".repeat(40)]) },
+  );
+  assert(result.ok);
+  assertEquals(result.value.merged, true);
+  assertEquals(state.faults, []);
+  assertEquals(reviewStates(state.reviews), ["31:DISMISSED", "32:APPROVED"]);
 });
 
 Deno.test("processMergeConflict - a clean merge leaves the approval alone (Issue #5843)", async () => {

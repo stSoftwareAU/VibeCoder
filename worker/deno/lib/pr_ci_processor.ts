@@ -48,6 +48,7 @@ import {
   assessRepairDelta,
   dismissStaleApprovalsAfterRepair,
   failedClosedAssessment,
+  readPushedHead,
 } from "./repair_delta_review.ts";
 import { prTitleForGraftQuery } from "./pr_title_read.ts";
 import {
@@ -2746,6 +2747,10 @@ async function _processCiWithHeartbeat(
         prNumber,
         kind: "ci",
         assessment,
+        pushedHead: await readPushedHead(
+          processorDeps.workDir ?? "",
+          (args, options) => deps.git.runGitCommand(args, options ?? {}),
+        ),
         gh: processorDeps.ghCommandFn ?? deps.github.runGhCommand,
         log: (message) => logger.info(message),
       });

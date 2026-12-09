@@ -63,10 +63,17 @@ Part of #5843.
   `_Automated review by /review-fleet-prs._` line on its own line are dismissed
   (`hasReviewMarkerLine` in `worker/deno/lib/fleet_review_hold.ts`). Approvals
   without that line, such as human approvals, are kept, and so is one already at
-  the current head. Change requests are never dismissed by this path.
+  the pushed head. Every route passes the pushed commit, and the dismissal
+  re-reads the PR until GitHub reports it (the PR read lags a push); if GitHub
+  never does, it throws rather than keep an approval of the pre-push head.
+  Change requests are never dismissed by this path.
 - **Failure handling differs by route.**
-  - In the babysitter a dismissal failure throws, so the existing
-    pending-publication record retries it on the next scan.
+  - In the babysitter the dismissal runs before the body sync, so a failed sync
+    or publish cannot skip it. A review repair's failure throws, so its
+    pending-publication record retries it on the next scan. A CI or conflict
+    repair has no such record, so its dismissal is retried in the same pass (3
+    attempts) and a final failure is logged as a warning that the approval
+    stands.
   - The worker's three processors log a warning naming the consequence and carry
     on. Their existing contract (Issues #3089, #4291) is that a post-push
     failure never blocks the run or the auto-merge re-arm. That residual race is
@@ -98,7 +105,7 @@ This is a backend and prompt change; there is no UI.
 flowchart TD
     R[CI, conflict or review-fix repair pushed] --> C{classify the repair's own paths}
     C -->|no change, or only a PR summary file| L[approval stands, no extra gh call]
-    C -->|any other change, a conflict, or unreadable| D[dismiss /review-fleet-prs approvals not at the current head]
+    C -->|any other change, a conflict, or unreadable| D[dismiss /review-fleet-prs approvals not at the pushed head]
     D --> V[existing reviewer's rule-8 review of the repaired delta, brief step 3 repair check]
     V -->|approve| M[auto-merge proceeds]
     V -->|request changes| F[normal send-back and repair]
@@ -174,7 +181,7 @@ test:
   it)
 - **partial** — Keep executable verification within existing isolated execution
   and credential boundaries — evidence:
-  `worker/deno/tests/babysitter_stale_approval_5843_test.ts::a failed dismissal throws once and the next scan retries it`,
+  `worker/deno/tests/babysitter_stale_approval_5843_test.ts::fix(): a CI repair whose first dismissal fails still ends with the stale approval DISMISSED`,
   `worker/deno/tests/babysitter_stale_approval_5843_test.ts::a second scan after a successful dismissal dismisses nothing more`
   — reviewer: partial — reason: "invalidate only materially stale evidence" is
   not met, because any non-summary change invalidates the approval (it fails
@@ -288,7 +295,15 @@ test:
   - an approval at the pushed head, and a human approval;
   - a resumed publication, an approved contract change, and a second scan with
     no re-dismissal;
-  - a failed dismissal retried once (2 attempts in total).
+  - through the real `fix()` with production wiring: a CI repair whose first
+    dismissal fails still ends DISMISSED in the same pass, one whose dismissal
+    keeps failing logs that the approval stands, and a failed description
+    publish no longer skips the dismissal. All three were observed red against
+    the previous babysitter code.
+- `worker/deno/tests/repair_delta_review_5843_test.ts`, the CI processor suite
+  and the merge-conflict suite also cover a PR read that still reports the
+  pre-push head: the stale approval still ends DISMISSED, and a read that never
+  reaches the pushed head throws instead of reporting "dismissed 0".
 - `worker/deno/tests/pr_ci_processor_stale_approval_5843_test.ts` (4 tests),
   `worker/deno/tests/pr_feedback_processor_stale_approval_5843_test.ts` (3
   tests) and three Issue #5843 tests in

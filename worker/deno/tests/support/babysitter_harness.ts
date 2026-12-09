@@ -17,6 +17,7 @@ import {
   type FixDeps,
 } from "../../commands/fleet_pr_babysitter.ts";
 import { BabysitterFailure } from "../../lib/babysitter_retry_state.ts";
+import { REVIEW_MARKER } from "../../lib/fleet_review_hold.ts";
 import { BABYSITTER_TASK_FAILURE_EXIT_CODE } from "../../lib/fleet_babysitter_container.ts";
 import type {
   ReviewVerificationInput,
@@ -114,6 +115,14 @@ export function harness(
     mergeBaseResult: { kind: "current" } as BaseSync,
     /** Every host command the git/gh boundary was asked to run (Issue #4770). */
     commands: [] as string[],
+    /** The fleet reviewer's approvals the PR holds (Issue #5843). */
+    fleetApprovals: [] as Array<
+      { id: number; state: string; commit_id: string }
+    >,
+    /** Stale-approval dismissal PUTs to fail with HTTP 502 (Issue #5843). */
+    dismissalFailures: 0,
+    /** Every stale-approval dismissal PUT, failed or not (Issue #5843). */
+    dismissalAttempts: 0,
   };
   let nextId = 100;
   const gh = (args: string[]): Promise<string> => {
@@ -129,19 +138,41 @@ export function harness(
         },
       );
     }
+    // Issue #5843: a stale fleet approval's dismissal flips its state.
+    const dismissal =
+      /^repos\/owner\/repo\/pulls\/1\/reviews\/(\d+)\/dismissals$/
+        .exec(args[3] ?? "");
+    if (args[0] === "api" && args[2] === "PUT" && dismissal) {
+      state.dismissalAttempts++;
+      if (state.dismissalFailures > 0) {
+        state.dismissalFailures--;
+        return Promise.reject(new Error("gh: HTTP 502 Bad Gateway"));
+      }
+      for (const approval of state.fleetApprovals) {
+        if (approval.id === Number(dismissal[1])) approval.state = "DISMISSED";
+      }
+      return Promise.resolve("{}");
+    }
     // Issue #5843: a behavioural CI or conflict repair reads the PR head.
     if (args[0] === "api" && args[1] === `repos/${REPO}/pulls/1`) {
       return Promise.resolve(`${PUSHED}\n`);
     }
     if (joined.includes("pulls/1/reviews")) {
       return Promise.resolve(
-        JSON.stringify([[{
-          id: state.reviewId,
-          body: state.reviewBody ?? "",
-          state: "CHANGES_REQUESTED",
-          commit_id: state.pr.headRefOid,
-          user: { login: "reviewer" },
-        }]]),
+        JSON.stringify([[
+          {
+            id: state.reviewId,
+            body: state.reviewBody ?? "",
+            state: "CHANGES_REQUESTED",
+            commit_id: state.pr.headRefOid,
+            user: { login: "reviewer" },
+          },
+          ...state.fleetApprovals.map((approval) => ({
+            ...approval,
+            body: `Looks good.\n\n_${REVIEW_MARKER}._`,
+            user: { login: "fleet-reviewer" },
+          })),
+        ]]),
       );
     }
     if (args[0] === "pr" && args[1] === "view") {

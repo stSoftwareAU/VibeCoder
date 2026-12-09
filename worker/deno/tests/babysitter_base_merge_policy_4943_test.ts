@@ -131,6 +131,10 @@ async function publishedRepair(
           headRefOid: (await gitOk(["rev-parse", "feature"], remote)).trim(),
         });
       }
+      // The REST PR read reports the same remote head (Issue #5843).
+      if (args[0] === "api" && args[1] === "repos/owner/repo/pulls/1") {
+        return `${(await gitOk(["rev-parse", "feature"], remote)).trim()}\n`;
+      }
       return text;
     };
     const originalRun = h.deps.run!;

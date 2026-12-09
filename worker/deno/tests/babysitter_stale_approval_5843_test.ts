@@ -9,7 +9,9 @@ import { assert, assertEquals, assertRejects } from "@std/assert";
 import {
   finishBabysitterRepair,
   type PendingPublicationStore,
+  STALE_APPROVAL_DISMISS_ATTEMPTS,
 } from "../commands/fleet_pr_babysitter.ts";
+import { harness, HEAD } from "./support/babysitter_harness.ts";
 import { createExchangeDir } from "../lib/fleet_babysitter_exchange.ts";
 import { REVIEW_MARKER } from "../lib/fleet_review_hold.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
@@ -369,22 +371,6 @@ Deno.test("a resumed publication fails closed and dismisses the stale approval",
   );
 });
 
-/** An in-memory pending-publication record, as the host keeps one per head. */
-function memoryPublication(): PendingPublicationStore {
-  const records = new Map<string, { proposal?: string; pushed: boolean }>();
-  return {
-    load: (head) => Promise.resolve(records.get(head)),
-    save: (head, pending) => {
-      records.set(head, pending);
-      return Promise.resolve();
-    },
-    clear: (head) => {
-      records.delete(head);
-      return Promise.resolve();
-    },
-  };
-}
-
 Deno.test("a legitimate approved contract change still proceeds and re-enters review", async () => {
   const clone = await makeClone(
     "export const LIMIT = 10;\n",
@@ -416,41 +402,70 @@ Deno.test("a second scan after a successful dismissal dismisses nothing more", a
   assertEquals(second.puts.length, 0);
 });
 
-Deno.test("a failed dismissal throws once and the next scan retries it", async () => {
-  const clone = await makeClone(GOOD, SWALLOWED);
-  const publication = memoryPublication();
-  const approvals: Approval[] = [{ id: 9, commit: clone.oldHead }];
-  const putFailures = { left: 1, attempts: 0 };
-  await assertRejects(
-    () =>
-      run({
-        clone,
-        kind: "ci",
-        approvals,
-        publication,
-        putFailures,
-        keepClone: true,
-      }),
-    Error,
-    "502",
-  );
-  assertEquals(putFailures.attempts, 1);
-  assertEquals(approvals[0]!.state, undefined);
-  // The failed finish kept its record, which the next scan loads.
-  assertEquals((await publication.load(clone.newHead))?.pushed, true);
-  const retry = await run({
-    clone,
-    kind: "ci",
-    approvals,
-    publication,
-    putFailures,
-    resume: true,
+/** Runs a `fix()` body with a fresh state directory and quiet console. */
+async function withFixState(
+  action: (stateDir: string, warnings: string[]) => Promise<void>,
+): Promise<void> {
+  const root = await Deno.makeTempDir({ prefix: "babysitter-5843-fix-" });
+  const original = { log: console.log, warn: console.warn };
+  const warnings: string[] = [];
+  console.log = () => {};
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map(String).join(" "));
+  };
+  try {
+    await action(`${root}/state`, warnings);
+  } finally {
+    console.log = original.log;
+    console.warn = original.warn;
+    await Deno.remove(root, { recursive: true });
+  }
+}
+
+Deno.test("fix(): a CI repair whose first dismissal fails still ends with the stale approval DISMISSED", async () => {
+  // Production wiring: fix() builds no pending-publication record for a CI
+  // repair, so the dismissal must succeed in the same pass (Issue #5843 review).
+  await withFixState(async (stateDir) => {
+    const h = harness(stateDir);
+    h.state.changes = true;
+    h.state.fleetApprovals = [{ id: 9, state: "APPROVED", commit_id: HEAD }];
+    h.state.dismissalFailures = 1;
+    await h.attempt();
+    assertEquals(h.state.pushed, 1);
+    assertEquals(h.state.dismissalAttempts, 2);
+    assertEquals(h.state.fleetApprovals[0]!.state, "DISMISSED");
   });
-  assertEquals(retry.puts.length, 1);
-  assert(
-    retry.puts[0]!.includes(`repos/${REPO}/pulls/77/reviews/9/dismissals`),
-  );
-  assertEquals(approvals[0]!.state, "DISMISSED");
-  assertEquals(putFailures.attempts, 2);
-  assertEquals(await publication.load(clone.newHead), undefined);
+});
+
+Deno.test("fix(): a CI repair whose dismissal keeps failing logs that the approval stands", async () => {
+  await withFixState(async (stateDir, warnings) => {
+    const h = harness(stateDir);
+    h.state.changes = true;
+    h.state.fleetApprovals = [{ id: 9, state: "APPROVED", commit_id: HEAD }];
+    h.state.dismissalFailures = 99;
+    await h.attempt();
+    assertEquals(h.state.pushed, 1);
+    assertEquals(h.state.dismissalAttempts, STALE_APPROVAL_DISMISS_ATTEMPTS);
+    assertEquals(h.state.fleetApprovals[0]!.state, "APPROVED");
+    assert(
+      warnings.some((line) =>
+        line.includes("could not dismiss stale fleet approvals") &&
+        line.includes("the approval stands")
+      ),
+      warnings.join("\n"),
+    );
+  });
+});
+
+Deno.test("fix(): a failed body publication on a CI repair does not skip the dismissal", async () => {
+  await withFixState(async (stateDir) => {
+    const h = harness(stateDir);
+    h.state.changes = true;
+    h.state.fleetApprovals = [{ id: 9, state: "APPROVED", commit_id: HEAD }];
+    h.state.agents.push({ proposal: "Rewritten description." });
+    h.state.editFailures = 99;
+    await assertRejects(() => h.attempt(), Error, "edit failed");
+    assertEquals(h.state.pushed, 1);
+    assertEquals(h.state.fleetApprovals[0]!.state, "DISMISSED");
+  });
 });

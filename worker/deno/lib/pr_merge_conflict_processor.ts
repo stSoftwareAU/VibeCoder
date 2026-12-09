@@ -90,6 +90,7 @@ import { runPrBodySync, syncPrBodyFromSummary } from "./pr_body_sync.ts";
 import {
   classifyRepairDelta,
   dismissStaleApprovalsAfterRepair,
+  readPushedHead,
 } from "./repair_delta_review.ts";
 import { fetchIssueCommentPages } from "./issue_comment_pages.ts";
 import { partitionConflictComments } from "./conflict_marker_trust.ts";
@@ -2257,6 +2258,7 @@ async function resolveConflict(
         prNumber,
         kind: "conflict",
         assessment: classifyRepairDelta("conflict", []),
+        pushedHead: await readPushedHead(workDir, run),
         gh: deps.github.runGhCommand,
         log: (message) => logger.info(message),
       });

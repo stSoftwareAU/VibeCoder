@@ -195,6 +195,12 @@ function harness(tmpDir: string, options: {
         })) as unknown as GitDeps["commitAndPushPending"],
       runGitCommand: ((args: string[]) => {
         const nul = (items: string[]) => items.map((i) => `${i}\0`).join("");
+        if (args[0] === "rev-parse") {
+          return Promise.resolve({
+            ok: true,
+            value: { code: 0, stdout: `${HEAD}\n`, stderr: "" },
+          });
+        }
         if (args[0] === "diff" && args.includes("--name-only")) {
           return Promise.resolve({
             ok: true,

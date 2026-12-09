@@ -106,7 +106,13 @@ function harness(tmpDir: string, options: {
   changed: string[];
   failDismissal?: boolean;
   beforeSha?: string | undefined;
+  /**
+   * What successive PR reads report as the head before they report the pushed
+   * head: GitHub's PR view lags a verified push.
+   */
+  laggingHeads?: string[];
 }): Harness {
+  const lagging = [...(options.laggingHeads ?? [])];
   const ghCalls: string[][] = [];
   const errors: string[] = [];
   const reviews: FakeReview[] = [
@@ -157,7 +163,7 @@ function harness(tmpDir: string, options: {
       return Promise.resolve("{}");
     }
     if (args[0] === "api" && args[1] === "repos/org/repo/pulls/42") {
-      return Promise.resolve(`${HEAD}\n`);
+      return Promise.resolve(`${lagging.shift() ?? HEAD}\n`);
     }
     if (args[0] === "api" && args[1] === "repos/org/repo/pulls/42/reviews") {
       return Promise.resolve(JSON.stringify([reviews.map((r) => ({ ...r }))]));
@@ -208,6 +214,12 @@ function harness(tmpDir: string, options: {
         })) as unknown as GitDeps["commitAndPushPending"],
       runGitCommand: ((args: string[]) => {
         const nul = (items: string[]) => items.map((i) => `${i}\0`).join("");
+        if (args[0] === "rev-parse") {
+          return Promise.resolve({
+            ok: true,
+            value: { code: 0, stdout: `${HEAD}\n`, stderr: "" },
+          });
+        }
         if (args[0] === "diff" && args.includes("--name-only")) {
           return Promise.resolve({
             ok: true,
@@ -330,6 +342,21 @@ Deno.test("a failed dismissal is logged as a warning and auto-merge is still re-
         m.includes("the approval stands")
       ),
       JSON.stringify(h.errors),
+    );
+    assertEquals(h.autoMergeCalls(), 1);
+  }));
+
+Deno.test("a PR read still at the pre-push head does not keep the stale approval (Issue #5843 review)", () =>
+  withWorkDir(async (dir) => {
+    // The fleet approval is of BEFORE, and GitHub's PR read still reports
+    // BEFORE straight after the verified push of HEAD.
+    const h = harness(dir, { changed: ["src/a.ts"], laggingHeads: [BEFORE] });
+    const result = await processCiFailure(input(), h.deps);
+    assertEquals(result.ok, true);
+    assertEquals(h.faults, []);
+    assertEquals(
+      states(h.reviews),
+      [`${FLEET_REVIEW_ID}:DISMISSED`, `${HUMAN_REVIEW_ID}:APPROVED`],
     );
     assertEquals(h.autoMergeCalls(), 1);
   }));

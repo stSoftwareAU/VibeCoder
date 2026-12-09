@@ -293,6 +293,7 @@ Deno.test("repair delta routing: measured gh calls, dismissals and aggregates", 
         prNumber: 1,
         kind: fixture.kind,
         assessment,
+        pushedHead: b.head,
         gh: pr.gh,
       });
       outcomes.push({
@@ -374,6 +375,7 @@ Deno.test("repair delta evaluation: executable negative control", async () => {
           prNumber: 1,
           kind: fixture.kind,
           assessment,
+          pushedHead: b.head,
           gh: pr.gh,
         });
         assertEquals(

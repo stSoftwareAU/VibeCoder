@@ -42,6 +42,7 @@ import {
   assessRepairDelta,
   dismissStaleApprovalsAfterRepair,
   failedClosedAssessment,
+  readPushedHead,
 } from "./repair_delta_review.ts";
 import { PrePushGateInfrastructureError } from "./pre_push_gate.ts";
 import {
@@ -2284,6 +2285,10 @@ async function _processFeedbackWithHeartbeat(
         prNumber,
         kind: "review",
         assessment,
+        pushedHead: await readPushedHead(
+          processorDeps.workDir,
+          (args, options) => deps.git.runGitCommand(args, options ?? {}),
+        ),
         gh: (args: string[]) => deps.github.runGhCommand(args),
         log: (message) => logger.info(message),
       });
