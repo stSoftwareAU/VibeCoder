@@ -293,6 +293,119 @@ Deno.test("assess: an unavailable formatter fails closed to behavioural", async 
   assertEquals(calls, 1);
 });
 
+/** A formatter stub that proves every edit and counts how often it ran. */
+function provingFormatter(
+  after: string,
+): { format: FormatSource; calls(): number } {
+  let calls = 0;
+  return {
+    format: () => {
+      calls++;
+      return Promise.resolve(after);
+    },
+    calls: () => calls,
+  };
+}
+
+function reindentEdits(count: number) {
+  return Array.from({ length: count }, (_, i) => ({
+    path: `src/f${i}.ts`,
+    before: SRC.replaceAll("  ", "    "),
+    after: SRC,
+  }));
+}
+
+Deno.test("assess: 20 formatting-only files, the cap, stay low-risk", async () => {
+  const stub = provingFormatter(SRC);
+  const result = await assessEdit(reindentEdits(20), { format: stub.format });
+  assertEquals(result.risk, "low", result.reason);
+  assertEquals(stub.calls(), 20);
+});
+
+Deno.test("assess: 21 formatting-only files, over the cap, fail closed without formatting", async () => {
+  // Negative control: the stub would prove every file, so only the file cap
+  // makes this behavioural.
+  const stub = provingFormatter(SRC);
+  const result = await assessEdit(reindentEdits(21), { format: stub.format });
+  assertEquals(result.risk, "behavioural");
+  assert(result.reason.includes("and 11 more"), result.reason);
+  assertEquals(stub.calls(), 0);
+});
+
+Deno.test("assess: a blob over the size limit fails closed without formatting", async () => {
+  const comment = `// ${"x".repeat(512 * 1024)}\n`;
+  for (const side of ["before", "after"] as const) {
+    const before = comment + SRC.replaceAll("  ", "    ");
+    const after = comment + SRC;
+    const edit = side === "before"
+      ? { path: "big.ts", before, after: SRC }
+      : { path: "big.ts", before: SRC.replaceAll("  ", "    "), after };
+    const stub = provingFormatter(edit.after);
+    const result = await assessEdit([edit], { format: stub.format });
+    assertEquals(result.risk, "behavioural", `${side}: ${result.reason}`);
+    assert(result.reason.includes("big.ts"), result.reason);
+    assertEquals(stub.calls(), 0, side);
+  }
+});
+
+Deno.test("assess: a blob just under the size limit is still formatted", async () => {
+  const before = `// ${"x".repeat(512 * 1024 - 64)}\n` +
+    SRC.replaceAll("  ", "    ");
+  const after = before.replaceAll("    ", "  ");
+  const stub = provingFormatter(after);
+  const result = await assessEdit([{ path: "big.ts", before, after }], {
+    format: stub.format,
+  });
+  assertEquals(result.risk, "low", result.reason);
+  assertEquals(stub.calls(), 1);
+});
+
+for (
+  const failure of [
+    {
+      name: "a non-zero cat-file exit",
+      run: (cwd: string) =>
+        runGitCommand(["cat-file", "blob", "0".repeat(40)], { cwd }),
+    },
+    {
+      name: "a cat-file spawn error",
+      run: () =>
+        Promise.resolve({
+          ok: false as const,
+          error: new Error("spawn failed"),
+        }),
+    },
+  ]
+) {
+  Deno.test(`assess: ${failure.name} fails closed without formatting`, async () => {
+    await withRepo(async (dir) => {
+      await Deno.writeTextFile(`${dir}/a.ts`, SRC.replaceAll("  ", "    "));
+      const base = await commitAll(dir, "base");
+      await Deno.writeTextFile(`${dir}/a.ts`, SRC);
+      const head = await commitAll(dir, "indent");
+      const catFiles: string[][] = [];
+      const runGit: typeof runGitCommand = (args, options) => {
+        if (args[0] !== "cat-file") return runGitCommand(args, options);
+        catFiles.push(args);
+        return failure.run(options?.cwd ?? dir);
+      };
+      const stub = provingFormatter(SRC);
+      const result = await assessRepairDelta(
+        "ci",
+        dir,
+        base,
+        head,
+        runGit,
+        stub.format,
+      );
+      assertEquals(result.risk, "behavioural", result.reason);
+      assert(result.reason.includes("a.ts"), result.reason);
+      assertEquals(catFiles.length, 1);
+      assertEquals(stub.calls(), 0);
+    });
+  });
+}
+
 Deno.test("assess: a mode-only change is behavioural", async () => {
   await withRepo(async (dir) => {
     await Deno.writeTextFile(`${dir}/run.ts`, SRC);
