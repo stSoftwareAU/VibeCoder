@@ -3613,8 +3613,12 @@ base tip changed since the branch's merge base with it (the
   directly bound to or compared with the value (`name = 502`,
   `name: Type = 502`, `name === 502`, or a quoted JSON key `"name": 502`),
   including a binding wrapped across lines (`"name":` on one line and `502` on
-  the next), whether both lines changed or only the value did: the key is then
-  read from the result's unchanged lines around the hunk.
+  the next), whether both lines changed or only the value did. A wrapped
+  binding counts only when it ends on the added value itself, with its key and
+  separator on the value's own line or on the result's immediately preceding
+  non-blank line (read from the unchanged lines around the hunk when that line
+  did not change); a comment line carries no key, and an equal value bound to
+  the name elsewhere in the hunk or its context never names the added one.
   In a recorded-data file (`.json`, `.jsonl`, `.ndjson`, `.csv`, `.tsv`) a
   distinctive value also needs one of those contract matches, because recorded
   market or API data holds many numbers and a distinctive value recurs in it by

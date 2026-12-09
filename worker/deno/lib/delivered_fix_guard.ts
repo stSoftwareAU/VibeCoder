@@ -449,15 +449,15 @@ function parsePatch(patch: string): PatchSection[] {
 }
 
 /**
- * The result's new-side text around each change of one file, with the lines
+ * The result's new-side lines around each change of one file, with the lines
  * the change leaves untouched, so a value updated in place is read with the
- * key it sits under. Each window is whitespace-collapsed.
+ * key on the line above it.
  */
 interface ContextWindow {
   /** One-based first and last new-side lines the window covers. */
   start: number;
   end: number;
-  text: string;
+  lines: string[];
 }
 
 const CONTEXT_LINES = 3;
@@ -468,11 +468,7 @@ function parseContextWindows(patch: string): ContextWindow[] {
   let start = 0;
   const flush = () => {
     if (start > 0) {
-      windows.push({
-        start,
-        end: start + lines.length - 1,
-        text: collapseSpace(lines.join(" ")),
-      });
+      windows.push({ start, end: start + lines.length - 1, lines });
     }
     lines = [];
     start = 0;
@@ -514,14 +510,22 @@ function isDistinctiveValue(value: string): boolean {
 
 /**
  * Names directly assigned, compared or asserted to this value, or bound to it
- * as a quoted JSON key, not arbitrary identifiers.
+ * as a quoted JSON key, not arbitrary identifiers. With `valueFrom`, only a
+ * binding whose value occurrence starts at or after that offset counts.
  */
-function identifiersOf(text: string, value: string): Set<string> {
+function identifiersOf(
+  text: string,
+  value: string,
+  valueFrom = 0,
+): Set<string> {
   const names = new Set<string>();
   for (const pattern of [BOUND_VALUE, ASSERTED_VALUE, QUOTED_KEY_VALUE]) {
     for (const match of text.matchAll(pattern)) {
       const name = match[1]!;
+      // Every pattern ends on its value.
+      const valueAt = match.index! + match[0].length - match[2]!.length;
       if (
+        valueAt >= valueFrom &&
         match[2]!.replace(/[_,]/g, "") === value &&
         name.length >= MIN_IDENTIFIER_CHARS &&
         !COMMON_WORDS.has(name.toLowerCase())
@@ -531,6 +535,25 @@ function identifiersOf(text: string, value: string): Set<string> {
     }
   }
   return names;
+}
+
+/**
+ * Names bound to a value wrapped onto its own line, as in `"NAME":\n  30840`
+ * (Issue #5851). The binding must end on the value in `line` itself, with its
+ * key and separator on `line` or on `previous`, the result's immediately
+ * preceding non-blank line. A comment line carries no key. An equal value
+ * bound elsewhere around the change never names this one.
+ */
+function wrappedIdentifiersOf(
+  previous: string | undefined,
+  line: string,
+  value: string,
+): Set<string> {
+  if (previous === undefined || COMMENT_LINE.test(previous.trim())) {
+    return new Set();
+  }
+  const head = `${collapseSpace(previous)} `;
+  return identifiersOf(`${head}${collapseSpace(line)}`, value, head.length);
 }
 
 function collapseSpace(text: string): string {
@@ -701,8 +724,8 @@ function isContractMatch(
   for (const name of identifiersOf(text, value)) {
     if (names.has(name)) return true;
   }
-  // A binding wrapped across lines, as in `"NAME":\n  30840`, is read from
-  // the whole hunk, since no single line carries both the name and the value.
+  // A binding wrapped across lines, as in `"NAME":\n  30840`, is read with the
+  // result's line above, since no single line carries both the name and value.
   for (const name of hunkNames(value)) {
     if (names.has(name)) return true;
   }
@@ -922,27 +945,31 @@ async function regressionFindings(
     const kind = TEST_PATH.test(section.path)
       ? "stale-test-expectation"
       : "restores-obsolete-value";
+    const windows = windowsByPath.get(section.path) ?? [];
     for (const hunk of section.hunks) {
-      // The hunk's added text with line breaks collapsed, read once per value.
-      const joined = collapseSpace(hunk.added.join(" "));
-      // The result's lines around the hunk, which carry the key of a value
-      // that was updated in place (Issue #5851).
-      const windowEnd = hunk.newStart + hunk.added.length - 1;
-      const around = (windowsByPath.get(section.path) ?? []).filter((w) =>
-        w.start <= hunk.newStart && w.end >= windowEnd
-      ).map((w) => w.text).join(" ");
-      const namesByValue = new Map<string, ReadonlySet<string>>();
-      const hunkNames = (value: string): ReadonlySet<string> => {
-        let names = namesByValue.get(value);
-        if (names === undefined) {
-          names = identifiersOf(`${joined} ${around}`, value);
-          namesByValue.set(value, names);
-        }
-        return names;
+      // The result's new-side line `n` (one-based): the hunk's own added
+      // lines, else the unchanged lines around it, which carry the key of a
+      // value updated in place (Issue #5851).
+      const resultLine = (n: number): string | undefined => {
+        const index = n - hunk.newStart;
+        if (index >= 0 && index < hunk.added.length) return hunk.added[index];
+        const window = windows.find((w) => w.start <= n && w.end >= n);
+        return window?.lines[n - window.start];
       };
-      for (const line of hunk.added) {
+      const previousNonBlank = (n: number): string | undefined => {
+        for (let at = n - 1; at >= 1; at--) {
+          const line = resultLine(at);
+          if (line === undefined) return undefined;
+          if (line.trim() !== "") return line;
+        }
+        return undefined;
+      };
+      for (const [index, line] of hunk.added.entries()) {
         const text = line.trim();
         if (COMMENT_LINE.test(text)) continue;
+        const previous = previousNonBlank(hunk.newStart + index);
+        const hunkNames = (value: string): ReadonlySet<string> =>
+          wrappedIdentifiersOf(previous, line, value);
         for (const value of numericValues(text)) {
           const owner = delivered.find((file) =>
             file.obsoleteValues.has(value) &&

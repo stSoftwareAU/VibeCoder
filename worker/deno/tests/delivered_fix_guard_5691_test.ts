@@ -1704,3 +1704,156 @@ Deno.test("the resolution gate passes a tree whose only match is a coincidental 
     assertEquals(verdict.status, "passed");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Look-alikes of a wrapped binding (Issue #5851 review): an equal value bound
+// to the fix's name elsewhere around the change never names an added value.
+// Each case is run through the guard and the resolution gate wrapper.
+// ---------------------------------------------------------------------------
+
+/** The base's fix: the shared timeout changes from 5000 to 8000. */
+const TIMEOUT_FIX_STEP = {
+  onMain: true,
+  subject: "Raise the shared timeout (Issue #2)",
+  date: "2026-01-10T09:00:00Z",
+  files: { "config/a.yaml": "timeout: 8000\n" },
+};
+
+const FILLER = Array.from({ length: 6 }, (_, i) => `key${i}: v${i}`);
+
+/** A milestone history whose only match is a look-alike, run both ways. */
+async function assertLookAlikeClear(
+  steps: Parameters<typeof buildMilestone>[1],
+  seed: Record<string, string>,
+): Promise<void> {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(dir, steps, seed);
+    expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "clear",
+    );
+    const verdict = await withDeliveredFixGuard(stubGate(PASSED).gate, {
+      git: realGit(dir),
+      sinceRef,
+      baseRef: "main",
+    })(dir);
+    assertEquals(verdict.status, "passed");
+  });
+}
+
+Deno.test("an added value beside an unchanged binding of the fix's name in another file is clear (Issue #5851 review)", async () => {
+  await assertLookAlikeClear(
+    [
+      {
+        onMain: false,
+        subject: "Poll on the same interval",
+        files: { "config/b.yaml": "name: b\ntimeout: 5000\ninterval: 5000\n" },
+      },
+      TIMEOUT_FIX_STEP,
+    ],
+    {
+      "config/a.yaml": "timeout: 5000\n",
+      "config/b.yaml": "name: b\ntimeout: 5000\n",
+    },
+  );
+});
+
+Deno.test("a TypeScript constant added beside an unchanged binding of the fix's name is clear (Issue #5851 review)", async () => {
+  await assertLookAlikeClear(
+    [
+      {
+        onMain: false,
+        subject: "Poll on the same interval",
+        files: {
+          "src/poller.ts":
+            "export const TIMEOUT_MS = 5000;\nexport const POLL_MS = 5000;\n",
+        },
+      },
+      {
+        onMain: true,
+        subject: "Raise the shared timeout (Issue #2)",
+        date: "2026-01-10T09:00:00Z",
+        files: { "src/timeouts.ts": "export const TIMEOUT_MS = 8000;\n" },
+      },
+    ],
+    {
+      "src/timeouts.ts": "export const TIMEOUT_MS = 5000;\n",
+      "src/poller.ts": "export const TIMEOUT_MS = 5000;\n",
+    },
+  );
+});
+
+Deno.test("an unchanged binding of the fix's name in the same merged window but further away is clear (Issue #5851 review)", async () => {
+  const before = ["name: b", "timeout: 5000", ...FILLER, "tail: end"];
+  // One unrelated edit three lines below the unchanged binding makes git merge
+  // both changes into one window, so `interval` sits seven lines below it.
+  const after = [
+    "name: b",
+    "timeout: 5000",
+    ...FILLER.slice(0, 2),
+    "key2: changed",
+    ...FILLER.slice(3),
+    "interval: 5000",
+    "tail: end",
+  ];
+  await assertLookAlikeClear(
+    [
+      {
+        onMain: false,
+        subject: "Poll on the same interval",
+        files: { "config/b.yaml": `${after.join("\n")}\n` },
+      },
+      TIMEOUT_FIX_STEP,
+    ],
+    {
+      "config/a.yaml": "timeout: 5000\n",
+      "config/b.yaml": `${before.join("\n")}\n`,
+    },
+  );
+});
+
+Deno.test("a recorded value added beside an unchanged JSON key of the fix's name is clear (Issue #5851 review)", async () => {
+  await assertLookAlikeClear(
+    [
+      {
+        onMain: false,
+        subject: "Record the volume",
+        files: {
+          "fixtures/x.json":
+            '{\n  "SAFETY_CAP": 30840,\n  "6. volume": "30840",\n  "other": 1\n}\n',
+        },
+      },
+      CAP_FIX_STEP,
+    ],
+    {
+      ...CAP_SEED_FILES,
+      "fixtures/x.json": '{\n  "SAFETY_CAP": 30840,\n  "other": 1\n}\n',
+    },
+  );
+});
+
+Deno.test("a comment naming the old binding above a line binding another name is clear (Issue #5851 review)", async () => {
+  await assertLookAlikeClear(
+    [
+      {
+        onMain: false,
+        subject: "Add the poller",
+        files: {
+          "src/poll.ts":
+            "// TIMEOUT_MS = 5000 used to be shared; the poller has its own.\nexport const POLL_MS = 5000;\n",
+        },
+      },
+      {
+        onMain: true,
+        subject: "Raise the shared timeout (Issue #2)",
+        date: "2026-01-10T09:00:00Z",
+        files: { "src/timeouts.ts": "export const TIMEOUT_MS = 8000;\n" },
+      },
+    ],
+    { "src/timeouts.ts": "export const TIMEOUT_MS = 5000;\n" },
+  );
+});

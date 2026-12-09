@@ -38,8 +38,13 @@ still caught. Closes #5851.
   fix's own file, restates a line the fix removed, or binds the value to a name
   the fix's removed line bound it to (now including a quoted JSON key, even when
   the key and its value are wrapped onto separate lines, whether both changed or
-  only the value did, in which case the unchanged key is read from the lines
-  around the hunk in the result).
+  only the value did). A wrapped key counts only when the binding ends on the
+  added value itself and its key sits on the value's line or the result's
+  immediately preceding non-blank line, read from the unchanged lines around
+  the hunk when it did not change. A comment line carries no key, and an equal
+  value bound to the fix's name elsewhere in the hunk or its context window
+  never names the added value, so `interval: 5000` added under an unchanged
+  `timeout: 5000` is not refused.
 - Assumption: a stale CSV golden with no names and no restated line is no longer
   reported. CSV rows carry no binding the guard can tie to the fix, and
   reporting every coincidental CSV number is the fault this issue records.
@@ -72,7 +77,7 @@ flowchart TD
     F -->|yes| R[restores-obsolete-value]
     F -->|no| D{Distinctive value and not a recorded-data file?}
     D -->|yes| R
-    D -->|no| C{Restates a removed line, or binds the value to the fix's name on one line, across its hunk or with the unchanged lines around it?}
+    D -->|no| C{Restates a removed line, or binds the value to the fix's name on its own line or with the key on the line above it?}
     C -->|yes| R
     C -->|no| OK[Coincidence: not reported]
 ```
@@ -110,8 +115,9 @@ existing test was edited.
   binding).
 - `a JSON golden wrapping the fix's name and the obsolete value across lines is still regressed (Issue #5851)`
   — review fix: `"SAFETY_CAP":` and `30840` on separate lines is still a
-  `restores-obsolete-value` finding, read from the whole hunk. Red before the
-  fix (`clear`, which the guard returned for the wrapped golden).
+  `restores-obsolete-value` finding, read with the result's line above the
+  value. Red before the fix (`clear`, which the guard returned for the wrapped
+  golden).
 - `the resolution gate fails a tree whose JSON golden wraps the fix's name and the obsolete value (Issue #5851)`
   — the same history through `withDeliveredFixGuard`: `failed`. Red before the
   fix (`passed`). The recorded-data tests above stay `clear`/`passed`.
@@ -128,6 +134,16 @@ existing test was edited.
 - `a value changed under an unrelated unchanged JSON key is not regressed (Issue #5851)`
   — control: `"volume":\n    30840` replacing `0` is not the fix's name, so the
   gate `passed`. The recorded JSON/CSV controls above stay `clear`/`passed`.
+- Look-alike controls (review fix), each run through `checkDeliveredFixes`
+  (`clear`) and `withDeliveredFixGuard` (`passed`): an added `interval: 5000`
+  beside an unchanged `timeout: 5000` in a YAML file when the base changed
+  `timeout` in another file; the same in TypeScript (`POLL_MS` beside an
+  unchanged `TIMEOUT_MS`); the unchanged binding seven lines away in one merged
+  context window; a recorded `"6. volume": "30840"` added beside an unchanged
+  `"SAFETY_CAP": 30840` in a `.json` file; and a comment naming the old binding
+  above `export const POLL_MS = 5000;`. All five were red on the previous head
+  (`regressed`/`failed`); the wrapped-key regressions above stay
+  `regressed`/`failed`.
 - The unchanged test
   `a clean merge restoring the obsolete value through another file is regressed`
   keeps a distinctive value in a source file reported.
