@@ -261,6 +261,10 @@ flowchart TD
     issue stay open; a foreign author's marker not standing in for the tracker;
     a failed scan, unreadable result and unsafe crate name writing nothing;
   - only the scheduled `track` job holding `issues: write`.
+- Required-check guidance: `worker/deno/tests/required_status_check_guidance_test.ts`
+  asserts `checkNamesFromWorkflow` leaves out a job whose `if:` limits it to
+  `schedule`, and that the cargo-audit template's guidance lists only
+  `Cargo Audit / audit`, not the scheduled `track` job.
 - Fixtures: `worker/deno/tests/fixtures/cargo_audit/vulnerable_smallvec.json`
   and `worker/deno/tests/fixtures/cargo_audit/clean.json`, captured from real
   cargo-audit 0.22.2 runs.
