@@ -5,8 +5,7 @@
  * Covers: too-young patches with eligibleAt, the age threshold crossing,
  * older eligible patches beating too-young newer ones, newest-of-eligible,
  * incompatible, no-patch and unknown outcomes, missing publication dates,
- * the no-minimum case, authorised exceptions and their negatives, and the
- * negative-minimum guard.
+ * the no-minimum case, and the negative-minimum guard.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
@@ -138,6 +137,28 @@ Deno.test("an incompatible patch is no-suitable-fix/incompatible", () => {
   );
 });
 
+Deno.test("a 0-hour minimum, as an emergency exclude gives, never makes an incompatible patch suitable", () => {
+  assertEquals(
+    assessFixSuitability(
+      input({
+        minimumAgeHours: 0,
+        candidates: [{
+          version: "2.0.0",
+          publishedAt: "2026-12-02T00:00:00Z",
+          compatible: false,
+        }],
+      }),
+    ),
+    {
+      kind: "no-suitable-fix",
+      reason: "incompatible",
+      candidate: "2.0.0",
+      candidatePublishedAt: "2026-12-02T00:00:00Z",
+      eligibleAt: null,
+    },
+  );
+});
+
 Deno.test("no patch is no-suitable-fix/no-patch with nulls", () => {
   assertEquals(
     assessFixSuitability(input({ patchStatus: "no-patch" })),
@@ -182,71 +203,6 @@ Deno.test("no minimum makes a fresh patch suitable", () => {
       version: "1.2.4",
       publishedAt: "2026-12-02T00:00:00Z",
       via: "age-eligible",
-    },
-  );
-});
-
-Deno.test("an authorised exception makes a too-young patch suitable", () => {
-  const exception = {
-    scope: "npm:left-pad",
-    authorisedBy: "security-lead",
-    evidenceUrl: "https://example.test/advisory/1",
-  };
-  assertEquals(
-    assessFixSuitability(input({ candidates: [youngPatch], exception })),
-    {
-      kind: "suitable",
-      version: "1.2.4",
-      publishedAt: "2026-12-02T00:00:00Z",
-      via: "authorised-exception",
-    },
-  );
-});
-
-Deno.test("an exception for another scope or non-https evidence is ignored", () => {
-  const otherScope = {
-    scope: "npm:other-pkg",
-    authorisedBy: "security-lead",
-    evidenceUrl: "https://example.test/advisory/1",
-  };
-  const httpEvidence = {
-    scope: "npm:left-pad",
-    authorisedBy: "security-lead",
-    evidenceUrl: "http://example.test/advisory/1",
-  };
-  assertEquals(
-    assessFixSuitability(
-      input({ candidates: [youngPatch], exception: otherScope }),
-    ),
-    youngSuitabilityResult,
-  );
-  assertEquals(
-    assessFixSuitability(
-      input({ candidates: [youngPatch], exception: httpEvidence }),
-    ),
-    youngSuitabilityResult,
-  );
-});
-
-Deno.test("an exception never makes an incompatible patch suitable", () => {
-  const exception = {
-    scope: "npm:left-pad",
-    authorisedBy: "security-lead",
-    evidenceUrl: "https://example.test/advisory/1",
-  };
-  const major = {
-    version: "2.0.0",
-    publishedAt: "2026-12-02T00:00:00Z",
-    compatible: false,
-  };
-  assertEquals(
-    assessFixSuitability(input({ candidates: [major], exception })),
-    {
-      kind: "no-suitable-fix",
-      reason: "incompatible",
-      candidate: "2.0.0",
-      candidatePublishedAt: "2026-12-02T00:00:00Z",
-      eligibleAt: null,
     },
   );
 });

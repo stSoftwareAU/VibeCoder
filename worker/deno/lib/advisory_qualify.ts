@@ -53,7 +53,11 @@ import { redactSecrets } from "./secret_redaction.ts";
 export interface AdvisoryQualifyOptions {
   baseLock?: string;
   candidateLock?: string;
-  /** The candidate's deno.json (deno.lock only; the age comes from it). */
+  /**
+   * The base checkout's deno.json (deno.lock only), read for the minimum
+   * dependency age; the caller passes the base's file so a PR cannot set its
+   * own minimum age.
+   */
   config?: string;
   /**
    * Minimum dependency age in hours (Cargo.lock only). Cargo has no native

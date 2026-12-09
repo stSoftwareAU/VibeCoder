@@ -97,10 +97,11 @@ function harness(opts: {
   osvFetch?: typeof fetch;
   files?: Record<string, string>;
   times?: Record<string, string>;
+  config?: string;
 }) {
   const files = opts.files ?? {
     [LOCK]: lockText(["lodash@4.17.20"]),
-    "worker/deno/deno.json": CONFIG,
+    "worker/deno/deno.json": opts.config ?? CONFIG,
   };
   /** The fake issue tracker, keyed by issue number. */
   const store = new Map<number, StoredIssue>();
@@ -249,6 +250,29 @@ Deno.test("a newly fixable advisory promotes the same issue", async () => {
   assertEquals(marker.recheckAt, null);
   assertEquals(marker.firstSeen, "2026-11-01T00:00:00.000Z");
   assertStringIncludes(r.message, "promoted #7");
+});
+
+Deno.test("the emergency override in deno.json tracks a too-young fix as actionable; without it the issue is deferred", async () => {
+  const fixedAt = { "4.17.21": "2026-12-02T12:00:00.000Z" };
+  const deferred = harness({ times: fixedAt });
+  const r1 = await runAdvisoryTrack(OPTIONS, deferred.deps);
+  assertEquals(r1.success, true);
+  const deferredMarker = parseTrackingMarker(deferred.store.get(1)!.body)!;
+  assertEquals(deferredMarker.state, "deferred");
+  assertEquals(deferredMarker.recheckAt, "2026-12-03T12:00:00.000Z");
+
+  const overridden = harness({
+    times: fixedAt,
+    config: JSON.stringify({
+      minimumDependencyAge: { age: "P1D", exclude: ["npm:lodash"] },
+    }),
+  });
+  const r2 = await runAdvisoryTrack(OPTIONS, overridden.deps);
+  assertEquals(r2.success, true);
+  assertEquals(overridden.store.size, 1);
+  const actionable = parseTrackingMarker(overridden.store.get(1)!.body)!;
+  assertEquals(actionable.state, "actionable");
+  assertEquals(actionable.recheckAt, null);
 });
 
 Deno.test("two tracked issues for one advisory keep the lowest and close the other", async () => {
