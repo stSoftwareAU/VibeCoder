@@ -95,10 +95,10 @@ Part of #5879.
   precedent: an anchored `startsWith` rule, deliberately not in
   `WORKER_GATE_MARKERS`, because a failed mint is a worker-side fault
   (`internal_error`, infrastructure, retried once in-process), not an agent
-  outcome. It is deliberately not `token_scope`: that category's consumers
-  (no in-process retry, the 30-day per-host refusal memory, the fleet park
-  comment) are built for a missing `workflow` scope. The `token_scope`
-  diagnosis texts are unchanged from the base.
+  outcome. It is deliberately not `token_scope`: that category's consumers (no
+  in-process retry, the 30-day per-host refusal memory, the fleet park comment)
+  are built for a missing `workflow` scope. The `token_scope` diagnosis texts
+  are unchanged from the base.
 - **No 401 retry inside the agent's call:** retrying a failed `gh` write could
   repeat its side effect, so revocation is found by the read-only check and the
   agent's own next call uses the replacement.
@@ -136,6 +136,12 @@ Part of #5879.
   `You've reached your Fable limit` (HTTP 429). The same briefs ran as
   general-purpose sub-agents on Opus, given only the diff and the issue body or
   `CODING-STANDARDS.md`.
+- This attempt changed only the mint-refusal classification (pre-PR verifier
+  finding: `token_scope` sent a transient mint failure down the workflow-scope
+  path). The reviewer verdicts below predate it and were not re-run before the
+  finish deadline; no criterion's status was changed. The two `partial` criteria
+  stay partial: uid separation of the App key and `hosts.yml`, and a
+  containment-harness run across Docker, Podman and Apple, are not in this diff.
 - `gh auth git-credential` passes the guard: `gh_guard_decision.ts` allows
   `auth` subcommands other than login, logout, switch, refresh, setup-git and
   the token-disclosing forms; the shim test exercises it through the real guard.
@@ -303,21 +309,20 @@ first-token ceiling (no 401 retry on the agent's own call); fail closed — met;
 - `worker/deno/tests/worker_gate_markers_3735_test.ts`: two new tests — the
   marker-prefixed refusal (a quoted secondary rate limit and timeout, a 503, a
   422 "not accessible to the installation") is `internal_error` (not a
-  registered gate) while the same quoted cause without the marker is
-  `timeout`; and each refusal driven through `classifyCodingFailure`,
-  `planCodingFailure` and `shouldRetryInfrastructureFailure` is the
-  `worker-crash` class, transient, never `token-scope` (so the release path
-  records no workflow-scope refusal), and gets the one in-process retry, with a
-  control that a real `token_scope` is still not retried.
+  registered gate) while the same quoted cause without the marker is `timeout`;
+  and each refusal driven through `classifyCodingFailure`, `planCodingFailure`
+  and `shouldRetryInfrastructureFailure` is the `worker-crash` class, transient,
+  never `token-scope` (so the release path records no workflow-scope refusal),
+  and gets the one in-process retry, with a control that a real `token_scope` is
+  still not retried.
 - `worker/deno/tests/gh_guard_shim_test.ts`: new tests for rotation, the
   missing/empty file refusal, a no-file control, `gh auth git-credential`
   through the real guard, and one long-running process across two rotations.
   `worker/deno/tests/github_app_installation_permissions_4572_test.ts`: three
   new `repositories` parsing tests. No existing expectation was edited in either
   file.
-- The `token_scope` category and diagnosis text are unchanged from the base;
-  its existing tests
-  (`worker/deno/tests/token_scope_refusal_bound_2689_test.ts`,
+- The `token_scope` category and diagnosis text are unchanged from the base; its
+  existing tests (`worker/deno/tests/token_scope_refusal_bound_2689_test.ts`,
   `worker/deno/tests/token_scope_release_2689_test.ts`,
   `worker/deno/tests/workflow_scope_1475_test.ts`,
   `worker/deno/tests/workflow_scope_push_refusal_1952_test.ts`,
@@ -327,6 +332,10 @@ first-token ceiling (no 401 retry on the agent's own call); fail closed — met;
   env-registry and lib-sweep files — 136 passed, 0 failed before the review
   fixes; after them, the files above plus every `github_app_auth` importer — 235
   passed, 0 failed; the `token_scope` and marker files — 107 passed, 0 failed.
+- After the mint-refusal reclassification: every test file importing
+  `failure_diagnosis`, `run_outcome_classifier`, `coding_failure_ladder` or
+  `infra_retry` (65 files, including the spawn and marker tests) — 1157 passed,
+  0 failed; `deno lint`, `deno fmt` and `deno check` clean on the changed files.
 - `./quality.sh < /dev/null` on the final head (re-run this attempt):
   `Result:
   PASSED (with skipped checks)`, exit 0; deno tests, lint, type
