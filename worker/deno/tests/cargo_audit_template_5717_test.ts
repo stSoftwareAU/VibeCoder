@@ -1,5 +1,6 @@
 // Issue #5717: the fleet cargo-audit template passes unchanged advisory
-// exposure as a tracked risk and fails new exposure or an unreadable scan.
+// exposure as a tracked risk and fails new exposure (a new advisory, crate
+// version or dependent of an affected crate) or an unreadable scan.
 // The tests need bash and jq on PATH, as CI provides. They run the real rendered "Audit dependencies" step under bash
 // with a fake `cargo` that mirrors the observed cargo-audit 0.22.2 contract.
 
@@ -46,7 +47,30 @@ exit "$(cat "$dir/schedule.exit")"
 interface Lock {
   json?: string;
   exit: number;
+  /** Cargo.lock contents; defaults to {@link APP_LOCK}. */
+  lock?: string;
 }
+
+const pkg = (name: string, version: string, deps: string[] = []) =>
+  `[[package]]\nname = "${name}"\nversion = "${version}"\n` +
+  (deps.length
+    ? `dependencies = [\n${deps.map((d) => ` "${d}",\n`).join("")}]\n`
+    : "") +
+  "\n";
+
+/** `app` depends on both affected crates directly. */
+const APP_LOCK = "version = 4\n\n" +
+  pkg("app", "0.1.0", ["demo-crate", "smallvec"]) +
+  pkg("demo-crate", "0.1.0") + pkg("smallvec", "1.6.0");
+
+/** As {@link APP_LOCK}, plus a new crate that also reaches smallvec 1.6.0. */
+const NEW_DEPENDENT_LOCK = "version = 4\n\n" +
+  pkg("app", "0.1.0", ["demo-crate", "newdep", "smallvec"]) +
+  pkg("demo-crate", "0.1.0") +
+  pkg("newdep", "0.2.0", [
+    "smallvec 1.6.0 (registry+https://github.com/rust-lang/crates.io-index)",
+  ]) +
+  pkg("smallvec", "1.6.0");
 interface Scenario {
   event?: string;
   candidate?: Lock | null;
@@ -63,7 +87,7 @@ interface Result {
 async function writeLock(dir: string, lock: Lock | null | undefined) {
   if (!lock) return;
   await Deno.mkdir(dir, { recursive: true });
-  await Deno.writeTextFile(`${dir}/Cargo.lock`, "# lock\n");
+  await Deno.writeTextFile(`${dir}/Cargo.lock`, lock.lock ?? APP_LOCK);
   if (lock.json !== undefined) {
     await Deno.writeTextFile(`${dir}/Cargo.lock.json`, lock.json);
   }
@@ -295,6 +319,65 @@ Deno.test({
       scheduleExit: 0,
     });
     assertEquals(passing.code, 0, passing.stderr);
+  },
+});
+
+Deno.test({
+  name:
+    "Issue #5717: a new dependent of an affected crate fails as increased exposure",
+  fn: async () => {
+    const r = await run({
+      candidate: { ...vulnerable, lock: NEW_DEPENDENT_LOCK },
+      base: vulnerable,
+    });
+    assertEquals(r.code, 1);
+    const afterError = r.stdout.slice(r.stdout.indexOf("::error::"));
+    assertStringIncludes(afterError, `${SMALLVEC} via newdep@0.2.0`);
+    assert(!afterError.includes("via app@0.1.0"), afterError);
+    assertStringIncludes(r.summary, `- ${SMALLVEC} via app@0.1.0`);
+  },
+});
+
+Deno.test({
+  name: "Issue #5717: dropping a dependent of an affected crate passes",
+  fn: async () => {
+    const r = await run({
+      candidate: vulnerable,
+      base: { ...vulnerable, lock: NEW_DEPENDENT_LOCK },
+    });
+    assertEquals(r.code, 0, r.stderr);
+    assert(!r.summary.includes(NEW));
+  },
+});
+
+Deno.test({
+  name: "Issue #5717: an unreadable dependency graph fails closed",
+  fn: async () => {
+    const missing = await run({
+      candidate: {
+        ...vulnerable,
+        lock: "version = 4\n\n" + pkg("app", "0.1.0"),
+      },
+      base: vulnerable,
+    });
+    assertEquals(missing.code, 1);
+    assertStringIncludes(
+      missing.stderr,
+      "could not read the dependents of smallvec@1.6.0 from Cargo.lock",
+    );
+    const dangling = await run({
+      candidate: vulnerable,
+      base: {
+        ...vulnerable,
+        lock: "version = 4\n\n" + pkg("app", "0.1.0", ["ghost 9.9.9"]) +
+          pkg("smallvec", "1.6.0"),
+      },
+    });
+    assertEquals(dangling.code, 1);
+    assertStringIncludes(
+      dangling.stderr,
+      "could not read the dependents of smallvec@1.6.0 from base/Cargo.lock",
+    );
   },
 });
 

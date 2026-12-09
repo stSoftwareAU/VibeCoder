@@ -480,18 +480,79 @@ ${CHECKOUT_NO_CREDENTIALS}
           toolchain: stable
       - run: cargo install --locked cargo-audit --version ${CARGO_AUDIT_VERSION}
       # A pull request fails only on advisory exposure the base branch does
-      # not already have; exposure unchanged from the base passes as a
+      # not already have (a new advisory, crate version or dependent);
+      # exposure unchanged from the base passes as a
       # tracked risk, and a failed or unreadable scan fails (Issue #5717).
       # A scheduled run reports every advisory in the lockfile.
-      # SIMPLE-ON-PURPOSE: compares advisory, crate and version, not dependency paths — upgrade when a fleet Rust repo needs path-level exposure (VibeCoder's advisory-qualify compares paths).
+      # Exposure is keyed per dependent: each affected crate@version is
+      # paired with every package in Cargo.lock that reaches it, so a new
+      # dependent of an already-affected crate fails as increased exposure.
       - name: Audit dependencies
         env:
           EVENT_NAME: \${{ github.event_name }}
         run: |
           set -euo pipefail
           export LC_ALL=C
-          # Prints "<advisory> <crate>@<version>" per finding, or fails when
-          # cargo audit could not scan the lockfile or its JSON is unreadable.
+          # Prints every package in lockfile $1 that depends, directly or
+          # transitively, on crate $2 at version $3, as "<crate>@<version>".
+          # Fails when the lockfile does not hold that crate or names a
+          # dependency it cannot resolve.
+          lock_dependents() {
+            awk -v want="$2 $3" '
+              function add() {
+                if (name != "") {
+                  n++; id[n] = name " " ver; dl[n] = deps
+                  cnt[name]++; one[name] = name " " ver; known[name " " ver] = 1
+                }
+                name = ""; ver = ""; deps = ""; inlist = 0
+              }
+              function item(s) {
+                gsub(/["]/, "", s); gsub(/]/, "", s); gsub(/^ +| +$/, "", s)
+                if (s != "") deps = deps "|" s
+              }
+              substr($0, 1, 1) == "[" { add(); next }
+              inlist {
+                if (substr($0, 1, 1) == "]") { inlist = 0; next }
+                m = split($0, a, ","); for (i = 1; i <= m; i++) item(a[i]); next
+              }
+              $1 == "name" && $2 == "=" { v = $3; gsub(/["]/, "", v); name = v; next }
+              $1 == "version" && $2 == "=" { v = $3; gsub(/["]/, "", v); ver = v; next }
+              $1 == "dependencies" && $2 == "=" {
+                rest = substr($0, index($0, "[") + 1)
+                if (index(rest, "]") == 0) inlist = 1
+                m = split(rest, a, ","); for (i = 1; i <= m; i++) item(a[i]); next
+              }
+              END {
+                add()
+                if (!(want in known)) exit 2
+                for (i = 1; i <= n; i++) {
+                  m = split(dl[i], parts, "|")
+                  for (j = 1; j <= m; j++) {
+                    p = parts[j]; if (p == "") continue
+                    k = index(p, " ("); if (k) p = substr(p, 1, k - 1)
+                    if (split(p, f, " ") == 1) {
+                      if (cnt[f[1]] != 1) exit 3
+                      d = one[f[1]]
+                    } else d = f[1] " " f[2]
+                    if (!(d in known)) exit 3
+                    rev[d] = rev[d] "|" id[i]
+                  }
+                }
+                q[1] = want; seen[want] = 1; h = 1; t = 1
+                while (h <= t) {
+                  m = split(rev[q[h++]], ps, "|")
+                  for (j = 1; j <= m; j++) {
+                    if (ps[j] == "" || (ps[j] in seen)) continue
+                    seen[ps[j]] = 1; q[++t] = ps[j]
+                    x = ps[j]; sub(/ /, "@", x); print x
+                  }
+                }
+              }' "$1"
+          }
+          # Prints "<advisory> <crate>@<version> via <dependent>" for each
+          # package that reaches a finding ("via none" for a root crate), or
+          # fails when cargo audit could not scan the lockfile, its JSON is
+          # unreadable, or the lockfile's dependency graph cannot be read.
           audit_keys() {
             local lock="$1" out status=0
             out="$(cargo audit --json --file "$lock")" || status=$?
@@ -509,8 +570,21 @@ ${CHECKOUT_NO_CREDENTIALS}
               echo "::error::cargo audit gave no readable result for $lock (exit $status)" >&2
               return 1
             fi
-            printf '%s' "$out" | jq -r '.vulnerabilities.list[]
-              | .advisory.id + " " + .package.name + "@" + .package.version' | sort -u
+            local findings adv crate ver via
+            findings="$(printf '%s' "$out" | jq -r '.vulnerabilities.list[]
+              | .advisory.id + " " + .package.name + " " + .package.version' | sort -u)"
+            while read -r adv crate ver; do
+              [ -n "$adv" ] || continue
+              if ! via="$(lock_dependents "$lock" "$crate" "$ver" | sort -u)"; then
+                echo "::error::could not read the dependents of $crate@$ver from $lock" >&2
+                return 1
+              fi
+              if [ -z "$via" ]; then
+                echo "$adv $crate@$ver via none"
+              else
+                printf '%s\\n' "$via" | sed "s/^/$adv $crate@$ver via /"
+              fi
+            done <<< "$findings"
           }
           # A scheduled run reports everything, and with no committed lockfile
           # there is no base to compare, so the step keeps plain cargo audit,
@@ -530,7 +604,7 @@ ${CHECKOUT_NO_CREDENTIALS}
             echo "## Cargo advisory qualification"
             echo
             if [ -n "$tracked" ]; then
-              echo "Advisory already on the base branch at the same crate version (a tracked risk, not a clean scan):"
+              echo "Advisory already on the base branch at the same crate version and dependent (a tracked risk, not a clean scan):"
               printf '%s\\n' "$tracked" | sed 's/^/- /'
             fi
             if [ -n "$new" ]; then
