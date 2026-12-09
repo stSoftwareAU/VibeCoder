@@ -11,8 +11,8 @@ high/critical alerts".
 This PR changes that:
 
 - The fetcher now requests every open alert (`state=open&per_page=100`,
-  paginated) and keeps the four severities GitHub documents for Dependabot:
-  low, medium, high and critical.
+  paginated) and keeps the four severities GitHub documents for Dependabot: low,
+  medium, high and critical.
 - An alert with any other severity, an empty one included, is now a hard feed
   error naming the alert number and the value. Before, it was silently dropped.
   This follows criterion 1: "malformed results ... errors fail closed".
@@ -44,10 +44,11 @@ Part of #5717.
 
 ### Essential Design Decisions
 
-- **One unrecognised severity fails the whole Dependabot result** (`kind:
-  "error"`, and the wrapper ends `ok:false`), so that run files no Dependabot
-  issue at all. This is the fail-closed reading of criterion 1, chosen over
-  filing the valid alerts and dropping the odd one.
+- **One unrecognised severity fails the whole Dependabot result**
+  (`kind:
+  "error"`, and the wrapper ends `ok:false`), so that run files no
+  Dependabot issue at all. This is the fail-closed reading of criterion 1,
+  chosen over filing the valid alerts and dropping the odd one.
 - **Low and medium `alert-feed` issues carry no pickup label**, only
   `alert-feed` + `severity:*`, as high and critical ones already did. No agent
   run starts on them automatically. They wait for the normal label-driven
@@ -112,8 +113,8 @@ flowchart TD
   `worker/deno/lib/alert_feeds/dependabot_alerts_test.ts::fetchDependabotAlerts - an unrecognised severity is an error, not a dropped alert`
   — reviewer: met — reason: departs from the reviewer, who judged VibeCoder's
   own workflows only. Three fleet templates still fall short: `npm-audit` runs
-  `npm audit --audit-level=high`, `deno-quality` has no audit, and
-  `cargo-audit` has no draft filter.
+  `npm audit --audit-level=high`, `deno-quality` has no audit, and `cargo-audit`
+  has no draft filter.
 - **partial** — File/reconcile one deduplicated issue per canonical upstream
   advisory and affected dependency in each affected repo, including low/medium
   severity and confirmed no-fix cases — evidence:
@@ -129,17 +130,17 @@ flowchart TD
   it open, defer repair execution with a recheck date — evidence:
   `worker/deno/tests/advisory_lifecycle_test.ts` (earlier PRs) — reviewer:
   partial — reason: OSV-tracked advisories defer, promote, escalate and close on
-  fresh evidence. `alert-feed` issues, low/medium now included, have no
-  deferred state, recheck date or promotion. No agent run starts on them
-  automatically, since they carry no pickup label. The fleet Deno/npm lifecycle
-  is still missing.
+  fresh evidence. `alert-feed` issues, low/medium now included, have no deferred
+  state, recheck date or promotion. No agent run starts on them automatically,
+  since they carry no pickup label. The fleet Deno/npm lifecycle is still
+  missing.
 - **partial** — Tests: repeated observations dedup, cross-feed aliases,
   unfixable finding passes advisory qualification but files issue — evidence:
   `worker/deno/tests/cargo_audit_template_5717_test.ts`,
   `worker/deno/lib/alert_feeds/dependabot_alerts_test.ts::normaliseDependabotAlerts - an unrecognised severity throws, naming the alert and value`
   — reviewer: partial — reason: there is no demonstration on a representative
-  Deno/Rust fleet repository, no Deno fleet coverage, and no test that
-  unrelated PRs merge while the issue stays open.
+  Deno/Rust fleet repository, no Deno fleet coverage, and no test that unrelated
+  PRs merge while the issue stays open.
 - **partial** — A published patched version is not necessarily a suitable fix —
   evidence: `worker/deno/tests/advisory_fix_suitability_test.ts` (earlier PRs) —
   reviewer: met — reason: departs from the reviewer, who judged VibeCoder's own
@@ -175,8 +176,8 @@ flowchart TD
 - **clean** — The reviewer found no violation. Areas checked:
   - Australian English;
   - fail loud: an unrecognised severity throws and reaches `ok:false`;
-  - docs owed by the change: a grep found every remaining "high/critical" hit
-    is code scanning;
+  - docs owed by the change: a grep found every remaining "high/critical" hit is
+    code scanning;
   - the new members `low` and `medium` are listed in the prompt, the
     IDLE-TASK-FRAMEWORK row and the emoji map;
   - new-case text re-read: titles and bodies print the severity as data;
@@ -186,11 +187,10 @@ flowchart TD
   - failure-reason tests assert the cause text;
   - no persisted-shape change, since the fingerprint is unchanged;
   - no dummy or "how" tests, no absent named tests, no workflow or stub change;
-  - "Check where you insert" (`SEVERITY_EMOJI` under its rewritten doc
-    comment).
+  - "Check where you insert" (`SEVERITY_EMOJI` under its rewritten doc comment).
 
-  Every edited test expectation fails without the code it names. Optional
-  notes, not chased:
+  Every edited test expectation fails without the code it names. Optional notes,
+  not chased:
   - `AlertSeverity` is repeated in `alert_feed_template.ts`, kept aligned by
     `deno check`;
   - the 40-char slice can drop the closing quote;
@@ -199,12 +199,14 @@ flowchart TD
 ## Test Plan
 
 - `worker/deno/lib/alert_feeds/dependabot_alerts_test.ts`:
-  - **Edited:** `buildDependabotAlertsArgs - targets open alerts at every severity with pagination`.
+  - **Edited:**
+    `buildDependabotAlertsArgs - targets open alerts at every severity with pagination`.
     The removed assertion `path.includes("severity=high,critical")` is obsolete,
     because the issue asks for low/medium. It is replaced by
     `!path.includes("severity=")`. The `state=open`, `per_page=100` and
     `--paginate` assertions remain.
-  - **Edited:** `normaliseDependabotAlerts - keeps low, medium, high and critical in order`,
+  - **Edited:**
+    `normaliseDependabotAlerts - keeps low, medium, high and critical in order`,
     which replaces "filters mixed severities to high/critical". The removed
     expectations `[2, 4]` / `["high", "critical"]` asserted the high/critical
     filter the issue removes. The new literal expectation is `[1, 2, 3, 4]` with
@@ -213,26 +215,31 @@ flowchart TD
   - **Edited:** `fetchDependabotAlerts - returns low, high and critical alerts`.
     The expectation `[2, 3]` became `[1, 2, 3]`, because the low alert is now
     kept. The `--paginate` reached-the-runner assertion remains.
-  - **Added:** `normaliseDependabotAlerts - an unrecognised severity throws, naming the alert and value`,
+  - **Added:**
+    `normaliseDependabotAlerts - an unrecognised severity throws, naming the alert and value`,
     with a control that the list without the entry normalises.
-  - **Added:** `normaliseDependabotAlerts - an empty severity throws, naming the alert and value`.
-  - **Added:** `fetchDependabotAlerts - an unrecognised severity is an error, not a dropped alert`.
-  - These six fail against main's production file (22 passed, 6 failed) and
-    pass at head.
+  - **Added:**
+    `normaliseDependabotAlerts - an empty severity throws, naming the alert and value`.
+  - **Added:**
+    `fetchDependabotAlerts - an unrecognised severity is an error, not a dropped alert`.
+  - These six fail against main's production file (22 passed, 6 failed) and pass
+    at head.
 - `worker/deno/tests/alert_feed_template_test.ts`:
-  - **Added:** `alert-feed runTask - medium and low Dependabot alerts → one issue each, severity:medium / severity:low`.
+  - **Added:**
+    `alert-feed runTask - medium and low Dependabot alerts → one issue each, severity:medium / severity:low`.
     It drives the real `runTask` and asserts two issues filed, with labels and
     titles.
   - **Edited:** the stub prompt H1 fixture is reworded. It is fixture text, and
     the body fingerprint matches both headings. No assertion was removed.
-- Result on the final code head: the targeted run gave `ok | 111 passed | 0 failed`.
-  `./quality.sh` gave `Result: PASSED (with skipped checks)`, exit 0.
+- Result on the final code head: the targeted run gave
+  `ok | 111 passed | 0 failed`. `./quality.sh` gave
+  `Result: PASSED (with skipped checks)`, exit 0.
 
 ## Not done or not checked
 
-- The criteria marked partial above stay open: fleet npm/Deno audit
-  templates, the `cargo-audit` draft filter, the alert-feed defer/promote
-  lifecycle, the fleet demonstration, and numerical deadlines.
+- The criteria marked partial above stay open: fleet npm/Deno audit templates,
+  the `cargo-audit` draft filter, the alert-feed defer/promote lifecycle, the
+  fleet demonstration, and numerical deadlines.
 - No live Dependabot feed was queried. The reviewers' first dispatch failed with
   HTTP 429 ("You've reached your Fable limit"). They were re-run on another
   model, and the verdicts above are from that run.
