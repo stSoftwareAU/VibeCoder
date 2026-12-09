@@ -218,7 +218,7 @@ Provenance numbers this diff adds: #5727 only (this issue).
   - `worker/deno/tests/repo_fast_failure_fleet_backoff_5076_test.ts`
   - `worker/deno/tests/run_core_production_deps_fast_failure_test.ts`
   - `worker/deno/tests/idle_census_backed_off_wiring_2085_test.ts`
-- `./quality.sh < /dev/null` on the final code:
+- `./quality.sh < /dev/null` on the head before the last review fix (9c0bb08):
   `Result: PASSED (with skipped checks)`. The gate itself skipped
   `config integration` and `checkov`; deno tests, lint, type check, fmt,
   semgrep, gitleaks and markdownlint all passed.
