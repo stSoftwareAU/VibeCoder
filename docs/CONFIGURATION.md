@@ -2645,10 +2645,10 @@ flowchart TD
   stored expiry, so a repaired repository recovers with no operator action.
   A single fast failure followed by a success clears that host's history
   outright. The fleet-wide back-off marker is different: once added to the
-  tally issue's body it remains as evidence. The lookup honours it until the
-  issue closes, with the evidence-based action reclassification below as an
-  exception. The window governs the initial threshold, not the lifetime of a
-  genuine repository or unknown back-off.
+  tally issue's body the lookup honours it until the issue closes, or until the
+  evidence-based action reclassification below removes it from the body. The
+  window governs the initial threshold, not the lifetime of a genuine
+  repository or unknown back-off.
 - **On every fast failure, on any host.** The worker finds the open,
   fleet-authored tally issue for the repository (lowest issue number wins when
   more than one is somehow open); if none exists it creates one, labelled `bug`
@@ -2737,21 +2737,80 @@ reclassified as described below. This is on top of the host's own sidecar count.
 
 The lookup searches each monitored owner at most once every 600 seconds,
 cached in process. For a matched, fleet-authored tally it also reads the
-comment pages through the existing bounded reader (up to 20 pages of 100).
+comment pages through the existing bounded reader (up to 20 pages of 100),
+and, when it releases an ordinary back-off (below), makes one body re-read, one
+fresh read of the comment pages and, when the body is unchanged and the fresh
+tally still permits the release, one body edit followed by a last read of the
+comment pages.
 It recognises a phase attribute on the marker's first line, or the legacy
 worker prefix `admin_only_repair after <seconds>s:` on line two. Tool text
 that merely quotes that phase is not evidence. Unknown phases still count.
 
-An ordinary threshold back-off loses its blocking effect when the complete,
-trusted tally contains action refusals and fewer repository-or-unknown
-events than the configured threshold, counting those remaining events even
-outside the current window. Repeat clone corruption and other diagnostic
-bodies retain their holds: a repeat clone corruption on an ordinary tally
-back-off puts its own explanation in front of the tally's, so its hold no
-longer depends on the tally evidence (Issue #2958). Unreadable, malformed or over-limit comment
-threads retain the hold and log why. The issue, its marker and its comments
-are preserved; the next lookup derives eligibility from the evidence again,
-including after a worker restart.
+An ordinary threshold back-off is released when the complete, trusted tally
+contains action refusals and fewer repository-or-unknown events than the
+configured threshold, counting those remaining events even outside the
+current window. The release is written to the issue. The lookup re-reads the
+body and the comment evidence; if the body is unchanged and the fresh tally
+still permits the release, one body edit removes the back-off marker and its
+explanation paragraph, restores the body as it stood before the back-off was
+added (including any earlier release record), and appends one release record
+after it. The record is a single paragraph. It opens
+`**Back-off released** at <ISO time>:`, names the action-refusal and
+repository-or-unknown counts and the threshold (from the comment read that
+authorised the edit, which the summary line also uses), carries the release
+marker `<!-- VIBE_REPO_FAST_FAILURE:<owner/repo>:released -->`, and quotes
+the removed
+explanation on `> ` lines, after the same sanitisation as other tally text
+(`<` and `>` neutralised, blank lines dropped). No comment is posted. The tally body still
+opens the issue, so a later threshold breach prepends a back-off again as
+usual, and a second release appends a second record and keeps the first. The
+issue stays open; its marker comments are history and are not deleted. A
+released tally does not hold its repository by itself, whatever the outcome of
+the write:
+
+- If the body changed since the lookup read it, the release is skipped. The
+  repository stays unheld unless the re-read body itself carries a hold that
+  still applies, in which case it is held. The issue is evaluated again at the
+  first lookup after the 600-second recheck window.
+- Another host can record threshold-reaching repository failures without
+  changing a body that is already backed off, so an unchanged body does not
+  show that the tally still permits release. The lookup therefore reads the
+  comments again before the edit and once more after it. If either read shows
+  the back-off applies again, the repository stays held: before the edit,
+  nothing is written; after it, the original back-off body is restored (unless
+  another host has already replaced the released body) and no release is
+  named. A failed confirming read after the edit is treated the same way, with
+  a WARN naming the cause. If restoring the body fails too, the evidence is
+  still durable: the release marker keeps the released issue discoverable,
+  and the next fleet lookup on any host (including after a restart) holds the
+  repository and writes the back-off back, as below. A genuine hold is never
+  lost to a release that raced with new failures.
+- If the re-read or the body edit fails, nothing is written, the repository
+  stays unheld, the cause is logged at WARN, and the release is retried at the
+  first lookup after the 600-second recheck window. Until then the summary line
+  names the pending write. A persistently refused release edit is retried at
+  most once per recheck window per host, with a WARN each time.
+
+Repeat clone corruption and other diagnostic bodies retain their holds: a
+repeat clone corruption on an ordinary tally back-off puts its own explanation
+in front of the tally's, so its hold no longer depends on the tally evidence
+(Issue #2958). Its fleet-authored escalation comment is evidence too: a tally
+with one is never released, so an escalation that lands while a release is
+being written keeps its hold even when the release overwrote its body.
+Unreadable, malformed or over-limit comment threads retain the hold and log
+why. The next lookup derives eligibility from the evidence again, including
+after a worker restart.
+
+A released tally is found again by every fleet lookup through its release
+marker, and its comments are read. It holds nothing by itself, but when they
+show repository-or-unknown failures at the threshold, or a repeat clone
+corruption escalation, the repository is held again, a WARN names why, and a restored back-off
+explanation is written back in front of the body. It names the repeat clone
+corruption or the all-time repository-or-unknown count against the threshold,
+so it is not the ordinary threshold back-off and action refusals cannot lift it
+(a failed write is retried by the next lookup). The summary line shows a release on the lookup
+that wrote it and while that cached result stands; the release record
+appended to the issue body is the durable record.
 
 A cycle's several reads share the cached result. A failed or unparsable
 lookup keeps the last good result and logs a WARN; with no good result yet it
@@ -2766,6 +2825,20 @@ that filed it.
 The `repo-fast-failures:` summary line names a repository backed off only by
 a fleet diagnostic — one this host never recorded a fast failure for itself —
 as `owner/repo: backed off fleet-wide (owner/repo#123)`.
+
+A released ordinary back-off is named with its counts, so an operator can see
+that the hold was released and why:
+
+```text
+repo-fast-failures: owner/repo: fleet back-off released — 48 admin-only repair refusals scoped to their action, 0 repository or unknown failures (threshold 3) (owner/repo#123)
+```
+
+When the release write did not complete, the line says so rather than
+claiming a release: `fleet back-off not applied — …; release write pending:
+<cause> (owner/repo#123)` for a failed edit or re-read, and `fleet back-off not
+applied — …; release skipped: tally body changed (owner/repo#123)` for a body
+that changed. A repository with local fast failures gets the release appended
+to its own part instead.
 
 ### 🕰️ The cycle-deadline model
 

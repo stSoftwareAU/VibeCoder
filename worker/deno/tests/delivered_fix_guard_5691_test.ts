@@ -1486,3 +1486,525 @@ Deno.test("a newly delivered report is not exempt merely because its binding dis
     "report(home);",
   );
 });
+
+Deno.test("a recorded data fixture carrying the obsolete value by coincidence is clear (Issue #5851)", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(dir, [
+      {
+        onMain: false,
+        subject: "Record the market volumes",
+        files: {
+          "fixtures/recorded/volumes.json":
+            '{\n  "2026-10-19": {"1. open": "331.67", "4. close": "319.1", "6. volume": "30840"}\n}\n',
+          "fixtures/recorded/volumes.csv":
+            "date,open,close,volume\n2026-10-19,331.67,319.1,30840\n",
+        },
+      },
+      CAP_FIX_STEP,
+    ]);
+
+    expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "clear",
+    );
+  });
+});
+
+Deno.test("a JSON golden binding the obsolete value to the fix's name is still regressed (Issue #5851)", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(dir, [
+      {
+        onMain: false,
+        subject: "Add the golden caps",
+        files: {
+          "fixtures/golden/caps.json": '{\n  "SAFETY_CAP": 30840\n}\n',
+        },
+      },
+      CAP_FIX_STEP,
+    ]);
+
+    const outcome = expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "regressed",
+    );
+    const golden = findingOf(
+      outcome.findings,
+      "restores-obsolete-value",
+      "fixtures/golden/caps.json",
+    );
+    assertEquals(golden.value, "30840");
+  });
+});
+
+const WRAPPED_CAP_GOLDEN = '{\n  "SAFETY_CAP":\n    30840\n}\n';
+
+Deno.test("a JSON golden wrapping the fix's name and the obsolete value across lines is still regressed (Issue #5851)", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(dir, [
+      {
+        onMain: false,
+        subject: "Add the wrapped golden caps",
+        files: { "fixtures/golden/caps.json": WRAPPED_CAP_GOLDEN },
+      },
+      CAP_FIX_STEP,
+    ]);
+
+    const outcome = expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "regressed",
+    );
+    assertEquals(
+      findingOf(
+        outcome.findings,
+        "restores-obsolete-value",
+        "fixtures/golden/caps.json",
+      ).value,
+      "30840",
+    );
+  });
+});
+
+Deno.test("the resolution gate fails a tree whose JSON golden wraps the fix's name and the obsolete value (Issue #5851)", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(dir, [
+      {
+        onMain: false,
+        subject: "Add the wrapped golden caps",
+        files: { "fixtures/golden/caps.json": WRAPPED_CAP_GOLDEN },
+      },
+      CAP_FIX_STEP,
+    ]);
+
+    const verdict = await withDeliveredFixGuard(stubGate(PASSED).gate, {
+      git: realGit(dir),
+      sinceRef,
+      baseRef: "main",
+    })(dir);
+    assertEquals(verdict.status, "failed");
+  });
+});
+
+const UNSET_CAP_GOLDEN = '{\n  "SAFETY_CAP":\n    0\n}\n';
+const UNSET_CAP_SEED = {
+  ...CAP_SEED_FILES,
+  "fixtures/golden/caps.json": UNSET_CAP_GOLDEN,
+};
+const SET_CAP_STEP = {
+  onMain: false,
+  subject: "Record the cap in the golden",
+  files: { "fixtures/golden/caps.json": WRAPPED_CAP_GOLDEN },
+};
+
+Deno.test("a wrapped JSON golden whose unchanged key gets only the obsolete value is still regressed (Issue #5851)", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(
+      dir,
+      [SET_CAP_STEP, CAP_FIX_STEP],
+      UNSET_CAP_SEED,
+    );
+
+    const outcome = expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "regressed",
+    );
+    assertEquals(
+      findingOf(
+        outcome.findings,
+        "restores-obsolete-value",
+        "fixtures/golden/caps.json",
+      ).value,
+      "30840",
+    );
+  });
+});
+
+Deno.test("the resolution gate fails a tree whose unchanged JSON key gets only the obsolete value (Issue #5851)", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(
+      dir,
+      [SET_CAP_STEP, CAP_FIX_STEP],
+      UNSET_CAP_SEED,
+    );
+
+    const verdict = await withDeliveredFixGuard(stubGate(PASSED).gate, {
+      git: realGit(dir),
+      sinceRef,
+      baseRef: "main",
+    })(dir);
+    assertEquals(verdict.status, "failed");
+  });
+});
+
+Deno.test("a value changed under an unrelated unchanged JSON key is not regressed (Issue #5851)", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(
+      dir,
+      [
+        {
+          onMain: false,
+          subject: "Record the volume",
+          files: {
+            "fixtures/recorded/v.json": '{\n  "volume":\n    30840\n}\n',
+          },
+        },
+        CAP_FIX_STEP,
+      ],
+      {
+        ...CAP_SEED_FILES,
+        "fixtures/recorded/v.json": '{\n  "volume":\n    0\n}\n',
+      },
+    );
+
+    const verdict = await withDeliveredFixGuard(stubGate(PASSED).gate, {
+      git: realGit(dir),
+      sinceRef,
+      baseRef: "main",
+    })(dir);
+    assertEquals(verdict.status, "passed");
+  });
+});
+
+Deno.test("the resolution gate passes a tree whose only match is a coincidental data value (Issue #5851)", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(dir, [
+      {
+        onMain: false,
+        subject: "Record the market volumes",
+        files: {
+          "fixtures/recorded/volumes.json":
+            '{\n  "2026-10-19": {"1. open": "331.67", "4. close": "319.1", "6. volume": "30840"}\n}\n',
+          "fixtures/recorded/volumes.csv":
+            "date,open,close,volume\n2026-10-19,331.67,319.1,30840\n",
+        },
+      },
+      CAP_FIX_STEP,
+    ]);
+
+    const verdict = await withDeliveredFixGuard(stubGate(PASSED).gate, {
+      git: realGit(dir),
+      sinceRef,
+      baseRef: "main",
+    })(dir);
+    assertEquals(verdict.status, "passed");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Look-alikes of a wrapped binding (Issue #5851 review): an equal value bound
+// to the fix's name elsewhere around the change never names an added value.
+// Each case is run through the guard and the resolution gate wrapper.
+// ---------------------------------------------------------------------------
+
+/** The base's fix: the shared timeout changes from 5000 to 8000. */
+const TIMEOUT_FIX_STEP = {
+  onMain: true,
+  subject: "Raise the shared timeout (Issue #2)",
+  date: "2026-01-10T09:00:00Z",
+  files: { "config/a.yaml": "timeout: 8000\n" },
+};
+
+const FILLER = Array.from({ length: 6 }, (_, i) => `key${i}: v${i}`);
+
+/** A milestone history whose only match is a look-alike, run both ways. */
+async function assertLookAlikeClear(
+  steps: Parameters<typeof buildMilestone>[1],
+  seed: Record<string, string>,
+): Promise<void> {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(dir, steps, seed);
+    expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "clear",
+    );
+    const verdict = await withDeliveredFixGuard(stubGate(PASSED).gate, {
+      git: realGit(dir),
+      sinceRef,
+      baseRef: "main",
+    })(dir);
+    assertEquals(verdict.status, "passed");
+  });
+}
+
+Deno.test("an added value beside an unchanged binding of the fix's name in another file is clear (Issue #5851 review)", async () => {
+  await assertLookAlikeClear(
+    [
+      {
+        onMain: false,
+        subject: "Poll on the same interval",
+        files: { "config/b.yaml": "name: b\ntimeout: 5000\ninterval: 5000\n" },
+      },
+      TIMEOUT_FIX_STEP,
+    ],
+    {
+      "config/a.yaml": "timeout: 5000\n",
+      "config/b.yaml": "name: b\ntimeout: 5000\n",
+    },
+  );
+});
+
+Deno.test("a TypeScript constant added beside an unchanged binding of the fix's name is clear (Issue #5851 review)", async () => {
+  await assertLookAlikeClear(
+    [
+      {
+        onMain: false,
+        subject: "Poll on the same interval",
+        files: {
+          "src/poller.ts":
+            "export const TIMEOUT_MS = 5000;\nexport const POLL_MS = 5000;\n",
+        },
+      },
+      {
+        onMain: true,
+        subject: "Raise the shared timeout (Issue #2)",
+        date: "2026-01-10T09:00:00Z",
+        files: { "src/timeouts.ts": "export const TIMEOUT_MS = 8000;\n" },
+      },
+    ],
+    {
+      "src/timeouts.ts": "export const TIMEOUT_MS = 5000;\n",
+      "src/poller.ts": "export const TIMEOUT_MS = 5000;\n",
+    },
+  );
+});
+
+Deno.test("an unchanged binding of the fix's name in the same merged window but further away is clear (Issue #5851 review)", async () => {
+  const before = ["name: b", "timeout: 5000", ...FILLER, "tail: end"];
+  // One unrelated edit three lines below the unchanged binding makes git merge
+  // both changes into one window, so `interval` sits seven lines below it.
+  const after = [
+    "name: b",
+    "timeout: 5000",
+    ...FILLER.slice(0, 2),
+    "key2: changed",
+    ...FILLER.slice(3),
+    "interval: 5000",
+    "tail: end",
+  ];
+  await assertLookAlikeClear(
+    [
+      {
+        onMain: false,
+        subject: "Poll on the same interval",
+        files: { "config/b.yaml": `${after.join("\n")}\n` },
+      },
+      TIMEOUT_FIX_STEP,
+    ],
+    {
+      "config/a.yaml": "timeout: 5000\n",
+      "config/b.yaml": `${before.join("\n")}\n`,
+    },
+  );
+});
+
+Deno.test("a recorded value added beside an unchanged JSON key of the fix's name is clear (Issue #5851 review)", async () => {
+  await assertLookAlikeClear(
+    [
+      {
+        onMain: false,
+        subject: "Record the volume",
+        files: {
+          "fixtures/x.json":
+            '{\n  "SAFETY_CAP": 30840,\n  "6. volume": "30840",\n  "other": 1\n}\n',
+        },
+      },
+      CAP_FIX_STEP,
+    ],
+    {
+      ...CAP_SEED_FILES,
+      "fixtures/x.json": '{\n  "SAFETY_CAP": 30840,\n  "other": 1\n}\n',
+    },
+  );
+});
+
+/** The base re-records one file; the branch adds an equal value under the same key elsewhere. */
+function rerecordedStep(path: string, after: string) {
+  return {
+    onMain: true,
+    subject: "Re-record the fixture (Issue #2)",
+    date: "2026-01-10T09:00:00Z",
+    files: { [path]: after },
+  };
+}
+
+const BRANCH_ADDS = (path: string, text: string) => ({
+  onMain: false,
+  subject: "Add a fixture",
+  files: { [path]: text },
+});
+
+Deno.test("a recording row sharing an identifier key and short value with a re-recorded row in another .jsonl is clear (Issue #5851 review)", async () => {
+  await assertLookAlikeClear(
+    [
+      BRANCH_ADDS(
+        "fixtures/recorded/b.jsonl",
+        '{"t":2,"volume":1200,"price":102}\n',
+      ),
+      rerecordedStep(
+        "fixtures/recorded/a.jsonl",
+        '{"t":1,"volume":1250,"price":321}\n',
+      ),
+    ],
+    { "fixtures/recorded/a.jsonl": '{"t":1,"volume":1200,"price":319}\n' },
+  );
+});
+
+Deno.test("a new .json fixture sharing a quoted key and short value with a changed line in another .json fixture is clear (Issue #5851 review)", async () => {
+  await assertLookAlikeClear(
+    [
+      BRANCH_ADDS(
+        "fixtures/orders/b.json",
+        '{\n  "side": "buy",\n  "quantity": 500\n}\n',
+      ),
+      rerecordedStep(
+        "fixtures/orders/a.json",
+        '{\n  "side": "sell",\n  "quantity": 750,\n  "id": 1\n}\n',
+      ),
+    ],
+    {
+      "fixtures/orders/a.json":
+        '{\n  "side": "sell",\n  "quantity": 500,\n  "id": 1\n}\n',
+    },
+  );
+});
+
+Deno.test("a decimal recording value sharing an identifier key with a re-recorded line in another .json is clear (Issue #5851 review)", async () => {
+  await assertLookAlikeClear(
+    [
+      BRANCH_ADDS("fixtures/recorded/b.json", '{\n  "open": "331.20"\n}\n'),
+      rerecordedStep(
+        "fixtures/recorded/a.json",
+        '{\n  "open": "340.10"\n}\n',
+      ),
+    ],
+    { "fixtures/recorded/a.json": '{\n  "open": "331.67"\n}\n' },
+  );
+});
+
+Deno.test("a quoted key naming the fix's source binding is still regressed in a .json file (Issue #5851 review)", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(
+      dir,
+      [
+        BRANCH_ADDS("fixtures/t.json", '{\n  "TIMEOUT_MS": 5000\n}\n'),
+        {
+          onMain: true,
+          subject: "Raise the shared timeout (Issue #2)",
+          date: "2026-01-10T09:00:00Z",
+          files: { "src/timeouts.ts": "export const TIMEOUT_MS = 8000;\n" },
+        },
+      ],
+      { "src/timeouts.ts": "export const TIMEOUT_MS = 5000;\n" },
+    );
+    const outcome = expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "regressed",
+    );
+    assertEquals(
+      findingOf(outcome.findings, "restores-obsolete-value", "fixtures/t.json")
+        .value,
+      "5000",
+    );
+  });
+});
+
+Deno.test("a comment naming the old binding above a line binding another name is clear (Issue #5851 review)", async () => {
+  await assertLookAlikeClear(
+    [
+      {
+        onMain: false,
+        subject: "Add the poller",
+        files: {
+          "src/poll.ts":
+            "// TIMEOUT_MS = 5000 used to be shared; the poller has its own.\nexport const POLL_MS = 5000;\n",
+        },
+      },
+      {
+        onMain: true,
+        subject: "Raise the shared timeout (Issue #2)",
+        date: "2026-01-10T09:00:00Z",
+        files: { "src/timeouts.ts": "export const TIMEOUT_MS = 8000;\n" },
+      },
+    ],
+    { "src/timeouts.ts": "export const TIMEOUT_MS = 5000;\n" },
+  );
+});
+
+/** A milestone history the guard refuses, run through the guard and the gate wrapper. */
+async function assertWrappedRegressed(
+  steps: Parameters<typeof buildMilestone>[1],
+  seed: Record<string, string>,
+  path: string,
+): Promise<void> {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(dir, steps, seed);
+    const outcome = expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "regressed",
+    );
+    assertEquals(
+      findingOf(outcome.findings, "restores-obsolete-value", path).value,
+      "5000",
+    );
+    const verdict = await withDeliveredFixGuard(stubGate(PASSED).gate, {
+      git: realGit(dir),
+      sinceRef,
+      baseRef: "main",
+    })(dir);
+    assertEquals(verdict.status, "failed");
+  });
+}
+
+Deno.test("a TypeScript binding of the fix's name wrapped above the obsolete value is regressed (Issue #5851 review)", async () => {
+  await assertWrappedRegressed(
+    [
+      BRANCH_ADDS(
+        "src/poll.ts",
+        "export const TIMEOUT_MS =\n  5000;\n",
+      ),
+      {
+        onMain: true,
+        subject: "Raise the shared timeout (Issue #2)",
+        date: "2026-01-10T09:00:00Z",
+        files: { "src/timeouts.ts": "export const TIMEOUT_MS = 8000;\n" },
+      },
+    ],
+    { "src/timeouts.ts": "export const TIMEOUT_MS = 5000;\n" },
+    "src/poll.ts",
+  );
+});
+
+Deno.test("a YAML binding of the fix's name wrapped above the obsolete value is regressed (Issue #5851 review)", async () => {
+  await assertWrappedRegressed(
+    [BRANCH_ADDS("config/b.yaml", "timeout:\n  5000\n"), TIMEOUT_FIX_STEP],
+    { "config/a.yaml": "timeout: 5000\n" },
+    "config/b.yaml",
+  );
+});
