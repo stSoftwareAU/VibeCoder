@@ -7,8 +7,10 @@ code, and records the result in THREAT-MODEL R9/R11 and the containment gap
 analysis. It also removes wording in `SECURITY.md`, `docs/CONTAINMENT.md` and
 doc comments that still named the closed #3699 as the pending fix, and speeds up
 one unrelated lint test that broke the unit-test time budget in the pre-push
-gate. Both gaps stay **Open**. The remaining gap and the smallest remediation
-are recorded on #3699
+gate. Both gaps stay **Open**. A live test on this run's Apple container also
+found that its virtiofs shares, which carry the mounted credentials, do not
+enforce owner-only modes, so the `agent` account can read them there too. The
+remaining gap and the smallest remediation are recorded on #3699
 ([comment](https://github.com/stSoftwareAU/VibeCoder/issues/3699#issuecomment-7545202410)).
 #5879's scoped-token launch and refresh path is not on the default branch, so it
 is not verified here. Part of #5849.
@@ -51,10 +53,16 @@ is not verified here. Part of #5849.
   `worker/deno/lib/agent_run_credential.ts` was not on `main`. The owner
   direction (9 December 2026) adds #5879 verification "when available"; it is
   not available on the default branch yet.
-- Runtime this run executed on: apple-container 1.2.2, image build `c6c89d8b82`,
-  Debian 13 (trixie), uid 1000 `vibe`, with `sudo -n -u agent` permitted. The
-  optional live test ran and passed here. CI runners have no `agent` account, so
-  the test is skipped there and is not checked.
+- Runtime the earlier run executed on: apple-container 1.2.2, image build
+  `c6c89d8b82`. This run: apple-container 1.2.2, build commit `a18e30b429`
+  (`VIBE_BUILD_COMMIT`), Debian 13 (trixie), uid 1000 `vibe`, with
+  `sudo -n -u agent` permitted. Both optional live tests ran here. CI runners
+  have no `agent` account, so they are skipped there and are not checked.
+- On this container the mounted provider pool and `gh` directory are read-only
+  virtiofs shares (`/proc/mounts`). As `agent`, a zero-byte open (no content
+  read) of the mounted `provider-2.env` and `hosts.yml` succeeded despite
+  0600/0700 modes. The test measures this with a synthetic file, not with the
+  real files. Docker and Podman bind mounts were not checked.
 - `buildClaudeChildEnv` passes `GITHUB_PAT` and `VIBE_GH_PAT` through (they have
   no TOKEN/KEY/SECRET shape). No production code sets either name, so this is
   recorded as unverified, not as a measured gap.
@@ -72,14 +80,15 @@ flowchart LR
     S["restageGhConfigDir (production)"] --> L["optional live: agent account<br/>cannot read staged copy"]
 ```
 
-| Check                                                                                                                  | Identity                                   | Result                                               |
-| ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ---------------------------------------------------- |
-| Child environment holds only the selected provider token and `GH_TOKEN`; unselected token and App key variables absent | coding agent                               | enforced, pass                                       |
-| Launch plan mounts the whole provider sub-directory (unselected `provider-2.env` inside a mount)                       | coding agent (shares the worker's account) | gap, R9 open                                         |
-| Launch plan mounts the gh credential directory                                                                         | coding agent (shares the worker's account) | gap, R11 open                                        |
-| Production-staged `hosts.yml` (0700/0600) unreadable                                                                   | `agent` account                            | pass (live, optional)                                |
-| #5879 launch and refresh: two rotations, no scope widening, no stale `GH_TOKEN`, no PAT fallback                       | n/a                                        | not checked: not on main                             |
-| App signing-key file                                                                                                   | n/a                                        | not checked: no fixture of its in-container location |
+| Check                                                                                                                  | Identity                                   | Result                                                |
+| ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ----------------------------------------------------- |
+| Child environment holds only the selected provider token and `GH_TOKEN`; unselected token and App key variables absent | coding agent                               | enforced, pass                                        |
+| Launch plan mounts the whole provider sub-directory (unselected `provider-2.env` inside a mount)                       | coding agent (shares the worker's account) | gap, R9 open                                          |
+| Launch plan mounts the gh credential directory                                                                         | coding agent (shares the worker's account) | gap, R11 open                                         |
+| Production-staged `hosts.yml` (0700/0600) unreadable                                                                   | `agent` account                            | pass (live, optional)                                 |
+| Synthetic owner-only credential (0600 in 0700) on a writable virtiofs share; local-disk control denied                 | `agent` account                            | gap: readable (live, optional, apple-container 1.2.2) |
+| #5879 launch and refresh: two rotations, no scope widening, no stale `GH_TOKEN`, no PAT fallback                       | n/a                                        | not checked: not on main                              |
+| App signing-key file                                                                                                   | n/a                                        | not checked: no fixture of its in-container location  |
 
 - `worker/deno/tests/credential_isolation_5849_test.ts::"Issue #5849: the threat model records what the coding agent identity can read"`.
   - On the base copy of `docs/THREAT-MODEL.md` it failed: "the production launch
@@ -113,18 +122,20 @@ flowchart LR
   including unselected credentials; verify permitted operations still work with
   harmless fixtures. Record actual runtime/image identity and pass/fail/not
   checked. — evidence:
-  `worker/deno/tests/credential_isolation_5849_test.ts::"Issue #5849: the agent child process environment holds only the selected provider token and the GH_TOKEN of the run"`
-  — reviewer: partial — reason: filesystem reach is inferred from the production
-  mount set, not read inside a started container; the App signing-key file is
-  not checked; runtime identity is recorded in this summary, not by a test.
+  `worker/deno/tests/credential_isolation_5849_test.ts::"Issue #5849 (live, optional): the threat model records whether the agent account can read an owner-only credential on a virtiofs share"`
+  — reviewer: partial — reason: the live virtiofs test (apple-container 1.2.2,
+  build `a18e30b429`, uid 1000) found the `agent` account reads a synthetic
+  owner-only credential on a share, but the coding agent's own reach is still
+  inferred from the launch plan, the App signing-key file is not checked, and
+  Docker and Podman are not checked.
 - **partial** — Distinguish documented accepted platform/provider limitations,
   genuinely enforced isolation, and unverified claims; update the existing
   threat model only with supported evidence. — evidence: `docs/THREAT-MODEL.md`
   R9/R11 rows, `docs/security/agent-containment-gap-analysis.md` G3 — reviewer:
-  partial — reason: the rows separate enforced (C20 environment) from mounted
-  exposure, but the unchecked signing-key file and the `GITHUB_PAT` /
-  `VIBE_GH_PAT` pass-through are recorded only in this summary. The reviewer's
-  staged-copy overclaim in G3 is fixed in this diff.
+  partial — reason: R9/R11 call launch-plan evidence "measured readable" though
+  no container is started, and apply the writable-share virtiofs result to the
+  read-only credential shares, which the test does not read directly (only a
+  by-hand zero-byte open did).
 - **met** — If acceptance is not met, record the exact remaining gap and propose
   the smallest compatible remediation in the existing #3699 history or a linked
   follow-up (deduplicate first). Do not mark a gap resolved just because a test
@@ -145,9 +156,10 @@ flowchart LR
 - **missing** — Verify negative and positive cases against #5879's actual
   launch/refresh path when available, including at least two rotations while the
   same agent remains alive, no scope widening, no stale GH_TOKEN overriding
-  refresh, and no PAT fallback. — reviewer: missing — reason: #5879 is open and
-  `worker/deno/lib/agent_run_credential.ts` is not on the default branch, so the
-  path is not available to verify yet.
+  refresh, and no PAT fallback. — reviewer: missing — reason: re-checked this
+  run: #5879 and its PR #5885 are still open and
+  `worker/deno/lib/agent_run_credential.ts` is not on `origin/main`, so the path
+  is not available to verify.
 - **unrequested** — moved `MANIFEST`, `dockerDescriptor` and `launchInputs` into
   `worker/deno/tests/support/container_launch_fixture.ts` — reviewer:
   unrequested — reason: the tripwire reuses the #920 suite's launch fixture
@@ -184,7 +196,7 @@ flowchart LR
 
 ## Test Plan
 
-- Added `worker/deno/tests/credential_isolation_5849_test.ts`, with three tests:
+- Added `worker/deno/tests/credential_isolation_5849_test.ts`, with four tests:
   - **Environment:** a real `env` spawn of the production child environment. It
     pins existing C20 behaviour, so it is green on base too.
   - **Tripwire:** launch-plan mounts measured against the R9/R11 record. It
@@ -193,6 +205,17 @@ flowchart LR
   - **Live and optional:** the `agent` account cannot read the staged copy that
     `restageGhConfigDir` produces, with a positive control on a harmless
     fixture. Skipped where sudo or the `agent` account is absent.
+  - **Live and optional, virtiofs:** writes a synthetic owner-only credential
+    onto a writable virtiofs share of the running container and reads it as
+    `agent`, with the owner read as positive control and the same layout on the
+    local disk as negative control. The result must match the
+    `virtiofs modes not enforced (#5849)` marker in R9 and R11. Its messages
+    carry the runtime kind, version, build commit, uid and share. Skipped where
+    no writable virtiofs share, sudo or `agent` account exists. On this run
+    (apple-container 1.2.2, build `a18e30b429`, uid 1000, share
+    `/home/vibe/logs`) it failed before the R9/R11 update ("the agent account
+    read an owner-only synthetic credential on a virtiofs share ... but **R9**
+    does not record `virtiofs modes not enforced (#5849)`") and passes after it.
 - Added `worker/deno/tests/support/container_launch_fixture.ts`.
   `worker/deno/tests/claude_token_isolation_test.ts` imports `launchInputs` from
   it; no assertion changed, and only its header comment was reworded.
@@ -226,3 +249,8 @@ flowchart LR
   Every stage passed, including Deno tests, lint, type check, fmt, semgrep,
   gitleaks, mermaid and markdownlint. Config integration and checkov were
   skipped on this host.
+- This run, after the virtiofs test: `credential_isolation_5849_test.ts`,
+  `threat_model_docs_test.ts` and `containment_docs_test.ts`: 26 passed, 0
+  failed; `deno lint` and `deno check` on the new test clean; markdownlint over
+  the three changed docs: 0 issues. The full gate was not re-run here; the
+  worker re-runs it.
