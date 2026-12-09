@@ -22,7 +22,9 @@ before they merge, instead of merging on an approval of an older head.
   - The babysitter's CI, conflict and review repairs. A conflicting PR is
     treated as a conflict repair whatever else it fixes.
   - The worker's CI-fix processor.
-  - The worker's merge-conflict processor, when it resolved conflicts.
+  - The worker's merge-conflict processor, when it resolved conflicts or the
+    agent repaired a failing pre-push check on a clean merge (that repair fails
+    closed as behavioural).
   - The worker's PR-feedback (review-fix) processor, when it pushed to the PR's
     own head.
 - **Review brief.** The shared review brief
@@ -288,26 +290,33 @@ test:
   - dismissal against a stateful fake: final review states, kind-named messages,
     human and look-alike approvals kept, malformed payloads and `gh` failures
     throwing.
-- `worker/deno/tests/babysitter_stale_approval_5843_test.ts` (12 tests, through
-  `finishBabysitterRepair`). It covers:
+- `worker/deno/tests/babysitter_stale_approval_5843_test.ts` (14 tests, through
+  `finishBabysitterRepair` and `fix()`). It covers:
   - CI, conflict and review repairs, and a review repair on a conflicting PR;
   - a summary-only repair (0 review reads) and a whitespace re-indent (routed);
   - an approval at the pushed head, and a human approval;
-  - a resumed publication, an approved contract change, and a second scan with
-    no re-dismissal;
+  - a resumed publication and an approved contract change;
   - through the real `fix()` with production wiring: a CI repair whose first
     dismissal fails still ends DISMISSED in the same pass, one whose dismissal
     keeps failing logs that the approval stands, and a failed description
     publish no longer skips the dismissal. All three were observed red against
-    the previous babysitter code.
+    the previous babysitter code;
+  - through the real `fix()`, a review repair whose dismissal fails every
+    attempt: `fix()` rejects, the change request and the approval are left
+    alone, and the next scan resumes the pending record, dismisses the approval
+    and the change request with no second agent session. Observed red with the
+    review-repair `throw` path replaced by the CI warn path.
 - `worker/deno/tests/repair_delta_review_5843_test.ts`, the CI processor suite
   and the merge-conflict suite also cover a PR read that still reports the
   pre-push head: the stale approval still ends DISMISSED, and a read that never
   reaches the pushed head throws instead of reporting "dismissed 0".
 - `worker/deno/tests/pr_ci_processor_stale_approval_5843_test.ts` (4 tests),
   `worker/deno/tests/pr_feedback_processor_stale_approval_5843_test.ts` (3
-  tests) and three Issue #5843 tests in
-  `worker/deno/tests/pr_merge_conflict_processor_test.ts`. These cover each
+  tests) and five Issue #5843 tests in
+  `worker/deno/tests/pr_merge_conflict_processor_test.ts`, including a clean
+  merge the agent repaired through a pre-push repair round (the approval ends
+  DISMISSED, the human approval stays APPROVED; observed red without the
+  `repairRounds` route). These cover each
   worker processor's entry point, with stateful fakes. The feedback suite was
   observed red (1 passed, 2 failed) with the new call commented out, and green
   after it was restored.

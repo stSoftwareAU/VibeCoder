@@ -428,7 +428,7 @@ repair through that classification: its CI, conflict and review repairs. It
 passes the kind `conflict` when the repair resolved a conflict, `review` when it
 answered reviews, and `ci` otherwise. The same classification runs in the
 worker's CI-fix processor, in its merge-conflict processor (when it resolved
-conflicts), and in its PR-feedback (review-fix) processor (when it pushed to the
+conflicts or the agent repaired a failing pre-push check on a clean merge), and in its PR-feedback (review-fix) processor (when it pushed to the
 PR's own head).
 
 - A conflict resolution is always behavioural.

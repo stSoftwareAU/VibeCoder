@@ -2248,16 +2248,24 @@ async function resolveConflict(
   );
 
   // Issue #5843: a resolved conflict decides which side's behaviour survives,
-  // so the fleet reviewer's approval of the old head no longer covers the
-  // pushed merge. A clean merge resolved nothing, so its approval stands. A
-  // failure here is logged loudly but does not fail the resolution.
-  if (merge.code !== 0) {
+  // and so does an agent repair of a failing check on the merged tree, so the
+  // fleet reviewer's approval of the old head no longer covers the pushed
+  // merge. Only a clean merge nobody edited keeps its approval. The repair of
+  // a clean merge fails closed as behavioural. A failure here is logged loudly
+  // but does not fail the resolution.
+  const repairedCleanMerge = merge.code === 0 &&
+    verification.repairRounds > 0;
+  if (merge.code !== 0 || repairedCleanMerge) {
     try {
       await dismissStaleApprovalsAfterRepair({
         repo,
         prNumber,
         kind: "conflict",
-        assessment: classifyRepairDelta("conflict", []),
+        assessment: merge.code !== 0 ? classifyRepairDelta("conflict", []) : {
+          risk: "behavioural",
+          reason:
+            "the agent edited the merged tree to repair failing local checks",
+        },
         pushedHead: await readPushedHead(workDir, run),
         gh: deps.github.runGhCommand,
         log: (message) => logger.info(message),

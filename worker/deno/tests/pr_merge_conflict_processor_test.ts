@@ -4375,6 +4375,44 @@ Deno.test("processMergeConflict - a clean merge leaves the approval alone (Issue
   assertEquals(reviewStates(state.reviews), ["31:APPROVED", "32:APPROVED"]);
 });
 
+Deno.test("processMergeConflict - a clean merge the agent repaired dismisses the stale fleet approval (Issue #5843)", async () => {
+  const state = staleApprovalState();
+  const { captured, result } = await runProcessor(
+    makeInput(),
+    makeGitScript({ mergeCode: 0, unmergedAfterMerge: [] }),
+    undefined,
+    {
+      ghInterceptor: staleApprovalGh(state),
+      verifier: async (verifyOpts) => {
+        const repaired = await verifyOpts.runRepairAgent({
+          round: 1,
+          maxRounds: 2,
+          failingCommand: "deno check lib/x.ts",
+          output: "TS2304: Cannot find name 'x'.",
+          mergedCommitSubjects: ["feat: add x"],
+        });
+        assert(repaired.ok, JSON.stringify(repaired));
+        return {
+          kind: "passed",
+          ran: ["deno check"],
+          leftToCi: [],
+          repairRounds: 1,
+        };
+      },
+    },
+  );
+  assert(result.ok, JSON.stringify(result));
+  assertEquals(captured.agentRuns, 1);
+  assertEquals(captured.commitAndPushCalls, 1);
+  assertEquals(state.faults, []);
+  assertEquals(reviewStates(state.reviews), ["31:DISMISSED", "32:APPROVED"]);
+  assertEquals(state.dismissals.map((d) => d.id), [31]);
+  assertStringIncludes(
+    state.dismissals[0]!.message,
+    "repair failing local checks",
+  );
+});
+
 Deno.test("processMergeConflict - a failed dismissal is logged and does not fail the resolution (Issue #5843)", async () => {
   const state = staleApprovalState();
   const errors: string[] = [];

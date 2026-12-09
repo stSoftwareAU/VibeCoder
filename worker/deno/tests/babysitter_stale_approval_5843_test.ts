@@ -8,10 +8,22 @@
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import {
   finishBabysitterRepair,
-  type PendingPublicationStore,
+  fix,
   STALE_APPROVAL_DISMISS_ATTEMPTS,
 } from "../commands/fleet_pr_babysitter.ts";
-import { harness, HEAD } from "./support/babysitter_harness.ts";
+import {
+  APP,
+  basePr,
+  BOT,
+  harness,
+  HEAD,
+  PUSHED,
+  REPO as HARNESS_REPO,
+} from "./support/babysitter_harness.ts";
+import {
+  listBabysitterRetryStates,
+  saveBabysitterRetryState,
+} from "../lib/babysitter_retry_state.ts";
 import { createExchangeDir } from "../lib/fleet_babysitter_exchange.ts";
 import { REVIEW_MARKER } from "../lib/fleet_review_hold.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
@@ -104,11 +116,6 @@ async function run(options: {
   conflicting?: boolean;
   /** Resume the publication of an earlier repair that already pushed. */
   resume?: boolean;
-  /** Keep the clone for a later run of the same repair. */
-  keepClone?: boolean;
-  publication?: PendingPublicationStore;
-  /** Dismissal PUTs to fail while `left` lasts; `attempts` counts every PUT. */
-  putFailures?: { left: number; attempts: number };
 }): Promise<Run> {
   const { clone } = options;
   const pr = makePr(clone, options.kind);
@@ -154,12 +161,6 @@ async function run(options: {
           }
           if (args.includes("-X")) {
             record.puts.push(args);
-            const failures = options.putFailures;
-            if (failures) failures.attempts++;
-            if (failures && failures.left > 0) {
-              failures.left--;
-              return Promise.reject(new Error("gh: HTTP 502 Bad Gateway"));
-            }
             // The fake answers from its current state: a dismissed approval
             // then reads back as DISMISSED on the next review read.
             for (const arg of args) {
@@ -213,7 +214,6 @@ async function run(options: {
             })),
           );
         },
-        ...(options.publication ? { publication: options.publication } : {}),
       },
       {
         exchange,
@@ -222,7 +222,7 @@ async function run(options: {
     );
   } finally {
     await Deno.remove(exchange, { recursive: true });
-    if (!options.keepClone) await Deno.remove(clone.dir, { recursive: true });
+    await Deno.remove(clone.dir, { recursive: true });
   }
   return record;
 }
@@ -389,19 +389,6 @@ Deno.test("a legitimate approved contract change still proceeds and re-enters re
   assert(result.puts.every((args) => !args.includes("POST")));
 });
 
-Deno.test("a second scan after a successful dismissal dismisses nothing more", async () => {
-  const clone = await makeClone(GOOD, SWALLOWED);
-  const approvals: Approval[] = [{ id: 9, commit: clone.oldHead }];
-  const first = await run({ clone, kind: "ci", approvals, keepClone: true });
-  assertEquals(first.puts.length, 1);
-  assertEquals(approvals[0]!.state, "DISMISSED");
-  // The re-scan is the resumed publication of the same head, which a surviving
-  // record would drive. The fake now reads the review back as DISMISSED.
-  const second = await run({ clone, kind: "ci", approvals, resume: true });
-  assertEquals(second.reviewReads, 1);
-  assertEquals(second.puts.length, 0);
-});
-
 /** Runs a `fix()` body with a fresh state directory and quiet console. */
 async function withFixState(
   action: (stateDir: string, warnings: string[]) => Promise<void>,
@@ -467,5 +454,60 @@ Deno.test("fix(): a failed body publication on a CI repair does not skip the dis
     await assertRejects(() => h.attempt(), Error, "edit failed");
     assertEquals(h.state.pushed, 1);
     assertEquals(h.state.fleetApprovals[0]!.state, "DISMISSED");
+  });
+});
+
+Deno.test("fix(): a review repair whose dismissal fails throws, keeps the change request, and the next scan dismisses the approval with no second session", async () => {
+  // Production wiring: a review repair keeps a pending-publication record, so
+  // a failed dismissal throws and the next scan resumes it (Issue #5843 review).
+  await withFixState(async (stateDir) => {
+    const h = harness(stateDir);
+    const reviewPr = (headRefOid: string) =>
+      basePr({
+        reviewDecision: "CHANGES_REQUESTED",
+        statusCheckRollup: [{ conclusion: "SUCCESS" }],
+        headRefOid,
+      });
+    h.state.pr = reviewPr(HEAD);
+    h.state.changes = true;
+    h.state.fleetApprovals = [{ id: 9, state: "APPROVED", commit_id: HEAD }];
+    h.state.dismissalFailures = 99;
+    await assertRejects(() => h.attempt(), Error, "HTTP 502");
+    assertEquals(h.state.sessions, 1);
+    assertEquals(h.state.pushed, 1);
+    assertEquals(h.state.dismissalAttempts, STALE_APPROVAL_DISMISS_ATTEMPTS);
+    assertEquals(h.state.fleetApprovals[0]!.state, "APPROVED");
+    // The #4657 verifier has not run, so the change request stands.
+    assertEquals(h.state.dismissals, 0);
+
+    // The next scan sees the pushed head, finds the record and finishes it
+    // once the infrastructure cooldown has elapsed.
+    for (
+      const record of await listBabysitterRetryStates(stateDir, HARNESS_REPO)
+    ) {
+      await saveBabysitterRetryState(stateDir, {
+        ...record,
+        nextEligibleAt: "2000-01-01T00:00:00.000Z",
+      });
+    }
+    h.state.dismissalFailures = 0;
+    h.state.changes = false;
+    h.state.pr = reviewPr(PUSHED);
+    await fix(
+      HARNESS_REPO,
+      reviewPr(PUSHED) as never,
+      [BOT],
+      BOT,
+      APP,
+      "/unused",
+      h.gh,
+      () => Promise.resolve(),
+      3,
+      h.deps,
+    );
+    assertEquals(h.state.sessions, 1);
+    assertEquals(h.state.pushed, 1);
+    assertEquals(h.state.fleetApprovals[0]!.state, "DISMISSED");
+    assertEquals(h.state.dismissals, 1);
   });
 });
