@@ -1,4 +1,4 @@
-/** Explicit zero-age overrides in native Deno workflow commands (Issue #5751). */
+/** Explicit zero-age overrides in native Deno and pnpm workflow commands (Issue #5751). */
 import {
   collectRunSteps,
   lineOfCommand,
@@ -27,8 +27,10 @@ export interface DependencyAgeWorkflowFinding {
 export const dependencyAgeStepId = (path: string, job: string, step: number) =>
   `BP-DEPENDENCY-AGE-${packageSlug(path)}-${packageSlug(job)}-${step}`;
 
-const FLAGS = ["--minimum-dependency-age", "--min-dep-age"];
-const COMMANDS = new Set(["update", "outdated", "install", "add"]);
+const DENO_FLAGS = ["--minimum-dependency-age", "--min-dep-age"];
+const DENO_COMMANDS = new Set(["update", "outdated", "install", "add"]);
+const PNPM_FLAGS = ["--minimum-release-age"];
+const PNPM_COMMANDS = new Set(["install", "i", "add", "update", "up", "dlx"]);
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -52,16 +54,24 @@ export function scanDependencyAgeBypasses(
     for (const step of collectRunSteps(file.parsed, file.kind)) {
       for (const command of parsedShellCommands(step.run)) {
         const tokens = command.tokens;
-        if (tokens[0] !== "deno" || !COMMANDS.has(tokens[1] ?? "")) continue;
+        const tool = tokens[0];
+        const subcommand = tokens[1] ?? "";
+        const flags = tool === "deno" && DENO_COMMANDS.has(subcommand)
+          ? DENO_FLAGS
+          : tool === "pnpm" && PNPM_COMMANDS.has(subcommand)
+          ? PNPM_FLAGS
+          : [];
         const bypass = tokens.some((token, i) =>
-          FLAGS.some((flag) => {
+          flags.some((flag) => {
             const value = token === flag
               ? tokens[i + 1]
               : token.startsWith(`${flag}=`)
               ? token.slice(flag.length + 1)
               : undefined;
             return value !== undefined &&
-              parseMinimumDependencyAgeHours(value) === 0;
+              (tool === "deno"
+                ? parseMinimumDependencyAgeHours(value) === 0
+                : /^0+(?:\.0+)?$/.test(value));
           })
         );
         if (!bypass) continue;
@@ -94,9 +104,9 @@ export function scanDependencyAgeBypasses(
       severity: "medium",
       whyItMatters: malformed
         ? "Workflow YAML could not be checked; an unread file is not a clean dependency-age scan."
-        : "A native Deno command explicitly disables release-age selection. An immature patch alone does not authorise an emergency exception.",
+        : "A native dependency command explicitly disables release-age selection for the entire run. A verified security fix does not authorise disabling the window for unrelated packages.",
       suggestedFix:
-        "Use the configured minimum age and an eligible predecessor, or retain the saved graph when an optional refresh cannot qualify. Emergency external exceptions require explicit maintainer authorisation for the exact package/version. Each repository owns its reviewed workflow fix.",
+        "Use the configured minimum age and an eligible predecessor, or retain the saved graph when an optional refresh cannot qualify. Use the existing scoped security-fix policy for a verified advisory fix; do not disable the window for the entire run. Each repository owns its reviewed workflow fix.",
       evidence: evidence.join("\n"),
       steps,
     });
