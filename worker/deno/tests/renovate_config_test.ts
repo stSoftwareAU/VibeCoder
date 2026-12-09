@@ -19,6 +19,7 @@
 import { assertEquals, assertNotEquals } from "@std/assert";
 import { extractUsesValue } from "../lib/action_pin_scanner.ts";
 import {
+  findReleaseAgeProblems,
   isScopedToFirstParty,
   parseRenovateDurationHours,
 } from "../lib/renovate_release_age.ts";
@@ -38,6 +39,7 @@ interface RenovateConfig {
   extends?: string[];
   minimumReleaseAge?: string;
   packageRules?: PackageRule[];
+  vulnerabilityAlerts?: { minimumReleaseAge?: string | null };
 }
 
 const RENOVATE_URL = new URL("../../../renovate.json", import.meta.url);
@@ -188,6 +190,18 @@ Deno.test(
     );
   },
 );
+
+Deno.test("renovate.json - vulnerability-fix PRs skip the release-age quarantine", async () => {
+  // The quarantine protects routine bumps from supply-chain attacks; a CVE
+  // fix is adopted at once rather than held for 24 hours.
+  const config = await loadRenovateConfig();
+  assertEquals(
+    config.vulnerabilityAlerts?.minimumReleaseAge,
+    null,
+    "renovate.json must set vulnerabilityAlerts.minimumReleaseAge to null so a security fix is not delayed by the 24h window",
+  );
+  assertEquals(findReleaseAgeProblems(config as Record<string, unknown>), []);
+});
 
 Deno.test("renovate.json - declares the official schema", async () => {
   const config = await loadRenovateConfig();

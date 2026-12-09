@@ -21,6 +21,10 @@
  *    The saved pre-refresh graph still goes through the required quality gate.
  *  - **An unrecognised dependency change fails closed.** An open-ended range,
  *    tag or unreadable diff is refused rather than passed unchecked.
+ *  - **Security fixes skip the window.** A version an OSV advisory names as
+ *    its fix is adopted straight away; the window guards against
+ *    supply-chain attacks on routine bumps, not against fixing a
+ *    vulnerability (see `quarantine_exemption.ts`).
  *
  * Pure and fully injectable so it unit-tests with no network access.
  *
@@ -36,6 +40,13 @@ import {
 import { fetchNpmTimeData } from "./npm_package_age.ts";
 import { isValidDependencyAgeHours } from "./deno_minimum_dependency_age.ts";
 import { scanBumpDiff } from "./bump_diff_scan.ts";
+import {
+  defaultQuarantineExemptionDeps,
+  describeQuarantineExemption,
+  type ExemptEcosystem,
+  findQuarantineExemption,
+  type QuarantineExemption,
+} from "./quarantine_exemption.ts";
 import type {
   BumpedSpecifier,
   UnverifiableBumpLine,
@@ -62,6 +73,8 @@ export interface BumpAgeVerdict {
   publishedAt: string | null;
   /** Human-readable explanation suitable for a log line or PR comment. */
   reason: string;
+  /** Set when a too-young version was admitted as a security fix. */
+  exemption?: QuarantineExemption;
 }
 
 /** Aggregate outcome for one bump. */
@@ -131,6 +144,20 @@ export interface BumpAgeDeps {
   fetchPublishTime: (spec: BumpedSpecifier) => Promise<string | undefined>;
   /** Current wall-clock time. */
   now: () => Date;
+  /**
+   * Whether a version published inside the window may skip it as a security
+   * fix. Absent means no exemption is ever granted. Must not reject.
+   */
+  exemption?: (spec: BumpedSpecifier) => Promise<QuarantineExemption | null>;
+}
+
+/** The advisory ecosystem of a specifier, or null when none is covered. */
+export function exemptEcosystem(spec: BumpedSpecifier): ExemptEcosystem | null {
+  if (spec.registry === "crates") return "crates.io";
+  if (spec.registry === "npm") return "npm";
+  // An unknown-registry lockfile entry without a scope can only be npm.
+  if (spec.registry === "unknown" && !spec.name.startsWith("@")) return "npm";
+  return null;
 }
 
 /** Scope of internal packages, which are exempt from the window (#1613). */
@@ -247,14 +274,15 @@ export async function auditBumpedSpecifiers(
     } catch {
       publishedAt = undefined;
     }
+    const verdict = evaluateSpecifierAge(
+      spec,
+      publishedAt,
+      quarantineHours,
+      deps.now(),
+      cutoffMs,
+    );
     verdicts.push(
-      evaluateSpecifierAge(
-        spec,
-        publishedAt,
-        quarantineHours,
-        deps.now(),
-        cutoffMs,
-      ),
+      await admitSecurityFix(verdict, deps, cutoffMs),
     );
   }
 
@@ -268,6 +296,45 @@ export async function auditBumpedSpecifiers(
     unverifiable: [],
     ok: blocked.length === 0 && deferred.length === 0,
     reason: buildAuditReason(blocked, [], quarantineHours, deferred),
+  };
+}
+
+/**
+ * Turn a too-young verdict into an eligible one when the version is a
+ * security fix. Indeterminate ages, invalid windows and versions published
+ * after a configured absolute cutoff keep their verdict: the exemption lifts
+ * the rolling age window only.
+ */
+async function admitSecurityFix(
+  verdict: BumpAgeVerdict,
+  deps: BumpAgeDeps,
+  cutoffMs: number | undefined,
+): Promise<BumpAgeVerdict> {
+  const publishedMs = verdict.publishedAt === null
+    ? Number.NaN
+    : Date.parse(verdict.publishedAt);
+  if (
+    verdict.eligible || verdict.indeterminate || verdict.ageHours === null ||
+    (cutoffMs !== undefined && !(publishedMs <= cutoffMs)) ||
+    deps.exemption === undefined
+  ) {
+    return verdict;
+  }
+  const spec = verdict.specifier;
+  let exemption: QuarantineExemption | null = null;
+  try {
+    exemption = await deps.exemption(spec);
+  } catch {
+    exemption = null;
+  }
+  if (exemption === null) return verdict;
+  return {
+    ...verdict,
+    eligible: true,
+    exemption,
+    reason: `${describeQuarantineExemption(label(spec), exemption)} (${
+      verdict.ageHours.toFixed(1)
+    }h old).`,
   };
 }
 
@@ -420,7 +487,15 @@ async function fetchJsrPublishTime(
 
 /** Default production deps: real registry lookups + system clock. */
 export function defaultBumpAgeDeps(): BumpAgeDeps {
+  const exemptionDeps = defaultQuarantineExemptionDeps();
   return {
+    exemption: async (spec) => {
+      const ecosystem = exemptEcosystem(spec);
+      return ecosystem === null ? null : await findQuarantineExemption(
+        { ecosystem, name: spec.name, version: spec.version },
+        exemptionDeps,
+      );
+    },
     fetchPublishTime: async (spec) => {
       if (spec.registry === "crates") {
         return await fetchCratesPublishTime(spec.name, spec.version);

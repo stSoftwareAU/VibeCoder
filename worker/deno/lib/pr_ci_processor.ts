@@ -100,9 +100,11 @@ import {
   readDeclaredDependencyAge,
 } from "./ci_failure_classifier.ts";
 import {
+  baseDependencyChangeCheck,
   findOpenDependencyIncident,
   parseDependencyAgeEligibility,
   parseDependencyAgeVerdict,
+  readBaseHeadSha,
   recordDependencyIncident,
 } from "./dependency_incident_ledger.ts";
 import {
@@ -1807,14 +1809,30 @@ async function _processCiWithHeartbeat(
   const logEligibility = classified.category === "dependency-age"
     ? parseDependencyAgeEligibility(classified.ageDetail)
     : null;
+  // Issue #5751: the base the failing run is judged against is read before
+  // any agent run, so a recorded verdict never claims a later base.
+  const ageBaseSha = classified.category === "dependency-age"
+    ? await readBaseHeadSha(
+      processorDeps.ghCommandFn ?? deps.github.runGhCommand,
+      repo,
+      input.baseRef,
+    )
+    : undefined;
   const openIncident =
-    classified.category === "dependency-age" && logEligibility === null
+    classified.category === "dependency-age" && logEligibility === null &&
+      ageBaseSha !== undefined && input.baseRef !== undefined
       ? await findOpenDependencyIncident(
         stateDir,
         repo,
         dependencyAgeSignalLines(failureText).join("\n"),
         (processorDeps.now ?? Date.now)(),
         logger,
+        baseDependencyChangeCheck(
+          processorDeps.ghCommandFn ?? deps.github.runGhCommand,
+          repo,
+          input.baseRef,
+        ),
+        input.baseRef,
       )
       : null;
   const eligibility = logEligibility ?? openIncident?.eligibleAt;
@@ -2978,15 +2996,21 @@ async function _processCiWithHeartbeat(
       const verdict = parseDependencyAgeVerdict(
         readDeclaredDependencyAge(customMessage),
       );
-      if (verdict !== null) {
+      if (
+        verdict !== null && ageBaseSha !== undefined &&
+        input.baseRef !== undefined
+      ) {
         try {
           const outcome = await recordDependencyIncident(
             stateDir,
             repo,
             verdict,
             prNumber,
+            dependencyAgeSignalLines(failureText).join("\n"),
             (processorDeps.now ?? Date.now)(),
             logger,
+            ageBaseSha,
+            input.baseRef,
           );
           logger.info(
             `Dependency age incident ${outcome} (Issue #5751)`,

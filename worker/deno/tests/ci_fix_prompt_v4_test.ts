@@ -201,8 +201,9 @@ Deno.test("ci_fix - dependency age selects an eligible graph rather than a waiti
       "newest compatible, verified, non-yanked release outside",
       "including every changed transitive dependency",
       "retaining the previous compliant graph or reverting an optional refresh",
-      "Do not use an unverified pin, lower the age, alter exclusions, or add an automatic age exemption",
-      "Emergency exceptions require explicit maintainer authorisation",
+      "For an age-gate failure on a routine bump",
+      "For a routine bump, do not use an unverified pin, lower the age, alter exclusions, or add an automatic age exemption",
+      "Adopting a routine release inside the window still requires explicit maintainer authorisation",
     ]
   ) {
     assertStringIncludes(prompt, phrase);
@@ -243,11 +244,30 @@ Deno.test("ci_fix - actionable advisory repair uses eligible versions and verifi
   assertEquals(/\{\{[A-Z_]+\}\}/.test(prompt), false);
 });
 
+Deno.test("ci_fix - a security fix is adopted at once, not held by the quarantine", async () => {
+  const prompt = await renderAuditFailure();
+  for (
+    const phrase of [
+      "it never holds back a security fix",
+      "A security fix is adopted at once.",
+      "names as its fixed version is not held by the minimum age",
+      "A yank alone is not an advisory",
+      "its config is never edited: if Deno's resolver refuses a fix that is still inside the window, make no dependency change",
+      "Do not edit the repository's `minimumDependencyAge` config or its `exclude` globs to pass the check",
+      "never a yanked release",
+      "A security fix needs no exception.",
+    ]
+  ) {
+    assertStringIncludes(prompt, phrase);
+  }
+  assertEquals(prompt.includes("including a patch that is too young"), false);
+});
+
 Deno.test("ci_fix - no eligible advisory fix is tracked without bypass or repeated repair (Issues #5751 and #5717)", async () => {
   const prompt = await renderAuditFailure();
   for (
     const phrase of [
-      "If no suitable fix exists (including a patch that is too young)",
+      "If no suitable fix exists (no patched release, or only an incompatible one)",
       "recheck when eligibility changes",
       "do not block solely on that advisory",
       "Unknown or failed scans are not no-fix findings",

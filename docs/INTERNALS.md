@@ -3699,11 +3699,17 @@ the #4943 counters), but first a local, no-push trial merge
 (`trialMergeDeliveredFixCheck`, `git_pull.ts`) must clear the delivered-fix
 guard. The trial merges `origin/<base>` into a detached `origin/<branch>` in
 the lane worktree, runs `checkDeliveredFixes`, and always checks the pre-merge
-commit out again; it moves no branch ref and pushes nothing. A refused trial (a
-finding, a conflict, an unverified guard or a failed repository setup) holds
-the PR: no refresh is requested, a warning names the PR, the overlapping files
-and the evidence, and the update details record `Held: <evidence>`. The next
-cycle retries it. Only an independent PR goes straight to the refresh. The loop
+commit out again; it moves no branch ref and pushes nothing. Every refused
+trial holds the PR this cycle: no refresh is requested and the update details
+record `Held: <evidence>`. A finding, an unverified guard or a failed
+repository setup is a failed update: a warning names the PR, the overlapping
+files and the evidence, and it counts toward the per-branch failure streak. A
+conflicting trial is a conflict: its update details record status `conflict`,
+a warning names the PR once, it is handed to the merge-conflict pass like any
+other update conflict, and it never counts toward the failure streak or
+escalates; it also clears any failure streak an earlier cycle recorded for the
+branch (Issue #5867). The next cycle retries the PR. Only an independent PR
+goes straight to the refresh. The loop
 selects worker PRs, bot PRs this host pushed to and same-repository PRs from
 this host, a fleet PR author or a service account (`fleetAuthors` in
 `selectBranchUpdatePrs`), so fleet PRs held by the lanes below have this trial
