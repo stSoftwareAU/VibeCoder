@@ -150,9 +150,9 @@ flowchart TD
   `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: unchanged exposure with no published fix is tracked by one new issue`,
   `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: a repeated observation updates nothing and files no second issue`
   — reviewer: partial — reason: VibeCoder and the fleet Rust template file and
-  dedupe issues, but the Dependabot feed is not widened to low/medium, the
-  fleet template tracks every severity cargo-audit reports without judging
-  severity, and a retained yanked crate is printed, not filed.
+  dedupe issues, but the Dependabot feed is not widened to low/medium, the fleet
+  template tracks every severity cargo-audit reports without judging severity,
+  and a retained yanked crate is printed, not filed.
 - **partial** — No available fix: report and create/update tracked issue, keep
   it open, defer repair execution with a recheck date — evidence:
   `worker/deno/tests/advisory_track_test.ts` (earlier PRs) — reviewer: partial —
@@ -204,8 +204,7 @@ flowchart TD
   template's dependency edges match advisory-qualify's cargoExposure" and "the
   template's edges match cargoExposure for non-default sources", which feed
   registry and git-sourced lockfiles to both and compare the edges. Only the
-  default crates.io index is abbreviated to nothing; no other source is
-  dropped.
+  default crates.io index is abbreviated to nothing; no other source is dropped.
 - **violation** — every outcome of an added branch needs a test: transitive
   reach, the ambiguous bare-name refusal and `via none` were unreached —
   evidence: `worker/deno/tests/cargo_audit_template_5717_test.ts` — reason:
@@ -220,8 +219,8 @@ flowchart TD
   - a test for every branch outcome, no "how" or dummy tests;
   - Australian English in new prose; comments and `docs/ADVISORY-LIFECYCLE.md`
     match the code;
-  - any `SIMPLE-ON-PURPOSE:` marker is one line with an "upgrade when"
-    condition (the head's cargo-audit template carries none).
+  - any `SIMPLE-ON-PURPOSE:` marker is one line with an "upgrade when" condition
+    (the head's cargo-audit template carries none).
 
 ## Test Plan
 
@@ -272,10 +271,11 @@ flowchart TD
   `deno task test:unit tests/cargo_audit_template_5717_test.ts
   tests/workflow_template_audit_conformance_test.ts
   tests/workflow_definitions_test.ts tests/issue_4683_cargo_install_pins_test.ts
-  tests/setup_workflow_sync_test.ts` on the head of the PR #5881 review-fix
-  commit that follows `7eed69592`: 199 passed, 0 failed. `deno lint` and
-  `deno fmt --check` on the two changed TypeScript files, and
-  `markdownlint-cli2` on `docs/ADVISORY-LIFECYCLE.md`, are clean.
+  tests/setup_workflow_sync_test.ts`
+  on the head of the PR #5881 review-fix commit that follows `7eed69592`: 199
+  passed, 0 failed. `deno lint` and `deno fmt --check` on the two changed
+  TypeScript files, and `markdownlint-cli2` on `docs/ADVISORY-LIFECYCLE.md`, are
+  clean.
 - Red on the previous head: with `7eed69592`'s template, "a dependent whose git
   revision changes is new exposure, as in cargoExposure" fails (the run exits 0,
   passing the changed revision as existing exposure).
@@ -283,8 +283,8 @@ flowchart TD
   advisory-qualify's cargoExposure" fails against `cd64f3460a`'s template.
 - Red on the previous head: with `cd64f3460a`'s template, the new test "a new
   path from a package that already reaches the crate fails" fails (the run exits
-  0), as do the edited key assertions. The head test file has 34 tests: 34 passed,
-  0 failed on the head's template, and 15 passed, 19 failed against
+  0), as do the edited key assertions. The head test file has 34 tests: 34
+  passed, 0 failed on the head's template, and 15 passed, 19 failed against
   `cd64f3460a`'s template (many of those failures cover the later `track` job).
 - `./quality.sh < /dev/null` on head `fffe5922a1`: passed (deno tests 1244.2s);
   config integration and checkov were skipped on this host. The worker re-runs
