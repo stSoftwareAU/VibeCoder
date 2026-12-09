@@ -1819,7 +1819,8 @@ async function _processCiWithHeartbeat(
     )
     : undefined;
   const openIncident =
-    classified.category === "dependency-age" && logEligibility === null
+    classified.category === "dependency-age" && logEligibility === null &&
+      ageBaseSha !== undefined && input.baseRef !== undefined
       ? await findOpenDependencyIncident(
         stateDir,
         repo,
@@ -1831,6 +1832,7 @@ async function _processCiWithHeartbeat(
           repo,
           input.baseRef,
         ),
+        input.baseRef,
       )
       : null;
   const eligibility = logEligibility ?? openIncident?.eligibleAt;
@@ -2994,7 +2996,10 @@ async function _processCiWithHeartbeat(
       const verdict = parseDependencyAgeVerdict(
         readDeclaredDependencyAge(customMessage),
       );
-      if (verdict !== null) {
+      if (
+        verdict !== null && ageBaseSha !== undefined &&
+        input.baseRef !== undefined
+      ) {
         try {
           const outcome = await recordDependencyIncident(
             stateDir,

@@ -613,7 +613,7 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   finds no eligible graph, the agent ends `.pr_response_message` with
   `vibe-dependency-age: <dependency> <version>; eligible alternatives
   exhausted; earliest eligibility <ISO-8601 UTC>`.
-  The worker records one incident per repository, dependency, version and
+  The worker records one incident per repository, base branch, dependency, version and
   fingerprint of the failure's normalised age-failure lines (log timestamps,
   ISO dates, JavaScript `Date.toString()` dates and pnpm's relative
   "released N hours ago" are masked) in
@@ -648,10 +648,11 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   classifies, a Deno, pnpm, npm, Renovate or Cargo age configuration, or a
   workflow), or when the comparison fails, is not `ahead` or `identical`, has an
   unreadable file count or lists 300 or more files (fail open). A base change
-  touching only other files still stands down. Without a recorded base commit,
-  or on a different base branch, the fingerprint match alone controls
-  stand-down. When the recheck again proves no eligible graph, the
-  incident moves to the new base commit with the new date, so later repeats
+  touching only other files still stands down. An unreadable base head or
+  an old incident without a recorded base commit cannot suppress diagnosis.
+  Each base branch has its own incident, even when the failure fingerprints
+  match. When the recheck again proves no eligible graph, the incident moves
+  to the new base commit on that branch with the new date, so later repeats
   stand down against that base.
 - **Human gate (`human-gate`):** A repository's check declares that only a
   person can clear it by printing a line whose content starts `vibe-human-gate:`
