@@ -436,12 +436,17 @@ PR's own head).
   (`docs/archive/pr-summaries/pr-summary-<N>.md`), is low-risk.
 - An in-place edit of a TypeScript, JavaScript or JSON file (`.ts`, `.mts`,
   `.cts`, `.js`, `.mjs`, `.cjs`, `.json`, `.jsonc`) is formatting-only, so
-  low-risk, when `deno fmt --no-config` formats the old and the new blob, read
-  from stdin, to identical output. The formatter parses and never executes the
+  low-risk, when the new blob is exactly what `deno fmt --no-config` prints
+  for the old blob, read from stdin. Two blobs that merely format to the same
+  output are not enough. The formatter parses and never executes the
   repository's code, keeps string and template-literal contents, and runs in an
   empty temporary directory, so no repository config is read. A parse error, a
-  timeout, a blob over 512 KiB, a mode change or an added or deleted file stays
-  behavioural.
+  timeout, a blob over 512 Ki UTF-16 code units, a blob containing invalid
+  UTF-8 or any of the markers `UNPROVABLE_TEXT` lists in
+  `worker/deno/lib/repair_delta_review.ts` (such as `use strict`, `@ts-`,
+  `ignore` or `disable`, matched anywhere in the file and case-insensitively,
+  not only in comments), an executable file or a mode change, an added or
+  deleted file, or more than 20 changed files stays behavioural.
 - Any other content change is behavioural, including whitespace-only changes in
   other languages (Python and YAML indentation carry meaning), lockfiles,
   workflows, and a formatting change mixed with a behavioural edit in the same
