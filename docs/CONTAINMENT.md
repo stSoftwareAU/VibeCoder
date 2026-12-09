@@ -222,8 +222,11 @@ recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   App mints nothing and keeps the ambient `gh` credential it always used.
 - **Refresh and revocation.** On a run with a claimed issue and a configured
   GitHub App, the token is refreshed 15 minutes before expiry while the agent
-  runs, with bounded retries at 30 s, 60 s and 120 s. Each refreshed token is
-  verified the same way; a wider one is revoked and never written. While the
+  runs, with bounded retries at 30 s, 60 s and 120 s. Each later token (a refresh or
+  the replacement minted after a revoked token) is verified against the same
+  single repository and against the first token's granted permissions, so it is
+  identical or narrower and never wider; a wider one is revoked and never
+  written. While the
   agent runs, the worker also checks the held token with a read-only
   `GET /installation/repositories`, 5 minutes after each token is issued and
   after each check (deferred another 5 minutes while a refresh is in progress).
