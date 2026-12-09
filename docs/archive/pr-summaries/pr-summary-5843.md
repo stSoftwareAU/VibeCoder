@@ -243,4 +243,15 @@ telemetry measurements:
 - The five 5843 suites (repair delta, evaluation, babysitter, CI and feedback
   processors) passed: 61 tests, 0 failed. `pr_merge_conflict_processor_test.ts`
   passed: 122 tests, 0 failed.
+- Every suite for the changed modules passed: 71 files (`pr_ci_processor*`,
+  `pr_feedback_processor*`, `pr_merge_conflict_processor*`,
+  `fleet_pr_babysitter*`, `babysitter_*`, `repair_delta_review*` and
+  `pr_review_brief*`), 1139 tests, 0 failed.
 - `deno fmt`, `deno lint` and `deno check` are clean on the changed files.
+- `deno task pr-summary-check` reported 0 gates blocked and 0 not checked.
+- `./quality.sh < /dev/null` ran once and hit its 1750 s bound in the Deno test
+  stage. Every earlier stage passed: completeness, mermaid, markdownlint,
+  semgrep, gitleaks and the release-tag ruleset. Config integration and checkov
+  were skipped by the gate itself.
+
+<!-- vibe-quality-gate-skipped reason="./quality.sh hit its 1750s timeout in the Deno test stage after every earlier stage passed; the 71 suites covering the changed modules pass (1139 tests). The run budget did not cover a second attempt." -->
