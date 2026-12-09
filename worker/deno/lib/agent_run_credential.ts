@@ -7,6 +7,9 @@
  * `<dir>/gh-token`, which the agent's `gh` reads through
  * `VIBE_AGENT_GH_TOKEN_FILE`. It is rotated in place before it expires, so a
  * run that outlives one token keeps working with no restart and no shared cache.
+ * The held token is checked every 5 minutes with a read-only request, and a 401
+ * triggers a replacement through the same bounded retry; a refresh that then
+ * fails removes the revoked token's file at once.
  *
  * Why: a token minted for the whole installation carries the App's full reach
  * on every repository the installation covers. A run confined to one repository
@@ -85,6 +88,9 @@ const DEFAULT_REFRESH_MARGIN_MS = 15 * 60_000;
 /** Default waits between failed refresh attempts (three retries). */
 const DEFAULT_RETRY_DELAYS_MS: readonly number[] = [30_000, 60_000, 120_000];
 
+/** Default wait between read-only checks of the held token (Issue #5879). */
+const DEFAULT_PROBE_INTERVAL_MS = 5 * 60_000;
+
 /** Headers sent on every GitHub call made by this module. */
 const GITHUB_HEADERS: Readonly<Record<string, string>> = {
   Accept: "application/vnd.github+json",
@@ -98,12 +104,20 @@ export interface RunCredentialClock {
   clearTimer(id: number): void;
 }
 
+/** What a read-only check says about the token it was asked about (Issue #5879). */
+export type TokenProbeResult = "valid" | "revoked" | "unknown";
+
 /** The effects a run credential needs: minting, revoking and logging. */
 export interface RunCredentialDeps {
   mint(): Promise<MintedRunToken>;
   revoke(token: string): Promise<void>;
   clock?: RunCredentialClock;
   warn(message: string): void;
+  /**
+   * Read-only check of the token the run holds; absent means no probing. A
+   * "revoked" answer makes the run mint a replacement at once.
+   */
+  probe?(token: string): Promise<TokenProbeResult>;
 }
 
 /** Options for one run's credential. */
@@ -118,6 +132,8 @@ export interface RunCredentialOptions {
   refreshMarginMs?: number;
   /** Wait before each retry of a failed refresh; three retries by default. */
   retryDelaysMs?: readonly number[];
+  /** Wait between read-only checks of the held token; default 5 minutes. */
+  probeIntervalMs?: number;
 }
 
 /** A live run credential. */
@@ -272,15 +288,17 @@ class RunCredentialImpl implements RunCredential {
   readonly #ceiling: Readonly<Record<string, string>>;
   readonly #refreshMarginMs: number;
   readonly #retryDelaysMs: readonly number[];
+  readonly #probeIntervalMs: number;
   readonly #deps: RunCredentialDeps;
   readonly #clock: RunCredentialClock;
   /** Every token minted here, so log lines can be scrubbed of their text. */
   readonly #minted = new Set<string>();
   /** Accepted tokens, revoked when the credential stops. */
   readonly #issued: string[] = [];
-  #current: { token: string; expiresAt: Date } | undefined;
+  #current: { token: string; expiresAt: Date; revoked?: boolean } | undefined;
   #refreshTimer: number | undefined;
   #removalTimer: number | undefined;
+  #probeTimer: number | undefined;
   #pendingWait: { id: number; resolve: () => void } | undefined;
   #inFlight: Promise<boolean> | undefined;
   #stopping: Promise<void> | undefined;
@@ -297,6 +315,7 @@ class RunCredentialImpl implements RunCredential {
       opts.refreshMarginMs ?? DEFAULT_REFRESH_MARGIN_MS,
     );
     this.#retryDelaysMs = opts.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
+    this.#probeIntervalMs = opts.probeIntervalMs ?? DEFAULT_PROBE_INTERVAL_MS;
     this.#deps = deps;
     this.#clock = deps.clock ?? defaultClock();
   }
@@ -394,6 +413,7 @@ class RunCredentialImpl implements RunCredential {
     this.#issued.push(minted.token);
     this.#clearRemoval();
     this.#scheduleRefresh(minted.expiresAt);
+    this.#scheduleProbe();
     return { ok: true };
   }
 
@@ -404,24 +424,35 @@ class RunCredentialImpl implements RunCredential {
     const delay = Math.max(0, dueMs - this.#clock.now());
     this.#refreshTimer = this.#clock.setTimer(() => {
       this.#refreshTimer = undefined;
-      this.refresh().catch((err: unknown) => {
-        this.#deps.warn(this.#scrub(
-          `[SECURITY] [AGENT_GH_TOKEN_REFRESH_FAILED] refresh for ${this.#repository} raised: ${
-            err instanceof Error ? err.message : String(err)
-          }`,
-        ));
-      });
+      this.#refreshInBackground();
     }, delay);
   }
 
+  /** Start a refresh series without awaiting it; a failure is warned, never thrown. */
+  #refreshInBackground(): void {
+    this.refresh().catch((err: unknown) => {
+      this.#deps.warn(this.#scrub(
+        `[SECURITY] [AGENT_GH_TOKEN_REFRESH_FAILED] refresh for ${this.#repository} raised: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      ));
+    });
+  }
+
   /**
-   * After the last failed attempt, remove the file when the held token expires.
-   * The held token stays usable until then; nothing replaces it with a wider one.
+   * After the last failed attempt, remove the file when the held token expires,
+   * or at once when GitHub revoked it. The held token stays usable until then;
+   * nothing replaces it with a wider one.
    */
   #scheduleRemoval(): void {
     const current = this.#current;
     if (current === undefined) return;
     this.#clearRemoval();
+    if (current.revoked === true) {
+      this.#current = undefined;
+      void this.#removeTokenFile();
+      return;
+    }
     const delay = Math.max(0, current.expiresAt.getTime() - this.#clock.now());
     this.#removalTimer = this.#clock.setTimer(() => {
       this.#removalTimer = undefined;
@@ -445,6 +476,8 @@ class RunCredentialImpl implements RunCredential {
     const current = this.#current;
     const tail = current === undefined
       ? "No token is held, so the agent has no GitHub credential from this run."
+      : current.revoked === true
+      ? "The current token was revoked, so its file is removed now. Nothing falls back to a wider or ambient credential."
       : `The current token stays valid until ${current.expiresAt.toISOString()}, when its file is removed. Nothing falls back to a wider or ambient credential.`;
     this.#deps.warn(this.#scrub(
       `[SECURITY] [AGENT_GH_TOKEN_REFRESH_FAILED] could not refresh the agent GitHub token scoped to ${this.#repository} after ${attempts} attempts. Cause: ${cause}. ${tail}`,
@@ -455,6 +488,7 @@ class RunCredentialImpl implements RunCredential {
     this.#stopped = true;
     this.#clearRefresh();
     this.#clearRemoval();
+    this.#clearProbe();
     const pending = this.#pendingWait;
     if (pending !== undefined) {
       this.#clock.clearTimer(pending.id);
@@ -509,6 +543,61 @@ class RunCredentialImpl implements RunCredential {
       this.#clock.clearTimer(this.#removalTimer);
       this.#removalTimer = undefined;
     }
+  }
+
+  #clearProbe(): void {
+    if (this.#probeTimer !== undefined) {
+      this.#clock.clearTimer(this.#probeTimer);
+      this.#probeTimer = undefined;
+    }
+  }
+
+  /** Check the held token once per probe interval; absent probe means none. */
+  #scheduleProbe(): void {
+    this.#clearProbe();
+    if (this.#deps.probe === undefined) return;
+    this.#probeTimer = this.#clock.setTimer(() => {
+      this.#probeTimer = undefined;
+      void this.#probeHeld();
+    }, this.#probeIntervalMs);
+  }
+
+  /**
+   * Probe the held token. A 401 marks it revoked and starts a refresh series,
+   * which replaces it through the bounded retry. Any other answer, or a probe
+   * that rejects, leaves the token alone and schedules the next check.
+   */
+  async #probeHeld(): Promise<void> {
+    const deps = this.#deps;
+    const held = this.#current;
+    if (this.#stopped || held === undefined || deps.probe === undefined) return;
+    if (this.#inFlight !== undefined) {
+      this.#scheduleProbe();
+      return;
+    }
+    const probed = held.token;
+    let result: TokenProbeResult;
+    try {
+      result = await deps.probe(probed);
+    } catch {
+      result = "unknown";
+    }
+    if (this.#stopped || this.#current?.token !== probed) return;
+    if (result !== "revoked") {
+      this.#scheduleProbe();
+      return;
+    }
+    this.#deps.warn(this.#scrub(
+      `[SECURITY] [AGENT_GH_TOKEN_REVOKED] GitHub rejected the agent token scoped to ${this.#repository} with 401; minting a replacement.`,
+    ));
+    // Already revoked, so stop() must not revoke it again.
+    const at = this.#issued.indexOf(probed);
+    if (at !== -1) this.#issued.splice(at, 1);
+    // The scheduled refresh for this token is no longer needed. Left pending,
+    // it would mint and write again after a revoked token's file was removed.
+    this.#clearRefresh();
+    this.#current = { ...held, revoked: true };
+    this.#refreshInBackground();
   }
 
   /** Error text, with every token this credential has seen removed. */
@@ -570,6 +659,35 @@ export async function revokeInstallationToken(
       `GitHub API returned ${response.status} revoking an installation token`,
     );
   }
+}
+
+/**
+ * Ask GitHub whether an installation token still works (Issue #5879).
+ *
+ * A read-only request: 200 is "valid", 401 is "revoked", and any other answer,
+ * or a request that fails, is "unknown". The token never appears in a message.
+ */
+export async function probeInstallationToken(
+  token: string,
+  fetchFn: FetchFn = globalThis.fetch,
+): Promise<TokenProbeResult> {
+  let response: Response;
+  try {
+    response = await githubRequest(
+      fetchFn,
+      "https://api.github.com/installation/repositories?per_page=1",
+      {
+        method: "GET",
+        headers: { ...GITHUB_HEADERS, Authorization: `Bearer ${token}` },
+      },
+    );
+  } catch {
+    return "unknown";
+  }
+  await response.text().catch(() => "");
+  if (response.status === 200) return "valid";
+  if (response.status === 401) return "revoked";
+  return "unknown";
 }
 
 /**
@@ -712,7 +830,9 @@ export async function provisionAgentGhCredential(input: {
   };
   warn(message: string): void;
   makeDir?: () => Promise<string>;
-  deps?: Partial<Pick<RunCredentialDeps, "mint" | "revoke" | "clock">>;
+  deps?: Partial<
+    Pick<RunCredentialDeps, "mint" | "revoke" | "clock" | "probe">
+  >;
 }): Promise<AgentGhCredentialOutcome> {
   const appConfig = input.appConfig;
   if (!isGitHubAppConfigured(appConfig)) return { kind: "unconfigured" };
@@ -740,6 +860,7 @@ export async function provisionAgentGhCredential(input: {
       mint,
       revoke,
       clock: input.deps?.clock,
+      probe: input.deps?.probe ?? probeInstallationToken,
       warn: input.warn,
     });
   } catch (err) {

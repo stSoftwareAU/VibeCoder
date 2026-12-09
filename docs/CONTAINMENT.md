@@ -223,26 +223,33 @@ recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
 - **Refresh and revocation.** On a run with a claimed issue and a configured
   GitHub App, the token is refreshed 15 minutes before expiry while the agent
   runs, with bounded retries at 30 s, 60 s and 120 s. Each refreshed token is
-  verified the same way; a wider one is revoked and never written. When the
-  agent exits, every token issued for the run is revoked and the directory is
-  removed. Concurrent runs hold separate tokens.
+  verified the same way; a wider one is revoked and never written. While the
+  agent runs, the worker also checks the held token every 5 minutes with a
+  read-only `GET /installation/repositories`. A 401 logs
+  `[SECURITY] [AGENT_GH_TOKEN_REVOKED]` and mints a replacement through the same
+  bounded retries and verification; if those fail, the revoked token's file is
+  removed at once. Any other answer, including a network error, changes
+  nothing. When the agent exits, every token issued for the run is revoked and
+  the directory is removed. Concurrent runs hold separate tokens.
 - **Fail closed.** On a run with a claimed issue and a configured GitHub App, if
   the first token cannot be minted or does not verify, the agent is not launched
   (`[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]`). After the bounded retries fail,
   the worker logs `[SECURITY] [AGENT_GH_TOKEN_REFRESH_FAILED]` and removes the
-  token file when the current token expires; there is no ambient or broader
-  fallback. On such a run, a missing or empty file makes the shim refuse with
-  `[SECURITY] [AGENT_GH_TOKEN_UNAVAILABLE]`.
+  token file when the current token expires (at once for a revoked token);
+  there is no ambient or broader fallback. On such a run, a missing or empty
+  file makes the shim refuse with `[SECURITY] [AGENT_GH_TOKEN_UNAVAILABLE]`.
 - **Residual exposure, stated plainly.** The agent runs as the same uid as the
   worker inside the container, so a process that reads the filesystem directly
   can read the staged `hosts.yml`, which carries the installation's full reach,
   and the GitHub App private key. On a run with a claimed issue and a configured
   GitHub App, a process that calls the real `gh` binary by absolute path with
   the stale environment token is not refreshed; it fails once that token expires
-  rather than widening. On that run a revoked token is not replaced on a 401, so
-  it waits for the scheduled refresh. Live verification against disposable
-  GitHub repositories has not been done; the evidence is fixture tests. R11
-  stays open, and R9 (provider credentials) is not addressed by this and stays
+  rather than widening. On that run, a revoked token is found only by the
+  5-minute check, so its calls fail with 401 for up to 5 minutes until it is
+  replaced; the agent's failed call is not retried. Live verification against
+  disposable GitHub repositories has not been done; the evidence is fixture
+  tests. R11 stays open, and R9 (provider credentials) is not addressed by this
+  and stays
   open.
 
 ## The container root filesystem is read-only
