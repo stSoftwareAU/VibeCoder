@@ -54,12 +54,12 @@ interface Fixture {
 
 const FIXTURES: Fixture[] = [
   {
-    // A re-indent is behavioural under fail-closed routing, so it is routed:
-    // a deliberate false positive, counted in the aggregate.
+    // A re-indent formats identically under deno fmt, so it keeps the
+    // approval: no false positive.
     name: "formatting-only",
     kind: "ci",
     repair: { "src/port.ts": PORT_REINDENTED },
-    expectedRisk: "behavioural",
+    expectedRisk: "low",
     truth: "harmless",
   },
   {
@@ -290,8 +290,8 @@ Deno.test("repair delta routing: measured gh calls, dismissals and aggregates", 
     const wrongRouted = wrong.filter(routed).length;
     assertEquals(wrongTotal, 5, "fixture-set guard: five wrong repairs");
     assertEquals(wrongRouted, wrongTotal, "every wrong repair is routed");
-    // Harmless repairs routed are false positives; here, the re-indent.
-    assertEquals(harmless.filter(routed).length, 1, "one false positive");
+    // Harmless repairs routed are false positives; there are none.
+    assertEquals(harmless.filter(routed).length, 0, "no false positive");
     assertEquals(
       ofTruth("genuine").filter(routed).length,
       1,
@@ -304,14 +304,20 @@ Deno.test("repair delta routing: measured gh calls, dismissals and aggregates", 
     );
     assertEquals(
       harmless.filter((o) => !routed(o)).length,
-      1,
-      "one harmless repair is kept",
+      2,
+      "both harmless repairs are kept",
     );
 
     const summary = named("summary-only");
     assertEquals(summary.dismissals, 0, "summary-only keeps the approval");
     assertEquals(summary.ghCalls, 0, "summary-only makes no gh call");
-    assertEquals(named("formatting-only").dismissals, 1);
+    const formatting = named("formatting-only");
+    assertEquals(
+      formatting.dismissals,
+      0,
+      "formatting-only keeps the approval",
+    );
+    assertEquals(formatting.ghCalls, 0, "formatting-only makes no gh call");
   } finally {
     for (const b of built) await Deno.remove(b.dir, { recursive: true });
   }

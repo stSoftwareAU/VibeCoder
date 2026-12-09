@@ -11,9 +11,13 @@
  * This module is the one owner of the fix, called by the CI, merge-conflict
  * and review-fix routes. It classifies a repair's own delta as low-risk (no
  * change at all, or only the PR summary file) or behavioural. Every other
- * changed path is behavioural, including a whitespace-only or re-indented
- * edit, because whitespace can change what a string literal or a Python or
- * YAML block means. For a behavioural repair it dismisses the fleet reviewer's
+ * changed path is behavioural unless it is a formatting-only edit of a
+ * TypeScript, JavaScript or JSON file: `deno fmt` formats the old and new
+ * blob read from stdin with `--no-config` and gives the same output. That
+ * formatter parses and never executes repository code, keeps string
+ * contents, and fails on a parse error, so anything it cannot prove (Python,
+ * YAML, a string-literal or mode change, an added or deleted file, a binary,
+ * a timeout) stays behavioural. For a behavioural repair it dismisses the fleet reviewer's
  * approvals that are not at the current head. The existing `/review-fleet-prs`
  * reviewer then reviews the delta since the dismissed approval, so no extra
  * agent call is needed. Human approvals (no fleet marker) are never touched.
@@ -47,7 +51,8 @@ const PR_SUMMARY_PATH = /^docs\/archive\/pr-summaries\/pr-summary-\d+\.md$/;
 
 /**
  * Classify a repair's own delta, given the paths it changed, as low-risk or
- * behavioural. Only "no change" and "only the PR summary file" are low-risk.
+ * behavioural. By path alone, only "no change" and "only the PR summary file"
+ * are low-risk; assessRepairDelta also keeps a formatting-only edit low-risk.
  */
 export function classifyRepairDelta(
   kind: RepairKind,
@@ -92,6 +97,7 @@ export async function assessRepairDelta(
   from: string,
   to: string,
   runGit: typeof runGitCommand,
+  format: FormatSource = formatWithDenoFmt,
 ): Promise<RepairDeltaAssessment> {
   try {
     for (const ref of [from, to]) {
@@ -117,7 +123,25 @@ export async function assessRepairDelta(
     const changed = splitNul(
       await read(["diff", "--no-renames", "--name-only", "-z"]),
     );
-    return classifyRepairDelta(kind, changed);
+    const byPath = classifyRepairDelta(kind, changed);
+    if (byPath.risk === "low" || kind === "conflict") return byPath;
+    const formatted = await formattingOnlyPaths(
+      await read(["diff", "--no-renames", "--raw", "-z", "--no-abbrev"]),
+      repoPath,
+      runGit,
+      format,
+    );
+    const remaining = changed.filter((path) => !formatted.has(path));
+    const rest = classifyRepairDelta(kind, remaining);
+    if (rest.risk === "low") {
+      return {
+        risk: "low",
+        reason: `only formatting changed (deno fmt output identical) in ${
+          [...formatted].slice(0, MAX_NAMED_FILES).join(", ")
+        }`,
+      };
+    }
+    return byPath;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return failedClosedAssessment(message.trim().split("\n")[0] ?? message);
@@ -145,6 +169,97 @@ export async function readPushedHead(
     );
   }
   return result.value.stdout.trim();
+}
+
+/**
+ * Format one source text with the given extension; resolve to the formatted
+ * text, or to undefined when it cannot be formatted.
+ */
+export type FormatSource = (
+  source: string,
+  ext: string,
+) => Promise<string | undefined>;
+
+/** The extensions whose formatting-only edits keep the approval. */
+const FORMATTABLE_EXT = /\.(ts|mts|cts|js|mjs|cjs|json|jsonc)$/;
+
+/** Larger blobs are not formatted, so stay behavioural. */
+const MAX_FORMAT_BYTES = 512 * 1024;
+const FORMAT_TIMEOUT_MS = 20_000;
+
+/**
+ * `deno fmt` over stdin with no config, so no repository file is read or
+ * run. Any failure, a parse error included, resolves to undefined.
+ */
+export async function formatWithDenoFmt(
+  source: string,
+  ext: string,
+): Promise<string | undefined> {
+  let cwd: string | undefined;
+  try {
+    cwd = await Deno.makeTempDir({ prefix: "repair-fmt-" });
+    const child = new Deno.Command(Deno.execPath(), {
+      args: ["fmt", "--no-config", `--ext=${ext}`, "-"],
+      stdin: "piped",
+      stdout: "piped",
+      stderr: "null",
+      cwd,
+      signal: AbortSignal.timeout(FORMAT_TIMEOUT_MS),
+    }).spawn();
+    const writer = child.stdin.getWriter();
+    await writer.write(new TextEncoder().encode(source));
+    await writer.close();
+    const output = await child.output();
+    if (!output.success) return undefined;
+    return new TextDecoder().decode(output.stdout);
+  } catch {
+    return undefined;
+  } finally {
+    if (cwd) await Deno.remove(cwd, { recursive: true }).catch(() => {});
+  }
+}
+
+/**
+ * The changed paths whose old and new blobs format identically. Only an
+ * in-place modification of a regular file with an unchanged mode qualifies.
+ */
+async function formattingOnlyPaths(
+  raw: string,
+  repoPath: string,
+  runGit: typeof runGitCommand,
+  format: FormatSource,
+): Promise<Set<string>> {
+  const formatted = new Set<string>();
+  const parts = splitNul(raw);
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const header = parts[i]!;
+    const path = parts[i + 1]!;
+    const [oldMode, newMode, oldSha, newSha, status] = header
+      .replace(/^:/, "")
+      .split(" ");
+    const ext = FORMATTABLE_EXT.exec(path)?.[1];
+    if (
+      status !== "M" || oldMode !== "100644" || newMode !== "100644" ||
+      ext === undefined || !oldSha || !newSha
+    ) continue;
+    const blobs: string[] = [];
+    for (const sha of [oldSha, newSha]) {
+      const result = await runGit(["cat-file", "blob", sha], {
+        cwd: repoPath,
+      });
+      if (!result.ok || result.value.code !== 0) break;
+      blobs.push(result.value.stdout);
+    }
+    if (
+      blobs.length !== 2 ||
+      blobs.some((blob) => blob.length > MAX_FORMAT_BYTES)
+    ) continue;
+    const [before, after] = await Promise.all(
+      blobs.map((blob) => format(blob, ext)),
+    );
+    if (before !== undefined && before === after) formatted.add(path);
+  }
+  return formatted;
 }
 
 function splitNul(text: string): string[] {

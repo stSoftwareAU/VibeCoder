@@ -434,8 +434,18 @@ PR's own head).
 - A conflict resolution is always behavioural.
 - A repair that changes nothing, or changes nothing but a PR summary file
   (`docs/archive/pr-summaries/pr-summary-<N>.md`), is low-risk.
-- Any other content change is behavioural, including whitespace-only and
-  formatting-only changes, lockfiles, workflows, and test or config files.
+- An in-place edit of a TypeScript, JavaScript or JSON file (`.ts`, `.mts`,
+  `.cts`, `.js`, `.mjs`, `.cjs`, `.json`, `.jsonc`) is formatting-only, so
+  low-risk, when `deno fmt --no-config` formats the old and the new blob, read
+  from stdin, to identical output. The formatter parses and never executes the
+  repository's code, keeps string and template-literal contents, and runs in an
+  empty temporary directory, so no repository config is read. A parse error, a
+  timeout, a blob over 512 KiB, a mode change or an added or deleted file stays
+  behavioural.
+- Any other content change is behavioural, including whitespace-only changes in
+  other languages (Python and YAML indentation carry meaning), lockfiles,
+  workflows, and a formatting change mixed with a behavioural edit in the same
+  repair.
 - A delta that cannot be read is treated as behavioural.
 
 For a behavioural repair the runner dismisses the fleet reviewer's own

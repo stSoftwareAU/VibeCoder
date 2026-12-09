@@ -10,7 +10,9 @@ import {
   classifyRepairDelta,
   dismissStaleApprovalsAfterRepair,
   dismissStaleApprovalsWithRetry,
+  type FormatSource,
   type RepairDeltaAssessment,
+  type RepairKind,
 } from "../lib/repair_delta_review.ts";
 import { REVIEW_MARKER } from "../lib/fleet_review_hold.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
@@ -101,7 +103,7 @@ async function commitAll(dir: string, message: string): Promise<string> {
   return await git(dir, "rev-parse", "HEAD");
 }
 
-Deno.test("assess: a pure re-indent of a TypeScript file is behavioural", async () => {
+Deno.test("assess: a pure re-indent of a TypeScript file is formatting-only, so low-risk", async () => {
   await withRepo(async (dir) => {
     const src = "export function f(): number {\n  return 1;\n}\n";
     await Deno.writeTextFile(`${dir}/a.ts`, src);
@@ -116,8 +118,187 @@ Deno.test("assess: a pure re-indent of a TypeScript file is behavioural", async 
       indent,
       runGitCommand,
     );
-    assertEquals(result.risk, "behavioural");
+    assertEquals(result.risk, "low");
+    assert(result.reason.includes("only formatting changed"), result.reason);
     assert(result.reason.includes("a.ts"), result.reason);
+  });
+});
+
+/** Commit `before`, then `after`, at `path`, and assess the second commit. */
+async function assessEdit(
+  files: { path: string; before: string; after: string }[],
+  options: { kind?: RepairKind; format?: FormatSource } = {},
+): Promise<{ risk: string; reason: string }> {
+  let out: { risk: string; reason: string } | undefined;
+  await withRepo(async (dir) => {
+    for (const f of files) {
+      await Deno.mkdir(`${dir}/${f.path}`.replace(/\/[^/]*$/, ""), {
+        recursive: true,
+      });
+      await Deno.writeTextFile(`${dir}/${f.path}`, f.before);
+    }
+    const base = await commitAll(dir, "base");
+    for (const f of files) {
+      if (f.after === "") await Deno.remove(`${dir}/${f.path}`);
+      else await Deno.writeTextFile(`${dir}/${f.path}`, f.after);
+    }
+    const head = await commitAll(dir, "edit");
+    out = await assessRepairDelta(
+      options.kind ?? "ci",
+      dir,
+      base,
+      head,
+      runGitCommand,
+      ...(options.format ? [options.format] : []),
+    );
+  });
+  return out!;
+}
+
+const SRC = "export function f(x: number): number {\n  return x + 1;\n}\n";
+
+// Evasion table (CODING-STANDARDS.md, Writing a gate over text): each nearby
+// variant of a formatting-only edit that changes behaviour stays behavioural.
+const EVASIONS: {
+  name: string;
+  files: { path: string; before: string; after: string }[];
+}[] = [
+  {
+    name: "a reformat that also changes an operator",
+    files: [{
+      path: "a.ts",
+      before: SRC,
+      after: SRC.replaceAll("  ", "    ").replace("x + 1", "x - 1"),
+    }],
+  },
+  {
+    name: "a reformat that comments out a statement",
+    files: [{
+      path: "a.ts",
+      before: SRC,
+      after: SRC.replace("  return x + 1;", "    // return x + 1;"),
+    }],
+  },
+  {
+    name: "a template literal's whitespace",
+    files: [{
+      path: "a.ts",
+      before: "export const t = `a b`;\n",
+      after: "export const t = `a  b`;\n",
+    }],
+  },
+  {
+    name: "a reformat that drops a statement-separating semicolon",
+    files: [{
+      path: "a.js",
+      before: "let a = b;\n(c || d).e();\n",
+      after: "let a = b\n(c || d).e()\n",
+    }],
+  },
+  {
+    name: "a reformat of one file beside a behavioural edit of another",
+    files: [
+      { path: "a.ts", before: SRC, after: SRC.replaceAll("  ", "    ") },
+      { path: "b.ts", before: SRC, after: SRC.replace("+ 1", "+ 2") },
+    ],
+  },
+  {
+    name: "a YAML re-indent (not formatted, so never proven)",
+    files: [{
+      path: "ci.yml",
+      before: "a:\n  b: 1\n",
+      after: "a:\n    b: 1\n",
+    }],
+  },
+  {
+    name: "a file that no longer parses",
+    files: [{ path: "a.ts", before: SRC, after: SRC + "}\n" }],
+  },
+  {
+    name: "a deleted file",
+    files: [{ path: "a.ts", before: SRC, after: "" }],
+  },
+  {
+    name: "a JSON value change hidden in a reformat",
+    files: [{
+      path: "deno.json",
+      before: '{"test": {"include": ["src/"]}}\n',
+      after: '{\n  "test": { "include": ["src/"], "exclude": ["x"] }\n}\n',
+    }],
+  },
+];
+
+for (const evasion of EVASIONS) {
+  Deno.test(`assess: ${evasion.name} is behavioural`, async () => {
+    const result = await assessEdit(evasion.files);
+    assertEquals(result.risk, "behavioural", result.reason);
+  });
+}
+
+Deno.test("assess: a JSON reformat is formatting-only, so low-risk", async () => {
+  const result = await assessEdit([{
+    path: "deno.json",
+    before: '{"test": {"include": ["src/"]}}\n',
+    after: '{ "test" : { "include" : [ "src/" ] } }\n',
+  }]);
+  assertEquals(result.risk, "low", result.reason);
+});
+
+Deno.test("assess: a quote-style change is formatting-only, so low-risk", async () => {
+  const result = await assessEdit([{
+    path: "a.ts",
+    before: 'export const s = "a b";\n',
+    after: "export const s = 'a b'\n",
+  }]);
+  assertEquals(result.risk, "low", result.reason);
+});
+
+Deno.test("assess: an unavailable formatter fails closed to behavioural", async () => {
+  let calls = 0;
+  const result = await assessEdit(
+    [{ path: "a.ts", before: SRC, after: SRC.replaceAll("  ", "    ") }],
+    {
+      format: () => {
+        calls++;
+        return Promise.resolve(undefined);
+      },
+    },
+  );
+  assertEquals(result.risk, "behavioural");
+  assert(result.reason.includes("a.ts"), result.reason);
+  assertEquals(calls, 2);
+});
+
+Deno.test("assess: a formatting-only conflict repair is still behavioural, with no formatter call", async () => {
+  let calls = 0;
+  const result = await assessEdit(
+    [{ path: "a.ts", before: SRC, after: SRC.replaceAll("  ", "    ") }],
+    {
+      kind: "conflict",
+      format: () => {
+        calls++;
+        return Promise.resolve("");
+      },
+    },
+  );
+  assertEquals(result.risk, "behavioural");
+  assertEquals(calls, 0);
+});
+
+Deno.test("assess: a mode-only change is behavioural", async () => {
+  await withRepo(async (dir) => {
+    await Deno.writeTextFile(`${dir}/run.ts`, SRC);
+    const base = await commitAll(dir, "base");
+    await Deno.chmod(`${dir}/run.ts`, 0o755);
+    const head = await commitAll(dir, "chmod");
+    const result = await assessRepairDelta(
+      "ci",
+      dir,
+      base,
+      head,
+      runGitCommand,
+    );
+    assertEquals(result.risk, "behavioural", result.reason);
   });
 });
 

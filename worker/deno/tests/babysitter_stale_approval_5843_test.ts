@@ -338,15 +338,15 @@ Deno.test("a summary-only CI repair keeps the approval and makes no review reads
   assertEquals(approvals[0]!.state, undefined);
 });
 
-Deno.test("a whitespace-only re-indent is routed and dismisses the stale approval", async () => {
+Deno.test("a formatting-only CI repair stays on the cheap path: pushed, approval kept, no gh or verifier call", async () => {
   const clone = await makeClone(GOOD, REFORMATTED);
   const approvals: Approval[] = [{ id: 9, commit: clone.oldHead }];
   const result = await run({ clone, kind: "ci", approvals });
-  assertEquals(result.puts.length, 1);
-  assert(
-    result.puts[0]!.includes(`repos/${REPO}/pulls/77/reviews/9/dismissals`),
-  );
-  assertEquals(approvals[0]!.state, "DISMISSED");
+  assertEquals(result.pushes, 1);
+  assertEquals(result.puts.length, 0);
+  assertEquals(result.reviewReads, 0);
+  assertEquals(result.verifierCalls, 0);
+  assertEquals(approvals[0]!.state, undefined);
 });
 
 Deno.test("a merge-conflict repair dismisses the stale approval", async () => {
