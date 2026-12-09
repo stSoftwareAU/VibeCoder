@@ -237,8 +237,6 @@ export interface PrFeedbackProcessorDeps {
   deps: WorkerDeps;
   /** Working directory for repo operations. */
   workDir: string;
-  /** Test seam: back-off sleep between stale-approval dismissal retries (Issue #5843); unset uses the real back-off. */
-  staleApprovalSleep?: (ms: number) => Promise<void>;
   /**
    * The `WORK_DIR` root where heartbeat and marker state files live — never a
    * clone (Issue #1662).
@@ -2294,7 +2292,6 @@ async function _processFeedbackWithHeartbeat(
         ),
         gh: (args: string[]) => deps.github.runGhCommand(args),
         log: (message) => logger.info(message),
-        sleep: processorDeps.staleApprovalSleep,
       });
     } catch (error) {
       logger.warn(

@@ -271,8 +271,6 @@ function harness(tmpDir: string, options: {
       stateDir: `${tmpDir}/.ci_check_state`,
       workDir: tmpDir,
       workRoot: tmpDir,
-      // Instant back-off: a retried dismissal must not slow the test.
-      staleApprovalSleep: () => Promise.resolve(),
       verifyPushFn: () =>
         Promise.resolve({
           landed: true,
@@ -405,25 +403,34 @@ Deno.test("a persistent transient dismissal failure makes exactly 3 attempts, is
 Deno.test("routing a behavioural repair adds no agent invocation or lifecycle follow-on", () =>
   withWorkDir(async (dir) => {
     const behavioural = harness(dir, { changed: ["src/a.ts"] });
-    const summaryOnly = harness(dir, { changed: [SUMMARY_PATH] });
-    assertEquals((await processCiFailure(input(), behavioural.deps)).ok, true);
-    assertEquals((await processCiFailure(input(), summaryOnly.deps)).ok, true);
+    // Its own work directory: the second run must not see the first's state.
+    await withWorkDir(async (dir2) => {
+      const summaryOnly = harness(dir2, { changed: [SUMMARY_PATH] });
+      assertEquals(
+        (await processCiFailure(input(), behavioural.deps)).ok,
+        true,
+      );
+      assertEquals(
+        (await processCiFailure(input(), summaryOnly.deps)).ok,
+        true,
+      );
 
-    const ciFix = (h: Harness) =>
-      h.followOns.filter((f) => f.followOn === "ci_fix");
-    assertEquals(ciFix(behavioural).length, 1);
-    assertEquals(ciFix(summaryOnly).length, 1);
-    assertEquals(
-      (ciFix(behavioural)[0]!.runStats as unknown[]).length,
-      (ciFix(summaryOnly)[0]!.runStats as unknown[]).length,
-    );
-    assertEquals(behavioural.followOns.length, summaryOnly.followOns.length);
-    assert(behavioural.claudeCalls() >= 1, "the agent must have run");
-    assertEquals(behavioural.claudeCalls(), summaryOnly.claudeCalls());
-    // Only the behavioural run dismisses the approval.
-    assertEquals(behavioural.dismissals.map((d) => d.id), [FLEET_REVIEW_ID]);
-    assertEquals(summaryOnly.dismissals, []);
-    assertEquals(puts(summaryOnly.ghCalls).length, 0);
+      const ciFix = (h: Harness) =>
+        h.followOns.filter((f) => f.followOn === "ci_fix");
+      assertEquals(ciFix(behavioural).length, 1);
+      assertEquals(ciFix(summaryOnly).length, 1);
+      assertEquals(
+        (ciFix(behavioural)[0]!.runStats as unknown[]).length,
+        (ciFix(summaryOnly)[0]!.runStats as unknown[]).length,
+      );
+      assertEquals(behavioural.followOns.length, summaryOnly.followOns.length);
+      assert(behavioural.claudeCalls() >= 1, "the agent must have run");
+      assertEquals(behavioural.claudeCalls(), summaryOnly.claudeCalls());
+      // Only the behavioural run dismisses the approval.
+      assertEquals(behavioural.dismissals.map((d) => d.id), [FLEET_REVIEW_ID]);
+      assertEquals(summaryOnly.dismissals, []);
+      assertEquals(puts(summaryOnly.ghCalls).length, 0);
+    });
   }));
 
 Deno.test("a permanently failed dismissal (HTTP 422, not retried: exactly 1 attempt) is logged as a warning and auto-merge is still re-armed", () =>

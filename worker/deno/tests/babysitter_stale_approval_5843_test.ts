@@ -10,10 +10,10 @@ import {
   finishBabysitterRepair,
   fix,
 } from "../commands/fleet_pr_babysitter.ts";
-import { STALE_APPROVAL_DISMISS_ATTEMPTS } from "../lib/repair_delta_review.ts";
 import {
   DENO_JSON,
   DENO_JSON_EXCLUDED,
+  PORT_BUGGY,
   PORT_NO_VALIDATION,
   PORT_OK,
   PORT_TEST,
@@ -465,6 +465,23 @@ Deno.test("a legitimate approved contract change still proceeds and re-enters re
   assert(result.puts.every((args) => !args.includes("POST")));
 });
 
+Deno.test("a genuine CI fix that keeps the failure semantics proceeds and re-enters review", async () => {
+  const clone = await makeClone(PORT_BUGGY, PORT_OK, "src/port.ts", {
+    "src/port_test.ts": PORT_TEST,
+  });
+  const result = await run({
+    clone,
+    kind: "ci",
+    approvals: [{ id: 9, commit: clone.oldHead }],
+  });
+  assertEquals(result.pushes, 1);
+  assertEquals(result.puts.length, 1);
+  assert(
+    result.puts[0]!.includes(`repos/${REPO}/pulls/77/reviews/9/dismissals`),
+  );
+  assertEquals(result.verifierCalls, 0);
+});
+
 /** Runs a `fix()` body with a fresh state directory and quiet console. */
 async function withFixState(
   action: (stateDir: string, warnings: string[]) => Promise<void>,
@@ -508,7 +525,7 @@ Deno.test("fix(): a CI repair whose dismissal keeps failing logs that the approv
     h.state.dismissalFailures = 99;
     await h.attempt();
     assertEquals(h.state.pushed, 1);
-    assertEquals(h.state.dismissalAttempts, STALE_APPROVAL_DISMISS_ATTEMPTS);
+    assertEquals(h.state.dismissalAttempts, 3);
     assertEquals(h.state.fleetApprovals[0]!.state, "APPROVED");
     assert(
       warnings.some((line) =>
@@ -551,7 +568,7 @@ Deno.test("fix(): a review repair whose dismissal fails throws, keeps the change
     await assertRejects(() => h.attempt(), Error, "HTTP 502");
     assertEquals(h.state.sessions, 1);
     assertEquals(h.state.pushed, 1);
-    assertEquals(h.state.dismissalAttempts, STALE_APPROVAL_DISMISS_ATTEMPTS);
+    assertEquals(h.state.dismissalAttempts, 3);
     assertEquals(h.state.fleetApprovals[0]!.state, "APPROVED");
     // The #4657 verifier has not run, so the change request stands.
     assertEquals(h.state.dismissals, 0);

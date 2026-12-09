@@ -234,8 +234,6 @@ function harness(tmpDir: string, options: {
       deps,
       workDir: tmpDir,
       workRoot: tmpDir,
-      // Instant back-off: a retried dismissal must not slow the test.
-      staleApprovalSleep: () => Promise.resolve(),
       verifyPushFn: () =>
         Promise.resolve({
           landed: true,
@@ -341,6 +339,12 @@ Deno.test("a permanently failed dismissal (HTTP 422, not retried) is logged as a
     assertEquals(result.value.changesPushed, true);
     assertEquals(result.value.processed, true);
     assertEquals(h.faults, []);
+    // A permanent failure is not retried: exactly one dismissal PUT.
+    assertEquals(
+      h.ghCalls.filter((c) => c.some((a) => a.endsWith("/dismissals")))
+        .length,
+      1,
+    );
     assertEquals(
       states(h.reviews),
       [`${FLEET_REVIEW_ID}:APPROVED`, `${HUMAN_REVIEW_ID}:APPROVED`],

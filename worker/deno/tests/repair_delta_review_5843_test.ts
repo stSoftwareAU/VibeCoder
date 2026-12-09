@@ -556,7 +556,7 @@ Deno.test("retry: a transient dismissal failure is retried with back-off and the
   assertEquals(state.puts, 2);
   // The fake reports the pushed head on the first read, so every sleep here is
   // a back-off wait.
-  assert(sleeps.length >= 1, `sleeps: ${sleeps.length}`);
+  assertEquals(sleeps.length, 1);
 });
 
 Deno.test("retry: a dismissal that always fails transiently stops after 3 attempts and throws", async () => {

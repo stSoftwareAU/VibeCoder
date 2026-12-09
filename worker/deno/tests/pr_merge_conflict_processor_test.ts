@@ -4423,7 +4423,7 @@ Deno.test("processMergeConflict - a transient dismissal failure is retried and t
   const { result } = await runProcessor(
     makeInput(),
     makeGitScript(),
-    { staleApprovalSleep: () => Promise.resolve() },
+    {},
     {
       ghInterceptor: staleApprovalGh(state, {
         message: "HTTP 502",
@@ -4434,6 +4434,10 @@ Deno.test("processMergeConflict - a transient dismissal failure is retried and t
   assert(result.ok);
   assertEquals(result.value.merged, true);
   assertEquals(state.faults, []);
+  assertEquals(
+    state.calls.filter((c) => c.some((x) => x.endsWith("/dismissals"))).length,
+    2,
+  );
   assertEquals(reviewStates(state.reviews), ["31:DISMISSED", "32:APPROVED"]);
   assertEquals(state.dismissals.map((d) => d.id), [31]);
 });
@@ -4448,12 +4452,17 @@ Deno.test("processMergeConflict - a permanently failed dismissal (HTTP 422, not 
   const { result } = await runProcessor(
     makeInput(),
     makeGitScript(),
-    { logger, staleApprovalSleep: () => Promise.resolve() },
+    { logger },
     { ghInterceptor: staleApprovalGh(state, true) },
   );
   assert(result.ok);
   assertEquals(result.value.merged, true);
   assertEquals(state.faults, []);
+  // A permanent failure is not retried: exactly one dismissal PUT.
+  assertEquals(
+    state.calls.filter((c) => c.some((x) => x.endsWith("/dismissals"))).length,
+    1,
+  );
   assertEquals(reviewStates(state.reviews), ["31:APPROVED", "32:APPROVED"]);
   assert(
     errors.some((m) => m.startsWith("Could not dismiss stale fleet approvals")),

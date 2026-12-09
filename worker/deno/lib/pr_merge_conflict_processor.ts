@@ -234,8 +234,6 @@ export interface MergeConflictProcessorDeps {
   deps: WorkerDeps;
   /** Working directory — the target repo checkout. */
   workDir: string;
-  /** Test seam: back-off sleep between stale-approval dismissal retries (Issue #5843); unset uses the real back-off. */
-  staleApprovalSleep?: (ms: number) => Promise<void>;
   /**
    * The `WORK_DIR` root where heartbeat and marker state files live — never a
    * clone (Issue #1660).
@@ -2272,7 +2270,6 @@ async function resolveConflict(
         pushedHead: await readPushedHead(workDir, run),
         gh: deps.github.runGhCommand,
         log: (message) => logger.info(message),
-        sleep: processorDeps.staleApprovalSleep,
       });
     } catch (error) {
       logger.warn(

@@ -439,8 +439,6 @@ export interface CiProcessorDeps {
   claudeModel?: string;
   /** Function to run gh commands (injectable for testing). */
   ghCommandFn?: (args: string[]) => Promise<string>;
-  /** Test seam: back-off sleep between stale-approval dismissal retries (Issue #5843); unset uses the real back-off. */
-  staleApprovalSleep?: (ms: number) => Promise<void>;
   /**
    * Unique worker identity used for the cross-host PR lock (Issue #3754).
    * When unset the lock is skipped and a warning is logged — two hosts can
@@ -2774,7 +2772,6 @@ async function _processCiWithHeartbeat(
         ),
         gh: processorDeps.ghCommandFn ?? deps.github.runGhCommand,
         log: (message) => logger.info(message),
-        sleep: processorDeps.staleApprovalSleep,
       });
     } catch (error) {
       logger.warn(
