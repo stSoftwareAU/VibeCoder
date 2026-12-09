@@ -480,13 +480,14 @@ ${CHECKOUT_NO_CREDENTIALS}
           toolchain: stable
       - run: cargo install --locked cargo-audit --version ${CARGO_AUDIT_VERSION}
       # A pull request fails only on advisory exposure the base branch does
-      # not already have (a new advisory, crate version or dependent);
+      # not already have (a new advisory, crate version, dependent or path);
       # exposure unchanged from the base passes as existing exposure, and a
       # failed or unreadable scan fails (Issue #5717).
       # A scheduled run reports every advisory in the lockfile.
-      # Exposure is keyed per dependent: each affected crate@version is
-      # paired with every package in Cargo.lock that reaches it, so a new
-      # dependent of an already-affected crate fails as increased exposure.
+      # Exposure is keyed per dependency edge: each affected crate@version is
+      # paired with every edge in Cargo.lock on a path to it, so a new
+      # dependent, or a new path from an existing one, fails as increased
+      # exposure.
       # SIMPLE-ON-PURPOSE: keys dependents by crate@version, not by source as advisory-qualify does — upgrade when a fleet repo pins one crate version from two sources.
       - name: Audit dependencies
         env:
@@ -494,10 +495,13 @@ ${CHECKOUT_NO_CREDENTIALS}
         run: |
           set -euo pipefail
           export LC_ALL=C
-          # Prints every package in lockfile $1 that depends, directly or
-          # transitively, on crate $2 at version $3, as "<crate>@<version>",
-          # or by name alone for the repository's own crates (no source), so
-          # bumping their version is not new exposure.
+          # Prints every dependency edge "<parent> -> <child>" in lockfile $1
+          # on a path that reaches crate $2 at version $3, directly or
+          # transitively. Packages are "<crate>@<version>", or the name alone
+          # for the repository's own crates (no source), so bumping their
+          # version is not new exposure. Keying edges, not just dependents,
+          # makes a new path from a package that already reached the crate
+          # fail as increased exposure, as advisory-qualify does.
           # Fails when the lockfile does not hold that crate or names a
           # dependency it cannot resolve.
           lock_dependents() {
@@ -545,19 +549,24 @@ ${CHECKOUT_NO_CREDENTIALS}
                 }
                 q[1] = want; seen[want] = 1; h = 1; t = 1
                 while (h <= t) {
-                  m = split(rev[q[h++]], ps, "|")
+                  c = q[h++]
+                  m = split(rev[c], ps, "|")
                   for (j = 1; j <= m; j++) {
-                    if (ps[j] == "" || (ps[j] in seen)) continue
+                    if (ps[j] == "") continue
+                    print label(ps[j]) " -> " label(c)
+                    if (ps[j] in seen) continue
                     seen[ps[j]] = 1; q[++t] = ps[j]
-                    x = ps[j]
-                    if (loc[x]) sub(/ .*/, "", x); else sub(/ /, "@", x)
-                    print x
                   }
                 }
+              }
+              function label(x) {
+                if (loc[x]) sub(/ .*/, "", x); else sub(/ /, "@", x)
+                return x
               }' "$1"
           }
-          # Prints "<advisory> <crate>@<version> via <dependent>" for each
-          # package that reaches a finding ("via none" for a root crate), or
+          # Prints "<advisory> <crate>@<version> via <parent> -> <child>" for
+          # each dependency edge on a path to a finding ("via none" for a
+          # crate nothing depends on), or
           # fails when cargo audit could not scan the lockfile, its JSON is
           # unreadable, or the lockfile's dependency graph cannot be read.
           audit_keys() {
@@ -611,7 +620,7 @@ ${CHECKOUT_NO_CREDENTIALS}
             echo "## Cargo advisory qualification"
             echo
             if [ -n "$tracked" ]; then
-              echo "Advisory already on the base branch at the same crate version and dependent (existing exposure, not a clean scan):"
+              echo "Advisory already on the base branch at the same crate version and dependency path (existing exposure, not a clean scan):"
               printf '%s\\n' "$tracked" | sed 's/^/- /'
             fi
             if [ -n "$new" ]; then

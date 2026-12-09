@@ -1,6 +1,6 @@
 // Issue #5717: the fleet cargo-audit template passes unchanged advisory
 // exposure as existing exposure and fails new exposure (a new advisory, crate
-// version or dependent of an affected crate) or an unreadable scan.
+// version, dependent or dependency path to an affected crate) or an unreadable scan.
 // The tests need bash and jq on PATH, as CI provides. They run the real rendered "Audit dependencies" step under bash
 // with a fake `cargo` that mirrors the observed cargo-audit 0.22.2 contract.
 
@@ -170,7 +170,7 @@ function withExtraAdvisory(): Lock {
 }
 
 const UNCHANGED =
-  "Advisory already on the base branch at the same crate version and dependent (existing exposure, not a clean scan):";
+  "Advisory already on the base branch at the same crate version and dependency path (existing exposure, not a clean scan):";
 const NEW = "New or changed exposure";
 const SMALLVEC = "RUSTSEC-2021-0003 smallvec@1.6.0";
 
@@ -349,9 +349,13 @@ Deno.test({
     });
     assertEquals(r.code, 1);
     const afterError = r.stdout.slice(r.stdout.indexOf("::error::"));
-    assertStringIncludes(afterError, `${SMALLVEC} via newdep@0.2.0`);
-    assert(!afterError.includes("via app"), afterError);
-    assertStringIncludes(r.summary, `- ${SMALLVEC} via app`);
+    assertStringIncludes(
+      afterError,
+      `${SMALLVEC} via newdep@0.2.0 -> smallvec@1.6.0`,
+    );
+    assertStringIncludes(afterError, `${SMALLVEC} via app -> newdep@0.2.0`);
+    assert(!afterError.includes("via app -> smallvec"), afterError);
+    assertStringIncludes(r.summary, `- ${SMALLVEC} via app -> smallvec@1.6.0`);
   },
 });
 
@@ -364,7 +368,10 @@ Deno.test({
     });
     assertEquals(r.code, 0, r.stderr);
     assert(!r.summary.includes(NEW));
-    assertStringIncludes(r.summary, `- ${SMALLVEC} via app\n`);
+    assertStringIncludes(
+      r.summary,
+      `- ${SMALLVEC} via app -> smallvec@1.6.0\n`,
+    );
   },
 });
 
@@ -435,7 +442,11 @@ Deno.test({
     const same = await run({ candidate: base, base });
     assertEquals(same.code, 0, same.stderr);
     assertStringIncludes(same.summary, UNCHANGED);
-    assertStringIncludes(same.summary, `- ${SMALLVEC} via mid@2.0.0\n`);
+    assertStringIncludes(
+      same.summary,
+      `- ${SMALLVEC} via mid@2.0.0 -> smallvec@1.6.0\n`,
+    );
+    assertStringIncludes(same.summary, `- ${SMALLVEC} via app -> mid@2.0.0\n`);
     assert(!same.summary.includes(NEW));
     const candidate = {
       ...vulnerable,
@@ -447,8 +458,35 @@ Deno.test({
     const r = await run({ candidate, base });
     assertEquals(r.code, 1);
     const afterError = r.stdout.slice(r.stdout.indexOf("::error::"));
-    assertStringIncludes(afterError, `${SMALLVEC} via newtop@0.3.0`);
+    assertStringIncludes(
+      afterError,
+      `${SMALLVEC} via newtop@0.3.0 -> mid@2.0.0`,
+    );
     assertStringIncludes(r.summary, `${NEW} in this pull request:`);
+  },
+});
+
+Deno.test({
+  name:
+    "Issue #5717: a new path from a package that already reaches the crate fails",
+  fn: async () => {
+    const base = { ...vulnerable, lock: MID_LOCK() };
+    const candidate = {
+      ...vulnerable,
+      lock: MID_LOCK("", ["mid", "smallvec"]),
+    };
+    const r = await run({ candidate, base });
+    assertEquals(r.code, 1);
+    const afterError = r.stdout.slice(r.stdout.indexOf("::error::"));
+    assertStringIncludes(afterError, `${SMALLVEC} via app -> smallvec@1.6.0`);
+    assert(!afterError.includes("via app -> mid@2.0.0"), afterError);
+    assert(!afterError.includes("via mid@2.0.0 -> smallvec"), afterError);
+    assertStringIncludes(r.summary, UNCHANGED);
+    assertStringIncludes(r.summary, `- ${SMALLVEC} via app -> mid@2.0.0\n`);
+    assertStringIncludes(
+      r.summary,
+      `- ${SMALLVEC} via mid@2.0.0 -> smallvec@1.6.0\n`,
+    );
   },
 });
 
