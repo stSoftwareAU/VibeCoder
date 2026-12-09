@@ -3,10 +3,11 @@
 ## Summary
 
 `assessFixSuitability` had an optional `exception` input (`SecurityException`:
-scope, `authorisedBy`, `evidenceUrl`) that returned `via:
-"authorised-exception"`. No production code ever passed it. Only tests read it,
-and `docs/ADVISORY-LIFECYCLE.md` said no command could grant one. It was a
-second, unreachable emergency path beside the documented one.
+scope, `authorisedBy`, `evidenceUrl`) that returned
+`via:
+"authorised-exception"`. No production code ever passed it. Only tests
+read it, and `docs/ADVISORY-LIFECYCLE.md` said no command could grant one. It
+was a second, unreachable emergency path beside the documented one.
 
 The documented emergency override is a maintainer-approved glob in the
 `deno.json` `minimumDependencyAge.exclude` list
@@ -16,8 +17,8 @@ commands through `minimumAgeResolverFromConfig` as a 0-hour minimum.
 `deno.json` beside each lock. This PR makes that override the single emergency
 path:
 
-- **Code:** removed `SecurityException`, the `exception` field,
-  `validException` and the authorised-exception branch from
+- **Code:** removed `SecurityException`, the `exception` field, `validException`
+  and the authorised-exception branch from
   `worker/deno/lib/advisory_fix_suitability.ts`. `via` is now always
   `"age-eligible"`. A comment-only fix in `advisory_qualify.ts`: the `config`
   field doc now says the caller passes the base checkout's `deno.json`.
@@ -77,8 +78,8 @@ Part of #5717.
   minimum age at selection) delivered earlier parts. The notifier lives at
   `worker/deno/commands/notify_audit_failure.ts`, and this diff does not touch
   it.
-- The previous attempt, #5852, was closed after merge conflicts. This branch
-  was cut fresh from `main` and does not reuse that work.
+- The previous attempt, #5852, was closed after merge conflicts. This branch was
+  cut fresh from `main` and does not reuse that work.
 - No owner comment on #5716 or #5717 supplies numerical remediation deadlines,
   so none is added.
 
@@ -108,10 +109,10 @@ flowchart LR
 - **partial** — File/reconcile one deduplicated issue per canonical upstream
   advisory and affected dependency in each affected repo — evidence:
   `worker/deno/tests/advisory_track_test.ts::the emergency override in deno.json tracks a too-young fix as actionable; without it the issue is deferred`
-  — reviewer: met — reason: the reviewer spot-checked VibeCoder only.
-  Dependabot is still read for high and critical alerts only. The deadline field
-  is a placeholder, and an `alert-feed` issue filed before its tracking issue
-  exists is not reconciled.
+  — reviewer: met — reason: the reviewer spot-checked VibeCoder only. Dependabot
+  is still read for high and critical alerts only. The deadline field is a
+  placeholder, and an `alert-feed` issue filed before its tracking issue exists
+  is not reconciled.
 - **partial** — No available fix: report and create/update tracked issue, keep
   it open, defer repair execution with a recheck date — evidence:
   `worker/deno/tests/advisory_track_test.ts::the emergency override in deno.json tracks a too-young fix as actionable; without it the issue is deferred`
@@ -175,13 +176,16 @@ flowchart LR
 
 ## Test Plan
 
-- Added `worker/deno/tests/advisory_qualify_test.ts::the emergency override in the base deno.json makes a too-young fix suitable; without it the fix is too young`.
+- Added
+  `worker/deno/tests/advisory_qualify_test.ts::the emergency override in the base deno.json makes a too-young fix suitable; without it the fix is too young`.
   It runs the real `runAdvisoryQualify` three ways: without an exclude (a
   too-young tracked risk), with `npm:lodash` excluded (a suitable fix), and with
   another package excluded (too-young again).
-- Added `worker/deno/tests/advisory_track_test.ts::the emergency override in deno.json tracks a too-young fix as actionable; without it the issue is deferred`.
+- Added
+  `worker/deno/tests/advisory_track_test.ts::the emergency override in deno.json tracks a too-young fix as actionable; without it the issue is deferred`.
   The `harness` gained an optional `config` (default unchanged).
-- Added `worker/deno/tests/advisory_fix_suitability_test.ts::a 0-hour minimum, as an emergency exclude gives, never makes an incompatible patch suitable`.
+- Added
+  `worker/deno/tests/advisory_fix_suitability_test.ts::a 0-hour minimum, as an emergency exclude gives, never makes an incompatible patch suitable`.
 - These three tests pin existing behaviour and are expected green on the base:
   the exclude-to-0-hours mapping and the incompatible ordering already existed.
   They guard the single path this PR makes canonical.
