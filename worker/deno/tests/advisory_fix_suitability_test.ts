@@ -213,3 +213,48 @@ Deno.test("a negative minimum age throws", () => {
     Error,
   );
 });
+
+Deno.test("a too-young advisory-named fix is suitable as a security fix; the quarantine does not hold back a CVE fix", () => {
+  assertEquals(
+    assessFixSuitability(
+      input({ candidates: [youngPatch], advisoryFixes: true }),
+    ),
+    {
+      kind: "suitable",
+      version: "1.2.4",
+      publishedAt: "2026-12-02T00:00:00Z",
+      via: "security-fix",
+    },
+  );
+});
+
+Deno.test("an aged advisory-named fix is still preferred over a younger one", () => {
+  const older = {
+    version: "1.2.3",
+    publishedAt: "2026-11-01T00:00:00Z",
+    compatible: true,
+  };
+  assertEquals(
+    assessFixSuitability(
+      input({ candidates: [youngPatch, older], advisoryFixes: true }),
+    ),
+    {
+      kind: "suitable",
+      version: "1.2.3",
+      publishedAt: "2026-11-01T00:00:00Z",
+      via: "age-eligible",
+    },
+  );
+});
+
+Deno.test("a too-young incompatible advisory fix is never adopted as a security fix", () => {
+  assertEquals(
+    assessFixSuitability(
+      input({
+        candidates: [{ ...youngPatch, version: "2.0.0", compatible: false }],
+        advisoryFixes: true,
+      }),
+    ).kind,
+    "no-suitable-fix",
+  );
+});

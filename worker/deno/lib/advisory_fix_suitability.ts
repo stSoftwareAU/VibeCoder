@@ -1,6 +1,13 @@
 /**
  * Suitable-fix selection under the repository's minimum dependency age (Issue #5717).
  *
+ * When the candidates are the versions an advisory names as its fix
+ * (`advisoryFixes`), a compatible one still inside the minimum age is suitable
+ * as a security fix: the quarantine guards routine bumps against supply-chain
+ * attacks, not the fix for a known vulnerability. An aged fix is still
+ * preferred. Other candidates (for example replacements for a yanked release,
+ * where the publisher controls the yank) still wait out the minimum age.
+ *
  * Pure: no I/O and no env reads.
  */
 
@@ -22,6 +29,8 @@ export interface SuitabilityInput {
   /** The repository's own configured minimum; null or 0 means none. */
   minimumAgeHours: number | null;
   now: Date;
+  /** True when every candidate is a fixed version an advisory names. */
+  advisoryFixes?: boolean;
 }
 
 export type FixSuitability =
@@ -29,7 +38,7 @@ export type FixSuitability =
     kind: "suitable";
     version: string;
     publishedAt: string | null;
-    via: "age-eligible";
+    via: "age-eligible" | "security-fix";
   }
   | {
     kind: "no-suitable-fix";
@@ -140,6 +149,14 @@ export function assessFixSuitability(input: SuitabilityInput): FixSuitability {
       a,
       b,
     ) => (publishedMs(b) < publishedMs(a) ? b : a));
+    if (input.advisoryFixes === true) {
+      return {
+        kind: "suitable",
+        version: soonest.version,
+        publishedAt: soonest.publishedAt,
+        via: "security-fix",
+      };
+    }
     return {
       kind: "no-suitable-fix",
       reason: "too-young",

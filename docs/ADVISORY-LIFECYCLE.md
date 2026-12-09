@@ -20,7 +20,7 @@ flowchart TD
     G --> Q["advisory-qualification.yml<br/>matrix: worker/deno, container/deno-seed<br/>contents: read"]
     Q --> QC["advisory-qualify<br/>base lock vs candidate lock"]
     QC -->|"unchanged exposure,<br/>fixable or not"| P["Pass as tracked risk"]
-    QC -->|"new or increased, unknown,<br/>scan failed, new version<br/>too young, yanked or unconfirmed,<br/>yanked pin unverified, new or<br/>unrecorded exposure, or replaceable"| F["Fail the PR"]
+    QC -->|"new or increased, unknown,<br/>scan failed, routine new version<br/>too young, yanked or unconfirmed,<br/>yanked pin unverified, new or<br/>unrecorded exposure, or replaceable"| F["Fail the PR"]
     S["Schedule or default-branch dispatch<br/>dependency-audit.yml"] --> T["advisory-tracking<br/>contents: read, issues: write"]
     T --> TC["advisory-track<br/>both lockfiles"]
     TC -->|"scan complete"| I["Create, update, promote,<br/>close tracking issues"]
@@ -143,9 +143,12 @@ Behaviour of each job:
   parent's table that never names the pin needs no such record.
 - `Cargo.lock` records no features, so feature changes are not compared.
 - There is no numerical remediation deadline, because the policy defines none.
-- `Cargo.lock` has no per-crate emergency override: the age flag applies to
-  every crate, so a too-young crate fix stays tracked as `too-young` until it
-  ages.
+- An advisory fix still inside the minimum age is not held back: every OSV
+  candidate is a version the advisory names as its fix, and the quarantine
+  guards routine bumps only. Such a candidate is `suitable` with
+  `via: "security-fix"`, so its tracking issue is actionable at once. A
+  replacement for a retained yanked crate is not an advisory fix and still
+  waits out the minimum age, because the publisher controls the yank.
 
 The modules live in `worker/deno/lib/`. All I/O is injected: the OSV scanner
 receives its network access as dependencies, `crates_sparse_index.ts` receives
@@ -164,9 +167,10 @@ other modules do no I/O and read no environment.
 | `deno_lock_inventory.ts`          | Reads the npm packages and uncovered JSR entries from `deno.lock`                   |
 | `cargo_lock_inventory.ts`         | Reads crates.io packages and uncovered git/other crates from `Cargo.lock`           |
 | `osv_advisory_scan.ts`            | Scans npm and crates.io packages through OSV and fails closed                       |
-| `advisory_introduced_packages.ts` | Fails newly introduced package versions that are too young, yanked or unconfirmable |
+| `advisory_introduced_packages.ts` | Fails new versions too young (unless a security fix), yanked or unconfirmable       |
 | `advisory_yanked_retention.ts`    | Retained yanked crates.io pins: identity, replacement search, tracked risk          |
 | `crates_sparse_index.ts`          | Reads each crate's checksum and yanked flag from the crates.io sparse index         |
+| `quarantine_exemption.ts`         | Lets a version an advisory names as its fix skip the minimum age                    |
 
 ## Identity and cross-feed aliasing
 
@@ -218,7 +222,10 @@ The rules run in this order, and the first that applies decides:
    so an indeterminate candidate is never reported as a no-fix result.
 6. Compatible candidates that are too young give `no-suitable-fix` with
    `reason: "too-young"`. The result names the soonest such candidate and sets
-   `eligibleAt` to its publication time plus the minimum age.
+   `eligibleAt` to its publication time plus the minimum age. When the
+   candidates are an advisory's own fixed versions (`advisoryFixes`, which the
+   OSV scan sets), the soonest is instead `suitable` with
+   `via: "security-fix"`: the quarantine does not hold back a CVE fix.
 7. Otherwise every remaining candidate is incompatible. The result is
    `no-suitable-fix` with `reason: "incompatible"`, the newest such candidate,
    and `eligibleAt: null`.
@@ -230,7 +237,15 @@ That glob reaches this module as a 0-hour minimum through
 `minimumAgeResolverFromConfig`, so an excluded package's too-young patch counts
 as eligible under rule 4 (`via: "age-eligible"`). `advisory-qualify` reads the
 config from the base checkout, and `advisory-track` reads the `deno.json`
-beside each lock from the default branch. Cargo has no per-crate override.
+beside each lock from the default branch.
+
+The same rule covers a package version a pull request introduces:
+`advisory_introduced_packages.ts` fails one younger than the minimum age unless
+`quarantine_exemption.ts` finds that an OSV advisory names it as the fix (one
+`api.osv.dev/v1/query` lookup per young package). The gate prints an
+`admitted inside the <N>h minimum dependency age` line for each one. A failed
+lookup grants nothing, so the quarantine holds when the advisory feed or the
+registry cannot answer.
 
 ## Tracking state and marker
 
