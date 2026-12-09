@@ -47,6 +47,12 @@ import {
   parseMinimumDependencyAgeHours,
 } from "./deno_minimum_dependency_age.ts";
 import { type OsvScanDeps, scanPackagesWithOsv } from "./osv_advisory_scan.ts";
+import {
+  findQuarantineExemption,
+  type QuarantineExemption,
+  type QuarantineExemptionDeps,
+  quarantineExemptionDepsFrom,
+} from "./quarantine_exemption.ts";
 import { errorText } from "./default_branch_ancestry.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 
@@ -88,6 +94,11 @@ export interface AdvisoryQualifyDeps {
    * Consulted for each crate both lockfiles retain (Cargo.lock only).
    */
   fetchCrateIndex: (name: string) => Promise<Record<string, CrateIndexEntry>>;
+  /**
+   * Advisory and yank lookups that let an introduced security fix skip the
+   * minimum age. Defaults to the OSV and crates.io access in `osv`.
+   */
+  exemption?: QuarantineExemptionDeps;
 }
 
 export interface AdvisoryQualifyResult {
@@ -371,6 +382,19 @@ async function readScan(
   return result;
 }
 
+/** Whether a package version the candidate introduces is a security fix. */
+export function securityFixExemption(
+  deps: QuarantineExemptionDeps,
+): (pkg: LockPackage) => Promise<QuarantineExemption | null> {
+  return (pkg) =>
+    pkg.ecosystem === "npm" || pkg.ecosystem === "crates.io"
+      ? findQuarantineExemption(
+        { ecosystem: pkg.ecosystem, name: pkg.name, version: pkg.version },
+        deps,
+      )
+      : Promise.resolve(null);
+}
+
 function describeRisk(risk: TrackedRisk): string {
   const s = risk.suitability;
   const subject = `${risk.dependencyKey} ${risk.aliases.join(",")} ${
@@ -488,6 +512,7 @@ export async function runAdvisoryQualify(
   });
 
   // Only when both scans completed: a failed scan already fails the verdict.
+  const admitted: string[] = [];
   let introducedReasons: string[] = [];
   let retention: { failures: string[]; tracked: string[] } = {
     failures: [],
@@ -499,6 +524,12 @@ export async function runAdvisoryQualify(
         introducedPackages(base.packages, candidate.packages),
         resolver,
         deps.osv,
+        {
+          exemption: securityFixExemption(
+            deps.exemption ?? quarantineExemptionDepsFrom(deps.osv),
+          ),
+          admitted,
+        },
       ),
       kind === "Cargo.lock"
         ? checkRetainedYankedCrates(
@@ -536,6 +567,7 @@ export async function runAdvisoryQualify(
   }
   lines.push(...introducedReasons.map((r) => `failure: ${r}`));
   lines.push(...retention.failures.map((r) => `failure: ${r}`));
+  lines.push(...admitted.sort());
   lines.push(...verdict.trackedRisks.map(describeRisk));
   lines.push(...retention.tracked);
   if (candidate.uncovered.length > 0) {

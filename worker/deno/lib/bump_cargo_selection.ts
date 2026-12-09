@@ -11,6 +11,11 @@ import { buildUntrustedCommandEnv } from "./untrusted_command_env.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 import { DEPENDENCY_SELECTION_GATE_MARKER } from "./failure_diagnosis.ts";
 import { readConfinedTextFile } from "./configured_dependency_age.ts";
+import {
+  findQuarantineExemption,
+  type QuarantineExemptionDeps,
+  quarantineExemptionDepsFrom,
+} from "./quarantine_exemption.ts";
 
 /** Largest Cargo manifest or lockfile the refresh will load (16 MiB). */
 export const MAX_CARGO_FILE_BYTES = 16 * 1024 * 1024;
@@ -66,6 +71,41 @@ async function checkedFile(cwd: string, relative: string): Promise<string> {
 }
 
 /**
+ * Whether a crate release is a security fix that may skip the window: an
+ * advisory names it as the fix. Advisory and registry answers are cached per
+ * crate.
+ */
+function securityFixCheck(
+  exemptionDeps: QuarantineExemptionDeps,
+): (name: string, version: string) => Promise<boolean> {
+  const fixes = new Map<string, Promise<Map<string, string[]>>>();
+  const listings = new Map<
+    string,
+    ReturnType<QuarantineExemptionDeps["crateVersions"]>
+  >();
+  const cached: QuarantineExemptionDeps = {
+    advisoryFixes: (ecosystem, name) => {
+      const key = `${ecosystem}:${name}`;
+      if (!fixes.has(key)) {
+        fixes.set(key, exemptionDeps.advisoryFixes(ecosystem, name));
+      }
+      return fixes.get(key)!;
+    },
+    crateVersions: (name) => {
+      if (!listings.has(name)) {
+        listings.set(name, exemptionDeps.crateVersions(name));
+      }
+      return listings.get(name)!;
+    },
+  };
+  return async (name, version) =>
+    (await findQuarantineExemption(
+      { ecosystem: "crates.io", name, version },
+      cached,
+    )) !== null;
+}
+
+/**
  * Qualify changed Cargo lockfiles against the checkpoint. Try at most sixteen
  * native version selections per lockfile, then let the caller restore the
  * saved graph. Shared #5717 qualification owns advisories and retained yanks.
@@ -100,6 +140,9 @@ export async function qualifyCargoRefresh(
       if (!manifests.includes(`${prefix}Cargo.toml`)) {
         throw new Error(`Cargo.toml is missing for ${file}`);
       }
+      const exempt = securityFixCheck(
+        quarantineExemptionDepsFrom(deps.registry),
+      );
       const manifestText = new Map<string, string>();
       for (const manifest of manifests) {
         await checkedFile(cwd, manifest);
@@ -115,6 +158,7 @@ export async function qualifyCargoRefresh(
         now: deps.registry.now,
         maxAttempts: 16,
       }, {
+        exempt,
         readLock: () => readConfinedTextFile(cwd, file, MAX_CARGO_FILE_BYTES),
         writeLock: (text) => Deno.writeTextFile(lockPath, text),
         resolve: (name, version, precise) =>

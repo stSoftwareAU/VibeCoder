@@ -368,6 +368,13 @@ export function createBumpDepsRuntimeDeps(
         ageDeps,
         cutoffMs,
       );
+      for (const verdict of result.verdicts) {
+        if (verdict.exemption) {
+          deps.logger.info("bump-deps: security fix skips the quarantine", {
+            reason: verdict.reason,
+          });
+        }
+      }
       for (const verdict of result.indeterminate) {
         deps.logger.warn("bump-deps: release age unverified", {
           reason: verdict.reason,

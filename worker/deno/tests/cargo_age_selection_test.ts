@@ -631,3 +631,105 @@ Deno.test("qualifyCargoRefresh - rejects traversal and symlink escape before mod
     await Deno.remove(root, { recursive: true });
   }
 });
+
+// Ignored without cargo and tar on PATH: the fixture runs the real tools.
+Deno.test({
+  name:
+    "selectCargoGraph - a too-young child that is a security fix is kept, not downgraded",
+  ignore: !HAVE_CARGO,
+  fn: async () => {
+    for (const isFix of [true, false]) {
+      await withCargoGraph(async ({ dir, cargo, read, baseline }) => {
+        const asked: string[] = [];
+        const result = await selectCargoGraph({
+          baseline,
+          hours: 24,
+          now: NOW,
+          maxAttempts: 16,
+        }, {
+          readLock: read,
+          writeLock: (text) => Deno.writeTextFile(`${dir}/Cargo.lock`, text),
+          resolve: (name, version, precise) =>
+            cargo(
+              "update",
+              "--offline",
+              "-p",
+              `${name}@${version}`,
+              "--precise",
+              precise,
+            ),
+          versions: (name) =>
+            Promise.resolve({
+              "1.0.0": { publishedAt: OLD, yanked: false },
+              "1.1.0": {
+                publishedAt: name === "child" ? YOUNG : OLD,
+                yanked: false,
+              },
+            }),
+          qualify: () =>
+            Promise.resolve({ success: true, message: "verified graph" }),
+          exempt: (name, version) => {
+            asked.push(`${name}@${version}`);
+            return Promise.resolve(isFix && name === "child");
+          },
+        });
+        assertEquals(result.kind, "qualified");
+        assertEquals(asked.includes("child@1.1.0"), true);
+        assertEquals(
+          parseCargoLockInventory(await read()).packages.map((p) =>
+            `${p.name}@${p.version}`
+          ),
+          isFix
+            ? ["child@1.1.0", "independent@1.1.0", "parent@1.1.0"]
+            : ["child@1.0.0", "independent@1.1.0", "parent@1.0.0"],
+        );
+      });
+    }
+  },
+});
+
+// Ignored without cargo and tar on PATH: the fixture runs the real tools.
+Deno.test({
+  name: "selectCargoGraph - a rejecting exemption check keeps the quarantine",
+  ignore: !HAVE_CARGO,
+  fn: async () => {
+    await withCargoGraph(async ({ dir, cargo, read, baseline }) => {
+      const result = await selectCargoGraph({
+        baseline,
+        hours: 24,
+        now: NOW,
+        maxAttempts: 16,
+      }, {
+        readLock: read,
+        writeLock: (text) => Deno.writeTextFile(`${dir}/Cargo.lock`, text),
+        resolve: (name, version, precise) =>
+          cargo(
+            "update",
+            "--offline",
+            "-p",
+            `${name}@${version}`,
+            "--precise",
+            precise,
+          ),
+        versions: (name) =>
+          Promise.resolve({
+            "1.0.0": { publishedAt: OLD, yanked: false },
+            "1.1.0": {
+              publishedAt: name === "child" ? YOUNG : OLD,
+              yanked: false,
+            },
+          }),
+        qualify: () =>
+          Promise.resolve({ success: true, message: "verified graph" }),
+        exempt: () => Promise.reject(new Error("OSV unreachable")),
+      });
+      assertEquals(result.kind, "qualified");
+      assertEquals(
+        parseCargoLockInventory(await read()).packages.find((p) =>
+          p.name === "child"
+        )?.version,
+        "1.0.0",
+      );
+    });
+  },
+});
