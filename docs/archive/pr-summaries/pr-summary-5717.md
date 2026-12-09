@@ -23,8 +23,8 @@ This PR changes the npm template:
   when it exists, with `npm audit --json --package-lock-only --audit-level=low`.
 - **Exposure key.** Each finding is keyed on GHSA id, package, the version the
   lockfile records, the install location, the scope (`prod` or `dev`, from the
-  lockfile's `dev`/`devOptional` flags) and each dependent that resolves to that
-  install location. A production package is keyed in both scopes, so a demotion
+  lockfile's `dev`/`devOptional` flags) and each package that reaches that
+  install location, directly or transitively (every ancestor up to the root). A production package is keyed in both scopes, so a demotion
   to development is reduced exposure and a promotion is new exposure. Each
   package npm reports as exposed through a vulnerable dependency gets its own
   key.
@@ -70,11 +70,16 @@ Several criteria remain partial (see below). Part of #5717.
 - **Exposure is keyed on the dependency graph, not only the install
   location.** The review of the first push showed a key of version and node
   passes a vulnerable package promoted from `devDependencies` to `dependencies`,
-  or given a new dependent, as unchanged. The key therefore adds the scope and
-  each dependent, resolved from the lockfile's `packages` map by Node's lookup
-  up the `node_modules` tree (`NPM_AUDIT_KEYS_JQ`). A graph the lockfile cannot
-  establish (no version, or no dependent reaches the node) fails closed. A
-  dependent that resolves to a different nested copy is not a path to this one.
+  or given a new dependent, as unchanged, and the second review showed that
+  keying only the immediate dependents still passes a new package above an
+  existing dependent (root -> feature -> consumer -> minimist). The key
+  therefore adds the scope and every ancestor, resolved from the lockfile's
+  `packages` map by Node's lookup up the `node_modules` tree and followed
+  upward until no new package is found, so cycles end
+  (`NPM_AUDIT_KEYS_JQ`). A graph the lockfile cannot establish (no version, or
+  no dependent reaches the node) fails closed. A dependent that resolves to a
+  different nested copy is not a path to this one. Removing a path only drops
+  keys, so it is reduced exposure.
   A dependent's own scope is taken from the node's `dev` flag, which npm
   computes over the whole graph.
 - **Unchanged exposure passes even when npm reports `fixAvailable`.** The
@@ -119,7 +124,7 @@ flowchart TD
     C --> V{readable report?<br/>versions in lockfile?}
     B --> V
     V -->|no| F1["fail closed (::error:: naming the cause)"]
-    V -->|yes| K["keys: GHSA package@version at node (scope) from dependent<br/>package@version at node via dep (scope) from dependent"]
+    V -->|yes| K["keys: GHSA package@version at node (scope) from ancestor<br/>package@version at node via dep (scope) from ancestor"]
     K --> D{"nonRegressionVerdict:<br/>keys the base lacks?"}
     D -->|none| P["pass; unchanged keys listed as existing exposure"]
     D -->|some| F2["fail, naming only the new keys"]
@@ -128,13 +133,14 @@ flowchart TD
 - I ran `worker/deno/tests/npm_audit_template_5717_test.ts` against main's
   `workflow_definitions.ts`, keeping the test, and it failed
   (`FAILED | 0 passed | 15 failed`) on the first push's 15 tests. At head the
-  file passes 21 of 21.
+  file passes 22 of 22.
 - Mutation checks: removing `(.nodes | length > 0)` made "a finding with no node
   fails closed" fail, and removing `(.via | length > 0)` makes "a finding with an
   empty via fails closed" fail. Both clauses are in place.
-- The review's two exposure cases are covered by behavioural tests:
-  `npm_audit_template_5717_test.ts::promoting a vulnerable package from development to production fails`
-  and `::a new dependent of an already-installed vulnerable package fails`. Each
+- The review's exposure cases are covered by behavioural tests:
+  `npm_audit_template_5717_test.ts::promoting a vulnerable package from development to production fails`,
+  `::a new dependent of an already-installed vulnerable package fails` and
+  `::a new path above an existing dependent of a vulnerable package fails`. Each
   has unchanged-graph and reduced-exposure passing controls.
 - The executor rendered the `cargo-audit` and `npm-audit` templates before and
   after the `nonRegressionVerdict` extraction. Both renders are identical.
@@ -238,7 +244,7 @@ flowchart TD
 
 ## Test Plan
 
-- New `worker/deno/tests/npm_audit_template_5717_test.ts` (21 tests). It runs
+- New `worker/deno/tests/npm_audit_template_5717_test.ts` (22 tests). It runs
   the rendered "Audit dependencies" step under bash with a fake `npm`, fed by
   real fixtures in `worker/deno/tests/fixtures/npm_audit/`. The tests cover:
   - unchanged, new, increased and reduced exposure;
@@ -249,6 +255,8 @@ flowchart TD
     unchanged-development controls (pass);
   - a new dependent of an already-installed vulnerable package (fails), with
     unchanged and dropped-dependent controls (pass);
+  - a new package above an existing dependent of a vulnerable package (fails),
+    with unchanged-graph and removed-path controls (pass);
   - a dependent that resolves to a different nested copy (passes);
   - a finding at a node no dependent reaches (fails closed);
   - a finding with an empty `via` (fails closed, against a clean report that
@@ -270,7 +278,7 @@ flowchart TD
   PR's own, so no base behaviour is replaced.
 - At head:
   `deno test -A tests/npm_audit_template_5717_test.ts tests/cargo_audit_template_5717_test.ts tests/audit_template_ready_for_review_5717_test.ts tests/workflow_definitions_test.ts tests/workflow_template_audit_conformance_test.ts tests/issue_4683_cargo_install_pins_test.ts`
-  gave `ok | 167 passed | 0 failed`. `deno lint`, `deno fmt --check` and
+  gave `ok | 168 passed | 0 failed`. `deno lint`, `deno fmt --check` and
   `deno check .` pass.
 - **Secret-scanning config change.** This PR changes `.github/gitleaks.toml`. It
   appends #5717 to the top-level allowlist description and adds two regex

@@ -495,6 +495,65 @@ Deno.test("a new dependent of an already-installed vulnerable package fails", as
   assert(!dropped.summary.includes(NEW_HEADING), dropped.summary);
 });
 
+/**
+ * minimist is installed only through consumer (root -> consumer -> minimist);
+ * `withFeature` adds a package above consumer (root -> feature -> consumer), so
+ * minimist's immediate dependent and install location are unchanged.
+ */
+function throughConsumer(withFeature: boolean): Side {
+  return minimistSide((lock) => {
+    lock.packages["node_modules/consumer"] = {
+      version: "1.0.0",
+      dependencies: { minimist: "^1.2.5" },
+    };
+    lock.packages[""].dependencies = { consumer: "1.0.0" };
+    if (withFeature) {
+      lock.packages["node_modules/feature"] = {
+        version: "1.0.0",
+        dependencies: { consumer: "1.0.0" },
+      };
+      lock.packages[""].dependencies = {
+        consumer: "1.0.0",
+        feature: "1.0.0",
+      };
+    }
+  });
+}
+
+Deno.test("a new path above an existing dependent of a vulnerable package fails", async () => {
+  const added = await run({
+    candidate: throughConsumer(true),
+    base: throughConsumer(false),
+  });
+  assertEquals(added.code, 1, added.stdout + added.stderr);
+  const blocked = afterError(added.stdout);
+  assertStringIncludes(
+    blocked,
+    `${MINIMIST_EXPOSURE} (prod) from node_modules/feature`,
+  );
+  assert(!blocked.includes("from node_modules/consumer"), blocked);
+  assert(!blocked.includes("from (root)"), blocked);
+  assertStringIncludes(
+    under(added.summary, UNCHANGED),
+    `${MINIMIST_EXPOSURE} (prod) from node_modules/consumer`,
+  );
+
+  // Controls: the same graph on both sides is unchanged, and removing the
+  // added path is reduced exposure.
+  const same = await run({
+    candidate: throughConsumer(true),
+    base: throughConsumer(true),
+  });
+  assertEquals(same.code, 0, same.stdout + same.stderr);
+  assert(!same.summary.includes(NEW_HEADING), same.summary);
+  const removed = await run({
+    candidate: throughConsumer(false),
+    base: throughConsumer(true),
+  });
+  assertEquals(removed.code, 0, removed.stdout + removed.stderr);
+  assert(!removed.summary.includes(NEW_HEADING), removed.summary);
+});
+
 Deno.test("a dependent that resolves to another copy of the package is not a path", async () => {
   // consumer nests its own minimist, so it does not reach the top-level copy.
   const nested = minimistSide((lock) => {

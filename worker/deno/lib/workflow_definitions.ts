@@ -1211,23 +1211,27 @@ const NPM_AUDIT_RESULT_JQ =
  * exposure is an advisory (its GHSA id) or a package npm reports as exposed
  * through a vulnerable dependency (a string in `via`, keyed "<package>@<version>
  * at <node> via <dependency>"), at a node (install location) with the version
- * the lockfile records there, in a scope, through one dependent. The scope is
+ * the lockfile records there, in a scope, through one ancestor. The scope is
  * "prod" or "dev": a node the lockfile marks `dev`/`devOptional` is reachable
  * only from development dependencies and has the key "dev"; any other node is
  * installed in production and has both keys, because production exposure
  * includes development exposure (moving a vulnerable package from production
  * to development is reduced exposure, the reverse is new exposure). A
- * dependent is the lockfile package ("" is the project root) whose
- * dependencies, optionalDependencies, peerDependencies or devDependencies name
- * the package and resolve, by Node's lookup up the `node_modules` tree, to the
- * node. A dependent that adds a path to an already-installed vulnerable
- * package is therefore a new key. A node the lockfile does not record a
- * version for (including a lockfileVersion 1 lockfile, which has no `packages`
- * map), and a node no dependent resolves to, fail the filter, so the step fails
+ * dependent is a lockfile package ("" is the project root) that reaches the
+ * node directly or transitively: a package whose dependencies,
+ * optionalDependencies, peerDependencies or devDependencies name a package
+ * that resolves, by Node's lookup up the `node_modules` tree, to the node, or
+ * to a node that is itself reached. Each such ancestor is one key, so a new
+ * path to an already-installed vulnerable package, whether a new direct
+ * dependent or a new package above an existing one (root -> feature ->
+ * consumer -> minimist), is a new key, while a removed path only drops keys.
+ * A node the lockfile does not record a version for (including a
+ * lockfileVersion 1 lockfile, which has no `packages` map), and a node no
+ * dependent reaches, fail the filter, so the step fails
  * closed (Issue #5717).
  */
 const NPM_AUDIT_KEYS_JQ =
-  `def parent: sub("(^|/)node_modules/(@[^/]+/)?[^/]+$"; ""); def resolve($pk; $from; $name): ((if $from == "" then "" else $from + "/" end) + "node_modules/" + $name) as $loc | if $pk[$loc] != null then $loc elif $from == "" then null else resolve($pk; ($from | parent) as $up | if $up == $from then "" else $up end; $name) end; def dependents($pk; $n): [$pk | to_entries[] | . as $e | ((($e.value.dependencies // {}) + ($e.value.optionalDependencies // {}) + ($e.value.peerDependencies // {}) + ($e.value.devDependencies // {})) | keys[]) as $d | select(resolve($pk; $e.key; $d) == $n) | if $e.key == "" then "(root)" else $e.key end] | unique | if length > 0 then .[] else error("no dependency path") end; $lock[0].packages as $pk | .vulnerabilities[] as $v | $v.nodes[] as $n | ($pk[$n].version | if type == "string" then . else error("no version recorded") end) as $ver | (if $pk[$n].dev == true or $pk[$n].devOptional == true then ["dev"] else ["prod", "dev"] end)[] as $scope | dependents($pk; $n) as $dep | $v.via[] | (if type == "object" then (.url | capture("/(?<id>GHSA-[0-9a-z-]+)$").id) + " " + $v.name + "@" + $ver + " at " + $n else $v.name + "@" + $ver + " at " + $n + " via " + . end) + " (" + $scope + ") from " + $dep`;
+  `def parent: sub("(^|/)node_modules/(@[^/]+/)?[^/]+$"; ""); def resolve($pk; $from; $name): ((if $from == "" then "" else $from + "/" end) + "node_modules/" + $name) as $loc | if $pk[$loc] != null then $loc elif $from == "" then null else resolve($pk; ($from | parent) as $up | if $up == $from then "" else $up end; $name) end; def reverse($pk): reduce ($pk | to_entries[] | . as $e | ((($e.value.dependencies // {}) + ($e.value.optionalDependencies // {}) + ($e.value.peerDependencies // {}) + ($e.value.devDependencies // {})) | keys[]) as $d | resolve($pk; $e.key; $d) as $t | select($t != null) | {t: $t, f: $e.key}) as $x ({}; .[$x.t] += [$x.f]); def ancestors($rev; $n): def go($seen; $front): ([$front[] | ($rev[.] // []) | .[]] | unique - $seen) as $next | if ($next | length) == 0 then $seen else go($seen + $next; $next) end; go([]; [$n]) | if length > 0 then (sort | .[] | if . == "" then "(root)" else . end) else error("no dependency path") end; $lock[0].packages as $pk | reverse($pk) as $rev | .vulnerabilities[] as $v | $v.nodes[] as $n | ($pk[$n].version | if type == "string" then . else error("no version recorded") end) as $ver | (if $pk[$n].dev == true or $pk[$n].devOptional == true then ["dev"] else ["prod", "dev"] end)[] as $scope | ancestors($rev; $n) as $dep | $v.via[] | (if type == "object" then (.url | capture("/(?<id>GHSA-[0-9a-z-]+)$").id) + " " + $v.name + "@" + $ver + " at " + $n else $v.name + "@" + $ver + " at " + $n + " via " + . end) + " (" + $scope + ") from " + $dep`;
 
 const npmAudit: WorkflowSpec = {
   id: "npm-audit",
@@ -1279,10 +1283,10 @@ ${CHECKOUT_NO_CREDENTIALS}
       # existing exposure, and a failed or unreadable scan fails (Issue #5717).
       # A scheduled run runs plain npm audit at high severity, as before.
       # Exposure is keyed per finding by GHSA id, package, the version the
-      # lockfile records and the install location npm reports. npm's node
-      # locations are not dependency edges, so a new dependent that dedupes
-      # onto an existing install location is new exposure only when npm itself
-      # reports that dependent as vulnerable.
+      # lockfile records, the install location npm reports, the scope and each
+      # package that reaches it, directly or transitively. A new path to an
+      # already-installed vulnerable package, even through an existing
+      # dependent, is therefore new exposure; a removed path is not.
       - name: Audit dependencies
         env:
           EVENT_NAME: \${{ github.event_name }}
@@ -1290,12 +1294,12 @@ ${CHECKOUT_NO_CREDENTIALS}
           set -euo pipefail
           export LC_ALL=C
           # Prints one key per exposure in the lockfile of directory $1:
-          # "<GHSA> <package>@<version> at <node> (<scope>) from <dependent>"
+          # "<GHSA> <package>@<version> at <node> (<scope>) from <ancestor>"
           # for each advisory, and "<package>@<version> at <node> via
-          # <dependency> (<scope>) from <dependent>" for each package npm
+          # <dependency> (<scope>) from <ancestor>" for each package npm
           # reports as exposed through a vulnerable dependency. A failed scan,
           # an error JSON or an unreadable result, a node whose version the
-          # lockfile does not record, and a node no dependent resolves to, all
+          # lockfile does not record, and a node no dependent reaches, all
           # fail. So does a directory with a package-lock.json but no
           # package.json, where npm would audit the enclosing project instead,
           # and a finding with no node or no advisory, which would otherwise

@@ -159,20 +159,22 @@ Behaviour of each job:
   `package-lock.json` and, when the base has one, the base lockfile with
   `npm audit --json --package-lock-only --audit-level=low`. Each finding is
   keyed on its GHSA id, package, the version the lockfile records for it (its
-  `packages` entry), its install location, its scope and each dependent that
-  reaches it, plus each package npm reports as exposed through a vulnerable
+  `packages` entry), its install location, its scope and each package that
+  reaches it, directly or transitively, plus each package npm reports as exposed through a vulnerable
   dependency. The scope is `dev` when the lockfile marks the package `dev` or
   `devOptional`, and otherwise `prod`; a production package is keyed in both
   scopes, because production exposure includes development exposure. A
-  dependent is the lockfile package (`(root)` for the project) whose
+  dependent is a lockfile package (`(root)` for the project) whose
   dependencies, optional dependencies, peer dependencies or development
-  dependencies name the package and resolve, by Node's lookup up the
-  `node_modules` tree, to that install location. The step fails on any key the
+  dependencies name a package that resolves, by Node's lookup up the
+  `node_modules` tree, to that install location, and so is every package that
+  in turn reaches such a dependent, up to the project. The step fails on any key the
   base lacks, at any severity, so a new advisory, package version, install
-  location, promotion from development to production, new dependent of an
-  already-installed vulnerable package, or dependent that npm reports through a
+  location, promotion from development to production, new path to an
+  already-installed vulnerable package (a new dependent, or a new package above
+  an existing one), or dependent that npm reports through a
   vulnerable dependency fails as increased exposure. Exposure that is unchanged
-  or reduced (a dropped dependent, or a demotion to development) passes. It
+  or reduced (a dropped path, or a demotion to development) passes. It
   also fails on a failed or unreadable scan, including npm's error JSON on a
   registry failure, on a finding whose version the lockfile does not record, so
   a `lockfileVersion` 1 lockfile fails closed, on a finding no dependent
