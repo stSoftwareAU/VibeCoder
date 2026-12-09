@@ -123,6 +123,11 @@ the same proxy with measured partial containment and a host/LAN gap (#4051).
 - **Gap:** the agent subprocess can read the credential. General egress on
   Docker and Podman is now default-deny (G2), and a stolen token can still
   leave through an allowed destination (see R9 and R11).
+- **Verification (#5849):** synthetic-credential tests measured the whole
+  provider token pool and the mounted and staged `gh` `hosts.yml` readable by
+  the coding agent's identity, and the agent environment filtered to the
+  selected token (THREAT-MODEL R9, R11). #3699 was closed without delivering
+  credential isolation; the GitHub credential is now tracked by #5879.
 - **Verdict:** ADOPT; the credential is still readable. → **follow-up filed:
   #3699.** #3699 is closed on GitHub; the readable mounts are still in the
   tree, so this gap stays open until that removal is present.
