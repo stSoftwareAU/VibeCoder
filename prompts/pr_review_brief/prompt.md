@@ -58,6 +58,36 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    automatic after merge, without a second Quality or CVE gate. Flag a
    skipped required pre-merge check, bypass, duplicate post-merge
    validation or unverified artefact reuse. Preserve delivery safety.
+   A repair — a change pushed to fix failing CI, resolve a merge conflict
+   or answer review findings, including the commits since an earlier review
+   or approval — gets this check too, whether or not it changed a test or
+   answers an earlier finding (Issue #5843). Judge what the repair changed
+   against the base ref's current contracts and the production path the
+   code runs on, never against the repair's own commit message, agent reply
+   or PR-authored intent. Each of these is a blocking finding when the
+   repair introduced it and no approved contract change covers it: an error
+   swallowed, or logged and dropped; a fallback, default or success value
+   standing in for a failure; validation, authorisation or an assertion
+   removed or weakened; a business rule or boundary moved; a fix that only
+   satisfies a mock, fixture or test input; coverage, lint, test or CI
+   configuration changed so that a defect stops being checked. For each
+   concrete behavioural risk, state the expected success, error and boundary
+   outcomes from the trusted contract, and check that executable evidence at
+   this head covers them: a test in the change or on the base that fails for
+   the wrong behaviour and passes for this head. A green check alone,
+   suppressed output or a claim in the PR is not that evidence. Obtain it
+   only by the means your review context above allows: where it lets you run
+   a test in a disposable checkout, run the focused test against this head;
+   where it leaves you read-only, read the result of the CI run at this head
+   and never run the change's code. When no such test exists for a concrete
+   risk, that is a finding asking for a minimal durable test that fails for
+   the wrong behaviour and passes for the fix. When a test exists but its
+   result cannot be obtained either way, say so in the finding or summary
+   and never claim that a test ran. A formatting-only repair, or one that only
+   rewrites the PR summary, needs nothing beyond the ordinary review; do not
+   demand that an obsolete implementation-detail test or approved superseded
+   behaviour be restored, and raise nothing on code the repair did not
+   change.
 4. Check the tests against the repository's canonical testing guidance.
    New behaviour and real bug fixes usually need a test that would fail on
    the externally meaningful regression; existing coverage may suffice.

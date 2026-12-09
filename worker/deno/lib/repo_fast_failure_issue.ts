@@ -23,10 +23,14 @@
  *   `formatRepoFastFailureMarker` (the same back-off marker
  *   `repo_fast_failure_tracker.ts` already reads via
  *   `lookupFleetDiagnosticBackOffs`, Issue #2955) is added to the body.
- *   Every host honours the back-off fleet-wide. A complete trusted tally
- *   releases its blocking effect when proven action refusals caused the
- *   threshold; unknown events and repeat clone corruption retain the hold.
- *   The issue and its comments remain as evidence; closing it also releases it.
+ *   Every host honours the back-off fleet-wide. When a complete trusted tally
+ *   shows that proven action refusals caused the threshold, the lookup
+ *   releases the hold by removing the back-off from the body
+ *   ({@link releaseActionScopedTallyBackOff}), returning the body to the
+ *   first stage and appending one release record that quotes the removed
+ *   explanation. Unknown events and repeat clone corruption retain the hold.
+ *   The issue stays open: its marker comments and the release record remain
+ *   as evidence, and closing it also releases the hold.
  *
  * A tally-only body (no back-off marker yet) therefore does **not** put the
  * repository in the fleet-wide back-off set — only the second state does.
@@ -63,6 +67,7 @@ import {
   type SelfDiagnosticFiling,
 } from "./self_diagnostic_attestation.ts";
 import type { CloneCorruptRepeat } from "./corrupt_clone_recovery.ts";
+import { redactSecrets } from "./secret_redaction.ts";
 import { escalateToHuman } from "./needs_human_escalation.ts";
 import { createGhEscalationClient } from "./gh_escalation_client.ts";
 import type { RepoFastFailurePolicy } from "./repo_fast_failure_tracker.ts";
@@ -85,6 +90,18 @@ const CLOCK_SKEW_ALLOWANCE_SECONDS = 300;
 /** The back-off marker a diagnostic issue for `repo` carries once backed off. */
 export function formatRepoFastFailureMarker(repo: string): string {
   return `<!-- ${REPO_FAST_FAILURE_MARKER_PREFIX}:${repo} -->`;
+}
+
+/**
+ * The marker a released tally body carries in its release record (Issue
+ * #5727 review). It keeps a released tally discoverable by the fleet lookup's
+ * search, so comment evidence recorded around a release (failures that reach
+ * the threshold, a repeat clone corruption) puts the hold back at the next
+ * lookup on any host, even after a failed restore or a restart. It is not the
+ * back-off marker: a released body does not hold its repository by itself.
+ */
+export function formatRepoFastFailureReleasedMarker(repo: string): string {
+  return `<!-- ${REPO_FAST_FAILURE_MARKER_PREFIX}:${repo}:released -->`;
 }
 
 /** Whether a body carries the back-off marker for `repo`. */
@@ -213,6 +230,17 @@ export interface RepoFastFailureTally {
   count: number;
   repositoryCount: number;
   actionScoped: number;
+  /**
+   * Fleet-authored repeat-clone-corruption escalation comments on the issue
+   * (Issue #2958). Any one makes the hold unconditional, so a release that
+   * overwrote the escalation's body cannot lift it (Issue #5727 review).
+   */
+  cloneEscalations?: number;
+}
+
+/** The dedup marker a repeat-clone-corruption escalation comment carries. */
+function cloneEscalationMarkerPrefix(repo: string): string {
+  return `<!-- needs-human-escalation: clone-corrupt-repeat:${repo}:`;
 }
 
 /** Read the full, author-verified tally; an unreadable page never clears a back-off. */
@@ -252,9 +280,11 @@ export async function readRepoFastFailureTally(
       author: typeof row.user?.login === "string" ? row.user.login : null,
     };
   });
+  const cloneMarker = cloneEscalationMarkerPrefix(repo);
   const candidates = rows.filter((row) =>
     parseFastFailureCommentMarker(row.body) !== undefined ||
-    row.body.startsWith("<!-- vibe-fast-failure ")
+    row.body.startsWith("<!-- vibe-fast-failure ") ||
+    row.body.includes(cloneMarker)
   );
   if (candidates.some((row) => row.author === null)) {
     throw new Error("fast-failure tally marker has no readable author");
@@ -265,9 +295,18 @@ export async function readRepoFastFailureTally(
     authors,
     log,
   );
-  const tally = { count: 0, repositoryCount: 0, actionScoped: 0 };
+  const tally = {
+    count: 0,
+    repositoryCount: 0,
+    actionScoped: 0,
+    cloneEscalations: 0,
+  };
   for (const row of verified) {
     const event = parseFastFailureCommentMarker(row.body);
+    if (!event && row.body.includes(cloneMarker)) {
+      tally.cloneEscalations++;
+      continue;
+    }
     if (!event) {
       if (row.body.startsWith("<!-- vibe-fast-failure ")) {
         throw new Error("malformed fast-failure tally marker");
@@ -321,7 +360,78 @@ export function tallyBackOffApplies(
 ): boolean {
   if (!isRepoFastFailureIssue(body, repo)) return false;
   return !(isOrdinaryTallyBackOff(body, repo) && tally.actionScoped > 0 &&
-    tally.repositoryCount < policy.threshold);
+    tally.repositoryCount < policy.threshold &&
+    (tally.cloneEscalations ?? 0) === 0);
+}
+
+/**
+ * Whether a released tally's comment evidence calls for the hold again
+ * (Issue #5727 review): repository or unknown failures at the threshold, or a
+ * repeat clone corruption. A release needed fewer than the threshold, so
+ * either one was recorded around or after it.
+ */
+export function releasedTallyHolds(
+  body: string,
+  repo: string,
+  tally: RepoFastFailureTally,
+  policy: RepoFastFailurePolicy,
+): boolean {
+  return !isRepoFastFailureIssue(body, repo) &&
+    body.includes(formatRepoFastFailureReleasedMarker(repo)) &&
+    (tally.repositoryCount >= policy.threshold ||
+      (tally.cloneEscalations ?? 0) > 0);
+}
+
+/**
+ * The ordinary threshold back-off: the marker and its explanation put in
+ * front of `body`. The tally writer writes it with the in-window count.
+ */
+export function formatTallyBackOffBody(
+  repo: string,
+  count: number,
+  policy: RepoFastFailurePolicy,
+  now: number,
+  body: string,
+): string {
+  const windowHours = Math.round(policy.windowSeconds / 3600);
+  return formatRepoFastFailureMarker(repo) + "\n\n" +
+    `**Backed off** at ${
+      new Date(now * 1000).toISOString()
+    }: ${count} fast failures across the fleet in the last ` +
+    `${windowHours} h (threshold ${policy.threshold}). Hosts ` +
+    `recheck the tally before skipping ${repo}: proven action refusals can ` +
+    `release this hold, which removes this back-off from the body and ` +
+    `appends a release record quoting it; the marker comments and any ` +
+    `such release record remain as evidence.` +
+    "\n\n" + body;
+}
+
+/**
+ * The back-off the fleet lookup writes back onto a released tally
+ * ({@link releasedTallyHolds}). Its explanation states what that decision
+ * used, in the order the decision and its warning use: a repeat clone
+ * corruption, else the all-time repository-or-unknown count against the
+ * threshold. It is never the ordinary threshold explanation, which counts
+ * failures inside the window, and carries no part of that shape, so
+ * {@link isOrdinaryTallyBackOff} is false and action refusals cannot lift it.
+ */
+export function formatRestoredTallyBackOffBody(
+  repo: string,
+  tally: RepoFastFailureTally,
+  policy: RepoFastFailurePolicy,
+  now: number,
+  body: string,
+): string {
+  const at = new Date(now * 1000).toISOString();
+  const reason = (tally.cloneEscalations ?? 0) > 0
+    ? `a repeat clone corruption of ${repo} is escalated on this tally`
+    : `${tally.repositoryCount} repository or unknown fast failures are ` +
+      `recorded on this tally in all (threshold ${policy.threshold})`;
+  return formatRepoFastFailureMarker(repo) + "\n\n" +
+    `**Backed off** at ${at}: the released back-off holds again because ` +
+    `${reason}. Every host skips ${repo} until this issue is closed; the ` +
+    `marker comments and the release record remain as evidence.` +
+    "\n\n" + body;
 }
 
 /** Tally issue body: marker first, then a short explanation of the design. */
@@ -342,8 +452,10 @@ export function formatRepoFastFailureTallyBody(
     `When ${policy.threshold} fast failures fall inside a rolling ` +
     `${windowHours} h window the back-off marker is added to this issue, ` +
     `and hosts check the tally before honouring the hold (Issue #2955). ` +
-    `Proven action refusals can release its blocking effect without closing ` +
-    `this issue; repository or unknown failures retain the hold.`,
+    `Proven action refusals can release the back-off by removing it from ` +
+    `this issue's body without closing the issue; the marker comments and ` +
+    `a release record appended to the body remain as evidence. Repository ` +
+    `or unknown failures retain the hold.`,
     "",
     "Closing this issue releases the back-off; a fresh tally starts from " +
     "the next fast failure.",
@@ -548,6 +660,307 @@ async function editRepoFastFailureIssueBody(
   ]);
 }
 
+/** What {@link releaseActionScopedTallyBackOff} did with one tally. */
+export type ActionScopedTallyReleaseOutcome =
+  /** The back-off was removed and the release record appended to the body. */
+  | "released"
+  /** The body changed since the lookup read it; nothing was written. */
+  | "skipped"
+  /**
+   * The tally re-read around the release again calls for the back-off (another
+   * host recorded failures after the lookup read the comments), so the hold
+   * stays or was restored. See `cause` when the restore itself failed.
+   */
+  | "held"
+  /** The re-read or the body edit failed; nothing was written. See `cause`. */
+  | "failed";
+
+export interface ActionScopedTallyReleaseResult {
+  outcome: ActionScopedTallyReleaseOutcome;
+  /** The redacted gh error behind a `failed` outcome, or a failed restore. */
+  cause?: string;
+  /** The freshly re-read body, set on a `skipped` outcome. */
+  currentBody?: string;
+  /**
+   * The tally re-read that authorised the edit, so the caller reports the
+   * counts the release record names, not the lookup's older read.
+   */
+  tally?: RepoFastFailureTally;
+}
+
+export interface ReleaseActionScopedTallyBackOffOptions {
+  /** Repository the diagnostic issue is filed in. */
+  diagnosticRepo: string;
+  /** The diagnostic issue's number. */
+  issueNumber: number;
+  /** The body the lookup's search returned for this issue. */
+  seenBody: string;
+  /** The repository the tally counts failures for. */
+  repo: string;
+  policy: RepoFastFailurePolicy;
+  /** Re-reads the issue's comment evidence; rejects when it is unreadable. */
+  rereadTally: () => Promise<RepoFastFailureTally>;
+  /** gh runner: resolves stdout, rejects on failure. */
+  ghFn: (args: string[]) => Promise<string>;
+  /** Epoch seconds the release record is stamped with. */
+  now: number;
+}
+
+/** The counts a release names: action refusals, repository failures, threshold. */
+export function formatActionScopedReleaseCounts(counts: {
+  actionScoped: number;
+  repositoryCount: number;
+  threshold: number;
+}): string {
+  const plural = (n: number, noun: string) =>
+    `${n} ${noun}${n === 1 ? "" : "s"}`;
+  return `${
+    plural(counts.actionScoped, "admin-only repair refusal")
+  } scoped to their action, ${
+    plural(counts.repositoryCount, "repository or unknown failure")
+  } (threshold ${counts.threshold})`;
+}
+
+/** Single-line, redacted text of an error, bounded so it fits a summary line. */
+function errorText(err: unknown): string {
+  return redactSecrets(err instanceof Error ? err.message : String(err))
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
+}
+
+/**
+ * Release an ordinary threshold back-off that proven action refusals have
+ * lifted (Issue #5727). The body is restored to the tally body exactly as it
+ * was before the back-off was added: the back-off marker and its explanation
+ * paragraph are dropped, and one release record is appended after the tally
+ * body. The record names the counts and the threshold, then quotes the
+ * removed explanation verbatim on `> ` lines. It is a single paragraph, and
+ * the tally body still opens the body, so a later threshold breach prepends
+ * a back-off again and a later release appends a second record, keeping the
+ * first. No comment is posted.
+ *
+ * Precondition: the caller has found `tallyBackOffApplies` false for
+ * `seenBody` while the back-off marker is present. That implies an ordinary
+ * back-off ({@link isOrdinaryTallyBackOff}) whose action refusals lifted it,
+ * so the shape is not checked again here.
+ *
+ * The body is re-read first and nothing is written when it has changed, since
+ * another host may just have re-backed-off or released it. The comment
+ * evidence is re-read too, before the edit and again after it: another host
+ * can record threshold-reaching failures without changing an already
+ * backed-off body, so an unchanged body does not show that the tally still
+ * permits release. A tally that calls for the back-off again keeps the hold
+ * (`held`); when it only shows after the edit, the original body is restored
+ * unless another host has already replaced the released one.
+ *
+ * Never throws: the lookup that calls it is a degraded-but-continuing path.
+ * A released tally never holds its repository, whatever the outcome, so a
+ * `failed` outcome is named by the caller rather than treated as a hold.
+ */
+export async function releaseActionScopedTallyBackOff(
+  opts: ReleaseActionScopedTallyBackOffOptions,
+): Promise<ActionScopedTallyReleaseResult> {
+  const {
+    diagnosticRepo,
+    issueNumber,
+    seenBody,
+    repo,
+    policy,
+    rereadTally,
+    ghFn,
+    now,
+  } = opts;
+
+  let currentBody: string;
+  try {
+    const parsed = JSON.parse(
+      await ghFn([
+        "issue",
+        "view",
+        String(issueNumber),
+        "--repo",
+        diagnosticRepo,
+        "--json",
+        "body",
+      ]),
+    ) as { body?: unknown } | null;
+    if (typeof parsed?.body !== "string") {
+      throw new Error(
+        `expected a string body for ${diagnosticRepo}#${issueNumber}`,
+      );
+    }
+    currentBody = parsed.body;
+  } catch (err) {
+    return { outcome: "failed", cause: `re-read failed: ${errorText(err)}` };
+  }
+  if (currentBody !== seenBody) return { outcome: "skipped", currentBody };
+
+  let tally: RepoFastFailureTally;
+  try {
+    tally = await rereadTally();
+  } catch (err) {
+    return {
+      outcome: "failed",
+      cause: `tally re-read failed: ${errorText(err)}`,
+    };
+  }
+  if (tallyBackOffApplies(seenBody, repo, tally, policy)) {
+    return { outcome: "held", tally };
+  }
+
+  const paragraphs = seenBody.split("\n\n");
+  const explanation = paragraphs[1] ?? "";
+  const at = new Date(now * 1000).toISOString();
+  const quoted = safeForBody(explanation)
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .map((line) => `> ${line}`)
+    .join("\n");
+  const record = `**Back-off released** at ${at}: ${
+    formatActionScopedReleaseCounts({
+      actionScoped: tally.actionScoped,
+      repositoryCount: tally.repositoryCount,
+      threshold: policy.threshold,
+    })
+  }. The marker comments remain as evidence. ${
+    formatRepoFastFailureReleasedMarker(repo)
+  } The removed explanation was:\n${quoted}`;
+  const releasedBody = [paragraphs.slice(2).join("\n\n"), record].join(
+    "\n\n",
+  );
+  try {
+    await editRepoFastFailureIssueBody(
+      ghFn,
+      diagnosticRepo,
+      issueNumber,
+      releasedBody,
+    );
+  } catch (err) {
+    return {
+      outcome: "failed",
+      cause: `edit failed: ${errorText(err)}`,
+      tally,
+    };
+  }
+
+  // A failure recorded between the check above and the edit left the body
+  // unchanged for its writer, so only the comments show it.
+  let lateCause: string | undefined;
+  try {
+    const late = await rereadTally();
+    if (!tallyBackOffApplies(seenBody, repo, late, policy)) {
+      return { outcome: "released", tally };
+    }
+    tally = late;
+  } catch (err) {
+    // The release cannot be confirmed: put the hold back rather than risk
+    // losing a genuine one.
+    lateCause = `tally re-read after the release failed: ${errorText(err)}`;
+  }
+  const restoreFailure = await restoreSeenBody(
+    ghFn,
+    diagnosticRepo,
+    issueNumber,
+    seenBody,
+    releasedBody,
+  );
+  const cause = [lateCause, restoreFailure].filter(Boolean).join("; ");
+  return cause === ""
+    ? { outcome: "held", tally }
+    : { outcome: "held", cause, tally };
+}
+
+/**
+ * Put the hold back on a released tally whose comment evidence calls for it
+ * ({@link releasedTallyHolds}), found by the fleet lookup (Issue #5727 review).
+ * The body is re-read first and left when another host has changed it. The
+ * caller holds the repository whatever this returns: the evidence is in the
+ * comments and the released marker keeps the issue discoverable, so a failed
+ * restore is retried by the next lookup on any host.
+ *
+ * @returns The redacted failure text, or undefined when the hold was written
+ *   or the body had already changed.
+ */
+export async function restoreReleasedTallyHold(opts: {
+  diagnosticRepo: string;
+  issueNumber: number;
+  seenBody: string;
+  repo: string;
+  tally: RepoFastFailureTally;
+  policy: RepoFastFailurePolicy;
+  ghFn: (args: string[]) => Promise<string>;
+  now: number;
+}): Promise<string | undefined> {
+  try {
+    const parsed = JSON.parse(
+      await opts.ghFn([
+        "issue",
+        "view",
+        String(opts.issueNumber),
+        "--repo",
+        opts.diagnosticRepo,
+        "--json",
+        "body",
+      ]),
+    ) as { body?: unknown } | null;
+    if (parsed?.body !== opts.seenBody) return undefined;
+    await editRepoFastFailureIssueBody(
+      opts.ghFn,
+      opts.diagnosticRepo,
+      opts.issueNumber,
+      formatRestoredTallyBackOffBody(
+        opts.repo,
+        opts.tally,
+        opts.policy,
+        opts.now,
+        opts.seenBody,
+      ),
+    );
+    return undefined;
+  } catch (err) {
+    return `restoring the released back-off failed: ${errorText(err)}`;
+  }
+}
+
+/**
+ * Put the back-off body back after a release a concurrent failure outdated.
+ * Nothing is written when the body is no longer the released one (another
+ * host has re-backed-off or edited it). Returns the redacted failure text, or
+ * undefined when the body was restored or deliberately left.
+ */
+async function restoreSeenBody(
+  ghFn: (args: string[]) => Promise<string>,
+  diagnosticRepo: string,
+  issueNumber: number,
+  seenBody: string,
+  releasedBody: string,
+): Promise<string | undefined> {
+  try {
+    const parsed = JSON.parse(
+      await ghFn([
+        "issue",
+        "view",
+        String(issueNumber),
+        "--repo",
+        diagnosticRepo,
+        "--json",
+        "body",
+      ]),
+    ) as { body?: unknown } | null;
+    if (parsed?.body !== releasedBody) return undefined;
+    await editRepoFastFailureIssueBody(
+      ghFn,
+      diagnosticRepo,
+      issueNumber,
+      seenBody,
+    );
+    return undefined;
+  } catch (err) {
+    return `restoring the back-off failed: ${errorText(err)}`;
+  }
+}
+
 /**
  * Find (or create) the one fleet-wide tally issue for a repository, post a
  * marker comment recording this host's fast failure, count how many fall
@@ -679,15 +1092,13 @@ export async function recordRepoFastFailureTally(
     // 5. Back off once the threshold is reached.
     const alreadyBackedOff = isRepoFastFailureIssue(body, repo);
     if (count >= opts.policy.threshold && !alreadyBackedOff) {
-      const windowHours = Math.round(opts.policy.windowSeconds / 3600);
-      const newBody = formatRepoFastFailureMarker(repo) + "\n\n" +
-        `**Backed off** at ${
-          new Date(now * 1000).toISOString()
-        }: ${count} fast failures across the fleet in the last ` +
-        `${windowHours} h (threshold ${opts.policy.threshold}). Hosts ` +
-        `recheck the tally before skipping ${repo}: proven action refusals can ` +
-        `release this hold while its marker and comments remain as evidence.` +
-        "\n\n" + body;
+      const newBody = formatTallyBackOffBody(
+        repo,
+        count,
+        opts.policy,
+        now,
+        body,
+      );
       try {
         await editRepoFastFailureIssueBody(
           opts.ghFn,

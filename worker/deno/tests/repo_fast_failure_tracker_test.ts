@@ -16,6 +16,7 @@ import {
   DEFAULT_FAST_FAILURE_SECONDS,
   diagnosticErrorLine,
   type FleetDiagnosticCache,
+  type FleetReleaseRef,
   formatRepoFastFailureSummary,
   isFastFailure,
   loadRepoFastFailureStates,
@@ -677,6 +678,54 @@ Deno.test("formatRepoFastFailureSummary - names the count and the back-off", asy
 
 Deno.test("formatRepoFastFailureSummary - a healthy fleet adds no line", () => {
   assertEquals(formatRepoFastFailureSummary([]), null);
+  assertEquals(formatRepoFastFailureSummary([], new Map(), new Map()), null);
+});
+
+Deno.test("formatRepoFastFailureSummary - names a released, unapplied or pending fleet release", () => {
+  const refusals =
+    "48 admin-only repair refusals scoped to their action, 0 repository or unknown failures (threshold 3)";
+  const release = (
+    outcome: FleetReleaseRef["outcome"],
+    cause?: string,
+  ): Map<string, FleetReleaseRef> =>
+    new Map([[REPO, {
+      repo: REPO,
+      diagnosticRepo: REPO,
+      diagnosticIssue: 99,
+      actionScoped: 48,
+      repositoryCount: 0,
+      threshold: 3,
+      outcome,
+      ...(cause === undefined ? {} : { cause }),
+    }]]);
+
+  assertEquals(
+    formatRepoFastFailureSummary([], undefined, release("released")),
+    `repo-fast-failures: ${REPO}: fleet back-off released — ${refusals} (${REPO}#99)`,
+  );
+  assertEquals(
+    formatRepoFastFailureSummary(
+      [],
+      undefined,
+      release("failed", "edit failed: HTTP 403: refused"),
+    ),
+    `repo-fast-failures: ${REPO}: fleet back-off not applied — ${refusals}; ` +
+      `release write pending: edit failed: HTTP 403: refused (${REPO}#99)`,
+  );
+  assertEquals(
+    formatRepoFastFailureSummary([], undefined, release("skipped")),
+    `repo-fast-failures: ${REPO}: fleet back-off not applied — ${refusals}; ` +
+      `release skipped: tally body changed (${REPO}#99)`,
+  );
+  assertEquals(
+    formatRepoFastFailureSummary(
+      [{ repo: REPO, count: 2, backedOff: false }],
+      undefined,
+      release("released"),
+    ),
+    `repo-fast-failures: ${REPO}: 2 fast failures, fleet back-off released — ` +
+      `${refusals} (${REPO}#99)`,
+  );
 });
 
 Deno.test("refreshRepoFastFailureBackOffs - a closed diagnostic releases the repository", async () => {
