@@ -40,6 +40,11 @@ import { installConsoleRedaction } from "../lib/console_redaction.ts";
 import { runGhCommand } from "../lib/github.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
 import {
+  assessRepairDelta,
+  dismissStaleApprovalsWithRetry,
+  failedClosedAssessment,
+} from "../lib/repair_delta_review.ts";
+import {
   trialMergeAtReviewedHead,
   trialMergeDeliveredFixCheck,
 } from "../lib/git_pull.ts";
@@ -1960,9 +1965,13 @@ export interface BabysitterRepairFinish {
  * published head and description (Issue #4657). An outage, a partial or
  * missing verdict, or a moved head or description keeps them open without
  * blocking the push. A CI or conflict repair addresses no review, so it has
- * nothing to verify. Every other failure throws, so reviews stay open. The
- * next scan retries, except when the proposal is refused over a governing
- * summary: that record is cleared, since a retry would refuse it again.
+ * nothing to verify. Any repair that pushed also routes the fleet reviewer's
+ * approvals of an older head: when the classifier judges the repair's delta
+ * behavioural, they are dismissed so the reviewer reviews the repair before the
+ * PR merges (Issue #5843). A review repair takes that route without a second
+ * verification. Every other failure throws, so reviews stay open. The next
+ * scan retries, except when the proposal is refused over a governing summary:
+ * that record is cleared, since a retry would refuse it again.
  */
 export async function finishBabysitterRepair(
   repo: string,
@@ -2064,6 +2073,65 @@ export async function finishBabysitterRepair(
     proposal: change.proposal,
     pushed: expectedHead !== pr.headRefOid || !!change.pushedByEarlierRepair,
   });
+  // When it pushed, the fleet reviewer's approval of the older head may no
+  // longer cover the repaired delta: the classifier decides, and a behavioural
+  // delta dismisses the approval so the reviewer reviews the repair before
+  // merge (Issue #5843). Every repair kind takes this route, including a review
+  // repair that also resolves a merge conflict. It runs before the body sync,
+  // so a failed sync or publish cannot skip it. A review repair's throw keeps
+  // the publication record, so the next scan re-runs this. A CI or conflict
+  // repair has no such record and `fix()` finds nothing actionable once CI is
+  // pending or green, so its dismissal is retried here and a final failure is
+  // logged with its consequence, as the worker processors do.
+  if (expectedHead !== pr.headRefOid || change.pushedByEarlierRepair) {
+    const route = async () => {
+      // A conflicting PR's repair resolves the conflict, whatever else.
+      const kind = pr.mergeable === "CONFLICTING"
+        ? "conflict"
+        : reviews.length > 0
+        ? "review"
+        : "ci";
+      // A resumed publication no longer knows the repair's own delta, and
+      // `<head>^` needs history a shallow checkout lacks, so fail closed.
+      const from = change.checkBaseline !== undefined &&
+          change.checkBaseline !== "HEAD"
+        ? change.checkBaseline
+        : pr.headRefOid;
+      const assessment = change.pushedByEarlierRepair &&
+          expectedHead === pr.headRefOid
+        ? failedClosedAssessment(
+          "the repair's own delta is not known on a resumed publication",
+        )
+        : await assessRepairDelta(
+          kind,
+          repoPath,
+          from,
+          expectedHead,
+          deps.runGit ?? runHardenedRepairGit,
+        );
+      await dismissStaleApprovalsWithRetry({
+        repo,
+        prNumber: pr.number,
+        kind,
+        assessment,
+        pushedHead: expectedHead,
+        gh,
+        log: (message) => console.log(message),
+      });
+    };
+    if (deps.publication) await route();
+    else {
+      try {
+        await route();
+      } catch (error) {
+        console.warn(
+          `${repo}#${pr.number}: could not dismiss stale fleet approvals after the repair; the approval stands, so the PR can merge before /review-fleet-prs reviews the repair (Issue #5843): ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+  }
   // The publication callback always runs or the sync throws, so it assigns this.
   let finish!: BabysitterRepairFinish;
   try {
@@ -2094,6 +2162,8 @@ export async function finishBabysitterRepair(
           gh,
         });
         // A CI or conflict repair addresses no review, so nothing is verified.
+        // A review repair verifies its reviews once, here; the stale-approval
+        // dismissal above is not a second verification.
         const checked = reviews.length === 0
           ? { verified: reviews, outage: undefined }
           : await reviewsVerifiedAtPublishedHead({

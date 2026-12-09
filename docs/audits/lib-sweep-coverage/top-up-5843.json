@@ -1,0 +1,12 @@
+{
+  "issue": 5843,
+  "chunk": "top-up-5843",
+  "title": "top-up: repair delta review",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5843",
+  "definition": "modules added for routing behaviour-changing CI and conflict repairs back through the fleet reviewer: repair_delta_review.ts (#5843)",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/repair_delta_review.ts"
+  ],
+  "sweptAt": "1213bdc368109b803b19d9167f4a4042bd0435b1"
+}

@@ -18,6 +18,7 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { commitAndPushPending } from "../lib/git_push.ts";
+import { REVIEW_MARKER } from "../lib/fleet_review_hold.ts";
 import {
   commitFile,
   git,
@@ -752,6 +753,11 @@ async function runProcessor(
      * nothing to report — so the existing fixtures keep their comments.
      */
     verifier?: VerifierFixture;
+    /**
+     * Answers a `gh` call before the default mock does (Issue #5843); return
+     * `undefined` to fall through.
+     */
+    ghInterceptor?: (args: string[]) => Promise<string> | undefined;
   },
 ): Promise<{
   captured: Captured;
@@ -811,6 +817,12 @@ async function runProcessor(
     ),
     crashHandling: opts?.crashHandling,
   });
+
+  if (opts?.ghInterceptor) {
+    const inner = deps.github.runGhCommand;
+    const intercept = opts.ghInterceptor;
+    deps.github.runGhCommand = (args) => intercept(args) ?? inner(args);
+  }
 
   if (opts?.recordFollowOn) {
     deps.infrastructure.recordPrFollowOn = (input) =>
@@ -4180,4 +4192,280 @@ Deno.test("processMergeConflict preserves resolution and repair replies on succe
     assertStringIncludes(comment, repair);
     assertEquals(captured.commitAndPushCalls, refused ? 0 : 1);
   }
+});
+
+// ---------------------------------------------------------------------------
+// Stale fleet approval after a resolved conflict (Issue #5843)
+// ---------------------------------------------------------------------------
+
+/** A review the stateful `gh` stand-in holds (Issue #5843). */
+interface FakeReview {
+  id: number;
+  state: string;
+  commit_id: string;
+  body: string;
+}
+
+/** What the stand-in holds for one run: reviews, dismissals and faults. */
+interface StaleApprovalState {
+  reviews: FakeReview[];
+  dismissals: { id: number; message: string }[];
+  /** Malformed dismissals the stand-in refused, each naming the fault. */
+  faults: string[];
+  calls: string[][];
+}
+
+/** The PR before the resolution: a fleet approval and a human approval. */
+function staleApprovalState(): StaleApprovalState {
+  return {
+    reviews: [
+      {
+        id: 31,
+        state: "APPROVED",
+        commit_id: "1".repeat(40),
+        body: `_${REVIEW_MARKER}._`,
+      },
+      { id: 32, state: "APPROVED", commit_id: "1".repeat(40), body: "LGTM" },
+    ],
+    dismissals: [],
+    faults: [],
+    calls: [],
+  };
+}
+
+/**
+ * Reads a dismissal's argv, or names what is wrong with it. A dismissal is
+ * `api -X PUT repos/org/repo/pulls/48/reviews/<id>/dismissals -f
+ * event=DISMISS -f message=<non-empty text>`.
+ */
+function readDismissal(args: string[]): { id: number; message: string } {
+  if (args[0] !== "api" || args[1] !== "-X" || args[2] !== "PUT") {
+    throw new Error(
+      `expected "api -X PUT", got "${args.slice(0, 3).join(" ")}"`,
+    );
+  }
+  const path = /^repos\/org\/repo\/pulls\/48\/reviews\/(\d+)\/dismissals$/
+    .exec(args[3] ?? "");
+  if (path === null) {
+    throw new Error(`expected a dismissal path, got "${args[3] ?? ""}"`);
+  }
+  const rest = args.slice(4);
+  const fields: string[] = [];
+  for (let i = 0; i < rest.length; i += 2) {
+    if (rest[i] !== "-f" || rest[i + 1] === undefined) {
+      throw new Error(`expected "-f <field>" at "${rest[i] ?? ""}"`);
+    }
+    fields.push(rest[i + 1]!);
+  }
+  if (fields.length !== 2) {
+    throw new Error(
+      `expected exactly event and message fields, got ${fields.length}`,
+    );
+  }
+  if (!fields.includes("event=DISMISS")) {
+    throw new Error(`expected event=DISMISS, got "${fields.join(" ")}"`);
+  }
+  const message = fields.find((f) => f.startsWith("message="))
+    ?.slice("message=".length) ?? "";
+  if (message.trim() === "") {
+    throw new Error("the dismissal carries no non-empty message");
+  }
+  return { id: Number(path[1]), message };
+}
+
+/**
+ * A stateful `gh` stand-in for the PR's reviews (Issue #5843). Reads answer the
+ * current review states, and a valid dismissal flips its review to DISMISSED. A
+ * malformed dismissal is recorded in `faults` and rejected. Every other call
+ * falls through to the default mock, including the PATCH and DELETE writes the
+ * processor makes on the comment thread.
+ */
+function staleApprovalGh(
+  state: StaleApprovalState,
+  failDismissal: boolean | { message: string; times: number } = false,
+  laggingHeads: string[] = [],
+) {
+  const lagging = [...laggingHeads];
+  let putsSeen = 0;
+  return (args: string[]): Promise<string> | undefined => {
+    if (args[0] !== "api") return undefined;
+    state.calls.push(args);
+    if (args.includes("-X") && args.some((a) => a.endsWith("/dismissals"))) {
+      let dismissal: { id: number; message: string };
+      try {
+        dismissal = readDismissal(args);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        state.faults.push(message);
+        return Promise.reject(new Error(message));
+      }
+      const review = state.reviews.find((r) => r.id === dismissal.id);
+      if (review === undefined) {
+        return Promise.reject(new Error(`no review ${dismissal.id}`));
+      }
+      putsSeen++;
+      if (failDismissal === true) return Promise.reject(new Error("HTTP 422"));
+      if (failDismissal !== false && putsSeen <= failDismissal.times) {
+        return Promise.reject(new Error(failDismissal.message));
+      }
+      review.state = "DISMISSED";
+      state.dismissals.push(dismissal);
+      return Promise.resolve("{}");
+    }
+    if (args[1] === "repos/org/repo/pulls/48") {
+      return Promise.resolve(`${lagging.shift() ?? "2".repeat(40)}\n`);
+    }
+    if (args[1] === "repos/org/repo/pulls/48/reviews") {
+      return Promise.resolve(
+        JSON.stringify([state.reviews.map((r) => ({ ...r }))]),
+      );
+    }
+    return undefined;
+  };
+}
+
+/** Each review as `id:state`, so a test asserts the final states at once. */
+const reviewStates = (reviews: FakeReview[]) =>
+  reviews.map((r) => `${r.id}:${r.state}`);
+
+Deno.test("processMergeConflict - a resolved conflict dismisses the stale fleet approval (Issue #5843)", async () => {
+  const state = staleApprovalState();
+  const { result } = await runProcessor(
+    makeInput(),
+    makeGitScript(),
+    undefined,
+    { ghInterceptor: staleApprovalGh(state) },
+  );
+  assert(result.ok);
+  assertEquals(result.value.merged, true);
+  assertEquals(state.faults, []);
+  assertEquals(reviewStates(state.reviews), ["31:DISMISSED", "32:APPROVED"]);
+  assertEquals(state.dismissals.map((d) => d.id), [31]);
+  assert(
+    state.dismissals[0]!.message.includes("merge-conflict repair"),
+    state.dismissals[0]!.message,
+  );
+});
+
+Deno.test("processMergeConflict - a PR read still at the pre-push head does not keep the stale approval (Issue #5843)", async () => {
+  // The approval is of 1111…, and GitHub's PR read still reports 1111… right
+  // after the verified push of the merge 2222….
+  const state = staleApprovalState();
+  const { result } = await runProcessor(
+    makeInput(),
+    makeGitScript(),
+    undefined,
+    { ghInterceptor: staleApprovalGh(state, false, ["1".repeat(40)]) },
+  );
+  assert(result.ok);
+  assertEquals(result.value.merged, true);
+  assertEquals(state.faults, []);
+  assertEquals(reviewStates(state.reviews), ["31:DISMISSED", "32:APPROVED"]);
+});
+
+Deno.test("processMergeConflict - a clean merge leaves the approval alone (Issue #5843)", async () => {
+  const state = staleApprovalState();
+  const { result } = await runProcessor(
+    makeInput(),
+    makeGitScript({ mergeCode: 0, unmergedAfterMerge: [] }),
+    undefined,
+    { ghInterceptor: staleApprovalGh(state) },
+  );
+  assert(result.ok);
+  assertEquals(
+    state.calls.filter((c) => c[1]?.startsWith("repos/org/repo/pulls/")),
+    [],
+  );
+  assertEquals(state.dismissals.length, 0);
+  assertEquals(reviewStates(state.reviews), ["31:APPROVED", "32:APPROVED"]);
+});
+
+Deno.test("processMergeConflict - a clean merge the agent repaired dismisses the stale fleet approval (Issue #5843)", async () => {
+  const state = staleApprovalState();
+  const { captured, result } = await runProcessor(
+    makeInput(),
+    makeGitScript({ mergeCode: 0, unmergedAfterMerge: [] }),
+    undefined,
+    {
+      ghInterceptor: staleApprovalGh(state),
+      verifier: async (verifyOpts) => {
+        const repaired = await verifyOpts.runRepairAgent({
+          round: 1,
+          maxRounds: 2,
+          failingCommand: "deno check lib/x.ts",
+          output: "TS2304: Cannot find name 'x'.",
+          mergedCommitSubjects: ["feat: add x"],
+        });
+        assert(repaired.ok, JSON.stringify(repaired));
+        return {
+          kind: "passed",
+          ran: ["deno check"],
+          leftToCi: [],
+          repairRounds: 1,
+        };
+      },
+    },
+  );
+  assert(result.ok, JSON.stringify(result));
+  assertEquals(captured.agentRuns, 1);
+  assertEquals(captured.commitAndPushCalls, 1);
+  assertEquals(state.faults, []);
+  assertEquals(reviewStates(state.reviews), ["31:DISMISSED", "32:APPROVED"]);
+  assertEquals(state.dismissals.map((d) => d.id), [31]);
+  assertStringIncludes(
+    state.dismissals[0]!.message,
+    "repair failing local checks",
+  );
+});
+
+Deno.test("processMergeConflict - a transient dismissal failure is retried and the stale approval ends DISMISSED (Issue #5843)", async () => {
+  const state = staleApprovalState();
+  const { result } = await runProcessor(
+    makeInput(),
+    makeGitScript(),
+    {},
+    {
+      ghInterceptor: staleApprovalGh(state, {
+        message: "HTTP 502",
+        times: 1,
+      }),
+    },
+  );
+  assert(result.ok);
+  assertEquals(result.value.merged, true);
+  assertEquals(state.faults, []);
+  assertEquals(
+    state.calls.filter((c) => c.some((x) => x.endsWith("/dismissals"))).length,
+    2,
+  );
+  assertEquals(reviewStates(state.reviews), ["31:DISMISSED", "32:APPROVED"]);
+  assertEquals(state.dismissals.map((d) => d.id), [31]);
+});
+
+Deno.test("processMergeConflict - a permanently failed dismissal (HTTP 422, not retried) is logged and does not fail the resolution (Issue #5843)", async () => {
+  const state = staleApprovalState();
+  const errors: string[] = [];
+  const logger = { ...makeSilentLogger() };
+  logger.warn = (message: string) => {
+    errors.push(message);
+  };
+  const { result } = await runProcessor(
+    makeInput(),
+    makeGitScript(),
+    { logger },
+    { ghInterceptor: staleApprovalGh(state, true) },
+  );
+  assert(result.ok);
+  assertEquals(result.value.merged, true);
+  assertEquals(state.faults, []);
+  // A permanent failure is not retried: exactly one dismissal PUT.
+  assertEquals(
+    state.calls.filter((c) => c.some((x) => x.endsWith("/dismissals"))).length,
+    1,
+  );
+  assertEquals(reviewStates(state.reviews), ["31:APPROVED", "32:APPROVED"]);
+  assert(
+    errors.some((m) => m.startsWith("Could not dismiss stale fleet approvals")),
+    JSON.stringify(errors),
+  );
 });

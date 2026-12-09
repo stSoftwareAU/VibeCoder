@@ -44,6 +44,12 @@ import {
   graftQueryForPr,
   withGraftContext,
 } from "./graft_context.ts";
+import {
+  assessRepairDelta,
+  dismissStaleApprovalsWithRetry,
+  failedClosedAssessment,
+  readPushedHead,
+} from "./repair_delta_review.ts";
 import { prTitleForGraftQuery } from "./pr_title_read.ts";
 import {
   getCiCheckRetryCount,
@@ -2738,6 +2744,45 @@ async function _processCiWithHeartbeat(
       },
       syncFn,
     );
+
+    // Issue #5843: a behaviour-bearing repair leaves the fleet reviewer's
+    // approval of the old head stale, and the ruleset keeps it. Dismiss it so
+    // the reviewer reviews the repair. A transient failure is retried with
+    // back-off before the warning; a final failure must not block the re-arm
+    // below, but it is logged loudly.
+    // SIMPLE-ON-PURPOSE: a CI fix that merged the base counts the base's changes, so classifies behavioural — upgrade when the processor records the merged base apart from the fix
+    try {
+      const assessment = beforeSha === undefined
+        ? failedClosedAssessment("the pre-repair head was not captured")
+        : await assessRepairDelta(
+          "ci",
+          processorDeps.workDir ?? "",
+          beforeSha,
+          "HEAD",
+          (args, options) => deps.git.runGitCommand(args, options ?? {}),
+        );
+      await dismissStaleApprovalsWithRetry({
+        repo,
+        prNumber,
+        kind: "ci",
+        assessment,
+        pushedHead: await readPushedHead(
+          processorDeps.workDir ?? "",
+          (args, options) => deps.git.runGitCommand(args, options ?? {}),
+        ),
+        gh: processorDeps.ghCommandFn ?? deps.github.runGhCommand,
+        log: (message) => logger.info(message),
+      });
+    } catch (error) {
+      logger.warn(
+        "Could not dismiss stale fleet approvals after a CI repair; the approval stands, so the PR can merge before /review-fleet-prs reviews the repair (Issue #5843)",
+        {
+          repo,
+          prNumber,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      );
+    }
 
     const fleet = [...(processorDeps.fleetLogins ?? [])];
     const login = (processorDeps.githubUser ??
