@@ -1,18 +1,24 @@
 /**
- * Tests for dependabot_alerts.ts — open high/critical Dependabot alerts
- * fetcher (Issue #3392, part of #3386).
+ * Tests for dependabot_alerts.ts — open Dependabot alerts fetcher at every
+ * documented severity (Issue #3392, part of #3386; widened by Issue #5717).
  *
  * Every test exercises the real functions against an injected `gh` runner —
  * no filesystem, no network. The load-bearing behaviours are pinned:
  *
- *   - a mixed-severity fixture returns ONLY high/critical (filter regression
- *     guard),
+ *   - a mixed-severity fixture keeps low, medium, high and critical, in order,
+ *   - an unrecognised severity is a hard error naming the alert, never a
+ *     dropped alert (fail-closed),
  *   - a paginated fixture returns every page (truncation guard),
  *   - 403/404 fixtures return `feed-unavailable` — NOT an empty `alerts`
  *     list and NOT a thrown hard error (the one mode this issue forbids).
  */
 
-import { assert, assertEquals, assertNotEquals } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertNotEquals,
+  assertStringIncludes,
+} from "@std/assert";
 import {
   buildDependabotAlertsArgs,
   type DependabotAlert,
@@ -70,7 +76,7 @@ function throwingRunner(message: string): GhApiRunner {
 // buildDependabotAlertsArgs
 // ---------------------------------------------------------------------------
 
-Deno.test("buildDependabotAlertsArgs - targets open high/critical with pagination", () => {
+Deno.test("buildDependabotAlertsArgs - targets open alerts at every severity with pagination", () => {
   const args = buildDependabotAlertsArgs("stSoftwareAU/VibeCoder");
   assertEquals(args[0], "api");
   const path = args[1] ?? "";
@@ -79,7 +85,7 @@ Deno.test("buildDependabotAlertsArgs - targets open high/critical with paginatio
     "endpoint path present",
   );
   assert(path.includes("state=open"), "filters to open alerts");
-  assert(path.includes("severity=high,critical"), "filters to high/critical");
+  assert(!path.includes("severity="), "sends no server-side severity filter");
   assert(path.includes("per_page=100"), "requests the max page size");
   assert(args.includes("--paginate"), "follows every page");
 });
@@ -108,16 +114,57 @@ Deno.test("parseHttpStatus - null when no status present", () => {
 // normaliseDependabotAlerts
 // ---------------------------------------------------------------------------
 
-Deno.test("normaliseDependabotAlerts - filters mixed severities to high/critical", () => {
+Deno.test("normaliseDependabotAlerts - keeps low, medium, high and critical in order", () => {
   const raw = [
     rawAlert(1, "low", "a"),
-    rawAlert(2, "high", "b"),
-    rawAlert(3, "moderate", "c"),
+    rawAlert(2, "medium", "b"),
+    rawAlert(3, "high", "c"),
     rawAlert(4, "critical", "d"),
   ];
   const alerts = normaliseDependabotAlerts(raw);
-  assertEquals(alerts.map((a) => a.number), [2, 4]);
-  assertEquals(alerts.map((a) => a.severity), ["high", "critical"]);
+  assertEquals(alerts.map((a) => a.number), [1, 2, 3, 4]);
+  assertEquals(alerts.map((a) => a.severity), [
+    "low",
+    "medium",
+    "high",
+    "critical",
+  ]);
+});
+
+/** The thrown message of `fn`, or null when it does not throw. */
+function thrownMessage(fn: () => unknown): string | null {
+  try {
+    fn();
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+Deno.test("normaliseDependabotAlerts - an unrecognised severity throws, naming the alert and value", () => {
+  const message = thrownMessage(() =>
+    normaliseDependabotAlerts([
+      rawAlert(1, "high", "a"),
+      rawAlert(3, "moderate", "c"),
+    ])
+  );
+  assert(message !== null, "an unrecognised severity must throw");
+  assertStringIncludes(message, "#3");
+  assertStringIncludes(message, '"moderate"');
+  assertStringIncludes(message, "unrecognised severity");
+
+  // Control: the same list without the unrecognised entry normalises fine.
+  const kept = normaliseDependabotAlerts([rawAlert(1, "high", "a")]);
+  assertEquals(kept.map((a) => a.number), [1]);
+});
+
+Deno.test("normaliseDependabotAlerts - an empty severity throws, naming the alert and value", () => {
+  const message = thrownMessage(() =>
+    normaliseDependabotAlerts([rawAlert(5, "", "x")])
+  );
+  assert(message !== null, "an empty severity must throw");
+  assertStringIncludes(message, "#5");
+  assertStringIncludes(message, 'unrecognised severity ""');
 });
 
 Deno.test("normaliseDependabotAlerts - maps every field", () => {
@@ -192,7 +239,7 @@ Deno.test("normaliseDependabotAlerts - throws on non-array (never a silent empty
 // fetchDependabotAlerts — outcomes
 // ---------------------------------------------------------------------------
 
-Deno.test("fetchDependabotAlerts - returns filtered high/critical alerts", async () => {
+Deno.test("fetchDependabotAlerts - returns low, high and critical alerts", async () => {
   const seen = { args: [] as string[] };
   const runner = fixedRunner(
     [
@@ -205,9 +252,22 @@ Deno.test("fetchDependabotAlerts - returns filtered high/critical alerts", async
   const result = await fetchDependabotAlerts("o/r", runner);
   assertEquals(result.kind, "alerts");
   if (result.kind !== "alerts") throw new Error("unreachable");
-  assertEquals(result.alerts.map((a) => a.number), [2, 3]);
+  assertEquals(result.alerts.map((a) => a.number), [1, 2, 3]);
   // Confirms the built args reached the runner (the pagination mechanism).
   assert(seen.args.includes("--paginate"));
+});
+
+Deno.test("fetchDependabotAlerts - an unrecognised severity is an error, not a dropped alert", async () => {
+  const result = await fetchDependabotAlerts(
+    "o/r",
+    fixedRunner([
+      rawAlert(1, "high", "a"),
+      rawAlert(2, "moderate", "b"),
+    ]),
+  );
+  assertEquals(result.kind, "error");
+  if (result.kind !== "error") throw new Error("unreachable");
+  assertStringIncludes(result.error, "unrecognised severity");
 });
 
 Deno.test("fetchDependabotAlerts - empty feed returns empty alerts list", async () => {

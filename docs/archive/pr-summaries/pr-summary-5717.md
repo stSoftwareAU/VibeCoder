@@ -1,61 +1,40 @@
-# PR Summary — Issue #5717: non-regression qualification in the fleet Rust template
+# PR Summary — Issue #5717: Dependabot alert feed covers low and medium severity; audit templates re-run when a draft is marked ready
 
 ## Summary
 
-The fleet `cargo-audit` workflow template
-(`worker/deno/lib/workflow_definitions.ts`) ran plain `cargo audit` on every
-pull request. In a Rust fleet repository, any advisory already on the base
-branch therefore failed every PR, even when no upgrade was possible. That breaks
-the owner's 3 December rule: "The PRs should not be failing if there's no viable
-upgrade".
+The Dependabot alert feed (`worker/deno/lib/alert_feeds/dependabot_alerts.ts`)
+asked GitHub only for `severity=high,critical` and dropped any other severity in
+code. Criterion 2 of the issue requires tracking "including low/medium
+severity", and the issue names this feed as one that "only normalises
+high/critical alerts".
 
-On a pull request with a committed `Cargo.lock`, the template now:
+This PR changes that:
 
-- checks out the base commit beside the candidate;
-- scans both lockfiles with `cargo audit --json`;
-- keys each finding as `<advisory> <crate>@<version> via <parent> -> <child>`,
-  once per dependency edge on a path that reaches the affected crate, directly
-  or transitively. The edges are read from `Cargo.lock` by a POSIX `awk`. A
-  package is identified by name, version and source (a git revision included),
-  as `cargoExposure` does: crates.io's default index is printed as nothing and
-  any other source in parentheses. The repository's own crates (no `source`) are
-  keyed by name alone, and an affected crate no package reaches is keyed
-  `via none`;
-- fails on any key the base lacks, so a new advisory, crate version, dependent,
-  new path from a package that already reached the crate, or a dependent whose
-  source or git revision changed, fails as new or increased exposure;
-- fails closed on a failed or unreadable scan: an exit other than 0 or 1, JSON
-  without the expected fields, or an exit status that disagrees with the
-  findings. It also fails closed on a lockfile with findings whose dependency
-  graph it cannot read (a missing package, a repeated package, a dangling or
-  ambiguous dependency);
-- passes an advisory already on the base with the same crate version and
-  dependency edges, listing it in the step summary as existing exposure, not a
-  clean scan.
+- The fetcher now requests every open alert (`state=open&per_page=100`,
+  paginated) and keeps the four severities GitHub documents for Dependabot: low,
+  medium, high and critical.
+- An alert with any other severity, an empty one included, is now a hard feed
+  error naming the alert number and the value. Before, it was silently dropped.
+  This follows criterion 1: "malformed results ... errors fail closed".
+- The `alert-feed` idle task (`alert_feed_template.ts`) files medium and low
+  alerts as `alert-feed` + `severity:medium` / `severity:low` issues, with their
+  own emoji (🟡 / 🔵). It still skips an alert that an open advisory tracking
+  issue already covers.
+- The code-scanning feed is unchanged and stays high/critical.
+- The prompt, the enable-feed issue text and every doc that described the
+  Dependabot feed as high/critical only are updated.
+- The fleet `cargo-audit`, `npm-audit` and `java-dependency-check` workflow
+  templates, and VibeCoder's own `.github/workflows/cargo-audit.yml`, now list
+  `types: [opened, synchronize, reopened, ready_for_review]`. GitHub's default
+  types leave out `ready_for_review`, so a pull request opened as a draft and
+  later marked ready kept only its draft-time advisory result. Now it gets a
+  fresh audit when it becomes release-bound, unchanged lockfile included
+  (criterion 1).
 
-A scheduled run of the `audit` job, and a repository with no committed
-`Cargo.lock`, still run plain `cargo audit`, which reports every advisory.
-
-A new scheduled `track` job, the only job with `issues: write` (the pull request
-job stays read-only), reconciles one tracking issue per advisory and crate under
-VibeCoder's `vibe-advisory-track` marker: it files, updates (once, not on every
-run), closes a duplicate into the oldest issue, and closes an issue whose
-advisory is gone. It assesses each fix before it promotes anything: an issue is
-`actionable` (with one promotion comment) only when a patched version that
-`cargo audit` lists is published and not yanked in the crates.io sparse index
-and is semver-compatible with every affected resolved version. No listed patched
-version, or none that is compatible and not yanked, is `deferred`. A missing or
-unreadable patched list, a range the template cannot read, or an index that does
-not answer is `unknown`, kept apart from `deferred`: the issue is created if
-absent, an existing one is left as it is, and the run fails. An advisory-named
-fix is not held back by the minimum dependency age (Issue #5878). It trusts only
-issues by the workflow's own author, and changes nothing when the scan fails or
-is unreadable. `docs/ADVISORY-LIFECYCLE.md` describes
-both in place of the old "still runs plain `cargo audit`" line.
-
-Earlier merged PRs (#5765, #5782, #5794, #5795, #5805, #5874) delivered
-VibeCoder's own qualification gate, the tracker, fix suitability and yanked-pin
-retention. Every criterion remains partial (see below).
+Earlier merged PRs (#5765, #5782, #5794, #5795, #5805, #5874, #5881) delivered
+VibeCoder's qualification gate, the tracker, fix suitability, yanked-pin
+retention and the fleet Rust template. Several criteria remain partial (see
+below).
 
 Part of #5717.
 
@@ -63,82 +42,80 @@ Part of #5717.
 
 ### Intent and Rationale
 
-- Fleet repositories cannot run VibeCoder's `advisory-qualify`. Repository
-  Isolation forbids a cross-repo shared action for a gate, so the template does
-  the comparison itself with the tools a runner already has (`cargo-audit`,
-  `jq`, `awk`, `comm`).
-- `cargo audit --json` is structured output. Its exit codes were observed on
-  cargo-audit 0.22.2: 0 clean, 1 with findings, 2 with empty stdout for a
-  missing or unparsable lockfile. Anything else fails closed.
+- Widening the existing feed reuses its fetcher, fingerprint dedup and
+  advisory-tracker skip, as the issue asks ("extend, not duplicate"). No second
+  low/medium path is added.
+- The server-side severity filter is dropped, not extended to four values. A
+  severity GitHub adds later then reaches the in-code check and fails loudly,
+  instead of never being fetched.
 
 ### Essential Design Decisions
 
-- **Edge-aware and source-aware.** Exposure includes every dependency edge on a
-  path to the affected crate, so a new dependent or a new path fails, as
-  `advisory-qualify`'s reverse-reachable edge set requires. Packages are keyed
-  by name, version and source, so a changed git revision or registry is new
-  exposure, and a dependency that names no single package fails closed. The
-  `cargoExposure` instance checksum is not compared: Cargo itself refuses a
-  registry package whose checksum differs, and git packages carry none.
-- **The pull request job does not judge fix suitability or minimum age.** The
-  base-exposure pass does not depend on whether a fix exists. This matches
-  VibeCoder's own gate today, because no remediation deadline is defined, so no
-  fix is "due". Tracking is the `track` job's: it records the patched versions
-  `cargo audit` lists and verifies a fix before promoting (published, not
-  yanked, compatible with every affected resolved version; state `actionable`),
-  with `deferred` for no such fix and `unknown` for an unreadable patched list or
-  an index that does not answer. It applies no minimum age to an advisory-named
-  fix. It runs weekly with the schedule, so a newly disclosed advisory is
-  tracked at the next scheduled run, not at the pull request.
-- **No committed `Cargo.lock`, so no comparison.** Plain `cargo audit` generates
-  a lockfile in that case (observed: exit 0 in a `Cargo.toml`-only crate). The
-  step keeps that behaviour rather than generating base and candidate lockfiles
-  itself. A nested `base/` checkout inside a Cargo workspace root can make Cargo
-  refuse the nested package.
-- VibeCoder's own `.github/workflows/cargo-audit.yml` is unchanged. The
-  repository has no `Cargo.lock`, so its steps never run.
+- **One unrecognised severity fails the whole Dependabot result**
+  (`kind:
+  "error"`, and the wrapper ends `ok:false`), so that run files no
+  Dependabot issue at all. This is the fail-closed reading of criterion 1,
+  chosen over filing the valid alerts and dropping the odd one.
+- **Low and medium `alert-feed` issues carry no pickup label**, only
+  `alert-feed` + `severity:*`, as high and critical ones already did. No agent
+  run starts on them automatically. They wait for the normal label-driven
+  `work-on` pickup, so widening the feed spends no agent tokens by itself.
+- **Drafts are still audited, not skipped.** The fleet templates have no
+  aggregating `gate` job like VibeCoder's `quality.yml`. A job skipped with
+  `if: !draft` reports success to a required check, which auto-merge could act
+  on before the ready-time run starts. Auditing drafts costs CI minutes only.
+- **The code-scanning feed stays high/critical.** The issue's low/medium
+  requirement concerns dependency advisories; code-scanning severities are a
+  different scale.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@c6c89d8b82ea — since
+- Intent revalidation: review — reviewed main@0079321d5b54 — since
   2026-12-01T18:58:25Z (issue opened) — 7 overlapping, 0 cited by an owner, 2
-  delivered by this issue — INCOMPLETE: `commands/notify_audit_failure.ts` is
-  not a file at that path on main and no commit since the issue was opened
-  touched it, so it was not checked. **Classification: partially superseded.**
-  #5765 and #5805 (this issue) delivered earlier parts. #5752, #5755 and #5873
-  (Issue #5751) moved minimum age to selection time. None of the listed commits
-  touched `worker/deno/lib/workflow_definitions.ts`. The notifier lives at
-  `worker/deno/commands/notify_audit_failure.ts`, which this diff does not
-  touch.
-- cargo-audit's behaviour was observed on 0.22.2 (the pinned
-  `CARGO_AUDIT_VERSION`) against a lockfile holding `smallvec 1.6.0`
-  (RUSTSEC-2021-0003). `worker/deno/tests/fixtures/cargo_audit/` holds those
-  real JSON outputs. The fake `cargo` in the test mirrors that observed
-  contract.
-- `lock_dependents` (before it printed edges) was run against a real
-  `Cargo.lock` generated by `cargo generate-lockfile` (`demo` →
-  `parking_lot_core 0.8.0` → `smallvec 1.6.0`). It printed `demo` and
-  `parking_lot_core@0.8.0`, and exited 2 for a crate the lockfile lacks. It now
-  prints the edges of that walk. That run used mawk; GitHub's Ubuntu runners use
-  their own `awk`, and the script uses POSIX awk only.
+  delivered by this issue — INCOMPLETE. **Classification: partially
+  superseded.**
+  - #5765, #5805 and #5881 (this issue) delivered earlier parts.
+  - #5752 and #5755 (Issue #5751) moved minimum age to selection time.
+  - The worker did not check two files, so I checked them with
+    `gh api "repos/stSoftwareAU/VibeCoder/commits?sha=main&since=2026-12-01T18:58:25Z&path=…"`.
+    `worker/deno/commands/notify_audit_failure.ts` was touched only by #5765
+    (this issue). `worker/deno/lib/quarantine_exemption.ts` was touched only by
+    #5876, the superseding 9 December clarification itself.
+  - `INTENT.md` has no commits since then.
+  - No listed commit contradicts widening the feed.
+- GitHub's REST Dependabot alerts API documents `security_advisory.severity` as
+  `low`, `medium`, `high` or `critical`. The fixtures use that shape. No live
+  alert feed was queried in this run.
 - No owner comment supplies numerical remediation deadlines, so none is added.
 
 ## Evidence
 
-Backend and CI-template change only; there are no UI files.
+Backend, prompt and docs change only; there are no UI files.
 
 ```mermaid
 flowchart TD
-    E{event} -->|schedule| P[plain cargo audit: every advisory]
-    E -->|pull_request| L{Cargo.lock committed?}
-    L -->|no| P
-    L -->|yes| S["cargo audit --json on candidate,<br/>and on base/Cargo.lock if present"]
-    S -->|exit not 0/1, unreadable JSON,<br/>unreadable graph| F[fail closed]
-    S --> K["key: advisory crate@version<br/>via each parent -> child edge"]
-    K --> C{key not on base?}
-    C -->|yes| N[fail: new or increased exposure]
-    C -->|no| T[pass: listed as existing exposure]
+    G["gh api dependabot/alerts?state=open (paginated)"] --> N{severity}
+    N -->|low / medium / high / critical| T{covered by an open<br/>vibe-advisory-track issue?}
+    N -->|anything else, or empty| E["kind: error → wrapper ok:false,<br/>nothing filed"]
+    T -->|yes| S[skipped, tracker number noted]
+    T -->|no| F{fingerprint already open?}
+    F -->|yes| K[skipped]
+    F -->|no| I["alert-feed + severity:&lt;level&gt; issue"]
 ```
+
+- Six changed fetcher tests were run against main's `dependabot_alerts.ts`, with
+  the tests kept: `FAILED | 22 passed | 6 failed`. At head the same file passes.
+- Targeted run at head:
+  `deno test -A lib/alert_feeds/dependabot_alerts_test.ts tests/alert_feed_template_test.ts tests/alert_feed_dedup_test.ts tests/alert_fingerprint_grammar_test.ts tests/alert_issue_body_untrusted_fence_test.ts tests/alert_feed_enable_issue_test.ts`
+  gave `ok | 111 passed | 0 failed`.
+- `./quality.sh < /dev/null` on the code head (before this summary was added):
+  exit 0, `Result: PASSED (with skipped checks)`. Config integration and checkov
+  were skipped because their tools are not installed in this container.
+- New `worker/deno/tests/audit_template_ready_for_review_5717_test.ts`: run
+  against the pre-change `workflow_definitions.ts` and `cargo-audit.yml`, with
+  the test kept, it gave `FAILED | 3 passed | 4 failed`. The 3 that pass are the
+  no-draft-skip guards. At head it passes 7 of 7.
+- Issue numbers this diff adds as provenance: #5717 (this issue).
 
 ## Acceptance Criteria
 
@@ -147,204 +124,174 @@ flowchart TD
 - **partial** — Use complete inventories and fresh advisory data on every
   release-bound non-draft PR (unchanged lockfiles included). Migrate VibeCoder's
   own audit workflow and reusable fleet patterns — evidence:
-  `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: a candidate scan error fails closed`,
-  `.github/workflows/advisory-qualification.yml` — reviewer: partial — reason:
-  VibeCoder's own workflows are migrated and the fleet `cargo-audit` template
-  fails closed, but the fleet `npm-audit` template still runs
-  `npm audit --audit-level=high`, `deno-quality` has no audit, and `cargo-audit`
-  has no draft filter.
+  `.github/workflows/advisory-qualification.yml`,
+  `.github/workflows/cargo-audit.yml`,
+  `worker/deno/tests/audit_template_ready_for_review_5717_test.ts::Issue #5717: cargo-audit audits a draft afresh when it is marked ready`,
+  `worker/deno/lib/alert_feeds/dependabot_alerts_test.ts::fetchDependabotAlerts - an unrecognised severity is an error, not a dropped alert`
+  — reviewer: partial — reason: a draft marked ready is now audited afresh by
+  `cargo-audit` and `npm-audit`. The reviewer named `java-dependency-check` as
+  having the same gap, and it was given the same fix afterwards (not
+  re-reviewed). Still outstanding:
+  - the `npm-audit` template still runs a plain `npm audit --audit-level=high`,
+    which is not structured, not fix-aware, not compared with the base, and
+    ignores low/medium;
+  - there is no Deno fleet audit template; `deno-quality` has no audit step.
 - **partial** — File/reconcile one deduplicated issue per canonical upstream
   advisory and affected dependency in each affected repo, including low/medium
   severity and confirmed no-fix cases — evidence:
-  `worker/deno/tests/advisory_track_test.ts` (earlier PRs),
-  `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: unchanged exposure with no published fix is tracked by one new deferred issue`,
-  `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: a repeated observation keeps the one issue unchanged and files no second`
-  — reviewer: partial — reason: VibeCoder and the fleet Rust template file and
-  dedupe issues, but the Dependabot feed is not widened to low/medium, the fleet
-  template tracks every severity cargo-audit reports without judging severity,
-  and a retained yanked crate is printed, not filed.
+  `worker/deno/tests/alert_feed_template_test.ts::alert-feed runTask - medium and low Dependabot alerts → one issue each, severity:medium / severity:low`,
+  `worker/deno/lib/alert_feeds/dependabot_alerts_test.ts::normaliseDependabotAlerts - keeps low, medium, high and critical in order`
+  — reviewer: partial — reason: low/medium alerts are now filed. Still
+  outstanding:
+  - the Dependabot feed files per-alert `alert-feed` issues, not lifecycle
+    tracking issues, so a tracker filed later can duplicate them;
+  - ecosystems other than npm/Rust are never matched to a tracker;
+  - a retained yanked crate is printed, not filed.
 - **partial** — No available fix: report and create/update tracked issue, keep
   it open, defer repair execution with a recheck date — evidence:
-  `worker/deno/tests/advisory_track_test.ts` (earlier PRs) — reviewer: partial —
-  reason: defer, recheck, promote and close-on-fresh-evidence are tested on
-  VibeCoder, and the fleet Rust template defers, promotes and closes (no dated
-  recheck: it reassesses every scheduled run), but active-exploitation
-  escalation and safe removal/replacement proposals are not implemented, and no
-  fleet repository has a Deno or npm lifecycle.
+  `worker/deno/tests/advisory_lifecycle_test.ts` (earlier PRs) — reviewer:
+  partial — reason: defer, promote, escalate and close-on-fresh-evidence exist
+  only for VibeCoder's OSV tracker (and the fleet Rust `track` job).
+  `alert-feed` issues have no deferred state, recheck date or promotion, and
+  fleet Deno/npm repositories have no lifecycle.
 - **partial** — Tests: repeated observations dedup, cross-feed aliases,
   unfixable finding passes advisory qualification but files issue — evidence:
-  `worker/deno/tests/cargo_audit_template_5717_test.ts` — reviewer: partial —
-  reason: no demonstration on a representative Deno/Rust fleet repository, no
-  Deno fleet coverage, no test that unrelated PRs merge while the issue stays
-  open, and the awk was run under mawk only.
+  `worker/deno/tests/cargo_audit_template_5717_test.ts`,
+  `worker/deno/tests/audit_template_ready_for_review_5717_test.ts`,
+  `worker/deno/lib/alert_feeds/dependabot_alerts_test.ts::normaliseDependabotAlerts - an unrecognised severity throws, naming the alert and value`
+  — reviewer: partial — reason: no demonstration on VibeCoder or on a
+  representative Deno/Rust fleet repository, no test that unrelated PRs merge
+  while the issue stays open, and no Deno fleet coverage.
 - **partial** — A published patched version is not necessarily a suitable fix —
   evidence: `worker/deno/tests/advisory_fix_suitability_test.ts` (earlier PRs) —
-  reviewer: partial — reason: VibeCoder's commands judge age, compatibility and
-  the security-fix exemption; the fleet `cargo-audit` template's pull request
-  job judges neither fix suitability nor minimum age; its scheduled `track` job
-  promotes only a published, non-yanked, semver-compatible patched version
-  (`worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: a fix that is yanked, incompatible or unpublished is not suitable`,
-  `::Issue #5717: an unknown fix is tracked separately, fails the run and never promotes or edits an issue`)
-  and applies no age to an advisory-named fix. Compatibility is the semver
-  rule, not Cargo's resolver, and the parent constraints of the resolved graph
-  are not read.
+  reviewer: partial — reason: VibeCoder's own commands judge suitability. The
+  fleet `cargo-audit` pull request job judges neither fix suitability nor
+  minimum age, its compatibility check is the semver rule rather than Cargo's
+  resolver, and npm/Deno have no equivalent.
 - **partial** — First reconcile the standards and agree any numerical
   remediation deadlines with the owner — evidence: `CODING-STANDARDS.md`,
   `docs/ADVISORY-LIFECYCLE.md` — reviewer: partial — reason: the standards are
-  reconciled, but no numerical remediation deadline has been agreed with the
-  owner, and none is invented.
+  reconciled, but no owner comment sets a numerical remediation deadline, and
+  none is invented.
 - **partial** — Non-regression qualification is mandatory, not merely a
-  recommendation — evidence:
-  `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: a new path from a package that already reaches the crate fails`,
-  `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: unchanged exposure on the base passes as existing exposure`
-  — reviewer: partial — reason: the fleet Rust template now compares
-  reverse-reachable dependency edges by name, version and source, and its
-  scheduled `track` job tracks the unchanged exposure it passes, but it does not
-  fail a new too-young or yanked version with no advisory, never checks for a
-  due suitable fix, and has no Deno or npm fleet equivalent.
+  recommendation — evidence: `worker/deno/tests/advisory_qualify_test.ts`
+  (earlier PRs), `worker/deno/tests/cargo_audit_template_5717_test.ts` —
+  reviewer: partial — reason: still outstanding:
+  - the fleet Rust template does not fail a newly introduced too-young or yanked
+    version with no advisory, and never checks for a due suitable fix;
+  - the `npm-audit` template fails on unchanged existing exposure;
+  - Deno has no fleet equivalent;
+  - "unrelated PRs merge" is not demonstrated.
+- **unrequested** — doc rewording in `docs/SECURITY-TREE-SWEEP.md` and
+  `worker/deno/lib/alert_feeds/alert_feed_enable_issue.ts` — reviewer:
+  unrequested — reason: the reviewer traced both to criterion 2. Each sentence
+  said the feed holds high/critical alerts only, which this change makes false
+  for Dependabot.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — Never Fail Silently: inside `audit_keys`, which runs in a
-  command substitution where `set -e` is off, the `jq` findings assignment and
-  the key-printing `printf | sed` went unchecked — evidence:
-  `worker/deno/lib/workflow_definitions.ts` (`audit_keys`) — reason: fixed in
-  this diff; each now ends `|| return 1`, with a comment saying why.
-- **violation** — twinned rule: the awk `lock_dependents` restates
-  `cargoExposure`'s reverse-reachable edge set with no test that fails when they
-  disagree — evidence: `worker/deno/lib/workflow_definitions.ts`,
-  `worker/deno/lib/cargo_lock_inventory.ts` — reason: fixed in this diff by "the
-  template's dependency edges match advisory-qualify's cargoExposure" and "the
-  template's edges match cargoExposure for non-default sources", which feed
-  registry and git-sourced lockfiles to both and compare the edges. Only the
-  default crates.io index is abbreviated to nothing; no other source is dropped.
-- **violation** — every outcome of an added branch needs a test: transitive
-  reach, the ambiguous bare-name refusal and `via none` were unreached —
-  evidence: `worker/deno/tests/cargo_audit_template_5717_test.ts` — reason:
-  fixed in this diff (an earlier review round).
-- **violation** — the load-bearing `EVENT_NAME` expression was not validated —
-  evidence: `worker/deno/tests/cargo_audit_template_5717_test.ts` — reason:
-  fixed in this diff by "the audit step receives the event name" (an earlier
-  review round).
-- **clean** — reviewer-checked:
-  - POSIX awk (a `function` after `END` is valid) and bash/BSD shell
-    portability;
-  - a test for every branch outcome, no "how" or dummy tests;
-  - Australian English in new prose; comments and `docs/ADVISORY-LIFECYCLE.md`
-    match the code;
-  - any `SIMPLE-ON-PURPOSE:` marker is one line with an "upgrade when" condition
-    (the head's cargo-audit template carries none).
+- **clean** — The reviewer found no violation. Areas checked:
+  - Australian English;
+  - fail loud: an unrecognised severity throws and reaches `ok:false`;
+  - docs owed by the change: a grep found every remaining "high/critical" hit is
+    code scanning;
+  - the new members `low` and `medium` are listed in the prompt, the
+    IDLE-TASK-FRAMEWORK row and the emoji map;
+  - new-case text re-read: titles and bodies print the severity as data;
+  - the shared helper's only production caller, `alert_feed_template.ts`, is
+    tested through `runTask`;
+  - the `severity:` label prefix is allowed by `worker_label_guard.ts`;
+  - failure-reason tests assert the cause text;
+  - no persisted-shape change, since the fingerprint is unchanged;
+  - no dummy or "how" tests, no absent named tests, no stub change;
+  - "Check where you insert" (`SEVERITY_EMOJI` under its rewritten doc comment).
+
+  Every edited test expectation fails without the code it names. Optional notes,
+  not chased:
+  - `AlertSeverity` is repeated in `alert_feed_template.ts`, kept aligned by
+    `deno check`;
+  - the 40-char slice can drop the closing quote;
+  - the existing "high/critical alerts present" test title.
+- **clean** — A second dispatch, over the `ready_for_review` diff, found no
+  violation. Areas checked:
+  - Australian English;
+  - one owner for `PULL_REQUEST_AUDIT_TYPES`. The review saw its `cargo-audit`
+    and `npm-audit` uses; the `java-dependency-check` use was added afterwards,
+    at the spec reviewer's request, and was not re-reviewed;
+  - VibeCoder's own `cargo-audit.yml` holds a twinned list that YAML cannot
+    import, pinned by a test against the same literal;
+  - tests assert parsed YAML;
+  - red/green: the type-list tests are red before the change, and the
+    no-draft-skip tests are guards;
+  - the doc comment gives the reason, and `docs/ADVISORY-LIFECYCLE.md` is
+    updated;
+  - no `pull_request_target`, and permissions are unchanged.
+
+  It made two optional notes, and both were acted on. The guard now checks every
+  job and step `if` for `draft`, and the doc sentences moved into their own
+  bullet.
 
 ## Test Plan
 
-- New: `worker/deno/tests/cargo_audit_template_5717_test.ts`. It parses the real
-  rendered `cargo-audit` template and runs its "Audit dependencies" step, and
-  its "Track advisories" step, under bash, with a fake `cargo` (and, for
-  tracking, a stateful fake `gh` and a fake `curl` serving the crates.io sparse
-  index) on `PATH`
-  built from observed cargo-audit 0.22.2 output. It covers:
-  - existing base exposure passing;
-  - new exposure against a clean base;
-  - increased exposure naming only the new advisory;
-  - a new direct and a new transitive dependent failing;
-  - a new edge `app -> smallvec` from a package that already reached `smallvec`
-    through `mid` failing, naming only the new edge;
-  - a dependent with the same name and version whose git revision changed
-    failing, with a same-revision control passing, and the same change of source
-    between git and crates.io failing; `cargoExposure`'s tokens differ for the
-    git case too;
-  - the template's edges equalling `cargoExposure`'s for registry and
-    git-sourced lockfiles (only the default crates.io index is abbreviated);
-  - a repeated package, an ambiguous bare-name dependency and a finding from a
-    source the lockfile lacks failing closed;
-  - bumping the repository's own crate passing, and dropping a dependent
-    passing;
-  - an affected crate keyed `via none`;
-  - a PR adding the lockfile;
-  - candidate and base scan errors;
-  - unreadable, inconsistent and field-less JSON, with a passing control;
-  - unreadable and dangling dependency graphs failing closed;
-  - remediation, and both lockfiles clean;
-  - scheduled and lockless runs taking plain `cargo audit`;
-  - the base checkout step's settings, and the rendered `EVENT_NAME`;
-  - tracking, asserted on the resulting issues (number, state, body marker,
-    comments) held by the stateful fake GitHub boundary, which validates the
-    repository flag, verbs, flags, bodies and an open issue to edit, comment on
-    or close, applies creates, edits, comments and closes, and rejects the
-    rest: unchanged no-fix exposure creating one `deferred` issue; the same scan
-    repeated leaving the issue as it was; a verified compatible fix promoting
-    the same issue to `actionable` once with one comment, then settling; a
-    yanked-only or incompatible-major-only fix staying `deferred`, a
-    re-published fix promoting and a later yank returning to `deferred`; a
-    missing patched list, an unreadable range and an index that does not answer
-    each being `unknown` (created if absent, never edited, never promoted, run
-    failing); duplicates closing into the oldest issue; a fixed advisory
-    closing its issue while another ecosystem's tracker and a foreign author's
-    issue stay open; a foreign author's marker not standing in for the tracker;
-    a write GitHub rejects failing the step and changing no issue; the fake
-    rejecting malformed invocations; a failed scan, unreadable result and unsafe
-    crate name changing no issue;
-  - only the scheduled `track` job holding `issues: write`.
-- Required-check guidance:
-  `worker/deno/tests/required_status_check_guidance_test.ts` asserts
-  `checkNamesFromWorkflow` leaves out a job whose `if:` limits it to `schedule`,
-  and that the cargo-audit template's guidance lists only `Cargo Audit / audit`,
-  not the scheduled `track` job.
-- Fixtures: `worker/deno/tests/fixtures/cargo_audit/vulnerable_smallvec.json`
-  and `worker/deno/tests/fixtures/cargo_audit/clean.json`, captured from real
-  cargo-audit 0.22.2 runs.
-- Red on base: the base template has no "Audit dependencies" step, so every
-  behaviour test fails against `main`'s
-  `worker/deno/lib/workflow_definitions.ts`.
-- Ran
-  `deno task test:unit tests/cargo_audit_template_5717_test.ts
-  tests/workflow_template_audit_conformance_test.ts
-  tests/workflow_definitions_test.ts tests/issue_4683_cargo_install_pins_test.ts
-  tests/setup_workflow_sync_test.ts`
-  `tests/required_status_check_guidance_test.ts` on the working tree of the PR
-  #5881 review-fix that follows `8e76c162b`: 220 passed, 0 failed. `deno lint` and `deno fmt --check` on the two changed
-  TypeScript files, and `markdownlint-cli2` on `docs/ADVISORY-LIFECYCLE.md`, are
-  clean.
-- Red on the previous head: with `7eed69592`'s template, "a dependent whose git
-  revision changes is new exposure, as in cargoExposure" fails (the run exits 0,
-  passing the changed revision as existing exposure).
-- Red on the previous head: the twin test "the template's dependency edges match
-  advisory-qualify's cargoExposure" fails against `cd64f3460a`'s template.
-- Red on the previous head: with `cd64f3460a`'s template, the new test "a new
-  path from a package that already reaches the crate fails" fails (the run exits
-  0), as do the edited key assertions. The earlier head test file had 34 tests: 34
-  passed, 0 failed on the head's template, and 15 passed, 19 failed against
-  `cd64f3460a`'s template (many of those failures cover the later `track` job).
-- `./quality.sh < /dev/null` last ran in full on the earlier head `fffe5922a1`:
-  passed (deno tests 1244.2s); config integration and checkov were skipped on
-  this host. It was not re-run for the review fix that rewrote the tracking
-  tests and verified fixes: that fix ran `deno fmt --check`, `deno lint`,
-  `deno check` and the unit tests named above, and CI runs the full gate on the
-  pushed head.
-- The lifecycle tests this PR added in an earlier push were rewritten against a
-  stateful fake GitHub boundary (they asserted logged request text and call
-  counts); they are branch-only tests, not tests on `main`.
-- No test on `main` was edited or removed. This branch's own tests were updated
-  to the `via <parent> -> <child>` key: the new-dependent test now also expects
-  the new `app -> newdep@0.2.0` edge, and the transitive test expects both
-  `app -> mid@2.0.0` and `mid@2.0.0 -> smallvec@1.6.0`.
+- `worker/deno/lib/alert_feeds/dependabot_alerts_test.ts`:
+  - **Edited:**
+    `buildDependabotAlertsArgs - targets open alerts at every severity with pagination`.
+    The removed assertion `path.includes("severity=high,critical")` is obsolete,
+    because the issue asks for low/medium. It is replaced by
+    `!path.includes("severity=")`. The `state=open`, `per_page=100` and
+    `--paginate` assertions remain.
+  - **Edited:**
+    `normaliseDependabotAlerts - keeps low, medium, high and critical in order`,
+    which replaces "filters mixed severities to high/critical". The removed
+    expectations `[2, 4]` / `["high", "critical"]` asserted the high/critical
+    filter the issue removes. The new literal expectation is `[1, 2, 3, 4]` with
+    the four severities. The "drop `moderate`" behaviour is now an error, proved
+    by the two throw tests below.
+  - **Edited:** `fetchDependabotAlerts - returns low, high and critical alerts`.
+    The expectation `[2, 3]` became `[1, 2, 3]`, because the low alert is now
+    kept. The `--paginate` reached-the-runner assertion remains.
+  - **Added:**
+    `normaliseDependabotAlerts - an unrecognised severity throws, naming the alert and value`,
+    with a control that the list without the entry normalises.
+  - **Added:**
+    `normaliseDependabotAlerts - an empty severity throws, naming the alert and value`.
+  - **Added:**
+    `fetchDependabotAlerts - an unrecognised severity is an error, not a dropped alert`.
+  - These six fail against main's production file (22 passed, 6 failed) and pass
+    at head.
+- `worker/deno/tests/alert_feed_template_test.ts`:
+  - **Added:**
+    `alert-feed runTask - medium and low Dependabot alerts → one issue each, severity:medium / severity:low`.
+    It drives the real `runTask` and asserts two issues filed, with labels and
+    titles.
+  - **Edited:** the stub prompt H1 fixture is reworded. It is fixture text, and
+    the body fingerprint matches both headings. No assertion was removed.
+- `worker/deno/tests/audit_template_ready_for_review_5717_test.ts` (**Added**):
+  - `Issue #5717: <id> audits a draft afresh when it is marked ready`, for
+    `cargo-audit`, `npm-audit` and `java-dependency-check`. Each asserts the
+    literal `pull_request.types` list and that the schedule stays. Red before
+    the change.
+  - `Issue #5717: <id> does not skip the pull request audit on a draft`, for the
+    same three. Each asserts that no job or step `if` mentions `draft`. These
+    are guards: they pass before and after.
+  - `Issue #5717: VibeCoder's own cargo-audit workflow audits a draft afresh when it is marked ready`.
+    Red before the change.
+- Result on the final code head: the targeted run gave
+  `ok | 111 passed | 0 failed`. `./quality.sh` gave
+  `Result: PASSED (with skipped checks)`, exit 0.
 
-Not done or not checked:
+## Not done or not checked
 
-- No Deno fleet audit template, no Dependabot low/medium widening, and no
-  remediation deadlines.
-- The `track` job was run only against a stateful fake `gh` and a fake
-  crates.io index, not a live repository or the real index: this run can write
-  only to VibeCoder. It tracks at the next weekly scheduled run, not at the pull
-  request. Its compatibility check is semver (same major, or same minor below
-  1.0, or the exact version below 0.1) over the patched ranges `cargo audit`
-  prints (`>=`, `>`, `<=`, `<`, `=`, `^` and bare versions, comma-separated);
-  any other range is `unknown`. The parent requirements in `Cargo.toml` are not
-  read, so a fix a parent's requirement forbids is still promoted to `actionable`
-  for a human to adopt.
-- The awk was run under mawk only, not gawk or BSD awk.
-- This push edited two existing tests' helpers: the edge-parity test no longer
-  drops sources (it abbreviates only the default crates.io index), and its
-  `lock_dependents` call passes the source. Their assertions are kept.
+- The criteria marked partial above stay open: fix-aware fleet npm/Deno audit
+  templates, the alert-feed defer/promote lifecycle, the fleet demonstration,
+  and numerical deadlines.
+- No live workflow run was observed for the `ready_for_review` change. The
+  evidence is the parsed template and workflow YAML.
+- No live Dependabot feed was queried. The reviewers' first dispatch failed with
+  HTTP 429 ("You've reached your Fable limit"). They were re-run on another
+  model, and the verdicts above are from that run.
+- The `severity:medium` / `severity:low` labels are assumed to exist in target
+  repositories, as `severity:high` already was. Other scanners already file
+  `severity:medium`. That they exist in every fleet repository was not checked.

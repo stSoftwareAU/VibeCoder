@@ -165,7 +165,7 @@ export function buildEnableFeedBody(
     `\`${repo}\` because the feed is unavailable (HTTP ${unavailable.status}).`,
     "",
     'This is **not** the same as "zero alerts": the feed could not be read ' +
-    "at all, so any high/critical alerts it holds are going unmonitored. Per " +
+    "at all, so any alerts it holds are going unmonitored. Per " +
     "the fail-loud policy (Issue #3234) this is surfaced as an actionable " +
     "issue rather than skipped silently.",
     "",
@@ -174,7 +174,7 @@ export function buildEnableFeedBody(
     remediationSteps(feed),
     "",
     "Once the feed is available this issue can be closed; the alert-feed idle " +
-    "task will then start filing one issue per new high/critical alert.",
+    "task will then start filing one issue per new alert it reports.",
     "",
     "## Observed response",
     "",
