@@ -46,7 +46,7 @@ import {
 } from "./graft_context.ts";
 import {
   assessRepairDelta,
-  dismissStaleApprovalsAfterRepair,
+  dismissStaleApprovalsWithRetry,
   failedClosedAssessment,
   readPushedHead,
 } from "./repair_delta_review.ts";
@@ -439,6 +439,8 @@ export interface CiProcessorDeps {
   claudeModel?: string;
   /** Function to run gh commands (injectable for testing). */
   ghCommandFn?: (args: string[]) => Promise<string>;
+  /** Test seam: back-off sleep between stale-approval dismissal retries (Issue #5843); unset uses the real back-off. */
+  staleApprovalSleep?: (ms: number) => Promise<void>;
   /**
    * Unique worker identity used for the cross-host PR lock (Issue #3754).
    * When unset the lock is skipped and a warning is logged — two hosts can
@@ -2747,7 +2749,8 @@ async function _processCiWithHeartbeat(
 
     // Issue #5843: a behaviour-bearing repair leaves the fleet reviewer's
     // approval of the old head stale, and the ruleset keeps it. Dismiss it so
-    // the reviewer reviews the repair. A failure must not block the re-arm
+    // the reviewer reviews the repair. A transient failure is retried with
+    // back-off before the warning; a final failure must not block the re-arm
     // below, but it is logged loudly.
     // SIMPLE-ON-PURPOSE: a CI fix that merged the base counts the base's changes, so classifies behavioural — upgrade when the processor records the merged base apart from the fix
     try {
@@ -2760,7 +2763,7 @@ async function _processCiWithHeartbeat(
           "HEAD",
           (args, options) => deps.git.runGitCommand(args, options ?? {}),
         );
-      await dismissStaleApprovalsAfterRepair({
+      await dismissStaleApprovalsWithRetry({
         repo,
         prNumber,
         kind: "ci",
@@ -2771,6 +2774,7 @@ async function _processCiWithHeartbeat(
         ),
         gh: processorDeps.ghCommandFn ?? deps.github.runGhCommand,
         log: (message) => logger.info(message),
+        sleep: processorDeps.staleApprovalSleep,
       });
     } catch (error) {
       logger.warn(

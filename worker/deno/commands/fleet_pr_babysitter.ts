@@ -41,10 +41,9 @@ import { runGhCommand } from "../lib/github.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
 import {
   assessRepairDelta,
-  dismissStaleApprovalsAfterRepair,
+  dismissStaleApprovalsWithRetry,
   failedClosedAssessment,
 } from "../lib/repair_delta_review.ts";
-import { retryWithBackoff } from "../lib/retry.ts";
 import {
   trialMergeAtReviewedHead,
   trialMergeDeliveredFixCheck,
@@ -1939,12 +1938,6 @@ async function reviewsVerifiedAtPublishedHead(options: {
 }
 
 /**
- * How often a babysitter repair tries the stale-approval dismissal before it
- * logs the consequence (Issue #5843).
- */
-export const STALE_APPROVAL_DISMISS_ATTEMPTS = 3;
-
-/**
  * What a finished repair did with the reviews it addressed (Issue #4657).
  * `reviewsDismissed` is true when the verifier judged at least one review
  * fixed and the dismiss step was given it (a review no longer requested is
@@ -2116,19 +2109,15 @@ export async function finishBabysitterRepair(
           expectedHead,
           deps.runGit ?? runHardenedRepairGit,
         );
-      await retryWithBackoff(
-        () =>
-          dismissStaleApprovalsAfterRepair({
-            repo,
-            prNumber: pr.number,
-            kind,
-            assessment,
-            pushedHead: expectedHead,
-            gh,
-            log: (message) => console.log(message),
-          }),
-        { maxAttempts: STALE_APPROVAL_DISMISS_ATTEMPTS },
-      );
+      await dismissStaleApprovalsWithRetry({
+        repo,
+        prNumber: pr.number,
+        kind,
+        assessment,
+        pushedHead: expectedHead,
+        gh,
+        log: (message) => console.log(message),
+      });
     };
     if (deps.publication) await route();
     else {

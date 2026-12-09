@@ -9,6 +9,7 @@ import {
   assessRepairDelta,
   classifyRepairDelta,
   dismissStaleApprovalsAfterRepair,
+  dismissStaleApprovalsWithRetry,
   type RepairDeltaAssessment,
 } from "../lib/repair_delta_review.ts";
 import { REVIEW_MARKER } from "../lib/fleet_review_hold.ts";
@@ -509,4 +510,83 @@ Deno.test("dismiss: refuses a pushed head that is not a commit id", async () => 
     "pushed head is not a commit id",
   );
   assertEquals(calls.length, 0);
+});
+
+/** Wrap a fake gh so the first `failures` dismissal PUTs reject with `message`. */
+function flakyPut(
+  inner: (a: string[]) => Promise<string>,
+  message: string,
+  failures: number,
+) {
+  const state = { puts: 0 };
+  const gh = (args: string[]): Promise<string> => {
+    if (args.includes("-X")) {
+      state.puts++;
+      if (state.puts <= failures) return Promise.reject(new Error(message));
+    }
+    return inner(args);
+  };
+  return { gh, state };
+}
+
+function runWithRetry(gh: (a: string[]) => Promise<string>, sleeps: number[]) {
+  return dismissStaleApprovalsWithRetry({
+    repo: "o/r",
+    prNumber: 7,
+    kind: "ci",
+    assessment: behavioural,
+    pushedHead: HEAD,
+    gh,
+    sleep: (ms) => {
+      sleeps.push(ms);
+      return Promise.resolve();
+    },
+  });
+}
+
+Deno.test("retry: a transient dismissal failure is retried with back-off and then dismisses", async () => {
+  const reviews: FakeReview[] = [
+    { id: 1, state: "APPROVED", commit_id: OLD, body: MARKER },
+  ];
+  const { gh: inner } = fakeGh(reviews);
+  const { gh, state } = flakyPut(inner, "HTTP 502: Bad Gateway", 1);
+  const sleeps: number[] = [];
+  await runWithRetry(gh, sleeps);
+  assertEquals(states(reviews), ["1:DISMISSED"]);
+  assertEquals(state.puts, 2);
+  // The fake reports the pushed head on the first read, so every sleep here is
+  // a back-off wait.
+  assert(sleeps.length >= 1, `sleeps: ${sleeps.length}`);
+});
+
+Deno.test("retry: a dismissal that always fails transiently stops after 3 attempts and throws", async () => {
+  const reviews: FakeReview[] = [
+    { id: 1, state: "APPROVED", commit_id: OLD, body: MARKER },
+  ];
+  const { gh: inner } = fakeGh(reviews);
+  const { gh, state } = flakyPut(inner, "HTTP 502: Bad Gateway", 100);
+  await assertRejects(() => runWithRetry(gh, []), Error, "HTTP 502");
+  assertEquals(state.puts, 3);
+  assertEquals(states(reviews), ["1:APPROVED"]);
+});
+
+Deno.test("retry: a permanent dismissal failure is not retried", async () => {
+  const reviews: FakeReview[] = [
+    { id: 1, state: "APPROVED", commit_id: OLD, body: MARKER },
+  ];
+  const { gh: inner } = fakeGh(reviews);
+  const { gh, state } = flakyPut(
+    inner,
+    "HTTP 403: Resource not accessible by integration",
+    100,
+  );
+  const sleeps: number[] = [];
+  await assertRejects(
+    () => runWithRetry(gh, sleeps),
+    Error,
+    "HTTP 403: Resource not accessible by integration",
+  );
+  assertEquals(state.puts, 1);
+  assertEquals(sleeps.length, 0);
+  assertEquals(states(reviews), ["1:APPROVED"]);
 });

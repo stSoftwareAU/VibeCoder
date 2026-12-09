@@ -17,10 +17,13 @@
  * approvals that are not at the current head. The existing `/review-fleet-prs`
  * reviewer then reviews the delta since the dismissed approval, so no extra
  * agent call is needed. Human approvals (no fleet marker) are never touched.
+ * Callers dismiss through `dismissStaleApprovalsWithRetry`, which retries a
+ * transient gh failure a bounded number of times.
  */
 import type { runGitCommand } from "./git_timeout.ts";
 import { hasReviewMarkerLine } from "./fleet_review_hold.ts";
 import { redactSecrets } from "./secret_redaction.ts";
+import { retryWithBackoff } from "./retry.ts";
 
 export type RepairKind = "ci" | "conflict" | "review";
 
@@ -217,7 +220,10 @@ export async function dismissStaleApprovalsAfterRepair(options: {
   pushedHead: string;
   gh: (args: string[]) => Promise<string>;
   log?: (message: string) => void;
-  /** Test seam: the wait between head reads. */
+  /**
+   * Test seam: the wait between head reads. It is also the back-off wait
+   * between dismissal attempts when called through the retry helper.
+   */
   sleep?: (ms: number) => Promise<void>;
 }): Promise<void> {
   const { repo, prNumber, kind, assessment, gh, pushedHead } = options;
@@ -303,4 +309,25 @@ export async function dismissStaleApprovalsAfterRepair(options: {
   log(
     `${repo}#${prNumber}: dismissed ${dismissed} stale fleet approval(s) after the ${kind} repair (Issue #5843)`,
   );
+}
+
+/**
+ * How often a repair tries the stale-approval dismissal before its route
+ * handles the failure (Issue #5843).
+ */
+export const STALE_APPROVAL_DISMISS_ATTEMPTS = 3;
+
+/**
+ * Run `dismissStaleApprovalsAfterRepair`, making at most
+ * STALE_APPROVAL_DISMISS_ATTEMPTS attempts and retrying transient gh failures
+ * (per retry.ts) with back-off. A permanent failure, or the last transient one, throws, so each route's own
+ * failure handling applies.
+ */
+export async function dismissStaleApprovalsWithRetry(
+  options: Parameters<typeof dismissStaleApprovalsAfterRepair>[0],
+): Promise<void> {
+  await retryWithBackoff(() => dismissStaleApprovalsAfterRepair(options), {
+    maxAttempts: STALE_APPROVAL_DISMISS_ATTEMPTS,
+    ...(options.sleep ? { sleepFn: options.sleep } : {}),
+  });
 }

@@ -9,8 +9,17 @@ import { assert, assertEquals, assertRejects } from "@std/assert";
 import {
   finishBabysitterRepair,
   fix,
-  STALE_APPROVAL_DISMISS_ATTEMPTS,
 } from "../commands/fleet_pr_babysitter.ts";
+import { STALE_APPROVAL_DISMISS_ATTEMPTS } from "../lib/repair_delta_review.ts";
+import {
+  DENO_JSON,
+  DENO_JSON_EXCLUDED,
+  PORT_NO_VALIDATION,
+  PORT_OK,
+  PORT_TEST,
+  PORT_TEST_WEAKENED,
+  PORT_WRONG_BOUNDARY,
+} from "./support/repair_delta_fixtures_5843.ts";
 import {
   APP,
   basePr,
@@ -52,20 +61,29 @@ async function makeClone(
   base: string,
   repair: string,
   file = "src/port.ts",
+  /** Further files present in the base and the repair (path to content). */
+  extra: Record<string, string> = {},
 ): Promise<Clone> {
   const dir = await Deno.makeTempDir({ prefix: "babysitter-5843-" });
   await git(dir, "init", "-q", "-b", "main");
   await git(dir, "config", "user.email", "t@example.com");
   await git(dir, "config", "user.name", "T");
   await git(dir, "config", "commit.gpgsign", "false");
-  await Deno.mkdir(`${dir}/${file.slice(0, file.lastIndexOf("/"))}`, {
-    recursive: true,
-  });
-  await Deno.writeTextFile(`${dir}/${file}`, base);
+  const write = async (path: string, content: string) => {
+    const slash = path.lastIndexOf("/");
+    if (slash > 0) {
+      await Deno.mkdir(`${dir}/${path.slice(0, slash)}`, { recursive: true });
+    }
+    await Deno.writeTextFile(`${dir}/${path}`, content);
+  };
+  for (const [path, content] of Object.entries(extra)) {
+    await write(path, content);
+  }
+  await write(file, base);
   await git(dir, "add", "-A");
   await git(dir, "commit", "-q", "-m", "base");
   const oldHead = await git(dir, "rev-parse", "HEAD");
-  await Deno.writeTextFile(`${dir}/${file}`, repair);
+  await write(file, repair);
   await git(dir, "add", "-A");
   await git(dir, "commit", "-q", "-m", "repair");
   const newHead = await git(dir, "rev-parse", "HEAD");
@@ -245,6 +263,64 @@ Deno.test("a CI repair that swallows an exception dismisses the stale approval",
   );
   assertEquals(result.verifierCalls, 0);
 });
+
+const WRONG_REPAIRS: ReadonlyArray<{
+  name: string;
+  file: string;
+  base: string;
+  repair: string;
+  extra?: Record<string, string>;
+}> = [
+  {
+    name: "removes validation without changing tests",
+    file: "src/port.ts",
+    base: PORT_OK,
+    repair: PORT_NO_VALIDATION,
+    extra: { "src/port_test.ts": PORT_TEST },
+  },
+  {
+    name: "weakens an assertion",
+    file: "src/port_test.ts",
+    base: PORT_TEST,
+    repair: PORT_TEST_WEAKENED,
+    extra: { "src/port.ts": PORT_OK },
+  },
+  {
+    name: "moves a business-rule boundary",
+    file: "src/port.ts",
+    base: PORT_OK,
+    repair: PORT_WRONG_BOUNDARY,
+    extra: { "src/port_test.ts": PORT_TEST },
+  },
+  {
+    name: "changes check configuration to hide a defect",
+    file: "deno.json",
+    base: DENO_JSON,
+    repair: DENO_JSON_EXCLUDED,
+    extra: { "src/port.ts": PORT_OK, "src/port_test.ts": PORT_TEST },
+  },
+];
+
+for (const wrong of WRONG_REPAIRS) {
+  Deno.test(`a CI repair that ${wrong.name} dismisses the stale approval`, async () => {
+    const clone = await makeClone(
+      wrong.base,
+      wrong.repair,
+      wrong.file,
+      wrong.extra,
+    );
+    const result = await run({
+      clone,
+      kind: "ci",
+      approvals: [{ id: 9, commit: clone.oldHead }],
+    });
+    assertEquals(result.puts.length, 1);
+    assert(
+      result.puts[0]!.includes(`repos/${REPO}/pulls/77/reviews/9/dismissals`),
+    );
+    assertEquals(result.verifierCalls, 0);
+  });
+}
 
 const SUMMARY_PATH = "docs/archive/pr-summaries/pr-summary-77.md";
 

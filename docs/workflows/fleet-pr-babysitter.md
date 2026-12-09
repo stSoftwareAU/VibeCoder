@@ -450,17 +450,17 @@ approval of the pre-push head as current. A low-risk repair, or one that pushed
 nothing, keeps the approval and makes no extra GitHub calls. No new check,
 reviewer, agent call or CI run is added. In the babysitter the dismissal runs
 before the PR body sync, so a failed sync or description publish cannot skip
-it. A review repair's dismissal failure throws, so its pending-publication
-record retries on the next scan as other publication failures do. A CI or
-conflict repair has no such record, and once its CI is pending or green the
-next scan finds nothing to repair, so its dismissal is retried in the same pass
-with a bounded back-off and a final failure is logged as a warning that the
-approval stands. The worker's own CI-fix, merge-conflict and review-fix
-processors also log a failed dismissal as a warning and carry on, so there the
-approval can still stand until the reviewer's rule-8 review of the new head; the
-CI-fix processor still re-arms auto-merge. The #4657 verifier still verifies
-review findings once, before it dismisses a change request; nothing is verified
-twice.
+it. Every route dismisses through `dismissStaleApprovalsWithRetry`, which
+makes up to three attempts, retrying a transient `gh` failure with back-off.
+In the babysitter a review repair's final failure throws, so its
+pending-publication record retries on the next scan as other publication
+failures do; a CI or conflict repair has no such record, and its final failure
+is logged as a warning that the approval stands. The worker's CI-fix,
+merge-conflict and review-fix processors also retry through the same helper
+before they log a final failure as a warning and carry on; the CI-fix processor
+still re-arms auto-merge, because #4291's contract is that no label, review or
+finding withholds the re-arm. The #4657 verifier still verifies review findings
+once, before it dismisses a change request; nothing is verified twice.
 
 ```mermaid
 flowchart TD
