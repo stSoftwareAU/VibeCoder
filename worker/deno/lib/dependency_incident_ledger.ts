@@ -215,7 +215,7 @@ export async function prDependencyInputsFingerprint(
       "api",
       `repos/${repo}/compare/${baseSha}...${headSha}`,
       "--jq",
-      "{status, files: (.files | if type == \"array\" then map({filename, previous_filename, status, sha}) else null end)}",
+      '{status, files: (.files | if type == "array" then map({filename, previous_filename, status, sha}) else null end)}',
     ]);
     const result = JSON.parse(out);
     if (
