@@ -183,8 +183,7 @@ test:
   it)
 - **partial** — Keep executable verification within existing isolated execution
   and credential boundaries — evidence:
-  `worker/deno/tests/babysitter_stale_approval_5843_test.ts::fix(): a CI repair whose first dismissal fails still ends with the stale approval DISMISSED`,
-  `worker/deno/tests/babysitter_stale_approval_5843_test.ts::a second scan after a successful dismissal dismisses nothing more`
+  `worker/deno/tests/babysitter_stale_approval_5843_test.ts::fix(): a CI repair whose first dismissal fails still ends with the stale approval DISMISSED`
   — reviewer: partial — reason: "invalidate only materially stale evidence" is
   not met, because any non-summary change invalidates the approval (it fails
   closed), and the worker processors' failure race remains
@@ -281,7 +280,7 @@ test:
 
 **Added**
 
-- `worker/deno/tests/repair_delta_review_5843_test.ts` (22 tests):
+- `worker/deno/tests/repair_delta_review_5843_test.ts` (25 tests):
   - path classification, including summary look-alikes and conflicts;
   - real-git assessment of a TypeScript re-indent, a string-literal whitespace
     change and a Python re-indent (all behavioural), a summary-only change and
@@ -310,7 +309,7 @@ test:
   and the merge-conflict suite also cover a PR read that still reports the
   pre-push head: the stale approval still ends DISMISSED, and a read that never
   reaches the pushed head throws instead of reporting "dismissed 0".
-- `worker/deno/tests/pr_ci_processor_stale_approval_5843_test.ts` (4 tests),
+- `worker/deno/tests/pr_ci_processor_stale_approval_5843_test.ts` (5 tests),
   `worker/deno/tests/pr_feedback_processor_stale_approval_5843_test.ts` (3
   tests) and five Issue #5843 tests in
   `worker/deno/tests/pr_merge_conflict_processor_test.ts`, including a clean
