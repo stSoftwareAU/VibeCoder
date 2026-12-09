@@ -154,6 +154,27 @@ Behaviour of each job:
   `github-actions`, and changes nothing when the scan fails or is unreadable. It
   names no remediation deadline. A newly disclosed advisory
   is tracked at the next scheduled run (weekly), not at the pull request.
+- The fleet `npm-audit` template does not run `advisory-qualify` or
+  `advisory-track` either. On a pull request it scans the candidate
+  `package-lock.json` and, when the base has one, the base lockfile with
+  `npm audit --json --package-lock-only --audit-level=low`. Each finding is
+  keyed on its GHSA id, package, the version the lockfile records for it (its
+  `packages` entry) and its install location, plus each package npm reports as
+  exposed through a vulnerable dependency. It fails on any key the base lacks,
+  at any severity, so a new advisory, package version, install location, or
+  dependent that npm reports through a vulnerable dependency fails as increased
+  exposure. It also fails on a failed or unreadable scan, including npm's error
+  JSON on a registry failure, on a finding whose version the lockfile does not
+  record, so a `lockfileVersion` 1 lockfile fails closed, on a finding that lists
+  no affected node, and on a `package-lock.json` whose directory has no
+  `package.json`, since npm would then audit the enclosing project. It passes an
+  advisory already on the base at the same package version and install location
+  as existing exposure. It does not judge fix suitability or minimum age, and it
+  has no `track` job, so the template does not file npm exposure as a tracking
+  issue. A scheduled run is unchanged: plain `npm audit --audit-level=high`.
+  Unlike Cargo, npm's node locations are not dependency edges, so a new
+  dependent that dedupes onto an existing install location is new exposure only
+  when npm itself reports that dependent as vulnerable.
 - A retained yanked crate is qualified as described under
   [Retained yanked crates](#retained-yanked-crates), but its tracked registry
   finding is printed only and no tracking issue is filed for it, because
