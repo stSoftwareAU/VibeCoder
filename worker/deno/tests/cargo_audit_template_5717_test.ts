@@ -1,5 +1,5 @@
 // Issue #5717: the fleet cargo-audit template passes unchanged advisory
-// exposure as a tracked risk and fails new exposure (a new advisory, crate
+// exposure as existing exposure and fails new exposure (a new advisory, crate
 // version or dependent of an affected crate) or an unreadable scan.
 // The tests need bash and jq on PATH, as CI provides. They run the real rendered "Audit dependencies" step under bash
 // with a fake `cargo` that mirrors the observed cargo-audit 0.22.2 contract.
@@ -116,6 +116,13 @@ async function run(s: Scenario): Promise<Result> {
     );
     await Deno.mkdir(work);
     await writeLock(work, s.candidate);
+    if (!s.candidate) {
+      // What real `cargo audit` needs to generate a lockfile.
+      await Deno.writeTextFile(
+        `${work}/Cargo.toml`,
+        '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n',
+      );
+    }
     await writeLock(`${work}/base`, s.base);
     const out = await new Deno.Command("bash", {
       args: ["-c", auditScript()],
@@ -163,12 +170,13 @@ function withExtraAdvisory(): Lock {
 }
 
 const UNCHANGED =
-  "Advisory already on the base branch at the same crate version";
+  "Advisory already on the base branch at the same crate version and dependent (existing exposure, not a clean scan):";
 const NEW = "New or changed exposure";
 const SMALLVEC = "RUSTSEC-2021-0003 smallvec@1.6.0";
 
 Deno.test({
-  name: "Issue #5717: unchanged exposure on the base passes as tracked risk",
+  name:
+    "Issue #5717: unchanged exposure on the base passes as existing exposure",
   fn: async () => {
     const r = await run({ candidate: vulnerable, base: vulnerable });
     assertEquals(r.code, 0, r.stderr);
@@ -412,4 +420,72 @@ Deno.test("Issue #5717: the base lockfile comes from the base commit", () => {
     "${{ github.event.pull_request.base.sha }}",
   );
   assertEquals(step.with["persist-credentials"], false);
+});
+
+const REG = "registry+https://github.com/rust-lang/crates.io-index";
+const MID_LOCK = (extra = "", appDeps = ["mid"]) =>
+  "version = 4\n\n" + pkg("app", "0.1.0", appDeps) +
+  pkg("mid", "2.0.0", ["smallvec 1.6.0 (" + REG + ")"], true) +
+  pkg("smallvec", "1.6.0", [], true) + extra;
+
+Deno.test({
+  name: "Issue #5717: a new dependent reaching the crate transitively fails",
+  fn: async () => {
+    const base = { ...vulnerable, lock: MID_LOCK() };
+    const same = await run({ candidate: base, base });
+    assertEquals(same.code, 0, same.stderr);
+    assertStringIncludes(same.summary, UNCHANGED);
+    assertStringIncludes(same.summary, `- ${SMALLVEC} via mid@2.0.0\n`);
+    assert(!same.summary.includes(NEW));
+    const candidate = {
+      ...vulnerable,
+      lock: MID_LOCK(
+        pkg("newtop", "0.3.0", ["mid 2.0.0"], true),
+        ["mid", "newtop"],
+      ),
+    };
+    const r = await run({ candidate, base });
+    assertEquals(r.code, 1);
+    const afterError = r.stdout.slice(r.stdout.indexOf("::error::"));
+    assertStringIncludes(afterError, `${SMALLVEC} via newtop@0.3.0`);
+    assertStringIncludes(r.summary, `${NEW} in this pull request:`);
+  },
+});
+
+Deno.test({
+  name: "Issue #5717: an ambiguous bare-name dependency fails closed",
+  fn: async () => {
+    const lock = "version = 4\n\n" +
+      pkg("app", "0.1.0", ["smallvec", "dup"]) +
+      pkg("dup", "1.0.0", [], true) + pkg("dup", "2.0.0", [], true) +
+      pkg("smallvec", "1.6.0", [], true);
+    const r = await run({
+      candidate: { ...vulnerable, lock },
+      base: vulnerable,
+    });
+    assert(r.code !== 0);
+    assertStringIncludes(
+      r.stderr,
+      "could not read the dependents of smallvec@1.6.0 from Cargo.lock",
+    );
+  },
+});
+
+Deno.test({
+  name: "Issue #5717: an affected crate nothing depends on is keyed via none",
+  fn: async () => {
+    const lock = "version = 4\n\n" + pkg("smallvec", "1.6.0", [], true);
+    const r = await run({
+      candidate: { ...vulnerable, lock },
+      base: clean,
+    });
+    assertEquals(r.code, 1);
+    assertStringIncludes(r.stdout, `${SMALLVEC} via none`);
+    assertStringIncludes(r.summary, `- ${SMALLVEC} via none`);
+  },
+});
+
+Deno.test("Issue #5717: the audit step receives the event name", () => {
+  const step = auditSteps().find((s) => s.name === "Audit dependencies");
+  assertEquals(step?.env?.EVENT_NAME, "${{ github.event_name }}");
 });

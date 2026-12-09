@@ -481,12 +481,13 @@ ${CHECKOUT_NO_CREDENTIALS}
       - run: cargo install --locked cargo-audit --version ${CARGO_AUDIT_VERSION}
       # A pull request fails only on advisory exposure the base branch does
       # not already have (a new advisory, crate version or dependent);
-      # exposure unchanged from the base passes as a
-      # tracked risk, and a failed or unreadable scan fails (Issue #5717).
+      # exposure unchanged from the base passes as existing exposure, and a
+      # failed or unreadable scan fails (Issue #5717).
       # A scheduled run reports every advisory in the lockfile.
       # Exposure is keyed per dependent: each affected crate@version is
       # paired with every package in Cargo.lock that reaches it, so a new
       # dependent of an already-affected crate fails as increased exposure.
+      # SIMPLE-ON-PURPOSE: keys dependents by crate@version, not by source as advisory-qualify does — upgrade when a fleet repo pins one crate version from two sources.
       - name: Audit dependencies
         env:
           EVENT_NAME: \${{ github.event_name }}
@@ -599,10 +600,10 @@ ${CHECKOUT_NO_CREDENTIALS}
             cargo audit
             exit 0
           fi
-          candidate="$(audit_keys Cargo.lock)"
+          candidate="$(audit_keys Cargo.lock | sort -u)"
           base=""
           if [ -f base/Cargo.lock ]; then
-            base="$(audit_keys base/Cargo.lock)"
+            base="$(audit_keys base/Cargo.lock | sort -u)"
           fi
           new="$(comm -13 <(printf '%s\\n' "$base" | sed '/^$/d') <(printf '%s\\n' "$candidate" | sed '/^$/d'))"
           tracked="$(comm -12 <(printf '%s\\n' "$base" | sed '/^$/d') <(printf '%s\\n' "$candidate" | sed '/^$/d'))"
@@ -610,7 +611,7 @@ ${CHECKOUT_NO_CREDENTIALS}
             echo "## Cargo advisory qualification"
             echo
             if [ -n "$tracked" ]; then
-              echo "Advisory already on the base branch at the same crate version and dependent (a tracked risk, not a clean scan):"
+              echo "Advisory already on the base branch at the same crate version and dependent (existing exposure, not a clean scan):"
               printf '%s\\n' "$tracked" | sed 's/^/- /'
             fi
             if [ -n "$new" ]; then

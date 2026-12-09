@@ -116,12 +116,14 @@ Behaviour of each job:
   `cargo audit --json`. Each finding is keyed on advisory, crate and version
   and on each package that reaches the crate, directly or transitively, read
   from the `Cargo.lock` dependency entries: a registry or git package by name
-  and version, the repository's own crates (no `source`) by name alone, as in
-  `advisory-qualify`. It fails on any key the base lacks,
-  so a new dependent of an already-affected crate fails as increased exposure.
-  It also fails on a failed or unreadable scan, and on a lockfile whose
-  dependency graph cannot be read. It passes an advisory already on the base at
-  the same crate version and dependents as a tracked risk. A repository with no
+  and version, the repository's own crates (no `source`) by name alone. It does
+  not compare sources, unlike `advisory-qualify`, so a dependent moved between
+  sources at the same version is not new exposure. It fails on any key the base
+  lacks, so a new dependent of an already-affected crate fails as increased
+  exposure. It also fails on a failed or unreadable scan. The dependency graph
+  is read for each finding, and the step fails when a lockfile with findings has
+  a graph it cannot read. It passes an advisory already on the base at the same
+  crate version and dependents as existing exposure. A repository with no
   committed `Cargo.lock`, and a scheduled run, still run plain `cargo audit`,
   which reports every advisory. It does not judge fix suitability or minimum
   age, and files no tracking issue.
