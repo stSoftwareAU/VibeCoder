@@ -9,6 +9,7 @@ import {
   escalateRepeatCloneCorruption,
   formatFastFailureCommentMarker,
   formatRepoFastFailureMarker,
+  formatRepoFastFailureReleasedMarker,
   formatRepoFastFailureTallyBody,
   formatRepoFastFailureTallyMarker,
   isRepoFastFailureIssue,
@@ -25,6 +26,8 @@ import {
 } from "../lib/repo_fast_failure_tracker.ts";
 import { createRepoFastFailureGhStub as createGhStub } from "./support/repo_fast_failure_github.ts";
 import { buildDedupMarker } from "../lib/needs_human_escalation.ts";
+
+const RELEASED = formatRepoFastFailureReleasedMarker("acme/widgets");
 
 const REPO = "acme/widgets";
 const FLEET = ["vibe-bot"];
@@ -205,8 +208,8 @@ Deno.test("recordRepoFastFailureTally - a breach on a released tally prepends th
   const released = `${formatRepoFastFailureTallyBody(REPO, POLICY)}\n\n` +
     "**Back-off released** at 2027-01-15T08:00:00.000Z: 48 admin-only repair " +
     "refusals scoped to their action, 0 repository or unknown failures " +
-    "(threshold 3). The marker comments remain as evidence. The removed " +
-    "explanation was:\n" +
+    "(threshold 3). The marker comments remain as evidence. " +
+    `${RELEASED} The removed explanation was:\n` +
     "> **Backed off** at 2027-01-15T08:00:00.000Z: 3 fast failures across " +
     "the fleet in the last 24 h (threshold 3). Every host now skips acme/widgets " +
     "until this issue is closed.";

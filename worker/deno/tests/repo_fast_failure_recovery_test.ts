@@ -3,6 +3,7 @@ import {
   escalateRepeatCloneCorruption,
   formatFastFailureCommentMarker,
   formatRepoFastFailureMarker,
+  formatRepoFastFailureReleasedMarker,
   formatRepoFastFailureTallyBody,
   parseFastFailureCommentMarker,
 } from "../lib/repo_fast_failure_issue.ts";
@@ -14,6 +15,8 @@ import {
   resolveRepoFastFailurePolicy,
 } from "../lib/repo_fast_failure_tracker.ts";
 import { createRepoFastFailureGhStub } from "./support/repo_fast_failure_github.ts";
+
+const RELEASED = formatRepoFastFailureReleasedMarker("acme/widgets");
 
 const REPO = "acme/widgets";
 const NOW = 1_800_000_000;
@@ -200,8 +203,8 @@ Deno.test("fleet backoff - legacy admin tallies release independent work on rest
     `${formatRepoFastFailureTallyBody(REPO, POLICY)}\n\n` +
       "**Back-off released** at 2027-01-15T08:00:00.000Z: 48 admin-only " +
       "repair refusals scoped to their action, 0 repository or unknown " +
-      "failures (threshold 3). The marker comments remain as evidence. The " +
-      "removed explanation was:\n" +
+      "failures (threshold 3). The marker comments remain as evidence. " +
+      `${RELEASED} The removed explanation was:\n` +
       "> **Backed off** at 2027-01-15T08:00:00.000Z: 3 fast failures across " +
       "the fleet in the last 24 h (threshold 3). Every host now skips " +
       "acme/widgets until this issue is closed.",
@@ -438,8 +441,8 @@ Deno.test("fleet backoff - a later breach and a second action release keep the f
   const record1 =
     "**Back-off released** at 2027-01-15T08:00:00.000Z: 48 admin-only repair " +
     "refusals scoped to their action, 0 repository or unknown failures " +
-    "(threshold 3). The marker comments remain as evidence. The removed " +
-    "explanation was:\n" +
+    "(threshold 3). The marker comments remain as evidence. " +
+    `${RELEASED} The removed explanation was:\n` +
     "> **Backed off** at 2027-01-15T08:00:00.000Z: 3 fast failures across " +
     "the fleet in the last 24 h (threshold 3). Every host now skips " +
     "acme/widgets until this issue is closed.";
@@ -468,8 +471,8 @@ Deno.test("fleet backoff - a later breach and a second action release keep the f
     `${formatRepoFastFailureTallyBody(REPO, POLICY)}\n\n${record1}\n\n` +
       "**Back-off released** at 2027-01-15T09:00:00.000Z: 48 admin-only " +
       "repair refusals scoped to their action, 0 repository or unknown " +
-      "failures (threshold 3). The marker comments remain as evidence. The " +
-      "removed explanation was:\n" +
+      "failures (threshold 3). The marker comments remain as evidence. " +
+      `${RELEASED} The removed explanation was:\n` +
       "> **Backed off** at 2027-01-15T09:00:00.000Z: 48 fast failures across " +
       "the fleet in the last 24 h (threshold 3). Hosts recheck the tally " +
       "before skipping acme/widgets: proven action refusals can release this " +
@@ -531,7 +534,7 @@ Deno.test("fleet backoff - the release names the all-time repository count the d
     h.body(),
     `${formatRepoFastFailureTallyBody(REPO, POLICY)}\n\n` +
       `**Back-off released** at 2027-01-15T08:00:00.000Z: ${counts}. The ` +
-      "marker comments remain as evidence. The removed explanation was:\n" +
+      `marker comments remain as evidence. ${RELEASED} The removed explanation was:\n` +
       "> **Backed off** at 2027-01-15T08:00:00.000Z: 3 fast failures across " +
       "the fleet in the last 24 h (threshold 3). Every host now skips " +
       "acme/widgets until this issue is closed.",
@@ -708,4 +711,223 @@ Deno.test("fleet backoff - quoted markers and quoted action names do not exclude
     event(undefined, "HTTP 404"),
   ]);
   assertEquals([...(await h.scan()).backedOff.keys()], [REPO]);
+});
+
+// ---------------------------------------------------------------------------
+// Issue #5727 review: races around a durable release, driven through the
+// stateful GitHub issue fake and the real tally writers.
+// ---------------------------------------------------------------------------
+
+const CLONE_REPEAT = {
+  repo: REPO,
+  host: "host-b",
+  previousAt: "2026-10-01T00:00:00.000Z",
+  previousGitMessage: "first corruption",
+  aside: "/work/acme.corrupt",
+  currentAt: "2026-10-01T01:00:00.000Z",
+  currentGitMessage: "second corruption",
+};
+
+/**
+ * The stateful fake with the fleet search added, and a hook that runs once
+ * immediately before the release edit (the first body edit that drops the
+ * back-off marker). `failEdits` refuses that many later body edits.
+ */
+function statefulFleet(
+  comments: ReturnType<typeof event>[],
+  options: {
+    beforeReleaseEdit?: (
+      stub: ReturnType<typeof createRepoFastFailureGhStub>,
+    ) => Promise<void>;
+    failEditsAfterRelease?: number;
+  } = {},
+) {
+  const stub = createRepoFastFailureGhStub(500, REPO);
+  stub.seedIssue(99, BODY, "vibe-bot");
+  stub.issues.get(99)!.comments.push(...comments.map((c) => ({
+    author: c.user.login,
+    body: c.body,
+    createdAt: c.created_at,
+  })));
+  const warnings: string[] = [];
+  let released = false;
+  let failEdits = options.failEditsAfterRelease ?? 0;
+  const ghFn = async (args: string[]): Promise<string> => {
+    if (args[0] === "search") {
+      return JSON.stringify([...stub.issues.values()].map((issue) => ({
+        number: issue.number,
+        body: issue.body,
+        author: { login: issue.author },
+        state: "open",
+        repository: { nameWithOwner: REPO },
+      })));
+    }
+    if (args[0] === "issue" && args[1] === "edit" && args.includes("--body")) {
+      const next = args[args.indexOf("--body") + 1]!;
+      if (!released && !next.includes(formatRepoFastFailureMarker(REPO))) {
+        released = true;
+        await options.beforeReleaseEdit?.(stub);
+      } else if (released && failEdits > 0) {
+        failEdits--;
+        throw new Error("HTTP 502: Bad Gateway");
+      }
+    }
+    return stub.ghFn(args);
+  };
+  /** A lookup with a fresh cache, as a restarted worker or another host makes. */
+  const freshLookup = () =>
+    lookupFleetDiagnosticBackOffs({
+      owners: () => ["acme"],
+      ghCommandFn: ghFn,
+      cache: createFleetDiagnosticCache(),
+      fleetAuthors: ["vibe-bot"],
+      warn: (m: string) => warnings.push(m),
+      nowSeconds: () => NOW,
+    });
+  return { stub, freshLookup, warnings, body: () => stub.issues.get(99)!.body };
+}
+
+Deno.test("fleet backoff - a repeat clone corruption escalated between the release re-read and edit keeps its hold", async () => {
+  const h = statefulFleet(ADMIN_REFUSALS(48), {
+    beforeReleaseEdit: async (stub) => {
+      const decision = await escalateRepeatCloneCorruption({
+        repo: REPO,
+        failedIssueNumber: 42,
+        repeat: CLONE_REPEAT,
+        policy: POLICY,
+        fleetAuthors: ["vibe-bot"],
+        ghFn: stub.ghFn,
+        nowSeconds: () => NOW,
+        recordFiling: () => Promise.resolve(true),
+        recordFault: () => {},
+        error: () => {},
+      });
+      assertEquals(decision.action, "escalated");
+      assert(
+        decision.action === "escalated" && decision.backedOff &&
+          decision.commentPosted && decision.labelAdded,
+      );
+    },
+  });
+  const first = await h.freshLookup();
+  assertEquals([...first.backedOff.keys()], [REPO]);
+  assertEquals([...first.released.keys()], []);
+  assert(h.body().includes(formatRepoFastFailureMarker(REPO)), h.body());
+  // A fresh-process lookup still holds: the escalation comment is evidence
+  // no action refusal can lift.
+  const restart = await h.freshLookup();
+  assertEquals([...restart.backedOff.keys()], [REPO]);
+  assertEquals([...restart.released.keys()], []);
+  assert(h.body().includes(formatRepoFastFailureMarker(REPO)), h.body());
+});
+
+Deno.test("fleet backoff - a released body whose clone escalation comment came later holds and gets its marker back", async () => {
+  const h = statefulFleet(ADMIN_REFUSALS(48));
+  const first = await h.freshLookup();
+  assertEquals(first.released.get(REPO)?.outcome, "released");
+  assert(h.body().includes(RELEASED), h.body());
+  // The escalation runs on the released body after the release confirmed.
+  const decision = await escalateRepeatCloneCorruption({
+    repo: REPO,
+    failedIssueNumber: 42,
+    repeat: CLONE_REPEAT,
+    policy: POLICY,
+    fleetAuthors: ["vibe-bot"],
+    ghFn: h.stub.ghFn,
+    nowSeconds: () => NOW,
+    recordFiling: () => Promise.resolve(true),
+    recordFault: () => {},
+    error: () => {},
+  });
+  assertEquals(decision.action, "escalated");
+  // Its body edit is lost (as a stale release would overwrite it); only the
+  // comment remains.
+  const issue = h.stub.issues.get(99)!;
+  const releasedBody = issue.body.slice(
+    issue.body.indexOf(
+      "\n\n",
+      issue.body.indexOf("(repeat clone corruption)"),
+    ) + 2,
+  );
+  issue.body = releasedBody;
+  assert(!issue.body.includes(formatRepoFastFailureMarker(REPO)), issue.body);
+  const restart = await h.freshLookup();
+  assertEquals([...restart.backedOff.keys()], [REPO]);
+  assert(h.body().includes(formatRepoFastFailureMarker(REPO)), h.body());
+  assert(
+    h.warnings.some((w) => w.includes("holds again (repeat clone corruption)")),
+    h.warnings.join("\n"),
+  );
+  const again = await h.freshLookup();
+  assertEquals([...again.backedOff.keys()], [REPO]);
+});
+
+Deno.test("fleet backoff - a failed restore after a late threshold breach is recovered by the next lookup", async () => {
+  const h = statefulFleet(ADMIN_REFUSALS(48), {
+    beforeReleaseEdit: (stub) => {
+      // Another host records threshold-reaching setup failures; the body is
+      // already backed off, so the writer leaves it unchanged.
+      stub.issues.get(99)!.comments.push(
+        ...REPOSITORY_FAILURES(3).map((c) => ({
+          author: c.user.login,
+          body: c.body,
+          createdAt: c.created_at,
+        })),
+      );
+      return Promise.resolve();
+    },
+    failEditsAfterRelease: 1,
+  });
+  const first = await h.freshLookup();
+  assertEquals([...first.backedOff.keys()], [REPO]);
+  assert(
+    h.warnings.some((w) =>
+      w.includes("restoring the back-off failed") && w.includes("HTTP 502")
+    ),
+    h.warnings.join("\n"),
+  );
+  // The restore failed: the body is the released one, which stays
+  // discoverable through its release marker.
+  assert(!h.body().includes(formatRepoFastFailureMarker(REPO)), h.body());
+  assert(h.body().includes(RELEASED), h.body());
+  // A restarted worker holds the repository and writes the marker back.
+  const restart = await h.freshLookup();
+  assertEquals([...restart.backedOff.keys()], [REPO]);
+  assertEquals([...restart.released.keys()], []);
+  assert(h.body().includes(formatRepoFastFailureMarker(REPO)), h.body());
+  const again = await h.freshLookup();
+  assertEquals([...again.backedOff.keys()], [REPO]);
+});
+
+Deno.test("fleet backoff - a sub-threshold failure recorded at the release re-read is named in the release and the health line", async () => {
+  const h = lookup(ADMIN_REFUSALS(48), BODY, false, false, {
+    lateComments: { at: "view", comments: REPOSITORY_FAILURES(1) },
+  });
+  const workDir = await Deno.makeTempDir();
+  try {
+    const line = await describeRepoFastFailureBackOffs({
+      workDir,
+      nowSeconds: () => NOW,
+      fleetDiagnostics: h.fleet(),
+    });
+    assert(
+      h.body().includes("1 repository or unknown failure (threshold 3)"),
+      h.body(),
+    );
+    assertEquals(
+      line,
+      "repo-fast-failures: acme/widgets: fleet back-off released — 48 admin-only repair refusals scoped to their action, 1 repository or unknown failure (threshold 3) (acme/widgets#99)",
+    );
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+});
+
+Deno.test("fleet backoff - a released tally with fewer than the threshold stays released at a later lookup", async () => {
+  const h = statefulFleet(ADMIN_REFUSALS(48));
+  assertEquals((await h.freshLookup()).released.get(REPO)?.outcome, "released");
+  const releasedBody = h.body();
+  const later = await h.freshLookup();
+  assertEquals([...later.backedOff.keys()], []);
+  assertEquals(h.body(), releasedBody, "a released tally is not rewritten");
 });

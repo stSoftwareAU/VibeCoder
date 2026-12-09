@@ -53,7 +53,9 @@ import {
   isRepoFastFailureTallyIssue,
   readRepoFastFailureTally,
   releaseActionScopedTallyBackOff,
+  releasedTallyHolds,
   REPO_FAST_FAILURE_MARKER_PREFIX,
+  restoreReleasedTallyHold,
   tallyBackOffApplies,
 } from "./repo_fast_failure_issue.ts";
 import { redactedLineTail, redactedTail } from "./redacted_text.ts";
@@ -842,6 +844,11 @@ const FLEET_DIAGNOSTIC_MARKER_RE = new RegExp(
   `<!-- ${REPO_FAST_FAILURE_MARKER_PREFIX}:([A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+) -->`,
 );
 
+/** A released tally's marker (Issue #5727 review): discoverable, not a hold. */
+const FLEET_RELEASED_MARKER_RE = new RegExp(
+  `<!-- ${REPO_FAST_FAILURE_MARKER_PREFIX}:([A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+):released -->`,
+);
+
 export interface FleetDiagnosticLookupOptions extends AlertDedupAuthorOptions {
   /** Owners to search, read at call time (the monitored repo list can change). */
   owners: () => readonly string[];
@@ -875,6 +882,8 @@ interface FleetSearchRow {
   author?: { login?: string | null } | null;
   diagnosticRepo: string;
   backedOffRepo: string;
+  /** The body carries only a release marker, not the back-off marker. */
+  released: boolean;
 }
 
 /** One owner's fleet-wide diagnostic search, parsed into candidate rows. */
@@ -895,7 +904,8 @@ function parseFleetSearchRows(raw: string): FleetSearchRow[] | null {
     }
     const state = typeof record.state === "string" ? record.state : "";
     if (state.toLowerCase() !== "open") continue;
-    const match = FLEET_DIAGNOSTIC_MARKER_RE.exec(record.body);
+    const backOff = FLEET_DIAGNOSTIC_MARKER_RE.exec(record.body);
+    const match = backOff ?? FLEET_RELEASED_MARKER_RE.exec(record.body);
     if (!match) continue;
     const markerRepo = match[1]!;
     const repository = record.repository;
@@ -914,6 +924,7 @@ function parseFleetSearchRows(raw: string): FleetSearchRow[] | null {
         : null,
       diagnosticRepo,
       backedOffRepo: markerRepo,
+      released: backOff === null,
     });
   }
   return rows;
@@ -1008,7 +1019,65 @@ export async function lookupFleetDiagnosticBackOffs(
         );
         const byRepo = new Map<string, FleetDiagnosticRef>();
         for (const row of verified) {
-          if (isRepoFastFailureTallyIssue(row.body, row.backedOffRepo)) {
+          if (row.released) {
+            // A released tally holds nothing by itself. Its comments can call
+            // for the hold again: failures another host recorded around the
+            // release, or a repeat clone corruption whose body the release
+            // overwrote. Then it holds, and the back-off is written back
+            // (Issue #5727 review).
+            if (!isRepoFastFailureTallyIssue(row.body, row.backedOffRepo)) {
+              continue;
+            }
+            try {
+              const policy = options.policy ?? resolveRepoFastFailurePolicy();
+              const tally = await readRepoFastFailureTally(
+                row.backedOffRepo,
+                row.diagnosticRepo,
+                row.number,
+                policy,
+                now,
+                options.ghCommandFn,
+                options,
+                options.warn,
+              );
+              if (
+                !releasedTallyHolds(row.body, row.backedOffRepo, tally, policy)
+              ) continue;
+              const cause = await restoreReleasedTallyHold({
+                diagnosticRepo: row.diagnosticRepo,
+                issueNumber: row.number,
+                seenBody: row.body,
+                repo: row.backedOffRepo,
+                tally,
+                policy,
+                ghFn: options.ghCommandFn,
+                now,
+              });
+              options.warn(
+                `repo-fast-failure tally ${row.diagnosticRepo}#${row.number}: ` +
+                  `the released back-off of ${row.backedOffRepo} holds again (${
+                    (tally.cloneEscalations ?? 0) > 0
+                      ? "repeat clone corruption"
+                      : `${tally.repositoryCount} repository or unknown ` +
+                        `failures, threshold ${policy.threshold}`
+                  })${
+                    cause === undefined
+                      ? ""
+                      : `; ${cause}, retried at the next fleet lookup`
+                  } — the repository is held`,
+              );
+            } catch (error) {
+              options.warn(
+                `repo-fast-failure tally ${row.diagnosticRepo}#${row.number}: ${
+                  error instanceof Error ? error.message : String(error)
+                } — the released back-off's evidence is unreadable; the ` +
+                  `release stands until the next fleet lookup`,
+              );
+              continue;
+            }
+          } else if (
+            isRepoFastFailureTallyIssue(row.body, row.backedOffRepo)
+          ) {
             try {
               const policy = options.policy ?? resolveRepoFastFailurePolicy();
               const tally = await readRepoFastFailureTally(
@@ -1067,12 +1136,14 @@ export async function lookupFleetDiagnosticBackOffs(
                       policy,
                     ));
                 if (release.outcome !== "held" && !reheld) {
+                  // The counts the release decision (and record) used.
+                  const counts = release.tally ?? tally;
                   ownerReleased.push({
                     repo: row.backedOffRepo,
                     diagnosticRepo: row.diagnosticRepo,
                     diagnosticIssue: row.number,
-                    actionScoped: tally.actionScoped,
-                    repositoryCount: tally.repositoryCount,
+                    actionScoped: counts.actionScoped,
+                    repositoryCount: counts.repositoryCount,
                     threshold: policy.threshold,
                     outcome: release.outcome,
                     ...(release.cause === undefined

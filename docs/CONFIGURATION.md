@@ -2756,7 +2756,10 @@ explanation paragraph, restores the body as it stood before the back-off was
 added (including any earlier release record), and appends one release record
 after it. The record is a single paragraph. It opens
 `**Back-off released** at <ISO time>:`, names the action-refusal and
-repository-or-unknown counts and the threshold, and quotes the removed
+repository-or-unknown counts and the threshold (from the comment read that
+authorised the edit, which the summary line also uses), carries the release
+marker `<!-- VIBE_REPO_FAST_FAILURE:<owner/repo>:released -->`, and quotes
+the removed
 explanation on `> ` lines, after the same sanitisation as other tally text
 (`<` and `>` neutralised, blank lines dropped). No comment is posted. The tally body still
 opens the issue, so a later threshold breach prepends a back-off again as
@@ -2777,8 +2780,11 @@ the write:
   nothing is written; after it, the original back-off body is restored (unless
   another host has already replaced the released body) and no release is
   named. A failed confirming read after the edit is treated the same way, with
-  a WARN naming the cause. A genuine hold is never lost to a release that
-  raced with new failures.
+  a WARN naming the cause. If restoring the body fails too, the evidence is
+  still durable: the release marker keeps the released issue discoverable,
+  and the next fleet lookup on any host (including after a restart) holds the
+  repository and writes the back-off back, as below. A genuine hold is never
+  lost to a release that raced with new failures.
 - If the re-read or the body edit fails, nothing is written, the repository
   stays unheld, the cause is logged at WARN, and the release is retried at the
   first lookup after the 600-second recheck window. Until then the summary line
@@ -2788,12 +2794,21 @@ the write:
 Repeat clone corruption and other diagnostic bodies retain their holds: a
 repeat clone corruption on an ordinary tally back-off puts its own explanation
 in front of the tally's, so its hold no longer depends on the tally evidence
-(Issue #2958). Unreadable, malformed or over-limit comment threads retain the
-hold and log why. The next lookup derives eligibility from the evidence again,
-including after a worker restart. Once the back-off is removed from the body,
-there is nothing left for later lookups to name, so the summary line shows the
-release on the lookup that wrote it and while that cached result stands; the
-release record appended to the issue body is the durable record.
+(Issue #2958). Its fleet-authored escalation comment is evidence too: a tally
+with one is never released, so an escalation that lands while a release is
+being written keeps its hold even when the release overwrote its body.
+Unreadable, malformed or over-limit comment threads retain the hold and log
+why. The next lookup derives eligibility from the evidence again, including
+after a worker restart.
+
+A released tally is found again by every fleet lookup through its release
+marker, and its comments are read. It holds nothing by itself, but when they
+show repository-or-unknown failures at the threshold, or a repeat clone
+corruption escalation, the repository is held again, a WARN names why, and the
+ordinary back-off is written back in front of the body (a failed write is
+retried by the next lookup). The summary line shows a release on the lookup
+that wrote it and while that cached result stands; the release record
+appended to the issue body is the durable record.
 
 A cycle's several reads share the cached result. A failed or unparsable
 lookup keeps the last good result and logs a WARN; with no good result yet it

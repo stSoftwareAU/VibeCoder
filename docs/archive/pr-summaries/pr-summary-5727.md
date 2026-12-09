@@ -54,8 +54,19 @@ never released. Closes #5727.
   the released one, so another host's re-back-off is not overwritten) and the
   outcome is `held`. A failed restore is named in a WARN and the repository
   stays held for that lookup. A writer that records after the post-edit read
-  sees the released body and prepends its own back-off, so no interleaving
-  loses the hold. The release record uses the fresh tally's counts.
+  sees the released body and prepends its own back-off. The release record,
+  and the cached release the health line shows, use the fresh tally's counts.
+- The release record carries a release marker
+  (`<!-- VIBE_REPO_FAST_FAILURE:<repo>:released -->`), so the fleet search
+  still finds a released tally. Its comments are read at every lookup;
+  failures at the threshold, or a repeat-clone-corruption escalation comment,
+  hold the repository again and write the back-off back. A failed restore is
+  therefore recovered by the next lookup on any host, including after a
+  restart.
+- A fleet-authored repeat-clone-corruption escalation comment on the tally is
+  evidence no action refusal lifts, so an escalation that lands between the
+  release re-read and edit keeps its hold even when the release overwrote its
+  body.
 - A released tally never holds the repository, whatever the outcome of the
   write. A refused write is logged at WARN with its redacted cause, named in the
   health line, and retried at most once per recheck window per host.
@@ -234,6 +245,16 @@ Provenance numbers this diff adds: #5727 only (this issue).
     repository or unknown failures (threshold 3)" — the count the release
     decision compares with the threshold. Observed red with the in-window count
     displayed instead.
+  - Review round (stateful GitHub fake plus the real writers): a repeat clone
+    corruption escalated between the release re-read and edit stays held,
+    also on a fresh-cache lookup; a released body whose clone escalation
+    comment came later holds and gets its marker back; a restore that fails
+    with HTTP 502 after a late threshold breach leaves the released body, and
+    the next fresh-cache lookup holds and writes the marker back; a
+    sub-threshold failure recorded at the release re-read is named ("1
+    repository or unknown failure") in both the release record and the health
+    line; a released tally under the threshold is not rewritten. The first
+    four were observed red against the previous head.
   - TDD: the first batch was observed red before implementing (8 failed on
     missing `released` / unequal summary lines); the clone-corruption re-read
     test was observed red (`backedOff` empty) before its fix.
