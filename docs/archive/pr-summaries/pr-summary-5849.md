@@ -4,7 +4,10 @@
 It did not deliver credential isolation. This PR adds deterministic tests with
 synthetic credentials that measure what the coding agent can reach on current
 code, and records the result in THREAT-MODEL R9/R11 and the containment gap
-analysis. Both gaps stay **Open**. The remaining gap and the smallest
+analysis. It also removes wording in `SECURITY.md`, `docs/CONTAINMENT.md` and
+doc comments that still named the closed #3699 as the pending fix, and speeds
+up one unrelated lint test that broke the unit-test time budget in the pre-push
+gate. Both gaps stay **Open**. The remaining gap and the smallest
 remediation are recorded on #3699
 ([comment](https://github.com/stSoftwareAU/VibeCoder/issues/3699#issuecomment-7545202410)).
 #5879's scoped-token launch and refresh path is not on the default branch, so it
@@ -111,29 +114,31 @@ flowchart LR
   harmless fixtures. Record actual runtime/image identity and pass/fail/not
   checked. — evidence:
   `worker/deno/tests/credential_isolation_5849_test.ts::"Issue #5849: the agent child process environment holds only the selected provider token and the GH_TOKEN of the run"`
-  — reviewer: partial — reason: filesystem reach is measured from the production
-  mount set, not inside a started container. The App signing-key file is not
-  checked. Runtime identity is recorded in this summary, not by a test.
+  — reviewer: partial — reason: filesystem reach is inferred from the
+  production mount set, not read inside a started container; the App
+  signing-key file is not checked; runtime identity is recorded in this summary,
+  not by a test.
 - **partial** — Distinguish documented accepted platform/provider limitations,
   genuinely enforced isolation, and unverified claims; update the existing
   threat model only with supported evidence. — evidence: `docs/THREAT-MODEL.md`
-  R9/R11 rows — reviewer: partial — reason: the reviewer found the
-  apple-container observation unsupported by the diff. It is now labelled as an
-  optional live test not enforced in CI, and its run is recorded above. The
-  #4293 closure comes from #3699's own auto-close comment.
+  R9/R11 rows, `docs/security/agent-containment-gap-analysis.md` G3 — reviewer:
+  partial — reason: the rows separate enforced (C20 environment) from mounted
+  exposure, but the unchecked signing-key file and the `GITHUB_PAT` /
+  `VIBE_GH_PAT` pass-through are recorded only in this summary. The reviewer's
+  staged-copy overclaim in G3 is fixed in this diff.
 - **met** — If acceptance is not met, record the exact remaining gap and propose
   the smallest compatible remediation in the existing #3699 history or a linked
   follow-up (deduplicate first). Do not mark a gap resolved just because a test
   or issue was closed. — evidence:
-  [#3699 comment](https://github.com/stSoftwareAU/VibeCoder/issues/3699#issuecomment-7545202410),
-  `docs/security/agent-containment-gap-analysis.md` G3 — reviewer: partial —
-  reason: the reviewer could not see the #3699 comment, which is outside the
-  diff. It was posted after a dedup search found no open issue for the provider
-  pool (#5879 covers GitHub only). R9 and R11 stay Open.
+  `worker/deno/tests/credential_isolation_5849_test.ts::"Issue #5849: the threat model records what the coding agent identity can read"`,
+  R9 row, G3,
+  [#3699 comment](https://github.com/stSoftwareAU/VibeCoder/issues/3699#issuecomment-7545202410)
+  — reviewer: met
 - **met** — No production credential migration, proxy replacement,
   subscription-login changes, runtime switching, new fleet startup gate, or
-  changes to running workers in this issue. — evidence: the diff touches only
-  `docs/` and `worker/deno/tests/` — reviewer: met
+  changes to running workers in this issue. — evidence: the only non-doc,
+  non-test change is two doc comments in `worker/deno/lib/egress_proxy.ts` —
+  reviewer: met
 - **met** — Deterministic fixture regression tests and bounded optional
   live-runtime coverage; no required manual sign-off. — evidence:
   `worker/deno/tests/credential_isolation_5849_test.ts::"Issue #5849 (live, optional): the agent account that runs repository commands cannot read the staged gh credential"`
@@ -142,68 +147,71 @@ flowchart LR
   launch/refresh path when available, including at least two rotations while the
   same agent remains alive, no scope widening, no stale GH_TOKEN overriding
   refresh, and no PAT fallback. — reviewer: missing — reason: #5879 is open and
-  its launch and refresh path is not on the default branch, so there is nothing
-  to verify yet.
+  `worker/deno/lib/agent_run_credential.ts` is not on the default branch, so the
+  path is not available to verify yet.
 - **unrequested** — moved `MANIFEST`, `dockerDescriptor` and `launchInputs` into
   `worker/deno/tests/support/container_launch_fixture.ts` — reviewer:
-  unrequested — reason: lets the new tripwire reuse the #920 suite's launch
-  fixture instead of copying it ("reuse existing runtime test utilities").
+  unrequested — reason: the tripwire reuses the #920 suite's launch fixture
+  instead of copying it ("reuse existing runtime test utilities").
+- **unrequested** — `worker/deno/tests/log_level_prefix_lint_test.ts` walks and
+  reads `lib/` synchronously — reviewer: unrequested — reason: the pre-push
+  gate's full unit run failed because this file took 1.61s under load, over the
+  1.00s per-file budget; no assertion changed.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — A test must be able to fail on the wrong input: the filesystem
-  check read back files the test wrote as its own uid — evidence:
-  `worker/deno/tests/credential_isolation_5849_test.ts` — reason: fixed in this
-  diff (R9 and R11 are measured from `buildContainerLaunchPlan` mounts)
-- **violation** — R11 ORed in an always-true staged-copy read — evidence:
-  `worker/deno/tests/credential_isolation_5849_test.ts` — reason: fixed in this
-  diff (R11 uses the mount measurement alone)
-- **violation** — Documentation-drift test used hand-rolled slicing and generic
-  `Open` pins — evidence: `worker/deno/tests/credential_isolation_5849_test.ts`
-  — reason: fixed in this diff (`readRepoDoc` and `section`; generic pins
-  dropped)
-- **violation** — Re-implemented the launch fixture instead of reusing it —
-  evidence: `worker/deno/tests/claude_token_isolation_test.ts` — reason: fixed
-  in this diff (shared `worker/deno/tests/support/container_launch_fixture.ts`)
-- **violation** — Negative assertion on a value never seeded (`BROAD_GH` in the
-  environment) — evidence: `worker/deno/tests/credential_isolation_5849_test.ts`
-  — reason: fixed in this diff
-- **violation** — Live `agent`-account claim stated as observed, with no
-  enforced test — evidence: `docs/THREAT-MODEL.md` — reason: fixed in this diff
-  (labelled optional, not enforced in CI)
-- **violation** — A Code Change Owes a Docs Change: the G3 verdict and the
-  related-claims line still named #3699 as the pending fix — evidence:
-  `docs/security/agent-containment-gap-analysis.md` — reason: fixed in this diff
-- **clean** — Australian English; private temp dirs with cleanup; synthetic
-  values with no realistic token prefixes; `ignore` with a stated reason; no
-  existing assertion edited (the moved fixture is unchanged); named tests exist
-  at head. The re-review also checked the review-enforced rules: dummy/"how"
-  tests, documentation-drift conditions 1 and 4, and avoiding over-engineering.
+- **violation** — Every doc the diff edits must match the head code: G3 said the
+  staged `gh` copy was measured readable by the coding agent — evidence:
+  `docs/security/agent-containment-gap-analysis.md:127` — reason: fixed in this
+  diff (G3 now says the exposure comes from the launch plan's mount set, and the
+  live test found the `agent` account cannot read the staged copy)
+- **violation** — A Code Change Owes a Docs Change: other copies still named the
+  closed #3699 as the pending fix — evidence:
+  `worker/deno/tests/claude_token_isolation_test.ts:33` — reason: fixed in this
+  diff (also `SECURITY.md`, `docs/CONTAINMENT.md` and the
+  `worker/deno/lib/egress_proxy.ts` doc comments, with the pins in
+  `worker/deno/tests/containment_docs_test.ts`)
+- **violation** — The Test Plan did not list the changed lint test — evidence:
+  `docs/archive/pr-summaries/pr-summary-5849.md:185` — reason: fixed in this
+  diff
+- **clean** — Review-enforced rules checked: dummy and "how" tests (rules 1–4),
+  documentation-drift conditions 1–4, avoiding over-engineering. Also compliant:
+  named tests exist at head, private temp dirs with cleanup, synthetic values
+  only, parallel-safe, Australian English, the R9 claim matches
+  `buildContainerLaunchPlan`, and the moved fixture and the lint test keep
+  every assertion.
 
 ## Test Plan
 
 - Added `worker/deno/tests/credential_isolation_5849_test.ts`, with three tests:
   - **Environment:** a real `env` spawn of the production child environment.
-  - **Tripwire:** launch-plan mounts measured against the R9/R11 record.
+    It pins existing C20 behaviour, so it is green on base too.
+  - **Tripwire:** launch-plan mounts measured against the R9/R11 record. It
+    failed on the base `docs/THREAT-MODEL.md` (R9 marker missing) and passes at
+    head.
   - **Live and optional:** the `agent` account cannot read the staged copy that
-    `restageGhConfigDir` produces. A positive control shows the account can read
-    a harmless fixture.
+    `restageGhConfigDir` produces, with a positive control on a harmless
+    fixture. Skipped where sudo or the `agent` account is absent.
 - Added `worker/deno/tests/support/container_launch_fixture.ts`.
-  `worker/deno/tests/claude_token_isolation_test.ts` now imports `launchInputs`
-  from it. No assertion changed, and all 9 of its tests still pass.
-- Red-to-green: the tripwire failed on the base `docs/THREAT-MODEL.md` (R9
-  marker missing) and passes at head.
-- `deno test -A` from `worker/deno` on
-  `worker/deno/tests/credential_isolation_5849_test.ts`,
-  `worker/deno/tests/claude_token_isolation_test.ts`,
-  `worker/deno/tests/threat_model_docs_test.ts` and
-  `worker/deno/tests/containment_docs_test.ts`: 34 passed, 0 failed (rerun on
-  the head this run).
-- `deno fmt --check` and `deno lint` are clean on the three test files, and
-  `markdownlint-cli2` is clean.
-- `./quality.sh < /dev/null` on the head: **PASSED (with skipped checks)**.
-  Every stage passed, including Deno tests, lint, type check, fmt, semgrep,
-  gitleaks, mermaid and markdownlint. Config integration and checkov were
-  skipped on this host.
+  `worker/deno/tests/claude_token_isolation_test.ts` imports `launchInputs`
+  from it; no assertion changed, and only its header comment was reworded.
+- `worker/deno/tests/log_level_prefix_lint_test.ts`: synchronous walk and
+  reads; same filter, forbidden list and assertion, so it still fails on a
+  level word in a `lib/` log string. 423ms to 89ms alone.
+- `worker/deno/tests/containment_docs_test.ts`: two tests renamed and one pin
+  list updated, because #3699 is closed. Obsolete: the doc saying #3699 "will
+  extend" the proxy. Still protected: the section must name the seam, say
+  #3699 was closed without delivering it, keep "no second outbound proxy", and
+  must not say "#3699 extends this proxy" (negative assertion kept).
+- `deno task test:unit` on the five touched suites
+  (`credential_isolation_5849_test.ts`, `claude_token_isolation_test.ts`,
+  `threat_model_docs_test.ts`, `containment_docs_test.ts`,
+  `egress_proxy_test.ts`): 64 passed, 0 failed.
+- Full `deno task test:unit` (without the guard shim, as the pre-push gate
+  runs it), after the lint-test fix: parallel pass 38495 passed, serial pass
+  975 passed, 0 failed, exit 0. Before the fix the same run exited 1 on the
+  lint test's budget.
+- `deno fmt --check` and `deno lint` clean on the changed `.ts` files;
+  `markdownlint-cli2` clean on the changed `.md` files.
