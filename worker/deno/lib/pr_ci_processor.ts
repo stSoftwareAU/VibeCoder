@@ -104,6 +104,7 @@ import {
   findOpenDependencyIncident,
   parseDependencyAgeEligibility,
   parseDependencyAgeVerdict,
+  prDependencyInputsFingerprint,
   readBaseHeadSha,
   recordDependencyIncident,
 } from "./dependency_incident_ledger.ts";
@@ -1818,9 +1819,18 @@ async function _processCiWithHeartbeat(
       input.baseRef,
     )
     : undefined;
+  const agePrInputs = ageBaseSha === undefined
+    ? undefined
+    : await prDependencyInputsFingerprint(
+      processorDeps.ghCommandFn ?? deps.github.runGhCommand,
+      repo,
+      ageBaseSha,
+      beforeSha,
+    );
   const openIncident =
     classified.category === "dependency-age" && logEligibility === null &&
-      ageBaseSha !== undefined && input.baseRef !== undefined
+      ageBaseSha !== undefined && input.baseRef !== undefined &&
+      agePrInputs !== undefined
       ? await findOpenDependencyIncident(
         stateDir,
         repo,
@@ -1833,6 +1843,7 @@ async function _processCiWithHeartbeat(
           input.baseRef,
         ),
         input.baseRef,
+        agePrInputs,
       )
       : null;
   const eligibility = logEligibility ?? openIncident?.eligibleAt;
@@ -2998,7 +3009,7 @@ async function _processCiWithHeartbeat(
       );
       if (
         verdict !== null && ageBaseSha !== undefined &&
-        input.baseRef !== undefined
+        input.baseRef !== undefined && agePrInputs !== undefined
       ) {
         try {
           const outcome = await recordDependencyIncident(
@@ -3011,6 +3022,7 @@ async function _processCiWithHeartbeat(
             logger,
             ageBaseSha,
             input.baseRef,
+            agePrInputs,
           );
           logger.info(
             `Dependency age incident ${outcome} (Issue #5751)`,
