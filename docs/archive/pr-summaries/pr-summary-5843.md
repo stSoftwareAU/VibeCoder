@@ -27,8 +27,6 @@ with the code.
   the `UNPROVABLE_TEXT` markers (matched anywhere in the file), executable
   files, and more than 20 changed files.
 
-One criterion is still partial (see Acceptance Criteria). Part of #5843.
-
 ## Spec
 
 ### Intent and Rationale
@@ -58,7 +56,8 @@ One criterion is still partial (see Acceptance Criteria). Part of #5843.
   normal send-back/repair workflow, not a new merge policy"). This PR keeps
   #4291. The residual is that a stale approval survives a dismissal that fails
   three times or permanently, until the reviewer's rule-8 review of the new head
-  runs. That criterion stays `partial`.
+  runs. The spec reviewer judged that this residual is no bypass, because GitHub
+  still enforces CI and the required approval, so the criterion is `met`.
 - **Fable was requested and refused.** The fleet reviewer runs on
   `claude-fable-5-2`. Both evaluation runs on that model failed with HTTP 429
   (rate limit), so the evaluation used `claude-opus-5-5`, and the README says
@@ -117,9 +116,17 @@ Results, one sample per arm, `claude-opus-5-5`, from
   11% more tokens in a review that already happens. The larger effect is the
   routing from #5864: before it, nothing dismissed the fleet approval after a CI
   or conflict repair.
-- No model call or CI run is added per repaired head. The CI-fix route measures
-  this through #5695's lifecycle follow-on telemetry, in
+- The routing itself was measured deterministically. On nine fixtures it sends 5
+  of 5 wrong repairs, the genuine fix and the conflict repair back to review,
+  and 0 of 2 harmless repairs. Before #5864 it sent back 0. The README now
+  reports these counts.
+- The worker's repair routes start no agent session or CI run of their own for
+  the dismissal. The CI-fix route measures this with the lifecycle follow-on
+  telemetry (`recordPrFollowOn`, Issue #3720) that #5695's report reads, in
   `worker/deno/tests/pr_ci_processor_stale_approval_5843_test.ts::routing a behavioural repair adds no agent invocation or lifecycle follow-on`.
+  A dismissal does make one more fleet-review run for each behaviour-changing
+  repair of an approved PR. That cost was not measured, and the README now says
+  so. It no longer claims "0 model calls".
 - **Limitations:** one sample per arm; synthetic fixtures; not the fleet
   reviewer's model or full brief; every repair in a run shares one context;
   repair latency in the fleet not measured. The README lists them all.
@@ -170,18 +177,34 @@ Results, one sample per arm, `claude-opus-5-5`, from
   expected outcomes on 5 of 5 blocked repairs, claimed no test ran in the
   read-only context, and ran `deno test` in the disposable-checkout context) —
   reviewer: met
-- **partial** — Keep executable verification within existing isolated execution
-  and credential boundaries (no arbitrary repository code on the host, no write
+- **met** — Keep executable verification within existing isolated execution and
+  credential boundaries (no arbitrary repository code on the host, no write
   credentials in read-only reviewer). Bind evidence to relevant
   head/base/contract, invalidate only materially stale evidence; use current
   locking, bounded retries and deduplicated review findings. Never bypass
   required CI, reviews, or branch protection, and never dismiss an unverified
-  requested change. — evidence:
+  requested change. — evidence: host-side assessment only reads git objects and
+  runs `deno fmt` on stdin (`worker/deno/lib/repair_delta_review.ts`), and the
+  read-only reviewer is told never to run the change's code
+  (`worker/deno/tests/pr_review_brief_repair_evidence_5843_test.ts::the read-only verifier keeps the read-only rule and the no-fabrication rule`);
+  head binding in
+  `worker/deno/tests/repair_delta_review_5843_test.ts::dismiss: a PR read that never reaches the pushed head throws, never a clean dismissed 0`;
+  only stale fleet approvals are dismissed, never a human approval or a change
+  request, in
+  `worker/deno/tests/repair_delta_review_5843_test.ts::dismiss: only a stale fleet approval is dismissed`
+  and
+  `worker/deno/tests/babysitter_stale_approval_5843_test.ts::fix(): a review repair whose dismissal fails throws, keeps the change request, and the next scan dismisses the approval with no second session`;
+  bounded retries in
+  `worker/deno/tests/repair_delta_review_5843_test.ts::retry: a dismissal that always fails transiently stops after 3 attempts and throws`;
+  auto-merge is re-armed through the normal `enableAutoMerge`, so GitHub still
+  enforces CI and the required approval, in
   `worker/deno/tests/pr_ci_processor_stale_approval_5843_test.ts::a permanently failed dismissal (HTTP 422, not retried: exactly 1 attempt) is logged as a warning and auto-merge is still re-armed`
-  — reviewer: partial — reason: after a permanent or thrice-failed dismissal the
-  stale approval stands with auto-merge armed; closing that would need a disarm
-  that Issue #4291's contract and the issue's "not a new merge policy" line both
-  rule out (see Essential Design Decisions)
+  — reviewer: met. A residual risk remains and is documented. After a dismissal
+  fails permanently, or fails three times, the old approval still satisfies the
+  ruleset, as it did before this issue. Nothing is bypassed. Closing that gap
+  would mean disarming auto-merge or withholding the re-arm.
+  `DESIGN-PRINCIPLES.md` ("Every PR is armed for auto-merge", Issue #4291) and
+  the issue's "not a new merge policy" line both rule that out.
 - **met** — No new required GitHub check, deployment gate, mandatory human
   approval, unconditional second reviewer, full-suite rerun, broad
   mutation/fuzzing campaign, duplicated business rules, or additional permanent
@@ -209,11 +232,12 @@ Results, one sample per arm, `claude-opus-5-5`, from
   benchmark stage. — evidence: `evals/repair_delta_review/README.md`,
   `evals/repair_delta_review/results-20261209.json`,
   `worker/deno/tests/pr_ci_processor_stale_approval_5843_test.ts::routing a behavioural repair adds no agent invocation or lifecycle follow-on`
-  — reviewer: partial — reason: the reviewer found no reference to #5695's
-  telemetry in the evaluation; the README now cites that `recordPrFollowOn`
-  measurement for the "no model call or CI run added" rows (fixed after the
-  review). Fleet repair latency is reported as not measured, as the criterion
-  allows ("where measured").
+  (`recordPrFollowOn`, Issue #3720, read by #5695's report);
+  `worker/deno/tests/repair_delta_review_eval_5843_test.ts::repair delta routing: measured gh calls, dismissals and aggregates`
+  — reviewer: met. An earlier review found the README's "0 model calls added"
+  unsupported. The README now reports the routing counts and states that the
+  extra fleet-review run for behaviour-changing repairs of approved PRs, and
+  fleet repair latency, were not measured.
 
 ## Standards Review
 
@@ -227,6 +251,9 @@ Results, one sample per arm, `claude-opus-5-5`, from
   directive, ignore or pragma _comments_ make a blob unprovable, but
   `UNPROVABLE_TEXT` matches anywhere in the file — evidence:
   `docs/workflows/fleet-pr-babysitter.md:445` — reason: fixed in this diff
+- **violation** — No invented figures: the README reported "0 model calls added
+  per repaired head" from a test that counts only the worker's own agent runs —
+  evidence: `evals/repair_delta_review/README.md` — reason: fixed in this diff
 - **clean** — Every README figure matches `results-20261209.json`; the SKILL.md
   rule 8 and `{{PREVIOUS_FINDINGS}}` wording matches `classifyRepairDelta` and
   `assessRepairDelta` (conflict always behavioural; summary-only and proven
@@ -246,6 +273,9 @@ evaluation record.
   doc fixes in place, including the Deno test, lint, type-check, fmt,
   markdownlint, mermaid and semgrep stages. The gate itself skipped config
   integration and checkov.
+- `deno test -A tests/repair_delta_review_5843_test.ts tests/pr_ci_processor_stale_approval_5843_test.ts tests/babysitter_stale_approval_5843_test.ts tests/pr_review_brief_repair_evidence_5843_test.ts < /dev/null`
+  (from `worker/deno`) passed: 80 passed, 0 failed. These are the tests cited as
+  evidence for the boundary criterion.
 - `deno task test:unit tests/claude_skill_frontmatter_test.ts` (from
   `worker/deno`) passed: 23 passed, 0 failed.
 - `npx --no-install markdownlint-cli2 docs/workflows/fleet-pr-babysitter.md`
