@@ -97,10 +97,11 @@ function harness(opts: {
   osvFetch?: typeof fetch;
   files?: Record<string, string>;
   times?: Record<string, string>;
+  config?: string;
 }) {
   const files = opts.files ?? {
     [LOCK]: lockText(["lodash@4.17.20"]),
-    "worker/deno/deno.json": CONFIG,
+    "worker/deno/deno.json": opts.config ?? CONFIG,
   };
   /** The fake issue tracker, keyed by issue number. */
   const store = new Map<number, StoredIssue>();
@@ -249,6 +250,30 @@ Deno.test("a newly fixable advisory promotes the same issue", async () => {
   assertEquals(marker.recheckAt, null);
   assertEquals(marker.firstSeen, "2026-11-01T00:00:00.000Z");
   assertStringIncludes(r.message, "promoted #7");
+});
+
+Deno.test("a too-young fix is tracked as actionable at once, with or without an exclude in deno.json", async () => {
+  const fixedAt = { "4.17.21": "2026-12-02T12:00:00.000Z" };
+  // The quarantine guards routine bumps, not a CVE fix: no override needed.
+  const plain = harness({ times: fixedAt });
+  const r1 = await runAdvisoryTrack(OPTIONS, plain.deps);
+  assertEquals(r1.success, true);
+  const plainMarker = parseTrackingMarker(plain.store.get(1)!.body)!;
+  assertEquals(plainMarker.state, "actionable");
+  assertEquals(plainMarker.recheckAt, null);
+
+  const overridden = harness({
+    times: fixedAt,
+    config: JSON.stringify({
+      minimumDependencyAge: { age: "P1D", exclude: ["npm:lodash"] },
+    }),
+  });
+  const r2 = await runAdvisoryTrack(OPTIONS, overridden.deps);
+  assertEquals(r2.success, true);
+  assertEquals(overridden.store.size, 1);
+  const actionable = parseTrackingMarker(overridden.store.get(1)!.body)!;
+  assertEquals(actionable.state, "actionable");
+  assertEquals(actionable.recheckAt, null);
 });
 
 Deno.test("two tracked issues for one advisory keep the lowest and close the other", async () => {
@@ -642,7 +667,7 @@ Deno.test("through parseArgs, the command accepts --cargo-minimum-age-hours 24 a
   }
 });
 
-Deno.test("Cargo tracking defers a young fix until its configured eligibility time", async () => {
+Deno.test("Cargo tracking makes a young fix actionable at once, whatever the configured age", async () => {
   const fixed = {
     ...crateVuln,
     affected: [{
@@ -664,14 +689,14 @@ Deno.test("Cargo tracking defers a young fix until its configured eligibility ti
     Promise.resolve({
       "1.6.1": { publishedAt: "2026-12-02T12:00:00.000Z", yanked: false },
     });
-  const deferred = await runAdvisoryTrack(
+  const young = await runAdvisoryTrack(
     { repo: REPO, locks: CARGO_LOCK, cargoMinimumAgeHours: 24 },
     h.deps,
   );
-  assertEquals(deferred.success, true);
+  assertEquals(young.success, true);
   const marker = parseTrackingMarker(h.store.get(1)!.body)!;
-  assertEquals(marker.state, "deferred");
-  assertEquals(marker.recheckAt, "2026-12-03T12:00:00.000Z");
+  assertEquals(marker.state, "actionable");
+  assertEquals(marker.recheckAt, null);
   const eligible = await runAdvisoryTrack(
     { repo: REPO, locks: CARGO_LOCK, cargoMinimumAgeHours: 0 },
     h.deps,

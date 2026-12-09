@@ -64,6 +64,10 @@ interface PrState {
   failEdit?: boolean;
   /** Workflow runs requested through the Actions fake. */
   reruns: string[];
+  /** The base branch head the commits API reports (Issue #5751). */
+  baseSha?: string;
+  /** Compare API answer lines keyed by the recorded base commit. */
+  baseCompare?: Record<string, string[]>;
 }
 
 function newPrState(overrides: Partial<PrState> = {}): PrState {
@@ -75,6 +79,7 @@ function newPrState(overrides: Partial<PrState> = {}): PrState {
     errors: [],
     edited: [],
     reruns: [],
+    baseSha: "1".repeat(40),
     ...overrides,
   };
 }
@@ -115,6 +120,15 @@ function makeGhRunner(state: PrState): (args: string[]) => Promise<string> {
       return Promise.resolve("");
     }
     if (args[0] === "label" && args[1] === "list") return Promise.resolve("[]");
+    if (args[0] === "api" && args[1]?.startsWith("repos/org/repo/commits/")) {
+      return Promise.resolve(state.baseSha ?? "");
+    }
+    if (args[0] === "api" && args[1]?.startsWith("repos/org/repo/compare/")) {
+      const base = args[1].split("/compare/")[1]?.split("...")[0] ?? "";
+      const answer = state.baseCompare?.[base] ??
+        (base === state.baseSha ? ["identical", "0"] : []);
+      return Promise.resolve(answer.join("\n"));
+    }
     // A label mutation: `gh label …`, an `--add-label`/`--remove-label` flag,
     // or a REST call on a `/labels` endpoint — never a body's wording.
     const labelCall = args[0] === "label" ||
@@ -851,6 +865,224 @@ Deno.test("Issue #5751 - a package named only elsewhere in the log does not supp
       now,
     );
     assertEquals(state.agentRuns, 2, "the other package is still diagnosed");
+  } finally {
+    await Deno.remove(stateDir, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5751 - a repeat with a different relative age stands down but a new immature release is rechecked", async () => {
+  const now = () => Date.parse("2026-12-04T00:00:00Z");
+  const state = newPrState();
+  const stateDir = await Deno.makeTempDir();
+  try {
+    const line = (stamp: string, age: string, version: string) =>
+      `${stamp} ##[error]ERR_PNPM_NO_MATURE_MATCHING_VERSION  Version ${version} ` +
+      `(released ${age}) of left-pad does not meet the ` +
+      "minimumReleaseAge constraint";
+    await runPass(
+      state,
+      makeInputFor(
+        "install",
+        line("2026-12-04T00:00:01.0000000Z", "5 hours ago", "2.0.0"),
+        "741",
+        51,
+      ),
+      "a".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+      agentVerdict("2026-12-06T00:00:00Z"),
+    );
+    assertEquals(state.agentRuns, 1);
+
+    await runPass(
+      state,
+      makeInputFor(
+        "install",
+        line("2026-12-04T07:45:09.0000000Z", "2 days ago", "2.0.0"),
+        "742",
+        52,
+      ),
+      "b".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+    );
+    assertEquals(state.agentRuns, 1, "the same failure stands down");
+
+    await runPass(
+      state,
+      makeInputFor(
+        "install",
+        line("2026-12-04T08:00:00.0000000Z", "5 hours ago", "3.0.0"),
+        "743",
+        53,
+      ),
+      "c".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+    );
+    assertEquals(state.agentRuns, 2, "a new immature release is rechecked");
+  } finally {
+    await Deno.remove(stateDir, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5751 - pnpm publication cutoff changes do not repeat paid repair", async () => {
+  const now = () => Date.parse("2026-12-04T00:00:00Z");
+  const state = newPrState();
+  const stateDir = await Deno.makeTempDir();
+  const line = (cutoff: string) =>
+    "ERR_PNPM_NO_MATURE_MATCHING_VERSION No matching version found for " +
+    `left-pad@^2.0.0 published by Thu Dec 03 2026 ${cutoff} ` +
+    "GMT+0000 (Coordinated Universal Time) while fetching it from " +
+    "https://registry.npmjs.org/. Version 2.0.0 satisfies the specs but " +
+    "was released at Thu Dec 03 2026 08:00:00 GMT+0000 (Coordinated Universal Time)";
+  try {
+    await runPass(
+      state,
+      makeInputFor("install", line("00:00:01"), "751", 54),
+      "a".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+      agentVerdict("2026-12-06T00:00:00Z"),
+    );
+    assertEquals(state.agentRuns, 1);
+    await runPass(
+      state,
+      makeInputFor("install", line("07:45:09"), "752", 55),
+      "b".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+    );
+    assertEquals(state.agentRuns, 1, "the moving cutoff does not buy a repair");
+    const ledger = JSON.parse(
+      await Deno.readTextFile(`${stateDir}/dependency-incidents.json`),
+    );
+    assertEquals(ledger.length, 1);
+    assertEquals(ledger[0].firstPr, 54);
+  } finally {
+    await Deno.remove(stateDir, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5751 - pnpm multiline age failures reuse the verified incident", async () => {
+  const now = () => Date.parse("2026-12-04T00:00:00Z");
+  const state = newPrState();
+  const stateDir = await Deno.makeTempDir();
+  const pass = (pr: number, version: string) =>
+    runPass(
+      state,
+      makeInputFor(
+        "install",
+        "ERR_PNPM_NO_MATURE_MATCHING_VERSION  1 version does not meet the minimumReleaseAge constraint:\n" +
+          `  left-pad@${version} released too recently`,
+        String(pr),
+        pr,
+      ),
+      "a".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+      agentVerdict("2026-12-06T00:00:00Z"),
+    );
+  try {
+    await pass(781, "2.0.0");
+    assertEquals(state.agentRuns, 1);
+    await pass(782, "2.0.0");
+    assertEquals(state.agentRuns, 1, "the same violation stands down");
+    await pass(783, "3.0.0");
+    assertEquals(state.agentRuns, 2, "a changed violation is rechecked");
+  } finally {
+    await Deno.remove(stateDir, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5751 - the same age failure is rechecked once after a material base change, then stands down", async () => {
+  const now = () => Date.parse("2026-12-04T00:00:00Z");
+  const baseA = "1".repeat(40);
+  const baseB = "2".repeat(40);
+  const state = newPrState({ baseSha: baseA });
+  const stateDir = await Deno.makeTempDir();
+  const pass = (run: string, pr: number, message?: string) =>
+    runPass(
+      state,
+      makeInputFor("install", NATIVE_AGE_LEFT_PAD, run, pr),
+      "a".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+      message,
+    );
+  try {
+    await pass("761", 61, agentVerdict("2026-12-06T00:00:00Z"));
+    assertEquals(state.agentRuns, 1, "the first failure is diagnosed");
+
+    // The base moved, but only source files changed: not material.
+    state.baseCompare = { [baseA]: ["ahead", "1", "src/app.ts"] };
+    await pass("762", 62);
+    assertEquals(state.agentRuns, 1, "an unrelated base change stands down");
+
+    // The base renamed the lockfile: the stored verdict is stale.
+    state.baseCompare = {
+      [baseA]: ["ahead", "1", "archive/old-lock.txt", "pnpm-lock.yaml"],
+      [baseB]: ["identical", "0"],
+    };
+    state.baseSha = baseB;
+    await pass("763", 63, agentVerdict("2026-12-06T00:00:00Z"));
+    assertEquals(state.agentRuns, 2, "a material base change is rechecked");
+
+    // The re-proved verdict now belongs to the new base, so the next repeat
+    // compares from there and stands down without another paid run.
+    await pass("764", 64);
+    assertEquals(state.agentRuns, 2, "no repeated paid repair after recheck");
+    const ledger = JSON.parse(
+      await Deno.readTextFile(`${stateDir}/dependency-incidents.json`),
+    );
+    assertEquals(ledger.length, 1);
+    assertEquals(ledger[0].baseSha, baseB);
+  } finally {
+    await Deno.remove(stateDir, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5751 - an unreadable base and another branch cannot reuse an incident", async () => {
+  const now = () => Date.parse("2026-12-04T00:00:00Z");
+  const state = newPrState({ baseSha: undefined });
+  const stateDir = await Deno.makeTempDir();
+  const pass = (pr: number, baseRef: string) =>
+    runPass(
+      state,
+      {
+        ...makeInputFor("install", NATIVE_AGE_LEFT_PAD, String(pr), pr),
+        baseRef,
+      },
+      "a".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+      agentVerdict("2026-12-06T00:00:00Z"),
+    );
+  try {
+    await pass(771, "main");
+    assertEquals(state.agentRuns, 1);
+    state.baseSha = "1".repeat(40);
+    await pass(772, "main");
+    assertEquals(state.agentRuns, 2, "unknown base evidence cannot suppress");
+    await pass(773, "main");
+    assertEquals(state.agentRuns, 2, "verified main incident stands down");
+    await pass(774, "release/1.x");
+    assertEquals(state.agentRuns, 3, "another branch needs its own verdict");
+    await pass(775, "release/1.x");
+    await pass(776, "main");
+    assertEquals(state.agentRuns, 3, "both verified incidents stand down");
+    const ledger = JSON.parse(
+      await Deno.readTextFile(`${stateDir}/dependency-incidents.json`),
+    );
+    assertEquals(ledger.length, 2);
   } finally {
     await Deno.remove(stateDir, { recursive: true });
   }

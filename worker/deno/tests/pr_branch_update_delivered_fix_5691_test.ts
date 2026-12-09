@@ -16,11 +16,13 @@ import {
   executePrBranchUpdates,
   type PrBranchExecutionDeps,
   type PrBranchUpdateAction,
+  resetPrConflictWarnings,
 } from "../lib/pr_branch_update.ts";
 import {
   loadPrBranchFailureStreaks,
   prBranchFailureKey,
   prBranchFailureStatePath,
+  recordPrBranchUpdateFailure,
 } from "../lib/pr_branch_update_failure_streak.ts";
 import {
   acquireBranchUpdateLock,
@@ -257,6 +259,132 @@ Deno.test("Issue #5691: an overlapping behind PR whose trial merge is refused is
   assertStringIncludes(warning, "PR #42");
   assertStringIncludes(warning, "lib/a.ts, lib/b.ts");
   assertStringIncludes(warning, "30840");
+});
+
+Deno.test("Issue #5867: an overlapping behind PR whose trial merge conflicts is handed to the merge-conflict pass, never escalated as a failure", async () => {
+  resetPrConflictWarnings();
+  const conflict =
+    "trial merge of main into issue-42-fix-bug conflicted: Auto-merging SECURITY.md | CONFLICT (content): Merge conflict in SECURITY.md";
+  const rec = newRecorder();
+  const fleet = newFleet(42);
+  const stateDir = await Deno.makeTempDir({ prefix: "pr_branch_5867_" });
+  const statePath = prBranchFailureStatePath(stateDir);
+  const ghCalls: string[][] = [];
+  const ghFn = (args: string[]) => {
+    ghCalls.push(args);
+    return Promise.reject(new Error(`unrouted: ${args.join(" ")}`));
+  };
+
+  try {
+    // Three cycles: the failure threshold is 3, so a counted failure would
+    // have filed the escalation on the third.
+    for (const cycleId of ["cycle-0", "cycle-1", "cycle-2"]) {
+      const deps = makeDeps(
+        rec,
+        fleet,
+        { "issue-42-fix-bug": OVERLAP },
+        new Set(),
+        {
+          trialMergeDeliveredFixCheck: async () => ({
+            ok: false,
+            detail: conflict,
+            conflicted: true,
+          }),
+          failureStreak: { statePath, cycleId, ghFn },
+        },
+      );
+
+      const result = await executePrBranchUpdates([makeAction()], deps);
+
+      assertEquals(result.ok, true);
+      if (!result.ok) return;
+      assertEquals(result.value.details[0]?.status, "conflict");
+      assertStringIncludes(
+        result.value.details[0]?.message ?? "",
+        "CONFLICT (content): Merge conflict in SECURITY.md",
+      );
+      assertEquals(result.value.conflictCount, 1);
+      assertEquals(result.value.failedCount, 0);
+    }
+
+    const streaks = await loadPrBranchFailureStreaks(statePath);
+    assertEquals(
+      streaks[prBranchFailureKey(REPO, "issue-42-fix-bug")],
+      undefined,
+    );
+  } finally {
+    await Deno.remove(stateDir, { recursive: true });
+  }
+  assertEquals(ghCalls, []);
+  // The remote branch is unchanged, and no lock is left on the PR.
+  assertEquals(observe(fleet, 42), {
+    refreshed: false,
+    head: headOf(42),
+    locks: 0,
+  });
+  // Warned once per PR across the cycles, and it names the hand-off.
+  const handed = rec.warnings.filter((m) => m.includes("merge-conflict pass"));
+  assertEquals(handed.length, 1);
+  assertStringIncludes(handed[0] ?? "", "PR #42");
+});
+
+Deno.test("Issue #5867: a conflicting trial merge clears a failure streak an earlier cycle recorded for the branch", async () => {
+  resetPrConflictWarnings();
+  const conflict =
+    "trial merge of main into issue-42-fix-bug conflicted: CONFLICT (content): Merge conflict in SECURITY.md";
+  const rec = newRecorder();
+  const fleet = newFleet(42);
+  const stateDir = await Deno.makeTempDir({ prefix: "pr_branch_5867_clear_" });
+  const statePath = prBranchFailureStatePath(stateDir);
+  const ghFn = (args: string[]) =>
+    Promise.reject(new Error(`unrouted: ${args.join(" ")}`));
+  const key = prBranchFailureKey(REPO, "issue-42-fix-bug");
+
+  try {
+    // Seed a streak as the pre-#5867 classification would have recorded it.
+    for (const cycleId of ["old-0", "old-1"]) {
+      await recordPrBranchUpdateFailure({
+        statePath,
+        report: {
+          repo: REPO,
+          prNumber: 42,
+          branch: "issue-42-fix-bug",
+          baseBranch: BASE,
+          error: conflict,
+        },
+        cycleId,
+        ghFn,
+        log: () => {},
+      });
+    }
+    // Positive control: the streak really is recorded before the run.
+    const before = await loadPrBranchFailureStreaks(statePath);
+    assertEquals(before[key]?.count, 2);
+
+    const deps = makeDeps(
+      rec,
+      fleet,
+      { "issue-42-fix-bug": OVERLAP },
+      new Set(),
+      {
+        trialMergeDeliveredFixCheck: async () => ({
+          ok: false,
+          detail: conflict,
+          conflicted: true,
+        }),
+        failureStreak: { statePath, cycleId: "new-2", ghFn },
+      },
+    );
+    const result = await executePrBranchUpdates([makeAction()], deps);
+
+    assertEquals(result.ok, true);
+    if (!result.ok) return;
+    assertEquals(result.value.details[0]?.status, "conflict");
+    const after = await loadPrBranchFailureStreaks(statePath);
+    assertEquals(after[key], undefined);
+  } finally {
+    await Deno.remove(stateDir, { recursive: true });
+  }
 });
 
 Deno.test("Issue #5691: an uncheckable behind PR is trial-merged with its own branch and base, and held when refused", async () => {

@@ -465,10 +465,11 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   CI-fix prompt instructs the agent to make: it is fixed in the PR even when the
   base is red, never deferred, and the dependency replaced or vendored, never
   handed to a human, only when no edge can be upgraded, removed or replaced; the
-  one exception is an advisory whose every fixed release is still inside the
-  minimum-age window, where the run makes no dependency change (no bump,
-  removal, replacement or vendoring) and replies saying when the fix leaves the
-  window
+  one exception is a Deno dependency whose every fixed release is still inside
+  the minimum-age window (Deno's native `minimumDependencyAge` enforces the age
+  and is never edited; a fix elsewhere is adopted at once, Issue #5878), where
+  the run makes no dependency change (no bump, removal, replacement or
+  vendoring) and replies saying when the fix leaves the window
   ([Dependency audit failures](../../prompts/ci_fix/prompt.md#dependency-audit-failures)).
   Until stSoftwareAU/VibeCoder#3141 lands, the worker does not enforce this
   exception: `_resolveBaseBranchDeferral` does not look at which check failed,
@@ -613,7 +614,10 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   finds no eligible graph, the agent ends `.pr_response_message` with
   `vibe-dependency-age: <dependency> <version>; eligible alternatives
   exhausted; earliest eligibility <ISO-8601 UTC>`.
-  The worker records one incident per repository, dependency and version in
+  The worker records one incident per repository, base branch, dependency, version and
+  fingerprint of the failure's normalised age-failure lines (log timestamps,
+  ISO dates, JavaScript `Date.toString()` dates and pnpm's relative
+  "released N hours ago" are masked) in
   `dependency-incidents.json` in the CI-check state directory
   ([dependency_incident_ledger.ts](../../worker/deno/lib/dependency_incident_ledger.ts)),
   but only when the CI-fix run made no change (the line is read from its
@@ -624,16 +628,33 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   any PR in that repository on the same host stands down only when one of its
   age-failure lines (the `vibe-dependency-age:` line or the native age error
   line, such as pnpm's `ERR_PNPM_NO_MATURE_MATCHING_VERSION`) names that
-  dependency; a mention elsewhere in the log does not count. A stand-down runs
+  dependency and its normalised age-failure lines are the same as the
+  incident's; a mention elsewhere in the log does not count. A changed
+  constraint, version or registry message is a material change: it does not
+  match, is diagnosed afresh and may record its own incident. A stand-down runs
   no agent, charges no attempt and posts no comment, exactly like a log that
-  carries its own dated verdict. Expiry is the only clear: the CI-fix lane never
-  sees a passing check, so nothing else could report recovery. Once the
-  eligibility time passes the record is pruned and the ordinary path runs again
-  (one fresh diagnosis). An unreadable record never suppresses a repair.
-  Independent security and test failures retain their normal routing. No CI
-  script emits the log declaration yet; the incident record is host-local, not
-  fleet-wide; and registry-change (material change) rechecks remain outstanding
-  (Issue #5751).
+  carries its own dated verdict. Expiry is the only clear (a material change is
+  a non-match, not a clear): the CI-fix lane never sees a passing check, so
+  nothing else could report recovery. Once the eligibility time passes the
+  record is pruned and the ordinary path runs again (one fresh diagnosis). An
+  unreadable record never suppresses a repair. Independent security and test
+  failures retain their normal routing. No CI script emits the log declaration
+  yet; the incident record is host-local, not fleet-wide (Issue #5751). Records
+  written before the fingerprint existed are ignored, so the first such failure
+  is diagnosed afresh. The incident records the base branch and its head
+  commit when the head can be read before the agent runs. A matching repeat
+  with a recorded base commit on the same base branch is rechecked when the
+  GitHub compare API shows the base has since changed a
+  dependency-resolution input (a manifest or lockfile the bump scanner
+  classifies, a Deno, pnpm, npm, Renovate or Cargo age configuration, or a
+  workflow), or when the comparison fails, is not `ahead` or `identical`, has an
+  unreadable file count or lists 300 or more files (fail open). A base change
+  touching only other files still stands down. An unreadable base head or
+  an old incident without a recorded base commit cannot suppress diagnosis.
+  Each base branch has its own incident, even when the failure fingerprints
+  match. When the recheck again proves no eligible graph, the incident moves
+  to the new base commit on that branch with the new date, so later repeats
+  stand down against that base.
 - **Human gate (`human-gate`):** A repository's check declares that only a
   person can clear it by printing a line whose content starts `vibe-human-gate:`
   — for example
@@ -741,10 +762,12 @@ flowchart TD
 The CI-fix prompt instructs the agent to keep a dependency audit out of this
 chart entirely: it is fixed in the PR even when the base is red, never deferred,
 and the dependency replaced or vendored, never handed to a human, only when no
-edge can be upgraded, removed or replaced. The one exception is an advisory
-whose every fixed release is still inside the minimum-age window: the run makes
-no dependency change and replies saying when the fix leaves the window, and that
-reply is not a `Depends on` deferral. See
+edge can be upgraded, removed or replaced. A release an advisory names as its
+fix is adopted at once, even inside the minimum-age window (Issue #5878). The
+one exception is a Deno dependency whose every fixed release is still inside the
+window, because Deno's native `minimumDependencyAge` enforces the age and is
+never edited: the run makes no dependency change and replies saying when the fix
+leaves the window, and that reply is not a `Depends on` deferral. See
 [Dependency audit failures](../../prompts/ci_fix/prompt.md#dependency-audit-failures).
 Until stSoftwareAU/VibeCoder#3141 lands, the worker does not enforce this
 exception: an audit check whose reply ends in `Depends on` on a red base still

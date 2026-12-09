@@ -408,7 +408,7 @@ export const MODEL_PRICING: ReadonlyMap<string, ModelPricing> = new Map([
   // before it reaches this map, so only a prefix walk over the rows sees the
   // order. Every released Fable 5 snapshot id carries a `2026…` date suffix,
   // so no Fable 5 id is captured by the 5.1 key. Pinned by
-  // `batch_api_fable_pricing_test.ts`.
+  // `model_pricing_row_order_test.ts`.
   ["claude-fable-5-1", FABLE_5_1_PRICING],
   // Claude Fable 5 — the previous top tier (Issue #2619)
   ["claude-fable-5", FABLE_5_PRICING],

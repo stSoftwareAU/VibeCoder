@@ -775,6 +775,76 @@ Deno.test("defaultBumpAgeDeps - a crates.io lookup uses created_at and does not 
   }
 });
 
+Deno.test("defaultBumpAgeDeps - the production exemption asks OSV and crates.io, and fails closed", async () => {
+  const original = globalThis.fetch;
+  const spec: BumpedSpecifier = {
+    registry: "crates",
+    name: "serde",
+    version: "1.0.230",
+  };
+  const urls: string[] = [];
+  const respond = (osvUp: boolean) =>
+    ((input: string | URL | Request) => {
+      const url = String(input instanceof Request ? input.url : input);
+      urls.push(url);
+      if (url === "https://api.osv.dev/v1/query") {
+        return Promise.resolve(
+          osvUp
+            ? Response.json({
+              vulns: [{
+                id: "RUSTSEC-2026-0001",
+                affected: [{
+                  package: { ecosystem: "crates.io", name: "serde" },
+                  ranges: [{
+                    type: "SEMVER",
+                    events: [{ introduced: "0" }, { fixed: "1.0.230" }],
+                  }],
+                }],
+              }],
+            })
+            : new Response("down", { status: 503 }),
+        );
+      }
+      if (url.startsWith("https://crates.io/api/v1/crates/serde/versions")) {
+        return Promise.resolve(Response.json({
+          versions: [{
+            num: "1.0.230",
+            created_at: "2026-08-02T11:00:00Z",
+            yanked: false,
+          }],
+          meta: { total: 1, next_page: null },
+        }));
+      }
+      return Promise.reject(new Error(`unexpected ${url}`));
+    }) as typeof fetch;
+  try {
+    globalThis.fetch = respond(true);
+    assertEquals(await defaultBumpAgeDeps().exemption!(spec), {
+      kind: "advisory-fix",
+      advisories: ["RUSTSEC-2026-0001"],
+    });
+    assertEquals(
+      urls.some((u) => u === "https://api.osv.dev/v1/query"),
+      true,
+    );
+    globalThis.fetch = respond(false);
+    assertEquals(await defaultBumpAgeDeps().exemption!(spec), null);
+    // JSR has no advisory feed, so no lookup and no exemption.
+    urls.length = 0;
+    assertEquals(
+      await defaultBumpAgeDeps().exemption!({
+        registry: "jsr",
+        name: "@std/yaml",
+        version: "1.0.0",
+      }),
+      null,
+    );
+    assertEquals(urls, []);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 // =============================================================================
 // unreadableBumpAgeAudit
 // =============================================================================
@@ -832,4 +902,93 @@ Deno.test("auditBumpDiff - unknown npm and JSR ages refuse optional changes with
     assertEquals(accepted.ok, true);
     assertEquals(accepted.reason, "");
   }
+});
+
+// =============================================================================
+// Security fixes skip the quarantine
+// =============================================================================
+
+Deno.test("auditBumpDiff - a young Cargo.lock bump an advisory names as its fix is admitted", async () => {
+  const asked: string[] = [];
+  const deps: BumpAgeDeps = {
+    ...makeDeps({ "crates:serde@1.0.210": hoursAgo(0.1) }),
+    exemption: (spec) => {
+      asked.push(`${spec.registry}:${spec.name}@${spec.version}`);
+      return Promise.resolve({
+        kind: "advisory-fix",
+        advisories: ["RUSTSEC-2026-0001"],
+      });
+    },
+  };
+  const result = await auditBumpDiff(cargoLockBump("1.0.210"), 24, deps);
+  assertEquals(asked, ["crates:serde@1.0.210"]);
+  assertEquals(result.ok, true, result.reason);
+  assertEquals(result.blocked, []);
+  assertEquals(result.verdicts[0]!.exemption, {
+    kind: "advisory-fix",
+    advisories: ["RUSTSEC-2026-0001"],
+  });
+  assertStringIncludes(
+    result.verdicts[0]!.reason,
+    "serde@1.0.210 is the fix named by RUSTSEC-2026-0001, so it skips the release-age quarantine",
+  );
+});
+
+Deno.test("auditBumpedSpecifiers - a young advisory fix is admitted; a routine young bump is still blocked", async () => {
+  const deps: BumpAgeDeps = {
+    ...makeDeps({
+      "npm:chalk@5.6.2": hoursAgo(1),
+      "npm:lodash@4.17.21": hoursAgo(1),
+    }),
+    exemption: (spec) =>
+      Promise.resolve(
+        spec.name === "lodash"
+          ? { kind: "advisory-fix", advisories: ["GHSA-x"] }
+          : null,
+      ),
+  };
+  const result = await auditBumpedSpecifiers(
+    [CHALK, { registry: "npm", name: "lodash", version: "4.17.21" }],
+    24,
+    deps,
+  );
+  assertEquals(result.ok, false);
+  assertEquals(result.blocked.map((v) => v.specifier.name), ["chalk"]);
+  assertEquals(result.verdicts[1]!.eligible, true);
+  assertStringIncludes(result.verdicts[1]!.reason, "fix named by GHSA-x");
+});
+
+Deno.test("auditBumpedSpecifiers - a rejecting exemption check, an unknown age or a past-cutoff release keeps the quarantine", async () => {
+  const rejecting: BumpAgeDeps = {
+    ...makeDeps({ "npm:chalk@5.6.2": hoursAgo(1) }),
+    exemption: () => Promise.reject(new Error("OSV down")),
+  };
+  assertEquals((await auditBumpedSpecifiers([CHALK], 24, rejecting)).ok, false);
+
+  let asked = 0;
+  const always: BumpAgeDeps = {
+    ...makeDeps({ "npm:chalk@5.6.2": hoursAgo(1) }),
+    exemption: () => {
+      asked++;
+      return Promise.resolve({ kind: "advisory-fix", advisories: ["GHSA-x"] });
+    },
+  };
+  const unknown = await auditBumpedSpecifiers([CHALK], 24, {
+    ...always,
+    fetchPublishTime: () => Promise.resolve(undefined),
+  });
+  assertEquals(unknown.ok, false);
+  assertEquals(unknown.indeterminate.length, 1);
+  const cutoff = NOW.getTime() - 2 * 3_600_000;
+  const afterCutoff = await auditBumpedSpecifiers([CHALK], 24, always, cutoff);
+  assertEquals(afterCutoff.ok, false);
+  assertEquals(asked, 0);
+  const beforeCutoff = await auditBumpedSpecifiers(
+    [CHALK],
+    24,
+    always,
+    NOW.getTime(),
+  );
+  assertEquals(beforeCutoff.ok, true);
+  assertEquals(asked, 1);
 });
