@@ -7,8 +7,8 @@ Before this change the coding agent got one `GH_TOKEN` at spawn
 allowlist, but it carried the installation's full permission set and was never
 refreshed. It went stale after an hour while the same agent kept running.
 
-Now, on a run with a claimed issue and a configured GitHub App
-(`GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY_PATH`):
+Now, on a run with a claimed issue and a configured GitHub App (`GITHUB_APP_ID`,
+`GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY_PATH`):
 
 - **Mint before launch** (`worker/deno/lib/agent_run_credential.ts`,
   `provisionAgentGhCredential`, wired in `worker/deno/lib/claude_runner.ts`).
@@ -62,8 +62,8 @@ Part of #5879.
   reading a worker-written file there refreshes both without restarting the
   agent. There is no proxy and no new runtime switch.
 - Minting a fresh token per run rather than through `ensureValidToken`'s shared
-  cache means revoking one run's tokens cannot revoke a token another run or
-  the worker is using.
+  cache means revoking one run's tokens cannot revoke a token another run or the
+  worker is using.
 
 ### Essential Design Decisions
 
@@ -94,8 +94,7 @@ Part of #5879.
   `worker/deno/lib/gh_credential_stage.ts`, which this diff does not change.
 - `gh auth git-credential` passes the guard: `gh_guard_decision.ts` allows
   `auth` subcommands other than login, logout, switch, refresh, setup-git and
-  the token-disclosing forms. The shim test exercises it through the real
-  guard.
+  the token-disclosing forms. The shim test exercises it through the real guard.
 - Not reviewed for this issue, but seen during it: a bash `BASH_FUNC_<name>%%`
   import could shadow a builtin the wrapper uses. This applies equally to the
   existing guard wrapper.
@@ -141,8 +140,8 @@ sequenceDiagram
   - The credential those paths use is the per-run file. That file only ever
     holds a token that `verifyRunToken` accepted: one repository, at most the
     role ceiling.
-  - The shim exports that token over any `GH_TOKEN` the agent sets, and
-    refuses when the file is gone.
+  - The shim exports that token over any `GH_TOKEN` the agent sets, and refuses
+    when the file is gone.
   - There is no fallback that hands it a broader token.
 - **Residual, stated plainly in `docs/THREAT-MODEL.md` R11 (still Open):** a
   same-uid process can still read the App key or `hosts.yml` directly from the
@@ -156,14 +155,14 @@ scoped overlay, cited in comments the diff edits).
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
 - **missing** — Actual launch boundary, using synthetic credentials:
-  ***REDACTED*** cannot read broad credentials or App key; its issued token
+  _**REDACTED**_ cannot read broad credentials or App key; its issued token
   targets exactly one repository, and role permissions are capped — evidence:
   `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::a claimed-issue run with a configured App spawns the agent with a single-repository token, and revokes it on exit (Issue #5879)`
-  — reviewer: missing — reason: the single repository and capped permissions
-  are tested at the real launch. The App key and staged `hosts.yml` stay
-  readable to the agent's uid. That needs uid separation in the container,
-  which this diff does not do. No git push, workflow-edit or
-  other-repository-rejection test was run against GitHub.
+  — reviewer: missing — reason: the single repository and capped permissions are
+  tested at the real launch. The App key and staged `hosts.yml` stay readable to
+  the agent's uid. That needs uid separation in the container, which this diff
+  does not do. No git push, workflow-edit or other-repository-rejection test was
+  run against GitHub.
 - **partial** — Fake clock + controlled token endpoint: one uninterrupted
   long-running agent performs successful git and gh operations across at least
   two token expirations/rotations — evidence:
@@ -181,9 +180,9 @@ scoped overlay, cited in comments the diff edits).
   partial — reason: the docs record the measured enforcement and the residual
   risks, with R11 and R9 still open. No containment-harness run across the
   runtimes and providers was added.
-- **met** — Keep changes minimal, reviewable and deployable; no
-  human-supervised acceptance step — evidence:
-  `worker/deno/lib/agent_run_credential.ts` — reviewer: met
+- **met** — Keep changes minimal, reviewable and deployable; no human-supervised
+  acceptance step — evidence: `worker/deno/lib/agent_run_credential.ts` —
+  reviewer: met
 - **unrequested** — `GITHUB_API_TIMEOUT_MS` exported from
   `worker/deno/lib/github_app_auth.ts` — reviewer: unrequested — reason: the new
   module's installation GET and revocation call use the same timeout as the
@@ -198,8 +197,8 @@ Implementation bullets (Spec reviewer verdicts, for the record):
 - Trusted target selection, minted just before launch, scope verified: partial.
   It uses the `owner/repo` slug, not the repository ID, and covers claimed-issue
   runs only.
-- The agent can obtain only its own token: missing. The App key and
-  `hosts.yml` are still readable.
+- The agent can obtain only its own token: missing. The App key and `hosts.yml`
+  are still readable.
 - Refresh with bounded retry and no wider fallback: partial. There is no
   401-triggered retry.
 - Fail closed on mint or renewal failure: met.
@@ -209,11 +208,11 @@ Implementation bullets (Spec reviewer verdicts, for the record):
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — some doc sentences claimed the single-repository token and
-  the launch refusal without the "GitHub App configured" condition — evidence:
+- **violation** — some doc sentences claimed the single-repository token and the
+  launch refusal without the "GitHub App configured" condition — evidence:
   `docs/CONTAINMENT.md` — reason: fixed in this diff. Every 5879 sentence in
-  `docs/CONTAINMENT.md`, `docs/THREAT-MODEL.md` and `SECURITY.md` now names
-  both conditions.
+  `docs/CONTAINMENT.md`, `docs/THREAT-MODEL.md` and `SECURITY.md` now names both
+  conditions.
 - **violation** — malformed `repositories` entries were dropped rather than
   refused — evidence: `worker/deno/lib/github_app_auth.ts` — reason: fixed in
   this diff. Covered by
@@ -233,10 +232,12 @@ Implementation bullets (Spec reviewer verdicts, for the record):
   reason: fixed in this diff. They moved to
   `worker/deno/tests/support/agent_run_credential_fixtures.ts`. The two
   `FakeGitHub` classes differ in behaviour and stay local.
-- **violation** — the token block broke the back-reference of the `# Issue #1448
-  — and the cache … too` comment — evidence: `worker/deno/lib/gh_guard_shim.ts`
-  — reason: fixed in this diff. The block now follows `DENO_DIR`, and the render
-  without a token file is byte-identical to the base.
+- **violation** — the token block broke the back-reference of the
+  `# Issue #1448
+  — and the cache … too` comment — evidence:
+  `worker/deno/lib/gh_guard_shim.ts` — reason: fixed in this diff. The block now
+  follows `DENO_DIR`, and the render without a token file is byte-identical to
+  the base.
 - **clean** — Review-enforced rules checked: "Check where you insert", dummy and
   "how" tests, avoiding over-engineering. Also clean:
   - no named-but-absent tests, and no edited existing expectation;
@@ -262,9 +263,8 @@ Implementation bullets (Spec reviewer verdicts, for the record):
     is revoked with the file gone after exit;
   - a 422 mint refuses the launch, and the agent never ran.
 - Added four tests to `worker/deno/tests/gh_guard_shim_test.ts`: rotation, the
-  missing or empty file refusal, a no-file control, and
-  `gh auth git-credential` through the real guard. No existing expectation was
-  edited.
+  missing or empty file refusal, a no-file control, and `gh auth git-credential`
+  through the real guard. No existing expectation was edited.
 - Added three tests to
   `worker/deno/tests/github_app_installation_permissions_4572_test.ts` for the
   `repositories` parsing. No existing expectation was edited.
@@ -274,8 +274,8 @@ Implementation bullets (Spec reviewer verdicts, for the record):
   - `deno task test:unit` on the 5879, spawn, 4572, `github_app_auth` and 1423
     files: 76 passed, 0 failed.
   - `tests/gh_guard_shim_test.ts`: 39 passed, 0 failed.
-  - `tests/lib_sweep_coverage_test.ts` and `tests/vibe_env_registry_test.ts`:
-    48 passed.
+  - `tests/lib_sweep_coverage_test.ts` and `tests/vibe_env_registry_test.ts`: 48
+    passed.
 - `./quality.sh < /dev/null` on the head after the review fixes: passed, exit 0.
   - Parallel unit tests passed in 12m01s and serial tests in 4m05s.
   - Completeness, semgrep, gitleaks, markdownlint and mermaid passed.
