@@ -1098,6 +1098,21 @@ Deno.test("ci_failure_classifier - normalisedDependencyAgeSignals masks clock-re
   assertEquals(normalisedDependencyAgeSignals("nothing here"), []);
 });
 
+Deno.test("ci_failure_classifier - normalisedDependencyAgeSignals masks pnpm publication cutoffs", () => {
+  const line = (cutoff: string) =>
+    "ERR_PNPM_NO_MATURE_MATCHING_VERSION No matching version found for " +
+    `left-pad@^2.0.0 published by ${cutoff} while fetching it from ` +
+    "https://registry.npmjs.org/. Version 2.0.0 satisfies the specs but " +
+    "was released at Thu Dec 03 2026 08:00:00 GMT+0000 (Coordinated Universal Time)";
+  const first = line("Thu Dec 03 2026 00:00:01 GMT+0000 (Coordinated Universal Time)");
+  const later = line("Thu Dec 03 2026 07:45:09 GMT+0000 (Coordinated Universal Time)");
+  const expected = [
+    "err_pnpm_no_mature_matching_version no matching version found for left-pad@^2.0.0 published by <date> while fetching it from https://registry.npmjs.org/. version 2.0.0 satisfies the specs but was released at <date>",
+  ];
+  assertEquals(normalisedDependencyAgeSignals(first), expected);
+  assertEquals(normalisedDependencyAgeSignals(later), expected);
+});
+
 Deno.test("ci_failure_classifier - normalisedDependencyAgeSignals handles hostile input", () => {
   const digits = "9".repeat(50_000);
   // Relative-age regex: a long digit run that never reaches a unit.
@@ -1106,6 +1121,14 @@ Deno.test("ci_failure_classifier - normalisedDependencyAgeSignals handles hostil
       `err_pnpm_no_mature_matching_version (released ${digits}!`,
     ),
     [`err_pnpm_no_mature_matching_version (released ${digits}!`],
+  );
+  // A malformed Date.toString() zone name cannot consume arbitrary log text.
+  const zone = "x".repeat(50_000);
+  assertEquals(
+    normalisedDependencyAgeSignals(
+      `err_pnpm_no_mature_matching_version thu dec 03 2026 00:00:01 gmt+0000 (${zone}!`,
+    ),
+    [`err_pnpm_no_mature_matching_version <date> (${zone}!`],
   );
   // Date regex: a long digit run that is not a date.
   assertEquals(

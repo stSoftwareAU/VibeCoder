@@ -926,6 +926,46 @@ Deno.test("Issue #5751 - a repeat with a different relative age stands down but 
   }
 });
 
+Deno.test("Issue #5751 - pnpm publication cutoff changes do not repeat paid repair", async () => {
+  const now = () => Date.parse("2026-12-04T00:00:00Z");
+  const state = newPrState();
+  const stateDir = await Deno.makeTempDir();
+  const line = (cutoff: string) =>
+    "ERR_PNPM_NO_MATURE_MATCHING_VERSION No matching version found for " +
+    `left-pad@^2.0.0 published by Thu Dec 03 2026 ${cutoff} ` +
+    "GMT+0000 (Coordinated Universal Time) while fetching it from " +
+    "https://registry.npmjs.org/. Version 2.0.0 satisfies the specs but " +
+    "was released at Thu Dec 03 2026 08:00:00 GMT+0000 (Coordinated Universal Time)";
+  try {
+    await runPass(
+      state,
+      makeInputFor("install", line("00:00:01"), "751", 54),
+      "a".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+      agentVerdict("2026-12-06T00:00:00Z"),
+    );
+    assertEquals(state.agentRuns, 1);
+    await runPass(
+      state,
+      makeInputFor("install", line("07:45:09"), "752", 55),
+      "b".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+    );
+    assertEquals(state.agentRuns, 1, "the moving cutoff does not buy a repair");
+    const ledger = JSON.parse(
+      await Deno.readTextFile(`${stateDir}/dependency-incidents.json`),
+    );
+    assertEquals(ledger.length, 1);
+    assertEquals(ledger[0].firstPr, 54);
+  } finally {
+    await Deno.remove(stateDir, { recursive: true });
+  }
+});
+
 Deno.test("Issue #5751 - the same age failure is rechecked once after a material base change, then stands down", async () => {
   const now = () => Date.parse("2026-12-04T00:00:00Z");
   const baseA = "1".repeat(40);

@@ -401,6 +401,48 @@ Deno.test("a repeat of the same failure stands down despite timestamp and relati
   });
 });
 
+Deno.test("a pnpm publication cutoff change reuses the existing incident", async () => {
+  await withDir(async (dir) => {
+    const line = (cutoff: string, version = "2.0.0") =>
+      "ERR_PNPM_NO_MATURE_MATCHING_VERSION No matching version found for " +
+      `left-pad@^2.0.0 published by Thu Dec 03 2026 ${cutoff} ` +
+      "GMT+0000 (Coordinated Universal Time) while fetching it from " +
+      `https://registry.npmjs.org/. Version ${version} satisfies the specs ` +
+      "but was released at Thu Dec 03 2026 08:00:00 GMT+0000 (Coordinated Universal Time)";
+    assertEquals(
+      await recordDependencyIncident(
+        dir,
+        "org/repo",
+        verdict(),
+        1,
+        line("00:00:01"),
+        NOW,
+      ),
+      "recorded",
+    );
+    const later = line("07:45:09");
+    const found = await findOpenDependencyIncident(dir, "org/repo", later, NOW);
+    assertEquals(found?.firstPr, 1);
+    assertEquals(
+      await recordDependencyIncident(dir, "org/repo", verdict(), 2, later, NOW),
+      "already-open",
+    );
+    const entries = JSON.parse(
+      await Deno.readTextFile(`${dir}/dependency-incidents.json`),
+    );
+    assertEquals(entries.length, 1);
+    assertEquals(
+      await findOpenDependencyIncident(
+        dir,
+        "org/repo",
+        line("07:45:09", "2.1.0"),
+        NOW,
+      ),
+      null,
+    );
+  });
+});
+
 Deno.test("a changed constraint is rechecked and may record its own incident", async () => {
   await withDir(async (dir) => {
     const line = (range: string) =>

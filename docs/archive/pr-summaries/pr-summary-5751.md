@@ -9,8 +9,9 @@ outstanding.
 
 An incident is now keyed by repository, dependency, version and a SHA-256
 fingerprint of the failure's normalised age-failure lines. Log timestamps, ISO
-dates and pnpm's clock-relative "released N hours ago" are masked, so the same
-failure on a later run or PR still stands down; a different constraint, version
+dates, JavaScript `Date.toString()` dates and pnpm's clock-relative "released N
+hours ago" are masked, so the same failure on a later run or PR still stands
+down; a different constraint, version
 or registry message does not match, is diagnosed afresh and may record its own
 incident. The incident also records the base branch and, when it can be read,
 its head commit, read before the agent runs. A matching repeat is rechecked only
@@ -37,8 +38,9 @@ Part of #5751.
 
 - `normalisedDependencyAgeSignals` (`worker/deno/lib/ci_failure_classifier.ts`)
   reduces `dependencyAgeSignalLines` to what identifies the failure: log
-  prefixes peeled, relative release age and ISO dates masked, whitespace
-  collapsed, then deduplicated and sorted.
+  prefixes peeled, relative release age, ISO dates and JavaScript
+  `Date.toString()` dates masked, whitespace collapsed, then deduplicated and
+  sorted. The latter covers the moving publication cutoff in pnpm 10.20–10.26.
 - `dependencyAgeSignalFingerprint` hashes those lines.
   `recordDependencyIncident` refuses a verdict whose signal text has no
   age-failure line, and keeps one entry per repository, dependency, version and
@@ -100,11 +102,14 @@ stand-down or recheck decision, not the requests the fake saw.
 
 - `worker/deno/tests/ci_failure_classifier_test.ts` (new tests):
   - `normalisedDependencyAgeSignals masks clock-relative text`;
+  - `normalisedDependencyAgeSignals masks pnpm publication cutoffs`;
   - `normalisedDependencyAgeSignals handles hostile input`.
 - `worker/deno/tests/dependency_incident_ledger_test.ts` (new tests):
   - a repeat of the same failure stands down despite timestamp and relative age;
     a changed constraint is rechecked and may record its own incident; a record
     written before fingerprints existed is ignored;
+  - a pnpm publication cutoff change reuses the existing incident; a changed
+    immature version still triggers a recheck;
   - `recordDependencyIncident` refuses signal text without an age-failure line;
   - `isDependencyResolutionPath` tells dependency inputs from unrelated files;
   - a matched incident recorded on a base is rechecked only when the base
@@ -117,6 +122,7 @@ stand-down or recheck decision, not the requests the fake saw.
 - `worker/deno/tests/pr_ci_processor_human_gate_test.ts` (new tests):
   - `a repeat with a different relative age stands down but a new immature
     release is rechecked`;
+  - `pnpm publication cutoff changes do not repeat paid repair`;
   - `the same age failure is rechecked once after a material base change, then
     stands down`.
     It runs the processor against a stateful compare fake that answers
@@ -141,13 +147,14 @@ stand-down or recheck decision, not the requests the fake saw.
     fingerprint-equal entries added for the look-alike (`serde_json`,
     `pin-project-lite`) negatives so only the whole-token rule can refuse them.
   - No test was removed.
-- Local runs on this head, from `worker/deno`: `deno test -A` over
+- Earlier local runs (before the pnpm publication-cutoff review fix), from
+  `worker/deno`: `deno test -A` over
   `tests/dependency_incident_ledger_test.ts`,
   `tests/pr_ci_processor_human_gate_test.ts` and
   `tests/ci_failure_classifier_test.ts`: 126 passed, 0 failed.
   `deno fmt
   --check`, `deno lint` and `deno check` over the changed files
-  pass.
+  passed. Fresh CI is required for the publication-cutoff regression tests.
 - The unrelated `tests/fleet_babysitter_chromium_check_4738_test.ts` ("watch
   announces its App identity once across two successful browser probes") failed
   once in an earlier pre-push parallel run. It passes alone (20 of 20, and the

@@ -615,7 +615,8 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   exhausted; earliest eligibility <ISO-8601 UTC>`.
   The worker records one incident per repository, dependency, version and
   fingerprint of the failure's normalised age-failure lines (log timestamps,
-  dates and pnpm's relative "released N hours ago" are masked) in
+  ISO dates, JavaScript `Date.toString()` dates and pnpm's relative
+  "released N hours ago" are masked) in
   `dependency-incidents.json` in the CI-check state directory
   ([dependency_incident_ledger.ts](../../worker/deno/lib/dependency_incident_ledger.ts)),
   but only when the CI-fix run made no change (the line is read from its
