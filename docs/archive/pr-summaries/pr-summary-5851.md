@@ -54,8 +54,8 @@ Closes #5851.
   `src/timeouts.ts`). A key on a removed line of a recorded-data file is a field
   name the fix does not own, so `"volume"`, `"quantity"` or `"open"` in a
   recording the base re-recorded names nothing. Trees the base passes that are
-  now refused: (1) a quoted key matching a binding in the fix's source line
-  (the `TIMEOUT_MS` case, which refuses a `.json` recorded-data tree); no other
+  now refused: (1) a quoted key matching a binding in the fix's source line (the
+  `TIMEOUT_MS` case, which refuses a `.json` recorded-data tree); no other
   recorded-data tree is newly refused. (2) A wrapped binding in any file type:
   the wrapped read (`wrappedIdentifiersOf`) is not limited to JSON, so
   `export const TIMEOUT_MS =` above `5000;` in a TypeScript file, or `timeout:`
@@ -161,7 +161,8 @@ existing test was edited.
   (`regressed`/`failed`); the wrapped-key regressions above stay
   `regressed`/`failed`.
 - `a TypeScript binding of the fix's name wrapped above the obsolete value is regressed (Issue #5851 review)`
-  and `a YAML binding of the fix's name wrapped above the obsolete value is regressed (Issue #5851 review)`
+  and
+  `a YAML binding of the fix's name wrapped above the obsolete value is regressed (Issue #5851 review)`
   (PR #5868 verifier finding): each run through `checkDeliveredFixes`
   (`regressed`, value `5000`) and `withDeliveredFixGuard` (`failed`), pinning
   the wrapped-binding refusal outside JSON that the docs now name.
