@@ -564,7 +564,7 @@ function ownerEdges(lock: string): string[] {
   const bare = (t: string) => t.replace(/ \(.*\)$/, "");
   return [
     ...new Set(
-      tokens.map((t) => JSON.parse(t) as string[])
+      tokens.map((t) => JSON.parse(t) as [string, string, string])
         .filter((t) => t[0] === "dependencies")
         .map((t) => `${bare(t[1])} -> ${bare(t[2])}`),
     ),
