@@ -332,7 +332,8 @@ export async function recordDependencyIncident(
   const open = read.kind === "ok" ? unexpired(read.entries, nowMs) : [];
   const existing = open.find((e) =>
     e.repo === repo && e.dependency === verdict.dependency &&
-    e.version === verdict.version && e.signalFingerprint === signalFingerprint &&
+    e.version === verdict.version &&
+    e.signalFingerprint === signalFingerprint &&
     e.baseRef === (baseSha === undefined ? undefined : baseRef)
   );
   if (existing !== undefined) {
@@ -442,7 +443,9 @@ export async function findOpenDependencyIncident(
   const matched = byDependency.find((e) => e.signalFingerprint === fingerprint);
   if (matched !== undefined) {
     if (matched.baseSha === undefined || baseChanged === undefined) {
-      return baseRef === undefined && baseChanged === undefined ? matched : null;
+      return baseRef === undefined && baseChanged === undefined
+        ? matched
+        : null;
     }
     let changed: boolean;
     try {
