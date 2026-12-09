@@ -38,6 +38,11 @@ import {
 } from "../lib/write_repo_allowlist.ts";
 import { WORKER_FORBIDDEN_LABEL_LITERALS } from "../lib/worker_label_guard.ts";
 import { REDACTION_PLACEHOLDER } from "../lib/secret_redaction.ts";
+import {
+  AGENT_ISSUE_ROLE_PERMISSIONS,
+  type RunCredentialClock,
+  startRunCredential,
+} from "../lib/agent_run_credential.ts";
 
 /** The `gh` target variables the wrapper is expected to control (#3866). */
 const GH_TARGET_ENV_NAMES = [
@@ -1908,6 +1913,198 @@ Deno.test({
       await shim.cleanup();
       await Deno.remove(stub.dir, { recursive: true });
       await Deno.remove(tokenDir, { recursive: true });
+    }
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Issue #5879 — one uninterrupted agent process across two token rotations
+// ---------------------------------------------------------------------------
+
+/** A manual clock for the run credential: timers fire only on `advance`. */
+class RotationClock implements RunCredentialClock {
+  #now = Date.UTC(2026, 0, 1);
+  #nextId = 1;
+  readonly #timers = new Map<number, { due: number; fn: () => void }>();
+
+  now(): number {
+    return this.#now;
+  }
+
+  setTimer(fn: () => void, ms: number): number {
+    const id = this.#nextId++;
+    this.#timers.set(id, { due: this.#now + ms, fn });
+    return id;
+  }
+
+  clearTimer(id: number): void {
+    this.#timers.delete(id);
+  }
+
+  /** Fire every timer due within `ms`, in due order. */
+  advance(ms: number): void {
+    const target = this.#now + ms;
+    for (;;) {
+      let next: [number, { due: number; fn: () => void }] | undefined;
+      for (const entry of this.#timers) {
+        if (entry[1].due <= target && (!next || entry[1].due < next[1].due)) {
+          next = entry;
+        }
+      }
+      if (next === undefined) break;
+      this.#timers.delete(next[0]);
+      this.#now = next[1].due;
+      next[1].fn();
+    }
+    this.#now = target;
+  }
+}
+
+/**
+ * A stub real `gh`: `auth git-credential get` answers git's credential
+ * protocol with the token it was handed; any other call prints `GH_TOKEN`.
+ */
+async function makeCredentialStubGh(): Promise<string> {
+  const dir = await Deno.makeTempDir({ prefix: "gh_guard_rotation_stub_" });
+  await Deno.writeTextFile(
+    `${dir}/gh`,
+    [
+      "#!/bin/bash",
+      'if [ "$1" = auth ]; then',
+      '  while IFS= read -r line && [ -n "$line" ]; do :; done',
+      "  printf 'username=x-access-token\\npassword=%s\\n' \"$GH_TOKEN\"",
+      "else",
+      "  printf 'GH_TOKEN=%s\\n' \"$GH_TOKEN\"",
+      "fi",
+      "",
+    ].join("\n"),
+  );
+  await Deno.chmod(`${dir}/gh`, 0o755);
+  return dir;
+}
+
+/**
+ * The agent: one bash process that, for each line on stdin, runs `gh` and
+ * asks git for a credential through `gh auth git-credential`, then prints
+ * `STEP-END`. It stays alive between steps, so it is never restarted.
+ */
+const LONG_RUNNING_AGENT = [
+  "while IFS= read -r step; do",
+  "  gh issue view 1 -R stSoftwareAU/VibeCoder",
+  "  printf 'protocol=https\\nhost=github.com\\n\\n' |",
+  "    git -c credential.helper= -c 'credential.helper=!gh auth git-credential' credential fill |",
+  '    while IFS= read -r line; do case "$line" in password=*) printf \'GIT_%s\\n\' "$line";; esac; done',
+  "  printf 'PID=%s\\nSTEP-END\\n' \"$$\"",
+  "done",
+].join("\n");
+
+/** Read the agent's stdout up to the next `STEP-END` line. */
+async function readStep(
+  reader: ReadableStreamDefaultReader<string>,
+  buffered: { text: string },
+): Promise<string> {
+  while (!buffered.text.includes("STEP-END\n")) {
+    const { value, done } = await reader.read();
+    if (done) throw new Error(`agent exited early; output: ${buffered.text}`);
+    buffered.text += value;
+  }
+  const end = buffered.text.indexOf("STEP-END\n") + "STEP-END\n".length;
+  const step = buffered.text.slice(0, end);
+  buffered.text = buffered.text.slice(end);
+  return step;
+}
+
+Deno.test({
+  name:
+    "gh-guard-shim - one uninterrupted agent runs gh and git across two token rotations, each call using the current single-repository token (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const stubDir = await makeCredentialStubGh();
+    const runDir = await Deno.makeTempDir({ prefix: "gh_guard_rotation_run_" });
+    const home = await Deno.makeTempDir({ prefix: "gh_guard_rotation_home_" });
+    const clock = new RotationClock();
+    let minted = 0;
+    const cred = await startRunCredential(
+      { dir: runDir, repository: "stSoftwareAU/VibeCoder" },
+      {
+        mint: () => {
+          minted++;
+          return Promise.resolve({
+            token: `ghs_test_rot_${minted}`,
+            expiresAt: new Date(clock.now() + 60 * 60_000),
+            permissions: { ...AGENT_ISSUE_ROLE_PERMISSIONS },
+            repositories: ["stSoftwareAU/VibeCoder"],
+          });
+        },
+        revoke: () => Promise.resolve(),
+        clock,
+        warn: () => {},
+      },
+    );
+    const shim = expectInstalled(
+      await installGhGuardShim({
+        baseEnv: callerEnv(`${stubDir}:/usr/local/bin:/usr/bin:/bin`, {
+          GH_TOKEN: "ghs_stale",
+          HOME: home,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_TERMINAL_PROMPT: "0",
+        }),
+        active: true,
+        allowedRepos: ["stSoftwareAU/VibeCoder"],
+        tokenFile: cred.tokenFile,
+      }),
+    );
+    const agent = new Deno.Command("bash", {
+      args: ["-c", LONG_RUNNING_AGENT],
+      env: shim.env,
+      clearEnv: true,
+      stdin: "piped",
+      stdout: "piped",
+      stderr: "null",
+    }).spawn();
+    const writer = agent.stdin.getWriter();
+    const reader = agent.stdout.pipeThrough(new TextDecoderStream())
+      .getReader();
+    const buffered = { text: "" };
+    const step = async (): Promise<string> => {
+      await writer.write(new TextEncoder().encode("go\n"));
+      return await readStep(reader, buffered);
+    };
+    /** Wait, by event-loop turns only, until the file holds `token`. */
+    const settleOn = async (token: string): Promise<void> => {
+      for (let i = 0; i < 2_000; i++) {
+        if (cred.currentToken() === token) return;
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      throw new Error(`never rotated to ${token}`);
+    };
+    try {
+      const pid = `PID=${agent.pid}\n`;
+      const expectStep = (out: string, token: string) =>
+        assertEquals(
+          out,
+          `GH_TOKEN=${token}\nGIT_password=${token}\n${pid}STEP-END\n`,
+        );
+
+      expectStep(await step(), "ghs_test_rot_1");
+      // Token 1 expires at +60 min; the refresh is due 15 minutes earlier.
+      clock.advance(45 * 60_000);
+      await settleOn("ghs_test_rot_2");
+      expectStep(await step(), "ghs_test_rot_2");
+      clock.advance(45 * 60_000);
+      await settleOn("ghs_test_rot_3");
+      expectStep(await step(), "ghs_test_rot_3");
+      assertEquals(minted, 3);
+    } finally {
+      await writer.close().catch(() => {});
+      await reader.cancel().catch(() => {});
+      await agent.status;
+      await cred.stop();
+      await shim.cleanup();
+      for (const d of [stubDir, runDir, home]) {
+        await Deno.remove(d, { recursive: true }).catch(() => {});
+      }
     }
   },
 });

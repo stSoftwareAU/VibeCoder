@@ -163,16 +163,18 @@ scoped overlay, cited in comments the diff edits).
   the agent's uid. That needs uid separation in the container, which this diff
   does not do. No git push, workflow-edit or other-repository-rejection test was
   run against GitHub.
-- **partial** — Fake clock + controlled token endpoint: one uninterrupted
+- **met** — Fake clock + controlled token endpoint: one uninterrupted
   long-running agent performs successful git and gh operations across at least
   two token expirations/rotations — evidence:
-  `worker/deno/tests/agent_run_credential_5879_test.ts::one uninterrupted credential rotates the token across two expirations, same repository and role`,
-  `worker/deno/tests/gh_guard_shim_test.ts::gh-guard-shim - the shim hands gh the token file's current value on every call, so a rotated token reaches an unrestarted caller (Issue #5879)`
-  — reviewer: partial — reason: these cover rotation, transient and permanent
-  failure, a wider token, concurrent runs and stop. Still missing:
-  - one test that drives a live agent through git and gh across rotations;
-  - 401 or revoked-token handling;
-  - a runner-level cancellation test.
+  `worker/deno/tests/gh_guard_shim_test.ts::gh-guard-shim - one uninterrupted agent runs gh and git across two token rotations, each call using the current single-repository token (Issue #5879)`,
+  `worker/deno/tests/agent_run_credential_5879_test.ts::one uninterrupted credential rotates the token across two expirations, same repository and role`
+  — reviewer: met. The first test runs one bash process that never restarts
+  (same PID throughout). Through the real shim it makes a `gh` call and a
+  `git credential fill` via `gh auth git-credential`, and sees token 1, then
+  2, then 3 across two fake-clock rotations. The second drives the production
+  minter against a controlled fake GitHub endpoint. Reviewer caveats: in the
+  first test the `mint` step and the real `gh` are stubs, and git only fetches
+  a credential, with no real push. No 401-triggered refresh is tested.
 - **partial** — Existing supported container runtimes and providers continue to
   function; use existing containment test harness, no parallel architecture.
   Update THREAT-MODEL R11, CONTAINMENT and authentication docs — evidence:
@@ -262,9 +264,11 @@ Implementation bullets (Spec reviewer verdicts, for the record):
   - with an App and a claim, the agent sees the single-repository token, and it
     is revoked with the file gone after exit;
   - a 422 mint refuses the launch, and the agent never ran.
-- Added four tests to `worker/deno/tests/gh_guard_shim_test.ts`: rotation, the
-  missing or empty file refusal, a no-file control, and `gh auth git-credential`
-  through the real guard. No existing expectation was edited.
+- Added five tests to `worker/deno/tests/gh_guard_shim_test.ts`: rotation, the
+  missing or empty file refusal, a no-file control, `gh auth git-credential`
+  through the real guard, and one long-running agent process running `gh` and
+  `git credential fill` across two fake-clock rotations of a real
+  `startRunCredential`. No existing expectation was edited.
 - Added three tests to
   `worker/deno/tests/github_app_installation_permissions_4572_test.ts` for the
   `repositories` parsing. No existing expectation was edited.
@@ -273,10 +277,13 @@ Implementation bullets (Spec reviewer verdicts, for the record):
 - Targeted runs after the review fixes:
   - `deno task test:unit` on the 5879, spawn, 4572, `github_app_auth` and 1423
     files: 76 passed, 0 failed.
-  - `tests/gh_guard_shim_test.ts`: 39 passed, 0 failed.
+  - `tests/gh_guard_shim_test.ts`: 40 passed, 0 failed, including the
+    long-running rotation test added after the completion checks.
   - `tests/lib_sweep_coverage_test.ts` and `tests/vibe_env_registry_test.ts`: 48
     passed.
 - `./quality.sh < /dev/null` on the head after the review fixes: passed, exit 0.
+  That run came before the long-running rotation test was added. The worker
+  re-runs the gate on the new head.
   - Parallel unit tests passed in 12m01s and serial tests in 4m05s.
   - Completeness, semgrep, gitleaks, markdownlint and mermaid passed.
   - Two stages were skipped for missing local tooling: config integration (no
