@@ -19,8 +19,8 @@ On a pull request with a committed `Cargo.lock`, the template now:
 - fails on any key the base lacks, so a new dependent of an already-affected
   crate fails as increased exposure;
 - fails closed on a failed or unreadable scan (exit other than 0 or 1, JSON
-  without the expected fields, or an exit status that disagrees with the
-  finding list) and on a lockfile whose dependency graph cannot be read;
+  without the expected fields, or an exit status that disagrees with the finding
+  list) and on a lockfile whose dependency graph cannot be read;
 - passes an advisory already on the base with the same crate version and
   dependents, listing it in the step summary as a tracked risk.
 
@@ -48,13 +48,13 @@ Part of #5717.
 
 ### Essential Design Decisions
 
-- **The comparison is dependent-aware.** A POSIX `awk` reads the
-  `[[package]]` / `dependencies` entries of each `Cargo.lock` and walks back
-  from every affected crate@version to each package that reaches it. A package
-  with no `source` (the repository's own crate) is keyed by name alone, so a
-  release version bump is not new exposure, as in `advisory-qualify`. A missing
-  affected crate, or an ambiguous or dangling dependency entry, fails closed.
-  Removing a dependent passes.
+- **The comparison is dependent-aware.** A POSIX `awk` reads the `[[package]]` /
+  `dependencies` entries of each `Cargo.lock` and walks back from every affected
+  crate@version to each package that reaches it. A package with no `source` (the
+  repository's own crate) is keyed by name alone, so a release version bump is
+  not new exposure, as in `advisory-qualify`. A missing affected crate, or an
+  ambiguous or dangling dependency entry, fails closed. Removing a dependent
+  passes.
 - **Fix suitability and minimum age are not judged here,** and the template
   files no tracking issue. A tracked-risk pass is unconditional on fix
   availability. This matches VibeCoder's own gate today, because no remediation
@@ -177,18 +177,18 @@ flowchart TD
   evidence: `worker/deno/tests/cargo_audit_template_5717_test.ts` — reason:
   fixed in this diff. The skip is removed, so a missing tool fails the tests.
 - **violation** — doc accuracy and one owner per rule: the first dependent key
-  used name and version for every package, so bumping the repository's own
-  crate version failed, unlike `advisory-qualify`, and the doc omitted this —
+  used name and version for every package, so bumping the repository's own crate
+  version failed, unlike `advisory-qualify`, and the doc omitted this —
   evidence: `worker/deno/lib/workflow_definitions.ts`,
   `docs/ADVISORY-LIFECYCLE.md` — reason: fixed in this diff. A package with no
   `source` is keyed by name alone, with a test, and the doc says so.
 - **clean** — reviewer-checked: the awk parser's three dependency entry forms,
   multiple versions of one crate, inline and multi-line lists, transitive walk
-  and fail-closed exits (run under mawk); named tests exist; the base checkout step's
-  `if`, `ref` and `persist-credentials` are asserted; "Check where you insert"
-  (review-enforced) holds; dummy-test rule 1 (review-enforced) holds; fail-loud
-  paths exit non-zero; bash 3.2 and BSD portability; temp-dir isolation;
-  Australian English; no hidden paths staged.
+  and fail-closed exits (run under mawk); named tests exist; the base checkout
+  step's `if`, `ref` and `persist-credentials` are asserted; "Check where you
+  insert" (review-enforced) holds; dummy-test rule 1 (review-enforced) holds;
+  fail-loud paths exit non-zero; bash 3.2 and BSD portability; temp-dir
+  isolation; Australian English; no hidden paths staged.
 
 ## Test Plan
 
@@ -198,9 +198,9 @@ flowchart TD
   0.22.2 contract: JSON plus exit 0 or 1, or exit 2 with empty stdout for a
   missing lockfile. It covers:
   - unchanged base exposure passing as a tracked risk;
-  - a new dependent of an affected crate failing, a dropped dependent passing,
-    a version bump of the repository's own crate passing, and a missing crate
-    or dangling dependency entry failing closed;
+  - a new dependent of an affected crate failing, a dropped dependent passing, a
+    version bump of the repository's own crate passing, and a missing crate or
+    dangling dependency entry failing closed;
   - new exposure against a clean base;
   - increased exposure, naming only the new advisory;
   - a PR that adds the lockfile;
@@ -221,11 +221,12 @@ flowchart TD
   tests/workflow_template_audit_conformance_test.ts
   tests/workflow_definitions_test.ts`
   with `tests/issue_4683_cargo_install_pins_test.ts`,
-  `tests/workflow_hardening_test.ts` and `tests/setup_workflow_sync_test.ts`
-  on the final head: 187 passed, 0 failed (mawk as `awk`).
+  `tests/workflow_hardening_test.ts` and `tests/setup_workflow_sync_test.ts` on
+  the final head: 187 passed, 0 failed (mawk as `awk`).
 - `./quality.sh < /dev/null` on head `b7f29ef52e`: passed (deno tests 1444.7s);
   config integration and checkov skipped, as no `.config.json` or checkov is on
-  this host. Not re-run after the dependent-aware commits; the worker re-runs it.
+  this host. Not re-run after the dependent-aware commits; the worker re-runs
+  it.
 - No existing test was edited or removed.
 
 Not done or not checked:
