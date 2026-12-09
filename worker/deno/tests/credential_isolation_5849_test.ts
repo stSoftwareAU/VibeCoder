@@ -29,6 +29,15 @@
  *   - The GitHub App signing-key file is not checked on disk, because no
  *     fixture of its in-container location exists.
  *
+ * OPTIONAL LIVE TEST: SHARED-FOLDER MOUNTS (not enforced in CI)
+ *   - The credential sub-directories reach an Apple container as read-only
+ *     virtiofs shares. The test writes a synthetic owner-only credential into
+ *     a writable virtiofs share of the running container and checks whether
+ *     the `agent` account can read it, with the same layout on the local
+ *     disk as the control. It records the runtime identity in its messages.
+ *     It is skipped (not checked) where no writable virtiofs share, sudo or
+ *     `agent` account exists.
+ *
  * The second test is a tripwire: it ties the production launch plan's mount
  * set (the provider pool for R9, the gh credential directory for R11) to the
  * THREAT-MODEL record. It does not catch every drift of what is readable.
@@ -314,6 +323,112 @@ Deno.test({
       assert(!staged.stdout.includes(BROAD_GH));
     } finally {
       await Deno.remove(fixture.root, { recursive: true });
+    }
+  },
+});
+
+const MODES_MARKER = "virtiofs modes not enforced (#5849)";
+
+/** A writable virtiofs share of the running container, if there is one. */
+async function writableVirtiofsShare(): Promise<string | undefined> {
+  let mounts: string;
+  try {
+    mounts = await Deno.readTextFile("/proc/mounts");
+  } catch {
+    return undefined;
+  }
+  for (const line of mounts.split("\n")) {
+    const [, target, type, options] = line.split(" ");
+    if (type !== "virtiofs" || !target) continue;
+    if (!(options ?? "").split(",").includes("rw")) continue;
+    try {
+      const probe = await Deno.makeTempDir({ dir: target, prefix: "p-5849-" });
+      await Deno.remove(probe);
+      return target;
+    } catch {
+      // Not writable by this account; try the next share.
+    }
+  }
+  return undefined;
+}
+
+/** Writes `secret` owner-only inside an owner-only directory under `parent`. */
+async function ownerOnlyCredential(
+  parent: string,
+  secret: string,
+): Promise<{ dir: string; file: string }> {
+  const dir = await Deno.makeTempDir({ dir: parent, prefix: "cred-5849-" });
+  await Deno.chmod(dir, 0o700);
+  const file = `${dir}/provider-2.env`;
+  await Deno.writeTextFile(file, `CLAUDE_CODE_OAUTH_TOKEN=${secret}\n`, {
+    mode: 0o600,
+  });
+  await Deno.chmod(file, 0o600);
+  return { dir, file };
+}
+
+const VIRTIOFS_SHARE = AGENT_ACCOUNT
+  ? await writableVirtiofsShare()
+  : undefined;
+
+Deno.test({
+  name:
+    `Issue #5849 (live, optional): the threat model records whether the agent account can read an owner-only credential on a virtiofs share`,
+  ignore: !VIRTIOFS_SHARE,
+  fn: async () => {
+    const runtime = [
+      `runtime=${Deno.env.get("VIBE_RUNTIME_KIND") ?? "unknown"}`,
+      `version=${Deno.env.get("VIBE_RUNTIME_VERSION") ?? "unknown"}`,
+      `build=${Deno.env.get("VIBE_BUILD_COMMIT") ?? "unknown"}`,
+      `uid=${Deno.uid()}`,
+      `share=${VIRTIOFS_SHARE}`,
+    ].join(" ");
+    const env = { PATH: "/usr/bin:/bin" };
+    const shared = await ownerOnlyCredential(VIRTIOFS_SHARE!, UNSELECTED);
+    const local = await ownerOnlyCredential(Deno.makeTempDirSync(), UNSELECTED);
+    try {
+      // Positive control: the owner (the account the coding agent shares)
+      // reads its own credential on the share.
+      const owner = await run(["cat", shared.file], env);
+      assertEquals(owner.code, 0, runtime);
+      assert(owner.stdout.includes(UNSELECTED), runtime);
+
+      // Control: on the local disk the owner-only modes keep `agent` out.
+      const onDisk = await run(
+        asUntrustedUser(["cat", local.file], { enabled: true }),
+        env,
+      );
+      assert(onDisk.code !== 0, `local disk must deny agent (${runtime})`);
+      assert(!onDisk.stdout.includes(UNSELECTED), runtime);
+
+      const onShare = await run(
+        asUntrustedUser(["cat", shared.file], { enabled: true }),
+        env,
+      );
+      const shareReadable = onShare.code === 0 &&
+        onShare.stdout.includes(UNSELECTED);
+
+      const threatModel = await readRepoDoc("docs/THREAT-MODEL.md");
+      const lines = section(threatModel, "Residual risks").split("\n");
+      for (const risk of ["**R9**", "**R11**"]) {
+        const row = lines.find((line) => line.includes(risk)) ?? "";
+        assertEquals(
+          row.includes(MODES_MARKER),
+          shareReadable,
+          shareReadable
+            ? `the agent account read an owner-only synthetic credential on ` +
+              `a virtiofs share (${runtime}) but ${risk} does not record ` +
+              `\`${MODES_MARKER}\``
+            : `the agent account could not read an owner-only synthetic ` +
+              `credential on a virtiofs share (${runtime}), so ${risk} must ` +
+              `stop recording \`${MODES_MARKER}\``,
+        );
+      }
+    } finally {
+      await Deno.remove(shared.dir, { recursive: true });
+      await Deno.remove(local.dir.slice(0, local.dir.lastIndexOf("/")), {
+        recursive: true,
+      });
     }
   },
 });
