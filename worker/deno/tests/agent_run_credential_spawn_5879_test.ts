@@ -20,43 +20,27 @@ import {
 } from "../lib/claimed_issue_guard.ts";
 import { runClaudeWithTimeout } from "../lib/claude_runner.ts";
 import type { EnvLookup } from "../lib/env_lookup.ts";
-import type { FetchFn } from "../lib/github_app_auth.ts";
 import {
+  APP_ID,
   exists,
-  json,
+  FakeGitHub,
+  INSTALLATION_ID,
   keyFile,
+  OWNER,
+  TOKENS_URL,
   withStubbedFetch,
   withTempDir,
 } from "./support/agent_run_credential_fixtures.ts";
 import { withAgentStub } from "./support/agent_stub.ts";
 import { fakeClock } from "./support/fake_clock.ts";
 
-const APP_ID = "42";
-const INSTALLATION_ID = "7";
-const API = "https://api.github.com";
-const INSTALLATION_URL = `${API}/app/installations/${INSTALLATION_ID}`;
-const TOKENS_URL = `${INSTALLATION_URL}/access_tokens`;
-const REVOKE_URL = `${API}/installation/token`;
-const RUN_TOKEN = "ghs_test_run";
-const HOUR = 60 * 60_000;
+/** The repository the run works on; the fake GitHub reports it under `OWNER`. */
+const RUN_REPOSITORY = `${OWNER}/target`;
 
 /** Written by the stub: what its environment carried, and what the file held. */
 const ENV_LOG = "agent-env.log";
 /** Written by the stub only if it ran at all. */
 const RAN_MARKER = "ran.marker";
-
-/**
- * The installation holds administration as well as the issue-role permissions.
- * The run's token must be capped below that, so administration is the name the
- * test watches for.
- */
-const INSTALLATION_PERMISSIONS: Record<string, string> = {
-  contents: "write",
-  issues: "write",
-  pull_requests: "write",
-  metadata: "read",
-  administration: "write",
-};
 
 /**
  * A stub that records its environment, then exits cleanly. It uses bash
@@ -75,13 +59,6 @@ const MARKER_STUB = [
   `printf '{"type":"result","result":"ok"}\\n'`,
   "exit 0",
 ].join("\n");
-
-interface RecordedRequest {
-  method: string;
-  url: string;
-  authorization: string | undefined;
-  body: unknown;
-}
 
 /** The App configuration, handed to the runner as an injected lookup. */
 function appEnv(keyPath: string): EnvLookup {
@@ -103,59 +80,6 @@ function parseLog(text: string): Map<string, string> {
   return out;
 }
 
-/**
- * A GitHub stand-in. It grants what was asked, reports the repositories as
- * GitHub does, and can answer the token endpoint with a failure status.
- */
-class FakeGitHub {
-  readonly requests: RecordedRequest[] = [];
-  /** Tokens revoked, in revocation order. */
-  readonly revoked: string[] = [];
-  /** The status the token endpoint answers with; 201 grants the request. */
-  tokenStatus = 201;
-
-  readonly fetch: FetchFn = (input, init) => this.#handle(String(input), init);
-
-  async #handle(url: string, init?: RequestInit): Promise<Response> {
-    const method = (init?.method ?? "GET").toUpperCase();
-    const authorization = new Headers(init?.headers).get("Authorization") ??
-      undefined;
-    const body: unknown = typeof init?.body === "string"
-      ? JSON.parse(init.body)
-      : undefined;
-    this.requests.push({ method, url, authorization, body });
-
-    if (method === "DELETE" && url === REVOKE_URL) {
-      this.revoked.push((authorization ?? "").replace(/^Bearer /, ""));
-      return new Response(null, { status: 204 });
-    }
-    if (method === "GET" && url === INSTALLATION_URL) {
-      return json(200, {
-        id: Number(INSTALLATION_ID),
-        permissions: INSTALLATION_PERMISSIONS,
-      });
-    }
-    if (method === "POST" && url === TOKENS_URL) {
-      if (this.tokenStatus !== 201) {
-        return json(this.tokenStatus, { message: "Injected failure" });
-      }
-      const requested = (body ?? {}) as {
-        repositories?: string[];
-        permissions?: Record<string, string>;
-      };
-      return json(201, {
-        token: RUN_TOKEN,
-        expires_at: new Date(Date.now() + HOUR).toISOString(),
-        permissions: requested.permissions ?? {},
-        repositories: (requested.repositories ?? []).map((name) => ({
-          full_name: `owner/${name}`,
-        })),
-      });
-    }
-    return json(404, { message: "Not Found" });
-  }
-}
-
 Deno.test({
   name:
     "a claimed-issue run with a configured App spawns the agent with a single-repository token, and revokes it on exit (Issue #5879)",
@@ -164,7 +88,7 @@ Deno.test({
   async fn() {
     await withTempDir(async (dir) => {
       const keyPath = await keyFile(dir);
-      const gh = new FakeGitHub();
+      const gh = new FakeGitHub(() => Date.now());
 
       await withStubbedFetch(
         gh.fetch,
@@ -173,7 +97,7 @@ Deno.test({
             withClaimedIssueGuardContext(
               createClaimedIssueGuardContext(),
               async () => {
-                seedClaimedIssueGuard("owner/target", 12);
+                seedClaimedIssueGuard(RUN_REPOSITORY, 12);
                 const result = await runClaudeWithTimeout({
                   clock: fakeClock(),
                   prompt: "test",
@@ -191,8 +115,11 @@ Deno.test({
                 const seen = parseLog(
                   await Deno.readTextFile(`${stub.dir}/${ENV_LOG}`),
                 );
-                assertEquals(seen.get("GH_TOKEN"), RUN_TOKEN);
-                assertEquals(seen.get("HELD"), RUN_TOKEN);
+                // Exactly one token was minted, and the agent was handed it.
+                assertEquals(gh.minted.length, 1);
+                const [runToken] = gh.minted;
+                assertEquals(seen.get("GH_TOKEN"), runToken);
+                assertEquals(seen.get("HELD"), runToken);
                 const tokenFile = seen.get("TOKEN_FILE") ?? "";
                 assert(
                   tokenFile.endsWith(`/${AGENT_GH_TOKEN_FILE_NAME}`),
@@ -215,7 +142,7 @@ Deno.test({
 
                 // The run's token is revoked once the agent has exited, and its
                 // file is gone.
-                assertEquals(gh.revoked, [RUN_TOKEN]);
+                assertEquals(gh.revoked, gh.minted);
                 assertEquals(await exists(tokenFile), false);
               },
             )),
@@ -232,8 +159,9 @@ Deno.test({
   async fn() {
     await withTempDir(async (dir) => {
       const keyPath = await keyFile(dir);
-      const gh = new FakeGitHub();
-      gh.tokenStatus = 422;
+      const gh = new FakeGitHub(() => Date.now());
+      // Every token request fails, including the retries a refresh makes.
+      gh.failingPosts = { status: 422, remaining: Number.POSITIVE_INFINITY };
 
       await withStubbedFetch(
         gh.fetch,
@@ -242,7 +170,7 @@ Deno.test({
             withClaimedIssueGuardContext(
               createClaimedIssueGuardContext(),
               async () => {
-                seedClaimedIssueGuard("owner/target", 12);
+                seedClaimedIssueGuard(RUN_REPOSITORY, 12);
                 const result = await runClaudeWithTimeout({
                   clock: fakeClock(),
                   prompt: "test",

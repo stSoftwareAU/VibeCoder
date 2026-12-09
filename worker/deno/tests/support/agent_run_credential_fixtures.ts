@@ -5,9 +5,8 @@
  * both need a scratch directory, a throwaway App key, a stubbed `fetch` and a
  * JSON response. They were copied between the two files until the second suite
  * arrived; they live here now so neither copy can drift. The fake clock, fake
- * GitHub and settle helper are shared by the rotation and probe suites. The
- * spawn suite keeps its own fake GitHub, because it answers a different
- * installation.
+ * GitHub and settle helper are shared by the run credential suites, and
+ * `gh_guard_shim_test.ts` uses the fake clock and settle helper too.
  *
  * Uses Australian English throughout (behaviour, authorisation, etc.).
  */

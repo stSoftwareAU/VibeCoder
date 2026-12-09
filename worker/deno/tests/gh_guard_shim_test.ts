@@ -40,9 +40,9 @@ import { WORKER_FORBIDDEN_LABEL_LITERALS } from "../lib/worker_label_guard.ts";
 import { REDACTION_PLACEHOLDER } from "../lib/secret_redaction.ts";
 import {
   AGENT_ISSUE_ROLE_PERMISSIONS,
-  type RunCredentialClock,
   startRunCredential,
 } from "../lib/agent_run_credential.ts";
+import { FakeClock, settle } from "./support/agent_run_credential_fixtures.ts";
 
 /** The `gh` target variables the wrapper is expected to control (#3866). */
 const GH_TARGET_ENV_NAMES = [
@@ -131,22 +131,33 @@ async function readLog(log: string): Promise<string> {
   }
 }
 
-/** Run an installed shim with `args` and capture its outcome. */
+/**
+ * Run an installed shim with `args` and capture its outcome. `input`, when
+ * given, is written to the shim's stdin; otherwise stdin is closed.
+ */
 async function runShim(
   shimPath: string,
   env: Record<string, string>,
   args: string[],
+  input?: string,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const command = new Deno.Command(shimPath, {
     args,
     env,
     clearEnv: true,
     // Never inherit the test runner's stdin: `--body-file -` reads it.
-    stdin: "null",
+    stdin: input === undefined ? "null" : "piped",
     stdout: "piped",
     stderr: "piped",
   });
-  const { code, stdout, stderr } = await command.output();
+  const child = command.spawn();
+  if (input !== undefined) {
+    const writer = child.stdin.getWriter();
+    // The child may exit without reading its input, so a broken pipe is not an error.
+    await writer.write(new TextEncoder().encode(input)).catch(() => {});
+    await writer.close().catch(() => {});
+  }
+  const { code, stdout, stderr } = await child.output();
   return {
     code,
     stdout: new TextDecoder().decode(stdout),
@@ -1707,7 +1718,40 @@ interface TokenStubGh {
   invoked: string;
 }
 
-/** Create a stub `gh` printing `GH_TOKEN` then `GITHUB_TOKEN`, one per line. */
+/**
+ * The `gh auth git-credential` contract, as bash. `get` reads git's `key=value`
+ * lines up to a blank line or EOF, and answers only for github.com over https
+ * with GH_TOKEN (else GITHUB_TOKEN). `store` and `erase` succeed silently; any
+ * other operation fails silently.
+ */
+const GH_CREDENTIAL_HELPER = [
+  "# Mirrors https://github.com/cli/cli/blob/2006248664a76fafebb5a2914f81fcd4013b0200/pkg/cmd/auth/gitcredential/helper.go",
+  "git_credential() {",
+  '  case "$1" in',
+  "    store | erase) return 0 ;;",
+  "    get) ;;",
+  "    *) return 1 ;;",
+  "  esac",
+  '  local protocol="" host="" line',
+  '  while IFS= read -r line || [ -n "$line" ]; do',
+  '    [ -n "$line" ] || break',
+  '    case "$line" in',
+  '      url=*) local u="${line#url=}"; protocol="${u%%://*}"; host="${u#*://}"; host="${host%%/*}" ;;',
+  '      protocol=*) protocol="${line#protocol=}" ;;',
+  '      host=*) host="${line#host=}" ;;',
+  "    esac",
+  "  done",
+  '  [ "$protocol" = https ] || return 1',
+  '  local token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"',
+  '  [ -n "$token" ] && [ "$host" = github.com ] || return 1',
+  '  printf \'protocol=https\\nhost=%s\\nusername=x-access-token\\npassword=%s\\n\' "$host" "$token"',
+  "}",
+].join("\n");
+
+/**
+ * Create a stub `gh`: `auth git-credential` follows GH_CREDENTIAL_HELPER, and
+ * any other call prints `GH_TOKEN` then `GITHUB_TOKEN`, one per line.
+ */
 async function makeTokenStubGh(): Promise<TokenStubGh> {
   const dir = await Deno.makeTempDir({ prefix: "gh_guard_token_stub_" });
   const invoked = `${dir}/invoked`;
@@ -1715,7 +1759,12 @@ async function makeTokenStubGh(): Promise<TokenStubGh> {
     `${dir}/gh`,
     [
       "#!/bin/bash",
+      GH_CREDENTIAL_HELPER,
       `: > "${invoked}"`,
+      'if [ "$1" = auth ] && [ "$2" = git-credential ]; then',
+      '  git_credential "$3"',
+      "  exit $?",
+      "fi",
       `printf 'GH_TOKEN=%s\\n' "\${GH_TOKEN-<unset>}"`,
       `printf 'GITHUB_TOKEN=%s\\n' "\${GITHUB_TOKEN-<unset>}"`,
       "",
@@ -1899,16 +1948,39 @@ Deno.test({
       }),
     );
     try {
-      const result = await runShim(shim.shimPath, shim.env, [
-        "auth",
-        "git-credential",
-        "get",
-      ]);
+      // git sends its credential request as `protocol` and `host` lines.
+      const request = "protocol=https\nhost=github.com\n\n";
+      const result = await runShim(
+        shim.shimPath,
+        shim.env,
+        ["auth", "git-credential", "get"],
+        request,
+      );
       assertEquals(result.code, 0, result.stderr);
       assertEquals(
         result.stdout,
-        "GH_TOKEN=ghs_first\nGITHUB_TOKEN=ghs_first\n",
+        "protocol=https\nhost=github.com\nusername=x-access-token\npassword=ghs_first\n",
       );
+
+      // Negative: any other host, or plain http, gets no password and a
+      // non-zero exit, so a lenient stub would fail this assertion.
+      const refusals: Array<[string, string]> = [
+        ["another host", "protocol=https\nhost=example.com\n\n"],
+        ["plain http", "protocol=http\nhost=github.com\n\n"],
+      ];
+      for (const [label, refused] of refusals) {
+        const declined = await runShim(
+          shim.shimPath,
+          shim.env,
+          ["auth", "git-credential", "get"],
+          refused,
+        );
+        assert(declined.code !== 0, `${label}: expected a non-zero exit`);
+        assert(
+          !declined.stdout.includes("password="),
+          `${label}: must not print a password`,
+        );
+      }
     } finally {
       await shim.cleanup();
       await Deno.remove(stub.dir, { recursive: true });
@@ -1921,48 +1993,9 @@ Deno.test({
 // Issue #5879 — one uninterrupted agent process across two token rotations
 // ---------------------------------------------------------------------------
 
-/** A manual clock for the run credential: timers fire only on `advance`. */
-class RotationClock implements RunCredentialClock {
-  #now = Date.UTC(2026, 0, 1);
-  #nextId = 1;
-  readonly #timers = new Map<number, { due: number; fn: () => void }>();
-
-  now(): number {
-    return this.#now;
-  }
-
-  setTimer(fn: () => void, ms: number): number {
-    const id = this.#nextId++;
-    this.#timers.set(id, { due: this.#now + ms, fn });
-    return id;
-  }
-
-  clearTimer(id: number): void {
-    this.#timers.delete(id);
-  }
-
-  /** Fire every timer due within `ms`, in due order. */
-  advance(ms: number): void {
-    const target = this.#now + ms;
-    for (;;) {
-      let next: [number, { due: number; fn: () => void }] | undefined;
-      for (const entry of this.#timers) {
-        if (entry[1].due <= target && (!next || entry[1].due < next[1].due)) {
-          next = entry;
-        }
-      }
-      if (next === undefined) break;
-      this.#timers.delete(next[0]);
-      this.#now = next[1].due;
-      next[1].fn();
-    }
-    this.#now = target;
-  }
-}
-
 /**
- * A stub real `gh`: `auth git-credential get` answers git's credential
- * protocol with the token it was handed; any other call prints `GH_TOKEN`.
+ * A stub real `gh`: `auth git-credential` follows the helper contract (see
+ * GH_CREDENTIAL_HELPER); any other call prints `GH_TOKEN`.
  */
 async function makeCredentialStubGh(): Promise<string> {
   const dir = await Deno.makeTempDir({ prefix: "gh_guard_rotation_stub_" });
@@ -1970,9 +2003,9 @@ async function makeCredentialStubGh(): Promise<string> {
     `${dir}/gh`,
     [
       "#!/bin/bash",
-      'if [ "$1" = auth ]; then',
-      '  while IFS= read -r line && [ -n "$line" ]; do :; done',
-      "  printf 'username=x-access-token\\npassword=%s\\n' \"$GH_TOKEN\"",
+      GH_CREDENTIAL_HELPER,
+      'if [ "$1" = auth ] && [ "$2" = git-credential ]; then',
+      '  git_credential "$3"',
       "else",
       "  printf 'GH_TOKEN=%s\\n' \"$GH_TOKEN\"",
       "fi",
@@ -2023,7 +2056,7 @@ Deno.test({
     const stubDir = await makeCredentialStubGh();
     const runDir = await Deno.makeTempDir({ prefix: "gh_guard_rotation_run_" });
     const home = await Deno.makeTempDir({ prefix: "gh_guard_rotation_home_" });
-    const clock = new RotationClock();
+    const clock = new FakeClock(Date.UTC(2026, 0, 1));
     let minted = 0;
     const cred = await startRunCredential(
       { dir: runDir, repository: "stSoftwareAU/VibeCoder" },
@@ -2071,14 +2104,6 @@ Deno.test({
       await writer.write(new TextEncoder().encode("go\n"));
       return await readStep(reader, buffered);
     };
-    /** Wait, by event-loop turns only, until the file holds `token`. */
-    const settleOn = async (token: string): Promise<void> => {
-      for (let i = 0; i < 2_000; i++) {
-        if (cred.currentToken() === token) return;
-        await new Promise((r) => setTimeout(r, 0));
-      }
-      throw new Error(`never rotated to ${token}`);
-    };
     try {
       const pid = `PID=${agent.pid}\n`;
       const expectStep = (out: string, token: string) =>
@@ -2090,10 +2115,16 @@ Deno.test({
       expectStep(await step(), "ghs_test_rot_1");
       // Token 1 expires at +60 min; the refresh is due 15 minutes earlier.
       clock.advance(45 * 60_000);
-      await settleOn("ghs_test_rot_2");
+      await settle(
+        () => cred.currentToken() === "ghs_test_rot_2",
+        "the file rotated to ghs_test_rot_2",
+      );
       expectStep(await step(), "ghs_test_rot_2");
       clock.advance(45 * 60_000);
-      await settleOn("ghs_test_rot_3");
+      await settle(
+        () => cred.currentToken() === "ghs_test_rot_3",
+        "the file rotated to ghs_test_rot_3",
+      );
       expectStep(await step(), "ghs_test_rot_3");
       assertEquals(minted, 3);
     } finally {

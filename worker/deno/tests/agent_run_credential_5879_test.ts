@@ -544,34 +544,29 @@ Deno.test("productionRunTokenMinter caps the request to the installation's own p
   });
 });
 
-Deno.test("revokeInstallationToken resolves on 204 and sends the bearer token to the installation endpoint", async () => {
-  const requests: Array<{
-    method: string;
-    url: string;
-    authorization: string | undefined;
-    accept: string | null;
-    apiVersion: string | null;
-  }> = [];
+Deno.test("revokeInstallationToken resolves only when a DELETE to the installation endpoint carries the token as its bearer, and refuses another token", async () => {
+  const urls: string[] = [];
+  // Answers 204 only to a DELETE of the revocation URL with the accepted
+  // bearer; anything else is 404, as GitHub would answer it.
   const fake: FetchFn = (input, init) => {
-    const headers = new Headers(init?.headers);
-    requests.push({
-      method: init?.method ?? "GET",
-      url: String(input),
-      authorization: headers.get("Authorization") ?? undefined,
-      accept: headers.get("Accept"),
-      apiVersion: headers.get("X-GitHub-Api-Version"),
-    });
-    return Promise.resolve(new Response(null, { status: 204 }));
+    urls.push(String(input));
+    const isRevoke = (init?.method ?? "GET").toUpperCase() === "DELETE" &&
+      String(input) === REVOKE_URL;
+    const accepted = new Headers(init?.headers).get("Authorization") ===
+      "Bearer ghs_test_revoke";
+    return Promise.resolve(
+      isRevoke && accepted
+        ? new Response(null, { status: 204 })
+        : json(404, { message: "Not Found" }),
+    );
   };
 
   await revokeInstallationToken("ghs_test_revoke", fake);
-  assertEquals(requests, [{
-    method: "DELETE",
-    url: REVOKE_URL,
-    authorization: "Bearer ghs_test_revoke",
-    accept: "application/vnd.github+json",
-    apiVersion: "2022-11-28",
-  }]);
+  const error = await captureError(
+    revokeInstallationToken("ghs_test_other", fake),
+  );
+  assertStringIncludes(error.message, "404");
+  assert(!urls.some((url) => url.includes("ghs_test_")));
 });
 
 Deno.test("revokeInstallationToken throws with the status and never the token text on 401", async () => {

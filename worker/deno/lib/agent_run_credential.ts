@@ -104,8 +104,14 @@ export interface RunCredentialClock {
   clearTimer(id: number): void;
 }
 
-/** What a read-only check says about the token it was asked about (Issue #5879). */
-export type TokenProbeResult = "valid" | "revoked" | "unknown";
+/**
+ * What a read-only check says about the token it was asked about (Issue #5879).
+ * `unknown` carries the cause, which never contains the token text.
+ */
+export type TokenProbeResult =
+  | { kind: "valid" }
+  | { kind: "revoked" }
+  | { kind: "unknown"; cause: string };
 
 /** The effects a run credential needs: minting, revoking and logging. */
 export interface RunCredentialDeps {
@@ -565,7 +571,8 @@ class RunCredentialImpl implements RunCredential {
   /**
    * Probe the held token. A 401 marks it revoked and starts a refresh series,
    * which replaces it through the bounded retry. Any other answer, or a probe
-   * that rejects, leaves the token alone and schedules the next check.
+   * that rejects, warns with the cause, leaves the token alone and schedules
+   * the next check.
    */
   async #probeHeld(): Promise<void> {
     const deps = this.#deps;
@@ -579,11 +586,16 @@ class RunCredentialImpl implements RunCredential {
     let result: TokenProbeResult;
     try {
       result = await deps.probe(probed);
-    } catch {
-      result = "unknown";
+    } catch (err) {
+      result = { kind: "unknown", cause: this.#describe(err) };
     }
     if (this.#stopped || this.#current?.token !== probed) return;
-    if (result !== "revoked") {
+    if (result.kind === "unknown") {
+      this.#deps.warn(this.#scrub(
+        `[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED] could not check the agent GitHub token scoped to ${this.#repository}: ${result.cause}. The token stays in use and is checked again in ${this.#probeIntervalPhrase()}.`,
+      ));
+    }
+    if (result.kind !== "revoked") {
       this.#scheduleProbe();
       return;
     }
@@ -598,6 +610,12 @@ class RunCredentialImpl implements RunCredential {
     this.#clearRefresh();
     this.#current = { ...held, revoked: true };
     this.#refreshInBackground();
+  }
+
+  /** The probe interval as words for a warning, e.g. "5 minutes". */
+  #probeIntervalPhrase(): string {
+    const minutes = Math.max(1, Math.round(this.#probeIntervalMs / 60_000));
+    return `${minutes} minute${minutes === 1 ? "" : "s"}`;
   }
 
   /** Error text, with every token this credential has seen removed. */
@@ -664,8 +682,9 @@ export async function revokeInstallationToken(
 /**
  * Ask GitHub whether an installation token still works (Issue #5879).
  *
- * A read-only request: 200 is "valid", 401 is "revoked", and any other answer,
- * or a request that fails, is "unknown". The token never appears in a message.
+ * A read-only request: 200 is `valid`, 401 is `revoked`, and any other answer,
+ * or a request that fails, is `unknown` with a cause. The token never appears
+ * in a cause.
  */
 export async function probeInstallationToken(
   token: string,
@@ -681,13 +700,22 @@ export async function probeInstallationToken(
         headers: { ...GITHUB_HEADERS, Authorization: `Bearer ${token}` },
       },
     );
-  } catch {
-    return "unknown";
+  } catch (err) {
+    const detail = err instanceof Error ? err.message || err.name : String(err);
+    return {
+      kind: "unknown",
+      cause: `the check request failed: ${
+        redactSecrets(detail.split(token).join("<redacted token>"))
+      }`,
+    };
   }
   await response.text().catch(() => "");
-  if (response.status === 200) return "valid";
-  if (response.status === 401) return "revoked";
-  return "unknown";
+  if (response.status === 200) return { kind: "valid" };
+  if (response.status === 401) return { kind: "revoked" };
+  return {
+    kind: "unknown",
+    cause: `GitHub API returned ${response.status} checking the agent token`,
+  };
 }
 
 /**
