@@ -21,6 +21,15 @@
  * `GH_CONFIG_DIR`, none of which appear in the argv the guard judged. See
  * {@link GH_CLEARED_ENV_VARS} and {@link GH_PINNED_ENV_VARS}.
  *
+ * The run's GitHub token is re-read on every call (Issue #5879). The worker
+ * refreshes it while the agent keeps running, so a value the agent inherited
+ * may be stale. When a token file is given ({@link renderGhShimScript}'s
+ * `tokenFile`), the wrapper reads its first line afresh each time and exports
+ * it as `GH_TOKEN` and `GITHUB_TOKEN`, overriding whatever the caller supplied.
+ * A missing or empty file refuses the call rather than falling back to another
+ * credential. `git`'s credential helper (`gh auth git-credential`) reaches this
+ * same wrapper through `PATH`, so git takes the same token.
+ *
  * The guard is also where the agent's published bodies are redacted (Issue
  * #3938). `redactGhBodyArgs` was wired inside `spawnGh` only — the worker's
  * chokepoint, which this subprocess bypasses — so model output, the body class
@@ -164,6 +173,13 @@ export interface GhGuardShimOptions {
   claimedIssue?: ClaimedIssue;
   /** Sink for the loud warning when the shim cannot be installed. */
   warn?: (message: string) => void;
+  /**
+   * The run's token file (Issue #5879): absolute, written `0600` by the
+   * worker, and re-read by the wrapper on every `gh` call. Passed through to
+   * {@link renderGhShimScript}; absent leaves the caller's token variables
+   * as they are.
+   */
+  tokenFile?: string;
   /** Override the guard module path (test seam). */
   guardModulePath?: string;
   /** Override the `deno` binary path (test seam). */
@@ -290,6 +306,16 @@ export function renderGhShimScript(opts: {
   /** The run's own values for {@link GH_PINNED_ENV_VARS}. */
   pinnedEnv?: Readonly<Record<string, string>>;
   /**
+   * Absolute path of the file the run's GitHub token is written to (Issue
+   * #5879). When set, every call reads its first line afresh with builtins
+   * only, exports it as `GH_TOKEN` and `GITHUB_TOKEN` (so a stale value the
+   * caller inherited is overridden), and refuses the call with exit 126 when
+   * the file is missing or empty. Baked in with `shellQuote`, like the other
+   * paths, so the agent cannot redirect it with an `export`. Absent, the
+   * script is unchanged.
+   */
+  tokenFile?: string;
+  /**
    * The `DENO_DIR` the guard child runs with (Issue #1448). Pinned in the
    * wrapper so the agent's environment cannot point the child at a cache it
    * prepared; see `guard_deno_dir.ts` for why it is the read-only seed.
@@ -365,6 +391,26 @@ export function renderGhShimScript(opts: {
   // for the same reason they are: the wrapper judges argv, and everything
   // else the child could be steered by is the run's to set, not the caller's.
   const denoDirLine = `export DENO_DIR=${shellQuote(opts.denoDir)}`;
+  // Issue #5879 — the token is re-read on every call, not inherited. Builtins
+  // only (`read`, `[`, `printf`): the wrapper must not need a PATH lookup. A
+  // refusal rather than a fallback, so the call never runs on another
+  // credential. Absent, this is the empty string and the script is unchanged.
+  const tokenPath = shellQuote(opts.tokenFile ?? "");
+  const tokenBlock = opts.tokenFile === undefined ? "" : `
+# Issue #5879 — the run's GitHub token is refreshed by the worker while this
+# process keeps running, so the value the caller inherited can be stale. The
+# file is read on every call. A missing or empty file is refused, not replaced
+# by another credential.
+RUN_GH_TOKEN=""
+if [ -r ${tokenPath} ]; then IFS= read -r RUN_GH_TOKEN < ${tokenPath} || true; fi
+if [ -z "$RUN_GH_TOKEN" ]; then
+  printf '%s\\n' "[SECURITY] [AGENT_GH_TOKEN_UNAVAILABLE] this run's GitHub token is missing or expired and could not be renewed — refusing to run this gh command rather than fall back to another credential." >&2
+  exit 126
+fi
+export GH_TOKEN="$RUN_GH_TOKEN" GITHUB_TOKEN="$RUN_GH_TOKEN"
+unset RUN_GH_TOKEN
+
+`;
 
   const ALLOW_MARKER = GH_GUARD_ALLOW_MARKER;
   const REFUSE_MARKER = GH_GUARD_REFUSE_MARKER;
@@ -384,7 +430,7 @@ set -uo pipefail
 # config file whose aliases it expands. The guard judges argv alone, so the
 # run's own values are re-asserted here rather than inherited from the caller.
 ${targetEnvLines}
-# Issue #1448 — and the cache the guard child reads its own compiled modules
+${tokenBlock}# Issue #1448 — and the cache the guard child reads its own compiled modules
 # back from is the run's choice too: a read-only directory where one exists.
 ${denoDirLine}
 
@@ -608,6 +654,7 @@ export async function installGhGuardShim(
         active: opts.active,
         allowedRepos: opts.allowedRepos,
         ...(opts.claimedIssue ? { claimedIssue: opts.claimedIssue } : {}),
+        ...(opts.tokenFile !== undefined ? { tokenFile: opts.tokenFile } : {}),
         verdictDir: dir,
         denoDir: denoDir.path,
         // Issue #1604 — refusals reach the same journal as every other
@@ -680,6 +727,10 @@ export async function installGhGuardShim(
  * @param warn - Sink for the unavailable warning (defaults to console.error).
  * @param env - Environment lookup for the operator opt-in and the audit gate
  *   (Issue #961); defaults to the process environment.
+ * @param tokenFile - Absolute path of the run's token file (Issue #5879). The
+ *   wrapper re-reads it on every `gh` call and exports its value as
+ *   `GH_TOKEN`/`GITHUB_TOKEN`, refusing the call when it is missing or empty.
+ *   Absent, the caller's token variables are left alone.
  * @returns The install outcome — the caller must refuse to spawn the agent on
  *   a `blocked` verdict (Issue #3869).
  */
@@ -687,6 +738,7 @@ export function prepareGhGuardShim(
   baseEnv: Record<string, string>,
   warn?: (message: string) => void,
   env?: EnvLookup,
+  tokenFile?: string,
 ): Promise<GhGuardShimOutcome> {
   noteAgentAllowlistSnapshot();
   const claimedIssue = claimedIssueGuard();
@@ -698,5 +750,6 @@ export function prepareGhGuardShim(
     ...(claimedIssue ? { claimedIssue } : {}),
     ...(warn ? { warn } : {}),
     ...(env ? { env } : {}),
+    ...(tokenFile !== undefined ? { tokenFile } : {}),
   });
 }

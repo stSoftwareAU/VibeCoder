@@ -29,7 +29,7 @@ import { defaultLogger } from "./logger.ts";
 import { fetchWithTimeout } from "./subprocess_timeout.ts";
 
 /** Timeout for GitHub API fetch calls: 30 seconds. */
-const GITHUB_API_TIMEOUT_MS = 30_000;
+export const GITHUB_API_TIMEOUT_MS = 30_000;
 
 /** Max characters of a token-exchange error body kept in the thrown message. */
 const TOKEN_EXCHANGE_ERROR_BODY_LIMIT = 400;
@@ -221,7 +221,11 @@ export async function generateAppJWT(
  *   would then mint the full-permission token.
  * @returns Token string, expiry timestamp, and the permissions GitHub granted
  *   the token (Issue #2892: callers that need specific scopes check these
- *   rather than discovering a gap only when a later API call is refused)
+ *   rather than discovering a gap only when a later API call is refused).
+ *   `repositories` is the `full_name` (`owner/repo`) of each repository GitHub
+ *   reports the token reaches (Issue #5879). It is present only when the
+ *   response carries a `repositories` array, so callers that must confirm a
+ *   single-repository scope check it and refuse when it is absent.
  * @throws Error when the repository or permission scope is present but empty,
  *   or holds a malformed slug
  */
@@ -232,7 +236,12 @@ export async function getInstallationToken(
   repositories: RepositoryScope = undefined,
   permissions?: Readonly<Record<string, string>>,
 ): Promise<
-  { token: string; expiresAt: Date; permissions?: Record<string, string> }
+  {
+    token: string;
+    expiresAt: Date;
+    permissions?: Record<string, string>;
+    repositories?: string[];
+  }
 > {
   if (!installationId || installationId.trim() === "") {
     throw new Error("installationId must not be empty");
@@ -307,12 +316,25 @@ export async function getInstallationToken(
     );
   }
 
+  // Issue #5879: the repositories the token reaches, by `full_name`. Included
+  // only when GitHub sent the array, so existing callers see the same shape.
+  const reachedRepositories: string[] | undefined = Array.isArray(
+      data.repositories,
+    )
+    ? data.repositories
+      .map((repo: { full_name?: unknown } | null) => repo?.full_name)
+      .filter((name: unknown): name is string => typeof name === "string")
+    : undefined;
+
   return {
     token: data.token,
     expiresAt: new Date(data.expires_at),
     permissions: data.permissions && typeof data.permissions === "object"
       ? data.permissions
       : undefined,
+    ...(reachedRepositories === undefined
+      ? {}
+      : { repositories: reachedRepositories }),
   };
 }
 

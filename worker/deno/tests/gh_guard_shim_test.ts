@@ -1689,3 +1689,225 @@ Deno.test({
     }
   },
 });
+
+// ---------------------------------------------------------------------------
+// Issue #5879 — the run's token is read from its file on every gh call
+// ---------------------------------------------------------------------------
+
+/** A stub real `gh` that prints the token variables it was handed. */
+interface TokenStubGh {
+  /** Directory holding the stub binary (the "real gh" the shim delegates to). */
+  dir: string;
+  /** File the stub touches each time it runs; absent when it never ran. */
+  invoked: string;
+}
+
+/** Create a stub `gh` printing `GH_TOKEN` then `GITHUB_TOKEN`, one per line. */
+async function makeTokenStubGh(): Promise<TokenStubGh> {
+  const dir = await Deno.makeTempDir({ prefix: "gh_guard_token_stub_" });
+  const invoked = `${dir}/invoked`;
+  await Deno.writeTextFile(
+    `${dir}/gh`,
+    [
+      "#!/bin/bash",
+      `: > "${invoked}"`,
+      `printf 'GH_TOKEN=%s\\n' "\${GH_TOKEN-<unset>}"`,
+      `printf 'GITHUB_TOKEN=%s\\n' "\${GITHUB_TOKEN-<unset>}"`,
+      "",
+    ].join("\n"),
+  );
+  await Deno.chmod(`${dir}/gh`, 0o755);
+  return { dir, invoked };
+}
+
+/**
+ * The caller's environment: the test host's variables with any token it
+ * happens to export removed, then `extra` set. The caller is exactly what the
+ * test says it is.
+ */
+function callerEnv(
+  path: string,
+  extra: Record<string, string> = {},
+): Record<string, string> {
+  const env: Record<string, string> = { ...Deno.env.toObject(), PATH: path };
+  delete env.GH_TOKEN;
+  delete env.GITHUB_TOKEN;
+  return { ...env, ...extra };
+}
+
+/** Write a token file the way the worker does: the token, a newline, 0600. */
+async function writeTokenFile(path: string, content: string): Promise<void> {
+  await Deno.writeTextFile(path, content, { mode: 0o600 });
+}
+
+/** Remove a file if present (the real gh marker between cases). */
+async function removeIfPresent(path: string): Promise<void> {
+  await Deno.remove(path).catch(() => {});
+}
+
+Deno.test({
+  name:
+    "gh-guard-shim - the shim hands gh the token file's current value on every call, so a rotated token reaches an unrestarted caller (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const stub = await makeTokenStubGh();
+    const tokenDir = await Deno.makeTempDir({ prefix: "gh_guard_token_file_" });
+    const tokenFile = `${tokenDir}/gh-token`;
+    await writeTokenFile(tokenFile, "ghs_first\n");
+    const shim = expectInstalled(
+      await installGhGuardShim({
+        baseEnv: callerEnv(stub.dir, {
+          GH_TOKEN: "ghs_stale",
+          GITHUB_TOKEN: "ghs_stale",
+        }),
+        active: true,
+        allowedRepos: ["stSoftwareAU/VibeCoder"],
+        tokenFile,
+      }),
+    );
+    const args = ["issue", "view", "1", "-R", "stSoftwareAU/VibeCoder"];
+    try {
+      const first = await runShim(shim.shimPath, shim.env, args);
+      assertEquals(first.code, 0, first.stderr);
+      await writeTokenFile(tokenFile, "ghs_second\n");
+      const second = await runShim(shim.shimPath, shim.env, args);
+      assertEquals(second.code, 0, second.stderr);
+      assertEquals(
+        first.stdout,
+        "GH_TOKEN=ghs_first\nGITHUB_TOKEN=ghs_first\n",
+      );
+      assertEquals(
+        second.stdout,
+        "GH_TOKEN=ghs_second\nGITHUB_TOKEN=ghs_second\n",
+      );
+    } finally {
+      await shim.cleanup();
+      await Deno.remove(stub.dir, { recursive: true });
+      await Deno.remove(tokenDir, { recursive: true });
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "gh-guard-shim - a missing or empty token file refuses the gh call instead of falling back (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const stub = await makeTokenStubGh();
+    const tokenDir = await Deno.makeTempDir({ prefix: "gh_guard_token_file_" });
+    const tokenFile = `${tokenDir}/gh-token`;
+    await writeTokenFile(tokenFile, "ghs_first\n");
+    const shim = expectInstalled(
+      await installGhGuardShim({
+        baseEnv: callerEnv(stub.dir, {
+          GH_TOKEN: "ghs_stale",
+          GITHUB_TOKEN: "ghs_stale",
+        }),
+        active: true,
+        allowedRepos: ["stSoftwareAU/VibeCoder"],
+        tokenFile,
+      }),
+    );
+    const args = ["issue", "view", "1", "-R", "stSoftwareAU/VibeCoder"];
+    try {
+      // Sanity: with a live token the same call runs, so a refusal below is
+      // caused by the file's state and not by the harness.
+      const live = await runShim(shim.shimPath, shim.env, args);
+      assertEquals(live.code, 0, live.stderr);
+      assertEquals(await pathExists(stub.invoked), true, "gh should have run");
+
+      const cases: Array<[string, () => Promise<void>]> = [
+        ["missing", () => Deno.remove(tokenFile)],
+        ["zero-byte", () => writeTokenFile(tokenFile, "")],
+        ["newline-only", () => writeTokenFile(tokenFile, "\n")],
+      ];
+      for (const [label, arrange] of cases) {
+        await arrange();
+        await removeIfPresent(stub.invoked);
+        const result = await runShim(shim.shimPath, shim.env, args);
+        assertEquals(result.code, 126, `${label}: ${result.stderr}`);
+        assertStringIncludes(result.stderr, "[AGENT_GH_TOKEN_UNAVAILABLE]");
+        assertEquals(result.stdout, "", `${label}: gh printed nothing`);
+        assertEquals(
+          await pathExists(stub.invoked),
+          false,
+          `${label}: the real gh must not have been run`,
+        );
+      }
+    } finally {
+      await shim.cleanup();
+      await Deno.remove(stub.dir, { recursive: true });
+      await Deno.remove(tokenDir, { recursive: true });
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "gh-guard-shim - without a token file the caller's GH_TOKEN reaches gh unchanged (Issue #5879 control)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const stub = await makeTokenStubGh();
+    const shim = expectInstalled(
+      await installGhGuardShim({
+        baseEnv: callerEnv(stub.dir, { GH_TOKEN: "ghs_stale" }),
+        active: true,
+        allowedRepos: ["stSoftwareAU/VibeCoder"],
+      }),
+    );
+    try {
+      const result = await runShim(shim.shimPath, shim.env, [
+        "issue",
+        "view",
+        "1",
+        "-R",
+        "stSoftwareAU/VibeCoder",
+      ]);
+      assertEquals(result.code, 0, result.stderr);
+      assertEquals(result.stdout, "GH_TOKEN=ghs_stale\nGITHUB_TOKEN=<unset>\n");
+    } finally {
+      await shim.cleanup();
+      await Deno.remove(stub.dir, { recursive: true });
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "gh-guard-shim - gh auth git-credential, the path git's credential helper takes, receives the token file's value (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const stub = await makeTokenStubGh();
+    const tokenDir = await Deno.makeTempDir({ prefix: "gh_guard_token_file_" });
+    const tokenFile = `${tokenDir}/gh-token`;
+    await writeTokenFile(tokenFile, "ghs_first\n");
+    const shim = expectInstalled(
+      await installGhGuardShim({
+        baseEnv: callerEnv(stub.dir, { GH_TOKEN: "ghs_stale" }),
+        active: true,
+        allowedRepos: ["stSoftwareAU/VibeCoder"],
+        tokenFile,
+      }),
+    );
+    try {
+      const result = await runShim(shim.shimPath, shim.env, [
+        "auth",
+        "git-credential",
+        "get",
+      ]);
+      assertEquals(result.code, 0, result.stderr);
+      assertEquals(
+        result.stdout,
+        "GH_TOKEN=ghs_first\nGITHUB_TOKEN=ghs_first\n",
+      );
+    } finally {
+      await shim.cleanup();
+      await Deno.remove(stub.dir, { recursive: true });
+      await Deno.remove(tokenDir, { recursive: true });
+    }
+  },
+});

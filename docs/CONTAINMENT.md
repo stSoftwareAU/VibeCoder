@@ -198,6 +198,46 @@ names exactly what became reachable. A control socket must not merely be
 unreadable: it must not exist inside the container at all. CI sets
 `VIBE_CONTAINMENT_REQUIRED=1` so the suite cannot end up silently skipped.
 
+## The agent's GitHub credential
+
+The coding agent's `gh` and `git` do not rely only on the staged `hosts.yml`.
+On a run with a claimed issue they use a per-run installation token that the
+trusted worker mints for that run; this section records where the token lives
+and what bounds it. The enforcement is recorded in
+[THREAT-MODEL.md](THREAT-MODEL.md) (R11) and [SECURITY.md](../SECURITY.md).
+
+- **Where it lives.** A 0600 file in a 0700 per-run directory, named by
+  `VIBE_AGENT_GH_TOKEN_FILE` and also exported as `GH_TOKEN`. The `gh` guard
+  shim reads the file on every call, so a stale `GH_TOKEN` from the original
+  environment cannot shadow a refreshed token. Git reaches the same token
+  through the container's `gh auth git-credential` helper, which resolves to the
+  shim.
+- **What it can reach.** On a run with a claimed issue, one repository (the
+  claimed issue's), with permissions capped at the role ceiling and intersected
+  with what the installation holds. A run with no claimed issue keeps the
+  allowlist-scoped token from Issue #1423, with no cap and no refresh.
+- **Refresh and revocation.** The token is refreshed 15 minutes before expiry
+  while the agent runs, with bounded retries at 30 s, 60 s and 120 s. Each
+  refreshed token is verified the same way; a wider one is revoked and never
+  written. When the agent exits, every token issued for the run is revoked and
+  the directory is removed. Concurrent runs hold separate tokens.
+- **Fail closed.** If the first token cannot be minted or does not verify, the
+  agent is not launched (`[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]`). If every
+  refresh retry fails, the worker logs `[SECURITY] [AGENT_GH_TOKEN_REFRESH_FAILED]`
+  and removes the file when the current token expires; there is no ambient or
+  broader fallback. A missing or empty file makes the shim refuse with
+  `[SECURITY] [AGENT_GH_TOKEN_UNAVAILABLE]`.
+- **Residual exposure, stated plainly.** The agent runs as the same uid as the
+  worker inside the container, so a process that reads the filesystem directly
+  can read the staged `hosts.yml`, which carries the installation's full reach,
+  and the GitHub App private key. A process that calls the real `gh` binary by
+  absolute path with the stale environment token is not refreshed; it fails once
+  that token expires rather than widening. A revoked token is not replaced on a
+  401, so it waits for the scheduled refresh. Live verification against
+  disposable GitHub repositories has not been done; the evidence is fixture
+  tests. R11 stays open, and R9 (provider credentials) is not addressed by this
+  and stays open.
+
 ## The container root filesystem is read-only
 
 The container is an execution environment, not the durable worker state:
