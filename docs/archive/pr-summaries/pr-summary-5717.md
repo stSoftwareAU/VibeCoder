@@ -2,11 +2,12 @@
 
 ## Summary
 
-The fleet `cargo-audit` workflow template (`worker/deno/lib/workflow_definitions.ts`)
-ran plain `cargo audit` on every pull request. In a Rust fleet repository, any
-advisory already on the base branch therefore failed every PR, even when no
-upgrade was possible. That breaks the owner's 3 December rule: "The PRs should
-not be failing if there's no viable upgrade".
+The fleet `cargo-audit` workflow template
+(`worker/deno/lib/workflow_definitions.ts`) ran plain `cargo audit` on every
+pull request. In a Rust fleet repository, any advisory already on the base
+branch therefore failed every PR, even when no upgrade was possible. That breaks
+the owner's 3 December rule: "The PRs should not be failing if there's no viable
+upgrade".
 
 On a pull request with a committed `Cargo.lock`, the template now:
 
@@ -23,8 +24,8 @@ plain `cargo audit`, which reports every advisory. `docs/ADVISORY-LIFECYCLE.md`
 now describes this in place of the old "still runs plain `cargo audit`" line.
 
 Earlier merged PRs (#5765, #5782, #5794, #5795, #5805, #5874) delivered
-VibeCoder's own qualification gate, the tracker, fix suitability and
-yanked-pin retention. Every criterion remains partial (see below).
+VibeCoder's own qualification gate, the tracker, fix suitability and yanked-pin
+retention. Every criterion remains partial (see below).
 
 Part of #5717.
 
@@ -67,14 +68,15 @@ Part of #5717.
   #5765 and #5805 (this issue) delivered earlier parts; #5752, #5755 and #5873
   (Issue #5751) moved minimum age to selection time. None of them touched
   `worker/deno/lib/workflow_definitions.ts`. The notifier lives at
-  `worker/deno/commands/notify_audit_failure.ts`, which this diff does not touch.
-- The GitHub API rate limit was exhausted during this run, so the listed
-  commits were not re-read through `gh api`. The classification rests on the
-  worker's record and on reading `main` locally.
+  `worker/deno/commands/notify_audit_failure.ts`, which this diff does not
+  touch.
+- The GitHub API rate limit was exhausted during this run, so the listed commits
+  were not re-read through `gh api`. The classification rests on the worker's
+  record and on reading `main` locally.
 - cargo-audit's behaviour was observed on 0.22.2 (the pinned
   `CARGO_AUDIT_VERSION`) against a lockfile holding `smallvec 1.6.0`
-  (RUSTSEC-2021-0003). The fixtures under `worker/deno/tests/fixtures/cargo_audit/`
-  are those real outputs.
+  (RUSTSEC-2021-0003). The fixtures under
+  `worker/deno/tests/fixtures/cargo_audit/` are those real outputs.
 - No owner comment supplies numerical remediation deadlines, so none is added.
 
 ## Evidence
@@ -98,8 +100,8 @@ flowchart TD
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
 - **partial** — Use complete inventories and fresh advisory data on every
-  release-bound non-draft PR (unchanged lockfiles included). Migrate
-  VibeCoder's own audit workflow and reusable fleet patterns — evidence:
+  release-bound non-draft PR (unchanged lockfiles included). Migrate VibeCoder's
+  own audit workflow and reusable fleet patterns — evidence:
   `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: a candidate scan error fails closed`,
   `.github/workflows/advisory-qualification.yml` — reviewer: partial — reason:
   the Rust fleet template now qualifies against the base and fails closed, but
@@ -129,16 +131,15 @@ flowchart TD
   Rust template does not judge suitability or minimum age.
 - **partial** — First reconcile the standards and agree any numerical
   remediation deadlines with the owner — evidence: `docs/ADVISORY-LIFECYCLE.md`
-  — reviewer: partial — reason: no owner comment agrees numerical deadlines,
-  and the contract defines none.
+  — reviewer: partial — reason: no owner comment agrees numerical deadlines, and
+  the contract defines none.
 - **partial** — Non-regression qualification is mandatory, not merely a
   recommendation — evidence:
   `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: unchanged exposure on the base passes as tracked risk`,
   `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: increased exposure fails and names only the new advisory`
-  — reviewer: partial — reason: the fleet Rust template now passes base
-  exposure and fails new exposure, but compares no dependency paths. There is
-  no Deno fleet form, and no unrelated fleet PR has yet been shown merging
-  under it.
+  — reviewer: partial — reason: the fleet Rust template now passes base exposure
+  and fails new exposure, but compares no dependency paths. There is no Deno
+  fleet form, and no unrelated fleet PR has yet been shown merging under it.
 
 ## Standards Review
 
@@ -148,18 +149,18 @@ flowchart TD
   second, narrower copy of `qualifyMergeCandidate`, and labelled its pass with
   the owner's "unchanged exposure" term — evidence:
   `worker/deno/lib/workflow_definitions.ts` — reason: fixed in this diff. The
-  summary heading now names the narrower key ("already on the base branch at
-  the same crate version"), and a `SIMPLE-ON-PURPOSE:` line marks the cut. A
-  fleet repository cannot call `advisory-qualify` under Repository Isolation.
+  summary heading now names the narrower key ("already on the base branch at the
+  same crate version"), and a `SIMPLE-ON-PURPOSE:` line marks the cut. A fleet
+  repository cannot call `advisory-qualify` under Repository Isolation.
 - **violation** — prose about the PR's own change claimed "unchanged exposure"
-  for a path-blind comparison — evidence: `docs/ADVISORY-LIFECYCLE.md` —
-  reason: fixed in this diff. The bullet now says it compares no dependency
-  paths and that a new dependent of an affected crate passes.
-- **violation** — "how" assertions on the fake's recorded calls in the
-  scheduled test — evidence:
-  `worker/deno/tests/cargo_audit_template_5717_test.ts` — reason: fixed in this
-  diff. The test now asserts exit codes only; the vulnerable-base case would
-  pass on the pull-request path, so the exit code proves which path ran.
+  for a path-blind comparison — evidence: `docs/ADVISORY-LIFECYCLE.md` — reason:
+  fixed in this diff. The bullet now says it compares no dependency paths and
+  that a new dependent of an affected crate passes.
+- **violation** — "how" assertions on the fake's recorded calls in the scheduled
+  test — evidence: `worker/deno/tests/cargo_audit_template_5717_test.ts` —
+  reason: fixed in this diff. The test now asserts exit codes only; the
+  vulnerable-base case would pass on the pull-request path, so the exit code
+  proves which path ran.
 - **violation** — the per-entry field guard in the jq predicate had no test —
   evidence: `worker/deno/tests/cargo_audit_template_5717_test.ts` — reason:
   fixed in this diff. A case with `package.version` deleted now fails closed.
@@ -175,10 +176,10 @@ flowchart TD
 ## Test Plan
 
 - New: `worker/deno/tests/cargo_audit_template_5717_test.ts`. It parses the real
-  rendered `cargo-audit` template, then runs its "Audit dependencies" step
-  under bash with a fake `cargo` on `PATH`. The fake mirrors the observed
-  cargo-audit 0.22.2 contract: JSON plus exit 0 or 1, or exit 2 with empty
-  stdout for a missing lockfile. It covers:
+  rendered `cargo-audit` template, then runs its "Audit dependencies" step under
+  bash with a fake `cargo` on `PATH`. The fake mirrors the observed cargo-audit
+  0.22.2 contract: JSON plus exit 0 or 1, or exit 2 with empty stdout for a
+  missing lockfile. It covers:
   - unchanged base exposure passing as a tracked risk;
   - new exposure against a clean base;
   - increased exposure, naming only the new advisory;
@@ -195,14 +196,17 @@ flowchart TD
 - Red on base: the base template has no "Audit dependencies" step
   (`git show origin/main:worker/deno/lib/workflow_definitions.ts` contains no
   such name), so every behaviour test fails there.
-- Ran `deno task test:unit tests/cargo_audit_template_5717_test.ts
+- Ran
+  `deno task test:unit tests/cargo_audit_template_5717_test.ts
   tests/workflow_template_audit_conformance_test.ts
-  tests/workflow_definitions_test.ts` on the final head: 107 passed, 0 failed.
-  On the first commit, the wider set (adding
-  `tests/issue_4683_cargo_install_pins_test.ts`,
+  tests/workflow_definitions_test.ts`
+  on the final head: 107 passed, 0 failed. On the first commit, the wider set
+  (adding `tests/issue_4683_cargo_install_pins_test.ts`,
   `tests/workflow_hardening_test.ts` and `tests/setup_workflow_sync_test.ts`)
   gave 182 passed, 0 failed.
-- `./quality.sh < /dev/null` on head `b7f29ef52e`: passed (deno tests 1444.7s); config integration and checkov skipped, as no `.config.json` or checkov is on this host.
+- `./quality.sh < /dev/null` on head `b7f29ef52e`: passed (deno tests 1444.7s);
+  config integration and checkov skipped, as no `.config.json` or checkov is on
+  this host.
 - No existing test was edited or removed.
 
 Not done or not checked:
