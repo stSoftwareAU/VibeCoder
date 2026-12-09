@@ -3619,6 +3619,14 @@ base tip changed since the branch's merge base with it (the
   non-blank line (read from the unchanged lines around the hunk when that line
   did not change); a comment line carries no key, and an equal value bound to
   the name elsewhere in the hunk or its context never names the added one.
+  A quoted JSON key names a fix only when it comes from a removed line of a
+  file that is not recorded data: a key on a removed line of a recorded-data
+  file is a field name (`"volume"`, `"quantity"`), not the fix's binding, so it
+  never makes another recording's value a finding. Such a key still matches an
+  added line when the fix's source line bound the same name
+  (`TIMEOUT_MS = 5000` changed, `"TIMEOUT_MS": 5000` re-added in a `.json`
+  file), which is the one new refusal; no recorded-data tree the base passes is
+  refused.
   In a recorded-data file (`.json`, `.jsonl`, `.ndjson`, `.csv`, `.tsv`) a
   distinctive value also needs one of those contract matches, because recorded
   market or API data holds many numbers and a distinctive value recurs in it by

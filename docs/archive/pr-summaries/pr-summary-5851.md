@@ -36,15 +36,23 @@ still caught. Closes #5851.
   (`.yaml`, `.toml`) and test files keep the distinctive-value rule.
 - A data file is not exempt: a finding still stands when the data file is the
   fix's own file, restates a line the fix removed, or binds the value to a name
-  the fix's removed line bound it to (now including a quoted JSON key, even when
-  the key and its value are wrapped onto separate lines, whether both changed or
-  only the value did). A wrapped key counts only when the binding ends on the
-  added value itself and its key sits on the value's line or the result's
-  immediately preceding non-blank line, read from the unchanged lines around
-  the hunk when it did not change. A comment line carries no key, and an equal
-  value bound to the fix's name elsewhere in the hunk or its context window
-  never names the added value, so `interval: 5000` added under an unchanged
-  `timeout: 5000` is not refused.
+  the fix's removed line bound it to (now including a quoted JSON key, taken
+  only from a removed line of a non-data file, even when the key and its value
+  are wrapped onto separate lines, whether both changed or only the value did).
+  A wrapped key counts only when the binding ends on the added value itself and
+  its key sits on the value's line or the result's immediately preceding
+  non-blank line, read from the unchanged lines around the hunk when it did not
+  change. A comment line carries no key, and an equal value bound to the fix's
+  name elsewhere in the hunk or its context window never names the added value,
+  so `interval: 5000` added under an unchanged `timeout: 5000` is not refused.
+- Quoted-key rule that ships: a quoted JSON key names a fix only when it comes
+  from a removed line of a non-recorded-data file (`"TIMEOUT_MS": 5000` in a
+  `.json` file is caught when the base changed `TIMEOUT_MS = 5000` in
+  `src/timeouts.ts`). A key on a removed line of a recorded-data file is a field
+  name the fix does not own, so `"volume"`, `"quantity"` or `"open"` in a
+  recording the base re-recorded names nothing. Trees the base passes that are
+  now refused: a quoted key matching a binding in the fix's source line (the
+  `TIMEOUT_MS` case); no recorded-data tree is newly refused.
 - Assumption: a stale CSV golden with no names and no restated line is no longer
   reported. CSV rows carry no binding the guard can tie to the fix, and
   reporting every coincidental CSV number is the fault this issue records.
@@ -148,8 +156,8 @@ existing test was edited.
   `a clean merge restoring the obsolete value through another file is regressed`
   keeps a distinctive value in a source file reported.
 - `deno test -A` over the ten delivered-fix suites
-  (`worker/deno/tests/*delivered_fix*_5691_test.ts`) and the resolution-gate
-  and milestone-gate suites (`milestone_resolution_gate_test.ts`,
+  (`worker/deno/tests/*delivered_fix*_5691_test.ts`) and the resolution-gate and
+  milestone-gate suites (`milestone_resolution_gate_test.ts`,
   `milestone_gate_wedge_test.ts`): 236 passed, 0 failed on this head.
   `deno fmt`, `deno lint` and `deno check` on the changed files passed.
 - `QUOTED_KEY_VALUE` has no overlapping quantifiers (`\s*:\s*"?` is split by a
@@ -157,3 +165,14 @@ existing test was edited.
 - Not run on this head: the full `./quality.sh` and the full
   `deno task test:unit` (earlier passes on the pre-review heads do not describe
   this one); CI runs them on the pushed head.
+
+PR #5868 review fix (quoted keys harvested from recordings), also in
+`worker/deno/tests/delivered_fix_guard_5691_test.ts`, each run through the guard
+and the resolution gate wrapper (`assertLookAlikeClear`); the first three were
+red before the fix (`regressed`/`failed`) and are `clear`/`passed` now:
+
+- `a recording row sharing an identifier key and short value with a re-recorded row in another .jsonl is clear (Issue #5851 review)`
+- `a new .json fixture sharing a quoted key and short value with a changed line in another .json fixture is clear (Issue #5851 review)`
+- `a decimal recording value sharing an identifier key with a re-recorded line in another .json is clear (Issue #5851 review)`
+- `a quoted key naming the fix's source binding is still regressed in a .json file (Issue #5851 review)`
+  — positive control, green before and after.

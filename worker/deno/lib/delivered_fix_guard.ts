@@ -511,15 +511,21 @@ function isDistinctiveValue(value: string): boolean {
 /**
  * Names directly assigned, compared or asserted to this value, or bound to it
  * as a quoted JSON key, not arbitrary identifiers. With `valueFrom`, only a
- * binding whose value occurrence starts at or after that offset counts.
+ * binding whose value occurrence starts at or after that offset counts. With
+ * `quotedKeys` false, a quoted JSON key names nothing: a key of a recording is
+ * a field name the fix does not own (Issue #5851).
  */
 function identifiersOf(
   text: string,
   value: string,
   valueFrom = 0,
+  quotedKeys = true,
 ): Set<string> {
   const names = new Set<string>();
-  for (const pattern of [BOUND_VALUE, ASSERTED_VALUE, QUOTED_KEY_VALUE]) {
+  const patterns = quotedKeys
+    ? [BOUND_VALUE, ASSERTED_VALUE, QUOTED_KEY_VALUE]
+    : [BOUND_VALUE, ASSERTED_VALUE];
+  for (const pattern of patterns) {
     for (const match of text.matchAll(pattern)) {
       const name = match[1]!;
       // Every pattern ends on its value.
@@ -644,7 +650,16 @@ async function deliveredFilesOf(
             for (const value of numericValues(line)) {
               if (tipValues.has(value)) continue;
               const names = obsoleteValues.get(value) ?? new Set<string>();
-              for (const name of identifiersOf(trimmed, value)) names.add(name);
+              // A quoted key of a removed recorded-data line is a field name,
+              // not the fix's binding, so it names no fix.
+              for (
+                const name of identifiersOf(
+                  trimmed,
+                  value,
+                  0,
+                  !isDataPath(path),
+                )
+              ) names.add(name);
               obsoleteValues.set(value, names);
             }
           }

@@ -1836,6 +1836,101 @@ Deno.test("a recorded value added beside an unchanged JSON key of the fix's name
   );
 });
 
+/** The base re-records one file; the branch adds an equal value under the same key elsewhere. */
+function rerecordedStep(path: string, after: string) {
+  return {
+    onMain: true,
+    subject: "Re-record the fixture (Issue #2)",
+    date: "2026-01-10T09:00:00Z",
+    files: { [path]: after },
+  };
+}
+
+const BRANCH_ADDS = (path: string, text: string) => ({
+  onMain: false,
+  subject: "Add a fixture",
+  files: { [path]: text },
+});
+
+Deno.test("a recording row sharing an identifier key and short value with a re-recorded row in another .jsonl is clear (Issue #5851 review)", async () => {
+  await assertLookAlikeClear(
+    [
+      BRANCH_ADDS(
+        "fixtures/recorded/b.jsonl",
+        '{"t":2,"volume":1200,"price":102}\n',
+      ),
+      rerecordedStep(
+        "fixtures/recorded/a.jsonl",
+        '{"t":1,"volume":1250,"price":321}\n',
+      ),
+    ],
+    { "fixtures/recorded/a.jsonl": '{"t":1,"volume":1200,"price":319}\n' },
+  );
+});
+
+Deno.test("a new .json fixture sharing a quoted key and short value with a changed line in another .json fixture is clear (Issue #5851 review)", async () => {
+  await assertLookAlikeClear(
+    [
+      BRANCH_ADDS(
+        "fixtures/orders/b.json",
+        '{\n  "side": "buy",\n  "quantity": 500\n}\n',
+      ),
+      rerecordedStep(
+        "fixtures/orders/a.json",
+        '{\n  "side": "sell",\n  "quantity": 750,\n  "id": 1\n}\n',
+      ),
+    ],
+    {
+      "fixtures/orders/a.json":
+        '{\n  "side": "sell",\n  "quantity": 500,\n  "id": 1\n}\n',
+    },
+  );
+});
+
+Deno.test("a decimal recording value sharing an identifier key with a re-recorded line in another .json is clear (Issue #5851 review)", async () => {
+  await assertLookAlikeClear(
+    [
+      BRANCH_ADDS("fixtures/recorded/b.json", '{\n  "open": "331.20"\n}\n'),
+      rerecordedStep(
+        "fixtures/recorded/a.json",
+        '{\n  "open": "340.10"\n}\n',
+      ),
+    ],
+    { "fixtures/recorded/a.json": '{\n  "open": "331.67"\n}\n' },
+  );
+});
+
+Deno.test("a quoted key naming the fix's source binding is still regressed in a .json file (Issue #5851 review)", async () => {
+  await withTempDir(async (dir) => {
+    const sinceRef = await buildMilestone(
+      dir,
+      [
+        BRANCH_ADDS("fixtures/t.json", '{\n  "TIMEOUT_MS": 5000\n}\n'),
+        {
+          onMain: true,
+          subject: "Raise the shared timeout (Issue #2)",
+          date: "2026-01-10T09:00:00Z",
+          files: { "src/timeouts.ts": "export const TIMEOUT_MS = 8000;\n" },
+        },
+      ],
+      { "src/timeouts.ts": "export const TIMEOUT_MS = 5000;\n" },
+    );
+    const outcome = expectStatus(
+      await checkDeliveredFixes({
+        git: realGit(dir),
+        sinceRef,
+        baseRef: "main",
+      }),
+      "regressed",
+    );
+    assertEquals(
+      findingOf(outcome.findings, "restores-obsolete-value", "fixtures/t.json")
+        .value,
+      "5000",
+    );
+  });
+});
+
 Deno.test("a comment naming the old binding above a line binding another name is clear (Issue #5851 review)", async () => {
   await assertLookAlikeClear(
     [
