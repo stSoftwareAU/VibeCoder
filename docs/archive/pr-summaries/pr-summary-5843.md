@@ -342,10 +342,10 @@ test:
   (`Result: PASSED (with skipped checks)`; `config integration` and `checkov`
   skipped by the gate itself). That includes `deno tests`, lint, type check,
   fmt, semgrep, gitleaks, markdownlint and the completeness checks.
-- The executors' targeted runs on these suites passed: 24 (repair delta and
-  evaluation), 46 (babysitter stale-approval and #4657), 126 (the three
-  processor suites) and 125 (`fleet_pr_babysitter_test.ts`), all with 0
-  failures.
+- Targeted runs on the head passed: 27 (repair delta and evaluation), 30
+  (babysitter stale-approval and #4657), 129 (the CI, feedback and
+  merge-conflict processor suites) and 125 (`fleet_pr_babysitter_test.ts`), all
+  with 0 failures.
 - After the brief fix, every suite that reads
   `prompts/pr_review_brief/prompt.md` passed: 202 tests, 0 failures.
 
