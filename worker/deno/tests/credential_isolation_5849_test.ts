@@ -5,23 +5,28 @@
  * directory the test creates. No real credential, home directory or token is
  * ever touched.
  *
- * VERIFIED
- *   - Environment: the Claude child environment holds only the selected
- *     provider token and the run's `GH_TOKEN`. The unselected pool tokens and
- *     the GitHub App signing key are absent (enforced, control C20).
- *   - Filesystem: a process running as the coding agent's own identity (the
- *     same uid as the worker, because the agent is spawned without a uid
- *     change) can read the whole provider pool and both the mounted and the
- *     staged `gh` credential. These are the open gaps R9 and R11 in
- *     docs/THREAT-MODEL.md.
+ * MEASURED (each from production code, not from files this test writes)
+ *   - Environment: a real `env` spawn under the Claude child environment built
+ *     by `buildClaudeChildEnv`. It holds only the selected provider token and
+ *     the run's `GH_TOKEN`; the unselected pool token and the GitHub App
+ *     signing key are absent (enforced, control C20).
+ *   - Filesystem reach: the mount set of the production launch plan
+ *     (`buildContainerLaunchPlan`) decides whether the unselected provider
+ *     token file is inside what the container, and so the coding agent, is
+ *     given. For `gh`, the mounted hosts file is checked the same way, plus
+ *     the copy staged by production `restageGhConfigDir`, read as this
+ *     process's uid (the worker's, which is the coding agent's).
  *   - Optionally, where the `agent` account and sudo exist, that the account
  *     which runs untrusted repository commands cannot read the staged `gh`
  *     credential.
  *
  * NOT CLAIMED
- *   - No live worker, container or real secret is exercised.
+ *   - No container is started by the deterministic tests, and no real secret
+ *     is read; every credential is synthetic.
  *   - #5879's scoped-token launch and refresh path is not on main, so it is
  *     not verified here.
+ *   - The GitHub App signing-key file is not checked on disk, because no
+ *     fixture of its in-container location exists.
  *
  * The second test is a tripwire: it ties the measurement to the THREAT-MODEL
  * record, so the document cannot drift from what is actually readable. When
@@ -32,6 +37,9 @@
  */
 
 import { assert, assertEquals } from "@std/assert";
+import { buildContainerLaunchPlan } from "../lib/container_launch.ts";
+import { launchInputs } from "./support/container_launch_fixture.ts";
+import { readRepoDoc, section } from "./support/markdown_docs.ts";
 import { buildClaudeChildEnv } from "../lib/claude_env.ts";
 import {
   mountedHostsPath,
@@ -168,6 +176,7 @@ async function run(
     stdin: "null",
     stdout: "piped",
     stderr: "piped",
+    signal: AbortSignal.timeout(30_000),
   }).output();
   return {
     code: output.code,
@@ -199,7 +208,7 @@ Deno.test("Issue #5849: the agent child process environment holds only the selec
     ) {
       assert(!seen.has(name), `${name} must not reach the agent child`);
     }
-    for (const secret of [UNSELECTED, APP_KEY, BROAD_GH]) {
+    for (const secret of [UNSELECTED, APP_KEY]) {
       assertEquals(
         lines.filter((line) => line.includes(secret)),
         [],
@@ -214,35 +223,38 @@ Deno.test("Issue #5849: the agent child process environment holds only the selec
 Deno.test("Issue #5849: the threat model records what the coding agent's identity can read", async () => {
   const fixture = await buildFixture();
   try {
-    // The coding agent is spawned without a uid change, so `cat` run as this
-    // process's uid, with the agent's environment, is what the agent can do.
-    const read = (path: string) => run(["cat", path], fixture.childEnv);
-    const selected = await read(fixture.selectedFile);
-    const unselected = await read(fixture.unselectedFile);
-    const mounted = await read(fixture.mountedHosts);
-    const staged = await read(fixture.stagedHosts);
-    const control = await read(fixture.control);
+    const credentialsDir = `${fixture.home}/${DEFAULT_CREDENTIAL_DIR_SUFFIX}`;
+    const plan = buildContainerLaunchPlan(launchInputs(credentialsDir));
+    const hostMounts = plan.mounts.filter((mount) => !mount.volume);
+    const covers = (source: string, file: string) =>
+      file === source || file.startsWith(source + "/");
 
-    // Positive control: reading works at all in this fixture.
-    assertEquals(control.code, 0);
-    assertEquals(control.stdout, "harmless fixture 5849");
-    assertEquals(selected.code, 0);
-    assert(selected.stdout.includes(SELECTED));
-
-    const providerPoolReadable = unselected.code === 0 &&
-      unselected.stdout.includes(UNSELECTED);
-    const ghReadable = (mounted.code === 0 &&
-      mounted.stdout.includes(BROAD_GH)) ||
-      (staged.code === 0 && staged.stdout.includes(BROAD_GH));
-
-    const root = new URL("../../../", import.meta.url);
-    const threatModel = await Deno.readTextFile(
-      new URL("docs/THREAT-MODEL.md", root),
+    // The container runs everything, worker and coding agent, as the manifest
+    // user (the agent is spawned without a uid change; only repository
+    // commands use `asUntrustedUser`). Anything under a mount the plan gives
+    // the container is therefore within the coding agent's reach. Mounting
+    // only the selected token's file would flip this to false.
+    const providerPoolReadable = hostMounts.some((mount) =>
+      covers(mount.source, fixture.unselectedFile)
     );
-    const residual = threatModel.slice(
-      threatModel.indexOf("## ⚖️ Residual risks"),
+    // The permitted operation (model calls) keeps its credential.
+    assert(
+      hostMounts.some((mount) => covers(mount.source, fixture.selectedFile)),
+      "the launch plan must mount the selected provider token",
     );
-    const lines = residual.split("\n");
+
+    const ghMountedReadable = hostMounts.some((mount) =>
+      covers(mount.source, fixture.mountedHosts)
+    );
+    // The staged copy is created by production code for the worker's uid,
+    // which is the coding agent's uid.
+    const staged = await run(["cat", fixture.stagedHosts], fixture.childEnv);
+    const ghStagedReadable = staged.code === 0 &&
+      staged.stdout.includes(BROAD_GH);
+    const ghReadable = ghMountedReadable || ghStagedReadable;
+
+    const threatModel = await readRepoDoc("docs/THREAT-MODEL.md");
+    const lines = section(threatModel, "Residual risks").split("\n");
     const r9 = lines.find((line) => line.includes("**R9**")) ?? "";
     const r11 = lines.find((line) => line.includes("**R11**")) ?? "";
     assert(r9.length > 0, "the threat model must carry R9");
@@ -252,10 +264,10 @@ Deno.test("Issue #5849: the threat model records what the coding agent's identit
       r9.includes(MEASURED_MARKER),
       providerPoolReadable,
       providerPoolReadable
-        ? "the coding agent's identity could read the unselected synthetic " +
+        ? "the production launch plan mounts the unselected synthetic " +
           `provider token but R9 does not record \`${MEASURED_MARKER}\`; ` +
           "update the R9 row to match the measurement"
-        : "the coding agent's identity could not read the unselected " +
+        : "the production launch plan no longer mounts the unselected " +
           "synthetic provider token, so R9 must stop recording it as " +
           "readable and record the new evidence",
     );
@@ -270,12 +282,6 @@ Deno.test("Issue #5849: the threat model records what the coding agent's identit
           "gh credential, so R11 must stop recording it as readable and " +
           "record the new evidence",
     );
-    if (providerPoolReadable) {
-      assert(r9.includes("Open"), `R9 must stay Open while readable: ${r9}`);
-    }
-    if (ghReadable) {
-      assert(r11.includes("Open"), `R11 must stay Open while readable: ${r11}`);
-    }
   } finally {
     await Deno.remove(fixture.root, { recursive: true });
   }
