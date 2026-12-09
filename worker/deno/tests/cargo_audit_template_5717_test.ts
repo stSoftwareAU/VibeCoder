@@ -7,6 +7,7 @@
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { parse } from "@std/yaml/parse";
 import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
+import { parseCargoLockInventory } from "../lib/cargo_lock_inventory.ts";
 
 const FIXTURES = new URL("./fixtures/cargo_audit/", import.meta.url);
 const VULNERABLE = Deno.readTextFileSync(
@@ -526,4 +527,64 @@ Deno.test({
 Deno.test("Issue #5717: the audit step receives the event name", () => {
   const step = auditSteps().find((s) => s.name === "Audit dependencies");
   assertEquals(step?.env?.EVENT_NAME, "${{ github.event_name }}");
+});
+
+/** Runs the template's `lock_dependents` alone on lockfile text. */
+async function templateEdges(lock: string): Promise<string[]> {
+  const script = auditScript();
+  const fn = script.slice(
+    script.indexOf("lock_dependents() {"),
+    script.indexOf("audit_keys() {"),
+  );
+  const tmp = await Deno.makeTempFile({ prefix: "cargo-lock-5717-" });
+  try {
+    await Deno.writeTextFile(tmp, lock);
+    const out = await new Deno.Command("bash", {
+      args: ["-c", `${fn}\nlock_dependents "$1" smallvec 1.6.0`, "_", tmp],
+      stdin: "null",
+      stdout: "piped",
+      stderr: "piped",
+    }).output();
+    assertEquals(out.code, 0, new TextDecoder().decode(out.stderr));
+    return [...new Set(new TextDecoder().decode(out.stdout).split("\n"))]
+      .filter((l) => l !== "").sort();
+  } finally {
+    await Deno.remove(tmp);
+  }
+}
+
+/**
+ * `cargoExposure`'s dependency edges for smallvec 1.6.0, with the source the
+ * template leaves out (SIMPLE-ON-PURPOSE) dropped from each token.
+ */
+function ownerEdges(lock: string): string[] {
+  const tokens = parseCargoLockInventory(lock).exposureByPackage.get(
+    "smallvec@1.6.0",
+  )!;
+  const bare = (t: string) => t.replace(/ \(.*\)$/, "");
+  return [
+    ...new Set(
+      tokens.map((t) => JSON.parse(t) as string[])
+        .filter((t) => t[0] === "dependencies")
+        .map((t) => `${bare(t[1])} -> ${bare(t[2])}`),
+    ),
+  ].sort();
+}
+
+Deno.test({
+  name:
+    "Issue #5717: the template's dependency edges match advisory-qualify's cargoExposure",
+  fn: async () => {
+    const locks = [
+      APP_LOCK,
+      NEW_DEPENDENT_LOCK,
+      MID_LOCK(),
+      MID_LOCK("", ["mid", "smallvec"]),
+      MID_LOCK(pkg("newtop", "0.3.0", ["mid 2.0.0"], true), ["mid", "newtop"]),
+      "version = 4\n\n" + pkg("smallvec", "1.6.0", [], true),
+    ];
+    for (const lock of locks) {
+      assertEquals(await templateEdges(lock), ownerEdges(lock), lock);
+    }
+  },
 });

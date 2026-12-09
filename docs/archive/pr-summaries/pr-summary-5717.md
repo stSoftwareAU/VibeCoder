@@ -122,74 +122,82 @@ flowchart TD
   own audit workflow and reusable fleet patterns — evidence:
   `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: a candidate scan error fails closed`,
   `.github/workflows/advisory-qualification.yml` — reviewer: partial — reason:
-  the Rust fleet template now qualifies against the base and fails closed. A PR
-  in a repository with no committed `Cargo.lock` still runs plain `cargo audit`,
-  and no fleet template applies the full `advisory-qualify` contract.
+  VibeCoder's own workflows are migrated and the fleet `cargo-audit` template
+  fails closed, but the fleet `npm-audit` template still runs
+  `npm audit --audit-level=high`, `deno-quality` has no audit, and `cargo-audit`
+  has no draft filter.
 - **partial** — File/reconcile one deduplicated issue per canonical upstream
   advisory and affected dependency in each affected repo, including low/medium
   severity and confirmed no-fix cases — evidence:
   `worker/deno/tests/advisory_track_test.ts` (earlier PRs) — reviewer: partial —
-  reason: VibeCoder files and dedupes issues. A fleet Rust repository gets no
-  tracking issue from this template, and the Dependabot feed still reads high
-  and critical only. The tracking-issue body has no exposure field.
+  reason: VibeCoder files and dedupes issues, but the fleet template files no
+  tracking issue, the Dependabot feed is not widened to low/medium, and a
+  retained yanked crate is printed, not filed.
 - **partial** — No available fix: report and create/update tracked issue, keep
   it open, defer repair execution with a recheck date — evidence:
   `worker/deno/tests/advisory_track_test.ts` (earlier PRs) — reviewer: partial —
-  reason: promotion sets no priority or remediation deadline. The
-  known-exploited escalation cannot fire, because `osv_advisory_scan.ts` sets
-  `knownExploited: false`.
+  reason: defer, recheck, promote and close-on-fresh-evidence are tested on
+  VibeCoder, but active-exploitation escalation and safe removal/replacement
+  proposals are not implemented, and fleet repositories have no lifecycle.
 - **partial** — Tests: repeated observations dedup, cross-feed aliases,
   unfixable finding passes advisory qualification but files issue — evidence:
   `worker/deno/tests/cargo_audit_template_5717_test.ts` — reviewer: partial —
-  reason: there is no deadline-transition test, because policy defines no
-  deadline. There is no demonstration on a representative Deno/Rust fleet
-  repository.
+  reason: no demonstration on a representative Deno/Rust fleet repository, no
+  Deno fleet coverage, no test that unrelated PRs merge while the issue stays
+  open, and the awk was run under mawk only.
 - **partial** — A published patched version is not necessarily a suitable fix —
   evidence: `worker/deno/tests/advisory_fix_suitability_test.ts` (earlier PRs) —
-  reviewer: partial — reason: VibeCoder's commands cover all six cases. The
-  fleet Rust template does not judge suitability or minimum age.
+  reviewer: partial — reason: VibeCoder's commands judge age, compatibility and
+  the security-fix exemption; the fleet `cargo-audit` template judges neither
+  fix suitability nor minimum age.
 - **partial** — First reconcile the standards and agree any numerical
-  remediation deadlines with the owner — evidence: `docs/ADVISORY-LIFECYCLE.md`
-  — reviewer: partial — reason: the standards are reconciled, but no owner
-  comment agrees numerical deadlines, and none is invented.
+  remediation deadlines with the owner — evidence: `CODING-STANDARDS.md`,
+  `docs/ADVISORY-LIFECYCLE.md` — reviewer: partial — reason: the standards are
+  reconciled, but no numerical remediation deadline has been agreed with the
+  owner, and none is invented.
 - **partial** — Non-regression qualification is mandatory, not merely a
   recommendation — evidence:
-  `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: a new dependent reaching the crate transitively fails`,
+  `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: a new path from a package that already reaches the crate fails`,
   `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: unchanged exposure on the base passes as existing exposure`
-  — reviewer: partial — reason: the fleet Rust template passes base exposure and
-  fails new, including new dependents. Its pass does not check that no suitable
-  fix exists, and it compares no sources or features. No unrelated fleet PR has
-  yet been shown merging under it.
+  — reviewer: partial — reason: the fleet Rust template now compares
+  reverse-reachable dependency edges, but it passes unchanged exposure without a
+  tracking issue, does not fail a new too-young or yanked version with no
+  advisory, ignores crate sources, never checks for a due suitable fix, and has
+  no Deno or npm fleet equivalent.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
+- **violation** — Never Fail Silently: inside `audit_keys`, which runs in a
+  command substitution where `set -e` is off, the `jq` findings assignment and
+  the key-printing `printf | sed` went unchecked — evidence:
+  `worker/deno/lib/workflow_definitions.ts` (`audit_keys`) — reason: fixed in
+  this diff; each now ends `|| return 1`, with a comment saying why.
+- **violation** — twinned rule: the awk `lock_dependents` restates
+  `cargoExposure`'s reverse-reachable edge set with no test that fails when they
+  disagree — evidence: `worker/deno/lib/workflow_definitions.ts`,
+  `worker/deno/lib/cargo_lock_inventory.ts` — reason: fixed in this diff by "the
+  template's dependency edges match advisory-qualify's cargoExposure", which
+  feeds six lockfiles to both and compares the edges with the source dropped
+  (the `SIMPLE-ON-PURPOSE:` cut). It fails on the previous, node-printing
+  template.
 - **violation** — every outcome of an added branch needs a test: transitive
   reach, the ambiguous bare-name refusal and `via none` were unreached —
   evidence: `worker/deno/tests/cargo_audit_template_5717_test.ts` — reason:
-  fixed in this diff. A test covers each outcome: "a new dependent reaching the
-  crate transitively fails", "an ambiguous bare-name dependency fails closed"
-  and "an affected crate nothing depends on is keyed via none".
-- **violation** — DRY / twinned rule: the template's key is a second copy of
-  `advisory-qualify`'s, and the doc called it the same while it drops the source
-  — evidence: `worker/deno/lib/workflow_definitions.ts` — reason: fixed in this
-  diff. The doc now says the template does not compare sources, unlike
-  `advisory-qualify`, and a `SIMPLE-ON-PURPOSE:` line marks the cut. A fleet
-  repository cannot call `advisory-qualify` under Repository Isolation.
-- **violation** — the PR summary contradicted the head (a removed
-  `SIMPLE-ON-PURPOSE:` line, "a new dependent passes") — evidence:
-  `docs/archive/pr-summaries/pr-summary-5717.md` — reason: fixed in this diff.
-  The summary was rewritten from the head.
+  fixed in this diff (an earlier review round).
 - **violation** — the load-bearing `EVENT_NAME` expression was not validated —
   evidence: `worker/deno/tests/cargo_audit_template_5717_test.ts` — reason:
-  fixed in this diff by "the audit step receives the event name".
+  fixed in this diff by "the audit step receives the event name" (an earlier
+  review round).
 - **clean** — reviewer-checked:
-  - "Check where you insert" (review-enforced);
-  - dummy and "how" tests (review-enforced): no assertion on recorded calls;
-  - fail-loud paths and refusal tests asserting the specific message;
-  - named tests exist; temp-dir isolation; macOS shell portability;
-  - Australian English; no hidden paths staged.
+  - POSIX awk (a `function` after `END` is valid) and bash/BSD shell
+    portability;
+  - a test for every branch outcome, no "how" or dummy tests;
+  - Australian English in new prose; comments and `docs/ADVISORY-LIFECYCLE.md`
+    match the code;
+  - the `SIMPLE-ON-PURPOSE:` marker is one line with an "upgrade when"
+    condition.
 
 ## Test Plan
 
@@ -223,8 +231,10 @@ flowchart TD
   `deno task test:unit tests/cargo_audit_template_5717_test.ts
   tests/workflow_template_audit_conformance_test.ts
   tests/workflow_definitions_test.ts tests/issue_4683_cargo_install_pins_test.ts`
-  on the edge-keyed head (working tree after `cd64f3460a`): 120 passed, 0
-  failed.
+  on the edge-keyed head with the twin test (working tree after `e6cb7d544c`):
+  121 passed, 0 failed.
+- Red on the previous head: the twin test "the template's dependency edges match
+  advisory-qualify's cargoExposure" fails against `cd64f3460a`'s template.
 - Red on the previous head: with `cd64f3460a`'s template, the new test "a new
   path from a package that already reaches the crate fails" fails (the run exits
   0), as do the edited key assertions: 6 failed, 15 passed.

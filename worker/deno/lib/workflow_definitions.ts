@@ -587,8 +587,10 @@ ${CHECKOUT_NO_CREDENTIALS}
               return 1
             fi
             local findings adv crate ver via
+            # audit_keys runs in a command substitution, where set -e is off,
+            # so each step's status is checked explicitly.
             findings="$(printf '%s' "$out" | jq -r '.vulnerabilities.list[]
-              | .advisory.id + " " + .package.name + " " + .package.version' | sort -u)"
+              | .advisory.id + " " + .package.name + " " + .package.version' | sort -u)" || return 1
             while read -r adv crate ver; do
               [ -n "$adv" ] || continue
               if ! via="$(lock_dependents "$lock" "$crate" "$ver" | sort -u)"; then
@@ -596,9 +598,9 @@ ${CHECKOUT_NO_CREDENTIALS}
                 return 1
               fi
               if [ -z "$via" ]; then
-                echo "$adv $crate@$ver via none"
+                echo "$adv $crate@$ver via none" || return 1
               else
-                printf '%s\\n' "$via" | sed "s/^/$adv $crate@$ver via /"
+                printf '%s\\n' "$via" | sed "s/^/$adv $crate@$ver via /" || return 1
               fi
             done <<< "$findings"
           }
