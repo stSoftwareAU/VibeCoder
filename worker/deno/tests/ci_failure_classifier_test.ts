@@ -1104,8 +1104,12 @@ Deno.test("ci_failure_classifier - normalisedDependencyAgeSignals masks pnpm pub
     `left-pad@^2.0.0 published by ${cutoff} while fetching it from ` +
     "https://registry.npmjs.org/. Version 2.0.0 satisfies the specs but " +
     "was released at Thu Dec 03 2026 08:00:00 GMT+0000 (Coordinated Universal Time)";
-  const first = line("Thu Dec 03 2026 00:00:01 GMT+0000 (Coordinated Universal Time)");
-  const later = line("Thu Dec 03 2026 07:45:09 GMT+0000 (Coordinated Universal Time)");
+  const first = line(
+    "Thu Dec 03 2026 00:00:01 GMT+0000 (Coordinated Universal Time)",
+  );
+  const later = line(
+    "Thu Dec 03 2026 07:45:09 GMT+0000 (Coordinated Universal Time)",
+  );
   const expected = [
     "err_pnpm_no_mature_matching_version no matching version found for left-pad@^2.0.0 published by <date> while fetching it from https://registry.npmjs.org/. version 2.0.0 satisfies the specs but was released at <date>",
   ];
