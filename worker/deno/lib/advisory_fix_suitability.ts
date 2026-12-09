@@ -15,12 +15,6 @@ export interface PatchCandidate {
   compatible: boolean | null;
 }
 
-export interface SecurityException {
-  scope: string;
-  authorisedBy: string;
-  evidenceUrl: string;
-}
-
 export interface SuitabilityInput {
   dependencyKey: string;
   patchStatus: "patched" | "no-patch" | "unknown";
@@ -28,7 +22,6 @@ export interface SuitabilityInput {
   /** The repository's own configured minimum; null or 0 means none. */
   minimumAgeHours: number | null;
   now: Date;
-  exception?: SecurityException | null;
 }
 
 export type FixSuitability =
@@ -36,7 +29,7 @@ export type FixSuitability =
     kind: "suitable";
     version: string;
     publishedAt: string | null;
-    via: "age-eligible" | "authorised-exception";
+    via: "age-eligible";
   }
   | {
     kind: "no-suitable-fix";
@@ -85,13 +78,6 @@ function verdictFor(
   return clearsMinimumAge(ms, nowMs, minHours) ? "eligible" : "young";
 }
 
-function validException(input: SuitabilityInput): boolean {
-  const e = input.exception;
-  return !!e &&
-    [e.scope, e.authorisedBy, e.evidenceUrl].every((v) => v.trim() !== "") &&
-    e.evidenceUrl.startsWith("https://") && e.scope === input.dependencyKey;
-}
-
 /** Picks the fix the repository's minimum dependency age allows, or explains why none is suitable. */
 export function assessFixSuitability(input: SuitabilityInput): FixSuitability {
   const { patchStatus, candidates, minimumAgeHours, now } = input;
@@ -135,19 +121,6 @@ export function assessFixSuitability(input: SuitabilityInput): FixSuitability {
       version: c.version,
       publishedAt: c.publishedAt,
       via: "age-eligible",
-    };
-  }
-
-  const dated = candidates.filter((c) =>
-    c.compatible === true && !Number.isNaN(publishedMs(c))
-  );
-  if (validException(input) && dated.length > 0) {
-    const c = newest(dated);
-    return {
-      kind: "suitable",
-      version: c.version,
-      publishedAt: c.publishedAt,
-      via: "authorised-exception",
     };
   }
 

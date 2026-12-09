@@ -143,8 +143,9 @@ Behaviour of each job:
   parent's table that never names the pin needs no such record.
 - `Cargo.lock` records no features, so feature changes are not compared.
 - There is no numerical remediation deadline, because the policy defines none.
-- `assessFixSuitability` accepts an authorised emergency exception, but no
-  command reads one yet, so no command can currently grant one.
+- `Cargo.lock` has no per-crate emergency override: the age flag applies to
+  every crate, so a too-young crate fix stays tracked as `too-young` until it
+  ages.
 
 The modules live in `worker/deno/lib/`. All I/O is injected: the OSV scanner
 receives its network access as dependencies, `crates_sparse_index.ts` receives
@@ -212,20 +213,24 @@ The rules run in this order, and the first that applies decides:
    minimum applies, published at least that long ago. The result is `suitable`
    with `via: "age-eligible"`. Newest means by publication time, then by
    version.
-5. An authorised scoped exception gives `suitable` with
-   `via: "authorised-exception"`. The exception needs a `scope` equal to the
-   dependency key, non-blank `authorisedBy` and `evidenceUrl`, and an
-   `evidenceUrl` starting with `https://`. It waives the age rule only: the
-   candidate must still be `compatible: true` and dated.
-6. A candidate whose compatibility is unknown, or whose publication date is
-   unknown while a minimum applies, gives `unknown`. This check precedes rule 7,
+5. A candidate whose compatibility is unknown, or whose publication date is
+   unknown while a minimum applies, gives `unknown`. This check precedes rule 6,
    so an indeterminate candidate is never reported as a no-fix result.
-7. Compatible candidates that are too young give `no-suitable-fix` with
+6. Compatible candidates that are too young give `no-suitable-fix` with
    `reason: "too-young"`. The result names the soonest such candidate and sets
    `eligibleAt` to its publication time plus the minimum age.
-8. Otherwise every remaining candidate is incompatible. The result is
+7. Otherwise every remaining candidate is incompatible. The result is
    `no-suitable-fix` with `reason: "incompatible"`, the newest such candidate,
    and `eligibleAt: null`.
+
+The emergency override is not an input of `assessFixSuitability`. It is the
+documented `deno.json` exclude glob (see
+[the emergency dependency override](security-advisory-triage.md#emergency-dependency-override)).
+That glob reaches this module as a 0-hour minimum through
+`minimumAgeResolverFromConfig`, so an excluded package's too-young patch counts
+as eligible under rule 4 (`via: "age-eligible"`). `advisory-qualify` reads the
+config from the base checkout, and `advisory-track` reads the `deno.json`
+beside each lock from the default branch. Cargo has no per-crate override.
 
 ## Tracking state and marker
 
