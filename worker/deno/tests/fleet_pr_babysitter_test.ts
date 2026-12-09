@@ -285,7 +285,14 @@ function fakePrBodyService(
       }
       // The requested-reviews read (Issue #4968) answers with the one review repairs use.
       if (args.some((arg) => arg.endsWith("/reviews"))) {
-        return JSON.stringify([changesRequestedBy()]);
+        return JSON.stringify([changesRequestedRows(options.headSha)]);
+      }
+      // Issue #5843: a pushed review repair reads the PR head for its dismissal.
+      if (
+        args[0] === "api" &&
+        /^repos\/[^/]+\/[^/]+\/pulls\/\d+$/.test(args[1] ?? "")
+      ) {
+        return `${options.headSha}\n`;
       }
       if (args[0] === "pr" && args[1] === "edit") {
         editCount++;
@@ -1041,7 +1048,14 @@ function fakeRepairGitHub(options: {
   const gh = async (args: string[]): Promise<string> => {
     // The requested-reviews read (Issue #4968) answers with the one review repairs use.
     if (args.some((arg) => arg.endsWith("/reviews"))) {
-      return JSON.stringify([changesRequestedBy()]);
+      return JSON.stringify([changesRequestedRows(headRefOid)]);
+    }
+    // Issue #5843: a pushed review repair reads the PR head for its dismissal.
+    if (
+      args[0] === "api" &&
+      /^repos\/[^/]+\/[^/]+\/pulls\/\d+$/.test(args[1] ?? "")
+    ) {
+      return `${headRefOid}\n`;
     }
     if (args[0] === "pr" && args[1] === "view") {
       headReads++;
@@ -1187,6 +1201,18 @@ type RepairReviews = Parameters<typeof finishBabysitterRepair>[4];
 
 function changesRequestedBy(): RepairReviews {
   return [{ id: 1, state: "CHANGES_REQUESTED", user: { login: "reviewer" } }];
+}
+
+/**
+ * The change requests as GitHub lists them. The Issue #5843 dismissal read
+ * parses every row, so each carries the commit and body fields GitHub sends.
+ */
+function changesRequestedRows(commit: string) {
+  return changesRequestedBy().map((review) => ({
+    commit_id: commit,
+    body: null,
+    ...review,
+  }));
 }
 
 function repairPrFor(headSha: string, number: number) {
