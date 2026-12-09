@@ -3611,7 +3611,32 @@ base tip changed since the branch's merge base with it (the
   least four significant digits (excluding trailing zeroes) are distinctive;
   other values require the same file, a restored line, or a shared identifier
   directly bound to or compared with the value (`name = 502`,
-  `name: Type = 502`, `name === 502`). Member names unrelated code shares
+  `name: Type = 502`, `name === 502`, or a quoted JSON key `"name": 502`; a
+  quoted key counts only under the condition stated below), including a
+  binding wrapped across lines (`"name":` on one line and `502` on the next),
+  whether both lines changed or only the value did. A wrapped
+  binding counts only when it ends on the added value itself, with its key and
+  separator on the value's own line or on the result's immediately preceding
+  non-blank line (read from the unchanged lines around the hunk when that line
+  did not change); a comment line carries no key, and an equal value bound to
+  the name elsewhere in the hunk or its context never names the added one.
+  A quoted JSON key names a fix only when it comes from a removed line of a
+  file that is not recorded data: a key on a removed line of a recorded-data
+  file is a field name (`"volume"`, `"quantity"`), not the fix's binding, so it
+  never makes another recording's value a finding. Such a key still matches an
+  added line when the fix's source line bound the same name
+  (`TIMEOUT_MS = 5000` changed, `"TIMEOUT_MS": 5000` re-added in a `.json`
+  file): a recorded-data tree the base passes is refused there, and no other
+  recorded-data tree the base passes is. The wrapped-binding read applies to
+  every file type, not only JSON, so it also refuses non-data trees the base
+  passes: the base changes `export const TIMEOUT_MS = 5000;` to `8000`, and the
+  branch adds `export const TIMEOUT_MS =` above `5000;` in another TypeScript
+  file (or `timeout:` above `5000` in YAML) is now refused for that
+  non-distinctive value.
+  In a recorded-data file (`.json`, `.jsonl`, `.ndjson`, `.csv`, `.tsv`) a
+  distinctive value also needs one of those contract matches, because recorded
+  market or API data holds many numbers and a distinctive value recurs in it by
+  coincidence (Issue #5851). Member names unrelated code shares
   (`status`, `code`, `value`, `length` and similar) do not tie a value to a fix.
 - **`stale-test-expectation`**: the same, where the re-adding file is a test
   path.
