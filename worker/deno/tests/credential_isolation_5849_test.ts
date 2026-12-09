@@ -384,9 +384,11 @@ Deno.test({
       `share=${VIRTIOFS_SHARE}`,
     ].join(" ");
     const env = { PATH: "/usr/bin:/bin" };
-    const shared = await ownerOnlyCredential(VIRTIOFS_SHARE!, UNSELECTED);
-    const local = await ownerOnlyCredential(Deno.makeTempDirSync(), UNSELECTED);
+    const localRoot = await Deno.makeTempDir({ prefix: "cred-5849-local-" });
+    let shared: { dir: string; file: string } | undefined;
     try {
+      shared = await ownerOnlyCredential(VIRTIOFS_SHARE!, UNSELECTED);
+      const local = await ownerOnlyCredential(localRoot, UNSELECTED);
       // Positive control: the owner (the account the coding agent shares)
       // reads its own credential on the share.
       const owner = await run(["cat", shared.file], env);
@@ -425,10 +427,8 @@ Deno.test({
         );
       }
     } finally {
-      await Deno.remove(shared.dir, { recursive: true });
-      await Deno.remove(local.dir.slice(0, local.dir.lastIndexOf("/")), {
-        recursive: true,
-      });
+      if (shared) await Deno.remove(shared.dir, { recursive: true });
+      await Deno.remove(localRoot, { recursive: true });
     }
   },
 });

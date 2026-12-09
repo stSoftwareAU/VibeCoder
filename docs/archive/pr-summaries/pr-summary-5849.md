@@ -173,6 +173,20 @@ flowchart LR
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
+- **violation** — Temp-dir cleanup: the virtiofs test created its synthetic
+  credential directories before its `try` — evidence:
+  `worker/deno/tests/credential_isolation_5849_test.ts:387` — reason: fixed in
+  this diff (both are created inside the `try` and removed in `finally`)
+- **violation** — Documentation drift: R9 cited a zero-byte open as `agent`
+  that no test performs, and R11/G3 applied the writable-share result to the
+  read-only credential shares without saying so — evidence:
+  `docs/THREAT-MODEL.md:268` — reason: fixed in this diff (the docs now call
+  the open a one-off by-hand observation and name the shares read-only; the
+  test result is stated for a writable share)
+- **violation** — Formatter churn: a `deno fmt` run rewrapped unrelated
+  threat-model prose and broke a heading (MD018) — evidence:
+  `docs/THREAT-MODEL.md:254` — reason: fixed in this diff (reverted; only the
+  R9/R11 and G3 sentences change)
 - **violation** — Every doc the diff edits must match the head code: G3 said the
   staged `gh` copy was measured readable by the coding agent — evidence:
   `docs/security/agent-containment-gap-analysis.md:127` — reason: fixed in this
