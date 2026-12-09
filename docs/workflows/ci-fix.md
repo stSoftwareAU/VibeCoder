@@ -465,10 +465,11 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   CI-fix prompt instructs the agent to make: it is fixed in the PR even when the
   base is red, never deferred, and the dependency replaced or vendored, never
   handed to a human, only when no edge can be upgraded, removed or replaced; the
-  one exception is an advisory whose every fixed release is still inside the
-  minimum-age window, where the run makes no dependency change (no bump,
-  removal, replacement or vendoring) and replies saying when the fix leaves the
-  window
+  one exception is a Deno dependency whose every fixed release is still inside
+  the minimum-age window (Deno's native `minimumDependencyAge` enforces the age
+  and is never edited; a fix elsewhere is adopted at once, Issue #5878), where
+  the run makes no dependency change (no bump, removal, replacement or
+  vendoring) and replies saying when the fix leaves the window
   ([Dependency audit failures](../../prompts/ci_fix/prompt.md#dependency-audit-failures)).
   Until stSoftwareAU/VibeCoder#3141 lands, the worker does not enforce this
   exception: `_resolveBaseBranchDeferral` does not look at which check failed,
@@ -761,10 +762,12 @@ flowchart TD
 The CI-fix prompt instructs the agent to keep a dependency audit out of this
 chart entirely: it is fixed in the PR even when the base is red, never deferred,
 and the dependency replaced or vendored, never handed to a human, only when no
-edge can be upgraded, removed or replaced. The one exception is an advisory
-whose every fixed release is still inside the minimum-age window: the run makes
-no dependency change and replies saying when the fix leaves the window, and that
-reply is not a `Depends on` deferral. See
+edge can be upgraded, removed or replaced. A release an advisory names as its
+fix is adopted at once, even inside the minimum-age window (Issue #5878). The
+one exception is a Deno dependency whose every fixed release is still inside the
+window, because Deno's native `minimumDependencyAge` enforces the age and is
+never edited: the run makes no dependency change and replies saying when the fix
+leaves the window, and that reply is not a `Depends on` deferral. See
 [Dependency audit failures](../../prompts/ci_fix/prompt.md#dependency-audit-failures).
 Until stSoftwareAU/VibeCoder#3141 lands, the worker does not enforce this
 exception: an audit check whose reply ends in `Depends on` on a red base still

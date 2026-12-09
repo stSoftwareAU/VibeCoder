@@ -252,7 +252,8 @@ Deno.test("ci_fix - a security fix is adopted at once, not held by the quarantin
       "A security fix is adopted at once.",
       "names as its fixed version is not held by the minimum age",
       "A yank alone is not an advisory",
-      "for a Deno dependency only, add the one affected package to the `exclude` list",
+      "its config is never edited: if Deno's resolver refuses a fix that is still inside the window, make no dependency change",
+      "Do not edit the repository's `minimumDependencyAge` config or its `exclude` globs to pass the check",
       "never a yanked release",
       "A security fix needs no exception.",
     ]

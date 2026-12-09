@@ -2,8 +2,8 @@
  * Registry check of the package versions a pull request introduces
  * (Issue #5717). A version is introduced when the candidate lockfile has it
  * and the base lockfile does not. Each one must clear the repository's minimum
- * dependency age, unless it is a security fix (an advisory names it as the
- * fix, or it replaces a yanked crates.io release; see quarantine_exemption.ts),
+ * dependency age, unless it is a security fix (an OSV advisory names it as
+ * the fix; see quarantine_exemption.ts),
  * and, on crates.io, must not be yanked. The check fails
  * closed: a failed lookup, a version the registry has no record of, or an
  * unparseable publication time is a failure, never a pass. Packages already on

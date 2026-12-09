@@ -28,7 +28,7 @@ export interface CargoAgeSelectionDeps {
   ) => Promise<AdvisoryQualifyResult>;
   /**
    * Whether a release still inside the window may be adopted as a security
-   * fix (an advisory names it, or it replaces a yanked release). Absent means
+   * fix (an OSV advisory names it as the fix). Absent means
    * never. Must not reject.
    */
   exempt?: (name: string, version: string) => Promise<boolean>;

@@ -125,11 +125,11 @@ maintainer override and no evidence of active exploitation required:
   from OSV or crates.io; when either cannot answer, the ordinary window holds.
 - The advisory tracker treats a fix inside the window as a suitable fix, so
   its tracking issue is actionable at once instead of deferred.
-- Deno's native `minimumDependencyAge` knows nothing of advisories. For a Deno
-  dependency, add only the affected package to the `exclude` list of the
-  `deno.json` beside each affected lock (this repository has
-  `worker/deno/deno.json` and `container/deno-seed/deno.json`) in the fixing
-  PR, and remove it once the release is older than the window.
+- Deno's native `minimumDependencyAge` knows nothing of advisories, and
+  automation never edits it or its `exclude` globs: a standing package glob
+  would also let the next routine release of that package skip the window.
+  A Deno fix still inside the window waits for it unless a maintainer
+  authorises the [emergency override](#emergency-dependency-override).
 
 A yanked release is never a fix, and every other version the change moves must
 still clear the window. A yank alone does not lift the window: yanking needs
@@ -217,8 +217,8 @@ to apply the advisory-clearing change — a direct bump, a `deno.json` /
 or parent-crate bump — at the newest release outside the repository's
 configured window that clears the advisory, never a yanked one. A release the
 advisory itself names as the fix is adopted even when it is inside the window,
-since a security fix is not quarantined (for a Deno dependency the agent adds
-that one package to the `exclude` list, as above). Every other
+since a security fix is not quarantined (for a Deno dependency, only once
+Deno's own resolver accepts it, as above). Every other
 version the change moves in the lockfile, including the crates a parent bump
 pulls in, must be outside the window too: the agent reads the diff of every
 lockfile at any depth (`git diff -- '*Cargo.lock' '*deno.lock'` from the
@@ -226,8 +226,8 @@ repository root, since a bare `Cargo.lock deno.lock` pathspec misses a nested
 lockfile such as `worker/deno/deno.lock`) and holds each one at its newest
 release outside the window (`cargo update -p <crate> --precise <version>`)
 (stSoftwareAU/VibeCoder#4437). It never passes an age below the configured one
-and never edits `minimumDependencyAge` or a `minimumReleaseAge` rule, and it
-adds an `exclude` glob only for the one Deno package of a security fix.
+and never edits `minimumDependencyAge`, its `exclude` globs or a
+`minimumReleaseAge` rule.
 
 Issue 5751 had the agent make no dependency change while every fixing release
 was still inside the window, waiting until one aged out. The maintainer
