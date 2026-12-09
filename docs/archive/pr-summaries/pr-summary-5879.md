@@ -170,11 +170,11 @@ scoped overlay, cited in comments the diff edits).
   `worker/deno/tests/agent_run_credential_5879_test.ts::one uninterrupted credential rotates the token across two expirations, same repository and role`
   — reviewer: met. The first test runs one bash process that never restarts
   (same PID throughout). Through the real shim it makes a `gh` call and a
-  `git credential fill` via `gh auth git-credential`, and sees token 1, then
-  2, then 3 across two fake-clock rotations. The second drives the production
+  `git credential fill` via `gh auth git-credential`, and sees token 1, then 2,
+  then 3 across two fake-clock rotations. The second drives the production
   minter against a controlled fake GitHub endpoint. Reviewer caveats: in the
-  first test the `mint` step and the real `gh` are stubs, and git only fetches
-  a credential, with no real push. No 401-triggered refresh is tested.
+  first test the `mint` step and the real `gh` are stubs, and git only fetches a
+  credential, with no real push. No 401-triggered refresh is tested.
 - **partial** — Existing supported container runtimes and providers continue to
   function; use existing containment test harness, no parallel architecture.
   Update THREAT-MODEL R11, CONTAINMENT and authentication docs — evidence:
