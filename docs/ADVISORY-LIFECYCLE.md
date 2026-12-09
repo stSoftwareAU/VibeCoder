@@ -87,6 +87,12 @@ Behaviour of each job:
   `--minimum-age-hours 24` arrives as a number. Both commands accept a number
   or a string for `--minimum-age-hours`, `--cargo-minimum-age-hours` and
   `--review-interval-hours`, and refuse any other type naming the flag.
+- The fleet `cargo-audit`, `npm-audit` and `java-dependency-check` templates,
+  and VibeCoder's own `cargo-audit.yml`, run on `ready_for_review` as well as
+  GitHub's default pull request types. A draft marked ready is then audited
+  afresh, unchanged lockfile included, instead of keeping its draft-time
+  result. A draft is still audited, not skipped, because a skipped job reports
+  success to a required check.
 
 ### Least privilege
 
@@ -104,13 +110,50 @@ Behaviour of each job:
 
 ### Not done yet
 
-- The Dependabot alert feed does not feed this lifecycle: it reads high and
-  critical alerts only, and files its own `alert-feed` issue for any alert the
+- The Dependabot alert feed does not feed this lifecycle: it reads every open
+  alert at any of the four severities (low, medium, high, critical), and still
+  files its own `alert-feed` issue for any alert the
   lifecycle does not track. Only OSV (and `deno audit` on the schedule) feed the
   lifecycle.
 - VibeCoder itself has no `Cargo.lock`, so its own workflows list only the two
-  Deno inventories. No Rust fleet workflow template invokes these commands yet:
-  the fleet `cargo-audit` template still runs plain `cargo audit`.
+  Deno inventories. The fleet `cargo-audit` template does not run
+  `advisory-qualify` or `advisory-track`, which are VibeCoder's own commands. On
+  a pull request with a committed `Cargo.lock`, it scans the candidate lockfile
+  and, when the base has one, the base lockfile with `cargo audit --json`. Each
+  finding is keyed on advisory, crate, version and source and on each dependency
+  edge (`<parent> -> <child>`) on a path that reaches the crate, directly or
+  transitively, read from the `Cargo.lock` dependency entries. A package is
+  identified by name, version and source (a git revision included), as
+  `cargoExposure` does: crates.io's default index is printed as nothing and any
+  other source in parentheses, and the repository's own crates (no `source`) are
+  keyed by name alone. It fails on any key the base lacks, so a new dependent of
+  an already-affected crate, a new path from a package that already reached it,
+  or a dependent whose source or git revision changed, fails as increased
+  exposure. It also fails on a failed or unreadable scan, and on a lockfile with
+  findings whose graph it cannot read (a missing package, a repeated package, or
+  a dependency naming no single package). It passes an advisory already on the
+  base at the same package and dependency edges as existing exposure. It does
+  not judge fix suitability or minimum age on the pull request, and that job
+  stays read-only. A repository with no committed `Cargo.lock`, and a scheduled
+  run, still run plain `cargo audit` in the `audit` job, which reports every
+  advisory. The template's scheduled `track` job (the only one with
+  `issues: write`) tracks every advisory in the lockfile when a scheduled run's scan succeeds, so
+  exposure a pull request passes is tracked at that run: it files one issue per advisory and crate
+  under the same `vibe-advisory-track` marker, updates it, closes a duplicate
+  into the oldest issue and closes an issue whose advisory is gone. It assesses
+  each fix: a patched version `cargo audit` lists must be published and not
+  yanked in the crates.io sparse index and semver-compatible with every
+  affected resolved version, and then the issue is `actionable` and a
+  promotion comment is added once; no listed patched version, or none that is
+  compatible and not yanked, is `deferred`. An advisory-named fix is not held
+  back by the minimum dependency age (Issue #5878). A missing or unreadable
+  patched list, a range the template cannot read, or an index that does not
+  answer is `unknown`, kept apart from `deferred`: the issue is created if
+  absent, an existing one is left as it is, and the run fails. It trusts
+  only issues by `app/github-actions`, `github-actions[bot]` or
+  `github-actions`, and changes nothing when the scan fails or is unreadable. It
+  names no remediation deadline. A newly disclosed advisory
+  is tracked at the next scheduled run (weekly), not at the pull request.
 - A retained yanked crate is qualified as described under
   [Retained yanked crates](#retained-yanked-crates), but its tracked registry
   finding is printed only and no tracking issue is filed for it, because
