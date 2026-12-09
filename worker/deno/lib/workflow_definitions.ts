@@ -465,13 +465,83 @@ jobs:
     steps:
       - uses: ${pinnedAction("actions/checkout")}
 ${CHECKOUT_NO_CREDENTIALS}
+      # On a pull request the base commit supplies the lockfile the
+      # candidate is compared with (Issue #5717).
+      - if: github.event_name == 'pull_request'
+        uses: ${pinnedAction("actions/checkout")}
+        with:
+          ref: \${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
       # SHA-pinned, so the toolchain can no longer be read from the ref
       # name — it is named explicitly instead (Issue #3645).
       - uses: ${pinnedAction("dtolnay/rust-toolchain")}
         with:
           toolchain: stable
       - run: cargo install --locked cargo-audit --version ${CARGO_AUDIT_VERSION}
-      - run: cargo audit
+      # A pull request fails only on advisory exposure the base branch does
+      # not already have; exposure unchanged from the base passes as a
+      # tracked risk, and a failed or unreadable scan fails (Issue #5717).
+      # A scheduled run reports every advisory in the lockfile.
+      - name: Audit dependencies
+        env:
+          EVENT_NAME: \${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          # Prints "<advisory> <crate>@<version>" per finding, or fails when
+          # cargo audit could not scan the lockfile or its JSON is unreadable.
+          audit_keys() {
+            local lock="$1" out status=0
+            out="$(cargo audit --json --file "$lock")" || status=$?
+            if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
+              echo "::error::cargo audit could not scan $lock (exit $status)" >&2
+              return 1
+            fi
+            if ! printf '%s' "$out" | jq -e --argjson status "$status" '
+                (.vulnerabilities.list | type == "array")
+                and ((.vulnerabilities.list | length > 0) == ($status == 1))
+                and all(.vulnerabilities.list[];
+                  (.advisory.id | type == "string")
+                  and (.package.name | type == "string")
+                  and (.package.version | type == "string"))' >/dev/null 2>&1; then
+              echo "::error::cargo audit gave no readable result for $lock (exit $status)" >&2
+              return 1
+            fi
+            printf '%s' "$out" | jq -r '.vulnerabilities.list[]
+              | .advisory.id + " " + .package.name + "@" + .package.version' | sort -u
+          }
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            cargo audit
+            exit 0
+          fi
+          candidate="$(audit_keys Cargo.lock)"
+          base=""
+          if [ -f base/Cargo.lock ]; then
+            base="$(audit_keys base/Cargo.lock)"
+          fi
+          new="$(comm -13 <(printf '%s\\n' "$base" | sed '/^$/d') <(printf '%s\\n' "$candidate" | sed '/^$/d'))"
+          tracked="$(comm -12 <(printf '%s\\n' "$base" | sed '/^$/d') <(printf '%s\\n' "$candidate" | sed '/^$/d'))"
+          {
+            echo "## Cargo advisory qualification"
+            echo
+            if [ -n "$tracked" ]; then
+              echo "Unchanged exposure already on the base branch (a tracked risk, not a clean scan):"
+              printf '%s\\n' "$tracked" | sed 's/^/- /'
+            fi
+            if [ -n "$new" ]; then
+              echo "New or changed exposure in this pull request:"
+              printf '%s\\n' "$new" | sed 's/^/- /'
+            fi
+            if [ -z "$tracked" ] && [ -z "$new" ]; then
+              echo "No advisories in Cargo.lock."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$new" ]; then
+            echo "::error::this pull request adds advisory exposure the base branch does not have:"
+            printf '%s\\n' "$new"
+            exit 1
+          fi
 `,
 };
 

@@ -109,8 +109,13 @@ Behaviour of each job:
   lifecycle does not track. Only OSV (and `deno audit` on the schedule) feed the
   lifecycle.
 - VibeCoder itself has no `Cargo.lock`, so its own workflows list only the two
-  Deno inventories. No Rust fleet workflow template invokes these commands yet:
-  the fleet `cargo-audit` template still runs plain `cargo audit`.
+  Deno inventories. The fleet `cargo-audit` template does not run
+  `advisory-qualify` or `advisory-track`, which are VibeCoder's own commands. On
+  a pull request it scans the candidate and base `Cargo.lock` with
+  `cargo audit --json`. It fails on any advisory, crate or version the base does
+  not have, and on a failed or unreadable scan. It passes unchanged exposure as
+  a tracked risk. A scheduled run still reports every advisory. The template
+  does not judge fix suitability or minimum age, and files no tracking issue.
 - A retained yanked crate is qualified as described under
   [Retained yanked crates](#retained-yanked-crates), but its tracked registry
   finding is printed only and no tracking issue is filed for it, because
