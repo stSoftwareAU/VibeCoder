@@ -124,7 +124,8 @@ flowchart TD
 - **partial** — Use complete inventories and fresh advisory data on every
   release-bound non-draft PR (unchanged lockfiles included). Migrate VibeCoder's
   own audit workflow and reusable fleet patterns — evidence:
-  `.github/workflows/advisory-qualification.yml`, `.github/workflows/cargo-audit.yml`,
+  `.github/workflows/advisory-qualification.yml`,
+  `.github/workflows/cargo-audit.yml`,
   `worker/deno/tests/audit_template_ready_for_review_5717_test.ts::Issue #5717: cargo-audit audits a draft afresh when it is marked ready`,
   `worker/deno/lib/alert_feeds/dependabot_alerts_test.ts::fetchDependabotAlerts - an unrecognised severity is an error, not a dropped alert`
   — reviewer: partial — reason: a draft marked ready is now audited afresh by
@@ -150,9 +151,9 @@ flowchart TD
   it open, defer repair execution with a recheck date — evidence:
   `worker/deno/tests/advisory_lifecycle_test.ts` (earlier PRs) — reviewer:
   partial — reason: defer, promote, escalate and close-on-fresh-evidence exist
-  only for VibeCoder's OSV tracker (and the fleet Rust `track` job). `alert-feed`
-  issues have no deferred state, recheck date or promotion, and fleet Deno/npm
-  repositories have no lifecycle.
+  only for VibeCoder's OSV tracker (and the fleet Rust `track` job).
+  `alert-feed` issues have no deferred state, recheck date or promotion, and
+  fleet Deno/npm repositories have no lifecycle.
 - **partial** — Tests: repeated observations dedup, cross-feed aliases,
   unfixable finding passes advisory qualification but files issue — evidence:
   `worker/deno/tests/cargo_audit_template_5717_test.ts`,
@@ -216,9 +217,9 @@ flowchart TD
 - **clean** — A second dispatch, over the `ready_for_review` diff, found no
   violation. Areas checked:
   - Australian English;
-  - one owner for `PULL_REQUEST_AUDIT_TYPES`. The review saw its
-    `cargo-audit` and `npm-audit` uses; the `java-dependency-check` use was
-    added afterwards, at the spec reviewer's request, and was not re-reviewed;
+  - one owner for `PULL_REQUEST_AUDIT_TYPES`. The review saw its `cargo-audit`
+    and `npm-audit` uses; the `java-dependency-check` use was added afterwards,
+    at the spec reviewer's request, and was not re-reviewed;
   - VibeCoder's own `cargo-audit.yml` holds a twinned list that YAML cannot
     import, pinned by a test against the same literal;
   - tests assert parsed YAML;
@@ -228,9 +229,9 @@ flowchart TD
     updated;
   - no `pull_request_target`, and permissions are unchanged.
 
-  It made two optional notes, and both were acted on. The guard now checks
-  every job and step `if` for `draft`, and the doc sentences moved into their
-  own bullet.
+  It made two optional notes, and both were acted on. The guard now checks every
+  job and step `if` for `draft`, and the doc sentences moved into their own
+  bullet.
 
 ## Test Plan
 
