@@ -21,13 +21,14 @@ const FORBIDDEN = [
 
 const LIB = new URL("../lib/", import.meta.url).pathname;
 
-async function sourceFiles(dir: string): Promise<string[]> {
+/** Synchronous walk: no per-entry await turns under a loaded event loop. */
+function sourceFiles(dir: string): string[] {
   const found: string[] = [];
-  for await (const entry of Deno.readDir(dir)) {
+  for (const entry of Deno.readDirSync(dir)) {
     const path = `${dir.replace(/\/$/, "")}/${entry.name}`;
     if (entry.isDirectory) {
       if (entry.name === "tests") continue;
-      found.push(...await sourceFiles(path));
+      found.push(...sourceFiles(path));
       continue;
     }
     if (!entry.isFile || !entry.name.endsWith(".ts")) continue;
@@ -37,10 +38,10 @@ async function sourceFiles(dir: string): Promise<string[]> {
   return found;
 }
 
-Deno.test("worker lib does not put WARNING or ERROR inside a log string (Issue #4176)", async () => {
+Deno.test("worker lib does not put WARNING or ERROR inside a log string (Issue #4176)", () => {
   const hits: string[] = [];
-  for (const path of await sourceFiles(LIB)) {
-    const text = await Deno.readTextFile(path);
+  for (const path of sourceFiles(LIB)) {
+    const text = Deno.readTextFileSync(path);
     const lines = text.split("\n");
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i] ?? "";

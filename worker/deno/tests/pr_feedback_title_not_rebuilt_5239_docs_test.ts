@@ -63,7 +63,7 @@ Deno.test("Issue #5239 - pr-feedback operator doc says the re-sync never rebuild
   const body = flat(
     section(
       await readRepoDoc(OPERATOR_DOC),
-      "Every finding ends fixed or rebutted",
+      "Every finding ends fixed, rebutted or split out",
     ),
   );
   for (
@@ -75,7 +75,7 @@ Deno.test("Issue #5239 - pr-feedback operator doc says the re-sync never rebuild
     assertStringIncludes(
       body,
       required,
-      `${OPERATOR_DOC}: section "Every finding ends fixed or rebutted" is missing "${required}"`,
+      `${OPERATOR_DOC}: section "Every finding ends fixed, rebutted or split out" is missing "${required}"`,
     );
   }
 });

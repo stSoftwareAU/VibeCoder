@@ -36,7 +36,10 @@ to complete that issue; nothing more from a person is needed or wanted.
   A run that runs out of time may push a **draft** PR marked `Part of #N` and
   the worker carries on with the same issue automatically. It never files a new
   issue for the remainder: a new issue needs a human to read and
-  approve it, and the original issue was already approved. "You ask for a
+  approve it, and the original issue was already approved. Discovered work (a
+  new edge case, stricter semantics, hardening beyond a criterion's words, a
+  pre-existing defect) is the exception and goes to a new `idle-task` issue
+  (Issue #5896). "You ask for a
   hamburger, you don't get two buns and a follow-up ticket for the patty."
 - **"Too large" is a planning defect, not an exit.** An approved issue,
   especially one grill-me or planning wrote, that cannot be completed is a bug
@@ -872,6 +875,33 @@ ready and squash auto-merge is armed, even if a criterion is still unmet; its
 body says `Closes #N` unless an entry is `partial` or `missing`, which keeps `Part of #N`. Whether
 the run was degraded changes none of this. See
 [`docs/workflows/issue-processing.md`](docs/workflows/issue-processing.md#-a-summary-shortfall-after-the-pr-is-not-a-failed-run).
+
+**Merge the issue, split out what is found on the way** (owner, 10 December
+2026, Issue #5896). The review side follows six rules. (1) An improvement that
+causes no new problem is approved: the PR's scope is the issue's acceptance
+criteria as written, and a finding is blocking only when the diff itself is
+wrong, unsafe, untested or regresses behaviour, or when the change fails a case
+a criterion explicitly names. (2) Discovered work is a new issue, not a finding:
+a new edge case, stricter semantics, hardening beyond the criterion's words or a
+pre-existing defect, including a problem in the PR's own new code that it does
+not break, goes in the review's `unrelatedIssues`. It is filed as a new issue
+labelled `idle-task`, deduplicated against open issues, at most 3 per review,
+and does not block. If the review finds log4j in use but this PR did not add it,
+the PR is approved and an issue is filed to update log4j. (3) An earlier finding
+is not escalated: a re-review judges it `fixed`, `partly` or `not fixed` only
+against its original ask, and a broader version of the same concern is a new
+issue. (4) A correct increment merges: a `partial` or `missing` closure entry is
+recorded and keeps `Part of #N`, so it is not a blocking finding when the
+delivered part is correct and the issue stays open for the next run; only an
+over-claimed `met` or `Closes #N` is a finding, and its fix is correcting the
+description. (5) The author has a third exit: a change-request finding ends
+fixed, rebutted or split out, where the author files (or finds) an `idle-task`
+issue, links it in `.pr_response_message`, and the reviewer accepts that link as
+resolving the finding unless rule 1 makes it blocking. (6) "No follow-up
+tickets" stays narrow: the author never files an issue for the remainder of this
+issue's own criteria. `work-on` stays human-only
+(`assertWorkerCanApplyLabel`); a split-out issue is worked at the lowest tier
+after human-labelled work, and the owner upgrades it when triaging.
 
 ### Fleet-aware PR maintenance (`fleet_pr_authors`)
 
@@ -1750,7 +1780,9 @@ filed a follow-up issue, posted one message naming it (mentioning
 `needs-human` if a person should triage) and exited. The shared
 `prompts/coding_guidelines/` and `prompts/pr_feedback/` no longer offer it
 (Issue #4304): the owner's rule (25 October 2026) is that the Vibe Coder never
-passes work back to a person and files no follow-up issues for leftover work.
+passes work back to a person and files no follow-up issues for leftover work. Work discovered on the way,
+outside the issue's criteria, is the exception: it goes to a new `idle-task`
+issue, never to a person (Issue #5896).
 A PR-feedback run decides a product choice itself with the assumption stated,
 or rebuts a request with reasons; the issue run lost its hatch earlier
 (Issue #4227). The worker-side detection below stays as a defence, because a
@@ -1767,6 +1799,8 @@ identify a code change" fallback), records the follow-up issue reference in
 the run summary log, and returns a summary of the form
 `PR #N feedback handed off via escape
 hatch (org/repo#NNN)`.
+
+A split-out reply ("Split out to #N" for discovered work, Issue #5896) is the sanctioned exit and is written to avoid the hand-off wording.
 
 The relief valve only fires when both signals (issue link + follow-up wording)
 are present, so an incidental issue mention in a normal fix reply will not
