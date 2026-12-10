@@ -7,8 +7,9 @@
  * exactly the first address it checked. Allowed tunnels are piped byte for
  * byte; the payload is never logged.
  *
- * #3699's credential broker is planned to extend this module through `routes`;
- * it will add no second outbound proxy (not yet delivered). A route claims an
+ * a credential broker would extend this module through `routes` (#3699
+ * planned it but closed without delivering it); it would add no second
+ * outbound proxy. A route claims an
  * allowlisted host and receives the client connection instead of an upstream
  * dial ({@link EgressRoute}). On Docker and Podman the worker container
  * reaches the network only through this proxy (Issue #4047). Apple container
@@ -49,7 +50,7 @@ export type EgressConnector = (
 ) => Promise<Deno.Conn>;
 
 /**
- * Takes over an allowlisted tunnel (the seam #3699 is planned to use). The
+ * Takes over an allowlisted tunnel (the seam a credential broker would use). The
  * proxy replies `200 Connection Established` first; the route then owns the
  * client connection, including its idle policy. The proxy dials nothing for a
  * route.
