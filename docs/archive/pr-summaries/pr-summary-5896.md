@@ -213,8 +213,8 @@ what is found on the way: stop scope creep in review rounds.
   section-scoped checks with the live `idle-task` label that each copy states
   the rules, and that "when in doubt, it is a finding" and "These follow-ups
   carry no label" are gone. Its last case pins the **Out-of-scope PR feedback**
-  bullet in `docs/workflows/pr-feedback.md` "Decision points and exceptions":
-  it allows a split out to an `idle-task` issue ("Split out to #N") and forbids
+  bullet in `docs/workflows/pr-feedback.md` "Decision points and exceptions": it
+  allows a split out to an `idle-task` issue ("Split out to #N") and forbids
   only a follow-up for the remainder of the issue's own criteria. Against the
   old bullet ("never a hand-back or a follow-up issue") that case failed
   (observed, then restored); with the new bullet all 9 tests pass.
