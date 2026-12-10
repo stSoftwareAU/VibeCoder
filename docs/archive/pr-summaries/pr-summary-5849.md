@@ -59,7 +59,11 @@ launch and refresh path waits on #5879, which is still open. Part of #5849.
   delivered by this issue. Classification: **actionable** for the remainder; PR
   #5894 (`6c062053b7`) delivered the earlier part.
 - **#5879 state:** #5879 and its PR #5885 were still open on this run, and
-  `worker/deno/lib/agent_run_credential.ts` is not on `origin/main`.
+  `worker/deno/lib/agent_run_credential.ts` is not on `origin/main`. Re-checked
+  at 2026-12-10T16:00Z after `git fetch`: `origin/main` is still `6c062053b`,
+  #5885 is open with changes requested, and the module is still absent. The
+  rotation, scope, stale `GH_TOKEN` and PAT-fallback checks need that module to
+  exist on the branch's base, so they stay **missing**.
 - **Live runtime:** apple-container 1.2.2, build commit `6c062053b7`
   (`VIBE_BUILD_COMMIT`), Debian 13 (trixie), uid 1000 `vibe`. The credential
   sub-directories `credentials/claude` and `credentials/gh` are read-only
