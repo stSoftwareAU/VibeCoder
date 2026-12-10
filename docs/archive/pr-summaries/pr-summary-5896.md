@@ -219,6 +219,5 @@ what is found on the way: stop scope creep in review rounds.
     directory; retry and dedupe assertions unchanged.
 - On the final head: the ten changed and directly related test files passed
   (65 passed, 0 failed).
-- `./quality.sh` passed at `fab5cc6706` (config integration and checkov
-  skipped); the later commit changed only tests and one prompt sentence, and
-  the gate was run again on the final head (result in the run's final message).
+- `./quality.sh` passed on the final code head `b3ab2df2fe` with this summary
+  in the tree: every stage passed, config integration and checkov skipped.
