@@ -207,15 +207,17 @@ flowchart LR
   failed.
 - Red on base: see Evidence. Both new tests failed with the base docs and pass
   at head.
-- `./quality.sh < /dev/null` on `e9068e15c4`: **PASSED (with skipped checks)**.
-  Every stage passed, including Deno tests, lint, type check, fmt, semgrep,
-  gitleaks, mermaid and markdownlint. Config integration and checkov were
-  skipped on this host. The only later commit changes this summary file.
-- An earlier attempt's pre-push gate reported `deno task test:unit` exit 1 on
-  another host and kept no failing test name. On `6e850dc4` (the same code) the
-  whole suite was run here instead: `deno task test:unit --parallel-only` gave
-  38698 passed, 0 failed, 4 ignored (20m22s), and
-  `deno task test:unit --serial-only` gave 975 passed, 0 failed, 2 ignored
-  (6m39s). The failure did not reproduce.
-
-<!-- vibe-quality-gate-skipped reason="./quality.sh passed on e9068e15c4 with this branch's code; this run changed only the summary and re-ran the full deno task test:unit suite (both passes green) instead of the whole gate" -->
+- `./quality.sh < /dev/null` on `69c7bbd0` (the code head; the only later commit
+  changes this summary file): **PASSED (with skipped checks)**. Every stage
+  passed, including Deno tests, lint, type check, fmt, semgrep, gitleaks,
+  mermaid and markdownlint. Config integration and checkov were skipped on this
+  host.
+- Red on base re-run on this head: the App-key test, copied into a worktree at
+  `origin/main` (`6c062053`) with the base docs, failed with the R11 message
+  quoted in Evidence; at head it passes.
+- Earlier pre-push blocks: one reported `deno task test:unit` exit 1 and kept no
+  failing test name. On `6e850dc4` (the same code) the whole suite then gave
+  38698 passed, 0 failed, 4 ignored (`--parallel-only`) and 975 passed, 0
+  failed, 2 ignored (`--serial-only`), so it did not reproduce. The latest block
+  was exit 143 (the 2115-file run was terminated by the gate's timeout), not a
+  test failure.
