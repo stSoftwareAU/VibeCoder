@@ -182,8 +182,8 @@ function withEnv(fn: (env: Env) => Promise<void>): Promise<void> {
 }
 
 const TITLE = "Dependency advisory GHSA-xvch-5gv4-984h in npm:minimist";
-const marker = (state: string, first: string, recheck: string) =>
-  `<!-- vibe-advisory-track key="npm:minimist" aliases="GHSA-xvch-5gv4-984h" state="${state}" first-seen="${first}" recheck="${recheck}" -->`;
+const marker = (state: string, first: string) =>
+  `<!-- vibe-advisory-track key="npm:minimist" aliases="GHSA-xvch-5gv4-984h" state="${state}" first-seen="${first}" recheck="" -->`;
 const MARKER_START =
   '<!-- vibe-advisory-track key="npm:minimist" aliases="GHSA-xvch-5gv4-984h" state="';
 
@@ -202,12 +202,7 @@ Deno.test({
       assertEquals(issue.state, "open");
       const lines = issue.body.split("\n");
       const first = lines[9]!.slice("- First seen: ".length);
-      // A deferred advisory is rechecked one week after the scan day.
-      const recheck = new Date(
-        Date.parse(`${first}T00:00:00Z`) + 7 * 86_400_000,
-      )
-        .toISOString().replace(".000Z", "Z");
-      assertEquals(lines[0], marker("deferred", first, recheck));
+      assertEquals(lines[0], marker("deferred", first));
       assertEquals(lines.slice(1), [
         "- Advisory aliases: GHSA-xvch-5gv4-984h",
         "- Dependency: npm:minimist",
@@ -218,7 +213,7 @@ Deno.test({
         "- CVE id: none assigned in the GitHub advisory database",
         "- Fix suitability: deferred: npm audit found no fix it can apply to the current tree; a patched release may still exist behind the version range of a parent package (a tracked risk; pull requests keep passing while exposure is unchanged)",
         lines[9]!,
-        `- Next review: ${recheck} (every scheduled run still rechecks the fix and promotes this issue as soon as one is suitable)`,
+        "- Next review: every scheduled run of this workflow",
         "- Remediation deadline: none defined by this workflow",
       ]);
       assert(/^\d{4}-\d{2}-\d{2}$/.test(first), first);
@@ -244,7 +239,6 @@ Deno.test({
       assertEquals(issue.number, before!.number);
       assertEquals(issue.state, "open");
       assertStringIncludes(issue.body, `${MARKER_START}actionable"`);
-      // The deferred review date is cleared once a suitable fix is found.
       assertStringIncludes(issue.body.split("\n")[0]!, ' recheck="" -->');
       assertStringIncludes(
         issue.body,
@@ -673,7 +667,7 @@ Deno.test({
         assertEquals(r.code, 1, label);
         assertStringIncludes(
           r.stderr,
-          "the fix for an advisory could not be determined",
+          "::error::the fix or aliases of an advisory could not be determined; its tracking issue was not promoted or closed",
         );
         assertEquals(await stateOf(env), ["unknown", 0], label);
         assertStringIncludes((await env.issues())[0]!.body, note);
@@ -766,11 +760,11 @@ Deno.test({
       assertEquals(r.code, 1);
       assertStringIncludes(
         r.stderr,
-        "::warning::the GitHub advisory database gave no readable record of GHSA-xvch-5gv4-984h; its fix is unknown",
+        "::warning::the GitHub advisory database gave no readable record of GHSA-xvch-5gv4-984h; its aliases and fix are unknown",
       );
       assertStringIncludes(
         r.stderr,
-        "the fix for an advisory could not be determined",
+        "::error::the fix or aliases of an advisory could not be determined; its tracking issue was not promoted or closed",
       );
       assertEquals(await stateOf(env), ["unknown", 0]);
       const [issue] = await env.issues();
@@ -808,7 +802,7 @@ Deno.test({
         assertEquals(r.code, 1, label);
         assertStringIncludes(
           r.stderr,
-          "::warning::the GitHub advisory database gave no readable record of GHSA-xvch-5gv4-984h; its fix is unknown",
+          "::warning::the GitHub advisory database gave no readable record of GHSA-xvch-5gv4-984h; its aliases and fix are unknown",
         );
         assertEquals(await stateOf(env), ["unknown", 0], label);
         const [issue] = await env.issues();

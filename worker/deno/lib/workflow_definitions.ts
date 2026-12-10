@@ -14,7 +14,6 @@ import {
   INTERNAL_SCOPE_EXCLUDES,
 } from "./deno_minimum_dependency_age.ts";
 import { pinnedAction, SEMGREP_IMAGE } from "./pinned_actions.ts";
-import { DEFAULT_REVIEW_INTERVAL_HOURS } from "./advisory_lifecycle.ts";
 
 // ---------------------------------------------------------------------------
 // Shared hardening fragments (Issue #1639)
@@ -496,9 +495,6 @@ function nonRegressionVerdict(
 const CARGO_AUDIT_RESULT_JQ =
   `(.vulnerabilities.list | type == "array") and ((.vulnerabilities.list | length > 0) == ($status == 1)) and all(.vulnerabilities.list[]; (.advisory.id | type == "string") and (.package.name | type == "string") and (.package.version | type == "string") and (.package.source == null or (.package.source | type == "string")))`;
 
-/** Seconds a deferred tracking issue waits before its review date. */
-const REVIEW_INTERVAL_SECONDS = DEFAULT_REVIEW_INTERVAL_HOURS * 3600;
-
 /**
  * The single owner of tracking-issue reconciliation for the fleet audit
  * templates (Issue #5717). It runs in a step that has already set `issue()`,
@@ -538,20 +534,17 @@ function advisoryTrackingIssues(
           actions="$(jq -nc --argjson groups "$groups" --argjson tracked "$tracked" --arg today "$today" '
             def key: "${ecosystem}:" + .name;
             def state: .fix.state;
-            # A deferred advisory is reviewed again one review interval after
-            # the scan day (the next weekly run); others carry no date.
-            def recheck: if state == "deferred" then ($today + "T00:00:00Z" | fromdateiso8601 + ${REVIEW_INTERVAL_SECONDS} | todate) else "" end;
             def matches($g; $t):
               $t.key == ($g | key) and ($g.aliases | any(. as $x | $t.aliases | any(. == $x)));
             def body($first): [
-              "<!-- vibe-advisory-track key=\\"" + key + "\\" aliases=\\"" + (.aliases | join(",")) + "\\" state=\\"" + state + "\\" first-seen=\\"" + $first + "\\" recheck=\\"" + recheck + "\\" -->",
+              "<!-- vibe-advisory-track key=\\"" + key + "\\" aliases=\\"" + (.aliases | join(",")) + "\\" state=\\"" + state + "\\" first-seen=\\"" + $first + "\\" recheck=\\"\\" -->",
               "- Advisory aliases: " + (.aliases | join(", ")),
               "- Dependency: " + key,
               "- Affected resolved versions: " + (.versions | join(", ")),
               (.details[]),
               "- Fix suitability: " + (if state == "actionable" then (.fix.lead // "suitable: ") + .fix.note elif state == "deferred" then "deferred: " + .fix.note + " (a tracked risk; pull requests keep passing while exposure is unchanged)" else "unknown: " + .fix.note + "; the scheduled run fails until this is determined" end),
               "- First seen: " + $first,
-              "- Next review: " + (if state == "deferred" then recheck + " (every scheduled run still rechecks the fix and promotes this issue as soon as one is suitable)" else "every scheduled run of this workflow" end),
+              "- Next review: every scheduled run of this workflow",
               "- Remediation deadline: none defined by this workflow"
             ] | join("\\n");
             ($groups[] as $g
@@ -594,7 +587,7 @@ function advisoryTrackingIssues(
             esac
           done <<< "$actions"
           if printf '%s' "$groups" | jq -e 'any(.[]; .fix.state == "unknown")' >/dev/null; then
-            echo "::error::the fix for an advisory could not be determined; its tracking issue was not promoted or closed" >&2
+            echo "::error::the fix or aliases of an advisory could not be determined; its tracking issue was not promoted or closed" >&2
             exit 1
           fi`;
 }
@@ -1514,7 +1507,7 @@ ${CHECKOUT_NO_CREDENTIALS}
                 jq -ce --arg id "$id" 'if .ghsa_id == $id and has("cve_id") and (.cve_id == null or (.cve_id | type == "string" and test("^CVE-[0-9]{4}-[0-9]{4,7}$"))) and (.vulnerabilities | type == "array") and all(.vulnerabilities[]; (.package.name | type == "string") and (.package.ecosystem | type == "string") and has("first_patched_version") and (.first_patched_version == null or (.first_patched_version | type == "string"))) then {cve: .cve_id, vulns: [.vulnerabilities[] | select(.package.ecosystem == "npm") | {name: (.package.name | ascii_downcase), patched: .first_patched_version}]} else error("unreadable advisory") end')"; then
               advisories="$(printf '%s' "$advisories" | jq -c --arg i "$id" --argjson l "$list" '.[$i] = $l')"
             else
-              echo "::warning::the GitHub advisory database gave no readable record of $id; its fix is unknown" >&2
+              echo "::warning::the GitHub advisory database gave no readable record of $id; its aliases and fix are unknown" >&2
             fi
           done
           # Published, non-deprecated versions of each package whose advisory

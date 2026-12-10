@@ -226,13 +226,7 @@ Behaviour of each job:
   advisory at the next scheduled run (weekly). The reconciliation (marker
   parsing, create, update, promote, close) is one shared helper,
   `advisoryTrackingIssues`, used by both the `cargo-audit` and `npm-audit`
-  templates. For a `deferred` advisory it writes a review date into the marker's
-  `recheck` field and the `- Next review:` line: the scan day plus
-  `DEFAULT_REVIEW_INTERVAL_HOURS` (168 hours, the next weekly run). Every
-  scheduled run still rechecks the fix and promotes the issue as soon as one is
-  suitable. Each scheduled run moves the date on, and the issue body is updated
-  in place. `actionable` and `unknown` advisories carry no date and read "every
-  scheduled run of this workflow".
+  templates.
 - A retained yanked crate is qualified as described under
   [Retained yanked crates](#retained-yanked-crates), but its tracked registry
   finding is printed only and no tracking issue is filed for it, because
