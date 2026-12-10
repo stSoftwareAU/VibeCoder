@@ -368,8 +368,11 @@ On a review repair, the agent may split out a finding that is discovered work
 rather than part of the PR's scope (Issue #5896). It writes a JSON array of
 `{"title","body"}` objects to `.babysitter-split-out.json` at the repository
 root. The runner takes the file out of the clone, so it is never committed, and
-handles at most three entries per round. For each, it reuses an open issue with
-the same title, or otherwise files a new issue with its own token, labelled
+handles at most three entries per round. A malformed file is logged and ignored
+rather than stopping the repair. For each entry, it reuses an open issue the
+fleet itself filed that carries the same `vibe-split-out` marker and title
+(found through `findOwnedOpenArtefact`), or otherwise files a new issue with its
+own token, labelled
 `idle-task` through `guardedLabelArgs` after ensuring the label exists. It then
 comments `Split out to #N: <title>` on the PR and passes the issue numbers to
 the verifier, which accepts a finding as resolved when its single verdict is
