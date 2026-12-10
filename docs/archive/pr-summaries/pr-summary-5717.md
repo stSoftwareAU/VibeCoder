@@ -1,82 +1,63 @@
-# PR Summary — Issue #5717: the fleet npm-audit template tracks advisories
+# PR Summary — Issue #5717: the npm track job records CVE aliases
 
 ## Summary
 
-The fleet `npm-audit` workflow template
-(`worker/deno/lib/workflow_definitions.ts`, spec `npmAudit`) passed unchanged
-npm exposure on a pull request but never filed it as a tracking issue, because
-it had no `track` job. The `cargo-audit` template did. This PR:
+The fleet `npm-audit` workflow template's scheduled `track` job
+(`worker/deno/lib/workflow_definitions.ts`, spec `npmAudit`) recorded only the
+GHSA id as an advisory alias, because npm audit reports no CVE id
+(`docs/ADVISORY-LIFECYCLE.md` said so). Criterion 2 asks for CVE/GHSA/RUSTSEC
+aliases. This PR:
 
-- adds a schedule-only `track` job to the npm template, the only job with a
-  write scope (`issues: write`). It scans `package-lock.json` with
-  `npm audit --json --package-lock-only --audit-level=low` and files, updates,
-  promotes and closes one issue per GHSA advisory and package
-  (`vibe-advisory-track` marker, key `npm:<package>`);
-- moves the issue reconciliation out of the Cargo template into one shared
-  helper, `advisoryTrackingIssues(ecosystem, promoteComment)`, which both
-  templates call. Cargo issue bodies are unchanged;
-- moves the shared test doubles into `worker/deno/tests/support/`
-  (`fake_gh_issues.ts`, and the `track_harness.ts` harness both template tests
-  now use);
-- documents the job in `docs/ADVISORY-LIFECYCLE.md`.
+- looks up every advisory in the GitHub advisory database
+  (`gh api advisories/<GHSA>`), not only those with a candidate fix, and reads
+  its `cve_id` (null, or a string matching `^CVE-[0-9]{4}-[0-9]{4,7}$`);
+- records the CVE id beside the GHSA id in the tracking marker's `aliases` and
+  the `- Advisory aliases:` line, and adds a `- CVE id:` line (the id, "none
+  assigned in the GitHub advisory database", or "unknown (the GitHub advisory
+  database did not answer)");
+- makes an advisory whose record does not answer, is unreadable, or carries a
+  missing or unsafe `cve_id` `unknown`, whatever its fix state: the issue is
+  created if absent, an existing one is left as it is, and the run fails;
+- updates `docs/ADVISORY-LIFECYCLE.md`.
 
-Several criteria stay partial (see below). Part of #5717.
+The other criteria stay partial (see below). Part of #5717.
 
 ## Spec
 
 ### Intent and Rationale
 
-- Criterion 2/3 asks that exposure a PR passes as unchanged is still tracked;
-  npm fleet repositories had no tracker. Extending the existing Cargo tracker,
-  rather than writing a second one, keeps one owner for the reconciliation.
-- The fix state starts from npm audit's structured `fixAvailable` field, not
-  from free text, and an npm-reported fix is promoted only after its suitability
-  is checked, as the Cargo job checks the crates.io index (PR #5898 review).
+- npm issues could not be matched to CVE-keyed reports. The GitHub advisory
+  database is already queried by this job for patched versions, so reading
+  `cve_id` from the same record adds no new source or permission.
 
 ### Essential Design Decisions
 
-- `fixAvailable: true`, or a fix object that is not semver-major, is only a
-  candidate. It is `actionable` only when it moves the vulnerable package itself
-  (or is `true` for a package whose `effects` list is empty: npm also reports
-  `true` when only an installed parent can move, so a non-empty `effects` list
-  makes it a parent move, and a missing or unreadable one is `unknown`) **and**
-  a patched version the advisory names (`gh api advisories/<GHSA>`,
-  `first_patched_version`, npm entries for that package) is published and not
-  deprecated in the npm registry (abbreviated metadata) and is semver-compatible
-  with every affected resolved version, with the same compatibility rule as the
-  Cargo job. It is `deferred` when the candidate moves only another package (a
-  parent release no advisory names, whose age the workflow cannot read: unknown
-  evidence grants no exemption), the advisory names no patched version, or no
-  named patched version is published, non-deprecated and compatible. It is
-  `unknown` (the run fails; an existing issue is left as it is) when the
-  advisory or registry lookup does not answer, is unreadable, or names a version
-  the workflow cannot read. A semver-major-only fix or `false` stays `deferred`;
-  an unreadable `fixAvailable` stays `unknown`.
-- An actionable npm issue states that the repair adopts the advisory-named
-  release straight away, without waiting for the minimum dependency age (the
-  #5878 rule in `SECURITY.md`); the job does not apply the exemption itself.
-  `false` is worded as "npm audit found no fix it can apply to the current
-  tree", not as "no fix exists".
-- Every value written into an issue (GHSA id, package, versions, severity,
-  range) is allow-listed first; a value outside it fails the run and changes no
-  issue.
+- An unanswered advisory lookup now fails the run for a `deferred` (no-fix)
+  advisory too, rather than writing an issue without its CVE alias: "errors fail
+  closed" (criterion 1) and "do not call unknown status no-fix" (criterion 3). A
+  GitHub advisory database outage therefore fails the weekly scheduled run; pull
+  request checks are not affected.
+- Existing GHSA-only issues are matched by key and the shared GHSA alias, so
+  they are updated in place to gain the CVE alias; no duplicate is filed and no
+  promotion comment is posted.
+- The CVE value is allow-listed before it reaches the HTML-comment marker; a
+  value outside the pattern makes the advisory unknown.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@f175cb83be3c — since
-  2026-12-01T18:58:25Z (issue opened) — 7 overlapping, 0 cited by an owner, 3
+- Intent revalidation: review — reviewed main@33c98de47819 — since
+  2026-12-01T18:58:25Z (issue opened) — 8 overlapping, 0 cited by an owner, 3
   delivered by this issue — INCOMPLETE. **Classification: partially
-  superseded**: #5765, #5805, #5886 and the npm non-regression PR delivered
-  earlier parts; #5752/#5755 (Issue #5751) moved minimum age to selection. No
-  listed commit contradicts this change. `notify_audit_failure.ts` and
-  `quarantine_exemption.ts` were not checked by the record; this diff touches
-  neither.
-- No owner comment sets a numerical remediation deadline, so the issue body says
-  "none defined by this workflow".
-- The Spec and Standards reviewers ran on `claude-opus-5-5` against the diff;
-  their findings were fixed in commit 43224ebe34. The pre-PR verifier then found
-  that the npm issue text contradicted the #5878 rule. A fresh spec reviewer
-  checked the rewording against `SECURITY.md` and returned "correct".
+  superseded**: #5765, #5805, #5886 and later PRs for this issue delivered
+  earlier parts; #5752/#5755 (Issue #5751) moved minimum age to selection. The
+  listed commits were judged from their subjects and the head code, not re-read
+  one by one through the API in this run; none touches the npm track step's
+  alias handling. `notify_audit_failure.ts` and `quarantine_exemption.ts` were
+  not checked by the record; this diff touches neither.
+- The real record for GHSA-xvch-5gv4-984h (minimist) has `cve_id`
+  `CVE-2021-44906`; the tests use that pair.
+- Both reviewers were first dispatched on the Fable model and refused with HTTP
+  429 ("You've reached your Fable limit"); they ran on Opus.
 
 ## Evidence
 
@@ -84,14 +65,13 @@ Backend workflow-template, test and docs change; no UI files.
 
 ```mermaid
 flowchart TD
-    S[schedule] --> T["track job: npm audit --json --package-lock-only"]
-    T -->|"exit not 0/1, unreadable, unsafe value, no lockfile"| F["fail; no issue changed"]
-    T --> G["groups per GHSA + package<br/>candidate fix from fixAvailable"]
-    G --> L["advisory lookup (gh api) + npm registry lookup"]
-    L -->|"no answer: unknown, run fails"| R
-    L -->|"suitable: actionable; none yet: deferred"| R
-    R["advisoryTrackingIssues('npm', ...)<br/>shared with cargo-audit"]
-    R --> I["create / update / promote / close-duplicate / close-resolved"]
+    G["groups per GHSA + package"] --> A["gh api advisories/GHSA (every advisory)"]
+    A -->|"no answer, unreadable, bad cve_id"| U["unknown: issue created if absent,<br/>existing left as is, run fails"]
+    A -->|"cve_id string"| C["aliases = GHSA, CVE<br/>- CVE id: CVE-…"]
+    A -->|"cve_id null"| N["aliases = GHSA<br/>- CVE id: none assigned"]
+    C --> R["advisoryTrackingIssues('npm', …)"]
+    N --> R
+    R --> I["create / update in place / promote / close"]
 ```
 
 ## Acceptance Criteria
@@ -100,123 +80,88 @@ flowchart TD
 
 - **partial** — Use complete inventories and fresh advisory data on every
   release-bound non-draft PR (unchanged lockfiles included) — evidence:
-  `worker/deno/tests/npm_audit_track_5717_test.ts` — reviewer: partial — reason:
-  this diff adds only the scheduled npm side (structured output, fail-closed
-  scan errors); nested npm lockfiles and a Deno fleet template are still
-  outstanding.
+  `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: a deferred npm advisory whose record does not answer is unknown and fails the run`
+  — reviewer: partial — reason: this diff only makes an unreadable advisory
+  record fail the scheduled npm job; nested npm lockfiles and a Deno fleet
+  template are still outstanding.
 - **partial** — File/reconcile one deduplicated issue per canonical upstream
   advisory and affected dependency in each affected repo — evidence:
-  `worker/deno/tests/npm_audit_track_5717_test.ts` — reviewer: partial — reason:
-  npm now files per GHSA and package, low and moderate included; the verified
-  fixed version (the advisory-named, published, non-deprecated, compatible
-  release) is now recorded in the actionable issue's fix note, but CVE aliases,
-  exposure, fix-availability date and a public/private split are not recorded
-  for npm, and the Dependabot feed still files its own issues.
+  `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: an npm advisory's CVE id is recorded as an alias`;
+  `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: an existing GHSA-only npm issue is updated in place when the CVE id appears`
+  — reviewer: partial — reason: npm now aliases GHSA and CVE ids and keeps one
+  issue when the CVE appears; exposure, fix-availability date and a
+  public/private split are not recorded for npm, and cross-feed aliasing with
+  the Dependabot feed is not done.
 - **partial** — No available fix: report and create/update tracked issue, keep
   it open, defer repair execution with a recheck date — evidence:
-  `worker/deno/tests/npm_audit_track_5717_test.ts` — reviewer: partial — reason:
-  deferred, promote-same-issue and close-on-fresh-scan exist for npm; there is
-  no explicit recheck date and no active-exploitation escalation.
+  `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: a deferred npm advisory whose record does not answer is unknown and fails the run`
+  — reviewer: partial — reason: an unanswered lookup is no longer reported as
+  no-fix; the npm job still has no explicit recheck date and no
+  active-exploitation escalation.
 - **partial** — Tests: repeated observations dedup, cross-feed aliases,
   unfixable finding passes advisory qualification but files issue — evidence:
-  `worker/deno/tests/npm_audit_track_5717_test.ts` — reviewer: partial — reason:
-  dedup, promotion, unknown, malformed, empty and failed scans, closing and
-  permissions are tested for npm; cross-feed aliases, concurrent filing,
-  deadline transition and fleet-repository demonstration are not.
+  `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: an unsafe or missing cve_id makes the advisory unreadable and unknown`
+  — reviewer: partial — reason: alias dedup and malformed or unavailable
+  advisory records are tested for npm; concurrent filing, deadline transition
+  and the fleet-repository demonstration are not.
 - **partial** — A published patched version is not necessarily a suitable fix —
-  evidence: `worker/deno/tests/npm_audit_track_5717_test.ts` — reviewer: missing
-  — reason: the npm job now promotes only when an advisory-named patched version
-  is published, non-deprecated and compatible, defers a fix that moves only a
-  parent release no advisory names, and records unknown when a lookup fails (PR
-  #5898 review). npm still records no publication time or earliest eligibility
-  for a deferred parent release.
+  evidence: `worker/deno/lib/workflow_definitions.ts` — reviewer: partial —
+  reason: suitability logic is unchanged here (it now reads the record's
+  `vulns`); npm still records no publication time or earliest eligibility for a
+  deferred parent release.
 - **missing** — First reconcile the standards and agree any numerical
   remediation deadlines with the owner — reviewer: missing — reason: no owner
-  comment sets a deadline, and none is invented.
+  comment sets a deadline, and none is invented; the issue body still says "none
+  defined by this workflow".
 - **partial** — Non-regression qualification is mandatory, not merely a
   recommendation — evidence: `worker/deno/tests/npm_audit_template_5717_test.ts`
-  (earlier PR) — reviewer: missing — reason: npm non-regression shipped in an
-  earlier PR; this diff adds tracking of the unchanged exposure it passes. A
-  too-young newly introduced npm version is still not failed.
+  (earlier PR) — reviewer: missing — reason: this diff does not touch PR
+  qualification; npm non-regression shipped earlier, and a too-young newly
+  introduced npm version is still not failed.
 - **partial** — Superseding owner clarification — 9 December 2026 (#5878) —
   evidence: `worker/deno/lib/workflow_definitions.ts` — reviewer: met — reason:
-  the npm job does not apply the exemption itself: its issue body and promotion
-  comment say the repair adopts the advisory-named release straight away
-  (`workflow_definitions.ts`, verified through `quarantine_exemption.ts`), and
-  the advisory lifecycle is reused; the Deno native-resolver limitation is not
-  addressed here.
+  the advisory-named fix path through `quarantine_exemption.ts` is unchanged and
+  not regressed; the Deno native-resolver limitation is not addressed here.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — a stub mirrors the real callee's contract: the fake `npm`
-  ignored the lockfile and cited no source — evidence:
-  `worker/deno/tests/npm_audit_track_5717_test.ts:58` — reason: fixed in this
-  diff
-- **violation** — "only job with `issues: write`" was documented but not
-  validated — evidence: `worker/deno/tests/npm_audit_template_5717_test.ts:668`
-  — reason: fixed in this diff
-- **violation** — the edited read-only test lost its every-job loop — evidence:
-  `worker/deno/tests/npm_audit_template_5717_test.ts:669` — reason: fixed in
-  this diff
-- **violation** — the unsafe-range refusal test did not assert the refusal —
-  evidence: `worker/deno/tests/npm_audit_track_5717_test.ts:401` — reason: fixed
-  in this diff
-- **violation** — three allow-list refusal reasons had no test — evidence:
-  `worker/deno/lib/workflow_definitions.ts:1469` — reason: fixed in this diff
-- **violation** — an unreachable "entries disagree" branch — evidence:
-  `worker/deno/lib/workflow_definitions.ts:1467` — reason: fixed in this diff
-- **violation** — the track test harness was copied rather than shared —
-  evidence: `worker/deno/tests/npm_audit_track_5717_test.ts:70` — reason: fixed
-  in this diff
-- **clean** — Australian English; named tests exist; no fixed `/tmp` paths; DRY
-  reconciliation with one owner; fail-loud scan errors; failure-reason tests
-  assert the cause; least-privilege permissions; docs match code; insertion
-  points. Review-enforced rules checked: dummy and "how" tests, re-implemented
-  helpers, documentation-drift scoping (not applicable).
+- **clean** — no violations. Checked: edited expectations still go red without
+  the change (`worker/deno/tests/npm_audit_track_5717_test.ts:215`, `:617`,
+  `:625`, `:633`); a missing `cve_id` key is rejected, not read as none; refusal
+  tests have a valid positive control; the CVE value is allow-listed before it
+  reaches the marker; the new precondition (every advisory looked up) does not
+  stop existing tests short; the persisted marker shape change has an
+  in-place-update test; docs updated with no old wording left; Australian
+  English. Review-enforced rules checked: dummy and "how" tests,
+  over-engineering, documentation-drift tests (none added).
 
 ## Test Plan
 
-- New `worker/deno/tests/npm_audit_track_5717_test.ts`: runs the rendered npm
-  `Track advisories` step under bash with a fake `npm` (refuses without
-  `package-lock.json`, mirrors npm's documented exit contract) and the shared
-  fake `gh` (issues, and `gh api advisories/<id>`) and a fake `curl` serving the
-  npm registry's abbreviated metadata. Covers no-fix creation and dedup,
-  promotion of the same issue with one comment, `fixAvailable: true`,
-  semver-major, unknown fix, several advisories, closing a resolved advisory and
-  a duplicate, failed scan, registry error, missing lockfile or manifest, and
-  the allow-list refusals for an unsafe range, GHSA id, version and severity
-  (each asserting the refusal message, with the unmodified fixture as the
-  positive control). The promotion and `fixAvailable: true` tests pin the full
-  issue-body and promotion-comment text that states the #5878 rule. Suitability
-  tests (PR #5898 review): a parent bump no advisory names stays deferred with
-  no promotion comment (positive control: the same advisory and registry promote
-  a fix that moves the vulnerable package); `fixAvailable: true` with an empty
-  `effects` list is promoted, with a non-empty one stays deferred, and with a
-  missing or unreadable one is unknown; a patched version that is unpublished,
-  deprecated, in another major or absent is deferred; an advisory 404, a record
-  missing `first_patched_version`, a record for another id, an advisory listing
-  only another ecosystem, an unreadable patched version and a registry 404 are
-  each unknown, fail the run and leave an existing issue as it is. The advisory
-  and registry records are synthetic, shaped as the documented responses.
-- New `worker/deno/tests/support/track_harness.ts` and `fake_gh_issues.ts`:
-  shared doubles; `worker/deno/tests/cargo_audit_template_5717_test.ts` now
-  obtains its harness from them, with no assertion changed.
-- `worker/deno/tests/npm_audit_template_5717_test.ts`: "template checks out the
-  base for pull requests and is read-only" keeps its every-job read-only loop
-  for every job except `track` (obsolete only for `track`, which the issue's
-  scheduled issue writer needs) and asserts `track` is schedule-only with
-  `{contents: read, issues: write}`. New "track is the only job with a write
-  scope" asserts it, with a negative copy whose extra writer is reported.
-- After the PR #5898 review fix, on this head: `deno test -A` over
-  `npm_audit_track_5717_test.ts`, `npm_audit_template_5717_test.ts` and
-  `cargo_audit_template_5717_test.ts` gave 76 passed, 0 failed; the 21 test
-  files that import `workflow_definitions.ts` gave 664 passed, 0 failed;
-  `deno fmt --check`, `deno lint` and `deno check` on the changed files and
-  markdownlint on the changed Markdown were clean. The Cargo job is unchanged.
-- `./quality.sh < /dev/null` ran earlier, on commit becaabe696 (before the PR
-  #5898 review fix, so it does not cover it; the full gate was not re-run) and
-  passed: every stage, including the deno unit tests, deno lint, type check and
-  fmt, semgrep, gitleaks, markdownlint, mermaid and workflow hygiene, passed;
-  config integration and checkov were skipped by the gate itself.
+- `worker/deno/tests/npm_audit_track_5717_test.ts`, four new tests:
+  - "an npm advisory's CVE id is recorded as an alias": `CVE-2021-44906` appears
+    in the marker's aliases, the `- Advisory aliases:` line and `- CVE id:`.
+  - "an existing GHSA-only npm issue is updated in place when the CVE id
+    appears": same issue number, one issue, no comment; a third run changes
+    nothing.
+  - "a deferred npm advisory whose record does not answer is unknown and fails
+    the run": exit 1, the warning naming the id and the final unknown error,
+    state `unknown`, `- CVE id: unknown (…)`; positive control: the served
+    record gives exit 0 and `deferred`.
+  - "an unsafe or missing cve_id makes the advisory unreadable and unknown": an
+    unsafe string (`CVE-2021-1" --> x`), a numeric value and a missing key each
+    fail the run; the valid record is the positive control.
+- Edited existing expectations in the same file: the fixture's advisory record
+  now carries `cve_id: null`, as the real API always does. The no-fix dedup
+  test's full body gains the `- CVE id: none assigned …` line (the `First seen`
+  index moves from 8 to 9); every other line it asserted is kept. The three
+  lookup-failure cases (404, no `first_patched_version`, another id) expect the
+  reworded note "…did not answer, so the advisory's aliases and fix cannot be
+  verified"; their exit-code, state and unchanged-issue assertions are kept.
+- `deno test --allow-all` over `worker/deno/tests/npm_audit_track_5717_test.ts`,
+  `worker/deno/tests/npm_audit_template_5717_test.ts` and the five other tests
+  that render the npm-audit template: 296 passed, 0 failed (executor run on the
+  committed change).
+- `./quality.sh < /dev/null` on `b580833ce4`: **PASSED (with skipped checks)**;
+  config integration and checkov were skipped on this host.
