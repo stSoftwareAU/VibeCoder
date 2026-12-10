@@ -188,37 +188,40 @@ Behaviour of each job:
   `package.json` is missing, the scan exits other than 0 or 1, or the result is
   unreadable. It files one issue per GHSA advisory and package under the same
   `vibe-advisory-track` marker, with key `npm:<package>` (aliases are the GHSA
-  id only, since npm audit reports no CVE id), recording the affected resolved
-  versions from the lockfile, the severity, the vulnerable range and the
-  advisory URL. Any value outside an allow-list fails the run and changes no
-  issue. Later runs update the same issue, close a duplicate into the oldest,
-  and close an issue whose advisory is no longer reported. The fix assessment
-  starts from npm audit's `fixAvailable`, which only nominates a candidate:
-  `true`, or a fix that is not semver-major, and the candidate becomes
-  `actionable` (with one promotion comment) only after its suitability is
-  checked. The job reads the advisory's patched versions for the npm package
-  from the GitHub advisory database (`gh api advisories/<GHSA id>`,
-  `first_patched_version`) and the package's published, non-deprecated versions
-  from the npm registry (abbreviated metadata), and requires a patched version
-  the advisory names that is published, not deprecated and semver-compatible
-  with every affected resolved version (the Cargo job's compatibility rule).
-  Such an advisory-named fix is not held back by the minimum dependency age
-  (Issue #5878): the issue body and the promotion comment say the repair adopts
-  it straight away, verified through `quarantine_exemption.ts`. A candidate that
-  moves only another package (a parent release that no advisory names, whose age
-  the workflow cannot read) is `deferred`; so is `true` for a package whose
-  `effects` list in npm audit is not empty, because npm reports `true` there
-  when only an installed parent can move (an `effects` list that is missing or
-  not a list of strings makes it `unknown`), as is an advisory that names no
-  patched version or none that is published, non-deprecated and compatible. The
-  issue stays open until a fresh scan of the default branch no longer reports
-  it. A semver-major-only fix or `false` (npm found no fix it can apply to the
-  current tree, though a patched release may exist behind a parent's version
-  range) is also `deferred`. Anything else is `unknown`: an unreadable fix
-  availability, an advisory or registry lookup that does not answer or is
-  unreadable, or a version this workflow cannot read. `unknown` creates an
-  absent issue, leaves an existing one as it is and fails the run. It trusts
-  only issues by `app/github-actions`, `github-actions[bot]` or
+  id plus the advisory's CVE id, read from the GitHub advisory database since
+  npm audit reports none; an existing GHSA-only issue is matched by key and
+  updated in place), recording the affected resolved versions from the lockfile,
+  the severity, the vulnerable range and the advisory URL. Any value outside an
+  allow-list fails the run and changes no issue. Later runs update the same
+  issue, close a duplicate into the oldest, and close an issue whose advisory is
+  no longer reported. The fix assessment starts from npm audit's `fixAvailable`,
+  which only nominates a candidate: `true`, or a fix that is not semver-major,
+  and the candidate becomes `actionable` (with one promotion comment) only after
+  its suitability is checked. The job looks up every advisory in the GitHub
+  advisory database (`gh api advisories/<GHSA id>`) for its `cve_id` (a CVE id
+  or none) and reads the advisory's patched versions for the npm package
+  (`first_patched_version`), and reads the package's published, non-deprecated
+  versions from the npm registry (abbreviated metadata), and requires a patched
+  version the advisory names that is published, not deprecated and
+  semver-compatible with every affected resolved version (the Cargo job's
+  compatibility rule). Such an advisory-named fix is not held back by the
+  minimum dependency age (Issue #5878): the issue body and the promotion comment
+  say the repair adopts it straight away, verified through
+  `quarantine_exemption.ts`. A candidate that moves only another package (a
+  parent release that no advisory names, whose age the workflow cannot read) is
+  `deferred`; so is `true` for a package whose `effects` list in npm audit is
+  not empty, because npm reports `true` there when only an installed parent can
+  move (an `effects` list that is missing or not a list of strings makes it
+  `unknown`), as is an advisory that names no patched version or none that is
+  published, non-deprecated and compatible. The issue stays open until a fresh
+  scan of the default branch no longer reports it. A semver-major-only fix or
+  `false` (npm found no fix it can apply to the current tree, though a patched
+  release may exist behind a parent's version range) is also `deferred`.
+  Anything else is `unknown`: an unreadable fix availability, an advisory lookup
+  (for any advisory, whatever its fix state) or a registry lookup that does not
+  answer or is unreadable, or a version this workflow cannot read. `unknown`
+  creates an absent issue, leaves an existing one as it is and fails the run. It
+  trusts only issues by `app/github-actions`, `github-actions[bot]` or
   `github-actions`, names no remediation deadline, and tracks a newly disclosed
   advisory at the next scheduled run (weekly). The reconciliation (marker
   parsing, create, update, promote, close) is one shared helper,
