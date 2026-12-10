@@ -13,8 +13,9 @@
  * drops the rule fails in CI.
  */
 
-import { assertEquals, assertStringIncludes } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { loadPrompt } from "../lib/prompt_manager.ts";
+import { getLabelByName } from "../setup/label_definitions.ts";
 
 const PROMPTS_DIR = new URL("../../../prompts", import.meta.url).pathname;
 
@@ -29,12 +30,12 @@ function lower(text: string): string {
   return text.toLowerCase();
 }
 
-Deno.test("pr_feedback - requires every change-request finding to end fixed or rebutted", async () => {
+Deno.test("pr_feedback - requires every change-request finding to end fixed, rebutted or split out", async () => {
   const body = lower(await load("pr_feedback"));
 
   for (
     const required of [
-      "every change-request finding ends fixed or rebutted",
+      "every change-request finding ends fixed, rebutted or split out",
       "commit pushed to this pr's branch",
       "rebutted",
       "known limitation",
@@ -43,6 +44,22 @@ Deno.test("pr_feedback - requires every change-request finding to end fixed or r
     ]
   ) {
     assertStringIncludes(body, required);
+  }
+
+  const rule =
+    "**every change-request finding ends fixed, rebutted or split out.**";
+  const from = body.indexOf(rule);
+  assert(from >= 0, "the finding-resolution rule paragraph is missing");
+  const end = body.indexOf("\n\n", from);
+  const paragraph = body.slice(from, end < 0 ? undefined : end);
+  const idle = getLabelByName("idle-task")!.name.toLowerCase();
+  for (
+    const required of [
+      `gh issue create --label ${idle}`,
+      "link it in `.pr_response_message`",
+    ]
+  ) {
+    assertStringIncludes(paragraph, required);
   }
 });
 

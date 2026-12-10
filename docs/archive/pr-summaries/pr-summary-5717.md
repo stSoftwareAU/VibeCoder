@@ -1,215 +1,302 @@
-# PR Summary — Issue #5717: one emergency path for advisory fix suitability
+# PR Summary — Issue #5717: fleet npm-audit template fails only on new advisory exposure
 
 ## Summary
 
-`assessFixSuitability` had an optional `exception` input (`SecurityException`:
-scope, `authorisedBy`, `evidenceUrl`) that returned
-`via:
-"authorised-exception"`. No production code ever passed it. Only tests
-read it, and `docs/ADVISORY-LIFECYCLE.md` said no command could grant one. It
-was a second, unreachable emergency path beside the documented one.
+On a pull request, the fleet `npm-audit` workflow template
+(`worker/deno/lib/workflow_definitions.ts`, spec `npmAudit`) used to run a plain
+`npm audit --audit-level=high`. That had three effects:
 
-The documented emergency override is a maintainer-approved glob in the
-`deno.json` `minimumDependencyAge.exclude` list
-(`docs/security-advisory-triage.md`). That glob already reaches both advisory
-commands through `minimumAgeResolverFromConfig` as a 0-hour minimum.
-`advisory-qualify` reads it from the base checkout and `advisory-track` from the
-`deno.json` beside each lock. This PR makes that override the single emergency
-path:
+- It failed every pull request on advisory exposure the base branch already had.
+- It let new low and moderate exposure through.
+- It could not tell a registry error from findings.
 
-- **Code:** removed `SecurityException`, the `exception` field, `validException`
-  and the authorised-exception branch from
-  `worker/deno/lib/advisory_fix_suitability.ts`. `via` is now always
-  `"age-eligible"`. A comment-only fix in `advisory_qualify.ts`: the `config`
-  field doc now says the caller passes the base checkout's `deno.json`.
-- **Tests:** the owner asked for an "authorised emergency exception" regression
-  test. New tests run the override through the real qualify and track entry
-  points, with a negative control (a glob for another package). A suitability
-  test pins that a 0-hour minimum never makes an incompatible fix suitable.
-- **Docs:** `docs/ADVISORY-LIFECYCLE.md` drops the removed rule and explains the
-  single path. The triage runbook says to record the emergency rationale in the
-  PR and in `SECURITY.md`, not as a comment in `deno.json`. A comment would make
-  the gate fail closed, because the gate parses `deno.json` with strict
-  `JSON.parse`. The runbook also says to add the glob beside each affected lock,
-  and that only a compatible fix becomes suitable. Cargo has no per-crate
-  override.
+The owner's 3 December clarification makes non-regression qualification
+mandatory: an unchanged base exposure passes, and new or increased exposure, or
+an unknown scan result, fails. The Cargo template already worked that way. The
+npm template had not been changed.
 
-Earlier merged PRs #5765, #5782, #5794, #5795 and #5805 delivered the lifecycle,
-the tracker, non-regression qualification, the introduced-version check,
-yanked-pin retention and the alert-feed dedup. Criteria remain partial (see
-below).
+This PR changes the npm template:
 
-Part of #5717.
+- **Base checkout.** On a pull request it checks out the base commit into
+  `base/`, read-only and with `persist-credentials: false`.
+- **Fresh scans.** It scans the candidate `package-lock.json`, and the base one
+  when it exists, with `npm audit --json --package-lock-only --audit-level=low`.
+- **Exposure key.** Each finding is keyed on GHSA id, package, the version the
+  lockfile records, the install location, the scope (`prod` or `dev`, from the
+  lockfile's `dev`/`devOptional` flags) and each package that reaches that
+  install location, directly or transitively (every ancestor up to the root). A production package is keyed in both scopes, so a demotion
+  to development is reduced exposure and a promotion is new exposure. Each
+  package npm reports as exposed through a vulnerable dependency gets its own
+  key.
+- **Verdict.** The pull request fails on any key the base lacks, at any
+  severity. Unchanged exposure passes, and the step summary lists it as existing
+  exposure (not a clean scan).
+- **Fails closed** on each of these:
+  - a scan exit other than 0 or 1;
+  - npm's error JSON from a registry failure;
+  - exit 1 with no listed vulnerability;
+  - a finding with no install location, or with an empty `via` (no advisory);
+  - a finding at an install location no lockfile dependent resolves to;
+  - a finding whose version the lockfile does not record (including
+    `lockfileVersion` 1);
+  - a lockfile without a `package.json`. Without this guard npm would audit the
+    candidate in place of the base.
+- **Scheduled run** is unchanged: `npm audit --audit-level=high`.
+
+The verdict block (the `comm` comparison, the step summary and the failure) was
+a copy in the Cargo template. It now has one owner, `nonRegressionVerdict`,
+which both templates call. The Cargo template's rendered YAML is byte-for-byte
+unchanged.
+
+It also changes the secret-scanning config: `.github/gitleaks.toml` gains two
+exact-line regex exceptions for the historical advisory constants, for the
+reason given under Test Plan. There is no path allowlist.
+
+Several criteria remain partial (see below). Part of #5717.
 
 ## Spec
 
 ### Intent and Rationale
 
-- The owner's 2 December clarification asks to "reconcile existing emergency
-  override rules … preserve only explicitly authorised, scoped security
-  exceptions with evidence and normal reviews". The exclude glob is the
-  existing, documented, PR-reviewed rule. A second, test-only mechanism that no
-  command could reach was the thing to reconcile away.
-- Keeping one owner for the rule (`minimumAgeResolverFromConfig` feeding
-  `assessFixSuitability`) follows "Replacing a rule deletes the old one". It
-  also follows "Nothing exists only for a test to read".
+- This brings the npm fleet pattern onto the non-regression rule that
+  `advisory-qualify` and the Cargo template already follow, so an unrelated npm
+  pull request is no longer held by exposure the base branch already had. The
+  approach extends the existing template and does not add a new one.
+- The scan reads only the lockfile (`--package-lock-only`), so the base and the
+  candidate are audited the same way and no base install is needed.
 
 ### Essential Design Decisions
 
-- **The override is read only from trusted config.** The gate reads the base
-  checkout's `deno.json`, so a PR's own glob edit cannot qualify that PR. The
-  override applies only after it merges through normal review.
-- **The code cannot tell an emergency exclude from a routine one** (for example
-  the standing `npm:@stsoftware/*` internal exclude). Authorisation and evidence
-  rest on PR review and the runbook. The removed input checked an `https://`
-  evidence URL and a non-blank approver, but it was never reachable.
-- **Cargo has no per-crate emergency override.** The age flag applies to every
-  crate, so a too-young crate fix stays tracked as `too-young` until it ages. No
-  new override mechanism was invented.
+- **Exposure is keyed on the dependency graph, not only the install
+  location.** The review of the first push showed a key of version and node
+  passes a vulnerable package promoted from `devDependencies` to `dependencies`,
+  or given a new dependent, as unchanged, and the second review showed that
+  keying only the immediate dependents still passes a new package above an
+  existing dependent (root -> feature -> consumer -> minimist). The key
+  therefore adds the scope and every ancestor, resolved from the lockfile's
+  `packages` map by Node's lookup up the `node_modules` tree and followed
+  upward until no new package is found, so cycles end
+  (`NPM_AUDIT_KEYS_JQ`). A graph the lockfile cannot establish (no version, or
+  no dependent reaches the node) fails closed. A dependent that resolves to a
+  different nested copy is not a path to this one. Removing a path only drops
+  keys, so it is reduced exposure.
+  A dependent's own scope is taken from the node's `dev` flag, which npm
+  computes over the whole graph.
+- **Unchanged exposure passes even when npm reports `fixAvailable`.** The
+  canonical owner defines a `TrackedRisk` as "either no suitable fix exists, or
+  a suitable fix exists but policy defines no remediation deadline, so it is not
+  due" (`worker/deno/lib/advisory_lifecycle.ts:79-81`). The template follows
+  that rule. It judges neither minimum age nor fix suitability.
+- **The template gains no `track` job.** npm exposure is therefore not filed as
+  a tracking issue by the template, and criterion 2 stays partial for npm.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@7cf5824ccc06 — since
-  2026-12-01T18:58:25Z (issue opened) — 7 overlapping, 0 cited by an owner, 2
-  delivered by this issue — INCOMPLETE: `commands/notify_audit_failure.ts` is
-  not a file at that path on main and no commit since the issue was opened
-  touched it, so it was not checked. **Classification: partially superseded.**
-  #5765 and #5805 (this issue, merged) and #5752/#5755/#5858/#5869 (Issue #5751:
-  minimum age at selection) delivered earlier parts. The notifier lives at
-  `worker/deno/commands/notify_audit_failure.ts`, and this diff does not touch
-  it.
-- The previous attempt, #5852, was closed after merge conflicts. This branch was
-  cut fresh from `main` and does not reuse that work.
-- No owner comment on #5716 or #5717 supplies numerical remediation deadlines,
-  so none is added.
+- Intent revalidation: review — reviewed main@25a47e0cbeb3 — since
+  2026-12-01T18:58:25Z (issue opened) — 7 overlapping, 0 cited by an owner, 3
+  delivered by this issue — INCOMPLETE. **Classification: partially
+  superseded.**
+  - #5765, #5805 and #5886 (this issue) delivered earlier parts.
+  - #5752 and #5755 (Issue #5751) moved minimum age to selection time.
+  - The listed `CODING-STANDARDS.md` commits do not touch the npm template.
+  - The record checked neither `worker/deno/commands/notify_audit_failure.ts`
+    nor `worker/deno/lib/quarantine_exemption.ts`; this diff touches neither.
+  - No listed commit contradicts this change.
+- All the `*.audit.json` fixtures and `registry_error.json` are verbatim output
+  of `npm audit --json --package-lock-only` runs, captured in this run with npm
+  12.2.1 against lockfiles made by
+  `npm install --package-lock-only --ignore-scripts`.
+  - `registry_error.json` came from a run against an unreachable registry. That
+    run exited 1 and printed `{"message", "error"}` with no
+    `auditReportVersion`.
+  - The fake `npm` in the test mirrors npm's documented contract
+    (<https://docs.npmjs.com/cli/v10/commands/npm-audit>).
+- No owner comment sets a numerical remediation deadline, so none is added.
 
 ## Evidence
 
-Backend, tests and documentation only. There are no UI files.
+Backend template, test and docs change only; no UI files.
 
 ```mermaid
-flowchart LR
-    G["deno.json exclude glob<br/>(maintainer-approved, merged)"] --> R[minimumAgeResolverFromConfig]
-    R -->|0-hour minimum| S[assessFixSuitability]
-    S -->|compatible fix| A["suitable → tracking issue actionable"]
-    S -->|incompatible / unknown| N[stays incompatible / unknown]
-    X["removed: exception input<br/>(no production caller)"] -.-> S
+flowchart TD
+    PR[pull request] --> C["npm audit --json --package-lock-only<br/>candidate"]
+    PR --> B["npm audit --json --package-lock-only<br/>base (if base has a lockfile)"]
+    C --> V{readable report?<br/>versions in lockfile?}
+    B --> V
+    V -->|no| F1["fail closed (::error:: naming the cause)"]
+    V -->|yes| K["keys: GHSA package@version at node (scope) from ancestor<br/>package@version at node via dep (scope) from ancestor"]
+    K --> D{"nonRegressionVerdict:<br/>keys the base lacks?"}
+    D -->|none| P["pass; unchanged keys listed as existing exposure"]
+    D -->|some| F2["fail, naming only the new keys"]
 ```
+
+- I ran `worker/deno/tests/npm_audit_template_5717_test.ts` against main's
+  `workflow_definitions.ts`, keeping the test, and it failed
+  (`FAILED | 0 passed | 15 failed`) on the first push's 15 tests. At head the
+  file passes 22 of 22.
+- Mutation checks: removing `(.nodes | length > 0)` made "a finding with no node
+  fails closed" fail, and removing `(.via | length > 0)` makes "a finding with an
+  empty via fails closed" fail. Both clauses are in place.
+- The review's exposure cases are covered by behavioural tests:
+  `npm_audit_template_5717_test.ts::promoting a vulnerable package from development to production fails`,
+  `::a new dependent of an already-installed vulnerable package fails` and
+  `::a new path above an existing dependent of a vulnerable package fails`. Each
+  has unchanged-graph and reduced-exposure passing controls.
+- The executor rendered the `cargo-audit` and `npm-audit` templates before and
+  after the `nonRegressionVerdict` extraction. Both renders are identical.
+- Issue numbers this diff adds as provenance: #5717 (this issue).
 
 ## Acceptance Criteria
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
 - **partial** — Use complete inventories and fresh advisory data on every
-  release-bound non-draft PR (unchanged lockfiles included) — evidence:
-  `.github/workflows/advisory-qualification.yml` (earlier PRs) — reviewer: met —
-  reason: the reviewer spot-checked VibeCoder's own gate only. The reusable
-  fleet patterns are still not migrated: the Rust `cargo-audit` template in
-  `worker/deno/lib/workflow_definitions.ts` runs plain `cargo audit`.
+  release-bound non-draft PR (unchanged lockfiles included). Migrate VibeCoder's
+  own audit workflow and reusable fleet patterns — evidence:
+  `worker/deno/tests/npm_audit_template_5717_test.ts`,
+  `worker/deno/lib/workflow_definitions.ts` — reviewer: partial — reason:
+  - npm now gets a fresh structured scan of base and candidate that fails
+    closed.
+  - Still outstanding:
+    - the template audits only the root `package-lock.json`, not nested
+      lockfiles;
+    - its scheduled run stays at `--audit-level=high`;
+    - there is no Deno fleet audit template.
 - **partial** — File/reconcile one deduplicated issue per canonical upstream
   advisory and affected dependency in each affected repo — evidence:
-  `worker/deno/tests/advisory_track_test.ts::the emergency override in deno.json tracks a too-young fix as actionable; without it the issue is deferred`
-  — reviewer: met — reason: the reviewer spot-checked VibeCoder only. Dependabot
-  is still read for high and critical alerts only. The deadline field is a
-  placeholder, and an `alert-feed` issue filed before its tracking issue exists
-  is not reconciled.
+  `worker/deno/lib/advisory_track.ts` (earlier PRs) — reviewer: partial —
+  reason: tracking exists for OSV/Deno and the Cargo template's `track` job.
+  Still outstanding:
+  - the npm template has no `track` job;
+  - the Dependabot feed still files its own `alert-feed` issues.
 - **partial** — No available fix: report and create/update tracked issue, keep
   it open, defer repair execution with a recheck date — evidence:
-  `worker/deno/tests/advisory_track_test.ts::the emergency override in deno.json tracks a too-young fix as actionable; without it the issue is deferred`
-  — reviewer: met — reason: the reviewer judged only the slice this diff
-  touches. No safe removal or replacement is proposed, promotion sets no
-  remediation deadline, and exploitation escalation is text only.
+  `worker/deno/tests/advisory_lifecycle_test.ts` (earlier PRs) — reviewer:
+  partial — reason: defer, promote and close-on-fresh-evidence exist for OSV and
+  Cargo only, not for npm fleet repositories.
 - **partial** — Tests: repeated observations dedup, cross-feed aliases,
   unfixable finding passes advisory qualification but files issue — evidence:
-  `worker/deno/tests/advisory_qualify_test.ts::the emergency override in the base deno.json makes a too-young fix suitable; without it the fix is too young`
-  — reviewer: partial — reason: no deadline transition can be tested because
-  policy defines no deadline. There is no demonstration on a representative
-  Deno/Rust fleet repo.
+  `worker/deno/tests/npm_audit_template_5717_test.ts` — reviewer: partial —
+  reason: npm non-regression, malformed and empty-feed tests are added. There is
+  still no demonstration on VibeCoder or on a representative Deno/Rust fleet
+  repository.
 - **partial** — A published patched version is not necessarily a suitable fix —
-  evidence:
-  `worker/deno/tests/advisory_fix_suitability_test.ts::a 0-hour minimum, as an emergency exclude gives, never makes an incompatible patch suitable`,
-  `worker/deno/tests/advisory_qualify_test.ts::the emergency override in the base deno.json makes a too-young fix suitable; without it the fix is too young`
-  — reviewer: partial — reason: the authorised emergency exception now has one
-  path with command-level regression tests. Rust has no per-crate override, and
-  owner sign-off on removing the unreachable input is not recorded.
-- **partial** — First reconcile the standards and agree any numerical
-  remediation deadlines with the owner; then implement the scanner/lifecycle
-  against that single contract — evidence: `docs/ADVISORY-LIFECYCLE.md` —
-  reviewer: partial — reason: no owner comment agrees numerical deadlines, and
-  the contract defines none.
+  evidence: `worker/deno/tests/advisory_fix_suitability_test.ts` (earlier PRs) —
+  reviewer: partial — reason: suitability is judged for Deno and Cargo. The npm
+  template judges neither fix suitability nor minimum age, so a too-young newly
+  introduced npm version is not failed.
+- **missing** — First reconcile the standards and agree any numerical
+  remediation deadlines with the owner — reviewer: missing — reason: no owner
+  comment sets a numerical deadline, and none is invented. Per the reviewer,
+  `CODING-STANDARDS.md` states only the qualification rule, not a remediation
+  policy.
 - **partial** — Non-regression qualification is mandatory, not merely a
   recommendation — evidence:
-  `worker/deno/tests/advisory_qualify_test.ts::the emergency override in the base deno.json makes a too-young fix suitable; without it the fix is too young`
-  — reviewer: met — reason: the reviewer judged the slice this diff touches.
-  Qualification is enforced in VibeCoder's required `gate` only, not in the
-  fleet templates, and no unrelated fleet PR has been shown merging under it.
-- **unrequested** — removal of `SecurityException`, the `exception` input and
-  `via: "authorised-exception"` — reviewer: unrequested — reason: this is the
-  reconciliation of override rules the 2 December clarification asks for. The
-  input had no production caller, so no live behaviour changes. The reviewer
-  flagged it because the owner's agreement to collapse the two paths is not
-  recorded.
+  `worker/deno/tests/npm_audit_template_5717_test.ts::unchanged exposure passes as existing exposure`,
+  `worker/deno/tests/npm_audit_template_5717_test.ts::increased exposure fails naming only the new advisories`
+  — reviewer: partial — reason:
+  - Now met for npm, Deno and Cargo pull-request gates.
+  - Still outstanding:
+    - npm does not fail a too-young newly introduced version;
+    - "unrelated PRs merge while the issue stays open" is not demonstrated on a
+      fleet repository.
+- **partial** — Superseding owner clarification — 9 December 2026 (#5878) —
+  evidence: `worker/deno/lib/quarantine_exemption.ts` (earlier PRs) — reviewer:
+  partial — reason: the exemption is reused in VibeCoder's own commands. The
+  Deno native-resolver young-fix limitation the clarification names is not
+  addressed.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — the "compatible fixes only" guard lost its only test when the
-  exception tests were removed — evidence:
-  `worker/deno/tests/advisory_fix_suitability_test.ts` — reason: fixed in this
-  diff by "a 0-hour minimum, as an emergency exclude gives, never makes an
-  incompatible patch suitable".
-- **violation** — the runbook prose omitted the compatibility condition and
-  named a single `deno.json` — evidence: `docs/security-advisory-triage.md` —
-  reason: fixed in this diff. It now states the compatible-only condition and
-  "beside each lock", names both of this repository's `deno.json` files, and
-  says not to put a comment in `deno.json`.
-- **violation** — the PR summary at the head was the earlier PR's and
-  contradicted the diff — evidence:
-  `docs/archive/pr-summaries/pr-summary-5717.md` — reason: fixed in this diff;
-  this file replaces it.
-- **clean** — dead code fully removed with no remaining reference; no test-only
-  member added; the new tests assert outcomes (exact messages, stored marker
-  state) with discriminating fixtures; rule renumbering and back-references in
-  `docs/ADVISORY-LIFECYCLE.md`; no host state in tests; Australian English; no
-  workflow changed; no new issue numbers cited.
+- **violation** — DRY: one owner per rule; the non-regression verdict block was
+  copied from the Cargo template — evidence:
+  `worker/deno/lib/workflow_definitions.ts` — reason: fixed in this diff, by
+  extracting `nonRegressionVerdict`, which both templates call (renders
+  unchanged).
+- **violation** — A stub mirrors the real callee's contract; the fake `npm`
+  named no source — evidence:
+  `worker/deno/tests/npm_audit_template_5717_test.ts` — reason: fixed in this
+  diff. The header now links npm's `npm audit` documentation and states that the
+  fixtures are verbatim npm 12.2.1 output.
+- **violation** — The earlier summary for this issue contradicted the change —
+  evidence: `docs/archive/pr-summaries/pr-summary-5717.md` — reason: fixed in
+  this diff, which replaces the summary.
+- **clean** — Areas the reviewer checked and found compliant:
+  - Australian English;
+  - fail loud (`set -euo pipefail`, explicit checks inside command
+    substitutions, `::error::` naming the cause);
+  - least privilege (`contents: read`, base checkout without credentials, no
+    `pull_request_target`);
+  - each refusal test asserts its specific cause, with positive controls;
+  - temp directories via `Deno.makeTempDir`;
+  - no GNU-only shell forms;
+  - discriminating fixtures;
+  - no persisted-shape change;
+  - no hidden files staged.
+- **Departure from the reviewer:** it also raised that unchanged exposure with
+  `fixAvailable` passes untracked (`worker/deno/lib/workflow_definitions.ts`). I
+  did not treat that as a breach. The canonical qualification owner passes
+  unchanged exposure with a suitable fix because policy defines no deadline
+  (`worker/deno/lib/advisory_lifecycle.ts:79-81`), and the template follows it.
+  The missing npm `track` job is recorded as partial under criterion 2.
 
 ## Test Plan
 
-- Added
-  `worker/deno/tests/advisory_qualify_test.ts::the emergency override in the base deno.json makes a too-young fix suitable; without it the fix is too young`.
-  It runs the real `runAdvisoryQualify` three ways: without an exclude (a
-  too-young tracked risk), with `npm:lodash` excluded (a suitable fix), and with
-  another package excluded (too-young again).
-- Added
-  `worker/deno/tests/advisory_track_test.ts::the emergency override in deno.json tracks a too-young fix as actionable; without it the issue is deferred`.
-  The `harness` gained an optional `config` (default unchanged).
-- Added
-  `worker/deno/tests/advisory_fix_suitability_test.ts::a 0-hour minimum, as an emergency exclude gives, never makes an incompatible patch suitable`.
-- These three tests pin existing behaviour and are expected green on the base:
-  the exclude-to-0-hours mapping and the incompatible ordering already existed.
-  They guard the single path this PR makes canonical.
-- Removed tests, all for the deleted `exception` input, which is genuinely
-  removed functionality with no production caller:
-  - "an authorised exception makes a too-young patch suitable": the requirement
-    is now covered by the qualify and track tests above.
-  - "an exception for another scope or non-https evidence is ignored": the
-    wrong-scope case is covered by the qualify test's other-package glob. The
-    https check went with the input.
-  - "an exception never makes an incompatible patch suitable": replaced by the
-    0-hour incompatible test.
-- `deno task test:unit` on `advisory_fix_suitability_test.ts`,
-  `advisory_qualify_test.ts`, `advisory_track_test.ts`,
-  `advisory_lifecycle_test.ts`, `osv_advisory_scan_test.ts`,
-  `advisory_yanked_retention_test.ts` and `ci_fix_audit_in_pr_3116_test.ts`:
-  passed (183 and then 139 tests across two runs, 0 failed). After the review
-  fixes, the suitability and qualify files passed again (70 tests).
-- `markdownlint-cli2` on both edited docs: 0 issues.
-- `./quality.sh`: every stage up to the unit-test stage passed (completeness,
-  mermaid, markdownlint, semgrep, gitleaks, release-tag ruleset). The full
-  unit-test stage did not finish inside the 900 s bound I gave it.
-  <!-- vibe-quality-gate-skipped reason="the full unit-test stage did not finish within the 900 s bound this run allowed; the targeted suites above passed and the worker re-runs the gate before the PR is raised" -->
-
-Not done or not checked: the fleet template migration, numerical remediation
-deadlines (owner input needed), Dependabot low/medium feeding, alert-feed issue
-adoption, and the full unit-test stage of `./quality.sh`.
+- New `worker/deno/tests/npm_audit_template_5717_test.ts` (22 tests). It runs
+  the rendered "Audit dependencies" step under bash with a fake `npm`, fed by
+  real fixtures in `worker/deno/tests/fixtures/npm_audit/`. The tests cover:
+  - unchanged, new, increased and reduced exposure;
+  - a new dependent through a vulnerable dependency, with a same-dependent
+    positive control;
+  - a new version of an affected package;
+  - promotion from development to production (fails), with demotion and
+    unchanged-development controls (pass);
+  - a new dependent of an already-installed vulnerable package (fails), with
+    unchanged and dropped-dependent controls (pass);
+  - a new package above an existing dependent of a vulnerable package (fails),
+    with unchanged-graph and removed-path controls (pass);
+  - a dependent that resolves to a different nested copy (passes);
+  - a finding at a node no dependent reaches (fails closed);
+  - a finding with an empty `via` (fails closed, against a clean report that
+    passes);
+  - no base lockfile;
+  - a registry error on either side;
+  - exit 1 with no vulnerabilities, and exit 3;
+  - a node missing from the lockfile, a finding with no node, and no candidate
+    lockfile;
+  - a base lockfile without `package.json`, with a positive control;
+  - the unchanged scheduled run;
+  - the read-only base checkout.
+- No existing test was edited.
+  `worker/deno/tests/cargo_audit_template_5717_test.ts` still passes unchanged
+  after the `nonRegressionVerdict` extraction. The verdict wording
+  "package version, install location, scope and dependency path" replaces
+  "package version and install location" in the npm step summary, and the
+  first-push test constant that quotes it was updated in step; that test is this
+  PR's own, so no base behaviour is replaced.
+- At head:
+  `deno test -A tests/npm_audit_template_5717_test.ts tests/cargo_audit_template_5717_test.ts tests/audit_template_ready_for_review_5717_test.ts tests/workflow_definitions_test.ts tests/workflow_template_audit_conformance_test.ts tests/issue_4683_cargo_install_pins_test.ts`
+  gave `ok | 168 passed | 0 failed`. `deno lint`, `deno fmt --check` and
+  `deno check .` pass.
+- **Secret-scanning config change.** This PR changes `.github/gitleaks.toml`. It
+  appends #5717 to the top-level allowlist description and adds two regex
+  exceptions to the existing `[allowlist]`, each matching only one exact
+  declaration (`const MINIMIST_KEY =` followed by its advisory string, and
+  `const LODASH_KEY = ...`) in commit 25080d4adc, which is in the PR range.
+  - Why: that commit carries `MINIMIST_KEY` and `LODASH_KEY`, each holding a
+    public GHSA id, `package@version` and an install path, not a credential.
+    gitleaks flags both as `generic-api-key` on name and entropy alone. At head
+    the constants are named `*_EXPOSURE` and nothing in the tree is flagged, but
+    the range scan still reads 25080d4adc.
+  - There is no path allowlist: the whole-file exception from the first push is
+    removed, so other values in the test file stay scanned.
+- `gitleaks git --config .github/gitleaks.toml --log-opts=main..HEAD` (gitleaks
+  8.30.1) at the working tree: `no leaks found`. Without the two regexes it
+  reports 2 leaks, both `generic-api-key` in 25080d4adc at
+  `worker/deno/tests/npm_audit_template_5717_test.ts:167` and `:169`. Control: a
+  commit adding a synthetic `ghp_` token to that same test file, scanned with
+  this config, still reports `leaks found: 1`.
+- `./quality.sh` was not re-run as a whole after this round; the checks above
+  were run individually.

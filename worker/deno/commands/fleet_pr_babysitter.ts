@@ -27,7 +27,11 @@ import { loadConfig } from "../lib/config.ts";
 import { atomicWrite } from "../lib/file_utils.ts";
 import { fingerprintWorkerReviewPolicy } from "../lib/pr_completion_report.ts";
 import { fnv1a64Hex } from "../lib/auto_fix_attempt_tracker.ts";
-import { reviewRepairFindings } from "../lib/earlier_findings.ts";
+import {
+  PERSISTENT_FINDING_REVIEWS,
+  persistentEarlierFindings,
+  reviewRepairFindings,
+} from "../lib/earlier_findings.ts";
 import {
   appendPrDiscoveryEvent,
   reportHostId,
@@ -41,10 +45,9 @@ import { runGhCommand } from "../lib/github.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
 import {
   assessRepairDelta,
-  dismissStaleApprovalsAfterRepair,
+  dismissStaleApprovalsWithRetry,
   failedClosedAssessment,
 } from "../lib/repair_delta_review.ts";
-import { retryWithBackoff } from "../lib/retry.ts";
 import {
   trialMergeAtReviewedHead,
   trialMergeDeliveredFixCheck,
@@ -793,6 +796,98 @@ async function readRequestedReviews(
     throw new Error("Invalid review response");
   }
   return requestedReviews(pages.flat());
+}
+
+/** Marks the comment the no-progress breaker posts; one per head. */
+export const PERSISTENT_FINDING_HOLD_MARKER =
+  "<!-- vibe-babysitter-persistent-finding-hold";
+
+/**
+ * No-progress breaker. A push resets the substantive-attempt cap, so a
+ * finding the worker cannot resolve (blocked on another issue, an owner
+ * decision, scope it cannot reach) used to loop forever: partial push, the
+ * same finding carried forward, another repair run. When any original finding
+ * has been carried forward in PERSISTENT_FINDING_REVIEWS reviews, label the PR
+ * needs-human (which `reason()` already skips), say why once, and stop.
+ *
+ * A person who removes the label gets one more repair round on that head; the
+ * hold returns only if a later review still carries the finding.
+ *
+ * Returns true when the PR is held.
+ */
+export async function holdPersistentFindings(
+  repo: string,
+  prNumber: number,
+  head: string,
+  gh: (args: string[]) => Promise<string>,
+): Promise<boolean> {
+  const reviews = JSON.parse(
+    await gh([
+      "api",
+      `repos/${repo}/pulls/${prNumber}/reviews`,
+      "--paginate",
+      "--slurp",
+    ]),
+  );
+  if (!Array.isArray(reviews) || !reviews.every(Array.isArray)) {
+    throw new Error("Invalid review response");
+  }
+  const stuck = persistentEarlierFindings(reviews.flat() as Review[]);
+  if (stuck.length === 0) return false;
+  const marker = `${PERSISTENT_FINDING_HOLD_MARKER} head=${head} -->`;
+  const comments = JSON.parse(
+    await gh([
+      "api",
+      `repos/${repo}/issues/${prNumber}/comments`,
+      "--paginate",
+      "--slurp",
+    ]),
+  );
+  const alreadyHeld = Array.isArray(comments) &&
+    comments.flat().some((comment) =>
+      typeof comment?.body === "string" && comment.body.includes(marker)
+    );
+  // A person released an earlier hold on this head: honour it for one round.
+  if (alreadyHeld) return false;
+  const listed = stuck.slice(0, 5).map((text) =>
+    `- ${redactSecrets(text).slice(0, 400)}`
+  );
+  const body = [
+    marker,
+    BABYSITTER_HANDOFF_MARKER,
+    "",
+    `Repair paused: ${
+      stuck.length === 1
+        ? "a review finding has"
+        : `${stuck.length} review findings have`
+    } come back after ${PERSISTENT_FINDING_REVIEWS} or more pushes, so another automatic repair round is unlikely to resolve ${
+      stuck.length === 1 ? "it" : "them"
+    }. This usually means the ask depends on another open issue, needs an owner decision, or is outside this PR's scope.`,
+    "",
+    ...listed,
+    "",
+    "Options: merge the delivered increment and split the rest into an issue that says `Depends on #N`; narrow the scope; or remove `needs-human` to allow one more repair round.",
+  ].join("\n");
+  await gh([
+    "api",
+    `repos/${repo}/issues/${prNumber}/labels`,
+    "--method",
+    "POST",
+    "--field",
+    `labels[]=${NEEDS_HUMAN_LABEL}`,
+  ]);
+  await gh([
+    "api",
+    `repos/${repo}/issues/${prNumber}/comments`,
+    "--method",
+    "POST",
+    "--field",
+    `body=${body}`,
+  ]);
+  console.log(
+    `${repo}#${prNumber}: held as needs-human; ${stuck.length} finding(s) persisted across ${PERSISTENT_FINDING_REVIEWS}+ reviews`,
+  );
+  return true;
 }
 
 export async function readSharedBabysitterAttempts(
@@ -1939,12 +2034,6 @@ async function reviewsVerifiedAtPublishedHead(options: {
 }
 
 /**
- * How often a babysitter repair tries the stale-approval dismissal before it
- * logs the consequence (Issue #5843).
- */
-export const STALE_APPROVAL_DISMISS_ATTEMPTS = 3;
-
-/**
  * What a finished repair did with the reviews it addressed (Issue #4657).
  * `reviewsDismissed` is true when the verifier judged at least one review
  * fixed and the dismiss step was given it (a review no longer requested is
@@ -2116,19 +2205,15 @@ export async function finishBabysitterRepair(
           expectedHead,
           deps.runGit ?? runHardenedRepairGit,
         );
-      await retryWithBackoff(
-        () =>
-          dismissStaleApprovalsAfterRepair({
-            repo,
-            prNumber: pr.number,
-            kind,
-            assessment,
-            pushedHead: expectedHead,
-            gh,
-            log: (message) => console.log(message),
-          }),
-        { maxAttempts: STALE_APPROVAL_DISMISS_ATTEMPTS },
-      );
+      await dismissStaleApprovalsWithRetry({
+        repo,
+        prNumber: pr.number,
+        kind,
+        assessment,
+        pushedHead: expectedHead,
+        gh,
+        log: (message) => console.log(message),
+      });
     };
     if (deps.publication) await route();
     else {
@@ -3450,6 +3535,10 @@ export async function fix(
     retryRecord = choice.retry;
     const why = choice.why;
     const reviews = choice.reviews;
+    if (
+      why === "requested review changes" &&
+      await holdPersistentFindings(repo, pr.number, pr.headRefOid, gh)
+    ) return;
     if (!babysitterRetryEligible(retryRecord, Date.now(), pr.headRefOid)) {
       console.log(
         `${repo}#${pr.number}: deferred (${retryRecord!.blockerClass}: ${

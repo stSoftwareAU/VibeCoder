@@ -46,7 +46,7 @@ import {
 } from "./graft_context.ts";
 import {
   assessRepairDelta,
-  dismissStaleApprovalsAfterRepair,
+  dismissStaleApprovalsWithRetry,
   failedClosedAssessment,
   readPushedHead,
 } from "./repair_delta_review.ts";
@@ -110,6 +110,7 @@ import {
   findOpenDependencyIncident,
   parseDependencyAgeEligibility,
   parseDependencyAgeVerdict,
+  prDependencyInputsFingerprint,
   readBaseHeadSha,
   recordDependencyIncident,
 } from "./dependency_incident_ledger.ts";
@@ -1824,9 +1825,18 @@ async function _processCiWithHeartbeat(
       input.baseRef,
     )
     : undefined;
+  const agePrInputs = ageBaseSha === undefined
+    ? undefined
+    : await prDependencyInputsFingerprint(
+      processorDeps.ghCommandFn ?? deps.github.runGhCommand,
+      repo,
+      ageBaseSha,
+      beforeSha,
+    );
   const openIncident =
     classified.category === "dependency-age" && logEligibility === null &&
-      ageBaseSha !== undefined && input.baseRef !== undefined
+      ageBaseSha !== undefined && input.baseRef !== undefined &&
+      agePrInputs !== undefined
       ? await findOpenDependencyIncident(
         stateDir,
         repo,
@@ -1839,6 +1849,7 @@ async function _processCiWithHeartbeat(
           input.baseRef,
         ),
         input.baseRef,
+        agePrInputs,
       )
       : null;
   const eligibility = logEligibility ?? openIncident?.eligibleAt;
@@ -2747,7 +2758,8 @@ async function _processCiWithHeartbeat(
 
     // Issue #5843: a behaviour-bearing repair leaves the fleet reviewer's
     // approval of the old head stale, and the ruleset keeps it. Dismiss it so
-    // the reviewer reviews the repair. A failure must not block the re-arm
+    // the reviewer reviews the repair. A transient failure is retried with
+    // back-off before the warning; a final failure must not block the re-arm
     // below, but it is logged loudly.
     // SIMPLE-ON-PURPOSE: a CI fix that merged the base counts the base's changes, so classifies behavioural — upgrade when the processor records the merged base apart from the fix
     try {
@@ -2760,7 +2772,7 @@ async function _processCiWithHeartbeat(
           "HEAD",
           (args, options) => deps.git.runGitCommand(args, options ?? {}),
         );
-      await dismissStaleApprovalsAfterRepair({
+      await dismissStaleApprovalsWithRetry({
         repo,
         prNumber,
         kind: "ci",
@@ -3042,7 +3054,7 @@ async function _processCiWithHeartbeat(
       );
       if (
         verdict !== null && ageBaseSha !== undefined &&
-        input.baseRef !== undefined
+        input.baseRef !== undefined && agePrInputs !== undefined
       ) {
         try {
           const outcome = await recordDependencyIncident(
@@ -3055,6 +3067,7 @@ async function _processCiWithHeartbeat(
             logger,
             ageBaseSha,
             input.baseRef,
+            agePrInputs,
           );
           logger.info(
             `Dependency age incident ${outcome} (Issue #5751)`,

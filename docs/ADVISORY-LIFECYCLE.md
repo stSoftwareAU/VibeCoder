@@ -87,6 +87,12 @@ Behaviour of each job:
   `--minimum-age-hours 24` arrives as a number. Both commands accept a number
   or a string for `--minimum-age-hours`, `--cargo-minimum-age-hours` and
   `--review-interval-hours`, and refuse any other type naming the flag.
+- The fleet `cargo-audit`, `npm-audit` and `java-dependency-check` templates,
+  and VibeCoder's own `cargo-audit.yml`, run on `ready_for_review` as well as
+  GitHub's default pull request types. A draft marked ready is then audited
+  afresh, unchanged lockfile included, instead of keeping its draft-time
+  result. A draft is still audited, not skipped, because a skipped job reports
+  success to a required check.
 
 ### Least privilege
 
@@ -104,13 +110,80 @@ Behaviour of each job:
 
 ### Not done yet
 
-- The Dependabot alert feed does not feed this lifecycle: it reads high and
-  critical alerts only, and files its own `alert-feed` issue for any alert the
+- The Dependabot alert feed does not feed this lifecycle: it reads every open
+  alert at any of the four severities (low, medium, high, critical), and still
+  files its own `alert-feed` issue for any alert the
   lifecycle does not track. Only OSV (and `deno audit` on the schedule) feed the
   lifecycle.
 - VibeCoder itself has no `Cargo.lock`, so its own workflows list only the two
-  Deno inventories. No Rust fleet workflow template invokes these commands yet:
-  the fleet `cargo-audit` template still runs plain `cargo audit`.
+  Deno inventories. The fleet `cargo-audit` template does not run
+  `advisory-qualify` or `advisory-track`, which are VibeCoder's own commands. On
+  a pull request with a committed `Cargo.lock`, it scans the candidate lockfile
+  and, when the base has one, the base lockfile with `cargo audit --json`. Each
+  finding is keyed on advisory, crate, version and source and on each dependency
+  edge (`<parent> -> <child>`) on a path that reaches the crate, directly or
+  transitively, read from the `Cargo.lock` dependency entries. A package is
+  identified by name, version and source (a git revision included), as
+  `cargoExposure` does: crates.io's default index is printed as nothing and any
+  other source in parentheses, and the repository's own crates (no `source`) are
+  keyed by name alone. It fails on any key the base lacks, so a new dependent of
+  an already-affected crate, a new path from a package that already reached it,
+  or a dependent whose source or git revision changed, fails as increased
+  exposure. It also fails on a failed or unreadable scan, and on a lockfile with
+  findings whose graph it cannot read (a missing package, a repeated package, or
+  a dependency naming no single package). It passes an advisory already on the
+  base at the same package and dependency edges as existing exposure. It does
+  not judge fix suitability or minimum age on the pull request, and that job
+  stays read-only. A repository with no committed `Cargo.lock`, and a scheduled
+  run, still run plain `cargo audit` in the `audit` job, which reports every
+  advisory. The template's scheduled `track` job (the only one with
+  `issues: write`) tracks every advisory in the lockfile when a scheduled run's scan succeeds, so
+  exposure a pull request passes is tracked at that run: it files one issue per advisory and crate
+  under the same `vibe-advisory-track` marker, updates it, closes a duplicate
+  into the oldest issue and closes an issue whose advisory is gone. It assesses
+  each fix: a patched version `cargo audit` lists must be published and not
+  yanked in the crates.io sparse index and semver-compatible with every
+  affected resolved version, and then the issue is `actionable` and a
+  promotion comment is added once; no listed patched version, or none that is
+  compatible and not yanked, is `deferred`. An advisory-named fix is not held
+  back by the minimum dependency age (Issue #5878). A missing or unreadable
+  patched list, a range the template cannot read, or an index that does not
+  answer is `unknown`, kept apart from `deferred`: the issue is created if
+  absent, an existing one is left as it is, and the run fails. It trusts
+  only issues by `app/github-actions`, `github-actions[bot]` or
+  `github-actions`, and changes nothing when the scan fails or is unreadable. It
+  names no remediation deadline. A newly disclosed advisory
+  is tracked at the next scheduled run (weekly), not at the pull request.
+- The fleet `npm-audit` template does not run `advisory-qualify` or
+  `advisory-track` either. On a pull request it scans the candidate
+  `package-lock.json` and, when the base has one, the base lockfile with
+  `npm audit --json --package-lock-only --audit-level=low`. Each finding is
+  keyed on its GHSA id, package, the version the lockfile records for it (its
+  `packages` entry), its install location, its scope and each package that
+  reaches it, directly or transitively, plus each package npm reports as exposed through a vulnerable
+  dependency. The scope is `dev` when the lockfile marks the package `dev` or
+  `devOptional`, and otherwise `prod`; a production package is keyed in both
+  scopes, because production exposure includes development exposure. A
+  dependent is a lockfile package (`(root)` for the project) whose
+  dependencies, optional dependencies, peer dependencies or development
+  dependencies name a package that resolves, by Node's lookup up the
+  `node_modules` tree, to that install location, and so is every package that
+  in turn reaches such a dependent, up to the project. The step fails on any key the
+  base lacks, at any severity, so a new advisory, package version, install
+  location, promotion from development to production, new path to an
+  already-installed vulnerable package (a new dependent, or a new package above
+  an existing one), or dependent that npm reports through a
+  vulnerable dependency fails as increased exposure. Exposure that is unchanged
+  or reduced (a dropped path, or a demotion to development) passes. It
+  also fails on a failed or unreadable scan, including npm's error JSON on a
+  registry failure, on a finding whose version the lockfile does not record, so
+  a `lockfileVersion` 1 lockfile fails closed, on a finding no dependent
+  resolves to, on a finding that lists no affected node or no advisory, and on a
+  `package-lock.json` whose directory has no `package.json`, since npm would
+  then audit the enclosing project. It does not judge fix suitability or
+  minimum age, and it has no `track` job, so the template does not file npm
+  exposure as a tracking issue. A scheduled run is unchanged: plain
+  `npm audit --audit-level=high`.
 - A retained yanked crate is qualified as described under
   [Retained yanked crates](#retained-yanked-crates), but its tracked registry
   finding is printed only and no tracking issue is filed for it, because

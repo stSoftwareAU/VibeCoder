@@ -525,6 +525,41 @@ literal line. That entry's status still follows **Do not inflate a status**.
 A line that only chooses among designs the standards allow is not a
 contradiction: follow it.
 
+## First: what can this run finish unattended?
+
+Before you write code, sort each acceptance criterion (or, with no list, each
+ask in the issue) into one of three groups. Nobody will help you mid-run, and a
+criterion you cannot deliver keeps coming back in review until it is recorded
+correctly:
+
+1. **Doable here.** Code, tests, scripts, docs, runbooks and checks you can
+   write and run in this repository, or in a dependency you can fix through the
+   cross-repo path. This is almost everything; do it all.
+2. **Blocked on another open issue.** The criterion needs something another
+   open issue owns: its plan, API, data or fix. Run `gh issue view N` to
+   confirm it is open and really owns it.
+3. **External.** The last step is outside any agent's reach: an operator run
+   against production or a live brokerage or cloud account, a credential only a
+   person holds, a physical-device check, or a choice between requirements that
+   genuinely conflict.
+
+Then:
+
+- **If nothing is doable here** because the whole issue waits on an open issue,
+  stop before changing anything: end with the `## Blocked:` shape and its
+  `Depends on owner/repo#N` line. Do not start work you already know cannot
+  converge.
+- **Otherwise** deliver every doable criterion and raise the PR. In the
+  `## Acceptance Criteria` block, mark each blocked criterion `missing` with a
+  reason that starts `blocked: owner/repo#N —`, and each external one `missing`
+  with a reason that starts `external:` and names the exact action and who or
+  what must take it. Give the agent-doable part of an external step as a ready
+  command or runbook. Reviewers record these and do not block on them; the PR
+  is `Part of` the issue, and the issue stays open for the rest.
+- **Your own evidence is enough.** Tests you ran and CI on the head are the
+  evidence. Never wait for, ask for, or promise "independent verification" by
+  a person.
+
 ## No hand-back, no follow-up
 
 This issue is approved, and an approved issue is completed (owner,
@@ -1053,7 +1088,9 @@ The worker enforces the next rule itself, because a PR into a milestone branch
 merges on green CI with no reviewer:
 
 - **Finish every unmet criterion.** When any criterion is `partial` or
-  `missing`, finish it. A criterion still unmet when the run ends is named on
+  `missing`, finish it, unless its reason is `blocked: owner/repo#N` or
+  `external:` (see "First: what can this run finish unattended?"). Those are
+  recorded, not retried. A criterion still unmet when the run ends is named on
   the PR, which the worker raises anyway (Issues #4146, #4234): a `partial` or `missing` one
   makes it `Part of #{{ISSUE_NUMBER}}`, never `Closes #{{ISSUE_NUMBER}}`. An approved issue is never
   handed back (Issue #4227). Never relabel a `missing` criterion `partial` or

@@ -7,8 +7,9 @@
  *   - title + body fingerprint dispatch signals; no raw placeholders
  *   - pure finding assembly from stubbed fetcher results (fingerprint,
  *     severity, title, feed-unavailable note, hard error)
- *   - runTask happy path: high/critical alerts present → one issue per alert
- *     filed with the `alert-feed` + `severity:*` labels
+ *   - runTask happy path: alerts present → one issue per alert filed with the
+ *     `alert-feed` + `severity:*` labels, including medium and low Dependabot
+ *     alerts (Issue #5717)
  *   - runTask edge case: zero alerts → "no findings", nothing filed
  *   - runTask dedup: an alert already in the known-open fingerprint list is
  *     skipped (no issue filed)
@@ -60,7 +61,7 @@ import type { Logger, Result } from "../types.ts";
 // ---------------------------------------------------------------------------
 
 const STUB_PROMPT = [
-  "# Alert Feed — New High/Critical Security Alerts (v1)",
+  "# Alert Feed — New Security Alerts",
   "",
   "Body describing the native alert feed.",
   "",
@@ -392,6 +393,60 @@ Deno.test("alert-feed runTask - high/critical alerts present → one issue per a
       "each issue carries a severity label",
     );
   }
+});
+
+Deno.test("alert-feed runTask - medium and low Dependabot alerts → one issue each, severity:medium / severity:low", async () => {
+  const { gh, calls } = makeGhStub({
+    snapshots: [[], [101, 102]],
+    createNumbers: [101, 102],
+  });
+  const t = createAlertFeedTemplate({
+    ghCommandFn: gh,
+    ensureLabelFn: okLabel,
+    fetchDependabotAlertsFn: () =>
+      Promise.resolve(dependabotResult([
+        dependabotAlert({
+          number: 21,
+          ghsaId: "GHSA-mmmm-1111-2222",
+          severity: "medium",
+          packageName: "minimist",
+        }),
+        dependabotAlert({
+          number: 22,
+          ghsaId: "GHSA-llll-3333-4444",
+          severity: "low",
+          packageName: "semver",
+        }),
+      ])),
+    fetchCodeScanningAlertsFn: () => Promise.resolve(codeScanningResult([])),
+  });
+
+  const result = await t.runTask({
+    repo: "acme/widget",
+    workDir: "/tmp",
+    idleTaskIssueNumber: 7,
+  });
+
+  assertEquals(result.ok, true);
+  assertStringIncludes(result.summary, "Filed 2 issues: #101, #102");
+
+  const creates = createCalls(calls);
+  assertEquals(creates.length, 2);
+  const titleOf = (c: string[]): string => c[c.indexOf("--title") + 1] ?? "";
+  const mediumCreate = creates.find((c) => c.includes("severity:medium"));
+  const lowCreate = creates.find((c) => c.includes("severity:low"));
+  assert(
+    mediumCreate !== undefined,
+    "a medium alert files a severity:medium issue",
+  );
+  assert(lowCreate !== undefined, "a low alert files a severity:low issue");
+  assert(
+    mediumCreate.includes(ALERT_FEED_LABEL),
+    "medium issue has alert-feed",
+  );
+  assert(lowCreate.includes(ALERT_FEED_LABEL), "low issue has alert-feed");
+  assertStringIncludes(titleOf(mediumCreate), "medium");
+  assertStringIncludes(titleOf(lowCreate), "low");
 });
 
 // ---------------------------------------------------------------------------

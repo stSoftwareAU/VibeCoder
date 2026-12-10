@@ -9,7 +9,10 @@ import {
   assessRepairDelta,
   classifyRepairDelta,
   dismissStaleApprovalsAfterRepair,
+  dismissStaleApprovalsWithRetry,
+  type FormatSource,
   type RepairDeltaAssessment,
+  type RepairKind,
 } from "../lib/repair_delta_review.ts";
 import { REVIEW_MARKER } from "../lib/fleet_review_hold.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
@@ -100,12 +103,12 @@ async function commitAll(dir: string, message: string): Promise<string> {
   return await git(dir, "rev-parse", "HEAD");
 }
 
-Deno.test("assess: a pure re-indent of a TypeScript file is behavioural", async () => {
+Deno.test("assess: a pure re-indent of a TypeScript file is formatting-only, so low-risk", async () => {
   await withRepo(async (dir) => {
     const src = "export function f(): number {\n  return 1;\n}\n";
-    await Deno.writeTextFile(`${dir}/a.ts`, src);
-    const base = await commitAll(dir, "base");
     await Deno.writeTextFile(`${dir}/a.ts`, src.replaceAll("  ", "    "));
+    const base = await commitAll(dir, "base");
+    await Deno.writeTextFile(`${dir}/a.ts`, src);
     const indent = await commitAll(dir, "indent");
 
     const result = await assessRepairDelta(
@@ -115,8 +118,308 @@ Deno.test("assess: a pure re-indent of a TypeScript file is behavioural", async 
       indent,
       runGitCommand,
     );
-    assertEquals(result.risk, "behavioural");
+    assertEquals(result.risk, "low");
+    assert(result.reason.includes("only formatting changed"), result.reason);
     assert(result.reason.includes("a.ts"), result.reason);
+  });
+});
+
+/** Commit `before`, then `after`, at `path`, and assess the second commit. */
+async function assessEdit(
+  files: { path: string; before: string; after: string }[],
+  options: { kind?: RepairKind; format?: FormatSource } = {},
+): Promise<{ risk: string; reason: string }> {
+  let out: { risk: string; reason: string } | undefined;
+  await withRepo(async (dir) => {
+    for (const f of files) {
+      await Deno.mkdir(`${dir}/${f.path}`.replace(/\/[^/]*$/, ""), {
+        recursive: true,
+      });
+      await Deno.writeTextFile(`${dir}/${f.path}`, f.before);
+    }
+    const base = await commitAll(dir, "base");
+    for (const f of files) {
+      if (f.after === "") await Deno.remove(`${dir}/${f.path}`);
+      else await Deno.writeTextFile(`${dir}/${f.path}`, f.after);
+    }
+    const head = await commitAll(dir, "edit");
+    out = await assessRepairDelta(
+      options.kind ?? "ci",
+      dir,
+      base,
+      head,
+      runGitCommand,
+      ...(options.format ? [options.format] : []),
+    );
+  });
+  return out!;
+}
+
+const SRC = "export function f(x: number): number {\n  return x + 1;\n}\n";
+
+// Evasion table (CODING-STANDARDS.md, Writing a gate over text): each nearby
+// variant of a formatting-only edit that changes behaviour stays behavioural.
+const EVASIONS: {
+  name: string;
+  files: { path: string; before: string; after: string }[];
+}[] = [
+  {
+    name: "a reformat that also changes an operator",
+    files: [{
+      path: "a.ts",
+      before: SRC,
+      after: SRC.replaceAll("  ", "    ").replace("x + 1", "x - 1"),
+    }],
+  },
+  {
+    name: "a reformat that comments out a statement",
+    files: [{
+      path: "a.ts",
+      before: SRC,
+      after: SRC.replace("  return x + 1;", "    // return x + 1;"),
+    }],
+  },
+  {
+    name: "a template literal's whitespace",
+    files: [{
+      path: "a.ts",
+      before: "export const t = `a b`;\n",
+      after: "export const t = `a  b`;\n",
+    }],
+  },
+  {
+    name: "a reformat that drops a statement-separating semicolon",
+    files: [{
+      path: "a.js",
+      before: "let a = b;\n(c || d).e();\n",
+      after: "let a = b\n(c || d).e()\n",
+    }],
+  },
+  {
+    name: "a reformat of one file beside a behavioural edit of another",
+    files: [
+      { path: "a.ts", before: SRC, after: SRC.replaceAll("  ", "    ") },
+      { path: "b.ts", before: SRC, after: SRC.replace("+ 1", "+ 2") },
+    ],
+  },
+  {
+    name: "a YAML re-indent (not formatted, so never proven)",
+    files: [{
+      path: "ci.yml",
+      before: "a:\n  b: 1\n",
+      after: "a:\n    b: 1\n",
+    }],
+  },
+  {
+    name: "a file that no longer parses",
+    files: [{ path: "a.ts", before: SRC, after: SRC + "}\n" }],
+  },
+  {
+    name: "a deleted file",
+    files: [{ path: "a.ts", before: SRC, after: "" }],
+  },
+  {
+    name: 'a dropped "use strict" directive the formatter would restore',
+    files: [{
+      path: "a.cjs",
+      before: '"use strict";\nObject.freeze(o).x = 1;\n',
+      after: '("use strict");\nObject.freeze(o).x = 1;\n',
+    }],
+  },
+  {
+    name: "a call joined under a @ts-ignore comment",
+    files: [{
+      path: "a.ts",
+      before: '// @ts-ignore\nf(\n  1,\n  g("x"),\n);\n',
+      after: '// @ts-ignore\nf(1, g("x"));\n',
+    }],
+  },
+  {
+    name: "a reformat whose result is not the formatter's own output",
+    files: [{
+      path: "a.ts",
+      before: SRC,
+      after: SRC.replaceAll("  ", "    "),
+    }],
+  },
+  {
+    name: "a JSON value change hidden in a reformat",
+    files: [{
+      path: "deno.json",
+      before: '{"test": {"include": ["src/"]}}\n',
+      after: '{\n  "test": { "include": ["src/"], "exclude": ["x"] }\n}\n',
+    }],
+  },
+];
+
+for (const evasion of EVASIONS) {
+  Deno.test(`assess: ${evasion.name} is behavioural`, async () => {
+    const result = await assessEdit(evasion.files);
+    assertEquals(result.risk, "behavioural", result.reason);
+  });
+}
+
+Deno.test("assess: a JSON reformat is formatting-only, so low-risk", async () => {
+  const result = await assessEdit([{
+    path: "deno.json",
+    before: '{"test" : {"include":["src/"]}}\n',
+    after: '{ "test": { "include": ["src/"] } }\n',
+  }]);
+  assertEquals(result.risk, "low", result.reason);
+});
+
+Deno.test("assess: a quote-style change is formatting-only, so low-risk", async () => {
+  const result = await assessEdit([{
+    path: "a.ts",
+    before: "export const s = 'a b'\n",
+    after: 'export const s = "a b";\n',
+  }]);
+  assertEquals(result.risk, "low", result.reason);
+});
+
+Deno.test("assess: an unavailable formatter fails closed to behavioural", async () => {
+  let calls = 0;
+  const result = await assessEdit(
+    [{ path: "a.ts", before: SRC.replaceAll("  ", "    "), after: SRC }],
+    {
+      format: () => {
+        calls++;
+        return Promise.resolve(undefined);
+      },
+    },
+  );
+  assertEquals(result.risk, "behavioural");
+  assert(result.reason.includes("a.ts"), result.reason);
+  assertEquals(calls, 1);
+});
+
+/** A formatter stub that proves every edit and counts how often it ran. */
+function provingFormatter(
+  after: string,
+): { format: FormatSource; calls(): number } {
+  let calls = 0;
+  return {
+    format: () => {
+      calls++;
+      return Promise.resolve(after);
+    },
+    calls: () => calls,
+  };
+}
+
+function reindentEdits(count: number) {
+  return Array.from({ length: count }, (_, i) => ({
+    path: `src/f${i}.ts`,
+    before: SRC.replaceAll("  ", "    "),
+    after: SRC,
+  }));
+}
+
+Deno.test("assess: 20 formatting-only files, the cap, stay low-risk", async () => {
+  const stub = provingFormatter(SRC);
+  const result = await assessEdit(reindentEdits(20), { format: stub.format });
+  assertEquals(result.risk, "low", result.reason);
+  assertEquals(stub.calls(), 20);
+});
+
+Deno.test("assess: 21 formatting-only files, over the cap, fail closed without formatting", async () => {
+  // Negative control: the stub would prove every file, so only the file cap
+  // makes this behavioural.
+  const stub = provingFormatter(SRC);
+  const result = await assessEdit(reindentEdits(21), { format: stub.format });
+  assertEquals(result.risk, "behavioural");
+  assert(result.reason.includes("and 11 more"), result.reason);
+  assertEquals(stub.calls(), 0);
+});
+
+Deno.test("assess: a blob over the size limit fails closed without formatting", async () => {
+  const comment = `// ${"x".repeat(512 * 1024)}\n`;
+  for (const side of ["before", "after"] as const) {
+    const before = comment + SRC.replaceAll("  ", "    ");
+    const after = comment + SRC;
+    const edit = side === "before"
+      ? { path: "big.ts", before, after: SRC }
+      : { path: "big.ts", before: SRC.replaceAll("  ", "    "), after };
+    const stub = provingFormatter(edit.after);
+    const result = await assessEdit([edit], { format: stub.format });
+    assertEquals(result.risk, "behavioural", `${side}: ${result.reason}`);
+    assert(result.reason.includes("big.ts"), result.reason);
+    assertEquals(stub.calls(), 0, side);
+  }
+});
+
+Deno.test("assess: a blob just under the size limit is still formatted", async () => {
+  const before = `// ${"x".repeat(512 * 1024 - 64)}\n` +
+    SRC.replaceAll("  ", "    ");
+  const after = before.replaceAll("    ", "  ");
+  const stub = provingFormatter(after);
+  const result = await assessEdit([{ path: "big.ts", before, after }], {
+    format: stub.format,
+  });
+  assertEquals(result.risk, "low", result.reason);
+  assertEquals(stub.calls(), 1);
+});
+
+for (
+  const failure of [
+    {
+      name: "a non-zero cat-file exit",
+      run: (cwd: string) =>
+        runGitCommand(["cat-file", "blob", "0".repeat(40)], { cwd }),
+    },
+    {
+      name: "a cat-file spawn error",
+      run: () =>
+        Promise.resolve({
+          ok: false as const,
+          error: new Error("spawn failed"),
+        }),
+    },
+  ]
+) {
+  Deno.test(`assess: ${failure.name} fails closed without formatting`, async () => {
+    await withRepo(async (dir) => {
+      await Deno.writeTextFile(`${dir}/a.ts`, SRC.replaceAll("  ", "    "));
+      const base = await commitAll(dir, "base");
+      await Deno.writeTextFile(`${dir}/a.ts`, SRC);
+      const head = await commitAll(dir, "indent");
+      const catFiles: string[][] = [];
+      const runGit: typeof runGitCommand = (args, options) => {
+        if (args[0] !== "cat-file") return runGitCommand(args, options);
+        catFiles.push(args);
+        return failure.run(options?.cwd ?? dir);
+      };
+      const stub = provingFormatter(SRC);
+      const result = await assessRepairDelta(
+        "ci",
+        dir,
+        base,
+        head,
+        runGit,
+        stub.format,
+      );
+      assertEquals(result.risk, "behavioural", result.reason);
+      assert(result.reason.includes("a.ts"), result.reason);
+      assertEquals(catFiles.length, 1);
+      assertEquals(stub.calls(), 0);
+    });
+  });
+}
+
+Deno.test("assess: a mode-only change is behavioural", async () => {
+  await withRepo(async (dir) => {
+    await Deno.writeTextFile(`${dir}/run.ts`, SRC);
+    const base = await commitAll(dir, "base");
+    await Deno.chmod(`${dir}/run.ts`, 0o755);
+    const head = await commitAll(dir, "chmod");
+    const result = await assessRepairDelta(
+      "ci",
+      dir,
+      base,
+      head,
+      runGitCommand,
+    );
+    assertEquals(result.risk, "behavioural", result.reason);
   });
 });
 
@@ -509,4 +812,83 @@ Deno.test("dismiss: refuses a pushed head that is not a commit id", async () => 
     "pushed head is not a commit id",
   );
   assertEquals(calls.length, 0);
+});
+
+/** Wrap a fake gh so the first `failures` dismissal PUTs reject with `message`. */
+function flakyPut(
+  inner: (a: string[]) => Promise<string>,
+  message: string,
+  failures: number,
+) {
+  const state = { puts: 0 };
+  const gh = (args: string[]): Promise<string> => {
+    if (args.includes("-X")) {
+      state.puts++;
+      if (state.puts <= failures) return Promise.reject(new Error(message));
+    }
+    return inner(args);
+  };
+  return { gh, state };
+}
+
+function runWithRetry(gh: (a: string[]) => Promise<string>, sleeps: number[]) {
+  return dismissStaleApprovalsWithRetry({
+    repo: "o/r",
+    prNumber: 7,
+    kind: "ci",
+    assessment: behavioural,
+    pushedHead: HEAD,
+    gh,
+    sleep: (ms) => {
+      sleeps.push(ms);
+      return Promise.resolve();
+    },
+  });
+}
+
+Deno.test("retry: a transient dismissal failure is retried with back-off and then dismisses", async () => {
+  const reviews: FakeReview[] = [
+    { id: 1, state: "APPROVED", commit_id: OLD, body: MARKER },
+  ];
+  const { gh: inner } = fakeGh(reviews);
+  const { gh, state } = flakyPut(inner, "HTTP 502: Bad Gateway", 1);
+  const sleeps: number[] = [];
+  await runWithRetry(gh, sleeps);
+  assertEquals(states(reviews), ["1:DISMISSED"]);
+  assertEquals(state.puts, 2);
+  // The fake reports the pushed head on the first read, so every sleep here is
+  // a back-off wait.
+  assertEquals(sleeps.length, 1);
+});
+
+Deno.test("retry: a dismissal that always fails transiently stops after 3 attempts and throws", async () => {
+  const reviews: FakeReview[] = [
+    { id: 1, state: "APPROVED", commit_id: OLD, body: MARKER },
+  ];
+  const { gh: inner } = fakeGh(reviews);
+  const { gh, state } = flakyPut(inner, "HTTP 502: Bad Gateway", 100);
+  await assertRejects(() => runWithRetry(gh, []), Error, "HTTP 502");
+  assertEquals(state.puts, 3);
+  assertEquals(states(reviews), ["1:APPROVED"]);
+});
+
+Deno.test("retry: a permanent dismissal failure is not retried", async () => {
+  const reviews: FakeReview[] = [
+    { id: 1, state: "APPROVED", commit_id: OLD, body: MARKER },
+  ];
+  const { gh: inner } = fakeGh(reviews);
+  const { gh, state } = flakyPut(
+    inner,
+    "HTTP 403: Resource not accessible by integration",
+    100,
+  );
+  const sleeps: number[] = [];
+  await assertRejects(
+    () => runWithRetry(gh, sleeps),
+    Error,
+    "HTTP 403: Resource not accessible by integration",
+  );
+  assertEquals(state.puts, 1);
+  assertEquals(sleeps.length, 0);
+  assertEquals(states(reviews), ["1:APPROVED"]);
 });

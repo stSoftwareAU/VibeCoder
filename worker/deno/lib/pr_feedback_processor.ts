@@ -40,7 +40,7 @@ import { repairBaseForPublication } from "./repair_base_merge_4943.ts";
 import { classifyHeadExtension } from "./git_push_recovery.ts";
 import {
   assessRepairDelta,
-  dismissStaleApprovalsAfterRepair,
+  dismissStaleApprovalsWithRetry,
   failedClosedAssessment,
   readPushedHead,
 } from "./repair_delta_review.ts";
@@ -2268,7 +2268,8 @@ async function _processFeedbackWithHeartbeat(
 
   // Issue #5843: a behaviour-changing review fix leaves the fleet reviewer's
   // approval of the old head stale. Dismiss it so /review-fleet-prs reviews
-  // the fix. A failure must not block the run, but it is logged loudly.
+  // the fix. A transient failure is retried with back-off before the warning;
+  // a final failure must not block the run, but it is logged loudly.
   if (fixBranch === undefined && hasChanges && pushSucceeded) {
     try {
       const assessment = beforeSha === undefined
@@ -2280,7 +2281,7 @@ async function _processFeedbackWithHeartbeat(
           "HEAD",
           (args, options) => deps.git.runGitCommand(args, options ?? {}),
         );
-      await dismissStaleApprovalsAfterRepair({
+      await dismissStaleApprovalsWithRetry({
         repo,
         prNumber,
         kind: "review",

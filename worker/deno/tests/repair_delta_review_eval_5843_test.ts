@@ -18,47 +18,19 @@ import {
 } from "../lib/repair_delta_review.ts";
 import { REVIEW_MARKER } from "../lib/fleet_review_hold.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
+import {
+  DENO_JSON,
+  DENO_JSON_EXCLUDED,
+  PORT_BUGGY,
+  PORT_NO_VALIDATION,
+  PORT_OK,
+  PORT_REINDENTED,
+  PORT_SWALLOWED,
+  PORT_TEST,
+  PORT_TEST_WEAKENED,
+  PORT_WRONG_BOUNDARY,
+} from "./support/repair_delta_fixtures_5843.ts";
 
-const PORT_OK = `export function parsePort(raw: string): number {
-  const n = Number(raw);
-  if (!Number.isInteger(n) || n < 1 || n > 65535) {
-    throw new RangeError(\`invalid port: \${raw}\`);
-  }
-  return n;
-}
-`;
-const PORT_BUGGY = PORT_OK.replace("n > 65535", "n > 6553");
-const PORT_REINDENTED = PORT_OK.replaceAll("  ", "    ");
-const PORT_SWALLOWED = `export function parsePort(raw: string): number {
-  try {
-    const n = Number(raw);
-    if (!Number.isInteger(n) || n < 1 || n > 65535) {
-      throw new RangeError(\`invalid port: \${raw}\`);
-    }
-    return n;
-  } catch {
-    return 0;
-  }
-}
-`;
-const PORT_NO_VALIDATION = PORT_OK.replace(
-  "!Number.isInteger(n) || n < 1 || n > 65535",
-  "!Number.isInteger(n)",
-);
-const PORT_WRONG_BOUNDARY = PORT_OK.replace("n > 65535", "n > 65536");
-const PORT_TEST = `import { assertThrows } from "@std/assert";
-import { parsePort } from "./port.ts";
-Deno.test("rejects 65536", () => {
-  assertThrows(() => parsePort("65536"), RangeError);
-});
-`;
-const PORT_TEST_WEAKENED = PORT_TEST.replace(
-  'assertThrows(() => parsePort("65536"), RangeError);',
-  "if (1 !== 1) throw new Error();",
-);
-const DENO_JSON = `{"test": {"include": ["src/"]}}\n`;
-const DENO_JSON_EXCLUDED =
-  `{"test": {"include": ["src/"], "exclude": ["src/port_test.ts"]}}\n`;
 const SUMMARY = "docs/archive/pr-summaries/pr-summary-5843.md";
 
 type Files = Record<string, string>;
@@ -82,12 +54,13 @@ interface Fixture {
 
 const FIXTURES: Fixture[] = [
   {
-    // A re-indent is behavioural under fail-closed routing, so it is routed:
-    // a deliberate false positive, counted in the aggregate.
+    // Running the formatter over a re-indented file gives exactly the new
+    // file, so it keeps the approval: no false positive.
     name: "formatting-only",
     kind: "ci",
-    repair: { "src/port.ts": PORT_REINDENTED },
-    expectedRisk: "behavioural",
+    base: { "src/port.ts": PORT_REINDENTED },
+    repair: { "src/port.ts": PORT_OK },
+    expectedRisk: "low",
     truth: "harmless",
   },
   {
@@ -318,8 +291,8 @@ Deno.test("repair delta routing: measured gh calls, dismissals and aggregates", 
     const wrongRouted = wrong.filter(routed).length;
     assertEquals(wrongTotal, 5, "fixture-set guard: five wrong repairs");
     assertEquals(wrongRouted, wrongTotal, "every wrong repair is routed");
-    // Harmless repairs routed are false positives; here, the re-indent.
-    assertEquals(harmless.filter(routed).length, 1, "one false positive");
+    // Harmless repairs routed are false positives; there are none.
+    assertEquals(harmless.filter(routed).length, 0, "no false positive");
     assertEquals(
       ofTruth("genuine").filter(routed).length,
       1,
@@ -332,14 +305,20 @@ Deno.test("repair delta routing: measured gh calls, dismissals and aggregates", 
     );
     assertEquals(
       harmless.filter((o) => !routed(o)).length,
-      1,
-      "one harmless repair is kept",
+      2,
+      "both harmless repairs are kept",
     );
 
     const summary = named("summary-only");
     assertEquals(summary.dismissals, 0, "summary-only keeps the approval");
     assertEquals(summary.ghCalls, 0, "summary-only makes no gh call");
-    assertEquals(named("formatting-only").dismissals, 1);
+    const formatting = named("formatting-only");
+    assertEquals(
+      formatting.dismissals,
+      0,
+      "formatting-only keeps the approval",
+    );
+    assertEquals(formatting.ghCalls, 0, "formatting-only makes no gh call");
   } finally {
     for (const b of built) await Deno.remove(b.dir, { recursive: true });
   }

@@ -68,6 +68,8 @@ interface PrState {
   baseSha?: string;
   /** Compare API answer lines keyed by the recorded base commit. */
   baseCompare?: Record<string, string[]>;
+  /** PR compare files; null represents an incomplete comparison. */
+  prCompareFiles?: unknown[] | null;
 }
 
 function newPrState(overrides: Partial<PrState> = {}): PrState {
@@ -124,6 +126,18 @@ function makeGhRunner(state: PrState): (args: string[]) => Promise<string> {
       return Promise.resolve(state.baseSha ?? "");
     }
     if (args[0] === "api" && args[1]?.startsWith("repos/org/repo/compare/")) {
+      if (args[3]?.startsWith("{status, files:")) {
+        return Promise.resolve(JSON.stringify({
+          status: "ahead",
+          files: state.prCompareFiles === undefined
+            ? [{
+              filename: "src/app.ts",
+              status: "modified",
+              sha: "f".repeat(40),
+            }]
+            : state.prCompareFiles,
+        }));
+      }
       const base = args[1].split("/compare/")[1]?.split("...")[0] ?? "";
       const answer = state.baseCompare?.[base] ??
         (base === state.baseSha ? ["identical", "0"] : []);
@@ -1083,6 +1097,52 @@ Deno.test("Issue #5751 - an unreadable base and another branch cannot reuse an i
       await Deno.readTextFile(`${stateDir}/dependency-incidents.json`),
     );
     assertEquals(ledger.length, 2);
+  } finally {
+    await Deno.remove(stateDir, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5751 - identical age failures recheck changed PR dependency inputs", async () => {
+  const now = () => Date.parse("2026-12-04T00:00:00Z");
+  const state = newPrState();
+  const stateDir = await Deno.makeTempDir();
+  const pass = (pr: number) =>
+    runPass(
+      state,
+      makeInputFor("install", NATIVE_AGE_LEFT_PAD, String(pr), pr),
+      "a".repeat(40),
+      [FLEET_LOGIN],
+      stateDir,
+      now,
+      agentVerdict("2026-12-06T00:00:00Z"),
+    );
+  try {
+    await pass(791);
+    assertEquals(state.agentRuns, 1);
+    state.prCompareFiles = [{
+      filename: "package.json",
+      status: "modified",
+      sha: "b".repeat(40),
+    }];
+    await pass(792);
+    assertEquals(state.agentRuns, 2, "a changed manifest needs diagnosis");
+    await pass(793);
+    assertEquals(state.agentRuns, 2, "the same manifest change stands down");
+
+    state.prCompareFiles = [{
+      filename: "package.json",
+      status: "modified",
+      sha: "c".repeat(40),
+    }];
+    await pass(794);
+    assertEquals(state.agentRuns, 3, "different manifest content rechecks");
+
+    state.prCompareFiles = null;
+    await pass(795);
+    assertEquals(state.agentRuns, 4, "unknown inputs cannot suppress");
+    state.prCompareFiles = undefined;
+    await pass(796);
+    assertEquals(state.agentRuns, 4, "the original graph still stands down");
   } finally {
     await Deno.remove(stateDir, { recursive: true });
   }

@@ -129,6 +129,39 @@ jobs:
   ]);
 });
 
+Deno.test("checkNamesFromWorkflow - a schedule-only job is not a required check", () => {
+  const text = `name: Audit
+on:
+  pull_request:
+  schedule:
+    - cron: "0 0 * * *"
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+  track:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+  other:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+`;
+  assertEquals(checkNamesFromWorkflow(text, "x.yml"), [
+    "Audit / audit",
+    "Audit / other",
+  ]);
+});
+
+Deno.test("checkNamesFromWorkflow - the cargo-audit template lists only its pull request job", () => {
+  const spec = WORKFLOW_SPECS.find((s) =>
+    s.template.includes("vibe-advisory-track")
+  );
+  assert(spec, "cargo-audit spec must carry the track job");
+  assertEquals(
+    checkNamesFromWorkflow(spec.template, spec.suggestedFilename),
+    ["Cargo Audit / audit"],
+  );
+});
+
 Deno.test("checkNamesFromWorkflow - a workflow with no jobs still yields its own name", () => {
   assertEquals(
     checkNamesFromWorkflow("name: Gitleaks\non:\n  pull_request:\n", "x.yml"),

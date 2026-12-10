@@ -525,7 +525,7 @@ the controlled host endpoint was reachable. IPv6 was initially unavailable in
 the control and recorded unknown; a later run obtained a successful IPv6 control
 and demonstrated blocking. DNS/hostname resolution was unavailable internally
 and remained unknown. GitHub API/web, Anthropic, OpenAI and npm CONNECT paths
-succeeded. Credential isolation remains open in #3699; an allowed destination
+succeeded. Credential isolation remains open (THREAT-MODEL R9, R11; #3699 was closed without delivering it); an allowed destination
 can still be misused. These observations are evidence for that host, not an
 assumption made about every Apple installation.
 
@@ -834,8 +834,9 @@ The tunnel payload is never logged.
 **Per-host routes.** The `routes` option maps an allowlisted host to a handler
 that receives the accepted client connection after the proxy has replied
 `200 Connection Established`; the proxy dials nothing for a route. This is the
-seam #3699's credential broker will attach to. **#3699 will extend this proxy
-through this seam (not yet delivered); it adds no second outbound proxy.**
+seam a credential broker would attach to. **#3699 planned to extend this proxy
+through this seam but was closed without delivering it (THREAT-MODEL R9, R11);
+a broker attaches here and adds no second outbound proxy.**
 
 ## GitHub is the control plane
 
