@@ -296,9 +296,15 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    nothing) makes it `partial`. A criterion the change does not deliver at
    all is `missing`. Report every listed entry in the reply `closure` array
    as `met`, `partial` or `missing`, copying the criterion text as listed,
-   with a note naming what is left out. Every `partial` or `missing` entry
-   is also a blocking **finding** on the PR description, with two exceptions
-   that are recorded in `closure` but never raised as findings:
+   with a note naming what is left out. A `partial` or `missing` entry the PR
+   itself records, with `Part of #N`, is not a finding when the delivered
+   part is correct. The entries listed here are ones the PR marked `met`:
+   when you judge one `partial` or `missing`, the PR over-claims. The one
+   blocking **finding** is on the PR description (category
+   `summary_incomplete`): record the entry as `partial` or `missing` and use
+   `Part of #N` instead of `Closes #N`. It is never a demand to build the
+   rest of the work in this PR. Two exceptions are recorded in `closure` but
+   never raised as findings:
    - **Blocked on another open issue.** The remaining work needs something
      another open issue owns (its plan, API, data or fix), and the PR says so
      with `blocked: owner/repo#N` or `Depends on owner/repo#N` in the
@@ -316,16 +322,24 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
 9. For Dependabot: check the changelog or release notes for breaking
    changes that affect how this repo uses the dependency, and that a major
    bump is reflected in the code where needed.
-10. If, while reading, you notice an important **pre-existing** problem the
-   change did not cause and is not meant to fix (a bug, a security gap,
-   data loss, a broken workflow in code it passes by), report it under
-   `unrelatedIssues`, not as a finding: it is recorded separately and does
-   not block this change. First confirm it is pre-existing: the same
-   problem must be present on the base branch (read the file at the base
-   ref, as described above) and not introduced, widened or newly exposed
-   by this change. Anything this change causes, even in a file it only
-   touches in passing, is a blocking **finding** it must fix; when in
-   doubt, it is a finding. Only real, verified problems with a file and
+10. Work found on the way is a new issue, not a finding. If, while reading,
+   you notice an important problem the change did not cause and is not meant
+   to fix, report it under `unrelatedIssues`, not as a finding: it is filed
+   as a new issue labelled `idle-task` and does not block this change. This
+   covers a **pre-existing** problem (a bug, a security gap, data loss, a
+   broken workflow in code it passes by), and also a new edge case, stricter
+   semantics or hardening beyond the criterion's words in the PR's own new
+   code that the PR does not break (a case it does not handle that no
+   criterion names and that behaves no worse than on the base). For
+   example, if the review finds log4j in use but this PR did not add it,
+   approve and file an issue to update log4j; do not ask this PR to update
+   it. For a pre-existing problem, first confirm it: the same problem must
+   be present on the base branch (read the file at the base ref, as
+   described above) and not introduced, widened or newly exposed by this
+   change. A problem the change introduces, widens or newly exposes (wrong,
+   unsafe, untested or a regression of behaviour), even in a file it only
+   touches in passing, is a blocking **finding** it must fix. Only real,
+   verified problems with a file and
    line, at most 3; not style, polish or wishes. Before writing one, search
    the repo's open issues by the file path and the defect's key words, not
    only its title (as described above, where you can). If an open issue
@@ -354,8 +368,11 @@ or check something by hand. So:
   a decision between conflicting requirements, say so in the summary and do
   not block on it.
 
-Only report **blocking** findings: things that are wrong, unsafe or
-untested. Style preferences and optional polish are not blocking. A
+Only report **blocking** findings. The PR's scope is the linked issue's
+acceptance criteria as written. A finding blocks only if (a) the diff itself
+is wrong, unsafe, untested or regresses behaviour, or (b) the change fails a
+case a criterion explicitly names. Otherwise approve: an improvement that
+causes no new problem is approved. Style preferences and optional polish are not blocking. A
 meaningful test change that step 5 judges justified is not a finding; report
 it under `testChanges`. Do not guess: every finding needs a file and line from the
 diff and a concrete failure scenario. A problem the change introduces,
@@ -387,4 +404,4 @@ Every finding remains blocking, including evidence-only findings. Never classify
 a review finding as a git, network or host failure; availability failures belong
 to the tool boundary. Omitted or unsupported categories are substantive.
 
-For each numbered earlier finding, return exactly one `earlierFindings` verdict. Check every problem and Fix ask against the current code and tests. Partial fixes, narrower wording and documented limitations are not fixed. A false-positive rebuttal counts as fixed only when you check its evidence yourself against the head. Use `blocked` when what is left of the finding is the step 8 blocked or external case: work another open issue owns, or an action no agent can take; name it in the note. A blocked finding is recorded and does not block the PR, so do not use it for anything the author can still do here. Use `[]` when there are no earlier findings.
+For each numbered earlier finding, return exactly one `earlierFindings` verdict. Check every problem and Fix ask against the current code and tests. Partial fixes, narrower wording and documented limitations are not fixed. A false-positive rebuttal counts as fixed only when you check its evidence yourself against the head. Use `blocked` when what is left of the finding is the step 8 blocked or external case: work another open issue owns, or an action no agent can take; name it in the note. A blocked finding is recorded and does not block the PR, so do not use it for anything the author can still do here. Judge each earlier finding only against its original ask, never a wider one. A broader version of the same concern (for example immediate dependents widened to every transitive ancestor) is a new `unrelatedIssues` entry, not `partly` or `not fixed`. A finding the author split out, where `.pr_response_message` or the reply links an open issue that tracks it, is returned as `blocked` naming that issue, unless the step 10 test makes it blocking (the diff itself is wrong, or a criterion names the case); then it stays `not fixed`. Use `[]` when there are no earlier findings.

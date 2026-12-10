@@ -69,6 +69,7 @@ function ghStub(
       return Promise.resolve("https://github.com/owner/repo/issues/900");
     }
     if (cmd === "issue" && sub === "comment") return Promise.resolve("");
+    if (cmd === "label" && sub === "create") return Promise.resolve("");
     return Promise.reject(new Error(`unexpected gh ${args.join(" ")}`));
   };
   const did = (sub: string) =>

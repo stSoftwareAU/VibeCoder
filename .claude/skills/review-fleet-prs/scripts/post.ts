@@ -99,6 +99,9 @@ import { type BranchUpdateResult, updateBranchOnce } from "./branch_update.ts";
 import { postRunInfo, recordPosted } from "./review_cost.ts";
 import { releaseClaims } from "./claim.ts";
 import { retryWithBackoff } from "../../../../worker/deno/lib/retry.ts";
+import { guardedLabelArgs } from "../../../../worker/deno/lib/guarded_issue_labels.ts";
+import { isLabelAlreadyExistsError } from "../../../../worker/deno/lib/label_operations.ts";
+import { getLabelByName } from "../../../../worker/deno/setup/label_definitions.ts";
 import { postReviewAtHead } from "../../../../worker/deno/lib/fleet_review_post.ts";
 
 interface Input {
@@ -196,13 +199,18 @@ async function notify(title: string, message: string) {
 // An issue the reviewer named as covering the same defect class gets the new
 // instance as a comment (Issue #3598); if that issue is closed, or the reviewed
 // PR closes it on merge, or it cannot be read, the finding is filed as new,
-// never dropped (Issue #5338). Exported, with `gh` injectable, for its tests.
+// never dropped (Issue #5338). Every issue filed here carries `idle-task`,
+// applied at creation through `guardedLabelArgs`, so the worker picks it up
+// without a human adding a label (Issue #5896); it is never `work-on`. The
+// label is ensured once per call, just before the first create. Exported, with
+// `gh` injectable, for its tests.
 export async function fileUnrelatedIssues(
   pr: Pick<Input["pr"], "repo" | "number" | "url">,
   review: FableReview,
   gh: (args: string[]) => Promise<string> = (args) => run("gh", args),
 ): Promise<FiledIssue[]> {
   const filed: FiledIssue[] = [];
+  const ensureLabel = onceEnsured(() => ensureIdleTaskLabel(pr.repo, gh));
   for (const issue of review.unrelatedIssues) {
     if (issue.existingIssue !== undefined) {
       const added = await addToExistingIssue(
@@ -219,7 +227,11 @@ export async function fileUnrelatedIssues(
     try {
       // A transient GitHub failure is retried from the search, so a create
       // that landed despite its error is linked rather than filed twice.
-      filed.push(await retryWithBackoff(() => findOrFileIssue(pr, issue, gh)));
+      filed.push(
+        await retryWithBackoff(() =>
+          findOrFileIssue(pr, issue, gh, ensureLabel)
+        ),
+      );
     } catch (e) {
       console.error(`could not file "${issue.title}": ${(e as Error).message}`);
     }
@@ -227,11 +239,50 @@ export async function fileUnrelatedIssues(
   return filed;
 }
 
+/** Runs `ensure` until it has succeeded once; a failure is not remembered. */
+function onceEnsured(ensure: () => Promise<void>): () => Promise<void> {
+  let done = false;
+  return async () => {
+    if (done) return;
+    await ensure();
+    done = true;
+  };
+}
+
+/**
+ * Create the canonical `idle-task` label in the repository. "Already exists"
+ * is success; any other failure is rethrown so the issue is not filed
+ * unlabelled (Issue #5896).
+ */
+async function ensureIdleTaskLabel(
+  repo: string,
+  gh: (args: string[]) => Promise<string>,
+): Promise<void> {
+  const def = getLabelByName("idle-task");
+  if (!def) throw new Error("idle-task label missing from LABEL_DEFINITIONS");
+  try {
+    await gh([
+      "label",
+      "create",
+      def.name,
+      "--color",
+      def.colour,
+      "--description",
+      def.description,
+      "-R",
+      repo,
+    ]);
+  } catch (e) {
+    if (!isLabelAlreadyExistsError((e as Error).message)) throw e;
+  }
+}
+
 /** The open issue with the finding's title, else a new one filed for it. */
 async function findOrFileIssue(
   pr: Pick<Input["pr"], "repo" | "number" | "url">,
   issue: UnrelatedIssue,
   gh: (args: string[]) => Promise<string>,
+  ensureLabel: () => Promise<void>,
 ): Promise<FiledIssue> {
   const open: FiledIssue[] = JSON.parse(
     await gh([
@@ -249,6 +300,7 @@ async function findOrFileIssue(
   );
   const existing = open.find((o) => sameIssueTitle(o.title, issue.title));
   if (existing) return existing;
+  await ensureLabel();
   const bodyFile = await Deno.makeTempFile({ suffix: ".md" });
   await Deno.writeTextFile(bodyFile, unrelatedIssueBody(issue, pr));
   let url: string;
@@ -262,6 +314,10 @@ async function findOrFileIssue(
       issue.title,
       "--body-file",
       bodyFile,
+      ...guardedLabelArgs(
+        ["idle-task"],
+        ".claude/skills/review-fleet-prs/scripts/post.ts",
+      ),
     ]);
   } finally {
     await Deno.remove(bodyFile).catch(() => {});

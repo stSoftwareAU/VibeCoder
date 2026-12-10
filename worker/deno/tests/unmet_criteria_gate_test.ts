@@ -91,7 +91,7 @@ const STATED_ELSEWHERE: readonly { doc: string; title: string }[] = [
   { doc: "docs/USAGE.md", title: "PR Summary File" },
   {
     doc: "docs/workflows/pr-feedback.md",
-    title: "Every finding ends fixed or rebutted",
+    title: "Every finding ends fixed, rebutted or split out",
   },
   {
     doc: "docs/workflows/issue-processing.md",

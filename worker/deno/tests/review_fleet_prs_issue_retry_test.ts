@@ -48,6 +48,7 @@ Deno.test("fileUnrelatedIssues retries a create that hit a transient GitHub fail
   const calls: string[] = [];
   let creates = 0;
   const gh = (args: string[]): Promise<string> => {
+    if (args[0] === "label") return Promise.resolve("");
     calls.push(args[1] ?? "");
     if (args[1] === "list") return Promise.resolve("[]");
     if (args[1] === "create") {

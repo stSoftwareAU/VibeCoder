@@ -26,7 +26,7 @@ turned on only when the PR is actually mergeable, and every merge first passes a
 Every comment ends with a pushed fix or a reasoned reply: feedback that turns
 on a product choice gets the agent's decision with the assumption stated, and
 feedback the agent judges wrong gets a rebuttal. The worker never hands a PR
-back to a person and files no follow-up issue for leftover work (Issue #4304).
+back to a person and files no follow-up issue for the remainder of the issue's own criteria (Issue #4304); work discovered on the way is split out to a new `idle-task` issue (Issue #5896).
 
 ```mermaid
 flowchart TD
@@ -201,15 +201,25 @@ merge until they have a review approval and CI is green.
    review is dismissed only once the run retires it (see **A review is
    dismissed only once the run retires it** below).
 
-#### Every finding ends fixed or rebutted (Issue #2917)
+#### Every finding ends fixed, rebutted or split out (Issues #2917, #5896)
 
 The pr_feedback prompt closes every finding in a `CHANGES_REQUESTED` review one
-of two ways: **fixed** in a commit pushed to the PR branch, or **rebutted** as a
-false positive with the reason recorded in `.pr_response_message`. Recording a
-finding in the PR summary as a "known limitation", "follow-up" or "open
-violation" is not a resolution — the next review raises it again. There is
-no other exit: no finding is handed to a person or to a follow-up issue
-(Issue #4304). When a finding is fixed, the PR summary text that
+of three ways: **fixed** in a commit pushed to the PR branch, **rebutted** as a
+false positive with the reason recorded in `.pr_response_message`, or **split
+out**: the author files a new issue in the same repository (or finds an open
+one that already covers it, after searching), labelled `idle-task` through
+`gh issue create --label idle-task` and never `work-on` or any other reserved
+label, and links it in `.pr_response_message`. The reviewer accepts that link as
+resolving the finding, unless the finding shows the diff itself is wrong,
+unsafe, untested or regresses behaviour, or fails a case an acceptance
+criterion explicitly names; then it must be fixed or rebutted. Split out is for
+discovered work: a new edge case, stricter semantics, hardening beyond the
+criterion's words, or a pre-existing defect. The author still files no issue
+for the remainder of this issue's own criteria (that issue stays open,
+`Part of #N`; Issue #4304). Recording a finding in the PR summary as a "known
+limitation", "follow-up" or "open violation" is not a resolution — the next
+review raises it again — and no finding is handed to a person. When a finding
+is fixed, the PR summary text that
 recorded it as a limitation is deleted in the same push, so the summary stays
 true to the head (per the existing "keep the PR summary true to the head"
 rule). After a verified push to the PR's own head, the worker re-syncs the

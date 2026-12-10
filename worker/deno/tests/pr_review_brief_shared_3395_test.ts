@@ -160,7 +160,7 @@ Deno.test("SKILL.md resolves the brief's partial-or-missing closure rule for the
     "SKILL.md no longer carries the closure wording",
   );
   assert(
-    flat(brief).includes("Every `partial` or `missing` entry"),
+    flat(brief).includes("A `partial` or `missing` entry the PR"),
     "the brief no longer carries the partial-or-missing closure rule",
   );
   assert(

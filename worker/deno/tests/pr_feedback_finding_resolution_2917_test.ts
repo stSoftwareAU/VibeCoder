@@ -29,12 +29,14 @@ function lower(text: string): string {
   return text.toLowerCase();
 }
 
-Deno.test("pr_feedback - requires every change-request finding to end fixed or rebutted", async () => {
+Deno.test("pr_feedback - requires every change-request finding to end fixed, rebutted or split out", async () => {
   const body = lower(await load("pr_feedback"));
 
   for (
     const required of [
-      "every change-request finding ends fixed or rebutted",
+      "every change-request finding ends fixed, rebutted or split out",
+      "gh issue create --label idle-task",
+      "link it in `.pr_response_message`",
       "commit pushed to this pr's branch",
       "rebutted",
       "known limitation",
