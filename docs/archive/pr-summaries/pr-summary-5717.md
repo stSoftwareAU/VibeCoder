@@ -37,19 +37,21 @@ Several criteria stay partial (see below). Part of #5717.
 
 - `fixAvailable: true`, or a fix object that is not semver-major, is only a
   candidate. It is `actionable` only when it moves the vulnerable package itself
-  (or is `true`) **and** a patched version the advisory names
-  (`gh api advisories/<GHSA>`, `first_patched_version`, npm entries for that
-  package) is published and not deprecated in the npm registry (abbreviated
-  metadata) and is semver-compatible with every affected resolved version, with
-  the same compatibility rule as the Cargo job. It is `deferred` when the
-  candidate moves only another package (a parent release no advisory names,
-  whose age the workflow cannot read: unknown evidence grants no exemption), the
-  advisory names no patched version, or no named patched version is published,
-  non-deprecated and compatible. It is `unknown` (the run fails; an existing
-  issue is left as it is) when the advisory or registry lookup does not answer,
-  is unreadable, or names a version the workflow cannot read. A
-  semver-major-only fix or `false` stays `deferred`; an unreadable
-  `fixAvailable` stays `unknown`.
+  (or is `true` for a package whose `effects` list is empty: npm also reports
+  `true` when only an installed parent can move, so a non-empty `effects` list
+  makes it a parent move, and a missing or unreadable one is `unknown`) **and**
+  a patched version the advisory names (`gh api advisories/<GHSA>`,
+  `first_patched_version`, npm entries for that package) is published and not
+  deprecated in the npm registry (abbreviated metadata) and is semver-compatible
+  with every affected resolved version, with the same compatibility rule as the
+  Cargo job. It is `deferred` when the candidate moves only another package (a
+  parent release no advisory names, whose age the workflow cannot read: unknown
+  evidence grants no exemption), the advisory names no patched version, or no
+  named patched version is published, non-deprecated and compatible. It is
+  `unknown` (the run fails; an existing issue is left as it is) when the
+  advisory or registry lookup does not answer, is unreadable, or names a version
+  the workflow cannot read. A semver-major-only fix or `false` stays `deferred`;
+  an unreadable `fixAvailable` stays `unknown`.
 - An actionable npm issue states that the repair adopts the advisory-named
   release straight away, without waiting for the minimum dependency age (the
   #5878 rule in `SECURITY.md`); the job does not apply the exemption itself.
@@ -190,13 +192,14 @@ flowchart TD
   issue-body and promotion-comment text that states the #5878 rule. Suitability
   tests (PR #5898 review): a parent bump no advisory names stays deferred with
   no promotion comment (positive control: the same advisory and registry promote
-  a fix that moves the vulnerable package); a patched version that is
-  unpublished, deprecated, in another major or absent is deferred; an advisory
-  404, a record missing `first_patched_version`, a record for another id, an
-  advisory listing only another ecosystem, an unreadable patched version and a
-  registry 404 are each unknown, fail the run and leave an existing issue as it
-  is. The advisory and registry records are synthetic, shaped as the documented
-  responses.
+  a fix that moves the vulnerable package); `fixAvailable: true` with an empty
+  `effects` list is promoted, with a non-empty one stays deferred, and with a
+  missing or unreadable one is unknown; a patched version that is unpublished,
+  deprecated, in another major or absent is deferred; an advisory 404, a record
+  missing `first_patched_version`, a record for another id, an advisory listing
+  only another ecosystem, an unreadable patched version and a registry 404 are
+  each unknown, fail the run and leave an existing issue as it is. The advisory
+  and registry records are synthetic, shaped as the documented responses.
 - New `worker/deno/tests/support/track_harness.ts` and `fake_gh_issues.ts`:
   shared doubles; `worker/deno/tests/cargo_audit_template_5717_test.ts` now
   obtains its harness from them, with no assertion changed.
@@ -208,8 +211,8 @@ flowchart TD
   scope" asserts it, with a negative copy whose extra writer is reported.
 - After the PR #5898 review fix, on this head: `deno test -A` over
   `npm_audit_track_5717_test.ts`, `npm_audit_template_5717_test.ts` and
-  `cargo_audit_template_5717_test.ts` gave 75 passed, 0 failed; the 22 test
-  files that import `workflow_definitions.ts` gave 681 passed, 0 failed;
+  `cargo_audit_template_5717_test.ts` gave 76 passed, 0 failed; the 21 test
+  files that import `workflow_definitions.ts` gave 664 passed, 0 failed;
   `deno fmt --check`, `deno lint` and `deno check` on the changed files and
   markdownlint on the changed Markdown were clean. The Cargo job is unchanged.
 - `./quality.sh < /dev/null` ran earlier, on commit becaabe696 (before the PR

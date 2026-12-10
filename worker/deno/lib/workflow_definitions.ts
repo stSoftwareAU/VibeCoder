@@ -1399,8 +1399,9 @@ ${CHECKOUT_NO_CREDENTIALS}
       # closes its issue. A failed or unreadable scan changes nothing. The
       # scan is lockfile-only, so no install is needed. An issue is actionable
       # only when npm audit reports a semver-compatible fix that moves the
-      # vulnerable package itself and a patched version the advisory names (the
-      # GitHub advisory database) is published and not deprecated (npm
+      # vulnerable package itself (npm audit reports fixAvailable true for a
+      # package with a non-empty effects list when only a parent can move) and
+      # a patched version the advisory names (the GitHub advisory database) is published and not deprecated (npm
       # registry) and is semver-compatible with every affected resolved
       # version. An advisory-named fix is not held back by the minimum
       # dependency age (Issue #5878). A semver-major or absent fix, a fix that
@@ -1445,8 +1446,12 @@ ${CHECKOUT_NO_CREDENTIALS}
               def okver: safe("^[0-9A-Za-z.+-]{1,64}$");
               def oksev: . as $s | ["info", "low", "moderate", "high", "critical"] | any(. == $s);
               def okrange: safe("^[0-9A-Za-z.<>=|*^~ -]{1,200}$");
-              def fixof:
-                if . == true then
+              def fixof($effects):
+                if . == true and $effects == null then
+                  {state: "unknown", note: "npm audit gave no readable list of the packages the vulnerable package affects"}
+                elif . == true and ($effects | length) > 0 then
+                  {state: "candidate", moved: {name: "a parent package", version: null}, note: "npm audit reports a compatible fix (npm audit fix) that moves only a parent of the vulnerable package, which the installed parent can reach only vulnerable versions of"}
+                elif . == true then
                   {state: "candidate", moved: null, note: "npm audit reports a compatible fix (npm audit fix)"}
                 elif . == false then
                   {state: "deferred", note: "npm audit found no fix it can apply to the current tree; a patched release may still exist behind the version range of a parent package"}
@@ -1464,6 +1469,7 @@ ${CHECKOUT_NO_CREDENTIALS}
                     severity: $a.severity,
                     range: $a.range,
                     versions: [$v.nodes[] | ($pk[.].version | if type == "string" then . else error("no version recorded") end)],
+                    effects: $v.effects,
                     fixAvailable: $v.fixAvailable}]
               | group_by([.id, .name])
               | map(. as $g | {
@@ -1473,7 +1479,7 @@ ${CHECKOUT_NO_CREDENTIALS}
                   versions: ([$g[].versions[]] | unique),
                   severity: $g[0].severity,
                   range: $g[0].range,
-                  fix: ($g[0].fixAvailable | fixof)
+                  fix: ($g[0].fixAvailable | fixof(if all($g[]; .effects | type == "array" and all(.[]; type == "string")) then [$g[].effects[]] | unique else null end))
                 })
               | if all(.[]; (.id | okid) and (.name | okname) and all(.versions[]; okver)
                   and (.severity | oksev) and (.range | okrange))

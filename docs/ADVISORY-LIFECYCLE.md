@@ -206,7 +206,10 @@ Behaviour of each job:
   (Issue #5878): the issue body and the promotion comment say the repair adopts
   it straight away, verified through `quarantine_exemption.ts`. A candidate that
   moves only another package (a parent release that no advisory names, whose age
-  the workflow cannot read) is `deferred`, as is an advisory that names no
+  the workflow cannot read) is `deferred`; so is `true` for a package whose
+  `effects` list in npm audit is not empty, because npm reports `true` there
+  when only an installed parent can move (an `effects` list that is missing or
+  not a list of strings makes it `unknown`), as is an advisory that names no
   patched version or none that is published, non-deprecated and compatible. The
   issue stays open until a fresh scan of the default branch no longer reports
   it. A semver-major-only fix or `false` (npm found no fix it can apply to the

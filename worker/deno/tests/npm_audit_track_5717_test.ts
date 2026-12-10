@@ -517,6 +517,44 @@ Deno.test({
   },
 });
 
+/** The minimist fixture with fixAvailable true and the given effects. */
+function withTrueAndEffects(effects: unknown, omit = false): Audit {
+  const obj = JSON.parse(MINIMIST.json);
+  obj.vulnerabilities.minimist.fixAvailable = true;
+  if (omit) delete obj.vulnerabilities.minimist.effects;
+  else obj.vulnerabilities.minimist.effects = effects;
+  return { ...MINIMIST, json: JSON.stringify(obj) };
+}
+
+Deno.test({
+  name:
+    "Issue #5717: fixAvailable true with installed dependents in effects stays deferred, and unreadable effects is unknown",
+  fn: async () => {
+    await withEnv(async (env) => {
+      // Positive control: true with an empty effects list is promoted.
+      assertEquals((await env.run(withTrueAndEffects([]))).code, 0);
+      assertEquals(await stateOf(env), ["actionable", 0]);
+    });
+    await withEnv(async (env) => {
+      assertEquals((await env.run(withTrueAndEffects(["bar"]))).code, 0);
+      assertEquals(await stateOf(env), ["deferred", 0]);
+      const [issue] = await env.issues();
+      assertStringIncludes(
+        issue!.body,
+        "- Fix suitability: deferred: npm audit reports a compatible fix (npm audit fix) that moves only a parent of the vulnerable package, which the installed parent can reach only vulnerable versions of, a release that no advisory names and whose age this workflow cannot judge, so it is not adopted until npm audit reports a fix that moves minimist itself",
+      );
+    });
+    for (
+      const bad of [withTrueAndEffects(null, true), withTrueAndEffects("bar")]
+    ) {
+      await withEnv(async (env) => {
+        assertEquals((await env.run(bad)).code, 1);
+        assertEquals(await stateOf(env), ["unknown", 0]);
+      });
+    }
+  },
+});
+
 Deno.test({
   name:
     "Issue #5717: a patched version that is not published, is deprecated or is incompatible is deferred",
