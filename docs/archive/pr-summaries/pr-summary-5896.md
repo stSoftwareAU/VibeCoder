@@ -82,87 +82,6 @@ sequenceDiagram
     V-->>R: blocked naming #N resolves the finding
 ```
 
-## Acceptance Criteria
-
-<!-- vibe-spec-review inputs="diff+issue-body" -->
-
-- **met** — `pr_review_brief` steps 8 and 10, `earlierFindings` guidance,
-  `pr_feedback`, `coding_guidelines` (Human Escalation, Stay in scope),
-  `.claude/skills/review-fleet-prs/SKILL.md` and `DESIGN-PRINCIPLES.md` state
-  rules 1–6 consistently (the existing restatement-consistency tests cover every
-  copy) — evidence: `worker/deno/tests/review_scope_split_out_5896_docs_test.ts`
-  (PR #5899) — reviewer: met
-- **met** — An eval replays #5888's second review: the transitive-ancestor
-  finding comes back as an `unrelatedIssues` entry, not a blocking finding —
-  evidence: `evals/review_scope_5896/results-20261210.json` (K1) — reviewer: met
-- **partial** — An eval shows a babysitter round that splits out a finding: an
-  issue is filed and linked, and the next review does not raise the finding
-  again — evidence:
-  `worker/deno/tests/babysitter_split_out_finish_5896_test.ts`,
-  `worker/deno/tests/babysitter_review_verifier_4657_test.ts` — reviewer:
-  partial — reason: the filing, linking and verifier steps are each tested with
-  fakes. No eval runs one babysitter round from the agent's split-out through to
-  the next fleet review.
-- **met** — An eval with a pre-existing vulnerable dependency the PR did not add
-  (the log4j case) shows the PR approved and an issue filed and queued for work
-  — evidence: `evals/review_scope_5896/results-20261210.json` (K3),
-  `worker/deno/tests/review_fleet_prs_split_out_pickup_5896_test.ts` — reviewer:
-  met
-- **partial** — A split-out issue filed by the reviewer or babysitter carries
-  `idle-task` (through `guardedLabelArgs`, never `work-on`) and is picked up by
-  the worker without a human adding a label — evidence:
-  `worker/deno/tests/babysitter_split_out_5896_test.ts::fileSplitOutIssues: files each with idle-task only`
-  — reviewer: partial — reason: babysitter filing uses `guardedLabelArgs` with
-  `idle-task`. No test yet shows a babysitter-filed issue claimed by
-  `collectIdleTaskCandidates` (its login must be a trusted adder).
-- **met** — Filing 3 split-out issues in one repository leaves all 3 labelled
-  `idle-task` — evidence:
-  `worker/deno/tests/review_fleet_prs_split_out_idle_task_5896_test.ts`,
-  `worker/deno/tests/babysitter_split_out_5896_test.ts::fileSplitOutIssues: files each with idle-task only`
-  — reviewer: met
-- **partial** — An eval shows a correct partial increment with a `partial`
-  closure entry gets no blocking finding and keeps `Part of #N` — evidence:
-  `evals/review_scope_5896/results-20261210.json` (K4) — reviewer: partial —
-  reason: K4's fixture uses a `missing` entry, not `partial`, and nothing scores
-  whether `Part of #77` is kept.
-- **unrequested** — `top-up-5896.json` sweep slice and the routing-allowlist
-  entry — reviewer: unrequested — reason: the repository's completeness gates
-  require them for a new module that files issues.
-- **unrequested** — redaction, marker neutralisation and length limits on the
-  agent's split-out text — reviewer: unrequested — reason: agent-written text is
-  posted to GitHub, so it is untrusted input at a trust boundary.
-
-## Standards Review
-
-<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
-
-- **violation** — Secret redaction on every outbound sink: issue body and title,
-  PR comment, and the log line — evidence:
-  `worker/deno/lib/babysitter_split_out.ts:90` — reason: fixed in this diff
-  (`redactSecrets` on title, body and the logged message)
-- **violation** — Log levels: a handled filing failure was logged as an error —
-  evidence: `worker/deno/commands/fleet_pr_babysitter.ts:2314` — reason: fixed
-  in this diff (now `console.warn`)
-- **violation** — Every changed call site needs a test: `fix()`'s
-  `takeSplitOutRequests` call and the default `fileSplitOutIssues` wiring have
-  no test, and a malformed file used to abort the repair — evidence:
-  `worker/deno/commands/fleet_pr_babysitter.ts:3959` — reason: not fixed in this
-  run. A malformed file is now logged and ignored, but neither wiring has a test
-  yet. The next run adds them.
-- **violation** — Nothing exists only for a test to read: `FiledSplitOut.reused`
-  — evidence: `worker/deno/lib/babysitter_split_out.ts:34` — reason: fixed in
-  this diff (field removed; tests assert the returned issue number)
-- **violation** — "How" tests: fake call counts and pinned argv — evidence:
-  `worker/deno/tests/babysitter_split_out_finish_5896_test.ts:174` — reason:
-  fixed in this diff (the fake gh records created issues and their labels, and
-  the no-reviews case asserts no PR comment was posted)
-- **clean** — Review-enforced rules checked: dummy tests (literal expected
-  values and refusal messages), temp dirs via `Deno.makeTempDir`, commit safety
-  (`.babysitter-split-out.json` removed before commit), fail loud on malformed
-  input and a failed label ensure, Australian English, docs updated for the new
-  member. The existing verifier tests keep every assertion; the four new ones go
-  red without the `judgeFinding` change.
-
 ## Test Plan
 
 - New: `worker/deno/tests/babysitter_split_out_5896_test.ts`. It covers request
@@ -183,3 +102,22 @@ sequenceDiagram
 - `./quality.sh < /dev/null` on `2b7e264418`: **PASSED (with skipped checks)**.
   Config integration and checkov were skipped on this host.
   <!-- vibe-quality-gate-skipped reason="the final commits (redaction, log level, malformed-file tolerance, doc wording) came after the full gate on 2b7e264418 and the run budget could not cover a second 15-minute run; their three test files were re-run and pass" -->
+
+## Acceptance Criteria
+
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **missing** — pr_review_brief steps 8 and 10, earlierFindings guidance, pr_feedback , coding_guidelines (Human Escalation, Stay in scope), .claude/skills/review-fleet-prs/SKILL.md and DESIGN-PRINCIPLES.md state rules 1–6 consistently (the existing restatement-consistency tests cover every copy). — reviewer: missing — reason: The diff does not touch the prompt templates, SKILL.md, DESIGN-PRINCIPLES.md or the restatement-consistency tests.
+- **missing** — An eval replays #5888's second review: the transitive-ancestor finding comes back as an unrelatedIssues entry, not a blocking finding. — reviewer: missing — reason: The diff adds no reviewer eval that replays #5888.
+- **partial** — An eval shows a babysitter round that splits out a finding: an issue is filed and linked, and the next review does not raise the finding again. — evidence: `worker/deno/tests/babysitter_split_out_finish_5896_test.ts::a review repair files split-outs, comments the links and tells the verifier (Issue #5896); worker/deno/tests/babysitter_review_verifier_4657_test.ts::a blocked verdict naming a filed split-out issue verifies (Issue #5896)` — reviewer: partial — reason: Filing, linking and verifier acceptance are tested with unit tests. No eval shows that the next review leaves the finding out.
+- **missing** — An eval with a pre-existing vulnerable dependency the PR did not add (the log4j case) shows the PR approved and an issue filed and queued for work. — reviewer: missing — reason: The diff adds no log4j or pre-existing-dependency eval.
+- **partial** — A split-out issue filed by the reviewer or babysitter carries idle-task (through guardedLabelArgs , never work-on ) and is picked up by the worker without a human adding a label. — evidence: `worker/deno/lib/babysitter_split_out.ts; worker/deno/tests/babysitter_split_out_5896_test.ts::fileSplitOutIssues: files each with idle-task only` — reviewer: partial — reason: Only the babysitter path files idle-task issues. The reviewer path and the worker pick-up are not covered.
+- **partial** — Filing 3 split-out issues in one repository leaves all 3 labelled idle-task . — evidence: `worker/deno/tests/babysitter_split_out_5896_test.ts::fileSplitOutIssues: files each with idle-task only; ::fileSplitOutIssues: caps requests per round` — reviewer: partial — reason: The tests show each filed issue gets idle-task and that filing is capped per round, but none files exactly 3 in one repository and checks all 3 labels.
+- **missing** — An eval shows a correct partial increment with a partial closure entry gets no blocking finding and keeps Part of N . — reviewer: missing — reason: The diff adds no partial-increment eval.
+
+## Standards Review
+
+<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+- **violation** — Every changed call site needs a test: fix() now calls takeSplitOutRequests and logs a malformed file instead of aborting, and finishBabysitterRepair falls back to fileSplitOutIssues(..., { gh }) when deps.fileSplitOuts is not given. Neither wiring is tested, because the finish tests always inject fi — evidence: `worker/deno/commands/fleet_pr_babysitter.ts:3959` — reason: Not fixed in this diff, and this verdict-only pass cannot change code. This is a line the diff adds, so it has to be fixed on this branch with a test before the PR can be raised.
+- **clean** — Australian English in new identifiers and docs, secrets redacted in the new warnings, fail-soft filing that leaves findings open, unit tests for babysitter_split_out.ts parsing, labelling, dedup and cap, and the workflow doc updated alongside the code
