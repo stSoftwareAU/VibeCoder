@@ -120,13 +120,54 @@ flowchart TD
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — Use complete inventories and fresh advisory data on every release-bound non-draft PR (unchanged lockfiles included). Migrate VibeCoder's own audit workflow and reusable fleet patterns; run independent inventories/jobs in parallel; keep scheduled scans to detect disclosures between merges, never as a — evidence: `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: a deferred npm advisory whose record does not answer is unknown and fails the run; worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: an unsafe or missing cve_id makes the advisory unreadable and unknown` — reviewer: partial — reason: this diff makes an unanswered or malformed advisory record fail closed for every npm advisory. The diff does not show the fleet templates being rolled out to repos or reusable fleet patterns beyond cargo-audit and npm-audit being migrated.
-- **partial** — File/reconcile one deduplicated issue per canonical upstream advisory and affected dependency in each affected repo, including low/medium severity and confirmed no-fix cases; alias CVE/GHSA/RUSTSEC IDs, capture affected resolved versions/inventories, source URL, severity, exposure, first seen, verif — evidence: `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: an npm advisory's CVE id is recorded as an alias; worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: an existing GHSA-only npm issue is updated in place when the CVE id appears; worker/deno/tests/npm_audit_track_5717_test.ts::Iss` — reviewer: partial — reason: npm issues now carry GHSA and CVE aliases and are deduplicated in place, and only the scheduled job can write issues. The fleet issue body still has no fix availability date, no remediation deadline under a canonical policy, and no public/private split of exposure detail.
-- **partial** — No available fix: report and create/update tracked issue, keep it open, defer repair execution with a recheck date rather than burning agent tokens attempting the impossible. Recheck on subsequent scans/schedule; when a verified fix appears update the SAME issue, clear defer marker, assign actionabl — evidence: `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: npm advisory with no fix is tracked once and deduplicated; worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: a deferred npm issue is promoted once when a semver-compatible fix appears; worker/deno/lib/workflow_definitions.ts (ad` — reviewer: partial — reason: deferred fleet issues now carry a recheck date that is cleared when the same issue is promoted, and an unknown status fails the run instead of counting as no-fix. Fleet issue bodies have no active-exploitation escalation, and promotion assigns no remediation deadline because no agreed policy deadlin
-- **partial** — Tests: repeated observations dedup, cross-feed aliases, unfixable finding passes advisory qualification but files issue, newly fixable promotes existing issue, deadline transition, mixed fixable/unfixable findings, unaffected versions, malformed/empty/unavailable feed, no stale results, PR unchanged — evidence: `worker/deno/tests/npm_audit_track_5717_test.ts; worker/deno/tests/cargo_audit_template_5717_test.ts; worker/deno/tests/npm_audit_template_5717_test.ts; docs/ADVISORY-LIFECYCLE.md` — reviewer: partial — reason: tests cover dedup, CVE/GHSA aliases, unfixable findings filing an issue, promotion and malformed or unavailable feeds. No test covers a deadline transition or concurrent filing, and there is no recorded demonstration on VibeCoder or on a Deno/Rust fleet repo.
+- **partial** — Use complete inventories and fresh advisory data on every
+  release-bound non-draft PR (unchanged lockfiles included). Migrate VibeCoder's
+  own audit workflow and reusable fleet patterns; run independent
+  inventories/jobs in parallel; keep scheduled scans to detect disclosures
+  between merges, never as a — evidence:
+  `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: a deferred npm advisory whose record does not answer is unknown and fails the run; worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: an unsafe or missing cve_id makes the advisory unreadable and unknown`
+  — reviewer: partial — reason: this diff makes an unanswered or malformed
+  advisory record fail closed for every npm advisory. The diff does not show the
+  fleet templates being rolled out to repos or reusable fleet patterns beyond
+  cargo-audit and npm-audit being migrated.
+- **partial** — File/reconcile one deduplicated issue per canonical upstream
+  advisory and affected dependency in each affected repo, including low/medium
+  severity and confirmed no-fix cases; alias CVE/GHSA/RUSTSEC IDs, capture
+  affected resolved versions/inventories, source URL, severity, exposure, first
+  seen, verif — evidence:
+  `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: an npm advisory's CVE id is recorded as an alias; worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: an existing GHSA-only npm issue is updated in place when the CVE id appears; worker/deno/tests/npm_audit_track_5717_test.ts::Iss`
+  — reviewer: partial — reason: npm issues now carry GHSA and CVE aliases and
+  are deduplicated in place, and only the scheduled job can write issues. The
+  fleet issue body still has no fix availability date, no remediation deadline
+  under a canonical policy, and no public/private split of exposure detail.
+- **partial** — No available fix: report and create/update tracked issue, keep
+  it open, defer repair execution with a recheck date rather than burning agent
+  tokens attempting the impossible. Recheck on subsequent scans/schedule; when a
+  verified fix appears update the SAME issue, clear defer marker, assign
+  actionabl — evidence:
+  `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: npm advisory with no fix is tracked once and deduplicated; worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: a deferred npm issue is promoted once when a semver-compatible fix appears; worker/deno/lib/workflow_definitions.ts (ad`
+  — reviewer: partial — reason: deferred fleet issues now carry a recheck date
+  that is cleared when the same issue is promoted, and an unknown status fails
+  the run instead of counting as no-fix. Fleet issue bodies have no
+  active-exploitation escalation, and promotion assigns no remediation deadline
+  because no agreed policy deadlin
+- **partial** — Tests: repeated observations dedup, cross-feed aliases,
+  unfixable finding passes advisory qualification but files issue, newly fixable
+  promotes existing issue, deadline transition, mixed fixable/unfixable
+  findings, unaffected versions, malformed/empty/unavailable feed, no stale
+  results, PR unchanged — evidence:
+  `worker/deno/tests/npm_audit_track_5717_test.ts; worker/deno/tests/cargo_audit_template_5717_test.ts; worker/deno/tests/npm_audit_template_5717_test.ts; docs/ADVISORY-LIFECYCLE.md`
+  — reviewer: partial — reason: tests cover dedup, CVE/GHSA aliases, unfixable
+  findings filing an issue, promotion and malformed or unavailable feeds. No
+  test covers a deadline transition or concurrent filing, and there is no
+  recorded demonstration on VibeCoder or on a Deno/Rust fleet repo.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **clean** — Checked and compliant: Australian English in docs, comments and identifiers; TDD (the edited no-fix dedup test fails with the template change reverted, and new tests carry positive controls); fail-loud error handling (an unreadable advisory or cve_id fails the run and changes no issue); DRY (the rev
+- **clean** — Checked and compliant: Australian English in docs, comments and
+  identifiers; TDD (the edited no-fix dedup test fails with the template change
+  reverted, and new tests carry positive controls); fail-loud error handling (an
+  unreadable advisory or cve_id fails the run and changes no issue); DRY (the
+  rev
