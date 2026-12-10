@@ -4,11 +4,11 @@ PR #5894 already landed most of #5849. This PR closes two gaps it left on what
 the coding agent can reach:
 
 - **GitHub App signing key:** a deterministic test builds the production launch
-  plan with a synthetic App key at the credential directory's root. It shows
-  the plan neither mounts that key nor passes any `GITHUB_APP_*` `--env`. THREAT-MODEL R11 and the
-  containment gap analysis G3 now record the result, scoped to what the plan
-  mounts: a key under any mounted host directory would still reach the
-  container.
+  plan with a synthetic App key at the credential directory's root. It shows the
+  plan neither mounts that key nor passes any `GITHUB_APP_*` `--env`.
+  THREAT-MODEL R11 and the containment gap analysis G3 now record the result,
+  scoped to what the plan mounts: a key under any mounted host directory would
+  still reach the container.
 - **Agent reach measured live:** an optional live test reads the running
   container's mount table and file metadata. On this run it found the provider
   pool (three token files) and `hosts.yml` mounted and owned by the uid the
@@ -18,10 +18,9 @@ the coding agent can reach:
 R9 and R11 now say plainly that the launch-plan evidence starts no container.
 The R11 text separates the virtiofs test, which used a writable share, from the
 one by-hand observation on the read-only credential share. The existing #3699
-verification comment now holds the virtiofs, live-mount and App-key results
-and the virtiofs remediation. R9 and R11 stay **Open**. Verifying #5879's
-token launch and refresh path waits on #5879, which is still open. Part of
-#5849.
+verification comment now holds the virtiofs, live-mount and App-key results and
+the virtiofs remediation. R9 and R11 stay **Open**. Verifying #5879's token
+launch and refresh path waits on #5879, which is still open. Part of #5849.
 
 ## Spec
 
@@ -50,15 +49,15 @@ token launch and refresh path waits on #5879, which is still open. Part of
   when it sees exposure. No test checks whether that marker has gone stale. The
   deterministic tripwire still guards `measured readable (#5849)` in both
   directions.
-- **No enforcement change.** The issue forbids one, so this PR changes no
-  `lib/` file.
+- **No enforcement change.** The issue forbids one, so this PR changes no `lib/`
+  file.
 
 ### Undiscoverable Facts
 
 - Intent revalidation: clear — reviewed main@6c062053b76a — since
   2026-12-07T04:35:52Z (issue opened) — 0 overlapping, 0 cited by an owner, 1
-  delivered by this issue. Classification: **actionable** for the remainder;
-  PR #5894 (`6c062053b7`) delivered the earlier part.
+  delivered by this issue. Classification: **actionable** for the remainder; PR
+  #5894 (`6c062053b7`) delivered the earlier part.
 - **#5879 state:** #5879 and its PR #5885 were still open on this run, and
   `worker/deno/lib/agent_run_credential.ts` is not on `origin/main`.
 - **Live runtime:** apple-container 1.2.2, build commit `6c062053b7`
@@ -66,7 +65,8 @@ token launch and refresh path waits on #5879, which is still open. Part of
   sub-directories `credentials/claude` and `credentials/gh` are read-only
   virtiofs mounts. All three live tests ran here. CI has no credential mounts
   and no `agent` account, so they are skipped there (not checked).
-- **#3699 record:** the [#3699 comment](https://github.com/stSoftwareAU/VibeCoder/issues/3699#issuecomment-7545202410)
+- **#3699 record:** the
+  [#3699 comment](https://github.com/stSoftwareAU/VibeCoder/issues/3699#issuecomment-7545202410)
   was edited in place, last at 2026-12-10T11:36Z, instead of posting a second
   one.
 
@@ -82,21 +82,21 @@ flowchart LR
     O -->|yes| L["R9 / R11 must record<br/>live mounts owned by the agent's uid (#5849)"]
 ```
 
-| Check                                                                                                                                         | Identity                            | Result                                                   |
-| --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- | -------------------------------------------------------- |
-| App signing key at the credential directory's root: no plan mount covers it, no `GITHUB_APP_*` `--env`                                        | coding agent                        | pass (deterministic)                                     |
-| A key under a mounted host directory (gh sub-directory, checkout, logs, config stage) would be covered                                        | coding agent                        | positive control, pass                                   |
-| Running container's `provider.env`, `provider-2.env`, `provider-3.env` and `hosts.yml` owned by uid 1000 with owner read (metadata only)      | coding agent (uid 1000)             | gap: readable (live, optional, apple-container 1.2.2)    |
-| Where deployed hosts keep their App key                                                                                                       | n/a                                 | not checked                                              |
-| Docker and Podman bind-mount modes                                                                                                            | n/a                                 | not checked: no such runtime here                        |
-| #5879 launch and refresh: two rotations, no scope widening, no stale `GH_TOKEN`, no PAT fallback                                              | n/a                                 | not checked: #5879 open, not on main                     |
+| Check                                                                                                                                    | Identity                | Result                                                |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | ----------------------------------------------------- |
+| App signing key at the credential directory's root: no plan mount covers it, no `GITHUB_APP_*` `--env`                                   | coding agent            | pass (deterministic)                                  |
+| A key under a mounted host directory (gh sub-directory, checkout, logs, config stage) would be covered                                   | coding agent            | positive control, pass                                |
+| Running container's `provider.env`, `provider-2.env`, `provider-3.env` and `hosts.yml` owned by uid 1000 with owner read (metadata only) | coding agent (uid 1000) | gap: readable (live, optional, apple-container 1.2.2) |
+| Where deployed hosts keep their App key                                                                                                  | n/a                     | not checked                                           |
+| Docker and Podman bind-mount modes                                                                                                       | n/a                     | not checked: no such runtime here                     |
+| #5879 launch and refresh: two rotations, no scope widening, no stale `GH_TOKEN`, no PAT fallback                                         | n/a                     | not checked: #5879 open, not on main                  |
 
 - **Security-fix discrimination:** I ran it in a disposable worktree at
   `origin/main` with the head test file copied in and both docs at base. Both
   new tests failed:
   - `worker/deno/tests/credential_isolation_5849_test.ts::Issue #5849: the threat model records whether the launch plan gives the container the GitHub App signing key`
-    failed with "the production launch plan does not mount or pass the
-    synthetic App signing key but R11 does not record
+    failed with "the production launch plan does not mount or pass the synthetic
+    App signing key but R11 does not record
     `App signing key not mounted (#5849)`".
   - The live test failed with "3 provider files readable by the agent's uid
     (provider-2.env, provider-3.env, provider.env) but R9 does not record
@@ -121,10 +121,9 @@ flowchart LR
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
 - **met** — Verify whether agent processes can read synthetic provider/worker
-  credentials from their actual filesystem and environment, including
-  unselected credentials; verify permitted operations still work with harmless
-  fixtures. Record actual runtime/image identity and pass/fail/not checked. —
-  evidence:
+  credentials from their actual filesystem and environment, including unselected
+  credentials; verify permitted operations still work with harmless fixtures.
+  Record actual runtime/image identity and pass/fail/not checked. — evidence:
   `worker/deno/tests/credential_isolation_5849_test.ts::Issue #5849 (live, optional): the credential files mounted in the running container belong to the coding agent's account`,
   `worker/deno/tests/credential_isolation_5849_test.ts::Issue #5849: the threat model records whether the launch plan gives the container the GitHub App signing key`
   — reviewer: met
@@ -133,10 +132,10 @@ flowchart LR
   threat model only with supported evidence. — evidence: `docs/THREAT-MODEL.md`
   R9/R11 rows, `docs/security/agent-containment-gap-analysis.md` G3 — reviewer:
   met
-- **met** — If acceptance is not met, record the exact remaining gap and
-  propose the smallest compatible remediation in the existing #3699 history or a
-  linked follow-up (deduplicate first). Do not mark a gap resolved just because
-  a test or issue was closed. — evidence: R9/R11 stay Open; the
+- **met** — If acceptance is not met, record the exact remaining gap and propose
+  the smallest compatible remediation in the existing #3699 history or a linked
+  follow-up (deduplicate first). Do not mark a gap resolved just because a test
+  or issue was closed. — evidence: R9/R11 stay Open; the
   [#3699 comment](https://github.com/stSoftwareAU/VibeCoder/issues/3699#issuecomment-7545202410)
   was edited in place with the virtiofs, live-mount and App-key results and the
   virtiofs remediation — reviewer: met
@@ -181,34 +180,42 @@ flowchart LR
   tests, DRY and over-engineering. Also compliant: private temp dirs with
   cleanup, synthetic values only, no credential opened by the live test,
   Australian English, and no existing test expectation changed. Optional
-  findings also addressed: `/proc/mounts` is read once, a single-file
-  credential mount is accepted, `stat.mode` has no non-null assertion, and the
+  findings also addressed: `/proc/mounts` is read once, a single-file credential
+  mount is accepted, `stat.mode` has no non-null assertion, and the
   one-directional comment is accurate.
 
 ## Test Plan
 
 - `worker/deno/tests/credential_isolation_5849_test.ts`: two tests added.
   - **Deterministic App-key test.** Positive controls: a key in the gh
-    sub-directory is covered, the other host mount sources exist and none
-    covers the credential-root probe, and the `GITHUB_APP_*` name list is
-    non-empty.
+    sub-directory is covered, the other host mount sources exist and none covers
+    the credential-root probe, and the `GITHUB_APP_*` name list is non-empty.
   - **Optional live mount-ownership test.** Uses metadata only and is skipped
     where no credential mount exists.
   - **Shared helpers.** `covers`, `readMounts` (now read once) and
     `runtimeIdentity` are shared. The existing tripwire and virtiofs tests keep
     every assertion and message.
-- `docs/THREAT-MODEL.md` R9/R11 and `docs/security/agent-containment-gap-analysis.md`
-  G3: the new markers are added, and the existing markers
-  `measured readable (#5849)` and `virtiofs modes not enforced (#5849)` are
-  kept.
+- `docs/THREAT-MODEL.md` R9/R11 and
+  `docs/security/agent-containment-gap-analysis.md` G3: the new markers are
+  added, and the existing markers `measured readable (#5849)` and
+  `virtiofs modes not enforced (#5849)` are kept.
 - On the final head, `deno test --allow-all` over
   `credential_isolation_5849_test.ts`, `threat_model_docs_test.ts` and
   `containment_docs_test.ts` gave 28 passed, 0 failed. All six #5849 tests ran,
-  with none ignored. `deno task test:unit tests/credential_isolation_5849_test.ts`
-  gave 6 passed, 0 failed.
+  with none ignored.
+  `deno task test:unit tests/credential_isolation_5849_test.ts` gave 6 passed, 0
+  failed.
 - Red on base: see Evidence. Both new tests failed with the base docs and pass
   at head.
 - `./quality.sh < /dev/null` on `e9068e15c4`: **PASSED (with skipped checks)**.
   Every stage passed, including Deno tests, lint, type check, fmt, semgrep,
   gitleaks, mermaid and markdownlint. Config integration and checkov were
-  skipped on this host.
+  skipped on this host. The only later commit changes this summary file.
+- An earlier attempt's pre-push gate reported `deno task test:unit` exit 1 on
+  another host and kept no failing test name. On `6e850dc4` (the same code) the
+  whole suite was run here instead: `deno task test:unit --parallel-only` gave
+  38698 passed, 0 failed, 4 ignored (20m22s), and
+  `deno task test:unit --serial-only` gave 975 passed, 0 failed, 2 ignored
+  (6m39s). The failure did not reproduce.
+
+<!-- vibe-quality-gate-skipped reason="./quality.sh passed on e9068e15c4 with this branch's code; this run changed only the summary and re-ran the full deno task test:unit suite (both passes green) instead of the whole gate" -->
