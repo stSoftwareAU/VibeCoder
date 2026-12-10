@@ -138,6 +138,12 @@ the same proxy with measured partial containment and a host/LAN gap (#4051).
   container the drop to `agent` does not keep repository commands from them
   either (not checked on Docker or Podman). #3699 was closed without delivering
   credential isolation; the GitHub credential is now tracked by #5879.
+  Proposed remediation for the virtiofs exposure, not implemented: on Apple
+  container, copy the selected credential file onto container-local disk with
+  owner-only modes before the agent starts, instead of reading it from a
+  virtiofs share, so the mode check stops depending on the share. Mounting only
+  the selected token's file does not close it, because that file stays readable
+  by `agent` on the share.
 - **Verdict:** ADOPT; the credential is still readable. #3699 was closed
   without removing agent access, so the gap stays open. The GitHub credential
   is tracked by #5879; the provider pool gap and its smallest remediation are

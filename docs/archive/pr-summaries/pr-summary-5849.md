@@ -10,10 +10,13 @@ one unrelated lint test that broke the unit-test time budget in the pre-push
 gate. Both gaps stay **Open**. A live test on this run's Apple container also
 found that its virtiofs shares, which carry the mounted credentials, do not
 enforce owner-only modes, so the `agent` account can read them there too. The
-remaining gap and the smallest remediation are recorded on #3699
-([comment](https://github.com/stSoftwareAU/VibeCoder/issues/3699#issuecomment-7545202410)).
-#5879's scoped-token launch and refresh path is not on the default branch, so it
-is not verified here. Part of #5849.
+[#3699 comment](https://github.com/stSoftwareAU/VibeCoder/issues/3699#issuecomment-7545202410)
+records the provider-pool and GitHub gaps and their remediation, but it predates
+the virtiofs result and does not mention it. The virtiofs result and its
+proposed remediation are recorded in
+`docs/security/agent-containment-gap-analysis.md` G3 until that comment is
+updated. #5879's scoped-token launch and refresh path is not on the default
+branch, so it is not verified here. Part of #5849.
 
 ## Spec
 
@@ -136,14 +139,20 @@ flowchart LR
   no container is started, and apply the writable-share virtiofs result to the
   read-only credential shares, which the test does not read directly (only a
   by-hand zero-byte open did).
-- **met** — If acceptance is not met, record the exact remaining gap and propose
-  the smallest compatible remediation in the existing #3699 history or a linked
-  follow-up (deduplicate first). Do not mark a gap resolved just because a test
-  or issue was closed. — evidence:
+- **partial** — If acceptance is not met, record the exact remaining gap and
+  propose the smallest compatible remediation in the existing #3699 history or a
+  linked follow-up (deduplicate first). Do not mark a gap resolved just because
+  a test or issue was closed. — evidence:
   `worker/deno/tests/credential_isolation_5849_test.ts::"Issue #5849: the threat model records what the coding agent identity can read"`,
   R9 row, G3,
   [#3699 comment](https://github.com/stSoftwareAU/VibeCoder/issues/3699#issuecomment-7545202410)
-  — reviewer: met
+  — reviewer: partial — reason: the #3699 comment (last edited
+  2026-12-09T08:37Z) records the provider-pool and GitHub gaps but predates the
+  virtiofs result, and lists `hosts.yml` as not readable by `agent`. The
+  virtiofs result (apple-container 1.2.2, build `a18e30b429`) and its proposed
+  remediation are recorded in G3 in this PR. The unattended run could not post
+  to #3699, so the issue record still has to be updated, or a linked follow-up
+  filed after a duplicate check, before this criterion is met.
 - **met** — No production credential migration, proxy replacement,
   subscription-login changes, runtime switching, new fleet startup gate, or
   changes to running workers in this issue. — evidence: the only non-doc,
@@ -282,3 +291,6 @@ flowchart LR
   (before the fix: 3 passed, 1 ignored, the virtiofs case skipped).
   `deno fmt --check`, `deno lint` and `deno check` on the file: clean. The full
   gate was not re-run for this fix.
+- Review fix for the #3699 record, on this head: documentation only. The closure
+  criterion is now `partial`, and G3 records the virtiofs result's proposed
+  remediation. No code changed.
