@@ -180,10 +180,30 @@ Behaviour of each job:
   a `lockfileVersion` 1 lockfile fails closed, on a finding no dependent
   resolves to, on a finding that lists no affected node or no advisory, and on a
   `package-lock.json` whose directory has no `package.json`, since npm would
-  then audit the enclosing project. It does not judge fix suitability or
-  minimum age, and it has no `track` job, so the template does not file npm
-  exposure as a tracking issue. A scheduled run is unchanged: plain
-  `npm audit --audit-level=high`.
+  then audit the enclosing project. The pull-request `audit` job judges neither
+  fix suitability nor minimum age and stays read-only. A scheduled run of that
+  `audit` step is unchanged: plain `npm audit --audit-level=high`. Separately, a
+  schedule-only `track` job (the only job with `issues: write`) runs
+  `npm audit --json --package-lock-only --audit-level=low` on the committed
+  `package-lock.json`. It fails, changing no issue, when `package-lock.json` or
+  `package.json` is missing, the scan exits other than 0 or 1, or the result is
+  unreadable. It files one issue per GHSA advisory and package under the same
+  `vibe-advisory-track` marker, with key `npm:<package>` (aliases are the GHSA
+  id only, since npm audit reports no CVE id), recording the affected resolved
+  versions from the lockfile, the severity, the vulnerable range and the
+  advisory URL. Any value outside an allow-list fails the run and changes no
+  issue. Later runs update the same issue, close a duplicate into the oldest,
+  and close an issue whose advisory is no longer reported. The fix assessment
+  uses npm audit's `fixAvailable`: `true`, or a fix that is not semver-major, is
+  `actionable` (a promotion comment once; an advisory-named fix is not held back
+  by the minimum dependency age, Issue #5878); a semver-major-only fix or
+  `false` is `deferred`; anything else is `unknown`, which creates an absent
+  issue, leaves an existing one as it is and fails the run. It trusts only
+  issues by `app/github-actions`, `github-actions[bot]` or `github-actions`,
+  names no remediation deadline, and tracks a newly disclosed advisory at the
+  next scheduled run (weekly). The reconciliation (marker parsing, create,
+  update, promote, close) is one shared helper, `advisoryTrackingIssues`, used
+  by both the `cargo-audit` and `npm-audit` templates.
 - A retained yanked crate is qualified as described under
   [Retained yanked crates](#retained-yanked-crates), but its tracked registry
   finding is printed only and no tracking issue is filed for it, because

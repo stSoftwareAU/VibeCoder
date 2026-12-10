@@ -55,7 +55,10 @@ interface Step {
 
 interface Doc {
   permissions?: unknown;
-  jobs: Record<string, { permissions?: unknown; steps: Step[] }>;
+  jobs: Record<
+    string,
+    { if?: string; permissions?: unknown; steps: Step[] }
+  >;
 }
 
 function template(): Doc {
@@ -662,7 +665,13 @@ Deno.test("template checks out the base for pull requests and is read-only", () 
     "persist-credentials": false,
   });
   assertEquals(doc.permissions, { contents: "read" });
-  for (const job of Object.values(doc.jobs)) {
-    assertEquals(job.permissions ?? doc.permissions, { contents: "read" });
-  }
+  // The schedule-only track job is the only writer (Issue #5717).
+  assertEquals(doc.jobs.audit!.permissions ?? doc.permissions, {
+    contents: "read",
+  });
+  assertEquals(doc.jobs.track!.if, "github.event_name == 'schedule'");
+  assertEquals(doc.jobs.track!.permissions, {
+    contents: "read",
+    issues: "write",
+  });
 });
