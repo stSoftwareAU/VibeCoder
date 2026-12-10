@@ -2311,9 +2311,11 @@ export async function finishBabysitterRepair(
               agentReply = `${agentReply ?? ""}\n\n${links}`;
             }
           } catch (error) {
-            console.error(
+            console.warn(
               `${repo}#${pr.number}: split-out filing failed, so those findings stay open: ${
-                error instanceof Error ? error.message : String(error)
+                redactSecrets(
+                  error instanceof Error ? error.message : String(error),
+                )
               }`,
             );
             splitOutIssues = [];
@@ -3923,6 +3925,18 @@ export async function fix(
       throw new Error("agent changed HEAD; refusing to push");
     }
     let pushed = false;
+    let splitOutRequests: SplitOutRequest[] = [];
+    try {
+      splitOutRequests = await takeSplitOutRequests(dir);
+    } catch (error) {
+      console.warn(
+        `${repo}#${pr.number}: split-out requests ignored: ${
+          redactSecrets(
+            error instanceof Error ? error.message : String(error),
+          )
+        }`,
+      );
+    }
     const finish = await finishBabysitterRepair(repo, pr, dir, login, reviews, {
       runCommand: exec,
       validateAndCommit: deps.commit,
@@ -3956,7 +3970,7 @@ export async function fix(
       checkBaseline,
       mergedBase,
       proposal: await takePrBodyProposal(dir),
-      splitOuts: await takeSplitOutRequests(dir),
+      splitOuts: splitOutRequests,
       agentReply: response,
       exchange,
     });

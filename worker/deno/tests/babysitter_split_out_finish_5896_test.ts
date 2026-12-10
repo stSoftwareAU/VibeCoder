@@ -50,8 +50,8 @@ async function run(options: {
   let fileCalls = 0;
   const exchange = await createExchangeDir("babysitter-split-out-5896-");
   const errors: string[] = [];
-  const originalError = console.error;
-  console.error = (...args: unknown[]) => {
+  const originalError = console.warn;
+  console.warn = (...args: unknown[]) => {
     errors.push(args.map(String).join(" "));
   };
   try {
@@ -139,7 +139,7 @@ async function run(options: {
       },
     );
   } finally {
-    console.error = originalError;
+    console.warn = originalError;
     await Deno.remove(exchange, { recursive: true });
   }
   return { inputs, comments, errors, fileCalls: () => fileCalls };

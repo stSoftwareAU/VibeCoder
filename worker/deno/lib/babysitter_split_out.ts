@@ -14,6 +14,7 @@ import { readAgentOutput } from "./fleet_babysitter_exchange.ts";
 import type { AlertDedupAuthorOptions } from "./alert_dedup_authors.ts";
 import { guardedLabelArgs } from "./guarded_issue_labels.ts";
 import { ensureIdleTaskLabel } from "./label_operations.ts";
+import { redactSecrets } from "./secret_redaction.ts";
 import { findOwnedOpenArtefact } from "./owned_open_artefact.ts";
 
 export const SPLIT_OUT_REQUESTS_FILE = ".babysitter-split-out.json";
@@ -88,8 +89,8 @@ export async function takeSplitOutRequests(
       );
     }
     return {
-      title: neutraliseAgentMarkers(trimmed).text,
-      body: neutraliseAgentMarkers(body).text,
+      title: neutraliseAgentMarkers(redactSecrets(trimmed)).text,
+      body: neutraliseAgentMarkers(redactSecrets(body)).text,
     };
   });
 }
