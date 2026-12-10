@@ -150,7 +150,7 @@ class Env extends TrackHarness {
     name: string,
     versions: [string, string?][] | null,
   ): Promise<void> {
-    const file = `${this.tmp}/registry/${name.replace("/", "%2F")}`;
+    const file = `${this.tmp}/registry/${name.replaceAll("/", "%2F")}`;
     if (!versions) return await Deno.remove(file).catch(() => {});
     await Deno.writeTextFile(
       file,
