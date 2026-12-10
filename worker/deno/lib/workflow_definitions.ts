@@ -1410,6 +1410,10 @@ ${CHECKOUT_NO_CREDENTIALS}
       # patched version is deferred; an unreadable fix availability, or an
       # advisory or registry lookup that does not answer, is unknown: the
       # issue is created, an existing one is left as it is, and the run fails.
+      # Every advisory is looked up in the GitHub advisory database, which
+      # also gives its CVE id (or none), recorded as an alias beside the
+      # GHSA id; a lookup that does not answer or is unreadable makes that
+      # advisory unknown in the same way.
       - name: Track advisories
         env:
           GH_TOKEN: \${{ github.token }}
@@ -1492,15 +1496,15 @@ ${CHECKOUT_NO_CREDENTIALS}
             echo "::error::an npm audit value is not safe to write into an issue; no tracking issue was changed" >&2
             exit 1
           fi
-          # The patched versions each advisory names, from the GitHub advisory
-          # database, for every advisory whose fix npm audit reports as
-          # compatible and which moves the vulnerable package itself. An
-          # advisory that does not answer or is unreadable has no entry, so
-          # its fix is unknown.
+          # The CVE id and the patched versions each advisory names, from the
+          # GitHub advisory database, for every advisory found. An advisory
+          # that does not answer or is unreadable has no entry, so it is
+          # unknown: its issue is created, an existing one is left as it is,
+          # and the run fails.
           advisories='{}'
-          for id in $(printf '%s' "$groups" | jq -r '[.[] | select(.fix.state == "candidate" and (.fix.moved == null or .fix.moved.name == .name)) | .id] | unique[]'); do
+          for id in $(printf '%s' "$groups" | jq -r '[.[].id] | unique[]'); do
             if list="$(gh api "advisories/$id" |
-                jq -ce --arg id "$id" 'if .ghsa_id == $id and (.vulnerabilities | type == "array") and all(.vulnerabilities[]; (.package.name | type == "string") and (.package.ecosystem | type == "string") and has("first_patched_version") and (.first_patched_version == null or (.first_patched_version | type == "string"))) then [.vulnerabilities[] | select(.package.ecosystem == "npm") | {name: (.package.name | ascii_downcase), patched: .first_patched_version}] else error("unreadable advisory") end')"; then
+                jq -ce --arg id "$id" 'if .ghsa_id == $id and has("cve_id") and (.cve_id == null or (.cve_id | type == "string" and test("^CVE-[0-9]{4}-[0-9]{4,7}$"))) and (.vulnerabilities | type == "array") and all(.vulnerabilities[]; (.package.name | type == "string") and (.package.ecosystem | type == "string") and has("first_patched_version") and (.first_patched_version == null or (.first_patched_version | type == "string"))) then {cve: .cve_id, vulns: [.vulnerabilities[] | select(.package.ecosystem == "npm") | {name: (.package.name | ascii_downcase), patched: .first_patched_version}]} else error("unreadable advisory") end')"; then
               advisories="$(printf '%s' "$advisories" | jq -c --arg i "$id" --argjson l "$list" '.[$i] = $l')"
             else
               echo "::warning::the GitHub advisory database gave no readable record of $id; its fix is unknown" >&2
@@ -1511,7 +1515,7 @@ ${CHECKOUT_NO_CREDENTIALS}
           # metadata). A package whose registry does not answer or is
           # unreadable has no entry, so its fix is unknown.
           registry='{}'
-          for pkg in $(printf '%s' "$groups" | jq -r --argjson adv "$advisories" '[.[] | select(.fix.state == "candidate" and (.fix.moved == null or .fix.moved.name == .name)) | . as $g | select(($adv[$g.id] // []) | any(.name == $g.name and .patched != null)) | .name] | unique[]'); do
+          for pkg in $(printf '%s' "$groups" | jq -r --argjson adv "$advisories" '[.[] | select(.fix.state == "candidate" and (.fix.moved == null or .fix.moved.name == .name)) | . as $g | select(($adv[$g.id].vulns // []) | any(.name == $g.name and .patched != null)) | .name] | unique[]'); do
             if list="$(curl --fail --silent --show-error --location --max-time 30 --header "Accept: application/vnd.npm.install-v1+json" "https://registry.npmjs.org/\${pkg//\\//%2F}" |
                 jq -ce 'if (.versions | type == "object" and length > 0) and all(.versions[]; ((.deprecated // "") | type) == "string") then [.versions | to_entries[] | select((.value.deprecated // "") == "") | .key] else error("unreadable registry") end')"; then
               registry="$(printf '%s' "$registry" | jq -c --arg p "$pkg" --argjson l "$list" '.[$p] = $l')"
@@ -1524,12 +1528,12 @@ ${CHECKOUT_NO_CREDENTIALS}
             def compat($a; $c): if $a[0] > 0 then $c[0] == $a[0]
               elif $a[1] > 0 then $c[0] == 0 and $c[1] == $a[1] else $c == $a end;
             def assess:
-              if .fix.state != "candidate" then .fix
+              if $adv[.id] == null then {state: "unknown", note: "the GitHub advisory database did not answer, so the advisory\\u0027s aliases and fix cannot be verified"}
+              elif .fix.state != "candidate" then .fix
               elif .fix.moved != null and .fix.moved.name != .name then
                 {state: "deferred", note: (.fix.note + ", a release that no advisory names and whose age this workflow cannot judge, so it is not adopted until npm audit reports a fix that moves " + .name + " itself")}
-              elif $adv[.id] == null then {state: "unknown", note: "the GitHub advisory database did not answer, so no fix can be verified"}
               else . as $g
-                | ([$adv[$g.id][] | select(.name == $g.name)]) as $e
+                | ([$adv[$g.id].vulns[] | select(.name == $g.name)]) as $e
                 | ([$e[].patched | select(. != null)]) as $patched
                 | if ($e | length) == 0 then {state: "unknown", note: "the advisory lists no npm package named " + $g.name}
                   elif ($patched | length) == 0 then {state: "deferred", note: ($g.fix.note + ", but the advisory names no patched version, so there is no fix to adopt yet")}
@@ -1544,7 +1548,15 @@ ${CHECKOUT_NO_CREDENTIALS}
                       else {state: "deferred", note: ($g.fix.note + ", but no published, non-deprecated patched version the advisory names is semver-compatible with every affected resolved version")} end
                   end
               end;
-            map(. + {fix: assess})')"
+            map(. + {
+              fix: assess,
+              aliases: ([.id] + (if $adv[.id].cve then [$adv[.id].cve] else [] end)),
+              details: (.details + [
+                if $adv[.id] == null then "- CVE id: unknown (the GitHub advisory database did not answer)"
+                elif $adv[.id].cve then "- CVE id: " + $adv[.id].cve
+                else "- CVE id: none assigned in the GitHub advisory database" end
+              ])
+            })')"
 ${
     advisoryTrackingIssues(
       "npm",

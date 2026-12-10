@@ -132,6 +132,7 @@ class Env extends TrackHarness {
     if (!vulns) return await Deno.remove(file).catch(() => {});
     const record = {
       ghsa_id: id,
+      cve_id: null,
       vulnerabilities: vulns.map((v) => ({
         package: { ecosystem: v.ecosystem ?? "npm", name: v.name },
         vulnerable_version_range: "< 99.0.0",
@@ -211,12 +212,13 @@ Deno.test({
         "- Severity (npm audit): critical",
         "- Vulnerable range (npm audit): >=1.0.0 <1.2.6",
         "- Advisory: https://github.com/advisories/GHSA-xvch-5gv4-984h",
+        "- CVE id: none assigned in the GitHub advisory database",
         "- Fix suitability: deferred: npm audit found no fix it can apply to the current tree; a patched release may still exist behind the version range of a parent package (a tracked risk; pull requests keep passing while exposure is unchanged)",
-        lines[8]!,
+        lines[9]!,
         "- Next review: every scheduled run of this workflow",
         "- Remediation deadline: none defined by this workflow",
       ]);
-      assert(lines[8]!.startsWith("- First seen: 20"));
+      assert(lines[9]!.startsWith("- First seen: 20"));
 
       const again = await env.run(noFix);
       assertEquals(again.code, 0, again.stderr);
@@ -612,7 +614,7 @@ Deno.test({
       [
         "advisory 404",
         (env) => env.advisory("GHSA-xvch-5gv4-984h", null),
-        "the GitHub advisory database did not answer, so no fix can be verified",
+        "the GitHub advisory database did not answer, so the advisory's aliases and fix cannot be verified",
       ],
       [
         "advisory without first_patched_version",
@@ -620,7 +622,7 @@ Deno.test({
           env.advisory("GHSA-xvch-5gv4-984h", MINIMIST_VULNS, (r) => {
             for (const v of r.vulnerabilities) delete v.first_patched_version;
           }),
-        "the GitHub advisory database did not answer, so no fix can be verified",
+        "the GitHub advisory database did not answer, so the advisory's aliases and fix cannot be verified",
       ],
       [
         "advisory for another id",
@@ -628,7 +630,7 @@ Deno.test({
           env.advisory("GHSA-xvch-5gv4-984h", MINIMIST_VULNS, (r) => {
             r.ghsa_id = "GHSA-aaaa-bbbb-cccc";
           }),
-        "the GitHub advisory database did not answer, so no fix can be verified",
+        "the GitHub advisory database did not answer, so the advisory's aliases and fix cannot be verified",
       ],
       [
         "advisory lists another ecosystem only",
@@ -673,6 +675,135 @@ Deno.test({
         await arrange(env);
         assertEquals((await env.run(MINIMIST)).code, 1, label);
         assertEquals(await env.issues(), before, label);
+      });
+    }
+  },
+});
+
+const CVE_ALIASES_MARKER =
+  '<!-- vibe-advisory-track key="npm:minimist" aliases="GHSA-xvch-5gv4-984h,CVE-2021-44906" state="';
+
+Deno.test({
+  name: "Issue #5717: an npm advisory's CVE id is recorded as an alias",
+  fn: () =>
+    withEnv(async (env) => {
+      await env.advisory(
+        "GHSA-xvch-5gv4-984h",
+        MINIMIST_VULNS,
+        (r) => r.cve_id = "CVE-2021-44906",
+      );
+      const r = await env.run(withFix(false));
+      assertEquals(r.code, 0, r.stderr);
+      const issues = await env.issues();
+      assertEquals(issues.length, 1);
+      const [issue] = issues as [Issue];
+      assertStringIncludes(issue.body.split("\n")[0]!, CVE_ALIASES_MARKER);
+      assertStringIncludes(
+        issue.body,
+        "- Advisory aliases: GHSA-xvch-5gv4-984h, CVE-2021-44906",
+      );
+      assertStringIncludes(issue.body, "- CVE id: CVE-2021-44906");
+    }),
+});
+
+Deno.test({
+  name:
+    "Issue #5717: an existing GHSA-only npm issue is updated in place when the CVE id appears",
+  fn: () =>
+    withEnv(async (env) => {
+      const noFix = withFix(false);
+      assertEquals((await env.run(noFix)).code, 0);
+      const [before] = await env.issues();
+      assertStringIncludes(
+        before!.body.split("\n")[0]!,
+        'aliases="GHSA-xvch-5gv4-984h" state="',
+      );
+
+      await env.advisory(
+        "GHSA-xvch-5gv4-984h",
+        MINIMIST_VULNS,
+        (r) => r.cve_id = "CVE-2021-44906",
+      );
+      const r = await env.run(noFix);
+      assertEquals(r.code, 0, r.stderr);
+      const issues = await env.issues();
+      assertEquals(issues.length, 1);
+      const [issue] = issues as [Issue];
+      assertEquals(issue.number, before!.number);
+      assertEquals(issue.state, "open");
+      assertStringIncludes(issue.body.split("\n")[0]!, CVE_ALIASES_MARKER);
+      assertStringIncludes(issue.body, "- CVE id: CVE-2021-44906");
+      assertEquals(issue.comments, []);
+
+      const again = await env.run(noFix);
+      assertEquals(again.code, 0, again.stderr);
+      assertEquals(await env.issues(), issues);
+    }),
+});
+
+Deno.test({
+  name:
+    "Issue #5717: a deferred npm advisory whose record does not answer is unknown and fails the run",
+  fn: async () => {
+    await withEnv(async (env) => {
+      // Positive control: the same run with the advisory served is deferred.
+      const r = await env.run(withFix(false));
+      assertEquals(r.code, 0, r.stderr);
+      assertEquals(await stateOf(env), ["deferred", 0]);
+    });
+    await withEnv(async (env) => {
+      await env.advisory("GHSA-xvch-5gv4-984h", null);
+      const r = await env.run(withFix(false));
+      assertEquals(r.code, 1);
+      assertStringIncludes(
+        r.stderr,
+        "::warning::the GitHub advisory database gave no readable record of GHSA-xvch-5gv4-984h; its fix is unknown",
+      );
+      assertStringIncludes(
+        r.stderr,
+        "the fix for an advisory could not be determined",
+      );
+      assertEquals(await stateOf(env), ["unknown", 0]);
+      const [issue] = await env.issues();
+      assertStringIncludes(
+        issue!.body,
+        "- CVE id: unknown (the GitHub advisory database did not answer)",
+      );
+    });
+  },
+});
+
+Deno.test({
+  name:
+    "Issue #5717: an unsafe or missing cve_id makes the advisory unreadable and unknown",
+  fn: async () => {
+    await withEnv(async (env) => {
+      // Positive control: a valid CVE id is accepted.
+      await env.advisory(
+        "GHSA-xvch-5gv4-984h",
+        MINIMIST_VULNS,
+        (r) => r.cve_id = "CVE-2021-44906",
+      );
+      assertEquals((await env.run(withFix(false))).code, 0);
+      assertEquals(await stateOf(env), ["deferred", 0]);
+    });
+    const cases: [string, (r: Fixture) => void][] = [
+      ["unsafe cve_id", (r) => r.cve_id = 'CVE-2021-1" --> x'],
+      ["cve_id not a string", (r) => r.cve_id = 44906],
+      ["missing cve_id", (r) => delete r.cve_id],
+    ];
+    for (const [label, mutate] of cases) {
+      await withEnv(async (env) => {
+        await env.advisory("GHSA-xvch-5gv4-984h", MINIMIST_VULNS, mutate);
+        const r = await env.run(withFix(false));
+        assertEquals(r.code, 1, label);
+        assertStringIncludes(
+          r.stderr,
+          "::warning::the GitHub advisory database gave no readable record of GHSA-xvch-5gv4-984h; its fix is unknown",
+        );
+        assertEquals(await stateOf(env), ["unknown", 0], label);
+        const [issue] = await env.issues();
+        assertEquals(issue!.body.includes("--> x"), false, label);
       });
     }
   },
