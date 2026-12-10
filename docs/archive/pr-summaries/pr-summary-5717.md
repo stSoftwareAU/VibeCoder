@@ -105,9 +105,11 @@ flowchart TD
 - **partial** — File/reconcile one deduplicated issue per canonical upstream
   advisory and affected dependency in each affected repo — evidence:
   `worker/deno/tests/npm_audit_track_5717_test.ts` — reviewer: partial — reason:
-  npm now files per GHSA and package, low and moderate included; CVE aliases,
-  exposure, verified fixed version, fix-availability date and a public/private
-  split are not recorded for npm, and the Dependabot feed still files its own
+  npm now files per GHSA and package, low and moderate included; the verified
+  fixed version (the advisory-named, published, non-deprecated, compatible
+  release) is now recorded in the actionable issue's fix note, but CVE aliases,
+  exposure, fix-availability date and a public/private split are not recorded
+  for npm, and the Dependabot feed still files its own
   issues.
 - **partial** — No available fix: report and create/update tracked issue, keep
   it open, defer repair execution with a recheck date — evidence:
@@ -137,8 +139,11 @@ flowchart TD
   too-young newly introduced npm version is still not failed.
 - **partial** — Superseding owner clarification — 9 December 2026 (#5878) —
   evidence: `worker/deno/lib/workflow_definitions.ts` — reviewer: met — reason:
-  the npm job does not claim the exemption and reuses the advisory lifecycle;
-  the Deno native-resolver limitation is not addressed here.
+  the npm job does not apply the exemption itself: its issue body and promotion
+  comment say the repair adopts the advisory-named release straight away
+  (`workflow_definitions.ts`, verified through `quarantine_exemption.ts`), and
+  the advisory lifecycle is reused; the Deno native-resolver limitation is not
+  addressed here.
 
 ## Standards Review
 
