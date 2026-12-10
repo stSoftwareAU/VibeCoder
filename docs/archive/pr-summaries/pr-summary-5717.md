@@ -18,6 +18,12 @@ aliases. This PR:
 - makes an advisory whose record does not answer, is unreadable, or carries a
   missing or unsafe `cve_id` `unknown`, whatever its fix state: the issue is
   created if absent, an existing one is left as it is, and the run fails;
+- gives a `deferred` advisory (cargo and npm, through the shared
+  `advisoryTrackingIssues` helper) a review date: the marker's `recheck` field
+  and the `- Next review:` line carry the scan day plus
+  `DEFAULT_REVIEW_INTERVAL_HOURS` (168 hours, the next weekly run); actionable
+  and unknown advisories keep `recheck=""` and "every scheduled run of this
+  workflow";
 - updates `docs/ADVISORY-LIFECYCLE.md`.
 
 The other criteria stay partial (see below). Part of #5717.
@@ -81,61 +87,65 @@ flowchart TD
 - **partial** — Use complete inventories and fresh advisory data on every
   release-bound non-draft PR (unchanged lockfiles included) — evidence:
   `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: a deferred npm advisory whose record does not answer is unknown and fails the run`
-  — reviewer: partial — reason: this diff only makes an unreadable advisory
-  record fail the scheduled npm job; nested npm lockfiles and a Deno fleet
-  template are still outstanding.
+  — reviewer: partial — reason: parallel inventories and fail-closed errors are
+  in place; the fleet templates' roll-out and migration of reusable fleet
+  patterns beyond `cargo-audit` and `npm-audit` are not shown.
 - **partial** — File/reconcile one deduplicated issue per canonical upstream
   advisory and affected dependency in each affected repo — evidence:
   `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: an npm advisory's CVE id is recorded as an alias`;
-  `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: an existing GHSA-only npm issue is updated in place when the CVE id appears`
-  — reviewer: partial — reason: npm now aliases GHSA and CVE ids and keeps one
-  issue when the CVE appears; exposure, fix-availability date and a
-  public/private split are not recorded for npm, and cross-feed aliasing with
-  the Dependabot feed is not done.
+  `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: npm advisory with no fix is tracked once and deduplicated`
+  — reviewer: partial — reason: aliases (now with the CVE id), versions, first
+  seen and next review are recorded; the fleet issue body still has no fix
+  availability date, no remediation deadline and no public/private exposure
+  split.
 - **partial** — No available fix: report and create/update tracked issue, keep
   it open, defer repair execution with a recheck date — evidence:
-  `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: a deferred npm advisory whose record does not answer is unknown and fails the run`
-  — reviewer: partial — reason: an unanswered lookup is no longer reported as
-  no-fix; the npm job still has no explicit recheck date and no
-  active-exploitation escalation.
+  `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: npm advisory with no fix is tracked once and deduplicated`;
+  `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: a deferred npm issue is promoted once when a semver-compatible fix appears`
+  — reviewer: partial — reason: deferred fleet issues now carry a recheck date,
+  cleared on promotion; active-exploitation escalation exists only in the
+  worker's `advisory-track`, not in the fleet issue bodies, and no deadline is
+  assigned on promotion because no policy deadline exists.
 - **partial** — Tests: repeated observations dedup, cross-feed aliases,
   unfixable finding passes advisory qualification but files issue — evidence:
   `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: an unsafe or missing cve_id makes the advisory unreadable and unknown`
-  — reviewer: partial — reason: alias dedup and malformed or unavailable
-  advisory records are tested for npm; concurrent filing, deadline transition
-  and the fleet-repository demonstration are not.
-- **partial** — A published patched version is not necessarily a suitable fix —
-  evidence: `worker/deno/lib/workflow_definitions.ts` — reviewer: partial —
-  reason: suitability logic is unchanged here (it now reads the record's
-  `vulns`); npm still records no publication time or earliest eligibility for a
-  deferred parent release.
-- **missing** — First reconcile the standards and agree any numerical
-  remediation deadlines with the owner — reviewer: missing — reason: no owner
-  comment sets a deadline, and none is invented; the issue body still says "none
-  defined by this workflow".
+  — reviewer: partial — reason: broad tests pass; no recorded demonstration on
+  VibeCoder or a Deno/Rust fleet repository, and not every listed case (e.g.
+  concurrent filing) was confirmed.
+- **met** — A published patched version is not necessarily a suitable fix —
+  evidence: `worker/deno/tests/cargo_audit_template_5717_test.ts`,
+  `worker/deno/tests/npm_audit_track_5717_test.ts` — reviewer: met
+- **partial** — First reconcile the standards and agree any numerical
+  remediation deadlines with the owner — reviewer: partial — reason: the docs
+  say no numerical remediation deadline is defined yet; owner agreement on the
+  numbers is still pending and only the owner can supply it.
 - **partial** — Non-regression qualification is mandatory, not merely a
   recommendation — evidence: `worker/deno/tests/npm_audit_template_5717_test.ts`
-  (earlier PR) — reviewer: missing — reason: this diff does not touch PR
-  qualification; npm non-regression shipped earlier, and a too-young newly
-  introduced npm version is still not failed.
+  (earlier PR) — reviewer: partial — reason: base-versus-PR non-regression
+  qualification exists; the demonstration that an unrelated PR merges while the
+  tracking issue stays open is missing.
 - **partial** — Superseding owner clarification — 9 December 2026 (#5878) —
-  evidence: `worker/deno/lib/workflow_definitions.ts` — reviewer: met — reason:
-  the advisory-named fix path through `quarantine_exemption.ts` is unchanged and
-  not regressed; the Deno native-resolver limitation is not addressed here.
+  evidence: `worker/deno/lib/workflow_definitions.ts` — reviewer: partial —
+  reason: the advisory-named fix exemption is adopted; the scoped override the
+  native Deno resolver needs for a young fix is not delivered.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **clean** — no violations. Checked: edited expectations still go red without
-  the change (`worker/deno/tests/npm_audit_track_5717_test.ts:215`, `:617`,
-  `:625`, `:633`); a missing `cve_id` key is rejected, not read as none; refusal
-  tests have a valid positive control; the CVE value is allow-listed before it
-  reaches the marker; the new precondition (every advisory looked up) does not
-  stop existing tests short; the persisted marker shape change has an
-  in-place-update test; docs updated with no old wording left; Australian
-  English. Review-enforced rules checked: dummy and "how" tests,
-  over-engineering, documentation-drift tests (none added).
+- **violation** — Check where you insert — evidence:
+  `worker/deno/lib/workflow_definitions.ts` (`REVIEW_INTERVAL_SECONDS`) —
+  reason: fixed in this diff (the const was placed between
+  `advisoryTrackingIssues` and its JSDoc; moved above it).
+- **violation** — docs accuracy ("so repair is deferred until then" overclaimed)
+  — evidence: `docs/ADVISORY-LIFECYCLE.md` — reason: fixed in this diff (now
+  says every scheduled run still rechecks and promotes as soon as a fix is
+  suitable).
+- **clean** — the edited test goes red without the change (run with the template
+  change reverted: 1 failed), prior assertions kept or made stricter, no dummy
+  test (expected date worked out independently), DRY (interval from the one
+  exported constant), jq date arithmetic, KISS, Australian English. The earlier
+  CVE-alias change was reviewed clean in the first pass.
 
 ## Test Plan
 
@@ -159,6 +169,13 @@ flowchart TD
   lookup-failure cases (404, no `first_patched_version`, another id) expect the
   reworded note "…did not answer, so the advisory's aliases and fix cannot be
   verified"; their exit-code, state and unchanged-issue assertions are kept.
+- Recheck date: "npm advisory with no fix is tracked once and deduplicated" now
+  asserts the full marker with `recheck` = first-seen day + 7 days and the dated
+  `- Next review:` line (red with the template change reverted); "a deferred npm
+  issue is promoted once …" asserts `recheck=""` and "every scheduled run of
+  this workflow" after promotion. The npm track, cargo and npm template,
+  workflow-definitions, required-status-check, advisory-track and
+  advisory-lifecycle tests: 240 passed, 0 failed.
 - `deno test --allow-all` over `worker/deno/tests/npm_audit_track_5717_test.ts`,
   `worker/deno/tests/npm_audit_template_5717_test.ts` and the five other tests
   that render the npm-audit template: 296 passed, 0 failed (executor run on the

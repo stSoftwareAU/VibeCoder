@@ -182,8 +182,8 @@ function withEnv(fn: (env: Env) => Promise<void>): Promise<void> {
 }
 
 const TITLE = "Dependency advisory GHSA-xvch-5gv4-984h in npm:minimist";
-const marker = (state: string, first: string) =>
-  `<!-- vibe-advisory-track key="npm:minimist" aliases="GHSA-xvch-5gv4-984h" state="${state}" first-seen="${first}" recheck="" -->`;
+const marker = (state: string, first: string, recheck: string) =>
+  `<!-- vibe-advisory-track key="npm:minimist" aliases="GHSA-xvch-5gv4-984h" state="${state}" first-seen="${first}" recheck="${recheck}" -->`;
 const MARKER_START =
   '<!-- vibe-advisory-track key="npm:minimist" aliases="GHSA-xvch-5gv4-984h" state="';
 
@@ -201,10 +201,13 @@ Deno.test({
       assertEquals(issue.title, TITLE);
       assertEquals(issue.state, "open");
       const lines = issue.body.split("\n");
-      assertEquals(
-        lines[0]!.replace(/first-seen="[^"]*"/, 'first-seen="X"'),
-        marker("deferred", "X"),
-      );
+      const first = lines[9]!.slice("- First seen: ".length);
+      // A deferred advisory is rechecked one week after the scan day.
+      const recheck = new Date(
+        Date.parse(`${first}T00:00:00Z`) + 7 * 86_400_000,
+      )
+        .toISOString().replace(".000Z", "Z");
+      assertEquals(lines[0], marker("deferred", first, recheck));
       assertEquals(lines.slice(1), [
         "- Advisory aliases: GHSA-xvch-5gv4-984h",
         "- Dependency: npm:minimist",
@@ -215,10 +218,10 @@ Deno.test({
         "- CVE id: none assigned in the GitHub advisory database",
         "- Fix suitability: deferred: npm audit found no fix it can apply to the current tree; a patched release may still exist behind the version range of a parent package (a tracked risk; pull requests keep passing while exposure is unchanged)",
         lines[9]!,
-        "- Next review: every scheduled run of this workflow",
+        `- Next review: ${recheck} (every scheduled run still rechecks the fix and promotes this issue as soon as one is suitable)`,
         "- Remediation deadline: none defined by this workflow",
       ]);
-      assert(lines[9]!.startsWith("- First seen: 20"));
+      assert(/^\d{4}-\d{2}-\d{2}$/.test(first), first);
 
       const again = await env.run(noFix);
       assertEquals(again.code, 0, again.stderr);
@@ -241,6 +244,12 @@ Deno.test({
       assertEquals(issue.number, before!.number);
       assertEquals(issue.state, "open");
       assertStringIncludes(issue.body, `${MARKER_START}actionable"`);
+      // The deferred review date is cleared once a suitable fix is found.
+      assertStringIncludes(issue.body.split("\n")[0]!, ' recheck="" -->');
+      assertStringIncludes(
+        issue.body,
+        "- Next review: every scheduled run of this workflow",
+      );
       assertStringIncludes(
         issue.body,
         "- Fix suitability: suitable: npm audit reports a compatible fix, updating minimist to 1.2.8; 1.2.6 is a patched version the advisory names, published, not deprecated and semver-compatible with every affected resolved version, so the repair adopts it straight away without waiting for the minimum dependency age (Issue #5878); the issue stays open until a fresh scan of the default branch no longer reports it",
