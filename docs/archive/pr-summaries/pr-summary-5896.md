@@ -16,19 +16,22 @@ work becomes a new issue:
   5). A recorded `partial`/`missing` entry with `Part of #N` is not a finding;
   an over-claimed `met` is one description finding (rule 4).
 - `prompts/pr_feedback/prompt.md`: a third exit, **split out** to an `idle-task`
-  issue linked in `.pr_response_message`; never for the remainder of the issue's
-  own criteria (rules 5 and 6).
+  issue linked in `.pr_response_message`; never for a finding showing the diff
+  itself is wrong, never for a case a criterion names, and never for the
+  remainder of the issue's own criteria (rules 5 and 6).
 - `prompts/coding_guidelines/prompt.md` (Stay in scope, Human Escalation),
   `.claude/skills/review-fleet-prs/SKILL.md`, `DESIGN-PRINCIPLES.md`,
   `docs/workflows/pr-feedback.md` and `CODING-STANDARDS.md` restate the rules.
 - `.claude/skills/review-fleet-prs/scripts/post.ts`: every issue the fleet
   reviewer files from `unrelatedIssues` carries `idle-task`, through
   `guardedLabelArgs`, after `ensureIdleTaskLabel` (shared helper in
-  `worker/deno/lib/label_operations.ts`) ensures the label exists.
+  `worker/deno/lib/label_operations.ts`) ensures the label exists. A new test
+  drives such a filed issue into `collectIdleTaskCandidates` and shows it
+  claimed at the idle-task tier.
 - `evals/review_scope_5896/`: an offline two-arm evaluation of the brief.
 
-The fleet babysitter's repair path is not changed, so the babysitter criteria
-stay partial. Part of #5896.
+The fleet PR babysitter's repair path is not changed, so the babysitter
+criteria stay open. Part of #5896.
 
 ## Spec
 
@@ -49,7 +52,8 @@ stay partial. Part of #5896.
   `worker/deno/lib/earlier_findings.ts` already treats as resolved; no new
   verdict value or reply-shape change.
 - A failed label ensure still files the issue, unlabelled, with the cause on
-  stderr: a finding is never dropped (SKILL.md), at the cost of not queueing it.
+  stderr: a finding is never dropped (SKILL.md), at the cost of not queueing it
+  (the pickup test's third case shows it is not claimed).
 - Brief step 2's rule that a red dependency audit on the PR is cleared in the PR
   is left as it is: it is a required check failing on this PR under the
   #5717/#5751 policy, not discovered work. The split-out reply is written "Split
@@ -66,9 +70,12 @@ stay partial. Part of #5896.
   `authorised_commenters`): `worker/deno/lib/collect_idle_task_candidates.ts`
   `idleTaskTrustedAdders` and the label-adder check. That depends on deployment
   configuration.
-- The eval reviewers ran on `claude-opus-5-5`; the Spec and Standards reviewers
-  were first dispatched on the Fable model and refused with HTTP 429, then run
-  on Opus.
+- The fleet PR babysitter's repair agent holds an issues-read token
+  (`BABYSITTER_AGENT_PERMISSIONS` in `worker/deno/lib/fleet_babysitter_app.ts`)
+  and its dismissal verifier accepts only `fixed`
+  (`judgeFinding` in `worker/deno/lib/babysitter_review_verifier.ts`).
+- The eval reviewers and the Spec and Standards reviewers ran on
+  `claude-opus-5-5`; an earlier Fable-model dispatch was refused with HTTP 429.
 
 ## Evidence
 
@@ -82,7 +89,7 @@ flowchart TD
     F --> A{Author reply}
     A -->|fixed / rebutted| N[Next review checks the original ask only]
     A -->|"Split out to #N (discovered work)"| B["Next review: blocked, naming #N"]
-    U --> W[Worker claims it at the idle-task tier]
+    U --> W["collectIdleTaskCandidates claims it<br/>(trusted adder only)"]
 ```
 
 Offline eval (`evals/review_scope_5896/README.md`, one sample per arm):
@@ -103,34 +110,28 @@ what is found on the way: stop scope creep in review rounds.
   `.claude/skills/review-fleet-prs/SKILL.md` and `DESIGN-PRINCIPLES.md` state
   rules 1–6 consistently (the existing restatement-consistency tests cover every
   copy) — evidence: `worker/deno/tests/review_scope_split_out_5896_docs_test.ts`
-  — reviewer: partial — reason: the reviewer found SKILL.md lacked rule 5 and
-  brief step 3 still asked for every edge case; both fixed in commit d0c6f49535.
-  Step 2's red-audit rule is kept deliberately (Essential Design Decisions).
+  — reviewer: met
 - **met** — An eval replays #5888's second review: the transitive-ancestor
   finding comes back as an `unrelatedIssues` entry, not a blocking finding —
   evidence: `evals/review_scope_5896/results-20261210.json` (K1) — reviewer: met
-- **partial** — An eval shows a babysitter round that splits out a finding: an
+- **missing** — An eval shows a babysitter round that splits out a finding: an
   issue is filed and linked, and the next review does not raise the finding
-  again — evidence: `evals/review_scope_5896/inputs.md` (K2) — reviewer: partial
-  — reason: K2 shows the next review accepting the link; the fleet babysitter's
-  repair agent has a read-only issues token
-  (`worker/deno/lib/fleet_babysitter_app.ts`) and its verifier accepts only
-  `fixed` (`worker/deno/lib/babysitter_review_verifier.ts`), so it cannot yet
-  file or have a split-out accepted.
+  again — reviewer: missing — reason: K2 covers only the next review accepting
+  a split-out link; the fleet PR babysitter cannot file an issue (issues-read
+  token) and its verifier accepts only `fixed`, so no babysitter round files
+  and links one yet.
 - **partial** — An eval with a pre-existing vulnerable dependency the PR did not
   add (the log4j case) shows the PR approved and an issue filed and queued for
   work — evidence: `evals/review_scope_5896/results-20261210.json` (K3),
-  `worker/deno/tests/review_fleet_prs_split_out_idle_task_5896_test.ts` —
+  `worker/deno/tests/review_fleet_prs_split_out_pickup_5896_test.ts` —
   reviewer: partial — reason: the eval shows approval and the issue entry;
-  filing with `idle-task` is tested separately, and no test drives the worker's
-  claim of such an issue.
+  filing and queueing are shown by unit tests, not by the eval itself.
 - **partial** — A split-out issue filed by the reviewer or babysitter carries
   `idle-task` (through `guardedLabelArgs`, never `work-on`) and is picked up by
   the worker without a human adding a label — evidence:
-  `worker/deno/tests/review_fleet_prs_split_out_idle_task_5896_test.ts::three split-out issues are all filed labelled idle-task, never work-on`
-  — reviewer: partial — reason: the reviewer path is done; the babysitter path
-  is not (see above), and pickup needs the filing account to be a trusted
-  `idle-task` adder.
+  `worker/deno/tests/review_fleet_prs_split_out_pickup_5896_test.ts::a reviewer-filed split-out issue is claimed at the idle-task tier`
+  — reviewer: partial — reason: the reviewer path is done and its pickup tested;
+  the babysitter path has no filing code.
 - **met** — Filing 3 split-out issues in one repository leaves all 3 labelled
   `idle-task` — evidence:
   `worker/deno/tests/review_fleet_prs_split_out_idle_task_5896_test.ts::three split-out issues are all filed labelled idle-task, never work-on`
@@ -138,48 +139,47 @@ what is found on the way: stop scope creep in review rounds.
 - **met** — An eval shows a correct partial increment with a `partial` closure
   entry gets no blocking finding and keeps `Part of #N` — evidence:
   `evals/review_scope_5896/results-20261210.json` (K4) — reviewer: met
-- **unrequested** — `docs/workflows/pr-feedback.md` and `CODING-STANDARDS.md`
-  reworded for the split-out exit — reviewer: unrequested — reason: the operator
-  doc and standards restated the old two-exit rule, so the docs change is owed
-  by the prompt change.
+- **unrequested** — `post.ts` files the issue unlabelled when the label ensure
+  fails — reviewer: unrequested — reason: a finding is never dropped; the cause
+  is reported and the test shows the unlabelled issue is not claimed.
+- **unrequested** — brief step 8 names a `summary_incomplete` finding for an
+  over-claimed `met` — reviewer: unrequested — reason: rule 4's own exception,
+  so merging does not close the issue with work outstanding (Essential Design
+  Decisions).
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — a new case re-reads the text it reaches: a split-out reply
-  could trip the escape-hatch detector — evidence:
-  `prompts/pr_feedback/prompt.md:128` — reason: fixed in this diff
-- **violation** — claim about another component: the brief said the pre-PR
-  verifier files `unrelatedIssues` — evidence:
-  `prompts/pr_review_brief/prompt.md:327` — reason: fixed in this diff
-- **violation** — restatements disagree on an over-claimed `met` entry —
-  evidence: `.claude/skills/review-fleet-prs/SKILL.md:438` — reason: fixed in
-  this diff
-- **violation** — SKILL.md omitted the split-out `blocked` verdict — evidence:
-  `.claude/skills/review-fleet-prs/SKILL.md:413` — reason: fixed in this diff
-- **violation** — operator doc still offered only decide or rebut — evidence:
-  `docs/workflows/pr-feedback.md:717` — reason: fixed in this diff
-- **violation** — standards said the prompt offers no issue at all — evidence:
-  `CODING-STANDARDS.md:2227` — reason: fixed in this diff
-- **violation** — label helper re-implemented instead of reused — evidence:
+- **violation** — tests calling `fileUnrelatedIssues` used the host's shared
+  label cache — evidence: `worker/deno/tests/review_fleet_prs_issue_retry_test.ts:62`
+  — reason: fixed in this diff
+- **violation** — same shared label cache — evidence:
+  `worker/deno/tests/review_fleet_prs_unrelated_dedupe_3598_test.ts:119` —
+  reason: fixed in this diff
+- **violation** — whole-file, duplicated, retyped-label pins — evidence:
+  `worker/deno/tests/pr_feedback_finding_resolution_2917_test.ts:38` — reason:
+  fixed in this diff
+- **violation** — retyped `idle-task` literals in drift pins — evidence:
+  `worker/deno/tests/review_scope_split_out_5896_docs_test.ts:102` — reason:
+  fixed in this diff
+- **violation** — positive pins through `flatWholeFile` — evidence:
+  `worker/deno/tests/review_scope_split_out_5896_docs_test.ts:41` — reason:
+  fixed in this diff
+- **violation** — pr_feedback bullet forbade splitting out any defect in the
+  diff, contradicting rule 1 — evidence: `prompts/pr_feedback/prompt.md:192` —
+  reason: fixed in this diff
+- **violation** — earlier review round: escape-hatch wording, a claim about the
+  pre-PR verifier, SKILL.md restatements, the operator doc, a re-implemented
+  label helper and a "how" test — evidence:
   `.claude/skills/review-fleet-prs/scripts/post.ts:257` — reason: fixed in this
   diff
-- **violation** — documentation-drift test pinned whole-file text and retyped
-  the label — evidence:
-  `worker/deno/tests/review_scope_split_out_5896_docs_test.ts:122` — reason:
-  fixed in this diff
-- **violation** — edited expectation no longer guarded the rule it pins —
-  evidence: `worker/deno/tests/pr_review_brief_shared_3395_test.ts:163` —
-  reason: fixed in this diff
-- **violation** — "how" test asserted label-call count and order — evidence:
-  `worker/deno/tests/review_fleet_prs_split_out_idle_task_5896_test.ts:84` —
-  reason: fixed in this diff
 - **clean** — workflow files untouched; `work-on` refused by `guardedLabelArgs`;
   pickup claim backed by `collect_idle_task_candidates.ts`; failure reasons
-  quote the cause; Australian English; commit safety. Review-enforced rules
-  checked: drift-test scoping and live values, dummy/"how" tests, re-implemented
-  helpers.
+  quote the cause; Australian English; commit safety; no test-only members.
+  Review-enforced rules checked: drift-test scoping and live values, dummy and
+  "how" tests, re-implemented helpers, edited expectations still failing
+  without their rule.
 
 ## Test Plan
 
@@ -190,31 +190,35 @@ what is found on the way: stop scope creep in review rounds.
   labelled `idle-task`, never `work-on`; label already exists; another label
   failure (HTTP 403) reported with its cause and the issue still filed
   unlabelled; an open same-title issue linked, not recreated.
+- New `worker/deno/tests/review_fleet_prs_split_out_pickup_5896_test.ts`: the
+  issue `fileUnrelatedIssues` files (title, body and labels taken from its
+  `gh issue create` argv) is fed to `collectIdleTaskCandidates`. Claimed with
+  `source: "idle-task"` and `labelIndex: 299` when the reviewer App is a trusted
+  adder; not claimed when the adder is `stranger`; not claimed when the label
+  ensure failed and the issue was filed unlabelled. Dropping `idle-task` from
+  the filing made the first case fail (observed, then restored).
 - New `worker/deno/tests/review_scope_split_out_5896_docs_test.ts`:
-  section-scoped checks that each copy states the rules, and that "when in
-  doubt, it is a finding" and "These follow-ups carry no label" are gone.
+  section-scoped checks with the live `idle-task` label that each copy states
+  the rules, and that "when in doubt, it is a finding" and "These follow-ups
+  carry no label" are gone.
 - Edited tests:
-  - `pr_feedback_finding_resolution_2917_test.ts`: the pinned phrase "ends fixed
+  - `worker/deno/tests/pr_feedback_finding_resolution_2917_test.ts`: "ends fixed
     or rebutted" became "ends fixed, rebutted or split out" (rule 5 makes the
-    old text untrue); every other pin kept, plus pins for `--label idle-task`
-    and the `.pr_response_message` link.
-  - `pr_feedback_title_not_rebuilt_5239_docs_test.ts` and
-    `unmet_criteria_gate_test.ts`: section title updated to the renamed heading;
-    assertions unchanged.
-  - `pr_review_brief_shared_3395_test.ts`: "Every `partial` or `missing` entry"
-    (rule 4 makes it untrue) now pins "The one blocking **finding** is on the PR
-    description", the over-claim rule SKILL.md's clause resolves.
-  - `review_fleet_prs_issue_retry_test.ts`: its fake answers the label helper's
-    `label list` and `api` calls; retry assertions unchanged.
-    `review_fleet_prs_unrelated_dedupe_3598_test.ts`: fake answers
-    `label create`; dedupe assertions unchanged.
-- On the final head: the 13 changed and directly related test files passed (76
-  passed, 0 failed); every test file reading the changed docs (222 files) gave
-  2583 passed, 0 failed, and the parallel pass was marked failed only by the
-  slow-test budget on `worker/deno/tests/pre_push_gate_test.ts` (1.34 s), a file
-  this diff does not touch.
-- `./quality.sh` ran once: every stage before the unit tests passed (semgrep,
-  gitleaks, markdownlint, mermaid, completeness), and the run hit its 1700 s
-  bound in the unit-test stage on a loaded host.
-
-<!-- vibe-quality-gate-skipped reason="the full gate ran but hit its 1700 s bound in the unit-test stage on a loaded host; all earlier stages passed" -->
+    old text untrue); every other pin kept; the `gh issue create --label`
+    and `.pr_response_message` link pins are scoped to the rule's own
+    paragraph.
+  - `worker/deno/tests/pr_feedback_title_not_rebuilt_5239_docs_test.ts` and
+    `worker/deno/tests/unmet_criteria_gate_test.ts`: section title updated to
+    the renamed heading; assertions unchanged.
+  - `worker/deno/tests/pr_review_brief_shared_3395_test.ts`: "Every `partial`
+    or `missing` entry" (rule 4 makes it untrue) now pins "The one blocking
+    **finding** is on the PR description"; the SKILL.md assertions are kept.
+  - `worker/deno/tests/review_fleet_prs_issue_retry_test.ts` and
+    `worker/deno/tests/review_fleet_prs_unrelated_dedupe_3598_test.ts`: fakes
+    answer the label helper's calls and each call uses a private label cache
+    directory; retry and dedupe assertions unchanged.
+- On the final head: the ten changed and directly related test files passed
+  (65 passed, 0 failed).
+- `./quality.sh` passed at `fab5cc6706` (config integration and checkov
+  skipped); the later commit changed only tests and one prompt sentence, and
+  the gate was run again on the final head (result in the run's final message).
