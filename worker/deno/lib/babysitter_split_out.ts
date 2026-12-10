@@ -32,7 +32,6 @@ export interface SplitOutRequest {
 export interface FiledSplitOut {
   title: string;
   issue: number;
-  reused: boolean;
 }
 
 /**
@@ -150,7 +149,6 @@ export async function fileSplitOutIssues(
       filed.push({
         title: request.title,
         issue: existing.number,
-        reused: true,
       });
       continue;
     }
@@ -187,7 +185,6 @@ export async function fileSplitOutIssues(
     filed.push({
       title: request.title,
       issue: Number(match[1]),
-      reused: false,
     });
   }
   return filed;

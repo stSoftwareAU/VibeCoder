@@ -149,12 +149,12 @@ sequenceDiagram
   this run. A malformed file is now logged and ignored, but neither wiring has a
   test yet. The next run adds them.
 - **violation** — Nothing exists only for a test to read: `FiledSplitOut.reused`
-  — evidence: `worker/deno/lib/babysitter_split_out.ts:34` — reason: not fixed
-  in this run. The next run removes it or uses it in the PR comment.
+  — evidence: `worker/deno/lib/babysitter_split_out.ts:34` — reason: fixed in
+  this diff (field removed; tests assert the returned issue number)
 - **violation** — "How" tests: fake call counts and pinned argv — evidence:
-  `worker/deno/tests/babysitter_split_out_finish_5896_test.ts:174`,
-  `worker/deno/tests/babysitter_split_out_5896_test.ts:132` — reason: not fixed
-  in this run. The next run asserts outcomes instead.
+  `worker/deno/tests/babysitter_split_out_finish_5896_test.ts:174` — reason:
+  fixed in this diff (the fake gh records created issues and their labels, and
+  the no-reviews case asserts no PR comment was posted)
 - **clean** — Review-enforced rules checked: dummy tests (literal expected
   values and refusal messages), temp dirs via `Deno.makeTempDir`, commit safety
   (`.babysitter-split-out.json` removed before commit), fail loud on malformed
@@ -177,7 +177,8 @@ sequenceDiagram
   issues it is not; `#770` is not `#77`; fixed and split out in one review is
   resolved. No existing assertion changed.
 - `deno test --allow-all` over the three files on `a53cbce28e`: 36 passed, 0
-  failed.
+  failed. After the last test edits, the two split-out test files gave 14
+  passed, 0 failed.
 - `./quality.sh < /dev/null` on `2b7e264418`: **PASSED (with skipped checks)**.
   Config integration and checkov were skipped on this host.
   <!-- vibe-quality-gate-skipped reason="the final commits (redaction, log level, malformed-file tolerance, doc wording) came after the full gate on 2b7e264418 and the run budget could not cover a second 15-minute run; their three test files were re-run and pass" -->

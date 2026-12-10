@@ -1,4 +1,9 @@
-import { assert, assertEquals, assertRejects } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "@std/assert";
 import {
   fileSplitOutIssues,
   MAX_SPLIT_OUTS_PER_ROUND,
@@ -51,10 +56,15 @@ function fakeGh(
     state?: string;
   }[] = [],
 ) {
-  const calls: string[][] = [];
+  const created: {
+    number: number;
+    title: string;
+    body: string;
+    labels: string[];
+  }[] = [];
   let next = 700;
   const gh = (args: string[]): Promise<string> => {
-    calls.push(args);
+    const valueOf = (flag: string) => args[args.indexOf(flag) + 1] ?? "";
     if (args[1] === "list") {
       return Promise.resolve(JSON.stringify(open.map((o) => ({
         url: `https://github.com/o/r/issues/${o.number}`,
@@ -65,9 +75,15 @@ function fakeGh(
       }))));
     }
     next++;
+    created.push({
+      number: next,
+      title: valueOf("--title"),
+      body: valueOf("--body"),
+      labels: args.flatMap((a, i) => a === "--label" ? [args[i + 1]!] : []),
+    });
     return Promise.resolve(`https://github.com/o/r/issues/${next}\n`);
   };
-  return { gh, calls, creates: () => calls.filter((c) => c[1] === "create") };
+  return { gh, creates: () => created };
 }
 
 const ok = () => Promise.resolve({ ok: true as const, value: undefined });
@@ -125,17 +141,14 @@ Deno.test("fileSplitOutIssues: files each with idle-task only", async () => {
     { gh: fake.gh, ensureLabel: ok, authors: AUTHORS },
   );
   assertEquals(filed.map((f) => f.issue), [701, 702, 703]);
-  assertEquals(filed.map((f) => f.reused), [false, false, false]);
   const creates = fake.creates();
   assertEquals(creates.length, 3);
   for (const c of creates) {
-    assertEquals(c.slice(-2), ["--label", "idle-task"]);
-    assertEquals(c.filter((a) => a === "--label").length, 1);
-    assert(!c.includes("work-on"));
+    assertEquals(c.labels, ["idle-task"]);
   }
-  assert(creates[0]!.some((a) => a.includes("Split out from PR #12")));
+  assertStringIncludes(creates[0]!.body, "Split out from PR #12");
   const marker = await markerFor("One");
-  assert(creates[0]!.some((a) => a.includes(marker)));
+  assertStringIncludes(creates[0]!.body, marker);
 });
 
 Deno.test("fileSplitOutIssues: reuses open issue with same title", async () => {
@@ -150,7 +163,7 @@ Deno.test("fileSplitOutIssues: reuses open issue with same title", async () => {
     [{ title: "one", body: "b" }],
     { gh: fake.gh, ensureLabel: ok, authors: AUTHORS },
   );
-  assertEquals(filed, [{ title: "one", issue: 55, reused: true }]);
+  assertEquals(filed, [{ title: "one", issue: 55 }]);
   assertEquals(fake.creates().length, 0);
 });
 
@@ -188,8 +201,8 @@ Deno.test("fileSplitOutIssues: ensure-label failure files nothing", async () => 
 Deno.test("splitOutLinkLines: literal output", () => {
   assertEquals(
     splitOutLinkLines([
-      { title: "One", issue: 5, reused: false },
-      { title: "Two", issue: 6, reused: true },
+      { title: "One", issue: 5 },
+      { title: "Two", issue: 6 },
     ]),
     "Split out to #5: One\nSplit out to #6: Two",
   );
@@ -235,6 +248,6 @@ Deno.test("fileSplitOutIssues: does not reuse an unowned or non-fleet match", as
       authors: AUTHORS,
     },
   );
-  assertEquals(filed[0]!.reused, false);
+  assertEquals(filed[0]!.issue, 701);
   assertEquals(fake.creates().length, 1);
 });

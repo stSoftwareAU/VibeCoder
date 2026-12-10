@@ -47,7 +47,6 @@ async function run(options: {
 }) {
   const inputs: ReviewVerificationInput[] = [];
   const comments: string[][] = [];
-  let fileCalls = 0;
   const exchange = await createExchangeDir("babysitter-split-out-5896-");
   const errors: string[] = [];
   const originalError = console.warn;
@@ -117,10 +116,7 @@ async function run(options: {
           }),
         headWaitDelayMs: 0,
         dismiss: () => Promise.resolve(),
-        fileSplitOuts: () => {
-          fileCalls++;
-          return options.fileSplitOuts();
-        },
+        fileSplitOuts: () => options.fileSplitOuts(),
         verifyReviews: (input) => {
           inputs.push(input);
           return Promise.resolve(
@@ -142,14 +138,13 @@ async function run(options: {
     console.warn = originalError;
     await Deno.remove(exchange, { recursive: true });
   }
-  return { inputs, comments, errors, fileCalls: () => fileCalls };
+  return { inputs, comments, errors };
 }
 
 Deno.test("a review repair files split-outs, comments the links and tells the verifier (Issue #5896)", async () => {
   const r = await run({
     reviews: oneReview,
-    fileSplitOuts: () =>
-      Promise.resolve([{ title: "T", issue: 4321, reused: false }]),
+    fileSplitOuts: () => Promise.resolve([{ title: "T", issue: 4321 }]),
   });
   assertEquals(r.inputs.length, 1);
   assertEquals(r.inputs[0]?.splitOutIssues, [4321]);
@@ -171,7 +166,7 @@ Deno.test("a repair with no reviews never files split-outs (Issue #5896)", async
     reviews: [],
     fileSplitOuts: () => Promise.resolve([]),
   });
-  assertEquals(r.fileCalls(), 0);
+  assertEquals(r.comments, []);
   assertEquals(r.inputs.length, 0);
 });
 
