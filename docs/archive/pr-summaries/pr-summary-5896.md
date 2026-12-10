@@ -12,14 +12,15 @@ verifier accepted only `fixed`. This PR adds that path:
   The runner takes the file out of the clone, so it is never committed. It
   redacts and neutralises the agent's text and handles at most 3 requests per
   round. It reuses an open issue the fleet itself filed that carries the same
-  `vibe-split-out` marker and title (`findOwnedOpenArtefact`). Otherwise it files
-  the issue with its own token, labelled `idle-task` through `guardedLabelArgs`,
-  once `ensureIdleTaskLabel` has made sure the label exists.
+  `vibe-split-out` marker and title (`findOwnedOpenArtefact`). Otherwise it
+  files the issue with its own token, labelled `idle-task` through
+  `guardedLabelArgs`, once `ensureIdleTaskLabel` has made sure the label exists.
 - `worker/deno/commands/fleet_pr_babysitter.ts`: the review-repair prompt
-  describes the split-out file and its limits. After a push, `finishBabysitterRepair`
-  files the requests, comments `Split out to #N: <title>` on the PR, and passes
-  the issue numbers to the verifier. A filing failure is logged and those
-  findings stay open. A malformed file is logged and ignored.
+  describes the split-out file and its limits. After a push,
+  `finishBabysitterRepair` files the requests, comments
+  `Split out to #N: <title>` on the PR, and passes the issue numbers to the
+  verifier. A filing failure is logged and those findings stay open. A malformed
+  file is logged and ignored.
 - `worker/deno/lib/babysitter_review_verifier.ts`: a finding now counts as
   resolved when its one verdict is `fixed`, or `blocked` with a note naming one
   of the filed issues.
@@ -43,8 +44,8 @@ Some criteria are still `partial`, and a few Standards findings are still open
 - Dedup reuses only a fleet-filed issue that carries the split-out marker. The
   owned-lookup and marker-author gates (`owned_reuse_cap_test.ts`,
   `marker_dedup_author_cap_test.ts`) reject a title-only match. So a same-title
-  issue filed by a person or by the reviewer is not reused. This differs from the
-  reviewer path in `post.ts`.
+  issue filed by a person or by the reviewer is not reused. This differs from
+  the reviewer path in `post.ts`.
 - A failed `idle-task` ensure files nothing, so the babysitter never files an
   unqueued issue. The reviewer path files unlabelled instead.
 - The PR comment is posted inside the same `try` as the filing. If the comment
@@ -60,8 +61,8 @@ Some criteria are still `partial`, and a few Standards findings are still open
 - A babysitter-filed issue is claimed only if the babysitter's login is a
   trusted `idle-task` adder (`collect_idle_task_candidates.ts`). That depends on
   deployment configuration and was not checked here.
-- The first Spec and Standards dispatch on the Fable model was refused with
-  HTTP 429, so both reviewers ran on Opus.
+- The first Spec and Standards dispatch on the Fable model was refused with HTTP
+  429, so both reviewers ran on Opus.
 
 ## Evidence
 
@@ -145,9 +146,9 @@ sequenceDiagram
 - **violation** — Every changed call site needs a test: `fix()`'s
   `takeSplitOutRequests` call and the default `fileSplitOutIssues` wiring have
   no test, and a malformed file used to abort the repair — evidence:
-  `worker/deno/commands/fleet_pr_babysitter.ts:3959` — reason: not fixed in
-  this run. A malformed file is now logged and ignored, but neither wiring has a
-  test yet. The next run adds them.
+  `worker/deno/commands/fleet_pr_babysitter.ts:3959` — reason: not fixed in this
+  run. A malformed file is now logged and ignored, but neither wiring has a test
+  yet. The next run adds them.
 - **violation** — Nothing exists only for a test to read: `FiledSplitOut.reused`
   — evidence: `worker/deno/lib/babysitter_split_out.ts:34` — reason: fixed in
   this diff (field removed; tests assert the returned issue number)
@@ -166,8 +167,8 @@ sequenceDiagram
 
 - New: `worker/deno/tests/babysitter_split_out_5896_test.ts`. It covers request
   parsing and its refusals, removal of the file, marker neutralisation, filing
-  with `idle-task` only, owned-marker reuse (an unowned or non-fleet match is not
-  reused), the 3-per-round cap, a failed label ensure, and the link lines.
+  with `idle-task` only, owned-marker reuse (an unowned or non-fleet match is
+  not reused), the 3-per-round cap, a failed label ensure, and the link lines.
 - New: `worker/deno/tests/babysitter_split_out_finish_5896_test.ts`. It covers a
   review repair that passes `splitOutIssues` and links the issues, a repair with
   no reviews that never files, a filing failure that keeps verification going,
