@@ -58,7 +58,11 @@ runs it, and no gate reads its result.
   the effect the #5896 rules add there is filing, not the verdict. The
   reviewer's `unrelatedIssues` are now filed with `idle-task`, which is tested
   deterministically by
-  `worker/deno/tests/review_fleet_prs_split_out_idle_task_5896_test.ts`.
+  `worker/deno/tests/review_fleet_prs_split_out_idle_task_5896_test.ts`. The
+  candidate's recorded K3 reply is replayed from `results-20261210.json` through
+  the real `fileUnrelatedIssues` and `collectIdleTaskCandidates` by
+  `worker/deno/tests/review_fleet_prs_split_out_pickup_5896_test.ts`: the log4j
+  issue is filed with `idle-task` and claimed at the idle-task tier.
 - The K5 control still blocks, so the rules did not loosen real defects.
 - One sample per arm is indicative, not statistically significant.
 

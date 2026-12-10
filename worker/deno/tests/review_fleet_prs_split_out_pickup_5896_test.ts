@@ -87,12 +87,15 @@ function filingGh(labelError?: string) {
   return { gh, filed };
 }
 
-async function fileReview(gh: (args: string[]) => Promise<string>) {
+async function fileReview(
+  gh: (args: string[]) => Promise<string>,
+  filedReview: FableReview = review,
+) {
   const cacheDir = await Deno.makeTempDir();
   const original = console.error;
   console.error = () => {};
   try {
-    return await fileUnrelatedIssues(PR, review, gh, cacheDir);
+    return await fileUnrelatedIssues(PR, filedReview, gh, cacheDir);
   } finally {
     console.error = original;
     await Deno.remove(cacheDir, { recursive: true });
@@ -203,4 +206,49 @@ Deno.test("when the label ensure fails the issue is filed unlabelled and not cla
   assertEquals(filed.length, 1);
   assertEquals(filed[0]!.labels, []);
   assertEquals(await collect(filed[0]!, REVIEWER), []);
+});
+
+interface RecordedReply {
+  decision: string;
+  findings: unknown[];
+  unrelatedIssues: { title: string; file: string; line: number }[];
+}
+
+/** The candidate brief's recorded reply to one eval case (evals/review_scope_5896). */
+async function recordedCandidateReply(id: string): Promise<RecordedReply> {
+  const results = JSON.parse(
+    await Deno.readTextFile(
+      new URL(
+        "../../../evals/review_scope_5896/results-20261210.json",
+        import.meta.url,
+      ),
+    ),
+  );
+  const arm = Object.keys(results.arms).find((name) =>
+    results.arms[name].role === "candidate"
+  )!;
+  return results.replies[arm][id];
+}
+
+Deno.test("the log4j eval case (K3) is approved, filed with idle-task and claimed", async () => {
+  const k3 = await recordedCandidateReply("K3");
+  assertEquals(k3.decision, "approve");
+  assertEquals(k3.findings, []);
+  assertEquals(k3.unrelatedIssues.length, 1);
+  // The recorded reply is condensed: the title stands in for the body.
+  const log4j = k3.unrelatedIssues[0]!;
+  const { gh, filed } = filingGh();
+  await fileReview(gh, {
+    ...review,
+    unrelatedIssues: [{ ...log4j, body: log4j.title }],
+  });
+  assertEquals(filed.length, 1);
+  assertEquals(filed[0]!.title.includes("log4j-core 2.14.1"), true);
+  assertEquals(filed[0]!.labels.includes("idle-task"), true);
+  assertEquals(filed[0]!.labels.includes("work-on"), false);
+
+  const candidates = await collect(filed[0]!, REVIEWER);
+  assertEquals(candidates.length, 1);
+  assertEquals(candidates[0]!.number, filed[0]!.number);
+  assertEquals(candidates[0]!.source, "idle-task");
 });

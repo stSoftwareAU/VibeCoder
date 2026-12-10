@@ -96,7 +96,9 @@ Offline eval (`evals/review_scope_5896/README.md`, one sample per arm):
 candidate brief approves K1 (#5888 review 2 replay, transitive path as
 `unrelatedIssues`), K2 (split-out link → `blocked`), K3 (log4j → approve plus
 issue), K4 (partial increment); the K5 real defect still requests changes. The
-baseline brief requested changes on K1 and K2.
+baseline brief requested changes on K1 and K2. K3's recorded reply is replayed
+through the real filing and pickup code: the log4j issue is filed with
+`idle-task` and claimed at the idle-task tier.
 
 Issue numbers the diff adds as provenance: #5896: Merge the issue, split out
 what is found on the way: stop scope creep in review rounds.
@@ -114,24 +116,25 @@ what is found on the way: stop scope creep in review rounds.
 - **met** — An eval replays #5888's second review: the transitive-ancestor
   finding comes back as an `unrelatedIssues` entry, not a blocking finding —
   evidence: `evals/review_scope_5896/results-20261210.json` (K1) — reviewer: met
-- **missing** — An eval shows a babysitter round that splits out a finding: an
+- **partial** — An eval shows a babysitter round that splits out a finding: an
   issue is filed and linked, and the next review does not raise the finding
-  again — reviewer: missing — reason: K2 covers only the next review accepting a
-  split-out link; the fleet PR babysitter cannot file an issue (issues-read
-  token) and its verifier accepts only `fixed`, so no babysitter round files and
-  links one yet.
-- **partial** — An eval with a pre-existing vulnerable dependency the PR did not
-  add (the log4j case) shows the PR approved and an issue filed and queued for
-  work — evidence: `evals/review_scope_5896/results-20261210.json` (K3),
-  `worker/deno/tests/review_fleet_prs_split_out_pickup_5896_test.ts` — reviewer:
-  partial — reason: the eval shows approval and the issue entry; filing and
-  queueing are shown by unit tests, not by the eval itself.
+  again — evidence: `evals/review_scope_5896/results-20261210.json` (K2) —
+  reviewer: partial — reason: K2 shows only the next review marking a split-out
+  finding `blocked` with no new finding (#9001 is a fixture number); the fleet
+  PR babysitter cannot file an issue (issues-read token) and its verifier
+  accepts only `fixed`, so no babysitter round files and links one yet.
+- **met** — An eval with a pre-existing vulnerable dependency the PR did not add
+  (the log4j case) shows the PR approved and an issue filed and queued for work
+  — evidence: `evals/review_scope_5896/results-20261210.json` (K3),
+  `worker/deno/tests/review_fleet_prs_split_out_pickup_5896_test.ts::the log4j eval case (K3) is approved, filed with idle-task and claimed`
+  — reviewer: met
 - **partial** — A split-out issue filed by the reviewer or babysitter carries
   `idle-task` (through `guardedLabelArgs`, never `work-on`) and is picked up by
   the worker without a human adding a label — evidence:
   `worker/deno/tests/review_fleet_prs_split_out_pickup_5896_test.ts::a reviewer-filed split-out issue is claimed at the idle-task tier`
   — reviewer: partial — reason: the reviewer path is done and its pickup tested;
-  the babysitter path has no filing code.
+  the babysitter path has no filing code, so a babysitter split-out would be
+  filed by the agent's own `gh issue create`, outside `guardedLabelArgs`.
 - **met** — Filing 3 split-out issues in one repository leaves all 3 labelled
   `idle-task` — evidence:
   `worker/deno/tests/review_fleet_prs_split_out_idle_task_5896_test.ts::three split-out issues are all filed labelled idle-task, never work-on`
@@ -197,7 +200,14 @@ what is found on the way: stop scope creep in review rounds.
   `source: "idle-task"` and `labelIndex: 299` when the reviewer App is a trusted
   adder; not claimed when the adder is `stranger`; not claimed when the label
   ensure failed and the issue was filed unlabelled. Dropping `idle-task` from
-  the filing made the first case fail (observed, then restored).
+  the filing made the first case fail (observed, then restored). A fourth case
+  reads the candidate brief's recorded K3 (log4j) reply from
+  `evals/review_scope_5896/results-20261210.json`, checks it approves with no
+  finding, files its `unrelatedIssues` entry through `fileUnrelatedIssues`
+  (labelled `idle-task`, never `work-on`) and shows it claimed by
+  `collectIdleTaskCandidates`. The recorded reply is condensed, so its title
+  stands in for the issue body. Emptying K3's `unrelatedIssues` in the JSON made
+  this case fail (observed, then restored).
 - New `worker/deno/tests/review_scope_split_out_5896_docs_test.ts`:
   section-scoped checks with the live `idle-task` label that each copy states
   the rules, and that "when in doubt, it is a finding" and "These follow-ups
@@ -217,7 +227,10 @@ what is found on the way: stop scope creep in review rounds.
     `worker/deno/tests/review_fleet_prs_unrelated_dedupe_3598_test.ts`: fakes
     answer the label helper's calls and each call uses a private label cache
     directory; retry and dedupe assertions unchanged.
-- On the final head: the ten changed and directly related test files passed (65
-  passed, 0 failed).
-- `./quality.sh` passed on the final code head `b3ab2df2fe` with this summary in
-  the tree: every stage passed, config integration and checkov skipped.
+- On the final head: the nine changed test files and
+  `worker/deno/tests/babysitter_review_verifier_4657_test.ts` passed (67 passed,
+  0 failed).
+- `./quality.sh` passed on code head `b3ab2df2fe` (every stage passed, config
+  integration and checkov skipped). The K3 replay test was added after it and
+  was not covered by that run; the worker re-runs the quality gate on the final
+  head.
