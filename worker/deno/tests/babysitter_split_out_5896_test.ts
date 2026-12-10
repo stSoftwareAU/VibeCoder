@@ -29,12 +29,41 @@ async function writeRequests(dir: string, content: string) {
   await Deno.writeTextFile(`${dir}/${SPLIT_OUT_REQUESTS_FILE}`, content);
 }
 
-function fakeGh(open: { number: number; title: string }[] = []) {
+const AUTHORS = { fleetAuthors: ["fleet-bot"] };
+
+async function markerFor(title: string): Promise<string> {
+  const d = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(title.trim().toLowerCase()),
+  );
+  const key = Array.from(new Uint8Array(d)).map((b) =>
+    b.toString(16).padStart(2, "0")
+  ).join("").slice(0, 16);
+  return `<!-- vibe-split-out key="${key}" -->`;
+}
+
+function fakeGh(
+  open: {
+    number: number;
+    title: string;
+    body?: string;
+    author?: { login: string };
+    state?: string;
+  }[] = [],
+) {
   const calls: string[][] = [];
   let next = 700;
   const gh = (args: string[]): Promise<string> => {
     calls.push(args);
-    if (args[1] === "list") return Promise.resolve(JSON.stringify(open));
+    if (args[1] === "list") {
+      return Promise.resolve(JSON.stringify(open.map((o) => ({
+        url: `https://github.com/o/r/issues/${o.number}`,
+        state: "OPEN",
+        body: "",
+        author: { login: "fleet-bot" },
+        ...o,
+      }))));
+    }
     next++;
     return Promise.resolve(`https://github.com/o/r/issues/${next}\n`);
   };
@@ -93,7 +122,7 @@ Deno.test("fileSplitOutIssues: files each with idle-task only", async () => {
       { title: "Two", body: "b2" },
       { title: "Three", body: "b3" },
     ],
-    { gh: fake.gh, ensureLabel: ok },
+    { gh: fake.gh, ensureLabel: ok, authors: AUTHORS },
   );
   assertEquals(filed.map((f) => f.issue), [701, 702, 703]);
   assertEquals(filed.map((f) => f.reused), [false, false, false]);
@@ -105,15 +134,21 @@ Deno.test("fileSplitOutIssues: files each with idle-task only", async () => {
     assert(!c.includes("work-on"));
   }
   assert(creates[0]!.some((a) => a.includes("Split out from PR #12")));
+  const marker = await markerFor("One");
+  assert(creates[0]!.some((a) => a.includes(marker)));
 });
 
 Deno.test("fileSplitOutIssues: reuses open issue with same title", async () => {
-  const fake = fakeGh([{ number: 55, title: "ONE" }]);
+  const fake = fakeGh([{
+    number: 55,
+    title: "ONE",
+    body: await markerFor("one"),
+  }]);
   const filed = await fileSplitOutIssues(
     "o/r",
     1,
     [{ title: "one", body: "b" }],
-    { gh: fake.gh, ensureLabel: ok },
+    { gh: fake.gh, ensureLabel: ok, authors: AUTHORS },
   );
   assertEquals(filed, [{ title: "one", issue: 55, reused: true }]);
   assertEquals(fake.creates().length, 0);
@@ -125,6 +160,7 @@ Deno.test("fileSplitOutIssues: caps requests per round", async () => {
   const filed = await fileSplitOutIssues("o/r", 1, requests, {
     gh: fake.gh,
     ensureLabel: ok,
+    authors: AUTHORS,
   });
   assertEquals(filed.length, MAX_SPLIT_OUTS_PER_ROUND);
   assertEquals(fake.creates().length, 3);
@@ -136,6 +172,7 @@ Deno.test("fileSplitOutIssues: ensure-label failure files nothing", async () => 
     () =>
       fileSplitOutIssues("o/r", 1, [{ title: "A", body: "" }], {
         gh: fake.gh,
+        authors: AUTHORS,
         ensureLabel: () =>
           Promise.resolve({
             ok: false as const,
@@ -176,4 +213,28 @@ Deno.test("takeSplitOutRequests: agent markers are neutralised in title and body
     assert(!request.title.includes("<!--"));
     assert(!request.body.includes("<!--"));
   });
+});
+
+Deno.test("fileSplitOutIssues: does not reuse an unowned or non-fleet match", async () => {
+  const fake = fakeGh([
+    { number: 55, title: "one", body: "no marker" },
+    {
+      number: 56,
+      title: "one",
+      body: await markerFor("one"),
+      author: { login: "stranger" },
+    },
+  ]);
+  const filed = await fileSplitOutIssues(
+    "o/r",
+    1,
+    [{ title: "one", body: "" }],
+    {
+      gh: fake.gh,
+      ensureLabel: ok,
+      authors: AUTHORS,
+    },
+  );
+  assertEquals(filed[0]!.reused, false);
+  assertEquals(fake.creates().length, 1);
 });

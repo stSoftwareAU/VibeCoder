@@ -11,8 +11,10 @@
 import type { Result } from "../types.ts";
 import { neutraliseAgentMarkers } from "./agent_marker_neutralisation.ts";
 import { readAgentOutput } from "./fleet_babysitter_exchange.ts";
+import type { AlertDedupAuthorOptions } from "./alert_dedup_authors.ts";
 import { guardedLabelArgs } from "./guarded_issue_labels.ts";
 import { ensureIdleTaskLabel } from "./label_operations.ts";
+import { findOwnedOpenArtefact } from "./owned_open_artefact.ts";
 
 export const SPLIT_OUT_REQUESTS_FILE = ".babysitter-split-out.json";
 export const MAX_SPLIT_OUTS_PER_ROUND = 3;
@@ -94,7 +96,22 @@ export async function takeSplitOutRequests(
 
 export interface SplitOutDeps {
   gh: (args: string[]) => Promise<string>;
+  /** Fleet author override for the owned-issue lookup (tests). */
+  authors?: AlertDedupAuthorOptions;
   ensureLabel?: (repo: string) => Promise<Result<void>>;
+}
+
+/** Body marker keyed on the lower-cased trimmed title. */
+async function splitOutMarker(wantedTitle: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(wantedTitle),
+  );
+  const key = Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("")
+    .slice(0, 16);
+  return `<!-- vibe-split-out key="${key}" -->`;
 }
 
 /** File (or reuse) one idle-task issue per request, up to the per-round cap. */
@@ -118,25 +135,16 @@ export async function fileSplitOutIssues(
 
   for (const request of requests.slice(0, MAX_SPLIT_OUTS_PER_ROUND)) {
     const wanted = request.title.trim().toLowerCase();
-    const listing = await deps.gh([
-      "issue",
-      "list",
-      "--repo",
+    const marker = await splitOutMarker(wanted);
+    const existing = await findOwnedOpenArtefact({
       repo,
-      "--state",
-      "open",
-      "--search",
-      `${request.title} in:title`,
-      "--json",
-      "number,title",
-      "--limit",
-      "20",
-    ]);
-    const open = JSON.parse(listing || "[]") as {
-      number: number;
-      title: string;
-    }[];
-    const existing = open.find((i) => i.title.trim().toLowerCase() === wanted);
+      kind: "issue",
+      marker,
+      search: `${request.title} in:title`,
+      ghCommandFn: deps.gh,
+      authors: deps.authors,
+      accept: (row) => row.title?.trim().toLowerCase() === wanted,
+    });
     if (existing) {
       filed.push({
         title: request.title,
@@ -165,7 +173,7 @@ export async function fileSplitOutIssues(
       "--title",
       request.title,
       "--body",
-      `${request.body}\n\nSplit out from PR #${prNumber} by the fleet PR babysitter (Issue #5896).`,
+      `${request.body}\n\n${marker}\n\nSplit out from PR #${prNumber} by the fleet PR babysitter (Issue #5896).`,
       ...guardedLabelArgs(["idle-task"], CALLER),
     ]);
     const lastLine = output.trim().split("\n").pop() ?? "";
