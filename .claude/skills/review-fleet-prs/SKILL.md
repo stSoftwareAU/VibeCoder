@@ -113,9 +113,10 @@ escalation.
    brittle assertion is a finding, not a benefit.
 5. **Blocking problems go back to the fleet** as a request for changes. The
    worker acts on change requests from the reviewers in `pr_reviewers`. A
-   finding blocks only when (a) the diff itself is wrong, unsafe, untested or
-   regresses behaviour, or (b) the change fails a case an acceptance criterion
-   explicitly names. The PR's scope is the issue's criteria as written.
+   finding blocks only in two cases: (a) the diff is itself defective (wrong,
+   unsafe, untested, or a regression), or (b) a case that an acceptance
+   criterion explicitly names still fails. The PR's scope is the issue's
+   criteria as written.
 6. **Otherwise approve.** An improvement that causes no new problem is
    approved. Never approve a diff you doubt on grounds (a) or (b).
 7. **Discovered work gets its own issue, not a finding.** If a dark-theme PR
@@ -409,7 +410,7 @@ fields as follows:
 - `{{TEST_CHANGES}}` — the entry's `testChanges` (the removed and edited test
   files).
 - `{{PREVIOUS_FINDINGS}}` — when the entry's `previousFindings` is not empty:
-  "An earlier review asked for these fixes: {previousFindings}, numbered from 1 in array order. Independently check every problem and Fix ask; return exactly one `earlierFindings` verdict per index with evidence. A verdict other than `fixed` already sends that finding back with your note, so leave it out of `findings`. Judge each earlier finding `fixed`, `partly` or `not fixed` only against its original ask; a broader version of the same concern is an `unrelatedIssues` entry, never an escalation. Still report that entry's verdict in `closure`."; when the entry's `approvedAt` is not null (Issue #5149):
+  "An earlier review asked for these fixes: {previousFindings}, numbered from 1 in array order. Independently check every problem and Fix ask; return exactly one `earlierFindings` verdict per index with evidence. Judge each earlier finding `fixed`, `partly` or `not fixed` only against its original ask; a broader version of the same concern is an `unrelatedIssues` entry, never an escalation. A verdict other than `fixed` already sends that finding back with your note, so leave it out of `findings`, even where step 8 would make a `partial` or `missing` closure entry a finding. Still report that entry's verdict in `closure`."; when the entry's `approvedAt` is not null (Issue #5149):
   "An earlier review approved this PR at {approvedAt}. Read what the PR's own diff changed since that commit (`gh api repos/{repo}/compare/{approvedAt}...{headSha}`), including any conflict resolution and what a merge of the base brought in, and review that at this head together with how it meets the current base. Code that is the same at both commits has had its review: do not repeat general test-adequacy discovery on it, and raise a finding on it only for a concrete correctness or security defect, such as an input-handling defect or one the changed base exposes, which still blocks. The earlier approval is context, not an approval of this head. If the comparison cannot be read, its `status` is not `ahead` (a force-push or rebase took the approved commit off this head's history), or it lists 300 files (GitHub's cap, so the listing may be incomplete), say so in your summary and review the whole diff as if no earlier review had approved it. When the commits since are a repair (a CI fix, a conflict resolution or a review fix), apply step 3's repair check to them; the fleet dismisses its own earlier approval after a conflict resolution, or after any other repair that changed more than a PR summary file or proven formatting, so this review normally decides whether the repaired head merges."; otherwise
   "No earlier review of this PR asked for fixes."
 - `{{REVIEW_CHECKLISTS}}` — the entry's `reviewChecklists` value, verbatim
