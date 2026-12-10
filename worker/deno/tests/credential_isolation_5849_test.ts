@@ -52,6 +52,7 @@ import { buildContainerLaunchPlan } from "../lib/container_launch.ts";
 import { launchInputs } from "./support/container_launch_fixture.ts";
 import { readRepoDoc, section } from "./support/markdown_docs.ts";
 import { buildClaudeChildEnv } from "../lib/claude_env.ts";
+import { resolveOwnUid } from "../lib/private_cache_dir.ts";
 import {
   mountedHostsPath,
   restageGhConfigDir,
@@ -331,9 +332,15 @@ const MODES_MARKER = "virtiofs modes not enforced (#5849)";
 
 /** A writable virtiofs share of the running container, if there is one. */
 async function writableVirtiofsShare(): Promise<string | undefined> {
+  // `cat`, not `Deno.readTextFile`: Deno refuses /proc to a runner that holds
+  // `--allow-read` without `--allow-all`, so a direct read would always skip.
   let mounts: string;
   try {
-    mounts = await Deno.readTextFile("/proc/mounts");
+    const result = await run(["cat", "/proc/mounts"], {
+      PATH: "/usr/bin:/bin",
+    });
+    if (result.code !== 0) return undefined;
+    mounts = result.stdout;
   } catch {
     return undefined;
   }
@@ -380,7 +387,7 @@ Deno.test({
       `runtime=${Deno.env.get("VIBE_RUNTIME_KIND") ?? "unknown"}`,
       `version=${Deno.env.get("VIBE_RUNTIME_VERSION") ?? "unknown"}`,
       `build=${Deno.env.get("VIBE_BUILD_COMMIT") ?? "unknown"}`,
-      `uid=${Deno.uid()}`,
+      `uid=${resolveOwnUid() ?? "unknown"}`,
       `share=${VIRTIOFS_SHARE}`,
     ].join(" ");
     const env = { PATH: "/usr/bin:/bin" };

@@ -175,7 +175,7 @@ flowchart LR
 
 - **violation** — Temp-dir cleanup: the virtiofs test created its synthetic
   credential directories before its `try` — evidence:
-  `worker/deno/tests/credential_isolation_5849_test.ts:387` — reason: fixed in
+  `worker/deno/tests/credential_isolation_5849_test.ts:397` — reason: fixed in
   this diff (both are created inside the `try` and removed in `finally`)
 - **violation** — Documentation drift: R9 cited a zero-byte open as `agent` that
   no test performs, and R11/G3 applied the writable-share result to the
@@ -225,11 +225,17 @@ flowchart LR
     local disk as negative control. The result must match the
     `virtiofs modes not enforced (#5849)` marker in R9 and R11. Its messages
     carry the runtime kind, version, build commit, uid and share. Skipped where
-    no writable virtiofs share, sudo or `agent` account exists. On this run
-    (apple-container 1.2.2, build `a18e30b429`, uid 1000, share
-    `/home/vibe/logs`) it failed before the R9/R11 update ("the agent account
-    read an owner-only synthetic credential on a virtiofs share ... but **R9**
-    does not record `virtiofs modes not enforced (#5849)`") and passes after it.
+    no writable virtiofs share, sudo or `agent` account exists. It reads the
+    mount table with `cat /proc/mounts` (Deno refuses `/proc` to a runner
+    holding only `--allow-read`, so a direct read always skipped the test under
+    the standard permissions) and takes the uid from `resolveOwnUid`
+    (`worker/deno/lib/private_cache_dir.ts`), because `Deno.uid()` needs
+    `--allow-sys=uid`, which the standard runner does not grant (PR #5894
+    review). On the earlier run (apple-container 1.2.2, build `a18e30b429`, uid
+    1000, share `/home/vibe/logs`) it failed before the R9/R11 update ("the
+    agent account read an owner-only synthetic credential on a virtiofs share
+    ... but **R9** does not record `virtiofs modes not enforced (#5849)`") and
+    passes after it.
 - Added `worker/deno/tests/support/container_launch_fixture.ts`.
   `worker/deno/tests/claude_token_isolation_test.ts` imports `launchInputs` from
   it; no assertion changed, and only its header comment was reworded.
@@ -268,3 +274,11 @@ flowchart LR
   failed; `deno lint` and `deno check` on the new test clean; markdownlint over
   the three changed docs: 0 issues. The full gate was not re-run here; the
   worker re-runs it.
+- PR #5894 review fix, on this head (apple-container 1.2.2 with
+  `sudo -n -u
+  agent` permitted and `/home/vibe/logs` a writable virtiofs
+  share): `deno task test:unit tests/credential_isolation_5849_test.ts` with the
+  standard permissions: 4 passed, 0 failed, 0 ignored, so both live cases ran
+  (before the fix: 3 passed, 1 ignored, the virtiofs case skipped).
+  `deno fmt --check`, `deno lint` and `deno check` on the file: clean. The full
+  gate was not re-run for this fix.
