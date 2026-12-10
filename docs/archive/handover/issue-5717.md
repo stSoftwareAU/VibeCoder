@@ -9,8 +9,8 @@ one agent provider.
 
 ## This attempt
 
-- 2026-12-10T20:01:56Z — execute hit the Claude subscription usage limit after
-  2709s; 0 uncommitted file(s) preserved; 2 commit(s) added to the branch
+- 2026-12-10T20:02:02Z — execute hit the Claude subscription usage limit after
+  2715s; 0 uncommitted file(s) preserved; 3 commit(s) added to the branch
 - Branch: `issue-5717-implement-fix-aware-dependency-audit-and-deduplica-redo-1`
 - Wind-down notice: not delivered — the interruption arrived without warning
 
@@ -18,6 +18,8 @@ one agent provider.
 
 Commits this run added to the branch, newest first:
 
+- wip: handover note for the interrupted run on issue #5717 Vibe-Coder-Run-Id:
+  vibe-mxhwyenp-11bf25
 - Pin the fleet review date to recheckFor with parity tests (Issue #5717)
 - Give deferred fleet tracking issues a recheck date (Issue #5717)
 
@@ -26,11 +28,11 @@ committed on this branch.
 
 ## What remains
 
-The run was interrupted after 2709s, so it never reported completion: whatever
+The run was interrupted after 2715s, so it never reported completion: whatever
 the issue still asks for beyond the changes above is outstanding.
 
 Diff `issue-5717-implement-fix-aware-dependency-audit-and-deduplica-redo-1`
-against its base branch to see the 2 commit(s) and 0 preserved file(s) named
+against its base branch to see the 3 commit(s) and 0 preserved file(s) named
 above, continue from them, and do not revert them unless they are wrong.
 
 The closing deliverables are outstanding too unless the list above names them:
@@ -47,11 +49,11 @@ a blocker it reported.
 
 Earlier runs on this issue were interrupted too:
 
+- 2026-12-10T20:01:56Z — execute hit the Claude subscription usage limit after
+  2709s; 0 uncommitted file(s) preserved; 2 commit(s) added to the branch
 - 2026-12-10T03:55:09Z — execute was released on schedule (cycle ended, finish
   deadline reached, or run hard cap reached) after 4092s; 0 uncommitted file(s)
   preserved; 4 commit(s) added to the branch
 - 2026-12-09T06:06:37Z — execute was released on schedule (cycle ended, finish
   deadline reached, or run hard cap reached) after 6400s; 0 uncommitted file(s)
   preserved; 7 commit(s) added to the branch
-- 2026-12-05T04:01:54Z — execute was parked at the host disk floor after 2474s;
-  0 uncommitted file(s) preserved; 2 commit(s) added to the branch
