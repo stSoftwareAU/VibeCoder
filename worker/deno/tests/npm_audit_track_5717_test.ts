@@ -4,17 +4,25 @@
 // The tests need bash and jq on PATH, as CI provides. They run the real
 // rendered "Track advisories" step under bash with a fake `npm` that mirrors
 // the documented `npm audit` contract (exit 0 for no findings, 1 for findings,
-// anything else a failure) and the stateful fake `gh` shared with the Cargo
-// tracking tests. The audit fixtures are verbatim npm 12.2.1 output.
+// anything else a failure; it needs an existing lockfile, else `npm error code
+// ENOLOCK` and a non-zero exit) and the stateful fake `gh` and harness shared
+// with the Cargo tracking tests. The audit fixtures are verbatim npm 12.2.1
+// output. Contract sources:
+//   https://docs.npmjs.com/cli/v11/commands/npm-audit
+//   https://github.com/npm/cli/blob/latest/docs/lib/content/commands/npm-audit.md
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { parse } from "@std/yaml/parse";
 import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
-import { FAKE_GH, type Issue } from "./support/fake_gh_issues.ts";
+import type { Issue } from "./support/fake_gh_issues.ts";
+import { TrackHarness, withHarness } from "./support/track_harness.ts";
 
 const FIXTURES = new URL("./fixtures/npm_audit/", import.meta.url);
 const fx = (name: string): string =>
   Deno.readTextFileSync(new URL(name, FIXTURES));
+
+// deno-lint-ignore no-explicit-any
+type Fixture = any;
 
 // deno-lint-ignore no-explicit-any
 type Step = Record<string, any>;
@@ -57,96 +65,39 @@ function withFix(fix: unknown, omit = false): Audit {
 
 const FAKE_NPM = `#!/usr/bin/env bash
 dir="$(dirname "$(dirname "$0")")"
+if [ ! -f package-lock.json ]; then
+  echo "npm error code ENOLOCK" >&2
+  echo "npm error audit This command requires an existing lockfile." >&2
+  exit 1
+fi
 [ "$1" = "audit" ] && [ "$2" = "--json" ] && [ "$3" = "--package-lock-only" ] && [ "$4" = "--audit-level=low" ] || exit 99
 cat "$dir/audit.json"
 exit "$(cat "$dir/audit.exit")"
 `;
 
-interface Result {
-  code: number;
-  stderr: string;
-}
-
-class Env {
-  private constructor(readonly tmp: string) {}
-
-  static async create(): Promise<Env> {
-    const tmp = await Deno.makeTempDir({ prefix: "npm-track-5717-" });
-    await Deno.mkdir(`${tmp}/bin`);
-    await Deno.mkdir(`${tmp}/work`);
-    for (const [name, text] of [["gh", FAKE_GH], ["npm", FAKE_NPM]]) {
-      await Deno.writeTextFile(`${tmp}/bin/${name}`, text!);
-      await Deno.chmod(`${tmp}/bin/${name}`, 0o755);
-    }
-    await Deno.writeTextFile(
-      `${tmp}/state.json`,
-      JSON.stringify({ next: 1, issues: [] }),
-    );
-    return new Env(tmp);
-  }
-
-  async issues(): Promise<Issue[]> {
-    return JSON.parse(await Deno.readTextFile(`${this.tmp}/state.json`)).issues;
-  }
-
-  async run(a: Audit): Promise<Result> {
-    const work = `${this.tmp}/work`;
-    await Deno.writeTextFile(`${this.tmp}/audit.json`, a.json);
-    await Deno.writeTextFile(`${this.tmp}/audit.exit`, String(a.exit));
-    await Deno.remove(`${work}/package-lock.json`).catch(() => {});
-    await Deno.remove(`${work}/package.json`).catch(() => {});
-    if (a.lock !== null) {
-      await Deno.writeTextFile(
-        `${work}/package-lock.json`,
-        a.lock ?? MINIMIST.lock!,
-      );
-    }
-    if (a.manifest !== false) {
-      await Deno.writeTextFile(`${work}/package.json`, "{}");
-    }
-    const out = await new Deno.Command("bash", {
-      args: ["-c", trackScript()],
-      cwd: work,
-      stdin: "null",
-      stdout: "piped",
-      stderr: "piped",
-      env: {
-        REPO: "example/repo",
-        GH_TOKEN: "unused",
-        PATH: `${this.tmp}/bin:${Deno.env.get("PATH") ?? ""}`,
-      },
-    }).output();
-    return { code: out.code, stderr: new TextDecoder().decode(out.stderr) };
-  }
-
-  /** Adds an issue the way another actor would file it. */
-  async seed(body: string): Promise<number> {
-    const s = JSON.parse(await Deno.readTextFile(`${this.tmp}/state.json`));
-    const number = s.next++;
-    s.issues.push({
-      number,
-      title: "seeded",
-      body,
-      state: "open",
-      author: { login: "app/github-actions" },
-      comments: [],
+class Env extends TrackHarness {
+  static async createEnv(): Promise<Env> {
+    const tmp = await TrackHarness.setup({
+      prefix: "npm-track-5717-",
+      script: trackScript(),
+      tools: { npm: FAKE_NPM },
     });
-    await Deno.writeTextFile(`${this.tmp}/state.json`, JSON.stringify(s));
-    return number;
+    return new Env(tmp, trackScript());
   }
 
-  dispose(): Promise<void> {
-    return Deno.remove(this.tmp, { recursive: true });
+  run(a: Audit) {
+    return this.runStep({
+      "audit.json": a.json,
+      "audit.exit": String(a.exit),
+    }, {
+      "package-lock.json": a.lock === null ? null : a.lock ?? MINIMIST.lock!,
+      "package.json": a.manifest === false ? null : "{}",
+    });
   }
 }
 
-async function withEnv(fn: (env: Env) => Promise<void>): Promise<void> {
-  const env = await Env.create();
-  try {
-    await fn(env);
-  } finally {
-    await env.dispose();
-  }
+function withEnv(fn: (env: Env) => Promise<void>): Promise<void> {
+  return withHarness(() => Env.createEnv(), fn);
 }
 
 const TITLE = "Dependency advisory GHSA-xvch-5gv4-984h in npm:minimist";
@@ -180,7 +131,7 @@ Deno.test({
         "- Severity (npm audit): critical",
         "- Vulnerable range (npm audit): >=1.0.0 <1.2.6",
         "- Advisory: https://github.com/advisories/GHSA-xvch-5gv4-984h",
-        "- Fix suitability: deferred: npm audit reports no fix available, so there is no fix to adopt yet (a tracked risk; pull requests keep passing while exposure is unchanged)",
+        "- Fix suitability: deferred: npm audit found no fix it can apply to the current tree; a patched release may still exist behind the version range of a parent package (a tracked risk; pull requests keep passing while exposure is unchanged)",
         lines[8]!,
         "- Next review: every scheduled run of this workflow",
         "- Remediation deadline: none defined by this workflow",
@@ -210,7 +161,7 @@ Deno.test({
       assertStringIncludes(issue.body, `${MARKER_START}actionable"`);
       assertStringIncludes(
         issue.body,
-        "- Fix suitability: suitable: updating minimist to 1.2.8 resolves it within semver (npm audit); npm audit does not show that the advisory names this release, so the minimum dependency age of the repository still applies to it",
+        "- Fix suitability: npm audit reports a compatible fix, updating minimist to 1.2.8; this workflow does not check its release age, and the repair selects only a version outside the minimum dependency age of the repository, so the issue stays open until a fresh scan of the default branch no longer reports it",
       );
       assertEquals(issue.comments.length, 1);
       assertStringIncludes(
@@ -238,7 +189,7 @@ Deno.test({
       assertStringIncludes(issue!.body, `${MARKER_START}actionable"`);
       assertStringIncludes(
         issue!.body,
-        "- Fix suitability: suitable: npm audit fix resolves it within the declared semver ranges; npm audit does not show that the advisory names this release, so the minimum dependency age of the repository still applies to it",
+        "- Fix suitability: npm audit reports a compatible fix (npm audit fix); this workflow does not check its release age, and the repair selects only a version outside the minimum dependency age of the repository, so the issue stays open until a fresh scan of the default branch no longer reports it",
       );
     });
     await withEnv(async (env) => {
@@ -398,13 +349,47 @@ Deno.test({
         assertEquals(await env.issues(), []);
       });
     }
+    // Each bad value is the only change to the valid fixture, which the
+    // positive control (first case) shows is accepted.
     await withEnv(async (env) => {
-      const obj = JSON.parse(MINIMIST.json);
-      obj.vulnerabilities.minimist.via[0].range = "<1.2.6`x`";
-      const r = await env.run({ ...MINIMIST, json: JSON.stringify(obj) });
-      assertEquals(r.code, 1);
-      assertEquals(await env.issues(), []);
+      assertEquals((await env.run(MINIMIST)).code, 0);
     });
+    const cases: [string, (o: Fixture, lock: Fixture) => void][] = [
+      ["range", (o) => o.vulnerabilities.minimist.via[0].range = "<1.2.6`x`"],
+      [
+        "ghsa id",
+        (o) =>
+          o.vulnerabilities.minimist.via[0].url =
+            "https://github.com/advisories/GHSA-xvch-5gv4-984h-extra",
+      ],
+      [
+        "version",
+        (_, lock) =>
+          lock.packages["node_modules/minimist"].version = "1.2.5`x`",
+      ],
+      [
+        "severity",
+        (o) => o.vulnerabilities.minimist.via[0].severity = "urgent",
+      ],
+    ];
+    for (const [label, mutate] of cases) {
+      await withEnv(async (env) => {
+        const obj = JSON.parse(MINIMIST.json);
+        const lock = JSON.parse(MINIMIST.lock!);
+        mutate(obj, lock);
+        const r = await env.run({
+          ...MINIMIST,
+          json: JSON.stringify(obj),
+          lock: JSON.stringify(lock),
+        });
+        assertEquals(r.code, 1, label);
+        assertStringIncludes(
+          r.stderr,
+          "an npm audit value is not safe to write into an issue",
+        );
+        assertEquals(await env.issues(), [], label);
+      });
+    }
   },
 });
 

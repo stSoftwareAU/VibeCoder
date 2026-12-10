@@ -7,7 +7,8 @@
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { parse } from "@std/yaml/parse";
 import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
-import { FAKE_GH, type Issue } from "./support/fake_gh_issues.ts";
+import type { Issue } from "./support/fake_gh_issues.ts";
+import { TrackHarness, withHarness } from "./support/track_harness.ts";
 import { parseCargoLockInventory } from "../lib/cargo_lock_inventory.ts";
 
 const FIXTURES = new URL("./fixtures/cargo_audit/", import.meta.url);
@@ -757,56 +758,20 @@ file="$dir/index/\${url#https://index.crates.io/}"
 cat "$file"
 `;
 
-interface TrackResult {
-  code: number;
-  stderr: string;
-}
-
 /** One repository, its issues and its crates.io index, across runs. */
-class TrackEnv {
-  private constructor(readonly tmp: string) {}
-
-  static async create(): Promise<TrackEnv> {
-    const tmp = await Deno.makeTempDir({ prefix: "cargo-track-5717-" });
-    await Deno.mkdir(`${tmp}/bin`);
-    await Deno.mkdir(`${tmp}/work`);
-    await Deno.mkdir(`${tmp}/index`);
-    for (
-      const [name, text] of [["gh", FAKE_GH], ["curl", FAKE_CURL], [
-        "cargo",
-        `#!/usr/bin/env bash\ncat "$(dirname "$(dirname "$0")")/audit.json"\nexit "$(cat "$(dirname "$(dirname "$0")")/audit.exit")"\n`,
-      ]]
-    ) {
-      await Deno.writeTextFile(`${tmp}/bin/${name}`, text!);
-      await Deno.chmod(`${tmp}/bin/${name}`, 0o755);
-    }
-    const env = new TrackEnv(tmp);
-    await env.write({ next: 1, issues: [] });
-    return env;
-  }
-
-  private async write(state: { next: number; issues: Issue[] }) {
-    await Deno.writeTextFile(`${this.tmp}/state.json`, JSON.stringify(state));
-  }
-
-  async issues(): Promise<Issue[]> {
-    return JSON.parse(await Deno.readTextFile(`${this.tmp}/state.json`)).issues;
-  }
-
-  /** Adds an issue the way another actor would file it. */
-  async seed(body: string, login = "app/github-actions"): Promise<number> {
-    const s = JSON.parse(await Deno.readTextFile(`${this.tmp}/state.json`));
-    const number = s.next++;
-    s.issues.push({
-      number,
-      title: "seeded",
-      body,
-      state: "open",
-      author: { login },
-      comments: [],
+class TrackEnv extends TrackHarness {
+  static async createEnv(): Promise<TrackEnv> {
+    const tmp = await TrackHarness.setup({
+      prefix: "cargo-track-5717-",
+      script: trackScript(),
+      dirs: ["index"],
+      tools: {
+        curl: FAKE_CURL,
+        cargo:
+          `#!/usr/bin/env bash\ncat "$(dirname "$(dirname "$0")")/audit.json"\nexit "$(cat "$(dirname "$(dirname "$0")")/audit.exit")"\n`,
+      },
     });
-    await this.write(s);
-    return number;
+    return new TrackEnv(tmp, trackScript());
   }
 
   /** Publishes a crate's versions in the sparse index; none removes the crate. */
@@ -828,46 +793,17 @@ class TrackEnv {
     );
   }
 
-  async rejectWrites(on: boolean): Promise<void> {
-    const f = `${this.tmp}/reject-writes`;
-    if (on) await Deno.writeTextFile(f, "");
-    else await Deno.remove(f).catch(() => {});
-  }
-
   /** Runs the real rendered track step against the current state. */
-  async run(audit: { json?: string; exit: number }): Promise<TrackResult> {
-    await Deno.writeTextFile(`${this.tmp}/audit.json`, audit.json ?? "");
-    await Deno.writeTextFile(`${this.tmp}/audit.exit`, String(audit.exit));
-    const out = await new Deno.Command("bash", {
-      args: ["-c", trackScript()],
-      cwd: `${this.tmp}/work`,
-      stdin: "null",
-      stdout: "piped",
-      stderr: "piped",
-      env: {
-        REPO: "example/repo",
-        GH_TOKEN: "unused",
-        PATH: `${this.tmp}/bin:${Deno.env.get("PATH") ?? ""}`,
-      },
-    }).output();
-    return {
-      code: out.code,
-      stderr: new TextDecoder().decode(out.stderr),
-    };
-  }
-
-  dispose(): Promise<void> {
-    return Deno.remove(this.tmp, { recursive: true });
+  run(audit: { json?: string; exit: number }) {
+    return this.runStep({
+      "audit.json": audit.json ?? "",
+      "audit.exit": String(audit.exit),
+    });
   }
 }
 
-async function withTrack(fn: (env: TrackEnv) => Promise<void>): Promise<void> {
-  const env = await TrackEnv.create();
-  try {
-    await fn(env);
-  } finally {
-    await env.dispose();
-  }
+function withTrack(fn: (env: TrackEnv) => Promise<void>): Promise<void> {
+  return withHarness(() => TrackEnv.createEnv(), fn);
 }
 
 const SMALLVEC_INDEX = "sm/al/smallvec";
@@ -1138,7 +1074,7 @@ Deno.test({
     withTrack(async (env) => {
       await env.run({ json: NO_FIX, exit: 1 });
       const body = (await env.issues())[0]!.body;
-      const fresh = await TrackEnv.create();
+      const fresh = await TrackEnv.createEnv();
       try {
         await fresh.seed(body, "someone-else");
         const r = await fresh.run({ json: NO_FIX, exit: 1 });

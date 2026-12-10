@@ -665,13 +665,41 @@ Deno.test("template checks out the base for pull requests and is read-only", () 
     "persist-credentials": false,
   });
   assertEquals(doc.permissions, { contents: "read" });
-  // The schedule-only track job is the only writer (Issue #5717).
-  assertEquals(doc.jobs.audit!.permissions ?? doc.permissions, {
-    contents: "read",
-  });
+  // Every job except the schedule-only track job stays read-only (Issue #5717).
+  for (const [name, job] of Object.entries(doc.jobs)) {
+    if (name === "track") continue;
+    assertEquals(
+      job.permissions ?? doc.permissions,
+      { contents: "read" },
+      name,
+    );
+  }
   assertEquals(doc.jobs.track!.if, "github.event_name == 'schedule'");
   assertEquals(doc.jobs.track!.permissions, {
     contents: "read",
     issues: "write",
   });
+});
+
+/** Names of jobs whose effective permissions grant any write scope. */
+function writeScopedJobs(doc: Doc): string[] {
+  const grantsWrite = (p: unknown): boolean =>
+    p === "write-all" ||
+    (typeof p === "object" && p !== null &&
+      Object.values(p).some((v) => v === "write"));
+  return Object.entries(doc.jobs)
+    .filter(([, job]) => grantsWrite(job.permissions ?? doc.permissions))
+    .map(([name]) => name);
+}
+
+Deno.test("track is the only job with a write scope", () => {
+  const doc = template();
+  assertEquals(writeScopedJobs(doc), ["track"]);
+
+  const widened = structuredClone(doc);
+  widened.jobs.extra = {
+    permissions: { contents: "read", issues: "write" },
+    steps: [],
+  };
+  assertEquals(writeScopedJobs(widened), ["track", "extra"]);
 });

@@ -501,7 +501,8 @@ const CARGO_AUDIT_RESULT_JQ =
  * `today` and a JSON array `$groups`, one element per advisory and dependency:
  * `{id, name, aliases: [..], versions: [..], details: [string lines, each
  * already starting with "- "], fix: {state: "actionable"|"deferred"|"unknown",
- * note: string}}`. The tracking key is `<ecosystem>:<name>`. It files, updates,
+ * note: string, lead?: string}}` (the actionable line begins "suitable: "
+ * unless `lead` replaces it). The tracking key is `<ecosystem>:<name>`. It files, updates,
  * promotes and closes issues to match, and fails the run on an unknown fix.
  * `promoteComment` is the ecosystem-specific promotion comment; it is placed
  * inside a double-quoted shell string, so it must not contain double quotes,
@@ -541,7 +542,7 @@ function advisoryTrackingIssues(
               "- Dependency: " + key,
               "- Affected resolved versions: " + (.versions | join(", ")),
               (.details[]),
-              "- Fix suitability: " + (if state == "actionable" then "suitable: " + .fix.note elif state == "deferred" then "deferred: " + .fix.note + " (a tracked risk; pull requests keep passing while exposure is unchanged)" else "unknown: " + .fix.note + "; the scheduled run fails until this is determined" end),
+              "- Fix suitability: " + (if state == "actionable" then (.fix.lead // "suitable: ") + .fix.note elif state == "deferred" then "deferred: " + .fix.note + " (a tracked risk; pull requests keep passing while exposure is unchanged)" else "unknown: " + .fix.note + "; the scheduled run fails until this is determined" end),
               "- First seen: " + $first,
               "- Next review: every scheduled run of this workflow",
               "- Remediation deadline: none defined by this workflow"
@@ -1436,13 +1437,14 @@ ${CHECKOUT_NO_CREDENTIALS}
               def okver: safe("^[0-9A-Za-z.+-]{1,64}$");
               def oksev: . as $s | ["info", "low", "moderate", "high", "critical"] | any(. == $s);
               def okrange: safe("^[0-9A-Za-z.<>=|*^~ -]{1,200}$");
+              def fixtail: "this workflow does not check its release age, and the repair selects only a version outside the minimum dependency age of the repository, so the issue stays open until a fresh scan of the default branch no longer reports it";
               def fixof:
                 if . == true then
-                  {state: "actionable", note: "npm audit fix resolves it within the declared semver ranges; npm audit does not show that the advisory names this release, so the minimum dependency age of the repository still applies to it"}
+                  {state: "actionable", lead: "", note: ("npm audit reports a compatible fix (npm audit fix); " + fixtail)}
                 elif . == false then
-                  {state: "deferred", note: "npm audit reports no fix available, so there is no fix to adopt yet"}
+                  {state: "deferred", note: "npm audit found no fix it can apply to the current tree; a patched release may still exist behind the version range of a parent package"}
                 elif type == "object" and (.name | okname) and (.version | okver) and .isSemVerMajor == false then
-                  {state: "actionable", note: ("updating " + .name + " to " + .version + " resolves it within semver (npm audit); npm audit does not show that the advisory names this release, so the minimum dependency age of the repository still applies to it")}
+                  {state: "actionable", lead: "", note: ("npm audit reports a compatible fix, updating " + .name + " to " + .version + "; " + fixtail)}
                 elif type == "object" and (.name | okname) and (.version | okver) and .isSemVerMajor == true then
                   {state: "deferred", note: ("the only fix npm audit reports, updating " + .name + " to " + .version + ", is a semver-major update, so it is not a compatible fix")}
                 else
@@ -1464,7 +1466,7 @@ ${CHECKOUT_NO_CREDENTIALS}
                   versions: ([$g[].versions[]] | unique),
                   severity: $g[0].severity,
                   range: $g[0].range,
-                  fix: ([$g[].fixAvailable | fixof] | if (unique | length) == 1 then .[0] else {state: "unknown", note: "npm audit gave no readable fix availability"} end)
+                  fix: ($g[0].fixAvailable | fixof)
                 })
               | if all(.[]; (.id | okid) and (.name | okname) and all(.versions[]; okver)
                   and (.severity | oksev) and (.range | okrange))

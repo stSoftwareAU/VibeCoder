@@ -195,9 +195,12 @@ Behaviour of each job:
   issue. Later runs update the same issue, close a duplicate into the oldest,
   and close an issue whose advisory is no longer reported. The fix assessment
   uses npm audit's `fixAvailable`: `true`, or a fix that is not semver-major, is
-  `actionable` (a promotion comment once; npm audit does not show that the advisory
-  names the fix, so the minimum dependency age still applies to it); a semver-major-only fix or
-  `false` is `deferred`; anything else is `unknown`, which creates an absent
+  `actionable` (a promotion comment once; npm audit cannot show release age, so the
+  issue says a compatible fix is reported but not age-checked by this workflow, and the
+  repair selects only a version outside the minimum dependency age; the issue stays open
+  until a fresh scan of the default branch no longer reports it); a semver-major-only fix or
+  `false` (npm found no fix it can apply to the current tree, though a patched release may
+  exist behind a parent's version range) is `deferred`; anything else is `unknown`, which creates an absent
   issue, leaves an existing one as it is and fails the run. It trusts only
   issues by `app/github-actions`, `github-actions[bot]` or `github-actions`,
   names no remediation deadline, and tracks a newly disclosed advisory at the
