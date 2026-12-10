@@ -1,0 +1,190 @@
+/**
+ * Split-out filing for the fleet PR babysitter (Issue #5896).
+ *
+ * The babysitter's repair agent holds a read-only token, so it cannot file
+ * issues. When it finds something out of scope for the PR it is repairing, it
+ * writes split-out requests to a file in the clone; the runner reads that file
+ * (never committing it), dedups against open issues, and files each request
+ * as an idle-task issue with the runner's own token.
+ */
+
+import type { Result } from "../types.ts";
+import { neutraliseAgentMarkers } from "./agent_marker_neutralisation.ts";
+import { readAgentOutput } from "./fleet_babysitter_exchange.ts";
+import { guardedLabelArgs } from "./guarded_issue_labels.ts";
+import { ensureIdleTaskLabel } from "./label_operations.ts";
+
+export const SPLIT_OUT_REQUESTS_FILE = ".babysitter-split-out.json";
+export const MAX_SPLIT_OUTS_PER_ROUND = 3;
+
+const CALLER = "worker/deno/lib/babysitter_split_out.ts";
+const MAX_TITLE = 200;
+const MAX_BODY = 20000;
+
+export interface SplitOutRequest {
+  title: string;
+  body: string;
+}
+
+export interface FiledSplitOut {
+  title: string;
+  issue: number;
+  reused: boolean;
+}
+
+/**
+ * Read and remove the agent's split-out request file, then validate it.
+ * Missing file yields `[]`; anything malformed throws (after removal).
+ */
+export async function takeSplitOutRequests(
+  dir: string,
+): Promise<SplitOutRequest[]> {
+  const raw = await readAgentOutput(dir, SPLIT_OUT_REQUESTS_FILE, {
+    maxBytes: 64 * 1024,
+  });
+  if (raw === null) return [];
+  await Deno.remove(`${dir}/${SPLIT_OUT_REQUESTS_FILE}`);
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw new Error(
+      `split-out requests are not valid JSON: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error("split-out requests must be a JSON array");
+  }
+  return parsed.map((item: unknown, index): SplitOutRequest => {
+    const label = `split-out request ${index + 1}`;
+    if (typeof item !== "object" || item === null || Array.isArray(item)) {
+      throw new Error(`${label}: not an object`);
+    }
+    const { title, body } = item as Record<string, unknown>;
+    if (typeof title !== "string") {
+      throw new Error(`${label}: title is not a string`);
+    }
+    if (typeof body !== "string") {
+      throw new Error(`${label}: body is not a string`);
+    }
+    const trimmed = title.trim();
+    if (!trimmed) throw new Error(`${label}: title is empty`);
+    if (/[\r\n]/.test(trimmed)) {
+      throw new Error(`${label}: title contains a newline`);
+    }
+    if (trimmed.length > MAX_TITLE) {
+      throw new Error(
+        `${label}: title is ${trimmed.length} characters; the limit is ${MAX_TITLE}`,
+      );
+    }
+    if (body.length > MAX_BODY) {
+      throw new Error(
+        `${label}: body is ${body.length} characters; the limit is ${MAX_BODY}`,
+      );
+    }
+    return {
+      title: neutraliseAgentMarkers(trimmed).text,
+      body: neutraliseAgentMarkers(body).text,
+    };
+  });
+}
+
+export interface SplitOutDeps {
+  gh: (args: string[]) => Promise<string>;
+  ensureLabel?: (repo: string) => Promise<Result<void>>;
+}
+
+/** File (or reuse) one idle-task issue per request, up to the per-round cap. */
+export async function fileSplitOutIssues(
+  repo: string,
+  prNumber: number,
+  requests: readonly SplitOutRequest[],
+  deps: SplitOutDeps,
+): Promise<FiledSplitOut[]> {
+  if (requests.length > MAX_SPLIT_OUTS_PER_ROUND) {
+    console.warn(
+      `Babysitter split-out: ${
+        requests.length - MAX_SPLIT_OUTS_PER_ROUND
+      } request(s) dropped; the cap is ${MAX_SPLIT_OUTS_PER_ROUND} per round`,
+    );
+  }
+  const ensureLabel = deps.ensureLabel ??
+    ((r: string) => ensureIdleTaskLabel(r));
+  const filed: FiledSplitOut[] = [];
+  let labelReady = false;
+
+  for (const request of requests.slice(0, MAX_SPLIT_OUTS_PER_ROUND)) {
+    const wanted = request.title.trim().toLowerCase();
+    const listing = await deps.gh([
+      "issue",
+      "list",
+      "--repo",
+      repo,
+      "--state",
+      "open",
+      "--search",
+      `${request.title} in:title`,
+      "--json",
+      "number,title",
+      "--limit",
+      "20",
+    ]);
+    const open = JSON.parse(listing || "[]") as {
+      number: number;
+      title: string;
+    }[];
+    const existing = open.find((i) => i.title.trim().toLowerCase() === wanted);
+    if (existing) {
+      filed.push({
+        title: request.title,
+        issue: existing.number,
+        reused: true,
+      });
+      continue;
+    }
+
+    if (!labelReady) {
+      const ensured = await ensureLabel(repo);
+      if (!ensured.ok) {
+        throw new Error(
+          `cannot file split-out issues: idle-task label unavailable: ${ensured.error.message}`,
+          { cause: ensured.error },
+        );
+      }
+      labelReady = true;
+    }
+
+    const output = await deps.gh([
+      "issue",
+      "create",
+      "--repo",
+      repo,
+      "--title",
+      request.title,
+      "--body",
+      `${request.body}\n\nSplit out from PR #${prNumber} by the fleet PR babysitter (Issue #5896).`,
+      ...guardedLabelArgs(["idle-task"], CALLER),
+    ]);
+    const lastLine = output.trim().split("\n").pop() ?? "";
+    const match = lastLine.trim().match(/\/issues\/(\d+)$/);
+    if (!match) {
+      throw new Error(
+        `could not read the issue number from gh issue create output: ${output}`,
+      );
+    }
+    filed.push({
+      title: request.title,
+      issue: Number(match[1]),
+      reused: false,
+    });
+  }
+  return filed;
+}
+
+/** One `Split out to #N: title` line per entry. */
+export function splitOutLinkLines(filed: readonly FiledSplitOut[]): string {
+  return filed.map((f) => `Split out to #${f.issue}: ${f.title}`).join("\n");
+}

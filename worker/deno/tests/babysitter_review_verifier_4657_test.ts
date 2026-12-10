@@ -446,3 +446,59 @@ Deno.test("babysitter review verifier - a not-fixed verdict is a judgement, not 
   assertEquals(outcomes[0]!.verified, false);
   assertEquals(outcomes[0]!.unavailable, undefined);
 });
+
+Deno.test("babysitter review verifier - a blocked verdict naming a filed split-out issue verifies (Issue #5896)", async () => {
+  const fake = fakeVerifier(() =>
+    checked([{ index: 1, verdict: "blocked", note: "Split out to #77" }])
+  );
+  const outcomes = await verifyBabysitterReviews(
+    baseInput({ splitOutIssues: [77] }),
+    { verify: fake.verify },
+  );
+  assertEquals(outcomes[0]!.verified, true);
+  assertEquals(outcomes[0]!.reason, "split out: Split out to #77");
+});
+
+Deno.test("babysitter review verifier - a blocked verdict stays open when no split-out issue was filed (Issue #5896)", async () => {
+  const fake = fakeVerifier(() =>
+    checked([{ index: 1, verdict: "blocked", note: "Split out to #77" }])
+  );
+  const outcomes = await verifyBabysitterReviews(baseInput(), {
+    verify: fake.verify,
+  });
+  assertEquals(outcomes[0]!.verified, false);
+  assertStringIncludes(outcomes[0]!.reason, 'verdict "blocked"');
+});
+
+Deno.test("babysitter review verifier - a note naming #770 does not match filed issue #77 (Issue #5896)", async () => {
+  const fake = fakeVerifier(() =>
+    checked([{ index: 1, verdict: "blocked", note: "Split out to #770" }])
+  );
+  const outcomes = await verifyBabysitterReviews(
+    baseInput({ splitOutIssues: [77] }),
+    { verify: fake.verify },
+  );
+  assertEquals(outcomes[0]!.verified, false);
+  assertStringIncludes(outcomes[0]!.reason, 'verdict "blocked"');
+});
+
+Deno.test("babysitter review verifier - one finding fixed and one split out verify the review (Issue #5896)", async () => {
+  const fake = fakeVerifier(() =>
+    checked([
+      { index: 1, verdict: "fixed", note: "fixed in a.ts" },
+      { index: 2, verdict: "blocked", note: "Split out to #77" },
+    ])
+  );
+  const outcomes = await verifyBabysitterReviews(
+    baseInput({
+      reviews: [{ id: 1, body: `${FIRST}\n\n${SECOND}` }],
+      splitOutIssues: [77],
+    }),
+    { verify: fake.verify },
+  );
+  assertEquals(outcomes[0]!.verified, true);
+  assertEquals(
+    outcomes[0]!.reason,
+    "fixed in a.ts; split out: Split out to #77",
+  );
+});

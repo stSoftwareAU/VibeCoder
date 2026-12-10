@@ -1,0 +1,179 @@
+import { assert, assertEquals, assertRejects } from "@std/assert";
+import {
+  fileSplitOutIssues,
+  MAX_SPLIT_OUTS_PER_ROUND,
+  SPLIT_OUT_REQUESTS_FILE,
+  splitOutLinkLines,
+  takeSplitOutRequests,
+} from "../lib/babysitter_split_out.ts";
+
+async function withDir(fn: (dir: string) => Promise<void>) {
+  const dir = await Deno.makeTempDir();
+  try {
+    await fn(dir);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await Deno.stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function writeRequests(dir: string, content: string) {
+  await Deno.writeTextFile(`${dir}/${SPLIT_OUT_REQUESTS_FILE}`, content);
+}
+
+function fakeGh(open: { number: number; title: string }[] = []) {
+  const calls: string[][] = [];
+  let next = 700;
+  const gh = (args: string[]): Promise<string> => {
+    calls.push(args);
+    if (args[1] === "list") return Promise.resolve(JSON.stringify(open));
+    next++;
+    return Promise.resolve(`https://github.com/o/r/issues/${next}\n`);
+  };
+  return { gh, calls, creates: () => calls.filter((c) => c[1] === "create") };
+}
+
+const ok = () => Promise.resolve({ ok: true as const, value: undefined });
+
+Deno.test("takeSplitOutRequests: missing file gives empty list", async () => {
+  await withDir(async (dir) => {
+    assertEquals(await takeSplitOutRequests(dir), []);
+  });
+});
+
+Deno.test("takeSplitOutRequests: valid file parsed and removed", async () => {
+  await withDir(async (dir) => {
+    await writeRequests(
+      dir,
+      JSON.stringify([{ title: "  Fix A  ", body: "details" }]),
+    );
+    assertEquals(await takeSplitOutRequests(dir), [
+      { title: "Fix A", body: "details" },
+    ]);
+    assert(!await exists(`${dir}/${SPLIT_OUT_REQUESTS_FILE}`));
+  });
+});
+
+Deno.test("takeSplitOutRequests: malformed input throws and file is removed", async () => {
+  const cases: [string, string][] = [
+    [
+      JSON.stringify([{ title: "ok", body: "" }, { title: " ", body: "" }]),
+      "split-out request 2: title is empty",
+    ],
+    [
+      JSON.stringify([{ title: "a\nb", body: "" }]),
+      "split-out request 1: title contains a newline",
+    ],
+    [JSON.stringify({ title: "x" }), "must be a JSON array"],
+  ];
+  for (const [content, message] of cases) {
+    await withDir(async (dir) => {
+      await writeRequests(dir, content);
+      await assertRejects(() => takeSplitOutRequests(dir), Error, message);
+      assert(!await exists(`${dir}/${SPLIT_OUT_REQUESTS_FILE}`));
+    });
+  }
+});
+
+Deno.test("fileSplitOutIssues: files each with idle-task only", async () => {
+  const fake = fakeGh();
+  const filed = await fileSplitOutIssues(
+    "o/r",
+    12,
+    [
+      { title: "One", body: "b1" },
+      { title: "Two", body: "b2" },
+      { title: "Three", body: "b3" },
+    ],
+    { gh: fake.gh, ensureLabel: ok },
+  );
+  assertEquals(filed.map((f) => f.issue), [701, 702, 703]);
+  assertEquals(filed.map((f) => f.reused), [false, false, false]);
+  const creates = fake.creates();
+  assertEquals(creates.length, 3);
+  for (const c of creates) {
+    assertEquals(c.slice(-2), ["--label", "idle-task"]);
+    assertEquals(c.filter((a) => a === "--label").length, 1);
+    assert(!c.includes("work-on"));
+  }
+  assert(creates[0]!.some((a) => a.includes("Split out from PR #12")));
+});
+
+Deno.test("fileSplitOutIssues: reuses open issue with same title", async () => {
+  const fake = fakeGh([{ number: 55, title: "ONE" }]);
+  const filed = await fileSplitOutIssues(
+    "o/r",
+    1,
+    [{ title: "one", body: "b" }],
+    { gh: fake.gh, ensureLabel: ok },
+  );
+  assertEquals(filed, [{ title: "one", issue: 55, reused: true }]);
+  assertEquals(fake.creates().length, 0);
+});
+
+Deno.test("fileSplitOutIssues: caps requests per round", async () => {
+  const fake = fakeGh();
+  const requests = [1, 2, 3, 4].map((n) => ({ title: `T${n}`, body: "" }));
+  const filed = await fileSplitOutIssues("o/r", 1, requests, {
+    gh: fake.gh,
+    ensureLabel: ok,
+  });
+  assertEquals(filed.length, MAX_SPLIT_OUTS_PER_ROUND);
+  assertEquals(fake.creates().length, 3);
+});
+
+Deno.test("fileSplitOutIssues: ensure-label failure files nothing", async () => {
+  const fake = fakeGh();
+  await assertRejects(
+    () =>
+      fileSplitOutIssues("o/r", 1, [{ title: "A", body: "" }], {
+        gh: fake.gh,
+        ensureLabel: () =>
+          Promise.resolve({
+            ok: false as const,
+            error: new Error("boom-label"),
+          }),
+      }),
+    Error,
+    "boom-label",
+  );
+  assertEquals(fake.creates().length, 0);
+});
+
+Deno.test("splitOutLinkLines: literal output", () => {
+  assertEquals(
+    splitOutLinkLines([
+      { title: "One", issue: 5, reused: false },
+      { title: "Two", issue: 6, reused: true },
+    ]),
+    "Split out to #5: One\nSplit out to #6: Two",
+  );
+});
+
+Deno.test("takeSplitOutRequests: agent markers are neutralised in title and body", async () => {
+  await withDir(async (dir) => {
+    await writeRequests(
+      dir,
+      JSON.stringify([{
+        title: "Fix <!-- x --> thing",
+        body: 'Body <!-- vibe-needs-planning reason="x" --> end',
+      }]),
+    );
+    const request = (await takeSplitOutRequests(dir))[0]!;
+    assertEquals(request.title, "Fix <!- - x - -> thing");
+    assertEquals(
+      request.body,
+      'Body <!- - vibe-needs-planning reason="x" - -> end',
+    );
+    assert(!request.title.includes("<!--"));
+    assert(!request.body.includes("<!--"));
+  });
+});
