@@ -227,10 +227,22 @@ what is found on the way: stop scope creep in review rounds.
     `worker/deno/tests/review_fleet_prs_unrelated_dedupe_3598_test.ts`: fakes
     answer the label helper's calls and each call uses a private label cache
     directory; retry and dedupe assertions unchanged.
-- On the final head: the nine changed test files and
-  `worker/deno/tests/babysitter_review_verifier_4657_test.ts` passed (67 passed,
-  0 failed).
+- On the final head `1119ba2e77`, `deno task test:unit` over every test file
+  that reads a file this diff changes (the prompts, `CODING-STANDARDS.md`,
+  `DESIGN-PRINCIPLES.md`, the review-fleet-prs skill, the operator doc and the
+  evals; 220 unit files) passed: 2664 + 174 tests, 0 failed. A second run over
+  the 119 unit files that walk or list the repository passed: 2557 + 158 tests,
+  0 failed.
+- The earlier pre-push gate exit 1 is the per-file time budget on a loaded host.
+  In the runs above, the only files whose every test went over one second were
+  `worker/deno/tests/completion_phase_summary_incomplete_test.ts`,
+  `worker/deno/tests/completion_phase_summary_rule_retry_test.ts`,
+  `worker/deno/tests/completion_phase_verifier_unmet_fold_4591_test.ts`,
+  `worker/deno/tests/dummy_test_scan_wiring_5016_test.ts`,
+  `worker/deno/tests/pre_pr_verifier_intent_5675_test.ts` and
+  `worker/deno/tests/quality_gate_docs_consistency_test.ts`. This diff does not
+  touch any of them, and no test file this diff adds or edits had a test over
+  the budget.
 - `./quality.sh` passed on code head `b3ab2df2fe` (every stage passed, config
-  integration and checkov skipped). The K3 replay test was added after it and
-  was not covered by that run; the worker re-runs the quality gate on the final
-  head.
+  integration and checkov skipped). It was not re-run on the final head.
+  <!-- vibe-quality-gate-skipped reason="run budget: the unit stage alone takes over 30 minutes on this host and under an hour of run time was left; the worker re-runs the gate before the PR is raised" -->
