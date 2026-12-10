@@ -14,10 +14,12 @@
  *     (`buildContainerLaunchPlan`) decides whether the unselected provider
  *     token file is inside what the container, and so the coding agent, is
  *     given. For `gh`, the mounted hosts file is checked the same way.
- *   - GitHub App signing key: the launch plan has no mount or `--env` for a
- *     key kept outside the mounted sub-directories, and R11 records that. A
- *     key placed inside a mounted sub-directory would reach the container
- *     (positive control). Not checked on deployed hosts.
+ *   - GitHub App signing key: a key kept under any host directory the plan
+ *     mounts would reach the container (positive controls: the gh
+ *     sub-directory and every other host mount source). Only the credential
+ *     directory's root, and paths outside every mount source, are shown not
+ *     to be given to it, and the plan passes no `GITHUB_APP_*` `--env`. R11
+ *     records that. Not checked on deployed hosts.
  *
  * OPTIONAL LIVE TEST (not enforced in CI)
  *   - That the `agent` account, which runs untrusted repository commands,
@@ -63,6 +65,7 @@ import {
 import { launchInputs, MANIFEST } from "./support/container_launch_fixture.ts";
 import { readRepoDoc, section } from "./support/markdown_docs.ts";
 import { buildClaudeChildEnv } from "../lib/claude_env.ts";
+import { WORKER_ONLY_SECRET_ENV_VARS } from "../lib/agent_env.ts";
 import { resolveOwnUid } from "../lib/private_cache_dir.ts";
 import {
   mountedHostsPath,
@@ -315,27 +318,29 @@ Deno.test("Issue #5849: the threat model records whether the launch plan gives t
   const fixture = await buildFixture();
   try {
     const credentialsDir = `${fixture.home}/${DEFAULT_CREDENTIAL_DIR_SUFFIX}`;
-    const keyPaths = [
-      `${credentialsDir}/github-app.pem`,
-      `${fixture.home}/github-app.pem`,
-    ];
-    for (const path of keyPaths) {
-      await Deno.writeTextFile(path, APP_KEY, { mode: 0o600 });
-    }
+    // Scope: a key kept under any host directory the plan mounts would reach
+    // the container. Only the credential directory's root (and paths outside
+    // every mount source) is shown not to be given to it.
+    const keyPath = `${credentialsDir}/github-app.pem`;
+    await Deno.writeTextFile(keyPath, APP_KEY, { mode: 0o600 });
     const plan = buildContainerLaunchPlan(launchInputs(credentialsDir));
     const hostMounts = plan.mounts.filter((mount) => !mount.volume);
 
     const keyMounted = hostMounts.some((mount) =>
-      keyPaths.some((path) => covers(mount.source, path))
+      covers(mount.source, keyPath)
     );
+    const appEnvNames = WORKER_ONLY_SECRET_ENV_VARS.filter((name) =>
+      name.startsWith("GITHUB_APP_")
+    );
+    // Positive control: the live source names the App key variables.
+    assert(appEnvNames.length > 0, "the worker-only list must name App vars");
     const keyInArgs = plan.runArgs.some((arg) =>
-      keyPaths.some((path) => arg.includes(path)) ||
-      arg.includes(APP_KEY) || arg.includes("GITHUB_APP_PRIVATE_KEY")
+      appEnvNames.some((name) => arg.startsWith(`${name}=`))
     );
     const keyReachable = keyMounted || keyInArgs;
 
-    // Positive control: the check discriminates. A key kept inside the mounted
-    // gh sub-directory is covered by a mount.
+    // Positive control: a key kept inside the mounted gh sub-directory is
+    // covered by a mount.
     const insideMounted =
       `${credentialsDir}/${GH_CREDENTIAL_SUBDIR}/github-app.pem`;
     assert(
@@ -343,6 +348,19 @@ Deno.test("Issue #5849: the threat model records whether the launch plan gives t
       "a key kept inside a mounted sub-directory would reach the container, " +
         "so the mount check must cover it",
     );
+    // The plan mounts other host paths (checkout, logs, config stage, custom
+    // prompts). A key under any of them would reach the container, and none of
+    // them covers the credential-root probe.
+    const otherSources = hostMounts
+      .map((mount) => mount.source)
+      .filter((source) => !covers(credentialsDir, source));
+    assert(otherSources.length > 0, "the plan must mount other host paths");
+    for (const source of otherSources) {
+      assert(
+        !covers(source, keyPath),
+        `mount source ${source} must not cover the credential-root key`,
+      );
+    }
 
     const threatModel = await readRepoDoc("docs/THREAT-MODEL.md");
     const lines = section(threatModel, "Residual risks").split("\n");
@@ -413,6 +431,9 @@ async function readMounts(): Promise<string | undefined> {
   }
 }
 
+// Read once and shared by the live mount discovery below.
+const MOUNTS_TEXT = await readMounts();
+
 /** The runtime identity every live message carries. */
 function runtimeIdentity(extra: string): string {
   return [
@@ -426,8 +447,8 @@ function runtimeIdentity(extra: string): string {
 
 /** A writable virtiofs share of the running container, if there is one. */
 async function writableVirtiofsShare(): Promise<string | undefined> {
-  const mounts = await readMounts();
-  if (mounts === undefined) return undefined;
+  if (MOUNTS_TEXT === undefined) return undefined;
+  const mounts = MOUNTS_TEXT;
   for (const line of mounts.split("\n")) {
     const [, target, type, options] = line.split(" ");
     if (type !== "virtiofs" || !target) continue;
@@ -521,10 +542,9 @@ Deno.test({
 const CREDENTIALS_ROOT = containerTargetPaths(MANIFEST).credentials;
 
 /** Mount targets of the running container under the credential root. */
-async function credentialMounts(): Promise<string[]> {
-  const mounts = await readMounts();
-  if (mounts === undefined) return [];
-  const targets = mounts.split("\n")
+function credentialMounts(): string[] {
+  if (MOUNTS_TEXT === undefined) return [];
+  const targets = MOUNTS_TEXT.split("\n")
     .map((line) => line.split(" ")[1])
     .filter((target): target is string =>
       target !== undefined && target.startsWith(`${CREDENTIALS_ROOT}/`)
@@ -533,7 +553,7 @@ async function credentialMounts(): Promise<string[]> {
 }
 
 // Empty on CI and developer hosts, where the live test is skipped (not checked).
-const CREDENTIAL_MOUNTS = await credentialMounts();
+const CREDENTIAL_MOUNTS = credentialMounts();
 
 Deno.test({
   name:
@@ -550,10 +570,26 @@ Deno.test({
     const readable = new Map<string, string[]>();
     for (const mount of CREDENTIAL_MOUNTS) {
       const names: string[] = [];
-      for await (const entry of Deno.readDir(mount)) {
-        if (!entry.isFile) continue;
-        const stat = await Deno.lstat(`${mount}/${entry.name}`);
-        if (stat.uid === ownUid && (stat.mode! & 0o400) !== 0) {
+      const mountStat = await Deno.lstat(mount);
+      // A mount may be a single file (R9's remediation mounts only the
+      // selected token's file): one entry, named by its basename.
+      const entries: { name: string; path: string }[] = [];
+      if (mountStat.isFile) {
+        entries.push({
+          name: mount.slice(mount.lastIndexOf("/") + 1),
+          path: mount,
+        });
+      } else if (mountStat.isDirectory) {
+        for await (const entry of Deno.readDir(mount)) {
+          if (!entry.isFile) continue;
+          entries.push({ name: entry.name, path: `${mount}/${entry.name}` });
+        }
+      }
+      for (const entry of entries) {
+        const stat = entry.path === mount
+          ? mountStat
+          : await Deno.lstat(entry.path);
+        if (stat.uid === ownUid && ((stat.mode ?? 0) & 0o400) !== 0) {
           names.push(entry.name);
         }
       }
@@ -576,8 +612,10 @@ Deno.test({
 
     // One-directional on purpose: provider pools differ between hosts, so a
     // host with a single token legitimately shows no exposure while the row
-    // still records the general case. The fix direction (a mount that no
-    // longer reaches the container) is guarded by the deterministic tripwire.
+    // still records the general case. The live marker records one run's
+    // observation and no test checks whether it has gone stale; the
+    // deterministic tripwire guards `measured readable (#5849)` in both
+    // directions.
     if (poolExposed) {
       assert(
         r9.includes(LIVE_MOUNT_MARKER),

@@ -144,9 +144,12 @@ the same proxy with measured partial containment and a host/LAN gap (#4051).
   `provider-3.env`) and `hosts.yml` mounted and owned by the coding agent's uid
   with owner read (live mounts owned by the agent's uid (#5849)). The
   production launch plan has no mount and no `--env` for the GitHub App signing
-  key, so a key outside the `gh` and provider sub-directories does not reach
-  the container (App signing key not mounted (#5849)); a key inside a mounted
-  sub-directory would, and where deployed hosts keep their key is not checked.
+  key, so a key at the credential directory's root, or anywhere outside every
+  host directory the plan mounts, does not reach the container (App signing key
+  not mounted (#5849)); a key kept under any mounted host directory (the worker
+  checkout, the log directory, the config stage directory, a custom prompt
+  directory, or the `gh` or a provider sub-directory) would, and where deployed
+  hosts keep their key is not checked.
   #3699 was closed without delivering
   credential isolation; the GitHub credential is now tracked by #5879.
   Proposed remediation for the virtiofs exposure, not implemented: on Apple
