@@ -210,10 +210,17 @@ Deno.test({
       assertStringIncludes(issue.body, `${MARKER_START}actionable"`);
       assertStringIncludes(
         issue.body,
-        "- Fix suitability: suitable: updating minimist to 1.2.8 resolves it within semver (npm audit); an advisory-named fix is not held back by the minimum dependency age",
+        "- Fix suitability: suitable: updating minimist to 1.2.8 resolves it within semver (npm audit); npm audit does not show that the advisory names this release, so the minimum dependency age of the repository still applies to it",
       );
       assertEquals(issue.comments.length, 1);
-      assertStringIncludes(issue.comments[0]!, "A patched version is now");
+      assertStringIncludes(
+        issue.comments[0]!,
+        "npm audit now reports a fix for this advisory. Confirm the release is the one the advisory names, compatible and not deprecated, and adopt it within the repository's minimum dependency age unless the advisory names it as the fix.",
+      );
+      assertEquals(
+        issue.body.includes("not held back by the minimum dependency age"),
+        false,
+      );
 
       const again = await env.run(MINIMIST);
       assertEquals(again.code, 0, again.stderr);
@@ -231,7 +238,7 @@ Deno.test({
       assertStringIncludes(issue!.body, `${MARKER_START}actionable"`);
       assertStringIncludes(
         issue!.body,
-        "- Fix suitability: suitable: npm audit fix resolves it within the declared semver ranges; an advisory-named fix is not held back by the minimum dependency age",
+        "- Fix suitability: suitable: npm audit fix resolves it within the declared semver ranges; npm audit does not show that the advisory names this release, so the minimum dependency age of the repository still applies to it",
       );
     });
     await withEnv(async (env) => {

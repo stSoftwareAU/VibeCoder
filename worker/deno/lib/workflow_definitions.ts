@@ -503,8 +503,14 @@ const CARGO_AUDIT_RESULT_JQ =
  * already starting with "- "], fix: {state: "actionable"|"deferred"|"unknown",
  * note: string}}`. The tracking key is `<ecosystem>:<name>`. It files, updates,
  * promotes and closes issues to match, and fails the run on an unknown fix.
+ * `promoteComment` is the ecosystem-specific promotion comment; it is placed
+ * inside a double-quoted shell string, so it must not contain double quotes,
+ * backticks or `$`.
  */
-function advisoryTrackingIssues(ecosystem: string): string {
+function advisoryTrackingIssues(
+  ecosystem: string,
+  promoteComment: string,
+): string {
   const escapedEcosystem = ecosystem.replaceAll(".", "\\\\.");
   return `          issues="$(issue list --state open --limit 1000 --json number,body,author)"
           if [ "$(printf '%s' "$issues" | jq 'length')" -ge 1000 ]; then
@@ -568,7 +574,7 @@ function advisoryTrackingIssues(ecosystem: string): string {
                 printf '%s' "$action" | jq -j '.body' |
                   issue edit "$number" --body-file -
                 if [ "$op" = "promote" ]; then
-                  issue comment "$number" --body "A patched version is now published for this advisory. Confirm resolver compatibility and integrity, then adopt the verified non-yanked advisory fix without waiting for the minimum-age window."
+                  issue comment "$number" --body "${promoteComment}"
                 fi ;;
               close-duplicate)
                 issue close "$number" --comment "Duplicate of #$(printf '%s' "$action" | jq -r '.of')." ;;
@@ -951,7 +957,12 @@ ${CHECKOUT_NO_CREDENTIALS}
                   else {state: "deferred", note: "no published, non-yanked patched version is semver-compatible with every affected resolved version"} end
               end;
             map(. + {fix: assess} | .details = ["- Patched versions published (cargo audit): " + (if .patched == null then "unknown" elif (.patched | length) > 0 then (.patched | join("; ")) else "none" end)] | del(.patched))')"
-${advisoryTrackingIssues("crates.io")}
+${
+    advisoryTrackingIssues(
+      "crates.io",
+      "A patched version is now published for this advisory. Confirm resolver compatibility and integrity, then adopt the verified non-yanked advisory fix without waiting for the minimum-age window.",
+    )
+  }
 `,
 };
 
@@ -1427,11 +1438,11 @@ ${CHECKOUT_NO_CREDENTIALS}
               def okrange: safe("^[0-9A-Za-z.<>=|*^~ -]{1,200}$");
               def fixof:
                 if . == true then
-                  {state: "actionable", note: "npm audit fix resolves it within the declared semver ranges; an advisory-named fix is not held back by the minimum dependency age"}
+                  {state: "actionable", note: "npm audit fix resolves it within the declared semver ranges; npm audit does not show that the advisory names this release, so the minimum dependency age of the repository still applies to it"}
                 elif . == false then
                   {state: "deferred", note: "npm audit reports no fix available, so there is no fix to adopt yet"}
                 elif type == "object" and (.name | okname) and (.version | okver) and .isSemVerMajor == false then
-                  {state: "actionable", note: ("updating " + .name + " to " + .version + " resolves it within semver (npm audit); an advisory-named fix is not held back by the minimum dependency age")}
+                  {state: "actionable", note: ("updating " + .name + " to " + .version + " resolves it within semver (npm audit); npm audit does not show that the advisory names this release, so the minimum dependency age of the repository still applies to it")}
                 elif type == "object" and (.name | okname) and (.version | okver) and .isSemVerMajor == true then
                   {state: "deferred", note: ("the only fix npm audit reports, updating " + .name + " to " + .version + ", is a semver-major update, so it is not a compatible fix")}
                 else
@@ -1466,7 +1477,12 @@ ${CHECKOUT_NO_CREDENTIALS}
             echo "::error::an npm audit value is not safe to write into an issue; no tracking issue was changed" >&2
             exit 1
           fi
-${advisoryTrackingIssues("npm")}
+${
+    advisoryTrackingIssues(
+      "npm",
+      "npm audit now reports a fix for this advisory. Confirm the release is the one the advisory names, compatible and not deprecated, and adopt it within the repository's minimum dependency age unless the advisory names it as the fix.",
+    )
+  }
 `,
 };
 
