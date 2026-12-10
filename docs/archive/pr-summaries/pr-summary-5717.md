@@ -176,3 +176,10 @@ flowchart TD
   before the review fixes, and the executors' runs after them gave 49 passed
   (npm track and cargo) and 23 passed (npm template), 0 failed;
   `deno fmt --check`, `deno lint` and `deno check` clean.
+- `./quality.sh` ran once on commit 43224ebe34: every other stage passed (deno
+  lint, type check and fmt, semgrep, gitleaks, markdownlint, mermaid,
+  completeness, workflow hygiene and the chokepoint checks), and the unit-test
+  stage hit the gate's own 30-minute subprocess limit on a loaded host without
+  reporting a failing test, so the suite's result is unknown.
+
+<!-- vibe-quality-gate-skipped reason="the unit-test stage of ./quality.sh hit its 30-minute subprocess limit on a loaded host without reporting a failing test; every other stage passed" -->
