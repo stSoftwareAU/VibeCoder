@@ -4,7 +4,12 @@
 // The tests need bash and jq on PATH, as CI provides. They run the real rendered "Audit dependencies" step under bash
 // with a fake `cargo` that mirrors the observed cargo-audit 0.22.2 contract.
 
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertMatch,
+  assertStringIncludes,
+} from "@std/assert";
 import { parse } from "@std/yaml/parse";
 import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
 import type { Issue } from "./support/fake_gh_issues.ts";
@@ -1012,6 +1017,18 @@ Deno.test({
       assertEquals(initial.code, 0, initial.stderr);
       const deferred = await env.issues();
       assertStringIncludes(deferred[0]!.body, 'state="deferred"');
+      const deferredMarker = deferred[0]!.body.split("\n")[0]!;
+      assertMatch(
+        deferredMarker,
+        /recheck="\d{4}-\d{2}-\d{2}T00:00:00Z" -->$/,
+      );
+      const reviewDate = /recheck="(\d{4}-\d{2}-\d{2}T00:00:00Z)"/.exec(
+        deferredMarker,
+      )![1]!;
+      assertStringIncludes(
+        deferred[0]!.body,
+        `\n- Next review: ${reviewDate} (every scheduled run still rechecks the fix`,
+      );
       await env.publish(SMALLVEC_INDEX, PUBLISHED);
       for (const range of ["!=1.6.1", "=1.6. 1", "> =1.6.1"]) {
         const r = await env.run({ json: withPatched([range]), exit: 1 });
@@ -1028,6 +1045,14 @@ Deno.test({
       assertEquals(promoted.length, 1);
       assertEquals(promoted[0]!.number, deferred[0]!.number);
       assertStringIncludes(promoted[0]!.body, 'state="actionable"');
+      assertEquals(
+        promoted[0]!.body.split("\n")[0]!.endsWith(' recheck="" -->'),
+        true,
+      );
+      assertStringIncludes(
+        promoted[0]!.body,
+        "- Next review: every scheduled run of this workflow",
+      );
     }),
 });
 

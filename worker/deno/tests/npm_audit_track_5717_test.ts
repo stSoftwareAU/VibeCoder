@@ -16,7 +16,12 @@
 //   https://docs.github.com/en/rest/security-advisories/global-advisories
 //   https://github.com/npm/registry/blob/main/docs/responses/package-metadata.md
 
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertMatch,
+  assertStringIncludes,
+} from "@std/assert";
 import { parse } from "@std/yaml/parse";
 import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
 import type { Issue } from "./support/fake_gh_issues.ts";
@@ -182,8 +187,8 @@ function withEnv(fn: (env: Env) => Promise<void>): Promise<void> {
 }
 
 const TITLE = "Dependency advisory GHSA-xvch-5gv4-984h in npm:minimist";
-const marker = (state: string, first: string) =>
-  `<!-- vibe-advisory-track key="npm:minimist" aliases="GHSA-xvch-5gv4-984h" state="${state}" first-seen="${first}" recheck="" -->`;
+const marker = (state: string, first: string, recheck: string) =>
+  `<!-- vibe-advisory-track key="npm:minimist" aliases="GHSA-xvch-5gv4-984h" state="${state}" first-seen="${first}" recheck="${recheck}" -->`;
 const MARKER_START =
   '<!-- vibe-advisory-track key="npm:minimist" aliases="GHSA-xvch-5gv4-984h" state="';
 
@@ -204,7 +209,12 @@ Deno.test({
       const firstSeen = /^- First seen: (\d{4}-\d{2}-\d{2})$/.exec(lines[9]!);
       assert(firstSeen, lines[9]);
       const first = firstSeen[1]!;
-      assertEquals(lines[0], marker("deferred", first));
+      // A deferred advisory is rechecked one week after the scan day.
+      const recheck = new Date(
+        Date.parse(`${first}T00:00:00Z`) + 7 * 86_400_000,
+      )
+        .toISOString().replace(".000Z", "Z");
+      assertEquals(lines[0], marker("deferred", first, recheck));
       assertEquals(lines.slice(1), [
         "- Advisory aliases: GHSA-xvch-5gv4-984h",
         "- Dependency: npm:minimist",
@@ -215,7 +225,7 @@ Deno.test({
         "- CVE id: none assigned in the GitHub advisory database",
         "- Fix suitability: deferred: npm audit found no fix it can apply to the current tree; a patched release may still exist behind the version range of a parent package (a tracked risk; pull requests keep passing while exposure is unchanged)",
         `- First seen: ${first}`,
-        "- Next review: every scheduled run of this workflow",
+        `- Next review: ${recheck} (every scheduled run still rechecks the fix and promotes this issue as soon as one is suitable)`,
         "- Remediation deadline: none defined by this workflow",
       ]);
       const again = await env.run(noFix);
@@ -231,6 +241,9 @@ Deno.test({
     withEnv(async (env) => {
       await env.run(withFix(false));
       const [before] = await env.issues();
+      const beforeMarker = before!.body.split("\n")[0]!;
+      assertEquals(beforeMarker.includes(' recheck="" -->'), false);
+      assertMatch(beforeMarker, /recheck="\d{4}-\d{2}-\d{2}T00:00:00Z"/);
       const r = await env.run(MINIMIST);
       assertEquals(r.code, 0, r.stderr);
       const issues = await env.issues();
