@@ -161,12 +161,12 @@ Deno.test({
       assertStringIncludes(issue.body, `${MARKER_START}actionable"`);
       assertStringIncludes(
         issue.body,
-        "- Fix suitability: npm audit reports a compatible fix, updating minimist to 1.2.8; this workflow does not check its release age, and the repair selects only a version outside the minimum dependency age of the repository, so the issue stays open until a fresh scan of the default branch no longer reports it",
+        "- Fix suitability: npm audit reports a compatible fix, updating minimist to 1.2.8; this workflow checks neither the age of the release nor whether the advisory names it as the fix; the repair adopts straight away a non-yanked release that the advisory names as its fix, verified through quarantine_exemption.ts (Issue #5878), and selects any other moved version only outside the minimum dependency age of the repository, so the issue stays open until a fresh scan of the default branch no longer reports it",
       );
       assertEquals(issue.comments.length, 1);
       assertStringIncludes(
         issue.comments[0]!,
-        "npm audit now reports a fix for this advisory. Confirm the release is the one the advisory names, compatible and not deprecated, and adopt it within the repository's minimum dependency age unless the advisory names it as the fix.",
+        "npm audit now reports a fix for this advisory. Adopt straight away a non-yanked release that the advisory names as its fix, verified through quarantine_exemption.ts (Issue #5878); select any other version only outside the repository's minimum dependency age, and confirm it is compatible and not deprecated.",
       );
       assertEquals(
         issue.body.includes("not held back by the minimum dependency age"),
@@ -189,7 +189,7 @@ Deno.test({
       assertStringIncludes(issue!.body, `${MARKER_START}actionable"`);
       assertStringIncludes(
         issue!.body,
-        "- Fix suitability: npm audit reports a compatible fix (npm audit fix); this workflow does not check its release age, and the repair selects only a version outside the minimum dependency age of the repository, so the issue stays open until a fresh scan of the default branch no longer reports it",
+        "- Fix suitability: npm audit reports a compatible fix (npm audit fix); this workflow checks neither the age of the release nor whether the advisory names it as the fix; the repair adopts straight away a non-yanked release that the advisory names as its fix, verified through quarantine_exemption.ts (Issue #5878), and selects any other moved version only outside the minimum dependency age of the repository, so the issue stays open until a fresh scan of the default branch no longer reports it",
       );
     });
     await withEnv(async (env) => {

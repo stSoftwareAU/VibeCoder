@@ -39,9 +39,12 @@ Several criteria stay partial (see below). Part of #5717.
   is `unknown`, which fails the run and never promotes or edits an existing
   issue.
 - npm audit shows neither a release's age nor whether the advisory names it, so
-  an npm actionable issue says the release age is not checked here and the
-  repair selects only a version outside the repository's minimum dependency age;
-  the #5878 exemption is not claimed for npm. `false` is worded as "npm audit
+  an npm actionable issue says this workflow checks neither. The issue body and
+  the promotion comment then state the canonical #5878 rule from `SECURITY.md`:
+  the repair adopts straight away a non-yanked release that the advisory names
+  as its fix, verified through `quarantine_exemption.ts`, and selects any other
+  moved version only outside the repository's minimum dependency age. The job
+  itself does not apply the exemption. `false` is worded as "npm audit
   found no fix it can apply to the current tree", not as "no fix exists".
 - Every value written into an issue (GHSA id, package, versions, severity,
   range) is allow-listed first; a value outside it fails the run and changes no
@@ -59,8 +62,10 @@ Several criteria stay partial (see below). Part of #5717.
   neither.
 - No owner comment sets a numerical remediation deadline, so the issue body says
   "none defined by this workflow".
-- The Spec and Standards reviewers ran on `claude-opus-5-5` against the final
-  diff; their findings were fixed in commit 43224ebe34.
+- The Spec and Standards reviewers ran on `claude-opus-5-5` against the diff;
+  their findings were fixed in commit 43224ebe34. The pre-PR verifier then
+  found that the npm issue text contradicted the #5878 rule. A fresh spec
+  reviewer checked the rewording against `SECURITY.md` and returned "correct".
 
 ## Evidence
 
@@ -106,9 +111,10 @@ flowchart TD
 - **partial** — A published patched version is not necessarily a suitable fix —
   evidence: `worker/deno/lib/workflow_definitions.ts` — reviewer: missing —
   reason: the reviewer found the npm job called a fix "suitable" without an age
-  check; the wording now says the age is not checked and leaves selection to the
-  repair under the minimum age (commit 43224ebe34), but npm still records no
-  publication time or earliest eligibility, and no too-young test exists.
+  check. The wording now says this workflow checks neither age nor
+  advisory-naming, and states the #5878 selection rule for the repair. npm
+  still records no publication time or earliest eligibility, and no too-young
+  test exists.
 - **missing** — First reconcile the standards and agree any numerical
   remediation deadlines with the owner — reviewer: missing — reason: no owner
   comment sets a deadline, and none is invented.
@@ -162,7 +168,9 @@ flowchart TD
   advisories, closing a resolved advisory and a duplicate, failed scan, registry
   error, missing lockfile or manifest, and the allow-list refusals for an unsafe
   range, GHSA id, version and severity (each asserting the refusal message, with
-  the unmodified fixture as the positive control).
+  the unmodified fixture as the positive control). The promotion and
+  `fixAvailable: true` tests pin the full issue-body and promotion-comment text
+  that states the #5878 rule.
 - New `worker/deno/tests/support/track_harness.ts` and `fake_gh_issues.ts`:
   shared doubles; `worker/deno/tests/cargo_audit_template_5717_test.ts` now
   obtains its harness from them, with no assertion changed.
@@ -176,6 +184,9 @@ flowchart TD
   before the review fixes, and the executors' runs after them gave 49 passed
   (npm track and cargo) and 23 passed (npm template), 0 failed;
   `deno fmt --check`, `deno lint` and `deno check` clean.
+- After the #5878 rewording, the three template test files gave 72 passed,
+  0 failed, and `deno fmt --check` and markdownlint on the changed files were
+  clean. The worker re-runs the quality gate over this head.
 - `./quality.sh < /dev/null` ran on commit becaabe696 (the last code change is
   43224ebe34; later commits touch only this summary) and passed: every stage,
   including the deno unit tests, deno lint, type check and fmt, semgrep,
