@@ -94,7 +94,7 @@ flowchart LR
 - **Security-fix discrimination:** I ran it in a disposable worktree at
   `origin/main` with the head test file copied in and both docs at base. Both
   new tests failed:
-  - `worker/deno/tests/credential_isolation_5849_test.ts::Issue #5849: the threat model records whether the launch plan gives the container the GitHub App signing key`
+  - `worker/deno/tests/credential_isolation_5849_test.ts::"Issue #5849: the threat model records whether the launch plan gives the container the GitHub App signing key"`
     failed with "the production launch plan does not mount or pass the synthetic
     App signing key but R11 does not record
     `App signing key not mounted (#5849)`".
@@ -103,10 +103,11 @@ flowchart LR
     `live mounts owned by the agent's uid (#5849)`".
 
   Both pass at head.
-- **Trigger closed:** the trigger was a threat model that recorded the App
-  signing key as unchecked and the agent's reach as inferred only. R11 now
-  records the measured App-key result, and R9/R11 record the live result. The
-  deterministic test fails both ways:
+- **Trigger closed:** the original trigger is now closed with no trivial bypass.
+  The trigger was a threat model that recorded the App signing key as unchecked
+  and the agent's reach as inferred only. R11 now records the measured App-key
+  result, and R9/R11 record the live result. The deterministic test fails both
+  ways:
   - if the plan starts mounting a credential-root key or passing a
     `GITHUB_APP_*` variable while the marker stays;
   - if the marker is dropped while the key stays out.
@@ -124,8 +125,8 @@ flowchart LR
   credentials from their actual filesystem and environment, including unselected
   credentials; verify permitted operations still work with harmless fixtures.
   Record actual runtime/image identity and pass/fail/not checked. — evidence:
-  `worker/deno/tests/credential_isolation_5849_test.ts::Issue #5849 (live, optional): the credential files mounted in the running container belong to the coding agent's account`,
-  `worker/deno/tests/credential_isolation_5849_test.ts::Issue #5849: the threat model records whether the launch plan gives the container the GitHub App signing key`
+  `worker/deno/tests/credential_isolation_5849_test.ts::"Issue #5849 (live, optional): the credential files mounted in the running container belong to the coding agent's account"`,
+  `worker/deno/tests/credential_isolation_5849_test.ts::"Issue #5849: the threat model records whether the launch plan gives the container the GitHub App signing key"`
   — reviewer: met
 - **met** — Distinguish documented accepted platform/provider limitations,
   genuinely enforced isolation, and unverified claims; update the existing
@@ -145,7 +146,7 @@ flowchart LR
   `docs/` and one test file — reviewer: met
 - **met** — Deterministic fixture regression tests and bounded optional
   live-runtime coverage; no required manual sign-off. — evidence:
-  `worker/deno/tests/credential_isolation_5849_test.ts::Issue #5849: the threat model records whether the launch plan gives the container the GitHub App signing key`
+  `worker/deno/tests/credential_isolation_5849_test.ts::"Issue #5849: the threat model records whether the launch plan gives the container the GitHub App signing key"`
   — reviewer: met
 - **missing** — Verify negative and positive cases against #5879's actual
   launch/refresh path when available, including at least two rotations while the
