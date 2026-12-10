@@ -23,9 +23,17 @@ import {
   assertStringIncludes,
 } from "@std/assert";
 import { parse } from "@std/yaml/parse";
+import {
+  DEFAULT_REVIEW_INTERVAL_HOURS,
+  recheckFor,
+} from "../lib/advisory_lifecycle.ts";
 import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
 import type { Issue } from "./support/fake_gh_issues.ts";
-import { TrackHarness, withHarness } from "./support/track_harness.ts";
+import {
+  FAKE_DATE,
+  TrackHarness,
+  withHarness,
+} from "./support/track_harness.ts";
 
 const FIXTURES = new URL("./fixtures/npm_audit/", import.meta.url);
 const fx = (name: string): string =>
@@ -119,7 +127,7 @@ class Env extends TrackHarness {
       prefix: "npm-track-5717-",
       script: trackScript(),
       dirs: ["advisories", "registry"],
-      tools: { npm: FAKE_NPM, curl: FAKE_CURL },
+      tools: { npm: FAKE_NPM, curl: FAKE_CURL, date: FAKE_DATE },
     });
     const env = new Env(tmp, trackScript());
     await env.advisory("GHSA-xvch-5gv4-984h", MINIMIST_VULNS);
@@ -197,6 +205,7 @@ Deno.test({
     "Issue #5717: npm advisory with no fix is tracked once and deduplicated",
   fn: () =>
     withEnv(async (env) => {
+      await env.scanDay("2026-12-01");
       const noFix = withFix(false);
       const r = await env.run(noFix);
       assertEquals(r.code, 0, r.stderr);
@@ -206,14 +215,9 @@ Deno.test({
       assertEquals(issue.title, TITLE);
       assertEquals(issue.state, "open");
       const lines = issue.body.split("\n");
-      const firstSeen = /^- First seen: (\d{4}-\d{2}-\d{2})$/.exec(lines[9]!);
-      assert(firstSeen, lines[9]);
-      const first = firstSeen[1]!;
       // A deferred advisory is rechecked one week after the scan day.
-      const recheck = new Date(
-        Date.parse(`${first}T00:00:00Z`) + 7 * 86_400_000,
-      )
-        .toISOString().replace(".000Z", "Z");
+      const first = "2026-12-01";
+      const recheck = "2026-12-08T00:00:00Z";
       assertEquals(lines[0], marker("deferred", first, recheck));
       assertEquals(lines.slice(1), [
         "- Advisory aliases: GHSA-xvch-5gv4-984h",
@@ -231,6 +235,32 @@ Deno.test({
       const again = await env.run(noFix);
       assertEquals(again.code, 0, again.stderr);
       assertEquals(await env.issues(), issues);
+    }),
+});
+
+Deno.test({
+  name: "Issue #5717: a deferred npm issue's review date matches recheckFor",
+  fn: () =>
+    withEnv(async (env) => {
+      await env.scanDay("2026-12-01");
+      const r = await env.run(withFix(false));
+      assertEquals(r.code, 0, r.stderr);
+      const [issue] = await env.issues() as [Issue];
+      const owner = recheckFor(
+        {
+          kind: "no-suitable-fix",
+          reason: "no-patch",
+          candidate: null,
+          candidatePublishedAt: null,
+          eligibleAt: null,
+        },
+        new Date("2026-12-01T00:00:00Z"),
+        DEFAULT_REVIEW_INTERVAL_HOURS,
+      )!.replace(".000Z", "Z");
+      assertEquals(owner, "2026-12-08T00:00:00Z");
+      const lines = issue.body.split("\n");
+      assertEquals(lines[0], marker("deferred", "2026-12-01", owner));
+      assertStringIncludes(lines.join("\n"), `\n- Next review: ${owner} (`);
     }),
 });
 

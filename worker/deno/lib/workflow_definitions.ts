@@ -540,6 +540,7 @@ function advisoryTrackingIssues(
             def state: .fix.state;
             # A deferred advisory is reviewed again one review interval after
             # the scan day (the next weekly run); others carry no date.
+            # Restates recheckFor (advisory_lifecycle.ts); parity tests keep the two in step.
             def recheck: if state == "deferred" then ($today + "T00:00:00Z" | fromdateiso8601 + ${REVIEW_INTERVAL_SECONDS} | todate) else "" end;
             def matches($g; $t):
               $t.key == ($g | key) and ($g.aliases | any(. as $x | $t.aliases | any(. == $x)));

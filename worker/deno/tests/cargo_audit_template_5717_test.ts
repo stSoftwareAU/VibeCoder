@@ -4,16 +4,19 @@
 // The tests need bash and jq on PATH, as CI provides. They run the real rendered "Audit dependencies" step under bash
 // with a fake `cargo` that mirrors the observed cargo-audit 0.22.2 contract.
 
-import {
-  assert,
-  assertEquals,
-  assertMatch,
-  assertStringIncludes,
-} from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { parse } from "@std/yaml/parse";
+import {
+  DEFAULT_REVIEW_INTERVAL_HOURS,
+  recheckFor,
+} from "../lib/advisory_lifecycle.ts";
 import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
 import type { Issue } from "./support/fake_gh_issues.ts";
-import { TrackHarness, withHarness } from "./support/track_harness.ts";
+import {
+  FAKE_DATE,
+  TrackHarness,
+  withHarness,
+} from "./support/track_harness.ts";
 import { parseCargoLockInventory } from "../lib/cargo_lock_inventory.ts";
 
 const FIXTURES = new URL("./fixtures/cargo_audit/", import.meta.url);
@@ -772,6 +775,7 @@ class TrackEnv extends TrackHarness {
       dirs: ["index"],
       tools: {
         curl: FAKE_CURL,
+        date: FAKE_DATE,
         cargo:
           `#!/usr/bin/env bash\ncat "$(dirname "$(dirname "$0")")/audit.json"\nexit "$(cat "$(dirname "$(dirname "$0")")/audit.exit")"\n`,
       },
@@ -1009,22 +1013,49 @@ Deno.test({
 });
 
 Deno.test({
+  name: "Issue #5717: a deferred cargo issue's review date matches recheckFor",
+  fn: () =>
+    withTrack(async (env) => {
+      await env.scanDay("2026-12-01");
+      const r = await env.run({ json: NO_FIX, exit: 1 });
+      assertEquals(r.code, 0, r.stderr);
+      const [issue] = await env.issues() as [Issue];
+      const owner = recheckFor(
+        {
+          kind: "no-suitable-fix",
+          reason: "no-patch",
+          candidate: null,
+          candidatePublishedAt: null,
+          eligibleAt: null,
+        },
+        new Date("2026-12-01T00:00:00Z"),
+        DEFAULT_REVIEW_INTERVAL_HOURS,
+      )!.replace(".000Z", "Z");
+      assertEquals(owner, "2026-12-08T00:00:00Z");
+      assertStringIncludes(
+        issue.body.split("\n")[0]!,
+        ` first-seen="2026-12-01" recheck="${owner}" -->`,
+      );
+      assertStringIncludes(issue.body, `\n- Next review: ${owner} (`);
+    }),
+});
+
+Deno.test({
   name:
     "Issue #5717: unsupported raw patched ranges cannot promote a deferred issue",
   fn: () =>
     withTrack(async (env) => {
+      await env.scanDay("2026-12-01");
       const initial = await env.run({ json: NO_FIX, exit: 1 });
       assertEquals(initial.code, 0, initial.stderr);
       const deferred = await env.issues();
       assertStringIncludes(deferred[0]!.body, 'state="deferred"');
       const deferredMarker = deferred[0]!.body.split("\n")[0]!;
-      assertMatch(
+      assertStringIncludes(
         deferredMarker,
-        /recheck="\d{4}-\d{2}-\d{2}T00:00:00Z" -->$/,
+        ' first-seen="2026-12-01" recheck="2026-12-08T00:00:00Z" -->',
       );
-      const reviewDate = /recheck="(\d{4}-\d{2}-\d{2}T00:00:00Z)"/.exec(
-        deferredMarker,
-      )![1]!;
+      const reviewDate = "2026-12-08T00:00:00Z";
       assertStringIncludes(
         deferred[0]!.body,
         `\n- Next review: ${reviewDate} (every scheduled run still rechecks the fix`,

@@ -231,7 +231,15 @@ Behaviour of each job:
   `recheck` field and the `- Next review:` line: the scan day plus
   `DEFAULT_REVIEW_INTERVAL_HOURS` (168 hours, the next weekly run). Every
   scheduled run still rechecks the fix and promotes the issue as soon as one
-  is suitable; each run moves the date on and updates the issue body in place.
+  is suitable. Each run that still finds the advisory `deferred` moves the
+  date on and updates the issue body in place; a run that finds it `unknown`
+  leaves an existing issue, and its date, as they are and fails. The date is
+  the one-interval rule of the owner `recheckFor`
+  (`worker/deno/lib/advisory_lifecycle.ts`), restated in jq because the
+  workflow cannot call it; the parity tests in
+  `worker/deno/tests/npm_audit_track_5717_test.ts` and
+  `worker/deno/tests/cargo_audit_template_5717_test.ts` keep the copies in
+  step.
   `actionable` and `unknown` advisories carry no date and read "every
   scheduled run of this workflow".
 - A retained yanked crate is qualified as described under
