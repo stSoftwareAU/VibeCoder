@@ -6,6 +6,7 @@
  */
 
 import { assert } from "@std/assert";
+import { getLabelByName } from "../setup/label_definitions.ts";
 import {
   flat,
   flatWholeFile,
@@ -23,6 +24,9 @@ const FEEDBACK = section(
 );
 const GUIDELINES_DOC = await readRepoDoc("prompts/coding_guidelines/prompt.md");
 const SKILL = await readRepoDoc(".claude/skills/review-fleet-prs/SKILL.md");
+const SKILL_REVIEW = section(SKILL, "1. Review");
+const SKILL_POST = section(SKILL, "2. Post");
+const IDLE = getLabelByName("idle-task")!.name;
 const DESIGN = section(
   await readRepoDoc("DESIGN-PRINCIPLES.md"),
   "Unmet acceptance criteria are named, never a follow-up issue",
@@ -50,7 +54,7 @@ Deno.test("review brief step 10 files discovered work as idle-task and does not 
     "\n10. Work found",
     "\nOnly report **blocking**",
   );
-  has(step10, "idle-task", "prompts/pr_review_brief/prompt.md step 10");
+  has(step10, IDLE, "prompts/pr_review_brief/prompt.md step 10");
   has(step10, "does not block", "prompts/pr_review_brief/prompt.md step 10");
   assert(
     !flatWholeFile(BRIEF).toLowerCase().includes(
@@ -120,8 +124,12 @@ Deno.test("coding guidelines name idle-task in Stay in scope and Human Escalatio
 
 Deno.test("review-fleet-prs SKILL.md carries the original-ask and idle-task rules", () => {
   const skill = flatWholeFile(SKILL).toLowerCase();
-  has(skill, "original ask", "SKILL.md");
-  has(skill, "`idle-task`", "SKILL.md unrelatedIssues post bullet");
+  has(flat(SKILL_REVIEW), "original ask", "SKILL.md '1. Review'");
+  has(
+    flat(SKILL_POST),
+    `\`${IDLE}\``,
+    "SKILL.md '2. Post' unrelatedIssues bullet",
+  );
   for (
     const gone of [
       "when in doubt, it is a finding",

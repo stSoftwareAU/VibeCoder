@@ -714,15 +714,20 @@ sequenceDiagram
     O-->>W: accepted → no "check the branch" comment
 ```
 
-**Out-of-scope feedback → decide or rebut, never hand back.** Sometimes a
-review comment asks for something that looks too large for one run, or turns
-on a product choice. The pr_feedback prompt's **Decide, Never Hand Back** rule
-has the agent decide such a choice itself, stating the assumption in
+**Out-of-scope feedback → decide, rebut or split out, never hand back.**
+Sometimes a review comment asks for something that looks too large for one run,
+or turns on a product choice. The pr_feedback prompt's **Decide, Never Hand
+Back** rule has the agent decide such a choice itself, stating the assumption in
 `.pr_response_message` so the reviewer can overturn it with one more comment,
-and rebut a request it judges wrong for this PR with the reasons. It never
-asks for `needs-human`, never asks the reviewer to clarify, and never files a
-follow-up issue for leftover work (Issue #4304). The worker still recognises
-an old-style hand-off message naming a follow-up issue, as a defence: the
+and rebut a request it judges wrong for this PR with the reasons. Work
+discovered on the way (a new edge case, stricter semantics, hardening beyond a
+criterion's words, or a pre-existing defect) may instead be **split out** to an
+open `idle-task` issue, linked in `.pr_response_message` as "Split out to #N"
+(Issue #5896). It never asks for `needs-human`, never asks the reviewer to
+clarify, and never files a follow-up issue for the remainder of the issue's own
+criteria (Issue #4304). The prompt asks for "Split out to #N" because the
+escape-hatch detector (`worker/deno/lib/escape_hatch.ts`) still catches
+old-style hand-off wording naming a follow-up issue, as a defence: the
 follow-up must exist and be filed by the worker, a fleet sibling or an
 allowlisted author (Issue #185), and any reserved label on it is stripped. See
 [DESIGN-PRINCIPLES.md → Escape hatch for out-of-scope work](../../DESIGN-PRINCIPLES.md).

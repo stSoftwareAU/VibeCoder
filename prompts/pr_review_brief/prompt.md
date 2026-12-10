@@ -49,7 +49,8 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    A change to existing production behaviour (what running code computes or
    does for inputs it already handled) that the change's description does not
    call out plainly as a behaviour change is a blocking finding.
-3. Look for correctness bugs, unhandled edge cases, security problems
+3. Look for correctness bugs, unhandled edge cases in what the change handles
+   or a criterion names (other cases are discovered work: step 10), security problems
    (injection, secrets, unsafe permissions in workflows), race conditions
    and regressions for existing callers. For CI, release and deployment
    changes apply the organisation-wide
@@ -324,8 +325,10 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    bump is reflected in the code where needed.
 10. Work found on the way is a new issue, not a finding. If, while reading,
    you notice an important problem the change did not cause and is not meant
-   to fix, report it under `unrelatedIssues`, not as a finding: it is filed
-   as a new issue labelled `idle-task` and does not block this change. This
+   to fix, report it under `unrelatedIssues`, not as a finding: it is
+   recorded separately and does not block this change (the fleet reviewer
+   files it as a new issue labelled `idle-task`; the pre-PR verifier only
+   records it). This
    covers a **pre-existing** problem (a bug, a security gap, data loss, a
    broken workflow in code it passes by), and also a new edge case, stricter
    semantics or hardening beyond the criterion's words in the PR's own new

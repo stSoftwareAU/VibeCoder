@@ -1800,6 +1800,8 @@ the run summary log, and returns a summary of the form
 `PR #N feedback handed off via escape
 hatch (org/repo#NNN)`.
 
+A split-out reply ("Split out to #N" for discovered work, Issue #5896) is the sanctioned exit and is written to avoid the hand-off wording.
+
 The relief valve only fires when both signals (issue link + follow-up wording)
 are present, so an incidental issue mention in a normal fix reply will not
 trigger it.

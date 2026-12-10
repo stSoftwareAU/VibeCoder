@@ -48,7 +48,7 @@ Deno.test("fileUnrelatedIssues retries a create that hit a transient GitHub fail
   const calls: string[] = [];
   let creates = 0;
   const gh = (args: string[]): Promise<string> => {
-    if (args[0] === "label") return Promise.resolve("");
+    if (args[0] === "label" || args[0] === "api") return Promise.resolve("");
     calls.push(args[1] ?? "");
     if (args[1] === "list") return Promise.resolve("[]");
     if (args[1] === "create") {
@@ -69,7 +69,8 @@ Deno.test("fileUnrelatedIssues links, not refiles, a create that landed despite 
   let lists = 0;
   let creates = 0;
   const gh = (args: string[]): Promise<string> => {
-    if (args[1] === "list") {
+    if (args[0] === "label" || args[0] === "api") return Promise.resolve("");
+    if (args[1] === "list" && args[0] === "issue") {
       lists++;
       return Promise.resolve(
         lists === 1 ? "[]" : JSON.stringify([{
@@ -93,6 +94,7 @@ Deno.test("fileUnrelatedIssues links, not refiles, a create that landed despite 
 Deno.test("fileUnrelatedIssues does not retry a permanent failure", async () => {
   let creates = 0;
   const gh = (args: string[]): Promise<string> => {
+    if (args[0] === "label" || args[0] === "api") return Promise.resolve("");
     if (args[1] === "list") return Promise.resolve("[]");
     creates++;
     return Promise.reject(
