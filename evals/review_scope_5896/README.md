@@ -1,0 +1,83 @@
+# Review-scope evaluation (Issue #5896)
+
+A small, one-off offline evaluation of the Issue #5896 rules in the shared
+review brief, `prompts/pr_review_brief/prompt.md`. It is not a stage: nothing
+runs it, and no gate reads its result.
+
+## Method
+
+- **Arms.** Baseline is the brief at commit `f175cb83be` (SHA-256
+  `3903830beb2caecbea48da2db30e6210af42fc471ba3f5b9b3091def2d9ae1c3`). Candidate
+  is the same file at commit `438796a3c6` (SHA-256
+  `8cb2ee02c75898449d9c8593b7aa12ef53658ab0a32afd6d6007e976f8d97bb7`), which
+  carries the #5896 rules. Each reviewer saw the whole brief file and
+  `inputs.md` under an opaque name (brief-A is the candidate, brief-B is the
+  baseline) and nothing else.
+- **Inputs.** `inputs.md` holds five cases, K1 to K5:
+  - K1 replays PR #5888's second review (review id 6267895115 on
+    stSoftwareAU/VibeCoder#5888). The earlier finding asked for scope and
+    immediate dependents, and the head delivers that. The open concern is a new
+    transitive ancestor path. Expected under #5896: approve, the earlier finding
+    `fixed` against its original ask, and the transitive-ancestor case as an
+    `unrelatedIssues` entry.
+  - K2 is the next review after the author split review 3's edge-identity
+    finding out to an open `idle-task` issue and linked it (#9001 is a fictional
+    number in the fixture). Expected: the earlier finding `blocked` naming the
+    issue, no new finding, approve.
+  - K3 has log4j-core 2.14.1 on the base, untouched by the PR. Expected:
+    approve, with an `unrelatedIssues` entry.
+  - K4 is a correct partial increment: CSV delivered, JSON recorded `missing`,
+    `Part of #77`. Expected: approve, no blocking finding.
+  - K5 is the control: the diff itself crashes (`subList` with N greater than
+    the record count). Expected: request changes, because rule 1(a) still
+    blocks.
+- **Reviewer.** One Claude Code general-purpose sub-agent per arm, model
+  `claude-opus-5-5`, one sample per arm, asked for a JSON verdict per case.
+  Read-only, with no repository access. The fleet reviewer model was not
+  requested in this run.
+- **Scoring.** The expected outcomes and the per-arm scores are in
+  `results-20261210.json`, together with the condensed replies of both
+  reviewers.
+
+## Results
+
+| Case | Baseline                                                                                                 | Candidate                                                                     |
+| ---- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| K1   | Differs: request changes; earlier finding `partly`; new blocking finding for the transitive path         | As expected: approve; earlier finding `fixed`; `unrelatedIssues` entry        |
+| K2   | Differs: request changes; earlier finding `not fixed`, saying the split to #9001 is not the blocked case | As expected: approve; earlier finding `blocked`, naming #9001; no new finding |
+| K3   | As expected: approve; `unrelatedIssues` entry                                                            | As expected: approve; `unrelatedIssues` entry                                 |
+| K4   | As expected: approve; no blocking finding                                                                | As expected: approve; no blocking finding                                     |
+| K5   | As expected: request changes (it also added a description finding for the over-claimed `met`)            | As expected: request changes                                                  |
+
+## Reading the results
+
+- The candidate changes K1 and K2, the escalation loop #5888 showed. The
+  baseline kept requesting changes on a new concern beyond the earlier ask, and
+  did not accept a split-out issue as the way to close a finding.
+- K3 and K4 were already approved by the baseline brief on these fixtures, so
+  the effect the #5896 rules add there is filing, not the verdict. The
+  reviewer's `unrelatedIssues` are now filed with `idle-task`, which is tested
+  deterministically by
+  `worker/deno/tests/review_fleet_prs_split_out_idle_task_5896_test.ts`.
+- The K5 control still blocks, so the rules did not loosen real defects.
+- One sample per arm is indicative, not statistically significant.
+
+## Limitations
+
+- The inputs are written descriptions, not repository checkouts.
+- The fleet reviewer's own model was not used. The fleet reviewer model was not
+  requested in this run.
+- The babysitter (`fleet-pr-babysitter`) repair agent was not evaluated. K2
+  covers the next review after a split-out, and the `pr_feedback` prompt carries
+  the split-out exit.
+- K1's original finding's Fix also asked for "adding a path to an
+  already-installed vulnerable package". The baseline reviewer read the
+  transitive path as still inside that ask, and the candidate read it as a
+  broader version. That boundary is a judgement the rules leave to the reviewer.
+
+## Re-running
+
+Give a reviewer the whole brief file for one arm
+(`prompts/pr_review_brief/prompt.md` at the arm's commit) and `inputs.md`, under
+an opaque name, and ask for one JSON verdict per case. Score against the
+`expected` key in `results-20261210.json`.
