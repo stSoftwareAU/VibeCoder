@@ -26,7 +26,7 @@ turned on only when the PR is actually mergeable, and every merge first passes a
 Every comment ends with a pushed fix or a reasoned reply: feedback that turns
 on a product choice gets the agent's decision with the assumption stated, and
 feedback the agent judges wrong gets a rebuttal. The worker never hands a PR
-back to a person and files no follow-up issue for leftover work (Issue #4304).
+back to a person and files no follow-up issue for the remainder of the issue's own criteria (Issue #4304); work discovered on the way is split out to a new `idle-task` issue (Issue #5896).
 
 ```mermaid
 flowchart TD
@@ -201,15 +201,25 @@ merge until they have a review approval and CI is green.
    review is dismissed only once the run retires it (see **A review is
    dismissed only once the run retires it** below).
 
-#### Every finding ends fixed or rebutted (Issue #2917)
+#### Every finding ends fixed, rebutted or split out (Issues #2917, #5896)
 
 The pr_feedback prompt closes every finding in a `CHANGES_REQUESTED` review one
-of two ways: **fixed** in a commit pushed to the PR branch, or **rebutted** as a
-false positive with the reason recorded in `.pr_response_message`. Recording a
-finding in the PR summary as a "known limitation", "follow-up" or "open
-violation" is not a resolution — the next review raises it again. There is
-no other exit: no finding is handed to a person or to a follow-up issue
-(Issue #4304). When a finding is fixed, the PR summary text that
+of three ways: **fixed** in a commit pushed to the PR branch, **rebutted** as a
+false positive with the reason recorded in `.pr_response_message`, or **split
+out**: the author files a new issue in the same repository (or finds an open
+one that already covers it, after searching), labelled `idle-task` through
+`gh issue create --label idle-task` and never `work-on` or any other reserved
+label, and links it in `.pr_response_message`. The reviewer accepts that link as
+resolving the finding, unless the finding shows the diff itself is wrong,
+unsafe, untested or regresses behaviour, or fails a case an acceptance
+criterion explicitly names; then it must be fixed or rebutted. Split out is for
+discovered work: a new edge case, stricter semantics, hardening beyond the
+criterion's words, or a pre-existing defect. The author still files no issue
+for the remainder of this issue's own criteria (that issue stays open,
+`Part of #N`; Issue #4304). Recording a finding in the PR summary as a "known
+limitation", "follow-up" or "open violation" is not a resolution — the next
+review raises it again — and no finding is handed to a person. When a finding
+is fixed, the PR summary text that
 recorded it as a limitation is deleted in the same push, so the summary stays
 true to the head (per the existing "keep the PR summary true to the head"
 rule). After a verified push to the PR's own head, the worker re-syncs the
@@ -704,15 +714,20 @@ sequenceDiagram
     O-->>W: accepted → no "check the branch" comment
 ```
 
-**Out-of-scope feedback → decide or rebut, never hand back.** Sometimes a
-review comment asks for something that looks too large for one run, or turns
-on a product choice. The pr_feedback prompt's **Decide, Never Hand Back** rule
-has the agent decide such a choice itself, stating the assumption in
+**Out-of-scope feedback → decide, rebut or split out, never hand back.**
+Sometimes a review comment asks for something that looks too large for one run,
+or turns on a product choice. The pr_feedback prompt's **Decide, Never Hand
+Back** rule has the agent decide such a choice itself, stating the assumption in
 `.pr_response_message` so the reviewer can overturn it with one more comment,
-and rebut a request it judges wrong for this PR with the reasons. It never
-asks for `needs-human`, never asks the reviewer to clarify, and never files a
-follow-up issue for leftover work (Issue #4304). The worker still recognises
-an old-style hand-off message naming a follow-up issue, as a defence: the
+and rebut a request it judges wrong for this PR with the reasons. Work
+discovered on the way (a new edge case, stricter semantics, hardening beyond a
+criterion's words, or a pre-existing defect) may instead be **split out** to an
+open `idle-task` issue, linked in `.pr_response_message` as "Split out to #N"
+(Issue #5896). It never asks for `needs-human`, never asks the reviewer to
+clarify, and never files a follow-up issue for the remainder of the issue's own
+criteria (Issue #4304). The prompt asks for "Split out to #N" because the
+escape-hatch detector (`worker/deno/lib/escape_hatch.ts`) still catches
+old-style hand-off wording naming a follow-up issue, as a defence: the
 follow-up must exist and be filed by the worker, a fleet sibling or an
 allowlisted author (Issue #185), and any reserved label on it is stripped. See
 [DESIGN-PRINCIPLES.md → Escape hatch for out-of-scope work](../../DESIGN-PRINCIPLES.md).
@@ -1074,8 +1089,10 @@ flowchart TD
   next cycle re-evaluates (see the dual-layer pre-merge gate above). The merge is
   never forced against a stale branch.
 - **Out-of-scope PR feedback:** The agent decides with the assumption stated,
-  or rebuts with reasons — never a hand-back or a follow-up issue
-  (Issue #4304).
+  rebuts with reasons, or splits work discovered on the way out to an open
+  `idle-task` issue linked as "Split out to #N" (Issue #5896) — never a
+  hand-back, and never a follow-up issue for the remainder of the issue's own
+  criteria (Issue #4304).
 - **No fix and no rebuttal on a request-changes review:** A claimed
   `CHANGES_REQUESTED` review whose run leaves no commit, no working-tree
   change and no `.pr_response_message` is re-run once (in the same worker
