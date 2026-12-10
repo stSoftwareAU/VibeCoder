@@ -21,7 +21,8 @@ work becomes a new issue:
   remainder of the issue's own criteria (rules 5 and 6).
 - `prompts/coding_guidelines/prompt.md` (Stay in scope, Human Escalation),
   `.claude/skills/review-fleet-prs/SKILL.md`, `DESIGN-PRINCIPLES.md`,
-  `docs/workflows/pr-feedback.md` and `CODING-STANDARDS.md` restate the rules.
+  `docs/workflows/pr-feedback.md` (including its **Out-of-scope PR feedback**
+  edge-case bullet) and `CODING-STANDARDS.md` restate the rules.
 - `.claude/skills/review-fleet-prs/scripts/post.ts`: every issue the fleet
   reviewer files from `unrelatedIssues` carries `idle-task`, through
   `guardedLabelArgs`, after `ensureIdleTaskLabel` (shared helper in
@@ -211,7 +212,12 @@ what is found on the way: stop scope creep in review rounds.
 - New `worker/deno/tests/review_scope_split_out_5896_docs_test.ts`:
   section-scoped checks with the live `idle-task` label that each copy states
   the rules, and that "when in doubt, it is a finding" and "These follow-ups
-  carry no label" are gone.
+  carry no label" are gone. Its last case pins the **Out-of-scope PR feedback**
+  bullet in `docs/workflows/pr-feedback.md` "Decision points and exceptions":
+  it allows a split out to an `idle-task` issue ("Split out to #N") and forbids
+  only a follow-up for the remainder of the issue's own criteria. Against the
+  old bullet ("never a hand-back or a follow-up issue") that case failed
+  (observed, then restored); with the new bullet all 9 tests pass.
 - Edited tests:
   - `worker/deno/tests/pr_feedback_finding_resolution_2917_test.ts`: "ends fixed
     or rebutted" became "ends fixed, rebutted or split out" (rule 5 makes the

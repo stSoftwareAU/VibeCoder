@@ -148,3 +148,28 @@ Deno.test("DESIGN-PRINCIPLES unmet-criteria section carries the split-out rules"
     has(text, p, "DESIGN-PRINCIPLES.md 'Unmet acceptance criteria…'");
   }
 });
+
+Deno.test("pr-feedback operator doc edge-case bullet allows split out, not a remainder follow-up", async () => {
+  const exceptions = flat(
+    section(
+      await readRepoDoc("docs/workflows/pr-feedback.md"),
+      "Decision points and exceptions",
+    ),
+  );
+  const bullet = exceptions.split("- **").find((b) =>
+    b.startsWith("Out-of-scope PR feedback:")
+  );
+  assert(
+    bullet,
+    "docs/workflows/pr-feedback.md 'Decision points and exceptions' has no Out-of-scope PR feedback bullet",
+  );
+  const where =
+    "docs/workflows/pr-feedback.md 'Out-of-scope PR feedback' bullet";
+  for (const p of ["split", IDLE, "Split out to #N", "remainder"]) {
+    has(bullet, p, where);
+  }
+  assert(
+    !bullet.toLowerCase().includes("never a hand-back or a follow-up issue"),
+    `${where} must not forbid every follow-up issue`,
+  );
+});

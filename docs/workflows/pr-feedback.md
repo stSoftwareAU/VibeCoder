@@ -1089,8 +1089,10 @@ flowchart TD
   next cycle re-evaluates (see the dual-layer pre-merge gate above). The merge is
   never forced against a stale branch.
 - **Out-of-scope PR feedback:** The agent decides with the assumption stated,
-  or rebuts with reasons — never a hand-back or a follow-up issue
-  (Issue #4304).
+  rebuts with reasons, or splits work discovered on the way out to an open
+  `idle-task` issue linked as "Split out to #N" (Issue #5896) — never a
+  hand-back, and never a follow-up issue for the remainder of the issue's own
+  criteria (Issue #4304).
 - **No fix and no rebuttal on a request-changes review:** A claimed
   `CHANGES_REQUESTED` review whose run leaves no commit, no working-tree
   change and no `.pr_response_message` is re-run once (in the same worker
