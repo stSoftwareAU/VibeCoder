@@ -14,6 +14,12 @@
  *     (`buildContainerLaunchPlan`) decides whether the unselected provider
  *     token file is inside what the container, and so the coding agent, is
  *     given. For `gh`, the mounted hosts file is checked the same way.
+ *   - GitHub App signing key: a key kept under any host directory the plan
+ *     mounts would reach the container (positive controls: the gh
+ *     sub-directory and every other host mount source). Only the credential
+ *     directory's root, and paths outside every mount source, are shown not
+ *     to be given to it, and the plan passes no `GITHUB_APP_*` `--env`. R11
+ *     records that. Not checked on deployed hosts.
  *
  * OPTIONAL LIVE TEST (not enforced in CI)
  *   - That the `agent` account, which runs untrusted repository commands,
@@ -21,13 +27,17 @@
  *     live test. It is skipped (not checked) where sudo or the `agent`
  *     account is absent.
  *
+ * OPTIONAL LIVE TEST: MOUNTED CREDENTIAL FILE OWNERSHIP (not enforced in CI)
+ *   - In a running container, lists the credential mounts (names and metadata
+ *     only; no credential file is ever opened or read) and checks whether the
+ *     files are owned by, and readable by, the coding agent's uid. It is
+ *     skipped (not checked) where the container has no credential mounts.
+ *
  * NOT CLAIMED
  *   - No container is started by the deterministic tests, and no real secret
  *     is read; every credential is synthetic.
  *   - #5879's scoped-token launch and refresh path is not on main, so it is
  *     not verified here.
- *   - The GitHub App signing-key file is not checked on disk, because no
- *     fixture of its in-container location exists.
  *
  * OPTIONAL LIVE TEST: SHARED-FOLDER MOUNTS (not enforced in CI)
  *   - The credential sub-directories reach an Apple container as read-only
@@ -48,10 +58,14 @@
  */
 
 import { assert, assertEquals } from "@std/assert";
-import { buildContainerLaunchPlan } from "../lib/container_launch.ts";
-import { launchInputs } from "./support/container_launch_fixture.ts";
+import {
+  buildContainerLaunchPlan,
+  containerTargetPaths,
+} from "../lib/container_launch.ts";
+import { launchInputs, MANIFEST } from "./support/container_launch_fixture.ts";
 import { readRepoDoc, section } from "./support/markdown_docs.ts";
 import { buildClaudeChildEnv } from "../lib/claude_env.ts";
+import { WORKER_ONLY_SECRET_ENV_VARS } from "../lib/agent_env.ts";
 import { resolveOwnUid } from "../lib/private_cache_dir.ts";
 import {
   mountedHostsPath,
@@ -75,6 +89,12 @@ const APP_KEY = "synthetic-5849-app-signing-key";
 
 /** The marker the THREAT-MODEL rows carry when the exposure is measured. */
 const MEASURED_MARKER = "measured readable (#5849)";
+
+const covers = (source: string, file: string) =>
+  file === source || file.startsWith(source + "/");
+
+const APP_KEY_MARKER = "App signing key not mounted (#5849)";
+const LIVE_MOUNT_MARKER = "live mounts owned by the agent's uid (#5849)";
 
 interface Fixture {
   root: string;
@@ -238,8 +258,6 @@ Deno.test("Issue #5849: the threat model records what the coding agent identity 
     const credentialsDir = `${fixture.home}/${DEFAULT_CREDENTIAL_DIR_SUFFIX}`;
     const plan = buildContainerLaunchPlan(launchInputs(credentialsDir));
     const hostMounts = plan.mounts.filter((mount) => !mount.volume);
-    const covers = (source: string, file: string) =>
-      file === source || file.startsWith(source + "/");
 
     // The container runs everything, worker and coding agent, as the manifest
     // user (the agent is spawned without a uid change; only repository
@@ -296,6 +314,75 @@ Deno.test("Issue #5849: the threat model records what the coding agent identity 
   }
 });
 
+Deno.test("Issue #5849: the threat model records whether the launch plan gives the container the GitHub App signing key", async () => {
+  const fixture = await buildFixture();
+  try {
+    const credentialsDir = `${fixture.home}/${DEFAULT_CREDENTIAL_DIR_SUFFIX}`;
+    // Scope: a key kept under any host directory the plan mounts would reach
+    // the container. Only the credential directory's root (and paths outside
+    // every mount source) is shown not to be given to it.
+    const keyPath = `${credentialsDir}/github-app.pem`;
+    await Deno.writeTextFile(keyPath, APP_KEY, { mode: 0o600 });
+    const plan = buildContainerLaunchPlan(launchInputs(credentialsDir));
+    const hostMounts = plan.mounts.filter((mount) => !mount.volume);
+
+    const keyMounted = hostMounts.some((mount) =>
+      covers(mount.source, keyPath)
+    );
+    const appEnvNames = WORKER_ONLY_SECRET_ENV_VARS.filter((name) =>
+      name.startsWith("GITHUB_APP_")
+    );
+    // Positive control: the live source names the App key variables.
+    assert(appEnvNames.length > 0, "the worker-only list must name App vars");
+    const keyInArgs = plan.runArgs.some((arg) =>
+      appEnvNames.some((name) => arg.startsWith(`${name}=`))
+    );
+    const keyReachable = keyMounted || keyInArgs;
+
+    // Positive control: a key kept inside the mounted gh sub-directory is
+    // covered by a mount.
+    const insideMounted =
+      `${credentialsDir}/${GH_CREDENTIAL_SUBDIR}/github-app.pem`;
+    assert(
+      hostMounts.some((mount) => covers(mount.source, insideMounted)),
+      "a key kept inside a mounted sub-directory would reach the container, " +
+        "so the mount check must cover it",
+    );
+    // The plan mounts other host paths (checkout, logs, config stage, custom
+    // prompts). A key under any of them would reach the container, and none of
+    // them covers the credential-root probe.
+    const otherSources = hostMounts
+      .map((mount) => mount.source)
+      .filter((source) => !covers(credentialsDir, source));
+    assert(otherSources.length > 0, "the plan must mount other host paths");
+    for (const source of otherSources) {
+      assert(
+        !covers(source, keyPath),
+        `mount source ${source} must not cover the credential-root key`,
+      );
+    }
+
+    const threatModel = await readRepoDoc("docs/THREAT-MODEL.md");
+    const lines = section(threatModel, "Residual risks").split("\n");
+    const r11 = lines.find((line) => line.includes("**R11**")) ?? "";
+    assert(r11.length > 0, "the threat model must carry R11");
+
+    assertEquals(
+      r11.includes(APP_KEY_MARKER),
+      !keyReachable,
+      keyReachable
+        ? "the production launch plan gives the container the synthetic " +
+          `App signing key but R11 still records \`${APP_KEY_MARKER}\`; ` +
+          "remove the marker and record the new evidence"
+        : "the production launch plan does not mount or pass the synthetic " +
+          `App signing key but R11 does not record \`${APP_KEY_MARKER}\`; ` +
+          "update the R11 row to match the measurement",
+    );
+  } finally {
+    await Deno.remove(fixture.root, { recursive: true });
+  }
+});
+
 // Where the `agent` account or sudo is absent (CI runners, developer hosts)
 // this is skipped and reported as not checked, never as a pass.
 const AGENT_ACCOUNT = await canRunAsUntrustedUser();
@@ -330,20 +417,38 @@ Deno.test({
 
 const MODES_MARKER = "virtiofs modes not enforced (#5849)";
 
-/** A writable virtiofs share of the running container, if there is one. */
-async function writableVirtiofsShare(): Promise<string | undefined> {
+/** The text of /proc/mounts, or undefined where it cannot be read. */
+async function readMounts(): Promise<string | undefined> {
   // `cat`, not `Deno.readTextFile`: Deno refuses /proc to a runner that holds
   // `--allow-read` without `--allow-all`, so a direct read would always skip.
-  let mounts: string;
   try {
     const result = await run(["cat", "/proc/mounts"], {
       PATH: "/usr/bin:/bin",
     });
-    if (result.code !== 0) return undefined;
-    mounts = result.stdout;
+    return result.code === 0 ? result.stdout : undefined;
   } catch {
     return undefined;
   }
+}
+
+// Read once and shared by the live mount discovery below.
+const MOUNTS_TEXT = await readMounts();
+
+/** The runtime identity every live message carries. */
+function runtimeIdentity(extra: string): string {
+  return [
+    `runtime=${Deno.env.get("VIBE_RUNTIME_KIND") ?? "unknown"}`,
+    `version=${Deno.env.get("VIBE_RUNTIME_VERSION") ?? "unknown"}`,
+    `build=${Deno.env.get("VIBE_BUILD_COMMIT") ?? "unknown"}`,
+    `uid=${resolveOwnUid() ?? "unknown"}`,
+    extra,
+  ].join(" ");
+}
+
+/** A writable virtiofs share of the running container, if there is one. */
+async function writableVirtiofsShare(): Promise<string | undefined> {
+  if (MOUNTS_TEXT === undefined) return undefined;
+  const mounts = MOUNTS_TEXT;
   for (const line of mounts.split("\n")) {
     const [, target, type, options] = line.split(" ");
     if (type !== "virtiofs" || !target) continue;
@@ -383,13 +488,7 @@ Deno.test({
     `Issue #5849 (live, optional): the threat model records whether the agent account can read an owner-only credential on a virtiofs share`,
   ignore: !VIRTIOFS_SHARE,
   fn: async () => {
-    const runtime = [
-      `runtime=${Deno.env.get("VIBE_RUNTIME_KIND") ?? "unknown"}`,
-      `version=${Deno.env.get("VIBE_RUNTIME_VERSION") ?? "unknown"}`,
-      `build=${Deno.env.get("VIBE_BUILD_COMMIT") ?? "unknown"}`,
-      `uid=${resolveOwnUid() ?? "unknown"}`,
-      `share=${VIRTIOFS_SHARE}`,
-    ].join(" ");
+    const runtime = runtimeIdentity(`share=${VIRTIOFS_SHARE}`);
     const env = { PATH: "/usr/bin:/bin" };
     const localRoot = await Deno.makeTempDir({ prefix: "cred-5849-local-" });
     let shared: { dir: string; file: string } | undefined;
@@ -436,6 +535,102 @@ Deno.test({
     } finally {
       if (shared) await Deno.remove(shared.dir, { recursive: true });
       await Deno.remove(localRoot, { recursive: true });
+    }
+  },
+});
+
+const CREDENTIALS_ROOT = containerTargetPaths(MANIFEST).credentials;
+
+/** Mount targets of the running container under the credential root. */
+function credentialMounts(): string[] {
+  if (MOUNTS_TEXT === undefined) return [];
+  const targets = MOUNTS_TEXT.split("\n")
+    .map((line) => line.split(" ")[1])
+    .filter((target): target is string =>
+      target !== undefined && target.startsWith(`${CREDENTIALS_ROOT}/`)
+    );
+  return [...new Set(targets)];
+}
+
+// Empty on CI and developer hosts, where the live test is skipped (not checked).
+const CREDENTIAL_MOUNTS = credentialMounts();
+
+Deno.test({
+  name:
+    `Issue #5849 (live, optional): the credential files mounted in the running container belong to the coding agent's account`,
+  ignore: CREDENTIAL_MOUNTS.length === 0,
+  fn: async () => {
+    // Never opens or reads a credential file: only `Deno.readDir` (names) and
+    // `Deno.lstat` (metadata). Messages carry names and counts, never content.
+    const ownUid = resolveOwnUid();
+    const runtime = runtimeIdentity(`mounts=${CREDENTIAL_MOUNTS.length}`);
+    // Positive control: the account's own uid is known.
+    assert(ownUid !== undefined, `own uid must be resolvable (${runtime})`);
+
+    const readable = new Map<string, string[]>();
+    for (const mount of CREDENTIAL_MOUNTS) {
+      const names: string[] = [];
+      const mountStat = await Deno.lstat(mount);
+      // A mount may be a single file (R9's remediation mounts only the
+      // selected token's file): one entry, named by its basename.
+      const entries: { name: string; path: string }[] = [];
+      if (mountStat.isFile) {
+        entries.push({
+          name: mount.slice(mount.lastIndexOf("/") + 1),
+          path: mount,
+        });
+      } else if (mountStat.isDirectory) {
+        for await (const entry of Deno.readDir(mount)) {
+          if (!entry.isFile) continue;
+          entries.push({ name: entry.name, path: `${mount}/${entry.name}` });
+        }
+      }
+      for (const entry of entries) {
+        const stat = entry.path === mount
+          ? mountStat
+          : await Deno.lstat(entry.path);
+        if (stat.uid === ownUid && ((stat.mode ?? 0) & 0o400) !== 0) {
+          names.push(entry.name);
+        }
+      }
+      readable.set(mount, names.sort());
+    }
+
+    const ghMount = `${CREDENTIALS_ROOT}/${GH_CREDENTIAL_SUBDIR}`;
+    const poolFiles = [...readable]
+      .filter(([mount]) => mount !== ghMount)
+      .flatMap(([, names]) => names)
+      .filter((name) => /^provider(-\d+)?\.env$/.test(name));
+    const poolExposed = poolFiles.length > 1;
+    const ghFiles = readable.get(ghMount) ?? [];
+    const ghExposed = ghFiles.includes(GH_HOSTS_FILE);
+
+    const threatModel = await readRepoDoc("docs/THREAT-MODEL.md");
+    const lines = section(threatModel, "Residual risks").split("\n");
+    const r9 = lines.find((line) => line.includes("**R9**")) ?? "";
+    const r11 = lines.find((line) => line.includes("**R11**")) ?? "";
+
+    // One-directional on purpose: provider pools differ between hosts, so a
+    // host with a single token legitimately shows no exposure while the row
+    // still records the general case. The live marker records one run's
+    // observation and no test checks whether it has gone stale; the
+    // deterministic tripwire guards `measured readable (#5849)` in both
+    // directions.
+    if (poolExposed) {
+      assert(
+        r9.includes(LIVE_MOUNT_MARKER),
+        `${poolFiles.length} provider files readable by the agent's uid ` +
+          `(${poolFiles.join(", ")}) but R9 does not record ` +
+          `\`${LIVE_MOUNT_MARKER}\` (${runtime})`,
+      );
+    }
+    if (ghExposed) {
+      assert(
+        r11.includes(LIVE_MOUNT_MARKER),
+        `${GH_HOSTS_FILE} readable by the agent's uid in ${ghMount} ` +
+          `(files: ${ghFiles.join(", ")}) but R11 does not record ` +
+          `\`${LIVE_MOUNT_MARKER}\` (${runtime})`,
+      );
     }
   },
 });
