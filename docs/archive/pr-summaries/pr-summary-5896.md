@@ -30,8 +30,8 @@ work becomes a new issue:
   claimed at the idle-task tier.
 - `evals/review_scope_5896/`: an offline two-arm evaluation of the brief.
 
-The fleet PR babysitter's repair path is not changed, so the babysitter
-criteria stay open. Part of #5896.
+The fleet PR babysitter's repair path is not changed, so the babysitter criteria
+stay open. Part of #5896.
 
 ## Spec
 
@@ -72,8 +72,8 @@ criteria stay open. Part of #5896.
   configuration.
 - The fleet PR babysitter's repair agent holds an issues-read token
   (`BABYSITTER_AGENT_PERMISSIONS` in `worker/deno/lib/fleet_babysitter_app.ts`)
-  and its dismissal verifier accepts only `fixed`
-  (`judgeFinding` in `worker/deno/lib/babysitter_review_verifier.ts`).
+  and its dismissal verifier accepts only `fixed` (`judgeFinding` in
+  `worker/deno/lib/babysitter_review_verifier.ts`).
 - The eval reviewers and the Spec and Standards reviewers ran on
   `claude-opus-5-5`; an earlier Fable-model dispatch was refused with HTTP 429.
 
@@ -116,16 +116,16 @@ what is found on the way: stop scope creep in review rounds.
   evidence: `evals/review_scope_5896/results-20261210.json` (K1) — reviewer: met
 - **missing** — An eval shows a babysitter round that splits out a finding: an
   issue is filed and linked, and the next review does not raise the finding
-  again — reviewer: missing — reason: K2 covers only the next review accepting
-  a split-out link; the fleet PR babysitter cannot file an issue (issues-read
-  token) and its verifier accepts only `fixed`, so no babysitter round files
-  and links one yet.
+  again — reviewer: missing — reason: K2 covers only the next review accepting a
+  split-out link; the fleet PR babysitter cannot file an issue (issues-read
+  token) and its verifier accepts only `fixed`, so no babysitter round files and
+  links one yet.
 - **partial** — An eval with a pre-existing vulnerable dependency the PR did not
   add (the log4j case) shows the PR approved and an issue filed and queued for
   work — evidence: `evals/review_scope_5896/results-20261210.json` (K3),
-  `worker/deno/tests/review_fleet_prs_split_out_pickup_5896_test.ts` —
-  reviewer: partial — reason: the eval shows approval and the issue entry;
-  filing and queueing are shown by unit tests, not by the eval itself.
+  `worker/deno/tests/review_fleet_prs_split_out_pickup_5896_test.ts` — reviewer:
+  partial — reason: the eval shows approval and the issue entry; filing and
+  queueing are shown by unit tests, not by the eval itself.
 - **partial** — A split-out issue filed by the reviewer or babysitter carries
   `idle-task` (through `guardedLabelArgs`, never `work-on`) and is picked up by
   the worker without a human adding a label — evidence:
@@ -152,8 +152,9 @@ what is found on the way: stop scope creep in review rounds.
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
 - **violation** — tests calling `fileUnrelatedIssues` used the host's shared
-  label cache — evidence: `worker/deno/tests/review_fleet_prs_issue_retry_test.ts:62`
-  — reason: fixed in this diff
+  label cache — evidence:
+  `worker/deno/tests/review_fleet_prs_issue_retry_test.ts:62` — reason: fixed in
+  this diff
 - **violation** — same shared label cache — evidence:
   `worker/deno/tests/review_fleet_prs_unrelated_dedupe_3598_test.ts:119` —
   reason: fixed in this diff
@@ -178,8 +179,8 @@ what is found on the way: stop scope creep in review rounds.
   pickup claim backed by `collect_idle_task_candidates.ts`; failure reasons
   quote the cause; Australian English; commit safety; no test-only members.
   Review-enforced rules checked: drift-test scoping and live values, dummy and
-  "how" tests, re-implemented helpers, edited expectations still failing
-  without their rule.
+  "how" tests, re-implemented helpers, edited expectations still failing without
+  their rule.
 
 ## Test Plan
 
@@ -204,20 +205,19 @@ what is found on the way: stop scope creep in review rounds.
 - Edited tests:
   - `worker/deno/tests/pr_feedback_finding_resolution_2917_test.ts`: "ends fixed
     or rebutted" became "ends fixed, rebutted or split out" (rule 5 makes the
-    old text untrue); every other pin kept; the `gh issue create --label`
-    and `.pr_response_message` link pins are scoped to the rule's own
-    paragraph.
+    old text untrue); every other pin kept; the `gh issue create --label` and
+    `.pr_response_message` link pins are scoped to the rule's own paragraph.
   - `worker/deno/tests/pr_feedback_title_not_rebuilt_5239_docs_test.ts` and
     `worker/deno/tests/unmet_criteria_gate_test.ts`: section title updated to
     the renamed heading; assertions unchanged.
-  - `worker/deno/tests/pr_review_brief_shared_3395_test.ts`: "Every `partial`
-    or `missing` entry" (rule 4 makes it untrue) now pins "The one blocking
+  - `worker/deno/tests/pr_review_brief_shared_3395_test.ts`: "Every `partial` or
+    `missing` entry" (rule 4 makes it untrue) now pins "The one blocking
     **finding** is on the PR description"; the SKILL.md assertions are kept.
   - `worker/deno/tests/review_fleet_prs_issue_retry_test.ts` and
     `worker/deno/tests/review_fleet_prs_unrelated_dedupe_3598_test.ts`: fakes
     answer the label helper's calls and each call uses a private label cache
     directory; retry and dedupe assertions unchanged.
-- On the final head: the ten changed and directly related test files passed
-  (65 passed, 0 failed).
-- `./quality.sh` passed on the final code head `b3ab2df2fe` with this summary
-  in the tree: every stage passed, config integration and checkov skipped.
+- On the final head: the ten changed and directly related test files passed (65
+  passed, 0 failed).
+- `./quality.sh` passed on the final code head `b3ab2df2fe` with this summary in
+  the tree: every stage passed, config integration and checkov skipped.
