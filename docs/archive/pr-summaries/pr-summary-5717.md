@@ -197,9 +197,13 @@ flowchart TD
   - The fixture's advisory record now carries `cve_id: null`, as the real API
     always does.
   - The no-fix dedup test's full body gains the `- CVE id: none assigned …`
-    line, so the `First seen` index moves from 8 to 9. The marker is now
-    compared exactly, using the body's own first-seen date. The first-seen check
-    is now stricter (`YYYY-MM-DD`), and every other line it asserted is kept.
+    line, so the `First seen` index moves from 8 to 9. Line 9 must match
+    `^- First seen: (\d{4}-\d{2}-\d{2})$` in full, so the label is still checked
+    and the date check is stricter than the old
+    `startsWith("- First seen: 20")`. The captured date is then used to compare
+    the marker exactly and to expect `- First seen: <date>` in the full body.
+    Every other line it asserted is kept. Red-checked: changing the label to
+    `- Xirst seen:` in `advisoryTrackingIssues` makes this test fail.
   - The three lookup-failure cases (404, no `first_patched_version`, another id)
     expect the reworded note "…so the advisory's aliases and fix cannot be
     verified". Their exit-code, state and unchanged-issue assertions are kept.

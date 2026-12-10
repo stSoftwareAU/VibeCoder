@@ -201,7 +201,9 @@ Deno.test({
       assertEquals(issue.title, TITLE);
       assertEquals(issue.state, "open");
       const lines = issue.body.split("\n");
-      const first = lines[9]!.slice("- First seen: ".length);
+      const firstSeen = /^- First seen: (\d{4}-\d{2}-\d{2})$/.exec(lines[9]!);
+      assert(firstSeen, lines[9]);
+      const first = firstSeen[1]!;
       assertEquals(lines[0], marker("deferred", first));
       assertEquals(lines.slice(1), [
         "- Advisory aliases: GHSA-xvch-5gv4-984h",
@@ -212,12 +214,10 @@ Deno.test({
         "- Advisory: https://github.com/advisories/GHSA-xvch-5gv4-984h",
         "- CVE id: none assigned in the GitHub advisory database",
         "- Fix suitability: deferred: npm audit found no fix it can apply to the current tree; a patched release may still exist behind the version range of a parent package (a tracked risk; pull requests keep passing while exposure is unchanged)",
-        lines[9]!,
+        `- First seen: ${first}`,
         "- Next review: every scheduled run of this workflow",
         "- Remediation deadline: none defined by this workflow",
       ]);
-      assert(/^\d{4}-\d{2}-\d{2}$/.test(first), first);
-
       const again = await env.run(noFix);
       assertEquals(again.code, 0, again.stderr);
       assertEquals(await env.issues(), issues);
