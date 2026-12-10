@@ -109,8 +109,7 @@ flowchart TD
   fixed version (the advisory-named, published, non-deprecated, compatible
   release) is now recorded in the actionable issue's fix note, but CVE aliases,
   exposure, fix-availability date and a public/private split are not recorded
-  for npm, and the Dependabot feed still files its own
-  issues.
+  for npm, and the Dependabot feed still files its own issues.
 - **partial** — No available fix: report and create/update tracked issue, keep
   it open, defer repair execution with a recheck date — evidence:
   `worker/deno/tests/npm_audit_track_5717_test.ts` — reviewer: partial — reason:
