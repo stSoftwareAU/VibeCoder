@@ -1394,13 +1394,21 @@ ${CHECKOUT_NO_CREDENTIALS}
           node-version: "lts/*"
       # An advisory is tracked by marker "vibe-advisory-track" on the first
       # line of one open issue per advisory and package. A repeated run
-      # updates that issue (never a second one), a fix npm audit reports as
-      # semver-compatible promotes it to actionable, a duplicate is closed,
-      # and an advisory no longer found closes its issue. A failed or
-      # unreadable scan changes nothing. The scan is lockfile-only, so no
-      # install is needed. A semver-major or absent fix is deferred; an
-      # unreadable fix availability is unknown: the issue is created, an
-      # existing one is left as it is, and the run fails.
+      # updates that issue (never a second one), a suitable fix promotes it to
+      # actionable, a duplicate is closed, and an advisory no longer found
+      # closes its issue. A failed or unreadable scan changes nothing. The
+      # scan is lockfile-only, so no install is needed. An issue is actionable
+      # only when npm audit reports a semver-compatible fix that moves the
+      # vulnerable package itself and a patched version the advisory names (the
+      # GitHub advisory database) is published and not deprecated (npm
+      # registry) and is semver-compatible with every affected resolved
+      # version. An advisory-named fix is not held back by the minimum
+      # dependency age (Issue #5878). A semver-major or absent fix, a fix that
+      # moves only another package (a release no advisory names, whose age
+      # this workflow cannot judge), or an advisory with no suitable published
+      # patched version is deferred; an unreadable fix availability, or an
+      # advisory or registry lookup that does not answer, is unknown: the
+      # issue is created, an existing one is left as it is, and the run fails.
       - name: Track advisories
         env:
           GH_TOKEN: \${{ github.token }}
@@ -1437,14 +1445,13 @@ ${CHECKOUT_NO_CREDENTIALS}
               def okver: safe("^[0-9A-Za-z.+-]{1,64}$");
               def oksev: . as $s | ["info", "low", "moderate", "high", "critical"] | any(. == $s);
               def okrange: safe("^[0-9A-Za-z.<>=|*^~ -]{1,200}$");
-              def fixtail: "this workflow checks neither the age of the release nor whether the advisory names it as the fix; the repair adopts straight away a non-yanked release that the advisory names as its fix, verified through quarantine_exemption.ts (Issue #5878), and selects any other moved version only outside the minimum dependency age of the repository, so the issue stays open until a fresh scan of the default branch no longer reports it";
               def fixof:
                 if . == true then
-                  {state: "actionable", lead: "", note: ("npm audit reports a compatible fix (npm audit fix); " + fixtail)}
+                  {state: "candidate", moved: null, note: "npm audit reports a compatible fix (npm audit fix)"}
                 elif . == false then
                   {state: "deferred", note: "npm audit found no fix it can apply to the current tree; a patched release may still exist behind the version range of a parent package"}
                 elif type == "object" and (.name | okname) and (.version | okver) and .isSemVerMajor == false then
-                  {state: "actionable", lead: "", note: ("npm audit reports a compatible fix, updating " + .name + " to " + .version + "; " + fixtail)}
+                  {state: "candidate", moved: {name: .name, version: .version}, note: ("npm audit reports a compatible fix, updating " + .name + " to " + .version)}
                 elif type == "object" and (.name | okname) and (.version | okver) and .isSemVerMajor == true then
                   {state: "deferred", note: ("the only fix npm audit reports, updating " + .name + " to " + .version + ", is a semver-major update, so it is not a compatible fix")}
                 else
@@ -1479,10 +1486,63 @@ ${CHECKOUT_NO_CREDENTIALS}
             echo "::error::an npm audit value is not safe to write into an issue; no tracking issue was changed" >&2
             exit 1
           fi
+          # The patched versions each advisory names, from the GitHub advisory
+          # database, for every advisory whose fix npm audit reports as
+          # compatible and which moves the vulnerable package itself. An
+          # advisory that does not answer or is unreadable has no entry, so
+          # its fix is unknown.
+          advisories='{}'
+          for id in $(printf '%s' "$groups" | jq -r '[.[] | select(.fix.state == "candidate" and (.fix.moved == null or .fix.moved.name == .name)) | .id] | unique[]'); do
+            if list="$(gh api "advisories/$id" |
+                jq -ce --arg id "$id" 'if .ghsa_id == $id and (.vulnerabilities | type == "array") and all(.vulnerabilities[]; (.package.name | type == "string") and (.package.ecosystem | type == "string") and has("first_patched_version") and (.first_patched_version == null or (.first_patched_version | type == "string"))) then [.vulnerabilities[] | select(.package.ecosystem == "npm") | {name: (.package.name | ascii_downcase), patched: .first_patched_version}] else error("unreadable advisory") end')"; then
+              advisories="$(printf '%s' "$advisories" | jq -c --arg i "$id" --argjson l "$list" '.[$i] = $l')"
+            else
+              echo "::warning::the GitHub advisory database gave no readable record of $id; its fix is unknown" >&2
+            fi
+          done
+          # Published, non-deprecated versions of each package whose advisory
+          # names a patched version, from the npm registry (abbreviated
+          # metadata). A package whose registry does not answer or is
+          # unreadable has no entry, so its fix is unknown.
+          registry='{}'
+          for pkg in $(printf '%s' "$groups" | jq -r --argjson adv "$advisories" '[.[] | select(.fix.state == "candidate" and (.fix.moved == null or .fix.moved.name == .name)) | . as $g | select(($adv[$g.id] // []) | any(.name == $g.name and .patched != null)) | .name] | unique[]'); do
+            if list="$(curl --fail --silent --show-error --location --max-time 30 --header "Accept: application/vnd.npm.install-v1+json" "https://registry.npmjs.org/\${pkg//\\//%2F}" |
+                jq -ce 'if (.versions | type == "object" and length > 0) and all(.versions[]; ((.deprecated // "") | type) == "string") then [.versions | to_entries[] | select((.value.deprecated // "") == "") | .key] else error("unreadable registry") end')"; then
+              registry="$(printf '%s' "$registry" | jq -c --arg p "$pkg" --argjson l "$list" '.[$p] = $l')"
+            else
+              echo "::warning::the npm registry gave no readable versions of $pkg; its fix is unknown" >&2
+            fi
+          done
+          groups="$(printf '%s' "$groups" | jq -c --argjson adv "$advisories" --argjson registry "$registry" '
+            def ver: if type == "string" and test("^[0-9]{1,9}\\\\.[0-9]{1,9}\\\\.[0-9]{1,9}$") then split(".") | map(tonumber) else null end;
+            def compat($a; $c): if $a[0] > 0 then $c[0] == $a[0]
+              elif $a[1] > 0 then $c[0] == 0 and $c[1] == $a[1] else $c == $a end;
+            def assess:
+              if .fix.state != "candidate" then .fix
+              elif .fix.moved != null and .fix.moved.name != .name then
+                {state: "deferred", note: (.fix.note + ", a release that no advisory names and whose age this workflow cannot judge, so it is not adopted until npm audit reports a fix that moves " + .name + " itself")}
+              elif $adv[.id] == null then {state: "unknown", note: "the GitHub advisory database did not answer, so no fix can be verified"}
+              else . as $g
+                | ([$adv[$g.id][] | select(.name == $g.name)]) as $e
+                | ([$e[].patched | select(. != null)]) as $patched
+                | if ($e | length) == 0 then {state: "unknown", note: "the advisory lists no npm package named " + $g.name}
+                  elif ($patched | length) == 0 then {state: "deferred", note: ($g.fix.note + ", but the advisory names no patched version, so there is no fix to adopt yet")}
+                  elif (($patched | all(.[]; ver != null)) and ($g.versions | all(.[]; ver != null)) | not) then {state: "unknown", note: "a patched version or an affected version is not one this workflow can read"}
+                  elif $registry[$g.name] == null then {state: "unknown", note: "the npm registry did not answer, so no fix can be verified"}
+                  else
+                    [$g.versions[] | (ver) as $av
+                      | [$patched[] | . as $p | (ver) as $pv
+                        | select($pv > $av and compat($av; $pv) and ($registry[$g.name] | any(. == $p)))]] as $per
+                    | if all($per[]; length > 0)
+                      then {state: "actionable", note: ($g.fix.note + "; " + ([$per[] | max_by(ver)] | unique | join(", ")) + " is a patched version the advisory names, published, not deprecated and semver-compatible with every affected resolved version, so the repair adopts it straight away without waiting for the minimum dependency age (Issue #5878); the issue stays open until a fresh scan of the default branch no longer reports it")}
+                      else {state: "deferred", note: ($g.fix.note + ", but no published, non-deprecated patched version the advisory names is semver-compatible with every affected resolved version")} end
+                  end
+              end;
+            map(. + {fix: assess})')"
 ${
     advisoryTrackingIssues(
       "npm",
-      "npm audit now reports a fix for this advisory. Adopt straight away a non-yanked release that the advisory names as its fix, verified through quarantine_exemption.ts (Issue #5878); select any other version only outside the repository's minimum dependency age, and confirm it is compatible and not deprecated.",
+      "npm audit now reports a fix for this advisory, and a patched version the advisory names is published and not deprecated. Adopt straight away a non-yanked release that the advisory names as its fix, verified through quarantine_exemption.ts (Issue #5878), and confirm it is compatible.",
     )
   }
 `,

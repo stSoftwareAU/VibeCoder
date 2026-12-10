@@ -5,11 +5,16 @@
 // rendered "Track advisories" step under bash with a fake `npm` that mirrors
 // the documented `npm audit` contract (exit 0 for no findings, 1 for findings,
 // anything else a failure; it needs an existing lockfile, else `npm error code
-// ENOLOCK` and a non-zero exit) and the stateful fake `gh` and harness shared
-// with the Cargo tracking tests. The audit fixtures are verbatim npm 12.2.1
-// output. Contract sources:
+// ENOLOCK` and a non-zero exit), a fake `curl` serving the npm registry's
+// abbreviated metadata and the stateful fake `gh` (issues, and the
+// `advisories/<id>` REST read) and harness shared with the Cargo tracking
+// tests. The audit fixtures are verbatim npm 12.2.1 output; the advisory and
+// registry records are synthetic, shaped as the documented responses. Contract
+// sources:
 //   https://docs.npmjs.com/cli/v11/commands/npm-audit
 //   https://github.com/npm/cli/blob/latest/docs/lib/content/commands/npm-audit.md
+//   https://docs.github.com/en/rest/security-advisories/global-advisories
+//   https://github.com/npm/registry/blob/main/docs/responses/package-metadata.md
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { parse } from "@std/yaml/parse";
@@ -75,14 +80,89 @@ cat "$dir/audit.json"
 exit "$(cat "$dir/audit.exit")"
 `;
 
+/** A `curl` that serves the registry's abbreviated metadata, as asked for. */
+const FAKE_CURL = `#!/usr/bin/env bash
+dir="$(dirname "$(dirname "$0")")"
+url="\${@: -1}"
+case "$url" in https://registry.npmjs.org/*) ;; *) echo "curl: unexpected url" >&2; exit 1;; esac
+case "$*" in *"Accept: application/vnd.npm.install-v1+json"*) ;; *) echo "curl: abbreviated metadata not requested" >&2; exit 1;; esac
+file="$dir/registry/\${url#https://registry.npmjs.org/}"
+[ -f "$file" ] || exit 22
+cat "$file"
+`;
+
+/** One vulnerable-package entry of a GitHub global advisory. */
+type Vuln = {
+  ecosystem?: string;
+  name: string;
+  patched: string | null;
+};
+
+const MINIMIST_VULNS: Vuln[] = [
+  { name: "minimist", patched: "0.2.4" },
+  { name: "minimist", patched: "1.2.6" },
+];
+const MINIMIST_VERSIONS: [string, string?][] = [
+  ["1.2.5"],
+  ["1.2.6"],
+  ["1.2.8"],
+];
+
 class Env extends TrackHarness {
   static async createEnv(): Promise<Env> {
     const tmp = await TrackHarness.setup({
       prefix: "npm-track-5717-",
       script: trackScript(),
-      tools: { npm: FAKE_NPM },
+      dirs: ["advisories", "registry"],
+      tools: { npm: FAKE_NPM, curl: FAKE_CURL },
     });
-    return new Env(tmp, trackScript());
+    const env = new Env(tmp, trackScript());
+    await env.advisory("GHSA-xvch-5gv4-984h", MINIMIST_VULNS);
+    await env.publish("minimist", MINIMIST_VERSIONS);
+    return env;
+  }
+
+  /** Serves a global advisory; no vulnerabilities removes it (a 404). */
+  async advisory(
+    id: string,
+    vulns: Vuln[] | null,
+    mutate: (record: Fixture) => void = () => {},
+  ): Promise<void> {
+    const file = `${this.tmp}/advisories/${id}.json`;
+    if (!vulns) return await Deno.remove(file).catch(() => {});
+    const record = {
+      ghsa_id: id,
+      vulnerabilities: vulns.map((v) => ({
+        package: { ecosystem: v.ecosystem ?? "npm", name: v.name },
+        vulnerable_version_range: "< 99.0.0",
+        first_patched_version: v.patched,
+      })),
+    };
+    mutate(record);
+    await Deno.writeTextFile(file, JSON.stringify(record));
+  }
+
+  /**
+   * Publishes a package's versions in the abbreviated metadata, each with an
+   * optional deprecation message; no versions removes the package.
+   */
+  async publish(
+    name: string,
+    versions: [string, string?][] | null,
+  ): Promise<void> {
+    const file = `${this.tmp}/registry/${name.replace("/", "%2F")}`;
+    if (!versions) return await Deno.remove(file).catch(() => {});
+    await Deno.writeTextFile(
+      file,
+      JSON.stringify({
+        name,
+        versions: Object.fromEntries(versions.map(([v, deprecated]) => [v, {
+          name,
+          version: v,
+          ...(deprecated === undefined ? {} : { deprecated }),
+        }])),
+      }),
+    );
   }
 
   run(a: Audit) {
@@ -161,12 +241,12 @@ Deno.test({
       assertStringIncludes(issue.body, `${MARKER_START}actionable"`);
       assertStringIncludes(
         issue.body,
-        "- Fix suitability: npm audit reports a compatible fix, updating minimist to 1.2.8; this workflow checks neither the age of the release nor whether the advisory names it as the fix; the repair adopts straight away a non-yanked release that the advisory names as its fix, verified through quarantine_exemption.ts (Issue #5878), and selects any other moved version only outside the minimum dependency age of the repository, so the issue stays open until a fresh scan of the default branch no longer reports it",
+        "- Fix suitability: suitable: npm audit reports a compatible fix, updating minimist to 1.2.8; 1.2.6 is a patched version the advisory names, published, not deprecated and semver-compatible with every affected resolved version, so the repair adopts it straight away without waiting for the minimum dependency age (Issue #5878); the issue stays open until a fresh scan of the default branch no longer reports it",
       );
       assertEquals(issue.comments.length, 1);
       assertStringIncludes(
         issue.comments[0]!,
-        "npm audit now reports a fix for this advisory. Adopt straight away a non-yanked release that the advisory names as its fix, verified through quarantine_exemption.ts (Issue #5878); select any other version only outside the repository's minimum dependency age, and confirm it is compatible and not deprecated.",
+        "npm audit now reports a fix for this advisory, and a patched version the advisory names is published and not deprecated. Adopt straight away a non-yanked release that the advisory names as its fix, verified through quarantine_exemption.ts (Issue #5878), and confirm it is compatible.",
       );
       assertEquals(
         issue.body.includes("not held back by the minimum dependency age"),
@@ -189,7 +269,7 @@ Deno.test({
       assertStringIncludes(issue!.body, `${MARKER_START}actionable"`);
       assertStringIncludes(
         issue!.body,
-        "- Fix suitability: npm audit reports a compatible fix (npm audit fix); this workflow checks neither the age of the release nor whether the advisory names it as the fix; the repair adopts straight away a non-yanked release that the advisory names as its fix, verified through quarantine_exemption.ts (Issue #5878), and selects any other moved version only outside the minimum dependency age of the repository, so the issue stays open until a fresh scan of the default branch no longer reports it",
+        "- Fix suitability: suitable: npm audit reports a compatible fix (npm audit fix); 1.2.6 is a patched version the advisory names, published, not deprecated and semver-compatible with every affected resolved version, so the repair adopts it straight away without waiting for the minimum dependency age (Issue #5878); the issue stays open until a fresh scan of the default branch no longer reports it",
       );
     });
     await withEnv(async (env) => {
@@ -240,6 +320,15 @@ Deno.test({
     "Issue #5717: several npm advisories get one issue per advisory and package",
   fn: () =>
     withEnv(async (env) => {
+      for (
+        const id of [
+          "GHSA-29mw-wpgm-hmr9",
+          "GHSA-35jh-r3h4-6jhm",
+          "GHSA-r5fr-rjxr-66jc",
+          "GHSA-xxjr-mmjv-4gpg",
+        ]
+      ) await env.advisory(id, [{ name: "lodash", patched: "4.17.21" }]);
+      await env.publish("lodash", [["4.17.20"], ["4.17.21"], ["4.18.1"]]);
       const r = await env.run({
         json: fx("lodash_minimist.audit.json"),
         exit: 1,
@@ -388,6 +477,164 @@ Deno.test({
           "an npm audit value is not safe to write into an issue",
         );
         assertEquals(await env.issues(), [], label);
+      });
+    }
+  },
+});
+
+/** The one issue's state marker value, and how many comments it has. */
+async function stateOf(env: Env): Promise<[string, number]> {
+  const [issue] = await env.issues();
+  const m = issue!.body.match(/ state="([^"]*)" /);
+  return [m![1]!, issue!.comments.length];
+}
+
+Deno.test({
+  name:
+    "Issue #5717: a fix that moves only a parent no advisory names stays deferred with no promotion",
+  fn: async () => {
+    const parent = withFix({
+      name: "bar",
+      version: "2.0.1",
+      isSemVerMajor: false,
+    });
+    await withEnv(async (env) => {
+      // Positive control: the same advisory and registry promote a fix that
+      // moves the vulnerable package itself.
+      assertEquals((await env.run(MINIMIST)).code, 0);
+      assertEquals(await stateOf(env), ["actionable", 0]);
+    });
+    await withEnv(async (env) => {
+      assertEquals((await env.run(withFix(false))).code, 0);
+      assertEquals((await env.run(parent)).code, 0);
+      assertEquals(await stateOf(env), ["deferred", 0]);
+      const [issue] = await env.issues();
+      assertStringIncludes(
+        issue!.body,
+        "- Fix suitability: deferred: npm audit reports a compatible fix, updating bar to 2.0.1, a release that no advisory names and whose age this workflow cannot judge, so it is not adopted until npm audit reports a fix that moves minimist itself (a tracked risk; pull requests keep passing while exposure is unchanged)",
+      );
+    });
+  },
+});
+
+Deno.test({
+  name:
+    "Issue #5717: a patched version that is not published, is deprecated or is incompatible is deferred",
+  fn: async () => {
+    const cases: [string, (env: Env) => Promise<void>, string][] = [
+      [
+        "not published",
+        (env) => env.publish("minimist", [["1.2.5"], ["1.2.8"]]),
+        "no published, non-deprecated patched version the advisory names is semver-compatible",
+      ],
+      [
+        "deprecated",
+        (env) =>
+          env.publish("minimist", [["1.2.5"], ["1.2.6", "do not use"], [
+            "1.2.8",
+          ]]),
+        "no published, non-deprecated patched version the advisory names is semver-compatible",
+      ],
+      [
+        "another major",
+        (env) =>
+          env.advisory("GHSA-xvch-5gv4-984h", [{
+            name: "minimist",
+            patched: "2.0.0",
+          }]).then(() => env.publish("minimist", [["1.2.5"], ["2.0.0"]])),
+        "no published, non-deprecated patched version the advisory names is semver-compatible",
+      ],
+      [
+        "no patched version",
+        (env) =>
+          env.advisory("GHSA-xvch-5gv4-984h", [{
+            name: "minimist",
+            patched: null,
+          }]),
+        "but the advisory names no patched version, so there is no fix to adopt yet",
+      ],
+    ];
+    for (const [label, arrange, note] of cases) {
+      await withEnv(async (env) => {
+        await arrange(env);
+        const r = await env.run(MINIMIST);
+        assertEquals(r.code, 0, `${label}: ${r.stderr}`);
+        assertEquals(await stateOf(env), ["deferred", 0], label);
+        assertStringIncludes((await env.issues())[0]!.body, note);
+      });
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "Issue #5717: an advisory or registry lookup that cannot answer is unknown, fails the run and leaves an existing issue as it is",
+  fn: async () => {
+    const cases: [string, (env: Env) => Promise<void>, string][] = [
+      [
+        "advisory 404",
+        (env) => env.advisory("GHSA-xvch-5gv4-984h", null),
+        "the GitHub advisory database did not answer, so no fix can be verified",
+      ],
+      [
+        "advisory without first_patched_version",
+        (env) =>
+          env.advisory("GHSA-xvch-5gv4-984h", MINIMIST_VULNS, (r) => {
+            for (const v of r.vulnerabilities) delete v.first_patched_version;
+          }),
+        "the GitHub advisory database did not answer, so no fix can be verified",
+      ],
+      [
+        "advisory for another id",
+        (env) =>
+          env.advisory("GHSA-xvch-5gv4-984h", MINIMIST_VULNS, (r) => {
+            r.ghsa_id = "GHSA-aaaa-bbbb-cccc";
+          }),
+        "the GitHub advisory database did not answer, so no fix can be verified",
+      ],
+      [
+        "advisory lists another ecosystem only",
+        (env) =>
+          env.advisory("GHSA-xvch-5gv4-984h", [{
+            ecosystem: "pip",
+            name: "minimist",
+            patched: "1.2.6",
+          }]),
+        "the advisory lists no npm package named minimist",
+      ],
+      [
+        "unreadable patched version",
+        (env) =>
+          env.advisory("GHSA-xvch-5gv4-984h", [{
+            name: "minimist",
+            patched: "1.2.6-beta.1",
+          }]),
+        "a patched version or an affected version is not one this workflow can read",
+      ],
+      [
+        "registry 404",
+        (env) => env.publish("minimist", null),
+        "the npm registry did not answer, so no fix can be verified",
+      ],
+    ];
+    for (const [label, arrange, note] of cases) {
+      await withEnv(async (env) => {
+        await arrange(env);
+        const r = await env.run(MINIMIST);
+        assertEquals(r.code, 1, label);
+        assertStringIncludes(
+          r.stderr,
+          "the fix for an advisory could not be determined",
+        );
+        assertEquals(await stateOf(env), ["unknown", 0], label);
+        assertStringIncludes((await env.issues())[0]!.body, note);
+      });
+      await withEnv(async (env) => {
+        assertEquals((await env.run(withFix(false))).code, 0);
+        const before = await env.issues();
+        await arrange(env);
+        assertEquals((await env.run(MINIMIST)).code, 1, label);
+        assertEquals(await env.issues(), before, label);
       });
     }
   },

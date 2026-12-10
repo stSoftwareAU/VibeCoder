@@ -29,23 +29,32 @@ Several criteria stay partial (see below). Part of #5717.
 - Criterion 2/3 asks that exposure a PR passes as unchanged is still tracked;
   npm fleet repositories had no tracker. Extending the existing Cargo tracker,
   rather than writing a second one, keeps one owner for the reconciliation.
-- The fix state comes from npm audit's structured `fixAvailable` field, not from
-  free text.
+- The fix state starts from npm audit's structured `fixAvailable` field, not
+  from free text, and an npm-reported fix is promoted only after its suitability
+  is checked, as the Cargo job checks the crates.io index (PR #5898 review).
 
 ### Essential Design Decisions
 
-- `fixAvailable: true`, or a fix object that is not semver-major, is
-  `actionable`; a semver-major-only fix or `false` is `deferred`; anything else
-  is `unknown`, which fails the run and never promotes or edits an existing
-  issue.
-- npm audit shows neither a release's age nor whether the advisory names it, so
-  an npm actionable issue says this workflow checks neither. The issue body and
-  the promotion comment then state the canonical #5878 rule from `SECURITY.md`:
-  the repair adopts straight away a non-yanked release that the advisory names
-  as its fix, verified through `quarantine_exemption.ts`, and selects any other
-  moved version only outside the repository's minimum dependency age. The job
-  itself does not apply the exemption. `false` is worded as "npm audit found no
-  fix it can apply to the current tree", not as "no fix exists".
+- `fixAvailable: true`, or a fix object that is not semver-major, is only a
+  candidate. It is `actionable` only when it moves the vulnerable package itself
+  (or is `true`) **and** a patched version the advisory names
+  (`gh api advisories/<GHSA>`, `first_patched_version`, npm entries for that
+  package) is published and not deprecated in the npm registry (abbreviated
+  metadata) and is semver-compatible with every affected resolved version, with
+  the same compatibility rule as the Cargo job. It is `deferred` when the
+  candidate moves only another package (a parent release no advisory names,
+  whose age the workflow cannot read: unknown evidence grants no exemption), the
+  advisory names no patched version, or no named patched version is published,
+  non-deprecated and compatible. It is `unknown` (the run fails; an existing
+  issue is left as it is) when the advisory or registry lookup does not answer,
+  is unreadable, or names a version the workflow cannot read. A
+  semver-major-only fix or `false` stays `deferred`; an unreadable
+  `fixAvailable` stays `unknown`.
+- An actionable npm issue states that the repair adopts the advisory-named
+  release straight away, without waiting for the minimum dependency age (the
+  #5878 rule in `SECURITY.md`); the job does not apply the exemption itself.
+  `false` is worded as "npm audit found no fix it can apply to the current
+  tree", not as "no fix exists".
 - Every value written into an issue (GHSA id, package, versions, severity,
   range) is allow-listed first; a value outside it fails the run and changes no
   issue.
@@ -75,8 +84,11 @@ Backend workflow-template, test and docs change; no UI files.
 flowchart TD
     S[schedule] --> T["track job: npm audit --json --package-lock-only"]
     T -->|"exit not 0/1, unreadable, unsafe value, no lockfile"| F["fail; no issue changed"]
-    T --> G["groups per GHSA + package<br/>fix from fixAvailable"]
-    G --> R["advisoryTrackingIssues('npm', ...)<br/>shared with cargo-audit"]
+    T --> G["groups per GHSA + package<br/>candidate fix from fixAvailable"]
+    G --> L["advisory lookup (gh api) + npm registry lookup"]
+    L -->|"no answer: unknown, run fails"| R
+    L -->|"suitable: actionable; none yet: deferred"| R
+    R["advisoryTrackingIssues('npm', ...)<br/>shared with cargo-audit"]
     R --> I["create / update / promote / close-duplicate / close-resolved"]
 ```
 
@@ -109,12 +121,12 @@ flowchart TD
   permissions are tested for npm; cross-feed aliases, concurrent filing,
   deadline transition and fleet-repository demonstration are not.
 - **partial** — A published patched version is not necessarily a suitable fix —
-  evidence: `worker/deno/lib/workflow_definitions.ts` — reviewer: missing —
-  reason: the reviewer found the npm job called a fix "suitable" without an age
-  check. The wording now says this workflow checks neither age nor
-  advisory-naming, and states the #5878 selection rule for the repair. npm still
-  records no publication time or earliest eligibility, and no too-young test
-  exists.
+  evidence: `worker/deno/tests/npm_audit_track_5717_test.ts` — reviewer: missing
+  — reason: the npm job now promotes only when an advisory-named patched version
+  is published, non-deprecated and compatible, defers a fix that moves only a
+  parent release no advisory names, and records unknown when a lookup fails (PR
+  #5898 review). npm still records no publication time or earliest eligibility
+  for a deferred parent release.
 - **missing** — First reconcile the standards and agree any numerical
   remediation deadlines with the owner — reviewer: missing — reason: no owner
   comment sets a deadline, and none is invented.
@@ -163,14 +175,24 @@ flowchart TD
 - New `worker/deno/tests/npm_audit_track_5717_test.ts`: runs the rendered npm
   `Track advisories` step under bash with a fake `npm` (refuses without
   `package-lock.json`, mirrors npm's documented exit contract) and the shared
-  fake `gh`. Covers no-fix creation and dedup, promotion of the same issue with
-  one comment, `fixAvailable: true`, semver-major, unknown fix, several
-  advisories, closing a resolved advisory and a duplicate, failed scan, registry
-  error, missing lockfile or manifest, and the allow-list refusals for an unsafe
-  range, GHSA id, version and severity (each asserting the refusal message, with
-  the unmodified fixture as the positive control). The promotion and
-  `fixAvailable: true` tests pin the full issue-body and promotion-comment text
-  that states the #5878 rule.
+  fake `gh` (issues, and `gh api advisories/<id>`) and a fake `curl` serving the
+  npm registry's abbreviated metadata. Covers no-fix creation and dedup,
+  promotion of the same issue with one comment, `fixAvailable: true`,
+  semver-major, unknown fix, several advisories, closing a resolved advisory and
+  a duplicate, failed scan, registry error, missing lockfile or manifest, and
+  the allow-list refusals for an unsafe range, GHSA id, version and severity
+  (each asserting the refusal message, with the unmodified fixture as the
+  positive control). The promotion and `fixAvailable: true` tests pin the full
+  issue-body and promotion-comment text that states the #5878 rule. Suitability
+  tests (PR #5898 review): a parent bump no advisory names stays deferred with
+  no promotion comment (positive control: the same advisory and registry promote
+  a fix that moves the vulnerable package); a patched version that is
+  unpublished, deprecated, in another major or absent is deferred; an advisory
+  404, a record missing `first_patched_version`, a record for another id, an
+  advisory listing only another ecosystem, an unreadable patched version and a
+  registry 404 are each unknown, fail the run and leave an existing issue as it
+  is. The advisory and registry records are synthetic, shaped as the documented
+  responses.
 - New `worker/deno/tests/support/track_harness.ts` and `fake_gh_issues.ts`:
   shared doubles; `worker/deno/tests/cargo_audit_template_5717_test.ts` now
   obtains its harness from them, with no assertion changed.
@@ -180,15 +202,14 @@ flowchart TD
   scheduled issue writer needs) and asserts `track` is schedule-only with
   `{contents: read, issues: write}`. New "track is the only job with a write
   scope" asserts it, with a negative copy whose extra writer is reported.
-- At the final head: the three template test files gave 71 passed, 0 failed
-  before the review fixes, and the executors' runs after them gave 49 passed
-  (npm track and cargo) and 23 passed (npm template), 0 failed;
-  `deno fmt --check`, `deno lint` and `deno check` clean.
-- After the #5878 rewording, the three template test files gave 72 passed, 0
-  failed, and `deno fmt --check` and markdownlint on the changed files were
-  clean. The worker re-runs the quality gate over this head.
-- `./quality.sh < /dev/null` ran on commit becaabe696 (the last code change is
-  43224ebe34; later commits touch only this summary) and passed: every stage,
-  including the deno unit tests, deno lint, type check and fmt, semgrep,
-  gitleaks, markdownlint, mermaid and workflow hygiene, passed; config
-  integration and checkov were skipped by the gate itself.
+- After the PR #5898 review fix, on this head: `deno test -A` over
+  `npm_audit_track_5717_test.ts`, `npm_audit_template_5717_test.ts` and
+  `cargo_audit_template_5717_test.ts` gave 75 passed, 0 failed; the 22 test
+  files that import `workflow_definitions.ts` gave 681 passed, 0 failed;
+  `deno fmt --check`, `deno lint` and `deno check` on the changed files and
+  markdownlint on the changed Markdown were clean. The Cargo job is unchanged.
+- `./quality.sh < /dev/null` ran earlier, on commit becaabe696 (before the PR
+  #5898 review fix, so it does not cover it; the full gate was not re-run) and
+  passed: every stage, including the deno unit tests, deno lint, type check and
+  fmt, semgrep, gitleaks, markdownlint, mermaid and workflow hygiene, passed;
+  config integration and checkov were skipped by the gate itself.

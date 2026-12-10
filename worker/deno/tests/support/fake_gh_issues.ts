@@ -2,7 +2,8 @@
 // jobs (Issue #5717). Needs bash and jq on PATH, as CI provides.
 
 /**
- * A stateful fake of the GitHub issue API the track step uses. It keeps the
+ * A stateful fake of the GitHub issue API the track step uses (and, for the
+ * npm job, `gh api advisories/<id>` read from the advisories directory). It keeps the
  * repository's issues in state.json, validates every invocation against the
  * rules of `gh issue` (the repository flag, known verbs and flags, a body for
  * a write, an existing open issue to edit, comment on or close) and applies
@@ -13,6 +14,13 @@ export const FAKE_GH = `#!/usr/bin/env bash
 dir="$(dirname "$(dirname "$0")")"
 state="$dir/state.json"
 fail() { echo "gh: $*" >&2; exit 1; }
+if [ "$1" = "api" ]; then
+  # GET advisories/<GHSA id>: the advisory's JSON, else GitHub's 404 and exit 1.
+  case "$2" in advisories/GHSA-*) ;; *) fail "unsupported api path: $2";; esac
+  file="$dir/advisories/\${2#advisories/}.json"
+  [ -f "$file" ] || fail "HTTP 404: Not Found ($2)"
+  cat "$file"; exit 0
+fi
 [ "$1" = "issue" ] || fail "unsupported command: $1"
 verb="\${2:-}"; shift 2
 number=""; title=""; body=""; have_body=0; comment=""; have_comment=0
