@@ -8,6 +8,8 @@
 import { assert } from "@std/assert";
 import { getLabelByName } from "../setup/label_definitions.ts";
 import {
+  type DocSection,
+  excerpt,
   flat,
   flatWholeFile,
   readRepoDoc,
@@ -33,12 +35,12 @@ const DESIGN = section(
 );
 
 /** Text of `text` from `start` up to (excluding) `end`; fails if either is missing. */
-function between(text: string, start: string, end: string): string {
+function between(text: DocSection, start: string, end: string): string {
   const from = text.indexOf(start);
   assert(from >= 0, `brief has no "${start}"`);
   const to = text.indexOf(end, from + start.length);
   assert(to > from, `brief has no "${end}" after "${start}"`);
-  return flatWholeFile(text.slice(from, to)).toLowerCase();
+  return flat(excerpt(text, from, to)).toLowerCase();
 }
 
 function has(text: string, phrase: string, where: string) {
@@ -57,7 +59,7 @@ Deno.test("review brief step 10 files discovered work as idle-task and does not 
   has(step10, IDLE, "prompts/pr_review_brief/prompt.md step 10");
   has(step10, "does not block", "prompts/pr_review_brief/prompt.md step 10");
   assert(
-    !flatWholeFile(BRIEF).toLowerCase().includes(
+    !flat(BRIEF).toLowerCase().includes(
       "when in doubt, it is a finding",
     ),
     "prompts/pr_review_brief/prompt.md must not say 'when in doubt, it is a finding'",
@@ -99,7 +101,7 @@ Deno.test("pr_feedback 'Decide, Never Hand Back' splits discovered work out as i
   for (
     const p of [
       "split out",
-      "--label idle-task",
+      `--label ${IDLE}`,
       "remainder of this issue's own criteria",
     ]
   ) has(text, p, "prompts/pr_feedback/prompt.md 'Decide, Never Hand Back'");
@@ -114,10 +116,10 @@ Deno.test("coding guidelines name idle-task in Stay in scope and Human Escalatio
     bullet,
     "coding_guidelines 'Working Style' has no Stay in scope bullet",
   );
-  has(bullet, "idle-task", "coding_guidelines 'Stay in scope' bullet");
+  has(bullet, IDLE, "coding_guidelines 'Stay in scope' bullet");
   has(
     flat(section(GUIDELINES_DOC, "Human Escalation")),
-    "idle-task",
+    IDLE,
     "coding_guidelines 'Human Escalation' section",
   );
 });
@@ -142,7 +144,7 @@ Deno.test("review-fleet-prs SKILL.md carries the original-ask and idle-task rule
 
 Deno.test("DESIGN-PRINCIPLES unmet-criteria section carries the split-out rules", () => {
   const text = flat(DESIGN).toLowerCase();
-  for (const p of ["split out", "idle-task", "original ask"]) {
+  for (const p of ["split out", IDLE, "original ask"]) {
     has(text, p, "DESIGN-PRINCIPLES.md 'Unmet acceptance criteria…'");
   }
 });

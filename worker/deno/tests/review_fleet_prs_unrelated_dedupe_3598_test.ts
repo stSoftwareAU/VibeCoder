@@ -17,6 +17,22 @@ import {
 } from "../../../.claude/skills/review-fleet-prs/scripts/review_log.ts";
 import { fileUnrelatedIssues } from "../../../.claude/skills/review-fleet-prs/scripts/post.ts";
 
+/** `fileUnrelatedIssues` against a private label cache, never the host's. */
+async function fileUnrelated(
+  ...args: [
+    Parameters<typeof fileUnrelatedIssues>[0],
+    Parameters<typeof fileUnrelatedIssues>[1],
+    Parameters<typeof fileUnrelatedIssues>[2],
+  ]
+): ReturnType<typeof fileUnrelatedIssues> {
+  const cacheDir = await Deno.makeTempDir();
+  try {
+    return await fileUnrelatedIssues(...args, cacheDir);
+  } finally {
+    await Deno.remove(cacheDir, { recursive: true });
+  }
+}
+
 const fromFileUrl = (u: URL) => decodeURIComponent(u.pathname);
 const BRIEF = fromFileUrl(
   new URL(
@@ -116,7 +132,7 @@ Deno.test("an unrelated issue naming an open existing issue is added there as a 
       closedByPullRequestsReferences: [],
     },
   });
-  const filed = await fileUnrelatedIssues(
+  const filed = await fileUnrelated(
     PR,
     review([issue({ existingIssue: 3568 })]),
     stub.gh,
@@ -149,7 +165,7 @@ Deno.test("an existingIssue that is closed, or cannot be read, still files a new
     ]
   ) {
     const stub = ghStub(answers);
-    const filed = await fileUnrelatedIssues(
+    const filed = await fileUnrelated(
       PR,
       review([issue({ existingIssue: 3568 })]),
       stub.gh,
@@ -176,7 +192,7 @@ Deno.test("an existingIssue the reviewed PR closes is filed as a new issue, with
       ],
     },
   });
-  const filed = await fileUnrelatedIssues(
+  const filed = await fileUnrelated(
     PR,
     review([issue({ existingIssue: 3568 })]),
     stub.gh,
@@ -203,7 +219,7 @@ Deno.test("the closing check matches the repository case-insensitively (Issue #5
       ],
     },
   });
-  const filed = await fileUnrelatedIssues(
+  const filed = await fileUnrelated(
     PR,
     review([issue({ existingIssue: 3568 })]),
     stub.gh,
@@ -234,7 +250,7 @@ Deno.test("an open existingIssue closed only by another PR, or by PR 7 of anothe
       ],
     },
   });
-  const filed = await fileUnrelatedIssues(
+  const filed = await fileUnrelated(
     PR,
     review([issue({ existingIssue: 3568 })]),
     stub.gh,
@@ -255,7 +271,7 @@ Deno.test("an issue view without closedByPullRequestsReferences is filed as new 
       state: "OPEN",
     },
   });
-  await fileUnrelatedIssues(
+  await fileUnrelated(
     PR,
     review([issue({ existingIssue: 3568 })]),
     stub.gh,
@@ -272,7 +288,7 @@ Deno.test("with no existingIssue, an open issue with the same title is linked an
   const stub = ghStub({
     list: [{ number: 41, url: "u41", title: issue().title }],
   });
-  const filed = await fileUnrelatedIssues(PR, review([issue()]), stub.gh);
+  const filed = await fileUnrelated(PR, review([issue()]), stub.gh);
   assertEquals(stub.did("create").length, 0);
   assertEquals(stub.did("view").length, 0);
   assertEquals(filed.map((f) => f.number), [41]);

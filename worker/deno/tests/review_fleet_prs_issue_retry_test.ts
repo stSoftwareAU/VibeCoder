@@ -12,6 +12,22 @@ import type {
 } from "../../../.claude/skills/review-fleet-prs/scripts/review_log.ts";
 import { fileUnrelatedIssues } from "../../../.claude/skills/review-fleet-prs/scripts/post.ts";
 
+/** `fileUnrelatedIssues` against a private label cache, never the host's. */
+async function fileUnrelated(
+  ...args: [
+    Parameters<typeof fileUnrelatedIssues>[0],
+    Parameters<typeof fileUnrelatedIssues>[1],
+    Parameters<typeof fileUnrelatedIssues>[2],
+  ]
+): ReturnType<typeof fileUnrelatedIssues> {
+  const cacheDir = await Deno.makeTempDir();
+  try {
+    return await fileUnrelatedIssues(...args, cacheDir);
+  } finally {
+    await Deno.remove(cacheDir, { recursive: true });
+  }
+}
+
 const PR = {
   repo: "owner/repo",
   number: 7,
@@ -59,7 +75,7 @@ Deno.test("fileUnrelatedIssues retries a create that hit a transient GitHub fail
     }
     return Promise.reject(new Error(`unexpected gh ${args.join(" ")}`));
   };
-  const filed = await fileUnrelatedIssues(PR, review, gh);
+  const filed = await fileUnrelated(PR, review, gh);
   assertEquals(filed.map((f) => f.number), [900]);
   // Searched again before the second create.
   assertEquals(calls, ["list", "create", "list", "create"]);
@@ -86,7 +102,7 @@ Deno.test("fileUnrelatedIssues links, not refiles, a create that landed despite 
     }
     return Promise.reject(new Error(`unexpected gh ${args.join(" ")}`));
   };
-  const filed = await fileUnrelatedIssues(PR, review, gh);
+  const filed = await fileUnrelated(PR, review, gh);
   assertEquals(filed.map((f) => f.number), [901]);
   assertEquals(creates, 1);
 });
@@ -103,6 +119,6 @@ Deno.test("fileUnrelatedIssues does not retry a permanent failure", async () => 
       ),
     );
   };
-  assertEquals(await fileUnrelatedIssues(PR, review, gh), []);
+  assertEquals(await fileUnrelated(PR, review, gh), []);
   assertEquals(creates, 1);
 });

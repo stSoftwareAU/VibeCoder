@@ -99,7 +99,7 @@ async function fileReview(gh: (args: string[]) => Promise<string>) {
   }
 }
 
-function makeConfig(): WorkerConfig {
+function makeConfig(workDir: string): WorkerConfig {
   return {
     ...buildDefaultWorkerConfig(),
     fleetPrSlots: 1,
@@ -108,7 +108,7 @@ function makeConfig(): WorkerConfig {
     allowedAuthors: ["alice"],
     authorisedCommenters: [REVIEWER],
     shuffleRepos: false,
-    workDir: Deno.makeTempDirSync({ prefix: "split-out-pickup-workdir-" }),
+    workDir,
   };
 }
 
@@ -150,6 +150,9 @@ async function collect(filed: Filed, actor: string) {
     return Promise.resolve("[]");
   };
   const cacheDir = await Deno.makeTempDir({ prefix: "split-out-pickup-" });
+  const workDir = await Deno.makeTempDir({
+    prefix: "split-out-pickup-workdir-",
+  });
   const options: FindIssuesOptions = {
     githubUser: "bot",
     ghCommandFn: gh,
@@ -158,7 +161,7 @@ async function collect(filed: Filed, actor: string) {
   try {
     return await collectIdleTaskCandidates(
       "owner/repo",
-      makeConfig(),
+      makeConfig(workDir),
       options,
       [],
       [],
@@ -167,6 +170,7 @@ async function collect(filed: Filed, actor: string) {
     );
   } finally {
     await Deno.remove(cacheDir, { recursive: true });
+    await Deno.remove(workDir, { recursive: true });
   }
 }
 
