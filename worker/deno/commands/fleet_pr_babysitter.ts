@@ -3038,6 +3038,8 @@ export interface FixDeps {
   dismiss?: BabysitterRepairFinishDeps["dismiss"];
   /** Independent review verifier; defaults to the production verifier (Issue #4657). */
   verifyReviews?: BabysitterRepairFinishDeps["verifyReviews"];
+  /** Files the agent's split-out requests; defaults to `gh` filing (Issue #5896). */
+  fileSplitOuts?: BabysitterRepairFinishDeps["fileSplitOuts"];
   journalAttempt?: typeof journalBabysitterAttempt;
 }
 
@@ -3945,6 +3947,7 @@ export async function fix(
       publication,
       dismiss: deps.dismiss,
       verifyReviews,
+      fileSplitOuts: deps.fileSplitOuts,
       onPushed: async (pushedHead) => {
         pushed = true;
         retryRecord = {

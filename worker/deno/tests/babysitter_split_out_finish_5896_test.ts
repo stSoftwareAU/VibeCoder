@@ -43,7 +43,10 @@ const oneReview: Reviews = [{
 
 async function run(options: {
   reviews: Reviews;
-  fileSplitOuts: () => Promise<FiledSplitOut[]>;
+  /** Omit to run the production default, which files through `gh`. */
+  fileSplitOuts?: () => Promise<FiledSplitOut[]>;
+  /** Answers the `gh` calls the production filing makes. */
+  filingGh?: (args: string[]) => Promise<string> | undefined;
 }) {
   const inputs: ReviewVerificationInput[] = [];
   const comments: string[][] = [];
@@ -83,6 +86,8 @@ async function run(options: {
         readPr: () => Promise.resolve({ ...pr }),
         validateAndCommit: () => Promise.resolve(),
         gh: (args: string[]) => {
+          const filing = options.filingGh?.(args);
+          if (filing !== undefined) return filing;
           if (args.some((arg) => arg.endsWith("/reviews"))) {
             return Promise.resolve(JSON.stringify([
               options.reviews.map((r) => ({
@@ -116,7 +121,9 @@ async function run(options: {
           }),
         headWaitDelayMs: 0,
         dismiss: () => Promise.resolve(),
-        fileSplitOuts: () => options.fileSplitOuts(),
+        ...(options.fileSplitOuts
+          ? { fileSplitOuts: () => options.fileSplitOuts!() }
+          : {}),
         verifyReviews: (input) => {
           inputs.push(input);
           return Promise.resolve(
@@ -161,11 +168,49 @@ Deno.test("a review repair files split-outs, comments the links and tells the ve
   ]);
 });
 
-Deno.test("a repair with no reviews never files split-outs (Issue #5896)", async () => {
-  const r = await run({
-    reviews: [],
-    fileSplitOuts: () => Promise.resolve([]),
-  });
+/** A `gh` fake answering the production filing: no owned match, then a create. */
+function filingFake() {
+  const calls: string[][] = [];
+  const filingGh = (args: string[]): Promise<string> | undefined => {
+    if (args[0] === "issue" && args[1] === "list") {
+      calls.push(args);
+      return Promise.resolve("[]");
+    }
+    if (args[0] === "issue" && args[1] === "create") {
+      calls.push(args);
+      return Promise.resolve(`https://github.com/${REPO}/issues/4999\n`);
+    }
+    if (args[0] === "label" && args[1] === "list") {
+      return Promise.reject(new Error("no label cache in tests"));
+    }
+    if (args[0] === "api" && args.includes("POST")) {
+      calls.push(args);
+      return Promise.resolve("");
+    }
+    return undefined;
+  };
+  return { calls, filingGh };
+}
+
+Deno.test("a review repair with no injected filer files through gh, comments and tells the verifier (Issue #5896)", async () => {
+  const { calls, filingGh } = filingFake();
+  const r = await run({ reviews: oneReview, filingGh });
+  const created = calls.filter((c) => c[1] === "create");
+  assertEquals(created.length, 1);
+  assertEquals(created[0]?.[created[0].indexOf("--title") + 1], "T");
+  const labels = created[0]!.flatMap((arg, i) =>
+    arg === "--label" ? [created[0]![i + 1]] : []
+  );
+  assertEquals(labels, ["idle-task"]);
+  assertEquals(r.comments.length, 1);
+  assertEquals(r.comments[0]?.[6], "Split out to #4999: T");
+  assertEquals(r.inputs[0]?.splitOutIssues, [4999]);
+});
+
+Deno.test("a repair with no reviews never files split-outs or comments (Issue #5896)", async () => {
+  const { calls, filingGh } = filingFake();
+  const r = await run({ reviews: [], filingGh });
+  assertEquals(calls, []);
   assertEquals(r.comments, []);
   assertEquals(r.inputs.length, 0);
 });

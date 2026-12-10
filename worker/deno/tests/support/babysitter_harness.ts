@@ -56,6 +56,8 @@ export interface AgentScript {
   codeFailure?: string;
   setupScratch?: (scratch: string) => Promise<void>;
   proposal?: string;
+  /** Raw text the agent leaves in `.babysitter-split-out.json` (Issue #5896). */
+  splitOut?: string;
 }
 
 export function basePr(over: Record<string, unknown> = {}) {
@@ -286,6 +288,12 @@ export function harness(
       await Deno.writeTextFile(
         `${agentOptions.dir}/.babysitter-pr-body`,
         script.proposal,
+      );
+    }
+    if (script.splitOut !== undefined) {
+      await Deno.writeTextFile(
+        `${agentOptions.dir}/.babysitter-split-out.json`,
+        script.splitOut,
       );
     }
     state.prompts.push(agentOptions.prompt);

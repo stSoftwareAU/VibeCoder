@@ -128,6 +128,14 @@ Deno.test("takeSplitOutRequests: malformed input throws and file is removed", as
   }
 });
 
+Deno.test("takeSplitOutRequests: an oversized file is refused and still removed", async () => {
+  await withDir(async (dir) => {
+    await writeRequests(dir, "x".repeat(64 * 1024 + 1));
+    await assertRejects(() => takeSplitOutRequests(dir), Error);
+    assert(!await exists(`${dir}/${SPLIT_OUT_REQUESTS_FILE}`));
+  });
+});
+
 Deno.test("fileSplitOutIssues: files each with idle-task only", async () => {
   const fake = fakeGh();
   const filed = await fileSplitOutIssues(

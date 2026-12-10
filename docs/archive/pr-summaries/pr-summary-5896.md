@@ -9,14 +9,21 @@ verifier accepted only `fixed`. This PR adds that path:
 
 - `worker/deno/lib/babysitter_split_out.ts`: on a review repair, the agent may
   write split-out requests (`{"title","body"}`) to `.babysitter-split-out.json`.
-  The runner takes the file out of the clone, so it is never committed. It
-  redacts and neutralises the agent's text and handles at most 3 requests per
+  The runner takes the file out of the clone, so it is never committed: it is
+  removed even when the reader refuses it (for example over 64 KiB). The
+  in-container pre-push gate lists it among its scratch files, so the gate does
+  not run `deno fmt` or the repair checks on it. It redacts and neutralises the agent's text and handles at most 3 requests per
   round. It reuses an open issue the fleet itself filed that carries the same
   `vibe-split-out` marker and title (`findOwnedOpenArtefact`). Otherwise it
   files the issue with its own token, labelled `idle-task` through
-  `guardedLabelArgs`, once `ensureIdleTaskLabel` has made sure the label exists.
+  `guardedLabelArgs`, once `ensureIdleTaskLabel` has made sure the label exists
+  through the same `gh` runner.
+- `worker/deno/lib/babysitter_tree_gate.ts`: `SPLIT_OUT_REQUESTS_FILE` is
+  defined here and added to the gate's `SCRATCH_PATHS`. `babysitter_split_out.ts`
+  imports it, so the name is not retyped.
 - `worker/deno/commands/fleet_pr_babysitter.ts`: the review-repair prompt
-  describes the split-out file and its limits. After a push,
+  describes the split-out file and its limits. `FixDeps` gains a
+  `fileSplitOuts` seam that `fix()` passes to the finish. After a push,
   `finishBabysitterRepair` files the requests, comments
   `Split out to #N: <title>` on the PR, and passes the issue numbers to the
   verifier. A filing failure is logged and those findings stay open. A malformed
@@ -89,19 +96,34 @@ sequenceDiagram
   with `idle-task` only, owned-marker reuse (an unowned or non-fleet match is
   not reused), the 3-per-round cap, a failed label ensure, and the link lines.
 - New: `worker/deno/tests/babysitter_split_out_finish_5896_test.ts`. It covers a
-  review repair that passes `splitOutIssues` and links the issues, a repair with
-  no reviews that never files, a filing failure that keeps verification going,
-  and the prompt text for review versus CI repairs.
+  review repair that passes `splitOutIssues` and links the issues; a review
+  repair with no injected filer, which runs the production default through a
+  `gh` fake (owned lookup, label ensure, `issue create` with `idle-task` only,
+  the `Split out to #N: <title>` PR comment and the issue number in the verifier
+  input); a repair with no reviews, where the same fake sees no `gh` call and no
+  comment is posted; a filing failure that keeps verification going; and the
+  prompt text for review versus CI repairs.
+- New: `worker/deno/tests/babysitter_split_out_fix_5896_test.ts`. It drives
+  `fix()` with the harness: a valid split-out file reaches the finish and is not
+  in the clone at commit time; an oversized file is refused, logged as ignored,
+  is also not in the clone at commit time, and the repair still pushes.
+- Extended: `worker/deno/tests/babysitter_split_out_5896_test.ts` gains an
+  oversized-file test (the file is refused and removed).
+- Extended: `worker/deno/tests/babysitter_tree_gate_test.ts`: a tree holding only
+  the split-out file is `clean`, and with other changes the split-out file is
+  not among the paths the gate checks.
 - Extended: `worker/deno/tests/babysitter_review_verifier_4657_test.ts` gains
   four tests: `blocked` naming a filed issue is resolved; with no split-out
   issues it is not; `#770` is not `#77`; fixed and split out in one review is
   resolved. No existing assertion changed.
-- `deno test --allow-all` over the three files on `a53cbce28e`: 36 passed, 0
-  failed. After the last test edits, the two split-out test files gave 14
-  passed, 0 failed.
-- `./quality.sh < /dev/null` on `2b7e264418`: **PASSED (with skipped checks)**.
-  Config integration and checkov were skipped on this host.
-  <!-- vibe-quality-gate-skipped reason="the final commits (redaction, log level, malformed-file tolerance, doc wording) came after the full gate on 2b7e264418 and the run budget could not cover a second 15-minute run; their three test files were re-run and pass" -->
+- `deno test --allow-all` in `worker/deno` over the split-out, finish, `fix()`,
+  tree-gate, review-verifier, single-push, fix-orchestration and
+  image-filter test files: 207 passed, 0 failed. `deno fmt`, `deno lint` and
+  `deno check` on the changed files report nothing. The two new
+  oversized-file tests fail with the earlier remove-after-read order restored.
+- `./quality.sh` was not re-run in full for this round; CI runs it on the pushed
+  head.
+  <!-- vibe-quality-gate-skipped reason="this review-repair round ran deno fmt, lint, check and the eight affected test files, not the full 15-minute gate; CI runs the full gate on the pushed head" -->
 
 ## Acceptance Criteria
 
@@ -148,15 +170,12 @@ sequenceDiagram
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — Every changed call site needs a test: fix() now calls
-  takeSplitOutRequests and logs a malformed file instead of aborting, and
-  finishBabysitterRepair falls back to fileSplitOutIssues(..., { gh }) when
-  deps.fileSplitOuts is not given. Neither wiring is tested, because the finish
-  tests always inject fi — evidence:
-  `worker/deno/commands/fleet_pr_babysitter.ts:3959` — reason: Not fixed in this
-  diff, and this verdict-only pass cannot change code. This is a line the diff
-  adds, so it has to be fixed on this branch with a test before the PR can be
-  raised.
+- **resolved** — Every changed call site needs a test: `fix()` calls
+  `takeSplitOutRequests` and logs a malformed file instead of aborting, and
+  `finishBabysitterRepair` falls back to `fileSplitOutIssues(..., { gh })` when
+  `deps.fileSplitOuts` is not given. Both are now tested, in
+  `worker/deno/tests/babysitter_split_out_fix_5896_test.ts` and in
+  `worker/deno/tests/babysitter_split_out_finish_5896_test.ts::a review repair with no injected filer files through gh, comments and tells the verifier (Issue #5896)`.
 - **clean** — Australian English in new identifiers and docs, secrets redacted
   in the new warnings, fail-soft filing that leaves findings open, unit tests
   for babysitter_split_out.ts parsing, labelling, dedup and cap, and the

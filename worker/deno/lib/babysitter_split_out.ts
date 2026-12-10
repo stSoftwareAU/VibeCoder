@@ -10,6 +10,7 @@
 
 import type { Result } from "../types.ts";
 import { neutraliseAgentMarkers } from "./agent_marker_neutralisation.ts";
+import { SPLIT_OUT_REQUESTS_FILE } from "./babysitter_tree_gate.ts";
 import { readAgentOutput } from "./fleet_babysitter_exchange.ts";
 import type { AlertDedupAuthorOptions } from "./alert_dedup_authors.ts";
 import { guardedLabelArgs } from "./guarded_issue_labels.ts";
@@ -17,7 +18,7 @@ import { ensureIdleTaskLabel } from "./label_operations.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 import { findOwnedOpenArtefact } from "./owned_open_artefact.ts";
 
-export const SPLIT_OUT_REQUESTS_FILE = ".babysitter-split-out.json";
+export { SPLIT_OUT_REQUESTS_FILE };
 export const MAX_SPLIT_OUTS_PER_ROUND = 3;
 
 const CALLER = "worker/deno/lib/babysitter_split_out.ts";
@@ -34,18 +35,34 @@ export interface FiledSplitOut {
   issue: number;
 }
 
+/** Remove the hand-off file, tolerating its absence. */
+async function removeSplitOutFile(dir: string): Promise<void> {
+  try {
+    await Deno.remove(`${dir}/${SPLIT_OUT_REQUESTS_FILE}`, { recursive: true });
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound)) throw error;
+  }
+}
+
 /**
  * Read and remove the agent's split-out request file, then validate it.
- * Missing file yields `[]`; anything malformed throws (after removal).
+ * Missing file yields `[]`; anything unreadable or malformed throws, after the
+ * file is removed.
  */
 export async function takeSplitOutRequests(
   dir: string,
 ): Promise<SplitOutRequest[]> {
-  const raw = await readAgentOutput(dir, SPLIT_OUT_REQUESTS_FILE, {
-    maxBytes: 64 * 1024,
-  });
+  let raw: string | null;
+  try {
+    raw = await readAgentOutput(dir, SPLIT_OUT_REQUESTS_FILE, {
+      maxBytes: 64 * 1024,
+    });
+  } finally {
+    // Whatever the read decided, the file never stays in the clone: a refused
+    // (oversized or non-regular) file would otherwise be committed by `git add`.
+    await removeSplitOutFile(dir);
+  }
   if (raw === null) return [];
-  await Deno.remove(`${dir}/${SPLIT_OUT_REQUESTS_FILE}`);
 
   let parsed: unknown;
   try {
@@ -128,8 +145,10 @@ export async function fileSplitOutIssues(
       } request(s) dropped; the cap is ${MAX_SPLIT_OUTS_PER_ROUND} per round`,
     );
   }
+  // The label check goes through the same `gh` runner as the filing, so one
+  // seam covers every call the filing makes.
   const ensureLabel = deps.ensureLabel ??
-    ((r: string) => ensureIdleTaskLabel(r));
+    ((r: string) => ensureIdleTaskLabel(r, { ghCommandFn: deps.gh }));
   const filed: FiledSplitOut[] = [];
   let labelReady = false;
 

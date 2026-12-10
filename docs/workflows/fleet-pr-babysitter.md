@@ -367,9 +367,11 @@ at the unchanged head, the description steps run in order:
 On a review repair, the agent may split out a finding that is discovered work
 rather than part of the PR's scope (Issue #5896). It writes a JSON array of
 `{"title","body"}` objects to `.babysitter-split-out.json` at the repository
-root. The runner takes the file out of the clone, so it is never committed, and
-handles at most three entries per round. A malformed file is logged and ignored
-rather than stopping the repair. For each entry, it reuses an open issue the
+root. The runner takes the file out of the clone, even when it refuses to read
+it (for example over 64 KiB), so it is never committed. The in-container
+pre-push gate treats it as a scratch file, not as one of the agent's edits. The
+runner handles at most three entries per round. A malformed or refused file is
+logged and ignored rather than stopping the repair. For each entry, it reuses an open issue the
 fleet itself filed that carries the same `vibe-split-out` marker and title
 (found through `findOwnedOpenArtefact`), or otherwise files a new issue with its
 own token, labelled
