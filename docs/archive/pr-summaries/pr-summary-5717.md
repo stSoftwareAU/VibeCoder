@@ -7,16 +7,17 @@ The fleet `npm-audit` workflow template
 npm exposure on a pull request but never filed it as a tracking issue, because
 it had no `track` job. The `cargo-audit` template did. This PR:
 
-- adds a schedule-only `track` job to the npm template, the only job with
-  `issues: write`. It scans `package-lock.json` with
+- adds a schedule-only `track` job to the npm template, the only job with a
+  write scope (`issues: write`). It scans `package-lock.json` with
   `npm audit --json --package-lock-only --audit-level=low` and files, updates,
   promotes and closes one issue per GHSA advisory and package
   (`vibe-advisory-track` marker, key `npm:<package>`);
 - moves the issue reconciliation out of the Cargo template into one shared
   helper, `advisoryTrackingIssues(ecosystem, promoteComment)`, which both
   templates call. Cargo issue bodies are unchanged;
-- moves the Cargo test's fake `gh` into
-  `worker/deno/tests/support/fake_gh_issues.ts` so both test files use it;
+- moves the shared test doubles into `worker/deno/tests/support/`
+  (`fake_gh_issues.ts`, and the `track_harness.ts` harness both template tests
+  now use);
 - documents the job in `docs/ADVISORY-LIFECYCLE.md`.
 
 Several criteria stay partial (see below). Part of #5717.
@@ -33,15 +34,18 @@ Several criteria stay partial (see below). Part of #5717.
 
 ### Essential Design Decisions
 
-- `fixAvailable: true`, or a fix that is not semver-major, is `actionable`; a
-  semver-major-only fix or `false` is `deferred`; anything else, or entries for
-  one advisory that disagree, is `unknown`, which fails the run and never
-  promotes or edits an existing issue.
-- npm `fixAvailable` does not show that the advisory names the release, so the
-  npm issue text and promotion comment keep the minimum dependency age; the
-  #5878 exemption is not claimed for npm.
-- Every value written into an issue is allow-listed first; a value outside it
-  fails the run and changes no issue.
+- `fixAvailable: true`, or a fix object that is not semver-major, is
+  `actionable`; a semver-major-only fix or `false` is `deferred`; anything else
+  is `unknown`, which fails the run and never promotes or edits an existing
+  issue.
+- npm audit shows neither a release's age nor whether the advisory names it, so
+  an npm actionable issue says the release age is not checked here and the
+  repair selects only a version outside the repository's minimum dependency age;
+  the #5878 exemption is not claimed for npm. `false` is worded as "npm audit
+  found no fix it can apply to the current tree", not as "no fix exists".
+- Every value written into an issue (GHSA id, package, versions, severity,
+  range) is allow-listed first; a value outside it fails the run and changes no
+  issue.
 
 ### Undiscoverable Facts
 
@@ -55,6 +59,8 @@ Several criteria stay partial (see below). Part of #5717.
   neither.
 - No owner comment sets a numerical remediation deadline, so the issue body says
   "none defined by this workflow".
+- The Spec and Standards reviewers ran on `claude-opus-5-5` against the final
+  diff; their findings were fixed in commit 43224ebe34.
 
 ## Evidence
 
@@ -76,14 +82,16 @@ flowchart TD
 - **partial** — Use complete inventories and fresh advisory data on every
   release-bound non-draft PR (unchanged lockfiles included) — evidence:
   `worker/deno/tests/npm_audit_track_5717_test.ts` — reviewer: partial — reason:
-  this diff adds only the scheduled npm side; nested npm lockfiles and a Deno
-  fleet template are still outstanding.
+  this diff adds only the scheduled npm side (structured output, fail-closed
+  scan errors); nested npm lockfiles and a Deno fleet template are still
+  outstanding.
 - **partial** — File/reconcile one deduplicated issue per canonical upstream
   advisory and affected dependency in each affected repo — evidence:
   `worker/deno/tests/npm_audit_track_5717_test.ts` — reviewer: partial — reason:
-  npm now files per GHSA and package; CVE aliases (npm audit gives only GHSA),
-  exposure, fix-availability date and a public/private split are not recorded
-  for npm, and the Dependabot feed still files its own issues.
+  npm now files per GHSA and package, low and moderate included; CVE aliases,
+  exposure, verified fixed version, fix-availability date and a public/private
+  split are not recorded for npm, and the Dependabot feed still files its own
+  issues.
 - **partial** — No available fix: report and create/update tracked issue, keep
   it open, defer repair execution with a recheck date — evidence:
   `worker/deno/tests/npm_audit_track_5717_test.ts` — reviewer: partial — reason:
@@ -92,13 +100,15 @@ flowchart TD
 - **partial** — Tests: repeated observations dedup, cross-feed aliases,
   unfixable finding passes advisory qualification but files issue — evidence:
   `worker/deno/tests/npm_audit_track_5717_test.ts` — reviewer: partial — reason:
-  dedup, promotion, unknown, malformed, closing and permissions are tested for
-  npm; cross-feed aliases, deadline transition and fleet-repository
-  demonstration are not.
+  dedup, promotion, unknown, malformed, empty and failed scans, closing and
+  permissions are tested for npm; cross-feed aliases, concurrent filing,
+  deadline transition and fleet-repository demonstration are not.
 - **partial** — A published patched version is not necessarily a suitable fix —
   evidence: `worker/deno/lib/workflow_definitions.ts` — reviewer: missing —
-  reason: npm judges semver compatibility through `fixAvailable` and no longer
-  claims the age exemption, but does not check release age or publication time.
+  reason: the reviewer found the npm job called a fix "suitable" without an age
+  check; the wording now says the age is not checked and leaves selection to the
+  repair under the minimum age (commit 43224ebe34), but npm still records no
+  publication time or earliest eligibility, and no too-young test exists.
 - **missing** — First reconcile the standards and agree any numerical
   remediation deadlines with the owner — reviewer: missing — reason: no owner
   comment sets a deadline, and none is invented.
@@ -108,46 +118,61 @@ flowchart TD
   earlier PR; this diff adds tracking of the unchanged exposure it passes. A
   too-young newly introduced npm version is still not failed.
 - **partial** — Superseding owner clarification — 9 December 2026 (#5878) —
-  evidence: `worker/deno/lib/workflow_definitions.ts` — reviewer: missing —
-  reason: the reviewer found the npm job claimed the exemption without evidence;
-  fixed in commit 09f124073a so npm keeps the age. The Deno native-resolver
-  limitation is not addressed.
+  evidence: `worker/deno/lib/workflow_definitions.ts` — reviewer: met — reason:
+  the npm job does not claim the exemption and reuses the advisory lifecycle;
+  the Deno native-resolver limitation is not addressed here.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **clean** — named tests exist; fake `npm` mirrors npm's documented exit
-  contract and replays real npm 12.2.1 fixtures; workflow behaviour change
-  covered by tests (schedule-only, sole writer, fail-closed cases);
-  failure-reason tests assert the cause text; DRY (Cargo reconciliation and fake
-  `gh` moved, not copied); insertion points; docs match code; allow-listing
-  before issue writes.
+- **violation** — a stub mirrors the real callee's contract: the fake `npm`
+  ignored the lockfile and cited no source — evidence:
+  `worker/deno/tests/npm_audit_track_5717_test.ts:58` — reason: fixed in this
+  diff
+- **violation** — "only job with `issues: write`" was documented but not
+  validated — evidence: `worker/deno/tests/npm_audit_template_5717_test.ts:668`
+  — reason: fixed in this diff
+- **violation** — the edited read-only test lost its every-job loop — evidence:
+  `worker/deno/tests/npm_audit_template_5717_test.ts:669` — reason: fixed in
+  this diff
+- **violation** — the unsafe-range refusal test did not assert the refusal —
+  evidence: `worker/deno/tests/npm_audit_track_5717_test.ts:401` — reason: fixed
+  in this diff
+- **violation** — three allow-list refusal reasons had no test — evidence:
+  `worker/deno/lib/workflow_definitions.ts:1469` — reason: fixed in this diff
+- **violation** — an unreachable "entries disagree" branch — evidence:
+  `worker/deno/lib/workflow_definitions.ts:1467` — reason: fixed in this diff
+- **violation** — the track test harness was copied rather than shared —
+  evidence: `worker/deno/tests/npm_audit_track_5717_test.ts:70` — reason: fixed
+  in this diff
+- **clean** — Australian English; named tests exist; no fixed `/tmp` paths; DRY
+  reconciliation with one owner; fail-loud scan errors; failure-reason tests
+  assert the cause; least-privilege permissions; docs match code; insertion
+  points. Review-enforced rules checked: dummy and "how" tests, re-implemented
+  helpers, documentation-drift scoping (not applicable).
 
 ## Test Plan
 
 - New `worker/deno/tests/npm_audit_track_5717_test.ts`: runs the rendered npm
-  `Track advisories` step under bash with a fake `npm` and the shared fake `gh`
-  (`worker/deno/tests/support/fake_gh_issues.ts`). Covers no-fix creation and
-  dedup, promotion of the same issue with one comment (new npm comment text, no
-  age-exemption claim), `fixAvailable: true`, semver-major, unknown fix, several
+  `Track advisories` step under bash with a fake `npm` (refuses without
+  `package-lock.json`, mirrors npm's documented exit contract) and the shared
+  fake `gh`. Covers no-fix creation and dedup, promotion of the same issue with
+  one comment, `fixAvailable: true`, semver-major, unknown fix, several
   advisories, closing a resolved advisory and a duplicate, failed scan, registry
-  error, missing lockfile or manifest, unsafe values, and permissions.
-- `worker/deno/tests/cargo_audit_template_5717_test.ts`: only imports the moved
-  fake `gh`; no assertion changed, and its issue-body assertions still pass
-  after the extraction.
-- `worker/deno/tests/npm_audit_template_5717_test.ts`: the test "template checks
-  out the base for pull requests and is read-only" asserted every job was
-  read-only. The new `track` job intentionally has `issues: write`, so it now
-  asserts the `audit` job stays read-only and the `track` job is schedule-only
-  with `{contents: read, issues: write}`.
-- At the final head:
-  `deno test -A tests/npm_audit_track_5717_test.ts tests/cargo_audit_template_5717_test.ts tests/npm_audit_template_5717_test.ts`
-  gave 71 passed, 0 failed; `deno fmt --check` and `deno lint` clean on the
-  edited TypeScript. Earlier in the run all 19 test files referencing
-  `WORKFLOW_SPECS` passed apart from the permissions test, since fixed.
-- `./quality.sh` ran twice; every stage before the unit tests passed (semgrep,
-  gitleaks, markdownlint, mermaid, completeness), and both runs hit the 600 s
-  and 1000 s bounds during the unit-test stage on a loaded host.
-
-<!-- vibe-quality-gate-skipped reason="the full gate ran twice but timed out in the unit-test stage on a loaded host; all earlier stages passed" -->
+  error, missing lockfile or manifest, and the allow-list refusals for an unsafe
+  range, GHSA id, version and severity (each asserting the refusal message, with
+  the unmodified fixture as the positive control).
+- New `worker/deno/tests/support/track_harness.ts` and `fake_gh_issues.ts`:
+  shared doubles; `worker/deno/tests/cargo_audit_template_5717_test.ts` now
+  obtains its harness from them, with no assertion changed.
+- `worker/deno/tests/npm_audit_template_5717_test.ts`: "template checks out the
+  base for pull requests and is read-only" keeps its every-job read-only loop
+  for every job except `track` (obsolete only for `track`, which the issue's
+  scheduled issue writer needs) and asserts `track` is schedule-only with
+  `{contents: read, issues: write}`. New "track is the only job with a write
+  scope" asserts it, with a negative copy whose extra writer is reported.
+- At the final head: the three template test files gave 71 passed, 0 failed
+  before the review fixes, and the executors' runs after them gave 49 passed
+  (npm track and cargo) and 23 passed (npm template), 0 failed;
+  `deno fmt --check`, `deno lint` and `deno check` clean.
