@@ -44,8 +44,8 @@ Several criteria stay partial (see below). Part of #5717.
   the repair adopts straight away a non-yanked release that the advisory names
   as its fix, verified through `quarantine_exemption.ts`, and selects any other
   moved version only outside the repository's minimum dependency age. The job
-  itself does not apply the exemption. `false` is worded as "npm audit
-  found no fix it can apply to the current tree", not as "no fix exists".
+  itself does not apply the exemption. `false` is worded as "npm audit found no
+  fix it can apply to the current tree", not as "no fix exists".
 - Every value written into an issue (GHSA id, package, versions, severity,
   range) is allow-listed first; a value outside it fails the run and changes no
   issue.
@@ -63,9 +63,9 @@ Several criteria stay partial (see below). Part of #5717.
 - No owner comment sets a numerical remediation deadline, so the issue body says
   "none defined by this workflow".
 - The Spec and Standards reviewers ran on `claude-opus-5-5` against the diff;
-  their findings were fixed in commit 43224ebe34. The pre-PR verifier then
-  found that the npm issue text contradicted the #5878 rule. A fresh spec
-  reviewer checked the rewording against `SECURITY.md` and returned "correct".
+  their findings were fixed in commit 43224ebe34. The pre-PR verifier then found
+  that the npm issue text contradicted the #5878 rule. A fresh spec reviewer
+  checked the rewording against `SECURITY.md` and returned "correct".
 
 ## Evidence
 
@@ -112,9 +112,9 @@ flowchart TD
   evidence: `worker/deno/lib/workflow_definitions.ts` — reviewer: missing —
   reason: the reviewer found the npm job called a fix "suitable" without an age
   check. The wording now says this workflow checks neither age nor
-  advisory-naming, and states the #5878 selection rule for the repair. npm
-  still records no publication time or earliest eligibility, and no too-young
-  test exists.
+  advisory-naming, and states the #5878 selection rule for the repair. npm still
+  records no publication time or earliest eligibility, and no too-young test
+  exists.
 - **missing** — First reconcile the standards and agree any numerical
   remediation deadlines with the owner — reviewer: missing — reason: no owner
   comment sets a deadline, and none is invented.
@@ -184,8 +184,8 @@ flowchart TD
   before the review fixes, and the executors' runs after them gave 49 passed
   (npm track and cargo) and 23 passed (npm template), 0 failed;
   `deno fmt --check`, `deno lint` and `deno check` clean.
-- After the #5878 rewording, the three template test files gave 72 passed,
-  0 failed, and `deno fmt --check` and markdownlint on the changed files were
+- After the #5878 rewording, the three template test files gave 72 passed, 0
+  failed, and `deno fmt --check` and markdownlint on the changed files were
   clean. The worker re-runs the quality gate over this head.
 - `./quality.sh < /dev/null` ran on commit becaabe696 (the last code change is
   43224ebe34; later commits touch only this summary) and passed: every stage,
