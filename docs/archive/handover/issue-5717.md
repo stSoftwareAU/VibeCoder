@@ -9,31 +9,28 @@ one agent provider.
 
 ## This attempt
 
-- 2026-12-10T03:55:09Z — execute was released on schedule (cycle ended, finish
-  deadline reached, or run hard cap reached) after 4092s; 0 uncommitted file(s)
-  preserved; 4 commit(s) added to the branch
+- 2026-12-10T20:01:56Z — execute hit the Claude subscription usage limit after
+  2709s; 0 uncommitted file(s) preserved; 2 commit(s) added to the branch
 - Branch: `issue-5717-implement-fix-aware-dependency-audit-and-deduplica-redo-1`
-- Wind-down notice: delivered — the run was warned it was running out of budget
+- Wind-down notice: not delivered — the interruption arrived without warning
 
 ## What was done
 
 Commits this run added to the branch, newest first:
 
-- Write PR summary for the npm tracking job (Issue #5717)
-- Stop npm tracking issues claiming the advisory-fix age exemption (Issue #5717)
-- Track npm advisories from the fleet npm-audit template (Issue #5717)
-- WIP checkpoint: periodic agent progress snapshot
+- Pin the fleet review date to recheckFor with parity tests (Issue #5717)
+- Give deferred fleet tracking issues a recheck date (Issue #5717)
 
 The working tree was clean at the interruption — the work above is already
 committed on this branch.
 
 ## What remains
 
-The run was interrupted after 4092s, so it never reported completion: whatever
+The run was interrupted after 2709s, so it never reported completion: whatever
 the issue still asks for beyond the changes above is outstanding.
 
 Diff `issue-5717-implement-fix-aware-dependency-audit-and-deduplica-redo-1`
-against its base branch to see the 4 commit(s) and 0 preserved file(s) named
+against its base branch to see the 2 commit(s) and 0 preserved file(s) named
 above, continue from them, and do not revert them unless they are wrong.
 
 The closing deliverables are outstanding too unless the list above names them:
@@ -50,10 +47,11 @@ a blocker it reported.
 
 Earlier runs on this issue were interrupted too:
 
+- 2026-12-10T03:55:09Z — execute was released on schedule (cycle ended, finish
+  deadline reached, or run hard cap reached) after 4092s; 0 uncommitted file(s)
+  preserved; 4 commit(s) added to the branch
 - 2026-12-09T06:06:37Z — execute was released on schedule (cycle ended, finish
   deadline reached, or run hard cap reached) after 6400s; 0 uncommitted file(s)
   preserved; 7 commit(s) added to the branch
 - 2026-12-05T04:01:54Z — execute was parked at the host disk floor after 2474s;
   0 uncommitted file(s) preserved; 2 commit(s) added to the branch
-- 2026-12-03T10:58:41Z — execute timed out after 5422s; 0 uncommitted file(s)
-  preserved; 12 commit(s) added to the branch
