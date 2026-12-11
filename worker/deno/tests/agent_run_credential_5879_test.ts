@@ -29,6 +29,7 @@ import {
   revokeInstallationToken,
   startRunCredential,
   verifyRunToken,
+  writeTokenFileAtomic,
 } from "../lib/agent_run_credential.ts";
 import type { FetchFn } from "../lib/github_app_auth.ts";
 import {
@@ -444,6 +445,92 @@ Deno.test("an outage that ends before expiry is ridden out by the continued retr
   });
 });
 
+Deno.test("an expiry removal that fires while a continued retry is writing the new pair leaves the new pair's files in place", async () => {
+  await withTempDir(async (dir) => {
+    const keyPath = await keyFile(dir);
+    const clock = new FakeClock(START);
+    const gh = new FakeGitHub(() => clock.now());
+    const warnings: string[] = [];
+    const readFile = `${dir}/${AGENT_GH_READ_TOKEN_FILE_NAME}`;
+
+    // The write is the production one: a 0600 temporary file, then a rename.
+    // Once armed, the read token file's write blocks until the test releases it.
+    let armed = false;
+    let releaseRead: () => void = () => undefined;
+    const readHeld = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    const writeTokenFile = async (
+      path: string,
+      token: string,
+    ): Promise<void> => {
+      if (armed && path === readFile) await readHeld;
+      await writeTokenFileAtomic(path, token);
+    };
+
+    const cred = await startRunCredential({
+      dir,
+      repository: REPO,
+      retryDelaysMs: [],
+      continuedRetryIntervalMs: 14 * MINUTE,
+    }, {
+      ...pairMinters(gh, keyPath),
+      revoke: (token) => revokeInstallationToken(token, gh.fetch),
+      clock,
+      warn: (message) => warnings.push(message),
+      writeTokenFile,
+    });
+    assertEquals(cred.currentToken(), "ghs_test_1");
+    assertEquals(cred.currentReadToken(), "ghs_test_2");
+
+    // The one-attempt series fails at T+45: the removal is due at T+60 and the
+    // continued retry at T+59.
+    gh.failingPosts = { status: 500, remaining: Number.POSITIVE_INFINITY };
+    clock.advance(45 * MINUTE);
+    await settle(() => warnings.length === 1, "first series warned");
+    assert(clock.pendingDelays().includes(15 * MINUTE));
+    assert(clock.pendingDelays().includes(14 * MINUTE));
+
+    // GitHub recovers. At T+59 the continued retry mints the new pair and
+    // writes the write file; the read file's write is held back.
+    gh.failingPosts = undefined;
+    armed = true;
+    clock.advance(14 * MINUTE);
+    await settle(
+      async () => (await readOrUndefined(cred.tokenFile)) === "ghs_test_3\n",
+      "the write file holds ghs_test_3, with the read file's write held back",
+    );
+
+    // T+60: the held pair's removal fires while the new pair is mid-write. Yield
+    // once so a removal that is not serialised can run while the write is held.
+    clock.advance(MINUTE);
+    await yieldToEventLoop();
+    releaseRead();
+    await settle(
+      () => cred.currentReadToken() === "ghs_test_4",
+      "the continued retry sets the new pair in memory",
+    );
+    await yieldToEventLoop();
+
+    assertEquals(await readOrUndefined(cred.tokenFile), "ghs_test_3\n");
+    if (Deno.build.os !== "windows") {
+      assertEquals((await Deno.stat(cred.tokenFile)).mode! & 0o777, 0o600);
+    }
+    assertEquals(await readOrUndefined(cred.readTokenFile), "ghs_test_4\n");
+    assertEquals(cred.currentToken(), "ghs_test_3");
+    assertEquals(cred.currentReadToken(), "ghs_test_4");
+    assert(warnings.every((warning) => !warning.includes("ghs_test_")));
+
+    await cred.stop();
+    assertEquals(gh.revoked, [
+      "ghs_test_1",
+      "ghs_test_2",
+      "ghs_test_3",
+      "ghs_test_4",
+    ]);
+  });
+});
+
 Deno.test("stop() after a failed series cancels the continued retry: no mint follows once GitHub recovers, and nothing is left pending", async () => {
   await withTempDir(async (dir) => {
     const keyPath = await keyFile(dir);
@@ -465,6 +552,7 @@ Deno.test("stop() after a failed series cancels the continued retry: no mint fol
     assert(clock.pendingDelays().includes(5 * MINUTE));
 
     await cred.stop();
+    assertEquals(clock.pendingCount(), 0);
     // GitHub is healthy again, so a retry that was still scheduled would mint.
     gh.failingPosts = undefined;
     clock.advance(HOUR);

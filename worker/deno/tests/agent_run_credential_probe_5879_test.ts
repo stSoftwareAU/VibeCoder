@@ -255,7 +255,7 @@ Deno.test("an unknown or rejected probe changes nothing, warns with its cause an
   });
 });
 
-Deno.test("a revoked token whose every refresh attempt fails is removed at once after the retries, with no probe left pending and only the 5-minute retry scheduled", async () => {
+Deno.test("a revoked token whose every refresh attempt fails is removed at once after the retries, with no probe left pending and only the continued retry scheduled", async () => {
   await withTempDir(async (dir) => {
     const keyPath = await keyFile(dir);
     const clock = new FakeClock(START);
@@ -264,7 +264,7 @@ Deno.test("a revoked token whose every refresh attempt fails is removed at once 
     const probed: string[] = [];
 
     const cred = await startRunCredential(
-      { dir, repository: REPO },
+      { dir, repository: REPO, continuedRetryIntervalMs: 7 * MINUTE },
       depsFor(
         keyPath,
         clock,
@@ -294,8 +294,8 @@ Deno.test("a revoked token whose every refresh attempt fails is removed at once 
     );
 
     assertEquals(cred.currentToken(), undefined);
-    // The only timer left is the 5-minute retry of a refresh series.
-    assertEquals(clock.pendingDelays(), [5 * MINUTE]);
+    // The only timer left is the continued retry of a refresh series.
+    assertEquals(clock.pendingDelays(), [7 * MINUTE]);
     assertEquals(warnings.length, 2);
     assert(warnings[0]!.startsWith("[SECURITY] [AGENT_GH_TOKEN_REVOKED]"));
     assert(
@@ -306,7 +306,8 @@ Deno.test("a revoked token whose every refresh attempt fails is removed at once 
     assert(!warnings[1]!.includes("stays valid until"));
     assert(!warnings.some((warning) => warning.includes("ghs_test_")));
 
-    // Nothing probes or refreshes the revoked token again.
+    // Nothing probes the revoked token again. The continued retry runs, but
+    // GitHub still answers 500, so no token is minted.
     clock.advance(60 * MINUTE);
     await yieldToEventLoop();
     assertEquals(probed, ["ghs_test_1"]);

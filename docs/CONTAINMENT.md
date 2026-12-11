@@ -244,8 +244,8 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   progress). A 401 logs `[SECURITY] [AGENT_GH_TOKEN_REVOKED]` and mints a
   replacement through the same bounded retries and verification; if those
   fail, the revoked token's files are removed at once, and another bounded
-  series starts every 5 minutes until the run stops; a pair that verifies
-  rewrites the files. Any other answer, or a
+  series starts 5 minutes after each failed one, until the run stops; a pair
+  that verifies rewrites the files. Any other answer, or a
   check that fails, logs `[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED]` with the
   cause, keeps the pair in use and checks again at the next interval. When the
   agent exits, every token issued for the run is revoked and the directory is
@@ -256,8 +256,8 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   retries fail, the worker logs `[SECURITY] [AGENT_GH_TOKEN_REFRESH_FAILED]`
   and removes the token files when the current pair expires (at once for a
   revoked token); there is no ambient or broader fallback. It then starts
-  another bounded series every 5 minutes until the run stops, and a pair that
-  verifies rewrites the token files, so the agent's next call uses it without
+  another bounded series 5 minutes after each failed one, until the run stops,
+  and a pair that verifies rewrites the token files, so the agent's next call uses it without
   a restart. Each failed series logs the warning again. On such a run, a
   missing or empty file makes the shim refuse with
   `[SECURITY] [AGENT_GH_TOKEN_UNAVAILABLE]` — the credential helper included,

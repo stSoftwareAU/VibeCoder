@@ -35,9 +35,9 @@
  * or a permission above its ceiling) is never written, and it is revoked.
  * When refresh keeps failing, the still-valid tokens stay until they expire
  * and their files are then removed. The worker does not give up there: it
- * starts another refresh series every 5 minutes, and a verified pair that
- * arrives is written at once. Nothing falls back to a wider or ambient
- * credential.
+ * starts another refresh series 5 minutes after each failed one, and a
+ * verified pair that arrives is written at once. Nothing falls back to a wider
+ * or ambient credential.
  *
  * Residual risk: the token files are readable by the agent, because they are
  * the agent's own scoped credentials, so a prompt-injected agent can use them
@@ -163,6 +163,8 @@ export interface RunCredentialDeps {
    * "revoked" answer makes the run mint replacements at once.
    */
   probe?(token: string): Promise<TokenProbeResult>;
+  /** Writes one token file atomically; defaults to the 0600 atomic writer. */
+  writeTokenFile?(path: string, token: string): Promise<void>;
 }
 
 /** Options for one run's credential. */
@@ -313,7 +315,7 @@ export function verifyRunToken(
 }
 
 /** Write the token atomically: a 0600 temporary file, then a rename. */
-async function writeTokenFileAtomic(
+export async function writeTokenFileAtomic(
   tokenFile: string,
   token: string,
 ): Promise<void> {
@@ -370,6 +372,8 @@ export class RunCredential {
   #inFlight: Promise<boolean> | undefined;
   #stopping: Promise<void> | undefined;
   #stopped = false;
+  /** Token-file operations run one after another; the chain never rejects. */
+  #fileChain: Promise<void> = Promise.resolve();
 
   constructor(opts: RunCredentialOptions, deps: RunCredentialDeps) {
     const dir = opts.dir.replace(/[\\/]+$/, "");
@@ -447,7 +451,21 @@ export class RunCredential {
     return false;
   }
 
-  /** Mint, verify and write the token pair; schedule the next refresh on success. */
+  /**
+   * Run `fn` once every earlier token-file operation has finished, so a removal
+   * never interleaves with a write (Issue #5879). A rejection reaches only the
+   * caller that awaits `fn`; it never breaks the chain.
+   */
+  #serialFiles<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.#fileChain.then(fn);
+    this.#fileChain = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  /**
+   * Mint, verify and write the token pair; schedule the next refresh on success.
+   * The file writes and the state they set run serialised with removals (Issue #5879).
+   */
   async #attemptOnce(): Promise<AttemptResult> {
     let writeMinted: MintedRunToken | undefined;
     let readMinted: MintedRunToken | undefined;
@@ -492,36 +510,41 @@ export class RunCredential {
       return { ok: false, cause: this.#describe(err) };
     }
 
-    try {
-      await writeTokenFileAtomic(this.tokenFile, writeMinted.token);
-      await writeTokenFileAtomic(this.readTokenFile, readMinted.token);
-    } catch (err) {
-      await revokeBoth();
-      return {
-        ok: false,
-        cause: `could not write the token files: ${this.#describe(err)}`,
+    const write = writeMinted;
+    const read = readMinted;
+    return await this.#serialFiles(async (): Promise<AttemptResult> => {
+      try {
+        const writeFile = this.#deps.writeTokenFile ?? writeTokenFileAtomic;
+        await writeFile(this.tokenFile, write.token);
+        await writeFile(this.readTokenFile, read.token);
+      } catch (err) {
+        await revokeBoth();
+        return {
+          ok: false,
+          cause: `could not write the token files: ${this.#describe(err)}`,
+        };
+      }
+
+      if (this.#stopped) {
+        // stop() ran while the files were being written, so it has already
+        // cleared them. Remove the ones this write created, and revoke.
+        await this.#removeTokenFiles();
+        await revokeBoth();
+        return { ok: false, cause: "the run stopped during the refresh" };
+      }
+
+      this.#current = {
+        write: { token: write.token, expiresAt: write.expiresAt },
+        read: { token: read.token, expiresAt: read.expiresAt },
       };
-    }
-
-    if (this.#stopped) {
-      // stop() ran while the files were being written, so it has already
-      // cleared them. Remove the ones this write created, and revoke.
-      await this.#removeTokenFiles();
-      await revokeBoth();
-      return { ok: false, cause: "the run stopped during the refresh" };
-    }
-
-    this.#current = {
-      write: { token: writeMinted.token, expiresAt: writeMinted.expiresAt },
-      read: { token: readMinted.token, expiresAt: readMinted.expiresAt },
-    };
-    this.#firstGranted ??= { ...writeMinted.permissions };
-    this.#firstGrantedRead ??= { ...readMinted.permissions };
-    this.#issued.push(writeMinted.token, readMinted.token);
-    this.#clearRemoval();
-    this.#scheduleRefresh();
-    this.#scheduleProbe();
-    return { ok: true };
+      this.#firstGranted ??= { ...write.permissions };
+      this.#firstGrantedRead ??= { ...read.permissions };
+      this.#issued.push(write.token, read.token);
+      this.#clearRemoval();
+      this.#scheduleRefresh();
+      this.#scheduleProbe();
+      return { ok: true };
+    });
   }
 
   /** Refresh at the earlier expiry minus the margin, never before now. */
@@ -557,7 +580,9 @@ export class RunCredential {
    * held tokens expires, or at once when either was revoked. Until then the
    * held tokens stay usable. The continued retry may still replace them with a
    * verified pair, and the probe replaces a revoked token within its interval;
-   * nothing replaces them with wider ones.
+   * nothing replaces them with wider ones. The expiry removal runs serialised
+   * with token-file writes, and only while the pair it was set for is still held
+   * (Issue #5879).
    */
   #scheduleRemoval(): void {
     const current = this.#current;
@@ -573,10 +598,14 @@ export class RunCredential {
       ? current.write.expiresAt
       : current.read.expiresAt;
     const delay = Math.max(0, laterExpiry.getTime() - this.#clock.now());
+    const held = current;
     this.#removalTimer = this.#clock.setTimer(() => {
       this.#removalTimer = undefined;
-      this.#current = undefined;
-      void this.#removeTokenFiles();
+      void this.#serialFiles(async () => {
+        if (this.#current !== held) return;
+        this.#current = undefined;
+        await this.#removeTokenFiles();
+      });
     }, delay);
   }
 
