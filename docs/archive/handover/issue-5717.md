@@ -9,38 +9,31 @@ one agent provider.
 
 ## This attempt
 
-- 2026-12-09T06:06:37Z — execute was released on schedule (cycle ended, finish
-  deadline reached, or run hard cap reached) after 6400s; 0 uncommitted file(s)
-  preserved; 7 commit(s) added to the branch
+- 2026-12-10T03:55:09Z — execute was released on schedule (cycle ended, finish
+  deadline reached, or run hard cap reached) after 4092s; 0 uncommitted file(s)
+  preserved; 4 commit(s) added to the branch
 - Branch: `issue-5717-implement-fix-aware-dependency-audit-and-deduplica-redo-1`
-- Wind-down notice: not delivered — the interruption arrived without warning
+- Wind-down notice: delivered — the run was warned it was running out of budget
 
 ## What was done
 
 Commits this run added to the branch, newest first:
 
-- style: apply repository formatters
-- Key the repository's own crates by name in fleet cargo-audit dependents and
-  update the PR summary (Issue #5717)
-- Key fleet cargo-audit exposure on each dependent of an affected crate (Issue
-  #5717)
-- style: apply repository formatters
-- Add the PR summary for the fleet cargo-audit qualification (Issue #5717)
-- Keep plain cargo audit for lockless repos and state the narrow comparison
-  (Issue #5717)
-- Qualify fleet Rust PRs against the base Cargo.lock, not plain cargo audit
-  (Issue #5717)
+- Write PR summary for the npm tracking job (Issue #5717)
+- Stop npm tracking issues claiming the advisory-fix age exemption (Issue #5717)
+- Track npm advisories from the fleet npm-audit template (Issue #5717)
+- WIP checkpoint: periodic agent progress snapshot
 
 The working tree was clean at the interruption — the work above is already
 committed on this branch.
 
 ## What remains
 
-The run was interrupted after 6400s, so it never reported completion: whatever
+The run was interrupted after 4092s, so it never reported completion: whatever
 the issue still asks for beyond the changes above is outstanding.
 
 Diff `issue-5717-implement-fix-aware-dependency-audit-and-deduplica-redo-1`
-against its base branch to see the 7 commit(s) and 0 preserved file(s) named
+against its base branch to see the 4 commit(s) and 0 preserved file(s) named
 above, continue from them, and do not revert them unless they are wrong.
 
 The closing deliverables are outstanding too unless the list above names them:
@@ -57,9 +50,10 @@ a blocker it reported.
 
 Earlier runs on this issue were interrupted too:
 
+- 2026-12-09T06:06:37Z — execute was released on schedule (cycle ended, finish
+  deadline reached, or run hard cap reached) after 6400s; 0 uncommitted file(s)
+  preserved; 7 commit(s) added to the branch
 - 2026-12-05T04:01:54Z — execute was parked at the host disk floor after 2474s;
   0 uncommitted file(s) preserved; 2 commit(s) added to the branch
 - 2026-12-03T10:58:41Z — execute timed out after 5422s; 0 uncommitted file(s)
   preserved; 12 commit(s) added to the branch
-- 2026-12-03T00:13:12Z — execute was parked at the host disk floor after 855s; 0
-  uncommitted file(s) preserved; 1 commit(s) added to the branch

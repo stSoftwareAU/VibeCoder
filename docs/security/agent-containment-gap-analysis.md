@@ -136,7 +136,21 @@ the same proxy with measured partial containment and a host/LAN gap (#4051).
   mounted provider pool and `hosts.yml` are read-only virtiofs shares, and a
   zero-byte open of them as `agent` succeeded once by hand. So on Apple
   container the drop to `agent` does not keep repository commands from them
-  either (not checked on Docker or Podman). #3699 was closed without delivering
+  either (not checked on Docker or Podman). The launch-plan finding is
+  deterministic and starts no container. A further optional live test on
+  apple-container 1.2.2 (image build `6c062053b7`, Debian 13, uid 1000) read
+  only the mount table and file metadata, with no credential file opened, and
+  found the provider pool files (`provider.env`, `provider-2.env`,
+  `provider-3.env`) and `hosts.yml` mounted and owned by the coding agent's uid
+  with owner read (live mounts owned by the agent's uid (#5849)). The
+  production launch plan has no mount and no `--env` for the GitHub App signing
+  key, so a key at the credential directory's root, or anywhere outside every
+  host directory the plan mounts, does not reach the container (App signing key
+  not mounted (#5849)); a key kept under any mounted host directory (the worker
+  checkout, the log directory, the config stage directory, a custom prompt
+  directory, or the `gh` or a provider sub-directory) would, and where deployed
+  hosts keep their key is not checked.
+  #3699 was closed without delivering
   credential isolation; the GitHub credential is now tracked by #5879.
   Proposed remediation for the virtiofs exposure, not implemented: on Apple
   container, copy the selected credential file onto container-local disk with
