@@ -16,12 +16,7 @@
 //   https://docs.github.com/en/rest/security-advisories/global-advisories
 //   https://github.com/npm/registry/blob/main/docs/responses/package-metadata.md
 
-import {
-  assert,
-  assertEquals,
-  assertMatch,
-  assertStringIncludes,
-} from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { parse } from "@std/yaml/parse";
 import {
   DEFAULT_REVIEW_INTERVAL_HOURS,
@@ -130,6 +125,8 @@ class Env extends TrackHarness {
       tools: { npm: FAKE_NPM, curl: FAKE_CURL, date: FAKE_DATE },
     });
     const env = new Env(tmp, trackScript());
+    // Pin the scan day so repeated runs never straddle midnight UTC.
+    await env.scanDay("2026-12-01");
     await env.advisory("GHSA-xvch-5gv4-984h", MINIMIST_VULNS);
     await env.publish("minimist", MINIMIST_VERSIONS);
     return env;
@@ -307,7 +304,7 @@ Deno.test({
       const [before] = await env.issues();
       const beforeMarker = before!.body.split("\n")[0]!;
       assertEquals(beforeMarker.includes(' recheck="" -->'), false);
-      assertMatch(beforeMarker, /recheck="\d{4}-\d{2}-\d{2}T00:00:00Z"/);
+      assertStringIncludes(beforeMarker, 'recheck="2026-12-08T00:00:00Z"');
       const r = await env.run(MINIMIST);
       assertEquals(r.code, 0, r.stderr);
       const issues = await env.issues();

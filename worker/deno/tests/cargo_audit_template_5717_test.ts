@@ -780,7 +780,10 @@ class TrackEnv extends TrackHarness {
           `#!/usr/bin/env bash\ncat "$(dirname "$(dirname "$0")")/audit.json"\nexit "$(cat "$(dirname "$(dirname "$0")")/audit.exit")"\n`,
       },
     });
-    return new TrackEnv(tmp, trackScript());
+    const env = new TrackEnv(tmp, trackScript());
+    // Pin the scan day so repeated runs never straddle midnight UTC.
+    await env.scanDay("2026-12-01");
+    return env;
   }
 
   /** Publishes a crate's versions in the sparse index; none removes the crate. */

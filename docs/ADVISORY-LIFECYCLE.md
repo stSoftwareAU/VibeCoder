@@ -228,12 +228,13 @@ Behaviour of each job:
   `advisoryTrackingIssues`, used by both the `cargo-audit` and `npm-audit`
   templates.
   For a `deferred` advisory it writes a review date into the marker's
-  `recheck` field and the `- Next review:` line: the scan day plus
-  `DEFAULT_REVIEW_INTERVAL_HOURS` (168 hours, the next weekly run). Every
+  `recheck` field and the `- Next review:` line: midnight UTC on the scan day
+  plus `DEFAULT_REVIEW_INTERVAL_HOURS` (168 hours, one week). Every
   scheduled run still rechecks the fix and promotes the issue as soon as one
-  is suitable. Each run that still finds the advisory `deferred` moves the
-  date on and updates the issue body in place; a run that finds it `unknown`
-  leaves an existing issue, and its date, as they are and fails. The date is
+  is suitable. A run on a later day that still finds the advisory `deferred`
+  moves the date on and updates the issue body in place (a second run on the
+  same day changes nothing); a run that finds it `unknown` leaves an existing
+  issue, and its date, as they are and fails. The date is
   the one-interval rule of the owner `recheckFor`
   (`worker/deno/lib/advisory_lifecycle.ts`), restated in jq because the
   workflow cannot call it; the parity tests in
