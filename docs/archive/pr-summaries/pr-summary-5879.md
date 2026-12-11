@@ -65,7 +65,7 @@ flowchart LR
 ```
 
 - Regression test:
-  `worker/deno/tests/gh_guard_shim_test.ts::gh-guard-shim - git's credential helper matches the run's repository case-insensitively; a look-alike still gets the read token (Issue #5879)`.
+  `worker/deno/tests/gh_guard_shim_test.ts::gh-guard-shim - the git credential helper matches the run target repository case-insensitively; a look-alike still gets the read token (Issue #5879)`.
   - Against main's `worker/deno/lib/gh_guard_shim.ts` it fails, observed in this
     run. The first assertion (`path=Acme/Widgets.git` on target `acme/widgets`)
     gets `password=ghs_read_1` where `ghs_write_1` is expected.
@@ -152,7 +152,7 @@ flowchart LR
 ## Test Plan
 
 - Added
-  `worker/deno/tests/gh_guard_shim_test.ts::gh-guard-shim - git's credential helper matches the run's repository case-insensitively; a look-alike still gets the read token (Issue #5879)`.
+  `worker/deno/tests/gh_guard_shim_test.ts::gh-guard-shim - the git credential helper matches the run target repository case-insensitively; a look-alike still gets the read token (Issue #5879)`.
   - `Acme/Widgets.git` and `ACME/WIDGETS` on target `acme/widgets` get the write
     token.
   - `acme/widgets.git` on target `Acme/Widgets` gets the write token.
