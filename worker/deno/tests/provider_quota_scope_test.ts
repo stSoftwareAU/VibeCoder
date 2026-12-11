@@ -281,3 +281,36 @@ Deno.test("isHostRateLimitPauseActive - an honoured usage pause says which crede
     await Deno.remove(workDir, { recursive: true });
   }
 });
+
+Deno.test("a GitHub cooldown still refreshes provider availability while keeping the host paused", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const written = await writeRateLimitSignal(
+      dir,
+      60,
+      Date.now() + 60_000,
+      "github",
+    );
+    assertEquals(written.ok, true);
+    let calls = 0;
+    const paused = await isHostRateLimitPauseActive(
+      dir,
+      ["claude", "codex"],
+      undefined,
+      {
+        refreshRouting: () => {
+          calls++;
+          return Promise.resolve({
+            automatic: true,
+            shouldPause: false,
+            selection: null,
+          });
+        },
+      },
+    );
+    assertEquals(paused, true);
+    assertEquals(calls, 1);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});

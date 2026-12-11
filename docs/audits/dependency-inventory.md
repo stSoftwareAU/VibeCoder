@@ -12,7 +12,7 @@ Every third-party action and reusable workflow referenced under `.github/`, keye
 | actions/cache | v6.1.0 | 55cc8345863c7cc4c66a329aec7e433d2d1c52a9 | .github/workflows/advisory-qualification.yml, .github/workflows/dependency-audit.yml, .github/workflows/gitleaks.yml, .github/workflows/markdown-lint.yml, .github/workflows/release-tag.yml, .github/workflows/security-tabletop.yml, .github/workflows/security-tree-sweep.yml, .github/workflows/validate-scripts.yml | pinned to commit SHA |
 | actions/checkout | v7.0.1 | 3d3c42e5aac5ba805825da76410c181273ba90b1 | .github/workflows/advisory-qualification.yml, .github/workflows/aws-emulator.yml, .github/workflows/cargo-audit.yml, .github/workflows/cargo-upgrade.yml, .github/workflows/checkov.yml, .github/workflows/container-build.yml, .github/workflows/dependency-audit.yml, .github/workflows/dependency-review.yml, .github/workflows/gitleaks.yml, .github/workflows/markdown-lint.yml, .github/workflows/quality.yml, .github/workflows/release-tag.yml, .github/workflows/security-tabletop.yml, .github/workflows/security-tree-sweep.yml, .github/workflows/semgrep.yml, .github/workflows/validate-scripts.yml | pinned to commit SHA |
 | actions/dependency-review-action | v5.0.1 | bbc44d14a204704ccc493733616cd1e93a0321ec | .github/workflows/dependency-review.yml | pinned to commit SHA |
-| actions/setup-node | v7.1.0 | 949feb2413d6458794dcd2491c4babbbce0c15c1 | .github/workflows/markdown-lint.yml | pinned to commit SHA |
+| actions/setup-node | v7.2.0 | 8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce | .github/workflows/markdown-lint.yml | pinned to commit SHA |
 | actions/upload-artifact | v7.0.2 | cf430e030ddbb5b0abf93d22962f4752f3646cd9 | .github/workflows/dependency-audit.yml, .github/workflows/security-tabletop.yml, .github/workflows/security-tree-sweep.yml | pinned to commit SHA |
 | aquasecurity/trivy-action | v0.36.0 | ed142fd0673e97e23eac54620cfb913e5ce36c25 | .github/workflows/dependency-audit.yml | pinned to commit SHA |
 | denoland/setup-deno | v2.0.5 | 22d081ff2d3a40755e97629de92e3bcbfa7cf2ed | .github/workflows/advisory-qualification.yml, .github/workflows/checkov.yml, .github/workflows/container-build.yml, .github/workflows/dependency-audit.yml, .github/workflows/gitleaks.yml, .github/workflows/markdown-lint.yml, .github/workflows/release-tag.yml, .github/workflows/security-tabletop.yml, .github/workflows/security-tree-sweep.yml, .github/workflows/validate-scripts.yml | pinned to commit SHA |
@@ -73,6 +73,7 @@ Top-level imports of `worker/deno/deno.json` resolved through `worker/deno/deno.
 | @std/crypto | jsr:@std/crypto@^1.1.0 | 1.1.0 | b8d6d0a6377a32b213af2661ed7bf1062d94feac0c57def5526a8e74a95c3ec8 | locked (exact version + integrity) |
 | @std/yaml/parse | jsr:@std/yaml@^1.0.12/parse | 1.0.12 | 7deabca4545bcedd07c5f69ea53acea71b8b4c67562f224e17b90d75944cb20c | locked (exact version + integrity) |
 | commonmark | npm:commonmark@0.31.2 | 0.31.2 | sha512-2fRLTyb9r/2835k5cwcAwOj0DEc44FARnMp5veGsJ+mEAZdi52sNopLu07ZyElQUz058H43whzlERDIaaSw4rg== | locked (exact version + integrity) |
+| json5 | npm:json5@2.2.3 | 2.2.3 | sha512-XmOWe7eyHYH14cLdVPoyg+GOH3rYX++KpzrylJwSW98t3Nk+U8XOl8FWKOgwtzdb8lXGf6zYwDUzeHMWfxasyg== | locked (exact version + integrity) |
 
 ## Container Deno seed
 
@@ -86,6 +87,7 @@ Top-level imports of `container/deno-seed/deno.json` resolved through `container
 | @std/internal | jsr:@std/internal@1.0.12 | 1.0.12 | 972a634fd5bc34b242024402972cd5143eac68d8dffaca5eaa4dba30ce17b027 | locked (exact version + integrity) |
 | @std/yaml/parse | jsr:@std/yaml@1.0.12/parse | 1.0.12 | 7deabca4545bcedd07c5f69ea53acea71b8b4c67562f224e17b90d75944cb20c | locked (exact version + integrity) |
 | commonmark | npm:commonmark@0.31.2 | 0.31.2 | sha512-2fRLTyb9r/2835k5cwcAwOj0DEc44FARnMp5veGsJ+mEAZdi52sNopLu07ZyElQUz058H43whzlERDIaaSw4rg== | locked (exact version + integrity) |
+| json5 | npm:json5@2.2.3 | 2.2.3 | sha512-XmOWe7eyHYH14cLdVPoyg+GOH3rYX++KpzrylJwSW98t3Nk+U8XOl8FWKOgwtzdb8lXGf6zYwDUzeHMWfxasyg== | locked (exact version + integrity) |
 
 ## Toolchain versions
 

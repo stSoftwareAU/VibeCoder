@@ -319,6 +319,77 @@ function peelLogLine(line: string): { content: string; errored: boolean } {
 }
 
 /**
+ * The lines of `text` that carry the dependency-age signal (Issue #5751): after
+ * peeling any timestamp and `##[error]` prefix, they start with the age token
+ * or contain a known native age error code. A complete pnpm multiline\n * violation list immediately following its native header is also retained.
+ */
+export function dependencyAgeSignalLines(text: string): string[] {
+  const lines = text.split("\n");
+  const signals: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const { content } = peelLogLine(line);
+    const native = DEPENDENCY_AGE_TEXT_PATTERNS.some((p) =>
+      content.includes(p)
+    );
+    if (!native && !content.startsWith(DEPENDENCY_AGE_TOKEN)) continue;
+    signals.push(line);
+    if (!native) continue;
+
+    // pnpm 12 prints the affected package/version on following lines.
+    // Only retain a complete, contiguous violation list.
+    const count = Number(
+      /\b([1-9]\d*) versions? (?:does|do) not meet the minimumreleaseage constraint:$/
+        .exec(content)?.[1],
+    );
+    if (!Number.isSafeInteger(count) || count > lines.length - i - 1) {
+      continue;
+    }
+    const violations = lines.slice(i + 1, i + 1 + count);
+    if (
+      violations.every((row) =>
+        /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+@v?\d[0-9a-z.+-]*(?:\s|$)/
+          .test(peelLogLine(row).content)
+      )
+    ) {
+      signals.push(...violations);
+      i += count;
+    }
+  }
+  return signals;
+}
+
+const RELATIVE_RELEASE_AGE =
+  /\(released (?:just now|\d+ (?:minutes?|hours?|days?) ago)\)/g;
+// pnpm 10.20–10.26 uses Date.toString() for its moving publication cutoff.
+const JS_DATE_TIME =
+  /\b(?:mon|tue|wed|thu|fri|sat|sun) (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec) \d{2} \d{4} \d{2}:\d{2}:\d{2} gmt[+-]\d{4}(?: \([^()\r\n]{1,100}\))?/g;
+const ISO_DATE_TIME =
+  /\d{4}-\d{2}-\d{2}(?:t\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:z|[+-]\d{2}:\d{2})?)?/g;
+
+/**
+ * The age-signal lines of `text` (see {@link dependencyAgeSignalLines}) reduced
+ * to what identifies the failure (Issue #5751): prefixes peeled, pnpm's
+ * clock-relative `(released N hours ago)`, JavaScript Date.toString() dates
+ * and ISO dates or timestamps masked, whitespace collapsed, then deduplicated
+ * and sorted. The same failure
+ * seen on a later run normalises to the same lines; a changed constraint,
+ * version or registry message does not.
+ */
+export function normalisedDependencyAgeSignals(text: string): string[] {
+  const normalised = new Set<string>();
+  for (const line of dependencyAgeSignalLines(text)) {
+    const { content } = peelLogLine(line);
+    const masked = content
+      .replace(RELATIVE_RELEASE_AGE, "(released <age>)")
+      .replace(JS_DATE_TIME, "<date>")
+      .replace(ISO_DATE_TIME, "<date>");
+    normalised.add(masked.split(/\s+/).filter((w) => w !== "").join(" "));
+  }
+  return [...normalised].sort();
+}
+
+/**
  * Terminal download-outage signals for a 502/503/504 from a download host
  * (Issue #4965), read per line so a recovered retry cannot masquerade as the
  * failure:
@@ -643,6 +714,14 @@ function findDeclaredLine(
     }
   }
   return undefined;
+}
+
+/**
+ * The text after a `vibe-dependency-age:` line in `text`, if one is declared
+ * (Issue #5751). Used to read the agent's own verdict from its message.
+ */
+export function readDeclaredDependencyAge(text: string): string | undefined {
+  return findDeclaredLine([text], DEPENDENCY_AGE_TOKEN);
 }
 
 /**

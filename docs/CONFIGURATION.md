@@ -2070,7 +2070,7 @@ unless explicitly overridden.
 | Minimum claim runway | `min_claim_runway_seconds` | `300` | Seconds of runway a new implementation claim must have; `0` disables the floor. When a run timeline is set the floor measures to the two-hour finish deadline (Issue #4245); otherwise to the supervisor hard cap (`VIBE_RUN_MAX_SECONDS`). A claim taken below it would be ended before it could finish setup. Measured against that instant, not the one-hour cycle: the target does not truncate an active claim, but the session budget is bounded by the finish less the kill grace and WIP reserve — see [The cycle-deadline model](#%EF%B8%8F-the-cycle-deadline-model). On a run with neither a timeline nor a hard cap the floor is inert, and the worker logs why once per cycle (Issues #289/#425). |
 | Run finish deadline | `run_finish_seconds` | `7200` | Seconds from run start of the finish deadline (2 h by default; the run target is 1 h and the launcher watchdog's hard kill, about 3 h, logged at run start as `Run timeline:`). Must exceed the 3600 s target; the worker clamps a finish at or past the hard kill minus the kill grace and WIP-checkpoint reserve (with a warning). Validated at load and logged at run start. When a timeline is set, agent sessions, extension grants, the claim floor and the drain read this finish (Issues #4244, #4245, #4246). |
 | Long-job labels | `claim_long_job_labels` | `["size/l", "size/xl", "epic"]` | Labels that mark an issue as a long job for the [adaptive claim floor](#-adaptive-claim-floor) (Issue #245). Matched case-insensitively; the configured list replaces the defaults. |
-| Fast-failure threshold (seconds) | `fast_failure_seconds` | `60` | A failed run shorter than this died claiming or setting up — the repository's environment, not the issue. Counted by the [fast-failure repository back-off](#-fast-failure-repository-back-off) (Issue #1950). A `zero_output` failure or a setup fault (Issue #2954) counts however long it took, unless its cause is host-wide (a rate limit, a scheduled release or a host-disk stop). A repository-admin finding's repair (`admin_only_repair`) never counts: its refusal is that finding's own, recorded on its issue, and not the repository's (Issue #5727). Events recorded for it before Issue #5727 are dropped on read, so a back-off they caused clears on its own. |
+| Fast-failure threshold (seconds) | `fast_failure_seconds` | `60` | A failed run shorter than this died claiming or setting up — the repository's environment, not the issue. Counted by the [fast-failure repository back-off](#-fast-failure-repository-back-off) (Issue #1950). A `zero_output` failure or a setup fault (Issue #2954) counts however long it took, unless its cause is host-wide (a rate limit, a scheduled release or a host-disk stop). A repository-admin finding's repair (`admin_only_repair`) never counts: its refusal is that finding's own, recorded on its issue, and not the repository's (Issue #5727). Events recorded for it before Issue #5727 no longer count towards back-off; the local window retains up to 20 action events separately from 20 repository events as evidence. |
 | Fast failures before back-off | `repo_fast_failure_threshold` | `3` | Fast failures in one repository inside the window before that repository stops being claimed and one diagnostic issue is filed. |
 | Fast-failure window (hours) | `repo_fast_failure_window_hours` | `24` | The rolling window the threshold is counted over, and the decay period — a repaired repository recovers on its own once its failures age out. |
 
@@ -2607,7 +2607,9 @@ flowchart TD
     L -->|Yes| C["Add marker comment"]
     C --> K{"Marker comments in window >= threshold?"}
     K -->|No| E["Done — repo still claimable"]
-    K -->|Yes| B["Add back-off marker to body"] --> H["Every host skips repo (#2955)"]
+    K -->|Yes| B["Add back-off marker to body"] --> H["Hosts check the tally scope (#2955)"]
+    H -->|Repository or unknown failures| X["Skip repo"]
+    H -->|Proven action-only threshold| E
     style B fill:#9d0208,stroke:#6a040f,color:#fff
     style H fill:#9d0208,stroke:#6a040f,color:#fff
 ```
@@ -2628,9 +2630,11 @@ flowchart TD
   finding's repair (`admin_only_repair`, one GitHub settings write) never
   counts either: its refusal is that finding's own, recorded on its issue, not
   the repository's environment (Issue #5727). Events this host recorded for it
-  before Issue #5727 are dropped on read, so a local back-off they caused
-  clears on its own. Tally markers already filed on a fleet-wide tally issue
-  carry no phase and are not rewritten.
+  before Issue #5727 no longer count towards back-off. Up to 20 action events
+  and 20 repository events remain separately within the local window, so
+  action history cannot evict genuine setup failures. A diagnostic pointer
+  supported by action events alone is discarded before a new setup failure.
+  Fleet-wide markers now carry phase; legacy markers remain readable.
 - **What the back-off stops.** The repository is excluded from the
   implementation claim scan (`findNextIssue` → `findOldestIssue`), which is
   where the retries Issue #1950 measured were spent. The label-driven lanes
@@ -2641,16 +2645,17 @@ flowchart TD
   stored expiry, so a repaired repository recovers with no operator action.
   A single fast failure followed by a success clears that host's history
   outright. The fleet-wide back-off marker is different: once added to the
-  tally issue's body it stays — the worker never removes it, so it persists
-  until a human closes the issue. The window only governs whether the
-  threshold is reached in the first place, not how long the marker lasts
-  once it is there.
+  tally issue's body the lookup honours it until the issue closes, or until the
+  evidence-based action reclassification below removes it from the body. The
+  window governs the initial threshold, not the lifetime of a genuine
+  repository or unknown back-off.
 - **On every fast failure, on any host.** The worker finds the open,
   fleet-authored tally issue for the repository (lowest issue number wins when
   more than one is somehow open); if none exists it creates one, labelled `bug`
   (retried once without the label if the repository refuses it). It then adds
   one comment of the form `<!-- vibe-fast-failure host="<host>" at="<ISO time>"
-  issue="<repo>#<n>" -->` plus a one-line human-readable reason. For a multiline
+  issue="<repo>#<n>" phase="<phase>" -->` plus a one-line human-readable reason.
+  For a multiline
   Git failure, the detail skips generic trailing lines such as `Aborting`, git's
   `Please commit your changes or stash them…` / `Please move or remove them…`
   advice and the indented path list (dropped before the last-20-lines window is
@@ -2671,9 +2676,10 @@ flowchart TD
 - **Failures in the diagnostic path are non-fatal.** A `gh` failure while
   finding, creating, commenting on, or editing the tally issue is logged at
   WARN with the repository and the error; the claim release still completes
-  either way.
+  either way. A tally response without a string `body` is reported as a failed
+  count; it is never treated as an empty body or used to replace the issue body.
 - **What the local state file still does.** The per-host
-  `repo_fast_failures_<host>.json` sidecar is unchanged: it still drives this
+  `repo_fast_failures_<host>.json` sidecar still drives this
   host's own `backedOffUntil` and the `repo-fast-failures:` cycle-summary
   line below. When this host's own count reaches threshold and backs the
   repository off locally, the tally issue it found or created is recorded as
@@ -2726,12 +2732,87 @@ on its own does not back the repository off anywhere.
 Every host treats an **open** diagnostic issue carrying the
 `<!-- VIBE_REPO_FAST_FAILURE:<owner/repo> -->` marker as a back-off, provided
 it was authored by a fleet account: `service_accounts` ∪
-`fleet_pr_authors` ∪ the host's own login. This is on top of, not instead of,
-the host's own sidecar count.
+`fleet_pr_authors` ∪ the host's own login. An ordinary threshold tally is
+reclassified as described below. This is on top of the host's own sidecar count.
 
-The lookup costs at most one `gh search issues` per owner of the monitored
-repositories, every 600 seconds, cached in process — a cycle's several reads
-of the back-off set share the one cached result. A failed or unparsable
+The lookup searches each monitored owner at most once every 600 seconds,
+cached in process. For a matched, fleet-authored tally it also reads the
+comment pages through the existing bounded reader (up to 20 pages of 100),
+and, when it releases an ordinary back-off (below), makes one body re-read, one
+fresh read of the comment pages and, when the body is unchanged and the fresh
+tally still permits the release, one body edit followed by a last read of the
+comment pages.
+It recognises a phase attribute on the marker's first line, or the legacy
+worker prefix `admin_only_repair after <seconds>s:` on line two. Tool text
+that merely quotes that phase is not evidence. Unknown phases still count.
+
+An ordinary threshold back-off is released when the complete, trusted tally
+contains action refusals and fewer repository-or-unknown events than the
+configured threshold, counting those remaining events even outside the
+current window. The release is written to the issue. The lookup re-reads the
+body and the comment evidence; if the body is unchanged and the fresh tally
+still permits the release, one body edit removes the back-off marker and its
+explanation paragraph, restores the body as it stood before the back-off was
+added (including any earlier release record), and appends one release record
+after it. The record is a single paragraph. It opens
+`**Back-off released** at <ISO time>:`, names the action-refusal and
+repository-or-unknown counts and the threshold (from the comment read that
+authorised the edit, which the summary line also uses), carries the release
+marker `<!-- VIBE_REPO_FAST_FAILURE:<owner/repo>:released -->`, and quotes
+the removed
+explanation on `> ` lines, after the same sanitisation as other tally text
+(`<` and `>` neutralised, blank lines dropped). No comment is posted. The tally body still
+opens the issue, so a later threshold breach prepends a back-off again as
+usual, and a second release appends a second record and keeps the first. The
+issue stays open; its marker comments are history and are not deleted. A
+released tally does not hold its repository by itself, whatever the outcome of
+the write:
+
+- If the body changed since the lookup read it, the release is skipped. The
+  repository stays unheld unless the re-read body itself carries a hold that
+  still applies, in which case it is held. The issue is evaluated again at the
+  first lookup after the 600-second recheck window.
+- Another host can record threshold-reaching repository failures without
+  changing a body that is already backed off, so an unchanged body does not
+  show that the tally still permits release. The lookup therefore reads the
+  comments again before the edit and once more after it. If either read shows
+  the back-off applies again, the repository stays held: before the edit,
+  nothing is written; after it, the original back-off body is restored (unless
+  another host has already replaced the released body) and no release is
+  named. A failed confirming read after the edit is treated the same way, with
+  a WARN naming the cause. If restoring the body fails too, the evidence is
+  still durable: the release marker keeps the released issue discoverable,
+  and the next fleet lookup on any host (including after a restart) holds the
+  repository and writes the back-off back, as below. A genuine hold is never
+  lost to a release that raced with new failures.
+- If the re-read or the body edit fails, nothing is written, the repository
+  stays unheld, the cause is logged at WARN, and the release is retried at the
+  first lookup after the 600-second recheck window. Until then the summary line
+  names the pending write. A persistently refused release edit is retried at
+  most once per recheck window per host, with a WARN each time.
+
+Repeat clone corruption and other diagnostic bodies retain their holds: a
+repeat clone corruption on an ordinary tally back-off puts its own explanation
+in front of the tally's, so its hold no longer depends on the tally evidence
+(Issue #2958). Its fleet-authored escalation comment is evidence too: a tally
+with one is never released, so an escalation that lands while a release is
+being written keeps its hold even when the release overwrote its body.
+Unreadable, malformed or over-limit comment threads retain the hold and log
+why. The next lookup derives eligibility from the evidence again, including
+after a worker restart.
+
+A released tally is found again by every fleet lookup through its release
+marker, and its comments are read. It holds nothing by itself, but when they
+show repository-or-unknown failures at the threshold, or a repeat clone
+corruption escalation, the repository is held again, a WARN names why, and a restored back-off
+explanation is written back in front of the body. It names the repeat clone
+corruption or the all-time repository-or-unknown count against the threshold,
+so it is not the ordinary threshold back-off and action refusals cannot lift it
+(a failed write is retried by the next lookup). The summary line shows a release on the lookup
+that wrote it and while that cached result stands; the release record
+appended to the issue body is the durable record.
+
+A cycle's several reads share the cached result. A failed or unparsable
 lookup keeps the last good result and logs a WARN; with no good result yet it
 also logs a WARN and the fleet-wide back-offs are treated as unknown for that
 lookup (the host's own local back-offs still apply). The failure is logged once,
@@ -2744,6 +2825,20 @@ that filed it.
 The `repo-fast-failures:` summary line names a repository backed off only by
 a fleet diagnostic — one this host never recorded a fast failure for itself —
 as `owner/repo: backed off fleet-wide (owner/repo#123)`.
+
+A released ordinary back-off is named with its counts, so an operator can see
+that the hold was released and why:
+
+```text
+repo-fast-failures: owner/repo: fleet back-off released — 48 admin-only repair refusals scoped to their action, 0 repository or unknown failures (threshold 3) (owner/repo#123)
+```
+
+When the release write did not complete, the line says so rather than
+claiming a release: `fleet back-off not applied — …; release write pending:
+<cause> (owner/repo#123)` for a failed edit or re-read, and `fleet back-off not
+applied — …; release skipped: tally body changed (owner/repo#123)` for a body
+that changed. A repository with local fast failures gets the release appended
+to its own part instead.
 
 ### 🕰️ The cycle-deadline model
 
@@ -5355,7 +5450,10 @@ a merge commit contributes only the paths the merge itself changed (a conflict
 resolution), never the files it brings in from the base. The execute phase's
 WIP checkpoints (periodic, and once more at phase end) push the agent's commits
 through `commitAndPushPending` with no spec, so those pushes are ungated and the
-commits are usually already on origin when the completion phase runs; the
+commits are usually already on origin when the completion phase runs. When
+the branch already has an open PR, the checkpoints commit in the clone and do
+not push, so they do not restart that PR's CI every ten minutes (Issue #5856);
+the completion phase pushes the finished work. The
 whole-branch range is what keeps them from reaching
 `gh pr create` unchecked (PR #3716 review). If the base ref cannot be resolved,
 the completion gate falls back to the unpushed-only check. The completion gate

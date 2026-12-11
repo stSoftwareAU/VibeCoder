@@ -123,9 +123,45 @@ the same proxy with measured partial containment and a host/LAN gap (#4051).
 - **Gap:** the agent subprocess can read the credential. General egress on
   Docker and Podman is now default-deny (G2), and a stolen token can still
   leave through an allowed destination (see R9 and R11).
-- **Verdict:** ADOPT; the credential is still readable. → **follow-up filed:
-  #3699.** #3699 is closed on GitHub; the readable mounts are still in the
-  tree, so this gap stays open until that removal is present.
+- **Verification (#5849):** synthetic-credential tests showed, from the
+  production launch plan's mount set (no container is started), that the whole
+  provider token pool and the `gh` credential directory are mounted into the
+  container's single account, which the coding agent shares; the agent child
+  environment is filtered to the selected token (THREAT-MODEL R9, R11). An
+  optional live test, not enforced in CI, found the `agent` account (which runs
+  repository commands) cannot read the staged `hosts.yml` on the local disk.
+  A second optional live test, run on apple-container 1.2.2, found that
+  virtiofs shares do not enforce owner-only modes: the `agent` account read a
+  synthetic 0600 credential in a 0700 directory on a writable share. The
+  mounted provider pool and `hosts.yml` are read-only virtiofs shares, and a
+  zero-byte open of them as `agent` succeeded once by hand. So on Apple
+  container the drop to `agent` does not keep repository commands from them
+  either (not checked on Docker or Podman). The launch-plan finding is
+  deterministic and starts no container. A further optional live test on
+  apple-container 1.2.2 (image build `6c062053b7`, Debian 13, uid 1000) read
+  only the mount table and file metadata, with no credential file opened, and
+  found the provider pool files (`provider.env`, `provider-2.env`,
+  `provider-3.env`) and `hosts.yml` mounted and owned by the coding agent's uid
+  with owner read (live mounts owned by the agent's uid (#5849)). The
+  production launch plan has no mount and no `--env` for the GitHub App signing
+  key, so a key at the credential directory's root, or anywhere outside every
+  host directory the plan mounts, does not reach the container (App signing key
+  not mounted (#5849)); a key kept under any mounted host directory (the worker
+  checkout, the log directory, the config stage directory, a custom prompt
+  directory, or the `gh` or a provider sub-directory) would, and where deployed
+  hosts keep their key is not checked.
+  #3699 was closed without delivering
+  credential isolation; the GitHub credential is now tracked by #5879.
+  Proposed remediation for the virtiofs exposure, not implemented: on Apple
+  container, copy the selected credential file onto container-local disk with
+  owner-only modes before the agent starts, instead of reading it from a
+  virtiofs share, so the mode check stops depending on the share. Mounting only
+  the selected token's file does not close it, because that file stays readable
+  by `agent` on the share.
+- **Verdict:** ADOPT; the credential is still readable. #3699 was closed
+  without removing agent access, so the gap stays open. The GitHub credential
+  is tracked by #5879; the provider pool gap and its smallest remediation are
+  recorded on #3699 (#5849).
 
 ### G4 — Permissions — **SKIP**
 
@@ -180,7 +216,8 @@ the same proxy with measured partial containment and a host/LAN gap (#4051).
 
 **Related claims.** R6 and R13 name C12 and C13 as GitHub-write controls. They
 do not control general egress. General egress on Docker and Podman is C35.
-Both risks stay related to G2, and R9 and R11 stay open until #3699.
+Both risks stay related to G2. R9 and R11 stay open: #3699 closed without
+removing agent access, and the GitHub part is tracked by #5879.
 
 ## Summary
 
@@ -191,7 +228,8 @@ Both risks stay related to G2, and R9 and R11 stay open until #3699.
    unproven until actual evidence is recorded.
 3. G2 Network — DELIVERED for Docker and Podman: default-deny egress through
    the allowlist proxy. Apple container has measured partial containment and a host/LAN gap (#4051).
-4. G3 Credentials — ADOPT: keep credentials out of the agent's reach (#3699).
+4. G3 Credentials — ADOPT: keep credentials out of the agent's reach (#3699
+   closed without it; GitHub part: #5879).
 5. G4 Permissions — SKIP: the container is the permission boundary.
 6. G5 Run limits — ADOPT: per-run turn cap (#3701).
 7. G6 Monitoring — ADOPT: longer transcript retention and a scheduled scan

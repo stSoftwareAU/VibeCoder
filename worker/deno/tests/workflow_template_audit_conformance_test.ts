@@ -12,7 +12,7 @@
  * audit the moment a scanner changes — this test renders every template
  * and runs `WORKFLOW_FILE_CHECKS` (`worker/deno/lib/workflow_file_checks.ts`)
  * over the rendered YAML. That table is the audit's own file-scoped checks:
- * ten native pre-filers —
+ * native pre-filers including —
  *
  *   - `scanActionPins`                 — 40-char SHA pins on `uses:`
  *   - `scanWorkflowPermissions`        — least-privilege `permissions:`
@@ -20,6 +20,7 @@
  *   - `scanCheckoutPersistCredentials` — credential persistence on checkout
  *   - `scanMilestoneBranchFilters`     — `pull_request` branch filter gaps
  *   - `scanCiInstallPins`              — exact version pins on `run:` installs
+ *   - `scanDependencyAgeBypasses`      — explicit zero-age overrides
  *   - `scanRunInjection`               — `${{ github.* }}` into the shell
  *   - `scanArtifactUploads`            — whole-workspace artefact uploads
  *   - `scanGitleaksDrift`              — the gitleaks copy has drifted
@@ -162,6 +163,7 @@ const EXPECTED_CHECK_IDS: readonly string[] = [
   "checkout-persist-credentials",
   "milestone-branch-filters",
   "ci-install-pins",
+  "dependency-age-selection",
   "run-injection",
   "artifact-uploads",
   "gitleaks-drift",
@@ -180,7 +182,7 @@ function describe(
 }
 
 Deno.test(
-  "workflow file checks - the table is exactly the twelve expected checks",
+  "workflow file checks - the table is exactly the expected file-scoped checks",
   () => {
     const ids = WORKFLOW_FILE_CHECKS.map((check) => check.id);
     assertEquals(

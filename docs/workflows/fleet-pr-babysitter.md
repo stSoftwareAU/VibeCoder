@@ -417,6 +417,75 @@ It is recorded as a failed attempt under the durable retry policy below; no
 manual state-file deletion is required. A repeated review ID alone is not new
 repair input.
 
+## Behaviour-changing CI and conflict repairs re-enter review (Issue #5843)
+
+The ruleset keeps stale approvals (`dismiss_stale_reviews_on_push: false`), so a
+CI, conflict or review-fix repair pushed onto an already-approved PR could merge
+before the fleet reviewer (`/review-fleet-prs`, rule 8) reviewed what the repair
+changed. After a pushed repair, the repair's own delta is classified by
+`worker/deno/lib/repair_delta_review.ts`. The babysitter routes every pushed
+repair through that classification: its CI, conflict and review repairs. It
+passes the kind `conflict` when the repair resolved a conflict, `review` when it
+answered reviews, and `ci` otherwise. The same classification runs in the
+worker's CI-fix processor, in its merge-conflict processor (when it resolved
+conflicts or the agent repaired a failing pre-push check on a clean merge), and in its PR-feedback (review-fix) processor (when it pushed to the
+PR's own head).
+
+- A conflict resolution is always behavioural.
+- A repair that changes nothing, or changes nothing but a PR summary file
+  (`docs/archive/pr-summaries/pr-summary-<N>.md`), is low-risk.
+- An in-place edit of a TypeScript, JavaScript or JSON file (`.ts`, `.mts`,
+  `.cts`, `.js`, `.mjs`, `.cjs`, `.json`, `.jsonc`) is formatting-only, so
+  low-risk, when the new blob is exactly what `deno fmt --no-config` prints
+  for the old blob, read from stdin. Two blobs that merely format to the same
+  output are not enough. The formatter parses and never executes the
+  repository's code, keeps string and template-literal contents, and runs in an
+  empty temporary directory, so no repository config is read. A parse error, a
+  timeout, a blob over 512 Ki UTF-16 code units, a blob containing invalid
+  UTF-8 or any of the markers `UNPROVABLE_TEXT` lists in
+  `worker/deno/lib/repair_delta_review.ts` (such as `use strict`, `@ts-`,
+  `ignore` or `disable`, matched anywhere in the file and case-insensitively,
+  not only in comments), an executable file or a mode change, an added or
+  deleted file, or more than 20 changed files stays behavioural.
+- Any other content change is behavioural, including whitespace-only changes in
+  other languages (Python and YAML indentation carry meaning), lockfiles,
+  workflows, and a formatting change mixed with a behavioural edit in the same
+  repair.
+- A delta that cannot be read is treated as behavioural.
+
+For a behavioural repair the runner dismisses the fleet reviewer's own
+approvals, with a message naming the repair's kind and saying why, so the
+reviewer's rule-8 delta review runs before the PR merges. Only APPROVED reviews
+whose body carries the `/review-fleet-prs` marker on its own line are dismissed.
+Approvals without that line, such as human approvals, are kept, and so is an
+approval at the pushed head. GitHub reports a PR's head a little after a push,
+so the dismissal is given the pushed commit and re-reads the PR until GitHub
+reports it; if GitHub never does, the dismissal fails rather than keep an
+approval of the pre-push head as current. A low-risk repair, or one that pushed
+nothing, keeps the approval and makes no extra GitHub calls. No new check,
+reviewer, agent call or CI run is added. In the babysitter the dismissal runs
+before the PR body sync, so a failed sync or description publish cannot skip
+it. Every route dismisses through `dismissStaleApprovalsWithRetry`, which
+makes up to three attempts, retrying a transient `gh` failure with back-off.
+In the babysitter a review repair's final failure throws, so its
+pending-publication record retries on the next scan as other publication
+failures do; a CI or conflict repair has no such record, and its final failure
+is logged as a warning that the approval stands. The worker's CI-fix,
+merge-conflict and review-fix processors also retry through the same helper
+before they log a final failure as a warning and carry on; the CI-fix processor
+still re-arms auto-merge, because #4291's contract is that no label, review or
+finding withholds the re-arm. The #4657 verifier still verifies review findings
+once, before it dismisses a change request; nothing is verified twice.
+
+```mermaid
+flowchart TD
+    R["CI, conflict or review-fix repair pushed"] --> C{"Classify the repair's delta"}
+    C -->|"no change, or only a PR summary file"| K["Keep approval, no extra calls"]
+    C -->|"conflict, other change or unreadable"| D["Dismiss marked fleet approvals not at the pushed head"]
+    D --> V["Reviewer's rule-8 delta review runs"]
+    V --> M["PR merges only after that review"]
+```
+
 ## Container repairs
 
 Each repair runs in one container, started by `runBabysitterRepairContainer`

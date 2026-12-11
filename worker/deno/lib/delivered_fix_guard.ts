@@ -169,9 +169,10 @@ const MIN_DELIVERED_LINE_CHARS = 8;
 const MIN_STEM_CHARS = 3;
 /**
  * A value this distinctive (five or more digits, four of them significant once
- * trailing zeros go) is reported wherever it is re-added. A shorter or rounder
- * value, such as an HTTP status or a port, is common enough to recur by
- * coincidence, so it is reported only with a contract match.
+ * trailing zeros go) is reported wherever it is re-added, except in a
+ * recorded-data file, where it needs a contract match (Issue #5851). A shorter
+ * or rounder value, such as an HTTP status or a port, is common enough to recur
+ * by coincidence, so it is reported only with a contract match.
  */
 const MIN_DISTINCTIVE_DIGITS = 5;
 const MIN_DISTINCTIVE_SIGNIFICANT = 4;
@@ -182,6 +183,10 @@ const BOUND_VALUE =
   /(?<![\w$])([A-Za-z_$][\w$]*)\s*(?:=\s*(?!=|>)|:\s*[A-Za-z_$][\w$]*\s*=(?!=|>)|:{1}(?!:)|===?|!==?|<=?|>=?)\s*(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
 const ASSERTED_VALUE =
   /\bassertEquals\s*\(\s*(?:[A-Za-z_$][\w$]*\.)*([A-Za-z_$][\w$]*)\s*,\s*(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
+// A JSON key bound to the value, as in `"NAME": 30840`. A key that is not an
+// identifier, such as `"6. volume"`, never matches.
+const QUOTED_KEY_VALUE =
+  /"([A-Za-z_$][\w$]*)"\s*:\s*"?(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
 const COMMON_WORDS: ReadonlySet<string> = new Set([
   "async",
   "await",
@@ -241,6 +246,15 @@ const EXCLUDED_EXTENSIONS: readonly string[] = [
   ".txt",
   ".rst",
 ];
+// Recorded data (market data, API recordings) holds many numbers, so a
+// distinctive value recurs there by coincidence (Issue #5851).
+const DATA_EXTENSIONS: readonly string[] = [
+  ".json",
+  ".jsonl",
+  ".ndjson",
+  ".csv",
+  ".tsv",
+];
 const LOCKFILE_NAMES: ReadonlySet<string> = new Set([
   "deno.lock",
   "Cargo.lock",
@@ -294,6 +308,8 @@ class Unverified extends Error {}
 interface PatchHunk {
   /** One-based old-side start; an empty range is an insertion after it. */
   oldStart: number;
+  /** One-based new-side start: the first added line of a hunk that adds any. */
+  newStart: number;
   added: string[];
   removed: string[];
 }
@@ -369,6 +385,12 @@ export function isExcludedPath(path: string): boolean {
   return path.startsWith("docs/");
 }
 
+/** True for a recorded-data file, where a distinctive value is not evidence alone. */
+function isDataPath(path: string): boolean {
+  const lower = path.toLowerCase();
+  return DATA_EXTENSIONS.some((ext) => lower.endsWith(ext));
+}
+
 function splitNul(text: string): string[] {
   return text.split("\0").filter((token) => token.length > 0);
 }
@@ -402,9 +424,14 @@ function parsePatch(patch: string): PatchSection[] {
       hunk = undefined;
       sections.push(current);
     } else if (current !== undefined && line.startsWith("@@")) {
-      const header = /^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@/.exec(line);
+      const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
       if (header === null) throw new Unverified("could not read a diff hunk");
-      hunk = { oldStart: Number(header[1]), added: [], removed: [] };
+      hunk = {
+        oldStart: Number(header[1]),
+        newStart: Number(header[2]),
+        added: [],
+        removed: [],
+      };
       current.hunks.push(hunk);
     } else if (
       current !== undefined && hunk !== undefined && line.startsWith("+")
@@ -419,6 +446,50 @@ function parsePatch(patch: string): PatchSection[] {
     }
   }
   return sections;
+}
+
+/**
+ * The result's new-side lines around each change of one file, with the lines
+ * the change leaves untouched, so a value updated in place is read with the
+ * key on the line above it.
+ */
+interface ContextWindow {
+  /** One-based first and last new-side lines the window covers. */
+  start: number;
+  end: number;
+  lines: string[];
+}
+
+const CONTEXT_LINES = 3;
+
+function parseContextWindows(patch: string): ContextWindow[] {
+  const windows: ContextWindow[] = [];
+  let lines: string[] = [];
+  let start = 0;
+  const flush = () => {
+    if (start > 0) {
+      windows.push({ start, end: start + lines.length - 1, lines });
+    }
+    lines = [];
+    start = 0;
+  };
+  let inHunk = false;
+  for (const line of patch.split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      flush();
+      inHunk = false;
+    } else if (line.startsWith("@@")) {
+      flush();
+      const header = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+      if (header === null) throw new Unverified("could not read a diff hunk");
+      start = Number(header[1]);
+      inHunk = true;
+    } else if (inHunk && (line.startsWith("+") || line.startsWith(" "))) {
+      lines.push(line.slice(1));
+    }
+  }
+  flush();
+  return windows;
 }
 
 /** The normalised numeric literals in a text, each with at least three digits. */
@@ -437,13 +508,30 @@ function isDistinctiveValue(value: string): boolean {
     value.replace(/0+$/, "").length >= MIN_DISTINCTIVE_SIGNIFICANT;
 }
 
-/** Names directly assigned or compared to this value, not arbitrary identifiers. */
-function identifiersOf(text: string, value: string): Set<string> {
+/**
+ * Names directly assigned, compared or asserted to this value, or bound to it
+ * as a quoted JSON key, not arbitrary identifiers. With `valueFrom`, only a
+ * binding whose value occurrence starts at or after that offset counts. With
+ * `quotedKeys` false, a quoted JSON key names nothing: a key of a recording is
+ * a field name the fix does not own (Issue #5851).
+ */
+function identifiersOf(
+  text: string,
+  value: string,
+  valueFrom = 0,
+  quotedKeys = true,
+): Set<string> {
   const names = new Set<string>();
-  for (const pattern of [BOUND_VALUE, ASSERTED_VALUE]) {
+  const patterns = quotedKeys
+    ? [BOUND_VALUE, ASSERTED_VALUE, QUOTED_KEY_VALUE]
+    : [BOUND_VALUE, ASSERTED_VALUE];
+  for (const pattern of patterns) {
     for (const match of text.matchAll(pattern)) {
       const name = match[1]!;
+      // Every pattern ends on its value.
+      const valueAt = match.index! + match[0].length - match[2]!.length;
       if (
+        valueAt >= valueFrom &&
         match[2]!.replace(/[_,]/g, "") === value &&
         name.length >= MIN_IDENTIFIER_CHARS &&
         !COMMON_WORDS.has(name.toLowerCase())
@@ -453,6 +541,25 @@ function identifiersOf(text: string, value: string): Set<string> {
     }
   }
   return names;
+}
+
+/**
+ * Names bound to a value wrapped onto its own line, as in `"NAME":\n  30840`
+ * (Issue #5851). The binding must end on the value in `line` itself, with its
+ * key and separator on `line` or on `previous`, the result's immediately
+ * preceding non-blank line. A comment line carries no key. An equal value
+ * bound elsewhere around the change never names this one.
+ */
+function wrappedIdentifiersOf(
+  previous: string | undefined,
+  line: string,
+  value: string,
+): Set<string> {
+  if (previous === undefined || COMMENT_LINE.test(previous.trim())) {
+    return new Set();
+  }
+  const head = `${collapseSpace(previous)} `;
+  return identifiersOf(`${head}${collapseSpace(line)}`, value, head.length);
 }
 
 function collapseSpace(text: string): string {
@@ -543,7 +650,16 @@ async function deliveredFilesOf(
             for (const value of numericValues(line)) {
               if (tipValues.has(value)) continue;
               const names = obsoleteValues.get(value) ?? new Set<string>();
-              for (const name of identifiersOf(trimmed, value)) names.add(name);
+              // A quoted key of a removed recorded-data line is a field name,
+              // not the fix's binding, so it names no fix.
+              for (
+                const name of identifiersOf(
+                  trimmed,
+                  value,
+                  0,
+                  !isDataPath(path),
+                )
+              ) names.add(name);
               obsoleteValues.set(value, names);
             }
           }
@@ -601,21 +717,31 @@ async function branchChangedFiles(
 
 /**
  * True when an added line re-adds an obsolete value as the fix's contract,
- * not by coincidence: the value is distinctive, or the line sits in the fix's
- * own file, restates a line the fix removed, or names what the removed line
- * named.
+ * not by coincidence: the line sits in the fix's own file, or the value is
+ * distinctive and the line is not in a recorded-data file (Issue #5851), or
+ * the line restates a line the fix removed, or names what the removed line
+ * named, on its own line or across the lines of its hunk, as a JSON key and
+ * its value wrapped onto separate lines do. In a recorded-data file a distinctive value needs one of the contract
+ * matches.
  */
 function isContractMatch(
   file: DeliveredFile,
   value: string,
   path: string,
   text: string,
+  hunkNames: (value: string) => ReadonlySet<string>,
 ): boolean {
-  if (isDistinctiveValue(value) || path === file.path) return true;
+  if (path === file.path) return true;
+  if (isDistinctiveValue(value) && !isDataPath(path)) return true;
   if (file.obsoleteLines.has(text)) return true;
   const names = file.obsoleteValues.get(value);
   if (names === undefined) return false;
   for (const name of identifiersOf(text, value)) {
+    if (names.has(name)) return true;
+  }
+  // A binding wrapped across lines, as in `"NAME":\n  30840`, is read with the
+  // result's line above, since no single line carries both the name and value.
+  for (const name of hunkNames(value)) {
     if (names.has(name)) return true;
   }
   return false;
@@ -758,6 +884,45 @@ function bindingWentOutOfUse(
 }
 
 /**
+ * The context windows of the files whose added lines carry an obsolete value,
+ * read from the result so a key left unchanged still names its value.
+ */
+async function contextWindowsFor(
+  git: DeliveredFixGit,
+  baseRef: string,
+  delivered: readonly DeliveredFile[],
+  sections: readonly PatchSection[],
+): Promise<Map<string, ContextWindow[]>> {
+  const windows = new Map<string, ContextWindow[]>();
+  for (const section of sections) {
+    const carriesObsolete = section.hunks.some((hunk) =>
+      hunk.added.some((line) =>
+        [...numericValues(line)].some((value) =>
+          delivered.some((file) => file.obsoleteValues.has(value))
+        )
+      )
+    );
+    if (!carriesObsolete) continue;
+    windows.set(
+      section.path,
+      parseContextWindows(
+        await gitOut(git, [
+          "-c",
+          "core.quotePath=false",
+          "diff",
+          ...DIFF_FLAGS,
+          `--unified=${CONTEXT_LINES}`,
+          baseRef,
+          "--",
+          section.path,
+        ]),
+      ),
+    );
+  }
+  return windows;
+}
+
+/**
  * The value and drop findings of the result's own changes against the base.
  *
  * A delivered line counts as dropped only when the result carries fewer copies
@@ -784,29 +949,58 @@ async function regressionFindings(
     return true;
   };
   const findings: DeliveredFixFinding[] = [];
+  const windowsByPath = await contextWindowsFor(
+    git,
+    baseRef,
+    delivered,
+    sections,
+  );
 
   for (const section of sections) {
     const kind = TEST_PATH.test(section.path)
       ? "stale-test-expectation"
       : "restores-obsolete-value";
-    for (const line of section.added) {
-      const text = line.trim();
-      if (COMMENT_LINE.test(text)) continue;
-      for (const value of numericValues(text)) {
-        const owner = delivered.find((file) =>
-          file.obsoleteValues.has(value) &&
-          isContractMatch(file, value, section.path, text)
-        );
-        if (owner === undefined) continue;
-        if (!firstSeen(`value\0${section.path}\0${text}\0${value}`)) continue;
-        findings.push({
-          kind,
-          path: section.path,
-          fixPath: owner.path,
-          evidence: clip(text),
-          value,
-          fixCommits: [],
-        });
+    const windows = windowsByPath.get(section.path) ?? [];
+    for (const hunk of section.hunks) {
+      // The result's new-side line `n` (one-based): the hunk's own added
+      // lines, else the unchanged lines around it, which carry the key of a
+      // value updated in place (Issue #5851).
+      const resultLine = (n: number): string | undefined => {
+        const index = n - hunk.newStart;
+        if (index >= 0 && index < hunk.added.length) return hunk.added[index];
+        const window = windows.find((w) => w.start <= n && w.end >= n);
+        return window?.lines[n - window.start];
+      };
+      const previousNonBlank = (n: number): string | undefined => {
+        for (let at = n - 1; at >= 1; at--) {
+          const line = resultLine(at);
+          if (line === undefined) return undefined;
+          if (line.trim() !== "") return line;
+        }
+        return undefined;
+      };
+      for (const [index, line] of hunk.added.entries()) {
+        const text = line.trim();
+        if (COMMENT_LINE.test(text)) continue;
+        const previous = previousNonBlank(hunk.newStart + index);
+        const hunkNames = (value: string): ReadonlySet<string> =>
+          wrappedIdentifiersOf(previous, line, value);
+        for (const value of numericValues(text)) {
+          const owner = delivered.find((file) =>
+            file.obsoleteValues.has(value) &&
+            isContractMatch(file, value, section.path, text, hunkNames)
+          );
+          if (owner === undefined) continue;
+          if (!firstSeen(`value\0${section.path}\0${text}\0${value}`)) continue;
+          findings.push({
+            kind,
+            path: section.path,
+            fixPath: owner.path,
+            evidence: clip(text),
+            value,
+            fixCommits: [],
+          });
+        }
       }
     }
   }

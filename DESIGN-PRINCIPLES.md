@@ -36,7 +36,10 @@ to complete that issue; nothing more from a person is needed or wanted.
   A run that runs out of time may push a **draft** PR marked `Part of #N` and
   the worker carries on with the same issue automatically. It never files a new
   issue for the remainder: a new issue needs a human to read and
-  approve it, and the original issue was already approved. "You ask for a
+  approve it, and the original issue was already approved. Discovered work (a
+  new edge case, stricter semantics, hardening beyond a criterion's words, a
+  pre-existing defect) is the exception and goes to a new `idle-task` issue
+  (Issue #5896). "You ask for a
   hamburger, you don't get two buns and a follow-up ticket for the patty."
 - **"Too large" is a planning defect, not an exit.** An approved issue,
   especially one grill-me or planning wrote, that cannot be completed is a bug
@@ -872,6 +875,33 @@ ready and squash auto-merge is armed, even if a criterion is still unmet; its
 body says `Closes #N` unless an entry is `partial` or `missing`, which keeps `Part of #N`. Whether
 the run was degraded changes none of this. See
 [`docs/workflows/issue-processing.md`](docs/workflows/issue-processing.md#-a-summary-shortfall-after-the-pr-is-not-a-failed-run).
+
+**Merge the issue, split out what is found on the way** (owner, 10 December
+2026, Issue #5896). The review side follows six rules. (1) An improvement that
+causes no new problem is approved: the PR's scope is the issue's acceptance
+criteria as written, and a finding is blocking only when the diff itself is
+wrong, unsafe, untested or regresses behaviour, or when the change fails a case
+a criterion explicitly names. (2) Discovered work is a new issue, not a finding:
+a new edge case, stricter semantics, hardening beyond the criterion's words or a
+pre-existing defect, including a problem in the PR's own new code that it does
+not break, goes in the review's `unrelatedIssues`. It is filed as a new issue
+labelled `idle-task`, deduplicated against open issues, at most 3 per review,
+and does not block. If the review finds log4j in use but this PR did not add it,
+the PR is approved and an issue is filed to update log4j. (3) An earlier finding
+is not escalated: a re-review judges it `fixed`, `partly` or `not fixed` only
+against its original ask, and a broader version of the same concern is a new
+issue. (4) A correct increment merges: a `partial` or `missing` closure entry is
+recorded and keeps `Part of #N`, so it is not a blocking finding when the
+delivered part is correct and the issue stays open for the next run; only an
+over-claimed `met` or `Closes #N` is a finding, and its fix is correcting the
+description. (5) The author has a third exit: a change-request finding ends
+fixed, rebutted or split out, where the author files (or finds) an `idle-task`
+issue, links it in `.pr_response_message`, and the reviewer accepts that link as
+resolving the finding unless rule 1 makes it blocking. (6) "No follow-up
+tickets" stays narrow: the author never files an issue for the remainder of this
+issue's own criteria. `work-on` stays human-only
+(`assertWorkerCanApplyLabel`); a split-out issue is worked at the lowest tier
+after human-labelled work, and the owner upgrades it when triaging.
 
 ### Fleet-aware PR maintenance (`fleet_pr_authors`)
 
@@ -1750,7 +1780,9 @@ filed a follow-up issue, posted one message naming it (mentioning
 `needs-human` if a person should triage) and exited. The shared
 `prompts/coding_guidelines/` and `prompts/pr_feedback/` no longer offer it
 (Issue #4304): the owner's rule (25 October 2026) is that the Vibe Coder never
-passes work back to a person and files no follow-up issues for leftover work.
+passes work back to a person and files no follow-up issues for leftover work. Work discovered on the way,
+outside the issue's criteria, is the exception: it goes to a new `idle-task`
+issue, never to a person (Issue #5896).
 A PR-feedback run decides a product choice itself with the assumption stated,
 or rebuts a request with reasons; the issue run lost its hatch earlier
 (Issue #4227). The worker-side detection below stays as a defence, because a
@@ -1767,6 +1799,8 @@ identify a code change" fallback), records the follow-up issue reference in
 the run summary log, and returns a summary of the form
 `PR #N feedback handed off via escape
 hatch (org/repo#NNN)`.
+
+A split-out reply ("Split out to #N" for discovered work, Issue #5896) is the sanctioned exit and is written to avoid the hand-off wording.
 
 The relief valve only fires when both signals (issue link + follow-up wording)
 are present, so an incidental issue mention in a normal fix reply will not
@@ -2806,9 +2840,11 @@ never overlap:
   matching `stSoftwareAU` package (Issue #5120), matched by first-party names
   only.
 
-  A repo's longer configured `minimumDependencyAge` (root `deno.json`, else
-  `deno.jsonc`) raises the `bump-deps.sh` window above the
-  `VIBE_BUMP_QUARANTINE_HOURS` floor and never lowers it, so the configured age is used rather than a universal 24h (Issue
+  The longest age a repo configures (root `deno.json`, else `deno.jsonc`,
+  `minimumDependencyAge`; the first Renovate config's longest
+  `minimumReleaseAge` (including scoped rules); or `pnpm-workspace.yaml` `minimumReleaseAge`) raises the
+  `bump-deps.sh` window above the `VIBE_BUMP_QUARANTINE_HOURS` floor and never
+  lowers it, so the configured age is used rather than a universal 24h (Issue
   #5751).
 
   The `bump-deps.sh` window is **verified rather than advised**.
@@ -2818,27 +2854,26 @@ never overlap:
   versions the script actually wrote (from the bump diff), resolves each
   publish time from npm, JSR, or crates.io, and reverts the bump as
   `rejected_by_quarantine` when one landed inside the window. Internal
-  `@stsoftware/*` packages are exempt (0h). An npm or JSR age that cannot be
-  resolved is logged as unverified rather than blocking, so an offline host
-  still bumps. A crates.io age that cannot be resolved defers the bump to the
-  next cycle (Issue #4325): the pin is not adopted unchecked, and it is not
-  refused for good.
+  `@stsoftware/*` packages are exempt (0h). Unknown npm, JSR and crates.io
+  publication dates refuse the optional refresh; an outage is not an eligible
+  graph. An unrecognised dependency change also fails closed: an open-ended
+  range, tag, unsupported manifest or unreadable diff must not pass unchecked.
+  `worker/deno/lib/bump_diff_scan.ts` identifies the supported dependency lines.
 
-  Two failure modes, two directions. A release whose publish
-  time npm or JSR would not serve **fails open** — an offline or rate-limited
-  host must not turn every bump into a rejection. crates.io is the exception:
-  an unreachable crates.io API defers that bump until the next cycle. A
-  dependency change the scanner cannot recognise at all **fails closed**: an
-  open-ended range or tag (`>=1.0.0`, `*`, `latest`) names no single release,
-  a foreign ecosystem's manifest (`Gemfile`, `go.mod`, `requirements.txt`) has
-  no publish time this worker can resolve, and an unreadable diff shows nothing
-  at all. `Cargo.lock` and `Cargo.toml` pins are crates.io releases: the
-  worker reads each version's `created_at` and holds a young one back the same
-  way it holds back a young npm release. The first means the embargo looked
-  and could not see; the second means it never got to look, and silence must
-  not read as compliance.
-  `worker/deno/lib/bump_diff_scan.ts` draws that line, and covers the shapes the
-  first parser missed — range specifiers, `deno.lock` and the npm lockfiles.
+  Before refresh, pending deliberate edits are committed separately so the
+  pre-refresh HEAD records the working graph. Rollback restores the bump's
+  paths from that checkpoint, including staged additions and deletions, and
+  refuses to continue if restoration fails or the script changes HEAD. The
+  saved graph still runs through the required quality gate.
+
+  For changed Cargo lockfiles, `bump_cargo_selection.ts` uses the native
+  resolver to try eligible stable crate and ancestor versions, bounded to
+  sixteen trials per lockfile. It calls the existing advisory qualification for the
+  complete resulting graph. Known new or increased advisory exposure also drives
+  the bounded search through affected crates and their ancestors; every trial
+  still needs shared qualification. Registry, resolver and scan uncertainty refuse
+  the optional refresh. Deno and npm selection remain with the repository's
+  native updater; the worker audits their resulting diff.
 
 The split is described for the worker's own bump behaviour in the
 coding-guidelines prompt (`prompts/coding_guidelines/`) and for the cross-repo
@@ -3030,7 +3065,7 @@ and claim handler.
   audit — unify PR-summary learnings into the README, prune stale docs — see
   [`docs/DOCUMENTATION-AUDIT-SCAN.md`](docs/DOCUMENTATION-AUDIT-SCAN.md)); and
   `alert_feed_template.ts` (#14, native weekly Dependabot + code-scanning
-  alert feed — one issue per new high/critical alert in the affected repo,
+  alert feed — one issue per new Dependabot alert at any severity and per new high/critical code-scanning alert in the affected repo,
   ); and `workflow_annotation_scan_template.ts` (#15, native weekly
   scan of recent GitHub Actions workflow-run annotations — errors and warnings —
   filing one self-contained, version-agnostic issue per annotation class;

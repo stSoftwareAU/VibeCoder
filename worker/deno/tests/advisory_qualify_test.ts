@@ -175,6 +175,45 @@ Deno.test("unchanged exposure with a suitable fix passes as a not-yet-due tracke
   );
 });
 
+Deno.test("a too-young advisory fix is suitable with or without an exclude in the base deno.json", async () => {
+  const files = (config: string) => ({
+    "base/deno.lock": lock(["lodash@4.17.20"]),
+    "cand/deno.lock": lock(["lodash@4.17.20"]),
+    "deno.json": config,
+  });
+  const times = { "4.17.21": "2026-12-02T12:00:00.000Z" };
+  const run = (config: string) =>
+    runAdvisoryQualify(
+      OPTIONS,
+      makeDeps(files(config), fakeOsv(HITS, 200, FIXABLE_VULN), {}, times),
+    );
+  // The quarantine guards routine bumps, not a CVE fix, so the fix the
+  // advisory names is actionable at once and no manual override is needed.
+  const youngMessage = [
+    "advisory-qualify verdict: pass",
+    `tracked risk (passes, not a clean scan): npm:lodash ${GHSA} 4.17.20 — suitable fix 4.17.21 available, not yet due — no remediation deadline is defined by policy; the tracking issue is promoted to actionable`,
+  ].join("\n");
+  const without = await run(JSON.stringify({ minimumDependencyAge: "P1D" }));
+  assertEquals(without.success, true);
+  assertEquals(without.message, youngMessage);
+  const override = await run(JSON.stringify({
+    minimumDependencyAge: { age: "P1D", exclude: ["npm:lodash"] },
+  }));
+  assertEquals(override.success, true);
+  assertEquals(
+    override.message,
+    [
+      "advisory-qualify verdict: pass",
+      `tracked risk (passes, not a clean scan): npm:lodash ${GHSA} 4.17.20 — suitable fix 4.17.21 available, not yet due — no remediation deadline is defined by policy; the tracking issue is promoted to actionable`,
+    ].join("\n"),
+  );
+  const otherPackage = await run(JSON.stringify({
+    minimumDependencyAge: { age: "P1D", exclude: ["npm:other-pkg"] },
+  }));
+  assertEquals(otherPackage.success, true);
+  assertEquals(otherPackage.message, youngMessage);
+});
+
 Deno.test("a registry outage fails the gate naming the cause", async () => {
   const files = {
     "base/deno.lock": lock(["lodash@4.17.20"]),
@@ -494,8 +533,14 @@ Deno.test("a candidate Cargo.lock that adds a vulnerable crate fails", async () 
     "base/Cargo.lock": cargoLock([]),
     "cand/Cargo.lock": cargoLock([SMALLVEC]),
   };
-  const r = await runAdvisoryQualify(CARGO_OPTIONS, cargoDeps(files));
+  const deps = cargoDeps(files);
+  deps.osv.fetchCrateVersions = () =>
+    Promise.resolve({
+      "1.6.0": { publishedAt: "2026-11-01T00:00:00Z", yanked: false },
+    });
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, deps);
   assertEquals(r.success, false);
+  assertEquals(r.retryPackages, [{ name: "smallvec", version: "1.6.0" }]);
   assertStringIncludes(
     r.message,
     "new or increased exposure for crates.io:smallvec",
@@ -760,7 +805,7 @@ Deno.test("through parseArgs, the command scans a Cargo.lock for --minimum-age-h
   }
 });
 
-Deno.test("Cargo qualification respects the configured minimum age for a published fix", async () => {
+Deno.test("Cargo qualification offers a published fix inside the configured minimum age as a security fix", async () => {
   const text = cargoLock([SMALLVEC]);
   const files = { "base/Cargo.lock": text, "cand/Cargo.lock": text };
   const fixed = {
@@ -778,12 +823,9 @@ Deno.test("Cargo qualification respects the configured minimum age for a publish
     Promise.resolve({
       "1.6.1": { publishedAt: "2026-12-02T12:00:00.000Z", yanked: false },
     });
-  const deferred = await runAdvisoryQualify(CARGO_OPTIONS, deps);
-  assertEquals(deferred.success, true);
-  assertStringIncludes(
-    deferred.message,
-    "no suitable fix: too-young, candidate 1.6.1 published 2026-12-02T12:00:00.000Z, eligible 2026-12-03T12:00:00.000Z",
-  );
+  const young = await runAdvisoryQualify(CARGO_OPTIONS, deps);
+  assertEquals(young.success, true);
+  assertStringIncludes(young.message, "suitable fix 1.6.1 available");
   const eligible = await runAdvisoryQualify(
     { ...CARGO_OPTIONS, minimumAgeHours: "0" },
     deps,
@@ -892,6 +934,31 @@ Deno.test("a crates.io lookup failure fails closed with the cause", async () => 
   const deps = registryDeps(newCrateFiles(), new Error("crates.io 503"));
   const r = await runAdvisoryQualify(CARGO_OPTIONS, deps);
   assertEquals(r.success, false);
+  assertStringIncludes(
+    r.message,
+    "failure: registry lookup failed for crates.io:newcrate@1.0.0: crates.io 503",
+  );
+});
+
+Deno.test("a registry lookup failure withholds the retry set even when an advisory hit is retryable", async () => {
+  // smallvec alone would be retryable (see the vulnerable-crate test above);
+  // the failed lookup for newcrate must still suppress retryPackages.
+  const deps = makeDeps(
+    {
+      "base/Cargo.lock": cargoLock([]),
+      "cand/Cargo.lock": cargoLock([SMALLVEC, NEW_CRATE]),
+    },
+    fakeOsv(CRATE_HITS, 200, crateVuln),
+  );
+  deps.osv.fetchCrateVersions = (name: string) =>
+    name === "newcrate"
+      ? Promise.reject(new Error("crates.io 503"))
+      : Promise.resolve({
+        "1.6.0": { publishedAt: "2026-11-01T00:00:00Z", yanked: false },
+      });
+  const r = await runAdvisoryQualify(CARGO_OPTIONS, deps);
+  assertEquals(r.success, false);
+  assertEquals(r.retryPackages, undefined);
   assertStringIncludes(
     r.message,
     "failure: registry lookup failed for crates.io:newcrate@1.0.0: crates.io 503",
@@ -1538,4 +1605,56 @@ Deno.test("a dep: reference hides the optional dependency's implicit Cargo featu
         : "no eligible replacement: incompatible",
     );
   }
+});
+
+Deno.test("an introduced version an advisory names as its fix passes inside the minimum age; a routine young bump still fails", async () => {
+  const files = (version: string) => ({
+    "base/deno.lock": lock(["lodash@4.17.20"]),
+    "cand/deno.lock": lock([`lodash@${version}`]),
+    "deno.json": CONFIG,
+  });
+  const times = {
+    "4.17.20": "2026-01-01T00:00:00.000Z",
+    "4.17.21": "2026-12-02T12:00:00.000Z",
+    "4.17.22": "2026-12-02T12:00:00.000Z",
+  };
+  const withQuery = (answer: boolean): typeof fetch => {
+    const base = fakeOsv(HITS, 200, FIXABLE_VULN);
+    return ((input: string | URL | Request, init?: RequestInit) =>
+      String(input).endsWith("/v1/query")
+        ? answer
+          ? Promise.resolve(Response.json({ vulns: [FIXABLE_VULN] }))
+          : Promise.resolve(new Response("down", { status: 503 }))
+        : base(input, init)) as typeof fetch;
+  };
+  const fix = await runAdvisoryQualify(
+    OPTIONS,
+    makeDeps(files("4.17.21"), withQuery(true), {}, times),
+  );
+  assertEquals(fix.success, true, fix.message);
+  assertStringIncludes(
+    fix.message,
+    `admitted inside the 24h minimum dependency age: npm:lodash@4.17.21 is the fix named by ${GHSA}, so it skips the release-age quarantine as a security fix`,
+  );
+
+  const routine = await runAdvisoryQualify(
+    OPTIONS,
+    makeDeps(files("4.17.22"), withQuery(true), {}, times),
+  );
+  assertEquals(routine.success, false);
+  assertStringIncludes(
+    routine.message,
+    "newly introduced npm:lodash@4.17.22 is younger than the 24h minimum dependency age",
+  );
+
+  // No answer from the advisory feed is no exemption: the quarantine holds.
+  const unknown = await runAdvisoryQualify(
+    OPTIONS,
+    makeDeps(files("4.17.21"), withQuery(false), {}, times),
+  );
+  assertEquals(unknown.success, false);
+  assertStringIncludes(
+    unknown.message,
+    "newly introduced npm:lodash@4.17.21 is younger than the 24h minimum dependency age",
+  );
 });

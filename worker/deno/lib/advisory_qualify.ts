@@ -20,6 +20,7 @@ import {
   introducedPackages,
 } from "./advisory_introduced_packages.ts";
 import {
+  isUnchangedExposure,
   type QualificationScan,
   qualifyMergeCandidate,
   type TrackedRisk,
@@ -46,13 +47,23 @@ import {
   parseMinimumDependencyAgeHours,
 } from "./deno_minimum_dependency_age.ts";
 import { type OsvScanDeps, scanPackagesWithOsv } from "./osv_advisory_scan.ts";
+import {
+  findQuarantineExemption,
+  type QuarantineExemption,
+  type QuarantineExemptionDeps,
+  quarantineExemptionDepsFrom,
+} from "./quarantine_exemption.ts";
 import { errorText } from "./default_branch_ancestry.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 
 export interface AdvisoryQualifyOptions {
   baseLock?: string;
   candidateLock?: string;
-  /** The candidate's deno.json (deno.lock only; the age comes from it). */
+  /**
+   * The base checkout's deno.json (deno.lock only), read for the minimum
+   * dependency age; the caller passes the base's file so a PR cannot set its
+   * own minimum age.
+   */
   config?: string;
   /**
    * Minimum dependency age in hours (Cargo.lock only). Cargo has no native
@@ -83,11 +94,18 @@ export interface AdvisoryQualifyDeps {
    * Consulted for each crate both lockfiles retain (Cargo.lock only).
    */
   fetchCrateIndex: (name: string) => Promise<Record<string, CrateIndexEntry>>;
+  /**
+   * Advisory and yank lookups that let an introduced security fix skip the
+   * minimum age. Defaults to the OSV and crates.io access in `osv`.
+   */
+  exemption?: QuarantineExemptionDeps;
 }
 
 export interface AdvisoryQualifyResult {
   success: boolean;
   message: string;
+  /** Cargo alternatives may be tried only after complete scans and known exposure refusals. */
+  retryPackages?: Pick<LockPackage, "name" | "version">[];
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -364,6 +382,19 @@ async function readScan(
   return result;
 }
 
+/** Whether a package version the candidate introduces is a security fix. */
+export function securityFixExemption(
+  deps: QuarantineExemptionDeps,
+): (pkg: LockPackage) => Promise<QuarantineExemption | null> {
+  return (pkg) =>
+    pkg.ecosystem === "npm" || pkg.ecosystem === "crates.io"
+      ? findQuarantineExemption(
+        { ecosystem: pkg.ecosystem, name: pkg.name, version: pkg.version },
+        deps,
+      )
+      : Promise.resolve(null);
+}
+
 function describeRisk(risk: TrackedRisk): string {
   const s = risk.suitability;
   const subject = `${risk.dependencyKey} ${risk.aliases.join(",")} ${
@@ -481,6 +512,7 @@ export async function runAdvisoryQualify(
   });
 
   // Only when both scans completed: a failed scan already fails the verdict.
+  const admitted: string[] = [];
   let introducedReasons: string[] = [];
   let retention: { failures: string[]; tracked: string[] } = {
     failures: [],
@@ -492,6 +524,12 @@ export async function runAdvisoryQualify(
         introducedPackages(base.packages, candidate.packages),
         resolver,
         deps.osv,
+        {
+          exemption: securityFixExemption(
+            deps.exemption ?? quarantineExemptionDepsFrom(deps.osv),
+          ),
+          admitted,
+        },
       ),
       kind === "Cargo.lock"
         ? checkRetainedYankedCrates(
@@ -529,6 +567,7 @@ export async function runAdvisoryQualify(
   }
   lines.push(...introducedReasons.map((r) => `failure: ${r}`));
   lines.push(...retention.failures.map((r) => `failure: ${r}`));
+  lines.push(...admitted.sort());
   lines.push(...verdict.trackedRisks.map(describeRisk));
   lines.push(...retention.tracked);
   if (candidate.uncovered.length > 0) {
@@ -551,5 +590,23 @@ export async function runAdvisoryQualify(
       );
     }
   }
-  return { success: pass, message: lines.join("\n") };
+  const retryPackages = !pass && kind === "Cargo.lock" &&
+      base.scan.kind === "complete" && candidate.scan.kind === "complete" &&
+      candidate.scan.findings.every((f) => f.suitability.kind !== "unknown") &&
+      introducedReasons.length === 0 && retention.failures.length === 0
+    ? candidate.packages.filter((pkg) =>
+      candidate.scan.kind === "complete" &&
+      candidate.scan.findings.some((f) =>
+        f.group.dependencyKey === `crates.io:${pkg.name}` &&
+        f.group.resolvedVersions.includes(pkg.version) &&
+        base.scan.kind === "complete" &&
+        !isUnchangedExposure(f.group, f.exposure, base.scan.findings)
+      )
+    ).map(({ name, version }) => ({ name, version }))
+    : [];
+  return {
+    success: pass,
+    message: lines.join("\n"),
+    ...(retryPackages.length > 0 ? { retryPackages } : {}),
+  };
 }

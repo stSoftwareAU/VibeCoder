@@ -1365,6 +1365,12 @@ export interface RunCoreDeps {
    */
   runCycleCallback?: (cycle: TerminalScanCycle) => Promise<void>;
 
+  /** Latest automatic-routing evidence; omitted when not using auto mode. */
+  providerAvailability?: () =>
+    | `candidate:${string}`
+    | "unavailable"
+    | undefined;
+
   /**
    * Report the hard-kill evidence files the launcher watchdog left behind
    * (Issue #4254). Runs once per process, inside the first scan cycle and
@@ -6340,6 +6346,7 @@ export async function runCoreLoop(
   let hardKillsReported = false;
   /** Wall-clock the current scan cycle opened (Issue #1955). */
   let cycleStartedAtMs = startTime;
+  let cycleProviderHealthConfirmed: string | undefined;
   let cycleFleetStart = getFleetTelemetry(startTime);
   // Issue #2447: the reading captured at the end of the previous cycle, so
   // the end-of-cycle sleep can pace itself against how much of the window the
@@ -6364,9 +6371,19 @@ export async function runCoreLoop(
       now: deps.now,
     }, work);
 
-  const fireCycleCallback = (reason: CycleEndReason): Promise<void> => {
+  const fireCycleCallback = (
+    reason: CycleEndReason,
+    hostUsagePaused = false,
+  ): Promise<void> => {
     const finishedAt = deps.now();
+    const provider = deps.providerAvailability?.();
+    const providerAvailability = hostUsagePaused || provider === "unavailable"
+      ? "unavailable" as const
+      : (provider ?? "pinned") === cycleProviderHealthConfirmed
+      ? "available" as const
+      : undefined;
     return dispatchCycleCallback(deps, {
+      ...(providerAvailability === undefined ? {} : { providerAvailability }),
       startedAtEpochMs: cycleStartedAtMs,
       finishedAtEpochMs: finishedAt,
       issuesScanned: tracker.issuesScanned,
@@ -6742,6 +6759,7 @@ export async function runCoreLoop(
           deps.selectCyclePollRepos?.();
           tracker.resetScanProgress();
           cycleStartedAtMs = deps.now();
+          cycleProviderHealthConfirmed = undefined;
           cycleFleetStart = getFleetTelemetry(cycleStartedAtMs);
 
           // --- Hard-kill evidence (Issue #4254) ---
@@ -6936,6 +6954,14 @@ export async function runCoreLoop(
             const blockKind = signalKind === "usage"
               ? "usage_blocked" as const
               : "rate_limited" as const;
+            // A host-wide usage pause means no configured provider can take
+            // work. Publish before waiting, which may last the whole run.
+            if (
+              signalKind === "usage" ||
+              deps.providerAvailability?.() === "unavailable"
+            ) {
+              await fireCycleCallback("quota_paused", signalKind === "usage");
+            }
             const remaining = await deps.getRateLimitRemainingSeconds();
             if (remaining > 0) {
               const resetEpoch = Math.floor(deps.now() / 1000) + remaining;
@@ -7099,6 +7125,11 @@ export async function runCoreLoop(
               ? await probeHealthGateFallback(deps, config)
               : undefined;
             if (!fallbackId) {
+              // The preferred credential pool and every configured fallback
+              // have been exhausted or failed their health probe.
+              if (exitCode === 3) {
+                await fireCycleCallback("quota_paused", true);
+              }
               // Issue #2119: this is the one branch that knows every
               // configured provider is down. The mid-loop signal wait above
               // is provider-scoped, so with a fallback configured it let the
@@ -7231,6 +7262,8 @@ export async function runCoreLoop(
             );
           } else {
             lastHealthCheckPassed = true;
+            cycleProviderHealthConfirmed = deps.providerAvailability?.() ??
+              "pinned";
           }
 
           // Issue #345: fourth health condition — can this host still see its

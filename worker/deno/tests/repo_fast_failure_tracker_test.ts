@@ -16,6 +16,7 @@ import {
   DEFAULT_FAST_FAILURE_SECONDS,
   diagnosticErrorLine,
   type FleetDiagnosticCache,
+  type FleetReleaseRef,
   formatRepoFastFailureSummary,
   isFastFailure,
   loadRepoFastFailureStates,
@@ -677,6 +678,54 @@ Deno.test("formatRepoFastFailureSummary - names the count and the back-off", asy
 
 Deno.test("formatRepoFastFailureSummary - a healthy fleet adds no line", () => {
   assertEquals(formatRepoFastFailureSummary([]), null);
+  assertEquals(formatRepoFastFailureSummary([], new Map(), new Map()), null);
+});
+
+Deno.test("formatRepoFastFailureSummary - names a released, unapplied or pending fleet release", () => {
+  const refusals =
+    "48 admin-only repair refusals scoped to their action, 0 repository or unknown failures (threshold 3)";
+  const release = (
+    outcome: FleetReleaseRef["outcome"],
+    cause?: string,
+  ): Map<string, FleetReleaseRef> =>
+    new Map([[REPO, {
+      repo: REPO,
+      diagnosticRepo: REPO,
+      diagnosticIssue: 99,
+      actionScoped: 48,
+      repositoryCount: 0,
+      threshold: 3,
+      outcome,
+      ...(cause === undefined ? {} : { cause }),
+    }]]);
+
+  assertEquals(
+    formatRepoFastFailureSummary([], undefined, release("released")),
+    `repo-fast-failures: ${REPO}: fleet back-off released — ${refusals} (${REPO}#99)`,
+  );
+  assertEquals(
+    formatRepoFastFailureSummary(
+      [],
+      undefined,
+      release("failed", "edit failed: HTTP 403: refused"),
+    ),
+    `repo-fast-failures: ${REPO}: fleet back-off not applied — ${refusals}; ` +
+      `release write pending: edit failed: HTTP 403: refused (${REPO}#99)`,
+  );
+  assertEquals(
+    formatRepoFastFailureSummary([], undefined, release("skipped")),
+    `repo-fast-failures: ${REPO}: fleet back-off not applied — ${refusals}; ` +
+      `release skipped: tally body changed (${REPO}#99)`,
+  );
+  assertEquals(
+    formatRepoFastFailureSummary(
+      [{ repo: REPO, count: 2, backedOff: false }],
+      undefined,
+      release("released"),
+    ),
+    `repo-fast-failures: ${REPO}: 2 fast failures, fleet back-off released — ` +
+      `${refusals} (${REPO}#99)`,
+  );
 });
 
 Deno.test("refreshRepoFastFailureBackOffs - a closed diagnostic releases the repository", async () => {
@@ -1398,5 +1447,50 @@ Deno.test("recordRepoFastFailure - admin-repair events do not touch other reposi
     assertEquals(same.backedOff, false);
     const options = { workDir, hostname: HOST, nowSeconds: clockAt(now) };
     assertEquals((await backedOffRepos(options)).size, 0);
+  });
+});
+
+Deno.test("recordRepoFastFailure - action history survives mutations without evicting setup evidence or keeping a stale diagnostic", async () => {
+  await withWorkDir(async (workDir) => {
+    const now = 1_800_000_000;
+    const options = { workDir, hostname: HOST, nowSeconds: clockAt(now) };
+    for (let i = 0; i < 3; i++) await record(workDir, now - 100 - i);
+    for (let i = 0; i < 25; i++) {
+      await record(workDir, now - i, { phase: "admin_only_repair" });
+    }
+    const states = await loadRepoFastFailureStates(options);
+    assertEquals(states.map((s) => [s.count, s.backedOff]), [[3, true]]);
+    const stored = await readRepoFastFailureFile(workDir, HOST);
+    assert(typeof stored !== "string");
+    assertEquals(
+      stored.repos[REPO]!.failures.filter((e) => e.phase === "setup").length,
+      3,
+    );
+    assertEquals(
+      stored.repos[REPO]!.failures.filter((e) =>
+        e.phase === "admin_only_repair"
+      ).length,
+      20,
+    );
+
+    const otherRepo = "stSoftwareAU/action-only";
+    await record(workDir, now, { repo: otherRepo, phase: "admin_only_repair" });
+    const attached = await recordRepoFastFailureDiagnostic({
+      ...options,
+      repo: otherRepo,
+      diagnosticRepo: otherRepo,
+      diagnosticIssue: 99,
+    });
+    assert(attached.ok);
+    const newSetup = await record(workDir, now, { repo: otherRepo });
+    assertEquals(newSetup.count, 1);
+    assertEquals(newSetup.backedOff, false);
+    assertEquals(newSetup.diagnosticIssue, undefined);
+    const history = await readRepoFastFailureFile(workDir, HOST);
+    assert(typeof history !== "string");
+    assertEquals(
+      history.repos[otherRepo]!.failures.map((e) => e.phase).sort(),
+      ["admin_only_repair", "setup"],
+    );
   });
 });

@@ -16,19 +16,15 @@
  *
  *  - **Internal `@stsoftware/*` packages bypass the window** (0h), the
  *    same internal/external split as Issue #1613.
- *  - **An unverifiable age does not block** (fail-open), matching
- *    `npm_package_age.ts`: an offline or rate-limited host must not turn
- *    every bump into a rejection. Indeterminate verdicts are reported so
- *    the gap is visible rather than silent (Issue #3234).
- *
- * A third boundary was added by Issue #3951: an **unrecognised**
- * dependency change fails **closed**. A line the scanner cannot pin to a
- * single release — an open-ended range, a tag, a foreign ecosystem's
- * manifest — is not the same as a release whose publish time a flaky
- * registry would not serve. The first means the embargo never looked at
- * the code; the second means it looked and could not see. Only the
- * second fails open. An unreadable diff is likewise `ok: false`: before
- * #3951 it returned an empty audit, which the caller read as compliance.
+ *  - **An unverifiable age refuses the optional refresh.** Registry failures
+ *    and unknown dates are indeterminate, never evidence of an eligible graph.
+ *    The saved pre-refresh graph still goes through the required quality gate.
+ *  - **An unrecognised dependency change fails closed.** An open-ended range,
+ *    tag or unreadable diff is refused rather than passed unchecked.
+ *  - **Security fixes skip the window.** A version an OSV advisory names as
+ *    its fix is adopted straight away; the window guards against
+ *    supply-chain attacks on routine bumps, not against fixing a
+ *    vulnerability (see `quarantine_exemption.ts`).
  *
  * Pure and fully injectable so it unit-tests with no network access.
  *
@@ -44,6 +40,13 @@ import {
 import { fetchNpmTimeData } from "./npm_package_age.ts";
 import { isValidDependencyAgeHours } from "./deno_minimum_dependency_age.ts";
 import { scanBumpDiff } from "./bump_diff_scan.ts";
+import {
+  defaultQuarantineExemptionDeps,
+  describeQuarantineExemption,
+  type ExemptEcosystem,
+  findQuarantineExemption,
+  type QuarantineExemption,
+} from "./quarantine_exemption.ts";
 import type {
   BumpedSpecifier,
   UnverifiableBumpLine,
@@ -70,6 +73,8 @@ export interface BumpAgeVerdict {
   publishedAt: string | null;
   /** Human-readable explanation suitable for a log line or PR comment. */
   reason: string;
+  /** Set when a too-young version was admitted as a security fix. */
+  exemption?: QuarantineExemption;
 }
 
 /** Aggregate outcome for one bump. */
@@ -87,8 +92,8 @@ export interface BumpAgeAuditResult {
    */
   unverifiable: UnverifiableBumpLine[];
   /**
-   * True only when nothing is definitively too new **and** nothing is
-   * unverifiable.
+   * True only when every external specifier is verified as eligible and
+   * no dependency change is unverifiable.
    */
   ok: boolean;
   /** Rejection reason when `ok` is false; empty string otherwise. */
@@ -139,6 +144,20 @@ export interface BumpAgeDeps {
   fetchPublishTime: (spec: BumpedSpecifier) => Promise<string | undefined>;
   /** Current wall-clock time. */
   now: () => Date;
+  /**
+   * Whether a version published inside the window may skip it as a security
+   * fix. Absent means no exemption is ever granted. Must not reject.
+   */
+  exemption?: (spec: BumpedSpecifier) => Promise<QuarantineExemption | null>;
+}
+
+/** The advisory ecosystem of a specifier, or null when none is covered. */
+export function exemptEcosystem(spec: BumpedSpecifier): ExemptEcosystem | null {
+  if (spec.registry === "crates") return "crates.io";
+  if (spec.registry === "npm") return "npm";
+  // An unknown-registry lockfile entry without a scope can only be npm.
+  if (spec.registry === "unknown" && !spec.name.startsWith("@")) return "npm";
+  return null;
 }
 
 /** Scope of internal packages, which are exempt from the window (#1613). */
@@ -161,20 +180,11 @@ function registryLabel(registry: BumpedSpecifier["registry"]): string {
   return registry;
 }
 
-/** Crates.io lookups that could not be resolved, so the bump waits. */
-function deferredCrates(
-  verdicts: readonly BumpAgeVerdict[],
-): BumpAgeVerdict[] {
-  return verdicts.filter((v) =>
-    v.indeterminate && v.specifier.registry === "crates"
-  );
-}
-
 /**
  * Pure age evaluator: decide whether a specifier clears the window.
  *
  * `publishedAt` of `undefined` (unknown) or an unparseable timestamp
- * yields an indeterminate verdict rather than a block.
+ * yields an indeterminate verdict, which refuses the optional refresh.
  *
  * A definitively too-young version's `reason` also names its
  * `earliest eligibility <ISO>` (publish time + floor, ISO-8601 UTC), the one
@@ -246,10 +256,8 @@ export function evaluateSpecifierAge(
  * Verify every specifier a bump introduced against the window.
  *
  * Internal `@stsoftware/*` packages are skipped outright (no lookup).
- * `ok` is false when a specifier is definitively too new, and when a
- * crates.io publish time could not be resolved (Issue #4325). That second
- * case defers the bump to the next cycle. It is not a permanent refusal:
- * the same pin passes once crates.io answers and the version is old enough.
+ * `ok` is false when a specifier is too young or its publication date
+ * cannot be resolved. Unknown registry evidence cannot qualify a new pin.
  */
 export async function auditBumpedSpecifiers(
   specifiers: readonly BumpedSpecifier[],
@@ -266,20 +274,21 @@ export async function auditBumpedSpecifiers(
     } catch {
       publishedAt = undefined;
     }
+    const verdict = evaluateSpecifierAge(
+      spec,
+      publishedAt,
+      quarantineHours,
+      deps.now(),
+      cutoffMs,
+    );
     verdicts.push(
-      evaluateSpecifierAge(
-        spec,
-        publishedAt,
-        quarantineHours,
-        deps.now(),
-        cutoffMs,
-      ),
+      await admitSecurityFix(verdict, deps, cutoffMs),
     );
   }
 
   const blocked = verdicts.filter((v) => !v.eligible && !v.indeterminate);
   const indeterminate = verdicts.filter((v) => v.indeterminate);
-  const deferred = deferredCrates(indeterminate);
+  const deferred = indeterminate;
   return {
     verdicts,
     blocked,
@@ -287,6 +296,45 @@ export async function auditBumpedSpecifiers(
     unverifiable: [],
     ok: blocked.length === 0 && deferred.length === 0,
     reason: buildAuditReason(blocked, [], quarantineHours, deferred),
+  };
+}
+
+/**
+ * Turn a too-young verdict into an eligible one when the version is a
+ * security fix. Indeterminate ages, invalid windows and versions published
+ * after a configured absolute cutoff keep their verdict: the exemption lifts
+ * the rolling age window only.
+ */
+async function admitSecurityFix(
+  verdict: BumpAgeVerdict,
+  deps: BumpAgeDeps,
+  cutoffMs: number | undefined,
+): Promise<BumpAgeVerdict> {
+  const publishedMs = verdict.publishedAt === null
+    ? Number.NaN
+    : Date.parse(verdict.publishedAt);
+  if (
+    verdict.eligible || verdict.indeterminate || verdict.ageHours === null ||
+    (cutoffMs !== undefined && !(publishedMs <= cutoffMs)) ||
+    deps.exemption === undefined
+  ) {
+    return verdict;
+  }
+  const spec = verdict.specifier;
+  let exemption: QuarantineExemption | null = null;
+  try {
+    exemption = await deps.exemption(spec);
+  } catch {
+    exemption = null;
+  }
+  if (exemption === null) return verdict;
+  return {
+    ...verdict,
+    eligible: true,
+    exemption,
+    reason: `${describeQuarantineExemption(label(spec), exemption)} (${
+      verdict.ageHours.toFixed(1)
+    }h old).`,
   };
 }
 
@@ -319,7 +367,7 @@ function buildAuditReason(
   }
   if (deferred.length > 0) {
     parts.push(
-      `The bump is deferred to the next cycle because a crates.io publish ` +
+      `The bump is deferred to the next cycle because a registry publish ` +
         `time could not be resolved for ${deferred.length} dependency ` +
         `version(s): ${deferred.map((v) => v.reason).join(" ")}`,
     );
@@ -349,7 +397,7 @@ export async function auditBumpDiff(
     deps,
     cutoffMs,
   );
-  const deferred = deferredCrates(aged.indeterminate);
+  const deferred = aged.indeterminate;
   return {
     ...aged,
     unverifiable: scan.unverifiable,
@@ -439,7 +487,15 @@ async function fetchJsrPublishTime(
 
 /** Default production deps: real registry lookups + system clock. */
 export function defaultBumpAgeDeps(): BumpAgeDeps {
+  const exemptionDeps = defaultQuarantineExemptionDeps();
   return {
+    exemption: async (spec) => {
+      const ecosystem = exemptEcosystem(spec);
+      return ecosystem === null ? null : await findQuarantineExemption(
+        { ecosystem, name: spec.name, version: spec.version },
+        exemptionDeps,
+      );
+    },
     fetchPublishTime: async (spec) => {
       if (spec.registry === "crates") {
         return await fetchCratesPublishTime(spec.name, spec.version);

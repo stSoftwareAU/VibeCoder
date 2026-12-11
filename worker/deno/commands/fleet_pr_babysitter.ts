@@ -27,7 +27,11 @@ import { loadConfig } from "../lib/config.ts";
 import { atomicWrite } from "../lib/file_utils.ts";
 import { fingerprintWorkerReviewPolicy } from "../lib/pr_completion_report.ts";
 import { fnv1a64Hex } from "../lib/auto_fix_attempt_tracker.ts";
-import { reviewRepairFindings } from "../lib/earlier_findings.ts";
+import {
+  PERSISTENT_FINDING_REVIEWS,
+  persistentEarlierFindings,
+  reviewRepairFindings,
+} from "../lib/earlier_findings.ts";
 import {
   appendPrDiscoveryEvent,
   reportHostId,
@@ -39,6 +43,11 @@ import { type EnvLookup, processEnvLookup } from "../lib/env_lookup.ts";
 import { installConsoleRedaction } from "../lib/console_redaction.ts";
 import { runGhCommand } from "../lib/github.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
+import {
+  assessRepairDelta,
+  dismissStaleApprovalsWithRetry,
+  failedClosedAssessment,
+} from "../lib/repair_delta_review.ts";
 import {
   trialMergeAtReviewedHead,
   trialMergeDeliveredFixCheck,
@@ -787,6 +796,98 @@ async function readRequestedReviews(
     throw new Error("Invalid review response");
   }
   return requestedReviews(pages.flat());
+}
+
+/** Marks the comment the no-progress breaker posts; one per head. */
+export const PERSISTENT_FINDING_HOLD_MARKER =
+  "<!-- vibe-babysitter-persistent-finding-hold";
+
+/**
+ * No-progress breaker. A push resets the substantive-attempt cap, so a
+ * finding the worker cannot resolve (blocked on another issue, an owner
+ * decision, scope it cannot reach) used to loop forever: partial push, the
+ * same finding carried forward, another repair run. When any original finding
+ * has been carried forward in PERSISTENT_FINDING_REVIEWS reviews, label the PR
+ * needs-human (which `reason()` already skips), say why once, and stop.
+ *
+ * A person who removes the label gets one more repair round on that head; the
+ * hold returns only if a later review still carries the finding.
+ *
+ * Returns true when the PR is held.
+ */
+export async function holdPersistentFindings(
+  repo: string,
+  prNumber: number,
+  head: string,
+  gh: (args: string[]) => Promise<string>,
+): Promise<boolean> {
+  const reviews = JSON.parse(
+    await gh([
+      "api",
+      `repos/${repo}/pulls/${prNumber}/reviews`,
+      "--paginate",
+      "--slurp",
+    ]),
+  );
+  if (!Array.isArray(reviews) || !reviews.every(Array.isArray)) {
+    throw new Error("Invalid review response");
+  }
+  const stuck = persistentEarlierFindings(reviews.flat() as Review[]);
+  if (stuck.length === 0) return false;
+  const marker = `${PERSISTENT_FINDING_HOLD_MARKER} head=${head} -->`;
+  const comments = JSON.parse(
+    await gh([
+      "api",
+      `repos/${repo}/issues/${prNumber}/comments`,
+      "--paginate",
+      "--slurp",
+    ]),
+  );
+  const alreadyHeld = Array.isArray(comments) &&
+    comments.flat().some((comment) =>
+      typeof comment?.body === "string" && comment.body.includes(marker)
+    );
+  // A person released an earlier hold on this head: honour it for one round.
+  if (alreadyHeld) return false;
+  const listed = stuck.slice(0, 5).map((text) =>
+    `- ${redactSecrets(text).slice(0, 400)}`
+  );
+  const body = [
+    marker,
+    BABYSITTER_HANDOFF_MARKER,
+    "",
+    `Repair paused: ${
+      stuck.length === 1
+        ? "a review finding has"
+        : `${stuck.length} review findings have`
+    } come back after ${PERSISTENT_FINDING_REVIEWS} or more pushes, so another automatic repair round is unlikely to resolve ${
+      stuck.length === 1 ? "it" : "them"
+    }. This usually means the ask depends on another open issue, needs an owner decision, or is outside this PR's scope.`,
+    "",
+    ...listed,
+    "",
+    "Options: merge the delivered increment and split the rest into an issue that says `Depends on #N`; narrow the scope; or remove `needs-human` to allow one more repair round.",
+  ].join("\n");
+  await gh([
+    "api",
+    `repos/${repo}/issues/${prNumber}/labels`,
+    "--method",
+    "POST",
+    "--field",
+    `labels[]=${NEEDS_HUMAN_LABEL}`,
+  ]);
+  await gh([
+    "api",
+    `repos/${repo}/issues/${prNumber}/comments`,
+    "--method",
+    "POST",
+    "--field",
+    `body=${body}`,
+  ]);
+  console.log(
+    `${repo}#${prNumber}: held as needs-human; ${stuck.length} finding(s) persisted across ${PERSISTENT_FINDING_REVIEWS}+ reviews`,
+  );
+  return true;
 }
 
 export async function readSharedBabysitterAttempts(
@@ -1960,9 +2061,13 @@ export interface BabysitterRepairFinish {
  * published head and description (Issue #4657). An outage, a partial or
  * missing verdict, or a moved head or description keeps them open without
  * blocking the push. A CI or conflict repair addresses no review, so it has
- * nothing to verify. Every other failure throws, so reviews stay open. The
- * next scan retries, except when the proposal is refused over a governing
- * summary: that record is cleared, since a retry would refuse it again.
+ * nothing to verify. Any repair that pushed also routes the fleet reviewer's
+ * approvals of an older head: when the classifier judges the repair's delta
+ * behavioural, they are dismissed so the reviewer reviews the repair before the
+ * PR merges (Issue #5843). A review repair takes that route without a second
+ * verification. Every other failure throws, so reviews stay open. The next
+ * scan retries, except when the proposal is refused over a governing summary:
+ * that record is cleared, since a retry would refuse it again.
  */
 export async function finishBabysitterRepair(
   repo: string,
@@ -2064,6 +2169,65 @@ export async function finishBabysitterRepair(
     proposal: change.proposal,
     pushed: expectedHead !== pr.headRefOid || !!change.pushedByEarlierRepair,
   });
+  // When it pushed, the fleet reviewer's approval of the older head may no
+  // longer cover the repaired delta: the classifier decides, and a behavioural
+  // delta dismisses the approval so the reviewer reviews the repair before
+  // merge (Issue #5843). Every repair kind takes this route, including a review
+  // repair that also resolves a merge conflict. It runs before the body sync,
+  // so a failed sync or publish cannot skip it. A review repair's throw keeps
+  // the publication record, so the next scan re-runs this. A CI or conflict
+  // repair has no such record and `fix()` finds nothing actionable once CI is
+  // pending or green, so its dismissal is retried here and a final failure is
+  // logged with its consequence, as the worker processors do.
+  if (expectedHead !== pr.headRefOid || change.pushedByEarlierRepair) {
+    const route = async () => {
+      // A conflicting PR's repair resolves the conflict, whatever else.
+      const kind = pr.mergeable === "CONFLICTING"
+        ? "conflict"
+        : reviews.length > 0
+        ? "review"
+        : "ci";
+      // A resumed publication no longer knows the repair's own delta, and
+      // `<head>^` needs history a shallow checkout lacks, so fail closed.
+      const from = change.checkBaseline !== undefined &&
+          change.checkBaseline !== "HEAD"
+        ? change.checkBaseline
+        : pr.headRefOid;
+      const assessment = change.pushedByEarlierRepair &&
+          expectedHead === pr.headRefOid
+        ? failedClosedAssessment(
+          "the repair's own delta is not known on a resumed publication",
+        )
+        : await assessRepairDelta(
+          kind,
+          repoPath,
+          from,
+          expectedHead,
+          deps.runGit ?? runHardenedRepairGit,
+        );
+      await dismissStaleApprovalsWithRetry({
+        repo,
+        prNumber: pr.number,
+        kind,
+        assessment,
+        pushedHead: expectedHead,
+        gh,
+        log: (message) => console.log(message),
+      });
+    };
+    if (deps.publication) await route();
+    else {
+      try {
+        await route();
+      } catch (error) {
+        console.warn(
+          `${repo}#${pr.number}: could not dismiss stale fleet approvals after the repair; the approval stands, so the PR can merge before /review-fleet-prs reviews the repair (Issue #5843): ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+  }
   // The publication callback always runs or the sync throws, so it assigns this.
   let finish!: BabysitterRepairFinish;
   try {
@@ -2094,6 +2258,8 @@ export async function finishBabysitterRepair(
           gh,
         });
         // A CI or conflict repair addresses no review, so nothing is verified.
+        // A review repair verifies its reviews once, here; the stale-approval
+        // dismissal above is not a second verification.
         const checked = reviews.length === 0
           ? { verified: reviews, outage: undefined }
           : await reviewsVerifiedAtPublishedHead({
@@ -3369,6 +3535,10 @@ export async function fix(
     retryRecord = choice.retry;
     const why = choice.why;
     const reviews = choice.reviews;
+    if (
+      why === "requested review changes" &&
+      await holdPersistentFindings(repo, pr.number, pr.headRefOid, gh)
+    ) return;
     if (!babysitterRetryEligible(retryRecord, Date.now(), pr.headRefOid)) {
       console.log(
         `${repo}#${pr.number}: deferred (${retryRecord!.blockerClass}: ${

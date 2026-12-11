@@ -195,7 +195,9 @@ supplied by anything outside the worker gets `fetchPublicUrl`, not `fetch`.
 
 ### ⏳ Release-Age Quarantine — Dependencies *and* Host Toolchains
 
-**Organisation-wide dependency selection rule (Issue #5751).** Minimum release age is a constraint on selecting versions, not a reason to hold a substantive PR open for the newest release. Choose the newest compatible, verified, non-yanked release whose age satisfies the repository's configured minimum (24 hours by default in this repository). If none improves on the existing eligible version, keep that version and omit or revert the optional bump. Resolve the complete dependency graph with native tooling, including transitive versions and parent constraints; never adopt a too-young release, lower the minimum age, disable an audit or falsify a quality result to get CI green. Existing documented internal exemptions remain; the narrowly scoped emergency override below requires explicit maintainer authorisation, not an automatic agent decision. **Existing exposure is not a PR regression.** For a confirmed advisory with no suitable compatible, verified, age-eligible fix, compare fresh successful scans and the complete resolved dependency graphs of the current base and exact PR merge candidate. If the affected version and exposure are unchanged, the required dependency qualification check must pass with an explicit tracked-risk finding (Issue #5717), not hold unrelated PRs open or claim the scan found no vulnerability. File or update one tracking issue, record fix feasibility, mitigation and reassessment, and enforce due eligible fixes. Newly introduced or increased exposure, newly introduced immature releases, verified compromised artefacts, or unknown or failed scan/registry results still fail. An unchanged yanked pin is a separate registry finding: retention is eligible for tracked-risk qualification only with verified exact base identity, no suitable replacement and no evidence of compromise; suspected compromise or unknown integrity must be escalated, not treated as harmless. If no compliant dependency graph can genuinely be resolved (for example, every compatible older release is yanked), record the evidence, try a safe tested replacement or removal, and avoid repeated repair attempts until an input changes; never merge a failing required gate. Separate optional dependency refreshes from substantive delivery when needed.
+**Security fixes skip the quarantine (Issue #5878).** The release-age quarantine exists to protect against supply-chain attacks: a compromised release is usually detected and yanked within a day, so a *routine* bump waits that long. It must never block the fix for a known vulnerability, because waiting only prolongs the exposure. A release that an OSV / GHSA / RustSec advisory names as its fixed version is therefore adopted straight away, however recently it was published. A yank alone does not lift the window: yanking needs the same registry credential as publishing, so a stolen token could yank the current release and publish a new one, which is the case the window exists for; a young replacement for a yanked release still waits unless an advisory names it. Every other control still applies: a yanked release is never a fix, the rest of the resolved graph must clear the window, and integrity, advisory and quality gates are unchanged. The exemption needs positive evidence from the advisory feed or the registry (`worker/deno/lib/quarantine_exemption.ts`): when either cannot answer, no exemption is granted and the ordinary window applies. Deno's native `minimumDependencyAge` cannot see advisories, and automation never edits it or its `exclude` globs (a standing package glob would let that package's next routine release skip the window too), so a Deno fix still inside the window waits for it unless a maintainer authorises the [emergency override](#emergency-dependency-override). `renovate.json` sets `vulnerabilityAlerts.minimumReleaseAge` to `null` for the same reason, and Dependabot's cooldown applies only to version updates, never to its security updates.
+
+**Organisation-wide dependency selection rule (Issue #5751).** Minimum release age is a constraint on selecting versions for routine bumps, not a reason to hold a substantive PR open for the newest release. Choose the newest compatible, verified, non-yanked release whose age satisfies the repository's configured minimum (24 hours by default in this repository), unless it is a security fix as above. If none improves on the existing eligible version, keep that version and omit or revert the optional bump. Resolve the complete dependency graph with native tooling, including transitive versions and parent constraints; never adopt a too-young routine release, lower the minimum age, disable an audit or falsify a quality result to get CI green. Existing documented internal exemptions remain; adopting a routine release inside the window needs the narrowly scoped emergency override below, which requires explicit maintainer authorisation, not an automatic agent decision. **Existing exposure is not a PR regression.** For a confirmed advisory with no suitable compatible, verified fix, compare fresh successful scans and the complete resolved dependency graphs of the current base and exact PR merge candidate. If the affected version and exposure are unchanged, the required dependency qualification check must pass with an explicit tracked-risk finding (Issue #5717), not hold unrelated PRs open or claim the scan found no vulnerability. File or update one tracking issue, record fix feasibility, mitigation and reassessment, and enforce due eligible fixes. Newly introduced or increased exposure, newly introduced immature releases that are not security fixes, verified compromised artefacts, or unknown or failed scan/registry results still fail. An unchanged yanked pin is a separate registry finding: retention is eligible for tracked-risk qualification only with verified exact base identity, no suitable replacement and no evidence of compromise; suspected compromise or unknown integrity must be escalated, not treated as harmless. If no compliant dependency graph can genuinely be resolved (for example, every compatible older release is yanked), record the evidence, try a safe tested replacement or removal, and avoid repeated repair attempts until an input changes; never merge a failing required gate. Separate optional dependency refreshes from substantive delivery when needed.
 
 The 24-hour embargo on newly-published external code is not limited to
 dependency manifests. It applies in **two** places, and both must hold:
@@ -207,8 +209,11 @@ dependency manifests. It applies in **two** places, and both must hold:
    **verified, not advised**: `worker/deno/lib/bump_age_audit.ts`
    reads the versions the script actually wrote, resolves each publish time
    from its registry, and reverts the bump as `rejected_by_quarantine` when one
-   is inside the window — a managed repo's own script no longer decides whether
-   the worker's supply-chain policy applies. That audit is **fail-closed on
+   is inside the window or its publication date is unknown — a managed repo's
+   own script no longer decides whether
+   the worker's supply-chain policy applies. A version inside the window that an
+   OSV advisory names as its fix is admitted as a security fix and logged as
+   such rather than reverted. That audit is **fail-closed on
    what it cannot read**: it recognises range specifiers
    (`jsr:@std/yaml@^1.9.9`), `deno.lock` / `package-lock.json` / `yarn.lock` /
    `pnpm-lock.yaml` entries and `package.json` ranges, and it **refuses** every
@@ -223,14 +228,43 @@ dependency manifests. It applies in **two** places, and both must hold:
    `@stsoftware/*` packages
    bypass the window (0h, per). For the `bump-deps.sh` path the window is the
    fleet floor (`VIBE_BUMP_QUARANTINE_HOURS`, default 24h) raised to the
-   repository's own `minimumDependencyAge` from its root `deno.json` (else
-   `deno.jsonc`) when that is longer, rounded up to whole hours; a shorter
-   configured age never lowers the floor (Issue #5751). When
-   the root `deno.json` (else `deno.jsonc`) cannot be read or parsed, or is
-   not a JSON object, or its `minimumDependencyAge` has no recognisable age,
-   the window is unknown, so the bump is **fail-closed**: the script is not
-   run and the bump is `rejected_by_quarantine`, naming the file and the
-   problem. The
+   longest age the repository itself configures, rounded up to whole hours; a
+   shorter configured age never lowers the floor (Issue #5751). The configured
+   ages are read from the root `deno.json` (else `deno.jsonc`)
+   `minimumDependencyAge`, the `minimumReleaseAge` settings in the first
+   Renovate config that exists (including JSONC locations and the deprecated
+   `package.json` `renovate` fallback, in Renovate's documented precedence),
+   and `pnpm-workspace.yaml` `minimumReleaseAge` (minutes). Scoped Renovate
+   settings conservatively raise the scalar bump window to their longest
+   age; native Renovate still owns package matching, and internal packages
+   retain their worker-audit exemption. A Renovate
+   `minimumReleaseAge: null` or a missing key is simply absent. When any of those
+   files cannot be read or parsed, is not an object, or carries an age that is
+   not recognised, the window is unknown, so the bump is **fail-closed**: the
+   script is not run and the bump is `rejected_by_quarantine`, naming the file
+   and the problem.
+   Cargo lockfiles also pass `qualifyCargoRefresh`: publication dates and
+   sparse-index yank flags constrain candidates (a security fix, as above,
+   clears the publication-date constraint but never the yank flag), Cargo resolves each trial
+   through `cargo update --precise`, and the shared advisory qualification
+   checks fresh scans of the saved and resulting graphs. A bounded search
+   (sixteen native trials per lockfile) tries eligible stable predecessors of the
+   offending crate and its registry ancestors. A complete shared qualification
+   that finds new or increased advisory exposure supplies the affected packages
+   for the same bounded search; each alternative must pass fresh qualification.
+   Registry or scanner uncertainty supplies no retry candidates. Unrelated eligible upgrades
+   can survive that search. Reaching the bound or an unknown registry,
+   resolver or scanner result is unknown, never a verified no-eligible-graph
+   finding. Unsearched eligible prereleases also prevent a verified exhaustion
+   finding. Bump rejection reasons and thrown failures, and direct Cargo
+   qualification refusal reasons, open with a registered worker marker
+   (`dependency_selection`), so quoted tool output cannot change their category.
+   The pre-refresh working graph is checkpointed in a separate commit
+   before the script runs, including deliberate PR dependency edits. Unsafe pending paths
+   refuse the checkpoint before staging. Rollback restores only the optional
+   refresh's paths, and a failed rollback or script-authored commit stops the
+   run rather than claiming restoration succeeded. The saved graph still
+   faces the required quality gate. The
    fleet floor itself must be a
    positive whole number of hours: `VIBE_BUMP_QUARANTINE_HOURS=0` (or any other
    non-positive or malformed value) is rejected with a logged warning and falls
@@ -260,11 +294,9 @@ dependency manifests. It applies in **two** places, and both must hold:
    a minutes-old commit.
 
 The toolchain gate **fails closed**: a release whose age cannot be verified is
-not installed, and the skip is logged as a warning. This is stricter than the
-dependency-manifest checks, which stay best-effort so an offline operator setup
-still works — deferring an optional toolchain upgrade costs nothing, whereas
-adopting an unverifiable binary that replaces `claude` or `deno` costs
-everything.
+not installed, and the skip is logged as a warning. Optional toolchain upgrades
+and optional dependency refreshes can be omitted while the existing versions
+remain subject to their required checks.
 
 The step honours `SKIP_SOFTWARE_UPDATE` (whole step) and
 `SKIP_CLAUDE_UPDATE` / `SKIP_GH_UPDATE` / `SKIP_DENO_UPDATE` (per tool) on every
@@ -301,7 +333,8 @@ or not a suitable fix exists — no numerical remediation deadline is defined,
 so none is due yet, and the scheduled tracker promotes the issue to actionable
 when a suitable fix exists — while failing new or increased exposure. It also
 fails a newly introduced package version that is too young for the minimum
-dependency age, yanked on crates.io, or whose registry record cannot be
+dependency age (unless it is a security fix: an OSV advisory names it as the
+fix), yanked on crates.io, or whose registry record cannot be
 confirmed. For a `Cargo.lock` it also checks a crate retained unchanged from the
 base that is yanked on crates.io: the PR fails unless the crate's checksum is
 present, equal on base and candidate and equal to the crates.io sparse index,
@@ -2411,7 +2444,7 @@ What follows is what an **operator** does about them:
 | The agent guard is containment, not a sandbox (R1) | Watch for `[WRITE_REPO_BLOCKED]` and `[GH_GUARD_SHIM_UNAVAILABLE]` in the security log; never set `VIBE_ALLOW_UNGUARDED_AGENT_GH` on a host that processes public repositories |
 | A stale checkout can still run a removed host mode (R5) | Keep every fleet host on current code: container is the only run mode (Issue #4), a configuration naming `native` or `seatbelt` fails loud, and the green-gate report flags any host-mode launch record |
 | Repository-supplied build scripts execute (R6) | Only monitor repositories whose quality gate you are willing to run on your host. On Docker and Podman the worker's network is the allowlist proxy (C35); Apple container has measured partial containment with a host/LAN gap (Issue #4051). A repository's declared `quality_credentials` are readable by its own `agent`-account command, which is their purpose; declare only what the checks need (Issue #4705) |
-| A readable credential can still leave through an allowlisted host (R9, R11) | General egress is default-deny on Docker and Podman. The credential files are still readable. Treat gists, comments, pushes, package registries and an allowlisted `storage.googleapis.com` as paths a stolen token can use until #3699 removes that access |
+| A readable credential can still leave through an allowlisted host (R9, R11) | General egress is default-deny on Docker and Podman. The credential files are still readable. Treat gists, comments, pushes, package registries and an allowlisted `storage.googleapis.com` as paths a stolen token can use until agent access to them is removed (#3699 was closed without removing it; the GitHub credential is tracked by #5879) |
 | Context window pressure from trusted comments | Keep discussion focused; use separate channels for extended conversations about implementation details |
 
 ## Agent-incident runbook
@@ -2596,11 +2629,16 @@ Precedent:
 
 New dependency releases are quarantined for **24 hours** before adoption
 (`renovate.json` `minimumReleaseAge`, `deno.json` `minimumDependencyAge`,
-`VIBE_BUMP_QUARANTINE_HOURS`). When a CVE in a current dependency is being
-**actively exploited** and upstream ships a fix inside that window, a maintainer
-may bypass the quarantine for that one package — by merging the security PR
-directly or adding a temporary `minimumReleaseAge: "0"` rule — then record the
-bypass and revert the temporary rule. Both the blocking Semgrep check
+`VIBE_BUMP_QUARANTINE_HOURS`) when the bump is routine. A security fix (the
+release an advisory names as the fix) needs no override: it skips the window automatically, as
+[Release-Age Quarantine](#-release-age-quarantine--dependencies-and-host-toolchains)
+describes. Deno's native resolver knows nothing of advisories, and automation
+never edits its `minimumDependencyAge` or `exclude` globs, so a Deno fix still
+inside the window waits for it unless a maintainer authorises this override. A
+maintainer override is otherwise needed only to adopt a *routine* release inside
+the window — by merging the PR directly or adding a
+temporary `minimumReleaseAge: "0"` rule — then record the bypass and revert the
+temporary rule. Both the blocking Semgrep check
 (`renovate-missing-minimum-release-age`) and the supply-chain gate
 (`renovate-release-age`) report such a rule, because it lifts the window for an
 external package, so merging the security PR directly is preferred. The full,

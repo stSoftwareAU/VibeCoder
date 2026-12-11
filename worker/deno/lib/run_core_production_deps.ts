@@ -368,6 +368,7 @@ import {
   writeRateLimitSignal,
 } from "./rate_limit_signal.ts";
 import { isHostRateLimitPauseActive } from "./provider_quota_scope.ts";
+import { latestAutomaticProviderAvailability } from "./provider_auto_state.ts";
 import { fallbackPolicyFromWorkerConfig } from "./provider_fallback_policy.ts";
 import {
   deriveIdleReason,
@@ -1473,6 +1474,12 @@ export async function createProductionRunCoreDeps(
     // Issue #2955: an open, fleet-authored diagnostic issue backs the
     // repository off on every host, not only the one that filed it.
     fleetDiagnostics: {
+      policy: fastFailurePolicy,
+      fleetAuthors: resolveFleetMaintenanceAuthorSet({
+        githubUser,
+        fleetPrAuthors: config.fleetPrAuthors,
+        serviceAccounts: config.serviceAccounts,
+      }),
       owners: () => ownersOfRepos(config.repos ?? []),
       // A wiring test's `idleDetectGhCommandFn` stub answers the fleet-wide
       // diagnostic read too, so no unit test spawns a real `gh search`.
@@ -1523,7 +1530,9 @@ export async function createProductionRunCoreDeps(
     // diagnostic issue (Issue #2956).
     const decision = await recordRepoFastFailureTally({
       repo,
+      phase: outcome.phase,
       failedIssueNumber: issueNumber,
+      fleetAuthors: fastFailureOptions.fleetDiagnostics?.fleetAuthors,
       reason: `${outcome.phase} after ${outcome.elapsedSeconds}s: ${
         state.lastDetail ?? outcome.message
       }`,
@@ -4306,6 +4315,12 @@ export async function createProductionRunCoreDeps(
           issueCache,
           {
             watermarkPath: mergedReconcileWatermarkPath(workDir),
+            // Reserve GitHub capacity for issue claims, including the first
+            // cycle before a previous quota reading exists. Rotate so a
+            // repeatedly held-back PR cannot starve other repos or PRs.
+            maxPullRequests: 20,
+            maxGhCalls: 100,
+            rotation: Math.floor(Date.now() / 3_600_000),
             // Issue #1770: a child reopened by a milestone roll-back stays
             // reopened. Only the fleet's own roll-back marker suppresses the
             // close, so the maintenance author set is what is trusted here.
@@ -5745,6 +5760,8 @@ export async function createProductionRunCoreDeps(
     async circuitBreakerGetSleepInterval() {
       return await circuitBreakerGetSleep(circuitBreakerConfig);
     },
+    providerAvailability: latestAutomaticProviderAvailability,
+
     async isRateLimitActive() {
       // Issue #1696: a Claude usage signal must not drain a host that
       // still has a healthy Codex (or other) provider.

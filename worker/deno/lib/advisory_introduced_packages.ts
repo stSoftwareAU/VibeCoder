@@ -2,7 +2,9 @@
  * Registry check of the package versions a pull request introduces
  * (Issue #5717). A version is introduced when the candidate lockfile has it
  * and the base lockfile does not. Each one must clear the repository's minimum
- * dependency age and, on crates.io, must not be yanked. The check fails
+ * dependency age, unless it is a security fix (an OSV advisory names it as
+ * the fix; see quarantine_exemption.ts),
+ * and, on crates.io, must not be yanked. The check fails
  * closed: a failed lookup, a version the registry has no record of, or an
  * unparseable publication time is a failure, never a pass. Packages already on
  * the base are never rechecked by this check, so it makes no lookups of its own
@@ -23,6 +25,18 @@ import {
   clearsMinimumAge,
   minimumAgeEligibleAtMs,
 } from "./tool_release_age.ts";
+import {
+  describeQuarantineExemption,
+  type QuarantineExemption,
+} from "./quarantine_exemption.ts";
+
+/** How {@link checkIntroducedPackages} learns a young version is a security fix. */
+export interface IntroducedExemptionOptions {
+  /** Must not reject; null means the version waits out the minimum age. */
+  exemption?: (pkg: LockPackage) => Promise<QuarantineExemption | null>;
+  /** Receives one line per young version admitted as a security fix. */
+  admitted?: string[];
+}
 
 export type IntroducedPackageDeps = Pick<
   OsvScanDeps,
@@ -94,6 +108,7 @@ export async function checkIntroducedPackages(
   packages: readonly LockPackage[],
   minimumAgeHoursFor: (name: string) => number | null,
   deps: IntroducedPackageDeps,
+  options: IntroducedExemptionOptions = {},
 ): Promise<string[]> {
   const ageOf = (pkg: LockPackage): number => {
     const hours = minimumAgeHoursFor(pkg.name);
@@ -143,6 +158,17 @@ export async function checkIntroducedPackages(
       continue;
     }
     if (!clearsMinimumAge(publishedMs, deps.now.getTime(), hours)) {
+      const exemption = options.exemption
+        ? await options.exemption(pkg).catch(() => null)
+        : null;
+      if (exemption !== null) {
+        options.admitted?.push(
+          `admitted inside the ${hours}h minimum dependency age: ${
+            describeQuarantineExemption(label, exemption)
+          }`,
+        );
+        continue;
+      }
       reasons.push(
         `newly introduced ${label} is younger than the ${hours}h minimum dependency age: published ${
           new Date(publishedMs).toISOString()

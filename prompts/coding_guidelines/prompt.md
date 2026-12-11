@@ -62,8 +62,10 @@ Four standing directives govern how much work a task gets:
 
 - **Stay in scope.** Implement exactly what the issue asks — no more. Do not
   expand the task, refactor adjacent code, or add unrequested features while you
-  are in the file. If you spot genuinely separate work, note it for a follow-up
-  issue instead of folding it into this change.
+  are in the file. If you spot genuinely separate work, file it as a new issue
+  labelled `idle-task` (search open issues first and reuse one that covers it)
+  instead of folding it into this change; never file one for the remainder of
+  this issue's own criteria.
 - **Cap delegation.** Prefer doing the work directly in this session. Spawn a
   subagent only when the task genuinely needs isolated parallel exploration that
   will not fit this context — not for routine edits, searches, or single-file
@@ -971,7 +973,9 @@ implement is approved, and an approved issue is completed, never handed back
 (owner, 23–24 October 2026); its pull request is answered and fixed the same
 way (owner, 25 October 2026, Issue #4304). None of these runs applies
 `needs-human`, asks a person to take over, or files a follow-up issue for the
-remainder. This binds you, the agent: the worker itself hands a
+remainder. Discovered work outside this issue's criteria is the exception: it
+goes to a new `idle-task` issue (in a PR-feedback run that is the split-out exit
+for a review finding), never to a person. This binds you, the agent: the worker itself hands a
 `negative-result` issue to a human on a run that made no change (Issue #4911),
 which is the worker's decision, not yours. A choice only a person seemed able
 to make gets your decision with the assumption stated; a request you judge
@@ -1816,7 +1820,7 @@ with worked examples; read it before you change AWS behaviour. In short:
 
 ## Dependency Bumps and Supply Chain
 
-Follow the canonical [release-age selection rule](https://github.com/stSoftwareAU/VibeCoder/blob/main/SECURITY.md#-release-age-quarantine--dependencies-and-host-toolchains) (Issue #5751). Select the newest compatible, verified, non-yanked release already outside the configured minimum-age window. Keep the existing eligible version if no suitable upgrade exists; omit or revert optional bumps rather than hold the substantive PR open. Never automatically waive the age for a CI fix, including transitives. Track confirmed unchanged base exposures without a suitable fix (Issue #5717); the required qualification check must pass with the explicit finding rather than stall the PR. Compare resolved base and PR graphs, not just dependency names. New or increased exposure, newly adopted immature versions and unknown scan results remain failures. Two defences against supply-chain attacks apply:
+Follow the canonical [release-age selection rule](https://github.com/stSoftwareAU/VibeCoder/blob/main/SECURITY.md#-release-age-quarantine--dependencies-and-host-toolchains) (Issue #5751). Select the newest compatible, verified, non-yanked release already outside the configured minimum-age window. Keep the existing eligible version if no suitable upgrade exists; omit or revert optional bumps rather than hold the substantive PR open. Never automatically waive the age for a CI fix, including transitives. The one exception is a release that an OSV, GHSA or RustSec advisory names as its fixed version: it is a security fix, not held by the window (Issue #5878). A yank alone is not an advisory. Track confirmed unchanged base exposures without a suitable fix (Issue #5717); the required qualification check must pass with the explicit finding rather than stall the PR. Compare resolved base and PR graphs, not just dependency names. New or increased exposure, newly adopted immature versions and unknown scan results remain failures. Two defences against supply-chain attacks apply:
 
 **Internal vs external classification.** Deps whose source repo is under
 `stSoftwareAU/*` are _internal_ — bump to the latest commit/release immediately,
@@ -2000,8 +2004,8 @@ for weeks.</reason>
 <example>
 <situation>While fixing the date parser you notice the adjacent date formatter
 duplicates two helpers and could be simplified.</situation>
-<action>Fix only the parser and its tests. Open a follow-up issue for the
-formatter cleanup, or note it for one, and leave the file otherwise
+<action>Fix only the parser and its tests. File a new issue labelled
+`idle-task` for the formatter cleanup, and leave the file otherwise
 untouched.</action>
 <reason>Staying in scope keeps the diff reviewable — the formatter is genuinely
 separate work, not part of what this issue asked for.</reason>
