@@ -266,6 +266,40 @@ Deno.test({
 
 Deno.test({
   name:
+    "Issue #5717: a later deferred scan moves the npm review date on the same issue",
+  fn: () =>
+    withEnv(async (env) => {
+      await env.scanDay("2026-12-01");
+      assertEquals((await env.run(withFix(false))).code, 0);
+      const [first] = await env.issues() as [Issue];
+      assertEquals(
+        first.body.split("\n")[0],
+        marker("deferred", "2026-12-01", "2026-12-08T00:00:00Z"),
+      );
+      await env.scanDay("2026-12-03");
+      const r = await env.run(withFix(false));
+      assertEquals(r.code, 0, r.stderr);
+      const issues = await env.issues();
+      assertEquals(issues.length, 1);
+      assertEquals(issues[0]!.number, first.number);
+      const lines = issues[0]!.body.split("\n");
+      // First seen stays on the first scan day; the review date moves on.
+      assertEquals(
+        lines[0],
+        marker("deferred", "2026-12-01", "2026-12-10T00:00:00Z"),
+      );
+      assert(lines.includes("- First seen: 2026-12-01"), lines.join("\n"));
+      assert(
+        lines.some((l) =>
+          l.startsWith("- Next review: 2026-12-10T00:00:00Z (")
+        ),
+        lines.join("\n"),
+      );
+    }),
+});
+
+Deno.test({
+  name:
     "Issue #5717: a deferred npm issue is promoted once when a semver-compatible fix appears",
   fn: () =>
     withEnv(async (env) => {
