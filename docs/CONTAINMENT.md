@@ -205,7 +205,11 @@ On a run with a claimed issue and a configured GitHub App (`GITHUB_APP_ID`,
 `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_PRIVATE_KEY_PATH` all set), they use
 per-run installation tokens that the trusted worker mints for that run: a write
 token for the claimed issue's repository and a read token for the whole
-installation. This section records where the tokens live and what bounds them.
+installation. In this section, "a run with a claimed issue" and "the claimed
+issue's repository" also cover a run with no claimed issue whose write allowlist
+the worker seeded with exactly one repository (an idle-task scan), with that
+repository as the target. This section records where the tokens live and what
+bounds them.
 The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
 [SECURITY.md](../SECURITY.md).
 

@@ -22,6 +22,11 @@ import { detectFailureCategory } from "../lib/failure_diagnosis.ts";
 import { runClaudeWithTimeout } from "../lib/claude_runner.ts";
 import type { EnvLookup } from "../lib/env_lookup.ts";
 import {
+  createWriteRepoAllowlistContext,
+  seedWriteRepoAllowlist,
+  withWriteRepoAllowlistContext,
+} from "../lib/write_repo_allowlist.ts";
+import {
   APP_ID,
   exists,
   FakeGitHub,
@@ -215,6 +220,216 @@ Deno.test({
                 // The refusal happens before the spawn, so the stub never ran.
                 assertEquals(await exists(`${stub.dir}/${RAN_MARKER}`), false);
               },
+            )),
+      );
+    }, "agent-run-spawn-test-");
+  },
+});
+
+Deno.test({
+  name:
+    "a run with no claimed issue whose write allowlist holds exactly one repository (an idle-task scan) spawns the agent with the same write/read token pair for that repository (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    await withTempDir(async (dir) => {
+      const keyPath = await keyFile(dir);
+      const gh = new FakeGitHub(() => Date.now());
+
+      await withStubbedFetch(
+        gh.fetch,
+        () =>
+          withAgentStub(
+            RECORD_ENV_STUB,
+            (stub) =>
+              withWriteRepoAllowlistContext(
+                createWriteRepoAllowlistContext(),
+                () =>
+                  withClaimedIssueGuardContext(
+                    createClaimedIssueGuardContext(),
+                    async () => {
+                      // An idle-task scan seeds its allowlist with the one
+                      // scanned repository, registered in mixed case, and
+                      // claims no issue.
+                      seedWriteRepoAllowlist(`${OWNER}/Target`);
+                      const result = await runClaudeWithTimeout({
+                        clock: fakeClock(),
+                        prompt: "test",
+                        timeoutSeconds: 30,
+                        killAfterSeconds: 2,
+                        agentBinaryPath: stub.path,
+                        env: appEnv(keyPath),
+                      });
+                      assert(
+                        result.ok,
+                        `expected ok, got ${!result.ok && result.error}`,
+                      );
+
+                      // What the agent's own environment carried while it ran.
+                      const seen = parseLog(
+                        await Deno.readTextFile(`${stub.dir}/${ENV_LOG}`),
+                      );
+                      // The pair was minted — write first, then read — and the
+                      // agent was handed the write token.
+                      assertEquals(gh.minted.length, 2);
+                      const [runToken] = gh.minted;
+                      assertEquals(seen.get("GH_TOKEN"), runToken);
+                      assertEquals(seen.get("HELD"), runToken);
+                      const tokenFile = seen.get("TOKEN_FILE") ?? "";
+                      assert(
+                        tokenFile.endsWith(`/${AGENT_GH_TOKEN_FILE_NAME}`),
+                        `the agent must be told its token file, got '${tokenFile}'`,
+                      );
+
+                      // The write mint asked for exactly the one repository; the
+                      // read mint asked for no repository list.
+                      const mints = gh.requests.filter((r) =>
+                        r.method === "POST" && r.url === TOKENS_URL
+                      );
+                      assertEquals(mints.length, 2);
+                      const writeBody = mints[0]?.body as
+                        | { repositories?: string[] }
+                        | undefined;
+                      // The write mint names the repository as the operator
+                      // registered it, not as the lower-cased allowlist key.
+                      assertEquals(writeBody?.repositories, ["Target"]);
+                      const readBody = mints[1]?.body as
+                        | {
+                          repositories?: string[];
+                          permissions?: Record<string, string>;
+                        }
+                        | undefined;
+                      assertEquals(readBody?.repositories, undefined);
+                      assertEquals(readBody?.permissions?.contents, "read");
+
+                      // Both tokens are revoked once the agent has exited, and
+                      // the token file is gone.
+                      assertEquals(gh.revoked, gh.minted);
+                      assertEquals(await exists(tokenFile), false);
+                    },
+                  ),
+              ),
+          ),
+      );
+    }, "agent-run-spawn-test-");
+  },
+});
+
+Deno.test({
+  name:
+    "a run with no claimed issue whose write allowlist holds two repositories has no single target and mints no per-run pair (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    await withTempDir(async (dir) => {
+      const keyPath = await keyFile(dir);
+      const gh = new FakeGitHub(() => Date.now());
+
+      await withStubbedFetch(
+        gh.fetch,
+        () =>
+          withAgentStub(
+            RECORD_ENV_STUB,
+            (stub) =>
+              withWriteRepoAllowlistContext(
+                createWriteRepoAllowlistContext(),
+                () =>
+                  withClaimedIssueGuardContext(
+                    createClaimedIssueGuardContext(),
+                    async () => {
+                      // Two repositories is no single target, so the caller
+                      // keeps its existing path.
+                      seedWriteRepoAllowlist(RUN_REPOSITORY, `${OWNER}/other`);
+                      const result = await runClaudeWithTimeout({
+                        clock: fakeClock(),
+                        prompt: "test",
+                        timeoutSeconds: 30,
+                        killAfterSeconds: 2,
+                        agentBinaryPath: stub.path,
+                        env: appEnv(keyPath),
+                      });
+                      assert(
+                        result.ok,
+                        `expected ok, got ${!result.ok && result.error}`,
+                      );
+
+                      // No per-run token was minted: no mint request at all, and
+                      // the agent was not handed a token file.
+                      assertEquals(gh.minted.length, 0);
+                      const mints = gh.requests.filter((r) =>
+                        r.method === "POST" && r.url === TOKENS_URL
+                      );
+                      assertEquals(mints.length, 0);
+                      const seen = parseLog(
+                        await Deno.readTextFile(`${stub.dir}/${ENV_LOG}`),
+                      );
+                      assertEquals(seen.get("HELD"), "absent");
+                      assertEquals(gh.revoked.length, 0);
+                    },
+                  ),
+              ),
+          ),
+      );
+    }, "agent-run-spawn-test-");
+  },
+});
+
+Deno.test({
+  name:
+    "a single-repository run with no claimed issue whose token cannot be minted is refused with AGENT_GH_TOKEN_MINT_FAILED, and the agent never starts (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    await withTempDir(async (dir) => {
+      const keyPath = await keyFile(dir);
+      const gh = new FakeGitHub(() => Date.now());
+      // Every token request fails, including the retries a refresh makes.
+      gh.failingPosts = { status: 422, remaining: Number.POSITIVE_INFINITY };
+
+      await withStubbedFetch(
+        gh.fetch,
+        () =>
+          withAgentStub(MARKER_STUB, (stub) =>
+            withWriteRepoAllowlistContext(
+              createWriteRepoAllowlistContext(),
+              () =>
+                withClaimedIssueGuardContext(
+                  createClaimedIssueGuardContext(),
+                  async () => {
+                    seedWriteRepoAllowlist(RUN_REPOSITORY);
+                    const result = await runClaudeWithTimeout({
+                      clock: fakeClock(),
+                      prompt: "test",
+                      timeoutSeconds: 30,
+                      killAfterSeconds: 2,
+                      agentBinaryPath: stub.path,
+                      env: appEnv(keyPath),
+                    });
+
+                    if (result.ok) {
+                      throw new Error(
+                        "expected the run to be refused, but it started",
+                      );
+                    }
+                    assertStringIncludes(
+                      result.error.message,
+                      "Refused to start the agent",
+                    );
+                    assertStringIncludes(
+                      result.error.message,
+                      "[AGENT_GH_TOKEN_MINT_FAILED]",
+                    );
+                    assertEquals(
+                      detectFailureCategory(result.error.message),
+                      "internal_error",
+                    );
+                    // The refusal happens before the spawn, so the stub never ran.
+                    assertEquals(
+                      await exists(`${stub.dir}/${RAN_MARKER}`),
+                      false,
+                    );
+                  },
+                ),
             )),
       );
     }, "agent-run-spawn-test-");
