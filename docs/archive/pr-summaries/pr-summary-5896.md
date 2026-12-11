@@ -225,6 +225,11 @@ sequenceDiagram
   `;` in this summary's sequence diagram. Fixed here.
 - From `worker/deno`, `deno test --allow-all` over the two new files, the pickup
   test and the 4657 verifier test: 37 passed, 0 failed.
+- `./quality.sh < /dev/null` on `71bad0ee58` (the last code commit; this commit
+  adds only this line): **PASSED (with skipped checks)**, including deno tests,
+  mermaid and markdownlint. Config integration and checkov were skipped on this
+  host.
+- `deno task pr-summary-check` on this summary: 0 gates blocked, 0 not checked.
 
 Not done: the babysitter's own repair agent was sampled once per case, and in B1
 it fixed the finer case rather than splitting it out. The fleet reviewer's own
