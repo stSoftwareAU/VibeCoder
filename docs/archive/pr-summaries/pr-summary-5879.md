@@ -1,130 +1,86 @@
-# PR Summary — Issue #5879: per-run token pair for single-repository runs with no claimed issue
+# PR Summary — Issue #5879
 
 ## Summary
 
-PRs #5885 and #5910 (both merged) give the coding agent a verified write/read
-GitHub App token pair that is refreshed in place. Before this PR, the pair was
-provisioned only when a claimed issue was seeded: `claude_runner.ts` passed
-`claimedIssueGuard()?.repo`, and `prepareGhGuardShim` routed git credentials
-only by the claim. An idle-task scan seeds its write allowlist with one
-repository (`idle_task_claim_handler.ts`) but claims no issue. Its agent
-therefore kept the Issue #1423 allowlist-scoped token. That token has no
-permission cap, no read/write split and no refresh, which falls short of the
-issue's "before launching any LLM, issue a short-lived installation token for
-exactly the target repository".
-
-This PR adds one owner for the run's target, `agentRunTargetRepository()` in
-`worker/deno/lib/agent_run_target.ts`:
-
-- The claimed issue's repository, when a claim is seeded.
-- Otherwise, when the worker seeded the write allowlist with exactly one
-  repository, that repository in the casing it was registered in. The new
-  `listAllowedWriteReposAsRegistered()` in `write_repo_allowlist.ts` supplies
-  that casing.
-- Otherwise there is no target, and the caller keeps its existing path.
-
-Both call sites now use it: the mint in `claude_runner.ts`, and the
-`targetRepository` for git-credential routing in `prepareGhGuardShim`
-(`gh_guard_shim.ts`). Fail-closed minting, refresh, probe, continued retry and
-revoke-on-exit apply unchanged.
-
-`SECURITY.md`, `docs/CONTAINMENT.md` and `docs/THREAT-MODEL.md` (R11) define the
-widened scope. A run with no single target keeps the allowlist-scoped token.
-
-A new transport test,
-`worker/deno/tests/agent_run_credential_transport_5879_test.ts`, drives real git
-and an API call through the `gh` shim against a local GitHub that checks every
-token. The fixture is `tests/support/token_checking_github_server.ts`. One
-unrestarted agent makes these calls across two rotations. The fixture refuses
-expired, revoked and out-of-scope tokens. R11 and CONTAINMENT cite the test.
-
-Part of #5879.
+The git credential helper inside the agent's `gh` shim now matches the run's
+target repository case-insensitively, as GitHub does. Before this change it
+compared the request path with the target byte for byte. A remote URL whose
+casing differed from the registered slug (`Acme/Widgets.git` for a run on
+`acme/widgets`) was handed the installation-wide read token, so the run's own
+push was refused. A look-alike repository (`Acme/Widgets-extra`, another name,
+another owner) still gets the read token. Part of #5879.
 
 ## Spec
 
 ### Intent and Rationale
 
-- The owner wants the per-run token "before launching any LLM". An idle-task
-  scan is an LLM run with exactly one trusted target, so it now gets the same
-  pair.
-- The target is taken from state the trusted worker seeded (the claim or the
-  allowlist), never from agent output. That keeps the issue's rule "never derive
-  authority from agent output, issue text or a mutable git remote".
+- GitHub treats `owner/repo` case-insensitively, so the owner's routing rule
+  ("returns the write token when the request path equals the run's target
+  repository") is only right when "equals" is GitHub's equality. Byte-for-byte
+  comparison failed closed, so it never widened authority, but it broke a
+  legitimate push.
+- Lower-casing both sides keeps the one comparison the helper already makes.
+  There is no second rule and no new matcher.
 
 ### Essential Design Decisions
 
-- One owner for the rule: the mint and the credential routing both call
-  `agentRunTargetRepository()`, so they cannot disagree about the target.
-- Only the seeded `allowed` set counts. Pinned heartbeat repositories and
-  token-scoped read grants are never a target. More than one allowed repository
-  means there is no target, so the target is never guessed from a list.
-- The registered casing is used because the shim compares the git path byte for
-  byte. A lower-cased key would hand a mixed-case repository the read token for
-  its own pushes.
-- The issue names the write target's source as "the trusted issue record". For
-  an idle-task scan there is no issue record for the scanned repository, so the
-  worker's seeded allowlist (set from the claimed wrapper's repository) is used
-  as the equivalent trusted source.
+- The path is lower-cased with bash builtins only (a 26-letter substitution
+  loop). The shim runs with no PATH lookup for external tools, so `tr` cannot be
+  relied on, and `${var,,}` is not available in bash 3.2 on macOS.
+- The target is lower-cased in TypeScript (`toLowerCase()`) before it is
+  shell-quoted into the generated script. GitHub slugs are ASCII, so the two
+  foldings agree on every valid name.
+- The `.git` suffix is stripped before lower-casing, as before. `Widgets.GIT`
+  therefore gets the read token and fails closed, which is the safe direction.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: unverified — reviewed main@393ad0259b4f — since
+- Intent revalidation: unverified — reviewed main@b3cf0d3fd17e — since
   2026-12-09T07:07:21Z (issue opened) — NOT verified: `hosts.yml` is named
   without a directory and is not a file at the root of main, so it was not
-  checked. **Classification: partially superseded** by this issue's own merged
-  PRs #5885 (`1012d6583`) and #5910 (`393ad0259`). Those deliver the token pair,
-  verification, routing, refresh, probe, continued retry and revoke-on-exit.
-  This PR implements part of the remainder.
-- The worker's check was unverified, so I listed commits myself with
-  `gh api …/commits?sha=main&since=2026-12-09T07:07:21Z&path=…`:
-  - `INTENT.md`: none.
-  - `agent_run_credential.ts` and `github_app_auth.ts`: only #5885 and #5910.
-  - `docs/THREAT-MODEL.md`: those two, plus #5894 and #5902 (Issue #5849, the
-    verification work). Neither contradicts this issue.
-- The babysitter strips `GITHUB_APP_*` from its own environment
-  (`startBabysitterAppAuth`). Whether a babysitter repair run reaches this path
-  with an App configured was not traced.
+  checked. Classification: **actionable**. The worker's check was unverified, so
+  the commits were listed here with `gh api …/commits?sha=main&since=…`:
+  - `INTENT.md` has no commits in that window.
+  - `worker/deno/lib/github_app_auth.ts`, `worker/deno/lib/gh_guard_shim.ts` and
+    `docs/THREAT-MODEL.md` were changed only by this issue's own earlier
+    increments (#5885, #5910, #5913) and by the #5849 verification PRs (#5894,
+    #5902). None contradicts this change, which builds on #5913's routing.
+  - `hosts.yml` staging lives in `worker/deno/lib/gh_credential_stage.ts`, which
+    this change does not touch.
+- An untrusted review comment on the issue reported that a failed refresh series
+  gave up about 11 minutes before expiry. Main already carries a continued retry
+  (`DEFAULT_CONTINUED_RETRY_MS` in `worker/deno/lib/agent_run_credential.ts`),
+  so that is not repeated here.
 
 ## Evidence
 
-Backend, tests and documentation only — no UI files.
+Backend only: no UI file changes.
 
 ```mermaid
 flowchart LR
-    C{claimed issue seeded?} -- yes --> T[target = claim repo]
-    C -- no --> A{write allowlist active<br/>with exactly one repo?}
-    A -- yes --> S[target = that repo, registered casing]
-    A -- no --> N[no target: allowlist-scoped token, as before]
-    T --> M[mint write+read pair, fail closed]
-    S --> M
-    M --> R[shim: write token for target path, read token elsewhere]
+    G["git credential get<br/>path=Acme/Widgets.git"] --> S["strip .git,<br/>lower-case (builtins)"]
+    S --> C{"== lower-cased<br/>run target?"}
+    C -- yes --> W["write token<br/>(target repo only)"]
+    C -- no --> R["read token<br/>(installation, read-only)"]
 ```
 
-**Security-fix evidence:**
-
 - Regression test:
-  `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::a run with no claimed issue whose write allowlist holds exactly one repository (an idle-task scan) spawns the agent with the same write/read token pair for that repository (Issue #5879)`.
-  I restored the base branch's `claude_runner.ts`, `gh_guard_shim.ts` and
-  `write_repo_allowlist.ts` and ran it with `deno test -A --no-check`. It failed
-  at `tests/agent_run_credential_spawn_5879_test.ts:231`: no pair was minted
-  (`gh.minted.length` was 0, expected 2). At the head it passes.
-- Also red on the base production files, green at the head:
-  - `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::"a single-repository run with no claimed issue whose token cannot be minted is refused with AGENT_GH_TOKEN_MINT_FAILED, and the agent never starts (Issue #5879)"`.
-    On base the agent started.
-  - `worker/deno/tests/gh_guard_shim_test.ts::gh-guard-shim - a run with no claimed issue whose write allowlist holds one repository routes git's credential by path through prepareGhGuardShim: the write token for that repository, the read token for any other (Issue #5879)`.
-    On base there was no target, so no routing block was rendered.
-  - On base: 3 failed and 45 passed in the two files.
-- **The original trigger is closed, with no trivial bypass.** The trigger was a
-  single-target run with no claim launching the agent with an uncapped,
-  unrefreshed token. Both the mint and the routing now read the target from
-  `agentRunTargetRepository()`. That function returns the seeded single
-  repository whenever no claim exists. Runs with several allowed repositories
-  still get no target, as before, and are not widened. A mint failure on the new
-  path refuses to launch, with no fallback to the older token.
-
-Issue numbers cited as provenance: #5879: Isolate each LLM run with a
-single-repository GitHub App token and automatic renewal; #1423, the
-allowlist-scoped agent token that runs with no target keep.
+  `worker/deno/tests/gh_guard_shim_test.ts::gh-guard-shim - the git credential helper matches the run target repository case-insensitively; a look-alike still gets the read token (Issue #5879)`.
+  - Against main's `worker/deno/lib/gh_guard_shim.ts` it fails, observed in this
+    run. The first assertion (`path=Acme/Widgets.git` on target `acme/widgets`)
+    gets `password=ghs_read_1` where `ghs_write_1` is expected.
+  - At the head it passes.
+- **Original trigger closed.** A differently cased path for the run's own
+  repository now reaches the write token. Both sides of the one comparison in
+  `git_credential_answer` are lower-cased, the path by builtins and the target
+  by `toLowerCase()`, so no ASCII casing of the target slug misses it. There is
+  no bypass that widens authority: the match succeeds only for a name GitHub
+  resolves to the same repository. The comparison is still whole-string
+  equality, so a prefix or suffix look-alike gets the read token. The write
+  token is scoped server-side to that one repository, and every other path still
+  gets the read-only token.
+- Issue cited as provenance: #5879: Isolate each LLM run with a
+  single-repository GitHub App token and automatic renewal.
 
 ## Acceptance Criteria
 
@@ -134,162 +90,110 @@ allowlist-scoped agent token that runs with no target keep.
   cannot read broad credentials or App key; its write token targets exactly the
   issue's repository, its read token carries only read permissions (no write
   permission on any repository), and role permissions are capped — evidence:
-  `worker/deno/tests/agent_run_credential_spawn_5879_test.ts`,
   `worker/deno/tests/gh_guard_shim_test.ts`,
-  `worker/deno/tests/credential_isolation_5849_test.ts`,
+  `worker/deno/tests/agent_run_credential_5879_test.ts`,
   `worker/deno/tests/agent_run_credential_transport_5879_test.ts` — reviewer:
-  partial — reason: token scoping and routing are fixture-tested for
-  claimed-issue runs and now for single-repository scans. Still missing:
+  partial — reason: re-checked in the retry pass. Write and read scoping,
+  capping and path routing are fixture-tested, and routing now follows GitHub's
+  case-insensitive names. Still outstanding:
   - The staged `hosts.yml` and the App key are readable by the agent's uid
-    (R11). The containment boundary covers the environment only.
-  - There is no live 403 evidence. A fixture-transport 403 now exists: the
-    transport test's fixture refuses a push to another repository with the read
-    token. That 403 comes from fixture logic, not from GitHub.
-  - `workflows: write` is in the single role ceiling for every run.
-  - A run with no single target keeps the Issue #1423 token.
+    (R11).
+  - `workflows: write` is in the role ceiling for every run
+    (`worker/deno/lib/agent_run_credential.ts:89`), not only where the role
+    permits workflow edits. It was not gated in this pass: of about 30 agent
+    phases, several (execute, ci_fix, pr_feedback, merge_conflict) push workflow
+    edits, so a rushed role map could refuse authorised workflow pushes.
+  - Default-branch protection of the target is not set by this code.
+  - The 403 for a push to another repository comes from the fixture only, not
+    from GitHub itself.
 - **met** — Fake clock + controlled token endpoint: one uninterrupted
   long-running agent performs successful git and gh operations across at least
   two token expirations/rotations; exercise expiry, transient failure, revoked
   token, concurrent runs, cancellation/cleanup, and fail-closed permanent
   failure — evidence:
-  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::one uninterrupted agent clones, pushes and calls the API with each renewed token pair across two expirations, then fails closed once the run stops (Issue #5879)`,
-  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::a revoked token is refused at the transport until the probe replaces it, a transient refresh failure is retried, and a permanent one fails closed at expiry with no fallback (Issue #5879)`,
-  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::two concurrent runs for different repositories each push only to their own, rotate independently, and stopping one leaves the other working (Issue #5879)`,
-  plus the state-machine tests in
-  `worker/deno/tests/agent_run_credential_5879_test.ts` and
-  `worker/deno/tests/agent_run_credential_probe_5879_test.ts` — reviewer: met —
-  reason: the reviewer read the assertions. Real `git` runs over smart HTTP
-  (`git http-backend`), and `gh` calls go through the production shim. Tokens
-  come from the production minters under a fake clock. The fixture gives 401 to
-  an expired, revoked or unknown token and 403 to an out-of-scope one. The same
-  agent PID is checked across two rotations. Reviewer caveats:
-  - The `gh` behind the shim is a curl stub, because the shim re-asserts
-    `GH_HOST`.
-  - The test's git config is not host-scoped, so it does not exercise the
-    production config.
-- **partial** — Existing supported container runtimes and providers continue to
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts`,
+  `worker/deno/tests/agent_run_credential_probe_5879_test.ts` — reviewer:
+  missing — reason: the reviewer judged this diff alone, which does not touch
+  refresh. The criterion was delivered by the earlier #5879 PRs on main (#5885,
+  #5910, #5913), whose tests above pass at this head (3 passed in the transport
+  file).
+- **met** — Existing supported container runtimes and providers continue to
   function; use existing containment test harness, no parallel architecture.
   Update THREAT-MODEL R11, CONTAINMENT and authentication docs — evidence:
-  `docs/THREAT-MODEL.md`, `docs/CONTAINMENT.md`, `SECURITY.md` — reviewer:
-  partial — reason: the docs now state the widened scope and cite the transport
-  test. Nothing was run per runtime or provider, and the harness starts no
-  container. This host has no Docker, Podman or Apple container runtime.
+  `worker/deno/tests/container_launch_test.ts` (Docker, Podman and Apple
+  container launch plans), `worker/deno/tests/credential_isolation_5849_test.ts`
+  (the existing #5849 harness), `docs/THREAT-MODEL.md` (R11),
+  `docs/CONTAINMENT.md`, `SECURITY.md` — reviewer: met — reason: the reviewer
+  re-checked it in the retry pass. The existing harness and the per-runtime
+  launch-plan tests pass at this head (175 passed, 0 failed, see Test Plan).
+  This change touches only the shim's bash (builtins only, bash 3.2 safe), which
+  is the same on every runtime. Caveat: no container was started, because this
+  host has no Docker, Podman or Apple container runtime.
 - **met** — Keep changes minimal, reviewable and deployable; no human-supervised
-  acceptance step — evidence: `worker/deno/lib/agent_run_target.ts` — reviewer:
-  met
+  acceptance step — evidence: `worker/deno/lib/gh_guard_shim.ts` — reviewer: met
+- **unrequested** — Case-insensitive repository match where the owner wrote
+  "equals" — reviewer: unrequested — reason: the reviewer called it borderline
+  and traced it to "Preserve necessary Git/gh/API" and normal git push. Without
+  it, a differently cased remote for the issue's own repository is refused, and
+  the write token is still scoped by GitHub to that one repository.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — new `lib/` module not claimed by a sweep slice — evidence:
-  `worker/deno/lib/agent_run_target.ts:1` — reason: fixed in this diff.
-  `docs/audits/lib-sweep-coverage/top-up-5879.json` now lists it, and
-  `deno task check:manifests` passes.
-- **violation** — the PR summary still described the earlier PR and listed "Runs
-  with no claimed issue" as not done — evidence:
-  `worker/deno/lib/claude_runner.ts:1789` — reason: fixed in this diff. This
-  summary replaces it.
-- **violation** — Unit test "Fast" budget: a suite that spawns real subprocesses
-  must be declared. The transport suite spawns a server, `git http-backend`,
-  bash and curl, and measured 2.79 s, 1.74 s and 1.68 s — evidence:
-  `worker/deno/tests/agent_run_credential_transport_5879_test.ts:187` — reason:
-  fixed in this diff. The file is declared in `SUBPROCESS_TIMING_TEST_FILES`
-  (`worker/deno/lib/parallel_unsafe_test_manifest.ts`) with its measurement, and
-  `deno task check:manifests` passes.
-- **violation** — Never let a unit test inherit the host's state. The agent's
-  environment was copied from `Deno.env.toObject()`, and the shim read the
-  process environment and audit journal — evidence:
-  `worker/deno/tests/agent_run_credential_transport_5879_test.ts:534` — reason:
-  fixed in this diff. The environment is built from nothing, and the shim gets
-  `env`, `record` and `makeTempDir` seams under the test's own temp directory.
-- **violation** — A test must be able to fail on the wrong input. The "no
-  credential offered" checks passed on an empty request log, and `cred` was not
-  stopped if the shim install threw — evidence:
-  `worker/deno/tests/agent_run_credential_transport_5879_test.ts:916` — reason:
-  fixed in this diff. `assertOnlyUnauthenticated` requires at least one request,
-  and `startRun` stops the credential on a throw.
-- **clean** — Transport suite and its doc edits (second reviewer pass): no
-  wall-clock sleeps, and no environment mutation or literal `/tmp`. Fixtures are
-  discriminating, with paired 401/403 and allowed cases. Every production member
-  used has a production caller. Resources are closed in `finally`, the docs
-  match the test, and the spelling is Australian English.
+- **violation** — Dummy tests and "how" tests are refused (an ignore carries its
+  reason) — evidence: `worker/deno/tests/gh_guard_shim_test.ts:2116` — reason:
+  fixed in this diff. The `ignore: Deno.build.os === "windows"` now has a
+  comment above it: the generated shim is a `#!/bin/bash` script.
 - **clean** — Review-enforced rules checked:
-  - Nothing exists only for a test (`listAllowedWriteReposAsRegistered` has a
-    production caller).
-  - No dummy or "how" tests.
+  - Dummy and "how" tests: exact stdout is asserted for every case.
+  - A test must be able to fail on the wrong input: write and read tokens
+    differ, and the fixture includes look-alike negatives.
+  - A new test must go red without its change: each half of the fold has its own
+    case.
   - Check where you insert.
-  - A named test exists.
-  - Issue-number provenance.
-
-  Also clean:
-  - One owner per rule, and the replaced wiring was deleted.
-  - Fail closed with no ambient fallback.
-  - Discriminating fixtures (mixed-case slug, two-repository negative, distinct
-    tokens).
-  - Per-test temp directories and no environment mutation.
-  - Australian English.
-
-  The `optional` notes were not chased: the duplicated casing lookup and doc
-  comment, "claimed-issue run" wording outside the defining sections, and the
-  `ignore` lines with no reason.
+  - Doc prose matches head code.
+  - Also clean: bash 3.2 compatibility (no `${var,,}`, no `tr`); per-test temp
+    directories; the fail-closed refusal is unchanged; no persisted-shape
+    change; Australian English.
+  - No existing test's expectation was edited.
 
 ## Test Plan
 
-- New in `worker/deno/tests/agent_run_credential_spawn_5879_test.ts`, each run
-  through the real `runClaudeWithTimeout`:
-  - One seeded repository with no claim (`acme/Target`, mixed case): the pair is
-    minted, the write mint asks for `["Target"]`, the read mint has no
-    repository list, and both are revoked on exit.
-  - Two seeded repositories: no per-run pair is minted. This test is expected
-    green on base; it pins that a list is never turned into a target.
-  - One seeded repository whose mint fails with 422: the run is refused with
-    `AGENT_GH_TOKEN_MINT_FAILED` and the stub never runs.
-- New in `worker/deno/tests/gh_guard_shim_test.ts`: through the real
-  `prepareGhGuardShim`, with `Acme/Target` seeded and no claim,
-  `gh auth git-credential get` answers the write token for `Acme/Target.git` and
-  the read token for `Acme/Other.git`.
-- New in `worker/deno/tests/agent_run_credential_transport_5879_test.ts`, with
-  `tests/support/token_checking_github_server.ts` (a child process granted only
-  `--allow-net=127.0.0.1` and `--allow-run=<git-http-backend>`):
-  - Rotation: clone, push and API calls with each of three pairs, and 401 for
-    each old pair after it expires.
-  - Scope: 403 for a push to another repository with the read token, and for an
-    API read of another repository with the write token.
-  - Stop: everything is revoked, and the next step fails closed with
-    `AGENT_GH_TOKEN_UNAVAILABLE`.
-  - Revoked token: the probe replaces it.
-  - Transient 502: the 30 s retry succeeds.
-  - Permanent failure: fails closed at expiry.
-  - Two concurrent runs, each confined to its own repository.
-  - The caller's `GH_TOKEN` (`ghs_stale_broad`) never reaches the fixture.
-  - Run:
-    `deno task test tests/agent_run_credential_transport_5879_test.ts < /dev/null`
-    gives 3 passed, 0 failed. It is declared in `SUBPROCESS_TIMING_TEST_FILES`,
-    so it runs in the serial pass and is exempt from the 1 s unit budget. This
-    test was not red-checked against base production code: it adds no production
-    change, so it pins behaviour that #5885 and #5910 delivered.
-- No existing test's expectation was edited. The spawn test file's header
-  comment was reworded to cover the allowlist-only tests.
-- Red on the base production files: 3 failed and 45 passed in the two files.
-- At the head, `./quality.sh < /dev/null` was run on `9470f41dd`: exit 0,
-  `Result: PASSED (with skipped checks)`. That includes deno tests, lint, type
-  check, fmt, markdownlint, semgrep and gitleaks. Config integration (no
-  `.config.json`) and checkov were skipped for missing local tooling.
+- Added
+  `worker/deno/tests/gh_guard_shim_test.ts::gh-guard-shim - the git credential helper matches the run target repository case-insensitively; a look-alike still gets the read token (Issue #5879)`.
+  - `Acme/Widgets.git` and `ACME/WIDGETS` on target `acme/widgets` get the write
+    token.
+  - `acme/widgets.git` on target `Acme/Widgets` gets the write token.
+  - `Acme/Widgets-extra.git`, `Acme/Gadgets` and `other/widgets` get the read
+    token.
+  - The real `gh` stub is never invoked.
+- No existing test was edited.
+- A search for a twin of the matcher found none that needs changing. The only
+  other repository comparison, in `worker/deno/lib/agent_run_credential.ts`, is
+  already case-insensitive.
+- Tests on the final head:
+  - `deno task test:unit tests/gh_guard_shim_test.ts tests/agent_run_credential_5879_test.ts tests/agent_run_credential_transport_5879_test.ts`:
+    72 + 3 passed, 0 failed.
+  - After the comment fix, `tests/gh_guard_shim_test.ts` alone: 44 passed, 0
+    failed.
+  - Retry pass, existing containment harness and per-runtime launch plans:
+    `deno task test:unit tests/credential_isolation_5849_test.ts tests/container_launch_test.ts tests/container_launch_plan_command_test.ts tests/gh_credential_stage_test.ts tests/gh_guard_shim_test.ts tests/agent_run_credential_5879_test.ts tests/agent_run_credential_transport_5879_test.ts`:
+    172 + 3 passed, 0 failed.
+  - The new test against main's shim failed as described under Evidence.
+- `./quality.sh`: passed, with config integration and checkov skipped because
+  their tools are not installed on this host.
 
 Not done or not checked:
 
 - The App key and `hosts.yml` remain readable by the agent's uid.
-- No live 403 from GitHub for a push to another repository. The transport test
-  has only the fixture's 403.
-- The real `gh` binary against the transport fixture. The stub behind the shim
-  makes the call with the token the shim hands it.
-- No containment run per runtime or provider.
-- The repository-ID target.
+- No 403 from GitHub itself for a push to another repository.
+- No container started on any runtime (none is installed on this host). The
+  launch plans are tested per runtime.
+- Repository-ID targeting.
 - `workflows: write` gated by role.
+- Default-branch protection of the target repository.
 - A 401 retry on the agent's own call.
 - #5861 coordination.
-- Runs with several allowed repositories or none.
-- Whether babysitter repair runs reach this path with an App configured.
-- The shim's git path match is case-sensitive. A remote URL whose casing differs
-  from the registered slug gets the read token and fails closed.
+- Runs with several allowed repositories or none keep the #1423 token.
+- CI on the head was not observed.

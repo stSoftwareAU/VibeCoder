@@ -231,9 +231,10 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   `gh auth git-credential` helper (staged with
   `credential.https://github.com.useHttpPath true`), which resolves to the
   shim: the wrapper answers the write token for exactly the claimed issue's
-  repository and the read token for every other path, re-reading the files on
-  every call. An issue that needs its family of repositories cloned can
-  therefore read them all without holding write anywhere.
+  repository (matched case-insensitively, as GitHub matches repository names)
+  and the read token for every other path, re-reading the files on every call.
+  An issue that needs its family of repositories cloned can therefore read them
+  all without holding write anywhere.
 - **Refresh and revocation.** On a run with a claimed issue and a configured
   GitHub App, the pair is refreshed 15 minutes before expiry while the agent
   runs, with bounded retries at 30 s, 60 s and 120 s. Each later pair (a

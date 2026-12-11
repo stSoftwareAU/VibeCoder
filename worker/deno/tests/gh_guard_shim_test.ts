@@ -2111,6 +2111,84 @@ Deno.test({
 
 Deno.test({
   name:
+    "gh-guard-shim - the git credential helper matches the run target repository case-insensitively; a look-alike still gets the read token (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  // The generated shim is a #!/bin/bash script, which Windows cannot run.
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const stub = await makeTokenStubGh();
+    const tokenDir = await Deno.makeTempDir({ prefix: "gh_guard_route_case_" });
+    const tokenFile = `${tokenDir}/gh-token`;
+    const readTokenFile = `${tokenDir}/gh-read-token`;
+    await writeTokenFile(tokenFile, "ghs_write_1\n");
+    await writeTokenFile(readTokenFile, "ghs_read_1\n");
+    const install = async (targetRepository: string) =>
+      expectInstalled(
+        await installGhGuardShim({
+          baseEnv: callerEnv(stub.dir, { GH_TOKEN: "ghs_stale" }),
+          active: true,
+          allowedRepos: ["stSoftwareAU/VibeCoder"],
+          tokenFile,
+          readTokenFile,
+          targetRepository,
+        }),
+      );
+    const lower = await install("acme/widgets");
+    const mixed = await install("Acme/Widgets");
+    try {
+      const answer = async (
+        shim: Awaited<ReturnType<typeof install>>,
+        path: string,
+      ) =>
+        await runShim(
+          shim.shimPath,
+          shim.env,
+          ["auth", "git-credential", "get"],
+          `protocol=https\nhost=github.com\npath=${path}\n\n`,
+        );
+      const writeAnswer = "username=x-access-token\npassword=ghs_write_1\n";
+      const readAnswer = "username=x-access-token\npassword=ghs_read_1\n";
+
+      // GitHub repository names are case-insensitive, so a remote whose casing
+      // differs from the registered slug is still the run's repository.
+      const mixedCase = await answer(lower, "Acme/Widgets.git");
+      assertEquals(mixedCase.code, 0, mixedCase.stderr);
+      assertEquals(mixedCase.stdout, writeAnswer);
+
+      const upperCase = await answer(lower, "ACME/WIDGETS");
+      assertEquals(upperCase.code, 0, upperCase.stderr);
+      assertEquals(upperCase.stdout, writeAnswer);
+
+      // The same holds when the registered target itself is mixed-case.
+      const mixedTarget = await answer(mixed, "acme/widgets.git");
+      assertEquals(mixedTarget.code, 0, mixedTarget.stderr);
+      assertEquals(mixedTarget.stdout, writeAnswer);
+
+      // Look-alike repositories are not the run's repository: read token.
+      const extraSuffix = await answer(lower, "Acme/Widgets-extra.git");
+      assertEquals(extraSuffix.code, 0, extraSuffix.stderr);
+      assertEquals(extraSuffix.stdout, readAnswer);
+
+      const otherName = await answer(lower, "Acme/Gadgets");
+      assertEquals(otherName.stdout, readAnswer);
+
+      const otherOwner = await answer(lower, "other/widgets");
+      assertEquals(otherOwner.stdout, readAnswer);
+
+      // The wrapper answered every git-credential call itself: the real gh
+      // never ran.
+      assertEquals(await exists(stub.invoked), false);
+    } finally {
+      await lower.cleanup();
+      await mixed.cleanup();
+      await Deno.remove(stub.dir, { recursive: true });
+      await Deno.remove(tokenDir, { recursive: true });
+    }
+  },
+});
+
+Deno.test({
+  name:
     "gh-guard-shim - the wrapper's credential answer refuses a missing read token rather than falling back (Issue #5879)",
   permissions: { run: true, read: true, write: true, env: true },
   ignore: Deno.build.os === "windows",
