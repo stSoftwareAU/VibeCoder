@@ -13,8 +13,8 @@ permission cap, no read/write split and no refresh, which falls short of the
 issue's "before launching any LLM, issue a short-lived installation token for
 exactly the target repository".
 
-This PR adds one owner for the run's target,
-`agentRunTargetRepository()` in `worker/deno/lib/agent_run_target.ts`:
+This PR adds one owner for the run's target, `agentRunTargetRepository()` in
+`worker/deno/lib/agent_run_target.ts`:
 
 - The claimed issue's repository, when a claim is seeded.
 - Otherwise, when the worker seeded the write allowlist with exactly one
@@ -51,9 +51,9 @@ Part of #5879.
 - Only the seeded `allowed` set counts. Pinned heartbeat repositories and
   token-scoped read grants are never a target. More than one allowed repository
   means there is no target, so the target is never guessed from a list.
-- The registered casing is used because the shim compares the git path
-  byte for byte. A lower-cased key would hand a mixed-case repository the read
-  token for its own pushes.
+- The registered casing is used because the shim compares the git path byte for
+  byte. A lower-cased key would hand a mixed-case repository the read token for
+  its own pushes.
 - The issue names the write target's source as "the trusted issue record". For
   an idle-task scan there is no issue record for the scanned repository, so the
   worker's seeded allowlist (set from the claimed wrapper's repository) is used
@@ -154,9 +154,9 @@ allowlist-scoped agent token that runs with no target keep.
   `docs/THREAT-MODEL.md`, `docs/CONTAINMENT.md`, `SECURITY.md` — reviewer:
   partial — reason: the docs now state the widened scope. Nothing was run per
   runtime or provider, and the harness starts no container.
-- **met** — Keep changes minimal, reviewable and deployable; no
-  human-supervised acceptance step — evidence:
-  `worker/deno/lib/agent_run_target.ts` — reviewer: met
+- **met** — Keep changes minimal, reviewable and deployable; no human-supervised
+  acceptance step — evidence: `worker/deno/lib/agent_run_target.ts` — reviewer:
+  met
 
 ## Standards Review
 
@@ -195,8 +195,8 @@ allowlist-scoped agent token that runs with no target keep.
 - New in `worker/deno/tests/agent_run_credential_spawn_5879_test.ts`, each run
   through the real `runClaudeWithTimeout`:
   - One seeded repository with no claim (`acme/Target`, mixed case): the pair is
-    minted, the write mint asks for `["Target"]`, the read mint has no repository
-    list, and both are revoked on exit.
+    minted, the write mint asks for `["Target"]`, the read mint has no
+    repository list, and both are revoked on exit.
   - Two seeded repositories: no per-run pair is minted. This test is expected
     green on base; it pins that a list is never turned into a target.
   - One seeded repository whose mint fails with 422: the run is refused with
@@ -224,5 +224,5 @@ Not done or not checked:
 - #5861 coordination.
 - Runs with several allowed repositories or none.
 - Whether babysitter repair runs reach this path with an App configured.
-- The shim's git path match is case-sensitive. A remote URL whose casing
-  differs from the registered slug gets the read token and fails closed.
+- The shim's git path match is case-sensitive. A remote URL whose casing differs
+  from the registered slug gets the read token and fails closed.
