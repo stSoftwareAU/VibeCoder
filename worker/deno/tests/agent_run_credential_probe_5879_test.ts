@@ -117,10 +117,15 @@ Deno.test("a token the probe finds revoked is replaced through refresh: the file
     assertEquals(cred.currentReadToken(), "ghs_test_2");
 
     // One probe interval after start, the probe finds write token 1 revoked.
+    // Both files are written by the same attempt, each by its own atomic
+    // write: await the pair, so the in-memory pair and the file contents are
+    // both settled before the assertions.
     clock.advance(5 * MINUTE);
     await settle(
-      async () => (await readOrUndefined(cred.tokenFile)) === "ghs_test_3\n",
-      "file holds ghs_test_3",
+      async () =>
+        (await readOrUndefined(cred.tokenFile)) === "ghs_test_3\n" &&
+        (await readOrUndefined(cred.readTokenFile)) === "ghs_test_4\n",
+      "files hold ghs_test_3 and ghs_test_4",
     );
     assertEquals(probed, ["ghs_test_1"]);
     assertEquals(gh.minted, [
@@ -460,10 +465,14 @@ Deno.test("provisionAgentGhCredential replaces a token the probe finds revoked, 
       assertEquals(outcome.env[AGENT_GH_TOKEN_FILE_ENV], outcome.tokenFile);
 
       clock.advance(5 * MINUTE);
+      // stop() revokes only a pair the credential has taken up, and it re-arms
+      // its timers once it has: wait for both files and the re-arm.
       await settle(
         async () =>
-          (await readOrUndefined(outcome.tokenFile)) === "ghs_test_3\n",
-        "the file the env names holds ghs_test_3",
+          (await readOrUndefined(outcome.tokenFile)) === "ghs_test_3\n" &&
+          (await readOrUndefined(outcome.readTokenFile)) === "ghs_test_4\n" &&
+          clock.pendingCount() > 0,
+        "the files hold ghs_test_3 and ghs_test_4 and the credential has re-armed",
       );
       assertEquals(gh.minted, [
         "ghs_test_1",
@@ -542,9 +551,14 @@ Deno.test("provisionAgentGhCredential with no probe injected uses the production
 
       try {
         clock.advance(5 * MINUTE);
+        // stop() revokes only a pair the credential has taken up, and it re-arms
+        // its timers once it has: wait for both files and the re-arm.
         await settle(
-          async () => (await readOrUndefined(tokenFile)) === "ghs_test_3\n",
-          "the file the env names holds ghs_test_3",
+          async () =>
+            (await readOrUndefined(tokenFile)) === "ghs_test_3\n" &&
+            (await readOrUndefined(outcome.readTokenFile)) === "ghs_test_4\n" &&
+            clock.pendingCount() > 0,
+          "the files hold ghs_test_3 and ghs_test_4 and the credential has re-armed",
         );
         assertEquals(gh.minted, [
           "ghs_test_1",
