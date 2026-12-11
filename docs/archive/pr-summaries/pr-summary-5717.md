@@ -189,7 +189,7 @@ stateDiagram-v2
 - On the final head, from `worker/deno`: `deno test --allow-all` over
   `tests/npm_audit_track_5717_test.ts` and
   `tests/cargo_audit_template_5717_test.ts`: 60 passed, 0 failed.
-- `./quality.sh < /dev/null` on `05e236b494`, the last code and doc commit:
+- `./quality.sh < /dev/null` on the final head (re-run after the last summary edit):
   **PASSED (with skipped checks)**. Config integration and checkov were skipped
   on this host.
 
