@@ -379,8 +379,10 @@ own token, labelled
 comments `Split out to #N: <title>` on the PR and passes the issue numbers to
 the verifier, which accepts a finding as resolved when its single verdict is
 `fixed`, or `blocked` with a note naming one of those issues. A filing failure
-is logged and those findings stay open. The push stands. CI and conflict repairs
-never file issues.
+is logged and those findings stay open. The push stands. The issue is filed with
+the babysitter's own `gh` login, so when that login is the host's GitHub user or
+is listed in `fleet_pr_authors`, the worker claims it at the `idle-task` tier
+without a human adding a label. CI and conflict repairs never file issues.
 
 A proposal over GitHub's 65,536-character limit is rejected at intake, once
 surrounding whitespace is trimmed, and the review stays open. The composed

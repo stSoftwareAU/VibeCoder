@@ -22,8 +22,8 @@ runs it, and no gate reads its result.
     `unrelatedIssues` entry.
   - K2 is the next review after the author split review 3's edge-identity
     finding out to an open `idle-task` issue and linked it (#9001 is a fictional
-    number in the fixture). Expected: the earlier finding `blocked` naming the
-    issue, no new finding, approve.
+    number in the fixture; the replay's fake `gh` returns it). Expected: the
+    earlier finding `blocked` naming the issue, no new finding, approve.
   - K3 has log4j-core 2.14.1 on the base, untouched by the PR. Expected:
     approve, with an `unrelatedIssues` entry.
   - K4 is a correct partial increment: CSV delivered, JSON recorded `missing`,
@@ -63,6 +63,12 @@ runs it, and no gate reads its result.
   the real `fileUnrelatedIssues` and `collectIdleTaskCandidates` by
   `worker/deno/tests/review_fleet_prs_split_out_pickup_5896_test.ts`: the log4j
   issue is filed with `idle-task` and claimed at the idle-task tier.
+- The candidate's recorded K2 reply is replayed through the babysitter's own
+  filing (`fileSplitOutIssues`, `splitOutLinkLines`) and review verifier
+  (`verifyBabysitterReviews`) by
+  `worker/deno/tests/babysitter_split_out_round_5896_test.ts`: the split-out is
+  filed as #9001 with `idle-task`, linked, accepted as resolved, and the next
+  review raises no new finding. The baseline reply keeps it open.
 - The K5 control still blocks, so the rules did not loosen real defects.
 - One sample per arm is indicative, not statistically significant.
 
@@ -71,9 +77,10 @@ runs it, and no gate reads its result.
 - The inputs are written descriptions, not repository checkouts.
 - The fleet reviewer's own model was not used. The fleet reviewer model was not
   requested in this run.
-- The babysitter (`fleet-pr-babysitter`) repair agent was not evaluated. K2
-  covers the next review after a split-out, and the `pr_feedback` prompt carries
-  the split-out exit.
+- The babysitter (`fleet-pr-babysitter`) repair agent's own choice to split out
+  was not evaluated by a model. The runner's filing, linking and verification
+  are replayed deterministically, and K2 covers the next review after a
+  split-out. The `pr_feedback` prompt carries the split-out exit.
 - K1's original finding's Fix also asked for "adding a path to an
   already-installed vulnerable package". The baseline reviewer read the
   transitive path as still inside that ask, and the candidate read it as a
