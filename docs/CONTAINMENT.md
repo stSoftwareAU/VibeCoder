@@ -222,8 +222,9 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
 - **What the write token can reach.** The claimed issue's repository only, with
   permissions capped at the role ceiling and intersected with what the
   installation holds. The ceiling follows the run's role: a question,
-  planning or grill-me run gets `issues: write` and read elsewhere (no push,
-  no workflow edits, no pull request), and every other run gets the
+  planning or grill-me run gets `issues: write`, read on contents, pull
+  requests, metadata, actions, checks and statuses, and no `workflows` (no
+  push, no workflow edits, no pull request), and every other run gets the
   issue-role ceiling with `workflows: write`. It is what `gh` uses, so an
   issue/PR operation or a git push outside that repository is refused by
   GitHub itself with 403 — the token does not reach anywhere else.
