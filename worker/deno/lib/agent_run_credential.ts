@@ -5,7 +5,10 @@
  * organisation-wide App (owner direction, 10 December 2026):
  *
  * - a **write token** scoped to the single repository the run works on, capped
- *   to the issue-role permissions (`AGENT_ISSUE_ROLE_PERMISSIONS`); and
+ *   to the ceiling for the run's role, chosen by the runner phase
+ *   (`agentWriteCeilingForPhase`): `AGENT_ISSUE_ROLE_PERMISSIONS`, or
+ *   `AGENT_DISCUSSION_ROLE_PERMISSIONS` for a role whose prompt forbids
+ *   branches, commits and pull requests; and
  * - a **read token** covering every repository in the installation, carrying
  *   only `contents: read`, `metadata: read` and `issues: read`
  *   (`AGENT_READ_ROLE_PERMISSIONS`), so an issue that needs its family of
@@ -74,7 +77,8 @@ export const AGENT_GH_READ_TOKEN_FILE_NAME = "gh-read-token";
 
 /**
  * The ceiling on the permissions an agent run's write token may carry
- * (Issue #5879).
+ * (Issue #5879) for every role except the discussion roles (see
+ * {@link agentWriteCeilingForPhase}).
  *
  * A token is capped to the installation's own level for each name here, and
  * never above the level given here. Names outside this map (administration,
@@ -92,6 +96,44 @@ export const AGENT_ISSUE_ROLE_PERMISSIONS: Readonly<
   checks: "read",
   statuses: "read",
 };
+
+/**
+ * The write-token ceiling for a discussion role (Issue #5879): a run whose
+ * prompt forbids branches, commits and pull requests. It may still comment,
+ * file sub-issues and edit the issue body, but cannot push, edit workflows
+ * or open a pull request.
+ */
+export const AGENT_DISCUSSION_ROLE_PERMISSIONS: Readonly<
+  Record<string, "read" | "write">
+> = {
+  contents: "read",
+  pull_requests: "read",
+  issues: "write",
+  metadata: "read",
+  actions: "read",
+  checks: "read",
+  statuses: "read",
+};
+
+/** Runner phases whose prompts forbid branches, commits and pull requests. */
+const DISCUSSION_PHASES: ReadonlySet<string> = new Set([
+  "question",
+  "planning",
+  "grill_me",
+]);
+
+/**
+ * The write-token ceiling for a run's role (Issue #5879): the discussion
+ * ceiling for a phase in {@link DISCUSSION_PHASES}, otherwise the issue-role
+ * ceiling, which is the only one carrying `workflows: write`.
+ */
+export function agentWriteCeilingForPhase(
+  phase: string | undefined,
+): Readonly<Record<string, string>> {
+  return phase !== undefined && DISCUSSION_PHASES.has(phase)
+    ? AGENT_DISCUSSION_ROLE_PERMISSIONS
+    : AGENT_ISSUE_ROLE_PERMISSIONS;
+}
 
 /**
  * The ceiling on the permissions an agent run's read token may carry
@@ -1066,11 +1108,15 @@ function mintFailedReason(repository: string, err: unknown): string {
  * carries `GH_TOKEN` (the write token) and the token-file variable;
  * `GITHUB_TOKEN` is overwritten only when `baseEnv` already has it, so no
  * unscoped value is left beside the scoped one. `stop()` stops the credential
- * and removes its directory.
+ * and removes its directory. The write token's ceiling follows the run's role
+ * (`input.phase`, via {@link agentWriteCeilingForPhase}), for both the mint and
+ * the verification of what GitHub granted.
  */
 export async function provisionAgentGhCredential(input: {
   baseEnv: Record<string, string>;
   repository: string | undefined;
+  /** The runner phase; it selects the write-token ceiling via agentWriteCeilingForPhase. */
+  phase: string | undefined;
   appConfig: {
     appId?: string;
     installationId?: string;
@@ -1102,16 +1148,18 @@ export async function provisionAgentGhCredential(input: {
     installationId: appConfig.installationId,
     privateKeyPath: appConfig.privateKeyPath,
   };
+  const ceiling = agentWriteCeilingForPhase(input.phase);
   const mintWrite = input.deps?.mintWrite ?? productionRunTokenMinter({
     ...common,
     repository,
+    ceiling,
   });
   const mintRead = input.deps?.mintRead ?? productionRunReadTokenMinter(common);
   const revoke = input.deps?.revoke ?? revokeInstallationToken;
 
   let credential: RunCredential;
   try {
-    credential = await startRunCredential({ dir, repository }, {
+    credential = await startRunCredential({ dir, repository, ceiling }, {
       mintWrite,
       mintRead,
       revoke,

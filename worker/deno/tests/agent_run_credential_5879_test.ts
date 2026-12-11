@@ -1058,6 +1058,7 @@ Deno.test("provisionAgentGhCredential is unconfigured without an App and no-targ
   const unconfigured = await provisionAgentGhCredential({
     baseEnv: {},
     repository: REPO,
+    phase: undefined,
     appConfig: {},
     warn: (m) => warnings.push(m),
     makeDir,
@@ -1073,6 +1074,7 @@ Deno.test("provisionAgentGhCredential is unconfigured without an App and no-targ
     const outcome = await provisionAgentGhCredential({
       baseEnv: {},
       repository,
+      phase: undefined,
       appConfig: app,
       warn: (m) => warnings.push(m),
       makeDir,
@@ -1097,6 +1099,7 @@ Deno.test("provisionAgentGhCredential fails closed on a 422 mint: marker, names 
         provisionAgentGhCredential({
           baseEnv: {},
           repository: REPO,
+          phase: undefined,
           appConfig: {
             appId: APP_ID,
             installationId: INSTALLATION_ID,
@@ -1134,6 +1137,7 @@ Deno.test("provisionAgentGhCredential provisions GH_TOKEN and the token file, ov
         provisionAgentGhCredential({
           baseEnv: { PATH: "/usr/bin", GITHUB_TOKEN: "ambient-unscoped" },
           repository: REPO,
+          phase: undefined,
           appConfig: {
             appId: APP_ID,
             installationId: INSTALLATION_ID,
@@ -1178,6 +1182,7 @@ Deno.test("provisionAgentGhCredential does not add GITHUB_TOKEN when the base en
         provisionAgentGhCredential({
           baseEnv: { PATH: "/usr/bin" },
           repository: REPO,
+          phase: undefined,
           appConfig: {
             appId: APP_ID,
             installationId: INSTALLATION_ID,
