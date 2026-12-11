@@ -1294,6 +1294,24 @@ Deno.test("issueBodyPartial - standalone body uses capability labels and review 
   assertEquals(body.includes(partialDeduplicationTag("example")), true);
 });
 
+Deno.test("issueBodyPartial - cargo-audit partial body lists audit detected, tracking missing and the track job (Issue #5717)", () => {
+  const spec = WORKFLOW_SPECS.find((s) => s.id === "cargo-audit")!;
+  const body = issueBodyPartial(
+    spec,
+    "cargo-audit.yml",
+    [["vibe-advisory-track key="]],
+    cataloguePinMap(),
+  );
+  const detected = body.indexOf("### Capabilities detected");
+  const notDetected = body.indexOf("### Capabilities not detected");
+  const audit = body.indexOf("Cargo security audit");
+  const tracking = body.indexOf("Deduplicated advisory tracking issues");
+  assertEquals(detected >= 0 && notDetected > detected, true);
+  assertEquals(audit > detected && audit < notDetected, true);
+  assertEquals(tracking > notDetected, true);
+  assertEquals(body.includes("\n  track:"), true);
+});
+
 Deno.test("issueBodyPartial - falls back to first pattern when capability labels are absent", () => {
   // A spec with no `capabilities` field should still render readable bullets
   // by falling back to the first pattern in each group.

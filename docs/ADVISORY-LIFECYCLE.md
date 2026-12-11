@@ -321,11 +321,24 @@ VibeCoder itself is already migrated on the default branch: `quality.yml` calls
 `deno-audit` on the schedule and on a manual dispatch (`advisory-tracking` from
 the default branch only). Nothing further is needed there.
 
-A fleet repository is not migrated automatically. The workflow auditor
-(`worker/deno/lib/workflow_auditor.ts`) treats a spec as present once an
-existing workflow matches its detection patterns (for example `cargo audit` or
-`npm audit`), so a repository that already has an older audit workflow is never
-offered the current template. To migrate one:
+A fleet repository is offered the current template, but it is not changed
+automatically. The `cargo-audit` and `npm-audit` specs, defined in
+`worker/deno/lib/workflow_definitions.ts`, carry two detection groups, and the
+workflow auditor (`worker/deno/lib/workflow_auditor.ts`) matches an existing
+workflow against them. The first matches the audit command (`cargo audit`,
+`cargo-audit`, `rustsec/audit-check`, or `npm audit`, `npm-audit`, `audit-ci`).
+The second matches the `vibe-advisory-track key=` marker that the templates
+write, which is the template's `track` job. Matching is by substring, as for
+every spec.
+
+A repository whose workflow matches only the audit group, such as an older audit
+workflow, is classed as partial. The next time the setup command's workflow sync
+(`syncWorkflowsForAllRepos` in `worker/deno/setup/workflow_sync.ts`) runs, it
+raises its partial-match issue in that repository, once. An existing issue with
+the same partial tag is skipped, whether it is open or closed. The issue lists
+the audit capability as detected and the tracking capability as not detected. It
+carries the current template as the suggested workflow. A workflow built from
+the current template contains the marker and stays present. To migrate one:
 
 1. Replace the repository's audit workflow with the current `cargo-audit` or
    `npm-audit` template from `worker/deno/lib/workflow_definitions.ts` (its

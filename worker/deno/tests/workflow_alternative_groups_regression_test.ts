@@ -6,7 +6,9 @@
  * workflow_definitions.ts adopted the alternative-group structure
  * introduced in #1578. Each scenario exercises a workflow that uses one
  * of several valid implementations of the same capability and asserts
- * that the auditor classifies the spec as PRESENT (not partial).
+ * that the auditor classifies the spec as PRESENT (not partial). The
+ * cargo-audit case is the exception: it is partial only because of the
+ * Issue #5717 tracking group; its audit group is still satisfied.
  */
 
 import { assertEquals } from "@std/assert";
@@ -107,12 +109,40 @@ async function assertPresent(
   );
 }
 
+/** The audit group is satisfied; only the tracking group (Issue #5717) is missing. */
+async function assertOnlyTrackingMissing(
+  filename: string,
+  yaml: string,
+  languages: string[],
+  specId: string,
+): Promise<void> {
+  const result = await auditRepoWorkflows(
+    "owner/repo",
+    makeLanguages(languages),
+    {
+      runCommand: mockRunner({
+        [`repos/owner/repo/contents/.github/workflows/${filename}`]: ok(yaml),
+        "repos/owner/repo/contents/.github/workflows": workflowDirResponse([
+          filename,
+        ]),
+      }),
+    },
+  );
+  assertEquals(result.ok, true);
+  if (!result.ok) return;
+  assertEquals(result.value.present.some((m) => m.spec.id === specId), false);
+  assertEquals(
+    result.value.partial.find((p) => p.spec.id === specId)?.missingGroups,
+    [["vibe-advisory-track key="]],
+  );
+}
+
 // ---------------------------------------------------------------------------
-// 1. security.yml containing only `cargo audit` → cargo-audit must be PRESENT
+// 1. security.yml containing only `cargo audit` → the audit capability is detected (only tracking is missing)
 // ---------------------------------------------------------------------------
 
 Deno.test(
-  "regression #1579 - cargo-audit present when security.yml only runs `cargo audit`",
+  "regression #1579 - `cargo audit` in security.yml satisfies the cargo-audit audit capability",
   async () => {
     const securityYaml = `name: Security
 on:
@@ -128,7 +158,14 @@ jobs:
       - run: cargo install cargo-audit
       - run: cargo audit
 `;
-    await assertPresent("security.yml", securityYaml, ["Rust"], "cargo-audit");
+    // Issue #5717: the CLI satisfies the audit group; the workflow is partial
+    // only because it lacks the template's tracking job.
+    await assertOnlyTrackingMissing(
+      "security.yml",
+      securityYaml,
+      ["Rust"],
+      "cargo-audit",
+    );
   },
 );
 

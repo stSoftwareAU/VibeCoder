@@ -608,18 +608,25 @@ function advisoryTrackingIssues(
           fi`;
 }
 
+// An older audit workflow without the template's tracking job is PARTIAL, so
+// workflow sync offers the current template (Issue #5717). The pattern matches
+// the marker written inside the rendered jq (advisoryTrackingIssues), not the
+// explanatory YAML comment.
+const ADVISORY_TRACKING_GROUP = ["vibe-advisory-track key="];
+const ADVISORY_TRACKING_CAPABILITY =
+  "Deduplicated advisory tracking issues (the template's `track` job)";
+
 const cargoAudit: WorkflowSpec = {
   id: "cargo-audit",
   name: "Cargo Security Audit",
   appliesTo: ["Rust"],
   rootProjectMarkers: ["Cargo.toml"],
   triggers: ["pull_request", "schedule"],
-  detectionPatternGroups: [[
-    "cargo audit",
-    "cargo-audit",
-    "rustsec/audit-check",
-  ]],
-  capabilities: ["Cargo security audit"],
+  detectionPatternGroups: [
+    ["cargo audit", "cargo-audit", "rustsec/audit-check"],
+    ADVISORY_TRACKING_GROUP,
+  ],
+  capabilities: ["Cargo security audit", ADVISORY_TRACKING_CAPABILITY],
   suggestedFilename: "cargo-audit.yml",
   category: "security",
   template: `name: Cargo Audit
@@ -1288,8 +1295,11 @@ const npmAudit: WorkflowSpec = {
   appliesTo: ["Node", "React/Web"],
   rootProjectMarkers: ["package.json"],
   triggers: ["pull_request", "schedule"],
-  detectionPatternGroups: [["npm audit", "npm-audit", "audit-ci"]],
-  capabilities: ["NPM security audit"],
+  detectionPatternGroups: [
+    ["npm audit", "npm-audit", "audit-ci"],
+    ADVISORY_TRACKING_GROUP,
+  ],
+  capabilities: ["NPM security audit", ADVISORY_TRACKING_CAPABILITY],
   suggestedFilename: "npm-audit.yml",
   category: "security",
   template: `name: NPM Audit

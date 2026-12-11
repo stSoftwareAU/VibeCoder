@@ -656,9 +656,11 @@ Deno.test(
     ) {
       const spec = WORKFLOW_SPECS.find((s) => s.id === id);
       assertNotEquals(spec, undefined, `Spec "${id}" missing`);
+      // cargo-audit also carries the advisory-tracking group (Issue #5717);
+      // its alternatives stay a single OR group, listed first.
       assertEquals(
         spec!.detectionPatternGroups.length,
-        1,
+        id === "cargo-audit" ? 2 : 1,
         `Spec "${id}" should expose a single alternative group`,
       );
       for (const alt of expectedAlternatives) {

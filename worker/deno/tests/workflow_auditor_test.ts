@@ -19,6 +19,8 @@ import {
 } from "../lib/workflow_definitions.ts";
 import type { RepoVisibility } from "../lib/repo_visibility.ts";
 
+const TRACKING_PATTERN = "vibe-advisory-track key=";
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -132,22 +134,8 @@ jobs:
           config: p/default
 `;
 
-const cargoAuditYaml = `name: Cargo Audit
-on:
-  pull_request:
-    branches: ["*"]
-  schedule:
-    - cron: "0 6 * * 1"
-jobs:
-  audit:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      # Alternative: uses rustsec/audit-check action
-      - run: cargo install cargo-audit
-      - run: cargo audit
-`;
+// The current template: a CLI-only workflow is partial since Issue #5717.
+const cargoAuditYaml = templateOf("cargo-audit");
 
 const cargoQualityYaml = `name: Cargo Quality
 on:
@@ -367,11 +355,13 @@ jobs:
 // ---------------------------------------------------------------------------
 
 Deno.test(
-  "workflow_auditor - cargo-audit present when only `cargo audit` CLI is used (alternatives)",
+  "workflow_auditor - the `cargo audit` CLI satisfies the audit capability and the workflow is offered the tracking template (alternatives)",
   async () => {
     // Reproduces the false positive in issue #1578: a workflow that uses
     // the `cargo audit` CLI directly (without the rustsec/audit-check
-    // action) should be classified as PRESENT, not partial.
+    // action) satisfies the audit group (still not a false positive).
+    // Issue #5717 added a second capability (advisory tracking), so such a
+    // workflow is now PARTIAL and offered the current template.
     const cliOnlyYaml = `name: Cargo Audit
 on:
   pull_request:
@@ -401,17 +391,19 @@ jobs:
     assertEquals(result.ok, true);
     if (!result.ok) return;
 
-    const presentIds = result.value.present.map((m) => m.spec.id);
     assertEquals(
-      presentIds.includes("cargo-audit"),
-      true,
-      "cargo-audit should be PRESENT when only the CLI is used",
+      result.value.present.some((m) => m.spec.id === "cargo-audit"),
+      false,
     );
     assertEquals(
-      result.value.partial.find((p) => p.spec.id === "cargo-audit"),
-      undefined,
-      "cargo-audit should not be partial",
+      result.value.missing.some((sp) => sp.id === "cargo-audit"),
+      false,
     );
+    const partial = result.value.partial.find((p) =>
+      p.spec.id === "cargo-audit"
+    );
+    assertEquals(partial !== undefined, true, "cargo-audit should be partial");
+    assertEquals(partial?.missingGroups, [[TRACKING_PATTERN]]);
   },
 );
 
@@ -2287,3 +2279,84 @@ for (const { id, languages } of DEPENDABOT_SPEC_LANGUAGES) {
     );
   });
 }
+
+// ---------------------------------------------------------------------------
+// Issue #5717 — audit workflows predating the tracking template are partial
+// ---------------------------------------------------------------------------
+
+async function auditOne(
+  language: string,
+  filename: string,
+  yaml: string,
+  specId: string,
+) {
+  const result = await auditRepoWorkflows(
+    "owner/repo",
+    makeLanguages([language]),
+    {
+      runCommand: workflowFilesRunner({ [filename]: yaml }),
+    },
+  );
+  assertEquals(result.ok, true);
+  if (!result.ok) throw new Error("audit failed");
+  return {
+    present: result.value.present.some((m) => m.spec.id === specId),
+    partial: result.value.partial.find((p) => p.spec.id === specId),
+  };
+}
+
+Deno.test("workflow_auditor - the current cargo-audit template is PRESENT for a Rust repo (Issue #5717)", async () => {
+  const r = await auditOne(
+    "Rust",
+    "cargo-audit.yml",
+    templateOf("cargo-audit"),
+    "cargo-audit",
+  );
+  assertEquals(r.present, true);
+  assertEquals(r.partial, undefined);
+});
+
+Deno.test("workflow_auditor - the current npm-audit template is PRESENT for a Node repo (Issue #5717)", async () => {
+  const r = await auditOne(
+    "Node",
+    "npm-audit.yml",
+    templateOf("npm-audit"),
+    "npm-audit",
+  );
+  assertEquals(r.present, true);
+  assertEquals(r.partial, undefined);
+});
+
+Deno.test("workflow_auditor - an older npm audit workflow is PARTIAL, missing only tracking (Issue #5717)", async () => {
+  for (const step of ["npm audit --audit-level=high", "npx audit-ci --high"]) {
+    const yaml = `name: Audit
+on:
+  pull_request:
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ${step}
+`;
+    const r = await auditOne("Node", "npm-audit.yml", yaml, "npm-audit");
+    assertEquals(r.present, false, step);
+    assertEquals(r.partial?.missingGroups, [[TRACKING_PATTERN]], step);
+  }
+});
+
+Deno.test("workflow_auditor - the tracking marker named only in a YAML comment stays PARTIAL (Issue #5717)", async () => {
+  const yaml = `name: Cargo Audit
+on:
+  pull_request:
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      # An advisory is tracked by marker "vibe-advisory-track" on the first
+      - run: cargo audit
+`;
+  const r = await auditOne("Rust", "cargo-audit.yml", yaml, "cargo-audit");
+  assertEquals(r.present, false);
+  assertEquals(r.partial?.missingGroups, [[TRACKING_PATTERN]]);
+});
