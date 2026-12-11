@@ -2113,6 +2113,7 @@ Deno.test({
   name:
     "gh-guard-shim - git's credential helper matches the run's repository case-insensitively; a look-alike still gets the read token (Issue #5879)",
   permissions: { run: true, read: true, write: true, env: true },
+  // The generated shim is a #!/bin/bash script, which Windows cannot run.
   ignore: Deno.build.os === "windows",
   async fn() {
     const stub = await makeTokenStubGh();
