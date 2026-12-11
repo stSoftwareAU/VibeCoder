@@ -4,7 +4,8 @@
 
 PRs #5899 and #5901 (both on `main`) set the split-out rules, made the fleet
 reviewer and the PR babysitter file discovered work as `idle-task` issues, and
-recorded the first review-scope eval. This PR closes the evidence gaps they left:
+recorded the first review-scope eval. This PR closes the evidence gaps they
+left:
 
 - A second eval run (`evals/review_scope_5896/inputs-20261211.md`,
   `results-20261211.json`) records the babysitter's review-repair prompt on
@@ -15,18 +16,20 @@ recorded the first review-scope eval. This PR closes the evidence gaps they left
   `takeSplitOutRequests`, `fileSplitOutIssues` (filed as #9001 with `idle-task`
   only) and `splitOutLinkLines`. The next review's recorded verdict (K7) is
   accepted as resolved by `verifyBabysitterReviews`. The same file shows that a
-  babysitter-filed issue is claimed by `collectIdleTaskCandidates` when a trusted
-  fleet login filed it, and that three babysitter split-outs are all labelled
-  `idle-task`.
+  babysitter-filed issue is claimed by `collectIdleTaskCandidates` when a
+  trusted fleet login filed it, and that three babysitter split-outs are all
+  labelled `idle-task`.
 - `worker/deno/tests/review_scope_partial_increment_5896_test.ts` checks K6's
-  recorded `Part of #77` against the production rule `alignIssueCloseWithClosure`.
+  recorded `Part of #77` against the production rule
+  `alignIssueCloseWithClosure`.
 - Shared test fixtures move to `worker/deno/tests/support/split_out_pickup.ts`
   and `worker/deno/tests/support/babysitter_verifier_fixtures.ts`, and the two
   existing tests that held copies now import them.
 - `docs/workflows/fleet-pr-babysitter.md` says which logins make a
   babysitter-filed issue claimable, and the eval README describes the second
   run.
-- Two flaky credential tests (`worker/deno/tests/agent_run_credential_5879_test.ts`,
+- Two flaky credential tests
+  (`worker/deno/tests/agent_run_credential_5879_test.ts`,
   `worker/deno/tests/agent_run_credential_probe_5879_test.ts`) now wait for the
   whole token-pair replacement. The pre-push gate for this issue failed on that
   race. The change carries open PR #5909's test fix (Issue #5908) unchanged, and
@@ -39,10 +42,10 @@ No production code changes. Closes #5896.
 ### Intent and Rationale
 
 - Criteria 3 and 7 needed eval evidence that the earlier PRs lacked: a
-  babysitter round that ends in a filed, linked split-out, and a `partial`
-  (not `missing`) closure entry that keeps `Part of #N`. Recorded model replies
-  are joined to the real runner code by deterministic replay tests, the
-  approach the K3 log4j test already uses.
+  babysitter round that ends in a filed, linked split-out, and a `partial` (not
+  `missing`) closure entry that keeps `Part of #N`. Recorded model replies are
+  joined to the real runner code by deterministic replay tests, the approach the
+  K3 log4j test already uses.
 
 ### Essential Design Decisions
 
@@ -60,8 +63,8 @@ No production code changes. Closes #5896.
 - Intent revalidation: clear — reviewed main@1012d6583b17 — since
   2026-12-10T02:46:27Z (issue opened) — 0 overlapping, 0 cited by an owner, 1
   delivered by this issue. Classification: **partially superseded**. PR #5899
-  (`7e6f53cc78`) delivered criteria 1, 2, 4 and 6 and the reviewer half of 5.
-  PR #5901 (`31829f9be8`, merged after the record's listed commit) delivered
+  (`7e6f53cc78`) delivered criteria 1, 2, 4 and 6 and the reviewer half of 5. PR
+  #5901 (`31829f9be8`, merged after the record's listed commit) delivered
   babysitter filing and verification. This PR adds the remaining eval evidence.
 - The eval replies came from one `claude-opus-5-5` sub-agent per arm and case
   file, one sample each, with no repository access. The fleet reviewer's own
@@ -78,8 +81,9 @@ Issue numbers this diff adds as provenance: #5896: Merge the issue, split out
 what is found on the way: stop scope creep in review rounds. Cited in this
 summary and the commit messages: #5908: Fix a settle race in the agent
 credential transient-refresh test (open), and PR #5909: Settle the credential
-tests on the whole token-pair write, not one file (Issue #5908) (open). Every other number
-in the eval files (#9001, #77, #11, #12, #90, #91) is fixture content.
+tests on the whole token-pair write, not one file (Issue #5908) (open). Every
+other number in the eval files (#9001, #77, #11, #12, #90, #91) is fixture
+content.
 
 ```mermaid
 sequenceDiagram
@@ -168,24 +172,24 @@ sequenceDiagram
 - **violation** — A test helper was copied instead of imported: `checked` and
   `baseInput` repeated the helpers in the verifier test — evidence:
   `worker/deno/tests/babysitter_split_out_round_5896_test.ts` — reason: fixed in
-  this diff (moved to `worker/deno/tests/support/babysitter_verifier_fixtures.ts`
-  and imported by both tests).
+  this diff (moved to
+  `worker/deno/tests/support/babysitter_verifier_fixtures.ts` and imported by
+  both tests).
 - **violation** — The PR summary on the base described an earlier PR — evidence:
   `docs/archive/pr-summaries/pr-summary-5896.md` — reason: fixed in this diff
   (rewritten for this head).
-- **violation** — A "how" condition: the new settle in the production-probe
-  test waited for exactly two pending timers, pinning internal scheduling —
-  evidence: `worker/deno/tests/agent_run_credential_probe_5879_test.ts` —
-  reason: fixed in this diff (it now waits for both token files and for the
-  credential to re-arm, `pendingCount() > 0`. No timer is pending while the
-  replacement is in flight, because the probe clears the refresh timer first).
-- **clean** — The final review found no other violation. It checked named tests exist;
-  no dummy or "how" tests; each positive case has a discriminating negative
-  (nothing filed, baseline `not fixed`, sibling login with and without
+- **violation** — A "how" condition: the new settle in the production-probe test
+  waited for exactly two pending timers, pinning internal scheduling — evidence:
+  `worker/deno/tests/agent_run_credential_probe_5879_test.ts` — reason: fixed in
+  this diff (it now waits for both token files and for the credential to re-arm,
+  `pendingCount() > 0`. No timer is pending while the replacement is in flight,
+  because the probe clears the refresh timer first).
+- **clean** — The final review found no other violation. It checked named tests
+  exist; no dummy or "how" tests; each positive case has a discriminating
+  negative (nothing filed, baseline `not fixed`, sibling login with and without
   `fleetPrAuthors`, `partial` versus `met`); expected values are literals;
-  nothing test-only in production code; private temp directories; docs match
-  the head code; check where you insert; Australian English; no workflow
-  change.
+  nothing test-only in production code; private temp directories; docs match the
+  head code; check where you insert; Australian English; no workflow change.
 
 ## Test Plan
 
@@ -195,18 +199,18 @@ sequenceDiagram
   - The K2 verdict naming a filed split-out resolves the finding, with controls:
     nothing filed stays open; the baseline's `not fixed` stays open even with
     #9001 filed.
-  - Pickup: filed by the host's fleet login it is claimed (`source`
-    `idle-task`, `labelIndex` 299). A sibling login is claimed only when listed
-    in `fleetPrAuthors`.
+  - Pickup: filed by the host's fleet login it is claimed (`source` `idle-task`,
+    `labelIndex` 299). A sibling login is claimed only when listed in
+    `fleetPrAuthors`.
   - Three babysitter split-outs are filed with exactly `["idle-task"]` and three
     distinct numbers.
 - New `worker/deno/tests/review_scope_partial_increment_5896_test.ts`: the K6
   `partial` entry keeps `Part of #77`; a K6 summary written `Closes #77` is
   rewritten to `Part of #77`; with the entry `met` it is restored to
   `Closes #77`.
-- These tests exercise production code already on `main` (#5901 and the existing closing-keyword rule), so they
-  are expected green on the base: they pin behaviour and record evidence; they
-  are not regressions for a new fix.
+- These tests exercise production code already on `main` (#5901 and the existing
+  closing-keyword rule), so they are expected green on the base: they pin
+  behaviour and record evidence; they are not regressions for a new fix.
 - Edited `worker/deno/tests/babysitter_review_verifier_4657_test.ts` and
   `worker/deno/tests/review_fleet_prs_split_out_pickup_5896_test.ts`: helper
   moves only. No test body, expected value or assertion changed, and no
