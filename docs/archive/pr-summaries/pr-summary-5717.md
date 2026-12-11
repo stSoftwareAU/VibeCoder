@@ -187,10 +187,9 @@ stateDiagram-v2
 - On the final head, from `worker/deno`: `deno test --allow-all` over
   `tests/npm_audit_track_5717_test.ts` and
   `tests/cargo_audit_template_5717_test.ts`: 60 passed, 0 failed.
-- `./quality.sh < /dev/null` on `76b7b891f5`: **PASSED (with skipped checks)**.
-  Config integration and checkov were skipped on this host. The later commit
-  `e052e56d70` changes only the two test files and one doc paragraph. Those
-  tests passed, and markdownlint reported 0 issues.
+- `./quality.sh < /dev/null` on `05e236b494`, the last code and doc commit:
+  **PASSED (with skipped checks)**. Config integration and checkov were skipped
+  on this host.
 
 Not done: criteria 1, 2 and 4 remain partial. No fleet repo or Deno/Rust
 demonstration was recorded, and no remediation deadline was introduced,
