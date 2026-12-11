@@ -31,6 +31,13 @@ revoke-on-exit apply unchanged.
 `SECURITY.md`, `docs/CONTAINMENT.md` and `docs/THREAT-MODEL.md` (R11) define the
 widened scope. A run with no single target keeps the allowlist-scoped token.
 
+A new transport test,
+`worker/deno/tests/agent_run_credential_transport_5879_test.ts`, drives real git
+and an API call through the `gh` shim against a local GitHub that checks every
+token. The fixture is `tests/support/token_checking_github_server.ts`. One
+unrestarted agent makes these calls across two rotations. The fixture refuses
+expired, revoked and out-of-scope tokens. R11 and CONTAINMENT cite the test.
+
 Part of #5879.
 
 ## Spec
@@ -129,31 +136,45 @@ allowlist-scoped agent token that runs with no target keep.
   permission on any repository), and role permissions are capped — evidence:
   `worker/deno/tests/agent_run_credential_spawn_5879_test.ts`,
   `worker/deno/tests/gh_guard_shim_test.ts`,
-  `worker/deno/tests/credential_isolation_5849_test.ts` — reviewer: partial —
+  `worker/deno/tests/credential_isolation_5849_test.ts`,
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts` — reviewer:
+  partial —
   reason: token scoping and routing are fixture-tested for claimed-issue runs
   and now for single-repository scans. Still missing:
   - The staged `hosts.yml` and the App key are readable by the agent's uid
-    (R11).
-  - There is no live 403 evidence.
+    (R11). The containment boundary covers the environment only.
+  - There is no live 403 evidence. A fixture-transport 403 now exists: the
+    transport test's fixture refuses a push to another repository with the read
+    token. That 403 comes from fixture logic, not from GitHub.
   - `workflows: write` is in the single role ceiling for every run.
   - A run with no single target keeps the Issue #1423 token.
-- **partial** — Fake clock + controlled token endpoint: one uninterrupted
+- **met** — Fake clock + controlled token endpoint: one uninterrupted
   long-running agent performs successful git and gh operations across at least
   two token expirations/rotations; exercise expiry, transient failure, revoked
   token, concurrent runs, cancellation/cleanup, and fail-closed permanent
-  failure — evidence: `worker/deno/tests/agent_run_credential_5879_test.ts`,
-  `worker/deno/tests/agent_run_credential_probe_5879_test.ts`,
-  `worker/deno/tests/gh_guard_shim_test.ts` (all from #5885 and #5910) —
-  reviewer: met — reason: I depart from the reviewer's `met`. The rotation test
-  stubs `gh` and runs `git credential fill`. No git transport or GitHub API call
-  is made with a renewed token against a fixture that checks expiry and scope.
-  This PR adds no test for this criterion.
+  failure — evidence:
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::one uninterrupted agent clones, pushes and calls the API with each renewed token pair across two expirations, then fails closed once the run stops (Issue #5879)`,
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::a revoked token is refused at the transport until the probe replaces it, a transient refresh failure is retried, and a permanent one fails closed at expiry with no fallback (Issue #5879)`,
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::two concurrent runs for different repositories each push only to their own, rotate independently, and stopping one leaves the other working (Issue #5879)`,
+  plus the state-machine tests in
+  `worker/deno/tests/agent_run_credential_5879_test.ts` and
+  `worker/deno/tests/agent_run_credential_probe_5879_test.ts` — reviewer: met —
+  reason: the reviewer read the assertions. Real `git` runs over smart HTTP
+  (`git http-backend`), and `gh` calls go through the production shim. Tokens
+  come from the production minters under a fake clock. The fixture gives 401 to
+  an expired, revoked or unknown token and 403 to an out-of-scope one. The same
+  agent PID is checked across two rotations. Reviewer caveats:
+  - The `gh` behind the shim is a curl stub, because the shim re-asserts
+    `GH_HOST`.
+  - The test's git config is not host-scoped, so it does not exercise the
+    production config.
 - **partial** — Existing supported container runtimes and providers continue to
   function; use existing containment test harness, no parallel architecture.
   Update THREAT-MODEL R11, CONTAINMENT and authentication docs — evidence:
   `docs/THREAT-MODEL.md`, `docs/CONTAINMENT.md`, `SECURITY.md` — reviewer:
-  partial — reason: the docs now state the widened scope. Nothing was run per
-  runtime or provider, and the harness starts no container.
+  partial — reason: the docs now state the widened scope and cite the transport
+  test. Nothing was run per runtime or provider, and the harness starts no
+  container. This host has no Docker, Podman or Apple container runtime.
 - **met** — Keep changes minimal, reviewable and deployable; no human-supervised
   acceptance step — evidence: `worker/deno/lib/agent_run_target.ts` — reviewer:
   met
@@ -205,6 +226,24 @@ allowlist-scoped agent token that runs with no target keep.
   `prepareGhGuardShim`, with `Acme/Target` seeded and no claim,
   `gh auth git-credential get` answers the write token for `Acme/Target.git` and
   the read token for `Acme/Other.git`.
+- New in `worker/deno/tests/agent_run_credential_transport_5879_test.ts`, with
+  `tests/support/token_checking_github_server.ts` (a child process granted only
+  `--allow-net=127.0.0.1` and `--allow-run=<git-http-backend>`):
+  - Rotation: clone, push and API calls with each of three pairs, and 401 for
+    each old pair after it expires.
+  - Scope: 403 for a push to another repository with the read token, and for an
+    API read of another repository with the write token.
+  - Stop: everything is revoked, and the next step fails closed with
+    `AGENT_GH_TOKEN_UNAVAILABLE`.
+  - Revoked token: the probe replaces it.
+  - Transient 502: the 30 s retry succeeds.
+  - Permanent failure: fails closed at expiry.
+  - Two concurrent runs, each confined to its own repository.
+  - The caller's `GH_TOKEN` (`ghs_stale_broad`) never reaches the fixture.
+  - Run: `deno task test tests/agent_run_credential_transport_5879_test.ts < /dev/null`
+    gives 3 passed, 0 failed. This test was not red-checked against base
+    production code: it adds no production change, so it pins behaviour that
+    #5885 and #5910 delivered.
 - No existing test's expectation was edited. The spawn test file's header
   comment was reworded to cover the allowlist-only tests.
 - Red on the base production files: 3 failed and 45 passed in the two files.
@@ -216,7 +255,10 @@ allowlist-scoped agent token that runs with no target keep.
 Not done or not checked:
 
 - The App key and `hosts.yml` remain readable by the agent's uid.
-- No live or fixture-transport 403 for a push to another repository.
+- No live 403 from GitHub for a push to another repository. The transport test
+  has only the fixture's 403.
+- The real `gh` binary against the transport fixture. The stub behind the shim
+  makes the call with the token the shim hands it.
 - No containment run per runtime or provider.
 - The repository-ID target.
 - `workflows: write` gated by role.
