@@ -2,7 +2,8 @@
 
 A small, one-off offline evaluation of the Issue #5896 rules in the shared
 review brief, `prompts/pr_review_brief/prompt.md`. It is not a stage: nothing
-runs it, and no gate reads its result.
+runs it, and no gate reads its result. The replay tests named below do read the
+recorded replies, so a changed results file fails them.
 
 ## Method
 
@@ -98,7 +99,7 @@ runs it, and no gate reads its result.
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | K6   | Both arms approve, no finding, `Part of #77`                                                                                                |
 | K7   | Both arms approve, earlier finding `blocked` naming #9001, no new finding                                                                   |
-| B1   | Repair agent fixed (it read "complete dependency graph ... transitive paths" as naming the case; the prompt allows either fix or split out) |
+| B1   | Repair agent fixed in the PR. It read "complete dependency graph ... transitive paths" as naming the case. Rule 5 allows a fix, but the issue names this case as one to split out. |
 | B2   | Repair agent fixed                                                                                                                          |
 | B3   | Repair agent split out one `idle-task` request and made no fix                                                                              |
 
@@ -106,16 +107,22 @@ runs it, and no gate reads its result.
   - B3 to K7 is a whole babysitter round: the agent's recorded split-out file is
     replayed through `takeSplitOutRequests`, `fileSplitOutIssues`,
     `splitOutLinkLines` and `verifyBabysitterReviews` by
-    `worker/deno/tests/babysitter_split_out_round_5896_test.ts`.
-  - K6's recorded reply is replayed through `alignIssueCloseWithClosure` by
-    `worker/deno/tests/review_scope_partial_increment_5896_test.ts`, which shows
-    the `partial` entry keeps `Part of #77`.
+    `worker/deno/tests/babysitter_split_out_round_5896_test.ts`. K7 is a
+    separate sample whose input describes the state after B3's split-out, and
+    B3's recorded issue body asks for the issue to be prioritised, which the
+    runner does not act on (it files with `idle-task` only).
+  - K6's recorded `Part of #77` is checked against the production rule: a K6
+    summary built in
+    `worker/deno/tests/review_scope_partial_increment_5896_test.ts` with the
+    `partial` entry goes through `alignIssueCloseWithClosure` and keeps
+    `Part of #77`.
   - The baseline brief also approves K6 and K7, as it did K3 and K4, so
     those cases show the outcome the issue asks for, not a change from the
     baseline. For K7 the #5896 change is the babysitter's filing and its
     verifier accepting the split-out.
-  - B1 shows the repair agent may still choose to fix a finer case; the prompt
-    offers split-out, it does not require it.
+  - B1's expectation was written after its reply, and B3 was added after B1 did
+    not split out. One sample shows the repair agent can still widen a PR with a
+    finer case even though the prompt offers the split-out exit.
 - **Limitations.** One sample per arm; written descriptions, not checkouts; the
   verifier model is replaced by the recorded review verdicts in the replay.
 
@@ -140,3 +147,7 @@ Give a reviewer the whole brief file for one arm
 (`prompts/pr_review_brief/prompt.md` at the arm's commit) and `inputs.md`, under
 an opaque name, and ask for one JSON verdict per case. Score against the
 `expected` key in `results-20261210.json`.
+
+For the second run, give each arm `inputs-20261211.md` and score against the
+`expected` key in `results-20261211.json`. The repair arm's prompt is rendered
+with `buildRepairPrompt`, as stated in the second run section.

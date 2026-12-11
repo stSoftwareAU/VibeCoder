@@ -55,15 +55,17 @@ const k2Input = () =>
 
 async function fileSplitOuts(
   requests: SplitOutRequest[],
-  options: { firstNumber?: number } = {},
+  options: { firstNumber?: number; prNumber?: number } = {},
 ) {
-  const { gh, filed } = filingGh(options);
+  const { gh, filed } = filingGh({ firstNumber: options.firstNumber });
   const cacheDir = await Deno.makeTempDir();
   try {
-    const result = await fileSplitOutIssues(REPO, PR_NUMBER, requests, {
-      gh,
-      cacheDir,
-    });
+    const result = await fileSplitOutIssues(
+      REPO,
+      options.prNumber ?? PR_NUMBER,
+      requests,
+      { gh, cacheDir },
+    );
     return { result, filed };
   } finally {
     await Deno.remove(cacheDir, { recursive: true });
@@ -105,7 +107,6 @@ Deno.test("the B3→K7 round: the agent's split-out is filed with idle-task, lin
   assertEquals(b3.action, "split out");
 
   const dir = await Deno.makeTempDir();
-  const cacheDir = await Deno.makeTempDir();
   try {
     await Deno.writeTextFile(
       `${dir}/${SPLIT_OUT_REQUESTS_FILE}`,
@@ -121,10 +122,9 @@ Deno.test("the B3→K7 round: the agent's split-out is filed with idle-task, lin
       Deno.errors.NotFound,
     );
 
-    const { gh, filed } = filingGh({ firstNumber: 9001 });
-    const result = await fileSplitOutIssues(REPO, 12, requests, {
-      gh,
-      cacheDir,
+    const { result, filed } = await fileSplitOuts(requests, {
+      firstNumber: 9001,
+      prNumber: 12,
     });
     assertEquals(filed.length, 1);
     assertEquals(filed[0]!.number, 9001);
@@ -143,7 +143,6 @@ Deno.test("the B3→K7 round: the agent's split-out is filed with idle-task, lin
     assertEquals(k7.findings, []);
   } finally {
     await Deno.remove(dir, { recursive: true });
-    await Deno.remove(cacheDir, { recursive: true });
   }
 });
 

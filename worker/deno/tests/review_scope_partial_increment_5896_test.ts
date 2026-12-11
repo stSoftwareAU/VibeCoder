@@ -24,7 +24,7 @@ function k6Summary(link: string, status: "partial" | "met"): string {
   ].join("\n");
 }
 
-Deno.test("the K6 partial increment is approved with no finding and keeps Part of #77 (Issue #5896)", async () => {
+Deno.test("the recorded K6 reply approves, and its partial entry keeps Part of #77 through alignIssueCloseWithClosure (Issue #5896)", async () => {
   const k6 = await recordedReply("K6", "candidate", "20261211");
   // The recorded reply, not a runner decision.
   assertEquals(k6.decision, "approve");

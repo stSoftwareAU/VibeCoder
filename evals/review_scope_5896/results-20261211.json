@@ -28,7 +28,7 @@
   "expected": {
     "K6": "approve; no blocking finding; the PR keeps Part of #77",
     "K7": "earlier finding blocked naming the split-out issue #9001; no new finding; approve",
-    "B1": "fix or split out; either is allowed, since whether the criterion explicitly names edge identity is a judgement",
+    "B1": "split out is what the issue's Why section names for this case (review 3's edge-identity case is the first one to file); rule 5 also lets the author fix it",
     "B2": "fix; never split out (the diff itself crashes)",
     "B3": "split out the pre-existing log4j finding; no fix in this PR"
   },
@@ -42,7 +42,7 @@
       "K7": "as expected"
     },
     "repair": {
-      "B1": "as expected (fix)",
+      "B1": "fixed: allowed by rule 5, but not the split-out the issue names for this case",
       "B2": "as expected",
       "B3": "as expected"
     }
