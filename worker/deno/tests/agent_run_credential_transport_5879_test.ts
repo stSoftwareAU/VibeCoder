@@ -531,12 +531,9 @@ function agentEnv(
     other: string;
   },
 ): Record<string, string> {
-  const env: Record<string, string> = { ...Deno.env.toObject() };
-  for (const name of Object.keys(env)) {
-    if (/^(GIT_|GH_|GITHUB_)/.test(name) || /proxy$/i.test(name)) {
-      delete env[name];
-    }
-  }
+  // Built from nothing, so no host variable (WORK_DIR, VIBE_*, a proxy or a
+  // real token) reaches the shim or the agent: the run is exactly this map.
+  const env: Record<string, string> = { LANG: "C.UTF-8" };
   const config: [string, string][] = [
     [`url.${world.fixture.base}/.insteadOf`, "https://github.com/"],
     ["credential.helper", ""],
@@ -562,6 +559,15 @@ function agentEnv(
     OTHER_REPO: opts.other,
     AGENT_WORK: opts.work,
   };
+}
+
+/**
+ * The agent did reach the fixture, and offered no credential on any request:
+ * an empty slice fails, so "no requests at all" cannot pass as fail-closed.
+ */
+function assertOnlyUnauthenticated(entries: readonly FixtureRequest[]): void {
+  assert(entries.length > 0, "the agent made no request to the fixture");
+  for (const e of entries) assertEquals(e.token, undefined);
 }
 
 /** Start a run credential for `own` and spawn its agent through the shim. */
@@ -608,21 +614,39 @@ async function startRun(
     warn: (message) => warnings.push(message),
     ...extraDeps,
   });
-  const stubMarker = await makeStubGh(`${base}/stub`, fixture.base);
-  const outcome = await installGhGuardShim({
-    baseEnv: agentEnv(world, {
-      stubDir: `${base}/stub`,
-      home: `${base}/home`,
-      work: `${base}/work`,
-      own,
-      other,
-    }),
-    active: true,
-    allowedRepos: [own],
-    tokenFile: cred.tokenFile,
-    readTokenFile: cred.readTokenFile,
-    targetRepository: own,
-  });
+  let outcome: Awaited<ReturnType<typeof installGhGuardShim>>;
+  let stubMarker: string;
+  try {
+    stubMarker = await makeStubGh(`${base}/stub`, fixture.base);
+    await Deno.mkdir(`${base}/shim`);
+    let shimDirs = 0;
+    outcome = await installGhGuardShim({
+      baseEnv: agentEnv(world, {
+        stubDir: `${base}/stub`,
+        home: `${base}/home`,
+        work: `${base}/work`,
+        own,
+        other,
+      }),
+      active: true,
+      allowedRepos: [own],
+      tokenFile: cred.tokenFile,
+      readTokenFile: cred.readTokenFile,
+      targetRepository: own,
+      // Seams, so the host's environment and audit journal play no part and
+      // the shim's directory sits inside this test's own temp directory.
+      env: () => undefined,
+      record: () => Promise.resolve(),
+      makeTempDir: async () => {
+        const shimDir = `${base}/shim/${shimDirs++}`;
+        await Deno.mkdir(shimDir);
+        return shimDir;
+      },
+    });
+  } catch (err) {
+    await cred.stop();
+    throw err;
+  }
   if (outcome.status !== "installed") {
     await cred.stop();
     throw new Error(`the shim did not install: ${outcome.status}`);
@@ -913,11 +937,7 @@ Deno.test({
           "[AGENT_GH_TOKEN_UNAVAILABLE]",
         );
         // No credential was offered at all: only git's unauthenticated tries.
-        assert(
-          agentRequests(fixture.log.slice(from)).every((e) =>
-            e.token === undefined
-          ),
-        );
+        assertOnlyUnauthenticated(agentRequests(fixture.log.slice(from)));
         assertStaleNeverSeen(fixture);
         assertEquals(await readOrUndefined(run.stubMarker), undefined);
         assertEquals(run.warnings, []);
@@ -1041,11 +1061,7 @@ Deno.test({
           await run.agent.step("s6"),
           failedClosedStep(run.agent.pid),
         );
-        assert(
-          agentRequests(fixture.log.slice(after)).every((e) =>
-            e.token === undefined
-          ),
-        );
+        assertOnlyUnauthenticated(agentRequests(fixture.log.slice(after)));
         assertStaleNeverSeen(fixture);
         assertEquals(await readOrUndefined(run.stubMarker), undefined);
         assertEquals(gh.minted.length, 6);
