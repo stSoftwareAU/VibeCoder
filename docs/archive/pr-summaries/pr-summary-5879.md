@@ -33,20 +33,21 @@ wait for a whole attempt (both files and the in-memory pair) before asserting,
 which removes write-before-read races that made them fail intermittently.
 
 The existing containment harness,
-`worker/deno/tests/credential_isolation_5849_test.ts`, now also runs the
-per-run tokens through production provisioning (`provisionAgentGhCredential`
-over the `buildClaudeChildEnv` child environment), using synthetic credentials
-and a fake GitHub. It checks four things. The write mint names exactly the
-claimed repository, within the issue-role ceiling. The read mint has no
-repository list and only read permissions. The environment handed to the agent,
-spawned as `env`, holds the write token. It holds no value of the broad
-`hosts.yml` credential, the read token, the App signing key or the key path,
-although `GH_CONFIG_DIR` still names the staged `hosts.yml`. The token files
-are 0600 in a 0700 directory.
-R11 and `docs/CONTAINMENT.md` record this evidence and what it does not cover.
+`worker/deno/tests/credential_isolation_5849_test.ts`, now also runs the per-run
+tokens through production provisioning (`provisionAgentGhCredential` over the
+`buildClaudeChildEnv` child environment), using synthetic credentials and a fake
+GitHub. It checks four things. The write mint names exactly the claimed
+repository, within the issue-role ceiling. The read mint has no repository list
+and only read permissions. The environment handed to the agent, spawned as
+`env`, holds the write token. It holds no value of the broad `hosts.yml`
+credential, the read token, the App signing key or the key path, although
+`GH_CONFIG_DIR` still names the staged `hosts.yml`. The token files are 0600 in
+a 0700 directory. R11 and `docs/CONTAINMENT.md` record this evidence and what it
+does not cover.
 
-This PR does not keep the App key or `hosts.yml` away from the agent's uid.
-It has no live 403 evidence and no containment run per runtime or provider.
+This PR does not keep the App key or `hosts.yml` away from the agent's uid. It
+has no live 403 evidence and no containment run per runtime or provider.
+
 Part of #5879.
 
 ## Spec
@@ -157,9 +158,9 @@ this follows up.
   partial — reason: the token clauses are now evidenced through production
   provisioning with synthetic credentials: exact-repository write mint within
   the role ceiling, read-only read mint with no repository list, and no broad
-  credential, read-token or App-key value in the agent's environment. The
-  staged `hosts.yml` and the App key stay readable on disk to the agent's uid
-  (R11). No container is started, and there is no live 403.
+  credential, read-token or App-key value in the agent's environment. The staged
+  `hosts.yml` and the App key stay readable on disk to the agent's uid (R11). No
+  container is started, and there is no live 403.
 - **met** — Fake clock + controlled token endpoint: one uninterrupted
   long-running agent performs successful git and gh operations across at least
   two token expirations/rotations; exercise expiry, transient failure, revoked
@@ -248,11 +249,11 @@ this follows up.
 - New in the containment harness
   `worker/deno/tests/credential_isolation_5849_test.ts`:
   `"Issue #5879: through the containment harness, a claimed-issue agent child holds only the per-run write token for exactly its repository, its read token is read-only, and neither the broad gh credential nor the App key reaches it"`.
-  It was red-checked against two production mutations, each restored
-  afterwards. With the read ceiling's `contents` raised to `write`, it fails
-  with "read token asked for contents". With provisioning leaving the
-  existing `GH_TOKEN` in place, it fails at the `GH_TOKEN` equality. Head:
-  `deno test -A` on that file plus `containment_docs_test.ts` and
+  It was red-checked against two production mutations, each restored afterwards.
+  With the read ceiling's `contents` raised to `write`, it fails with "read
+  token asked for contents". With provisioning leaving the existing `GH_TOKEN`
+  in place, it fails at the `GH_TOKEN` equality. Head: `deno test -A` on that
+  file plus `containment_docs_test.ts` and
   `agent_run_credential_spawn_5879_test.ts` passed 21 of 21.
 - Edited expectation in
   `worker/deno/tests/agent_run_credential_probe_5879_test.ts` ("a revoked token
