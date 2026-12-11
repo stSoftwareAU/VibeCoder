@@ -76,7 +76,7 @@ Issue numbers cited as provenance:
 ## Test Plan
 
 - Added
-  `worker/deno/tests/run_core_slot_pool_test.ts::slot pool - two concurrent claims each keep their own claimed-issue guard, shim and token target (Issue #5914)`.
+  `worker/deno/tests/run_core_slot_pool_test.ts::"slot pool - two concurrent claims each keep their own claimed-issue guard, shim and token target (Issue #5914)"`.
   It drives the real pool (`runCoreLoop`, two slots) with claims for `o/a#1` and
   `o/b#2`, and each seeds the guard exactly as `issue_worker.ts` does. After
   both have seeded, it asserts four things for each claim:
