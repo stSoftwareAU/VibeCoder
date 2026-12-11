@@ -123,6 +123,12 @@ flowchart LR
   tests/security_fix_discrimination_cargo_hold_5797_test.ts
   tests/host_cache_reclaim_test.ts tests/host_disk_reservations_5105_test.ts
   tests/heavy_build_gate_3178_test.ts < /dev/null`: 217 passed, 0 failed.
+- `timeout 1500 ./quality.sh < /dev/null` on `6f054d7b87`: exit 0, PASSED with
+  skipped checks. Config integration and Checkov were skipped because their
+  tooling is not installed in this container.
+- `deno task pr-summary-check --base main --labels bug,work-on`: 0 blocked,
+  0 not checked. The issue's plain `## Acceptance` heading leaves the closure
+  and two-axis review gates not applicable, so no reviewer sub-agents ran.
 
 Not done: no code change and no attribution of the growth after deployment.
 The affected host's logs, deployed revision and a park-free Rust-heavy cycle
