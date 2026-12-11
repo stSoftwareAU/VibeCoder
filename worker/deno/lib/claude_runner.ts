@@ -30,9 +30,13 @@ import type { EnvLookup } from "./env_lookup.ts";
 import { buildCacheEnvForCheckout } from "./ephemeral_build_cache.ts";
 import {
   babysitterDipWaitWithin,
+  type CargoBuildHold,
+  type EphemeralRootDeps,
+  finishCargoBuildHold,
   HOST_DISK_PARK_NOTE,
   HostDiskParkError,
   inFlightHostDiskGateEnabled,
+  newCargoBuildHold,
   parkInFlightBuild,
   parkRunningBuild,
 } from "./heavy_build_gate.ts";
@@ -550,6 +554,9 @@ export interface ClaudeRunResult {
 
 /** Options for running Claude with timeout. */
 export interface RunClaudeOptions {
+  /** Target-cache measurement; defaults to the strict production filesystem reader. */
+  buildFootprintDeps?: EphemeralRootDeps;
+
   /** Enforced read/research-only CLI; caller publishes the returned discussion. */
   discussionOnly?: boolean;
   /**
@@ -1376,14 +1383,31 @@ export async function scanAgentCiCargoChecks(
 export async function runClaudeWithTimeout(
   options: RunClaudeOptions,
 ): Promise<Result<ClaudeExecutionResult>> {
-  return await withLifecycleInvocation(
-    options,
-    () => runClaudeWithTimeoutBody(options),
-  );
+  // This run's own claim on its checkout's cargo headroom (Issue #5797). A nested
+  // run in the same checkout holds its own, so releasing it never frees an outer
+  // run's hold.
+  const hold = options.cwd ? newCargoBuildHold(options.cwd) : undefined;
+  try {
+    return await withLifecycleInvocation(
+      options,
+      () => runClaudeWithTimeoutBody(options, hold),
+    );
+  } finally {
+    // The headroom an admitted cargo build held lasts only for this run, and
+    // the cache its build left sets that checkout's next headroom (Issue #5797).
+    if (hold) {
+      await finishCargoBuildHold(
+        hold,
+        (level, line) => options.logger?.[level](line),
+        options.buildFootprintDeps,
+      );
+    }
+  }
 }
 
 async function runClaudeWithTimeoutBody(
   options: RunClaudeOptions,
+  hold: CargoBuildHold | undefined,
 ): Promise<Result<ClaudeExecutionResult>> {
   const {
     prompt,
@@ -1461,6 +1485,7 @@ async function runClaudeWithTimeoutBody(
           (sessionTimeoutSeconds - MIN_AGENT_SESSION_SECONDS) * 1000,
           clock,
         ),
+        { hold },
       );
     if (park) {
       return { ok: false, error: new HostDiskParkError(park, false) };

@@ -7,8 +7,9 @@
  * `${RUN_CORE_LOG_DIR}/host-disk-reservations`, guest-side
  * `${HOME}/logs/host-disk-reservations`), the same mounted log directory that
  * carries `host-disk.json` (see `HOST_DISK_REFRESH_FILE` in host_disk.ts).
- * Both sides admit new disk-growing work through the same function against the
- * same floor, and the worker credits back what a babysitter repair has consumed
+ * Worker cargo holds use the same directory (Issue #5797). Admissions take
+ * its `admission.lock` through the existing file-lock helper before reading and
+ * publishing reservations. Both sides preserve the same floor, and the worker credits back what a babysitter repair has consumed
  * (while it runs, and after it ends until a later launcher reading arrives) so
  * a babysitter-driven dip is a wait, not a kill.
  */
@@ -19,10 +20,12 @@ export const HOST_DISK_RESERVATIONS_DIR = "host-disk-reservations";
 export const BABYSITTER_LAUNCH_FOOTPRINT_BYTES = 16 * 1024 ** 3;
 
 export interface HostDiskReservation {
-  holder: "babysitter";
-  /** Container name; used as the file name `${id}.json`. */
+  holder: "babysitter" | "worker-cargo";
+  /** Container name or invocation ID; used as the file name `${id}.json`. */
   id: string;
   bytes: number;
+  /** Worker checkout protected from cache reclaim; absent on babysitter records. */
+  checkoutPath?: string;
   /** Host free bytes measured at admission. */
   availableAtAdmission: number;
   /** Epoch ms. */
@@ -46,9 +49,14 @@ function isNonNegativeSafeInt(v: unknown): v is number {
 function invalidField(r: unknown): string | null {
   if (typeof r !== "object" || r === null || Array.isArray(r)) return "body";
   const o = r as Record<string, unknown>;
-  if (o.holder !== "babysitter") return "holder";
+  if (o.holder !== "babysitter" && o.holder !== "worker-cargo") return "holder";
   if (typeof o.id !== "string" || !ID_RE.test(o.id)) return "id";
   if (!isPositiveSafeInt(o.bytes)) return "bytes";
+  if (
+    o.holder === "worker-cargo" && (typeof o.checkoutPath !== "string" ||
+      o.checkoutPath.length === 0 || o.checkoutPath.length > 4096 ||
+      o.checkoutPath.includes("\0"))
+  ) return "checkoutPath";
   if (!isNonNegativeSafeInt(o.availableAtAdmission)) {
     return "availableAtAdmission";
   }
@@ -72,9 +80,10 @@ export function parseHostDiskReservation(
   if (invalidField(o) !== null) return null;
   const v = o as HostDiskReservation;
   return {
-    holder: "babysitter",
+    holder: v.holder,
     id: v.id,
     bytes: v.bytes,
+    ...(v.holder === "worker-cargo" ? { checkoutPath: v.checkoutPath } : {}),
     availableAtAdmission: v.availableAtAdmission,
     admittedAt: v.admittedAt,
     expiresAt: v.expiresAt,
@@ -147,7 +156,12 @@ export async function readLiveHostDiskReservations(
         throw e;
       }
       const r = parseHostDiskReservation(text);
-      if (r === null) continue;
+      if (r === null) {
+        if (entry.name.startsWith("worker-")) {
+          throw new Error(`Invalid worker cargo reservation ${entry.name}`);
+        }
+        continue;
+      }
       if (`${r.id}.json` !== entry.name) continue;
       if (r.expiresAt <= nowMs) continue;
       live.push(r);
@@ -169,7 +183,11 @@ export interface ReservationAccount {
   outstandingBytes: number;
 }
 
-/** Returns the reserved, consumed and outstanding byte totals for the live reservations. */
+/**
+ * Reserved, credited-consumed and outstanding bytes. Only babysitter records
+ * receive consumption credit; worker cargo holds remain fully reserved because
+ * a host free-space drop does not attribute their growth (Issue #5797).
+ */
 export function accountHostDiskReservations(
   live: readonly HostDiskReservation[],
   availableBytes: number,
@@ -178,9 +196,13 @@ export function accountHostDiskReservations(
     return { reservedBytes: 0, consumedBytes: 0, outstandingBytes: 0 };
   }
   const reservedBytes = live.reduce((s, r) => s + r.bytes, 0);
-  const earliest = live.reduce((a, b) => (b.admittedAt < a.admittedAt ? b : a));
-  const consumedBytes = Math.min(
-    reservedBytes,
+  const babysitters = live.filter((r) => r.holder === "babysitter");
+  const babysitterBytes = babysitters.reduce((sum, r) => sum + r.bytes, 0);
+  const earliest = babysitters.length === 0
+    ? undefined
+    : babysitters.reduce((a, b) => b.admittedAt < a.admittedAt ? b : a);
+  const consumedBytes = earliest === undefined ? 0 : Math.min(
+    babysitterBytes,
     Math.max(0, earliest.availableAtAdmission - availableBytes),
   );
   return {

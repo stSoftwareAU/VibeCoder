@@ -578,9 +578,12 @@ import {
   ReservationSightings,
 } from "./host_disk_reservations.ts";
 import {
+  type CargoBuildHold,
   cargoClaimDeferredRepos,
+  finishCargoBuildHold,
   heavyBuildAdmission,
   hostDiskLaunchStopReason,
+  newCargoBuildHold,
   readHostDiskReservationsForProbe,
   registerHeavyBuildDiskProbe,
   releaseCheckoutTargetDirs,
@@ -2388,7 +2391,7 @@ export async function createProductionRunCoreDeps(
       trimRefused: hostDisk.workVolumeTrimRefused,
       ...reservations,
     };
-  });
+  }, workerLogDir);
   // Built once so a non-fault probe warning is reported once per directory,
   // not once per cycle (Issue #3179).
   const checkRootFs = createRootFilesystemCheck({
@@ -7527,6 +7530,9 @@ async function syncMilestoneBranchesFn(
     log: bindLogger(logger),
   });
 
+  // Issue #5797: one hold per repository, taken by its pass's first gate call and
+  // released when that pass ends. Later gate calls in the same pass reuse it.
+  const repoBuildHolds = new Map<string, CargoBuildHold>();
   await syncMilestoneBranches({
     repos,
     ghCommandFn: runGhCommand,
@@ -7535,8 +7541,24 @@ async function syncMilestoneBranchesFn(
     // build and test; below the host floor it waits. The clone's ephemeral
     // target dirs go when the pass ends rather than at the relaunch. Issue
     // #4326: over the ephemeral cargo budget the sync lands without the build.
-    heavyBuildGateFn: (repo) =>
-      heavyBuildAdmission(`${workDir}/${repo.split("/")[1]}`),
+    // Issue #5797: an admitted sync holds its headroom until the repository's
+    // pass ends, so an agent admitted meanwhile does not count the same space.
+    heavyBuildGateFn: (repo) => {
+      const path = `${workDir}/${repo.split("/")[1]}`;
+      let hold = repoBuildHolds.get(repo);
+      if (hold === undefined) {
+        hold = newCargoBuildHold(path);
+        repoBuildHolds.set(repo, hold);
+      }
+      return heavyBuildAdmission(path, undefined, { hold });
+    },
+    releaseBuildHoldFn: async (repo) => {
+      const hold = repoBuildHolds.get(repo);
+      if (hold !== undefined) {
+        await finishCargoBuildHold(hold, (level, line) => logger[level](line));
+      }
+      repoBuildHolds.delete(repo);
+    },
     releaseBuildArtefactsFn: async (repo) => {
       if (!workVolumeTrimRefusedForLaunch()) return;
       const released = await releaseCheckoutTargetDirs(
