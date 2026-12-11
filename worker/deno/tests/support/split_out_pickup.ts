@@ -31,9 +31,9 @@ const flagValues = (args: string[], flag: string) =>
 
 /** `gh` fake for filing: records each created issue's title, body, labels. */
 export function filingGh(
-  options: { labelError?: string; firstNumber?: number; repo?: string } = {},
+  options: { labelError?: string; firstNumber?: number } = {},
 ) {
-  const { labelError, firstNumber = 700, repo = "owner/repo" } = options;
+  const { labelError, firstNumber = 700 } = options;
   let labelExists = false;
   const filed: Filed[] = [];
   const gh = (args: string[]): Promise<string> => {
@@ -59,7 +59,7 @@ export function filingGh(
         body: flagValues(args, "--body")[0] ?? "",
         labels,
       });
-      return Promise.resolve(`https://github.com/${repo}/issues/${number}`);
+      return Promise.resolve(`https://github.com/owner/repo/issues/${number}`);
     }
     return Promise.reject(new Error(`unexpected gh ${args.join(" ")}`));
   };
@@ -150,17 +150,21 @@ export interface RecordedReply {
   findings: unknown[];
   unrelatedIssues?: { title: string; file: string; line: number }[];
   earlierFindings?: EarlierVerdict[];
+  action?: string;
+  splitOutFile?: { title: string; body: string }[];
+  summaryIssueLink?: string;
 }
 
 /** One arm's recorded reply to one eval case (evals/review_scope_5896). */
 export async function recordedReply(
   id: string,
-  role: "candidate" | "baseline",
+  role: "candidate" | "baseline" | "babysitter",
+  run = "20261210",
 ): Promise<RecordedReply> {
   const results = JSON.parse(
     await Deno.readTextFile(
       new URL(
-        "../../../../evals/review_scope_5896/results-20261210.json",
+        `../../../../evals/review_scope_5896/results-${run}.json`,
         import.meta.url,
       ),
     ),

@@ -1,58 +1,23 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import {
   type ReviewToVerify,
-  type ReviewVerificationInput,
   verifyBabysitterReviews,
 } from "../lib/babysitter_review_verifier.ts";
-import type { EarlierVerdict } from "../lib/earlier_findings.ts";
 import {
   type PrePrVerifierDeps,
   type PrePrVerifierInput,
   type PrePrVerifierResult,
-  type ReviewFinding,
 } from "../lib/pre_pr_verifier.ts";
 import type { Logger } from "../types.ts";
 import { makeRecordingLogger } from "./support/fake_claim_hub.ts";
+import {
+  checked,
+  FIRST,
+  verifierInput as baseInput,
+} from "./support/babysitter_verifier_fixtures.ts";
 
-const FIRST = "**`a.ts:1`**: first problem\n\n**Fix:** fix the first";
 const SECOND = "**`b.ts:2`**: second problem\n\n**Fix:** fix the second";
 const THIRD = "**`c.ts:3`**: third problem\n\n**Fix:** fix the third";
-
-function checked(
-  earlierFindings: EarlierVerdict[],
-  findings: ReviewFinding[] = [],
-): PrePrVerifierResult {
-  return {
-    status: "checked",
-    review: {
-      summary: "checked",
-      findings,
-      testChanges: "none",
-      testChangeNotes: [],
-      unrelatedIssues: [],
-      checklist: [],
-      closure: [],
-      earlierFindings,
-    },
-  };
-}
-
-function baseInput(
-  overrides: Partial<ReviewVerificationInput> = {},
-): ReviewVerificationInput {
-  return {
-    repo: "stSoftwareAU/NEAT-AI-Discovery",
-    prNumber: 4611,
-    repoPath: "/tmp/issue-checkout",
-    title: "Fix the summary",
-    body: "PR body as published",
-    baseRef: "origin/main",
-    reviews: [{ id: 1, body: FIRST }],
-    timeoutSeconds: 60,
-    logger: makeRecordingLogger().logger,
-    ...overrides,
-  };
-}
 
 /** A fake verifier that records each call and answers with `reply`. */
 function fakeVerifier(

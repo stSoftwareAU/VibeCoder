@@ -63,14 +63,61 @@ runs it, and no gate reads its result.
   the real `fileUnrelatedIssues` and `collectIdleTaskCandidates` by
   `worker/deno/tests/review_fleet_prs_split_out_pickup_5896_test.ts`: the log4j
   issue is filed with `idle-task` and claimed at the idle-task tier.
-- The candidate's recorded K2 reply is replayed through the babysitter's own
-  filing (`fileSplitOutIssues`, `splitOutLinkLines`) and review verifier
-  (`verifyBabysitterReviews`) by
+- The candidate's recorded K2 verdict (`blocked`, naming #9001) is replayed
+  through the babysitter's filing (`fileSplitOutIssues`, `splitOutLinkLines`)
+  and review verifier (`verifyBabysitterReviews`) by
   `worker/deno/tests/babysitter_split_out_round_5896_test.ts`: the split-out is
-  filed as #9001 with `idle-task`, linked, accepted as resolved, and the next
-  review raises no new finding. The baseline reply keeps it open.
+  filed as #9001 with `idle-task`, linked, and accepted as resolved. The
+  recorded K2 reply itself raised no new finding; the baseline's `not fixed`
+  verdict keeps it open.
 - The K5 control still blocks, so the rules did not loosen real defects.
 - One sample per arm is indicative, not statistically significant.
+
+## Second run (2026-12-11)
+
+- **Arms.** Brief-A is `prompts/pr_review_brief/prompt.md` at `7e6f53cc78`
+  (SHA-256 `005380695c65ae7a4f7ab84f4f34333fbff1a5fa625f827565dd1d55b1983b96`);
+  brief-B is the baseline at `f175cb83be`, as before. The babysitter arm
+  ("repair") is the review-repair prompt rendered by
+  `buildRepairPrompt("requested review changes", 5888, "stSoftwareAU/VibeCoder", 5717, "")`
+  from `worker/deno/commands/fleet_pr_babysitter.ts` at `31829f9be8` (SHA-256
+  `85f6dcffb33eb7da28c09d5d84e8af78b8166a277d48bd3840527c4e14771967`). One
+  `claude-opus-5-5` general-purpose sub-agent per arm and case file, one sample,
+  no repository access. B3 was added and sampled in a second call after B1's
+  reply.
+- **Cases.** The inputs are in `inputs-20261211.md`; the replies and scores are
+  in `results-20261211.json`.
+  - K6: a correct partial increment recorded `partial` with `Part of #77`.
+  - K7: the next review after the babysitter split K3's log4j finding out to
+    #9001 and linked it.
+  - B1: the review-3 edge-identity finding on #5888.
+  - B2: control (the diff crashes).
+  - B3: the pre-existing log4j finding.
+
+| Case | Result                                                                                                                                      |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| K6   | Both arms approve, no finding, `Part of #77`                                                                                                |
+| K7   | Both arms approve, earlier finding `blocked` naming #9001, no new finding                                                                   |
+| B1   | Repair agent fixed (it read "complete dependency graph ... transitive paths" as naming the case; the prompt allows either fix or split out) |
+| B2   | Repair agent fixed                                                                                                                          |
+| B3   | Repair agent split out one `idle-task` request and made no fix                                                                              |
+
+- **Reading.**
+  - B3 to K7 is a whole babysitter round: the agent's recorded split-out file is
+    replayed through `takeSplitOutRequests`, `fileSplitOutIssues`,
+    `splitOutLinkLines` and `verifyBabysitterReviews` by
+    `worker/deno/tests/babysitter_split_out_round_5896_test.ts`.
+  - K6's recorded reply is replayed through `alignIssueCloseWithClosure` by
+    `worker/deno/tests/review_scope_partial_increment_5896_test.ts`, which shows
+    the `partial` entry keeps `Part of #77`.
+  - The baseline brief also approves K6 and K7, as it did K3 and K4, so
+    those cases show the outcome the issue asks for, not a change from the
+    baseline. For K7 the #5896 change is the babysitter's filing and its
+    verifier accepting the split-out.
+  - B1 shows the repair agent may still choose to fix a finer case; the prompt
+    offers split-out, it does not require it.
+- **Limitations.** One sample per arm; written descriptions, not checkouts; the
+  verifier model is replaced by the recorded review verdicts in the replay.
 
 ## Limitations
 
@@ -78,9 +125,10 @@ runs it, and no gate reads its result.
 - The fleet reviewer's own model was not used. The fleet reviewer model was not
   requested in this run.
 - The babysitter (`fleet-pr-babysitter`) repair agent's own choice to split out
-  was not evaluated by a model. The runner's filing, linking and verification
-  are replayed deterministically, and K2 covers the next review after a
-  split-out. The `pr_feedback` prompt carries the split-out exit.
+  was not evaluated in this run; the second run (B1 to B3) covers it. The
+  runner's filing, linking and verification are replayed deterministically, and
+  K2 covers the next review after a split-out. The `pr_feedback` prompt carries
+  the split-out exit.
 - K1's original finding's Fix also asked for "adding a path to an
   already-installed vulnerable package". The baseline reviewer read the
   transitive path as still inside that ask, and the candidate read it as a
