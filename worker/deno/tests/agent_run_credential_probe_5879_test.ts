@@ -117,6 +117,9 @@ Deno.test("a token the probe finds revoked is replaced through refresh: the file
     assertEquals(cred.currentReadToken(), "ghs_test_2");
 
     // One probe interval after start, the probe finds write token 1 revoked.
+    // Both files are written by the same attempt, each by its own atomic
+    // write: await the pair, so the in-memory pair and the file contents are
+    // both settled before the assertions.
     clock.advance(5 * MINUTE);
     // The write file is written first, so wait for the read file and memory too.
     await settle(
@@ -467,12 +470,14 @@ Deno.test("provisionAgentGhCredential replaces a token the probe finds revoked, 
       assertEquals(outcome.env[AGENT_GH_TOKEN_FILE_ENV], outcome.tokenFile);
 
       clock.advance(5 * MINUTE);
-      // The write file is written first, so wait for the read file too.
+      // stop() revokes only a pair the credential has taken up, and it re-arms
+      // its timers once it has: wait for both files and the re-arm.
       await settle(
         async () =>
           (await readOrUndefined(outcome.tokenFile)) === "ghs_test_3\n" &&
-          (await readOrUndefined(outcome.readTokenFile)) === "ghs_test_4\n",
-        "both files hold the new pair",
+          (await readOrUndefined(outcome.readTokenFile)) === "ghs_test_4\n" &&
+          clock.pendingCount() > 0,
+        "the files hold ghs_test_3 and ghs_test_4 and the credential has re-armed",
       );
       // The attempt's tail sets the held pair after the read file, so yield first.
       await yieldToEventLoop();
@@ -553,7 +558,8 @@ Deno.test("provisionAgentGhCredential with no probe injected uses the production
 
       try {
         clock.advance(5 * MINUTE);
-        // The write file is written first, so wait for the read file and the next refresh timer too.
+        // stop() revokes only a pair the credential has taken up, and it re-arms
+        // its timers once it has: wait for both files and the next refresh timer.
         await settle(
           async () =>
             (await readOrUndefined(tokenFile)) === "ghs_test_3\n" &&

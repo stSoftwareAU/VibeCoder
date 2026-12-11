@@ -114,6 +114,7 @@ Deno.test("one uninterrupted credential rotates the token pair across two expira
     assertEquals(cred.currentReadToken(), "ghs_test_2");
 
     // Pair 1 expires at T+60; the refresh is due 15 minutes earlier, at T+45.
+    // Each file is its own atomic write, so the pair is awaited together.
     clock.advance(45 * MINUTE);
     // The write file is written first, so wait for the read file, memory and the next timer.
     await settle(
@@ -208,7 +209,9 @@ Deno.test("transient refresh failure is retried after the first delay and then s
     assertEquals(await Deno.readTextFile(cred.readTokenFile), "ghs_test_2\n");
 
     clock.advance(30_000);
-    // The write file is written first, so wait for the read file and memory too.
+    // Both files are written by the same attempt, but each write is its own
+    // atomic rename: wait for the pair and the in-memory read token, so the
+    // assertion never races the second write.
     await settle(
       async () =>
         (await readOrUndefined(cred.tokenFile)) === "ghs_test_3\n" &&
