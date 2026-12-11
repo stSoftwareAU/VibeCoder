@@ -34,6 +34,14 @@ issue from the fleet `cargo-audit` and `npm-audit` templates an empty
   page for a `RUSTSEC-` id, otherwise the OSV page.
 - `docs/ADVISORY-LIFECYCLE.md` describes the review date and the fix
   availability date.
+- `docs/ADVISORY-LIFECYCLE.md` has a new `## Migration` section (criterion 4).
+  It records that VibeCoder is already migrated. It says a fleet repository is
+  not migrated automatically, because the workflow auditor counts any matching
+  audit workflow as present. It lists the steps to replace that workflow with
+  the `cargo-audit` or `npm-audit` template and explains how existing tracking
+  issues are reused: in place when the key matches and an alias is shared. It
+  also notes that no Deno fleet template exists and that no fleet migration is
+  recorded yet.
 
 The other criteria stay partial (see below). Part of #5717.
 
@@ -135,7 +143,9 @@ stateDiagram-v2
   — reviewer: partial — reason: the fix availability date, Cargo severity and
   source URL, and next review are now recorded. The body still reads
   "Remediation deadline: none defined by this workflow", because no deadline
-  policy is agreed. Neither the npm nor the Cargo body has an exposure field.
+  policy is agreed. Neither the npm nor the Cargo body has an exposure field,
+  and the fleet bodies do not mark internal vulnerabilities or withhold exposure
+  detail in public repos.
 - **partial** — No available fix: report and create/update tracked issue, keep
   it open, defer with a recheck date; when a verified fix appears update the
   SAME issue, clear the defer marker, assign severity/priority and remediation
@@ -159,9 +169,11 @@ stateDiagram-v2
   `worker/deno/tests/advisory_qualify_test.ts`,
   `worker/deno/tests/npm_audit_track_5717_test.ts`,
   `worker/deno/tests/cargo_audit_template_5717_test.ts` — reviewer: partial —
-  reason: no deadline-transition test, because no numerical deadline exists.
-  There is no migration guide, and no run on VibeCoder or a representative
-  Deno/Rust fleet repo is recorded.
+  reason: migration is now documented (`docs/ADVISORY-LIFECYCLE.md`
+  `## Migration`, checked against the templates and the auditor by the
+  reviewer). Still outstanding: no deadline-transition test, because no
+  numerical deadline exists. No run on VibeCoder or a representative Deno/Rust
+  fleet repo is recorded, and there is no Deno fleet template to migrate to.
 
 ## Standards Review
 
@@ -283,9 +295,19 @@ stateDiagram-v2
   track suites, `workflow_definitions_test.ts` and
   `workflow_template_audit_conformance_test.ts` pass 161 of 161.
 
+- The `## Migration` section is documentation only. It changes no code or test.
+  `deno fmt --check docs/ADVISORY-LIFECYCLE.md` passes. A re-dispatched spec
+  reviewer checked each claim against `workflow_definitions.ts`,
+  `workflow_auditor.ts` and the three VibeCoder workflows. Its four corrections
+  (alias matching, branch scope, manual dispatch, no Deno template) are applied.
+
 Not done: criteria 2, 3 and 4 remain partial (criterion 1 is met). No fleet repo
 or Deno/Rust demonstration was recorded, and no remediation deadline was
-introduced, because the owner has not agreed one. Too-young `eligibleAt`
-rechecks are not implemented in the fleet templates.
+introduced, because the owner has not agreed one and the repository has no
+canonical deadline policy to apply. Without one there is also no
+deadline-transition test and no deadline or priority set at promotion. The fleet
+templates have no known-exploited data source, so they have no
+active-exploitation escalation. Too-young `eligibleAt` rechecks are not
+implemented in the fleet templates.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

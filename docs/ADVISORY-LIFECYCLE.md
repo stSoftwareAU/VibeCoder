@@ -313,6 +313,51 @@ The other modules do no I/O and read no environment.
 | `crates_sparse_index.ts`          | Reads each crate's checksum and yanked flag from the crates.io sparse index   |
 | `quarantine_exemption.ts`         | Lets a version an advisory names as its fix skip the minimum age              |
 
+## Migration
+
+VibeCoder itself is already migrated on the default branch: `quality.yml` calls
+`advisory-qualification.yml` on every non-draft pull request into `Develop`,
+`main` or `milestone/*`, and `dependency-audit.yml` runs `advisory-tracking` and
+`deno-audit` on the schedule and on a manual dispatch (`advisory-tracking` from
+the default branch only). Nothing further is needed there.
+
+A fleet repository is not migrated automatically. The workflow auditor
+(`worker/deno/lib/workflow_auditor.ts`) treats a spec as present once an
+existing workflow matches its detection patterns (for example `cargo audit` or
+`npm audit`), so a repository that already has an older audit workflow is never
+offered the current template. To migrate one:
+
+1. Replace the repository's audit workflow with the current `cargo-audit` or
+   `npm-audit` template from `worker/deno/lib/workflow_definitions.ts` (its
+   `suggestedFilename` is `cargo-audit.yml` or `npm-audit.yml`). Keep the
+   repository's own SAST and secret-scanning workflows; the templates replace
+   only the dependency audit.
+2. If the old audit job was a required check, keep the replacement's `audit` job
+   required. That job is read-only (`contents: read`). Only the `track` job,
+   which runs on `schedule` alone, has `issues: write`. Neither template uses
+   `pull_request_target`.
+3. Wait for the weekly scheduled run, which files or updates the tracking
+   issues. The templates have no `workflow_dispatch` trigger.
+
+Existing tracking issues need no conversion:
+
+- An issue carrying the `vibe-advisory-track` marker is updated in place when
+  its key matches and it shares at least one advisory alias with the scan,
+  including one with an empty `recheck=""` written before the review date
+  existed. An issue with the same key but no shared alias is not updated: a new
+  issue is filed and the old one is closed as resolved. Only issues by
+  `app/github-actions`, `github-actions[bot]` or `github-actions` are trusted;
+  an issue by anyone else is ignored and a new one is filed beside it.
+- An `actionable` issue filed before the `- Fix availability date:` line existed
+  gets the day of its next scan as that date.
+- Duplicate trusted issues for one advisory and dependency are closed into the
+  oldest.
+
+There is no Deno fleet template: a Deno fleet repository has no `deno audit`
+tracking template to migrate to, and only VibeCoder's own `advisory-qualify` and
+`advisory-track` commands cover `deno.lock`. No migration of a fleet repository
+is recorded yet.
+
 ## Identity and cross-feed aliasing
 
 `normaliseAdvisoryId` trims the id, rejects anything over 64 characters and
