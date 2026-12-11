@@ -13,7 +13,9 @@ import {
 } from "../lib/babysitter_split_out.ts";
 
 async function withDir(fn: (dir: string) => Promise<void>) {
-  const dir = await Deno.makeTempDir();
+  // Canonicalised: readAgentOutput refuses a path whose real path differs
+  // (macOS temp roots under /var are symlinked to /private/var).
+  const dir = await Deno.realPath(await Deno.makeTempDir());
   try {
     await fn(dir);
   } finally {
