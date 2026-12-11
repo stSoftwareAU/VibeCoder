@@ -226,23 +226,27 @@ Behaviour of each job:
   advisory at the next scheduled run (weekly). The reconciliation (marker
   parsing, create, update, promote, close) is one shared helper,
   `advisoryTrackingIssues`, used by both the `cargo-audit` and `npm-audit`
-  templates.
-  For a `deferred` advisory it writes a review date into the marker's
+  templates. For a `deferred` advisory it writes a review date into the marker's
   `recheck` field and the `- Next review:` line: midnight UTC on the scan day
-  plus `DEFAULT_REVIEW_INTERVAL_HOURS` (168 hours, one week). Every
-  scheduled run still rechecks the fix and promotes the issue as soon as one
-  is suitable. A run on a later day that still finds the advisory `deferred`
-  moves the date on and updates the issue body in place (a second run on the
-  same day changes nothing); a run that finds it `unknown` leaves an existing
-  issue, and its date, as they are and fails. The date is
-  the one-interval rule of the owner `recheckFor`
-  (`worker/deno/lib/advisory_lifecycle.ts`), restated in jq because the
-  workflow cannot call it; the parity tests in
+  plus `DEFAULT_REVIEW_INTERVAL_HOURS` (168 hours, one week). Every scheduled
+  run still rechecks the fix and promotes the issue as soon as one is suitable.
+  A run on a later day that still finds the advisory `deferred` moves the date
+  on and updates the issue body in place (a second run on the same day changes
+  nothing); a run that finds it `unknown` leaves an existing issue, and its
+  date, as they are and fails. The date is the one-interval rule of the owner
+  `recheckFor` (`worker/deno/lib/advisory_lifecycle.ts`), restated in jq because
+  the workflow cannot call it; the parity tests in
   `worker/deno/tests/npm_audit_track_5717_test.ts` and
-  `worker/deno/tests/cargo_audit_template_5717_test.ts` keep the copies in
-  step.
-  `actionable` and `unknown` advisories carry no date and read "every
-  scheduled run of this workflow".
+  `worker/deno/tests/cargo_audit_template_5717_test.ts` keep the copies in step.
+  `actionable` and `unknown` advisories carry no date and read "every scheduled
+  run of this workflow". The body also has a `- Fix availability date:` line. An
+  `actionable` advisory carries the day of the first scan that found a suitable
+  fix: the promotion day of a deferred issue, or the scan day of a new issue.
+  Later scans that still find the fix keep that day, read back from the existing
+  body. A `deferred` advisory reads "none (no suitable fixed version is verified
+  yet)" and an `unknown` one reads "unknown". The date is when this workflow
+  first saw the fix, not the upstream release date. An issue filed before this
+  line existed gets the day of its next actionable scan.
 - A retained yanked crate is qualified as described under
   [Retained yanked crates](#retained-yanked-crates), but its tracked registry
   finding is printed only and no tracking issue is filed for it, because

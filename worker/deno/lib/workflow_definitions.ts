@@ -534,7 +534,8 @@ function advisoryTrackingIssues(
                 | capture("^<!-- vibe-advisory-track key=\\"(?<key>${escapedEcosystem}:[^\\"]{0,200})\\" aliases=\\"(?<aliases>[^\\"]{0,200})\\" state=\\"(?<state>[^\\"]{0,200})\\" first-seen=\\"(?<first>[^\\"]{0,200})\\" recheck=\\"[^\\"]{0,200}\\" -->$")) as $m
               | {number: $i.number, body: $i.body, key: $m.key,
                   aliases: ($m.aliases | split(",")), state: $m.state,
-                  first: $m.first}]')"
+                  first: $m.first,
+                  fixSince: ([$i.body | capture("\\n- Fix availability date: (?<d>[0-9]{4}-[0-9]{2}-[0-9]{2}) ") | .d] | first // "")}]')"
           actions="$(jq -nc --argjson groups "$groups" --argjson tracked "$tracked" --arg today "$today" '
             def key: "${ecosystem}:" + .name;
             def state: .fix.state;
@@ -544,13 +545,20 @@ function advisoryTrackingIssues(
             def recheck: if state == "deferred" then ($today + "T00:00:00Z" | fromdateiso8601 + ${REVIEW_INTERVAL_SECONDS} | todate) else "" end;
             def matches($g; $t):
               $t.key == ($g | key) and ($g.aliases | any(. as $x | $t.aliases | any(. == $x)));
-            def body($first): [
+            # The day a scan first found a suitable fix; it is kept while the
+            # advisory stays actionable and dropped when no fix is verified.
+            def fixdate($fixSince):
+              if state == "actionable" then (if $fixSince == "" then $today else $fixSince end) + " (the first scan that found a suitable fix)"
+              elif state == "deferred" then "none (no suitable fixed version is verified yet)"
+              else "unknown (the fix could not be determined)" end;
+            def body($first; $fixSince): [
               "<!-- vibe-advisory-track key=\\"" + key + "\\" aliases=\\"" + (.aliases | join(",")) + "\\" state=\\"" + state + "\\" first-seen=\\"" + $first + "\\" recheck=\\"" + recheck + "\\" -->",
               "- Advisory aliases: " + (.aliases | join(", ")),
               "- Dependency: " + key,
               "- Affected resolved versions: " + (.versions | join(", ")),
               (.details[]),
               "- Fix suitability: " + (if state == "actionable" then (.fix.lead // "suitable: ") + .fix.note elif state == "deferred" then "deferred: " + .fix.note + " (a tracked risk; pull requests keep passing while exposure is unchanged)" else "unknown: " + .fix.note + "; the scheduled run fails until this is determined" end),
+              "- Fix availability date: " + fixdate($fixSince),
               "- First seen: " + $first,
               "- Next review: " + (if state == "deferred" then recheck + " (every scheduled run still rechecks the fix and promotes this issue as soon as one is suitable)" else "every scheduled run of this workflow" end),
               "- Remediation deadline: none defined by this workflow"
@@ -558,9 +566,9 @@ function advisoryTrackingIssues(
             ($groups[] as $g
               | [$tracked[] | select(matches($g; .))] | sort_by(.number) as $m
               | if ($m | length) == 0 then
-                  {op: "create", title: ("Dependency advisory " + $g.id + " in " + ($g | key)), body: ($g | body($today))}
+                  {op: "create", title: ("Dependency advisory " + $g.id + " in " + ($g | key)), body: ($g | body($today; ""))}
                 else
-                  $m[0] as $k | ($g | body($k.first)) as $new
+                  $m[0] as $k | ($g | body($k.first; $k.fixSince)) as $new
                   | (if ($g | state) == "unknown" then empty
                     elif $k.state != ($g | state) and ($g | state) == "actionable"
                       then {op: "promote", number: $k.number, body: $new}

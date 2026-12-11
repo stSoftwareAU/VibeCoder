@@ -225,6 +225,7 @@ Deno.test({
         "- Advisory: https://github.com/advisories/GHSA-xvch-5gv4-984h",
         "- CVE id: none assigned in the GitHub advisory database",
         "- Fix suitability: deferred: npm audit found no fix it can apply to the current tree; a patched release may still exist behind the version range of a parent package (a tracked risk; pull requests keep passing while exposure is unchanged)",
+        "- Fix availability date: none (no suitable fixed version is verified yet)",
         `- First seen: ${first}`,
         `- Next review: ${recheck} (every scheduled run still rechecks the fix and promotes this issue as soon as one is suitable)`,
         "- Remediation deadline: none defined by this workflow",
@@ -291,6 +292,55 @@ Deno.test({
           l.startsWith("- Next review: 2026-12-10T00:00:00Z (")
         ),
         lines.join("\n"),
+      );
+    }),
+});
+
+Deno.test({
+  name:
+    "Issue #5717: promotion records the npm fix availability date and later scans keep it",
+  fn: () =>
+    withEnv(async (env) => {
+      const line = (issue: Issue) =>
+        issue.body.split("\n").find((l) =>
+          l.startsWith("- Fix availability date: ")
+        );
+      await env.scanDay("2026-12-01");
+      assertEquals((await env.run(withFix(false))).code, 0);
+      const [deferred] = await env.issues() as [Issue];
+      assertEquals(
+        line(deferred),
+        "- Fix availability date: none (no suitable fixed version is verified yet)",
+      );
+      await env.scanDay("2026-12-03");
+      const r = await env.run(MINIMIST);
+      assertEquals(r.code, 0, r.stderr);
+      const [promoted] = await env.issues() as [Issue];
+      assertEquals(promoted.number, deferred.number);
+      assertEquals(
+        line(promoted),
+        "- Fix availability date: 2026-12-03 (the first scan that found a suitable fix)",
+      );
+      // A later scan that still finds the fix keeps the date and the issue.
+      await env.scanDay("2026-12-10");
+      const later = await env.run(MINIMIST);
+      assertEquals(later.code, 0, later.stderr);
+      assertEquals(await env.issues(), [promoted]);
+    }),
+});
+
+Deno.test({
+  name:
+    "Issue #5717: a new actionable npm issue records its scan day as the fix availability date",
+  fn: () =>
+    withEnv(async (env) => {
+      await env.scanDay("2026-12-05");
+      const r = await env.run(MINIMIST);
+      assertEquals(r.code, 0, r.stderr);
+      const [issue] = await env.issues() as [Issue];
+      assertStringIncludes(
+        issue.body,
+        "\n- Fix availability date: 2026-12-05 (the first scan that found a suitable fix)\n",
       );
     }),
 });

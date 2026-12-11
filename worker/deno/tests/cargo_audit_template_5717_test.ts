@@ -1092,6 +1092,38 @@ Deno.test({
 
 Deno.test({
   name:
+    "Issue #5717: a promoted cargo issue records and keeps its fix availability date",
+  fn: () =>
+    withTrack(async (env) => {
+      const line = (body: string) =>
+        body.split("\n").find((l) => l.startsWith("- Fix availability date: "));
+      await env.scanDay("2026-12-01");
+      assertEquals((await env.run({ json: NO_FIX, exit: 1 })).code, 0);
+      const [deferred] = await env.issues();
+      assertEquals(
+        line(deferred!.body),
+        "- Fix availability date: none (no suitable fixed version is verified yet)",
+      );
+      await env.publish(SMALLVEC_INDEX, PUBLISHED);
+      await env.scanDay("2026-12-02");
+      const r = await env.run({ json: withPatched([">=1.6.1"]), exit: 1 });
+      assertEquals(r.code, 0, r.stderr);
+      const promoted = await env.issues();
+      assertEquals(promoted.length, 1);
+      assertEquals(promoted[0]!.number, deferred!.number);
+      assertEquals(
+        line(promoted[0]!.body),
+        "- Fix availability date: 2026-12-02 (the first scan that found a suitable fix)",
+      );
+      await env.scanDay("2026-12-09");
+      const again = await env.run({ json: withPatched([">=1.6.1"]), exit: 1 });
+      assertEquals(again.code, 0, again.stderr);
+      assertEquals(await env.issues(), promoted);
+    }),
+});
+
+Deno.test({
+  name:
     "Issue #5717: duplicates close into the oldest issue and a fixed advisory closes",
   fn: () =>
     withTrack(async (env) => {
