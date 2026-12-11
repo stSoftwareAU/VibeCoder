@@ -452,9 +452,9 @@ export class RunCredential {
   }
 
   /**
-   * Run `fn` once every earlier token-file operation has finished, so a removal
-   * never interleaves with a write (Issue #5879). A rejection reaches only the
-   * caller that awaits `fn`; it never breaks the chain.
+   * Run `fn` once every earlier token-file operation has finished, so the expiry
+   * removal never interleaves with a refresh's write (Issue #5879). A rejection
+   * reaches only the caller that awaits `fn`; it never breaks the chain.
    */
   #serialFiles<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.#fileChain.then(fn);
@@ -464,7 +464,8 @@ export class RunCredential {
 
   /**
    * Mint, verify and write the token pair; schedule the next refresh on success.
-   * The file writes and the state they set run serialised with removals (Issue #5879).
+   * The file writes and the state they set run serialised with the expiry
+   * removal (Issue #5879).
    */
   async #attemptOnce(): Promise<AttemptResult> {
     let writeMinted: MintedRunToken | undefined;
@@ -771,8 +772,9 @@ export class RunCredential {
       // Already revoked, so stop() must not revoke it again.
       const at = this.#issued.indexOf(probed);
       if (at !== -1) this.#issued.splice(at, 1);
-      // The scheduled refresh for this pair is no longer needed. Left pending,
-      // it would mint and write again after a revoked token's file was removed.
+      // The pending refresh for this pair is cancelled: the series started below
+      // replaces the pair now, and if that series fails it schedules its own
+      // continued retry.
       this.#clearRefresh();
       held[kind] = { ...held[kind], revoked: true };
       this.#refreshInBackground();
