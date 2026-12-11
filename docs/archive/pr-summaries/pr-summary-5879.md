@@ -25,8 +25,8 @@ another owner) still gets the read token. Part of #5879.
 ### Essential Design Decisions
 
 - The path is lower-cased with bash builtins only (a 26-letter substitution
-  loop). The shim runs with no PATH lookup for external tools, so `tr` cannot
-  be relied on, and `${var,,}` is not available in bash 3.2 on macOS.
+  loop). The shim runs with no PATH lookup for external tools, so `tr` cannot be
+  relied on, and `${var,,}` is not available in bash 3.2 on macOS.
 - The target is lower-cased in TypeScript (`toLowerCase()`) before it is
   shell-quoted into the generated script. GitHub slugs are ASCII, so the two
   foldings agree on every valid name.
@@ -38,19 +38,19 @@ another owner) still gets the read token. Part of #5879.
 - Intent revalidation: unverified — reviewed main@b3cf0d3fd17e — since
   2026-12-09T07:07:21Z (issue opened) — NOT verified: `hosts.yml` is named
   without a directory and is not a file at the root of main, so it was not
-  checked. Classification: **actionable**. The worker's check was unverified,
-  so the commits were listed here with `gh api …/commits?sha=main&since=…`:
+  checked. Classification: **actionable**. The worker's check was unverified, so
+  the commits were listed here with `gh api …/commits?sha=main&since=…`:
   - `INTENT.md` has no commits in that window.
-  - `worker/deno/lib/github_app_auth.ts`, `worker/deno/lib/gh_guard_shim.ts`
-    and `docs/THREAT-MODEL.md` were changed only by this issue's own earlier
+  - `worker/deno/lib/github_app_auth.ts`, `worker/deno/lib/gh_guard_shim.ts` and
+    `docs/THREAT-MODEL.md` were changed only by this issue's own earlier
     increments (#5885, #5910, #5913) and by the #5849 verification PRs (#5894,
     #5902). None contradicts this change, which builds on #5913's routing.
-  - `hosts.yml` staging lives in `worker/deno/lib/gh_credential_stage.ts`,
-    which this change does not touch.
-- An untrusted review comment on the issue reported that a failed refresh
-  series gave up about 11 minutes before expiry. Main already carries a
-  continued retry (`DEFAULT_CONTINUED_RETRY_MS` in
-  `worker/deno/lib/agent_run_credential.ts`), so that is not repeated here.
+  - `hosts.yml` staging lives in `worker/deno/lib/gh_credential_stage.ts`, which
+    this change does not touch.
+- An untrusted review comment on the issue reported that a failed refresh series
+  gave up about 11 minutes before expiry. Main already carries a continued retry
+  (`DEFAULT_CONTINUED_RETRY_MS` in `worker/deno/lib/agent_run_credential.ts`),
+  so that is not repeated here.
 
 ## Evidence
 
@@ -66,9 +66,9 @@ flowchart LR
 
 - Regression test:
   `worker/deno/tests/gh_guard_shim_test.ts::gh-guard-shim - git's credential helper matches the run's repository case-insensitively; a look-alike still gets the read token (Issue #5879)`.
-  - Against main's `worker/deno/lib/gh_guard_shim.ts` it fails, observed in
-    this run. The first assertion (`path=Acme/Widgets.git` on target
-    `acme/widgets`) gets `password=ghs_read_1` where `ghs_write_1` is expected.
+  - Against main's `worker/deno/lib/gh_guard_shim.ts` it fails, observed in this
+    run. The first assertion (`path=Acme/Widgets.git` on target `acme/widgets`)
+    gets `password=ghs_read_1` where `ghs_write_1` is expected.
   - At the head it passes.
 - **Original trigger closed.** A differently cased path for the run's own
   repository now reaches the write token. Both sides of the one comparison in
@@ -77,8 +77,8 @@ flowchart LR
   no bypass that widens authority: the match succeeds only for a name GitHub
   resolves to the same repository. The comparison is still whole-string
   equality, so a prefix or suffix look-alike gets the read token. The write
-  token is scoped server-side to that one repository, and every other path
-  still gets the read-only token.
+  token is scoped server-side to that one repository, and every other path still
+  gets the read-only token.
 - Issue cited as provenance: #5879: Isolate each LLM run with a
   single-repository GitHub App token and automatic renewal.
 
@@ -94,8 +94,8 @@ flowchart LR
   `worker/deno/tests/agent_run_credential_5879_test.ts`,
   `worker/deno/tests/agent_run_credential_transport_5879_test.ts` — reviewer:
   partial — reason: write and read scoping, capping and path routing are
-  fixture-tested, and routing now follows GitHub's case-insensitive names.
-  Still outstanding:
+  fixture-tested, and routing now follows GitHub's case-insensitive names. Still
+  outstanding:
   - The staged `hosts.yml` and the App key are readable by the agent's uid
     (R11).
   - `workflows: write` is in the role ceiling for every run.
@@ -121,8 +121,7 @@ flowchart LR
   provider was run: this host has no Docker, Podman or Apple container runtime,
   and the harness starts no container.
 - **met** — Keep changes minimal, reviewable and deployable; no human-supervised
-  acceptance step — evidence: `worker/deno/lib/gh_guard_shim.ts` — reviewer:
-  met
+  acceptance step — evidence: `worker/deno/lib/gh_guard_shim.ts` — reviewer: met
 - **unrequested** — Case-insensitive repository match where the owner wrote
   "equals" — reviewer: unrequested — reason: the reviewer called it borderline
   and traced it to "Preserve necessary Git/gh/API" and normal git push. Without
@@ -133,16 +132,16 @@ flowchart LR
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — Dummy tests and "how" tests are refused (an ignore carries
-  its reason) — evidence: `worker/deno/tests/gh_guard_shim_test.ts:2116` —
-  reason: fixed in this diff. The `ignore: Deno.build.os === "windows"` now has
-  a comment above it: the generated shim is a `#!/bin/bash` script.
+- **violation** — Dummy tests and "how" tests are refused (an ignore carries its
+  reason) — evidence: `worker/deno/tests/gh_guard_shim_test.ts:2116` — reason:
+  fixed in this diff. The `ignore: Deno.build.os === "windows"` now has a
+  comment above it: the generated shim is a `#!/bin/bash` script.
 - **clean** — Review-enforced rules checked:
   - Dummy and "how" tests: exact stdout is asserted for every case.
   - A test must be able to fail on the wrong input: write and read tokens
     differ, and the fixture includes look-alike negatives.
-  - A new test must go red without its change: each half of the fold has its
-    own case.
+  - A new test must go red without its change: each half of the fold has its own
+    case.
   - Check where you insert.
   - Doc prose matches head code.
   - Also clean: bash 3.2 compatibility (no `${var,,}`, no `tr`); per-test temp
@@ -154,8 +153,8 @@ flowchart LR
 
 - Added
   `worker/deno/tests/gh_guard_shim_test.ts::gh-guard-shim - git's credential helper matches the run's repository case-insensitively; a look-alike still gets the read token (Issue #5879)`.
-  - `Acme/Widgets.git` and `ACME/WIDGETS` on target `acme/widgets` get the
-    write token.
+  - `Acme/Widgets.git` and `ACME/WIDGETS` on target `acme/widgets` get the write
+    token.
   - `acme/widgets.git` on target `Acme/Widgets` gets the write token.
   - `Acme/Widgets-extra.git`, `Acme/Gadgets` and `other/widgets` get the read
     token.
@@ -167,8 +166,8 @@ flowchart LR
 - Tests on the final head:
   - `deno task test:unit tests/gh_guard_shim_test.ts tests/agent_run_credential_5879_test.ts tests/agent_run_credential_transport_5879_test.ts`:
     72 + 3 passed, 0 failed.
-  - After the comment fix, `tests/gh_guard_shim_test.ts` alone: 44 passed,
-    0 failed.
+  - After the comment fix, `tests/gh_guard_shim_test.ts` alone: 44 passed, 0
+    failed.
   - The new test against main's shim failed as described under Evidence.
 - `./quality.sh`: passed, with config integration and checkov skipped because
   their tools are not installed on this host.
