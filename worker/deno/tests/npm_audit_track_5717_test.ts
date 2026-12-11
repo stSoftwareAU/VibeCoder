@@ -331,6 +331,37 @@ Deno.test({
 
 Deno.test({
   name:
+    "Issue #5717: an actionable npm issue filed before the fix availability line gets its next scan day",
+  fn: () =>
+    withEnv(async (env) => {
+      await env.scanDay("2026-12-01");
+      assertEquals((await env.run(MINIMIST)).code, 0);
+      const [current] = await env.issues() as [Issue];
+      // Rewrite the stored issue in the old shape: no fix availability line.
+      const oldBody = current.body.split("\n").filter((l) =>
+        !l.startsWith("- Fix availability date: ")
+      ).join("\n");
+      assert(oldBody !== current.body);
+      const file = `${env.tmp}/state.json`;
+      const state = JSON.parse(await Deno.readTextFile(file));
+      state.issues[0].body = oldBody;
+      await Deno.writeTextFile(file, JSON.stringify(state));
+      await env.scanDay("2026-12-07");
+      const r = await env.run(MINIMIST);
+      assertEquals(r.code, 0, r.stderr);
+      const issues = await env.issues();
+      assertEquals(issues.length, 1);
+      assertEquals(issues[0]!.number, current.number);
+      assertEquals(issues[0]!.comments, []);
+      assertStringIncludes(
+        issues[0]!.body,
+        "\n- Fix availability date: 2026-12-07 (the first scan that found a suitable fix)\n",
+      );
+    }),
+});
+
+Deno.test({
+  name:
     "Issue #5717: a new actionable npm issue records its scan day as the fix availability date",
   fn: () =>
     withEnv(async (env) => {

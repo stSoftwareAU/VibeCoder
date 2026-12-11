@@ -916,6 +916,9 @@ ${CHECKOUT_NO_CREDENTIALS}
                     | unique | .[0:6]),
                   versions: (map(.package.version) | unique),
                   details: [],
+                  severity: (.[0].advisory.cvss
+                    | if type == "string" and test("^CVSS:[0-9.]{1,4}(/[A-Za-z]{1,3}:[A-Za-z]{1,3}){1,20}$")
+                      then . else null end),
                   patched: (.[0].versions.patched
                     | if type == "array" and all(.[];
                       type == "string" and length > 0
@@ -973,7 +976,10 @@ ${CHECKOUT_NO_CREDENTIALS}
                   then {state: "actionable", note: (([$per[] | max_by(ver)] | unique | join(", ")) + " is published, not yanked and semver-compatible with every affected resolved version; an advisory-named fix is not held back by the minimum dependency age")}
                   else {state: "deferred", note: "no published, non-yanked patched version is semver-compatible with every affected resolved version"} end
               end;
-            map(. + {fix: assess} | .details = ["- Patched versions published (cargo audit): " + (if .patched == null then "unknown" elif (.patched | length) > 0 then (.patched | join("; ")) else "none" end)] | del(.patched))')"
+            map(. + {fix: assess} | .details = [
+                "- Severity (cargo audit CVSS vector): " + (.severity // "none given by the advisory"),
+                "- Advisory: " + (if (.id | startswith("RUSTSEC-")) then "https://rustsec.org/advisories/" + .id + ".html" else "https://osv.dev/vulnerability/" + .id end),
+                "- Patched versions published (cargo audit): " + (if .patched == null then "unknown" elif (.patched | length) > 0 then (.patched | join("; ")) else "none" end)] | del(.patched, .severity))')"
 ${
     advisoryTrackingIssues(
       "crates.io",

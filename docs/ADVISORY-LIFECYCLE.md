@@ -241,12 +241,17 @@ Behaviour of each job:
   `actionable` and `unknown` advisories carry no date and read "every scheduled
   run of this workflow". The body also has a `- Fix availability date:` line. An
   `actionable` advisory carries the day of the first scan that found a suitable
-  fix: the promotion day of a deferred issue, or the scan day of a new issue.
-  Later scans that still find the fix keep that day, read back from the existing
-  body. A `deferred` advisory reads "none (no suitable fixed version is verified
-  yet)" and an `unknown` one reads "unknown". The date is when this workflow
-  first saw the fix, not the upstream release date. An issue filed before this
-  line existed gets the day of its next actionable scan.
+  fix: the promotion day of a `deferred` or `unknown` issue, or the scan day of
+  a new issue. Later scans that still find the fix keep that day, read back from
+  the existing body. A `deferred` advisory reads "none (no suitable fixed
+  version is verified yet)" and an `unknown` one reads "unknown (the fix could
+  not be determined)". The date is when this workflow first saw the fix, not the
+  upstream release date. An issue filed before this line existed gets the day of
+  its next actionable scan. The `cargo-audit` template also writes the
+  advisory's CVSS vector as its severity (or "none given by the advisory" when
+  `cargo audit` gives none, or a value outside the CVSS shape) and the
+  advisory's source URL: its RustSec page for a `RUSTSEC-` id, otherwise its OSV
+  page.
 - A retained yanked crate is qualified as described under
   [Retained yanked crates](#retained-yanked-crates), but its tracked registry
   finding is printed only and no tracking issue is filed for it, because

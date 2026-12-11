@@ -868,6 +868,37 @@ Deno.test({
 
 Deno.test({
   name:
+    "Issue #5717: a cargo tracking issue records the advisory's severity and source URL",
+  fn: () =>
+    withTrack(async (env) => {
+      const r = await env.run({ json: NO_FIX, exit: 1 });
+      assertEquals(r.code, 0, r.stderr);
+      const [issue] = await env.issues() as [Issue];
+      const id = JSON.parse(VULNERABLE).vulnerabilities.list[0].advisory.id;
+      assertStringIncludes(
+        issue.body,
+        "\n- Severity (cargo audit CVSS vector): CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H\n",
+      );
+      assertStringIncludes(
+        issue.body,
+        `\n- Advisory: https://rustsec.org/advisories/${id}.html\n`,
+      );
+      // A missing or unexpected CVSS value is never written as a severity.
+      const env2 = JSON.parse(NO_FIX);
+      env2.vulnerabilities.list[0].advisory.cvss = "<b>critical</b>";
+      const odd = await env.run({ json: JSON.stringify(env2), exit: 1 });
+      assertEquals(odd.code, 0, odd.stderr);
+      const [again] = await env.issues() as [Issue];
+      assertEquals(again.number, issue.number);
+      assertStringIncludes(
+        again.body,
+        "\n- Severity (cargo audit CVSS vector): none given by the advisory\n",
+      );
+    }),
+});
+
+Deno.test({
+  name:
     "Issue #5717: a repeated observation keeps the one issue unchanged and files no second",
   fn: () =>
     withTrack(async (env) => {
