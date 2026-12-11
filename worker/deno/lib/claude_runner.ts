@@ -26,7 +26,7 @@ import { agentPreFlightCommands } from "./agent_pre_flight.ts";
 import type { CiCargoScan } from "./ci_cargo_checks.ts";
 import { installPrePushHook, type PrePushHook } from "./pre_push_hook.ts";
 import { runGitCommand } from "./git_timeout.ts";
-import type { EnvLookup } from "./env_lookup.ts";
+import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
 import { buildCacheEnvForCheckout } from "./ephemeral_build_cache.ts";
 import {
   babysitterDipWaitWithin,
@@ -262,6 +262,8 @@ export type {
   ClaudeExecutionResult,
   TimeoutDiagnostics,
 } from "./claude_executor.ts";
+import { provisionAgentGhCredential } from "./agent_run_credential.ts";
+import { claimedIssueGuard } from "./claimed_issue_guard.ts";
 import { spawnGh, withRunScopedGhToken } from "./gh_spawn.ts";
 import { redactedLineTail } from "./redacted_text.ts";
 
@@ -1681,6 +1683,15 @@ async function runClaudeWithTimeoutBody(
   let guestMemoryFloorKill: Promise<void> | undefined;
   let tagSweep: Promise<void> | undefined;
   let ghGuard: GhGuardShim | undefined;
+  // The run's own GitHub credentials (Issue #5879), stopped in `finally` so
+  // its tokens are revoked when the agent exits or is cancelled.
+  let agentGhCredential:
+    | {
+      readonly tokenFile: string;
+      readonly readTokenFile: string;
+      stop(): Promise<void>;
+    }
+    | undefined;
   let prePushHook: PrePushHook | undefined;
   // The provider's per-run settings file (Issue #5341), removed in `finally`.
   let runSettings: AgentRunSettings | undefined;
@@ -1764,9 +1775,38 @@ async function runClaudeWithTimeoutBody(
     // use outside the run's scope (Issue #1391) — reached only the worker's
     // direct `gh` calls; the agent's went through the shim with the ambient,
     // installation-wide credential, leaving the component most exposed to
-    // prompt injection with the argv check as its only backstop. Overlaid
-    // onto the SANITISED environment, never rebuilt from the worker's own.
-    const baseEnv = await withRunScopedGhToken(sanitisedEnv);
+    // prompt injection with the argv check as its only backstop. A claimed-
+    // issue run with a configured GitHub App gets its own single-repository,
+    // permission-capped token, refreshed in place (Issue #5879), and launching
+    // fails closed if that token cannot be minted. Every other run keeps the
+    // allowlist-scoped overlay onto the SANITISED environment, never rebuilt
+    // from the worker's own.
+    const appEnv: EnvLookup = options.env ?? processEnvLookup;
+    const warnSink = (m: string) => (logger?.warn(m) ?? console.error(m));
+    const credentialOutcome = await provisionAgentGhCredential({
+      baseEnv: sanitisedEnv,
+      repository: claimedIssueGuard()?.repo,
+      appConfig: {
+        appId: appEnv("GITHUB_APP_ID"),
+        installationId: appEnv("GITHUB_APP_INSTALLATION_ID"),
+        privateKeyPath: appEnv("GITHUB_APP_PRIVATE_KEY_PATH"),
+      },
+      warn: warnSink,
+    });
+    if (credentialOutcome.kind === "failed") {
+      return {
+        ok: false,
+        error: new Error(
+          `Refused to start the agent: ${credentialOutcome.reason}`,
+        ),
+      };
+    }
+    if (credentialOutcome.kind === "provisioned") {
+      agentGhCredential = credentialOutcome;
+    }
+    const baseEnv = credentialOutcome.kind === "provisioned"
+      ? credentialOutcome.env
+      : await withRunScopedGhToken(sanitisedEnv);
     // Keep the agent's build artefacts off the persistent work volume
     // (Issue #2247). Where the runtime refuses to trim that volume, every
     // block a `cargo build` writes inside it is allocated on the host for
@@ -1800,8 +1840,10 @@ async function runClaudeWithTimeoutBody(
     // containment at all.
     const shimOutcome = await prepareGhGuardShim(
       baseEnv,
-      (m) => (logger?.warn(m) ?? console.error(m)),
+      warnSink,
       options.env,
+      agentGhCredential?.tokenFile,
+      agentGhCredential?.readTokenFile,
     );
     if (shimOutcome.status === "blocked") {
       return {
@@ -3541,6 +3583,21 @@ async function runClaudeWithTimeoutBody(
     transcript?.close();
     // The shim directory is per-spawn — remove it once the child has exited.
     if (ghGuard) await ghGuard.cleanup();
+    // Revoke the run's own GitHub token once the agent has exited (Issue #5879).
+    // A failed stop is logged, never a reason to fail the run.
+    if (agentGhCredential) {
+      try {
+        await agentGhCredential.stop();
+      } catch (error) {
+        logger?.warn(
+          `agent GitHub credential: the run's token could not be revoked cleanly: ${
+            redactSecrets(
+              error instanceof Error ? error.message : String(error),
+            )
+          }`,
+        );
+      }
+    }
     if (prePushHook) await prePushHook.cleanup();
     // The settings file is per-run too (Issue #5341). A failed removal is
     // logged, never a reason to fail the run.

@@ -31,6 +31,26 @@ import { fetchWithTimeout } from "./subprocess_timeout.ts";
 /** Timeout for GitHub API fetch calls: 30 seconds. */
 const GITHUB_API_TIMEOUT_MS = 30_000;
 
+/** Headers GitHub's REST API expects on every call (Accept and API version). */
+export const GITHUB_API_HEADERS: Readonly<Record<string, string>> = {
+  Accept: "application/vnd.github+json",
+  "X-GitHub-Api-Version": "2022-11-28",
+};
+
+/**
+ * Send one request to GitHub. The timeout applies only to the real `fetch`; an
+ * injected function is called as given.
+ */
+export function githubApiRequest(
+  fetchFn: FetchFn,
+  url: string,
+  init: RequestInit,
+): Promise<Response> {
+  return fetchFn === globalThis.fetch
+    ? fetchWithTimeout(url, init, GITHUB_API_TIMEOUT_MS)
+    : fetchFn(url, init);
+}
+
 /** Max characters of a token-exchange error body kept in the thrown message. */
 const TOKEN_EXCHANGE_ERROR_BODY_LIMIT = 400;
 
@@ -221,7 +241,11 @@ export async function generateAppJWT(
  *   would then mint the full-permission token.
  * @returns Token string, expiry timestamp, and the permissions GitHub granted
  *   the token (Issue #2892: callers that need specific scopes check these
- *   rather than discovering a gap only when a later API call is refused)
+ *   rather than discovering a gap only when a later API call is refused).
+ *   `repositories` is the `full_name` (`owner/repo`) of each repository GitHub
+ *   reports the token reaches (Issue #5879). It is present only when the
+ *   response carries a `repositories` array, so callers that must confirm a
+ *   single-repository scope check it and refuse when it is absent.
  * @throws Error when the repository or permission scope is present but empty,
  *   or holds a malformed slug
  */
@@ -232,7 +256,12 @@ export async function getInstallationToken(
   repositories: RepositoryScope = undefined,
   permissions?: Readonly<Record<string, string>>,
 ): Promise<
-  { token: string; expiresAt: Date; permissions?: Record<string, string> }
+  {
+    token: string;
+    expiresAt: Date;
+    permissions?: Record<string, string>;
+    repositories?: string[];
+  }
 > {
   if (!installationId || installationId.trim() === "") {
     throw new Error("installationId must not be empty");
@@ -243,8 +272,7 @@ export async function getInstallationToken(
 
   const headers: Record<string, string> = {
     Authorization: `Bearer ${jwt}`,
-    Accept: "application/vnd.github+json",
-    "X-GitHub-Api-Version": "2022-11-28",
+    ...GITHUB_API_HEADERS,
   };
 
   // A caller that asked for a scope but named no repository wants a token that
@@ -283,9 +311,7 @@ export async function getInstallationToken(
     ...(body === undefined ? {} : { body }),
   };
 
-  const response = fetchFn === globalThis.fetch
-    ? await fetchWithTimeout(url, fetchInit, GITHUB_API_TIMEOUT_MS)
-    : await fetchFn(url, fetchInit);
+  const response = await githubApiRequest(fetchFn, url, fetchInit);
 
   if (response.status !== 201) {
     const body = await response.text();
@@ -307,12 +333,41 @@ export async function getInstallationToken(
     );
   }
 
+  // Issue #5879: the repositories the token reaches, by `full_name`. Included
+  // only when GitHub sent the array, so existing callers see the same shape.
+  // A malformed entry is refused rather than dropped: a shorter list could pass
+  // a single-repository check that the full response would fail.
+  let reachedRepositories: string[] | undefined;
+  if (data.repositories !== undefined) {
+    if (!Array.isArray(data.repositories)) {
+      throw new Error(
+        "GitHub API response has a non-array repositories field in installation token exchange",
+      );
+    }
+    reachedRepositories = data.repositories.map(
+      (repo: unknown, index: number): string => {
+        const fullName = repo !== null && typeof repo === "object"
+          ? (repo as { full_name?: unknown }).full_name
+          : undefined;
+        if (typeof fullName !== "string") {
+          throw new Error(
+            `GitHub API response has no string repositories[${index}].full_name in installation token exchange`,
+          );
+        }
+        return fullName;
+      },
+    );
+  }
+
   return {
     token: data.token,
     expiresAt: new Date(data.expires_at),
     permissions: data.permissions && typeof data.permissions === "object"
       ? data.permissions
       : undefined,
+    ...(reachedRepositories === undefined
+      ? {}
+      : { repositories: reachedRepositories }),
   };
 }
 

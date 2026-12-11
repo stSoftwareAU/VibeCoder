@@ -8,7 +8,10 @@
  */
 
 import { assert, assertEquals } from "@std/assert";
-import { classifyCodingFailure } from "../lib/coding_failure_ladder.ts";
+import {
+  classifyCodingFailure,
+  planCodingFailure,
+} from "../lib/coding_failure_ladder.ts";
 import {
   DEADLINE_BOUND_TIMEOUT_MARKER,
   detectFailureCategory,
@@ -21,6 +24,10 @@ import {
   WORKER_GATE_MARKERS,
   workerGateCategoryOf,
 } from "../lib/failure_diagnosis.ts";
+// Read through the namespace so this file still loads against a
+// `failure_diagnosis.ts` without the marker, and the #5879 tests fail by name
+// there rather than the whole file failing to link.
+import * as failureDiagnosis from "../lib/failure_diagnosis.ts";
 import { detectHostFault } from "../lib/host_fault.ts";
 import {
   releaseHostFaultFailureLabels,
@@ -339,6 +346,83 @@ Deno.test("WORKER_GATE_MARKERS - the lookup-failed marker is deliberately not re
   assertEquals(
     detectFailureCategory(`${PRE_PUSH_LOOKUP_FAILED_MARKER}: x`),
     "push_failure",
+  );
+});
+
+const MINT_CAUSE =
+  "could not mint a GitHub token scoped to o/r. Cause: GitHub returned 403: " +
+  "You have exceeded a secondary rate limit; request timed out. TypeError: x";
+
+const { AGENT_GH_TOKEN_MINT_FAILED_MARKER } = failureDiagnosis;
+
+/** A transient cause (GitHub 5xx) and a permanent one (App not installed). */
+const MINT_REFUSALS = (): readonly string[] => [
+  `${AGENT_GH_TOKEN_MINT_FAILED_MARKER} ${MINT_CAUSE}`,
+  `${AGENT_GH_TOKEN_MINT_FAILED_MARKER} could not mint a GitHub token ` +
+  "scoped to o/r. Cause: GitHub returned 503: Service Unavailable",
+  `${AGENT_GH_TOKEN_MINT_FAILED_MARKER} could not mint a GitHub token ` +
+  "scoped to o/r. Cause: GitHub returned 422: There is at least one " +
+  "repository that does not exist or is not accessible to the parent " +
+  "installation.",
+  // Issue #5879 review — production classifies the refusal behind the
+  // orchestrator's prefixes, so those forms must classify identically.
+  `Claude execution failed: ${AGENT_GH_TOKEN_MINT_FAILED_MARKER} ${MINT_CAUSE}`,
+  `Claude execution failed: executor call failed after 1 attempt(s): ` +
+  `${AGENT_GH_TOKEN_MINT_FAILED_MARKER} ${MINT_CAUSE}`,
+];
+
+Deno.test("AGENT_GH_TOKEN_MINT_FAILED_MARKER - a refused mint is internal_error, not the rate limit or timeout its quoted cause names (Issue #5879)", () => {
+  assertEquals(workerGateCategoryOf(AGENT_GH_TOKEN_MINT_FAILED_MARKER), null);
+  for (const reason of MINT_REFUSALS()) {
+    assertEquals(detectFailureCategory(reason), "internal_error", reason);
+  }
+  // Control: the same quoted cause without the worker-written marker is
+  // classified by the free-text rules.
+  assertEquals(detectFailureCategory(MINT_CAUSE), "timeout");
+});
+
+Deno.test("AGENT_GH_TOKEN_MINT_FAILED_MARKER - a refused mint is retried in-process and never recorded as a workflow-scope refusal (Issue #5879)", async () => {
+  for (const reason of MINT_REFUSALS()) {
+    const decision = classifyCodingFailure(reason);
+    assertEquals(decision.category, "internal_error", reason);
+    // `token-scope` is what records the 30-day per-host workflow-scope
+    // refusal and feeds the fleet park (run_core_production_deps.ts).
+    assert(decision.failureClass !== "token-scope", reason);
+    // The quoted secondary rate limit cannot steer it to a laddered class.
+    assertEquals(decision.failureClass, "worker-crash", reason);
+    assertEquals(decision.disposition, "transient", reason);
+    const plan = planCodingFailure({
+      success: false,
+      expectedSkip: false,
+      reason,
+    });
+    assert(plan.decision?.failureClass !== "token-scope", reason);
+    assertEquals(plan.applyLadder, false, reason);
+    // A transient cause (5xx, timeout) gets the bounded in-process retry.
+    const phaseState = state();
+    assertEquals(
+      await shouldRetryInfrastructureFailure(
+        "execute",
+        reason,
+        phaseState,
+        logger,
+        { backoffMs: 0 },
+      ),
+      true,
+      reason,
+    );
+    assertEquals(phaseState.infraRetryCounts?.execute, 1, reason);
+  }
+  // Control: a real workflow-scope refusal is still never retried in-process.
+  assertEquals(
+    await shouldRetryInfrastructureFailure(
+      "completion",
+      "x",
+      state(),
+      logger,
+      { backoffMs: 0, category: "token_scope" },
+    ),
+    false,
   );
 });
 

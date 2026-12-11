@@ -565,6 +565,11 @@ export const VIBE_ENV_REGISTRY: Readonly<Record<string, VibeEnvEntry>> = {
       "per-spawn tag the runner sets in each agent child's environment so the " +
       "leftover reaper can find processes the agent left running (Issue #4815)",
   },
+  VIBE_AGENT_GH_TOKEN_FILE: {
+    role: "launch_plumbing",
+    note:
+      "path of the per-run 0600 file holding the agent's current write token (its read token lives in a sibling file read only by the credential helper), set in each agent child's environment (Issue #5879)",
+  },
 
   // ---------------------------------------------------------------------------
   // Test, debug and setup switches, deliberately environment
