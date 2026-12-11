@@ -32,8 +32,22 @@ the continued retry and the serialised expiry removal. The credential tests now
 wait for a whole attempt (both files and the in-memory pair) before asserting,
 which removes write-before-read races that made them fail intermittently.
 
-The launch-boundary isolation of the App key and `hosts.yml`, live 403 evidence
-and a containment-harness run are not in this PR. Part of #5879.
+The existing containment harness,
+`worker/deno/tests/credential_isolation_5849_test.ts`, now also runs the
+per-run tokens through production provisioning (`provisionAgentGhCredential`
+over the `buildClaudeChildEnv` child environment), using synthetic credentials
+and a fake GitHub. It checks four things. The write mint names exactly the
+claimed repository, within the issue-role ceiling. The read mint has no
+repository list and only read permissions. The environment handed to the agent,
+spawned as `env`, holds the write token. It holds no value of the broad
+`hosts.yml` credential, the read token, the App signing key or the key path,
+although `GH_CONFIG_DIR` still names the staged `hosts.yml`. The token files
+are 0600 in a 0700 directory.
+R11 and `docs/CONTAINMENT.md` record this evidence and what it does not cover.
+
+This PR does not keep the App key or `hosts.yml` away from the agent's uid.
+It has no live 403 evidence and no containment run per runtime or provider.
+Part of #5879.
 
 ## Spec
 
@@ -137,13 +151,15 @@ this follows up.
   cannot read broad credentials or App key; its write token targets exactly the
   issue's repository, its read token carries only read permissions (no write
   permission on any repository), and role permissions are capped — evidence:
+  `worker/deno/tests/credential_isolation_5849_test.ts::"Issue #5879: through the containment harness, a claimed-issue agent child holds only the per-run write token for exactly its repository, its read token is read-only, and neither the broad gh credential nor the App key reaches it"`,
   `worker/deno/tests/agent_run_credential_spawn_5879_test.ts`,
   `worker/deno/tests/gh_guard_shim_test.ts` (merged in #5885) — reviewer:
-  partial — reason: scope, caps and per-path routing were delivered by #5885.
-  The App key and staged `hosts.yml` stay readable to the agent's uid (R11).
-  There is no fixture or live test of a 403 on another repository's push, and no
-  real clone/fetch, PR operation or workflow edit through the run tokens. This
-  PR does not change this criterion.
+  partial — reason: the token clauses are now evidenced through production
+  provisioning with synthetic credentials: exact-repository write mint within
+  the role ceiling, read-only read mint with no repository list, and no broad
+  credential, read-token or App-key value in the agent's environment. The
+  staged `hosts.yml` and the App key stay readable on disk to the agent's uid
+  (R11). No container is started, and there is no live 403.
 - **met** — Fake clock + controlled token endpoint: one uninterrupted
   long-running agent performs successful git and gh operations across at least
   two token expirations/rotations; exercise expiry, transient failure, revoked
@@ -158,11 +174,13 @@ this follows up.
 - **partial** — Existing supported container runtimes and providers continue to
   function; use existing containment test harness, no parallel architecture.
   Update THREAT-MODEL R11, CONTAINMENT and authentication docs — evidence:
-  `docs/THREAT-MODEL.md`, `docs/CONTAINMENT.md`, `SECURITY.md` — reviewer:
-  partial — reason: the docs describe the continued retry and keep R9 and R11
-  open. The containment harness
-  (`worker/deno/tests/credential_isolation_5849_test.ts`) does not yet exercise
-  the per-run tokens, and there is no per-runtime run.
+  `worker/deno/tests/credential_isolation_5849_test.ts` (the existing harness,
+  with its shared fixtures), `docs/THREAT-MODEL.md`, `docs/CONTAINMENT.md`,
+  `SECURITY.md` — reviewer: partial — reason: the per-run tokens are now in the
+  existing harness, with no parallel architecture, and R11, CONTAINMENT and
+  SECURITY.md are updated. The test uses only the Claude child environment and
+  starts no container, so nothing shows that every runtime and provider still
+  works.
 - **met** — Keep changes minimal, reviewable and deployable; no human-supervised
   acceptance step — evidence: `worker/deno/lib/agent_run_credential.ts` —
   reviewer: met
@@ -227,6 +245,15 @@ this follows up.
     on non-Windows hosts.
   - `stop()` cancels the continued retry: nothing is pending, and nothing is
     minted once GitHub recovers.
+- New in the containment harness
+  `worker/deno/tests/credential_isolation_5849_test.ts`:
+  `"Issue #5879: through the containment harness, a claimed-issue agent child holds only the per-run write token for exactly its repository, its read token is read-only, and neither the broad gh credential nor the App key reaches it"`.
+  It was red-checked against two production mutations, each restored
+  afterwards. With the read ceiling's `contents` raised to `write`, it fails
+  with "read token asked for contents". With provisioning leaving the
+  existing `GH_TOKEN` in place, it fails at the `GH_TOKEN` equality. Head:
+  `deno test -A` on that file plus `containment_docs_test.ts` and
+  `agent_run_credential_spawn_5879_test.ts` passed 21 of 21.
 - Edited expectation in
   `worker/deno/tests/agent_run_credential_probe_5879_test.ts` ("a revoked token
   whose every refresh attempt fails…"):
@@ -245,18 +272,22 @@ this follows up.
   `deno test
   -A` on the 5879, probe, spawn and `gh_guard_shim` files passed 82
   of 82, three times in a row.
-- `./quality.sh < /dev/null` was run on the final code head (`2b8520871c`):
-  `Result: PASSED (with skipped checks)`, exit 0, including `deno tests`,
-  `deno lint`, `deno type check`, `deno fmt`, markdownlint and semgrep. Skipped
-  for missing local tooling: config integration (no `.config.json`) and checkov.
-  The only later commit edits this summary.
+- `./quality.sh < /dev/null` was run on `2b8520871c`, before the harness test
+  was added: `Result: PASSED (with skipped checks)`, exit 0, including
+  `deno tests`, `deno lint`, `deno type check`, `deno fmt`, markdownlint and
+  semgrep. Skipped for missing local tooling: config integration (no
+  `.config.json`) and checkov. For the harness-test commit, only the following
+  were run locally: `deno lint`, `deno check` and `deno fmt --check` on the test
+  file, and markdownlint on the two docs. All passed. The worker re-runs the
+  quality gate on the final head.
 
 Not done or not checked:
 
 - Uid separation of the App key and `hosts.yml`.
 - A fixture or live 403 for another repository's push, and real git or gh
   operations through the run tokens.
-- A containment-harness run across runtimes and providers.
+- A containment run per runtime and provider. The harness test above starts no
+  container.
 - The repository-ID target.
 - A 401 retry on the agent's own call.
 - #5861 coordination.

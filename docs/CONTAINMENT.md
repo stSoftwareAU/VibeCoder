@@ -272,7 +272,13 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   only by the 5-minute check, so its calls fail with 401 for up to 5 minutes
   until it is replaced; the agent's failed call is not retried. Live
   verification against disposable GitHub repositories has not been done; the
-  evidence is fixture tests. R11 stays open, and R9 (provider credentials) is
+  evidence is fixture tests. The containment harness
+  (`worker/deno/tests/credential_isolation_5849_test.ts`) drives the per-run
+  tokens through production provisioning with synthetic credentials. The
+  environment handed to the agent holds the write token. It holds no value of
+  the staged credential, the read token or the App signing key, although
+  `GH_CONFIG_DIR` still names the staged `hosts.yml`. The harness starts no
+  container and was not run per runtime or provider. R11 stays open, and R9 (provider credentials) is
   not addressed by this and stays open.
 
 ## The container root filesystem is read-only
