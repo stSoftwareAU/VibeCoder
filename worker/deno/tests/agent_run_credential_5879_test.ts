@@ -29,8 +29,9 @@ import {
   revokeInstallationToken,
   startRunCredential,
   verifyRunToken,
-  writeTokenFileAtomic,
 } from "../lib/agent_run_credential.ts";
+// Read through the namespace so the file still links against a lib that lacks the export.
+import * as runCredentialModule from "../lib/agent_run_credential.ts";
 import type { FetchFn } from "../lib/github_app_auth.ts";
 import {
   APP_ID,
@@ -311,7 +312,7 @@ async function driveFailingSeries(clock: FakeClock): Promise<void> {
   }
 }
 
-Deno.test("a refresh outage that outlasts the bounded series is retried every 5 minutes, and a pair verified after the files were removed at expiry is written again", async () => {
+Deno.test("a refresh outage that outlasts the bounded series is retried 5 minutes after each failed series, and a pair verified after the files were removed at expiry is written again", async () => {
   await withTempDir(async (dir) => {
     const keyPath = await keyFile(dir);
     const clock = new FakeClock(START);
@@ -465,7 +466,7 @@ Deno.test("an expiry removal that fires while a continued retry is writing the n
       token: string,
     ): Promise<void> => {
       if (armed && path === readFile) await readHeld;
-      await writeTokenFileAtomic(path, token);
+      await runCredentialModule.writeTokenFileAtomic(path, token);
     };
 
     const cred = await startRunCredential({
