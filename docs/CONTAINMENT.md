@@ -221,9 +221,12 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   `GH_TOKEN` from the original environment cannot shadow a refreshed token.
 - **What the write token can reach.** The claimed issue's repository only, with
   permissions capped at the role ceiling and intersected with what the
-  installation holds. It is what `gh` uses, so an issue/PR operation or a git
-  push outside that repository is refused by GitHub itself with 403 — the
-  token does not reach anywhere else.
+  installation holds. The ceiling follows the run's role: a question,
+  planning or grill-me run gets `issues: write` and read elsewhere (no push,
+  no workflow edits, no pull request), and every other run gets the
+  issue-role ceiling with `workflows: write`. It is what `gh` uses, so an
+  issue/PR operation or a git push outside that repository is refused by
+  GitHub itself with 403 — the token does not reach anywhere else.
 - **What the read token can reach.** Every repository in the installation,
   with `contents: read`, `metadata: read` and `issues: read` only — no write
   permission on any repository, and never narrowed to a repository list. Git
