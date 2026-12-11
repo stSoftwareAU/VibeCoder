@@ -3,10 +3,11 @@
   "chunk": "top-up-5879",
   "title": "top-up: security review of the single-repository agent run credential",
   "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5879",
-  "definition": "modules added for the security review of the per-run, single-repository, permission-capped and refreshed GitHub installation token for the coding agent (issue #5879): agent_run_credential.ts",
+  "definition": "modules added for the security review of the per-run, single-repository, permission-capped and refreshed GitHub installation token for the coding agent (issue #5879): agent_run_credential.ts, agent_run_target.ts",
   "status": "claimed",
   "sweptAt": "c6c89d8b82ead870e3b40be1ae48cab2755c9415",
   "paths": [
-    "worker/deno/lib/agent_run_credential.ts"
+    "worker/deno/lib/agent_run_credential.ts",
+    "worker/deno/lib/agent_run_target.ts"
   ]
 }

@@ -471,6 +471,15 @@ const ELAPSED_BOUND =
 export const SUBPROCESS_TIMING_TEST_FILES: ReadonlyMap<string, string> =
   new Map([
     [
+      "tests/agent_run_credential_transport_5879_test.ts",
+      "Issue #5879: a long-running bash agent drives real git over a child " +
+      "`git http-backend` server and the gh shim across token rotations; each " +
+      "step waits on that subprocess round trip with a bounded event-loop " +
+      "settle. `deno task test:unit` measured the three cases at 2.79s, " +
+      "1.74s and 1.68s, so they are slow on purpose and must not contend " +
+      "with parallel workers. Keep every assertion in the serial pass.",
+    ],
+    [
       "tests/capability_security_eval_container_test.ts",
       "spawns a real fake container runtime and races it against a 250ms " +
       "execution timeout; the pre-push gate's --parallel pass failed " +

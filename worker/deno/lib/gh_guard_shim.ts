@@ -110,6 +110,7 @@ import {
 import { posixSingleQuote as shellQuote } from "./shell_quote.ts";
 import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
 import { type ClaimedIssue, claimedIssueGuard } from "./claimed_issue_guard.ts";
+import { agentRunTargetRepository } from "./agent_run_target.ts";
 
 /**
  * `gh` target variables the wrapper always clears (Issue #3866).
@@ -804,7 +805,7 @@ export async function installGhGuardShim(
  *   empty. Absent, the caller's token variables are left alone.
  * @param readTokenFile - Absolute path of the run's read-token file (Issue
  *   #5879). With `tokenFile` set, the wrapper answers git's credential helper
- *   per path: the write token for the claimed issue's repository, the read
+ *   per path: the write token for the run's target repository, the read
  *   token for every other repository.
  * @returns The install outcome — the caller must refuse to spawn the agent on
  *   a `blocked` verdict (Issue #3869).
@@ -818,6 +819,9 @@ export function prepareGhGuardShim(
 ): Promise<GhGuardShimOutcome> {
   noteAgentAllowlistSnapshot();
   const claimedIssue = claimedIssueGuard();
+  // Issue #5879 — the run's single target repository (the claim, or the one
+  // repository an idle-task scan seeded), for git-credential routing.
+  const targetRepository = agentRunTargetRepository();
   return installGhGuardShim({
     baseEnv,
     active: isWriteRepoAllowlistActive(),
@@ -828,6 +832,6 @@ export function prepareGhGuardShim(
     ...(env ? { env } : {}),
     ...(tokenFile !== undefined ? { tokenFile } : {}),
     ...(readTokenFile !== undefined ? { readTokenFile } : {}),
-    ...(claimedIssue?.repo ? { targetRepository: claimedIssue.repo } : {}),
+    ...(targetRepository ? { targetRepository } : {}),
   });
 }

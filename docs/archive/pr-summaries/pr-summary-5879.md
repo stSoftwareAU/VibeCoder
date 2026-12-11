@@ -1,52 +1,42 @@
-# PR Summary — Issue #5879: keep renewing the agent token pair after a failed refresh series
+# PR Summary — Issue #5879: per-run token pair for single-repository runs with no claimed issue
 
 ## Summary
 
-PR #5885 (merged) gave each claimed-issue agent run a verified write/read GitHub
-App token pair, refreshed 15 minutes before expiry with bounded retries at 30 s,
-60 s and 120 s. After that one series failed, `RunCredential` warned, removed
-the token files when the pair expired, and never tried again. A GitHub outage of
-about four minutes around T+45 therefore left a long-running agent with no
-GitHub credential for the rest of its run (finding posted on the issue from the
-PR #5885 review).
+PRs #5885 and #5910 (both merged) give the coding agent a verified write/read
+GitHub App token pair that is refreshed in place. Before this PR, the pair was
+provisioned only when a claimed issue was seeded: `claude_runner.ts` passed
+`claimedIssueGuard()?.repo`, and `prepareGhGuardShim` routed git credentials
+only by the claim. An idle-task scan seeds its write allowlist with one
+repository (`idle_task_claim_handler.ts`) but claims no issue. Its agent
+therefore kept the Issue #1423 allowlist-scoped token. That token has no
+permission cap, no read/write split and no refresh, which falls short of the
+issue's "before launching any LLM, issue a short-lived installation token for
+exactly the target repository".
 
-This PR, in `worker/deno/lib/agent_run_credential.ts`:
+This PR adds one owner for the run's target, `agentRunTargetRepository()` in
+`worker/deno/lib/agent_run_target.ts`:
 
-- **Keeps renewing.** A failed series still warns
-  (`[SECURITY] [AGENT_GH_TOKEN_REFRESH_FAILED]`) and still schedules the
-  fail-closed removal (at expiry, or at once for a revoked token). It now also
-  schedules another bounded series 5 minutes after the failed one ends
-  (`#scheduleContinuedRetry`, reusing the refresh timer), repeating until the
-  run stops. A pair that verifies is written at once, also after the files were
-  removed. The verification is unchanged: exactly one repository, and never
-  wider than the first token. The warning now says when the worker tries again.
-- **Serialises the expiry removal with refresh writes.** The expiry removal and
-  an attempt's file writes and state update share one promise chain
-  (`#serialFiles`). The removal acts only while the pair it was scheduled for is
-  still held, so a pair written as the old one expires is never deleted.
-- **Cancels on stop.** `stop()` and the probe's revoked path clear the continued
-  retry, because it reuses the refresh timer.
+- The claimed issue's repository, when a claim is seeded.
+- Otherwise, when the worker seeded the write allowlist with exactly one
+  repository, that repository in the casing it was registered in. The new
+  `listAllowedWriteReposAsRegistered()` in `write_repo_allowlist.ts` supplies
+  that casing.
+- Otherwise there is no target, and the caller keeps its existing path.
 
-`SECURITY.md`, `docs/CONTAINMENT.md` and `docs/THREAT-MODEL.md` (R11) describe
-the continued retry and the serialised expiry removal. The credential tests now
-wait for a whole attempt (both files and the in-memory pair) before asserting,
-which removes write-before-read races that made them fail intermittently.
+Both call sites now use it: the mint in `claude_runner.ts`, and the
+`targetRepository` for git-credential routing in `prepareGhGuardShim`
+(`gh_guard_shim.ts`). Fail-closed minting, refresh, probe, continued retry and
+revoke-on-exit apply unchanged.
 
-The existing containment harness,
-`worker/deno/tests/credential_isolation_5849_test.ts`, now also runs the per-run
-tokens through production provisioning (`provisionAgentGhCredential` over the
-`buildClaudeChildEnv` child environment), using synthetic credentials and a fake
-GitHub. It checks four things. The write mint names exactly the claimed
-repository, within the issue-role ceiling. The read mint has no repository list
-and only read permissions. The environment handed to the agent, spawned as
-`env`, holds the write token. It holds no value of the broad `hosts.yml`
-credential, the read token, the App signing key or the key path, although
-`GH_CONFIG_DIR` still names the staged `hosts.yml`. The token files are 0600 in
-a 0700 directory. R11 and `docs/CONTAINMENT.md` record this evidence and what it
-does not cover.
+`SECURITY.md`, `docs/CONTAINMENT.md` and `docs/THREAT-MODEL.md` (R11) define the
+widened scope. A run with no single target keeps the allowlist-scoped token.
 
-This PR does not keep the App key or `hosts.yml` away from the agent's uid. It
-has no live 403 evidence and no containment run per runtime or provider.
+A new transport test,
+`worker/deno/tests/agent_run_credential_transport_5879_test.ts`, drives real git
+and an API call through the `gh` shim against a local GitHub that checks every
+token. The fixture is `tests/support/token_checking_github_server.ts`. One
+unrestarted agent makes these calls across two rotations. The fixture refuses
+expired, revoked and out-of-scope tokens. R11 and CONTAINMENT cite the test.
 
 Part of #5879.
 
@@ -54,95 +44,87 @@ Part of #5879.
 
 ### Intent and Rationale
 
-- The owner requires renewal that "must work while the same LLM process remains
-  alive, without restarting it". One bounded series that gives up 11 minutes
-  before expiry breaks that after a short outage, so each series stays bounded
-  and is repeated at a capped interval.
-- Reusing `#refreshTimer` for the continued retry means `stop()` and the probe's
-  revoked path cancel it with no new cancellation code.
+- The owner wants the per-run token "before launching any LLM". An idle-task
+  scan is an LLM run with exactly one trusted target, so it now gets the same
+  pair.
+- The target is taken from state the trusted worker seeded (the claim or the
+  allowlist), never from agent output. That keeps the issue's rule "never derive
+  authority from agent output, issue text or a mutable git remote".
 
 ### Essential Design Decisions
 
-- **Fail closed is unchanged.** While no verified pair arrives, the files are
-  still removed at expiry (at once for a revoked token), and the shim refuses
-  with `[AGENT_GH_TOKEN_UNAVAILABLE]`. Nothing falls back to a wider or ambient
-  credential.
-- **Series repeat until the run stops.** Each series is bounded (one attempt and
-  three retries), and series start 5 minutes after each failed one. On a
-  permanent failure such as a 422, this means four mint requests and one
-  redacted warning per cycle of about 8.5 minutes for the life of the run. This
-  is accepted as the cost of recovering without operator interaction.
-- **Only the expiry removal is serialised.** The revoked-at-once removal runs at
-  the end of the only in-flight series, and `stop()` is covered by the existing
-  `#stopped` re-check after the writes. Neither can race a write.
-- `continuedRetryIntervalMs` (option) and `writeTokenFile` (dependency) follow
-  the existing `retryDelaysMs`/`probeIntervalMs` seam pattern. Production passes
-  neither, so it gets 5 minutes and the production `writeTokenFileAtomic`.
+- One owner for the rule: the mint and the credential routing both call
+  `agentRunTargetRepository()`, so they cannot disagree about the target.
+- Only the seeded `allowed` set counts. Pinned heartbeat repositories and
+  token-scoped read grants are never a target. More than one allowed repository
+  means there is no target, so the target is never guessed from a list.
+- The registered casing is used because the shim compares the git path byte for
+  byte. A lower-cased key would hand a mixed-case repository the read token for
+  its own pushes.
+- The issue names the write target's source as "the trusted issue record". For
+  an idle-task scan there is no issue record for the scanned repository, so the
+  worker's seeded allowlist (set from the claimed wrapper's repository) is used
+  as the equivalent trusted source.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: unverified — reviewed main@1012d6583b17 — since
+- Intent revalidation: unverified — reviewed main@393ad0259b4f — since
   2026-12-09T07:07:21Z (issue opened) — NOT verified: `hosts.yml` is named
   without a directory and is not a file at the root of main, so it was not
-  checked. **Classification: partially superseded**: PR #5885 (merge commit
-  `1012d6583`) delivered the token pair, verification, per-path routing,
-  refresh, probe and revoke-on-exit. This PR implements part of the remainder.
-  The worker's check was unverified. The only commit on main touching the
-  credential files since the issue opened is #5885 itself, which is this issue's
-  own PR.
-- The defect was reported in an issue comment by the PR reviewer account
-  (untrusted author). It was confirmed by reading `#runSeries` on main and by
-  the red runs below.
-- This branch was resumed after a host-disk park. Its WIP checkpoint commit and
-  `docs/archive/handover/issue-5879.md` were written by the worker.
+  checked. **Classification: partially superseded** by this issue's own merged
+  PRs #5885 (`1012d6583`) and #5910 (`393ad0259`). Those deliver the token pair,
+  verification, routing, refresh, probe, continued retry and revoke-on-exit.
+  This PR implements part of the remainder.
+- The worker's check was unverified, so I listed commits myself with
+  `gh api …/commits?sha=main&since=2026-12-09T07:07:21Z&path=…`:
+  - `INTENT.md`: none.
+  - `agent_run_credential.ts` and `github_app_auth.ts`: only #5885 and #5910.
+  - `docs/THREAT-MODEL.md`: those two, plus #5894 and #5902 (Issue #5849, the
+    verification work). Neither contradicts this issue.
+- The babysitter strips `GITHUB_APP_*` from its own environment
+  (`startBabysitterAppAuth`). Whether a babysitter repair run reaches this path
+  with an App configured was not traced.
 
 ## Evidence
 
 Backend, tests and documentation only — no UI files.
 
 ```mermaid
-stateDiagram-v2
-    [*] --> Held: verified pair written
-    Held --> Series: expiry − 15 min
-    Series --> Held: a pair verifies (files rewritten)
-    Series --> Waiting: 4 attempts fail → warn, schedule removal
-    Waiting --> Series: 5 min after the failed series
-    Waiting --> NoFiles: expiry (serialised with writes; skipped if a newer pair is held)
-    NoFiles --> Series: 5 min after the failed series
-    Held --> [*]: stop() revokes every token
-    Waiting --> [*]: stop() cancels the retry
-    NoFiles --> [*]: stop()
+flowchart LR
+    C{claimed issue seeded?} -- yes --> T[target = claim repo]
+    C -- no --> A{write allowlist active<br/>with exactly one repo?}
+    A -- yes --> S[target = that repo, registered casing]
+    A -- no --> N[no target: allowlist-scoped token, as before]
+    T --> M[mint write+read pair, fail closed]
+    S --> M
+    M --> R[shim: write token for target path, read token elsewhere]
 ```
 
 **Security-fix evidence:**
 
 - Regression test:
-  `worker/deno/tests/agent_run_credential_5879_test.ts::a refresh outage that outlasts the bounded series is retried 5 minutes after each failed series, and a pair verified after the files were removed at expiry is written again`.
-  With the base branch's `worker/deno/lib/agent_run_credential.ts` restored
-  (`deno test --no-check`), it fails at
-  `tests/agent_run_credential_5879_test.ts:315`. The base warning lacks "The
-  worker tries again in 5 minutes…", and the base schedules no further series,
-  so the files are never rewritten. At the head it passes.
-- Also red on the base lib, green at the head:
-  - `…::an outage that ends before expiry is ridden out by the continued retry: the pair is rewritten and not removed at T+60, and the warning says the worker tries again`
-  - `…::an expiry removal that fires while a continued retry is writing the new pair leaves the new pair's files in place`
-  - `worker/deno/tests/agent_run_credential_5879_test.ts::"stop() after a failed series cancels the continued retry: no mint follows once GitHub recovers, and nothing is left pending"`
-  - `worker/deno/tests/agent_run_credential_probe_5879_test.ts::"a revoked token whose every refresh attempt fails is removed at once after the retries, with no probe left pending and only the continued retry scheduled"`
-  - On the base lib: 5 failed, 33 passed in the two files.
-- The race test was also observed failing at the head with only the
-  serialisation removed (the seam kept). The write-token file was `undefined`
-  instead of `"ghs_test_3\n"`.
+  `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::a run with no claimed issue whose write allowlist holds exactly one repository (an idle-task scan) spawns the agent with the same write/read token pair for that repository (Issue #5879)`.
+  I restored the base branch's `claude_runner.ts`, `gh_guard_shim.ts` and
+  `write_repo_allowlist.ts` and ran it with `deno test -A --no-check`. It failed
+  at `tests/agent_run_credential_spawn_5879_test.ts:231`: no pair was minted
+  (`gh.minted.length` was 0, expected 2). At the head it passes.
+- Also red on the base production files, green at the head:
+  - `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::"a single-repository run with no claimed issue whose token cannot be minted is refused with AGENT_GH_TOKEN_MINT_FAILED, and the agent never starts (Issue #5879)"`.
+    On base the agent started.
+  - `worker/deno/tests/gh_guard_shim_test.ts::gh-guard-shim - a run with no claimed issue whose write allowlist holds one repository routes git's credential by path through prepareGhGuardShim: the write token for that repository, the read token for any other (Issue #5879)`.
+    On base there was no target, so no routing block was rendered.
+  - On base: 3 failed and 45 passed in the two files.
 - **The original trigger is closed, with no trivial bypass.** The trigger was a
-  failed refresh series that left nothing scheduled. Every exit of `#runSeries`
-  through exhaustion now calls `#scheduleContinuedRetry()`, which returns early
-  only once the credential has stopped. Only `stop()`, or the probe's revoked
-  path (which starts a replacement series at once), clears the timer. Every
-  rewritten pair passes `verifyRunToken`, with the first token's permissions as
-  the ceiling, so recovery cannot widen the token.
+  single-target run with no claim launching the agent with an uncapped,
+  unrefreshed token. Both the mint and the routing now read the target from
+  `agentRunTargetRepository()`. That function returns the seeded single
+  repository whenever no claim exists. Runs with several allowed repositories
+  still get no target, as before, and are not widened. A mint failure on the new
+  path refuses to launch, with no fallback to the older token.
 
 Issue numbers cited as provenance: #5879: Isolate each LLM run with a
-single-repository GitHub App token and automatic renewal; #5885: the merged PR
-this follows up.
+single-repository GitHub App token and automatic renewal; #1423, the
+allowlist-scoped agent token that runs with no target keep.
 
 ## Acceptance Criteria
 
@@ -152,155 +134,162 @@ this follows up.
   cannot read broad credentials or App key; its write token targets exactly the
   issue's repository, its read token carries only read permissions (no write
   permission on any repository), and role permissions are capped — evidence:
-  `worker/deno/tests/credential_isolation_5849_test.ts::"Issue #5879: through the containment harness, a claimed-issue agent child holds only the per-run write token for exactly its repository, its read token is read-only, and neither the broad gh credential nor the App key reaches it"`,
   `worker/deno/tests/agent_run_credential_spawn_5879_test.ts`,
-  `worker/deno/tests/gh_guard_shim_test.ts` (merged in #5885) — reviewer:
-  partial — reason: the token clauses are now evidenced through production
-  provisioning with synthetic credentials: exact-repository write mint within
-  the role ceiling, read-only read mint with no repository list, and no broad
-  credential, read-token or App-key value in the agent's environment. The staged
-  `hosts.yml` and the App key stay readable on disk to the agent's uid (R11). No
-  container is started, and there is no live 403.
-- **partial** — Fake clock + controlled token endpoint: one uninterrupted
+  `worker/deno/tests/gh_guard_shim_test.ts`,
+  `worker/deno/tests/credential_isolation_5849_test.ts`,
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts` — reviewer:
+  partial — reason: token scoping and routing are fixture-tested for
+  claimed-issue runs and now for single-repository scans. Still missing:
+  - The staged `hosts.yml` and the App key are readable by the agent's uid
+    (R11). The containment boundary covers the environment only.
+  - There is no live 403 evidence. A fixture-transport 403 now exists: the
+    transport test's fixture refuses a push to another repository with the read
+    token. That 403 comes from fixture logic, not from GitHub.
+  - `workflows: write` is in the single role ceiling for every run.
+  - A run with no single target keeps the Issue #1423 token.
+- **met** — Fake clock + controlled token endpoint: one uninterrupted
   long-running agent performs successful git and gh operations across at least
   two token expirations/rotations; exercise expiry, transient failure, revoked
   token, concurrent runs, cancellation/cleanup, and fail-closed permanent
   failure — evidence:
-  `worker/deno/tests/agent_run_credential_5879_test.ts::a refresh outage that outlasts the bounded series is retried 5 minutes after each failed series, and a pair verified after the files were removed at expiry is written again`,
-  `worker/deno/tests/agent_run_credential_5879_test.ts::an expiry removal that fires while a continued retry is writing the new pair leaves the new pair's files in place`,
-  `worker/deno/tests/agent_run_credential_5879_test.ts::stop() after a failed series cancels the continued retry: no mint follows once GitHub recovers, and nothing is left pending`,
-  plus the #5885 rotation, transient, revoked, concurrent and wider-token tests
-  in the same files and `worker/deno/tests/gh_guard_shim_test.ts` — reviewer:
-  partial — reason: evidenced at the credential level with the fake clock and
-  `FakeGitHub`: expiry, transient failure, revoked token, concurrent runs,
-  cancellation and cleanup, fail-closed permanent failure, and, in
-  `gh_guard_shim_test.ts`, one unrestarted agent whose every `gh` call and
-  `git credential` request is handed the current token across two rotations.
-  Not evidenced: no git transport or `gh` API call is made with a renewed token
-  against a fixture that checks expiry, repository and permissions. That test's
-  `gh` is a stub that prints `GH_TOKEN`, its git step is `git credential fill`,
-  and it injects the mint functions instead of using the controlled token
-  endpoint.
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::one uninterrupted agent clones, pushes and calls the API with each renewed token pair across two expirations, then fails closed once the run stops (Issue #5879)`,
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::a revoked token is refused at the transport until the probe replaces it, a transient refresh failure is retried, and a permanent one fails closed at expiry with no fallback (Issue #5879)`,
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::two concurrent runs for different repositories each push only to their own, rotate independently, and stopping one leaves the other working (Issue #5879)`,
+  plus the state-machine tests in
+  `worker/deno/tests/agent_run_credential_5879_test.ts` and
+  `worker/deno/tests/agent_run_credential_probe_5879_test.ts` — reviewer: met —
+  reason: the reviewer read the assertions. Real `git` runs over smart HTTP
+  (`git http-backend`), and `gh` calls go through the production shim. Tokens
+  come from the production minters under a fake clock. The fixture gives 401 to
+  an expired, revoked or unknown token and 403 to an out-of-scope one. The same
+  agent PID is checked across two rotations. Reviewer caveats:
+  - The `gh` behind the shim is a curl stub, because the shim re-asserts
+    `GH_HOST`.
+  - The test's git config is not host-scoped, so it does not exercise the
+    production config.
 - **partial** — Existing supported container runtimes and providers continue to
   function; use existing containment test harness, no parallel architecture.
   Update THREAT-MODEL R11, CONTAINMENT and authentication docs — evidence:
-  `worker/deno/tests/credential_isolation_5849_test.ts` (the existing harness,
-  with its shared fixtures), `docs/THREAT-MODEL.md`, `docs/CONTAINMENT.md`,
-  `SECURITY.md` — reviewer: partial — reason: the per-run tokens are now in the
-  existing harness, with no parallel architecture, and R11, CONTAINMENT and
-  SECURITY.md are updated. The test uses only the Claude child environment and
-  starts no container, so nothing shows that every runtime and provider still
-  works.
+  `docs/THREAT-MODEL.md`, `docs/CONTAINMENT.md`, `SECURITY.md` — reviewer:
+  partial — reason: the docs now state the widened scope and cite the transport
+  test. Nothing was run per runtime or provider, and the harness starts no
+  container. This host has no Docker, Podman or Apple container runtime.
 - **met** — Keep changes minimal, reviewable and deployable; no human-supervised
-  acceptance step — evidence: `worker/deno/lib/agent_run_credential.ts` —
-  reviewer: met
-- **unrequested** — the `continuedRetryIntervalMs` option, the `writeTokenFile`
-  dependency and the export of `writeTokenFileAtomic` — reviewer: unrequested —
-  reason: test seams following the existing `retryDelaysMs`/`probeIntervalMs`
-  pattern. Production passes neither, so it uses the 5-minute default and the
-  real writer, and the race test delegates to that writer.
-- **unrequested** — `#probeIntervalPhrase` generalised to `#minutesPhrase` —
-  reviewer: unrequested — reason: the new warning needs the same
-  minutes-as-words phrase. The probe warning text is unchanged.
-- **unrequested** — widened `settle` conditions in existing credential tests —
-  reviewer: unrequested — reason: those tests waited only for the write file, so
-  they failed intermittently in the same files this PR changes. An earlier
-  attempt on this issue stopped at the pre-push unit gate.
+  acceptance step — evidence: `worker/deno/lib/agent_run_target.ts` — reviewer:
+  met
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — doc prose said another series starts "every 5 minutes"; the
-  code waits 5 minutes after each failed series ends — evidence:
-  `docs/THREAT-MODEL.md:269` — reason: fixed in this diff. `SECURITY.md`,
-  `docs/CONTAINMENT.md`, the module header and the test name now say "5 minutes
-  after each failed one".
-- **violation** — the probe test's `[5 * MINUTE]` expectation could not tell a
-  leftover probe timer from the retry, because both intervals were 5 minutes —
-  evidence: `worker/deno/tests/agent_run_credential_probe_5879_test.ts:298` —
-  reason: fixed in this diff. The test sets
-  `continuedRetryIntervalMs: 7 * MINUTE` and asserts `[7 * MINUTE]`. A stale
-  comment below it was corrected.
-- **violation** — the stop test read `pendingCount()` only after advancing an
-  hour, so an uncancelled timer would already have fired — evidence:
-  `worker/deno/tests/agent_run_credential_5879_test.ts:535` — reason: fixed in
-  this diff. It now asserts `pendingCount() === 0` straight after `stop()`.
-- **violation** — comments and R11 claimed every removal was serialised with
-  writes; only the expiry removal is — evidence:
-  `worker/deno/lib/agent_run_credential.ts:455` — reason: fixed in this diff.
-  The wording is scoped to the expiry removal in the lib comments and
-  `docs/THREAT-MODEL.md`.
-- **violation** — the earlier PR's summary at this path no longer matched the
-  head — evidence: `docs/archive/pr-summaries/pr-summary-5879.md:1` — reason:
-  fixed in this diff. The summary is replaced, not appended to.
-- **clean** — Review-enforced rules checked: dummy and "how" tests, a new test
-  must go red without its change, a test must be able to fail on the wrong
-  input, check where you insert, named tests exist, issue-number provenance, a
-  new case re-reads the text it reaches (all three warning tails), DRY and
-  over-engineering. Also clean: Australian English, fail loud (the chain never
-  rejects), secret redaction on every warning, per-test temp directories, a fake
-  clock with no wall-clock sleeps, no persisted shape changed.
+- **violation** — new `lib/` module not claimed by a sweep slice — evidence:
+  `worker/deno/lib/agent_run_target.ts:1` — reason: fixed in this diff.
+  `docs/audits/lib-sweep-coverage/top-up-5879.json` now lists it, and
+  `deno task check:manifests` passes.
+- **violation** — the PR summary still described the earlier PR and listed "Runs
+  with no claimed issue" as not done — evidence:
+  `worker/deno/lib/claude_runner.ts:1789` — reason: fixed in this diff. This
+  summary replaces it.
+- **violation** — Unit test "Fast" budget: a suite that spawns real subprocesses
+  must be declared. The transport suite spawns a server, `git http-backend`,
+  bash and curl, and measured 2.79 s, 1.74 s and 1.68 s — evidence:
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts:187` — reason:
+  fixed in this diff. The file is declared in `SUBPROCESS_TIMING_TEST_FILES`
+  (`worker/deno/lib/parallel_unsafe_test_manifest.ts`) with its measurement, and
+  `deno task check:manifests` passes.
+- **violation** — Never let a unit test inherit the host's state. The agent's
+  environment was copied from `Deno.env.toObject()`, and the shim read the
+  process environment and audit journal — evidence:
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts:534` — reason:
+  fixed in this diff. The environment is built from nothing, and the shim gets
+  `env`, `record` and `makeTempDir` seams under the test's own temp directory.
+- **violation** — A test must be able to fail on the wrong input. The "no
+  credential offered" checks passed on an empty request log, and `cred` was not
+  stopped if the shim install threw — evidence:
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts:916` — reason:
+  fixed in this diff. `assertOnlyUnauthenticated` requires at least one request,
+  and `startRun` stops the credential on a throw.
+- **clean** — Transport suite and its doc edits (second reviewer pass): no
+  wall-clock sleeps, and no environment mutation or literal `/tmp`. Fixtures are
+  discriminating, with paired 401/403 and allowed cases. Every production member
+  used has a production caller. Resources are closed in `finally`, the docs
+  match the test, and the spelling is Australian English.
+- **clean** — Review-enforced rules checked:
+  - Nothing exists only for a test (`listAllowedWriteReposAsRegistered` has a
+    production caller).
+  - No dummy or "how" tests.
+  - Check where you insert.
+  - A named test exists.
+  - Issue-number provenance.
+
+  Also clean:
+  - One owner per rule, and the replaced wiring was deleted.
+  - Fail closed with no ambient fallback.
+  - Discriminating fixtures (mixed-case slug, two-repository negative, distinct
+    tokens).
+  - Per-test temp directories and no environment mutation.
+  - Australian English.
+
+  The `optional` notes were not chased: the duplicated casing lookup and doc
+  comment, "claimed-issue run" wording outside the defining sections, and the
+  `ignore` lines with no reason.
 
 ## Test Plan
 
-- New in `worker/deno/tests/agent_run_credential_5879_test.ts`:
-  - Outage through expiry, then recovery: the files are removed at T+60 and
-    rewritten with `ghs_test_3`/`ghs_test_4` at the next continued retry.
-  - Outage that ends before expiry: the pair is rewritten at T+53.5 and not
-    removed at T+60, and the warning says when the worker tries again.
-  - Race: the expiry removal fires while the read file of a new pair is being
-    written through the injected writer, which delegates to the production
-    `writeTokenFileAtomic`. Both new files survive, and the write file is 0600
-    on non-Windows hosts.
-  - `stop()` cancels the continued retry: nothing is pending, and nothing is
-    minted once GitHub recovers.
-- New in the containment harness
-  `worker/deno/tests/credential_isolation_5849_test.ts`:
-  `"Issue #5879: through the containment harness, a claimed-issue agent child holds only the per-run write token for exactly its repository, its read token is read-only, and neither the broad gh credential nor the App key reaches it"`.
-  It was red-checked against two production mutations, each restored afterwards.
-  With the read ceiling's `contents` raised to `write`, it fails with "read
-  token asked for contents". With provisioning leaving the existing `GH_TOKEN`
-  in place, it fails at the `GH_TOKEN` equality. Head: `deno test -A` on that
-  file plus `containment_docs_test.ts` and
-  `agent_run_credential_spawn_5879_test.ts` passed 21 of 21.
-- Edited expectation in
-  `worker/deno/tests/agent_run_credential_probe_5879_test.ts` ("a revoked token
-  whose every refresh attempt fails…"):
-  - Obsolete: `pendingCount() === 0` encoded the give-up the issue's renewal
-    requirement rules out ("Renewal must work while the same LLM process remains
-    alive").
-  - Kept: the at-once removal, the warnings, no re-probe and no double revoke.
-  - Now asserted: exactly the 7-minute continued retry is pending.
-- Widened settles, with no assertion removed: "one uninterrupted credential
-  rotates…" and "transient refresh failure…" in the 5879 file; "a token the
-  probe finds revoked…" and both `provisionAgentGhCredential` probe tests in the
-  probe file. Each now waits for both files and the in-memory pair, or the next
-  refresh timer, before asserting.
-- Red on the base lib (`deno test --no-check`): the five tests named under
-  Evidence failed, and the other 33 in the two files passed. Head:
-  `deno test
-  -A` on the 5879, probe, spawn and `gh_guard_shim` files passed 82
-  of 82, three times in a row.
-- `./quality.sh < /dev/null` was run on `2b8520871c`, before the harness test
-  was added: `Result: PASSED (with skipped checks)`, exit 0, including
-  `deno tests`, `deno lint`, `deno type check`, `deno fmt`, markdownlint and
-  semgrep. Skipped for missing local tooling: config integration (no
-  `.config.json`) and checkov. For the harness-test commit, only the following
-  were run locally: `deno lint`, `deno check` and `deno fmt --check` on the test
-  file, and markdownlint on the two docs. All passed. The worker re-runs the
-  quality gate on the final head.
+- New in `worker/deno/tests/agent_run_credential_spawn_5879_test.ts`, each run
+  through the real `runClaudeWithTimeout`:
+  - One seeded repository with no claim (`acme/Target`, mixed case): the pair is
+    minted, the write mint asks for `["Target"]`, the read mint has no
+    repository list, and both are revoked on exit.
+  - Two seeded repositories: no per-run pair is minted. This test is expected
+    green on base; it pins that a list is never turned into a target.
+  - One seeded repository whose mint fails with 422: the run is refused with
+    `AGENT_GH_TOKEN_MINT_FAILED` and the stub never runs.
+- New in `worker/deno/tests/gh_guard_shim_test.ts`: through the real
+  `prepareGhGuardShim`, with `Acme/Target` seeded and no claim,
+  `gh auth git-credential get` answers the write token for `Acme/Target.git` and
+  the read token for `Acme/Other.git`.
+- New in `worker/deno/tests/agent_run_credential_transport_5879_test.ts`, with
+  `tests/support/token_checking_github_server.ts` (a child process granted only
+  `--allow-net=127.0.0.1` and `--allow-run=<git-http-backend>`):
+  - Rotation: clone, push and API calls with each of three pairs, and 401 for
+    each old pair after it expires.
+  - Scope: 403 for a push to another repository with the read token, and for an
+    API read of another repository with the write token.
+  - Stop: everything is revoked, and the next step fails closed with
+    `AGENT_GH_TOKEN_UNAVAILABLE`.
+  - Revoked token: the probe replaces it.
+  - Transient 502: the 30 s retry succeeds.
+  - Permanent failure: fails closed at expiry.
+  - Two concurrent runs, each confined to its own repository.
+  - The caller's `GH_TOKEN` (`ghs_stale_broad`) never reaches the fixture.
+  - Run:
+    `deno task test tests/agent_run_credential_transport_5879_test.ts < /dev/null`
+    gives 3 passed, 0 failed. It is declared in `SUBPROCESS_TIMING_TEST_FILES`,
+    so it runs in the serial pass and is exempt from the 1 s unit budget. This
+    test was not red-checked against base production code: it adds no production
+    change, so it pins behaviour that #5885 and #5910 delivered.
+- No existing test's expectation was edited. The spawn test file's header
+  comment was reworded to cover the allowlist-only tests.
+- Red on the base production files: 3 failed and 45 passed in the two files.
+- At the head, `./quality.sh < /dev/null` was run on `9470f41dd`: exit 0,
+  `Result: PASSED (with skipped checks)`. That includes deno tests, lint, type
+  check, fmt, markdownlint, semgrep and gitleaks. Config integration (no
+  `.config.json`) and checkov were skipped for missing local tooling.
 
 Not done or not checked:
 
-- Uid separation of the App key and `hosts.yml`.
-- A fixture or live 403 for another repository's push, and real git or gh
-  operations through the run tokens.
-- A containment run per runtime and provider. The harness test above starts no
-  container.
+- The App key and `hosts.yml` remain readable by the agent's uid.
+- No live 403 from GitHub for a push to another repository. The transport test
+  has only the fixture's 403.
+- The real `gh` binary against the transport fixture. The stub behind the shim
+  makes the call with the token the shim hands it.
+- No containment run per runtime or provider.
 - The repository-ID target.
+- `workflows: write` gated by role.
 - A 401 retry on the agent's own call.
 - #5861 coordination.
-- Runs with no claimed issue.
-
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
+- Runs with several allowed repositories or none.
+- Whether babysitter repair runs reach this path with an App configured.
+- The shim's git path match is case-sensitive. A remote URL whose casing differs
+  from the registered slug gets the read token and fails closed.
