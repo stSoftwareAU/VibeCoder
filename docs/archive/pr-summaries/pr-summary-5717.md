@@ -279,8 +279,9 @@ stateDiagram-v2
   the two track suites, `workflow_definitions_test.ts` and
   `workflow_template_audit_conformance_test.ts`.
 - `./quality.sh < /dev/null` passed (with skipped checks: config integration and
-  checkov) on the head before the fix availability date commit. It was not
-  re-run on this head; the worker re-runs it after this pass.
+  checkov) on `9072dabf9`, after the merge of main. On that merged head the
+  two track suites, `workflow_definitions_test.ts` and
+  `workflow_template_audit_conformance_test.ts` pass 161 of 161.
 
 Not done: criteria 2, 3 and 4 remain partial (criterion 1 is met). No fleet repo or Deno/Rust
 demonstration was recorded, and no remediation deadline was introduced, because
