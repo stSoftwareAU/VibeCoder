@@ -16,10 +16,10 @@ under criterion 1 ("Migrate … reusable fleet patterns"):
 - New helper `advisoryTrackingReader(ecosystem)` produces that text. Both the
   template's jq and the detection pattern use it, so the two cannot drift. The
   rendered templates are byte-identical to before.
-- A workflow that has the audit command but not the tracking job is now
-  classed partial. The next workflow sync raises its existing partial-match
-  issue in that repository, carrying the current template. A workflow built
-  from the template stays present.
+- A workflow that has the audit command but not the tracking job is now classed
+  partial. The next workflow sync raises its existing partial-match issue in
+  that repository, carrying the current template. A workflow built from the
+  template stays present.
 - Each ecosystem has its own pattern, so one ecosystem's template never
   satisfies the other spec's tracking group.
 - An open workflow-sync request for these specs now stays open until the
@@ -36,14 +36,14 @@ The criteria stay partial (see below). Part of #5717.
 
 - The Migration section recorded that no fleet repository was offered the
   current template. Adding a detection group reuses workflow sync's existing
-  partial-match issue, which already carries the template. A separate spec
-  would have filed a second audit workflow request beside the existing one.
+  partial-match issue, which already carries the template. A separate spec would
+  have filed a second audit workflow request beside the existing one.
 
 ### Essential Design Decisions
 
-- The tracking pattern is the marker reader inside the jq. It is not the
-  marker name, because the template's YAML comment also names the marker, and
-  a comment must not count as a tracking job.
+- The tracking pattern is the marker reader inside the jq. It is not the marker
+  name, because the template's YAML comment also names the marker, and a comment
+  must not count as a tracking job.
 - Each ecosystem has its own pattern. The auditor matches every file against
   every spec, and the cargo template's comments mention `npm audit`. A shared
   pattern would have made `npm-audit` present from `cargo-audit.yml` alone.
@@ -51,22 +51,23 @@ The criteria stay partial (see below). Part of #5717.
   the audit capability. That still holds: the alternatives stay one OR group.
   Only the new tracking group is reported missing.
 - Known limits, left as they are:
-  - The auditor scores each file separately, so an audit command and a
-    tracking job in two different files still read as partial.
-  - Workflow sync does not raise a new partial issue while a fleet-authored
-    one with the same tag exists, open or closed. A closed issue retired by a
+  - The auditor scores each file separately, so an audit command and a tracking
+    job in two different files still read as partial.
+  - Workflow sync does not raise a new partial issue while a fleet-authored one
+    with the same tag exists, open or closed. A closed issue retired by a
     trusted applicability closure is the exception, so repositories whose
     earlier partial issue was closed are not offered the template again.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@b75928f2c7c3 — since 2026-12-01T18:58:25Z (issue opened) — 8 overlapping, 0 cited by an owner, 3 delivered by this issue — INCOMPLETE.
+- Intent revalidation: review — reviewed main@b75928f2c7c3 — since
+  2026-12-01T18:58:25Z (issue opened) — 8 overlapping, 0 cited by an owner, 3
+  delivered by this issue — INCOMPLETE.
   - **Classification: partially superseded.** #5765, #5805, #5886 and the later
-    merged PRs for this issue delivered earlier parts. #5752 and #5755
-    (Issue #5751) moved minimum age to selection time. None contradicts this
-    change.
-  - The eight listed commits were checked in the previous PR for this issue.
-    The only commit main has gained since, `b75928f2c7c3` (#5913, Issue #5879),
+    merged PRs for this issue delivered earlier parts. #5752 and #5755 (Issue
+    #5751) moved minimum age to selection time. None contradicts this change.
+  - The eight listed commits were checked in the previous PR for this issue. The
+    only commit main has gained since, `b75928f2c7c3` (#5913, Issue #5879),
     touches no file this PR or the issue names; checked with `gh api`.
   - The worker did not check `notify_audit_failure.ts` or
     `quarantine_exemption.ts`. This diff touches neither.
@@ -107,8 +108,7 @@ flowchart LR
   audit workflows are now offered the current template. VibeCoder's own
   workflows were migrated earlier. Still missing:
   - A Deno fleet audit template; no Deno spec offers tracking.
-  - Nested lockfiles; the cargo and npm templates audit only the root
-    lockfile.
+  - Nested lockfiles; the cargo and npm templates audit only the root lockfile.
   - `java-dependency-check` beyond its trigger.
 - **partial** — File/reconcile one deduplicated issue per canonical upstream
   advisory and affected dependency in each affected repo, including low/medium
@@ -121,8 +121,7 @@ flowchart LR
   reason: this diff does not change it. Still missing:
   - A Deno fleet template, so "each affected repo" does not hold for Deno.
   - The exposure field.
-  - Internal-vulnerability marking and public-repo privacy in the fleet
-    bodies.
+  - Internal-vulnerability marking and public-repo privacy in the fleet bodies.
   - A remediation deadline. No canonical deadline policy is agreed, and the
     issue says not to invent one.
 - **partial** — No available fix: report and create/update tracked issue, keep
@@ -137,8 +136,8 @@ flowchart LR
   - The fleet templates do not escalate active exploitation.
   - Deno fleet repositories are not covered.
 - **partial** — Tests: repeated observations dedup, cross-feed aliases,
-  unfixable finding passes advisory qualification but files issue, newly
-  fixable promotes existing issue, deadline transition, mixed fixable/unfixable
+  unfixable finding passes advisory qualification but files issue, newly fixable
+  promotes existing issue, deadline transition, mixed fixable/unfixable
   findings, unaffected versions, malformed/empty/unavailable feed, no stale
   results, PR unchanged-lock check required, concurrent filing, safe
   permissions, no duplicate post-merge validation. Retain SAST/secrets
@@ -147,10 +146,10 @@ flowchart LR
   blocking current AutoTrader deployment recovery. — evidence:
   `docs/ADVISORY-LIFECYCLE.md` (`## Migration`),
   `worker/deno/tests/purge_stale_workflow_issues_test.ts::purge - a cargo-audit request stays open for an older cargo audit workflow and closes for the current template (Issue #5717)`
-  — reviewer: partial — reason: the migration path is now documented and
-  tested. Still missing:
-  - A demonstration on a representative Deno/Rust fleet repository, which
-    needs writes to another repository, outside this run's `gh` scope.
+  — reviewer: partial — reason: the migration path is now documented and tested.
+  Still missing:
+  - A demonstration on a representative Deno/Rust fleet repository, which needs
+    writes to another repository, outside this run's `gh` scope.
   - A deadline-transition test, which needs an agreed deadline policy.
 
 ## Standards Review
@@ -158,8 +157,8 @@ flowchart LR
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
 - **violation** — A test must be able to fail on the wrong input: the shared
-  tracking pattern let one ecosystem's template satisfy the other spec, and
-  only single-ecosystem fixtures were tested — evidence:
+  tracking pattern let one ecosystem's template satisfy the other spec, and only
+  single-ecosystem fixtures were tested — evidence:
   `worker/deno/lib/workflow_definitions.ts` — reason: fixed in this diff
   (per-ecosystem `advisoryTrackingReader`, plus two Rust+Node tests that failed
   on the first commit).
@@ -168,16 +167,16 @@ flowchart LR
   fleet-author and retired-closure conditions — evidence:
   `docs/ADVISORY-LIFECYCLE.md` — reason: fixed in this diff (reworded from
   `issueExistsByTag`).
-- **violation** — Changing what a shared helper finds changes every caller:
-  the stale-request purge and the allowed-actions list had no test under the
-  new result — evidence: `worker/deno/lib/workflow_definitions.ts` — reason:
-  fixed in this diff:
+- **violation** — Changing what a shared helper finds changes every caller: the
+  stale-request purge and the allowed-actions list had no test under the new
+  result — evidence: `worker/deno/lib/workflow_definitions.ts` — reason: fixed
+  in this diff:
   - Purge: new test in `worker/deno/tests/purge_stale_workflow_issues_test.ts`,
     red on base.
-  - Allowed actions: covered by the existing test "a partial spec's
-    third-party action is included alongside the missing specs' (Issue
-    #4448)". A cargo-audit-specific test cannot discriminate, because its
-    references are shared with the other Rust specs.
+  - Allowed actions: covered by the existing test "a partial spec's third-party
+    action is included alongside the missing specs' (Issue #4448)". A
+    cargo-audit-specific test cannot discriminate, because its references are
+    shared with the other Rust specs.
 - **clean** — The reviewer checked these and found them compliant:
   - Edited expectations still go red without their code.
   - New tests drive `auditRepoWorkflows`, `issueBodyPartial` and
@@ -203,9 +202,9 @@ flowchart LR
     cargo-audit partial body lists audit detected, tracking missing and the
     track job".
   - `worker/deno/tests/purge_stale_workflow_issues_test.ts`: "purge - a
-    cargo-audit request stays open for an older cargo audit workflow and
-    closes for the current template". Observed red with base
-    `workflow_definitions.ts` restored.
+    cargo-audit request stays open for an older cargo audit workflow and closes
+    for the current template". Observed red with base `workflow_definitions.ts`
+    restored.
 - Edited existing tests:
   - "workflow_auditor - … `cargo audit` CLI satisfies the audit capability …"
     (#1578) and "regression #1579 - `cargo audit` in security.yml satisfies the
@@ -216,24 +215,26 @@ flowchart LR
       asserted by `missingGroups` equalling exactly the tracking group, which
       fails if the alternatives split into AND groups.
   - "workflow_auditor - all workflows present for Rust repo": its CLI-only
-    fixture is replaced by the current template. The `present 6 / partial 0 /
-    missing 0` assertions are unchanged. The CLI alternative stays covered by
-    the #1578 test.
+    fixture is replaced by the current template. The
+    `present 6 / partial 0 /
+    missing 0` assertions are unchanged. The CLI
+    alternative stays covered by the #1578 test.
   - `worker/deno/tests/workflow_definitions_test.ts` "alternative-implementation
     specs use a single OR group": expects 2 groups for `cargo-audit`. The loop
     checking that the alternatives are in group 0 is kept.
 - Results:
-  - The ten touched or related suites passed on head `4734dc24e5` (384 passed,
-    0 failed): the auditor, alternative-groups, definitions, workflow sync,
-    purge, sync-actions, audit-conformance, and the cargo and npm template and
-    track suites.
-  - `timeout 1500 ./quality.sh < /dev/null` on `4734dc24e5`: exit 0, PASSED
-    with skipped checks. Config integration and Checkov were skipped because
-    their tooling is not installed here.
+  - The ten touched or related suites passed on head `4734dc24e5` (384 passed, 0
+    failed): the auditor, alternative-groups, definitions, workflow sync, purge,
+    sync-actions, audit-conformance, and the cargo and npm template and track
+    suites.
+  - `timeout 1500 ./quality.sh < /dev/null` on `4734dc24e5`: exit 0, PASSED with
+    skipped checks. Config integration and Checkov were skipped because their
+    tooling is not installed here.
   - `deno task pr-summary-check --base main --labels top-priority,failed-once`:
     0 blocked, 0 not checked.
 
 Not done:
+
 - No Deno fleet template.
 - No nested-lockfile inventory.
 - No exposure, privacy or internal marking in the fleet bodies.
