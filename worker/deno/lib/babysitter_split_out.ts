@@ -155,7 +155,10 @@ export async function fileSplitOutIssues(
   // seam covers every call the filing makes.
   const ensureLabel = deps.ensureLabel ??
     ((r: string) =>
-      ensureIdleTaskLabel(r, { ghCommandFn: deps.gh, cacheDir: deps.cacheDir }));
+      ensureIdleTaskLabel(r, {
+        ghCommandFn: deps.gh,
+        cacheDir: deps.cacheDir,
+      }));
   const filed: FiledSplitOut[] = [];
   let labelReady = false;
 
