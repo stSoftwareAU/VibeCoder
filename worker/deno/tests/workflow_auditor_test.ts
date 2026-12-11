@@ -2395,9 +2395,38 @@ jobs:
     result.value.present.some((m) => m.spec.id === "npm-audit"),
     false,
   );
+  const npmPartial = result.value.partial.find((p) =>
+    p.spec.id === "npm-audit"
+  );
+  assertEquals(npmPartial?.missingGroups, [[NPM_TRACKING_PATTERN]]);
+  // The partial issue must name the older npm workflow, not the cargo
+  // template, so the offer reaches the file that lacks the tracking job.
+  assertEquals(npmPartial?.foundIn, "npm-audit.yml");
+});
+
+Deno.test("workflow_auditor - the current cargo template alone leaves npm-audit MISSING, not partial (Issue #5717)", async () => {
+  const result = await auditRepoWorkflows(
+    "owner/repo",
+    makeLanguages(["Rust", "Node"]),
+    {
+      runCommand: workflowFilesRunner({
+        "cargo-audit.yml": templateOf("cargo-audit"),
+      }),
+    },
+  );
+  assertEquals(result.ok, true);
+  if (!result.ok) return;
   assertEquals(
-    result.value.partial.find((p) => p.spec.id === "npm-audit")?.missingGroups,
-    [[NPM_TRACKING_PATTERN]],
+    result.value.present.some((m) => m.spec.id === "cargo-audit"),
+    true,
+  );
+  assertEquals(
+    result.value.missing.some((s) => s.id === "npm-audit"),
+    true,
+  );
+  assertEquals(
+    result.value.partial.some((p) => p.spec.id === "npm-audit"),
+    false,
   );
 });
 

@@ -677,17 +677,16 @@ ${CHECKOUT_NO_CREDENTIALS}
           toolchain: stable
       - run: cargo install --locked cargo-audit --version ${CARGO_AUDIT_VERSION}
       # A pull request fails only on advisory exposure the base branch does
-      # not already have, at every severity: a new advisory, package version,
-      # install location, production or development scope, dependency path, or
-      # package npm reports as exposed through a vulnerable dependency.
+      # not already have, at every severity: a new advisory, crate version,
+      # crate source, or dependency edge on a path to a vulnerable crate.
       # Exposure unchanged from the base, or reduced, passes as existing
       # exposure, and a failed or unreadable scan fails (Issue #5717).
-      # A scheduled run runs plain npm audit at high severity, as before.
-      # Exposure is keyed per finding by GHSA id, package, the version the
-      # lockfile records, the install location npm reports, the scope (prod or
-      # dev, from the lockfile) and each dependent that resolves to that
-      # location, so promoting a vulnerable package from development to
-      # production, or adding a dependent of an installed one, is new exposure.
+      # A scheduled run, or a repository with no committed Cargo.lock, runs
+      # plain cargo audit and reports every finding.
+      # Exposure is keyed per finding by advisory id, crate, the version and
+      # source the lockfile records, and each dependency edge on a path to the
+      # crate, so adding a new path to an already-vulnerable crate is new
+      # exposure.
       - name: Audit dependencies
         env:
           EVENT_NAME: \${{ github.event_name }}
