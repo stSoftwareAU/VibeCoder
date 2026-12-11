@@ -245,13 +245,11 @@ this follows up.
   `deno test
   -A` on the 5879, probe, spawn and `gh_guard_shim` files passed 82
   of 82, three times in a row.
-- `./quality.sh < /dev/null` was run after the race fix and the docs fixes:
-  `Result: PASSED (with skipped checks)`, exit 0. Skipped for missing local
-  tooling: config integration (no `.config.json`) and checkov. The commits after
-  that run change only comments, one R11 parenthetical, a test name and a test
-  import. They were checked with `deno fmt`, `deno lint`, `deno check`,
-  markdownlint, `tests/threat_model_docs_test.ts` and the 5879 test file, all
-  passing.
+- `./quality.sh < /dev/null` was run on the final code head (`2b8520871c`):
+  `Result: PASSED (with skipped checks)`, exit 0, including `deno tests`,
+  `deno lint`, `deno type check`, `deno fmt`, markdownlint and semgrep. Skipped
+  for missing local tooling: config integration (no `.config.json`) and checkov.
+  The only later commit edits this summary.
 
 Not done or not checked:
 
