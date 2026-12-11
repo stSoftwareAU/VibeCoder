@@ -1299,7 +1299,9 @@ Deno.test("issueBodyPartial - cargo-audit partial body lists audit detected, tra
   const body = issueBodyPartial(
     spec,
     "cargo-audit.yml",
-    [["vibe-advisory-track key="]],
+    [[
+      'vibe-advisory-track key=\\"(?<key>crates\\\\.io:',
+    ]],
     cataloguePinMap(),
   );
   const detected = body.indexOf("### Capabilities detected");

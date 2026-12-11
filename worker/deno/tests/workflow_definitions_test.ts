@@ -661,7 +661,7 @@ Deno.test(
       assertEquals(
         spec!.detectionPatternGroups.length,
         id === "cargo-audit" ? 2 : 1,
-        `Spec "${id}" should expose a single alternative group`,
+        `Spec "${id}" alternatives should be one OR group`,
       );
       for (const alt of expectedAlternatives) {
         assertEquals(

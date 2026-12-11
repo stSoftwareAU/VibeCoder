@@ -133,7 +133,9 @@ async function assertOnlyTrackingMissing(
   assertEquals(result.value.present.some((m) => m.spec.id === specId), false);
   assertEquals(
     result.value.partial.find((p) => p.spec.id === specId)?.missingGroups,
-    [["vibe-advisory-track key="]],
+    [[
+      'vibe-advisory-track key=\\"(?<key>crates\\\\.io:',
+    ]],
   );
 }
 

@@ -19,7 +19,10 @@ import {
 } from "../lib/workflow_definitions.ts";
 import type { RepoVisibility } from "../lib/repo_visibility.ts";
 
-const TRACKING_PATTERN = "vibe-advisory-track key=";
+// Each ecosystem's own marker reader, as rendered in its template (Issue #5717).
+const CARGO_TRACKING_PATTERN =
+  'vibe-advisory-track key=\\"(?<key>crates\\\\.io:';
+const NPM_TRACKING_PATTERN = 'vibe-advisory-track key=\\"(?<key>npm:';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -403,7 +406,7 @@ jobs:
       p.spec.id === "cargo-audit"
     );
     assertEquals(partial !== undefined, true, "cargo-audit should be partial");
-    assertEquals(partial?.missingGroups, [[TRACKING_PATTERN]]);
+    assertEquals(partial?.missingGroups, [[CARGO_TRACKING_PATTERN]]);
   },
 );
 
@@ -2341,7 +2344,7 @@ jobs:
 `;
     const r = await auditOne("Node", "npm-audit.yml", yaml, "npm-audit");
     assertEquals(r.present, false, step);
-    assertEquals(r.partial?.missingGroups, [[TRACKING_PATTERN]], step);
+    assertEquals(r.partial?.missingGroups, [[NPM_TRACKING_PATTERN]], step);
   }
 });
 
@@ -2358,5 +2361,68 @@ jobs:
 `;
   const r = await auditOne("Rust", "cargo-audit.yml", yaml, "cargo-audit");
   assertEquals(r.present, false);
-  assertEquals(r.partial?.missingGroups, [[TRACKING_PATTERN]]);
+  assertEquals(r.partial?.missingGroups, [[CARGO_TRACKING_PATTERN]]);
+});
+
+Deno.test("workflow_auditor - the current cargo template and an older npm audit workflow: only cargo-audit is PRESENT (Issue #5717)", async () => {
+  const older = `name: Audit
+on:
+  pull_request:
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm audit --audit-level=high
+`;
+  const result = await auditRepoWorkflows(
+    "owner/repo",
+    makeLanguages(["Rust", "Node"]),
+    {
+      runCommand: workflowFilesRunner({
+        "cargo-audit.yml": templateOf("cargo-audit"),
+        "npm-audit.yml": older,
+      }),
+    },
+  );
+  assertEquals(result.ok, true);
+  if (!result.ok) return;
+  assertEquals(
+    result.value.present.some((m) => m.spec.id === "cargo-audit"),
+    true,
+  );
+  assertEquals(
+    result.value.present.some((m) => m.spec.id === "npm-audit"),
+    false,
+  );
+  assertEquals(
+    result.value.partial.find((p) => p.spec.id === "npm-audit")?.missingGroups,
+    [[NPM_TRACKING_PATTERN]],
+  );
+});
+
+Deno.test("workflow_auditor - the current npm template alone leaves cargo-audit MISSING, not partial (Issue #5717)", async () => {
+  const result = await auditRepoWorkflows(
+    "owner/repo",
+    makeLanguages(["Rust", "Node"]),
+    {
+      runCommand: workflowFilesRunner({
+        "npm-audit.yml": templateOf("npm-audit"),
+      }),
+    },
+  );
+  assertEquals(result.ok, true);
+  if (!result.ok) return;
+  assertEquals(
+    result.value.present.some((m) => m.spec.id === "npm-audit"),
+    true,
+  );
+  assertEquals(
+    result.value.missing.some((s) => s.id === "cargo-audit"),
+    true,
+  );
+  assertEquals(
+    result.value.partial.some((p) => p.spec.id === "cargo-audit"),
+    false,
+  );
 });

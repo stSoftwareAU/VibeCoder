@@ -500,6 +500,17 @@ const CARGO_AUDIT_RESULT_JQ =
 const REVIEW_INTERVAL_SECONDS = DEFAULT_REVIEW_INTERVAL_HOURS * 3600;
 
 /**
+ * The ecosystem's own tracking-marker reader, exactly as it is rendered in the
+ * template's jq (for example `vibe-advisory-track key=\"(?<key>npm:`). The
+ * `track` job reads only its own ecosystem's markers, so this is also the
+ * detection pattern that tells an older audit workflow from the current one.
+ */
+function advisoryTrackingReader(ecosystem: string): string {
+  const escapedEcosystem = ecosystem.replaceAll(".", "\\\\.");
+  return `vibe-advisory-track key=\\"(?<key>${escapedEcosystem}:`;
+}
+
+/**
  * The single owner of tracking-issue reconciliation for the fleet audit
  * templates (Issue #5717). It runs in a step that has already set `issue()`,
  * `today` and a JSON array `$groups`, one element per advisory and dependency:
@@ -516,7 +527,6 @@ function advisoryTrackingIssues(
   ecosystem: string,
   promoteComment: string,
 ): string {
-  const escapedEcosystem = ecosystem.replaceAll(".", "\\\\.");
   return `          issues="$(issue list --state open --limit 1000 --json number,body,author)"
           if [ "$(printf '%s' "$issues" | jq 'length')" -ge 1000 ]; then
             echo "::error::too many open issues to find the tracking issues; no tracking issue was changed" >&2
@@ -531,7 +541,9 @@ function advisoryTrackingIssues(
                 or .author.login == "github-actions")
               | . as $i
               | ($i.body | split("\\n")[0] | rtrimstr("\\r")
-                | capture("^<!-- vibe-advisory-track key=\\"(?<key>${escapedEcosystem}:[^\\"]{0,200})\\" aliases=\\"(?<aliases>[^\\"]{0,200})\\" state=\\"(?<state>[^\\"]{0,200})\\" first-seen=\\"(?<first>[^\\"]{0,200})\\" recheck=\\"[^\\"]{0,200}\\" -->$")) as $m
+                | capture("^<!-- ${
+    advisoryTrackingReader(ecosystem)
+  }[^\\"]{0,200})\\" aliases=\\"(?<aliases>[^\\"]{0,200})\\" state=\\"(?<state>[^\\"]{0,200})\\" first-seen=\\"(?<first>[^\\"]{0,200})\\" recheck=\\"[^\\"]{0,200}\\" -->$")) as $m
               | {number: $i.number, body: $i.body, key: $m.key,
                   aliases: ($m.aliases | split(",")), state: $m.state,
                   first: $m.first,
@@ -609,10 +621,10 @@ function advisoryTrackingIssues(
 }
 
 // An older audit workflow without the template's tracking job is PARTIAL, so
-// workflow sync offers the current template (Issue #5717). The pattern matches
-// the marker written inside the rendered jq (advisoryTrackingIssues), not the
-// explanatory YAML comment.
-const ADVISORY_TRACKING_GROUP = ["vibe-advisory-track key="];
+// workflow sync offers the current template (Issue #5717). The pattern is the
+// ecosystem's own marker reader in the rendered jq (advisoryTrackingReader),
+// not the explanatory YAML comment, so one ecosystem's template never
+// satisfies the other spec's tracking group.
 const ADVISORY_TRACKING_CAPABILITY =
   "Deduplicated advisory tracking issues (the template's `track` job)";
 
@@ -624,7 +636,7 @@ const cargoAudit: WorkflowSpec = {
   triggers: ["pull_request", "schedule"],
   detectionPatternGroups: [
     ["cargo audit", "cargo-audit", "rustsec/audit-check"],
-    ADVISORY_TRACKING_GROUP,
+    [advisoryTrackingReader("crates.io")],
   ],
   capabilities: ["Cargo security audit", ADVISORY_TRACKING_CAPABILITY],
   suggestedFilename: "cargo-audit.yml",
@@ -1297,7 +1309,7 @@ const npmAudit: WorkflowSpec = {
   triggers: ["pull_request", "schedule"],
   detectionPatternGroups: [
     ["npm audit", "npm-audit", "audit-ci"],
-    ADVISORY_TRACKING_GROUP,
+    [advisoryTrackingReader("npm")],
   ],
   capabilities: ["NPM security audit", ADVISORY_TRACKING_CAPABILITY],
   suggestedFilename: "npm-audit.yml",
