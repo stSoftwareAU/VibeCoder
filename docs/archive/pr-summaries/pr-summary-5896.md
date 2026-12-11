@@ -75,7 +75,10 @@ No production code changes. Closes #5896.
 Backend tests, eval records and docs; no UI files.
 
 Issue numbers this diff adds as provenance: #5896: Merge the issue, split out
-what is found on the way: stop scope creep in review rounds. Every other number
+what is found on the way: stop scope creep in review rounds. Cited in this
+summary and the commit messages: #5908: Fix a settle race in the agent
+credential transient-refresh test (open), and PR #5909: Settle the credential
+tests on the whole token-pair write, not one file (Issue #5908) (open). Every other number
 in the eval files (#9001, #77, #11, #12, #90, #91) is fixture content.
 
 ```mermaid
