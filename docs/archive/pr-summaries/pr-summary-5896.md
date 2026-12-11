@@ -32,8 +32,8 @@ left:
   (`worker/deno/tests/agent_run_credential_5879_test.ts`,
   `worker/deno/tests/agent_run_credential_probe_5879_test.ts`) now wait for the
   whole token-pair replacement. The pre-push gate for this issue failed on that
-  race. The change carries open PR #5909's test fix (Issue #5908) unchanged, and
-  fixes one more wait that #5909 does not cover.
+  race. The change carries open PR #5909's test fix (Issue #5908, four waits)
+  unchanged, and fixes two more waits that #5909 does not cover.
 
 No production code changes. Closes #5896.
 
@@ -148,8 +148,10 @@ sequenceDiagram
   `worker/deno/tests/agent_run_credential_probe_5879_test.ts` (Issue #5879's
   tests) — reviewer: unrequested — reason: the pre-push gate for this issue
   failed on the race in `deno task test:unit`, so the PR cannot be raised
-  without it. #5909 (open, Issue #5908) carries the same fix for three waits and
-  is cherry-picked unchanged. The fourth wait is new here.
+  without it. #5909 (open, Issue #5908) carries the same fix for four waits and
+  is cherry-picked unchanged (`7bf9684d1`). The fifth and sixth waits (the
+  production-probe test and the revoked-token provisioning test in
+  `agent_run_credential_probe_5879_test.ts`) are new here.
 - **unrequested** — Fixture move from
   `worker/deno/tests/babysitter_review_verifier_4657_test.ts` to
   `worker/deno/tests/support/babysitter_verifier_fixtures.ts` — reviewer:
@@ -216,23 +218,28 @@ sequenceDiagram
   moves only. No test body, expected value or assertion changed, and no
   behaviour is obsolete.
 - Edited `worker/deno/tests/agent_run_credential_5879_test.ts` and
-  `worker/deno/tests/agent_run_credential_probe_5879_test.ts`: four `settle`
-  waits now also require the read-token file (and, in the production-probe test,
-  the credential's re-arm) before the assertions run. No assertion or expected
-  value changed. Each test still goes red without its code, because the new
-  tokens are never written without the refresh or probe. The race was observed
-  in this run's full unit suite: the production-probe test failed at `:565` on
-  `gh.revoked`, and `stop()` ran before the replacement pair was taken up.
+  `worker/deno/tests/agent_run_credential_probe_5879_test.ts`: six `settle`
+  waits now also require the read-token file (and, in the two
+  `provisionAgentGhCredential` tests that call `stop()`, the credential's
+  re-arm) before the assertions run: three in the first file, three in the
+  second. No assertion or expected value changed. Each test still goes red
+  without its code, because the new tokens are never written without the refresh
+  or probe. The race was observed in this run's full unit suite: the
+  production-probe test failed at `:565` on `gh.revoked`, and `stop()` ran
+  before the replacement pair was taken up.
+- The pre-PR verifier found the revoked-token provisioning test still settled on
+  the write-token file alone and failed it 4 of 25 runs. Its wait now matches
+  the production-probe test's.
 - From `worker/deno`, `deno test --allow-all` over the two credential test
-  files, run 8 times after the final edit: 34 passed, 0 failed each time.
+  files, run 25 times at the final test edit: 34 passed, 0 failed each time.
 - The same unit-suite run failed `runMermaidCheck - VibeCoder repo passes` on a
   `;` in this summary's sequence diagram. Fixed here.
 - From `worker/deno`, `deno test --allow-all` over the two new files, the pickup
   test and the 4657 verifier test: 37 passed, 0 failed.
-- `./quality.sh < /dev/null` on `71bad0ee58` (the last code commit; this commit
-  adds only this line): **PASSED (with skipped checks)**, including deno tests,
-  mermaid and markdownlint. Config integration and checkov were skipped on this
-  host.
+- `./quality.sh < /dev/null` on `71bad0ee58`, before the verifier's test fix:
+  **PASSED (with skipped checks)**, including deno tests, mermaid and
+  markdownlint. Config integration and checkov were skipped on this host. The
+  worker re-runs the gate on the final head.
 - `deno task pr-summary-check` on this summary: 0 gates blocked, 0 not checked.
 
 Not done: the babysitter's own repair agent was sampled once per case, and in B1
