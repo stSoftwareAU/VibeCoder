@@ -14,6 +14,7 @@ import {
   INTERNAL_SCOPE_EXCLUDES,
 } from "./deno_minimum_dependency_age.ts";
 import { pinnedAction, SEMGREP_IMAGE } from "./pinned_actions.ts";
+import { DEFAULT_REVIEW_INTERVAL_HOURS } from "./advisory_lifecycle.ts";
 
 // ---------------------------------------------------------------------------
 // Shared hardening fragments (Issue #1639)
@@ -495,6 +496,9 @@ function nonRegressionVerdict(
 const CARGO_AUDIT_RESULT_JQ =
   `(.vulnerabilities.list | type == "array") and ((.vulnerabilities.list | length > 0) == ($status == 1)) and all(.vulnerabilities.list[]; (.advisory.id | type == "string") and (.package.name | type == "string") and (.package.version | type == "string") and (.package.source == null or (.package.source | type == "string")))`;
 
+/** Seconds a deferred tracking issue waits before its review date. */
+const REVIEW_INTERVAL_SECONDS = DEFAULT_REVIEW_INTERVAL_HOURS * 3600;
+
 /**
  * The single owner of tracking-issue reconciliation for the fleet audit
  * templates (Issue #5717). It runs in a step that has already set `issue()`,
@@ -530,29 +534,41 @@ function advisoryTrackingIssues(
                 | capture("^<!-- vibe-advisory-track key=\\"(?<key>${escapedEcosystem}:[^\\"]{0,200})\\" aliases=\\"(?<aliases>[^\\"]{0,200})\\" state=\\"(?<state>[^\\"]{0,200})\\" first-seen=\\"(?<first>[^\\"]{0,200})\\" recheck=\\"[^\\"]{0,200}\\" -->$")) as $m
               | {number: $i.number, body: $i.body, key: $m.key,
                   aliases: ($m.aliases | split(",")), state: $m.state,
-                  first: $m.first}]')"
+                  first: $m.first,
+                  fixSince: ([$i.body | capture("\\n- Fix availability date: (?<d>[0-9]{4}-[0-9]{2}-[0-9]{2}) ") | .d] | first // "")}]')"
           actions="$(jq -nc --argjson groups "$groups" --argjson tracked "$tracked" --arg today "$today" '
             def key: "${ecosystem}:" + .name;
             def state: .fix.state;
+            # A deferred advisory is reviewed again one review interval after
+            # the scan day (the next weekly run); others carry no date.
+            # Restates recheckFor (advisory_lifecycle.ts); parity tests keep the two in step.
+            def recheck: if state == "deferred" then ($today + "T00:00:00Z" | fromdateiso8601 + ${REVIEW_INTERVAL_SECONDS} | todate) else "" end;
             def matches($g; $t):
               $t.key == ($g | key) and ($g.aliases | any(. as $x | $t.aliases | any(. == $x)));
-            def body($first): [
-              "<!-- vibe-advisory-track key=\\"" + key + "\\" aliases=\\"" + (.aliases | join(",")) + "\\" state=\\"" + state + "\\" first-seen=\\"" + $first + "\\" recheck=\\"\\" -->",
+            # The day a scan first found a suitable fix; it is kept while the
+            # advisory stays actionable and dropped when no fix is verified.
+            def fixdate($fixSince):
+              if state == "actionable" then (if $fixSince == "" then $today else $fixSince end) + " (the first scan that found a suitable fix)"
+              elif state == "deferred" then "none (no suitable fixed version is verified yet)"
+              else "unknown (the fix could not be determined)" end;
+            def body($first; $fixSince): [
+              "<!-- vibe-advisory-track key=\\"" + key + "\\" aliases=\\"" + (.aliases | join(",")) + "\\" state=\\"" + state + "\\" first-seen=\\"" + $first + "\\" recheck=\\"" + recheck + "\\" -->",
               "- Advisory aliases: " + (.aliases | join(", ")),
               "- Dependency: " + key,
               "- Affected resolved versions: " + (.versions | join(", ")),
               (.details[]),
               "- Fix suitability: " + (if state == "actionable" then (.fix.lead // "suitable: ") + .fix.note elif state == "deferred" then "deferred: " + .fix.note + " (a tracked risk; pull requests keep passing while exposure is unchanged)" else "unknown: " + .fix.note + "; the scheduled run fails until this is determined" end),
+              "- Fix availability date: " + fixdate($fixSince),
               "- First seen: " + $first,
-              "- Next review: every scheduled run of this workflow",
+              "- Next review: " + (if state == "deferred" then recheck + " (every scheduled run still rechecks the fix and promotes this issue as soon as one is suitable)" else "every scheduled run of this workflow" end),
               "- Remediation deadline: none defined by this workflow"
             ] | join("\\n");
             ($groups[] as $g
               | [$tracked[] | select(matches($g; .))] | sort_by(.number) as $m
               | if ($m | length) == 0 then
-                  {op: "create", title: ("Dependency advisory " + $g.id + " in " + ($g | key)), body: ($g | body($today))}
+                  {op: "create", title: ("Dependency advisory " + $g.id + " in " + ($g | key)), body: ($g | body($today; ""))}
                 else
-                  $m[0] as $k | ($g | body($k.first)) as $new
+                  $m[0] as $k | ($g | body($k.first; $k.fixSince)) as $new
                   | (if ($g | state) == "unknown" then empty
                     elif $k.state != ($g | state) and ($g | state) == "actionable"
                       then {op: "promote", number: $k.number, body: $new}
@@ -900,6 +916,9 @@ ${CHECKOUT_NO_CREDENTIALS}
                     | unique | .[0:6]),
                   versions: (map(.package.version) | unique),
                   details: [],
+                  severity: (.[0].advisory.cvss
+                    | if type == "string" and test("^CVSS:[0-9.]{1,4}(/[A-Za-z]{1,3}:[A-Za-z]{1,3}){1,40}$")
+                      then . else null end),
                   patched: (.[0].versions.patched
                     | if type == "array" and all(.[];
                       type == "string" and length > 0
@@ -957,7 +976,10 @@ ${CHECKOUT_NO_CREDENTIALS}
                   then {state: "actionable", note: (([$per[] | max_by(ver)] | unique | join(", ")) + " is published, not yanked and semver-compatible with every affected resolved version; an advisory-named fix is not held back by the minimum dependency age")}
                   else {state: "deferred", note: "no published, non-yanked patched version is semver-compatible with every affected resolved version"} end
               end;
-            map(. + {fix: assess} | .details = ["- Patched versions published (cargo audit): " + (if .patched == null then "unknown" elif (.patched | length) > 0 then (.patched | join("; ")) else "none" end)] | del(.patched))')"
+            map(. + {fix: assess} | .details = [
+                "- Severity (cargo audit CVSS vector): " + (.severity // "none given by the advisory"),
+                "- Advisory: " + (if (.id | startswith("RUSTSEC-")) then "https://rustsec.org/advisories/" + .id + ".html" else "https://osv.dev/vulnerability/" + .id end),
+                "- Patched versions published (cargo audit): " + (if .patched == null then "unknown" elif (.patched | length) > 0 then (.patched | join("; ")) else "none" end)] | del(.patched, .severity))')"
 ${
     advisoryTrackingIssues(
       "crates.io",

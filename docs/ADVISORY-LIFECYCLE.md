@@ -226,7 +226,32 @@ Behaviour of each job:
   advisory at the next scheduled run (weekly). The reconciliation (marker
   parsing, create, update, promote, close) is one shared helper,
   `advisoryTrackingIssues`, used by both the `cargo-audit` and `npm-audit`
-  templates.
+  templates. For a `deferred` advisory it writes a review date into the marker's
+  `recheck` field and the `- Next review:` line: midnight UTC on the scan day
+  plus `DEFAULT_REVIEW_INTERVAL_HOURS` (168 hours, one week). Every scheduled
+  run still rechecks the fix and promotes the issue as soon as one is suitable.
+  A run on a later day that still finds the advisory `deferred` moves the date
+  on and updates the issue body in place (a second run on the same day changes
+  nothing); a run that finds it `unknown` leaves an existing issue, and its
+  date, as they are and fails. The date is the one-interval rule of the owner
+  `recheckFor` (`worker/deno/lib/advisory_lifecycle.ts`), restated in jq because
+  the workflow cannot call it; the parity tests in
+  `worker/deno/tests/npm_audit_track_5717_test.ts` and
+  `worker/deno/tests/cargo_audit_template_5717_test.ts` keep the copies in step.
+  `actionable` and `unknown` advisories carry no date and read "every scheduled
+  run of this workflow". The body also has a `- Fix availability date:` line. An
+  `actionable` advisory carries the day of the first scan that found a suitable
+  fix: the promotion day of a `deferred` or `unknown` issue, or the scan day of
+  a new issue. Later scans that still find the fix keep that day, read back from
+  the existing body. A `deferred` advisory reads "none (no suitable fixed
+  version is verified yet)" and an `unknown` one reads "unknown (the fix could
+  not be determined)". The date is when this workflow first saw the fix, not the
+  upstream release date. An issue filed before this line existed gets the day of
+  its next actionable scan. The `cargo-audit` template also writes the
+  advisory's CVSS vector as its severity (or "none given by the advisory" when
+  `cargo audit` gives none, or a value outside the CVSS shape) and the
+  advisory's source URL: its RustSec page for a `RUSTSEC-` id, otherwise its OSV
+  page.
 - A retained yanked crate is qualified as described under
   [Retained yanked crates](#retained-yanked-crates), but its tracked registry
   finding is printed only and no tracking issue is filed for it, because
@@ -287,6 +312,51 @@ The other modules do no I/O and read no environment.
 | `advisory_yanked_retention.ts`    | Retained yanked crates.io pins: identity, replacement search, tracked risk    |
 | `crates_sparse_index.ts`          | Reads each crate's checksum and yanked flag from the crates.io sparse index   |
 | `quarantine_exemption.ts`         | Lets a version an advisory names as its fix skip the minimum age              |
+
+## Migration
+
+VibeCoder itself is already migrated on the default branch: `quality.yml` calls
+`advisory-qualification.yml` on every non-draft pull request into `Develop`,
+`main` or `milestone/*`, and `dependency-audit.yml` runs `advisory-tracking` and
+`deno-audit` on the schedule and on a manual dispatch (`advisory-tracking` from
+the default branch only). Nothing further is needed there.
+
+A fleet repository is not migrated automatically. The workflow auditor
+(`worker/deno/lib/workflow_auditor.ts`) treats a spec as present once an
+existing workflow matches its detection patterns (for example `cargo audit` or
+`npm audit`), so a repository that already has an older audit workflow is never
+offered the current template. To migrate one:
+
+1. Replace the repository's audit workflow with the current `cargo-audit` or
+   `npm-audit` template from `worker/deno/lib/workflow_definitions.ts` (its
+   `suggestedFilename` is `cargo-audit.yml` or `npm-audit.yml`). Keep the
+   repository's own SAST and secret-scanning workflows; the templates replace
+   only the dependency audit.
+2. If the old audit job was a required check, keep the replacement's `audit` job
+   required. That job is read-only (`contents: read`). Only the `track` job,
+   which runs on `schedule` alone, has `issues: write`. Neither template uses
+   `pull_request_target`.
+3. Wait for the weekly scheduled run, which files or updates the tracking
+   issues. The templates have no `workflow_dispatch` trigger.
+
+Existing tracking issues need no conversion:
+
+- An issue carrying the `vibe-advisory-track` marker is updated in place when
+  its key matches and it shares at least one advisory alias with the scan,
+  including one with an empty `recheck=""` written before the review date
+  existed. An issue with the same key but no shared alias is not updated: a new
+  issue is filed and the old one is closed as resolved. Only issues by
+  `app/github-actions`, `github-actions[bot]` or `github-actions` are trusted;
+  an issue by anyone else is ignored and a new one is filed beside it.
+- An `actionable` issue filed before the `- Fix availability date:` line existed
+  gets the day of its next scan as that date.
+- Duplicate trusted issues for one advisory and dependency are closed into the
+  oldest.
+
+There is no Deno fleet template: a Deno fleet repository has no `deno audit`
+tracking template to migrate to, and only VibeCoder's own `advisory-qualify` and
+`advisory-track` commands cover `deno.lock`. No migration of a fleet repository
+is recorded yet.
 
 ## Identity and cross-feed aliasing
 
