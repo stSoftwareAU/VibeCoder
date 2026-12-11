@@ -15,7 +15,15 @@ under criterion 1 ("Migrate … reusable fleet patterns"):
   - npm: `vibe-advisory-track key=\"(?<key>npm:`.
 - New helper `advisoryTrackingReader(ecosystem)` produces that text. Both the
   template's jq and the detection pattern use it, so the two cannot drift. The
-  rendered templates are byte-identical to before.
+  rendered npm template is byte-identical to before.
+- The cargo template's "Audit dependencies" step comment changes; nothing else
+  in the rendered cargo template does. The comment had been copied from the npm
+  template and read "A scheduled run runs plain npm audit at high severity".
+  That text satisfied npm-audit's audit group, so in a Rust and Node repository
+  the npm-audit partial issue would have named `cargo-audit.yml`. The comment
+  now describes the cargo step: plain `cargo audit` on a schedule or without a
+  committed `Cargo.lock`, and exposure keyed by advisory, crate, version, source
+  and dependency edge.
 - A workflow that has the audit command but not the tracking job is now classed
   partial. The next workflow sync raises its existing partial-match issue in
   that repository, carrying the current template. A workflow built from the
@@ -45,8 +53,12 @@ The criteria stay partial (see below). Part of #5717.
   name, because the template's YAML comment also names the marker, and a comment
   must not count as a tracking job.
 - Each ecosystem has its own pattern. The auditor matches every file against
-  every spec, and the cargo template's comments mention `npm audit`. A shared
-  pattern would have made `npm-audit` present from `cargo-audit.yml` alone.
+  every spec, so a shared pattern would have made `npm-audit` present from
+  `cargo-audit.yml` alone.
+- The cargo template must not contain any npm-audit audit alternative
+  (`npm audit`, `npm-audit`, `audit-ci`). Otherwise `cargo-audit.yml` satisfies
+  npm-audit's audit group. The auditor keeps the first file that satisfies the
+  most groups, so the npm-audit partial issue would name the cargo file.
 - #1578 and #1579 decided that any alternative audit implementation satisfies
   the audit capability. That still holds: the alternatives stay one OR group.
   Only the new tracking group is reported missing.
@@ -197,7 +209,11 @@ flowchart LR
   - "the current cargo template and an older npm audit workflow: only
     cargo-audit is PRESENT" and "the current npm template alone leaves
     cargo-audit MISSING, not partial". Both were observed red on the first
-    commit's shared pattern.
+    commit's shared pattern. The first now also asserts that the npm-audit
+    partial's `foundIn` is `npm-audit.yml`.
+  - "the current cargo template alone leaves npm-audit MISSING, not partial".
+    It and the `foundIn` assertion were observed red at `56af318b58`, before
+    the cargo comment was reworded, and pass after.
   - `worker/deno/tests/setup_workflow_sync_test.ts`: "issueBodyPartial -
     cargo-audit partial body lists audit detected, tracking missing and the
     track job".
@@ -223,13 +239,17 @@ flowchart LR
     specs use a single OR group": expects 2 groups for `cargo-audit`. The loop
     checking that the alternatives are in group 0 is kept.
 - Results:
-  - The ten touched or related suites passed on head `4734dc24e5` (384 passed, 0
-    failed): the auditor, alternative-groups, definitions, workflow sync, purge,
-    sync-actions, audit-conformance, and the cargo and npm template and track
-    suites.
+  - Twelve touched or related suites passed on head `bacea90ee0` (392 passed, 0
+    failed):
+    - the auditor and its two local-path suites;
+    - alternative-groups, definitions, workflow sync, purge, sync-actions and
+      audit-conformance;
+    - the cargo and npm template suites and the npm track suite.
   - `timeout 1500 ./quality.sh < /dev/null` on `4734dc24e5`: exit 0, PASSED with
     skipped checks. Config integration and Checkov were skipped because their
-    tooling is not installed here.
+    tooling is not installed here. It was not re-run on `bacea90ee0`. That
+    commit was checked with `deno fmt --check` and `deno lint` on its two files.
+    The worker re-runs the quality gate on this head.
   - `deno task pr-summary-check --base main --labels top-priority,failed-once`:
     0 blocked, 0 not checked.
 
