@@ -111,8 +111,8 @@ stateDiagram-v2
 - Also red on the base lib, green at the head:
   - `…::an outage that ends before expiry is ridden out by the continued retry: the pair is rewritten and not removed at T+60, and the warning says the worker tries again`
   - `…::an expiry removal that fires while a continued retry is writing the new pair leaves the new pair's files in place`
-  - `…::stop() after a failed series cancels the continued retry: no mint follows once GitHub recovers, and nothing is left pending`
-  - `worker/deno/tests/agent_run_credential_probe_5879_test.ts::a revoked token whose every refresh attempt fails is removed at once after the retries, with no probe left pending and only the continued retry scheduled`
+  - `worker/deno/tests/agent_run_credential_5879_test.ts::"stop() after a failed series cancels the continued retry: no mint follows once GitHub recovers, and nothing is left pending"`
+  - `worker/deno/tests/agent_run_credential_probe_5879_test.ts::"a revoked token whose every refresh attempt fails is removed at once after the retries, with no probe left pending and only the continued retry scheduled"`
   - On the base lib: 5 failed, 33 passed in the two files.
 - The race test was also observed failing at the head with only the
   serialisation removed (the seam kept). The write-token file was `undefined`
