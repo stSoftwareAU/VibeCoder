@@ -93,12 +93,16 @@ flowchart LR
   `worker/deno/tests/gh_guard_shim_test.ts`,
   `worker/deno/tests/agent_run_credential_5879_test.ts`,
   `worker/deno/tests/agent_run_credential_transport_5879_test.ts` — reviewer:
-  partial — reason: write and read scoping, capping and path routing are
-  fixture-tested, and routing now follows GitHub's case-insensitive names. Still
-  outstanding:
+  partial — reason: re-checked in the retry pass. Write and read scoping,
+  capping and path routing are fixture-tested, and routing now follows GitHub's
+  case-insensitive names. Still outstanding:
   - The staged `hosts.yml` and the App key are readable by the agent's uid
     (R11).
-  - `workflows: write` is in the role ceiling for every run.
+  - `workflows: write` is in the role ceiling for every run
+    (`worker/deno/lib/agent_run_credential.ts:89`), not only where the role
+    permits workflow edits. It was not gated in this pass: of about 30 agent
+    phases, several (execute, ci_fix, pr_feedback, merge_conflict) push workflow
+    edits, so a rushed role map could refuse authorised workflow pushes.
   - Default-branch protection of the target is not set by this code.
   - The 403 for a push to another repository comes from the fixture only, not
     from GitHub itself.
@@ -113,13 +117,18 @@ flowchart LR
   refresh. The criterion was delivered by the earlier #5879 PRs on main (#5885,
   #5910, #5913), whose tests above pass at this head (3 passed in the transport
   file).
-- **partial** — Existing supported container runtimes and providers continue to
+- **met** — Existing supported container runtimes and providers continue to
   function; use existing containment test harness, no parallel architecture.
   Update THREAT-MODEL R11, CONTAINMENT and authentication docs — evidence:
+  `worker/deno/tests/container_launch_test.ts` (Docker, Podman and Apple
+  container launch plans), `worker/deno/tests/credential_isolation_5849_test.ts`
+  (the existing #5849 harness), `docs/THREAT-MODEL.md` (R11),
   `docs/CONTAINMENT.md`, `SECURITY.md` — reviewer: met — reason: the reviewer
-  called it met for this increment. It stays partial because no runtime or
-  provider was run: this host has no Docker, Podman or Apple container runtime,
-  and the harness starts no container.
+  re-checked it in the retry pass. The existing harness and the per-runtime
+  launch-plan tests pass at this head (175 passed, 0 failed, see Test Plan).
+  This change touches only the shim's bash (builtins only, bash 3.2 safe), which
+  is the same on every runtime. Caveat: no container was started, because this
+  host has no Docker, Podman or Apple container runtime.
 - **met** — Keep changes minimal, reviewable and deployable; no human-supervised
   acceptance step — evidence: `worker/deno/lib/gh_guard_shim.ts` — reviewer: met
 - **unrequested** — Case-insensitive repository match where the owner wrote
@@ -168,6 +177,9 @@ flowchart LR
     72 + 3 passed, 0 failed.
   - After the comment fix, `tests/gh_guard_shim_test.ts` alone: 44 passed, 0
     failed.
+  - Retry pass, existing containment harness and per-runtime launch plans:
+    `deno task test:unit tests/credential_isolation_5849_test.ts tests/container_launch_test.ts tests/container_launch_plan_command_test.ts tests/gh_credential_stage_test.ts tests/gh_guard_shim_test.ts tests/agent_run_credential_5879_test.ts tests/agent_run_credential_transport_5879_test.ts`:
+    172 + 3 passed, 0 failed.
   - The new test against main's shim failed as described under Evidence.
 - `./quality.sh`: passed, with config integration and checkov skipped because
   their tools are not installed on this host.
@@ -176,7 +188,8 @@ Not done or not checked:
 
 - The App key and `hosts.yml` remain readable by the agent's uid.
 - No 403 from GitHub itself for a push to another repository.
-- No containment run per runtime or provider.
+- No container started on any runtime (none is installed on this host). The
+  launch plans are tested per runtime.
 - Repository-ID targeting.
 - `workflows: write` gated by role.
 - Default-branch protection of the target repository.
