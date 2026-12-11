@@ -32,10 +32,16 @@ import { BASE_DIR_ENV } from "../lib/guard_module_path.ts";
 import {
   _resetWriteRepoAllowlistSinks,
   _setWriteRepoAllowlistSinks,
+  createWriteRepoAllowlistContext,
   registerWriteRepo,
   resetWriteRepoAllowlist,
   seedWriteRepoAllowlist,
+  withWriteRepoAllowlistContext,
 } from "../lib/write_repo_allowlist.ts";
+import {
+  createClaimedIssueGuardContext,
+  withClaimedIssueGuardContext,
+} from "../lib/claimed_issue_guard.ts";
 import { WORKER_FORBIDDEN_LABEL_LITERALS } from "../lib/worker_label_guard.ts";
 import { REDACTION_PLACEHOLDER } from "../lib/secret_redaction.ts";
 import {
@@ -2105,6 +2111,84 @@ Deno.test({
 
 Deno.test({
   name:
+    "gh-guard-shim - the git credential helper matches the run target repository case-insensitively; a look-alike still gets the read token (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  // The generated shim is a #!/bin/bash script, which Windows cannot run.
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const stub = await makeTokenStubGh();
+    const tokenDir = await Deno.makeTempDir({ prefix: "gh_guard_route_case_" });
+    const tokenFile = `${tokenDir}/gh-token`;
+    const readTokenFile = `${tokenDir}/gh-read-token`;
+    await writeTokenFile(tokenFile, "ghs_write_1\n");
+    await writeTokenFile(readTokenFile, "ghs_read_1\n");
+    const install = async (targetRepository: string) =>
+      expectInstalled(
+        await installGhGuardShim({
+          baseEnv: callerEnv(stub.dir, { GH_TOKEN: "ghs_stale" }),
+          active: true,
+          allowedRepos: ["stSoftwareAU/VibeCoder"],
+          tokenFile,
+          readTokenFile,
+          targetRepository,
+        }),
+      );
+    const lower = await install("acme/widgets");
+    const mixed = await install("Acme/Widgets");
+    try {
+      const answer = async (
+        shim: Awaited<ReturnType<typeof install>>,
+        path: string,
+      ) =>
+        await runShim(
+          shim.shimPath,
+          shim.env,
+          ["auth", "git-credential", "get"],
+          `protocol=https\nhost=github.com\npath=${path}\n\n`,
+        );
+      const writeAnswer = "username=x-access-token\npassword=ghs_write_1\n";
+      const readAnswer = "username=x-access-token\npassword=ghs_read_1\n";
+
+      // GitHub repository names are case-insensitive, so a remote whose casing
+      // differs from the registered slug is still the run's repository.
+      const mixedCase = await answer(lower, "Acme/Widgets.git");
+      assertEquals(mixedCase.code, 0, mixedCase.stderr);
+      assertEquals(mixedCase.stdout, writeAnswer);
+
+      const upperCase = await answer(lower, "ACME/WIDGETS");
+      assertEquals(upperCase.code, 0, upperCase.stderr);
+      assertEquals(upperCase.stdout, writeAnswer);
+
+      // The same holds when the registered target itself is mixed-case.
+      const mixedTarget = await answer(mixed, "acme/widgets.git");
+      assertEquals(mixedTarget.code, 0, mixedTarget.stderr);
+      assertEquals(mixedTarget.stdout, writeAnswer);
+
+      // Look-alike repositories are not the run's repository: read token.
+      const extraSuffix = await answer(lower, "Acme/Widgets-extra.git");
+      assertEquals(extraSuffix.code, 0, extraSuffix.stderr);
+      assertEquals(extraSuffix.stdout, readAnswer);
+
+      const otherName = await answer(lower, "Acme/Gadgets");
+      assertEquals(otherName.stdout, readAnswer);
+
+      const otherOwner = await answer(lower, "other/widgets");
+      assertEquals(otherOwner.stdout, readAnswer);
+
+      // The wrapper answered every git-credential call itself: the real gh
+      // never ran.
+      assertEquals(await exists(stub.invoked), false);
+    } finally {
+      await lower.cleanup();
+      await mixed.cleanup();
+      await Deno.remove(stub.dir, { recursive: true });
+      await Deno.remove(tokenDir, { recursive: true });
+    }
+  },
+});
+
+Deno.test({
+  name:
     "gh-guard-shim - the wrapper's credential answer refuses a missing read token rather than falling back (Issue #5879)",
   permissions: { run: true, read: true, write: true, env: true },
   ignore: Deno.build.os === "windows",
@@ -2136,6 +2220,75 @@ Deno.test({
         result.stderr,
       );
       assertEquals(result.stdout, "");
+    } finally {
+      await shim.cleanup();
+      await Deno.remove(stub.dir, { recursive: true });
+      await Deno.remove(tokenDir, { recursive: true });
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "gh-guard-shim - a run with no claimed issue whose write allowlist holds one repository routes git's credential by path through prepareGhGuardShim: the write token for that repository, the read token for any other (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const stub = await makeTokenStubGh();
+    const tokenDir = await Deno.makeTempDir({
+      prefix: "gh_guard_allowlist_route_",
+    });
+    const tokenFile = `${tokenDir}/gh-token`;
+    const readTokenFile = `${tokenDir}/gh-read-token`;
+    await writeTokenFile(tokenFile, "ghs_write_5879\n");
+    await writeTokenFile(readTokenFile, "ghs_read_5879\n");
+    // Allowlist-only: one seeded repository, and no claimed issue.
+    const shim = await withWriteRepoAllowlistContext(
+      createWriteRepoAllowlistContext(),
+      () =>
+        withClaimedIssueGuardContext(
+          createClaimedIssueGuardContext(),
+          async () => {
+            seedWriteRepoAllowlist("Acme/Target");
+            return expectInstalled(
+              await prepareGhGuardShim(
+                callerEnv(stub.dir, { GH_TOKEN: "ghs_stale" }),
+                undefined,
+                undefined,
+                tokenFile,
+                readTokenFile,
+              ),
+            );
+          },
+        ),
+    );
+    try {
+      const get = async (stdin: string) =>
+        await runShim(
+          shim.shimPath,
+          shim.env,
+          ["auth", "git-credential", "get"],
+          stdin,
+        );
+
+      // The password line is what git uses; compare it alone.
+      const passwordOf = (stdout: string) =>
+        stdout.split("\n").find((line) => line.startsWith("password="));
+
+      // The seeded repository, registered as `Acme/Target` and reported by git
+      // in that same casing with a trailing .git, gets the write token.
+      const own = await get(
+        "protocol=https\nhost=github.com\npath=Acme/Target.git\n\n",
+      );
+      assertEquals(own.code, 0, own.stderr);
+      assertEquals(passwordOf(own.stdout), "password=ghs_write_5879");
+
+      // Any other repository gets the read token.
+      const other = await get(
+        "protocol=https\nhost=github.com\npath=Acme/Other.git\n\n",
+      );
+      assertEquals(other.code, 0, other.stderr);
+      assertEquals(passwordOf(other.stdout), "password=ghs_read_5879");
     } finally {
       await shim.cleanup();
       await Deno.remove(stub.dir, { recursive: true });

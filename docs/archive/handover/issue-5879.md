@@ -9,8 +9,8 @@ one agent provider.
 
 ## This attempt
 
-- 2026-12-09T09:28:14Z — execute was parked at the host disk floor after 2534s;
-  0 uncommitted file(s) preserved; 2 commit(s) added to the branch
+- 2026-12-11T20:17:02Z — execute was parked at the host disk floor after 1990s;
+  0 uncommitted file(s) preserved; 3 commit(s) added to the branch
 - Branch: `issue-5879-isolate-each-llm-run-with-a-single-repository-gith`
 - Wind-down notice: not delivered — the interruption arrived without warning
 
@@ -18,20 +18,21 @@ one agent provider.
 
 Commits this run added to the branch, newest first:
 
-- Address review: warn on a failed token check, mirror gh's credential contract
+- Replace the PR summary for this increment (Issue #5879)
+- Shorten the case-insensitive helper test name (Issue #5879)
+- Match the run's repository case-insensitively in the git credential helper
   (Issue #5879)
-- Replace a revoked agent token found by a read-only check (Issue #5879)
 
 The working tree was clean at the interruption — the work above is already
 committed on this branch.
 
 ## What remains
 
-The run was interrupted after 2534s, so it never reported completion: whatever
+The run was interrupted after 1990s, so it never reported completion: whatever
 the issue still asks for beyond the changes above is outstanding.
 
 Diff `issue-5879-isolate-each-llm-run-with-a-single-repository-gith` against its
-base branch to see the 2 commit(s) and 0 preserved file(s) named above, continue
+base branch to see the 3 commit(s) and 0 preserved file(s) named above, continue
 from them, and do not revert them unless they are wrong.
 
 The closing deliverables are outstanding too unless the list above names them:
@@ -43,3 +44,12 @@ run that finishes without it fails at the gate however complete the code is.
 
 None were recorded. The run was stopped by the interruption named above, not by
 a blocker it reported.
+
+## Previous attempts
+
+Earlier runs on this issue were interrupted too:
+
+- 2026-12-11T09:45:29Z — execute was parked at the host disk floor after 987s; 0
+  uncommitted file(s) preserved; 2 commit(s) added to the branch
+- 2026-12-09T09:28:14Z — execute was parked at the host disk floor after 2534s;
+  0 uncommitted file(s) preserved; 2 commit(s) added to the branch

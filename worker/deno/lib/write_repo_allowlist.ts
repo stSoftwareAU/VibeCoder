@@ -575,6 +575,12 @@ export function listAllowedWriteRepos(): string[] {
   return [...ctx().allowed].sort();
 }
 
+/** Issue #5879: the seeded allowed set in the casing it was registered in, as `installationTokenRepoScope` feeds GitHub. */
+export function listAllowedWriteReposAsRegistered(): string[] {
+  const c = ctx();
+  return [...c.allowed].map((n) => c.slugCasing.get(n) ?? n).sort();
+}
+
 /**
  * Whether a write to `repo` is permitted for the current run.
  *

@@ -6,6 +6,19 @@
 
 import { FAKE_GH, type Issue } from "./fake_gh_issues.ts";
 
+/**
+ * Fake `date`: when the `scan-day` state file exists it answers the step's
+ * `date -u +%Y-%m-%d` with that day; every other call runs the real date.
+ */
+export const FAKE_DATE = `#!/usr/bin/env bash
+state="$(dirname "$(dirname "$0")")/scan-day"
+if [ -f "$state" ] && [ "$*" = "-u +%Y-%m-%d" ]; then
+  cat "$state"
+  exit 0
+fi
+exec /bin/date "$@"
+`;
+
 export interface TrackHarnessOptions {
   /** Prefix of the temporary directory. */
   prefix: string;
@@ -64,6 +77,11 @@ export class TrackHarness {
     });
     await Deno.writeTextFile(`${this.tmp}/state.json`, JSON.stringify(s));
     return number;
+  }
+
+  /** Fixes the day the step's `date -u +%Y-%m-%d` reports (needs FAKE_DATE). */
+  async scanDay(day: string): Promise<void> {
+    await Deno.writeTextFile(`${this.tmp}/scan-day`, day);
   }
 
   async rejectWrites(on: boolean): Promise<void> {

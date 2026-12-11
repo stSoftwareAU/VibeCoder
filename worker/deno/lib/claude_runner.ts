@@ -263,7 +263,7 @@ export type {
   TimeoutDiagnostics,
 } from "./claude_executor.ts";
 import { provisionAgentGhCredential } from "./agent_run_credential.ts";
-import { claimedIssueGuard } from "./claimed_issue_guard.ts";
+import { agentRunTargetRepository } from "./agent_run_target.ts";
 import { spawnGh, withRunScopedGhToken } from "./gh_spawn.ts";
 import { redactedLineTail } from "./redacted_text.ts";
 
@@ -1775,17 +1775,18 @@ async function runClaudeWithTimeoutBody(
     // use outside the run's scope (Issue #1391) — reached only the worker's
     // direct `gh` calls; the agent's went through the shim with the ambient,
     // installation-wide credential, leaving the component most exposed to
-    // prompt injection with the argv check as its only backstop. A claimed-
-    // issue run with a configured GitHub App gets its own single-repository,
-    // permission-capped token, refreshed in place (Issue #5879), and launching
-    // fails closed if that token cannot be minted. Every other run keeps the
-    // allowlist-scoped overlay onto the SANITISED environment, never rebuilt
-    // from the worker's own.
+    // prompt injection with the argv check as its only backstop. A run with a
+    // single target repository (the claimed issue's, or the one repository an
+    // idle-task scan seeded its write allowlist with) and a configured GitHub
+    // App gets its own single-repository, permission-capped token, refreshed in
+    // place (Issue #5879), and launching fails closed if that token cannot be
+    // minted. Every other run keeps the allowlist-scoped overlay onto the
+    // SANITISED environment, never rebuilt from the worker's own.
     const appEnv: EnvLookup = options.env ?? processEnvLookup;
     const warnSink = (m: string) => (logger?.warn(m) ?? console.error(m));
     const credentialOutcome = await provisionAgentGhCredential({
       baseEnv: sanitisedEnv,
-      repository: claimedIssueGuard()?.repo,
+      repository: agentRunTargetRepository(),
       appConfig: {
         appId: appEnv("GITHUB_APP_ID"),
         installationId: appEnv("GITHUB_APP_INSTALLATION_ID"),
