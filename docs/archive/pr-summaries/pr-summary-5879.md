@@ -138,9 +138,8 @@ allowlist-scoped agent token that runs with no target keep.
   `worker/deno/tests/gh_guard_shim_test.ts`,
   `worker/deno/tests/credential_isolation_5849_test.ts`,
   `worker/deno/tests/agent_run_credential_transport_5879_test.ts` — reviewer:
-  partial —
-  reason: token scoping and routing are fixture-tested for claimed-issue runs
-  and now for single-repository scans. Still missing:
+  partial — reason: token scoping and routing are fixture-tested for
+  claimed-issue runs and now for single-repository scans. Still missing:
   - The staged `hosts.yml` and the App key are readable by the agent's uid
     (R11). The containment boundary covers the environment only.
   - There is no live 403 evidence. A fixture-transport 403 now exists: the
@@ -191,13 +190,13 @@ allowlist-scoped agent token that runs with no target keep.
   with no claimed issue" as not done — evidence:
   `worker/deno/lib/claude_runner.ts:1789` — reason: fixed in this diff. This
   summary replaces it.
-- **violation** — Unit test "Fast" budget: a suite that spawns real
-  subprocesses must be declared. The transport suite spawns a server,
-  `git http-backend`, bash and curl, and measured 2.79 s, 1.74 s and 1.68 s —
-  evidence: `worker/deno/tests/agent_run_credential_transport_5879_test.ts:187`
-  — reason: fixed in this diff. The file is declared in
-  `SUBPROCESS_TIMING_TEST_FILES` (`worker/deno/lib/parallel_unsafe_test_manifest.ts`)
-  with its measurement, and `deno task check:manifests` passes.
+- **violation** — Unit test "Fast" budget: a suite that spawns real subprocesses
+  must be declared. The transport suite spawns a server, `git http-backend`,
+  bash and curl, and measured 2.79 s, 1.74 s and 1.68 s — evidence:
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts:187` — reason:
+  fixed in this diff. The file is declared in `SUBPROCESS_TIMING_TEST_FILES`
+  (`worker/deno/lib/parallel_unsafe_test_manifest.ts`) with its measurement, and
+  `deno task check:manifests` passes.
 - **violation** — Never let a unit test inherit the host's state. The agent's
   environment was copied from `Deno.env.toObject()`, and the shim read the
   process environment and audit journal — evidence:
@@ -211,10 +210,10 @@ allowlist-scoped agent token that runs with no target keep.
   fixed in this diff. `assertOnlyUnauthenticated` requires at least one request,
   and `startRun` stops the credential on a throw.
 - **clean** — Transport suite and its doc edits (second reviewer pass): no
-  wall-clock sleeps, and no environment mutation or literal `/tmp`. Fixtures
-  are discriminating, with paired 401/403 and allowed cases. Every production
-  member used has a production caller. Resources are closed in `finally`, the
-  docs match the test, and the spelling is Australian English.
+  wall-clock sleeps, and no environment mutation or literal `/tmp`. Fixtures are
+  discriminating, with paired 401/403 and allowed cases. Every production member
+  used has a production caller. Resources are closed in `finally`, the docs
+  match the test, and the spelling is Australian English.
 - **clean** — Review-enforced rules checked:
   - Nothing exists only for a test (`listAllowedWriteReposAsRegistered` has a
     production caller).
@@ -264,11 +263,12 @@ allowlist-scoped agent token that runs with no target keep.
   - Permanent failure: fails closed at expiry.
   - Two concurrent runs, each confined to its own repository.
   - The caller's `GH_TOKEN` (`ghs_stale_broad`) never reaches the fixture.
-  - Run: `deno task test tests/agent_run_credential_transport_5879_test.ts < /dev/null`
+  - Run:
+    `deno task test tests/agent_run_credential_transport_5879_test.ts < /dev/null`
     gives 3 passed, 0 failed. It is declared in `SUBPROCESS_TIMING_TEST_FILES`,
-    so it runs in the serial pass and is exempt from the 1 s unit budget. This test was not red-checked against base
-    production code: it adds no production change, so it pins behaviour that
-    #5885 and #5910 delivered.
+    so it runs in the serial pass and is exempt from the 1 s unit budget. This
+    test was not red-checked against base production code: it adds no production
+    change, so it pins behaviour that #5885 and #5910 delivered.
 - No existing test's expectation was edited. The spawn test file's header
   comment was reworded to cover the allowlist-only tests.
 - Red on the base production files: 3 failed and 45 passed in the two files.
