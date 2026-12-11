@@ -5,9 +5,8 @@
 Before this change, the shared `advisoryTrackingIssues` helper in
 `worker/deno/lib/workflow_definitions.ts` gave every deferred (no-fix) tracking
 issue from the fleet `cargo-audit` and `npm-audit` templates an empty
-`recheck=""` and "Next review: every scheduled run of this workflow".
-Criterion 3 asks a deferred issue to carry a recheck date. This PR makes these
-changes:
+`recheck=""` and "Next review: every scheduled run of this workflow". Criterion
+3 asks a deferred issue to carry a recheck date. This PR makes these changes:
 
 - A `deferred` advisory now gets a review date in the marker's `recheck` field
   and on the `- Next review:` line. The date is midnight UTC on the scan day
@@ -37,8 +36,8 @@ The other criteria stay partial (see below). Part of #5717.
 
 - The date is computed in jq because the workflow step cannot call TypeScript.
   This restates `recheckFor`. The interval constant is imported from the owner,
-  and parity tests in both template test files call `recheckFor` and compare
-  its value with a literal (`2026-12-08T00:00:00Z`) and with the issue body.
+  and parity tests in both template test files call `recheckFor` and compare its
+  value with a literal (`2026-12-08T00:00:00Z`) and with the issue body.
 - The fleet templates have no too-young candidate state, so only the
   one-interval branch of `recheckFor` applies. The `eligibleAt` branch is not
   restated, and no test covers it in jq.
@@ -56,10 +55,10 @@ The other criteria stay partial (see below). Part of #5717.
   - **Classification: partially superseded.** Earlier parts were delivered by
     #5765, #5805 and #5886, and by later merged PRs for this issue. #5752 and
     #5755 (Issue #5751) moved minimum age to selection time.
-  - Each listed commit was read through `gh api repos/…/commits/<sha>`, and
-    the compare API shows all eight are ancestors of this branch's base. Only
-    `f3bbfe5c4a11` (#5755) touched `workflow_definitions.ts`, and its change
-    is already on the base; none contradicts the review date added here.
+  - Each listed commit was read through `gh api repos/…/commits/<sha>`, and the
+    compare API shows all eight are ancestors of this branch's base. Only
+    `f3bbfe5c4a11` (#5755) touched `workflow_definitions.ts`, and its change is
+    already on the base; none contradicts the review date added here.
   - The worker's record did not check `notify_audit_failure.ts` or
     `quarantine_exemption.ts`. This diff touches neither.
 - Earlier reviewer dispatches on the Fable model were refused with HTTP 429. The
@@ -92,19 +91,19 @@ stateDiagram-v2
   own audit workflow and reusable fleet patterns; run independent
   inventories/jobs in parallel; keep scheduled scans to detect disclosures
   between merges, never as a substitute for PR audit or a deployment gate —
-  evidence: `worker/deno/tests/npm_audit_track_5717_test.ts` — reviewer:
-  missing — reason: the reviewer judged only this diff, which adds no workflow
-  trigger or inventory change. The earlier PRs for this issue delivered the PR
-  audit and fail-closed handling. Rolling the templates out to fleet repos is
-  still not shown.
+  evidence: `worker/deno/tests/npm_audit_track_5717_test.ts` — reviewer: missing
+  — reason: the reviewer judged only this diff, which adds no workflow trigger
+  or inventory change. The earlier PRs for this issue delivered the PR audit and
+  fail-closed handling. Rolling the templates out to fleet repos is still not
+  shown.
 - **partial** — File/reconcile one deduplicated issue per canonical upstream
   advisory and affected dependency in each affected repo, including low/medium
   severity and confirmed no-fix cases; alias CVE/GHSA/RUSTSEC IDs — evidence:
   `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: a later deferred scan moves the npm review date on the same issue`
   — reviewer: partial — reason: issues now carry a next-review date and are
   updated in place. The body still reads "Remediation deadline: none defined by
-  this workflow", because no numerical deadline is agreed. There is still no
-  fix availability date, exposure field or public/private split.
+  this workflow", because no numerical deadline is agreed. There is still no fix
+  availability date, exposure field or public/private split.
 - **partial** — No available fix: report and create/update tracked issue, keep
   it open, defer repair execution with a recheck date rather than burning agent
   tokens attempting the impossible — evidence:
@@ -164,20 +163,20 @@ stateDiagram-v2
   - New: "a deferred npm issue's review date matches recheckFor". On scan day
     2026-12-01, `recheckFor` gives `2026-12-08T00:00:00Z`, and the marker and
     Next review line carry it.
-  - New: "a later deferred scan moves the npm review date on the same issue".
-    A rescan on 2026-12-03 keeps one issue with the same number, keeps
+  - New: "a later deferred scan moves the npm review date on the same issue". A
+    rescan on 2026-12-03 keeps one issue with the same number, keeps
     `first-seen="2026-12-01"`, and moves the review date to
     `2026-12-10T00:00:00Z`.
-  - Edited: "npm advisory with no fix is tracked once and deduplicated" now
-    pins the scan day and expects the dated marker and Next review line. The
-    old `First seen` regex on line 9 is replaced by the exact full-body
-    comparison, which is stricter. The dedup assertion (second run leaves the
-    issues unchanged) is kept.
+  - Edited: "npm advisory with no fix is tracked once and deduplicated" now pins
+    the scan day and expects the dated marker and Next review line. The old
+    `First seen` regex on line 9 is replaced by the exact full-body comparison,
+    which is stricter. The dedup assertion (second run leaves the issues
+    unchanged) is kept.
   - Edited: "a deferred npm issue is promoted once…" asserts the dated marker
     before promotion. Its post-promotion assertions are unchanged.
   - The existing "unreadable npm fix is unknown…" test now runs with a dated
-    deferred issue, so its `assertEquals(await env.issues(), before)` covers
-    "an unknown run leaves the issue and its date".
+    deferred issue, so its `assertEquals(await env.issues(), before)` covers "an
+    unknown run leaves the issue and its date".
 - `worker/deno/tests/cargo_audit_template_5717_test.ts`:
   - New: "a deferred cargo issue's review date matches recheckFor".
   - Edited: "unsupported raw patched ranges cannot promote a deferred issue"
@@ -189,13 +188,13 @@ stateDiagram-v2
 - On the final head, from `worker/deno`: `deno test --allow-all` over
   `tests/npm_audit_track_5717_test.ts` and
   `tests/cargo_audit_template_5717_test.ts`: 60 passed, 0 failed.
-- `./quality.sh < /dev/null` on the final head (re-run after the last summary edit):
-  **PASSED (with skipped checks)**. Config integration and checkov were skipped
-  on this host.
+- `./quality.sh < /dev/null` on the final head (re-run after the last summary
+  edit): **PASSED (with skipped checks)**. Config integration and checkov were
+  skipped on this host.
 
 Not done: criteria 1, 2 and 4 remain partial. No fleet repo or Deno/Rust
-demonstration was recorded, and no remediation deadline was introduced,
-because the owner has not agreed one. Too-young `eligibleAt` rechecks are not
+demonstration was recorded, and no remediation deadline was introduced, because
+the owner has not agreed one. Too-young `eligibleAt` rechecks are not
 implemented in the fleet templates.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
