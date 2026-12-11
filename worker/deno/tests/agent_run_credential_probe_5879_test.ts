@@ -118,9 +118,14 @@ Deno.test("a token the probe finds revoked is replaced through refresh: the file
 
     // One probe interval after start, the probe finds write token 1 revoked.
     clock.advance(5 * MINUTE);
+    // The write file is written first, so wait for the read file and memory too.
     await settle(
-      async () => (await readOrUndefined(cred.tokenFile)) === "ghs_test_3\n",
-      "file holds ghs_test_3",
+      async () =>
+        (await readOrUndefined(cred.tokenFile)) === "ghs_test_3\n" &&
+        (await readOrUndefined(cred.readTokenFile)) === "ghs_test_4\n" &&
+        cred.currentToken() === "ghs_test_3" &&
+        cred.currentReadToken() === "ghs_test_4",
+      "both files and memory hold the new pair",
     );
     assertEquals(probed, ["ghs_test_1"]);
     assertEquals(gh.minted, [
@@ -250,7 +255,7 @@ Deno.test("an unknown or rejected probe changes nothing, warns with its cause an
   });
 });
 
-Deno.test("a revoked token whose every refresh attempt fails is removed at once after the retries, with no probe or refresh left pending", async () => {
+Deno.test("a revoked token whose every refresh attempt fails is removed at once after the retries, with no probe left pending and only the 5-minute retry scheduled", async () => {
   await withTempDir(async (dir) => {
     const keyPath = await keyFile(dir);
     const clock = new FakeClock(START);
@@ -289,7 +294,8 @@ Deno.test("a revoked token whose every refresh attempt fails is removed at once 
     );
 
     assertEquals(cred.currentToken(), undefined);
-    assertEquals(clock.pendingCount(), 0);
+    // The only timer left is the 5-minute retry of a refresh series.
+    assertEquals(clock.pendingDelays(), [5 * MINUTE]);
     assertEquals(warnings.length, 2);
     assert(warnings[0]!.startsWith("[SECURITY] [AGENT_GH_TOKEN_REVOKED]"));
     assert(
@@ -460,11 +466,15 @@ Deno.test("provisionAgentGhCredential replaces a token the probe finds revoked, 
       assertEquals(outcome.env[AGENT_GH_TOKEN_FILE_ENV], outcome.tokenFile);
 
       clock.advance(5 * MINUTE);
+      // The write file is written first, so wait for the read file too.
       await settle(
         async () =>
-          (await readOrUndefined(outcome.tokenFile)) === "ghs_test_3\n",
-        "the file the env names holds ghs_test_3",
+          (await readOrUndefined(outcome.tokenFile)) === "ghs_test_3\n" &&
+          (await readOrUndefined(outcome.readTokenFile)) === "ghs_test_4\n",
+        "both files hold the new pair",
       );
+      // The attempt's tail sets the held pair after the read file, so yield first.
+      await yieldToEventLoop();
       assertEquals(gh.minted, [
         "ghs_test_1",
         "ghs_test_2",
