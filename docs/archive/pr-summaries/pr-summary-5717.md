@@ -56,8 +56,10 @@ The other criteria stay partial (see below). Part of #5717.
   - **Classification: partially superseded.** Earlier parts were delivered by
     #5765, #5805 and #5886, and by later merged PRs for this issue. #5752 and
     #5755 (Issue #5751) moved minimum age to selection time.
-  - I judged the listed commits from their subjects and the head code. I did not
-    re-read each through the API, and none touches `advisoryTrackingIssues`.
+  - Each listed commit was read through `gh api repos/…/commits/<sha>`, and
+    the compare API shows all eight are ancestors of this branch's base. Only
+    `f3bbfe5c4a11` (#5755) touched `workflow_definitions.ts`, and its change
+    is already on the base; none contradicts the review date added here.
   - The worker's record did not check `notify_audit_failure.ts` or
     `quarantine_exemption.ts`. This diff touches neither.
 - Earlier reviewer dispatches on the Fable model were refused with HTTP 429. The
