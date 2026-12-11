@@ -3884,7 +3884,9 @@ heal at one floor and claim at another.
 
 ### Host build-cache reclaim (Issue #4498)
 
-A host short of its claiming floor plus the 25 GB cargo build headroom
+A host short of its claiming floor plus the cargo build headroom (at least
+25 GB, raised by larger target-cache measurements persisted in the host log
+directory)
 (Issue #4540) first reclaims regenerable build caches (stale `target/`
 directories and their kind), before any work volume is considered for
 recreation. Every launch, whatever the free space, also runs a routine sweep
@@ -3899,7 +3901,7 @@ for what is removed and where.
 | `host_cache_reclaim_enabled` | `true` | `false` switches the reclaim off entirely. |
 | `host_cache_reclaim_min_age_hours` | `24` | A candidate cache must be at least this many hours old. |
 | `host_cache_reclaim_routine_age_hours` | `168` | On every launch, a cache idle at least this many hours is removed whatever the free space (Issue #5744). |
-| `host_cache_reclaim_headroom_gb` | `10` | Free space, beyond the claiming floor, the reclaim aims for before it stops. The 25 GB cargo build headroom applies when it is larger (Issue #4540). |
+| `host_cache_reclaim_headroom_gb` | `10` | Free space, beyond the claiming floor, the reclaim aims for before it stops. The cargo build headroom (at least 25 GB, raised by persisted target-cache measurements) applies when it is larger (Issues #4540, #5797). |
 | `host_cache_reclaim_roots` | none | Extra absolute directories to search, in addition to the built-in locations. |
 
 ```json

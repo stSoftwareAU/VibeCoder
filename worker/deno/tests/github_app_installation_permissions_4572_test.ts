@@ -7,7 +7,7 @@
  * Australian English spelling throughout (behaviour, authorisation, etc.)
  */
 
-import { assertEquals, assertRejects } from "@std/assert";
+import { assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import { type FetchFn, getInstallationToken } from "../lib/github_app_auth.ts";
 
 /** Record every fetch call's URL and parsed JSON body, answering 201 with a token. */
@@ -93,4 +93,49 @@ Deno.test("github_app_auth - getInstallationToken keeps the old body when permis
   assertEquals(calls[0]!.contentType, "application/json");
   assertEquals(calls[1]!.body, undefined);
   assertEquals(calls[1]!.contentType, undefined);
+});
+
+Deno.test("github_app_auth - getInstallationToken refuses a reported repository with no full_name", async () => {
+  const { fetchFn } = recordingTokenFetch({
+    repositories: [{ full_name: "owner/target" }, {}],
+  });
+
+  const error = await assertRejects(
+    () => getInstallationToken("fake.jwt", "67890", fetchFn, ["owner/target"]),
+    Error,
+  );
+
+  assertStringIncludes(error.message, "repositories[1].full_name");
+  assertEquals(
+    error.message.includes("ghs_scoped"),
+    false,
+    "the refusal must never carry the token",
+  );
+});
+
+Deno.test("github_app_auth - getInstallationToken refuses a non-array repositories field", async () => {
+  const { fetchFn } = recordingTokenFetch({ repositories: "owner/target" });
+
+  const error = await assertRejects(
+    () => getInstallationToken("fake.jwt", "67890", fetchFn, ["owner/target"]),
+    Error,
+  );
+
+  assertStringIncludes(error.message, "repositories");
+  assertEquals(error.message.includes("ghs_scoped"), false);
+});
+
+Deno.test("github_app_auth - getInstallationToken reports the full_name of each well-formed repository", async () => {
+  const { fetchFn } = recordingTokenFetch({
+    repositories: [{ full_name: "owner/target" }],
+  });
+
+  const result = await getInstallationToken(
+    "fake.jwt",
+    "67890",
+    fetchFn,
+    ["owner/target"],
+  );
+
+  assertEquals(result.repositories, ["owner/target"]);
 });

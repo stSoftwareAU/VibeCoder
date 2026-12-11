@@ -241,10 +241,18 @@ interface HarnessOptions {
   maxHeaderBytes?: number;
   /** Hosts whose resolution throws, as a failing DNS lookup would. */
   resolveFailsFor?: string[];
+  /** Resolution fails this many times across the harness before it succeeds. */
+  resolveFailuresBeforeSuccess?: number;
+  /** Every resolution hangs forever, as a resolver that never answers. */
+  resolveNeverSettles?: boolean;
   /** Makes every dial throw, as a refused upstream connection would. */
   connectFails?: boolean;
   /** Holds every resolver answer until this resolves, so the scenario decides when. */
   resolveGate?: Promise<void>;
+  /** Proxy resolve bounds, so a scenario can drive the retry paths. */
+  resolveTimeoutMs?: number;
+  resolveRetries?: number;
+  resolveRetryDelayMs?: number;
 }
 
 interface Harness {
@@ -283,6 +291,7 @@ async function startHarness(opts: HarnessOptions): Promise<Harness> {
   const resolved: string[] = [];
   const dialled: string[] = [];
   const wires: Wire[] = [];
+  let failuresLeft = opts.resolveFailuresBeforeSuccess ?? 0;
   // Each waiter re-checks the count whenever the resolver is asked again.
   const resolveWaiters: Array<() => void> = [];
   const proxy = await startEgressProxy({
@@ -293,10 +302,22 @@ async function startHarness(opts: HarnessOptions): Promise<Harness> {
     maxConnections: opts.maxConnections,
     idleTimeoutMs: opts.idleTimeoutMs,
     maxHeaderBytes: opts.maxHeaderBytes,
+    resolveTimeoutMs: opts.resolveTimeoutMs,
+    resolveRetries: opts.resolveRetries,
+    resolveRetryDelayMs: opts.resolveRetryDelayMs,
     resolve: async (host) => {
       resolved.push(host);
       for (const recheck of resolveWaiters.splice(0)) recheck();
       if (opts.resolveGate !== undefined) await opts.resolveGate;
+      if (opts.resolveNeverSettles) {
+        return new Promise<string[]>(() => {
+          // Never settles: only the proxy's resolve timeout can end the wait.
+        });
+      }
+      if (failuresLeft > 0) {
+        failuresLeft--;
+        throw new Error("resolver exploded");
+      }
       if (opts.resolveFailsFor?.includes(host)) {
         throw new Error("resolver exploded");
       }
@@ -674,7 +695,7 @@ async function cutsOffIdleClient(): Promise<void> {
     const wire = await h.open();
     expectEqual(await wire.readSome(), null, "idle read");
     expectEqual(h.lines, [
-      "[EGRESS_DENIED] host=- port=0 reason=idle-timeout",
+      "[EGRESS_IDLE] host=- port=0",
     ], "denial lines");
     expectEqual(h.dialled, [], "dialled addresses");
   } finally {
@@ -828,6 +849,107 @@ async function refusesResolverError(): Promise<void> {
   }
 }
 
+async function resolveRetryThenTunnel(): Promise<void> {
+  // The first resolution fails, the retry succeeds, and the connection then
+  // tunnels normally. A transient failure must not become a refusal.
+  const h = await startHarness({
+    allowlist: ["allowed.example"],
+    resolveFailuresBeforeSuccess: 1,
+    resolveRetries: 2,
+    resolveRetryDelayMs: 10,
+  });
+  try {
+    const wire = await h.open();
+    await wire.write("CONNECT allowed.example:443 HTTP/1.1\r\n\r\n");
+    expectEqual(
+      await wire.readHead(),
+      "HTTP/1.1 200 Connection Established",
+      "tunnel status",
+    );
+    expectEqual(
+      h.resolved,
+      ["allowed.example", "allowed.example"],
+      "resolved hosts",
+    );
+    expectEqual(h.dialled, [PUBLIC_ADDRESS], "dialled addresses");
+    expectEqual(h.lines, [], "denial lines");
+  } finally {
+    await h.close();
+  }
+}
+
+async function refuseAfterResolveRetries(): Promise<void> {
+  // Every attempt fails. The proxy retries the configured number of times and
+  // only then writes the single resolve-failed refusal and its 403.
+  const h = await startHarness({
+    allowlist: ["allowed.example"],
+    resolveFailsFor: ["allowed.example"],
+    resolveRetries: 2,
+    resolveRetryDelayMs: 10,
+  });
+  try {
+    const wire = await h.open();
+    await wire.write("CONNECT allowed.example:443 HTTP/1.1\r\n\r\n");
+    const denial = await readDenial(wire);
+    expectEqual(denial.status, "HTTP/1.1 403 Forbidden", "status");
+    expectEqual(
+      denial.body,
+      "[EGRESS_DENIED] host=allowed.example reason=resolve-failed\n",
+      "denial body",
+    );
+    expectEqual(h.resolved, [
+      "allowed.example",
+      "allowed.example",
+      "allowed.example",
+    ], "resolved hosts");
+    expectEqual(h.lines, [
+      "[EGRESS_DENIED] host=allowed.example port=443 reason=resolve-failed detail=resolver exploded",
+    ], "denial lines");
+    expectEqual(h.dialled, [], "dialled addresses");
+  } finally {
+    await h.close();
+  }
+}
+
+async function resolveTimeoutBoundsHang(): Promise<void> {
+  // The resolver never answers. Each attempt is bounded by the resolve
+  // timeout, the retry is attempted once, and the refusal names the timeout.
+  const h = await startHarness({
+    allowlist: ["allowed.example"],
+    resolveNeverSettles: true,
+    resolveTimeoutMs: 50,
+    resolveRetries: 1,
+    resolveRetryDelayMs: 10,
+  });
+  try {
+    const wire = await h.open();
+    await wire.write("CONNECT allowed.example:443 HTTP/1.1\r\n\r\n");
+    const denial = await readDenial(wire);
+    expectEqual(denial.status, "HTTP/1.1 403 Forbidden", "status");
+    expectEqual(
+      denial.body,
+      "[EGRESS_DENIED] host=allowed.example reason=resolve-failed\n",
+      "denial body",
+    );
+    expectEqual(
+      h.resolved,
+      ["allowed.example", "allowed.example"],
+      "resolved hosts",
+    );
+    expectEqual(h.lines.length, 1, "one denial line");
+    const line = h.lines[0];
+    expect(line !== undefined, "the one denial line exists");
+    expectIncludes(
+      line!,
+      "[EGRESS_DENIED] host=allowed.example port=443 reason=resolve-failed detail=resolving allowed.example timed out after 50ms",
+      "denial line names the timeout",
+    );
+    expectEqual(h.dialled, [], "dialled addresses");
+  } finally {
+    await h.close();
+  }
+}
+
 async function refusesConnectorError(): Promise<void> {
   const h = await startHarness({
     allowlist: ["allowed.example"],
@@ -930,8 +1052,8 @@ async function idleRaceWithDelayedResolver(): Promise<void> {
     expectEqual(
       [...h.lines].sort(),
       [
-        "[EGRESS_DENIED] host=allowed.example port=443 reason=idle-timeout",
-        "[EGRESS_DENIED] host=other.example port=443 reason=idle-timeout",
+        "[EGRESS_IDLE] host=allowed.example port=443",
+        "[EGRESS_IDLE] host=other.example port=443",
       ],
       "denial lines",
     );
@@ -994,6 +1116,9 @@ const SCENARIOS: Readonly<Record<string, () => Promise<void>>> = {
   "refuse-at-connection-cap": refusesAtConnectionCap,
   "hand-off-to-route": handsOffToRoute,
   "refuse-resolver-error": refusesResolverError,
+  "resolve-retry-then-tunnel": resolveRetryThenTunnel,
+  "refuse-after-resolve-retries": refuseAfterResolveRetries,
+  "resolve-timeout-bounds-hang": resolveTimeoutBoundsHang,
   "refuse-connector-error": refusesConnectorError,
   "refuse-lone-carriage-return": refusesLoneCarriageReturn,
   "refuse-trailing-dot-host": refusesTrailingDotHost,

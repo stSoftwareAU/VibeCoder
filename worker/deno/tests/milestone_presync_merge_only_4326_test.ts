@@ -17,7 +17,16 @@ import {
   type IssueRunPresyncArgs,
   presyncMilestoneBranchForIssueRun,
 } from "../lib/milestone_presync.ts";
-import type { HeavyBuildAdmission } from "../lib/heavy_build_gate.ts";
+import {
+  enableInFlightHostDiskGate,
+  type EphemeralRootDeps,
+  type HeavyBuildAdmission,
+  type HeavyBuildDiskReading,
+  newCargoBuildHold,
+  parkInFlightBuild,
+  registerHeavyBuildDiskProbe,
+  releaseCargoBuildHold,
+} from "../lib/heavy_build_gate.ts";
 import type { MergeGateFn } from "../lib/milestone_merge_gate.ts";
 import type { MilestoneConflictAgentFn } from "../lib/milestone_conflict_ladder.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
@@ -102,6 +111,7 @@ function runPresync(
   workDir: string,
   sync: IssueRunPresyncArgs["syncMilestoneBranchFn"],
   runAgentFn: IssueRunPresyncArgs["runAgentFn"],
+  extra: Partial<IssueRunPresyncArgs> = {},
 ) {
   return presyncMilestoneBranchForIssueRun(
     {
@@ -123,6 +133,7 @@ function runPresync(
           ok: true as const,
           value: { code: 0, stdout: "a".repeat(40), stderr: "" },
         }),
+      ...extra,
     } satisfies IssueRunPresyncArgs,
   );
 }
@@ -221,5 +232,114 @@ Deno.test("presync - a build admission hands the sync no merge-only gates and th
   } finally {
     await Deno.remove(tree, { recursive: true }).catch(() => {});
     await Deno.remove(workDir, { recursive: true }).catch(() => {});
+  }
+});
+const GB = 1_073_741_824;
+
+/** A trim-refused host reading with `freeGb` free against a 46 GB floor (Issue #5797). */
+function hostReading(freeGb: number): HeavyBuildDiskReading {
+  return {
+    status: {
+      level: freeGb < 46 ? "low" : "ok",
+      availableBytes: freeGb * GB,
+      totalBytes: 460 * GB,
+      source: "launch-baseline",
+      detail: `${freeGb} GB free, floor 46.0 GB`,
+    },
+    floorBytes: 46 * GB,
+    trimRefused: true,
+  };
+}
+
+/**
+ * Runs the real presync on a cargo tree, with the default admission (no
+ * override) holding the tree's headroom. The sync suspends until it settles,
+ * so the test reads the host while the merge's build is in flight (Issue #5797).
+ */
+async function holdsWhileSyncRuns(
+  outcome: "resolves" | "rejects",
+  host: { gb: number },
+): Promise<void> {
+  const tree = await cargoTree();
+  const other = await cargoTree();
+  const workDir = await Deno.makeTempDir({
+    prefix: "issue-5797-presync-work-",
+  });
+  const noCache: EphemeralRootDeps = {
+    listTargetDirs: () => Promise.resolve([]),
+    removeDir: () => Promise.resolve(),
+    nowMs: () => Date.now(),
+  };
+  const holdOther = newCargoBuildHold(other);
+  const suspended = Promise.withResolvers<void>();
+  const settle = Promise.withResolvers<void>();
+  const sync = (() => {
+    suspended.resolve();
+    return settle.promise.then(() => {
+      if (outcome === "rejects") throw new Error("sync blew up");
+      return { ok: true as const, value: { message: "merged" } };
+    });
+  }) as unknown as IssueRunPresyncArgs["syncMilestoneBranchFn"];
+  try {
+    const agent = agentSpy();
+    // `heavyBuildAdmissionFn: undefined` keeps the real default admission: the
+    // `??` in the presync then takes the default, which holds the headroom.
+    const run = runPresync(
+      { mode: "build" },
+      tree,
+      workDir,
+      sync,
+      agent.fn,
+      { heavyBuildAdmissionFn: undefined },
+    ).catch(() => undefined);
+    try {
+      await Promise.race([
+        suspended.promise,
+        run.then(() => {
+          throw new Error("the presync never reached the sync");
+        }),
+      ]);
+      // 84.5 GB was admitted and held 25 GB for the tree; 83 − 25 = 58 < 71 GB.
+      host.gb = 83;
+      const parked = await parkInFlightBuild(other, noCache, undefined, {
+        hold: holdOther,
+      });
+      if (parked === null) {
+        throw new Error(
+          "expected the competing checkout parked during the sync",
+        );
+      }
+      assertStringIncludes(parked, "held by 1 other admitted cargo build");
+    } finally {
+      settle.resolve();
+      await run;
+    }
+    // The sync has ended on this path: the tree's hold is released.
+    assertEquals(
+      await parkInFlightBuild(other, noCache, undefined, { hold: holdOther }),
+      null,
+      `the competing checkout is admitted once the sync ${outcome}`,
+    );
+  } finally {
+    // The competing checkout's admission took its own hold: release it so no
+    // later run counts it.
+    releaseCargoBuildHold(holdOther);
+    await Deno.remove(tree, { recursive: true });
+    await Deno.remove(other, { recursive: true });
+    await Deno.remove(workDir, { recursive: true });
+  }
+}
+
+Deno.test("presync - the merge's build holds its headroom while the sync runs, and frees it however the sync ends (Issue #5797)", async () => {
+  const host = { gb: 84.5 };
+  enableInFlightHostDiskGate(true);
+  registerHeavyBuildDiskProbe(() => Promise.resolve(hostReading(host.gb)));
+  try {
+    await holdsWhileSyncRuns("resolves", host);
+    host.gb = 84.5;
+    await holdsWhileSyncRuns("rejects", host);
+  } finally {
+    enableInFlightHostDiskGate(false);
+    registerHeavyBuildDiskProbe(undefined);
   }
 });

@@ -1,0 +1,12 @@
+{
+  "issue": 5896,
+  "chunk": "top-up-5896",
+  "title": "top-up: babysitter split-out",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5896",
+  "definition": "modules added for the fleet PR babysitter filing split-out findings: babysitter_split_out.ts (#5896)",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/babysitter_split_out.ts"
+  ],
+  "sweptAt": "6c062053b76ae251f719956288c4864c7c12a7ea"
+}

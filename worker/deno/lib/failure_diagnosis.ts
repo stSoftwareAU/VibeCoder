@@ -12,6 +12,8 @@
 import { assertNever } from "./assert_never.ts";
 import { isWorkflowScopePushRefusal } from "./workflow_scope.ts";
 import { isRepoLevelMilestoneBranchRefusal } from "./milestone_branch_rejection.ts";
+import { TARGET_ROLES } from "./orchestration/types.ts";
+import { escapeRegExp } from "./regexp_escape.ts";
 import {
   type ExtensionTelemetry,
   formatTimeoutExtensionSummary,
@@ -334,6 +336,9 @@ export interface WorkerGateMarker {
  *
  * `PRE_PUSH_LOOKUP_FAILED_MARKER` is deliberately NOT registered: it maps to
  * `push_failure` (infrastructure, retried in-run), not an agent outcome.
+ * `AGENT_GH_TOKEN_MINT_FAILED_MARKER` is likewise NOT registered: it maps to
+ * `internal_error` (a worker-side fault, retried in-process), not an agent
+ * outcome.
  */
 export const WORKER_GATE_MARKERS: readonly WorkerGateMarker[] = [
   { marker: SUMMARY_RULE_GATE_MARKER, category: "summary_incomplete" },
@@ -394,6 +399,38 @@ export function isWorkerGateLabelCleanupDisplay(display: string): boolean {
  */
 export const PRE_PUSH_LOOKUP_FAILED_MARKER =
   "Git push failed: the pre-push gate could not read the branch state";
+
+/**
+ * The worker-written head of the reason `runClaudeWithTimeout` returns when it
+ * refuses to start the agent because the per-run GitHub tokens could not be
+ * minted (Issue #5879). The reason quotes text the worker did not write
+ * (GitHub's response or the fetch error: `secondary rate limit`, `timed out`,
+ * `TypeError:`), so it is matched with {@link AGENT_GH_TOKEN_MINT_FAILED_RE}
+ * ahead of the free-text rules, which would otherwise make it a `rate_limit`
+ * or `timeout`. The agent never ran: it is an `internal_error` — a worker-side
+ * fault the in-process retry may clear (a GitHub 5xx or timeout) — not the
+ * issue's. It is NOT `token_scope`: that category means a missing `workflow`
+ * OAuth scope, which is never retried and records a 30-day per-host refusal
+ * and the fleet park.
+ */
+export const AGENT_GH_TOKEN_MINT_FAILED_MARKER =
+  "Refused to start the agent: [SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]";
+
+/**
+ * Matches a mint-refusal message in the form production actually classifies:
+ * the bare marker, or the marker behind the prefixes the orchestrator adds —
+ * `Claude execution failed: ` and, inside it, the optional
+ * `<role> call failed after N attempt(s): ` (the same shape as
+ * `CODEX_SAFETY_REFUSAL_RE` in `run_outcome_classifier.ts`, Issue #5879
+ * review). Anchored at the start, so the quoted cause cannot trigger it.
+ */
+export const AGENT_GH_TOKEN_MINT_FAILED_RE = new RegExp(
+  "^(?:Claude execution failed: " +
+    `(?:(?:${
+      TARGET_ROLES.join("|")
+    }) call failed after \\d{1,4} attempt\\(s\\): )?` +
+    `)?${escapeRegExp(AGENT_GH_TOKEN_MINT_FAILED_MARKER)}`,
+);
 
 /**
  * The worker-written head of a posted failure record: the `## …` heading line
@@ -482,8 +519,9 @@ export function buildScheduledReleaseReason(
  * Order matters: more specific patterns are checked before general ones.
  * The leading worker-written gate markers (every entry of
  * {@link WORKER_GATE_MARKERS}, Issues #3431, #3454 and PR #3716 review), then
- * {@link PRE_PUSH_LOOKUP_FAILED_MARKER}, are `startsWith` rules checked ahead
- * of every other rule.
+ * {@link PRE_PUSH_LOOKUP_FAILED_MARKER} and
+ * {@link AGENT_GH_TOKEN_MINT_FAILED_MARKER}, are `startsWith` rules checked
+ * ahead of every other rule.
  */
 export function detectFailureCategory(failureMessage: string): FailureCategory {
   if (!failureMessage) return "unknown";
@@ -504,6 +542,15 @@ export function detectFailureCategory(failureMessage: string): FailureCategory {
   // a timeout or rate limit the quoted git text happens to mention.
   if (failureMessage.startsWith(PRE_PUSH_LOOKUP_FAILED_MARKER)) {
     return "push_failure";
+  }
+
+  // The worker could not mint the agent's GitHub tokens: a worker-side fault
+  // retried in-process, never a rate limit or timeout the quoted cause
+  // happens to mention, nor the workflow-scope refusal (Issue #5879). The
+  // orchestrator prefixes the reason before classification, so the marker is
+  // matched with its optional prefixes, not a bare startsWith.
+  if (AGENT_GH_TOKEN_MINT_FAILED_RE.test(failureMessage)) {
+    return "internal_error";
   }
 
   // A scheduled release outranks every other pattern (Issue #424, parent

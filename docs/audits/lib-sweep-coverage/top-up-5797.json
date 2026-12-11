@@ -1,0 +1,12 @@
+{
+  "issue": 5797,
+  "chunk": "top-up-5797",
+  "title": "top-up: durable cargo build footprint measurements",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5797",
+  "definition": "Host-local measured cargo headroom persistence: cargo_build_footprints.ts (#5797)",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/cargo_build_footprints.ts"
+  ],
+  "sweptAt": "385015d2f9bba68ac7315ee0b0e941493534278c"
+}

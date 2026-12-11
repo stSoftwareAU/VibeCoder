@@ -82,6 +82,10 @@ export const ISSUE_CREATE_ROUTING_ALLOWLIST: ReadonlyMap<string, string> =
       "#2691 dependency-audit failure issue, filed in the monitored repo whose deno.lock advisory it reports; not yet routed",
     ],
     [
+      "worker/deno/lib/babysitter_split_out.ts",
+      "#5896 files a split-out finding in the PR's own repository with the babysitter runner's token, labelled idle-task",
+    ],
+    [
       "worker/deno/lib/baseline_carryover_tracker.ts",
       "#2605 deduplicated baseline-carryover tracking issue, filed in the repo whose baseline carried the findings; not yet routed",
     ],

@@ -1,3 +1,11 @@
+import {
+  type FiledSplitOut,
+  fileSplitOutIssues,
+  SPLIT_OUT_REQUESTS_FILE,
+  splitOutLinkLines,
+  type SplitOutRequest,
+  takeSplitOutRequests,
+} from "../lib/babysitter_split_out.ts";
 import { buildDedupMarker } from "../lib/needs_human_escalation.ts";
 import { fenceUntrustedIssueText } from "../lib/prompt_delimiter.ts";
 import { neutraliseAgentMarkers } from "../lib/agent_marker_neutralisation.ts";
@@ -1705,6 +1713,21 @@ export interface BabysitterRepairFinishDeps {
   validateAndCommit?: typeof validateAndCommit;
   /** The runner's `gh`, for PR reads and the description edit. */
   gh?: GhRunner;
+  /**
+   * Files the agent's split-out requests as idle-task issues (Issue #5896).
+   * Defaults to `fileSplitOutIssues` with this finish's `gh` runner.
+   */
+  fileSplitOuts?: (
+    repo: string,
+    prNumber: number,
+    requests: readonly SplitOutRequest[],
+  ) => Promise<FiledSplitOut[]>;
+  /**
+   * Private label-cache directory for the default split-out filer's label
+   * ensure. Tests pass one, so they never touch the host's shared per-account
+   * label cache; production leaves it unset.
+   */
+  splitOutCacheDir?: string;
   syncBodyDeps?: SyncPrBodyDeps;
   syncBodyFn?: typeof syncPrBodyFromSummary;
   /**
@@ -1742,6 +1765,8 @@ export interface BabysitterRepairChange {
   checkBaseline?: string;
   /** The agent's proposed PR description, already taken out of the clone. */
   proposal?: string;
+  /** The agent's split-out requests, already taken out of the clone (Issue #5896). */
+  splitOuts?: SplitOutRequest[];
   /** The agent's reply, which the review verifier reads alongside the fixes (Issue #4657). */
   agentReply?: string;
   /** Runner-owned exchange directory for the description edit. */
@@ -1957,6 +1982,7 @@ async function reviewsVerifiedAtPublishedHead(options: {
   expectedHead: string;
   reviews: Review[];
   agentReply?: string;
+  splitOutIssues?: readonly number[];
   gh: GhRunner;
   verifyReviews: BabysitterRepairFinishDeps["verifyReviews"];
 }): Promise<{ verified: Review[]; outage?: string }> {
@@ -1967,6 +1993,7 @@ async function reviewsVerifiedAtPublishedHead(options: {
     expectedHead,
     reviews,
     agentReply,
+    splitOutIssues,
     gh,
     verifyReviews,
   } = options;
@@ -1988,6 +2015,7 @@ async function reviewsVerifiedAtPublishedHead(options: {
       baseRef: `origin/${pr.baseRefName}`,
       reviews,
       agentReply,
+      splitOutIssues,
       timeoutSeconds: REVIEW_VERIFICATION_TIMEOUT_SECONDS,
       logger: createLogger(),
     });
@@ -2067,7 +2095,10 @@ export interface BabysitterRepairFinish {
  * PR merges (Issue #5843). A review repair takes that route without a second
  * verification. Every other failure throws, so reviews stay open. The next
  * scan retries, except when the proposal is refused over a governing summary:
- * that record is cleared, since a retry would refuse it again.
+ * that record is cleared, since a retry would refuse it again. A review repair
+ * files the agent's split-out requests as issues, comments the links on the PR
+ * and tells the verifier, before it verifies; a filing failure leaves those
+ * findings open without undoing the push (Issue #5896).
  */
 export async function finishBabysitterRepair(
   repo: string,
@@ -2260,6 +2291,46 @@ export async function finishBabysitterRepair(
         // A CI or conflict repair addresses no review, so nothing is verified.
         // A review repair verifies its reviews once, here; the stale-approval
         // dismissal above is not a second verification.
+        let splitOutIssues: number[] = [];
+        let agentReply = change.agentReply;
+        if (reviews.length > 0 && (change.splitOuts?.length ?? 0) > 0) {
+          try {
+            const filed = await (deps.fileSplitOuts
+              ? deps.fileSplitOuts(repo, pr.number, change.splitOuts!)
+              : fileSplitOutIssues(repo, pr.number, change.splitOuts!, {
+                gh,
+                ...(deps.splitOutCacheDir !== undefined
+                  ? { cacheDir: deps.splitOutCacheDir }
+                  : {}),
+              }));
+            if (filed.length > 0) {
+              const links = splitOutLinkLines(filed);
+              await gh([
+                "pr",
+                "comment",
+                String(pr.number),
+                "--repo",
+                repo,
+                "--body",
+                links,
+              ]);
+              splitOutIssues = filed.map((f) =>
+                f.issue
+              );
+              agentReply = `${agentReply ?? ""}\n\n${links}`;
+            }
+          } catch (error) {
+            console.warn(
+              `${repo}#${pr.number}: split-out filing failed, so those findings stay open: ${
+                redactSecrets(
+                  error instanceof Error ? error.message : String(error),
+                )
+              }`,
+            );
+            splitOutIssues = [];
+            agentReply = change.agentReply;
+          }
+        }
         const checked = reviews.length === 0
           ? { verified: reviews, outage: undefined }
           : await reviewsVerifiedAtPublishedHead({
@@ -2268,7 +2339,8 @@ export async function finishBabysitterRepair(
             repoPath,
             expectedHead,
             reviews,
-            agentReply: change.agentReply,
+            agentReply,
+            splitOutIssues,
             gh,
             verifyReviews: deps.verifyReviews,
           });
@@ -2852,7 +2924,7 @@ export function buildRepairPrompt(
   const verify = why === "failed CI"
     ? " Reproduce the failing CI check locally first: read the failing step from .github/workflows and run the same command the workflow runs, with the same flags. Fix the root cause, then run that command again and confirm it passes before reporting ready. Other open feedback (reviews, verifier or bot comments) is out of scope for a CI repair and does not withhold BABYSITTER_READY once the failing checks pass; submitted reviews are addressed by a later review repair. Also run the checks in the repository's local gate (quality.sh, when present) that cover the files you changed."
     : why === "requested review changes"
-    ? " After addressing the review, run the repository's formatter, linter, type or compile check and the tests covering the files you changed, the way its local gate (quality.sh, when present) runs them, and confirm they pass before reporting ready."
+    ? ` After addressing the review, run the repository's formatter, linter, type or compile check and the tests covering the files you changed, the way its local gate (quality.sh, when present) runs them, and confirm they pass before reporting ready. A finding that is discovered work (a new edge case, stricter semantics, hardening beyond the criterion's words, or a pre-existing defect) may be split out instead of fixed: write a JSON array of {"title","body"} objects to ${SPLIT_OUT_REQUESTS_FILE} at the repository root (at most 3), and the babysitter files each as an idle-task issue and links it on the PR. Never split out a finding that shows the diff itself is wrong, unsafe, untested or regresses behaviour, or fails a case an acceptance criterion explicitly names, and never the remainder of the PR's own issue.`
     : " For merge conflicts, focus solely on resolving the conflict. Then run the formatter, linter, type or compile check for the packages you touched, the way the repository's local gate (quality.sh, when present) runs them, and fix what the resolution broke. Do not run the full regression suite, manifest checks, or fix unrelated issues. Other open feedback (reviews, verifier or bot comments) is out of scope for a conflict repair and does not withhold BABYSITTER_READY once the conflict is resolved and those checks pass.";
   const summaryGuidance = issueNumber === null
     ? "If the repository keeps a per-PR summary that CI checks, rewrite this PR's summary in the same fix so every claim, count and result matches the pushed head, instead of adding a follow-up note beside the old text. Other summaries, including any the base merge brought in, belong to the PRs that wrote them."
@@ -2975,6 +3047,8 @@ export interface FixDeps {
   dismiss?: BabysitterRepairFinishDeps["dismiss"];
   /** Independent review verifier; defaults to the production verifier (Issue #4657). */
   verifyReviews?: BabysitterRepairFinishDeps["verifyReviews"];
+  /** Files the agent's split-out requests; defaults to `gh` filing (Issue #5896). */
+  fileSplitOuts?: BabysitterRepairFinishDeps["fileSplitOuts"];
   journalAttempt?: typeof journalBabysitterAttempt;
 }
 
@@ -3862,6 +3936,18 @@ export async function fix(
       throw new Error("agent changed HEAD; refusing to push");
     }
     let pushed = false;
+    let splitOutRequests: SplitOutRequest[] = [];
+    try {
+      splitOutRequests = await takeSplitOutRequests(dir);
+    } catch (error) {
+      console.warn(
+        `${repo}#${pr.number}: split-out requests ignored: ${
+          redactSecrets(
+            error instanceof Error ? error.message : String(error),
+          )
+        }`,
+      );
+    }
     const finish = await finishBabysitterRepair(repo, pr, dir, login, reviews, {
       runCommand: exec,
       validateAndCommit: deps.commit,
@@ -3870,6 +3956,7 @@ export async function fix(
       publication,
       dismiss: deps.dismiss,
       verifyReviews,
+      fileSplitOuts: deps.fileSplitOuts,
       onPushed: async (pushedHead) => {
         pushed = true;
         retryRecord = {
@@ -3895,6 +3982,7 @@ export async function fix(
       checkBaseline,
       mergedBase,
       proposal: await takePrBodyProposal(dir),
+      splitOuts: splitOutRequests,
       agentReply: response,
       exchange,
     });

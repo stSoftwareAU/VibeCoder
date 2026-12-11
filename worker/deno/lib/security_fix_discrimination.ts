@@ -43,7 +43,7 @@
 
 import { isDenoTestFile } from "./mutation_gate.ts";
 import { isHostDiskFaultText } from "./host_fault.ts";
-import { parkInFlightBuild } from "./heavy_build_gate.ts";
+import { holdingInFlightPark, parkInFlightBuild } from "./heavy_build_gate.ts";
 import {
   findCargoPackageDir,
   findDenoConfigDir,
@@ -236,11 +236,43 @@ export async function runSecurityFixDiscrimination(
   input: DiscriminationRunInput,
   seams: MutationRunnerSeams,
   /**
-   * Host-disk park consulted before each cited test is built (Issue #4360).
-   * Production passes none and gets {@link parkInFlightBuild}, which is a
-   * no-op until the worker arms it. Tests pass their own.
+   * Host-disk park (Issue #4360), passed by tests to stand in for both parks
+   * below. Production passes none, and then:
+   *
+   * - the pre-checks on `input.repoPath` (before the clock and before each cited
+   *   test's clone) use plain {@link parkInFlightBuild}, with no hold, since they
+   *   gate the clone and build nothing in the issue checkout; and
+   * - each cited test's build, in its disposable checkout, uses a
+   *   {@link holdingInFlightPark}, which holds that checkout's cargo headroom
+   *   until the run ends, on every return path (Issue #5797). A hold on
+   *   `repoPath` would count the run's own admission against itself.
    */
-  park: (cwd: string) => Promise<string | null> = parkInFlightBuild,
+  park?: (cwd: string) => Promise<string | null>,
+): Promise<SecurityFixDiscrimination> {
+  if (park !== undefined) return await runCitedTests(input, seams, park, park);
+  const holding = holdingInFlightPark({ repositoryPath: input.repoPath });
+  try {
+    return await runCitedTests(
+      input,
+      seams,
+      (cwd) => parkInFlightBuild(cwd),
+      holding.park,
+    );
+  } finally {
+    await holding.release();
+  }
+}
+
+/**
+ * The run behind {@link runSecurityFixDiscrimination}, with its parks resolved.
+ * `preCheck` gates the two pre-checks on the issue checkout (`input.repoPath`).
+ * `buildPark` gates each cited test's build in its disposable checkout.
+ */
+async function runCitedTests(
+  input: DiscriminationRunInput,
+  seams: MutationRunnerSeams,
+  preCheck: (cwd: string) => Promise<string | null>,
+  buildPark: (cwd: string) => Promise<string | null>,
 ): Promise<SecurityFixDiscrimination> {
   if (input.tests.length === 0) {
     return notChecked(
@@ -255,7 +287,7 @@ export async function runSecurityFixDiscrimination(
   // Before the clock, the clone and the build. One host-disk park covers
   // every cited test: a later combine must not hide the reason (Issue #4360).
   if (input.tests.some(isRunnable)) {
-    const parked = await park(input.repoPath);
+    const parked = await preCheck(input.repoPath);
     if (parked) return notChecked(parked);
   }
 
@@ -281,12 +313,12 @@ export async function runSecurityFixDiscrimination(
     // Before the clone and the cargo/deno. A host below its floor must not
     // start the build, and the reason is returned whole so a later combine
     // cannot replace it with "could not be run" (Issue #4360).
-    const parked = await park(input.repoPath);
+    const parked = await preCheck(input.repoPath);
     if (parked) return notChecked(parked);
     try {
       runs.push({
         test,
-        result: await discriminate(input, test, seams, clock, park),
+        result: await discriminate(input, test, seams, clock, buildPark),
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -369,7 +401,7 @@ async function discriminate(
   test: CitedSecurityTest,
   seams: MutationRunnerSeams,
   clock: Clock,
-  park: (cwd: string) => Promise<string | null>,
+  buildPark: (cwd: string) => Promise<string | null>,
 ): Promise<SecurityFixDiscrimination> {
   const rust = isRustFile(test.file);
   if (rust && !RUST_TEST_NAME.test(test.name)) {
@@ -472,7 +504,7 @@ async function discriminate(
       { outcome: DiscriminationRunOutcome } | { reason: string }
     > => {
       guard(`the ${where} run`);
-      const parked = await park(cwd);
+      const parked = await buildPark(cwd);
       if (parked) return { reason: parked };
       const res: ProcessResult = await seams.runProcess(
         cmd,

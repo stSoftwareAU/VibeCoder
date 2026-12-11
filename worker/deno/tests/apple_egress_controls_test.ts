@@ -1,5 +1,6 @@
 import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
 import {
+  appleAllowedPaths,
   appleControlFailures,
   appleControls,
   appleRawProbes,
@@ -356,6 +357,28 @@ Deno.test("Apple self-check refuses a malformed resolver address rather than mea
     Error,
     "VIBE_EGRESS_DNS_SERVER must be an IPv4 address",
   );
+});
+
+Deno.test("Apple allowed-paths probe skips wildcard allowlist entries, which cannot be resolved or probed", async () => {
+  const probed: string[] = [];
+  const paths = await appleAllowedPaths(
+    (name) =>
+      name === "VIBE_EGRESS_ALLOW_HOSTS"
+        ? "api.example,*.cdn.example,www.example"
+        : name === "HTTPS_PROXY"
+        ? "http://127.0.0.1:3128"
+        : undefined,
+    100,
+    async (_proxyUrl, host) => {
+      probed.push(host);
+      return "succeeded";
+    },
+  );
+  assertEquals(probed, ["api.example", "www.example"]);
+  assertEquals(paths, {
+    "api.example": "succeeded",
+    "www.example": "succeeded",
+  });
 });
 
 Deno.test("Apple lifecycle never deletes resources before creating its own and skips Docker connect", async () => {

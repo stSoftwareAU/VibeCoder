@@ -62,7 +62,7 @@ import {
   runRepositoryCommand,
   type UntrustedGateSpawnDeps,
 } from "./untrusted_gate_spawn.ts";
-import { parkInFlightBuild } from "./heavy_build_gate.ts";
+import { holdingInFlightPark } from "./heavy_build_gate.ts";
 import { parse } from "@std/yaml/parse";
 
 /** One budget across every fast check of one merge (Issue #4616). */
@@ -123,7 +123,11 @@ export interface VerifyBeforePushOptions {
   baseBranch: string;
   /** Runs one git command in the checkout. */
   git: FastCheckGit;
-  /** Override the check run (tests). Defaults to {@link runMergeFastChecks}. */
+  /**
+   * Host-disk park before each round of checks (Issue #4616). Omitted, the
+   * verification uses a holding park: each checkout it admits keeps its cargo
+   * headroom until the verification returns (Issue #5797). Tests pass their own.
+   */
   park?: (repoDir: string) => Promise<string | null>;
   repoCredentialEnv?: Record<string, string>;
   runChecks?: (
@@ -652,6 +656,11 @@ async function mergeIsStaged(git: FastCheckGit): Promise<boolean> {
  * once, with no repair: the agent cannot answer a check that did not run. A
  * repair run the worker or the provider ended is `cut-short`, not judged.
  *
+ * Each park before a round holds its checkout's cargo headroom from admission
+ * until this function returns: the checks pass, fail, are refused or throw. The
+ * nested repair agent takes and releases its own hold, so it does not free this
+ * one (Issue #5797).
+ *
  * @param opts - The checkout, the merge base, git, the repair runner and logger
  * @returns Whether the push may proceed, must be refused, or was cut short
  */
@@ -687,98 +696,108 @@ export async function verifyMergeBeforePush(
   let touched = listed.value;
   let repairRounds = 0;
 
-  for (;;) {
-    const parked = await (opts.park ?? parkInFlightBuild)(repoDir);
-    if (parked) return { kind: "deferred", detail: parked };
-    const checked = await runChecks(repoDir, touched);
-    let outcome: MergeFastChecksOutcome = checked;
-    if (checked.status === "passed") {
-      const guard = await (opts.checkDeliveredFixes ?? checkDeliveredFixes)({
-        git,
-        sinceRef: headBeforeMerge,
-        baseRef: `origin/${baseBranch}`,
-      });
-      if (guard.status === "unverified") {
+  // Issue #5797: each checkout this verification admits keeps its cargo headroom
+  // held until it returns, across repair rounds and the nested repair agent.
+  const holding = holdingInFlightPark({
+    log: (level, line) => logger[level](line),
+  });
+  const park = opts.park ?? holding.park;
+  try {
+    for (;;) {
+      const parked = await park(repoDir);
+      if (parked) return { kind: "deferred", detail: parked };
+      const checked = await runChecks(repoDir, touched);
+      let outcome: MergeFastChecksOutcome = checked;
+      if (checked.status === "passed") {
+        const guard = await (opts.checkDeliveredFixes ?? checkDeliveredFixes)({
+          git,
+          sinceRef: headBeforeMerge,
+          baseRef: `origin/${baseBranch}`,
+        });
+        if (guard.status === "unverified") {
+          return {
+            kind: "deferred",
+            detail:
+              `${DELIVERED_FIX_GUARD_COMMAND} could not run: ${guard.detail}`,
+          };
+        }
+        if (guard.status === "regressed") {
+          outcome = {
+            status: "failed",
+            failingCommand: DELIVERED_FIX_GUARD_COMMAND,
+            output: describeDeliveredFixFindings(guard.findings),
+          };
+        }
+      }
+      if (outcome.status === "passed") {
+        return {
+          kind: "passed",
+          ran: outcome.ran,
+          leftToCi: outcome.leftToCi,
+          repairRounds,
+        };
+      }
+      if (outcome.status === "unverified") {
         return {
           kind: "deferred",
-          detail:
-            `${DELIVERED_FIX_GUARD_COMMAND} could not run: ${guard.detail}`,
+          detail: withOutput(outcome.detail, outcome.output),
         };
       }
-      if (guard.status === "regressed") {
-        outcome = {
-          status: "failed",
-          failingCommand: DELIVERED_FIX_GUARD_COMMAND,
-          output: describeDeliveredFixFindings(guard.findings),
+      if (repairRounds >= maxRounds) {
+        return {
+          kind: "refused",
+          detail: withOutput(
+            `${outcome.failingCommand} still fails after ${repairRounds} ` +
+              "repair round(s) — the merge is not pushed",
+            outcome.output,
+          ),
         };
       }
-    }
-    if (outcome.status === "passed") {
-      return {
-        kind: "passed",
-        ran: outcome.ran,
-        leftToCi: outcome.leftToCi,
-        repairRounds,
-      };
-    }
-    if (outcome.status === "unverified") {
-      return {
-        kind: "deferred",
-        detail: withOutput(outcome.detail, outcome.output),
-      };
-    }
-    if (repairRounds >= maxRounds) {
-      return {
-        kind: "refused",
-        detail: withOutput(
-          `${outcome.failingCommand} still fails after ${repairRounds} ` +
-            "repair round(s) — the merge is not pushed",
-          outcome.output,
+
+      repairRounds++;
+      logger.info(
+        `Pre-push checks of the merge into ${baseBranch} failed at ` +
+          `${outcome.failingCommand}; repair round ${repairRounds} of ${maxRounds}`,
+      );
+      const repair: MergeConflictRepairContext = {
+        round: repairRounds,
+        maxRounds,
+        failingCommand: outcome.failingCommand,
+        output: outcome.output,
+        mergedCommitSubjects: await mergedCommitSubjects(
+          git,
+          headBeforeMerge,
+          baseBranch,
         ),
+        mergeStaged: await mergeIsStaged(git),
       };
-    }
+      const agent = await opts.runRepairAgent(repair);
+      if (!agent.ok) {
+        return {
+          kind: "refused",
+          detail: `repair agent failed: ${agent.error.message}`,
+        };
+      }
+      const reply = agent.value;
+      if (
+        reply.terminated || reply.providerUnavailable !== undefined ||
+        reply.finishDeadline === true
+      ) {
+        return { kind: "cut-short", outcome: reply };
+      }
 
-    repairRounds++;
-    logger.info(
-      `Pre-push checks of the merge into ${baseBranch} failed at ` +
-        `${outcome.failingCommand}; repair round ${repairRounds} of ${maxRounds}`,
-    );
-    const repair: MergeConflictRepairContext = {
-      round: repairRounds,
-      maxRounds,
-      failingCommand: outcome.failingCommand,
-      output: outcome.output,
-      mergedCommitSubjects: await mergedCommitSubjects(
-        git,
-        headBeforeMerge,
-        baseBranch,
-      ),
-      mergeStaged: await mergeIsStaged(git),
-    };
-    const agent = await opts.runRepairAgent(repair);
-    if (!agent.ok) {
-      return {
-        kind: "refused",
-        detail: `repair agent failed: ${agent.error.message}`,
-      };
+      // The repair may have changed what the merge touches, so list again.
+      const relisted = await listMergeTouchedPaths(git, headBeforeMerge);
+      if (!relisted.ok) {
+        return {
+          kind: "refused",
+          detail:
+            `could not list the paths the merge touched: ${relisted.error.message}`,
+        };
+      }
+      touched = relisted.value;
     }
-    const reply = agent.value;
-    if (
-      reply.terminated || reply.providerUnavailable !== undefined ||
-      reply.finishDeadline === true
-    ) {
-      return { kind: "cut-short", outcome: reply };
-    }
-
-    // The repair may have changed what the merge touches, so list again.
-    const relisted = await listMergeTouchedPaths(git, headBeforeMerge);
-    if (!relisted.ok) {
-      return {
-        kind: "refused",
-        detail:
-          `could not list the paths the merge touched: ${relisted.error.message}`,
-      };
-    }
-    touched = relisted.value;
+  } finally {
+    await holding.release();
   }
 }

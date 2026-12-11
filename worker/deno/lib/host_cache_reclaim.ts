@@ -241,8 +241,9 @@ export interface HostCacheReclaimResult {
   /** Bytes still missing to clear the floor; zero once the floor is cleared. */
   shortBytes: number;
   /**
-   * Set when the process table could not be read. Nothing was removed and the
-   * caller must report the failure, not treat the run as a quiet no-op.
+   * Set when the initial process table or a pre-removal refresh could not be
+   * read. No further cache is removed; earlier completed removals remain in
+   * `removed`. The caller must report the failure.
    */
   processTableError?: string;
 }
@@ -970,7 +971,8 @@ function usableProcessTable(lines: unknown): string[] {
  * of `headroomBytes` and `cargoHeadroomBytes` (Issue #4540). Then it removes
  * the oldest eligible caches first and stops once `freeBytes` plus the bytes
  * removed reaches the target. If the process table cannot be read,
- * it removes nothing and reports `processTableError`.
+ * it stops removals and reports `processTableError`; an initial failure
+ * removes nothing, while a later failure retains completed removals.
  *
  * @param options - The space figures, the age rule, the roots and protections
  * @param overrides - Any dependency to replace (the rest are the production ones)
@@ -1060,6 +1062,7 @@ export async function reclaimHostCaches(
   let freeBytes = options.freeBytes;
   let measuredFreeBytesAfter: number | undefined;
   let diskProbeError: string | undefined;
+  let processTableError: string | undefined;
   for (const cache of eligible) {
     // Past the target only the routine sweep acts, and oldest first means
     // every cache after the first one short of the routine age is short too.
@@ -1077,6 +1080,41 @@ export async function reclaimHostCaches(
     const refusal = await removalRefusal(cache, deps);
     if (refusal !== null) {
       skipped.push({ path: cache.path, reason: refusal });
+      continue;
+    }
+    // Inventory and du can outlast a new build's start; recheck activity now.
+    let currentProcesses: string[];
+    try {
+      currentProcesses = usableProcessTable(await deps.processSnapshot());
+    } catch (error) {
+      processTableError = errorText(error);
+      break;
+    }
+    const current = await judgeCandidate(
+      cache.path,
+      options,
+      protect,
+      currentProcesses,
+      deps,
+      pathSpellings(cache.path, roots.spellings, deps.style),
+    );
+    if (current.kind === "skip") {
+      skipped.push({ path: cache.path, reason: current.reason });
+      continue;
+    }
+    if (
+      routine && options.routineMinAgeMs !== undefined &&
+      current.idleMs < options.routineMinAgeMs
+    ) {
+      skipped.push({
+        path: cache.path,
+        reason: "became active inside the routine age before removal",
+      });
+      continue;
+    }
+    const finalRefusal = await removalRefusal(cache, deps);
+    if (finalRefusal !== null) {
+      skipped.push({ path: cache.path, reason: finalRefusal });
       continue;
     }
     try {
@@ -1110,6 +1148,7 @@ export async function reclaimHostCaches(
     freeBytesAfter: freeBytes,
     ...(measuredFreeBytesAfter === undefined ? {} : { measuredFreeBytesAfter }),
     ...(diskProbeError ? { diskProbeError } : {}),
+    ...(processTableError ? { processTableError } : {}),
     targetBytes,
     shortBytes: Math.max(
       0,

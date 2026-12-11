@@ -1,0 +1,222 @@
+/**
+ * The agent's GitHub credential through the real runner entry point (Issue #5879).
+ *
+ * `runClaudeWithTimeout` is driven with a stub agent (`support/agent_stub.ts`),
+ * a claimed issue seeded in its own guard context, and the GitHub App
+ * configuration injected through `options.env`, so the process environment is
+ * never touched. GitHub is a fake `fetch` that stands in for `globalThis.fetch`
+ * for the duration of each run only. The App private key is generated per test
+ * process, so no real credential is involved.
+ *
+ * Australian English spelling throughout (behaviour, authorisation, etc.).
+ */
+
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import { AGENT_GH_TOKEN_FILE_NAME } from "../lib/agent_run_credential.ts";
+import {
+  createClaimedIssueGuardContext,
+  seedClaimedIssueGuard,
+  withClaimedIssueGuardContext,
+} from "../lib/claimed_issue_guard.ts";
+import { detectFailureCategory } from "../lib/failure_diagnosis.ts";
+import { runClaudeWithTimeout } from "../lib/claude_runner.ts";
+import type { EnvLookup } from "../lib/env_lookup.ts";
+import {
+  APP_ID,
+  exists,
+  FakeGitHub,
+  INSTALLATION_ID,
+  keyFile,
+  OWNER,
+  TOKENS_URL,
+  withStubbedFetch,
+  withTempDir,
+} from "./support/agent_run_credential_fixtures.ts";
+import { withAgentStub } from "./support/agent_stub.ts";
+import { fakeClock } from "./support/fake_clock.ts";
+
+/** The repository the run works on; the fake GitHub reports it under `OWNER`. */
+const RUN_REPOSITORY = `${OWNER}/target`;
+
+/** Written by the stub: what its environment carried, and what the file held. */
+const ENV_LOG = "agent-env.log";
+/** Written by the stub only if it ran at all. */
+const RAN_MARKER = "ran.marker";
+
+/**
+ * A stub that records its environment, then exits cleanly. It uses bash
+ * builtins only, because the child environment is cleared and may carry no PATH.
+ */
+const RECORD_ENV_STUB = [
+  'if [ -f "$VIBE_AGENT_GH_TOKEN_FILE" ]; then held=$(<"$VIBE_AGENT_GH_TOKEN_FILE"); else held=absent; fi',
+  `printf 'GH_TOKEN=%s\\nTOKEN_FILE=%s\\nHELD=%s\\n' "$GH_TOKEN" "$VIBE_AGENT_GH_TOKEN_FILE" "$held" > "\${0%/*}/${ENV_LOG}"`,
+  `printf '{"type":"result","result":"ok"}\\n'`,
+  "exit 0",
+].join("\n");
+
+/** A stub that leaves a marker behind, so a run that starts is visible. */
+const MARKER_STUB = [
+  `touch "\${0%/*}/${RAN_MARKER}"`,
+  `printf '{"type":"result","result":"ok"}\\n'`,
+  "exit 0",
+].join("\n");
+
+/** The App configuration, handed to the runner as an injected lookup. */
+function appEnv(keyPath: string): EnvLookup {
+  const values = new Map([
+    ["GITHUB_APP_ID", APP_ID],
+    ["GITHUB_APP_INSTALLATION_ID", INSTALLATION_ID],
+    ["GITHUB_APP_PRIVATE_KEY_PATH", keyPath],
+  ]);
+  return (name) => values.get(name);
+}
+
+/** Parse the stub's `KEY=value` log into a map. */
+function parseLog(text: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const line of text.split("\n")) {
+    const at = line.indexOf("=");
+    if (at > 0) out.set(line.slice(0, at), line.slice(at + 1));
+  }
+  return out;
+}
+
+Deno.test({
+  name:
+    "a claimed-issue run with a configured App spawns the agent with the write/read token pair, and revokes both on exit (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    await withTempDir(async (dir) => {
+      const keyPath = await keyFile(dir);
+      const gh = new FakeGitHub(() => Date.now());
+
+      await withStubbedFetch(
+        gh.fetch,
+        () =>
+          withAgentStub(RECORD_ENV_STUB, (stub) =>
+            withClaimedIssueGuardContext(
+              createClaimedIssueGuardContext(),
+              async () => {
+                seedClaimedIssueGuard(RUN_REPOSITORY, 12);
+                const result = await runClaudeWithTimeout({
+                  clock: fakeClock(),
+                  prompt: "test",
+                  timeoutSeconds: 30,
+                  killAfterSeconds: 2,
+                  agentBinaryPath: stub.path,
+                  env: appEnv(keyPath),
+                });
+                assert(
+                  result.ok,
+                  `expected ok, got ${!result.ok && result.error}`,
+                );
+
+                // What the agent's own environment carried while it ran.
+                const seen = parseLog(
+                  await Deno.readTextFile(`${stub.dir}/${ENV_LOG}`),
+                );
+                // The pair was minted — write first, then read — and the
+                // agent was handed the write token.
+                assertEquals(gh.minted.length, 2);
+                const [runToken] = gh.minted;
+                assertEquals(seen.get("GH_TOKEN"), runToken);
+                assertEquals(seen.get("HELD"), runToken);
+                const tokenFile = seen.get("TOKEN_FILE") ?? "";
+                assert(
+                  tokenFile.endsWith(`/${AGENT_GH_TOKEN_FILE_NAME}`),
+                  `the agent must be told its token file, got '${tokenFile}'`,
+                );
+
+                // The write mint asked for exactly the one repository, capped
+                // below admin; the read mint asked for no repository list.
+                const mints = gh.requests.filter((r) =>
+                  r.method === "POST" && r.url === TOKENS_URL
+                );
+                assertEquals(mints.length, 2);
+                const writeBody = mints[0]?.body as
+                  | {
+                    repositories?: string[];
+                    permissions?: Record<string, string>;
+                  }
+                  | undefined;
+                assertEquals(writeBody?.repositories, ["target"]);
+                assertEquals(writeBody?.permissions?.contents, "write");
+                assertEquals(writeBody?.permissions?.administration, undefined);
+                const readBody = mints[1]?.body as
+                  | {
+                    repositories?: string[];
+                    permissions?: Record<string, string>;
+                  }
+                  | undefined;
+                assertEquals(readBody?.repositories, undefined);
+                assertEquals(readBody?.permissions?.contents, "read");
+                assertEquals(readBody?.permissions?.pull_requests, undefined);
+
+                // The run's tokens are revoked once the agent has exited, and
+                // its file is gone.
+                assertEquals(gh.revoked, gh.minted);
+                assertEquals(await exists(tokenFile), false);
+              },
+            )),
+      );
+    }, "agent-run-spawn-test-");
+  },
+});
+
+Deno.test({
+  name:
+    "a claimed-issue run whose token cannot be minted is refused with AGENT_GH_TOKEN_MINT_FAILED, and the agent never starts (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    await withTempDir(async (dir) => {
+      const keyPath = await keyFile(dir);
+      const gh = new FakeGitHub(() => Date.now());
+      // Every token request fails, including the retries a refresh makes.
+      gh.failingPosts = { status: 422, remaining: Number.POSITIVE_INFINITY };
+
+      await withStubbedFetch(
+        gh.fetch,
+        () =>
+          withAgentStub(MARKER_STUB, (stub) =>
+            withClaimedIssueGuardContext(
+              createClaimedIssueGuardContext(),
+              async () => {
+                seedClaimedIssueGuard(RUN_REPOSITORY, 12);
+                const result = await runClaudeWithTimeout({
+                  clock: fakeClock(),
+                  prompt: "test",
+                  timeoutSeconds: 30,
+                  killAfterSeconds: 2,
+                  agentBinaryPath: stub.path,
+                  env: appEnv(keyPath),
+                });
+
+                if (result.ok) {
+                  throw new Error(
+                    "expected the run to be refused, but it started",
+                  );
+                }
+                assertStringIncludes(
+                  result.error.message,
+                  "Refused to start the agent",
+                );
+                assertStringIncludes(
+                  result.error.message,
+                  "[AGENT_GH_TOKEN_MINT_FAILED]",
+                );
+                // The real message opens with the worker-written marker, so the
+                // quoted GitHub text cannot steer the category.
+                assertEquals(
+                  detectFailureCategory(result.error.message),
+                  "internal_error",
+                );
+                // The refusal happens before the spawn, so the stub never ran.
+                assertEquals(await exists(`${stub.dir}/${RAN_MARKER}`), false);
+              },
+            )),
+      );
+    }, "agent-run-spawn-test-");
+  },
+});

@@ -1,4 +1,9 @@
-import { assert, assertEquals, assertRejects } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "@std/assert";
 import {
   accountHostDiskReservations,
   admitHostDiskLaunch,
@@ -316,5 +321,61 @@ Deno.test("ReservationSightings stops holding a released reservation once the re
     s.observe([], 5 * GB, now + 2_000 + RELEASED_RESERVATION_CREDIT_MAX_MS, 0)
       .released,
     [],
+  );
+});
+
+Deno.test("worker cargo holds do not shrink on unexplained host free-space drops", () => {
+  const worker = res({
+    holder: "worker-cargo",
+    id: "worker-one",
+    checkoutPath: "/work/RustRepo",
+    bytes: 25 * GB,
+  });
+  assertEquals(accountHostDiskReservations([worker], 85 * GB), {
+    reservedBytes: 25 * GB,
+    consumedBytes: 0,
+    outstandingBytes: 25 * GB,
+  });
+  const refused = admitHostDiskLaunch({
+    availableBytes: 85 * GB,
+    floorBytes: 46 * GB,
+    requestBytes: 16 * GB,
+    live: [worker],
+  });
+  assertEquals(refused.admit, false);
+  if (!refused.admit) {
+    assertStringIncludes(refused.reason, "would breach the 46.0 GB floor");
+  }
+  assertEquals(
+    admitHostDiskLaunch({
+      availableBytes: 90 * GB,
+      floorBytes: 46 * GB,
+      requestBytes: 16 * GB,
+      live: [worker],
+    }),
+    { admit: true },
+  );
+});
+
+Deno.test("worker cargo holds cannot explain a below-floor dip", () => {
+  const reservation = res({
+    holder: "worker-cargo",
+    id: "worker-one",
+    checkoutPath: "/work/RustRepo",
+    bytes: 25 * GB,
+  });
+  const input = {
+    availableBytes: 40 * GB,
+    floorBytes: 46 * GB,
+    live: [reservation],
+    workerGrowthBytes: 0,
+  };
+  assertEquals(babysitterDipCreditBytes(input), null);
+  assertEquals(
+    babysitterDipCreditBytes({
+      ...input,
+      live: [{ ...reservation, holder: "babysitter" }],
+    }),
+    25 * GB,
   );
 });
