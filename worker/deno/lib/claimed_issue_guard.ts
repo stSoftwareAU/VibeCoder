@@ -14,6 +14,8 @@
  * `AsyncLocalStorage` context so two concurrent slots never share one
  * another's claim, falling back to a process-wide default context for the
  * single-slot case.
+ * The production wrap site is the slot pool (`run_core.ts`), which gives every
+ * claim a fresh context (Issue #5914).
  *
  * Inert until a run seeds it: a flow that never calls
  * {@link seedClaimedIssueGuard} (the planning route, whose prompt legitimately
