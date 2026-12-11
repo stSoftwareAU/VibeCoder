@@ -243,7 +243,9 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   after each check (deferred another 5 minutes while a refresh is in
   progress). A 401 logs `[SECURITY] [AGENT_GH_TOKEN_REVOKED]` and mints a
   replacement through the same bounded retries and verification; if those
-  fail, the revoked token's files are removed at once. Any other answer, or a
+  fail, the revoked token's files are removed at once, and another bounded
+  series starts 5 minutes after each failed one, until the run stops; a pair
+  that verifies rewrites the files. Any other answer, or a
   check that fails, logs `[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED]` with the
   cause, keeps the pair in use and checks again at the next interval. When the
   agent exits, every token issued for the run is revoked and the directory is
@@ -253,7 +255,10 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   launched (`[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]`). After the bounded
   retries fail, the worker logs `[SECURITY] [AGENT_GH_TOKEN_REFRESH_FAILED]`
   and removes the token files when the current pair expires (at once for a
-  revoked token); there is no ambient or broader fallback. On such a run, a
+  revoked token); there is no ambient or broader fallback. It then starts
+  another bounded series 5 minutes after each failed one, until the run stops,
+  and a pair that verifies rewrites the token files, so the agent's next call uses it without
+  a restart. Each failed series logs the warning again. On such a run, a
   missing or empty file makes the shim refuse with
   `[SECURITY] [AGENT_GH_TOKEN_UNAVAILABLE]` — the credential helper included,
   which refuses rather than answering with another credential.
@@ -267,7 +272,13 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   only by the 5-minute check, so its calls fail with 401 for up to 5 minutes
   until it is replaced; the agent's failed call is not retried. Live
   verification against disposable GitHub repositories has not been done; the
-  evidence is fixture tests. R11 stays open, and R9 (provider credentials) is
+  evidence is fixture tests. The containment harness
+  (`worker/deno/tests/credential_isolation_5849_test.ts`) drives the per-run
+  tokens through production provisioning with synthetic credentials. The
+  environment handed to the agent holds the write token. It holds no value of
+  the staged credential, the read token or the App signing key, although
+  `GH_CONFIG_DIR` still names the staged `hosts.yml`. The harness starts no
+  container and was not run per runtime or provider. R11 stays open, and R9 (provider credentials) is
   not addressed by this and stays open.
 
 ## The container root filesystem is read-only

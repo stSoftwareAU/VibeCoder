@@ -34,8 +34,10 @@
  * token did not ask for, a read token that was narrowed to a repository list,
  * or a permission above its ceiling) is never written, and it is revoked.
  * When refresh keeps failing, the still-valid tokens stay until they expire
- * and their files are then removed. Nothing falls back to a wider or ambient
- * credential.
+ * and their files are then removed. The worker does not give up there: it
+ * starts another refresh series 5 minutes after each failed one, and a
+ * verified pair that arrives is written at once. Nothing falls back to a wider
+ * or ambient credential.
  *
  * Residual risk: the token files are readable by the agent, because they are
  * the agent's own scoped credentials, so a prompt-injected agent can use them
@@ -128,6 +130,9 @@ const DEFAULT_RETRY_DELAYS_MS: readonly number[] = [30_000, 60_000, 120_000];
 /** Default wait between read-only checks of the held token (Issue #5879). */
 const DEFAULT_PROBE_INTERVAL_MS = 5 * 60_000;
 
+/** Default wait before another refresh series after one fails (Issue #5879). */
+const DEFAULT_CONTINUED_RETRY_MS = 5 * 60_000;
+
 /** Injectable clock, so tests can fire refresh timers by hand. */
 export interface RunCredentialClock {
   now(): number;
@@ -158,6 +163,8 @@ export interface RunCredentialDeps {
    * "revoked" answer makes the run mint replacements at once.
    */
   probe?(token: string): Promise<TokenProbeResult>;
+  /** Writes one token file atomically; defaults to the 0600 atomic writer. */
+  writeTokenFile?(path: string, token: string): Promise<void>;
 }
 
 /** Options for one run's credential. */
@@ -176,6 +183,8 @@ export interface RunCredentialOptions {
   retryDelaysMs?: readonly number[];
   /** Wait between read-only checks of the held token; default 5 minutes. */
   probeIntervalMs?: number;
+  /** Wait before another refresh series after one fails; default 5 minutes. */
+  continuedRetryIntervalMs?: number;
 }
 
 /** The default clock: wall time and real timers that never hold the process. */
@@ -306,7 +315,7 @@ export function verifyRunToken(
 }
 
 /** Write the token atomically: a 0600 temporary file, then a rename. */
-async function writeTokenFileAtomic(
+export async function writeTokenFileAtomic(
   tokenFile: string,
   token: string,
 ): Promise<void> {
@@ -339,6 +348,7 @@ export class RunCredential {
   readonly #refreshMarginMs: number;
   readonly #retryDelaysMs: readonly number[];
   readonly #probeIntervalMs: number;
+  readonly #continuedRetryIntervalMs: number;
   readonly #deps: RunCredentialDeps;
   readonly #clock: RunCredentialClock;
   /** Every token minted here, so log lines can be scrubbed of their text. */
@@ -362,6 +372,8 @@ export class RunCredential {
   #inFlight: Promise<boolean> | undefined;
   #stopping: Promise<void> | undefined;
   #stopped = false;
+  /** Token-file operations run one after another; the chain never rejects. */
+  #fileChain: Promise<void> = Promise.resolve();
 
   constructor(opts: RunCredentialOptions, deps: RunCredentialDeps) {
     const dir = opts.dir.replace(/[\\/]+$/, "");
@@ -376,6 +388,8 @@ export class RunCredential {
     );
     this.#retryDelaysMs = opts.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
     this.#probeIntervalMs = opts.probeIntervalMs ?? DEFAULT_PROBE_INTERVAL_MS;
+    this.#continuedRetryIntervalMs = opts.continuedRetryIntervalMs ??
+      DEFAULT_CONTINUED_RETRY_MS;
     this.#deps = deps;
     this.#clock = deps.clock ?? defaultClock();
   }
@@ -412,8 +426,11 @@ export class RunCredential {
   }
 
   /**
-   * One series: an attempt, then up to one retry per delay. Never rejects, so
-   * a timer that starts it cannot produce an unhandled rejection.
+   * One series: an attempt, then up to one retry per delay. When the series is
+   * exhausted it warns, schedules the fail-closed removal, and schedules another
+   * series after the continued retry interval, so a verified pair that arrives
+   * later is still written. Never rejects, so a timer that starts it cannot
+   * produce an unhandled rejection.
    */
   async #runSeries(): Promise<boolean> {
     const attempts = this.#retryDelaysMs.length + 1;
@@ -430,10 +447,26 @@ export class RunCredential {
     }
     this.#warnRefreshExhausted(cause, attempts);
     this.#scheduleRemoval();
+    this.#scheduleContinuedRetry();
     return false;
   }
 
-  /** Mint, verify and write the token pair; schedule the next refresh on success. */
+  /**
+   * Run `fn` once every earlier token-file operation has finished, so the expiry
+   * removal never interleaves with a refresh's write (Issue #5879). A rejection
+   * reaches only the caller that awaits `fn`; it never breaks the chain.
+   */
+  #serialFiles<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.#fileChain.then(fn);
+    this.#fileChain = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  /**
+   * Mint, verify and write the token pair; schedule the next refresh on success.
+   * The file writes and the state they set run serialised with the expiry
+   * removal (Issue #5879).
+   */
   async #attemptOnce(): Promise<AttemptResult> {
     let writeMinted: MintedRunToken | undefined;
     let readMinted: MintedRunToken | undefined;
@@ -478,36 +511,41 @@ export class RunCredential {
       return { ok: false, cause: this.#describe(err) };
     }
 
-    try {
-      await writeTokenFileAtomic(this.tokenFile, writeMinted.token);
-      await writeTokenFileAtomic(this.readTokenFile, readMinted.token);
-    } catch (err) {
-      await revokeBoth();
-      return {
-        ok: false,
-        cause: `could not write the token files: ${this.#describe(err)}`,
+    const write = writeMinted;
+    const read = readMinted;
+    return await this.#serialFiles(async (): Promise<AttemptResult> => {
+      try {
+        const writeFile = this.#deps.writeTokenFile ?? writeTokenFileAtomic;
+        await writeFile(this.tokenFile, write.token);
+        await writeFile(this.readTokenFile, read.token);
+      } catch (err) {
+        await revokeBoth();
+        return {
+          ok: false,
+          cause: `could not write the token files: ${this.#describe(err)}`,
+        };
+      }
+
+      if (this.#stopped) {
+        // stop() ran while the files were being written, so it has already
+        // cleared them. Remove the ones this write created, and revoke.
+        await this.#removeTokenFiles();
+        await revokeBoth();
+        return { ok: false, cause: "the run stopped during the refresh" };
+      }
+
+      this.#current = {
+        write: { token: write.token, expiresAt: write.expiresAt },
+        read: { token: read.token, expiresAt: read.expiresAt },
       };
-    }
-
-    if (this.#stopped) {
-      // stop() ran while the files were being written, so it has already
-      // cleared them. Remove the ones this write created, and revoke.
-      await this.#removeTokenFiles();
-      await revokeBoth();
-      return { ok: false, cause: "the run stopped during the refresh" };
-    }
-
-    this.#current = {
-      write: { token: writeMinted.token, expiresAt: writeMinted.expiresAt },
-      read: { token: readMinted.token, expiresAt: readMinted.expiresAt },
-    };
-    this.#firstGranted ??= { ...writeMinted.permissions };
-    this.#firstGrantedRead ??= { ...readMinted.permissions };
-    this.#issued.push(writeMinted.token, readMinted.token);
-    this.#clearRemoval();
-    this.#scheduleRefresh();
-    this.#scheduleProbe();
-    return { ok: true };
+      this.#firstGranted ??= { ...write.permissions };
+      this.#firstGrantedRead ??= { ...read.permissions };
+      this.#issued.push(write.token, read.token);
+      this.#clearRemoval();
+      this.#scheduleRefresh();
+      this.#scheduleProbe();
+      return { ok: true };
+    });
   }
 
   /** Refresh at the earlier expiry minus the margin, never before now. */
@@ -541,8 +579,11 @@ export class RunCredential {
   /**
    * After the last failed attempt, remove the files when the later of the two
    * held tokens expires, or at once when either was revoked. Until then the
-   * held tokens stay usable; the probe replaces a revoked token within its
-   * interval and nothing replaces them with wider ones.
+   * held tokens stay usable. The continued retry may still replace them with a
+   * verified pair, and the probe replaces a revoked token within its interval;
+   * nothing replaces them with wider ones. The expiry removal runs serialised
+   * with token-file writes, and only while the pair it was set for is still held
+   * (Issue #5879).
    */
   #scheduleRemoval(): void {
     const current = this.#current;
@@ -558,11 +599,29 @@ export class RunCredential {
       ? current.write.expiresAt
       : current.read.expiresAt;
     const delay = Math.max(0, laterExpiry.getTime() - this.#clock.now());
+    const held = current;
     this.#removalTimer = this.#clock.setTimer(() => {
       this.#removalTimer = undefined;
-      this.#current = undefined;
-      void this.#removeTokenFiles();
+      void this.#serialFiles(async () => {
+        if (this.#current !== held) return;
+        this.#current = undefined;
+        await this.#removeTokenFiles();
+      });
     }, delay);
+  }
+
+  /**
+   * Start another refresh series after the continued retry interval. It reuses
+   * the refresh timer, so stop() and a probe's revoked path cancel it, and it is
+   * never scheduled once the credential has stopped.
+   */
+  #scheduleContinuedRetry(): void {
+    if (this.#stopped) return;
+    this.#clearRefresh();
+    this.#refreshTimer = this.#clock.setTimer(() => {
+      this.#refreshTimer = undefined;
+      this.#refreshInBackground();
+    }, this.#continuedRetryIntervalMs);
   }
 
   /** Wait `ms` on the clock; returns early when the credential stops. */
@@ -578,11 +637,14 @@ export class RunCredential {
 
   #warnRefreshExhausted(cause: string, attempts: number): void {
     const current = this.#current;
+    const again = `The worker tries again in ${
+      this.#minutesPhrase(this.#continuedRetryIntervalMs)
+    } and rewrites the files as soon as a verified pair arrives.`;
     const tail = current === undefined
-      ? "No token is held, so the agent has no GitHub credential from this run."
+      ? `No token is held, so the agent has no GitHub credential from this run. ${again}`
       : current.write.revoked === true || current.read.revoked === true
-      ? "A current token was revoked, so its file is removed now. Nothing falls back to a wider or ambient credential."
-      : `The current tokens stay valid until ${current.read.expiresAt.toISOString()} at the latest, when their files are removed. Nothing falls back to a wider or ambient credential.`;
+      ? `A current token was revoked, so its file is removed now. Nothing falls back to a wider or ambient credential. ${again}`
+      : `The current tokens stay valid until ${current.read.expiresAt.toISOString()} at the latest, when their files are removed. Nothing falls back to a wider or ambient credential. ${again}`;
     this.#deps.warn(this.#scrub(
       `[SECURITY] [AGENT_GH_TOKEN_REFRESH_FAILED] could not refresh the agent GitHub tokens scoped to ${this.#repository} after ${attempts} attempts. Cause: ${cause}. ${tail}`,
     ));
@@ -698,7 +760,9 @@ export class RunCredential {
       if (this.#stopped || this.#current?.[kind].token !== probed) continue;
       if (result.kind === "unknown") {
         this.#deps.warn(this.#scrub(
-          `[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED] could not check the agent GitHub ${kind} token scoped to ${this.#repository}: ${result.cause}. The tokens stay in use and are checked again in ${this.#probeIntervalPhrase()}.`,
+          `[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED] could not check the agent GitHub ${kind} token scoped to ${this.#repository}: ${result.cause}. The tokens stay in use and are checked again in ${
+            this.#minutesPhrase(this.#probeIntervalMs)
+          }.`,
         ));
       }
       if (result.kind !== "revoked") continue;
@@ -708,8 +772,9 @@ export class RunCredential {
       // Already revoked, so stop() must not revoke it again.
       const at = this.#issued.indexOf(probed);
       if (at !== -1) this.#issued.splice(at, 1);
-      // The scheduled refresh for this pair is no longer needed. Left pending,
-      // it would mint and write again after a revoked token's file was removed.
+      // The pending refresh for this pair is cancelled: the series started below
+      // replaces the pair now, and if that series fails it schedules its own
+      // continued retry.
       this.#clearRefresh();
       held[kind] = { ...held[kind], revoked: true };
       this.#refreshInBackground();
@@ -718,9 +783,9 @@ export class RunCredential {
     this.#scheduleProbe();
   }
 
-  /** The probe interval as words for a warning, e.g. "5 minutes". */
-  #probeIntervalPhrase(): string {
-    const minutes = Math.max(1, Math.round(this.#probeIntervalMs / 60_000));
+  /** A duration in whole minutes, as words for a warning, e.g. "5 minutes". */
+  #minutesPhrase(ms: number): string {
+    const minutes = Math.max(1, Math.round(ms / 60_000));
     return `${minutes} minute${minutes === 1 ? "" : "s"}`;
   }
 
