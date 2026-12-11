@@ -51,6 +51,11 @@ async function run(options: {
   const inputs: ReviewVerificationInput[] = [];
   const comments: string[][] = [];
   const exchange = await createExchangeDir("babysitter-split-out-5896-");
+  // The production filer's label ensure reads and writes a label cache; the
+  // tests pin it to a private directory, never the host's shared one.
+  const labelCache = await Deno.makeTempDir({
+    prefix: "babysitter-label-cache-5896-",
+  });
   const errors: string[] = [];
   const originalError = console.warn;
   console.warn = (...args: unknown[]) => {
@@ -65,6 +70,7 @@ async function run(options: {
       options.reviews,
       {
         renewalFailed: () => false,
+        splitOutCacheDir: labelCache,
         runCommand: (command: string, args: string[]) => {
           if (command === "git" && args[0] === "status") {
             return Promise.resolve(" M file");
@@ -144,6 +150,7 @@ async function run(options: {
   } finally {
     console.warn = originalError;
     await Deno.remove(exchange, { recursive: true });
+    await Deno.remove(labelCache, { recursive: true });
   }
   return { inputs, comments, errors };
 }

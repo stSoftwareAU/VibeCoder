@@ -1722,6 +1722,12 @@ export interface BabysitterRepairFinishDeps {
     prNumber: number,
     requests: readonly SplitOutRequest[],
   ) => Promise<FiledSplitOut[]>;
+  /**
+   * Private label-cache directory for the default split-out filer's label
+   * ensure. Tests pass one, so they never touch the host's shared per-account
+   * label cache; production leaves it unset.
+   */
+  splitOutCacheDir?: string;
   syncBodyDeps?: SyncPrBodyDeps;
   syncBodyFn?: typeof syncPrBodyFromSummary;
   /**
@@ -2293,6 +2299,9 @@ export async function finishBabysitterRepair(
               ? deps.fileSplitOuts(repo, pr.number, change.splitOuts!)
               : fileSplitOutIssues(repo, pr.number, change.splitOuts!, {
                 gh,
+                ...(deps.splitOutCacheDir !== undefined
+                  ? { cacheDir: deps.splitOutCacheDir }
+                  : {}),
               }));
             if (filed.length > 0) {
               const links = splitOutLinkLines(filed);

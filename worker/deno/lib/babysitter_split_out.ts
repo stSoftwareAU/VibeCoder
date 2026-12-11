@@ -116,6 +116,12 @@ export interface SplitOutDeps {
   /** Fleet author override for the owned-issue lookup (tests). */
   authors?: AlertDedupAuthorOptions;
   ensureLabel?: (repo: string) => Promise<Result<void>>;
+  /**
+   * Private label-cache directory for the default label ensure. Tests pass
+   * one, so they never read or write the host's shared per-account cache;
+   * production leaves it unset and uses the host cache.
+   */
+  cacheDir?: string;
 }
 
 /** Body marker keyed on the lower-cased trimmed title. */
@@ -148,7 +154,8 @@ export async function fileSplitOutIssues(
   // The label check goes through the same `gh` runner as the filing, so one
   // seam covers every call the filing makes.
   const ensureLabel = deps.ensureLabel ??
-    ((r: string) => ensureIdleTaskLabel(r, { ghCommandFn: deps.gh }));
+    ((r: string) =>
+      ensureIdleTaskLabel(r, { ghCommandFn: deps.gh, cacheDir: deps.cacheDir }));
   const filed: FiledSplitOut[] = [];
   let labelReady = false;
 
