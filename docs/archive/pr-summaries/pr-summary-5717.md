@@ -71,9 +71,9 @@ The other criteria stay partial (see below). Part of #5717.
 - Intent revalidation: review — reviewed main@5132b44ec6fe — since
   2026-12-01T18:58:25Z (issue opened) — 8 overlapping, 0 cited by an owner, 3
   delivered by this issue — INCOMPLETE.
-  - `main@5132b44ec6fe` (#5911, Issue #5896) is the one commit main gained
-    since this branch's earlier base. It touches review-scope and credential
-    test files only, none named by this issue, and is merged into this branch.
+  - `main@5132b44ec6fe` (#5911, Issue #5896) is the one commit main gained since
+    this branch's earlier base. It touches review-scope and credential test
+    files only, none named by this issue, and is merged into this branch.
   - **Classification: partially superseded.** Earlier parts were delivered by
     #5765, #5805 and #5886, and by later merged PRs for this issue. #5752 and
     #5755 (Issue #5751) moved minimum age to selection time.
@@ -279,13 +279,13 @@ stateDiagram-v2
   the two track suites, `workflow_definitions_test.ts` and
   `workflow_template_audit_conformance_test.ts`.
 - `./quality.sh < /dev/null` passed (with skipped checks: config integration and
-  checkov) on `9072dabf9`, after the merge of main. On that merged head the
-  two track suites, `workflow_definitions_test.ts` and
+  checkov) on `9072dabf9`, after the merge of main. On that merged head the two
+  track suites, `workflow_definitions_test.ts` and
   `workflow_template_audit_conformance_test.ts` pass 161 of 161.
 
-Not done: criteria 2, 3 and 4 remain partial (criterion 1 is met). No fleet repo or Deno/Rust
-demonstration was recorded, and no remediation deadline was introduced, because
-the owner has not agreed one. Too-young `eligibleAt` rechecks are not
-implemented in the fleet templates.
+Not done: criteria 2, 3 and 4 remain partial (criterion 1 is met). No fleet repo
+or Deno/Rust demonstration was recorded, and no remediation deadline was
+introduced, because the owner has not agreed one. Too-young `eligibleAt`
+rechecks are not implemented in the fleet templates.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
