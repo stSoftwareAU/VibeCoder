@@ -111,17 +111,22 @@ Deno.test("one uninterrupted credential rotates the token pair across two expira
     assertEquals(cred.currentReadToken(), "ghs_test_2");
 
     // Pair 1 expires at T+60; the refresh is due 15 minutes earlier, at T+45.
+    // Each file is its own atomic write, so the pair is awaited together.
     clock.advance(45 * MINUTE);
     await settle(
-      async () => (await readOrUndefined(cred.tokenFile)) === "ghs_test_3\n",
-      "file holds ghs_test_3",
+      async () =>
+        (await readOrUndefined(cred.tokenFile)) === "ghs_test_3\n" &&
+        (await readOrUndefined(cred.readTokenFile)) === "ghs_test_4\n",
+      "files hold ghs_test_3 and ghs_test_4",
     );
 
     // Pair 2 expires at T+105; the refresh is due at T+90.
     clock.advance(45 * MINUTE);
     await settle(
-      async () => (await readOrUndefined(cred.tokenFile)) === "ghs_test_5\n",
-      "file holds ghs_test_5",
+      async () =>
+        (await readOrUndefined(cred.tokenFile)) === "ghs_test_5\n" &&
+        (await readOrUndefined(cred.readTokenFile)) === "ghs_test_6\n",
+      "files hold ghs_test_5 and ghs_test_6",
     );
     assertEquals(await Deno.readTextFile(cred.readTokenFile), "ghs_test_6\n");
     assertEquals(cred.currentToken(), "ghs_test_5");
@@ -194,9 +199,14 @@ Deno.test("transient refresh failure is retried after the first delay and then s
     assertEquals(await Deno.readTextFile(cred.readTokenFile), "ghs_test_2\n");
 
     clock.advance(30_000);
+    // Both files are written by the same attempt, but each write is its own
+    // atomic rename: wait for the pair, so the assertion never races the
+    // second write.
     await settle(
-      async () => (await readOrUndefined(cred.tokenFile)) === "ghs_test_3\n",
-      "file holds ghs_test_3 after the retry",
+      async () =>
+        (await readOrUndefined(cred.tokenFile)) === "ghs_test_3\n" &&
+        (await readOrUndefined(cred.readTokenFile)) === "ghs_test_4\n",
+      "files hold ghs_test_3 and ghs_test_4 after the retry",
     );
     assertEquals(await Deno.readTextFile(cred.readTokenFile), "ghs_test_4\n");
     assertEquals(gh.minted, [
