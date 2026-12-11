@@ -161,7 +161,7 @@ this follows up.
   credential, read-token or App-key value in the agent's environment. The staged
   `hosts.yml` and the App key stay readable on disk to the agent's uid (R11). No
   container is started, and there is no live 403.
-- **met** — Fake clock + controlled token endpoint: one uninterrupted
+- **partial** — Fake clock + controlled token endpoint: one uninterrupted
   long-running agent performs successful git and gh operations across at least
   two token expirations/rotations; exercise expiry, transient failure, revoked
   token, concurrent runs, cancellation/cleanup, and fail-closed permanent
@@ -171,7 +171,16 @@ this follows up.
   `worker/deno/tests/agent_run_credential_5879_test.ts::stop() after a failed series cancels the continued retry: no mint follows once GitHub recovers, and nothing is left pending`,
   plus the #5885 rotation, transient, revoked, concurrent and wider-token tests
   in the same files and `worker/deno/tests/gh_guard_shim_test.ts` — reviewer:
-  met
+  partial — reason: evidenced at the credential level with the fake clock and
+  `FakeGitHub`: expiry, transient failure, revoked token, concurrent runs,
+  cancellation and cleanup, fail-closed permanent failure, and, in
+  `gh_guard_shim_test.ts`, one unrestarted agent whose every `gh` call and
+  `git credential` request is handed the current token across two rotations.
+  Not evidenced: no git transport or `gh` API call is made with a renewed token
+  against a fixture that checks expiry, repository and permissions. That test's
+  `gh` is a stub that prints `GH_TOKEN`, its git step is `git credential fill`,
+  and it injects the mint functions instead of using the controlled token
+  endpoint.
 - **partial** — Existing supported container runtimes and providers continue to
   function; use existing containment test harness, no parallel architecture.
   Update THREAT-MODEL R11, CONTAINMENT and authentication docs — evidence:
