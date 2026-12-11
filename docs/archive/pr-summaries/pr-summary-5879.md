@@ -102,7 +102,7 @@ flowchart LR
   at `tests/agent_run_credential_spawn_5879_test.ts:231`: no pair was minted
   (`gh.minted.length` was 0, expected 2). At the head it passes.
 - Also red on the base production files, green at the head:
-  - `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::a single-repository run with no claimed issue whose token cannot be minted is refused with AGENT_GH_TOKEN_MINT_FAILED, and the agent never starts (Issue #5879)`.
+  - `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::"a single-repository run with no claimed issue whose token cannot be minted is refused with AGENT_GH_TOKEN_MINT_FAILED, and the agent never starts (Issue #5879)"`.
     On base the agent started.
   - `worker/deno/tests/gh_guard_shim_test.ts::gh-guard-shim - a run with no claimed issue whose write allowlist holds one repository routes git's credential by path through prepareGhGuardShim: the write token for that repository, the read token for any other (Issue #5879)`.
     On base there was no target, so no routing block was rendered.
