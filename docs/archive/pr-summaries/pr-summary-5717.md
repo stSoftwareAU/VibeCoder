@@ -65,6 +65,9 @@ The criteria stay partial (see below). Part of #5717.
 - Known limits, left as they are:
   - The auditor scores each file separately, so an audit command and a tracking
     job in two different files still read as partial.
+  - The auditor matches substrings in comments too. A fleet workflow whose
+    comment names `npm audit` or `cargo audit` still satisfies that spec's audit
+    group.
   - Workflow sync does not raise a new partial issue while a fleet-authored one
     with the same tag exists, open or closed. A closed issue retired by a
     trusted applicability closure is the exception, so repositories whose
@@ -121,7 +124,8 @@ flowchart LR
   workflows were migrated earlier. Still missing:
   - A Deno fleet audit template; no Deno spec offers tracking.
   - Nested lockfiles; the cargo and npm templates audit only the root lockfile.
-  - `java-dependency-check` beyond its trigger.
+  - Structured scanner output for `java-dependency-check`.
+  - No fleet repository has been migrated yet.
 - **partial** — File/reconcile one deduplicated issue per canonical upstream
   advisory and affected dependency in each affected repo, including low/medium
   severity and confirmed no-fix cases; alias CVE/GHSA/RUSTSEC IDs, capture
@@ -196,6 +200,13 @@ flowchart LR
   - Nothing exists only for a test to read; there is no host state.
   - Australian English.
   - Review-enforced rule checked: "Check where you insert".
+- **clean** — Re-review of the cargo comment fix (`bacea90ee0`):
+  - The new comment is accurate against the cargo "Audit dependencies" script.
+  - Both new assertions go red with the earlier `workflow_definitions.ts`.
+  - Australian English; `deno fmt --check` and `deno lint` pass.
+  - The reviewer noted that `findMissingGroups` matches comments as well as
+    code. That matcher is unchanged on this branch, so it is not a breach by
+    this diff; it is recorded under the known limits.
 
 ## Test Plan
 
@@ -211,9 +222,9 @@ flowchart LR
     cargo-audit MISSING, not partial". Both were observed red on the first
     commit's shared pattern. The first now also asserts that the npm-audit
     partial's `foundIn` is `npm-audit.yml`.
-  - "the current cargo template alone leaves npm-audit MISSING, not partial".
-    It and the `foundIn` assertion were observed red at `56af318b58`, before
-    the cargo comment was reworded, and pass after.
+  - "the current cargo template alone leaves npm-audit MISSING, not partial". It
+    and the `foundIn` assertion were observed red at `56af318b58`, before the
+    cargo comment was reworded, and pass after.
   - `worker/deno/tests/setup_workflow_sync_test.ts`: "issueBodyPartial -
     cargo-audit partial body lists audit detected, tracking missing and the
     track job".
