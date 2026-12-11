@@ -18,6 +18,7 @@ import {
   purgeStaleWorkflowIssuesForRepo,
   reconcileInapplicableWorkflowIssues,
 } from "../lib/purge_stale_workflow_issues.ts";
+import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
 import {
   deduplicationTag,
   partialDeduplicationTag,
@@ -1118,4 +1119,51 @@ Deno.test("purge - empty language response still reconciles obsolete Cargo reque
     kind: "missing",
   }]);
   assertEquals(state.closedIssues.map((issue) => issue.number), [5010]);
+});
+
+Deno.test("purge - a cargo-audit request stays open for an older cargo audit workflow and closes for the current template (Issue #5717)", async () => {
+  const older = `name: Cargo Audit
+on:
+  pull_request:
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo audit
+`;
+  const current = WORKFLOW_SPECS.find((s) => s.id === "cargo-audit")!.template;
+  const run = async (yaml: string) => {
+    const { runner, state } = buildMockRunner({
+      issues: [
+        {
+          number: 5717,
+          body: `Add Cargo audit workflow...\n${
+            deduplicationTag("cargo-audit")
+          }`,
+        },
+      ],
+      rootFiles: ["Cargo.toml"],
+      languagesApi: { Rust: 10 },
+      workflowFiles: ["cargo-audit.yml"],
+      workflowContents: { "cargo-audit.yml": yaml },
+    });
+    const result = await purgeStaleWorkflowIssuesForRepo(repo, {
+      fleetAuthors: [FLEET_AUTHOR],
+      runCommand: runner,
+    });
+    assertEquals(result.ok, true);
+    if (!result.ok) throw new Error("purge failed");
+    return { value: result.value, state };
+  };
+
+  const stale = await run(older);
+  assertEquals(stale.value.closed.length, 0);
+  assertEquals(stale.value.kept.map((c) => c.number), [5717]);
+  assertEquals(stale.state.closedIssues.length, 0);
+
+  const fresh = await run(current);
+  assertEquals(fresh.value.kept.length, 0);
+  assertEquals(fresh.value.closed.map((c) => c.number), [5717]);
+  assertEquals(fresh.state.closedIssues.map((c) => c.number), [5717]);
 });

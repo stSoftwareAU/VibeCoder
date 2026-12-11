@@ -321,11 +321,27 @@ VibeCoder itself is already migrated on the default branch: `quality.yml` calls
 `deno-audit` on the schedule and on a manual dispatch (`advisory-tracking` from
 the default branch only). Nothing further is needed there.
 
-A fleet repository is not migrated automatically. The workflow auditor
-(`worker/deno/lib/workflow_auditor.ts`) treats a spec as present once an
-existing workflow matches its detection patterns (for example `cargo audit` or
-`npm audit`), so a repository that already has an older audit workflow is never
-offered the current template. To migrate one:
+A fleet repository is offered the current template, but it is not changed
+automatically. The `cargo-audit` and `npm-audit` specs, defined in
+`worker/deno/lib/workflow_definitions.ts`, carry two detection groups, and the
+workflow auditor (`worker/deno/lib/workflow_auditor.ts`) matches an existing
+workflow against them. The first matches the audit command (`cargo audit`,
+`cargo-audit`, `rustsec/audit-check`, or `npm audit`, `npm-audit`, `audit-ci`).
+The second matches that ecosystem's own tracking-marker reader in the template's
+`track` job (`vibe-advisory-track key=\"(?<key>crates\\.io:` for Cargo,
+`vibe-advisory-track key=\"(?<key>npm:` for npm), so one ecosystem's template
+does not satisfy the other spec. Matching is by substring, as for every spec.
+
+A repository whose workflow matches only the audit group, such as an older audit
+workflow, is classed as partial. The next time the setup command's workflow sync
+(`syncWorkflowsForAllRepos` in `worker/deno/setup/workflow_sync.ts`) runs, it
+raises its partial-match issue in that repository, unless a fleet-authored issue
+with the same partial tag already exists, open or closed. A closed issue retired
+by a trusted applicability closure does not count. The issue lists the audit
+capability as detected and the tracking capability as not detected. It carries
+the current template as the suggested workflow. A workflow built from the
+current template contains the marker reader and stays present. To migrate a
+fleet repository:
 
 1. Replace the repository's audit workflow with the current `cargo-audit` or
    `npm-audit` template from `worker/deno/lib/workflow_definitions.ts` (its
@@ -338,6 +354,14 @@ offered the current template. To migrate one:
    `pull_request_target`.
 3. Wait for the weekly scheduled run, which files or updates the tracking
    issues. The templates have no `workflow_dispatch` trigger.
+
+An open workflow-sync request for `cargo-audit` or `npm-audit` in such a
+repository stays open until the current template is adopted, because the
+stale-request purge (`worker/deno/lib/purge_stale_workflow_issues.ts`) closes a
+request as now present only once its spec is present. The template's actions are
+added to the repository's allowed-actions list
+(`worker/deno/lib/workflow_sync_actions.ts`), since a partial spec's template
+counts.
 
 Existing tracking issues need no conversion:
 
