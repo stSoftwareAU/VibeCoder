@@ -26,6 +26,11 @@ recorded the first review-scope eval. This PR closes the evidence gaps they left
 - `docs/workflows/fleet-pr-babysitter.md` says which logins make a
   babysitter-filed issue claimable, and the eval README describes the second
   run.
+- Two flaky credential tests (`worker/deno/tests/agent_run_credential_5879_test.ts`,
+  `worker/deno/tests/agent_run_credential_probe_5879_test.ts`) now wait for the
+  whole token-pair replacement. The pre-push gate for this issue failed on that
+  race. The change carries open PR #5909's test fix (Issue #5908) unchanged, and
+  fixes one more wait that #5909 does not cover.
 
 No production code changes. Closes #5896.
 
@@ -85,7 +90,7 @@ sequenceDiagram
     R->>G: issue create --label idle-task
     G-->>R: #9001
     R->>R: splitOutLinkLines "Split out to #9001: ..."
-    N-->>V: earlier finding blocked, naming #9001; no new finding
+    N-->>V: earlier finding blocked, naming #9001, no new finding
     V-->>R: verified (split out)
 ```
 
@@ -127,7 +132,26 @@ sequenceDiagram
 - **met** — An eval shows a correct partial increment with a `partial` closure
   entry gets no blocking finding and keeps `Part of #N` — evidence:
   `worker/deno/tests/review_scope_partial_increment_5896_test.ts::the recorded K6 reply approves, and its partial entry keeps Part of #77 through alignIssueCloseWithClosure (Issue #5896)`,
-  `evals/review_scope_5896/results-20261211.json` (K6) — reviewer: met
+  `evals/review_scope_5896/results-20261211.json` (K6) — reviewer: met — reason:
+  the reviewer notes the `partial` entry and `Part of #77` come from a summary
+  the test builds and passes through the production rule, not from the reply
+  (`closure: []`); the second and third K6 tests are the discriminating ones.
+- **unrequested** — Race fixes in
+  `worker/deno/tests/agent_run_credential_5879_test.ts` and
+  `worker/deno/tests/agent_run_credential_probe_5879_test.ts` (Issue #5879's
+  tests) — reviewer: unrequested — reason: the pre-push gate for this issue
+  failed on the race in `deno task test:unit`, so the PR cannot be raised
+  without it. #5909 (open, Issue #5908) carries the same fix for three waits and
+  is cherry-picked unchanged. The fourth wait is new here.
+- **unrequested** — Fixture move from
+  `worker/deno/tests/babysitter_review_verifier_4657_test.ts` to
+  `worker/deno/tests/support/babysitter_verifier_fixtures.ts` — reviewer:
+  unrequested — reason: lets the new round test import the helpers instead of
+  copying them; no expectation changed.
+- **unrequested** — Eval cases B1 and B2 and the sibling-login pickup test —
+  reviewer: unrequested — reason: controls for criterion 3 and the `idle-task`
+  pickup criterion (a repair agent that does not split out, and a login the
+  worker does not trust); no production behaviour added.
 
 ## Standards Review
 
@@ -146,7 +170,13 @@ sequenceDiagram
 - **violation** — The PR summary on the base described an earlier PR — evidence:
   `docs/archive/pr-summaries/pr-summary-5896.md` — reason: fixed in this diff
   (rewritten for this head).
-- **clean** — The final review found no violation. It checked named tests exist;
+- **violation** — A "how" condition: the new settle in the production-probe
+  test waited for exactly two pending timers, pinning internal scheduling —
+  evidence: `worker/deno/tests/agent_run_credential_probe_5879_test.ts` —
+  reason: fixed in this diff (it now waits for both token files and for the
+  credential to re-arm, `pendingCount() > 0`. No timer is pending while the
+  replacement is in flight, because the probe clears the refresh timer first).
+- **clean** — The final review found no other violation. It checked named tests exist;
   no dummy or "how" tests; each positive case has a discriminating negative
   (nothing filed, baseline `not fixed`, sibling login with and without
   `fleetPrAuthors`, `partial` versus `met`); expected values are literals;
@@ -178,10 +208,20 @@ sequenceDiagram
   `worker/deno/tests/review_fleet_prs_split_out_pickup_5896_test.ts`: helper
   moves only. No test body, expected value or assertion changed, and no
   behaviour is obsolete.
+- Edited `worker/deno/tests/agent_run_credential_5879_test.ts` and
+  `worker/deno/tests/agent_run_credential_probe_5879_test.ts`: four `settle`
+  waits now also require the read-token file (and, in the production-probe test,
+  the credential's re-arm) before the assertions run. No assertion or expected
+  value changed. Each test still goes red without its code, because the new
+  tokens are never written without the refresh or probe. The race was observed
+  in this run's full unit suite: the production-probe test failed at `:565` on
+  `gh.revoked`, and `stop()` ran before the replacement pair was taken up.
+- From `worker/deno`, `deno test --allow-all` over the two credential test
+  files, run 8 times after the final edit: 34 passed, 0 failed each time.
+- The same unit-suite run failed `runMermaidCheck - VibeCoder repo passes` on a
+  `;` in this summary's sequence diagram. Fixed here.
 - From `worker/deno`, `deno test --allow-all` over the two new files, the pickup
   test and the 4657 verifier test: 37 passed, 0 failed.
-- `./quality.sh < /dev/null` on `241f96d32d`: **PASSED (with skipped checks)**.
-  Config integration and checkov were skipped on this host.
 
 Not done: the babysitter's own repair agent was sampled once per case, and in B1
 it fixed the finer case rather than splitting it out. The fleet reviewer's own
