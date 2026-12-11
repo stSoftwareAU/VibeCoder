@@ -1,5 +1,6 @@
 /** Measured Apple controls: a failed dial alone is never firewall evidence. */
 import {
+  type ConnectRaw,
   directTcpFailure,
   type EgressProbeResults,
   probeDirectTcp,
@@ -177,19 +178,32 @@ export async function appleRawProbes(
   };
 }
 
-/** Every enabled provider and registry uses the same real CONNECT path. */
+/**
+ * Every enabled provider and registry uses the same real CONNECT path.
+ *
+ * Wildcard (`*.`) allowlist entries are patterns, not probe targets: a CONNECT
+ * to a literal wildcard can only fail to resolve, so they are skipped rather
+ * than measured.
+ */
 export async function appleAllowedPaths(
   env: (name: string) => string | undefined,
   timeoutMs = 2000,
+  probe: (
+    proxyUrl: string,
+    host: string,
+    timeoutMs: number,
+  ) => Promise<ConnectRaw> = probeProxyConnect,
 ): Promise<Record<string, string>> {
   const proxy = env("HTTPS_PROXY") ?? "";
   const hosts = (env("VIBE_EGRESS_ALLOW_HOSTS") ?? "").split(",").filter(
     Boolean,
   );
   const measured = await Promise.all(
-    hosts.map(async (host) =>
-      [host, await probeProxyConnect(proxy, host, timeoutMs)] as const
-    ),
+    hosts
+      .filter((host) => !host.startsWith("*."))
+      .map(async (host) =>
+        [host, await probe(proxy, host, timeoutMs)] as const
+      ),
   );
   return Object.fromEntries(measured);
 }

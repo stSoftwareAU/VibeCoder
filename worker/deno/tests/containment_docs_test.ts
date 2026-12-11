@@ -434,9 +434,9 @@ Deno.test("CONTAINMENT.md's egress proxy section says which refusals get a 403 a
     "Egress proxy",
   );
   assertPins(body, [
-    "Every refusal except `idle-timeout` is also answered with HTTP `403`",
-    "An `idle-timeout` refusal closes the socket without a 403",
-    "Idle before the upstream is dialled gets the `idle-timeout` line and no 403",
+    "Every refusal is also answered with HTTP `403`",
+    "logged with an `[EGRESS_IDLE]` line, not a refusal",
+    "Idle before the upstream is dialled gets an `[EGRESS_IDLE]` line and no 403",
     "An idle established tunnel is closed on both ends with no log line",
     "A route that takes a client after `200` owns that connection, so this idle guard does not bound it",
     "the proxy dials nothing for a route",
@@ -444,13 +444,10 @@ Deno.test("CONTAINMENT.md's egress proxy section says which refusals get a 403 a
   const rows = tableRows(body).filter((cells) => cells[0] !== "Reason class");
   assert(rows.length > 0, "the egress-proxy section must carry a reason table");
   for (const cells of rows) {
-    const expected = cells[0] === "`idle-timeout`"
-      ? "no, the socket is closed"
-      : "yes";
     assertEquals(
       cells[2],
-      expected,
-      `the 403 column for ${cells[0]} must read "${expected}"`,
+      "yes",
+      `the 403 column for ${cells[0]} must read "yes"`,
     );
   }
 });
