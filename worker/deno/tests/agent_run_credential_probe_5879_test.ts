@@ -547,9 +547,13 @@ Deno.test("provisionAgentGhCredential with no probe injected uses the production
 
       try {
         clock.advance(5 * MINUTE);
+        // stop() revokes only what #issued holds, which is set after both files are written.
         await settle(
-          async () => (await readOrUndefined(tokenFile)) === "ghs_test_3\n",
-          "the file the env names holds ghs_test_3",
+          async () =>
+            (await readOrUndefined(tokenFile)) === "ghs_test_3\n" &&
+            (await readOrUndefined(outcome.readTokenFile)) === "ghs_test_4\n" &&
+            clock.pendingCount() === 2,
+          "the files hold ghs_test_3 and ghs_test_4, and the refresh and probe timers are scheduled",
         );
         assertEquals(gh.minted, [
           "ghs_test_1",
