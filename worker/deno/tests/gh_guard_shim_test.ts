@@ -2111,7 +2111,7 @@ Deno.test({
 
 Deno.test({
   name:
-    "gh-guard-shim - git's credential helper matches the run's repository case-insensitively, as GitHub does, and still gives a look-alike repository the read token (Issue #5879)",
+    "gh-guard-shim - git's credential helper matches the run's repository case-insensitively; a look-alike still gets the read token (Issue #5879)",
   permissions: { run: true, read: true, write: true, env: true },
   ignore: Deno.build.os === "windows",
   async fn() {
