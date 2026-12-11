@@ -2,13 +2,13 @@
 
 ## Summary
 
-PR #5885 (merged) gave each claimed-issue agent run a verified write/read
-GitHub App token pair, refreshed 15 minutes before expiry with bounded retries
-at 30 s, 60 s and 120 s. After that one series failed, `RunCredential` warned,
-removed the token files when the pair expired, and never tried again. A
-GitHub outage of about four minutes around T+45 therefore left a long-running
-agent with no GitHub credential for the rest of its run (finding posted on the
-issue from the PR #5885 review).
+PR #5885 (merged) gave each claimed-issue agent run a verified write/read GitHub
+App token pair, refreshed 15 minutes before expiry with bounded retries at 30 s,
+60 s and 120 s. After that one series failed, `RunCredential` warned, removed
+the token files when the pair expired, and never tried again. A GitHub outage of
+about four minutes around T+45 therefore left a long-running agent with no
+GitHub credential for the rest of its run (finding posted on the issue from the
+PR #5885 review).
 
 This PR, in `worker/deno/lib/agent_run_credential.ts`:
 
@@ -17,35 +17,34 @@ This PR, in `worker/deno/lib/agent_run_credential.ts`:
   fail-closed removal (at expiry, or at once for a revoked token). It now also
   schedules another bounded series 5 minutes after the failed one ends
   (`#scheduleContinuedRetry`, reusing the refresh timer), repeating until the
-  run stops. A pair that verifies is written at once, also after the files
-  were removed. The verification is unchanged: exactly one repository, and
-  never wider than the first token. The warning now says when the worker tries
-  again.
-- **Serialises the expiry removal with refresh writes.** The expiry removal
-  and an attempt's file writes and state update share one promise chain
-  (`#serialFiles`). The removal acts only while the pair it was scheduled for
-  is still held, so a pair written as the old one expires is never deleted.
-- **Cancels on stop.** `stop()` and the probe's revoked path clear the
-  continued retry, because it reuses the refresh timer.
+  run stops. A pair that verifies is written at once, also after the files were
+  removed. The verification is unchanged: exactly one repository, and never
+  wider than the first token. The warning now says when the worker tries again.
+- **Serialises the expiry removal with refresh writes.** The expiry removal and
+  an attempt's file writes and state update share one promise chain
+  (`#serialFiles`). The removal acts only while the pair it was scheduled for is
+  still held, so a pair written as the old one expires is never deleted.
+- **Cancels on stop.** `stop()` and the probe's revoked path clear the continued
+  retry, because it reuses the refresh timer.
 
 `SECURITY.md`, `docs/CONTAINMENT.md` and `docs/THREAT-MODEL.md` (R11) describe
 the continued retry and the serialised expiry removal. The credential tests now
 wait for a whole attempt (both files and the in-memory pair) before asserting,
 which removes write-before-read races that made them fail intermittently.
 
-The launch-boundary isolation of the App key and `hosts.yml`, live 403
-evidence and a containment-harness run are not in this PR. Part of #5879.
+The launch-boundary isolation of the App key and `hosts.yml`, live 403 evidence
+and a containment-harness run are not in this PR. Part of #5879.
 
 ## Spec
 
 ### Intent and Rationale
 
-- The owner requires renewal that "must work while the same LLM process
-  remains alive, without restarting it". One bounded series that gives up
-  11 minutes before expiry breaks that after a short outage, so each series
-  stays bounded and is repeated at a capped interval.
-- Reusing `#refreshTimer` for the continued retry means `stop()` and the
-  probe's revoked path cancel it with no new cancellation code.
+- The owner requires renewal that "must work while the same LLM process remains
+  alive, without restarting it". One bounded series that gives up 11 minutes
+  before expiry breaks that after a short outage, so each series stays bounded
+  and is repeated at a capped interval.
+- Reusing `#refreshTimer` for the continued retry means `stop()` and the probe's
+  revoked path cancel it with no new cancellation code.
 
 ### Essential Design Decisions
 
@@ -53,18 +52,17 @@ evidence and a containment-harness run are not in this PR. Part of #5879.
   still removed at expiry (at once for a revoked token), and the shim refuses
   with `[AGENT_GH_TOKEN_UNAVAILABLE]`. Nothing falls back to a wider or ambient
   credential.
-- **Series repeat until the run stops.** Each series is bounded (one attempt
-  and three retries), and series start 5 minutes after each failed one. On a
+- **Series repeat until the run stops.** Each series is bounded (one attempt and
+  three retries), and series start 5 minutes after each failed one. On a
   permanent failure such as a 422, this means four mint requests and one
-  redacted warning per cycle of about 8.5 minutes for the life of the run.
-  This is accepted as the cost of recovering without operator interaction.
-- **Only the expiry removal is serialised.** The revoked-at-once removal runs
-  at the end of the only in-flight series, and `stop()` is covered by the
-  existing `#stopped` re-check after the writes. Neither can race a write.
+  redacted warning per cycle of about 8.5 minutes for the life of the run. This
+  is accepted as the cost of recovering without operator interaction.
+- **Only the expiry removal is serialised.** The revoked-at-once removal runs at
+  the end of the only in-flight series, and `stop()` is covered by the existing
+  `#stopped` re-check after the writes. Neither can race a write.
 - `continuedRetryIntervalMs` (option) and `writeTokenFile` (dependency) follow
-  the existing `retryDelaysMs`/`probeIntervalMs` seam pattern. Production
-  passes neither, so it gets 5 minutes and the production
-  `writeTokenFileAtomic`.
+  the existing `retryDelaysMs`/`probeIntervalMs` seam pattern. Production passes
+  neither, so it gets 5 minutes and the production `writeTokenFileAtomic`.
 
 ### Undiscoverable Facts
 
@@ -75,8 +73,8 @@ evidence and a containment-harness run are not in this PR. Part of #5879.
   `1012d6583`) delivered the token pair, verification, per-path routing,
   refresh, probe and revoke-on-exit. This PR implements part of the remainder.
   The worker's check was unverified. The only commit on main touching the
-  credential files since the issue opened is #5885 itself, which is this
-  issue's own PR.
+  credential files since the issue opened is #5885 itself, which is this issue's
+  own PR.
 - The defect was reported in an issue comment by the PR reviewer account
   (untrusted author). It was confirmed by reading `#runSeries` on main and by
   the red runs below.
@@ -106,10 +104,10 @@ stateDiagram-v2
 - Regression test:
   `worker/deno/tests/agent_run_credential_5879_test.ts::a refresh outage that outlasts the bounded series is retried 5 minutes after each failed series, and a pair verified after the files were removed at expiry is written again`.
   With the base branch's `worker/deno/lib/agent_run_credential.ts` restored
-  (`deno test --no-check`), it fails at `tests/agent_run_credential_5879_test.ts:315`.
-  The base warning lacks "The worker tries again in 5 minutes…", and the base
-  schedules no further series, so the files are never rewritten. At the head
-  it passes.
+  (`deno test --no-check`), it fails at
+  `tests/agent_run_credential_5879_test.ts:315`. The base warning lacks "The
+  worker tries again in 5 minutes…", and the base schedules no further series,
+  so the files are never rewritten. At the head it passes.
 - Also red on the base lib, green at the head:
   - `…::an outage that ends before expiry is ridden out by the continued retry: the pair is rewritten and not removed at T+60, and the warning says the worker tries again`
   - `…::an expiry removal that fires while a continued retry is writing the new pair leaves the new pair's files in place`
@@ -119,13 +117,13 @@ stateDiagram-v2
 - The race test was also observed failing at the head with only the
   serialisation removed (the seam kept). The write-token file was `undefined`
   instead of `"ghs_test_3\n"`.
-- **The original trigger is closed, with no trivial bypass.** The trigger was
-  a failed refresh series that left nothing scheduled. Every exit of
-  `#runSeries` through exhaustion now calls `#scheduleContinuedRetry()`, which
-  returns early only once the credential has stopped. Only `stop()`, or the
-  probe's revoked path (which starts a replacement series at once), clears the
-  timer. Every rewritten pair passes `verifyRunToken`, with the first token's
-  permissions as the ceiling, so recovery cannot widen the token.
+- **The original trigger is closed, with no trivial bypass.** The trigger was a
+  failed refresh series that left nothing scheduled. Every exit of `#runSeries`
+  through exhaustion now calls `#scheduleContinuedRetry()`, which returns early
+  only once the credential has stopped. Only `stop()`, or the probe's revoked
+  path (which starts a replacement series at once), clears the timer. Every
+  rewritten pair passes `verifyRunToken`, with the first token's permissions as
+  the ceiling, so recovery cannot widen the token.
 
 Issue numbers cited as provenance: #5879: Isolate each LLM run with a
 single-repository GitHub App token and automatic renewal; #5885: the merged PR
@@ -143,9 +141,9 @@ this follows up.
   `worker/deno/tests/gh_guard_shim_test.ts` (merged in #5885) — reviewer:
   partial — reason: scope, caps and per-path routing were delivered by #5885.
   The App key and staged `hosts.yml` stay readable to the agent's uid (R11).
-  There is no fixture or live test of a 403 on another repository's push, and
-  no real clone/fetch, PR operation or workflow edit through the run tokens.
-  This PR does not change this criterion.
+  There is no fixture or live test of a 403 on another repository's push, and no
+  real clone/fetch, PR operation or workflow edit through the run tokens. This
+  PR does not change this criterion.
 - **met** — Fake clock + controlled token endpoint: one uninterrupted
   long-running agent performs successful git and gh operations across at least
   two token expirations/rotations; exercise expiry, transient failure, revoked
@@ -157,46 +155,45 @@ this follows up.
   plus the #5885 rotation, transient, revoked, concurrent and wider-token tests
   in the same files and `worker/deno/tests/gh_guard_shim_test.ts` — reviewer:
   met
-- **partial** — Existing supported container runtimes and providers continue
-  to function; use existing containment test harness, no parallel
-  architecture. Update THREAT-MODEL R11, CONTAINMENT and authentication docs —
-  evidence: `docs/THREAT-MODEL.md`, `docs/CONTAINMENT.md`, `SECURITY.md` —
-  reviewer: partial — reason: the docs describe the continued retry and keep
-  R9 and R11 open. The containment harness
-  (`worker/deno/tests/credential_isolation_5849_test.ts`) does not yet
-  exercise the per-run tokens, and there is no per-runtime run.
-- **met** — Keep changes minimal, reviewable and deployable; no
-  human-supervised acceptance step — evidence:
-  `worker/deno/lib/agent_run_credential.ts` — reviewer: met
-- **unrequested** — the `continuedRetryIntervalMs` option, the
-  `writeTokenFile` dependency and the export of `writeTokenFileAtomic` —
-  reviewer: unrequested — reason: test seams following the existing
-  `retryDelaysMs`/`probeIntervalMs` pattern. Production passes neither, so it
-  uses the 5-minute default and the real writer, and the race test delegates
-  to that writer.
+- **partial** — Existing supported container runtimes and providers continue to
+  function; use existing containment test harness, no parallel architecture.
+  Update THREAT-MODEL R11, CONTAINMENT and authentication docs — evidence:
+  `docs/THREAT-MODEL.md`, `docs/CONTAINMENT.md`, `SECURITY.md` — reviewer:
+  partial — reason: the docs describe the continued retry and keep R9 and R11
+  open. The containment harness
+  (`worker/deno/tests/credential_isolation_5849_test.ts`) does not yet exercise
+  the per-run tokens, and there is no per-runtime run.
+- **met** — Keep changes minimal, reviewable and deployable; no human-supervised
+  acceptance step — evidence: `worker/deno/lib/agent_run_credential.ts` —
+  reviewer: met
+- **unrequested** — the `continuedRetryIntervalMs` option, the `writeTokenFile`
+  dependency and the export of `writeTokenFileAtomic` — reviewer: unrequested —
+  reason: test seams following the existing `retryDelaysMs`/`probeIntervalMs`
+  pattern. Production passes neither, so it uses the 5-minute default and the
+  real writer, and the race test delegates to that writer.
 - **unrequested** — `#probeIntervalPhrase` generalised to `#minutesPhrase` —
   reviewer: unrequested — reason: the new warning needs the same
   minutes-as-words phrase. The probe warning text is unchanged.
 - **unrequested** — widened `settle` conditions in existing credential tests —
-  reviewer: unrequested — reason: those tests waited only for the write file,
-  so they failed intermittently in the same files this PR changes. An earlier
+  reviewer: unrequested — reason: those tests waited only for the write file, so
+  they failed intermittently in the same files this PR changes. An earlier
   attempt on this issue stopped at the pre-push unit gate.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — doc prose said another series starts "every 5 minutes";
-  the code waits 5 minutes after each failed series ends — evidence:
+- **violation** — doc prose said another series starts "every 5 minutes"; the
+  code waits 5 minutes after each failed series ends — evidence:
   `docs/THREAT-MODEL.md:269` — reason: fixed in this diff. `SECURITY.md`,
-  `docs/CONTAINMENT.md`, the module header and the test name now say "5
-  minutes after each failed one".
-- **violation** — the probe test's `[5 * MINUTE]` expectation could not tell
-  a leftover probe timer from the retry, because both intervals were 5
-  minutes — evidence:
-  `worker/deno/tests/agent_run_credential_probe_5879_test.ts:298` — reason:
-  fixed in this diff. The test sets `continuedRetryIntervalMs: 7 * MINUTE` and
-  asserts `[7 * MINUTE]`. A stale comment below it was corrected.
+  `docs/CONTAINMENT.md`, the module header and the test name now say "5 minutes
+  after each failed one".
+- **violation** — the probe test's `[5 * MINUTE]` expectation could not tell a
+  leftover probe timer from the retry, because both intervals were 5 minutes —
+  evidence: `worker/deno/tests/agent_run_credential_probe_5879_test.ts:298` —
+  reason: fixed in this diff. The test sets
+  `continuedRetryIntervalMs: 7 * MINUTE` and asserts `[7 * MINUTE]`. A stale
+  comment below it was corrected.
 - **violation** — the stop test read `pendingCount()` only after advancing an
   hour, so an uncancelled timer would already have fired — evidence:
   `worker/deno/tests/agent_run_credential_5879_test.ts:535` — reason: fixed in
@@ -211,11 +208,11 @@ this follows up.
   fixed in this diff. The summary is replaced, not appended to.
 - **clean** — Review-enforced rules checked: dummy and "how" tests, a new test
   must go red without its change, a test must be able to fail on the wrong
-  input, check where you insert, named tests exist, issue-number provenance,
-  a new case re-reads the text it reaches (all three warning tails), DRY and
+  input, check where you insert, named tests exist, issue-number provenance, a
+  new case re-reads the text it reaches (all three warning tails), DRY and
   over-engineering. Also clean: Australian English, fail loud (the chain never
-  rejects), secret redaction on every warning, per-test temp directories, a
-  fake clock with no wall-clock sleeps, no persisted shape changed.
+  rejects), secret redaction on every warning, per-test temp directories, a fake
+  clock with no wall-clock sleeps, no persisted shape changed.
 
 ## Test Plan
 
@@ -231,27 +228,28 @@ this follows up.
   - `stop()` cancels the continued retry: nothing is pending, and nothing is
     minted once GitHub recovers.
 - Edited expectation in
-  `worker/deno/tests/agent_run_credential_probe_5879_test.ts` ("a revoked
-  token whose every refresh attempt fails…"):
+  `worker/deno/tests/agent_run_credential_probe_5879_test.ts` ("a revoked token
+  whose every refresh attempt fails…"):
   - Obsolete: `pendingCount() === 0` encoded the give-up the issue's renewal
-    requirement rules out ("Renewal must work while the same LLM process
-    remains alive").
+    requirement rules out ("Renewal must work while the same LLM process remains
+    alive").
   - Kept: the at-once removal, the warnings, no re-probe and no double revoke.
   - Now asserted: exactly the 7-minute continued retry is pending.
 - Widened settles, with no assertion removed: "one uninterrupted credential
   rotates…" and "transient refresh failure…" in the 5879 file; "a token the
-  probe finds revoked…" and both `provisionAgentGhCredential` probe tests in
-  the probe file. Each now waits for both files and the in-memory pair, or the
-  next refresh timer, before asserting.
+  probe finds revoked…" and both `provisionAgentGhCredential` probe tests in the
+  probe file. Each now waits for both files and the in-memory pair, or the next
+  refresh timer, before asserting.
 - Red on the base lib (`deno test --no-check`): the five tests named under
-  Evidence failed, and the other 33 in the two files passed. Head: `deno test
-  -A` on the 5879, probe, spawn and `gh_guard_shim` files passed 82 of 82,
-  three times in a row.
+  Evidence failed, and the other 33 in the two files passed. Head:
+  `deno test
+  -A` on the 5879, probe, spawn and `gh_guard_shim` files passed 82
+  of 82, three times in a row.
 - `./quality.sh < /dev/null` was run after the race fix and the docs fixes:
   `Result: PASSED (with skipped checks)`, exit 0. Skipped for missing local
-  tooling: config integration (no `.config.json`) and checkov. The commits
-  after that run change only comments, one R11 parenthetical, a test name and
-  a test import. They were checked with `deno fmt`, `deno lint`, `deno check`,
+  tooling: config integration (no `.config.json`) and checkov. The commits after
+  that run change only comments, one R11 parenthetical, a test name and a test
+  import. They were checked with `deno fmt`, `deno lint`, `deno check`,
   markdownlint, `tests/threat_model_docs_test.ts` and the 5879 test file, all
   passing.
 
