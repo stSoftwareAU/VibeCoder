@@ -2,11 +2,13 @@
  * The agent's GitHub credential through the real runner entry point (Issue #5879).
  *
  * `runClaudeWithTimeout` is driven with a stub agent (`support/agent_stub.ts`),
- * a claimed issue seeded in its own guard context, and the GitHub App
- * configuration injected through `options.env`, so the process environment is
- * never touched. GitHub is a fake `fetch` that stands in for `globalThis.fetch`
- * for the duration of each run only. The App private key is generated per test
- * process, so no real credential is involved.
+ * the run's repository state seeded in its own context (a claimed issue's guard
+ * context, or only the write allowlist for an idle-task scan's single target
+ * repository), and the GitHub App configuration injected through
+ * `options.env`, so the process environment is never touched. GitHub is a fake
+ * `fetch` that stands in for `globalThis.fetch` for the duration of each run
+ * only. The App private key is generated per test process, so no real
+ * credential is involved.
  *
  * Australian English spelling throughout (behaviour, authorisation, etc.).
  */
