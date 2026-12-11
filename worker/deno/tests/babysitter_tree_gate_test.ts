@@ -24,6 +24,7 @@ import {
   withholdReady,
 } from "../lib/babysitter_tree_gate.ts";
 import { isBabysitterReady } from "../lib/babysitter_ready.ts";
+import { SPLIT_OUT_REQUESTS_FILE } from "../lib/babysitter_split_out.ts";
 import { runGitleaksTreeCheck } from "../lib/gitleaks_check.ts";
 import { probe } from "../lib/semgrep_check.ts";
 import {
@@ -124,10 +125,11 @@ Deno.test("a clean tree is clean and never calls the gate (#4930)", async () => 
   });
 });
 
-Deno.test("a tree holding only the agent's scratch files is clean (#4930)", async () => {
+Deno.test("a tree holding only the agent's scratch files is clean (#4930, #5896)", async () => {
   await fixture(async (repo, root) => {
     await Deno.writeTextFile(`${repo}/.babysitter-response`, "x\n");
     await Deno.writeTextFile(`${repo}/.babysitter-pr-body`, "x\n");
+    await Deno.writeTextFile(`${repo}/${SPLIT_OUT_REQUESTS_FILE}`, "[]");
     const { deps, calls } = depsFor(root, async () => PASS);
 
     const outcome = await runBabysitterTreeGate(repo, undefined, deps);
@@ -137,7 +139,7 @@ Deno.test("a tree holding only the agent's scratch files is clean (#4930)", asyn
   });
 });
 
-Deno.test("modified, deleted, renamed and untracked paths reach the gate, scratch files do not (#4930)", async () => {
+Deno.test("modified, deleted, renamed and untracked paths reach the gate, scratch files do not (#4930, #5896)", async () => {
   await fixture(async (repo, root) => {
     await Deno.writeTextFile(`${repo}/committed.txt`, "changed\n");
     await Deno.remove(`${repo}/gone.txt`);
@@ -145,6 +147,7 @@ Deno.test("modified, deleted, renamed and untracked paths reach the gate, scratc
     await Deno.writeTextFile(`${repo}/fresh.txt`, "new\n");
     await Deno.writeTextFile(`${repo}/.babysitter-response`, "x\n");
     await Deno.writeTextFile(`${repo}/.babysitter-pr-body`, "x\n");
+    await Deno.writeTextFile(`${repo}/${SPLIT_OUT_REQUESTS_FILE}`, "[]");
     let logged: string[] = [];
     const { deps } = depsFor(root, async (opts) => {
       const out = await opts.git!(

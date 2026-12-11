@@ -33,8 +33,9 @@ is also pushed when the agent made no change, so the branch is never left
 behind. After a push, the babysitter
 synchronises the PR description from the summary committed at the pushed head,
 then publishes any description the agent proposed (see below), and dismisses a
-review only after an independent verifier judges every finding in it fixed at
-the published PR head and description (Issue #4657). The review must also still
+review only after an independent verifier judges every finding in it fixed, or
+split out to an issue the babysitter filed, at the published PR head and
+description (Issues #4657 and #5896). The review must also still
 be the current review, and the PR head must not have changed. A retry with no
 working-tree changes also synchronises the body before dismissal, so a prior
 failed publication can be repaired. A failed body publication or a stale repair
@@ -353,14 +354,33 @@ at the unchanged head, the description steps run in order:
    `closingIssuesReferences` as an array: a missing key is rejected, not read as
    "no references". Dismissal then waits up to ten reads, one second apart, for
    the PR head to show the pushed head. Only the reviews that are still
-   requested are dismissed, and only those the independent verifier judged fixed
-   (Issue #4657). Every finding of a review must be judged fixed, by exactly one
-   verdict for that review, at the head and description read after the
-   publication. The verifier reads that published description and the agent's
-   reply. An outage, a partial or missing verdict, or a head or description that
-   moved during verification keeps the review open. The push still stands. An
-   outage also keeps the pending-publication record, so the next scan
-   re-verifies without running the agent.
+   requested are dismissed, and only those the independent verifier judged
+   resolved (Issues #4657 and #5896). Every finding of a review must be judged
+   fixed, or blocked with a note naming an issue the babysitter filed for it
+   (see below), by exactly one verdict for that finding, at the head and
+   description read after the publication. The verifier reads that published
+   description and the agent's reply. An outage, a partial or missing verdict,
+   or a head or description that moved during verification keeps the review
+   open. The push still stands. An outage also keeps the pending-publication
+   record, so the next scan re-verifies without running the agent.
+
+On a review repair, the agent may split out a finding that is discovered work
+rather than part of the PR's scope (Issue #5896). It writes a JSON array of
+`{"title","body"}` objects to `.babysitter-split-out.json` at the repository
+root. The runner takes the file out of the clone, even when it refuses to read
+it (for example over 64 KiB), so it is never committed. The in-container
+pre-push gate treats it as a scratch file, not as one of the agent's edits. The
+runner handles at most three entries per round. A malformed or refused file is
+logged and ignored rather than stopping the repair. For each entry, it reuses an open issue the
+fleet itself filed that carries the same `vibe-split-out` marker and title
+(found through `findOwnedOpenArtefact`), or otherwise files a new issue with its
+own token, labelled
+`idle-task` through `guardedLabelArgs` after ensuring the label exists. It then
+comments `Split out to #N: <title>` on the PR and passes the issue numbers to
+the verifier, which accepts a finding as resolved when its single verdict is
+`fixed`, or `blocked` with a note naming one of those issues. A filing failure
+is logged and those findings stay open. The push stands. CI and conflict repairs
+never file issues.
 
 A proposal over GitHub's 65,536-character limit is rejected at intake, once
 surrounding whitespace is trimmed, and the review stays open. The composed

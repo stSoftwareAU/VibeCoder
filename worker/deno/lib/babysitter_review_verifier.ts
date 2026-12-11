@@ -32,7 +32,7 @@ export interface ReviewToVerify {
   body?: string | null;
 }
 
-/** verified=true means every finding of that review was independently judged fixed; reason is the verdict notes or why it stays open. */
+/** verified=true means every finding of that review was independently judged fixed or split out to a filed issue; reason is the verdict notes or why it stays open. */
 export interface ReviewVerificationOutcome {
   id: number;
   verified: boolean;
@@ -57,6 +57,11 @@ export interface ReviewVerificationInput {
   reviews: readonly ReviewToVerify[];
   /** The repair agent's own final reply: untrusted evidence, never proof. */
   agentReply?: string;
+  /**
+   * Issue numbers the runner itself filed or reused for this repair's split-out
+   * findings (Issue #5896); absent means none were filed.
+   */
+  splitOutIssues?: readonly number[];
   timeoutSeconds: number;
   logger: Logger;
 }
@@ -85,10 +90,15 @@ type PassResult =
   | { kind: "unavailable"; reason: string }
   | { kind: "checked"; verdicts: readonly EarlierVerdict[] };
 
-/** Judge one finding (verifier numbering) from the verdicts the pass returned. */
+/**
+ * Judge one finding (verifier numbering) from the verdicts the pass returned.
+ * A `fixed` verdict resolves it; so does a `blocked` verdict whose note names an
+ * issue the runner filed for a split-out finding (Issue #5896).
+ */
 function judgeFinding(
   n: number,
   verdicts: readonly EarlierVerdict[],
+  splitOutIssues: readonly number[],
 ): { fixed: true; note: string } | { fixed: false; problem: string } {
   const matches = verdicts.filter((v) => v.index === n);
   if (matches.length === 0) {
@@ -105,6 +115,12 @@ function judgeFinding(
   }
   const v = matches[0]!;
   if (v.verdict === "fixed") return { fixed: true, note: v.note.trim() };
+  if (v.verdict === "blocked") {
+    const named = [...v.note.matchAll(/#(\d+)\b/g)].map((m) => Number(m[1]));
+    if (named.some((issue) => splitOutIssues.includes(issue))) {
+      return { fixed: true, note: `split out: ${v.note.trim()}` };
+    }
+  }
   return {
     fixed: false,
     problem: `finding ${n} verdict "${v.verdict}": ${v.note.trim()}`,
@@ -190,7 +206,8 @@ async function runPass(
 /**
  * Judge each review independently (Issue #4657). A review is verified only when
  * it has at least one readable finding and every finding has exactly one
- * verdict, and that verdict is `fixed`. The verifier's own new findings never
+ * verdict, and that verdict is `fixed` or a `blocked` split-out whose note names
+ * an issue the runner filed (`splitOutIssues`, Issue #5896). The verifier's own new findings never
  * un-verify a review. An outage (verifier not checked, or thrown) keeps every
  * readable review open, so this fails closed and never throws. Returns one
  * outcome per input review, in input order.
@@ -230,7 +247,9 @@ export async function verifyBabysitterReviews(
         unavailable: true,
       };
     }
-    const judgements = owned.map((n) => judgeFinding(n, pass.verdicts));
+    const judgements = owned.map((n) =>
+      judgeFinding(n, pass.verdicts, input.splitOutIssues ?? [])
+    );
     const problems = judgements.flatMap((j) => j.fixed ? [] : [j.problem]);
     if (problems.length > 0) {
       return { id: review.id, verified: false, reason: problems.join("; ") };
