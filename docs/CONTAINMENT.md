@@ -708,15 +708,17 @@ deno run --allow-read --allow-env --allow-net worker/deno/mod.ts egress-proxy \
 - **Accepted requests.** Only `CONNECT host:443` to an allowlisted host.
   Plain-HTTP forwarding, every other method, IP-literal targets and non-443
   ports are refused.
-- **Address check.** The name is resolved through an injectable resolver. The
-  connection is refused if any address is loopback, RFC 1918, 169.254/16
+- **Address check.** The name is resolved through an injectable resolver. Each
+  resolution attempt is bounded by a timeout, and a bounded number of retries
+  follows a failure, so one DNS blip does not become a refusal. The connection
+  is refused if any address is loopback, RFC 1918, 169.254/16
   link-local (cloud metadata), CGNAT 100.64/10, IPv6 ULA `fc00::/7` or IPv6
   link-local `fe80::/10`. The proxy connects to exactly the address it checked,
   so DNS rebinding between the check and the connect cannot redirect it.
 - **Bounds.** Concurrent connections default to 256, idle time defaults to 60 s
   (while reading the request head, resolving and dialling the upstream, and
   while tunnelling), and the request head defaults to 8 KiB at most. Idle before
-  the upstream is dialled gets the `idle-timeout` line and no 403. An idle
+  the upstream is dialled gets an `[EGRESS_IDLE]` line and no 403. An idle
   established tunnel is closed on both ends with no log line. A route that takes
   a client after `200` owns that connection, so this idle guard does not bound
   it.
@@ -748,29 +750,29 @@ flowchart TD
 `[EGRESS_DENIED] host=<host>
 port=<n> reason=<class>`, followed by
 `detail=<text>` when the refusal has an underlying resolver or connector error.
-Every refusal except `idle-timeout` is also answered with HTTP `403`, whose body
+Every refusal is also answered with HTTP `403`, whose body
 opens `[EGRESS_DENIED] host=<host>
 reason=<class>`, unless the client has
-already closed. An `idle-timeout` refusal closes the socket without a 403. A
+already closed. A client that goes idle before the upstream is dialled is cut
+off without a 403 and logged with an `[EGRESS_IDLE]` line, not a refusal. A
 client that closes before it sends a request head is neither logged nor
 answered. The detail is logged only and never appears in the 403 body. The host
 is sanitised first: control characters are stripped and it is capped at 64
 characters; the detail is sanitised the same way and capped at 160 characters.
 The tunnel payload is never logged.
 
-| Reason class       | Refused when                                                                                  | 403 sent?                |
-| ------------------ | --------------------------------------------------------------------------------------------- | ------------------------ |
-| `method`           | the method is not `CONNECT`                                                                   | yes                      |
-| `not-allowlisted`  | the host is not on the allowlist                                                              | yes                      |
-| `ip-literal`       | the target is an IP literal                                                                   | yes                      |
-| `private-address`  | a resolved address is in a range listed above                                                 | yes                      |
-| `bad-request`      | the request head is malformed                                                                 | yes                      |
-| `header-too-large` | the request head exceeds its size bound                                                       | yes                      |
-| `idle-timeout`     | the client is idle before the upstream is dialled (reading the head, resolving or connecting) | no, the socket is closed |
-| `resolve-failed`   | the name does not resolve                                                                     | yes                      |
-| `bad-port`         | the port is not 443                                                                           | yes                      |
-| `connect-failed`   | the upstream connection fails                                                                 | yes                      |
-| `capacity`         | the concurrent-connection bound is reached                                                    | yes                      |
+| Reason class       | Refused when                                                  | 403 sent? |
+| ------------------ | ------------------------------------------------------------- | --------- |
+| `method`           | the method is not `CONNECT`                                   | yes       |
+| `not-allowlisted`  | the host is not on the allowlist                              | yes       |
+| `ip-literal`       | the target is an IP literal                                   | yes       |
+| `private-address`  | a resolved address is in a range listed above                 | yes       |
+| `bad-request`      | the request head is malformed                                 | yes       |
+| `header-too-large` | the request head exceeds its size bound                       | yes       |
+| `resolve-failed`   | the name does not resolve within its bounded attempts         | yes       |
+| `bad-port`         | the port is not 443                                           | yes       |
+| `connect-failed`   | the upstream connection fails                                 | yes       |
+| `capacity`         | the concurrent-connection bound is reached                    | yes       |
 
 **Per-host routes.** The `routes` option maps an allowlisted host to a handler
 that receives the accepted client connection after the proxy has replied
