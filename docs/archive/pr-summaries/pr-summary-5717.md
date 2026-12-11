@@ -1,4 +1,4 @@
-# PR Summary — Issue #5717: deferred fleet tracking issues get a review date
+# PR Summary — Issue #5717: fleet tracking issues get a review date and a fix availability date
 
 ## Summary
 
@@ -20,7 +20,20 @@ issue from the fleet `cargo-audit` and `npm-audit` templates an empty
 - Parity tests check that the jq date matches the owner `recheckFor` for the
   no-patch case. A fake `date` and a pinned scan day keep every track test off
   the real clock.
-- `docs/ADVISORY-LIFECYCLE.md` describes the date.
+- Each tracking issue now has a `- Fix availability date:` line (criterion 2).
+  An `actionable` advisory shows the day of the first scan that found a suitable
+  fix. That is the promotion day for a deferred issue, or the scan day for a new
+  issue. Later scans read the day back from the existing body and keep it, so
+  they do not rewrite the issue. A `deferred` advisory reads "none (no suitable
+  fixed version is verified yet)" and an `unknown` one reads "unknown (the fix
+  could not be determined)".
+- The `cargo-audit` tracking issue now records the advisory's severity and
+  source URL (criterion 2). Before, it carried neither. Severity is the CVSS
+  vector from `cargo audit`, checked against a CVSS-shaped allow-list. A missing
+  or odd value reads "none given by the advisory". The source URL is the RustSec
+  page for a `RUSTSEC-` id, otherwise the OSV page.
+- `docs/ADVISORY-LIFECYCLE.md` describes the review date and the fix
+  availability date.
 
 The other criteria stay partial (see below). Part of #5717.
 
@@ -43,6 +56,12 @@ The other criteria stay partial (see below). Part of #5717.
   restated, and no test covers it in jq.
 - The date is truncated to the scan day so that two runs on the same day do not
   rewrite the issue.
+- The fix availability date lives in the body, not the marker, so the marker
+  shape and its reader regex stay as they are. The reader takes the date only
+  when the line holds a `YYYY-MM-DD` day. A deferred issue's "none" therefore
+  reads as no date, and the promotion records the scan day. The date is the day
+  this workflow first saw the fix, not the upstream release date. An actionable
+  issue filed before this line existed gets the day of its next scan.
 - The persisted marker shape is unchanged: `recheck` was already in the marker,
   and the reader matches any value up to 200 characters. An existing
   `recheck=""` issue is matched and updated in place.
@@ -86,44 +105,60 @@ stateDiagram-v2
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — Use complete inventories and fresh advisory data on every
+- **met** — Use complete inventories and fresh advisory data on every
   release-bound non-draft PR (unchanged lockfiles included). Migrate VibeCoder's
   own audit workflow and reusable fleet patterns; run independent
   inventories/jobs in parallel; keep scheduled scans to detect disclosures
-  between merges, never as a substitute for PR audit or a deployment gate —
-  evidence: `worker/deno/tests/npm_audit_track_5717_test.ts` — reviewer: missing
-  — reason: the reviewer judged only this diff, which adds no workflow trigger
-  or inventory change. The earlier PRs for this issue delivered the PR audit and
-  fail-closed handling. Rolling the templates out to fleet repos is still not
-  shown.
+  between merges, never as a substitute for PR audit or a deployment gate.
+  Distinguish scanner/registry errors or malformed results from successfully
+  scanned no-fix advisories; errors fail closed. Prefer structured scanner
+  output; no blanket continue-on-error — evidence:
+  `worker/deno/tests/audit_template_ready_for_review_5717_test.ts`,
+  `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: a candidate scan error fails closed`,
+  `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: an unreadable or inconsistent result fails closed`,
+  `worker/deno/tests/osv_advisory_scan_test.ts`, `docs/ADVISORY-LIFECYCLE.md` —
+  reviewer: met. The reviewer judged the branch together with the earlier merged
+  PRs for this issue. Every non-draft PR is qualified with no `paths` filter,
+  and inventories run as a parallel matrix. `deno-audit` runs only on the
+  schedule, errors fail closed, and there is no `continue-on-error`.
 - **partial** — File/reconcile one deduplicated issue per canonical upstream
   advisory and affected dependency in each affected repo, including low/medium
-  severity and confirmed no-fix cases; alias CVE/GHSA/RUSTSEC IDs — evidence:
-  `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: a later deferred scan moves the npm review date on the same issue`
-  — reviewer: partial — reason: issues now carry a next-review date and are
-  updated in place. The body still reads "Remediation deadline: none defined by
-  this workflow", because no numerical deadline is agreed. There is still no fix
-  availability date, exposure field or public/private split.
+  severity and confirmed no-fix cases; alias CVE/GHSA/RUSTSEC IDs, capture
+  affected resolved versions, source URL, severity, exposure, first seen,
+  verified fixed version (or none/unknown), fix availability date, remediation
+  deadline per canonical policy, and next review — evidence:
+  `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: promotion records the npm fix availability date and later scans keep it`,
+  `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: a cargo tracking issue records the advisory's severity and source URL`
+  — reviewer: partial — reason: the fix availability date, Cargo severity and
+  source URL, and next review are now recorded. The body still reads
+  "Remediation deadline: none defined by this workflow", because no deadline
+  policy is agreed. Neither the npm nor the Cargo body has an exposure field.
 - **partial** — No available fix: report and create/update tracked issue, keep
-  it open, defer repair execution with a recheck date rather than burning agent
-  tokens attempting the impossible — evidence:
+  it open, defer with a recheck date; when a verified fix appears update the
+  SAME issue, clear the defer marker, assign severity/priority and remediation
+  deadline; escalate active exploitation; close only on fresh evidence —
+  evidence:
   `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: a deferred npm issue's review date matches recheckFor`,
-  `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: unsupported raw patched ranges cannot promote a deferred issue`
-  — reviewer: partial — reason: the recheck date, its in-place update and its
-  clearing on promotion are done. Still outstanding: a deadline on promotion,
-  active-exploitation escalation, and too-young `eligibleAt` rechecks in the
-  fleet templates.
+  `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: a promoted cargo issue records and keeps its fix availability date`
+  — reviewer: partial — reason: the recheck date, promotion of the same issue,
+  clearing of the date and the fix date are done. Promotion still sets no
+  severity, priority or remediation deadline. The fleet templates have no
+  active-exploitation escalation; `knownExploited` exists only in VibeCoder's
+  own `advisory_lifecycle.ts`.
 - **partial** — Tests: repeated observations dedup, cross-feed aliases,
   unfixable finding passes advisory qualification but files issue, newly fixable
   promotes existing issue, deadline transition, mixed fixable/unfixable
   findings, unaffected versions, malformed/empty/unavailable feed, no stale
   results, PR unchanged-lock check required, concurrent filing, safe
-  permissions, no duplicate post-merge validation — evidence:
+  permissions, no duplicate post-merge validation; document migration and
+  demonstrate on VibeCoder and a Deno/Rust fleet repo — evidence:
+  `worker/deno/tests/advisory_lifecycle_test.ts`,
+  `worker/deno/tests/advisory_qualify_test.ts`,
   `worker/deno/tests/npm_audit_track_5717_test.ts`,
   `worker/deno/tests/cargo_audit_template_5717_test.ts` — reviewer: partial —
-  reason: this diff adds review-date tests only. No test covers a deadline
-  transition, and there is no recorded demonstration on VibeCoder or on a
-  Deno/Rust fleet repo.
+  reason: no deadline-transition test, because no numerical deadline exists.
+  There is no migration guide, and no run on VibeCoder or a representative
+  Deno/Rust fleet repo is recorded.
 
 ## Standards Review
 
@@ -143,7 +178,29 @@ stateDiagram-v2
 - **violation** — The PR summary described the review date as removed —
   evidence: `docs/archive/pr-summaries/pr-summary-5717.md` — reason: fixed in
   this diff (rewritten for the head).
+- **violation** — Changing the shape of persisted data: no test seeded an issue
+  body in the old shape (without the fix availability line) — evidence:
+  `worker/deno/lib/workflow_definitions.ts:538` — reason: fixed in this diff
+  ("an actionable npm issue filed before the fix availability line gets its next
+  scan day").
+- **violation** — Documentation accuracy: the doc quoted the `unknown` fix date
+  as only "unknown" and left out promotion from `unknown` — evidence:
+  `docs/ADVISORY-LIFECYCLE.md` — reason: fixed in this diff (quoted in full, and
+  promotion from `deferred` or `unknown` is named).
+- **violation** — Correctness: the CVSS allow-list capped a vector at 20 metric
+  groups, so a full vector with temporal and environmental metrics would read
+  "none given" — evidence: `worker/deno/lib/workflow_definitions.ts:920` —
+  reason: fixed in this diff (cap raised to 40 groups).
+- **violation** — Test quality: the OSV source URL branch and a null `cvss` were
+  untested, and a variable name was misleading — evidence:
+  `worker/deno/tests/cargo_audit_template_5717_test.ts` — reason: fixed in this
+  diff ("a cargo advisory without a RustSec id links its OSV page", a null
+  `cvss` case, and the variable renamed).
 - **clean** — The reviewer found these compliant:
+  - The jq quoting and regex anchoring for the fix availability date, severity
+    and source URL lines are correct. The advisory id passes the alias
+    allow-list before it goes into a URL, and an odd CVSS value is rejected.
+    CRLF bodies still match, and the oldest duplicate's date is kept.
   - DRY / twinned rule: the jq copy cannot call `recheckFor`, the interval is
     imported from the owner, and both callers have parity tests against a
     literal.
@@ -183,16 +240,46 @@ stateDiagram-v2
     asserts the dated deferred marker and Next review line, then `recheck=""`
     and "every scheduled run of this workflow" after promotion. These are
     additions; no assertion was removed.
+- New: "promotion records the npm fix availability date and later scans keep it"
+  (`npm_audit_track_5717_test.ts`) checks three runs. On 2026-12-01 the issue is
+  deferred and reads "none". On 2026-12-03 it is promoted, keeps the same number
+  and reads `2026-12-03`. On 2026-12-10 the issues are unchanged.
+- New: "a new actionable npm issue records its scan day as the fix availability
+  date".
+- New: "a promoted cargo issue records and keeps its fix availability date"
+  (`cargo_audit_template_5717_test.ts`), the same sequence for Cargo.
+- New: "an actionable npm issue filed before the fix availability line gets its
+  next scan day". It seeds the stored issue in the old shape, without the line.
+  The next scan updates the same issue in place, with no promotion comment, and
+  records that scan day.
+- New: "a cargo tracking issue records the advisory's severity and source URL".
+  It checks the CVSS vector and the
+  `https://rustsec.org/advisories/RUSTSEC-2021-0003.html` line. A `cvss` of
+  `<b>critical</b>` reads "none given by the advisory" on the same issue, and so
+  does a null `cvss`. Red check: with the allow-list weakened (`and` changed to
+  `or`), this test fails.
+- New: "a cargo advisory without a RustSec id links its OSV page".
+- Edited: the exact-body assertion in "npm advisory with no fix is tracked once
+  and deduplicated" adds the "none" fix availability line. Nothing was removed.
+- Red check: with the template changed to ignore the stored date
+  (`body($k.first; "")`), both "keep" tests fail. On base, every new test fails
+  because the line does not exist.
 - `worker/deno/tests/support/track_harness.ts`: `FAKE_DATE` and
   `TrackHarness.scanDay` (test support only).
 - On the final head, from `worker/deno`: `deno test --allow-all` over
   `tests/npm_audit_track_5717_test.ts` and
-  `tests/cargo_audit_template_5717_test.ts`: 60 passed, 0 failed.
-- `./quality.sh < /dev/null` on the final head (re-run after the last summary
-  edit): **PASSED (with skipped checks)**. Config integration and checkov were
-  skipped on this host.
+  `tests/cargo_audit_template_5717_test.ts`: 66 passed, 0 failed. With the other
+  workflow-template suites (`workflow_definitions_test.ts`,
+  `workflow_template_audit_conformance_test.ts`,
+  `npm_audit_template_5717_test.ts` and others): 346 passed, 0 failed, on the
+  head before the last test addition. The final head passes 161 of 161 across
+  the two track suites, `workflow_definitions_test.ts` and
+  `workflow_template_audit_conformance_test.ts`.
+- `./quality.sh < /dev/null` passed (with skipped checks: config integration and
+  checkov) on the head before the fix availability date commit. It was not
+  re-run on this head; the worker re-runs it after this pass.
 
-Not done: criteria 1, 2 and 4 remain partial. No fleet repo or Deno/Rust
+Not done: all four criteria remain partial. No fleet repo or Deno/Rust
 demonstration was recorded, and no remediation deadline was introduced, because
 the owner has not agreed one. Too-young `eligibleAt` rechecks are not
 implemented in the fleet templates.

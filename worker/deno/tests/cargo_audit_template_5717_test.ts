@@ -884,15 +884,33 @@ Deno.test({
         `\n- Advisory: https://rustsec.org/advisories/${id}.html\n`,
       );
       // A missing or unexpected CVSS value is never written as a severity.
-      const env2 = JSON.parse(NO_FIX);
-      env2.vulnerabilities.list[0].advisory.cvss = "<b>critical</b>";
-      const odd = await env.run({ json: JSON.stringify(env2), exit: 1 });
-      assertEquals(odd.code, 0, odd.stderr);
-      const [again] = await env.issues() as [Issue];
-      assertEquals(again.number, issue.number);
+      for (const cvss of ["<b>critical</b>", null]) {
+        const audit = JSON.parse(NO_FIX);
+        audit.vulnerabilities.list[0].advisory.cvss = cvss;
+        const odd = await env.run({ json: JSON.stringify(audit), exit: 1 });
+        assertEquals(odd.code, 0, odd.stderr);
+        const [again] = await env.issues() as [Issue];
+        assertEquals(again.number, issue.number);
+        assertStringIncludes(
+          again.body,
+          "\n- Severity (cargo audit CVSS vector): none given by the advisory\n",
+        );
+      }
+    }),
+});
+
+Deno.test({
+  name: "Issue #5717: a cargo advisory without a RustSec id links its OSV page",
+  fn: () =>
+    withTrack(async (env) => {
+      const audit = JSON.parse(NO_FIX);
+      audit.vulnerabilities.list[0].advisory.id = "GHSA-43w2-9j62-hq99";
+      const r = await env.run({ json: JSON.stringify(audit), exit: 1 });
+      assertEquals(r.code, 0, r.stderr);
+      const [issue] = await env.issues() as [Issue];
       assertStringIncludes(
-        again.body,
-        "\n- Severity (cargo audit CVSS vector): none given by the advisory\n",
+        issue.body,
+        "\n- Advisory: https://osv.dev/vulnerability/GHSA-43w2-9j62-hq99\n",
       );
     }),
 });

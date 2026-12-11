@@ -917,7 +917,7 @@ ${CHECKOUT_NO_CREDENTIALS}
                   versions: (map(.package.version) | unique),
                   details: [],
                   severity: (.[0].advisory.cvss
-                    | if type == "string" and test("^CVSS:[0-9.]{1,4}(/[A-Za-z]{1,3}:[A-Za-z]{1,3}){1,20}$")
+                    | if type == "string" and test("^CVSS:[0-9.]{1,4}(/[A-Za-z]{1,3}:[A-Za-z]{1,3}){1,40}$")
                       then . else null end),
                   patched: (.[0].versions.patched
                     | if type == "array" and all(.[];
