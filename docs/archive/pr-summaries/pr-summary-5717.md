@@ -43,7 +43,7 @@ issue from the fleet `cargo-audit` and `npm-audit` templates an empty
   also notes that no Deno fleet template exists and that no fleet migration is
   recorded yet.
 
-The other criteria stay partial (see below). Part of #5717.
+All four criteria stay partial (see below). Part of #5717.
 
 ## Spec
 
@@ -116,7 +116,7 @@ stateDiagram-v2
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — Use complete inventories and fresh advisory data on every
+- **partial** — Use complete inventories and fresh advisory data on every
   release-bound non-draft PR (unchanged lockfiles included). Migrate VibeCoder's
   own audit workflow and reusable fleet patterns; run independent
   inventories/jobs in parallel; keep scheduled scans to detect disclosures
@@ -128,10 +128,17 @@ stateDiagram-v2
   `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: a candidate scan error fails closed`,
   `worker/deno/tests/cargo_audit_template_5717_test.ts::Issue #5717: an unreadable or inconsistent result fails closed`,
   `worker/deno/tests/osv_advisory_scan_test.ts`, `docs/ADVISORY-LIFECYCLE.md` —
-  reviewer: met. The reviewer judged the branch together with the earlier merged
-  PRs for this issue. Every non-draft PR is qualified with no `paths` filter,
-  and inventories run as a parallel matrix. `deno-audit` runs only on the
-  schedule, errors fail closed, and there is no `continue-on-error`.
+  reviewer: partial — reason: VibeCoder's own workflows are migrated. Every
+  non-draft PR is qualified with no `paths` filter, inventories run as a
+  parallel matrix, `deno-audit` runs only on the schedule, errors fail closed,
+  and there is no `continue-on-error`. The fleet side is not delivered. There is
+  no Deno fleet audit template (`deno-quality` and `deno-outdated` have no audit
+  step). A fleet repository with an older audit workflow is not offered the
+  current templates, so none is migrated (`docs/ADVISORY-LIFECYCLE.md`
+  `## Migration`). The `cargo-audit` and `npm-audit` templates audit only the
+  root `Cargo.lock` and `package-lock.json`, so nested lockfiles are not
+  inventoried. `java-dependency-check` only gained the `ready_for_review`
+  trigger and still writes an HTML report with no structured result.
 - **partial** — File/reconcile one deduplicated issue per canonical upstream
   advisory and affected dependency in each affected repo, including low/medium
   severity and confirmed no-fix cases; alias CVE/GHSA/RUSTSEC IDs, capture
@@ -244,6 +251,14 @@ stateDiagram-v2
     `First seen` regex on line 9 is replaced by the exact full-body comparison,
     which is stricter. The dedup assertion (second run leaves the issues
     unchanged) is kept.
+    - Obsolete base behaviour: a deferred issue carried `recheck=""` and "Next
+      review: every scheduled run of this workflow". Remaining behaviour: the
+      dedup contract (one issue, second run leaves it unchanged) and the
+      `first-seen` date, now inside the exact-body equality. Covering path:
+      `worker/deno/tests/npm_audit_track_5717_test.ts::npm advisory with no fix is tracked once and deduplicated`
+      (dated marker), plus
+      `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: a deferred npm issue's review date matches recheckFor`
+      (the date value).
   - Edited: "a deferred npm issue is promoted once…" asserts the dated marker
     before promotion. Its post-promotion assertions are unchanged.
   - The existing "unreadable npm fix is unknown…" test now runs with a dated
@@ -301,12 +316,15 @@ stateDiagram-v2
   `workflow_auditor.ts` and the three VibeCoder workflows. Its four corrections
   (alias matching, branch scope, manual dispatch, no Deno template) are applied.
 
-Not done: criteria 2, 3 and 4 remain partial (criterion 1 is met). No fleet repo
-or Deno/Rust demonstration was recorded, and no remediation deadline was
-introduced, because the owner has not agreed one and the repository has no
-canonical deadline policy to apply. Without one there is also no
-deadline-transition test and no deadline or priority set at promotion. The fleet
-templates have no known-exploited data source, so they have no
+Not done: criteria 1, 2, 3 and 4 remain partial. For criterion 1 there is no
+Deno fleet audit template, no fleet repository with an older audit workflow is
+offered the current templates or migrated, the npm and Cargo templates audit
+only the root lockfile, and `java-dependency-check` is not migrated beyond its
+trigger. No fleet repo or Deno/Rust demonstration was recorded, and no
+remediation deadline was introduced, because the owner has not agreed one and
+the repository has no canonical deadline policy to apply. Without one there is
+also no deadline-transition test and no deadline or priority set at promotion.
+The fleet templates have no known-exploited data source, so they have no
 active-exploitation escalation. Too-young `eligibleAt` rechecks are not
 implemented in the fleet templates.
 
