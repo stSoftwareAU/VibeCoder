@@ -135,6 +135,16 @@ export const INSTALLATION_PERMISSIONS: Record<string, string> = {
   administration: "write",
 };
 
+/**
+ * The permissions an issue run's read token should carry for this
+ * installation (owner direction, 10 December 2026): read-only, no write.
+ */
+export const READ_PERMISSIONS: Record<string, string> = {
+  contents: "read",
+  metadata: "read",
+  issues: "read",
+};
+
 /** A manual clock: timers fire only when the test advances time. */
 export class FakeClock implements RunCredentialClock {
   #now: number;
@@ -254,8 +264,13 @@ export class FakeGitHub {
   installationPermissions: Record<string, string> = {
     ...INSTALLATION_PERMISSIONS,
   };
-  /** Add `acme/other` to every token's repositories. */
+  /** Add `acme/other` to every narrowed token's repositories. */
   extraRepository = false;
+  /**
+   * Narrow an installation-wide (no `repositories`) mint to `acme/other`, as
+   * a GitHub that misread the request would.
+   */
+  narrowReadToken = false;
   /** Add `administration: write` to every token's permissions. */
   grantAdministration = false;
   /** Answer the next `remaining` token requests with `status`. */
@@ -307,17 +322,25 @@ export class FakeGitHub {
       };
       if (this.grantAdministration) granted.administration = "write";
       // GitHub reports each reached repository as an object carrying full_name.
-      const fullNames = (requested.repositories ?? []).map((name) =>
-        `${OWNER}/${name}`
-      );
-      if (this.extraRepository) fullNames.push(`${OWNER}/other`);
-      const repositories = fullNames.map((full_name) => ({ full_name }));
-      return json(201, {
+      const narrowed = requested.repositories;
+      let fullNames = (narrowed ?? []).map((name) => `${OWNER}/${name}`);
+      if (this.extraRepository && narrowed !== undefined) {
+        fullNames = [...fullNames, `${OWNER}/other`];
+      }
+      if (this.narrowReadToken && narrowed === undefined) {
+        fullNames = [`${OWNER}/other`];
+      }
+      const answer: Record<string, unknown> = {
         token,
         expires_at: new Date(this.#now() + HOUR).toISOString(),
         permissions: granted,
-        repositories,
-      });
+      };
+      // An installation-wide mint reports no repository list at all; only a
+      // narrowed mint carries `repositories`, exactly as GitHub answers it.
+      if (narrowed !== undefined || this.narrowReadToken) {
+        answer.repositories = fullNames.map((full_name) => ({ full_name }));
+      }
+      return json(201, answer);
     }
     return json(404, { message: "Not Found" });
   }

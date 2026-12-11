@@ -364,6 +364,11 @@ const MINT_REFUSALS = (): readonly string[] => [
   "scoped to o/r. Cause: GitHub returned 422: There is at least one " +
   "repository that does not exist or is not accessible to the parent " +
   "installation.",
+  // Issue #5879 review — production classifies the refusal behind the
+  // orchestrator's prefixes, so those forms must classify identically.
+  `Claude execution failed: ${AGENT_GH_TOKEN_MINT_FAILED_MARKER} ${MINT_CAUSE}`,
+  `Claude execution failed: executor call failed after 1 attempt(s): ` +
+  `${AGENT_GH_TOKEN_MINT_FAILED_MARKER} ${MINT_CAUSE}`,
 ];
 
 Deno.test("AGENT_GH_TOKEN_MINT_FAILED_MARKER - a refused mint is internal_error, not the rate limit or timeout its quoted cause names (Issue #5879)", () => {

@@ -601,6 +601,19 @@ export function gitGlobalConfigEntries(
       ],
       add: true,
     },
+    // Issue #5879 (owner direction, 10 December 2026): ask the credential
+    // helper per repository path, so the run's write token answers only its
+    // own repository and every other path gets the installation-wide read
+    // token. A single value, so a plain set is enough; `--replace-all` keeps
+    // the staged config idempotent across runs.
+    {
+      args: [
+        "--global",
+        "--replace-all",
+        "credential.https://github.com.useHttpPath",
+        "true",
+      ],
+    },
   ];
   if (login) {
     entries.push({ args: ["--global", "user.name", login] });

@@ -83,7 +83,7 @@ function parseLog(text: string): Map<string, string> {
 
 Deno.test({
   name:
-    "a claimed-issue run with a configured App spawns the agent with a single-repository token, and revokes it on exit (Issue #5879)",
+    "a claimed-issue run with a configured App spawns the agent with the write/read token pair, and revokes both on exit (Issue #5879)",
   permissions: { run: true, read: true, write: true, env: true },
   ignore: Deno.build.os === "windows",
   async fn() {
@@ -116,8 +116,9 @@ Deno.test({
                 const seen = parseLog(
                   await Deno.readTextFile(`${stub.dir}/${ENV_LOG}`),
                 );
-                // Exactly one token was minted, and the agent was handed it.
-                assertEquals(gh.minted.length, 1);
+                // The pair was minted — write first, then read — and the
+                // agent was handed the write token.
+                assertEquals(gh.minted.length, 2);
                 const [runToken] = gh.minted;
                 assertEquals(seen.get("GH_TOKEN"), runToken);
                 assertEquals(seen.get("HELD"), runToken);
@@ -127,22 +128,33 @@ Deno.test({
                   `the agent must be told its token file, got '${tokenFile}'`,
                 );
 
-                // The mint asked for exactly the one repository, capped below admin.
-                const mint = gh.requests.find((r) =>
+                // The write mint asked for exactly the one repository, capped
+                // below admin; the read mint asked for no repository list.
+                const mints = gh.requests.filter((r) =>
                   r.method === "POST" && r.url === TOKENS_URL
                 );
-                const mintBody = mint?.body as
+                assertEquals(mints.length, 2);
+                const writeBody = mints[0]?.body as
                   | {
                     repositories?: string[];
                     permissions?: Record<string, string>;
                   }
                   | undefined;
-                assertEquals(mintBody?.repositories, ["target"]);
-                assertEquals(mintBody?.permissions?.contents, "write");
-                assertEquals(mintBody?.permissions?.administration, undefined);
+                assertEquals(writeBody?.repositories, ["target"]);
+                assertEquals(writeBody?.permissions?.contents, "write");
+                assertEquals(writeBody?.permissions?.administration, undefined);
+                const readBody = mints[1]?.body as
+                  | {
+                    repositories?: string[];
+                    permissions?: Record<string, string>;
+                  }
+                  | undefined;
+                assertEquals(readBody?.repositories, undefined);
+                assertEquals(readBody?.permissions?.contents, "read");
+                assertEquals(readBody?.permissions?.pull_requests, undefined);
 
-                // The run's token is revoked once the agent has exited, and its
-                // file is gone.
+                // The run's tokens are revoked once the agent has exited, and
+                // its file is gone.
                 assertEquals(gh.revoked, gh.minted);
                 assertEquals(await exists(tokenFile), false);
               },

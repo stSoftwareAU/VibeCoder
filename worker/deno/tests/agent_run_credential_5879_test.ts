@@ -17,11 +17,13 @@ import {
   assertThrows,
 } from "@std/assert";
 import {
+  AGENT_GH_READ_TOKEN_FILE_NAME,
   AGENT_GH_TOKEN_FILE_ENV,
   AGENT_GH_TOKEN_FILE_NAME,
   AGENT_ISSUE_ROLE_PERMISSIONS,
   capRolePermissions,
   type MintedRunToken,
+  productionRunReadTokenMinter,
   productionRunTokenMinter,
   provisionAgentGhCredential,
   revokeInstallationToken,
@@ -43,6 +45,7 @@ import {
   json,
   keyFile,
   MINUTE,
+  READ_PERMISSIONS,
   readOrUndefined,
   REVOKE_URL,
   settle,
@@ -57,11 +60,37 @@ const OTHER_REPO = "acme/gadgets";
 /** A fixed start time (2026-12-09 00:00 UTC) so every expiry is predictable. */
 const START = Date.UTC(2026, 11, 9, 0, 0, 0);
 
+/**
+ * The production mint pair for one run: the write minter scoped to
+ * `repository` and the installation-wide read minter, both against the fake.
+ */
+function pairMinters(
+  gh: FakeGitHub,
+  keyPath: string,
+  repository: string = REPO,
+) {
+  return {
+    mintWrite: productionRunTokenMinter({
+      appId: APP_ID,
+      installationId: INSTALLATION_ID,
+      privateKeyPath: keyPath,
+      repository,
+      fetchFn: gh.fetch,
+    }),
+    mintRead: productionRunReadTokenMinter({
+      appId: APP_ID,
+      installationId: INSTALLATION_ID,
+      privateKeyPath: keyPath,
+      fetchFn: gh.fetch,
+    }),
+  };
+}
+
 // =============================================================================
 // Rotation, refresh and failure
 // =============================================================================
 
-Deno.test("one uninterrupted credential rotates the token across two expirations, same repository and role", async () => {
+Deno.test("one uninterrupted credential rotates the token pair across two expirations, same repository and role", async () => {
   await withTempDir(async (dir) => {
     const keyPath = await keyFile(dir);
     const clock = new FakeClock(START);
@@ -71,50 +100,72 @@ Deno.test("one uninterrupted credential rotates the token across two expirations
     await Deno.mkdir(credDir);
 
     const cred = await startRunCredential({ dir: credDir, repository: REPO }, {
-      mint: productionRunTokenMinter({
-        appId: APP_ID,
-        installationId: INSTALLATION_ID,
-        privateKeyPath: keyPath,
-        repository: REPO,
-        fetchFn: gh.fetch,
-      }),
+      ...pairMinters(gh, keyPath),
       revoke: (token) => revokeInstallationToken(token, gh.fetch),
       clock,
       warn: (message) => warnings.push(message),
     });
     assertEquals(await Deno.readTextFile(cred.tokenFile), "ghs_test_1\n");
+    assertEquals(await Deno.readTextFile(cred.readTokenFile), "ghs_test_2\n");
     assertEquals(cred.currentToken(), "ghs_test_1");
+    assertEquals(cred.currentReadToken(), "ghs_test_2");
 
-    // Token 1 expires at T+60; the refresh is due 15 minutes earlier, at T+45.
-    clock.advance(45 * MINUTE);
-    await settle(
-      async () => (await readOrUndefined(cred.tokenFile)) === "ghs_test_2\n",
-      "file holds ghs_test_2",
-    );
-
-    // Token 2 expires at T+105; the refresh is due at T+90.
+    // Pair 1 expires at T+60; the refresh is due 15 minutes earlier, at T+45.
     clock.advance(45 * MINUTE);
     await settle(
       async () => (await readOrUndefined(cred.tokenFile)) === "ghs_test_3\n",
       "file holds ghs_test_3",
     );
 
-    assertEquals(gh.minted, ["ghs_test_1", "ghs_test_2", "ghs_test_3"]);
+    // Pair 2 expires at T+105; the refresh is due at T+90.
+    clock.advance(45 * MINUTE);
+    await settle(
+      async () => (await readOrUndefined(cred.tokenFile)) === "ghs_test_5\n",
+      "file holds ghs_test_5",
+    );
+    assertEquals(await Deno.readTextFile(cred.readTokenFile), "ghs_test_6\n");
+    assertEquals(cred.currentToken(), "ghs_test_5");
+    assertEquals(cred.currentReadToken(), "ghs_test_6");
+
+    assertEquals(gh.minted, [
+      "ghs_test_1",
+      "ghs_test_2",
+      "ghs_test_3",
+      "ghs_test_4",
+      "ghs_test_5",
+      "ghs_test_6",
+    ]);
     const posts = gh.requests.filter((r) => r.method === "POST");
-    assertEquals(posts.length, 3);
-    for (const post of posts) {
-      assertEquals(post.body, {
-        repositories: ["widgets"],
-        permissions: CAPPED_PERMISSIONS,
-      });
+    assertEquals(posts.length, 6);
+    for (const [i, post] of posts.entries()) {
+      // Each refresh mints the write token first, then the read token.
+      if (i % 2 === 0) {
+        assertEquals(post.body, {
+          repositories: ["widgets"],
+          permissions: CAPPED_PERMISSIONS,
+        });
+      } else {
+        assertEquals(post.body, {
+          permissions: READ_PERMISSIONS,
+        });
+      }
     }
     assertEquals(warnings, []);
 
     await cred.stop();
     await cred.stop(); // idempotent: the second stop revokes nothing more
-    assertEquals(gh.revoked, ["ghs_test_1", "ghs_test_2", "ghs_test_3"]);
+    assertEquals(gh.revoked, [
+      "ghs_test_1",
+      "ghs_test_2",
+      "ghs_test_3",
+      "ghs_test_4",
+      "ghs_test_5",
+      "ghs_test_6",
+    ]);
     assertEquals(await readOrUndefined(cred.tokenFile), undefined);
+    assertEquals(await readOrUndefined(cred.readTokenFile), undefined);
     assertEquals(cred.currentToken(), undefined);
+    assertEquals(cred.currentReadToken(), undefined);
     assertEquals(clock.pendingCount(), 0);
   });
 });
@@ -127,13 +178,7 @@ Deno.test("transient refresh failure is retried after the first delay and then s
     const warnings: string[] = [];
 
     const cred = await startRunCredential({ dir, repository: REPO }, {
-      mint: productionRunTokenMinter({
-        appId: APP_ID,
-        installationId: INSTALLATION_ID,
-        privateKeyPath: keyPath,
-        repository: REPO,
-        fetchFn: gh.fetch,
-      }),
+      ...pairMinters(gh, keyPath),
       revoke: (token) => revokeInstallationToken(token, gh.fetch),
       clock,
       warn: (message) => warnings.push(message),
@@ -146,21 +191,33 @@ Deno.test("transient refresh failure is retried after the first delay and then s
       "first retry scheduled after 30 seconds",
     );
     assertEquals(await Deno.readTextFile(cred.tokenFile), "ghs_test_1\n");
+    assertEquals(await Deno.readTextFile(cred.readTokenFile), "ghs_test_2\n");
 
     clock.advance(30_000);
     await settle(
-      async () => (await readOrUndefined(cred.tokenFile)) === "ghs_test_2\n",
-      "file holds ghs_test_2 after the retry",
+      async () => (await readOrUndefined(cred.tokenFile)) === "ghs_test_3\n",
+      "file holds ghs_test_3 after the retry",
     );
-    assertEquals(gh.minted, ["ghs_test_1", "ghs_test_2"]);
+    assertEquals(await Deno.readTextFile(cred.readTokenFile), "ghs_test_4\n");
+    assertEquals(gh.minted, [
+      "ghs_test_1",
+      "ghs_test_2",
+      "ghs_test_3",
+      "ghs_test_4",
+    ]);
     assertEquals(warnings, []);
 
     await cred.stop();
-    assertEquals(gh.revoked, ["ghs_test_1", "ghs_test_2"]);
+    assertEquals(gh.revoked, [
+      "ghs_test_1",
+      "ghs_test_2",
+      "ghs_test_3",
+      "ghs_test_4",
+    ]);
   });
 });
 
-Deno.test("permanent refresh failure warns redacted, keeps the old token to its expiry, then removes the file", async () => {
+Deno.test("permanent refresh failure warns redacted, keeps the old pair to its expiry, then removes the files", async () => {
   await withTempDir(async (dir) => {
     const keyPath = await keyFile(dir);
     const clock = new FakeClock(START);
@@ -168,18 +225,13 @@ Deno.test("permanent refresh failure warns redacted, keeps the old token to its 
     const warnings: string[] = [];
 
     const cred = await startRunCredential({ dir, repository: REPO }, {
-      mint: productionRunTokenMinter({
-        appId: APP_ID,
-        installationId: INSTALLATION_ID,
-        privateKeyPath: keyPath,
-        repository: REPO,
-        fetchFn: gh.fetch,
-      }),
+      ...pairMinters(gh, keyPath),
       revoke: (token) => revokeInstallationToken(token, gh.fetch),
       clock,
       warn: (message) => warnings.push(message),
     });
     const file = cred.tokenFile;
+    const readFile = cred.readTokenFile;
 
     gh.failingPosts = { status: 500, remaining: Number.POSITIVE_INFINITY };
     clock.advance(45 * MINUTE);
@@ -202,26 +254,32 @@ Deno.test("permanent refresh failure warns redacted, keeps the old token to its 
     assertStringIncludes(warnings[0]!, "after 4 attempts");
     assert(!warnings[0]!.includes("ghs_test_"));
 
-    // The still-valid token stays in place until its expiry at T+60.
+    // The still-valid pair stays in place until its expiry at T+60.
     assertEquals(await Deno.readTextFile(file), "ghs_test_1\n");
+    assertEquals(await Deno.readTextFile(readFile), "ghs_test_2\n");
     assertEquals(cred.currentToken(), "ghs_test_1");
+    assertEquals(cred.currentReadToken(), "ghs_test_2");
     clock.advance(5 * MINUTE);
     assertEquals(await Deno.readTextFile(file), "ghs_test_1\n");
 
     clock.advance(10 * MINUTE);
     await settle(
-      async () => (await readOrUndefined(file)) === undefined,
-      "token file removed at expiry",
+      async () =>
+        (await readOrUndefined(file)) === undefined &&
+        (await readOrUndefined(readFile)) === undefined,
+      "token files removed at expiry",
     );
+    assertEquals(await readOrUndefined(readFile), undefined);
     assertEquals(cred.currentToken(), undefined);
-    assertEquals(gh.minted, ["ghs_test_1"]);
+    assertEquals(cred.currentReadToken(), undefined);
+    assertEquals(gh.minted, ["ghs_test_1", "ghs_test_2"]);
 
     await cred.stop();
-    assertEquals(gh.revoked, ["ghs_test_1"]);
+    assertEquals(gh.revoked, ["ghs_test_1", "ghs_test_2"]);
   });
 });
 
-Deno.test("a wider token is refused at start: it throws, writes no file, and is revoked", async () => {
+Deno.test("a wider write token is refused at start: it throws, writes no file, and revokes the pair", async () => {
   await withTempDir(async (dir) => {
     const keyPath = await keyFile(dir);
     const clock = new FakeClock(START);
@@ -232,13 +290,7 @@ Deno.test("a wider token is refused at start: it throws, writes no file, and is 
 
     const error = await captureError(
       startRunCredential({ dir: credDir, repository: REPO }, {
-        mint: productionRunTokenMinter({
-          appId: APP_ID,
-          installationId: INSTALLATION_ID,
-          privateKeyPath: keyPath,
-          repository: REPO,
-          fetchFn: gh.fetch,
-        }),
+        ...pairMinters(gh, keyPath),
         revoke: (token) => revokeInstallationToken(token, gh.fetch),
         clock,
         warn: () => undefined,
@@ -250,11 +302,15 @@ Deno.test("a wider token is refused at start: it throws, writes no file, and is 
       await readOrUndefined(`${credDir}/${AGENT_GH_TOKEN_FILE_NAME}`),
       undefined,
     );
-    assertEquals(gh.revoked, ["ghs_test_1"]);
+    assertEquals(
+      await readOrUndefined(`${credDir}/${AGENT_GH_READ_TOKEN_FILE_NAME}`),
+      undefined,
+    );
+    assertEquals(gh.revoked, ["ghs_test_1", "ghs_test_2"]);
   });
 });
 
-Deno.test("a wider token at refresh is never written, the old token stays, and the wider one is revoked", async () => {
+Deno.test("a wider token at refresh is never written, the old pair stays, and the wider pair is revoked", async () => {
   await withTempDir(async (dir) => {
     const keyPath = await keyFile(dir);
     const clock = new FakeClock(START);
@@ -267,13 +323,7 @@ Deno.test("a wider token at refresh is never written, the old token stays, and t
       repository: REPO,
       retryDelaysMs: [],
     }, {
-      mint: productionRunTokenMinter({
-        appId: APP_ID,
-        installationId: INSTALLATION_ID,
-        privateKeyPath: keyPath,
-        repository: REPO,
-        fetchFn: gh.fetch,
-      }),
+      ...pairMinters(gh, keyPath),
       revoke: (token) => revokeInstallationToken(token, gh.fetch),
       clock,
       warn: (message) => warnings.push(message),
@@ -283,9 +333,16 @@ Deno.test("a wider token at refresh is never written, the old token stays, and t
     const refreshed = await cred.refresh();
     assertEquals(refreshed, false);
     assertEquals(await Deno.readTextFile(cred.tokenFile), "ghs_test_1\n");
+    assertEquals(await Deno.readTextFile(cred.readTokenFile), "ghs_test_2\n");
     assertEquals(cred.currentToken(), "ghs_test_1");
-    assertEquals(gh.minted, ["ghs_test_1", "ghs_test_2"]);
-    assertEquals(gh.revoked, ["ghs_test_2"]);
+    assertEquals(cred.currentReadToken(), "ghs_test_2");
+    assertEquals(gh.minted, [
+      "ghs_test_1",
+      "ghs_test_2",
+      "ghs_test_3",
+      "ghs_test_4",
+    ]);
+    assertEquals(gh.revoked, ["ghs_test_3", "ghs_test_4"]);
     assertEquals(warnings.length, 1);
     assert(
       warnings[0]!.startsWith(
@@ -295,7 +352,10 @@ Deno.test("a wider token at refresh is never written, the old token stays, and t
     assert(!warnings[0]!.includes("ghs_test_"));
 
     await cred.stop();
-    assertEquals(gh.revoked, ["ghs_test_2", "ghs_test_1"]);
+    assertEquals(
+      gh.revoked,
+      ["ghs_test_3", "ghs_test_4", "ghs_test_1", "ghs_test_2"],
+    );
   });
 });
 
@@ -308,20 +368,29 @@ Deno.test("a refreshed token wider than the first, though inside the role ceilin
       { contents: "read", metadata: "read" },
       { contents: "write", metadata: "read" },
     ];
-    let minted = 0;
+    let writeMinted = 0;
+    let readMinted = 0;
 
     const cred = await startRunCredential({
       dir,
       repository: REPO,
       retryDelaysMs: [],
     }, {
-      mint: () => {
-        const n = minted++;
+      mintWrite: () => {
+        const n = writeMinted++;
         return Promise.resolve({
           token: `ghs_test_${n + 1}`,
           expiresAt: new Date(clock.now() + HOUR),
           permissions: grants[n],
           repositories: [REPO],
+        });
+      },
+      mintRead: () => {
+        const n = readMinted++;
+        return Promise.resolve({
+          token: `ghs_read_${n + 1}`,
+          expiresAt: new Date(clock.now() + HOUR),
+          permissions: { contents: "read", metadata: "read", issues: "read" },
         });
       },
       revoke: (token) => {
@@ -335,17 +404,20 @@ Deno.test("a refreshed token wider than the first, though inside the role ceilin
     const refreshed = await cred.refresh();
     assertEquals(refreshed, false);
     assertEquals(await Deno.readTextFile(cred.tokenFile), "ghs_test_1\n");
+    assertEquals(await Deno.readTextFile(cred.readTokenFile), "ghs_read_1\n");
     assertEquals(cred.currentToken(), "ghs_test_1");
-    assertEquals(revoked, ["ghs_test_2"]);
+    assertEquals(cred.currentReadToken(), "ghs_read_1");
+    assertEquals(revoked, ["ghs_test_2", "ghs_read_2"]);
     assertEquals(warnings.length, 1);
     assertStringIncludes(warnings[0]!, "contents: write");
     assert(!warnings[0]!.includes("ghs_test_"));
+    assert(!warnings[0]!.includes("ghs_read_"));
 
     await cred.stop();
   });
 });
 
-Deno.test("concurrent credentials: stopping one revokes only its tokens and leaves the other's file intact", async () => {
+Deno.test("concurrent credentials: stopping one revokes only its pair and leaves the other's files intact", async () => {
   await withTempDir(async (dir) => {
     const keyPath = await keyFile(dir);
     const clock = new FakeClock(START);
@@ -353,13 +425,7 @@ Deno.test("concurrent credentials: stopping one revokes only its tokens and leav
     await Deno.mkdir(`${dir}/run-a`);
     await Deno.mkdir(`${dir}/run-b`);
     const deps = (repository: string) => ({
-      mint: productionRunTokenMinter({
-        appId: APP_ID,
-        installationId: INSTALLATION_ID,
-        privateKeyPath: keyPath,
-        repository,
-        fetchFn: gh.fetch,
-      }),
+      ...pairMinters(gh, keyPath, repository),
       revoke: (token: string) => revokeInstallationToken(token, gh.fetch),
       clock,
       warn: () => undefined,
@@ -374,17 +440,24 @@ Deno.test("concurrent credentials: stopping one revokes only its tokens and leav
       deps(OTHER_REPO),
     );
     assertEquals(credA.currentToken(), "ghs_test_1");
-    assertEquals(credB.currentToken(), "ghs_test_2");
+    assertEquals(credB.currentToken(), "ghs_test_3");
 
     await credA.stop();
-    assertEquals(gh.revoked, ["ghs_test_1"]);
+    assertEquals(gh.revoked, ["ghs_test_1", "ghs_test_2"]);
     assertEquals(await readOrUndefined(credA.tokenFile), undefined);
-    assertEquals(await Deno.readTextFile(credB.tokenFile), "ghs_test_2\n");
+    assertEquals(await Deno.readTextFile(credB.tokenFile), "ghs_test_3\n");
+    assertEquals(await Deno.readTextFile(credB.readTokenFile), "ghs_test_4\n");
     assertEquals(clock.pendingCount(), 1); // only B's refresh timer remains
 
     await credB.stop();
-    assertEquals(gh.revoked, ["ghs_test_1", "ghs_test_2"]);
+    assertEquals(gh.revoked, [
+      "ghs_test_1",
+      "ghs_test_2",
+      "ghs_test_3",
+      "ghs_test_4",
+    ]);
     assertEquals(await readOrUndefined(credB.tokenFile), undefined);
+    assertEquals(await readOrUndefined(credB.readTokenFile), undefined);
   });
 });
 
@@ -423,6 +496,7 @@ Deno.test("verifyRunToken accepts a token scoped to exactly the requested reposi
     verifyRunToken(minted, {
       repository,
       ceiling: AGENT_ISSUE_ROLE_PERMISSIONS,
+      scope: "repository",
       nowMs: START,
     });
 
@@ -438,6 +512,36 @@ Deno.test("verifyRunToken accepts a token scoped to exactly the requested reposi
   );
 });
 
+Deno.test("verifyRunToken accepts an installation-wide read token only when GitHub reports no repository list", () => {
+  const base = {
+    token: "ghs_read_ok",
+    expiresAt: new Date(START + HOUR),
+    permissions: { contents: "read", metadata: "read", issues: "read" },
+  };
+  const verify = (minted: MintedRunToken) =>
+    verifyRunToken(minted, {
+      repository: REPO,
+      ceiling: AGENT_ISSUE_ROLE_PERMISSIONS,
+      scope: "installation",
+      nowMs: START,
+    });
+
+  // Accepted: installation-wide tokens carry no `repositories` key.
+  verify(base);
+
+  // Refused: any repository list means the token was narrowed.
+  assertThrows(
+    () => verify({ ...base, repositories: [REPO] }),
+    Error,
+    "narrowed to acme/widgets",
+  );
+  assertThrows(
+    () => verify({ ...base, repositories: [] }),
+    Error,
+    "narrowed to an empty repository list",
+  );
+});
+
 Deno.test("a case-variant repository request is written through to the token file", async () => {
   await withTempDir(async (dir) => {
     const keyPath = await keyFile(dir);
@@ -447,13 +551,7 @@ Deno.test("a case-variant repository request is written through to the token fil
     const cred = await startRunCredential(
       { dir: `${dir}/run`, repository: "ACME/WIDGETS" },
       {
-        mint: productionRunTokenMinter({
-          appId: APP_ID,
-          installationId: INSTALLATION_ID,
-          privateKeyPath: keyPath,
-          repository: "ACME/WIDGETS",
-          fetchFn: gh.fetch,
-        }),
+        ...pairMinters(gh, keyPath, "ACME/WIDGETS"),
         revoke: (token: string) => revokeInstallationToken(token, gh.fetch),
         clock,
         warn: () => undefined,
@@ -478,6 +576,7 @@ Deno.test("verifyRunToken refuses an expired token without echoing the token", (
       verifyRunToken(minted, {
         repository: REPO,
         ceiling: AGENT_ISSUE_ROLE_PERMISSIONS,
+        scope: "repository",
         nowMs: START,
       });
     } catch (err) {
@@ -489,7 +588,7 @@ Deno.test("verifyRunToken refuses an expired token without echoing the token", (
   assert(!error.message.includes("ghs_test_expired"));
 });
 
-Deno.test("verifyRunToken refuses a token with no repositories field", () => {
+Deno.test("verifyRunToken refuses a write token with no repositories field", () => {
   const minted: MintedRunToken = {
     token: "ghs_test_unscoped",
     expiresAt: new Date(START + HOUR),
@@ -500,6 +599,7 @@ Deno.test("verifyRunToken refuses a token with no repositories field", () => {
       verifyRunToken(minted, {
         repository: REPO,
         ceiling: AGENT_ISSUE_ROLE_PERMISSIONS,
+        scope: "repository",
         nowMs: START,
       });
     } catch (err) {
@@ -523,6 +623,7 @@ Deno.test("verifyRunToken refuses a permission granted above its ceiling level",
       verifyRunToken(minted, {
         repository: REPO,
         ceiling: AGENT_ISSUE_ROLE_PERMISSIONS,
+        scope: "repository",
         nowMs: START,
       }),
     Error,
@@ -587,6 +688,35 @@ Deno.test("productionRunTokenMinter caps the request to the installation's own p
       repositories: ["widgets"],
       permissions: { contents: "read", issues: "write" },
     });
+  });
+});
+
+Deno.test("productionRunReadTokenMinter asks for no repository list and read-only permissions, and GitHub reports none", async () => {
+  await withTempDir(async (dir) => {
+    const keyPath = await keyFile(dir);
+    const gh = new FakeGitHub(() => START);
+    const minter = productionRunReadTokenMinter({
+      appId: APP_ID,
+      installationId: INSTALLATION_ID,
+      privateKeyPath: keyPath,
+      fetchFn: gh.fetch,
+    });
+
+    const minted = await minter();
+    assertEquals(minted.token, "ghs_test_1");
+    assertEquals(minted.expiresAt.getTime(), START + HOUR);
+    assertEquals(minted.permissions, READ_PERMISSIONS);
+    assertEquals(minted.repositories, undefined);
+
+    const [lookup, mint] = gh.requests;
+    assertEquals(lookup?.method, "GET");
+    assertEquals(lookup?.url, INSTALLATION_URL);
+    assertEquals(mint?.method, "POST");
+    assertEquals(mint?.url, TOKENS_URL);
+    assertEquals(mint?.body, { permissions: READ_PERMISSIONS });
+    // Both calls are signed with an App JWT, not a token.
+    assertEquals(bearerOf(lookup?.authorization).split(".").length, 3);
+    assertEquals(bearerOf(mint?.authorization).split(".").length, 3);
   });
 });
 
@@ -730,8 +860,11 @@ Deno.test("provisionAgentGhCredential provisions GH_TOKEN and the token file, ov
     assertEquals(outcome.kind, "provisioned");
     assert(outcome.kind === "provisioned");
     const tokenFile = `${credDir}/${AGENT_GH_TOKEN_FILE_NAME}`;
+    const readTokenFile = `${credDir}/${AGENT_GH_READ_TOKEN_FILE_NAME}`;
     assertEquals(outcome.tokenFile, tokenFile);
+    assertEquals(outcome.readTokenFile, readTokenFile);
     assertEquals(await Deno.readTextFile(tokenFile), "ghs_test_1\n");
+    assertEquals(await Deno.readTextFile(readTokenFile), "ghs_test_2\n");
     assertEquals(outcome.env.GH_TOKEN, "ghs_test_1");
     assertEquals(outcome.env[AGENT_GH_TOKEN_FILE_ENV], tokenFile);
     assertEquals(outcome.env.GITHUB_TOKEN, "ghs_test_1");
@@ -739,7 +872,7 @@ Deno.test("provisionAgentGhCredential provisions GH_TOKEN and the token file, ov
 
     await withStubbedFetch(gh.fetch, () => outcome.stop());
     assertEquals(await exists(credDir), false);
-    assertEquals(gh.revoked, ["ghs_test_1"]);
+    assertEquals(gh.revoked, ["ghs_test_1", "ghs_test_2"]);
   });
 });
 

@@ -180,6 +180,14 @@ export interface GhGuardShimOptions {
    * as they are.
    */
   tokenFile?: string;
+  /**
+   * The run's read-token file (Issue #5879, owner direction 10 December
+   * 2026). With {@link tokenFile} and {@link targetRepository} set, the
+   * wrapper answers git's credential helper per path.
+   */
+  readTokenFile?: string;
+  /** The `owner/repo` the run's write token reaches (Issue #5879). */
+  targetRepository?: string;
   /** Override the guard module path (test seam). */
   guardModulePath?: string;
   /** Override the `deno` binary path (test seam). */
@@ -316,6 +324,17 @@ export function renderGhShimScript(opts: {
    */
   tokenFile?: string;
   /**
+   * Absolute path of the file the run's installation-wide read token is
+   * written to (Issue #5879, owner direction 10 December 2026). With
+   * {@link tokenFile} and {@link targetRepository} set, the wrapper answers
+   * git's credential helper (`gh auth git-credential get`) itself: the write
+   * token for exactly the run's repository, the read token for every other
+   * path, both re-read on every call.
+   */
+  readTokenFile?: string;
+  /** The `owner/repo` the run's write token reaches (Issue #5879). */
+  targetRepository?: string;
+  /**
    * The `DENO_DIR` the guard child runs with (Issue #1448). Pinned in the
    * wrapper so the agent's environment cannot point the child at a cache it
    * prepared; see `guard_deno_dir.ts` for why it is the read-only seed.
@@ -411,6 +430,52 @@ export GH_TOKEN="$RUN_GH_TOKEN" GITHUB_TOKEN="$RUN_GH_TOKEN"
 unset RUN_GH_TOKEN
 `;
 
+  // Issue #5879, owner direction 10 December 2026 — git's credential helper
+  // (`gh auth git-credential`, staged as `credential.https://github.com.helper`
+  // with `useHttpPath true`) reaches this wrapper. The query arrives on stdin
+  // as `key=value` lines including `path=owner/repo`; the wrapper answers it
+  // itself, so the guard never sees the query and the real gh never answers
+  // with the write token for another repository. The write token answers
+  // exactly the run's target repository; every other path gets the
+  // installation-wide read token. Both files are re-read per call, so a
+  // rotation reaches an unrestarted caller. Only when the pair is provisioned.
+  const readTokenPath = shellQuote(opts.readTokenFile ?? "");
+  const targetRepository = shellQuote(opts.targetRepository ?? "");
+  const gitCredentialBlock = opts.tokenFile === undefined ||
+      opts.readTokenFile === undefined || opts.targetRepository === undefined
+    ? ""
+    : `
+git_credential_answer() {
+  case "$1" in
+    get) ;;
+    store | erase) exit 0 ;;
+    *) exit 1 ;;
+  esac
+  local path="" username="x-access-token" line token=""
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] || break
+    case "$line" in
+      path=*) path="\${line#path=}" ;;
+      username=*) username="\${line#username=}" ;;
+    esac
+  done
+  path="\${path%.git}"
+  local token_file=${readTokenPath}
+  if [ "$path" = ${targetRepository} ]; then token_file=${tokenPath}; fi
+  if [ -r "$token_file" ]; then IFS= read -r token < "$token_file" || true; fi
+  if [ -z "$token" ]; then
+    printf '%s\\n' "[SECURITY] [AGENT_GH_TOKEN_UNAVAILABLE] this run's GitHub token for the requested repository is missing or expired and could not be renewed — refusing to supply a credential rather than fall back to another one." >&2
+    exit 126
+  fi
+  printf 'username=%s\\npassword=%s\\n' "$username" "$token"
+}
+
+if [ "$#" -ge 2 ] && [ "$1" = "auth" ] && [ "$2" = "git-credential" ]; then
+  git_credential_answer "\${3:-}"
+  exit $?
+fi
+`;
+
   const ALLOW_MARKER = GH_GUARD_ALLOW_MARKER;
   const REFUSE_MARKER = GH_GUARD_REFUSE_MARKER;
 
@@ -433,6 +498,7 @@ ${targetEnvLines}
 # back from is the run's choice too: a read-only directory where one exists.
 ${denoDirLine}
 ${tokenBlock}
+${gitCredentialBlock}
 GUARD_ARGS=(${guardArgs})
 
 # Issue #3938 — the guard returns the argv to run, with the published bodies
@@ -654,6 +720,12 @@ export async function installGhGuardShim(
         allowedRepos: opts.allowedRepos,
         ...(opts.claimedIssue ? { claimedIssue: opts.claimedIssue } : {}),
         ...(opts.tokenFile !== undefined ? { tokenFile: opts.tokenFile } : {}),
+        ...(opts.readTokenFile !== undefined
+          ? { readTokenFile: opts.readTokenFile }
+          : {}),
+        ...(opts.targetRepository !== undefined
+          ? { targetRepository: opts.targetRepository }
+          : {}),
         verdictDir: dir,
         denoDir: denoDir.path,
         // Issue #1604 — refusals reach the same journal as every other
@@ -726,10 +798,14 @@ export async function installGhGuardShim(
  * @param warn - Sink for the unavailable warning (defaults to console.error).
  * @param env - Environment lookup for the operator opt-in and the audit gate
  *   (Issue #961); defaults to the process environment.
- * @param tokenFile - Absolute path of the run's token file (Issue #5879). The
- *   wrapper re-reads it on every `gh` call and exports its value as
- *   `GH_TOKEN`/`GITHUB_TOKEN`, refusing the call when it is missing or empty.
- *   Absent, the caller's token variables are left alone.
+ * @param tokenFile - Absolute path of the run's write-token file (Issue
+ *   #5879). The wrapper re-reads it on every `gh` call and exports its value
+ *   as `GH_TOKEN`/`GITHUB_TOKEN`, refusing the call when it is missing or
+ *   empty. Absent, the caller's token variables are left alone.
+ * @param readTokenFile - Absolute path of the run's read-token file (Issue
+ *   #5879). With `tokenFile` set, the wrapper answers git's credential helper
+ *   per path: the write token for the claimed issue's repository, the read
+ *   token for every other repository.
  * @returns The install outcome — the caller must refuse to spawn the agent on
  *   a `blocked` verdict (Issue #3869).
  */
@@ -738,6 +814,7 @@ export function prepareGhGuardShim(
   warn?: (message: string) => void,
   env?: EnvLookup,
   tokenFile?: string,
+  readTokenFile?: string,
 ): Promise<GhGuardShimOutcome> {
   noteAgentAllowlistSnapshot();
   const claimedIssue = claimedIssueGuard();
@@ -750,5 +827,7 @@ export function prepareGhGuardShim(
     ...(warn ? { warn } : {}),
     ...(env ? { env } : {}),
     ...(tokenFile !== undefined ? { tokenFile } : {}),
+    ...(readTokenFile !== undefined ? { readTokenFile } : {}),
+    ...(claimedIssue?.repo ? { targetRepository: claimedIssue.repo } : {}),
   });
 }

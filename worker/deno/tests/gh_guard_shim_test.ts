@@ -42,7 +42,11 @@ import {
   AGENT_ISSUE_ROLE_PERMISSIONS,
   startRunCredential,
 } from "../lib/agent_run_credential.ts";
-import { FakeClock, settle } from "./support/agent_run_credential_fixtures.ts";
+import {
+  exists,
+  FakeClock,
+  settle,
+} from "./support/agent_run_credential_fixtures.ts";
 
 /** The `gh` target variables the wrapper is expected to control (#3866). */
 const GH_TARGET_ENV_NAMES = [
@@ -1989,6 +1993,157 @@ Deno.test({
   },
 });
 
+Deno.test({
+  name:
+    "gh-guard-shim - git's credential helper is answered by the wrapper itself: the write token for exactly the run's repository, the read token for every other path, re-read per call (Issue #5879, owner direction 10 December 2026)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const stub = await makeTokenStubGh();
+    const tokenDir = await Deno.makeTempDir({ prefix: "gh_guard_route_file_" });
+    const tokenFile = `${tokenDir}/gh-token`;
+    const readTokenFile = `${tokenDir}/gh-read-token`;
+    await writeTokenFile(tokenFile, "ghs_write_1\n");
+    await writeTokenFile(readTokenFile, "ghs_read_1\n");
+    const shim = expectInstalled(
+      await installGhGuardShim({
+        baseEnv: callerEnv(stub.dir, { GH_TOKEN: "ghs_stale" }),
+        active: true,
+        allowedRepos: ["stSoftwareAU/VibeCoder"],
+        tokenFile,
+        readTokenFile,
+        targetRepository: "acme/widgets",
+      }),
+    );
+    try {
+      const get = async (stdin: string) =>
+        await runShim(
+          shim.shimPath,
+          shim.env,
+          ["auth", "git-credential", "get"],
+          stdin,
+        );
+
+      // The run's own repository gets the write token.
+      const own = await get(
+        "protocol=https\nhost=github.com\npath=acme/widgets\n\n",
+      );
+      assertEquals(own.code, 0, own.stderr);
+      assertEquals(
+        own.stdout,
+        "username=x-access-token\npassword=ghs_write_1\n",
+      );
+
+      // A trailing .git on the path is the same repository.
+      const dotted = await get(
+        "protocol=https\nhost=github.com\npath=acme/widgets.git\n\n",
+      );
+      assertEquals(
+        dotted.stdout,
+        "username=x-access-token\npassword=ghs_write_1\n",
+      );
+
+      // Every other repository in the installation gets the read token.
+      const other = await get(
+        "protocol=https\nhost=github.com\npath=acme/gadgets\n\n",
+      );
+      assertEquals(other.code, 0, other.stderr);
+      assertEquals(
+        other.stdout,
+        "username=x-access-token\npassword=ghs_read_1\n",
+      );
+
+      // A path-less query (the bare host) is not the run's repository, so it
+      // gets the read token too.
+      const bare = await get("protocol=https\nhost=github.com\n\n");
+      assertEquals(
+        bare.stdout,
+        "username=x-access-token\npassword=ghs_read_1\n",
+      );
+
+      // The helper re-reads the files per call: a rotation reaches an
+      // unrestarted caller.
+      await writeTokenFile(tokenFile, "ghs_write_2\n");
+      await writeTokenFile(readTokenFile, "ghs_read_2\n");
+      const rotated = await get(
+        "protocol=https\nhost=github.com\npath=acme/widgets\n\n",
+      );
+      assertEquals(
+        rotated.stdout,
+        "username=x-access-token\npassword=ghs_write_2\n",
+      );
+      const rotatedOther = await get(
+        "protocol=https\nhost=github.com\npath=acme/gadgets\n\n",
+      );
+      assertEquals(
+        rotatedOther.stdout,
+        "username=x-access-token\npassword=ghs_read_2\n",
+      );
+
+      // store and erase succeed silently, as real gh's helper does.
+      for (const sub of ["store", "erase"]) {
+        const quiet = await runShim(
+          shim.shimPath,
+          shim.env,
+          ["auth", "git-credential", sub],
+          "protocol=https\nhost=github.com\npassword=x\n\n",
+        );
+        assertEquals(quiet.code, 0, quiet.stderr);
+        assertEquals(quiet.stdout, "");
+      }
+
+      // The wrapper answered every git-credential call itself: the real gh
+      // never ran.
+      assertEquals(await exists(stub.invoked), false);
+    } finally {
+      await shim.cleanup();
+      await Deno.remove(stub.dir, { recursive: true });
+      await Deno.remove(tokenDir, { recursive: true });
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "gh-guard-shim - the wrapper's credential answer refuses a missing read token rather than falling back (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const stub = await makeTokenStubGh();
+    const tokenDir = await Deno.makeTempDir({ prefix: "gh_guard_route_miss_" });
+    const tokenFile = `${tokenDir}/gh-token`;
+    await writeTokenFile(tokenFile, "ghs_write_1\n");
+    const shim = expectInstalled(
+      await installGhGuardShim({
+        baseEnv: callerEnv(stub.dir),
+        active: true,
+        allowedRepos: ["stSoftwareAU/VibeCoder"],
+        tokenFile,
+        readTokenFile: `${tokenDir}/gh-read-token`,
+        targetRepository: "acme/widgets",
+      }),
+    );
+    try {
+      const result = await runShim(
+        shim.shimPath,
+        shim.env,
+        ["auth", "git-credential", "get"],
+        "protocol=https\nhost=github.com\npath=acme/gadgets\n\n",
+      );
+      assertEquals(result.code, 126);
+      assert(
+        result.stderr.includes("[AGENT_GH_TOKEN_UNAVAILABLE]"),
+        result.stderr,
+      );
+      assertEquals(result.stdout, "");
+    } finally {
+      await shim.cleanup();
+      await Deno.remove(stub.dir, { recursive: true });
+      await Deno.remove(tokenDir, { recursive: true });
+    }
+  },
+});
+
 // ---------------------------------------------------------------------------
 // Issue #5879 — one uninterrupted agent process across two token rotations
 // ---------------------------------------------------------------------------
@@ -2024,9 +2179,14 @@ async function makeCredentialStubGh(): Promise<string> {
 const LONG_RUNNING_AGENT = [
   "while IFS= read -r step; do",
   "  gh issue view 1 -R stSoftwareAU/VibeCoder",
-  "  printf 'protocol=https\\nhost=github.com\\n\\n' |",
-  "    git -c credential.helper= -c 'credential.helper=!gh auth git-credential' credential fill |",
-  '    while IFS= read -r line; do case "$line" in password=*) printf \'GIT_%s\\n\' "$line";; esac; done',
+  // The staged config sets credential.https://github.com.useHttpPath true;
+  // git forwards path= to the helper only with it (verified against git).
+  "  printf 'protocol=https\\nhost=github.com\\npath=stSoftwareAU/VibeCoder\\n\\n' |",
+  "    git -c credential.helper= -c 'credential.helper=!gh auth git-credential' -c credential.https://github.com.useHttpPath=true credential fill |",
+  '    while IFS= read -r line; do case "$line" in password=*) printf \'GIT_target_%s\\n\' "$line";; esac; done',
+  "  printf 'protocol=https\\nhost=github.com\\npath=stSoftwareAU/Other\\n\\n' |",
+  "    git -c credential.helper= -c 'credential.helper=!gh auth git-credential' -c credential.https://github.com.useHttpPath=true credential fill |",
+  '    while IFS= read -r line; do case "$line" in password=*) printf \'GIT_other_%s\\n\' "$line";; esac; done',
   "  printf 'PID=%s\\nSTEP-END\\n' \"$$\"",
   "done",
 ].join("\n");
@@ -2049,7 +2209,7 @@ async function readStep(
 
 Deno.test({
   name:
-    "gh-guard-shim - one uninterrupted agent runs gh and git across two token rotations, each call using the current single-repository token (Issue #5879)",
+    "gh-guard-shim - one uninterrupted agent runs gh and git across two token rotations: gh and the run's own repository use the current write token, every other path the current read token (Issue #5879, owner direction 10 December 2026)",
   permissions: { run: true, read: true, write: true, env: true },
   ignore: Deno.build.os === "windows",
   async fn() {
@@ -2057,17 +2217,26 @@ Deno.test({
     const runDir = await Deno.makeTempDir({ prefix: "gh_guard_rotation_run_" });
     const home = await Deno.makeTempDir({ prefix: "gh_guard_rotation_home_" });
     const clock = new FakeClock(Date.UTC(2026, 0, 1));
-    let minted = 0;
+    let writeMinted = 0;
+    let readMinted = 0;
     const cred = await startRunCredential(
       { dir: runDir, repository: "stSoftwareAU/VibeCoder" },
       {
-        mint: () => {
-          minted++;
+        mintWrite: () => {
+          writeMinted++;
           return Promise.resolve({
-            token: `ghs_test_rot_${minted}`,
+            token: `ghs_test_write_${writeMinted}`,
             expiresAt: new Date(clock.now() + 60 * 60_000),
             permissions: { ...AGENT_ISSUE_ROLE_PERMISSIONS },
             repositories: ["stSoftwareAU/VibeCoder"],
+          });
+        },
+        mintRead: () => {
+          readMinted++;
+          return Promise.resolve({
+            token: `ghs_test_read_${readMinted}`,
+            expiresAt: new Date(clock.now() + 60 * 60_000),
+            permissions: { contents: "read", metadata: "read", issues: "read" },
           });
         },
         revoke: () => Promise.resolve(),
@@ -2086,6 +2255,8 @@ Deno.test({
         active: true,
         allowedRepos: ["stSoftwareAU/VibeCoder"],
         tokenFile: cred.tokenFile,
+        readTokenFile: cred.readTokenFile,
+        targetRepository: "stSoftwareAU/VibeCoder",
       }),
     );
     const agent = new Deno.Command("bash", {
@@ -2106,27 +2277,30 @@ Deno.test({
     };
     try {
       const pid = `PID=${agent.pid}\n`;
-      const expectStep = (out: string, token: string) =>
+      const expectStep = (out: string, writeToken: string, readToken: string) =>
         assertEquals(
           out,
-          `GH_TOKEN=${token}\nGIT_password=${token}\n${pid}STEP-END\n`,
+          `GH_TOKEN=${writeToken}\n` +
+            `GIT_target_password=${writeToken}\n` +
+            `GIT_other_password=${readToken}\n${pid}STEP-END\n`,
         );
 
-      expectStep(await step(), "ghs_test_rot_1");
-      // Token 1 expires at +60 min; the refresh is due 15 minutes earlier.
+      expectStep(await step(), "ghs_test_write_1", "ghs_test_read_1");
+      // Pair 1 expires at +60 min; the refresh is due 15 minutes earlier.
       clock.advance(45 * 60_000);
       await settle(
-        () => cred.currentToken() === "ghs_test_rot_2",
-        "the file rotated to ghs_test_rot_2",
+        () => cred.currentToken() === "ghs_test_write_2",
+        "the file rotated to ghs_test_write_2",
       );
-      expectStep(await step(), "ghs_test_rot_2");
+      expectStep(await step(), "ghs_test_write_2", "ghs_test_read_2");
       clock.advance(45 * 60_000);
       await settle(
-        () => cred.currentToken() === "ghs_test_rot_3",
-        "the file rotated to ghs_test_rot_3",
+        () => cred.currentToken() === "ghs_test_write_3",
+        "the file rotated to ghs_test_write_3",
       );
-      expectStep(await step(), "ghs_test_rot_3");
-      assertEquals(minted, 3);
+      expectStep(await step(), "ghs_test_write_3", "ghs_test_read_3");
+      assertEquals(writeMinted, 3);
+      assertEquals(readMinted, 3);
     } finally {
       await writer.close().catch(() => {});
       await reader.cancel().catch(() => {});

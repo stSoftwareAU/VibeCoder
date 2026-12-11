@@ -16,6 +16,7 @@ import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   AGENT_GH_TOKEN_FILE_ENV,
   probeInstallationToken,
+  productionRunReadTokenMinter,
   productionRunTokenMinter,
   provisionAgentGhCredential,
   revokeInstallationToken,
@@ -60,7 +61,7 @@ function recordingProbe(
   };
 }
 
-/** Run deps for `REPO`, minting from the fake GitHub and probing with `probe`. */
+/** Run deps for `REPO`, minting the pair from the fake GitHub and probing with `probe`. */
 function depsFor(
   keyPath: string,
   clock: FakeClock,
@@ -69,11 +70,17 @@ function depsFor(
   probe: Probe,
 ) {
   return {
-    mint: productionRunTokenMinter({
+    mintWrite: productionRunTokenMinter({
       appId: APP_ID,
       installationId: INSTALLATION_ID,
       privateKeyPath: keyPath,
       repository: REPO,
+      fetchFn: gh.fetch,
+    }),
+    mintRead: productionRunReadTokenMinter({
+      appId: APP_ID,
+      installationId: INSTALLATION_ID,
+      privateKeyPath: keyPath,
       fetchFn: gh.fetch,
     }),
     revoke: (token: string) => revokeInstallationToken(token, gh.fetch),
@@ -107,23 +114,32 @@ Deno.test("a token the probe finds revoked is replaced through refresh: the file
       ),
     );
     assertEquals(cred.currentToken(), "ghs_test_1");
+    assertEquals(cred.currentReadToken(), "ghs_test_2");
 
-    // One probe interval after start, the probe finds token 1 revoked.
+    // One probe interval after start, the probe finds write token 1 revoked.
     clock.advance(5 * MINUTE);
     await settle(
-      async () => (await readOrUndefined(cred.tokenFile)) === "ghs_test_2\n",
-      "file holds ghs_test_2",
+      async () => (await readOrUndefined(cred.tokenFile)) === "ghs_test_3\n",
+      "file holds ghs_test_3",
     );
     assertEquals(probed, ["ghs_test_1"]);
-    assertEquals(gh.minted, ["ghs_test_1", "ghs_test_2"]);
-    assertEquals(cred.currentToken(), "ghs_test_2");
+    assertEquals(gh.minted, [
+      "ghs_test_1",
+      "ghs_test_2",
+      "ghs_test_3",
+      "ghs_test_4",
+    ]);
+    assertEquals(cred.currentToken(), "ghs_test_3");
+    assertEquals(cred.currentReadToken(), "ghs_test_4");
     assertEquals(warnings.length, 1);
     assert(warnings[0]!.startsWith("[SECURITY] [AGENT_GH_TOKEN_REVOKED]"));
     assertStringIncludes(warnings[0]!, REPO);
+    assertStringIncludes(warnings[0]!, "write token");
     assert(!warnings[0]!.includes("ghs_test_"));
 
     await cred.stop();
-    assertEquals(gh.revoked, ["ghs_test_2"]);
+    // Token 1 was already revoked; stop revokes the rest of the issued set.
+    assertEquals(gh.revoked, ["ghs_test_2", "ghs_test_3", "ghs_test_4"]);
     assertEquals(clock.pendingCount(), 0);
   });
 });
@@ -149,23 +165,29 @@ Deno.test("a valid probe changes nothing and mints nothing, probes again at each
 
     clock.advance(5 * MINUTE);
     await settle(
-      () => probed.length === 1 && clock.pendingDelays().includes(5 * MINUTE),
-      "first probe answered and the next one scheduled",
+      () => probed.length === 2 && clock.pendingDelays().includes(5 * MINUTE),
+      "first pair of probes answered and the next one scheduled",
     );
     assertEquals(await Deno.readTextFile(cred.tokenFile), "ghs_test_1\n");
 
     clock.advance(5 * MINUTE);
     await settle(
-      () => probed.length === 2 && clock.pendingDelays().includes(5 * MINUTE),
-      "second probe answered and the next one scheduled",
+      () => probed.length === 4 && clock.pendingDelays().includes(5 * MINUTE),
+      "second pair of probes answered and the next one scheduled",
     );
-    assertEquals(probed, ["ghs_test_1", "ghs_test_1"]);
-    assertEquals(gh.minted, ["ghs_test_1"]);
+    assertEquals(probed, [
+      "ghs_test_1",
+      "ghs_test_2",
+      "ghs_test_1",
+      "ghs_test_2",
+    ]);
+    assertEquals(gh.minted, ["ghs_test_1", "ghs_test_2"]);
     assertEquals(cred.currentToken(), "ghs_test_1");
+    assertEquals(cred.currentReadToken(), "ghs_test_2");
     assertEquals(warnings, []);
 
     await cred.stop();
-    assertEquals(gh.revoked, ["ghs_test_1"]);
+    assertEquals(gh.revoked, ["ghs_test_1", "ghs_test_2"]);
     assertEquals(clock.pendingCount(), 0);
   });
 });
@@ -196,27 +218,35 @@ Deno.test("an unknown or rejected probe changes nothing, warns with its cause an
 
     clock.advance(5 * MINUTE);
     await settle(
-      () => probed.length === 1 && clock.pendingDelays().includes(5 * MINUTE),
+      () => probed.length === 2 && clock.pendingDelays().includes(5 * MINUTE),
       "rejected probe warned as unknown, next one scheduled",
     );
     assertEquals(await Deno.readTextFile(cred.tokenFile), "ghs_test_1\n");
 
     clock.advance(5 * MINUTE);
     await settle(
-      () => probed.length === 2 && clock.pendingDelays().includes(5 * MINUTE),
-      "unknown probe warned, next one scheduled",
+      () => probed.length === 4 && clock.pendingDelays().includes(5 * MINUTE),
+      "unknown probes warned, next one scheduled",
     );
-    assertEquals(probed, ["ghs_test_1", "ghs_test_1"]);
-    assertEquals(gh.minted, ["ghs_test_1"]);
+    assertEquals(probed, [
+      "ghs_test_1",
+      "ghs_test_2",
+      "ghs_test_1",
+      "ghs_test_2",
+    ]);
+    assertEquals(gh.minted, ["ghs_test_1", "ghs_test_2"]);
     assertEquals(cred.currentToken(), "ghs_test_1");
+    assertEquals(cred.currentReadToken(), "ghs_test_2");
     assertEquals(warnings, [
-      "[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED] could not check the agent GitHub token scoped to acme/widgets: network down. The token stays in use and is checked again in 5 minutes.",
-      "[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED] could not check the agent GitHub token scoped to acme/widgets: GitHub API returned 503 checking the agent token. The token stays in use and is checked again in 5 minutes.",
+      "[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED] could not check the agent GitHub write token scoped to acme/widgets: network down. The tokens stay in use and are checked again in 5 minutes.",
+      "[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED] could not check the agent GitHub read token scoped to acme/widgets: GitHub API returned 503 checking the agent token. The tokens stay in use and are checked again in 5 minutes.",
+      "[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED] could not check the agent GitHub write token scoped to acme/widgets: GitHub API returned 503 checking the agent token. The tokens stay in use and are checked again in 5 minutes.",
+      "[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED] could not check the agent GitHub read token scoped to acme/widgets: GitHub API returned 503 checking the agent token. The tokens stay in use and are checked again in 5 minutes.",
     ]);
     assert(!warnings.some((warning) => warning.includes("ghs_test_")));
 
     await cred.stop();
-    assertEquals(gh.revoked, ["ghs_test_1"]);
+    assertEquals(gh.revoked, ["ghs_test_1", "ghs_test_2"]);
   });
 });
 
@@ -274,11 +304,11 @@ Deno.test("a revoked token whose every refresh attempt fails is removed at once 
     clock.advance(60 * MINUTE);
     await yieldToEventLoop();
     assertEquals(probed, ["ghs_test_1"]);
-    assertEquals(gh.minted, ["ghs_test_1"]);
+    assertEquals(gh.minted, ["ghs_test_1", "ghs_test_2"]);
 
     await cred.stop();
     // Token 1 was already revoked, so stop must not revoke it again.
-    assertEquals(gh.revoked, []);
+    assertEquals(gh.revoked, ["ghs_test_2"]);
     assertEquals(await readOrUndefined(file), undefined);
   });
 });
@@ -306,20 +336,32 @@ Deno.test("a probe answer that arrives after a refresh has replaced the token is
     clock.advance(5 * MINUTE);
     assertEquals(probed, ["ghs_test_1"]);
 
-    // A refresh replaces token 1 while the probe for token 1 is still out.
+    // A refresh replaces pair 1 while the probe for write token 1 is still out.
     assertEquals(await cred.refresh(), true);
-    assertEquals(cred.currentToken(), "ghs_test_2");
+    assertEquals(cred.currentToken(), "ghs_test_3");
+    assertEquals(cred.currentReadToken(), "ghs_test_4");
 
     releaseProbe(REVOKED);
     await yieldToEventLoop();
 
-    assertEquals(gh.minted, ["ghs_test_1", "ghs_test_2"]);
-    assertEquals(await Deno.readTextFile(cred.tokenFile), "ghs_test_2\n");
-    assertEquals(cred.currentToken(), "ghs_test_2");
+    assertEquals(gh.minted, [
+      "ghs_test_1",
+      "ghs_test_2",
+      "ghs_test_3",
+      "ghs_test_4",
+    ]);
+    assertEquals(await Deno.readTextFile(cred.tokenFile), "ghs_test_3\n");
+    assertEquals(await Deno.readTextFile(cred.readTokenFile), "ghs_test_4\n");
+    assertEquals(cred.currentToken(), "ghs_test_3");
     assertEquals(warnings, []);
 
     await cred.stop();
-    assertEquals(gh.revoked, ["ghs_test_1", "ghs_test_2"]);
+    assertEquals(gh.revoked, [
+      "ghs_test_1",
+      "ghs_test_2",
+      "ghs_test_3",
+      "ghs_test_4",
+    ]);
   });
 });
 
@@ -420,16 +462,22 @@ Deno.test("provisionAgentGhCredential replaces a token the probe finds revoked, 
       clock.advance(5 * MINUTE);
       await settle(
         async () =>
-          (await readOrUndefined(outcome.tokenFile)) === "ghs_test_2\n",
-        "the file the env names holds ghs_test_2",
+          (await readOrUndefined(outcome.tokenFile)) === "ghs_test_3\n",
+        "the file the env names holds ghs_test_3",
       );
-      assertEquals(gh.minted, ["ghs_test_1", "ghs_test_2"]);
+      assertEquals(gh.minted, [
+        "ghs_test_1",
+        "ghs_test_2",
+        "ghs_test_3",
+        "ghs_test_4",
+      ]);
       assertEquals(warnings.length, 1);
       assertStringIncludes(warnings[0]!, REPO);
 
       await outcome.stop();
     });
-    assertEquals(gh.revoked, ["ghs_test_2"]);
+    // Token 1 was already revoked; stop revokes the rest.
+    assertEquals(gh.revoked, ["ghs_test_2", "ghs_test_3", "ghs_test_4"]);
     assertEquals(await exists(credDir), false);
   });
 });
@@ -471,11 +519,17 @@ Deno.test("provisionAgentGhCredential with no probe injected uses the production
         },
         makeDir: () => Promise.resolve(credDir),
         deps: {
-          mint: productionRunTokenMinter({
+          mintWrite: productionRunTokenMinter({
             appId: APP_ID,
             installationId: INSTALLATION_ID,
             privateKeyPath: keyPath,
             repository: REPO,
+            fetchFn: gh.fetch,
+          }),
+          mintRead: productionRunReadTokenMinter({
+            appId: APP_ID,
+            installationId: INSTALLATION_ID,
+            privateKeyPath: keyPath,
             fetchFn: gh.fetch,
           }),
           revoke: (token: string) => revokeInstallationToken(token, gh.fetch),
@@ -489,10 +543,15 @@ Deno.test("provisionAgentGhCredential with no probe injected uses the production
       try {
         clock.advance(5 * MINUTE);
         await settle(
-          async () => (await readOrUndefined(tokenFile)) === "ghs_test_2\n",
-          "the file the env names holds ghs_test_2",
+          async () => (await readOrUndefined(tokenFile)) === "ghs_test_3\n",
+          "the file the env names holds ghs_test_3",
         );
-        assertEquals(gh.minted, ["ghs_test_1", "ghs_test_2"]);
+        assertEquals(gh.minted, [
+          "ghs_test_1",
+          "ghs_test_2",
+          "ghs_test_3",
+          "ghs_test_4",
+        ]);
         assert(
           warnings.some((warning) =>
             warning.startsWith("[SECURITY] [AGENT_GH_TOKEN_REVOKED]")
@@ -502,7 +561,8 @@ Deno.test("provisionAgentGhCredential with no probe injected uses the production
         await outcome.stop();
       }
     });
-    assertEquals(gh.revoked, ["ghs_test_2"]);
+    // Token 1 was already revoked; stop revokes the rest.
+    assertEquals(gh.revoked, ["ghs_test_2", "ghs_test_3", "ghs_test_4"]);
     assertEquals(clock.pendingCount(), 0);
     assertEquals(await exists(credDir), false);
   });

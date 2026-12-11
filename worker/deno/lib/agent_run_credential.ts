@@ -1,31 +1,47 @@
 /**
- * Per-run GitHub credential for the coding agent (Issue #5879).
+ * Per-run GitHub credentials for the coding agent (Issue #5879).
  *
- * Each agent run is given its own GitHub App installation token, scoped to the
- * single repository the run works on and capped to the issue-role permissions
- * (`AGENT_ISSUE_ROLE_PERMISSIONS`). The token is written to a private file,
- * `<dir>/gh-token`, which the agent's `gh` reads through
- * `VIBE_AGENT_GH_TOKEN_FILE`. It is rotated in place before it expires, so a
- * run that outlives one token keeps working with no restart and no shared cache.
- * The held token is checked every 5 minutes with a read-only request, and a 401
- * triggers a replacement through the same bounded retry; a refresh that then
- * fails removes the revoked token's file at once.
+ * Each agent run is given two installation tokens minted from the one
+ * organisation-wide App (owner direction, 10 December 2026):
+ *
+ * - a **write token** scoped to the single repository the run works on, capped
+ *   to the issue-role permissions (`AGENT_ISSUE_ROLE_PERMISSIONS`); and
+ * - a **read token** covering every repository in the installation, carrying
+ *   only `contents: read`, `metadata: read` and `issues: read`
+ *   (`AGENT_READ_ROLE_PERMISSIONS`), so an issue that needs its family of
+ *   repositories cloned can read them all without holding write anywhere.
+ *
+ * Both tokens are written to private files, `<dir>/gh-token` (write) and
+ * `<dir>/gh-read-token` (read). The agent's `gh` reads the write token through
+ * `VIBE_AGENT_GH_TOKEN_FILE`, and git's credential helper (the `gh` guard
+ * shim, with `credential.https://github.com.useHttpPath true`) answers the
+ * write token for the run's own repository and the read token for every other
+ * path. The pair is rotated in place before it expires, so a run that outlives
+ * one token keeps working with no restart and no shared cache. The held tokens
+ * are checked every 5 minutes with a read-only request, and a 401 triggers a
+ * replacement through the same bounded retry; a refresh that then fails
+ * removes the revoked token's file at once.
  *
  * Why: a token minted for the whole installation carries the App's full reach
- * on every repository the installation covers. A run confined to one repository
- * should hold a credential that GitHub itself refuses to use anywhere else, and
- * that carries only the permissions an issue run needs.
+ * on every repository the installation covers. A run confined to one
+ * repository should hold a credential that GitHub itself refuses to use
+ * anywhere else, and that carries only the permissions an issue run needs.
+ * The read token is deliberately installation-wide: it grants no write
+ * anywhere, so GitHub — not this module — is what refuses an other-repository
+ * push.
  *
- * Fail closed. A token that is wider than requested (an extra repository, or a
- * permission above its ceiling) is never written, and it is revoked. When
- * refresh keeps failing, the still-valid token stays until it expires and its
- * file is then removed. Nothing falls back to a wider or ambient credential.
+ * Fail closed. A token that is wider than requested (a repository the write
+ * token did not ask for, a read token that was narrowed to a repository list,
+ * or a permission above its ceiling) is never written, and it is revoked.
+ * When refresh keeps failing, the still-valid tokens stay until they expire
+ * and their files are then removed. Nothing falls back to a wider or ambient
+ * credential.
  *
- * Residual risk: the token file is readable by the agent, because it is the
- * agent's own scoped credential, so a prompt-injected agent can use it for as
- * long as it lives. This module does not remove the App private key (PEM) or
- * the staged hosts.yml from the agent's uid; that remains the caller's job.
- * Tokens issued by a credential are revoked when it stops.
+ * Residual risk: the token files are readable by the agent, because they are
+ * the agent's own scoped credentials, so a prompt-injected agent can use them
+ * for as long as they live. This module does not remove the App private key
+ * (PEM) or the staged hosts.yml from the agent's uid; that remains the
+ * caller's job. Tokens issued by a credential are revoked when it stops.
  *
  * Uses Deno's Web Crypto through `github_app_auth.ts`, and Australian English
  * spelling throughout (behaviour, authorisation, etc.).
@@ -51,8 +67,12 @@ export const AGENT_GH_TOKEN_FILE_ENV = "VIBE_AGENT_GH_TOKEN_FILE";
 /** File name, inside the credential's private directory, holding the token. */
 export const AGENT_GH_TOKEN_FILE_NAME = "gh-token";
 
+/** File name, inside the credential's private directory, holding the read token. */
+export const AGENT_GH_READ_TOKEN_FILE_NAME = "gh-read-token";
+
 /**
- * The ceiling on the permissions an agent run's token may carry (Issue #5879).
+ * The ceiling on the permissions an agent run's write token may carry
+ * (Issue #5879).
  *
  * A token is capped to the installation's own level for each name here, and
  * never above the level given here. Names outside this map (administration,
@@ -69,6 +89,19 @@ export const AGENT_ISSUE_ROLE_PERMISSIONS: Readonly<
   actions: "read",
   checks: "read",
   statuses: "read",
+};
+
+/**
+ * The ceiling on the permissions an agent run's read token may carry
+ * (owner direction, 10 December 2026): read-only, no write permission on any
+ * repository, never narrowed to a repository list.
+ */
+export const AGENT_READ_ROLE_PERMISSIONS: Readonly<
+  Record<string, "read">
+> = {
+  contents: "read",
+  metadata: "read",
+  issues: "read",
 };
 
 /** A minted installation token and what GitHub reports it grants. */
@@ -113,25 +146,30 @@ export type TokenProbeResult =
 
 /** The effects a run credential needs: minting, revoking and logging. */
 export interface RunCredentialDeps {
-  mint(): Promise<MintedRunToken>;
+  /** Mints the run's write token: the one repository, write permissions. */
+  mintWrite(): Promise<MintedRunToken>;
+  /** Mints the run's read token: installation-wide, read permissions only. */
+  mintRead(): Promise<MintedRunToken>;
   revoke(token: string): Promise<void>;
   clock?: RunCredentialClock;
   warn(message: string): void;
   /**
    * Read-only check of the token the run holds; absent means no probing. A
-   * "revoked" answer makes the run mint a replacement at once.
+   * "revoked" answer makes the run mint replacements at once.
    */
   probe?(token: string): Promise<TokenProbeResult>;
 }
 
 /** Options for one run's credential. */
 export interface RunCredentialOptions {
-  /** Private directory the token file is written into. */
+  /** Private directory the token files are written into. */
   dir: string;
-  /** The one `owner/repo` the token must reach. */
+  /** The one `owner/repo` the write token must reach. */
   repository: string;
-  /** Permission ceiling; defaults to {@link AGENT_ISSUE_ROLE_PERMISSIONS}. */
+  /** Write-token permission ceiling; defaults to {@link AGENT_ISSUE_ROLE_PERMISSIONS}. */
   ceiling?: Readonly<Record<string, string>>;
+  /** Read-token permission ceiling; defaults to {@link AGENT_READ_ROLE_PERMISSIONS}. */
+  readCeiling?: Readonly<Record<string, string>>;
   /** Lead time before expiry at which to refresh; default 15 minutes. */
   refreshMarginMs?: number;
   /** Wait before each retry of a failed refresh; three retries by default. */
@@ -199,15 +237,19 @@ export function capRolePermissions(
  * Check a minted token is no wider than the run asked for (Issue #5879).
  *
  * Throws when the token has expired, when GitHub did not report its
- * permissions or repositories, when a granted permission is outside the
- * ceiling, or when it reaches anything other than exactly the requested
- * repository. The error never contains the token.
+ * permissions, when a granted permission is outside the ceiling, or when the
+ * reported repositories do not match the scope the mint asked for: exactly the
+ * requested repository for the write token, and no repository list at all for
+ * the installation-wide read token (GitHub reports none for a token minted
+ * without `repositories`, so any list means the token was narrowed). The error
+ * never contains the token.
  */
 export function verifyRunToken(
   minted: MintedRunToken,
   opts: {
     repository: string;
     ceiling: Readonly<Record<string, string>>;
+    scope: "repository" | "installation";
     nowMs: number;
   },
 ): void {
@@ -235,6 +277,17 @@ export function verifyRunToken(
     }
   }
   const reaches = minted.repositories;
+  if (opts.scope === "installation") {
+    if (reaches !== undefined) {
+      const described = reaches.length === 0
+        ? "an empty repository list"
+        : reaches.join(", ");
+      throw new Error(
+        `The read token was narrowed to ${described} instead of covering the whole installation; refusing it`,
+      );
+    }
+    return;
+  }
   if (reaches === undefined) {
     throw new Error(
       `GitHub did not report the repositories the agent token reaches; cannot confirm it is scoped to ${opts.repository}`,
@@ -272,13 +325,17 @@ type AttemptResult = { ok: true } | { ok: false; cause: string };
 
 /**
  * A live run credential: the rotation state machine behind
- * {@link startRunCredential}.
+ * {@link startRunCredential}. It manages the write/read token pair as one
+ * unit: every attempt mints and verifies both, and any failure revokes both.
  */
 export class RunCredential {
-  /** Absolute path of the token file the agent reads. */
+  /** Absolute path of the write-token file the agent reads. */
   readonly tokenFile: string;
+  /** Absolute path of the read-token file git's credential helper reads. */
+  readonly readTokenFile: string;
   readonly #repository: string;
   readonly #ceiling: Readonly<Record<string, string>>;
+  readonly #readCeiling: Readonly<Record<string, string>>;
   readonly #refreshMarginMs: number;
   readonly #retryDelaysMs: readonly number[];
   readonly #probeIntervalMs: number;
@@ -288,9 +345,16 @@ export class RunCredential {
   readonly #minted = new Set<string>();
   /** Accepted tokens, revoked when the credential stops. */
   readonly #issued: string[] = [];
-  /** Permissions of the first accepted token: the ceiling for every later one. */
+  /** Write-token permissions of the first accepted token: the ceiling for every later one. */
   #firstGranted: Readonly<Record<string, string>> | undefined;
-  #current: { token: string; expiresAt: Date; revoked?: boolean } | undefined;
+  /** Read-token permissions of the first accepted read token, likewise. */
+  #firstGrantedRead: Readonly<Record<string, string>> | undefined;
+  #current:
+    | {
+      write: { token: string; expiresAt: Date; revoked?: boolean };
+      read: { token: string; expiresAt: Date; revoked?: boolean };
+    }
+    | undefined;
   #refreshTimer: number | undefined;
   #removalTimer: number | undefined;
   #probeTimer: number | undefined;
@@ -300,11 +364,12 @@ export class RunCredential {
   #stopped = false;
 
   constructor(opts: RunCredentialOptions, deps: RunCredentialDeps) {
-    this.tokenFile = `${
-      opts.dir.replace(/[\\/]+$/, "")
-    }/${AGENT_GH_TOKEN_FILE_NAME}`;
+    const dir = opts.dir.replace(/[\\/]+$/, "");
+    this.tokenFile = `${dir}/${AGENT_GH_TOKEN_FILE_NAME}`;
+    this.readTokenFile = `${dir}/${AGENT_GH_READ_TOKEN_FILE_NAME}`;
     this.#repository = opts.repository;
     this.#ceiling = opts.ceiling ?? AGENT_ISSUE_ROLE_PERMISSIONS;
+    this.#readCeiling = opts.readCeiling ?? AGENT_READ_ROLE_PERMISSIONS;
     this.#refreshMarginMs = Math.max(
       0,
       opts.refreshMarginMs ?? DEFAULT_REFRESH_MARGIN_MS,
@@ -315,15 +380,20 @@ export class RunCredential {
     this.#clock = deps.clock ?? defaultClock();
   }
 
-  /** Mint the first token: throws on failure, leaving no file behind. */
+  /** Mint the first token pair: throws on failure, leaving no file behind. */
   async start(): Promise<void> {
     const result = await this.#attemptOnce();
     if (!result.ok) throw new Error(result.cause);
   }
 
-  /** The token currently in the file, or undefined once none is held. */
+  /** The write token currently in the file, or undefined once none is held. */
   currentToken(): string | undefined {
-    return this.#current?.token;
+    return this.#current?.write.token;
+  }
+
+  /** The read token currently in the file, or undefined once none is held. */
+  currentReadToken(): string | undefined {
+    return this.#current?.read.token;
   }
 
   /** Run one refresh attempt-series now; true when a fresh token is in place. */
@@ -363,65 +433,93 @@ export class RunCredential {
     return false;
   }
 
-  /** Mint, verify and write one token; schedule the next refresh on success. */
+  /** Mint, verify and write the token pair; schedule the next refresh on success. */
   async #attemptOnce(): Promise<AttemptResult> {
-    let minted: MintedRunToken;
+    let writeMinted: MintedRunToken | undefined;
+    let readMinted: MintedRunToken | undefined;
+    const revokeBoth = async (): Promise<void> => {
+      if (writeMinted !== undefined) {
+        await this.#revokeQuietly(writeMinted.token);
+      }
+      if (readMinted !== undefined) await this.#revokeQuietly(readMinted.token);
+    };
     try {
-      minted = await this.#deps.mint();
+      writeMinted = await this.#deps.mintWrite();
+      readMinted = await this.#deps.mintRead();
     } catch (err) {
+      await revokeBoth();
       return { ok: false, cause: this.#describe(err) };
     }
-    this.#minted.add(minted.token);
+    this.#minted.add(writeMinted.token);
+    this.#minted.add(readMinted.token);
 
     if (this.#stopped) {
-      await this.#revokeQuietly(minted.token);
+      await revokeBoth();
       return { ok: false, cause: "the run stopped during the refresh" };
     }
 
     try {
-      verifyRunToken(minted, {
+      verifyRunToken(writeMinted, {
         repository: this.#repository,
         // Once a token is accepted, no later one may be wider than it, even
         // if the installation has since gained permissions the role allows.
         ceiling: this.#firstGranted ?? this.#ceiling,
+        scope: "repository",
+        nowMs: this.#clock.now(),
+      });
+      verifyRunToken(readMinted, {
+        repository: this.#repository,
+        ceiling: this.#firstGrantedRead ?? this.#readCeiling,
+        scope: "installation",
         nowMs: this.#clock.now(),
       });
     } catch (err) {
-      await this.#revokeQuietly(minted.token);
+      await revokeBoth();
       return { ok: false, cause: this.#describe(err) };
     }
 
     try {
-      await writeTokenFileAtomic(this.tokenFile, minted.token);
+      await writeTokenFileAtomic(this.tokenFile, writeMinted.token);
+      await writeTokenFileAtomic(this.readTokenFile, readMinted.token);
     } catch (err) {
-      await this.#revokeQuietly(minted.token);
+      await revokeBoth();
       return {
         ok: false,
-        cause: `could not write the token file: ${this.#describe(err)}`,
+        cause: `could not write the token files: ${this.#describe(err)}`,
       };
     }
 
     if (this.#stopped) {
-      // stop() ran while the file was being written, so it has already
-      // cleared the file. Remove the one this write created, and revoke.
-      await this.#removeTokenFile();
-      await this.#revokeQuietly(minted.token);
+      // stop() ran while the files were being written, so it has already
+      // cleared them. Remove the ones this write created, and revoke.
+      await this.#removeTokenFiles();
+      await revokeBoth();
       return { ok: false, cause: "the run stopped during the refresh" };
     }
 
-    this.#current = { token: minted.token, expiresAt: minted.expiresAt };
-    this.#firstGranted ??= { ...minted.permissions };
-    this.#issued.push(minted.token);
+    this.#current = {
+      write: { token: writeMinted.token, expiresAt: writeMinted.expiresAt },
+      read: { token: readMinted.token, expiresAt: readMinted.expiresAt },
+    };
+    this.#firstGranted ??= { ...writeMinted.permissions };
+    this.#firstGrantedRead ??= { ...readMinted.permissions };
+    this.#issued.push(writeMinted.token, readMinted.token);
     this.#clearRemoval();
-    this.#scheduleRefresh(minted.expiresAt);
+    this.#scheduleRefresh();
     this.#scheduleProbe();
     return { ok: true };
   }
 
-  /** Refresh at expiry minus the margin, never before now. */
-  #scheduleRefresh(expiresAt: Date): void {
+  /** Refresh at the earlier expiry minus the margin, never before now. */
+  #scheduleRefresh(): void {
     this.#clearRefresh();
-    const dueMs = expiresAt.getTime() - this.#refreshMarginMs;
+    const current = this.#current;
+    if (current === undefined) return;
+    const earliestExpiry = current.write.expiresAt.getTime() <=
+        current.read.expiresAt.getTime()
+      ? current.write.expiresAt
+      : current.read.expiresAt;
+    const dueMs = earliestExpiry.getTime() - this.#refreshMarginMs;
     const delay = Math.max(0, dueMs - this.#clock.now());
     this.#refreshTimer = this.#clock.setTimer(() => {
       this.#refreshTimer = undefined;
@@ -441,24 +539,29 @@ export class RunCredential {
   }
 
   /**
-   * After the last failed attempt, remove the file when the held token expires,
-   * or at once when GitHub revoked it. The held token stays usable until then;
-   * nothing replaces it with a wider one.
+   * After the last failed attempt, remove the files when the later of the two
+   * held tokens expires, or at once when either was revoked. Until then the
+   * held tokens stay usable; the probe replaces a revoked token within its
+   * interval and nothing replaces them with wider ones.
    */
   #scheduleRemoval(): void {
     const current = this.#current;
     if (current === undefined) return;
     this.#clearRemoval();
-    if (current.revoked === true) {
+    if (current.write.revoked === true || current.read.revoked === true) {
       this.#current = undefined;
-      void this.#removeTokenFile();
+      void this.#removeTokenFiles();
       return;
     }
-    const delay = Math.max(0, current.expiresAt.getTime() - this.#clock.now());
+    const laterExpiry = current.write.expiresAt.getTime() >=
+        current.read.expiresAt.getTime()
+      ? current.write.expiresAt
+      : current.read.expiresAt;
+    const delay = Math.max(0, laterExpiry.getTime() - this.#clock.now());
     this.#removalTimer = this.#clock.setTimer(() => {
       this.#removalTimer = undefined;
       this.#current = undefined;
-      void this.#removeTokenFile();
+      void this.#removeTokenFiles();
     }, delay);
   }
 
@@ -477,11 +580,11 @@ export class RunCredential {
     const current = this.#current;
     const tail = current === undefined
       ? "No token is held, so the agent has no GitHub credential from this run."
-      : current.revoked === true
-      ? "The current token was revoked, so its file is removed now. Nothing falls back to a wider or ambient credential."
-      : `The current token stays valid until ${current.expiresAt.toISOString()}, when its file is removed. Nothing falls back to a wider or ambient credential.`;
+      : current.write.revoked === true || current.read.revoked === true
+      ? "A current token was revoked, so its file is removed now. Nothing falls back to a wider or ambient credential."
+      : `The current tokens stay valid until ${current.read.expiresAt.toISOString()} at the latest, when their files are removed. Nothing falls back to a wider or ambient credential.`;
     this.#deps.warn(this.#scrub(
-      `[SECURITY] [AGENT_GH_TOKEN_REFRESH_FAILED] could not refresh the agent GitHub token scoped to ${this.#repository} after ${attempts} attempts. Cause: ${cause}. ${tail}`,
+      `[SECURITY] [AGENT_GH_TOKEN_REFRESH_FAILED] could not refresh the agent GitHub tokens scoped to ${this.#repository} after ${attempts} attempts. Cause: ${cause}. ${tail}`,
     ));
   }
 
@@ -497,21 +600,28 @@ export class RunCredential {
       this.#pendingWait = undefined;
     }
     this.#current = undefined;
-    await this.#removeTokenFile();
+    await this.#removeTokenFiles();
     for (const token of this.#issued.splice(0)) {
       await this.#revokeQuietly(token);
     }
   }
 
-  /** Remove the token file and any temporary sibling; never throws. */
-  async #removeTokenFile(): Promise<void> {
-    for (const path of [this.tokenFile, `${this.tokenFile}.tmp`]) {
+  /** Remove the token files and any temporary siblings; never throws. */
+  async #removeTokenFiles(): Promise<void> {
+    for (
+      const path of [
+        this.tokenFile,
+        this.readTokenFile,
+        `${this.tokenFile}.tmp`,
+        `${this.readTokenFile}.tmp`,
+      ]
+    ) {
       try {
         await Deno.remove(path);
       } catch (err) {
         if (err instanceof Deno.errors.NotFound) continue;
         this.#deps.warn(this.#scrub(
-          `[SECURITY] [AGENT_GH_TOKEN_REMOVE_FAILED] could not remove the agent token file for ${this.#repository}: ${
+          `[SECURITY] [AGENT_GH_TOKEN_REMOVE_FAILED] could not remove an agent token file for ${this.#repository}: ${
             this.#describe(err)
           }`,
         ));
@@ -564,10 +674,10 @@ export class RunCredential {
   }
 
   /**
-   * Probe the held token. A 401 marks it revoked and starts a refresh series,
-   * which replaces it through the bounded retry. Any other answer, or a probe
-   * that rejects, warns with the cause, leaves the token alone and schedules
-   * the next check.
+   * Probe the held tokens. A 401 on either marks that token revoked and starts
+   * a refresh series, which replaces the pair through the bounded retry. Any
+   * other answer, or a probe that rejects, warns with the cause, leaves the
+   * tokens alone and schedules the next check.
    */
   async #probeHeld(): Promise<void> {
     const deps = this.#deps;
@@ -577,34 +687,35 @@ export class RunCredential {
       this.#scheduleProbe();
       return;
     }
-    const probed = held.token;
-    let result: TokenProbeResult;
-    try {
-      result = await deps.probe(probed);
-    } catch (err) {
-      result = { kind: "unknown", cause: this.#describe(err) };
-    }
-    if (this.#stopped || this.#current?.token !== probed) return;
-    if (result.kind === "unknown") {
+    for (const kind of ["write", "read"] as const) {
+      const probed = held[kind].token;
+      let result: TokenProbeResult;
+      try {
+        result = await deps.probe(probed);
+      } catch (err) {
+        result = { kind: "unknown", cause: this.#describe(err) };
+      }
+      if (this.#stopped || this.#current?.[kind].token !== probed) continue;
+      if (result.kind === "unknown") {
+        this.#deps.warn(this.#scrub(
+          `[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED] could not check the agent GitHub ${kind} token scoped to ${this.#repository}: ${result.cause}. The tokens stay in use and are checked again in ${this.#probeIntervalPhrase()}.`,
+        ));
+      }
+      if (result.kind !== "revoked") continue;
       this.#deps.warn(this.#scrub(
-        `[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED] could not check the agent GitHub token scoped to ${this.#repository}: ${result.cause}. The token stays in use and is checked again in ${this.#probeIntervalPhrase()}.`,
+        `[SECURITY] [AGENT_GH_TOKEN_REVOKED] GitHub rejected the agent GitHub ${kind} token scoped to ${this.#repository} with 401; minting replacements.`,
       ));
-    }
-    if (result.kind !== "revoked") {
-      this.#scheduleProbe();
+      // Already revoked, so stop() must not revoke it again.
+      const at = this.#issued.indexOf(probed);
+      if (at !== -1) this.#issued.splice(at, 1);
+      // The scheduled refresh for this pair is no longer needed. Left pending,
+      // it would mint and write again after a revoked token's file was removed.
+      this.#clearRefresh();
+      held[kind] = { ...held[kind], revoked: true };
+      this.#refreshInBackground();
       return;
     }
-    this.#deps.warn(this.#scrub(
-      `[SECURITY] [AGENT_GH_TOKEN_REVOKED] GitHub rejected the agent token scoped to ${this.#repository} with 401; minting a replacement.`,
-    ));
-    // Already revoked, so stop() must not revoke it again.
-    const at = this.#issued.indexOf(probed);
-    if (at !== -1) this.#issued.splice(at, 1);
-    // The scheduled refresh for this token is no longer needed. Left pending,
-    // it would mint and write again after a revoked token's file was removed.
-    this.#clearRefresh();
-    this.#current = { ...held, revoked: true };
-    this.#refreshInBackground();
+    this.#scheduleProbe();
   }
 
   /** The probe interval as words for a warning, e.g. "5 minutes". */
@@ -629,8 +740,9 @@ export class RunCredential {
 }
 
 /**
- * Start a run's credential: mint and verify the first token, write it to
- * `<dir>/gh-token`, and schedule rotation (Issue #5879).
+ * Start a run's credentials: mint and verify the write/read token pair, write
+ * them to `<dir>/gh-token` and `<dir>/gh-read-token`, and schedule rotation
+ * (Issue #5879).
  *
  * @throws Error when the first mint or verification fails. No file is written
  *   and a token that failed verification is revoked.
@@ -717,8 +829,8 @@ export async function probeInstallationToken(
 }
 
 /**
- * Build the mint function for a run: a fresh single-repository, capped token
- * per call (Issue #5879).
+ * Build the write-token mint function for a run: a fresh single-repository,
+ * capped token per call (Issue #5879).
  *
  * Each call reads the App private key, signs a JWT, reads the installation's
  * permissions, caps the ceiling to them, and asks GitHub for a token limited to
@@ -735,37 +847,7 @@ export function productionRunTokenMinter(cfg: {
   const fetchFn = cfg.fetchFn ?? globalThis.fetch;
   const ceiling = cfg.ceiling ?? AGENT_ISSUE_ROLE_PERMISSIONS;
   return async () => {
-    let pem: string;
-    try {
-      pem = await Deno.readTextFile(cfg.privateKeyPath);
-    } catch (err) {
-      const cause = err instanceof Error ? err.name : "unknown error";
-      throw new Error(
-        `could not read the GitHub App private key file (${cause})`,
-      );
-    }
-    const jwt = await generateAppJWT(cfg.appId, pem);
-
-    const installation = await githubAppAuth.githubApiRequest(
-      fetchFn,
-      `https://api.github.com/app/installations/${cfg.installationId}`,
-      {
-        method: "GET",
-        headers: {
-          ...githubAppAuth.GITHUB_API_HEADERS,
-          Authorization: `Bearer ${jwt}`,
-        },
-      },
-    );
-    if (installation.status !== 200) {
-      await installation.text().catch(() => "");
-      throw new Error(
-        `GitHub API returned ${installation.status} reading installation ${cfg.installationId}`,
-      );
-    }
-    const installationData: unknown = await installation.json();
-    const installed = installationPermissionsOf(installationData);
-
+    const { jwt, installed } = await installScopedMintInput(cfg, fetchFn);
     const capped = capRolePermissions(ceiling, installed);
     const minted = await getInstallationToken(
       jwt,
@@ -781,6 +863,76 @@ export function productionRunTokenMinter(cfg: {
       repositories: minted.repositories,
     };
   };
+}
+
+/**
+ * Build the read-token mint function for a run (owner direction, 10 December
+ * 2026): a fresh installation-wide token per call, capped to read-only
+ * permissions and deliberately not narrowed to any repository list.
+ */
+export function productionRunReadTokenMinter(cfg: {
+  appId: string;
+  installationId: string;
+  privateKeyPath: string;
+  ceiling?: Readonly<Record<string, string>>;
+  fetchFn?: FetchFn;
+}): () => Promise<MintedRunToken> {
+  const fetchFn = cfg.fetchFn ?? globalThis.fetch;
+  const ceiling = cfg.ceiling ?? AGENT_READ_ROLE_PERMISSIONS;
+  return async () => {
+    const { jwt, installed } = await installScopedMintInput(cfg, fetchFn);
+    const capped = capRolePermissions(ceiling, installed);
+    const minted = await getInstallationToken(
+      jwt,
+      cfg.installationId,
+      fetchFn,
+      undefined,
+      capped,
+    );
+    return {
+      token: minted.token,
+      expiresAt: minted.expiresAt,
+      permissions: minted.permissions,
+      repositories: minted.repositories,
+    };
+  };
+}
+
+/** The signed JWT and the installation's permissions both minters need. */
+async function installScopedMintInput(
+  cfg: { appId: string; installationId: string; privateKeyPath: string },
+  fetchFn: FetchFn,
+): Promise<{ jwt: string; installed: Record<string, string> }> {
+  let pem: string;
+  try {
+    pem = await Deno.readTextFile(cfg.privateKeyPath);
+  } catch (err) {
+    const cause = err instanceof Error ? err.name : "unknown error";
+    throw new Error(
+      `could not read the GitHub App private key file (${cause})`,
+    );
+  }
+  const jwt = await generateAppJWT(cfg.appId, pem);
+
+  const installation = await githubAppAuth.githubApiRequest(
+    fetchFn,
+    `https://api.github.com/app/installations/${cfg.installationId}`,
+    {
+      method: "GET",
+      headers: {
+        ...githubAppAuth.GITHUB_API_HEADERS,
+        Authorization: `Bearer ${jwt}`,
+      },
+    },
+  );
+  if (installation.status !== 200) {
+    await installation.text().catch(() => "");
+    throw new Error(
+      `GitHub API returned ${installation.status} reading installation ${cfg.installationId}`,
+    );
+  }
+  const installationData: unknown = await installation.json();
+  return { jwt, installed: installationPermissionsOf(installationData) };
 }
 
 /** The `permissions` map of an installation object, or a refusal. */
@@ -805,6 +957,7 @@ export type AgentGhCredentialOutcome =
     kind: "provisioned";
     env: Record<string, string>;
     tokenFile: string;
+    readTokenFile: string;
     stop(): Promise<void>;
   }
   | { kind: "failed"; reason: string }; // caller must refuse to launch the agent
@@ -834,20 +987,21 @@ async function removeDirQuietly(
   }
 }
 
-/** The refusal reason for a run whose token could not be provisioned. */
+/** The refusal reason for a run whose tokens could not be provisioned. */
 function mintFailedReason(repository: string, err: unknown): string {
   const cause = redactSecrets(err instanceof Error ? err.message : String(err));
-  return `[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED] could not mint a GitHub token scoped to ${repository} for the agent, so the agent was not launched. Cause: ${cause}. Check that the GitHub App is installed on ${repository} with the agent's permissions, then re-run.`;
+  return `[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED] could not mint the agent's GitHub tokens for ${repository}, so the agent was not launched. Cause: ${cause}. Check that the GitHub App is installed on ${repository} with the agent's permissions, then re-run.`;
 }
 
 /**
- * Provision a run's GitHub credential for the coding agent (Issue #5879).
+ * Provision a run's GitHub credentials for the coding agent (Issue #5879).
  *
  * `unconfigured` and `no-target` leave the caller's existing path in charge.
  * `failed` means the caller must refuse to launch the agent. On success `env`
- * carries `GH_TOKEN` and the token-file variable; `GITHUB_TOKEN` is overwritten
- * only when `baseEnv` already has it, so no unscoped value is left beside the
- * scoped one. `stop()` stops the credential and removes its directory.
+ * carries `GH_TOKEN` (the write token) and the token-file variable;
+ * `GITHUB_TOKEN` is overwritten only when `baseEnv` already has it, so no
+ * unscoped value is left beside the scoped one. `stop()` stops the credential
+ * and removes its directory.
  */
 export async function provisionAgentGhCredential(input: {
   baseEnv: Record<string, string>;
@@ -860,7 +1014,10 @@ export async function provisionAgentGhCredential(input: {
   warn(message: string): void;
   makeDir?: () => Promise<string>;
   deps?: Partial<
-    Pick<RunCredentialDeps, "mint" | "revoke" | "clock" | "probe">
+    Pick<
+      RunCredentialDeps,
+      "mintWrite" | "mintRead" | "revoke" | "clock" | "probe"
+    >
   >;
 }): Promise<AgentGhCredentialOutcome> {
   const appConfig = input.appConfig;
@@ -875,18 +1032,23 @@ export async function provisionAgentGhCredential(input: {
     return { kind: "failed", reason: mintFailedReason(repository, err) };
   }
 
-  const mint = input.deps?.mint ?? productionRunTokenMinter({
+  const common = {
     appId: appConfig.appId,
     installationId: appConfig.installationId,
     privateKeyPath: appConfig.privateKeyPath,
+  };
+  const mintWrite = input.deps?.mintWrite ?? productionRunTokenMinter({
+    ...common,
     repository,
   });
+  const mintRead = input.deps?.mintRead ?? productionRunReadTokenMinter(common);
   const revoke = input.deps?.revoke ?? revokeInstallationToken;
 
   let credential: RunCredential;
   try {
     credential = await startRunCredential({ dir, repository }, {
-      mint,
+      mintWrite,
+      mintRead,
       revoke,
       clock: input.deps?.clock,
       probe: input.deps?.probe ?? probeInstallationToken,
@@ -898,7 +1060,7 @@ export async function provisionAgentGhCredential(input: {
   }
 
   const token = credential.currentToken();
-  if (token === undefined) {
+  if (token === undefined || credential.currentReadToken() === undefined) {
     await credential.stop();
     await removeDirQuietly(dir, input.warn);
     return {
@@ -922,6 +1084,7 @@ export async function provisionAgentGhCredential(input: {
     kind: "provisioned",
     env,
     tokenFile: credential.tokenFile,
+    readTokenFile: credential.readTokenFile,
     stop: () => {
       stopping ??= (async () => {
         await credential.stop();

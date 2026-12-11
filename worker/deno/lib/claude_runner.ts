@@ -1658,10 +1658,14 @@ async function runClaudeWithTimeoutBody(
   let guestMemoryFloorKill: Promise<void> | undefined;
   let tagSweep: Promise<void> | undefined;
   let ghGuard: GhGuardShim | undefined;
-  // The run's own GitHub credential (Issue #5879), stopped in `finally` so its
-  // tokens are revoked when the agent exits or is cancelled.
+  // The run's own GitHub credentials (Issue #5879), stopped in `finally` so
+  // its tokens are revoked when the agent exits or is cancelled.
   let agentGhCredential:
-    | { readonly tokenFile: string; stop(): Promise<void> }
+    | {
+      readonly tokenFile: string;
+      readonly readTokenFile: string;
+      stop(): Promise<void>;
+    }
     | undefined;
   let prePushHook: PrePushHook | undefined;
   // The provider's per-run settings file (Issue #5341), removed in `finally`.
@@ -1814,6 +1818,7 @@ async function runClaudeWithTimeoutBody(
       warnSink,
       options.env,
       agentGhCredential?.tokenFile,
+      agentGhCredential?.readTokenFile,
     );
     if (shimOutcome.status === "blocked") {
       return {
