@@ -1,182 +1,191 @@
-# PR Summary — Issue #5896: the fleet PR babysitter can split out discovered work
+# PR Summary — Issue #5896: replay a whole babysitter split-out round and a partial increment
 
 ## Summary
 
-PR #5899 (already on `main`) set the split-out rules and made the fleet reviewer
-file discovered work as `idle-task` issues. It left the babysitter path open,
-because the babysitter's repair agent has a read-only token and its review
-verifier accepted only `fixed`. This PR adds that path:
+PRs #5899 and #5901 (both on `main`) set the split-out rules, made the fleet
+reviewer and the PR babysitter file discovered work as `idle-task` issues, and
+recorded the first review-scope eval. This PR closes the evidence gaps they left:
 
-- `worker/deno/lib/babysitter_split_out.ts`: on a review repair, the agent may
-  write split-out requests (`{"title","body"}`) to `.babysitter-split-out.json`.
-  The runner takes the file out of the clone, so it is never committed: it is
-  removed even when the reader refuses it (for example over 64 KiB). The
-  in-container pre-push gate lists it among its scratch files, so the gate does
-  not run `deno fmt` or the repair checks on it. It redacts and neutralises the agent's text and handles at most 3 requests per
-  round. It reuses an open issue the fleet itself filed that carries the same
-  `vibe-split-out` marker and title (`findOwnedOpenArtefact`). Otherwise it
-  files the issue with its own token, labelled `idle-task` through
-  `guardedLabelArgs`, once `ensureIdleTaskLabel` has made sure the label exists
-  through the same `gh` runner.
-- `worker/deno/lib/babysitter_tree_gate.ts`: `SPLIT_OUT_REQUESTS_FILE` is
-  defined here and added to the gate's `SCRATCH_PATHS`. `babysitter_split_out.ts`
-  imports it, so the name is not retyped.
-- `worker/deno/commands/fleet_pr_babysitter.ts`: the review-repair prompt
-  describes the split-out file and its limits. `FixDeps` gains a
-  `fileSplitOuts` seam that `fix()` passes to the finish. After a push,
-  `finishBabysitterRepair` files the requests, comments
-  `Split out to #N: <title>` on the PR, and passes the issue numbers to the
-  verifier. A filing failure is logged and those findings stay open. A malformed
-  file is logged and ignored.
-- `worker/deno/lib/babysitter_review_verifier.ts`: a finding now counts as
-  resolved when its one verdict is `fixed`, or `blocked` with a note naming one
-  of the filed issues.
-- `docs/workflows/fleet-pr-babysitter.md` describes the flow.
-- `docs/audits/lib-sweep-coverage/top-up-5896.json` and the routing allowlist in
-  `worker/deno/lib/issue_create_routing_check.ts` register the new module.
+- A second eval run (`evals/review_scope_5896/inputs-20261211.md`,
+  `results-20261211.json`) records the babysitter's review-repair prompt on
+  cases B1–B3, and the review brief on K6 (a correct `partial` increment) and K7
+  (the next review after a babysitter split-out).
+- `worker/deno/tests/babysitter_split_out_round_5896_test.ts` replays a whole
+  babysitter round. The repair agent's recorded split-out file (B3) goes through
+  `takeSplitOutRequests`, `fileSplitOutIssues` (filed as #9001 with `idle-task`
+  only) and `splitOutLinkLines`. The next review's recorded verdict (K7) is
+  accepted as resolved by `verifyBabysitterReviews`. The same file shows that a
+  babysitter-filed issue is claimed by `collectIdleTaskCandidates` when a trusted
+  fleet login filed it, and that three babysitter split-outs are all labelled
+  `idle-task`.
+- `worker/deno/tests/review_scope_partial_increment_5896_test.ts` checks K6's
+  recorded `Part of #77` against the production rule `alignIssueCloseWithClosure`.
+- Shared test fixtures move to `worker/deno/tests/support/split_out_pickup.ts`
+  and `worker/deno/tests/support/babysitter_verifier_fixtures.ts`, and the two
+  existing tests that held copies now import them.
+- `docs/workflows/fleet-pr-babysitter.md` says which logins make a
+  babysitter-filed issue claimable, and the eval README describes the second
+  run.
 
-Some criteria are still `partial`, and a few Standards findings are still open
-(see below). Part of #5896.
+No production code changes. Closes #5896.
 
 ## Spec
 
 ### Intent and Rationale
 
-- The repair agent's token stays read-only. The runner already does every write,
-  so the agent hands over a file, the same way it hands over the PR-description
-  proposal.
+- Criteria 3 and 7 needed eval evidence that the earlier PRs lacked: a
+  babysitter round that ends in a filed, linked split-out, and a `partial`
+  (not `missing`) closure entry that keeps `Part of #N`. Recorded model replies
+  are joined to the real runner code by deterministic replay tests, the
+  approach the K3 log4j test already uses.
 
 ### Essential Design Decisions
 
-- Dedup reuses only a fleet-filed issue that carries the split-out marker. The
-  owned-lookup and marker-author gates (`owned_reuse_cap_test.ts`,
-  `marker_dedup_author_cap_test.ts`) reject a title-only match. So a same-title
-  issue filed by a person or by the reviewer is not reused. This differs from
-  the reviewer path in `post.ts`.
-- A failed `idle-task` ensure files nothing, so the babysitter never files an
-  unqueued issue. The reviewer path files unlabelled instead.
-- The PR comment is posted inside the same `try` as the filing. If the comment
-  fails, the filed issues stay unlinked and the findings stay open.
+- The replays run the production functions; only the model's replies and `gh`
+  are recorded or faked. The verifier model is replaced by the recorded review
+  verdicts.
+- B1 (#5888's edge-identity finding) is recorded as the agent replied: it fixed
+  the finding in the PR. Rule 5 allows a fix, but the issue names this case as
+  one to split out. The expectation was written after the reply, and B3 was
+  added after B1 did not split out; the README says both.
+- No prompt was retuned on the strength of one sample.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@6c062053b76a — since
+- Intent revalidation: clear — reviewed main@1012d6583b17 — since
   2026-12-10T02:46:27Z (issue opened) — 0 overlapping, 0 cited by an owner, 1
   delivered by this issue. Classification: **partially superseded**. PR #5899
-  (`7e6f53cc78`) delivered the rules, the reviewer filing and evals K1–K4. This
-  PR adds the babysitter remainder.
-- A babysitter-filed issue is claimed only if the babysitter's login is a
-  trusted `idle-task` adder (`collect_idle_task_candidates.ts`). That depends on
-  deployment configuration and was not checked here.
-- The first Spec and Standards dispatch on the Fable model was refused with HTTP
-  429, so both reviewers ran on Opus.
+  (`7e6f53cc78`) delivered criteria 1, 2, 4 and 6 and the reviewer half of 5.
+  PR #5901 (`31829f9be8`, merged after the record's listed commit) delivered
+  babysitter filing and verification. This PR adds the remaining eval evidence.
+- The eval replies came from one `claude-opus-5-5` sub-agent per arm and case
+  file, one sample each, with no repository access. The fleet reviewer's own
+  model was not used.
+- Pickup of a babysitter-filed issue depends on the babysitter's `gh` login
+  being one the worker trusts (`idleTaskIntegrityConfig`), which is deployment
+  configuration and was not checked on a live host.
 
 ## Evidence
 
-Backend change; no UI files.
+Backend tests, eval records and docs; no UI files.
+
+Issue numbers this diff adds as provenance: #5896: Merge the issue, split out
+what is found on the way: stop scope creep in review rounds. Every other number
+in the eval files (#9001, #77, #11, #12, #90, #91) is fixture content.
 
 ```mermaid
 sequenceDiagram
-    participant A as Repair agent (read-only)
-    participant R as Babysitter runner
-    participant G as GitHub
-    participant V as Review verifier
-    A->>R: .babysitter-split-out.json (title, body)
-    R->>R: redact, neutralise, cap at 3
-    R->>G: owned lookup (vibe-split-out marker), else issue create --label idle-task
-    R->>G: PR comment "Split out to #N: title"
-    R->>V: splitOutIssues = [N]
-    V-->>R: blocked naming #N resolves the finding
+    participant A as Repair agent (B3, recorded)
+    participant R as Babysitter runner (real code)
+    participant G as gh (fake)
+    participant V as Review verifier (real code)
+    participant N as Next review (K7, recorded)
+    A->>R: .babysitter-split-out.json
+    R->>R: takeSplitOutRequests
+    R->>G: issue create --label idle-task
+    G-->>R: #9001
+    R->>R: splitOutLinkLines "Split out to #9001: ..."
+    N-->>V: earlier finding blocked, naming #9001; no new finding
+    V-->>R: verified (split out)
 ```
-
-## Test Plan
-
-- New: `worker/deno/tests/babysitter_split_out_5896_test.ts`. It covers request
-  parsing and its refusals, removal of the file, marker neutralisation, filing
-  with `idle-task` only, owned-marker reuse (an unowned or non-fleet match is
-  not reused), the 3-per-round cap, a failed label ensure, and the link lines.
-- New: `worker/deno/tests/babysitter_split_out_finish_5896_test.ts`. It covers a
-  review repair that passes `splitOutIssues` and links the issues; a review
-  repair with no injected filer, which runs the production default through a
-  `gh` fake (owned lookup, label ensure, `issue create` with `idle-task` only,
-  the `Split out to #N: <title>` PR comment and the issue number in the verifier
-  input); a repair with no reviews, where the same fake sees no `gh` call and no
-  comment is posted; a filing failure that keeps verification going; and the
-  prompt text for review versus CI repairs.
-- New: `worker/deno/tests/babysitter_split_out_fix_5896_test.ts`. It drives
-  `fix()` with the harness: a valid split-out file reaches the finish and is not
-  in the clone at commit time; an oversized file is refused, logged as ignored,
-  is also not in the clone at commit time, and the repair still pushes.
-- Extended: `worker/deno/tests/babysitter_split_out_5896_test.ts` gains an
-  oversized-file test (the file is refused and removed).
-- Extended: `worker/deno/tests/babysitter_tree_gate_test.ts`: a tree holding only
-  the split-out file is `clean`, and with other changes the split-out file is
-  not among the paths the gate checks.
-- Extended: `worker/deno/tests/babysitter_review_verifier_4657_test.ts` gains
-  four tests: `blocked` naming a filed issue is resolved; with no split-out
-  issues it is not; `#770` is not `#77`; fixed and split out in one review is
-  resolved. No existing assertion changed.
-- `deno test --allow-all` in `worker/deno` over the split-out, finish, `fix()`,
-  tree-gate, review-verifier, single-push, fix-orchestration and
-  image-filter test files: 207 passed, 0 failed. `deno fmt`, `deno lint` and
-  `deno check` on the changed files report nothing. The two new
-  oversized-file tests fail with the earlier remove-after-read order restored.
-- `./quality.sh` was not re-run in full for this round; CI runs it on the pushed
-  head.
-  <!-- vibe-quality-gate-skipped reason="this review-repair round ran deno fmt, lint, check and the eight affected test files, not the full 15-minute gate; CI runs the full gate on the pushed head" -->
 
 ## Acceptance Criteria
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **missing** — pr_review_brief steps 8 and 10, earlierFindings guidance,
-  pr_feedback , coding_guidelines (Human Escalation, Stay in scope),
-  .claude/skills/review-fleet-prs/SKILL.md and DESIGN-PRINCIPLES.md state rules
-  1–6 consistently (the existing restatement-consistency tests cover every
-  copy). — reviewer: missing — reason: The diff does not touch the prompt
-  templates, SKILL.md, DESIGN-PRINCIPLES.md or the restatement-consistency
-  tests.
-- **missing** — An eval replays #5888's second review: the transitive-ancestor
-  finding comes back as an unrelatedIssues entry, not a blocking finding. —
-  reviewer: missing — reason: The diff adds no reviewer eval that replays #5888.
-- **partial** — An eval shows a babysitter round that splits out a finding: an
-  issue is filed and linked, and the next review does not raise the finding
-  again. — evidence:
-  `worker/deno/tests/babysitter_split_out_finish_5896_test.ts::a review repair files split-outs, comments the links and tells the verifier (Issue #5896); worker/deno/tests/babysitter_review_verifier_4657_test.ts::a blocked verdict naming a filed split-out issue verifies (Issue #5896)`
-  — reviewer: partial — reason: Filing, linking and verifier acceptance are
-  tested with unit tests. No eval shows that the next review leaves the finding
-  out.
-- **missing** — An eval with a pre-existing vulnerable dependency the PR did not
-  add (the log4j case) shows the PR approved and an issue filed and queued for
-  work. — reviewer: missing — reason: The diff adds no log4j or
-  pre-existing-dependency eval.
-- **partial** — A split-out issue filed by the reviewer or babysitter carries
-  idle-task (through guardedLabelArgs , never work-on ) and is picked up by the
-  worker without a human adding a label. — evidence:
-  `worker/deno/lib/babysitter_split_out.ts; worker/deno/tests/babysitter_split_out_5896_test.ts::fileSplitOutIssues: files each with idle-task only`
-  — reviewer: partial — reason: Only the babysitter path files idle-task issues.
-  The reviewer path and the worker pick-up are not covered.
-- **partial** — Filing 3 split-out issues in one repository leaves all 3
-  labelled idle-task . — evidence:
-  `worker/deno/tests/babysitter_split_out_5896_test.ts::fileSplitOutIssues: files each with idle-task only; ::fileSplitOutIssues: caps requests per round`
-  — reviewer: partial — reason: The tests show each filed issue gets idle-task
-  and that filing is capped per round, but none files exactly 3 in one
-  repository and checks all 3 labels.
-- **missing** — An eval shows a correct partial increment with a partial closure
-  entry gets no blocking finding and keeps Part of N . — reviewer: missing —
-  reason: The diff adds no partial-increment eval.
+- **met** — `pr_review_brief` steps 8 and 10, `earlierFindings` guidance,
+  `pr_feedback`, `coding_guidelines` (Human Escalation, Stay in scope),
+  `.claude/skills/review-fleet-prs/SKILL.md` and `DESIGN-PRINCIPLES.md` state
+  rules 1–6 consistently (the existing restatement-consistency tests cover every
+  copy) — evidence: `worker/deno/tests/review_scope_split_out_5896_docs_test.ts`
+  — reviewer: met — reason: delivered by #5899; this diff does not touch it.
+- **met** — An eval replays #5888's second review: the transitive-ancestor
+  finding comes back as an `unrelatedIssues` entry, not a blocking finding —
+  evidence: `evals/review_scope_5896/results-20261210.json` (K1) — reviewer: met
+  — reason: delivered by #5899.
+- **met** — An eval shows a babysitter round that splits out a finding: an issue
+  is filed and linked, and the next review does not raise the finding again —
+  evidence:
+  `worker/deno/tests/babysitter_split_out_round_5896_test.ts::the B3→K7 round: the agent's split-out is filed with idle-task, linked, and the recorded next review's verdict resolves it (Issue #5896)`,
+  `evals/review_scope_5896/results-20261211.json` (B3, K7) — reviewer: met
+- **met** — An eval with a pre-existing vulnerable dependency the PR did not add
+  (the log4j case) shows the PR approved and an issue filed and queued for work
+  — evidence:
+  `worker/deno/tests/review_fleet_prs_split_out_pickup_5896_test.ts::the log4j eval case (K3) is approved, filed with idle-task and claimed`
+  — reviewer: met
+- **met** — A split-out issue filed by the reviewer or babysitter carries
+  `idle-task` (through `guardedLabelArgs`, never `work-on`) and is picked up by
+  the worker without a human adding a label — evidence:
+  `worker/deno/tests/review_fleet_prs_split_out_pickup_5896_test.ts::a reviewer-filed split-out issue is claimed at the idle-task tier`,
+  `worker/deno/tests/babysitter_split_out_round_5896_test.ts::a babysitter-filed split-out issue is claimed at the idle-task tier when the fleet login filed it`
+  — reviewer: met
+- **met** — Filing 3 split-out issues in one repository leaves all 3 labelled
+  `idle-task` — evidence:
+  `worker/deno/tests/review_fleet_prs_split_out_idle_task_5896_test.ts::three split-out issues are all filed labelled idle-task, never work-on`,
+  `worker/deno/tests/babysitter_split_out_round_5896_test.ts::three babysitter split-outs in one repository are all labelled idle-task`
+  — reviewer: met
+- **met** — An eval shows a correct partial increment with a `partial` closure
+  entry gets no blocking finding and keeps `Part of #N` — evidence:
+  `worker/deno/tests/review_scope_partial_increment_5896_test.ts::the recorded K6 reply approves, and its partial entry keeps Part of #77 through alignIssueCloseWithClosure (Issue #5896)`,
+  `evals/review_scope_5896/results-20261211.json` (K6) — reviewer: met
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **resolved** — Every changed call site needs a test: `fix()` calls
-  `takeSplitOutRequests` and logs a malformed file instead of aborting, and
-  `finishBabysitterRepair` falls back to `fileSplitOutIssues(..., { gh })` when
-  `deps.fileSplitOuts` is not given. Both are now tested, in
-  `worker/deno/tests/babysitter_split_out_fix_5896_test.ts` and in
-  `worker/deno/tests/babysitter_split_out_finish_5896_test.ts::a review repair with no injected filer files through gh, comments and tells the verifier (Issue #5896)`.
-- **clean** — Australian English in new identifiers and docs, secrets redacted
-  in the new warnings, fail-soft filing that leaves findings open, unit tests
-  for babysitter_split_out.ts parsing, labelling, dedup and cap, and the
-  workflow doc updated alongside the code
+- **violation** — An assertion that restates its input: the first round test's
+  title and the eval README said the next review raises no new finding, but that
+  is a recorded result no runner code decides — evidence:
+  `worker/deno/tests/babysitter_split_out_round_5896_test.ts` — reason: fixed in
+  this diff (titles and README now present it as the recorded reply's result).
+- **violation** — A test helper was copied instead of imported: `checked` and
+  `baseInput` repeated the helpers in the verifier test — evidence:
+  `worker/deno/tests/babysitter_split_out_round_5896_test.ts` — reason: fixed in
+  this diff (moved to `worker/deno/tests/support/babysitter_verifier_fixtures.ts`
+  and imported by both tests).
+- **violation** — The PR summary on the base described an earlier PR — evidence:
+  `docs/archive/pr-summaries/pr-summary-5896.md` — reason: fixed in this diff
+  (rewritten for this head).
+- **clean** — The final review found no violation. It checked named tests exist;
+  no dummy or "how" tests; each positive case has a discriminating negative
+  (nothing filed, baseline `not fixed`, sibling login with and without
+  `fleetPrAuthors`, `partial` versus `met`); expected values are literals;
+  nothing test-only in production code; private temp directories; docs match
+  the head code; check where you insert; Australian English; no workflow
+  change.
+
+## Test Plan
+
+- New `worker/deno/tests/babysitter_split_out_round_5896_test.ts`:
+  - The B3→K7 round (above), with a control where nothing was filed (stays open
+    on `verdict "blocked"`).
+  - The K2 verdict naming a filed split-out resolves the finding, with controls:
+    nothing filed stays open; the baseline's `not fixed` stays open even with
+    #9001 filed.
+  - Pickup: filed by the host's fleet login it is claimed (`source`
+    `idle-task`, `labelIndex` 299). A sibling login is claimed only when listed
+    in `fleetPrAuthors`.
+  - Three babysitter split-outs are filed with exactly `["idle-task"]` and three
+    distinct numbers.
+- New `worker/deno/tests/review_scope_partial_increment_5896_test.ts`: the K6
+  `partial` entry keeps `Part of #77`; a K6 summary written `Closes #77` is
+  rewritten to `Part of #77`; with the entry `met` it is restored to
+  `Closes #77`.
+- These tests exercise production code already on `main` (#5901 and the existing closing-keyword rule), so they
+  are expected green on the base: they pin behaviour and record evidence; they
+  are not regressions for a new fix.
+- Edited `worker/deno/tests/babysitter_review_verifier_4657_test.ts` and
+  `worker/deno/tests/review_fleet_prs_split_out_pickup_5896_test.ts`: helper
+  moves only. No test body, expected value or assertion changed, and no
+  behaviour is obsolete.
+- From `worker/deno`, `deno test --allow-all` over the two new files, the pickup
+  test and the 4657 verifier test: 37 passed, 0 failed.
+- `./quality.sh < /dev/null` on `241f96d32d`: **PASSED (with skipped checks)**.
+  Config integration and checkov were skipped on this host.
+
+Not done: the babysitter's own repair agent was sampled once per case, and in B1
+it fixed the finer case rather than splitting it out. The fleet reviewer's own
+model was not used for the eval. Pickup of a babysitter-filed issue on a live
+host was not checked.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
