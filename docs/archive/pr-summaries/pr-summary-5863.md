@@ -69,6 +69,10 @@ Two parts are not complete, so this is Part of #5863:
   - A re-indented or moved line, one whose trimmed text matches a removed line,
     is not "added".
   - Only what the diff's hunks show is scanned.
+  - A removed `environment:` blocks only when its job survives: deleting a
+    deployment job whole, its own key row with it, removes no protection from
+    a job that still runs. A job whose key row is not in the hunk is taken as
+    surviving (fail closed).
   - An upload is judged only by what earlier steps of the same steps list
     wrote, as check 27 does per job. A later step's write, or one in another
     job (its own workspace), does not make an upload of the same file name an
@@ -163,7 +167,8 @@ The change is backend, prompt and docs only; there is no UI.
   - Encoders the scanner does not list, and encoding inside a called script.
     Check 27's prompt still makes these model findings.
   - Network calls made through an interpreter API that fleet review's list
-    does not name.
+    does not name (for example `requests.delete`).
+  - A Python `def`'s default arguments, which run at import, are not scanned.
   - Load-time JS reached only through a path the scanner does not follow: a
     declared helper handed on by reference (`run(helper)`) or called as a
     method (`obj.helper()`) is read as never run.
@@ -221,21 +226,25 @@ The change is backend, prompt and docs only; there is no UI.
   — reviewer: partial — reason: the earlier head missed an inline
   `- run: env > f` producer in fleet review, and later judged an upload by
   writes made after it or in another job; both fixed and covered
-- **met** — Fleet PR review: any change under `.github/workflows/**` or
+- **partial** — Fleet PR review: any change under `.github/workflows/**` or
   `.github/actions/**` that adds a secret read, an outbound network call to a
   non-package host, or an artifact upload of environment data — evidence:
   `worker/deno/tests/fleet_review_secret_scan_test.ts::an interpreter network call to an unknown host fires; a package host is silent`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a name, description or uses value naming an interpreter API is not a network call`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::the gate's ready entry carries the scan and post.ts blocks on a clean reply`
-  — reviewer: met
-- **met** — Fleet PR review: a new test file with start-up code that reads the
-  environment or makes network calls — evidence:
+  — reviewer: partial — reason: secret reads and environment-data uploads are
+  detected, but network calls are recognised only through a fixed list of
+  command words and interpreter API names (for example `requests.delete` is
+  not listed), so a call through an unlisted API is left to the model reviewer
+- **partial** — Fleet PR review: a new test file with start-up code that reads
+  the environment or makes network calls — evidence:
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a new Go test file reading the environment in init fires`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a new JS setup file with only an uncalled helper is silent; a load-time read fires`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a new JS setup file's assigned function expression fires only when called at load`
-  — reviewer: partial — reason: the earlier head blocked an uncalled JS helper
-  in a new setup file, and a later head lost the binding of an assigned
-  function expression called at load; both fixed and covered
+  — reviewer: partial — reason: the forms the scanner recognises are
+  covered, but some load-time code is still not followed: a Python `def`'s
+  default arguments (evaluated at import) and a JS helper reached as a method
+  (`obj.helper()`) or handed on by reference are read as never run
 - **met** — Add the test-file start-up pattern to `supply_chain_detection`
   (alongside `SCD-INSTALL-SCRIPT`) — evidence:
   `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts::SCD-TEST-STARTUP is a high-severity catalogue row in the prompt and the design doc (Issue #5863)`
@@ -247,6 +256,7 @@ The change is backend, prompt and docs only; there is no UI.
   pattern — evidence: `worker/deno/tests/secret_exfiltration_scanner_test.ts`,
   `worker/deno/tests/test_startup_code_scanner_test.ts`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::removing a deployment job's environment fires; keeping it is silent`,
+  `worker/deno/tests/fleet_review_secret_scan_test.ts::deleting a whole deployment job is silent; its key alone from a kept job fires`,
   `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts` — reviewer:
   partial — reason: removing `environment:` now has a fire/silent fixture, but
   moving an Environment secret into repository or organisation scope and a
@@ -343,13 +353,15 @@ The change is backend, prompt and docs only; there is no UI.
     fires too. Test-body, fixture, def, uncalled-helper, deferred test
     callback, assignment, comment and string look-alikes stay silent. Hostile
     inputs, including the JS deferral analysis, which must give no finding.
-  - `worker/deno/tests/fleet_review_secret_scan_test.ts` (35 tests): each
+  - `worker/deno/tests/fleet_review_secret_scan_test.ts` (36 tests): each
     fleet-review rule fires and stays silent as it should, including moved
     lines, nested expressions, shell wrappers, the upload context and the cap.
     Also an inline environment dump followed by its upload, an upload that a
     later step's or another job's write must not judge, and a new JS setup
     file with an uncalled helper or an assigned function expression, and a
-    `name:` or `uses:` value that names an interpreter API.
+    `name:` or `uses:` value that names an interpreter API. Removing
+    `environment:` fires only when its job survives, not when the job is
+    deleted whole.
     Also the gate→post wiring
     (`the gate's ready entry carries the scan and post.ts blocks on a clean reply`).
   - `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts` (6 tests):
@@ -384,9 +396,9 @@ The change is backend, prompt and docs only; there is no UI.
   `SCD-INSTALL-SCRIPT`). The scanner is its tested definition, not a native
   pre-filer.
 - CI on the head was not observed.
-- The third and fourth review rounds' fixes (assigned function expressions,
+- The third to fifth review rounds' fixes (assigned function expressions,
   upload write order, the hostile-input assertion, metadata values naming an
-  interpreter API) were run against the changed scanner
+  interpreter API, a deleted deployment job) were run against the changed scanner
   tests under a Bun harness, not Deno, so `deno fmt`, `deno lint` and the full
   gate on them are verified in CI only.
 
