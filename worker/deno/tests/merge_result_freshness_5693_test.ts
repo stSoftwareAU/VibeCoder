@@ -51,7 +51,8 @@ interface FakeRepo {
   /** How many times the base tip has moved. */
   baseAdvances: number;
   compareCalls: string[];
-  mergeCalls: string[][];
+  /** Base history, oldest first: the tip is the last entry. */
+  baseLog: { id: string; parents: string[]; landedPr?: number }[];
   calls: string[][];
   /** Overrides the compare answer (to model unreadable evidence). */
   compareOverride?: () => Promise<string>;
@@ -76,7 +77,7 @@ function createRepo(prs: FakePr[]): FakeRepo {
     commitFiles: {},
     commitMergeBase: {},
     baseHistory: [],
-    mergeCalls: [],
+    baseLog: [{ id: "base0", parents: [] }],
     calls: [],
     gh: (args) => {
       repo.calls.push(args);
@@ -141,7 +142,6 @@ function createRepo(prs: FakePr[]): FakeRepo {
         return Promise.resolve(String(repo.baseAdvances - pr.gatedAtAdvance));
       }
       if (args[0] === "pr" && args[1] === "merge") {
-        repo.mergeCalls.push(args);
         if (repo.mergeError) return Promise.reject(new Error(repo.mergeError));
         // GitHub refuses a pinned merge when the head is no longer the pin.
         const pr = repo.prs.find((p) => String(p.number) === args[2]);
@@ -149,7 +149,18 @@ function createRepo(prs: FakePr[]): FakeRepo {
         if (pr && pin !== (pr.current ?? pr.sha)) {
           return Promise.reject(new Error(HEAD_MOVED));
         }
-        // A merged PR becomes the new base tip.
+        // A merged PR becomes the new base tip: a merge commit has two
+        // parents (the old tip and the PR head), a squash commit only one.
+        const method = ["--squash", "--merge"].filter((m) => args.includes(m));
+        if (method.length !== 1) {
+          return Promise.reject(new Error("a single merge method is required"));
+        }
+        const tip = repo.baseLog[repo.baseLog.length - 1]!;
+        repo.baseLog.push({
+          id: `base${repo.baseLog.length}`,
+          parents: method[0] === "--merge" ? [tip.id, pin!] : [tip.id],
+          landedPr: pr?.number,
+        });
         repo.baseAdvances++;
         return Promise.resolve("Merged");
       }
@@ -157,6 +168,16 @@ function createRepo(prs: FakePr[]): FakeRepo {
     },
   };
   return repo;
+}
+
+/** Asserts the base is untouched: no PR landed, so the tip is the original. */
+function assertNothingLanded(repo: { baseLog: { id: string }[] }, label = "") {
+  assertEquals(repo.baseLog.map((c) => c.id), ["base0"], label);
+}
+
+/** Asserts exactly these PRs landed on the base, in order. */
+function assertLanded(repo: FakeRepo, expected: number[]) {
+  assertEquals(repo.baseLog.slice(1).map((c) => c.landedPr), expected);
 }
 
 /** Gate stub: allowed, with the PR's gated SHA and refs. */
@@ -205,7 +226,7 @@ Deno.test("freshness - target advancing after green CI defers behind_target with
     ok: true,
     value: { merged: false, blocked: "behind_target" },
   });
-  assertEquals(repo.mergeCalls.length, 0);
+  assertNothingLanded(repo);
 });
 
 Deno.test("freshness - concurrent merges: the second PR defers once the first advances the base", async () => {
@@ -234,7 +255,7 @@ Deno.test("freshness - concurrent merges: the second PR defers once the first ad
     ok: true,
     value: { merged: false, blocked: "behind_target" },
   });
-  assertEquals(repo.mergeCalls.length, 1);
+  assertLanded(repo, [1]);
 });
 
 Deno.test("freshness - unreadable evidence fails closed, readable zero merges", async () => {
@@ -256,14 +277,14 @@ Deno.test("freshness - unreadable evidence fails closed, readable zero merges", 
       assertStringIncludes(result.error.message, expected);
       assertStringIncludes(result.error.message, "5693");
     }
-    assertEquals(repo.mergeCalls.length, 0, label);
+    assertNothingLanded(repo, label);
   }
 
   const control = createRepo([plainPr(1, "a")]);
   control.compareOverride = () => Promise.resolve("0");
   const ok = await directMergePr(REPO, 1, control.gh, gateFor(control));
   assertEquals(ok, { ok: true, value: { merged: true } });
-  assertEquals(control.mergeCalls.length, 1);
+  assertLanded(control, [1]);
 });
 
 Deno.test("freshness - a missing base name refuses the merge", async () => {
@@ -281,7 +302,7 @@ Deno.test("freshness - a missing base name refuses the merge", async () => {
       "did not report the base branch",
     );
   }
-  assertEquals(repo.mergeCalls.length, 0);
+  assertNothingLanded(repo);
 });
 
 Deno.test("freshness - stale check after repair: a head that moved after the gate read defers head_moved with no merge", async () => {
@@ -300,7 +321,7 @@ Deno.test("freshness - stale check after repair: a head that moved after the gat
     ok: true,
     value: { merged: false, blocked: "head_moved" },
   });
-  assertEquals(repo.mergeCalls.length, 1);
+  assertNothingLanded(repo);
 });
 
 Deno.test("freshness - unchanged result merges with the policy's method", async () => {
@@ -311,12 +332,8 @@ Deno.test("freshness - unchanged result merges with the policy's method", async 
     sha: sha("b"),
     gatedAtAdvance: 0,
   };
-  for (
-    const [pr, flag] of [[plainPr(1, "a"), "--squash"], [
-      syncPr,
-      "--merge",
-    ]] as const
-  ) {
+  const squashed = plainPr(1, "a");
+  for (const pr of [squashed, syncPr]) {
     const repo = createRepo([pr]);
     const result = await directMergePr(
       REPO,
@@ -326,8 +343,15 @@ Deno.test("freshness - unchanged result merges with the policy's method", async 
     );
 
     assertEquals(result, { ok: true, value: { merged: true } }, pr.head);
-    assertEquals(repo.mergeCalls.length, 1);
-    assertEquals((repo.mergeCalls[0] ?? []).includes(flag), true, pr.head);
+    assertLanded(repo, [pr.number]);
+    // A squash lands one new parent-linked commit that never records the PR
+    // head; a merge commit records both the previous tip and the PR head.
+    const tip = repo.baseLog[repo.baseLog.length - 1]!;
+    assertEquals(
+      tip.parents,
+      pr === squashed ? ["base0"] : ["base0", pr.sha],
+      pr.head,
+    );
   }
 });
 
@@ -362,7 +386,7 @@ Deno.test("freshness - rollup into the default branch is rechecked too", async (
     ok: true,
     value: { merged: false, blocked: "behind_target" },
   });
-  assertEquals(advanced.mergeCalls.length, 0);
+  assertNothingLanded(advanced);
 
   const level = createRepo([rollup()]);
   const merged = await directMergePr(
@@ -373,7 +397,7 @@ Deno.test("freshness - rollup into the default branch is rechecked too", async (
     options,
   );
   assertEquals(merged, { ok: true, value: { merged: true } });
-  assertEquals(level.mergeCalls.length, 1);
+  assertLanded(level, [3]);
 });
 
 Deno.test("freshness - stale review after repair: an approval of the old head no longer lands the default-branch PR", async () => {
@@ -413,7 +437,7 @@ Deno.test("freshness - stale review after repair: an approval of the old head no
     ok: true,
     value: { merged: false, blocked: "default_branch_unapproved" },
   });
-  assertEquals(repo.mergeCalls.length, 0);
+  assertNothingLanded(repo);
 
   // The reviewer approves again, this time at the repaired head.
   reviews = [
@@ -427,7 +451,7 @@ Deno.test("freshness - stale review after repair: an approval of the old head no
   ];
   const landed = await directMergePr(REPO, 4, repo.gh, gateFor(repo), options);
   assertEquals(landed, { ok: true, value: { merged: true } });
-  assertEquals(repo.mergeCalls.length, 1);
+  assertLanded(repo, [4]);
 });
 
 /**
@@ -442,16 +466,16 @@ function createRollupGateRepo(state: {
   /** How far the rollup head is behind the base tip. */
   behindBy: number;
 }) {
-  const mergeCalls: string[][] = [];
+  const landed: string[] = [];
   const head = `milestone/${SLUG}`;
   const gh = (args: string[]): Promise<string> => {
     const joined = args.join(" ");
     if (args[0] === "pr" && args[1] === "merge") {
-      mergeCalls.push(args);
       // GitHub refuses a merge pinned to anything but the current head.
       if (args[args.indexOf("--match-head-commit") + 1] !== state.headSha) {
         return Promise.reject(new Error(HEAD_MOVED));
       }
+      landed.push(state.headSha);
       return Promise.resolve("Merged");
     }
     if (joined.includes("default_branch")) return Promise.resolve("main");
@@ -528,7 +552,7 @@ function createRollupGateRepo(state: {
     }
     return Promise.reject(new Error(`Unexpected gh command: ${joined}`));
   };
-  return { gh, mergeCalls };
+  return { gh, landed };
 }
 
 Deno.test("freshness - rollup integration check on the combined head gates the real merge gate", async () => {
@@ -566,7 +590,7 @@ Deno.test("freshness - rollup integration check on the combined head gates the r
     ok: true,
     value: { merged: false, blocked: "checks_failed" },
   });
-  assertEquals(failing.mergeCalls.length, 0);
+  assertEquals(failing.landed, []);
 
   // Passing on the combined commit and level with the base: merges once,
   // pinned to that commit.
@@ -583,7 +607,7 @@ Deno.test("freshness - rollup integration check on the combined head gates the r
     options,
   );
   assertEquals(merged, { ok: true, value: { merged: true } });
-  assertEquals(passing.mergeCalls.length, 1);
+  assertEquals(passing.landed, [combined]);
 });
 
 // ---------------------------------------------------------------------------
@@ -649,7 +673,7 @@ Deno.test("carry-over - a clean base sync keeps the approval (no new human revie
     carryOptions(approvedAt(X)),
   );
   assertEquals(result, { ok: true, value: { merged: true } });
-  assertEquals(repo.mergeCalls.length, 1);
+  assertLanded(repo, [6]);
 });
 
 Deno.test("carry-over - a repair push that changed a PR file needs a fresh approval", async () => {
@@ -668,7 +692,7 @@ Deno.test("carry-over - a repair push that changed a PR file needs a fresh appro
     ok: true,
     value: { merged: false, blocked: "default_branch_unapproved" },
   });
-  assertEquals(repo.mergeCalls.length, 0);
+  assertNothingLanded(repo);
 });
 
 Deno.test("carry-over - same blobs but the base movement touched a PR file needs a fresh approval", async () => {
@@ -688,7 +712,7 @@ Deno.test("carry-over - same blobs but the base movement touched a PR file needs
     ok: true,
     value: { merged: false, blocked: "default_branch_unapproved" },
   });
-  assertEquals(repo.mergeCalls.length, 0);
+  assertNothingLanded(repo);
 });
 
 Deno.test("carry-over - an unreadable compare refuses the merge, naming the cause", async () => {
@@ -706,7 +730,7 @@ Deno.test("carry-over - an unreadable compare refuses the merge, naming the caus
     assertStringIncludes(result.error.message, "HTTP 502: Bad Gateway");
     assertStringIncludes(result.error.message, "5693");
   }
-  assertEquals(repo.mergeCalls.length, 0);
+  assertNothingLanded(repo);
 });
 
 Deno.test("carry-over - a file list at GitHub's 300-file cap cannot be proven and is not covered", async () => {
@@ -726,7 +750,7 @@ Deno.test("carry-over - a file list at GitHub's 300-file cap cannot be proven an
     ok: true,
     value: { merged: false, blocked: "default_branch_unapproved" },
   });
-  assertEquals(repo.mergeCalls.length, 0);
+  assertNothingLanded(repo);
 });
 
 Deno.test("carry-over - an approval at the head itself needs no compare reads", async () => {
@@ -774,7 +798,7 @@ Deno.test("carry-over - a compare answer with no merge base refuses the merge, n
   if (!result.ok) {
     assertStringIncludes(result.error.message, "merge_base_commit.sha");
   }
-  assertEquals(repo.mergeCalls.length, 0);
+  assertNothingLanded(repo);
 });
 
 Deno.test("carry-over - a compare file with no sha refuses the merge, naming the field", async () => {
@@ -792,7 +816,7 @@ Deno.test("carry-over - a compare file with no sha refuses the merge, naming the
   );
   assertEquals(result.ok, false);
   if (!result.ok) assertStringIncludes(result.error.message, "sha");
-  assertEquals(repo.mergeCalls.length, 0);
+  assertNothingLanded(repo);
 });
 
 Deno.test("carry-over - an approved commit and head on the same merge base carry over and merge", async () => {
@@ -811,7 +835,7 @@ Deno.test("carry-over - an approved commit and head on the same merge base carry
     carryOptions(approvedAt(X)),
   );
   assertEquals(result, { ok: true, value: { merged: true } });
-  assertEquals(repo.mergeCalls.length, 1);
+  assertLanded(repo, [6]);
 });
 
 Deno.test("carry-over - a rewritten base history (movement merge base differs) is not covered", async () => {
@@ -830,7 +854,7 @@ Deno.test("carry-over - a rewritten base history (movement merge base differs) i
     ok: true,
     value: { merged: false, blocked: "default_branch_unapproved" },
   });
-  assertEquals(repo.mergeCalls.length, 0);
+  assertNothingLanded(repo);
 });
 
 const RENAMED_PR_FILES: FakeFile[] = [
@@ -861,7 +885,7 @@ Deno.test("carry-over - a base movement touching the PR's renamed-from path is n
     carryOptions(approvedAt(X)),
   );
   assertEquals(result, HELD);
-  assertEquals(repo.mergeCalls.length, 0);
+  assertNothingLanded(repo);
 });
 
 Deno.test("carry-over - a base rename away from one of the PR's files is not covered", async () => {
@@ -883,7 +907,7 @@ Deno.test("carry-over - a base rename away from one of the PR's files is not cov
     carryOptions(approvedAt(X)),
   );
   assertEquals(result, HELD);
-  assertEquals(repo.mergeCalls.length, 0);
+  assertNothingLanded(repo);
 });
 
 Deno.test("carry-over - a PR rename with base movement elsewhere carries over and merges", async () => {
@@ -900,7 +924,7 @@ Deno.test("carry-over - a PR rename with base movement elsewhere carries over an
     carryOptions(approvedAt(X)),
   );
   assertEquals(result, { ok: true, value: { merged: true } });
-  assertEquals(repo.mergeCalls.length, 1);
+  assertLanded(repo, [6]);
 });
 
 /** Four reviewers each approved a different earlier commit; one carries over. */
@@ -932,7 +956,7 @@ Deno.test("carry-over - only the first three stale approvals are examined: a car
     carryOptions(reviews),
   );
   assertEquals(result, HELD);
-  assertEquals(repo.mergeCalls.length, 0);
+  assertNothingLanded(repo);
 });
 
 Deno.test("carry-over - a carrying third stale approval is within the cap and merges", async () => {
@@ -945,5 +969,5 @@ Deno.test("carry-over - a carrying third stale approval is within the cap and me
     carryOptions(reviews),
   );
   assertEquals(result, { ok: true, value: { merged: true } });
-  assertEquals(repo.mergeCalls.length, 1);
+  assertLanded(repo, [6]);
 });

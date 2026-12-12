@@ -219,8 +219,11 @@ Issue numbers cited:
 ## Test Plan
 
 - `worker/deno/tests/merge_result_freshness_5693_test.ts` has 24 tests. The fake
-  answers compare calls from an in-memory model, and it refuses a merge pinned
-  to the wrong head.
+  answers compare calls from an in-memory model, refuses a merge pinned to the
+  wrong head, and records what a merge delivers (which PR landed and the new
+  base tip's parents: one for a squash, two for a merge commit). The tests
+  assert that repository state and never the `gh pr merge` arguments or call
+  count.
   - Red against the unfixed code:
     - The base-recheck tests (target advancing, concurrent merges, unreadable
       evidence, missing base, rollup) failed against `0bb07e173`'s
